@@ -30,6 +30,8 @@ This says what each check looks for, so you know why one failed.
   Cells archived in `muse-resume/pipeline/ledger/` (one gzip file per cell, `cluster/ledger_archive.py`) must hold one such line for the cell their name says, may not also be in the main file, and are never changed or removed.
 - **Survivor check:** every survivor in the ledger.\
   The saved polynomial must be exactly the one its $Q$ gives, tested without the pipeline's code.\
+  A row marked `"slim": ["A_coeffs_asc"]` (`ledger_archive.py add --slim`) may leave the saved polynomial out, to keep a very large cell under GitHub's 100 MB limit.\
+  Without that mark, a missing polynomial fails.\
   Degree, bounds and LLL status must fit too.\
   Repeated survivors are only noted.\
   It does not show that the search found every candidate, and it does not redo the LLL step.
@@ -45,6 +47,25 @@ This says what each check looks for, so you know why one failed.
   It warns about prose paragraphs over 3 sentences or 50 words.\
   It also warns about tables over 3 columns, headers over 2 words, cells over 6 words, sections opening without prose, and a `Plain English:` label.\
   It does not judge jargon, the rendered page, or screenshot currency.
+
+## The CI time warning
+
+`checks/ci_run_time.py` times each finished `tests` run, so a slow merge wait is noticed without anyone opening the Actions page.\
+`.github/workflows/ci-run-time.yml` runs it after `tests` ends, as its own workflow, so it adds no waiting to `tests`.
+
+- **Whole-run line:** 120 s, from the run starting to its last job finishing (`WARN_SEC`).\
+  The median run is about 83 s.
+- **Suite line:** any test suite over its own 60 s warning (`checks/run_parallel.py`) also triggers a note.
+- **Where the note goes:** a comment on the pull request, or on the commit for a push to `main`.\
+  It also writes a `::warning` line and the run summary.
+- **Cause line:** a checkout over 60 s, jobs starting over 45 s apart (runner queue), or one job over 90 s, in that order.
+- **Never fails:** a cancelled run is skipped, and a failed post only warns.
+- **Safety:** the workflow runs the copy on `main` and checks out `main`, never the pull request's code.\
+  Keep it that way.
+- **First use:** a `workflow_run` workflow only starts once it is on `main`, so it cannot be tried on its own pull request.\
+  `python3 checks/ci_run_time.py --repo OWNER/NAME --run-id ID --dry-run` shows the note for any finished run, posting nothing.
+
+`checks/test_ci_run_time.py` is a unit test, so `make test` runs it, not `make check`.
 
 ## The visibility test
 

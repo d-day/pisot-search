@@ -14,6 +14,7 @@ one place only, and archived files are never changed or removed
 (checks/check_results.py enforces both).
 
   python3 cluster/ledger_archive.py add done/*.json   # archive S3 done records
+  python3 cluster/ledger_archive.py add --slim big.json   # leave A_coeffs_asc out
   python3 cluster/ledger_archive.py list
 """
 import argparse
@@ -30,6 +31,10 @@ sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
 import evidence  # noqa: E402
 
 REQUIRED = ('case', 't', 'delta', 'L', 'survivors')
+# Fields of each survivor that --slim leaves out because Q gives them again. A_coeffs_asc is
+# 30 numbers beside Q's 15 and is half of a large cell's compressed size. The row says which
+# fields it lacks (`"slim"`), and checks/check_survivors.py accepts that mark and nothing else.
+SLIM_FIELDS = ('A_coeffs_asc',)
 
 
 def cell_name(case, t, delta, L):
@@ -58,6 +63,15 @@ def read_record(path):
 
 def records(archive=ARCHIVE):
     return [read_record(p) for p in archive_files(archive)]
+
+
+def slim_record(record):
+    """A copy of a ledger record without SLIM_FIELDS in its survivors, marked `slim`."""
+    out = dict(record)
+    out['survivors'] = [{k: v for k, v in s.items() if k not in SLIM_FIELDS}
+                        for s in record['survivors']]
+    out['slim'] = sorted(set(record.get('slim') or ()) | set(SLIM_FIELDS))
+    return out
 
 
 def encode(record):
@@ -90,8 +104,9 @@ def lost_evidence(have, new):
     return out
 
 
-def add(paths, ledger=LEDGER, archive=ARCHIVE):
-    """Archive done records not already committed. Returns the number of problems."""
+def add(paths, ledger=LEDGER, archive=ARCHIVE, slim=False):
+    """Archive done records not already committed. Returns the number of problems.
+    With slim=True each record is archived through slim_record."""
     problems, incoming = 0, []
     for p in paths:
         with open(p, encoding='utf-8') as f:
@@ -101,6 +116,8 @@ def add(paths, ledger=LEDGER, archive=ARCHIVE):
         if not isinstance(r, dict) or any(k not in r for k in REQUIRED):
             print(f'{p}: not a ledger record'); problems += 1
             continue
+        if slim:
+            r = slim_record(r)
         key = (r['case'], r['t'], r['delta'], r['L'])
         name = cell_name(*key)
         if key in in_ledger:
@@ -135,13 +152,15 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
     a_add = sub.add_parser('add', help='archive S3 done records (cell JSON files)')
     a_add.add_argument('files', nargs='+')
+    a_add.add_argument('--slim', action='store_true',
+                       help='leave out ' + ', '.join(SLIM_FIELDS) + ' of each survivor, and mark the row')
     sub.add_parser('list', help='list archived cells')
     for p in (a_add,):
         p.add_argument('--ledger', default=LEDGER)
         p.add_argument('--archive', default=ARCHIVE)
     a = ap.parse_args(argv)
     if a.cmd == 'add':
-        return 1 if add(a.files, a.ledger, a.archive) else 0
+        return 1 if add(a.files, a.ledger, a.archive, a.slim) else 0
     for p in archive_files():
         r = read_record(p)
         print(f'{cell_name(r["case"], r["t"], r["delta"], r["L"])}  '

@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_walk_selection as base  # noqa: E402  (its skip without sympy is this file's too)
 from test_walk_selection import CELL, LINES, PIPE, Q_CAND, ROWS, run_python  # noqa: E402
 import certify_rows  # noqa: E402
+import evidence  # noqa: E402
 import ledger_archive  # noqa: E402
 import merge_results  # noqa: E402
 import pisot_solver  # noqa: E402
@@ -259,6 +260,34 @@ class Merging(Files):
         self.assertFalse(os.path.exists(archive))
         self.assertIn('UNRESOLVED', out.getvalue())
 
+    def test_a_slim_record_keeps_its_answer(self):
+        """`ledger_archive.py add --slim` drops the coefficients and nothing the evidence rule reads."""
+        self.select('fast')
+        fast = q_search.filter_lines(*CELL, LINES[:1])[0][0]                            # a real row with astra_walk
+        self.assertIn('A_coeffs_asc', fast)
+        rows = [fast] + [dict(s, Q=q, A_coeffs_asc=[1, 2]) for s, q in zip((HELD, FOUND, OPEN), ROWS[1:] + [[3] * 10])]
+        ledger, archive = self.file('ledger.jsonl', []), os.path.join(self.d, 'archive')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ledger_archive.add([self.file('done.json', [row(*rows, key=CELL)])], ledger, archive, slim=True), 0)
+        got = ledger_archive.read_record(ledger_archive.archive_path(CELL, archive))
+        self.assertEqual(got['survivors'], [{k: v for k, v in s.items() if k != 'A_coeffs_asc'} for s in rows])
+        self.assertEqual([evidence.proof_decision(s) for s in got['survivors']], ['EMPTY', 'UNRESOLVED', 'FOUND', 'OPEN'])
+        slim = ledger_archive.slim_record({**row(fast, key=CELL), 'd': 21})
+        self.assertEqual(check_survivors.check_row(slim)[0], [])
+        bad = dict(fast, astra_walk=dict(fast['astra_walk'], calls=0))                  # its provenance is still checked
+        self.assertTrue(check_survivors.check_row(ledger_archive.slim_record({**row(bad, key=CELL), 'd': 21}))[0])
+        for s in (EMPTY, HELD, FOUND, OPEN):
+            r = row(s)
+            self.assertEqual(certified([ledger_archive.slim_record(r)])[0], certified([r])[0])
+
+    def test_a_slim_record_that_disagrees_with_the_ledger_is_still_reported(self):
+        ledger, archive = self.file('ledger.jsonl', [row(EMPTY)]), os.path.join(self.d, 'archive')
+        with contextlib.redirect_stdout(io.StringIO()):
+            for i, (s, problems) in enumerate(((HELD, 1), (FOUND, 1), (surv('EMPTY', q=ROWS[0]), 1), (EMPTY, 0))):
+                done = self.file(f'done{i}.json', [row(dict(s, A_coeffs_asc=[1, 2]))])
+                self.assertEqual(ledger_archive.add([done], ledger, archive, slim=True), problems, s)
+        self.assertFalse(os.path.exists(archive))
+
     def errors(self, old, new):
         return check_results.compare({KEY: (1, row(old))}, {KEY: (1, row(new))})[0]
 
@@ -354,7 +383,6 @@ class Readers(Files):
             self.assertTrue(self.check(s), s)
 
     def test_only_the_reviewed_source_ids_count(self):
-        import evidence
         self.assertEqual(self.check(surv('EMPTY', astra_walk=WALK)), [])
         for name in evidence.WALK_FILES:
             s = surv('EMPTY', astra_walk=dict(WALK, source=dict(WALK['source'], **{name: '22eed3b00000'})))
@@ -603,14 +631,12 @@ class PortableCheckpoints(Files):
 
 class TheRule(unittest.TestCase):
     def test_priority(self):
-        import evidence
         for some in itertools.product((FOUND, HELD, EMPTY, OPEN), repeat=2):
             names = [evidence.decision(s) for s in some]
             self.assertEqual(names, [evidence.decision(recheck(s)) for s in some])
             self.assertEqual(evidence.combine(names), next(n for n in ('FOUND', 'UNRESOLVED', 'EMPTY', 'OPEN') if n in names))
 
     def test_the_solver_uses_the_same_name(self):
-        import evidence
         self.assertEqual(evidence.HELD_METHOD, pisot_solver.ASTRA_UNRESOLVED)
 
 

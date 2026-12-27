@@ -188,6 +188,41 @@ class Archive(unittest.TestCase):
             self.assertIn(want, m)
 
 
+class SlimArchive(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, os.path.join(HERE, '..', 'cluster'))
+        import ledger_archive
+        self.la = ledger_archive
+        self.tmp = tempfile.mkdtemp()
+        self.rec = {'case': 'B', 't': 1, 'delta': 0, 'L': 2, 'd': 4, 'Q_count': 2, 'extra': 'kept',
+                    'survivors': [{'Q': [2, -3], 'A_coeffs_asc': [2, 1, 2], 'F0': 1.5, 'LB': 1.0, 'lll_status': 'EMPTY'},
+                                  {'Q': [2, -4], 'A_coeffs_asc': [2, 0, 2], 'F0': 1.5, 'LB': 1.0, 'lll_status': 'EMPTY'}]}
+
+    def test_slim_record_drops_only_the_named_field_and_marks_the_row(self):
+        out = self.la.slim_record(self.rec)
+        self.assertEqual(out['slim'], ['A_coeffs_asc'])
+        self.assertEqual([list(s) for s in out['survivors']], [['Q', 'F0', 'LB', 'lll_status']] * 2)
+        self.assertEqual({k: v for k, v in out.items() if k not in ('slim', 'survivors')},
+                         {k: v for k, v in self.rec.items() if k != 'survivors'})
+        self.assertIn('A_coeffs_asc', self.rec['survivors'][0])           # the input is not changed
+        self.assertEqual(self.la.slim_record(out)['slim'], ['A_coeffs_asc'])  # twice is the same
+
+    def test_add_slim_writes_one_marked_file_the_checks_accept(self):
+        src = os.path.join(self.tmp, 'done.json')
+        with open(src, 'w') as f:
+            json.dump(self.rec, f)
+        ledger, archive = os.path.join(self.tmp, 'q.jsonl'), os.path.join(self.tmp, 'ledger')
+        open(ledger, 'w').close()
+        self.assertEqual(self.la.add([src], ledger, archive, slim=True), 0)
+        path = self.la.archive_path(('B', 1, 0, 2), archive)
+        got = self.la.read_record(path)
+        self.assertEqual(got, self.la.slim_record(self.rec))
+        self.assertEqual(self.la.read_text(path), json.dumps(got))      # the one-line rule check_results enforces
+        self.assertEqual([p for p in check_survivors.check_row(got)[0] if 'ceiling' not in p], [])
+        self.assertEqual(self.la.add([src], ledger, archive, slim=True), 0)   # same record again: already archived
+        self.assertEqual(self.la.add([src], ledger, archive), 1)              # a full record differs: refused
+
+
 class Survivors(unittest.TestCase):
     # Worked by hand. t=1, Q = 2y - 3: A = 2(z+1)^2 - 3z = 2z^2 + z + 2; delta=1 times (z+1).
     GOOD = {0: [2, 1, 2], 1: [2, 3, 3, 2]}
@@ -217,6 +252,20 @@ class Survivors(unittest.TestCase):
         self.assertFalse(check_survivors.matches([1, -5, 7], A + [0], 0))
         self.assertIn('A_coeffs_asc', self.problems(self.row(A_coeffs_asc=[2, 2, 2]))[0])
         self.assertIn('A_coeffs_asc', self.problems(self.row(A_coeffs_asc=None))[0])
+
+    def test_slim_row_may_leave_out_a_coeffs_asc_and_only_then(self):
+        def slim(r, marks=('A_coeffs_asc',)):
+            r = dict(r, slim=list(marks))
+            r['survivors'] = [{k: v for k, v in s.items() if k != 'A_coeffs_asc'} for s in r['survivors']]
+            return r
+        for delta in (0, 1):
+            self.assertEqual(self.problems(slim(self.row(delta))), [], delta)
+        self.assertIn('A_coeffs_asc', self.problems(slim(self.row(), marks=()))[0])      # left out, not marked
+        self.assertIn('A_coeffs_asc', self.problems(slim(self.row(), marks=('F0',)))[0])  # marked for another field
+        marked_but_present = dict(self.row(A_coeffs_asc=[2, 2, 2]), slim=['A_coeffs_asc'])
+        self.assertIn('A_coeffs_asc', self.problems(marked_but_present)[0])              # a stored copy is still checked
+        self.assertEqual(self.problems(dict(self.row(), slim=['A_coeffs_asc'])), [])     # a correct stored copy passes
+        self.assertTrue(any('leading' in p for p in self.problems(slim(self.row(Q=[3, -3])))))  # other checks still run
 
     def test_row_and_status_rules(self):
         for change, text in (({'LB': 2.0}, 'LB'), ({'LB': float('nan')}, 'LB'), ({'F0': None}, 'LB'),

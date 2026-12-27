@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Whole-run CI time warning.
+
+Reads one finished run of the `tests` workflow and says how long Drew waited for it and why.
+It posts a note on the pull request (or on the commit, for a push to main) when the run
+took longer than --warn-sec, or when any test suite went over its own warning line
+(`slow suite (>60s)` from checks/run_parallel.py).  It never fails the run.
+
+Standard library only; `gh` does the GitHub calls.  Run by .github/workflows/ci-run-time.yml.
+"""
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+WARN_SEC = 120.0          # whole run, from the first job queued to the last job finished
+CHECKOUT_STALL_SEC = 60.0  # one checkout step longer than this is a stall
+QUEUE_SPREAD_SEC = 45.0    # first job start to last job start longer than this is runner queueing
+SLOW_JOB_SEC = 90.0        # one job longer than this is a slow job
+
+SLOW_SUITE = re.compile(r'slow suite \(>(\d+(?:\.\d+)?)s\): (.+?) \((\d+(?:\.\d+)?)s\)')
+
+
+def ts(s):
+    return dt.datetime.fromisoformat(s.replace('Z', '+00:00'))
+
+
+def mmss(sec):
+    sec = int(round(sec))
+    return '%d:%02d' % (sec // 60, sec % 60)
+
+
+def slow_suites(log_text):
+    """Suites that went over their own warning or error line, slowest first, one entry per suite."""
+    found = {}
+    for limit, label, secs in SLOW_SUITE.findall(log_text):
+        found[label] = max(found.get(label, (0.0, 0.0))[0], float(secs)), float(limit)
+    return sorted(((label, v[0], v[1]) for label, v in found.items()), key=lambda x: -x[1])
+
+
+def analyse(run, jobs, log_text, warn_sec=WARN_SEC):
+    """Numbers and a one-line cause for one finished run.  `run` and `jobs` are GitHub API objects."""
+    timed = [j for j in jobs if j.get('started_at') and j.get('completed_at')]
+    out = {'wall': (ts(run['updated_at']) - ts(run['run_started_at'])).total_seconds(),
+           'warn_sec': warn_sec, 'jobs': len(timed), 'suites': slow_suites(log_text)}
+    out['longest_job'] = max(((j['name'], (ts(j['completed_at']) - ts(j['started_at'])).total_seconds())
+                              for j in timed), key=lambda x: x[1], default=('none', 0.0))
+    starts = sorted(ts(j['started_at']) for j in timed)
+    out['start_spread'] = (starts[-1] - starts[0]).total_seconds() if starts else 0.0
+    out['first_start_wait'] = (starts[0] - ts(run['run_started_at'])).total_seconds() if starts else 0.0
+    checkouts = [(j['name'], (ts(s['completed_at']) - ts(s['started_at'])).total_seconds())
+                 for j in timed for s in j.get('steps', [])
+                 if 'checkout' in s['name'].lower() and s.get('started_at') and s.get('completed_at')]
+    out['slowest_checkout'] = max(checkouts, key=lambda x: x[1], default=('none', 0.0))
+    out['over'] = out['wall'] > warn_sec
+    if out['slowest_checkout'][1] > CHECKOUT_STALL_SEC:
+        out['cause'] = 'a checkout step stalled (%s took %s)' % (out['slowest_checkout'][0],
+                                                               mmss(out['slowest_checkout'][1]))
+    elif out['start_spread'] > QUEUE_SPREAD_SEC:
+        out['cause'] = 'jobs waited for runners (the %d jobs started over %s)' % (out['jobs'], mmss(out['start_spread']))
+    elif out['longest_job'][1] > SLOW_JOB_SEC:
+        out['cause'] = 'one job was slow (%s took %s)' % (out['longest_job'][0], mmss(out['longest_job'][1]))
+    elif out['over']:
+        out['cause'] = 'no single cause: every job was fast and started promptly'
+    else:
+        out['cause'] = 'none'
+    out['notify'] = out['over'] or bool(out['suites'])
+    return out
+
+
+def render(a, run_id, url):
+    """The note, as Markdown.  Starts with a marker so a repeat is easy to spot."""
+    lines = ['<!-- ci-run-time:%s -->' % run_id]
+    if a['over']:
+        lines.append('CI took %s, over the %s warning line. Cause: %s.'
+                     % (mmss(a['wall']), mmss(a['warn_sec']), a['cause']))
+    else:
+        lines.append('CI took %s, inside the %s line, but a test suite went over its own warning line.'
+                     % (mmss(a['wall']), mmss(a['warn_sec'])))
+    lines += ['',
+              '- `wall`: %s (line %s)' % (mmss(a['wall']), mmss(a['warn_sec'])),
+              '- `longest job`: %s, %s' % (a['longest_job'][0], mmss(a['longest_job'][1])),
+              '- `job start spread`: %s' % mmss(a['start_spread']),
+              '- `slowest checkout`: %s, %s' % (a['slowest_checkout'][0], mmss(a['slowest_checkout'][1]))]
+    for label, secs, limit in a['suites']:
+        lines.append('- `slow suite`: `%s` took %.1f s (line %g s)' % (label, secs, limit))
+    lines += ['', 'Run: %s' % url]
+    return '\n'.join(lines) + '\n'
+
+
+def gh(args, stdin=None):
+    p = subprocess.run(['gh'] + args, capture_output=True, text=True, input=stdin, encoding='utf-8',
+                       errors='replace')
+    if p.returncode != 0:
+        raise RuntimeError('gh %s failed: %s' % (' '.join(args[:3]), p.stderr.strip()[:300]))
+    return p.stdout
+
+
+def fetch(repo, run_id, runner=gh):
+    run = json.loads(runner(['api', 'repos/%s/actions/runs/%s' % (repo, run_id)]))
+    raw = runner(['api', '--paginate', 'repos/%s/actions/runs/%s/jobs' % (repo, run_id), '--jq', '.jobs[]|@json'])
+    jobs = [json.loads(x) for x in raw.splitlines() if x.strip()]
+    try:
+        log = runner(['run', 'view', str(run_id), '--repo', repo, '--log'])
+    except RuntimeError as e:        # a missing log must not hide the timing
+        print('::notice::could not read the run log, slow suites not listed: %s' % e)
+        log = ''
+    return run, jobs, log
+
+
+def post(repo, run, body, runner=gh):
+    """Pull request: a comment on it.  Push to main: a comment on the commit.  Returns where it went."""
+    with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False, encoding='utf-8', newline='\n') as f:
+        f.write(body)
+        path = f.name
+    try:
+        prs = run.get('pull_requests') or []
+        if run.get('event') == 'pull_request':
+            if not prs:
+                return 'no comment: the run lists no pull request'
+            runner(['pr', 'comment', str(prs[0]['number']), '--repo', repo, '--body-file', path])
+            return 'pull request #%s' % prs[0]['number']
+        runner(['api', 'repos/%s/commits/%s/comments' % (repo, run['head_sha']), '-F', 'body=@' + path])
+        return 'commit %s' % run['head_sha'][:8]
+    finally:
+        os.unlink(path)
+
+
+def main(argv=None, runner=gh):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--repo', required=True, help='owner/name')
+    ap.add_argument('--run-id', required=True)
+    ap.add_argument('--warn-sec', type=float, default=WARN_SEC)
+    ap.add_argument('--dry-run', action='store_true', help='print the note; post nothing')
+    args = ap.parse_args(argv)
+    run, jobs, log = fetch(args.repo, args.run_id, runner)
+    if run.get('conclusion') == 'cancelled':
+        print('run was cancelled (a newer push replaced it): nothing to report')
+        return 0
+    a = analyse(run, jobs, log, args.warn_sec)
+    body = render(a, args.run_id, run.get('html_url', ''))
+    print('[ci-run-time] wall %s, longest job %s %s, start spread %s, slowest checkout %s %s, slow suites %d, cause: %s'
+          % (mmss(a['wall']), a['longest_job'][0], mmss(a['longest_job'][1]), mmss(a['start_spread']),
+             a['slowest_checkout'][0], mmss(a['slowest_checkout'][1]), len(a['suites']), a['cause']), flush=True)
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with open(summary, 'a', encoding='utf-8') as f:
+            f.write(body)
+    if not a['notify']:
+        print('[ci-run-time] inside every line: no note posted')
+        return 0
+    first = body.splitlines()[1]
+    print('::warning::%s' % first)
+    if args.dry_run:
+        print(body)
+        return 0
+    try:
+        print('[ci-run-time] note posted on', post(args.repo, run, body, runner))
+    except RuntimeError as e:         # a failed note must not turn a good run red
+        print('::warning::could not post the note: %s' % e)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
