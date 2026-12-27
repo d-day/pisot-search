@@ -86,7 +86,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Reporting results
 
-- GROUND-TRUTH: Check progress against the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` plus per-cell files in `muse-resume/pipeline/ledger/` (`cluster/ledger_archive.py`). Summaries in `docs/` go stale.
+- GROUND-TRUTH: Check progress against **both** stores of the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` (`t=2`–`t=12`, including all `34` `t=12` cells, plus `10` `t=13` rows) **and** `muse-resume/pipeline/ledger/t13/*.json.gz` (`18` archived `t=13` cells; `28` `t=13` cells combined). `docs/certified_rows.json` (`cluster/certify_rows.py`) and `cluster/ledger_archive.py` read both; summaries in `docs/` go stale.
 - UNDECIDED: A survivor marked `BUDGET_EXCEEDED` is undecided; never count it as ruled out.
 - CLAIM-LEVELS: Keep proven, computer-assisted and exploratory claims distinct, as `README.md` does.
 
