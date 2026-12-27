@@ -3141,6 +3141,16 @@ function ingestHeatActions(feeds) {
     }
   }
 }
+// Write a big block only when its HTML differs from what this page wrote last time. Rewriting identical HTML still
+// rebuilds the nodes, which iPad Safari (no scroll anchoring) can show as a jump, and it resets any state the nodes
+// carry. window.pisotHtmlWrites counts {written, skipped} so the log shows whether this ran.
+const htmlWrites = globalThis.pisotHtmlWrites = { written: 0, skipped: 0 };
+function setHtmlIfChanged(el, html) {
+  if (el.__html === html) { htmlWrites.skipped++; return false; }
+  el.innerHTML = el.__html = html;
+  htmlWrites.written++;
+  return true;
+}
 function renderHeatmap(gcp, aws, cov, local, ora = null) {
   const quads = ['A0','A1','B0','B1'];
   const qLabel = q => q[0] + 'δ' + q[1];
@@ -3430,10 +3440,10 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     }
   }
   const grid = document.getElementById('heatGrid');
-  grid.innerHTML = html;
+  setHtmlIfChanged(grid, html);
   const boxes = document.getElementById('testBoxes');
-  boxes.innerHTML = [...testRuns.values()].map(run =>
-    testBoxHtml(run, marksFor(run).countsSteps ? programHead : headHtml, testLines.get(run.id) || '')).join('');
+  setHtmlIfChanged(boxes, [...testRuns.values()].map(run =>
+    testBoxHtml(run, marksFor(run).countsSteps ? programHead : headHtml, testLines.get(run.id) || '')).join(''));
   for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
   testAbout = new Map([...testRuns.values()].map(run => [run.id, testAboutHtml(run)]));
   refreshTestAbout();
@@ -4271,7 +4281,30 @@ let lastRender = 0, renderQueued = false, polling = false;
 // frees the page again if the network hangs, so it never freezes on a poll that does not return.
 const HOLD_MAX_MS = 8000;
 let drawn = false, resuming = false, pollStartedAt = 0;
-const holdRender = () => polling && (!drawn || resuming) && Date.now() - pollStartedAt < HOLD_MAX_MS;
+// Draw nothing while a finger is on the page or a swipe is still coasting. A redraw rewrites #heatGrid and #testBoxes,
+// and iPad Safari has no scroll anchoring, so a redraw inside a swipe moved the page by 160 to 200 px in one frame (a
+// pasted JERK log: 9 of 12 jerks had a redraw 49 to 133 ms before them). The ticks go on, so the page catches up about
+// SCROLL_SETTLE_MS after the last scroll event. SCROLL_HOLD_MAX_MS frees the page again if scrolling never stops.
+// window.pisotScrollHold counts what this gate did: {deferred: times it held a redraw back, longestMs: longest hold so far}.
+const SCROLL_SETTLE_MS = 350, SCROLL_HOLD_MAX_MS = 10000;
+let touching = false, lastScrollAt = -Infinity, scrollHeldSince = 0;
+const scrollStats = { deferred: 0, longestMs: 0 };
+globalThis.pisotScrollHold = scrollStats;
+const noteScroll = () => { lastScrollAt = Date.now(); };
+addEventListener('scroll', noteScroll, { passive: true });
+addEventListener('touchstart', () => { touching = true; noteScroll(); }, { passive: true });
+for (const type of ['touchend', 'touchcancel']) addEventListener(type, () => { touching = false; noteScroll(); }, { passive: true });
+function scrollBusy() {
+  const now = Date.now();
+  if (!touching && now - lastScrollAt >= SCROLL_SETTLE_MS) { scrollHeldSince = 0; return false; }
+  if (!scrollHeldSince) scrollHeldSince = now;
+  const held = now - scrollHeldSince;
+  if (held >= SCROLL_HOLD_MAX_MS) return false;
+  scrollStats.deferred++;
+  scrollStats.longestMs = Math.max(scrollStats.longestMs, held);
+  return true;
+}
+const holdRender = () => scrollBusy() || (polling && (!drawn || resuming) && Date.now() - pollStartedAt < HOLD_MAX_MS);
 function scheduleRender() {
   if (document.hidden || renderQueued || holdRender()) return;
   renderQueued = true;

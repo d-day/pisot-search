@@ -12,6 +12,7 @@
 //     "orchClick": "expand" to press the orchestrator bar's Nodes button after this render,
 //     "sparkEvent": "pointerenter" or "pointerleave" (optional "pointerType") on the CPU line after this render,
 //     "beats": true to read back the heartbeat ring and the provider dots (the "beat" field, else null),
+//     "counts": true to read back how many times the two big blocks were written or left alone (the "htmlWrites" field, else null),
 //     "proposed": true to press the Proposed exclusions toggle before this render,
 //     "hold": [ops] instead of a render: drive the page's own poll and redraw timing (see the loop below), print {hold: [...]}}, ...]}
 // hover: the mouse goes onto that run's about button after the render
@@ -53,6 +54,7 @@ const document = { hidden: true, body: Object.assign(el('body'), { getBoundingCl
   createElement: () => el('new') };
 const fetchLog = [];  // every URL the page fetched, per step
 const gate = { hold: false, waiting: [] };  // while hold is on, a fetch waits until a "release" op lets it answer
+const winOn = {};  // what the page listens to on the window (scroll, touchstart, ...), by type
 const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
@@ -60,7 +62,7 @@ const page = new Function('document', 'location', 'history', 'localStorage', 'Da
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
-  () => 0, fn => { timeouts.push(fn); return 0; }, () => {}, class {}, 1400, 900, {});
+  () => 0, fn => { timeouts.push(fn); return 0; }, (type, fn) => { (winOn[type] ??= []).push(fn); }, class {}, 1400, 900, {});
 
 // A "hold" step plays ops against the page's own uiTick / scheduleRender, with the network held or let go, and says after
 // each op whether the page redrew (lastRender is the fake clock's time of the last redraw, so each op gets its own time).
@@ -69,12 +71,14 @@ const page = new Function('document', 'location', 'history', 'localStorage', 'Da
 //   {op: "tick", now}        one uiTick, as the interval fires it (not waited for)
 //   {op: "pulse", now}       a relay pulse asks for a redraw; its timer runs
 //   {op: "release", now}     let held fetches answer and wait for the ticks that were polling
+//   {op: "scroll"|"touchstart"|"touchend", now}  the window gets that event, as a swipe and its coasting would send
 async function playHold(ops) {
   const out = [], pending = [];
   for (const o of ops) {
     if (o.now != null) NOW = o.now;
     if (o.op === 'visible') { document.hidden = !o.v; if (o.v && docOn.visibilitychange) docOn.visibilitychange(); }
     else if (o.op === 'net') { gate.hold = o.v; if (!o.v) for (const r of gate.waiting.splice(0)) r(); }
+    else if (['scroll', 'touchstart', 'touchend', 'touchcancel'].includes(o.op)) { for (const fn of winOn[o.op] || []) fn({}); }
     else if (o.op === 'tick') pending.push(page.uiTick());
     else if (o.op === 'pulse') { page.scheduleRender(); for (const fn of timeouts.splice(0)) fn(); }
     else if (o.op === 'release') {
@@ -85,7 +89,7 @@ async function playHold(ops) {
       }
       await Promise.all(pending.splice(0));
     }
-    out.push({ op: o.op, now: NOW, redrew: page.lastRenderAt() === NOW });
+    out.push({ op: o.op, now: NOW, redrew: page.lastRenderAt() === NOW, scrollHold: globalThis.pisotScrollHold ? { ...globalThis.pisotScrollHold } : null });
   }
   return out;
 }
@@ -149,6 +153,7 @@ for (const step of steps) {
     });
   }
   console.log(JSON.stringify({
+    htmlWrites: step.counts ? { ...globalThis.pisotHtmlWrites } : null,
     rows, events: Object.fromEntries([...el('heatEventKey').innerHTML
       .matchAll(EVENT_RE)].map(m => [m[1], Number(m[2])])),
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
