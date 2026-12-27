@@ -385,8 +385,9 @@ class TestTrace(unittest.TestCase):
                     _, trace = traced_run(check, case, delta, q, 10)
                     r = {'case': case, 't': t, 'delta': delta, 'L': q[0], 'Q': q, 'status': 'EMPTY',
                          'walk_trace': trace, 'stage_sec': {'walk': 1.0}, 'sec': 1.0}
-                    if extra:
-                        r['walk'] = {'engine': 'fast', **extra}
+                    if extra:       # a real fast line also carries its call and prefix counters
+                        r['walk'] = {'engine': 'fast', **extra, 'calls': len(trace),
+                                     'prefixes': sum(e['ret'][1] for e in trace if 'raised' not in e)}
                     f.write(json.dumps(r) + '\n')
             runs[name] = os.path.join(d, name + '.jsonl')
         self.assertTrue(cw.compare(runs['ref'], runs['good'])['ok'])
