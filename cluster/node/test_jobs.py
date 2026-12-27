@@ -1970,6 +1970,11 @@ class OneWay(unittest.TestCase):
         for v in ('0', '1'):        # the library on or off for one test run (cluster/node/run.sh)
             lib = J.check(job(settings={'PISOT_TEST_AWS_LIB': v}))
             self.assertEqual(J.job_env({}, 'n1', URI, lib)['PISOT_TEST_AWS_LIB'], v)
+            fl = J.check(job(settings={'PISOT_TEST_FLOWLINE_ENABLED': v}))
+            self.assertEqual(J.job_env({}, 'n1', URI, fl)['PISOT_TEST_FLOWLINE_ENABLED'], v)
+        for v in ('2', 'true', 'yes', '', 1):
+            with self.subTest(bad_flowline_enabled=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={'PISOT_TEST_FLOWLINE_ENABLED': v}))
         for v in ('0', '10', '2.5', '599.999', '600'):     # sharing of long pieces on one node (worker.py share_long_sec)
             with self.subTest(share_long_sec=v):
                 sl = J.check(job(settings={'PISOT_TEST_SHARE_LONG_SEC': v}))

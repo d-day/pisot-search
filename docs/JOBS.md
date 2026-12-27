@@ -198,6 +198,7 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_CHECK_CHUNK_LINES` | searches | lines per chunk, 1 to 100000 |
 | `PISOT_TEST_SPLIT_BIAS_PCT` | searches | range split percentage, 10 to 90 |
 | `PISOT_TEST_INIT_E2_GEO` | searches | `1`: geometric `E2` chunks; `0`: uniform |
+| `PISOT_TEST_FLOWLINE_ENABLED` | searches | `1`: enable Flowline defaults; `0`: off |
 | `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo`: copy each piece outcome to DynamoDB; `0`: off |
 | `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | searches | seconds the end waits for the mirror's writer, 1 to 7200 |
 | `PISOT_TEST_PIECE_MIRROR_WRITERS` | searches | writer threads for the mirror, 1 to 16 |
