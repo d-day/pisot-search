@@ -457,6 +457,13 @@ grep -qx 'PISOT_WALK_ENGINE=fast' "$STUB_ARGS_LOG.env" || fail "missing PISOT_WA
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-badw PISOT_TEST_WALK=bogus | grep -q 'exit=2' || fail "bad PISOT_TEST_WALK must exit 2"
 fresh; run_node PISOT_POST=off PISOT_TEST_WALK=fast | grep -q 'exit=0' || fail "proof run with PISOT_TEST_WALK failed"
 grep -q '^PISOT_WALK_ENGINE=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_WALK must not change proof work"
+# The variable it sets is never taken from node.env or a parent process, in proof work or in a test run.
+for mode in PISOT_POST=off "PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-inh"; do
+  # shellcheck disable=SC2086  # the settings are split on purpose
+  fresh; run_node PISOT_POST=off $mode PISOT_WALK_ENGINE=fast | grep -q 'exit=0' || fail "run with an inherited PISOT_WALK_ENGINE failed"
+  grep -q '^PISOT_WALK_ENGINE=' "$STUB_ARGS_LOG.env" && fail "an inherited PISOT_WALK_ENGINE reached the worker ($mode)"
+  grep -q 'PISOT_WALK_ENGINE=fast was inherited and is dropped' "$TMP/run.log" || fail "dropping PISOT_WALK_ENGINE was not logged"
+done
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-bad PISOT_TEST_FLOWLINE_ENABLED=2 | grep -q 'exit=2' || fail "bad PISOT_TEST_FLOWLINE_ENABLED must exit 2"
 fresh; run_node PISOT_POST=off PISOT_TEST_FLOWLINE_ENABLED=1 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_FLOWLINE_ENABLED failed"
 grep -qE '^PISOT_(FLOWLINE_ENABLED|SHARE_FANOUT|SHARE_LOW_WATER|DECOUPLE_CHECK|INIT_E2_GEO)=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_FLOWLINE_ENABLED must not change proof work"

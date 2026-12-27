@@ -64,6 +64,8 @@ MODE="${PISOT_MODE:-proof}"
 [ -n "$JOBS" ] && MODE=proof
 # Set only below, for a speculative run; never inherited from node.env.
 unset PISOT_TEST_DIR PISOT_TEST_RUN_ID PISOT_TEST_SEARCHER_LABEL PISOT_TEST_VERIFIER_LABEL PISOT_TEST_GIT_SHA
+[ -z "${PISOT_WALK_ENGINE:-}" ] || log "PISOT_WALK_ENGINE=$PISOT_WALK_ENGINE was inherited and is dropped; only PISOT_TEST_WALK sets it, in a test run"
+unset PISOT_WALK_ENGINE
 WORKER=worker.py
 JOB_DONE="$DATA/job_done"
 case "$MODE" in

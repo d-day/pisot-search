@@ -24,9 +24,15 @@ Safety rules:
   * Pull never replaces a local copy that is as far along or further, checks the
     tarball's sha256 and member names, and archives (never deletes) the local
     copy it supersedes, via q_search._archive_split.
-  * Incompatible copies (enum_version / trace_k / mode) are ignored.
+  * Incompatible copies (enum_version / trace_k / mode / Astra walk) are ignored.
+  * A solution or an unresolved direct test (docs/ASTRA_WALK_FAST.md) is never lost with a copy: the
+    metadata lists such survivors, a push carries over the ones already listed there, and a pull adds them
+    to the node's kept evidence (q_search.keep_evidence) even when it does not take the checkpoint.
 """
-import hashlib, io, json, os, shutil, socket, tarfile, time
+import hashlib, io, json, os, shutil, socket, sys, tarfile, time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'muse-resume', 'pipeline'))
+import evidence  # noqa: E402
 
 PREFIX = 'ckpt'
 
@@ -89,16 +95,29 @@ class CheckpointSync:
         fn = getattr(self.qs, 'research_settings', None)
         return fn() if fn else ''
 
+    def _walk(self):
+        """What the walk adds to a check's fingerprint: {} for the reference walk."""
+        ws = getattr(self.qs, 'walk_selection', None)
+        return ws.fingerprint() if ws else {}
+
+    def _saved_evidence(self, key):
+        fn = getattr(self.qs, 'saved_evidence', None)
+        return fn(*key) if fn else []
+
+    def _keep(self, key, rows):
+        if rows:
+            self.qs.keep_evidence(*key, rows)
+
     def _expected_compat(self, key):
         case, _, delta, _ = key
         return (self.qs.ENUM_Q_VERSION, self.trace_k, self.qs._enum_q_mode(case, delta),
-                self._research())
+                self._research(), self._walk())
 
     def _compat_of(self, key, d):
         case, _, delta, _ = key
         return (d.get('enum_version', 1), d.get('trace_k', self.trace_k),
                 d.get('mode') or self.qs._enum_q_mode(case, delta),
-                d.get('research', ''))
+                d.get('research', ''), d.get('walk') or {})
 
     # ---- snapshot / push --------------------------------------------------
     def snapshot(self, key):
@@ -150,10 +169,11 @@ class CheckpointSync:
                     except OSError:
                         continue   # removed by a concurrent finish
         blob = buf.getvalue()
-        enum_version, trace_k, mode, _ = self._compat_of(key, st)
-        # The local split state does not record research switches; it was made
-        # with this node's own (a test run refuses to resume with others).
-        research = self._research()
+        enum_version, trace_k, mode = self._compat_of(key, st)[:3]
+        # The local split state records neither the research switches nor the walk; it was
+        # made with this node's own (a test run refuses to resume with others, and each
+        # survivor row names its walk).
+        research, walk, kept = self._research(), self._walk(), self._saved_evidence(key)
         meta = {'task': task_name(key), 'host': self.host, 'ts': int(time.time()),
                 'complete': bool(st.get('complete')),
                 'nodes_total': int(st.get('nodes_total', 0) or 0),
@@ -162,6 +182,7 @@ class CheckpointSync:
                 'surv_count': int(st.get('surv_count', legacy)),
                 'enum_version': enum_version, 'trace_k': trace_k, 'mode': mode,
                 **({'research': research} if research else {}),
+                **({'walk': walk} if walk else {}), **({'kept': kept} if kept else {}),
                 'sha256': hashlib.sha256(blob).hexdigest(), 'bytes': len(blob)}
         return blob, meta
 
@@ -173,9 +194,15 @@ class CheckpointSync:
             return 'nothing'
         blob, meta = snap
         rm = self.remote_meta(key)
-        if rm and self._compat_of(key, rm) == self._compat_of(key, meta) and \
-                progress(rm) > progress(meta):
-            return 'remote_ahead'
+        if rm:
+            # A further copy made with another walk is not resumed here, but it is not overwritten either.
+            if self._compat_of(key, rm)[:-1] == self._compat_of(key, meta)[:-1] and \
+                    progress(rm) > progress(meta):
+                return 'remote_ahead'
+            if rm.get('kept'):
+                self._keep(key, rm['kept'])
+                rows = evidence.by_q((meta.get('kept') or []) + rm['kept'])
+                meta = dict(meta, kept=[s for _, s in rows.values()])
         # Tarball first, metadata second: a reader that sees new metadata finds
         # the matching tarball; one that races sees a sha mismatch and skips.
         if not self.q.put_blob(self._tar_name(key), blob, 'application/gzip'):
@@ -193,6 +220,7 @@ class CheckpointSync:
         rm = self.remote_meta(key)
         if not rm:
             return 'no_remote'
+        self._keep(key, rm.get('kept'))
         if self._compat_of(key, rm) != self._expected_compat(key):
             return 'incompatible'
         local = self.local_state(key)

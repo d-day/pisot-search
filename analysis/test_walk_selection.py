@@ -44,8 +44,8 @@ OLD_KEYS = {'Q', 'A_coeffs_asc', 'F0', 'LB', 'lll_status', 'lll_method', 'lll_no
 
 
 def run_python(code, *args, **env):
-    """A fresh process, as a worker starts, with PISOT_ASTRA_WALK only if given."""
-    full = {k: v for k, v in os.environ.items() if k != 'PISOT_ASTRA_WALK'}
+    """A fresh process, as a worker starts, with the walk settings only if given."""
+    full = {k: v for k, v in os.environ.items() if k not in ('PISOT_ASTRA_WALK', 'PISOT_WALK_ENGINE')}
     full.update(env)
     return subprocess.run([sys.executable, '-c', code, *args], capture_output=True, text=True, env=full, timeout=300)
 
@@ -59,11 +59,20 @@ class Base(unittest.TestCase):
 
     def forget(self):
         """A process reads the setting once; each test is a new process as far as the module knows."""
-        self.ws._engine = self.ws._identity = None
+        self.ws._selection = self.ws._bound = None
 
     def select(self, engine):
         self.forget()
         p = mock.patch.dict(os.environ, {'PISOT_ASTRA_WALK': engine})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def select_test(self, engine='fast', run='r1'):
+        """As run.sh sets up a test-only search run with PISOT_TEST_WALK. Its walk is the solver's own module,
+        so a test can make that walk misbehave; proof work's private copy cannot be patched."""
+        self.forget()
+        p = mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': engine, 'PISOT_RUN_MODE': 'speculative',
+                                         'PISOT_TEST_RUN_ID': run})
         p.start()
         self.addCleanup(p.stop)
 
@@ -164,7 +173,7 @@ class ExecutingCode(Base):
         cls.pipe = os.path.join(cls.tree, 'muse-resume', 'pipeline')
         cls.astra = os.path.join(cls.tree, 'analysis', 'astra')
         os.makedirs(cls.pipe)
-        for n in ('pisot_solver.py', 'q_search.py', 'recertify.py', 'walk_selection.py'):
+        for n in ('pisot_solver.py', 'q_search.py', 'recertify.py', 'walk_selection.py', 'evidence.py'):
             shutil.copy(os.path.join(PIPE, n), cls.pipe)
 
     def setUp(self):
@@ -284,11 +293,10 @@ class Provenance(Base):
 
     def test_a_fallback_is_counted_for_its_survivor_only(self):
         import verify_fast
-        self.select('fast')
+        self.select_test()
 
         def give_up(*a):
             raise verify_fast._Fallback
-        self.ws.current()                       # checked before the walk is made to fall back
         with mock.patch.object(verify_fast, '_walk', give_up):
             r = recertify._work((*CELL, ROWS[0], 7, 2, 0))
         self.assertEqual((r['status'], r['astra_walk']['fallbacks'], r['astra_walk']['calls']), ('EMPTY', 1, 1))
@@ -296,8 +304,7 @@ class Provenance(Base):
 
     def test_exceptions_are_kept(self):
         import verify_fast
-        self.select('fast')
-        self.ws.current()
+        self.select_test()
 
         def boom(*a, **kw):
             raise ArithmeticError('moment denominator')
@@ -473,7 +480,7 @@ class Unresolved(Base):
                 self.assertEqual((rc, r['status'], r['method']), (1, 'BUDGET_EXCEEDED', self.ws.UNRESOLVED))
                 self.assertEqual(r['withheld'], {'status': 'EMPTY', 'method': 'astra_candidates'})
                 import watch_status
-                self.assertEqual(watch_status.recert_resolved([out]), {})
+                self.assertEqual(set(watch_status.recert_resolved([out]).values()), {'UNRESOLVED'})
 
     def test_a_flag_in_earlier_recheck_evidence_holds_too(self):
         key = recertify.surv_key('A', 12, 1, 2, Q_CAND)
@@ -494,15 +501,15 @@ class Unresolved(Base):
         empty, found = dict(cell, status='EMPTY', method='lll'), dict(cell, status='FOUND', method='lll')
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
-        for n, (rows, want) in enumerate((([empty], 'EMPTY'), ([flag, empty], None), ([empty, flag], None),
+        for n, (rows, want) in enumerate((([empty], 'EMPTY'), ([flag, empty], 'UNRESOLVED'), ([empty, flag], 'UNRESOLVED'),
                                           ([flag, found, empty], 'FOUND'), ([found, flag], 'FOUND'))):
             paths = [os.path.join(d, f'{n}-{i}.jsonl') for i in range(len(rows) + 1)]
             for p, some in zip(paths, [rows] + [[r] for r in rows]):
                 with open(p, 'w') as f:
                     f.writelines(json.dumps(r) + '\n' for r in some)
             for files in (paths[:1], paths[1:]):        # in one file, or one file each
-                self.assertEqual(watch_status.recert_resolved(files), {cell['key']: want} if want else {}, rows)
-            self.assertEqual(certify_rows.load_recert(rows), {cell['key']: want or 'UNRESOLVED'})
+                self.assertEqual(watch_status.recert_resolved(files), {cell['key']: want}, rows)
+            self.assertEqual(certify_rows.load_recert(rows), {cell['key']: want})
 
     def test_a_row_is_not_certified_over_it(self):
         import certify_rows
@@ -535,7 +542,9 @@ class Unresolved(Base):
 
 class Fingerprint(Base):
     def test_python_is_the_old_formula_and_fast_adds_the_walk(self):
-        """The dict and code id below are written out from q_search.py as it was before the setting (af383e7)."""
+        """The dict and code id below are written out from q_search.py as it was before the setting (af383e7).
+        So the FORMULA is the old one. The value is not: the code id covers the bytes of q_search.py and
+        pisot_solver.py, so any edit to them starts saved checks again (next test)."""
         import hashlib
         h = hashlib.sha256()
         for name in ('enum_q', 'q_search.py', 'pisot_solver.py'):
@@ -555,6 +564,18 @@ class Fingerprint(Base):
         self.assertEqual(new, old)
         self.assertEqual((walk['engine'], walk['cap'], walk['verify.py'][:12], walk['verify_fast.py'][:12]),
                          ('fast', 2000, *SOURCE.values()))
+
+    def test_progress_saved_by_other_code_is_started_again(self):
+        """The header main's c2f0441 wrote for these settings: same formula, other code id. It is not resumed."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, 'p.jsonl')
+        now = q_search._check_settings(2)
+        main = {'code': '42c2211bc6bcee89', 'trace_k': 2, 'research': '', 'inline_lll': True, 'lll_nodes': 1000000}
+        self.assertEqual((list(now), {**now, 'code': 0}), (list(main), {**main, 'code': 0}))
+        q_search.filter_lines_resumable(*CELL, LINES, path, main)
+        self.assertEqual(q_search.filter_lines_resumable(*CELL, LINES, path, main)[3], 3)
+        self.assertEqual(q_search.filter_lines_resumable(*CELL, LINES, path, now)[3], 0)
 
     def test_progress_of_the_other_walk_is_not_resumed(self):
         d = tempfile.mkdtemp()
@@ -586,7 +607,7 @@ class Fingerprint(Base):
         with open(saved[-1][0], 'w') as f:
             f.write(saved[-1][1])
         self.assertEqual(run(), 0)              # not continued: it was made with the other walk
-        self.assertEqual(json.loads(saved[-1][1])['walk']['engine'], 'fast')
+        self.assertEqual(json.loads(saved[-1][1])['walk']['astra_walk']['engine'], 'fast')
         with open(saved[-1][0], 'w') as f:
             f.write(saved[-1][1])
         self.assertEqual(run(), 2)
@@ -624,27 +645,48 @@ class DefaultUnchanged(Base):
         self.assertEqual(r.stdout.strip(), 'False False', r.stderr)
 
 
-class TestWalkAndProofWalk(unittest.TestCase):
-    """main's test-only PISOT_WALK_ENGINE and this branch's PISOT_ASTRA_WALK, as q_search.walk_for_check sees them."""
+class TestWalkAndProofWalk(Base):
+    """main's test-only PISOT_WALK_ENGINE and PISOT_ASTRA_WALK are one Selection (walk_selection.selection)."""
 
     def test_each_alone_and_neither(self):
-        with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': ''}):
-            self.assertEqual(q_search.walk_for_check('python'), 'python')
-            self.assertEqual(q_search.walk_for_check('fast'), 'fast')
-        with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': 'fast'}):
-            self.assertEqual(q_search.walk_for_check('python'), 'fast')
+        self.assertEqual(self.ws.selection(), ('python', 'proof', ''))
+        self.select('fast')
+        self.assertEqual(self.ws.selection(), ('fast', 'proof', ''))
+        self.select('')
+        self.select_test()
+        self.assertEqual(self.ws.selection(), ('fast', 'test', 'r1'))
 
     def test_both_at_once_stops(self):
-        import walk_selection
-        with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': 'fast'}):
-            with self.assertRaises(walk_selection.WalkSelectionError):
-                q_search.walk_for_check('fast')
+        self.select('fast')
+        self.select_test()
+        with self.assertRaises(self.ws.WalkSelectionError):
+            q_search.filter_lines(*CELL, LINES[:1])
 
     def test_test_setting_keeps_main_fingerprint_key_and_adds_no_proof_entry(self):
-        with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': 'fast'}):
-            fp = q_search._check_settings(2)
+        self.select_test()
+        fp = q_search._check_settings(2)
         self.assertEqual(fp['walk_engine'], 'fast')
         self.assertNotIn('astra_walk', fp)
+
+    def test_a_test_rows_record_says_so_and_no_proof_reader_takes_it(self):
+        import evidence
+        self.select_test()
+        for row in (q_search.filter_lines(*CELL, LINES[:1])[0][0], self.run_case()[0]):
+            w = row['astra_walk']
+            self.assertEqual((w['scope'], w['engine'], w['source'], row['lll_status']), ('test', 'fast', SOURCE, 'EMPTY'))
+            self.assertEqual(evidence.proof_decision(row), 'UNRESOLVED')
+
+    def test_the_hold_applies_in_a_test_run_and_the_row_explains_it(self):
+        """main's test path said EMPTY here. A comparison with an older run can differ in this one way."""
+        self.select_test()
+        no = mock.patch.object(pisot_solver, 'decide_astra_candidates', lambda c, d, undecided=None: (
+            undecided.append({'roots_outside': 1}), (None, []))[1])
+        lll = mock.patch.object(pisot_solver, '_lll_certify', lambda *a, **k: dict(Unresolved.LLL_EMPTY))
+        with no, lll:
+            r = recertify._work(('A', 12, 1, 2, Q_CAND, 7, 2, 0))
+        self.assertEqual((r['status'], r['method'], r['astra_walk']['scope']),
+                         ('BUDGET_EXCEEDED', self.ws.UNRESOLVED, 'test'))
+        self.assertEqual(r['astra_walk']['withheld'], {'status': 'EMPTY', 'method': 'lll'})
 
 
 if __name__ == '__main__':

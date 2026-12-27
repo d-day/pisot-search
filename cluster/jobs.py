@@ -583,7 +583,7 @@ def queue_of(jobs_uri, job):
 # an earlier use of the node reaches the job.
 REPLACED = ('PISOT_MODE', 'PISOT_RUN_MODE', 'PISOT_SPECULATIVE_RUN_ID', 'PISOT_T_MIN', 'PISOT_T_MAX',
             'PISOT_CAPS_MODE', 'PISOT_SUB_TIMEOUT', 'PISOT_SHARD', 'PISOT_HOLD', 'PISOT_JOBS',
-            'PISOT_ONLY_CELLS')
+            'PISOT_ONLY_CELLS', 'PISOT_WALK_ENGINE')
 
 
 def child_env(env, node, job_id):

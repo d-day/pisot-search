@@ -102,6 +102,9 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
         self.assertNotIn('PISOT_ASTRA_WALK', J.job_env({}, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q))))
+        # What run.sh sets from PISOT_TEST_WALK is never handed on from the node's own environment.
+        for j in (job(proof=True, queue=PROOF_Q), job()):
+            self.assertNotIn('PISOT_WALK_ENGINE', J.job_env({'PISOT_WALK_ENGINE': 'fast'}, 'n1', URI, J.check(j)))
 
     def test_environment_comes_from_the_job_alone(self):
         left_over = {'PISOT_MODE': 'speculative', 'PISOT_SPECULATIVE_RUN_ID': 'old', 'PISOT_T_MIN': '3',
