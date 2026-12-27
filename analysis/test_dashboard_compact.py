@@ -124,7 +124,7 @@ def test_cards_and_bar():
         assert gone not in b['html'], (gone, b['html'])
     assert b['title'].startswith('Orchestrator orch-a1 (VM.Standard.A1.Flex 2c/12GB) · watchdog running · last check 30s ago\n'), b['title']
     assert 'aws-east1 (aws): stopped · parked: stopped by stop.sh' in b['title'], b['title']
-    assert late['orch']['cls'] == ['stale'] and 'old</span>' in late['orch']['html']
+    assert late['orch']['cls'] == ['stale'] and 'silent ' in late['orch']['html'], late['orch']
     assert alert['orch']['cls'] == ['alert'] and '1 alert' in alert['orch']['html']
     print('[ok] cards: short counts with exact titles; ORA column and work; orchestrator bar '
           'live / stale / alert / not set up')
