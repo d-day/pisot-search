@@ -9,9 +9,7 @@ Current documents are mapped in `docs/INDEX.md`.
 Fleet plans and snapshots that no longer describe the live system.
 
 - `docs/DASHBOARD_SPEED_PLAN.md` — brief, baseline 2026-12-21
-- `docs/CONTROL_SUMMARY.md` — snapshot, 2026-12-20
 - `docs/GRANULAR_WORK_DESIGN.md` — design, shipped differently
-- `docs/NIMBLE_FLEET_CLEANUP.md` — cleanup proposal, partly done
 
 ## Search and reviews
 

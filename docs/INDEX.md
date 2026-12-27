@@ -56,6 +56,8 @@ Reviews under `docs/reviews/` check individual cuts.
 These documents explain how nodes claim work and report progress.
 Generated files are marked; never hand-edit them.
 
+- `docs/CONTROL_SUMMARY.md` — operating procedures; carries a 2026-12-20 snapshot note
+- `docs/NIMBLE_FLEET_CLEANUP.md` — fleet direction: granular sharing, fast git updates, `PISOT_MODE` switching
 - `docs/JOBS.md` — job types and claiming
 - `docs/FLEET.md` — generated fleet state
 - `docs/ORCHESTRATOR.md` — orchestrator behaviour
