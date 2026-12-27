@@ -11,8 +11,7 @@ Nothing here counts toward the proof.
 
 A row ends when its slowest cell ends, and the slow part of a cell is not the part sharing can split.
 The search itself (`enum_q`) is cheap to split.
-The tail is the Python survivor check that runs after it.\
-That check is mostly the short Astra walk (`analysis/astra/verify.py`), which no piece split reaches.
+The tail is the Python survivor check that runs after it, and that check is mostly the short Astra walk (`analysis/astra/verify.py`), which no piece split reaches.
 
 - **Tail is the walk, not the search.** In the three pieces that ended the `sharelong-*` runs (526, 256 and 209 s), only 61 to 77 s was `enum_q`.
 - **`lll_sec` is mislabelled.** It times the whole `certify_Q_simplex` call, which runs the walk first, so "442 s of LLL" was mostly the walk.
@@ -21,6 +20,7 @@ That check is mostly the short Astra walk (`analysis/astra/verify.py`), which no
 
 ## What was tried
 
+This lists the sharing features we built, so nobody rebuilds them.
 Each item below was built, run on real nodes, and found not to shorten wall time.
 
 - **Cell sharing between nodes** (claim windows, work taking). `share-t12-1` was the baseline.
@@ -31,6 +31,7 @@ Each item below was built, run on real nodes, and found not to shorten wall time
 
 ## What was measured
 
+This section gives the wall times of the real runs, so the claim above can be checked.
 All runs below got answers matching the committed ledger.
 Raw results are in WSL under `~/pisot-test-runs/<job>/<node>`.
 Each run cost cents.
@@ -52,13 +53,13 @@ Each run cost cents.
 
 | Job | Setup | Wall |
 |---|---|---|
-| `pq-steal-1` | 2 nodes, second joined 2.5 min late | 11m39s |
+| `pq-steal-1` | 2 nodes, late join | 11m39s |
 | `pq-count-1` | 1 node, with counters | 13m54s |
 | `pq-share-1` | 4 nodes, split after 2 s | 776 s |
-| `sharelong-*` | off or on, 4 runs | 8:42 to 8:49 |
+| `sharelong-*` | 4 runs, on or off | 8:42 to 8:49 |
 | `win-5` | claim window 5, 2 nodes | 9:59 |
 | `win-1b` | claim window 1, 2 nodes | 9:52 |
-| `win-5-pq` | window 5, piece queue, 1 node | 10:34 |
+| `win-5-pq` | window 5, queue, 1 node | 10:34 |
 
 - **`pq-share-1`.** Busy core-seconds rose 49% (11,652 against 7,816) for the same search nodes, and one 244 s piece still ended the run.
 - **`sharelong-*`.** Sharing fired but never touched the three pieces that end the run.
@@ -75,6 +76,7 @@ Each run cost cents.
 
 ## What this does not show
 
+This lists the gaps in the evidence, so the dead end is not stated more strongly than the runs support.
 - **Single runs.** Every row above is one run, with no repeats.
 - **Mixed code.** `win-5-pq` ran newer code than `win-5`, and the fan-out fix may not have been in it.
 - **No fan-out result.** The `pq-fan-1` run (fan-out on, one node) is not recorded here, so the fan-out fix is unmeasured.
@@ -84,6 +86,7 @@ Each run cost cents.
 
 ## What is still unreviewed
 
+No independent mathematician has cleared the piece queue for the proof.
 A `math-fable` review of the piece queue found two conditions that are not closed, so no piece-queue row may count toward the proof.
 
 - **B0 from A1's Q lines.** It cannot lose a candidate if A1 ran in mode `A1B0` and was assembled completely.
@@ -95,6 +98,7 @@ A `math-fable` review of the piece queue found two conditions that are not close
 
 ## What to do instead
 
+This points at the levers the measurements leave.
 - **Speed up the Astra walk.** It is the largest measured cost and the tail of every `t=12` B cell.
   Any change there is on the `VERIFIERS` list, so it needs `math-fable` or ASTRA review.
 - **Start with a profile.** Per-function walk time on a fixed sample, then output identical on every row.
@@ -102,12 +106,14 @@ A `math-fable` review of the piece queue found two conditions that are not close
 
 ## Rule for agents
 
+This stops the same proposal being made again.
 Do not propose more nodes, a smaller claim window, an earlier split or a new work-sharing layer to shorten a row.
 Propose it only if a profile shows a cell tail that is `enum_q`, not the survivor check.
 Any run of this code still needs a proposal first ([TEST_RUNS.md](TEST_RUNS.md)).
 
 ## Reproduce
 
+This is how to repeat the measurements.
 - **Piece queue.** `cluster/ops/job.py start <id> --t 12 --cells B12.1.4 --set PISOT_TEST_PIECE_QUEUE=dynamo`, one node at a time.
 - **Compare.** Wall is the first `run_start` to the last `run_end` in each node's `shadow_ledger.jsonl`.
 - **Walk profile.** `PISOT_TEST_PROFILE=1` on the easy sample `analysis/survivor_budgets/easy_sample_2026-12-26.jsonl`.
