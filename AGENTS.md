@@ -80,8 +80,8 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Development environment
 
-- READ-ENV: Before running commands on the Windows/WSL laptop or cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md).
-- ADD-TRAPS: When you hit a new environment problem and work around it, add it to `docs/DEV_ENVIRONMENT.md` in symptom / cause / fix form.
+- READ-ENV: Before running commands on cloud nodes or changing the test setup, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md). Traps of the operator's own computer (shells, WSL, installs) live in the operator's private notes, not in this repository.
+- ADD-TRAPS: When you hit a new problem with git, cloud nodes, agent tooling or tests and work around it, add it to `docs/DEV_ENVIRONMENT.md` in symptom / cause / fix form. Put problems that belong only to the operator's computer in their private notes instead.
 - HEAVY-COMPUTE: Keep heavy compute on the nodes, not on the laptop.
 
 ## Reporting results
