@@ -600,6 +600,31 @@ Nothing is lost: an unfinished cell is undecided, never counted as done.
 - **Reaching a node:** it needs the code from this change (a node update) and the line in `node.env`.\
   `cluster/ops/set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=35` writes the line and restarts the node's service; it warns when the node's code is too old to read it.
 
+### Switching on the held-cells settings
+
+One rollout turns on the node wait and the orchestrator alert together.\
+Merging this page changes nothing on a node or on the orchestrator.
+
+| Setting | Where | Value |
+|---|---|---|
+| `PISOT_JOBS_STAY_FOR_HELD_MIN` | `node.env` of each job node | `35` |
+| `ORCH_ALERT_UNSTAFFED_MIN` | `orchestrator.env` | `10` |
+| `ORCH_JOBS_URI` | `orchestrator.env` | the job list's address |
+
+1. **Code:** `cluster/ops/update.sh <cluster>` on each job node, so it has the held-cells code.\
+   A stopped node updates at its next start.
+2. **Node line:** `cluster/ops/set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=35` (the script, `cluster/ops/README.md`).\
+   Add the same line to the private `clusters/<cluster>.env`, or a redeploy drops it.
+3. **Orchestrator lines:** add `ORCH_ALERT_UNSTAFFED_MIN=10` to `~/.config/pisot/orchestrator.env` on the orchestrator.\
+   `ORCH_JOBS_URI` is already there while `status_jobs.json` is being published; add it if not, and `NTFY_TOPIC` must be set for a phone alert.
+4. **Restart:** `sudo systemctl restart pisot-orchestrator`; its start-up pulls the newest code.
+
+- **Approval:** each update, each `set_env.sh` run and the orchestrator restart is a `CLOUD-DEPLOY` go, asked per machine.
+- **Cost:** only after a held exit, at most the node's hourly price for 35 minutes: from about $0.08 (`oci-s3-ad1`) to about $0.37 (`aws-east1`).
+- **Proof of it working:** none yet.\
+  The tests cover both, but no real held exit has run, so the first one is the real test.
+- **Undo:** `set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=0`, and delete the orchestrator line.
+
 ## What keeps tests out of the proof
 
 Test work is kept apart from real results in several ways.
