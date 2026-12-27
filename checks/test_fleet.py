@@ -142,6 +142,13 @@ class Disks(unittest.TestCase):
     def frozen(self, f):
         return f['disks']['frozen']
 
+    def padded(self, f, n=4):
+        # The tests below edit disks by position; the real file may list fewer, so add made-up ones.
+        disks = self.frozen(f)
+        while len(disks) < n:
+            disks.append(dict(disks[0], alias=f'made-up-disk-{len(disks)}'))
+        return disks
+
     def test_disk_outside_its_limits(self):
         err, _ = broken(lambda f: node(f, 'aws-east1').update(disk_gb=4))
         self.assertTrue(any('aws-east1' in e and 'below' in e for e in err), err)
@@ -166,6 +173,7 @@ class Disks(unittest.TestCase):
 
     def test_frozen_disk_fields_are_required(self):
         def go(f):
+            self.padded(f)
             del self.frozen(f)[0]['keep_until']
             self.frozen(f)[1]['source_node'] = 'no-such-node'
             self.frozen(f)[2]['size_gb'] = 0
@@ -176,6 +184,7 @@ class Disks(unittest.TestCase):
 
     def test_stored_data_and_rates_are_checked(self):
         def go(f):
+            self.padded(f)
             self.frozen(f)[0]['stored_gb'] = 999            # more than the disk's size
             self.frozen(f)[1]['stored_gb'] = -1             # not positive
             del self.frozen(f)[2]['stored_on']              # no day it was read
