@@ -121,7 +121,8 @@ It replaces the 2 to 3 times guess with a measured number, and it decides whethe
   Whether `B14.1.5` is among the longest `t = 14` cells is not established.
 - **Candidates:** the cell left `1,782,510` candidates after the search, and `76` of them were undecided (`BUDGET_EXCEEDED`) at the inline budget of 1M nodes.
   The node's own recheck was cut short after 9 of the 76, all ruled out.
-  A follow-up test job, `recheck76-b14-1`, rechecked all 76 with the 20M budget: all 76 are `EMPTY`, none `FOUND`, none open, at most `3.8M` nodes each.
+- **Recheck:** the follow-up test job `recheck76-b14-1` rechecked all 76 with the 20M budget.
+  All 76 are `EMPTY`, none `FOUND`, none open, at most `3.8M` nodes each.
   These are test-job answers; they count toward the proof only once imported with a reviewed PR.
 - **Data:** the run folder was copied from `s3://pisot-search-status-773643949985/queue/test-runs/e1prof-b14-1/results` and is `715 MB`.
 
