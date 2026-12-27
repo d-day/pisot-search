@@ -31,7 +31,7 @@ At the `t = 13` rate of about 134,000 nodes per second per core, that is roughly
 - **Not included:** the survivor verification time, and the `t = 15` certificate search.
 
 One number would settle the open part: the `enum_q` node count per `E_1` slice.\
-It is not in the repository.
+It is now measured for one cell (`B14.1.5`, Step 1 below), and not yet for the rest.
 
 ## Independence and claim levels
 
@@ -97,10 +97,32 @@ It replaces the 2 to 3 times guess with a measured number, and it decides whethe
 - **Correction (2026-12-27):** the planning review for this step found that `E_1 = 97` and `98` are not the peak.
   The `t = 13` analogue (`E_1 = 89` and `90`) took only 0.12% of the nodes.
   For `B1` `L = 5` at `t = 14` the `certify2.py` survivors keep `A_1 = 22..28`, which is `E_1 = 112..118`, so slices 97 and 98 lie outside that window.
-- **Test run:** `e1prof-b14-1` (cell `B14.1.5`, one already-up node, `$10` cap per node) is queued behind another test.
-  It counts nodes per `E_1` using the ledger change in PR #501.
-  The expected time is 6 to 18 hours, and it is not a proof run.
-- **Needs:** its result, which goes into this step and into `analysis/bench_history.py` in a follow-up PR.
+- **Result (2026-12-27):** the test run `e1prof-b14-1` finished (cell `B14.1.5`, one `c7i.8xlarge` node, not a proof run).
+  Wall time was 14 h 29 min, `173.4B` nodes, `1,617,927` core-seconds (about 449 core-hours), `$5.80`, none of the 39,677 pieces timed out.
+  The ledger events carry the `E_1` prefix from PR #501.
+  The benchmark line is in PR #577.
+
+| `E_1` range | `A_1` | Share |
+|---|---|---|
+| `119..122` | `18..21` | 5.3% |
+| `112..118` | `22..28` | 70.3% |
+| `94..111` | `29..46` | 24.4% |
+
+- **Peak:** `E_1 = 116` (`A_1 = 24`) holds 12.0%.
+  Slices `97` and `98` hold 0.02% and 0.04%, so they are not the peak.
+- **Spread:** the effort is not in a few slices.
+  Fifteen slices (`E_1 = 105..119`) hold 1% or more each.
+- **Inside the window:** the `certify2.py` survivors keep `A_1 = 22..28`, and those slices hold 70.3% of the nodes.
+  So the node peak is inside the window, as the Step 3 caveat guessed.
+- **Consequence for Step 3:** on this cell, skipping every `E_1` outside the window would remove at most 29.7% of the nodes, a factor of about 1.4.
+  The "5 times" ceiling below does not hold for this cell.
+  Other cells are not measured.
+- **Not measured:** other cells and other `L`.
+  Whether `B14.1.5` is among the longest `t = 14` cells is not established.
+- **Candidates:** the cell left `1,782,510` candidates after the search, and `76` of them stayed undecided (`BUDGET_EXCEEDED`) after a 20M-node recheck.
+  The cell is therefore not certified.
+  See `docs/SURVIVOR_BUDGETS.md`.
+- **Data:** the run folder was copied from `s3://pisot-search-status-773643949985/queue/test-runs/e1prof-b14-1/results` and is `715 MB`.
 
 ### Step 2: use the whole-cell closures
 
@@ -224,7 +246,7 @@ It changes nothing about the proof, and its result decides how the rest is stage
 
 This section lists what the audit did not read or measure, so that nobody treats a gap as a pass.
 
-- **Per-`E_1` node profile:** not in the repository.
+- **Per-`E_1` node profile:** measured for `B14.1.5` only; see Step 1.
 - **`t = 15` `L = 2..6` surviving lists:** the stage 1b results are on the nodes, not in the repository.
 - **`certify2.py`:** `children`, `qlabels` and the leaf mode.
 - **`bb_walk.c`:** only the header comment was read.
