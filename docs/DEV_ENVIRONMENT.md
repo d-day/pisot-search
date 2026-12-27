@@ -281,6 +281,14 @@ These are problems met when working on the cloud machines.
 - Run from WSL for writes (`start.sh`, `stop.sh`, `job.py start`) or `--live`; the tools look in `PISOT_CLUSTERS_DIR`, `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main`.
 - A node's job report in the job list is as old as its last run, so a stopped node's report is hours old by design; use state from the feed (which includes the `#442` Oracle guest-off fix).
 
+**Symptom:** in `~/pisot-ops-main`, `git fetch origin` prints nothing, `origin/main` is days old, and `git rev-list HEAD..origin/main` says `0` while `main` has moved on.\
+**Cause:** the clone's fetch setting tracks only `node-agent` (`git config --get-all remote.origin.fetch`), so `origin/main` is never updated; it also sits on a detached `HEAD`, and `git checkout --detach origin/main` there moves it backwards.\
+**Do this:**
+
+- Run `git fetch origin main`, check `git merge-base --is-ancestor HEAD FETCH_HEAD` (a fast-forward), then `git checkout --detach FETCH_HEAD`.
+- Note the old commit first (`git rev-parse --short HEAD`), so you can go back with `git checkout --detach <that commit>`.
+- The gitignored `cluster/ops/clusters/*.env` files stay in place across these moves.
+
 **Symptom:** an Oracle node shows `running` in `job.py fleet`, the orchestrator feed and `start.sh` ("already running"), but never claims a job, `ssh` times out on port 22 and its report in the job list is hours old.\
 **Cause:** the node powered itself off after running out of work. Oracle leaves the instance `RUNNING` (and bills it); AWS and Google show stopped.\
 **Do this:**
@@ -288,6 +296,11 @@ These are problems met when working on the cloud machines.
 - Look for the node's parked marker: `s3://<status bucket>/parked/<node>.json` with `"by":"node"`, and a status feed whose `updated_ts` is not newer.
 - `start.sh <node>` now handles it (stops the instance, then starts it); `stop.sh <node>` ends the billing.
 - A node that is `running` but silent in the job list for over 15 minutes is called out by `job.py fleet` for any provider.
+- **No marker either (seen on `oci-e3-ad2`, 2026-12-27).**\
+  The node had powered off cleanly after its grace period, but `start.sh` still said "already running", because `guest_parked_off` found no `"by":"node"` marker.\
+  `start.sh` now also stops-then-starts when the node's own status feed is over 15 minutes old (`PISOT_GUEST_SILENT_SEC`) and SSH fails 12 probes in a row (`PISOT_SILENT_SSH_TRIES`), in `guest_silent_off` in `cluster/ops/lib.sh`.\
+  An unreadable feed counts as not silent.\
+  It is not yet known why the marker was missing: the write in `park_self` is best effort and leaves no trace when it fails.
 
 ## Node lifecycle traps (from the operations history)
 

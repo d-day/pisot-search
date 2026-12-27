@@ -208,7 +208,7 @@ class RedoErrorsFollowsTheEngine(unittest.TestCase):
                     g.write(text)
             if binary:
                 b = fake_binary(rs, 'echo "linear program: ok"\n')
-                with open(b, 'rb') as g:                      # the pin that deploy.sh writes next to the binary
+                with open(b, 'rb') as g:                      # the pin file next to the binary
                     pin = hashlib.sha256(g.read()).hexdigest()
                 with open(b + '.sha256', 'w') as g:
                     g.write(pin + '\n')

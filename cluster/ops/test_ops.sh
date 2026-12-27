@@ -6,7 +6,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/ops/clusters" "$T/bin" "$T/home"
-cp "$HERE"/*.sh "$T/ops/"; cp "$HERE/../run_about.py" "$T/"; mkdir -p "$T/cluster"; ln -s "$T/ops" "$T/cluster/ops" 2>/dev/null
+cp "$HERE"/*.sh "$T/ops/"; cp "$HERE/../run_about.py" "$T/"; mkdir -p "$T/node"; cp "$HERE/../node/snapshot_mount.py" "$HERE/../node/install_snapshot_mount.sh" "$T/node/"; mkdir -p "$T/cluster"; ln -s "$T/ops" "$T/cluster/ops" 2>/dev/null
 LOG="$T/calls.log"; : > "$LOG"; echo none > "$T/state"
 DATA_SUM="$(printf data | sha256sum | awk '{print $1}')"
 
@@ -22,8 +22,11 @@ case "\$*" in
   *"s3 cp s3://"*"/queue/up/"*) cat "$T/up_body" 2>/dev/null || exit 1 ;;
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
+  *"describe-volumes"*) [ -f "$T/vol_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the DescribeVolumes operation" >&2; exit 254; }
+     cat "$T/vol_body" 2>/dev/null || echo 0 ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
-  *"start-instances"*) [ -f "$T/rm_done" ] || echo overlap > "$T/start_before_rm_done"
+  *"start-instances"*) [ -f "$T/start_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the StartInstances operation" >&2; exit 254; }
+     [ -f "$T/rm_done" ] || echo overlap > "$T/start_before_rm_done"
      n=\$(cat "$T/spot_fails" 2>/dev/null || echo 0)
      if [ "\$n" -gt 0 ]; then echo \$((n-1)) > "$T/spot_fails"
        echo "An error occurred (IncorrectSpotRequestState) when calling the StartInstances operation" >&2; exit 254; fi
@@ -71,6 +74,7 @@ STUB
 cat > "$T/bin/ssh" <<STUB
 #!/bin/bash
 cmd="\${@: -1}"; echo "ssh \$*" >> "$LOG"
+[ -f "$T/ssh_down" ] && exit 255   # a guest that does not answer
 # Scripts sent on stdin (test.sh on a cloud node): keep them, answer from files.
 if [ "\$cmd" = "sudo bash -s" ]; then
   in="\$(cat)"; echo "\$in" >> "$T/remote.log"
@@ -231,6 +235,31 @@ check "update --force passes --force"           logged 'update.sh --force'
 reset; ops stop.sh t-aws --now >/dev/null
 check "stop --now skips the patient drain"      not_logged 'USR1'
 check "stop --now still stops the service"      logged 'systemctl stop pisot-node'
+
+# --- snapshot_mount_setup.sh: off by default; sends the helper from this checkout and runs it as root on a running node ---
+reset; out="$(ops snapshot_mount_setup.sh t-aws --yes)"
+check "mount setup refuses a stopped node"       grep -q 'must be running' <<<"$out"
+check "...and runs nothing on it"                not_logged 'sudo bash -s'
+ops start.sh t-aws >/dev/null
+: > "$T/remote.log"; reset; out="$(ops snapshot_mount_setup.sh t-aws --check)"
+check "mount setup --check only checks"          grep -q 'install_snapshot_mount.sh" --check' "$T/remote.log"
+check "...and sends the checkout's helper"       grep -q 'base64 -d > "$d/snapshot_mount.py"' "$T/remote.log"
+check "...never running anything from /opt/pisot" not grep -q '/opt/pisot' "$T/remote.log"
+: > "$T/remote.log"; reset; ops snapshot_mount_setup.sh t-aws --yes >/dev/null
+check "mount setup installs as root on the node" grep -q 'install_snapshot_mount.sh" $' "$T/remote.log"
+check "...from a root-owned temporary folder"    grep -q 'mktemp -d' "$T/remote.log"
+: > "$T/remote.log"; reset; ops snapshot_mount_setup.sh t-aws --remove >/dev/null
+check "mount setup --remove takes it away"       grep -q 'install_snapshot_mount.sh" --remove' "$T/remote.log"
+: > "$T/remote.log"; reset; out="$(ops snapshot_mount_setup.sh t-aws --dry-run)"
+check "mount setup --dry-run touches no node"    not_logged 'sudo bash -s'
+check "...and says what it would send"           grep -q 'dry-run.*sha256' <<<"$out"
+reset; out="$(ops snapshot_mount_setup.sh t-aws --check --remove)"
+check "mount setup refuses --check with --remove" grep -q 'not both' <<<"$out"
+check "...and runs nothing"                      not_logged 'sudo bash -s'
+reset; out="$(ops snapshot_mount_setup.sh t-aws)"
+check "mount setup asks before it installs"      grep -q 'confirmation needed' <<<"$out"
+check "...and installs nothing without it"       not_logged 'sudo bash -s'
+echo stopped > "$T/state"
 
 # --- the grace period: a node that ran out of work stays up so its data can be collected ---
 echo running > "$T/state"; echo 125 > "$T/in_grace"; reset; out="$(ops stop.sh t-aws)"
@@ -641,6 +670,34 @@ check "oci stop of it says why"                                  grep -q 'powere
 rm -f "$T/marker_body" "$T/feed_body"; echo running > "$T/state"; reset
 out="$(ops start.sh t-ocig)"
 check "oci start of a really running node changes nothing"       not_logged 'action'
+
+# --- Oracle: RUNNING, no parked marker, but the node is silent and SSH is dead (guest_silent_off) ---
+rm -f "$T/marker_body"; feed $((NOW-3600)); touch "$T/ssh_down"; echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig --no-wait)"   # --no-wait: the stubbed ssh stays down, so there is no node to wait for
+check "silent: no marker, stale feed, no ssh: stops it first"    logged 'action STOP'
+check "silent: ...then starts it"                                logged 'action START'
+check "silent: ...and says why"                                  grep -q 'has not reported for 60 min and SSH does not answer' <<<"$out"
+check "silent: does not call it already running"                 not grep -q 'already running' <<<"$out"
+check "silent: stops before it starts"                           bash -c "[ \$(grep -n 'action STOP' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n 'action START' '$LOG' | head -1 | cut -d: -f1) ]"
+check "silent: probed ssh more than once before deciding"        bash -c "[ \$(grep -c '^ssh ' '$LOG') -ge 12 ]"
+rm -f "$T/ssh_down"; feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "silent feed but ssh answers: changes nothing"             not_logged 'action'
+check "silent feed but ssh answers: reads already running"       grep -q 'already running' <<<"$out"
+touch "$T/ssh_down"; feed $((NOW-100)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "fresh feed, ssh not answering: changes nothing"           not_logged 'action'
+check "fresh feed: does not even probe ssh"                      not_logged '^ssh '
+rm -f "$T/feed_body"; echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "unreadable feed, ssh dead: changes nothing"               not_logged 'action'
+feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig --dry-run)"
+check "dry run never probes or stops"                            bash -c "! grep -q 'action' '$LOG' && ! grep -q '^ssh ' '$LOG'"
+feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(PISOT_GUEST_SILENT_SEC=7200 ops start.sh t-ocig)"
+check "feed younger than PISOT_GUEST_SILENT_SEC: changes nothing" not_logged 'action'
+rm -f "$T/ssh_down" "$T/feed_body"; echo none > "$T/state"
 echo none > "$T/state"
 { cat "$T/ops/clusters/t-oci.env"; echo OCI_PREEMPTIBLE=1; } > "$T/ops/clusters/t-ocip.env"
 out="$(ops deploy.sh t-ocip --yes --dry-run)"
@@ -700,6 +757,47 @@ echo stopped > "$T/state"; echo 1000 > "$T/spot_fails"; reset
 spot_start '' >/dev/null; rc=$?
 check "spot retry gives up after 5 minutes"         bash -c "[ \$(grep -c '^sleep 5\$' '$LOG') -eq 60 ] && [ \$(grep -c 'start-instances' '$LOG') -eq 61 ]"
 rm -f "$T/spot_fails"
+
+# --- restart guard: no start while a snapshot-inspection volume is attached (lib.sh snapshot_volume_guard) ---
+echo stopped > "$T/state"; echo 2 > "$T/vol_body"; reset
+out="$(spot_start '')"; rc=$?
+check "guard: node_start is refused with code 3"    bash -c "[ $rc = 3 ]"
+check "guard: nothing is started"                   not_logged 'start-instances'
+check "guard: it says how many and what to do"      bash -c "echo '$out' | grep -q '2 snapshot-inspection volume(s) still attached' && echo '$out' | grep -q 'snapshot_volume.py status'"
+check "guard: asks AWS for the tag on this node"    bash -c "grep -q 'describe-volumes.*Name=tag-key,Values=pisot-snapshot-inspect' '$LOG' && grep -q 'Name=attachment.instance-id,Values=i-test' '$LOG'"
+check "guard: sends no start notice"                not_logged 'pisot_ntfy'
+check "guard: the tag is the one snapshot_volume.py writes" grep -q "^TAG = 'pisot-snapshot-inspect'" "$HERE/snapshot_volume.py"
+reset; out="$(ops start.sh t-aws)"; rc=$?
+check "guard: start.sh refuses with code 3"         bash -c "[ $rc = 3 ]"
+check "guard: start.sh does not start"              not_logged 'start-instances'
+check "guard: start.sh does not unpark either"      not_logged 'parked/t-aws'
+check "guard: start.sh says it was refused"         bash -c "echo '$out' | grep -q 'not started'"
+reset; out="$(ops start.sh t-aws --dry-run)"; rc=$?
+check "guard: --dry-run is refused too"             bash -c "[ $rc = 3 ]"
+echo 0 > "$T/vol_body"; reset
+out="$(spot_start '')"; rc=$?
+check "guard: none attached, the node starts"       bash -c "[ $rc = 0 ] && grep -q 'start-instances' '$LOG'"
+echo stopped > "$T/state"; : > "$T/vol_fail"; reset
+out="$(spot_start '')"; rc=$?
+check "guard: a failed check warns and starts"      bash -c "[ $rc = 0 ] && grep -q 'start-instances' '$LOG' && echo '$out' | grep -q 'could not check for an attached snapshot-inspection volume'"
+rm -f "$T/vol_fail"
+echo running > "$T/state"; echo 1 > "$T/vol_body"; reset
+out="$(ops start.sh t-aws)"
+check "guard: a running node is not checked"        bash -c "echo '$out' | grep -q 'already running' && ! grep -q describe-volumes '$LOG'"
+echo stopped > "$T/state"; reset
+out="$(PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-gcp; node_start" 2>&1)"; rc=$?
+check "guard: other providers are not asked"        bash -c "[ $rc = 0 ] && ! grep -q describe-volumes '$LOG'"
+echo stopped > "$T/state"; echo 1 > "$T/vol_body"; reset
+out="$(ops start.sh t-aws --no-wait --yes)"; rc=$?
+check "guard: start.sh --no-wait does not report success on a refusal" bash -c "[ $rc = 3 ]"
+echo 0 > "$T/vol_body"; : > "$T/start_fail"; reset
+out="$(ops start.sh t-aws --no-wait --yes)"; rc=$?
+check "start.sh stops with the failure when the cloud start fails" bash -c "[ $rc != 0 ] && echo '$out' | grep -q UnauthorizedOperation"
+rm -f "$T/start_fail"
+echo 1 > "$T/vol_body"; echo stopped > "$T/state"; reset
+out="$(ops teardown.sh t-aws --yes 2>&1)"; rc=$?
+check "guard: teardown of a stopped node does not start it, deletes nothing" bash -c "[ $rc != 0 ] && ! grep -q 'start-instances\\|terminate-instances' '$LOG' && echo '$out' | grep -q 'not started; nothing deleted'"
+rm -f "$T/vol_body"; echo stopped > "$T/state"
 
 # --- optional PISOT_START_TRACE JSONL ---
 TRACE="$T/start_trace.jsonl"; rm -f "$TRACE"
@@ -831,5 +929,69 @@ reset; lib "load_cluster t-aws; DRY_RUN=1; node_stop_cloud" >/dev/null
 check "dry-run closes nothing"                        not_logged '-O exit'
 check "a long HOME falls back to a short path in /tmp"   bash -c "LIBHOME=\"$T/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"; mkdir -p \"\$LIBHOME\"; PATH=\"$T/bin:\$PATH\" HOME=\"\$LIBHOME\" bash -c \". $T/ops/lib.sh; load_cluster t-aws; _ssh_mux_dir\" | grep -q \"^/tmp/pisot-ssh-\""
 rm -rf "$MUXDIR" "$SH"
+
+# --- phone notices for changes made from outside the node (docs/NOTIFICATIONS.md) ---
+# The sender is replaced by a stub that logs its arguments, so nothing is sent.
+NTFY_LOG="$T/ntfy.log"
+cat > "$T/ntfy_stub.py" <<'PYEOF'
+import os, sys
+with open(os.environ['NTFY_LOG'], 'a') as f:
+    f.write(' '.join(sys.argv[1:]) + '\n')
+PYEOF
+# NT= (empty) means no topic; OPS_NOTIFY=0 and DRY_RUN=1 are set per check.
+NT_DEFAULT=probe-topic
+nlib() { NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="${NPY:-$T/ntfy_stub.py}" OPS_ACTION_BY=probe PISOT_NTFY_TOPIC="${NT-$NT_DEFAULT}" lib "$1"; }
+sent() { grep -qx -- "$1" "$NTFY_LOG"; }
+silent() { [ ! -s "$NTFY_LOG" ]; }
+
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; node_start" >/dev/null
+check "node_start sends a start notice"            sent 'node_action action=start by=probe'
+echo running > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; node_stop_cloud" >/dev/null
+check "node_stop_cloud sends a stop notice"        sent 'node_action action=stop by=probe'
+echo running > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; node_terminate" >/dev/null
+check "node_terminate sends a delete notice"       sent 'node_action action=delete by=probe'
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; OPS_ACTION_BY=orchestrator node_start" >/dev/null
+check "the orchestrator is named as the one who asked" sent 'node_action action=start by=orchestrator'
+
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+NT= nlib "load_cluster t-aws; node_start" >/dev/null
+check "no topic: no notice, and the start still happens" silent
+check "...and the node did start"                  bash -c "[ \"\$(cat '$T/state')\" = running ]"
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+OPS_NOTIFY=0 nlib "load_cluster t-aws; node_start" >/dev/null
+check "OPS_NOTIFY=0: no notice"                    silent
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; DRY_RUN=1; node_start" >/dev/null
+check "dry run: no notice"                         silent
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; run() { return 1; }; node_start; echo rc=\$?" > "$T/rc.out"
+check "a failed start sends no notice"             silent
+check "...and still fails"                         grep -q 'rc=1' "$T/rc.out"
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+NPY=/nonexistent/sender.py nlib "load_cluster t-aws; node_start; echo rc=\$?" > "$T/rc.out"
+check "a sender that fails never fails the action" grep -q 'rc=0' "$T/rc.out"
+
+# The scripts: each names itself as the one who asked.
+echo none > "$T/state"; : > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops deploy.sh t-aws --yes >/dev/null
+check "deploy.sh sends a created notice"           sent 'node_action action=deploy by=deploy.sh'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops update.sh t-aws >/dev/null
+check "update.sh sends a restart notice"           sent 'node_action action=restart by=update.sh detail=update to the latest code'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops stop.sh t-aws >/dev/null
+check "stop.sh sends a stop notice"                sent 'node_action action=stop by=stop.sh'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops start.sh t-aws >/dev/null
+check "start.sh sends a start notice"              sent 'node_action action=start by=start.sh'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops start.sh t-aws >/dev/null
+check "start.sh on a running node sends nothing"   silent
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops teardown.sh t-aws --yes --no-archive >/dev/null
+check "teardown.sh sends a delete notice"          sent 'node_action action=delete by=teardown.sh'
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

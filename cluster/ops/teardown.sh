@@ -36,7 +36,7 @@ do_teardown() {
   [ "$st" = running ] && grace_guard "delete it"   # a node in its grace period is not deleted before its data is collected
   if [ "$NO_ARCHIVE" != 1 ]; then
     if [ "$st" = stopped ]; then
-      say "$CLUSTER: starting briefly to read its data"; node_start
+      say "$CLUSTER: starting briefly to read its data"; node_start || die "$CLUSTER: not started; nothing deleted"
       wait_state running 300 || die "$CLUSTER: did not start"
     fi
     wait_ssh || die "$CLUSTER: cannot reach it to archive; nothing deleted (use --no-archive to delete anyway)"

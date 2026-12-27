@@ -199,6 +199,18 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WINDOW:-}" ]; then
   fi
   WINDOW="$PISOT_TEST_WINDOW"
 fi
+# A test run can switch sharing of long pieces on or off for itself (0 = off, up to 600 s); it replaces the
+# node's own PISOT_SHARE_LONG_SEC. Proof work never reads it. worker.py prints "sharing pieces older than ..."
+# and writes a pieces_shared event for every request, so a run shows whether it did anything.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LONG_SEC:-}" ]; then
+  case "$PISOT_TEST_SHARE_LONG_SEC" in
+    ''|*[!0-9.]*|*.*.*|.*|*.) log "bad PISOT_TEST_SHARE_LONG_SEC=$PISOT_TEST_SHARE_LONG_SEC (expected 0 to 600 seconds)"; exit 2 ;;
+  esac
+  if [ "$(awk -v v="$PISOT_TEST_SHARE_LONG_SEC" 'BEGIN { print (v + 0 > 600) ? 1 : 0 }')" = 1 ]; then
+    log "bad PISOT_TEST_SHARE_LONG_SEC=$PISOT_TEST_SHARE_LONG_SEC (expected 0 to 600 seconds)"; exit 2
+  fi
+  export PISOT_SHARE_LONG_SEC="$PISOT_TEST_SHARE_LONG_SEC"
+fi
 ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
       --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
       --results-file "$DATA/q_search_results.jsonl")
@@ -326,7 +338,7 @@ self_test() {
   id="post-$kind-$(printf %s "$NAME" | tr -c 'A-Za-z0-9._-' - | cut -c1-32)-$t0"
   dir="$DATA/speculative/$id"
   log "self-test ($kind): t=8..$tmax, run $id"
-  env PISOT_JOBS= PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_SHARED=0 \
+  env PISOT_JOBS= PISOT_JOB_ID= PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_SHARED=0 \
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
     PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
@@ -405,9 +417,12 @@ if [ -n "${PISOT_NTFY_TOPIC:-}" ]; then
   SIDECARS+=($!)
 fi
 stop_sidecars() { [ "${#SIDECARS[@]}" -gt 0 ] && kill "${SIDECARS[@]}" 2>/dev/null; return 0; }
-final_status() {  # one last status upload, so the dashboard shows how the node ended
+final_status() {  # [powering-off]: one last status upload, so the dashboard shows how the node ended
   [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ] || return 0
-  python3 -u watch_status.py --once "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
+  # `final_status powering-off` marks the upload as the last before the machine powers itself off; the dashboard then
+  # shows "powering off" at once instead of the cloud's "running", which can lag by minutes.
+  local off=(); [ "${1:-}" = powering-off ] && off=(--powering-off)
+  python3 -u watch_status.py --once ${off[@]+"${off[@]}"} "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
     --hourly-usd "${PISOT_HOURLY_USD:-0}" </dev/null >/dev/null 2>&1
   return 0
 }
@@ -495,11 +510,11 @@ power_off_after_grace() {  # headline detail [priority] [tags]
       shutting_down && off_notice "machine shut down"
       return 1
     fi
-    stop_sidecars; final_status
+    stop_sidecars; final_status powering-off
     # wind_down exit 3: the budget guard hit its cap, said so, and powers off itself.
     [ "$GRC" = 3 ] || off_notice "grace period over"
   else
-    stop_sidecars; final_status
+    stop_sidecars; final_status powering-off
     off_notice "$2" "$1, off now" "${3:-default}" "${4:-zzz}"
   fi
   log "powering off ($1)"
@@ -710,7 +725,7 @@ case "$rc" in
         # sidecars, so power off here or the node idles and keeps billing. No grace
         # period: the cap is the cap (the guard already sent the notice).
         log "budget cap reached ($(cat "$BUDGET_HIT")); progress is checkpointed; powering off"
-        test_report; drop_test_overlay
+        test_report; drop_test_overlay; final_status powering-off
         park_self "budget cap"
         sleep 5; sudo poweroff; exit 75
       fi

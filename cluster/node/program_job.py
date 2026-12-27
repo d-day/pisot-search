@@ -10,16 +10,21 @@ job, through the environment:
   PISOT_TEST_CODE      the commit or branch the program comes from
   PISOT_TEST_WORKDIR   folder in the commit to run it from ('' for the top)
   PISOT_TEST_PIP       pinned packages, "numpy==2.5.5 scipy==1.18.1", installed for this job
+  PISOT_TEST_BUNDLE    s3://... of the job's private input, a tar.gz named <sha256>.tgz ('' for none)
+  PISOT_TEST_BUNDLE_SHA  the SHA-256 the bytes must have
   PISOT_TEST_UPLOAD    s3://... where the output folder is copied ('' for nowhere)
-  PISOT_TEST_ITEMS     a work-list job: the items file (JSON lines) in the work folder of the commit
+  PISOT_TEST_ITEMS     a work-list job: the items file (JSON lines) in the work folder of the commit,
+                       or "@generated" when a script of the commit makes the items (PISOT_TEST_ITEMS_GEN)
+  PISOT_TEST_ITEMS_GEN JSON list: that script of the commit and its arguments; every node runs it
   PISOT_TEST_LEASE_S   a work-list job: seconds a node may hold an item without renewing it
 
 In the arguments, {out} is the job's output folder, {workers} the number of cores to use,
-{pylib} the folder the packages went to and {code} the top of the checked-out commit.
+{pylib} the folder the packages went to, {code} the top of the checked-out commit and {bundle}
+the folder the private input was unpacked to.
 A work-list job (docs/WORK_LIST_JOBS.md) also has {item}, a file holding the item's payload, and
 {item_out}, a folder for that item's output: the program runs once per item, on every node that
 takes the job, and cluster/node/work_list_runner.py does the claiming.
-The program also finds them as PISOT_OUT, PISOT_WORKERS, PISOT_PYLIB and PISOT_CODE.
+The program also finds them as PISOT_OUT, PISOT_WORKERS, PISOT_PYLIB, PISOT_CODE and PISOT_BUNDLE.
 PISOT_RESUME=1 says the output folder already holds files from an earlier start: a program
 that is stopped and started again should skip the work it finds done there.
 
@@ -31,7 +36,8 @@ moves later does not change a job that has begun, on this node or on one that ta
 over (which first fetches the output so far). This script does the uploads. Cloud keys
 are left out of the program's environment, but that is not a wall: the program runs as
 the node's own user, so it can reach whatever that user can. Only people who can push
-to the repository can make a node run a program.
+to the repository can make a node run a program; a bundle widens that to anyone who can write
+the job list and the test-runs folder in the bucket (docs/JOBS.md, "Bundles and Lean projects").
 
 Exit status, read by run.sh and the job loop:
   0   the program finished (exit 0); the output is uploaded
@@ -47,6 +53,9 @@ Exit status, read by run.sh and the job loop:
       The job loop tries again and leaves the job alone after 3 failures in a row.
 """
 import argparse
+import glob
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -54,8 +63,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import threading
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import run_about  # noqa: E402  (cluster/run_about.py: the plain-English description of a run)
@@ -71,6 +82,10 @@ EXIT_UNFINISHED = 78   # the program ran to its end but did not pass; the job lo
 # repository use them (rust/certsearch/suite.py, claims.py). Running it again changes nothing.
 UNFINISHED_RC = {3: 'a check failed', 4: 'the result is incomplete'}
 MAX_UPLOAD_FILES = 100000
+BUNDLE_RE = re.compile(r'[0-9a-f]{64}')
+MAX_BUNDLE_BYTES = 500 * 1024 * 1024        # the tar.gz
+MAX_UNPACKED_BYTES = 4 * 1024 ** 3          # what it holds
+MAX_BUNDLE_FILES = 200000
 
 
 class Refused(Exception):
@@ -151,6 +166,94 @@ def install(pip, dest, python=sys.executable):
         raise Failed(f'pip could not install {want}: {(p.stderr or p.stdout).strip()[-400:]}')
     with open(mark, 'w') as f:
         f.write(want + '\n')
+
+
+GENERATED = '@generated'        # PISOT_TEST_ITEMS when a script makes the items (cluster/jobs.py)
+GENERATE_TIMEOUT_S = 600
+GENERATE_MAX_BYTES = 16 * 1024 * 1024
+
+
+def scan_bundle(t):
+    """The members of an open tar.gz that may be unpacked, or Refused. Only plain files (not the old
+    sparse kind, whose declared size can be false) and folders, with paths inside the target folder,
+    within the limits. It stops at the first member over a limit, so a hostile archive is not read to
+    the end first. Also used by `job.py start`, so a bad bundle is refused before the job exists."""
+    members, total = [], 0
+    for m in t:
+        parts = m.name.split('/')
+        if os.path.isabs(m.name) or '..' in parts:
+            raise Refused(f'the bundle holds {m.name!r}, a path outside its folder')
+        if m.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE) or m.issparse():
+            raise Refused(f'the bundle holds {m.name!r}: only plain files and folders are allowed')
+        total += max(m.size, 0)
+        m.mode &= 0o777         # no set-id bits
+        members.append(m)
+        if len(members) > MAX_BUNDLE_FILES or total > MAX_UNPACKED_BYTES:
+            raise Refused(f'the bundle is too big to unpack (limits: {MAX_BUNDLE_FILES} files, '
+                          f'{MAX_UNPACKED_BYTES // 1024 ** 3} GB)')
+    return members
+
+
+def unpack(tgz, dest):
+    """The files of a tar.gz in dest. A damaged or unsafe archive is Refused (starting again would change
+    nothing); a fault of this machine, such as a full disk, is Failed, so the job loop tries again."""
+    try:
+        with tarfile.open(tgz, 'r:gz') as t:
+            members = scan_bundle(t)
+            kw = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}
+            t.extractall(dest, members=members, **kw)
+    except Refused:
+        raise
+    except (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile) as e:     # BadGzipFile is an OSError too
+        raise Refused(f'the bundle is not a readable tar.gz: {e}')
+    except OSError as e:
+        raise Failed(f'could not unpack the bundle on this machine: {e}')
+
+
+def fetch_bundle(aws, uri, sha, run_dir):
+    """The job's private input, unpacked to run_dir/bundle once per hash. Fetched with the node's own
+    access, which the program never gets. A hash that does not match is refused: the bytes are not the
+    ones the job named. A fetch that fails is tried again later. Returns the folder."""
+    dest = os.path.join(run_dir, 'bundle')
+    mark = os.path.join(dest, '.pisot_bundle')
+    try:
+        with open(mark) as f:
+            if f.read().strip() == sha:
+                return dest
+    except OSError:
+        pass
+    if not BUNDLE_RE.fullmatch(sha) or not uri.endswith(f'/in/{sha}.tgz'):
+        raise Refused('the bundle address does not match its hash')
+    tgz = os.path.join(run_dir, 'bundle.tgz')
+    for old in glob.glob(tgz + '*'):        # the half of a download that was killed
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    ok, err = aws_run(aws, 's3', 'cp', uri, tgz, '--only-show-errors', '--no-progress', timeout=1800)
+    if not ok:
+        raise Failed(f'could not fetch the bundle: {err}')
+    try:
+        if os.path.getsize(tgz) > MAX_BUNDLE_BYTES:
+            raise Refused(f'the bundle is more than {MAX_BUNDLE_BYTES // 1024 ** 2} MB')
+        h = hashlib.sha256()
+        with open(tgz, 'rb') as f:
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                h.update(chunk)
+        if h.hexdigest() != sha:
+            raise Refused('the bundle does not match its SHA-256: it was changed or not fully uploaded')
+        shutil.rmtree(dest, ignore_errors=True)
+        os.makedirs(dest)
+        unpack(tgz, dest)
+        with open(mark, 'w') as f:
+            f.write(sha + '\n')
+    finally:
+        for old in glob.glob(tgz + '*'):
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    return dest
 
 
 def inside(root, path):
@@ -357,6 +460,19 @@ class Run:
             raise Refused(f'PISOT_TEST_ITEM_CONCURRENCY must be 1 to 64, not {conc}')
         return items, lease, conc
 
+    def split_settings(self):
+        """(split depth, large results in S3) of a work-list job: (0, False) unless the job asks."""
+        try:
+            depth = int(self.env.get('PISOT_TEST_ITEM_SPLIT_DEPTH') or 0)
+        except ValueError:
+            raise Refused('PISOT_TEST_ITEM_SPLIT_DEPTH is not a number')
+        if not 0 <= depth <= 4:
+            raise Refused(f'PISOT_TEST_ITEM_SPLIT_DEPTH must be 0 to 4, not {depth}')
+        big = self.env.get('PISOT_TEST_LIST_RESULTS', '')
+        if big not in ('', 's3'):
+            raise Refused(f'PISOT_TEST_LIST_RESULTS must be empty or s3, not {big!r}')
+        return depth, big == 's3'
+
     def settings(self):
         e = self.env
         try:
@@ -375,6 +491,13 @@ class Run:
             signal.signal(s, self.on_signal)
         a = self.a
         run_dir = os.path.abspath(a.run_dir)
+        # Nothing starts, and nothing is made on disk, without the plain-English description the
+        # dashboard shows (the search runners ask the same: cluster/run_about.py, refusal).
+        why = run_about.refusal(os.path.join(run_dir, 'run.json'),
+                                self.env.get('PISOT_TEST_RUN_ID') or os.path.basename(run_dir), self.env)
+        if why:
+            log(f'refused: {why}')
+            return 2
         code, out, pylib = (os.path.join(run_dir, n) for n in ('code', 'out', 'pylib'))
         os.makedirs(out, exist_ok=True)
         info_path = os.path.join(run_dir, 'program.json')
@@ -415,6 +538,13 @@ class Run:
                 raise Refused(f'commit {sha[:12]} has no folder {workdir!r}')
             if not (os.path.isfile(exe) and inside(code, exe)):
                 raise Refused(f'commit {sha[:12]} has no {os.path.join(workdir, program[0])}')
+            bundle = ''
+            if self.env.get('PISOT_TEST_BUNDLE_SHA'):
+                bundle = fetch_bundle(a.aws, self.env.get('PISOT_TEST_BUNDLE', ''),
+                                      self.env['PISOT_TEST_BUNDLE_SHA'], run_dir)
+            elif any('{bundle}' in x for x in program):
+                raise Refused('the program uses {bundle}, but the job has no bundle')
+            info.update(bundle=self.env.get('PISOT_TEST_BUNDLE_SHA', ''))
             if pip:
                 install(pip, pylib)
         except Refused as e:
@@ -429,9 +559,10 @@ class Run:
         resume = any(files for _, _, files in os.walk(out))
         item_workers = max(1, int(a.workers) // concurrency) if items_rel else a.workers
         values = {'PISOT_OUT': out, 'PISOT_WORKERS': str(item_workers), 'PISOT_CODE': code,
-                  'PISOT_PYLIB': pylib if pip else '', 'PISOT_RESUME': '1' if resume else '0',
+                  'PISOT_PYLIB': pylib if pip else '', 'PISOT_BUNDLE': bundle, 'PISOT_RESUME': '1' if resume else '0',
                   'PISOT_JOB_ID': self.env.get('PISOT_JOB_ID', '')}
-        subst = {'{out}': out, '{workers}': str(item_workers), '{pylib}': pylib, '{code}': code}
+        subst = {'{out}': out, '{workers}': str(item_workers), '{pylib}': pylib, '{code}': code,
+                 '{bundle}': bundle}
 
         def fill(arg):
             for k, v in subst.items():
@@ -514,20 +645,26 @@ class Run:
         node = self.env.get('PISOT_NODE_NAME', '') or 'node'
         path = os.path.join(cwd, items_rel)
         try:
-            if not (os.path.isfile(path) and inside(code, path)):
+            if items_rel == GENERATED:
+                path = self.generate_items(WLR, cwd, code, run_dir, sha)
+            elif not (os.path.isfile(path) and inside(code, path)):
                 raise WLR.Refused(f'commit {sha[:12]} has no items file {os.path.join(info.get("workdir", ""), items_rel)}')
             items = WLR.parse_items(path)
-            work = WLR.make_list(job_id, node, lease_s, self.env)
+            splits, big_results = self.split_settings()
+            if big_results and not up.uri:
+                raise WLR.Refused('large results go to S3, but this job copies its output nowhere (no upload location)')
+            work = WLR.make_list(job_id, node, lease_s, self.env, splits=splits,
+                                 results_uri=f'{up.top}/list_results' if big_results else '')
             # add_items repeats safely: an identical list is not written twice, a different one is refused
             self.retry_short(lambda: work.add_items(items), 'writing the list', WLR.S3Transient, wl.retryable,
                              show=lambda e: WLR.clean(repr(e)))
-        except WLR.Refused as e:
+        except (WLR.Refused, Refused) as e:
             log(f'refused: {e}')
             return 2
         except (wl.ItemConflict, wl.ListComplete, wl.PayloadTooLarge) as e:
             log(f'refused: this list differs from the one already in the table, or an item is too big: {e}')
             return 2
-        except (WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
+        except (WLR.Failed, WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
             if self.stop is not None:
                 log('stopped while the list was being written')
                 return 75
@@ -554,6 +691,8 @@ class Run:
                 return arg
             args = argv[:2] + [fill(x) for x in argv[2:]]
             env = dict(values, PISOT_ITEM_ID=item_id, PISOT_ITEM_ATTEMPT=str(attempt), PISOT_ITEM_OUT=item_out)
+            if splits:          # how many more times this item may be split: 0 means it must finish whole
+                env['PISOT_ITEM_SPLIT_LEFT'] = str(runner.split_left(item_id))
             with log_lock, open(logf, 'a') as lf:
                 lf.write(f'--- item {item_id} attempt {attempt} at {time.strftime("%Y-%m-%d %H:%M:%S")} UTC\n')
                 lf.flush()
@@ -586,6 +725,11 @@ class Run:
                    'failed_here': runner.failed_here, 'skipped': runner.skipped, 'fatal': runner.fatal}
         if concurrency > 1:
             summary['item_concurrency'] = concurrency
+        if splits:
+            summary['split_depth'] = splits
+            summary['split_here'] = runner.split_here
+        if big_results:
+            summary['large_results'] = 's3'
         try:
             counts = work.counts()
             summary['counts'] = counts
@@ -593,7 +737,12 @@ class Run:
             pass
         self.save(os.path.join(out, 'work_list_summary.json'), summary)
         if status in ('done', 'incomplete'):
-            self.write_winning_results(work, sorted(items), os.path.join(out, 'winning_results.jsonl'))
+            try:
+                every = sorted(work.items())          # the listed items and, after splits, their children
+            except Exception as e:                    # noqa: BLE001  (best effort: a report only)
+                every = sorted(items)
+                log(f'winning_results.jsonl lists only the listed items, not any children: {e!r}'[:200])
+            self.write_winning_results(work, every, os.path.join(out, 'winning_results.jsonl'))
         info.update(last_end=int(time.time()), last_rc=status)
         self.save(info_path, info)
         failed = up.finish([logf, info_path])
@@ -668,6 +817,36 @@ class Run:
                     target.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     pass
+
+    def generate_items(self, WLR, cwd, code, run_dir, sha):
+        """The items file of a job whose list a script of the commit makes (PISOT_TEST_ITEMS_GEN: the script,
+        then its arguments).  Every node runs the same script on the same commit, so every node writes the same
+        list; add_items refuses a node whose list differs.  Returns the path of the file it wrote."""
+        try:
+            gen = json.loads(self.env.get('PISOT_TEST_ITEMS_GEN') or '[]')
+        except ValueError:
+            raise WLR.Refused('PISOT_TEST_ITEMS_GEN is not JSON')
+        if not (isinstance(gen, list) and gen and all(isinstance(x, str) for x in gen) and gen[0].endswith('.py')):
+            raise WLR.Refused('PISOT_TEST_ITEMS_GEN must be a list: a .py script of the commit, then its arguments')
+        script = os.path.join(cwd, gen[0])
+        if not (os.path.isfile(script) and inside(code, script)):
+            raise WLR.Refused(f'commit {sha[:12]} has no script {gen[0]} to make the items')
+        try:
+            p = subprocess.run([sys.executable, script, *gen[1:]], cwd=cwd, stdin=subprocess.DEVNULL,
+                               env=program_env(self.env, {'PISOT_CODE': code}), capture_output=True, text=True,
+                               timeout=GENERATE_TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            raise WLR.Failed(f'the script that makes the items did not end in {GENERATE_TIMEOUT_S} s')
+        if p.returncode != 0:
+            raise WLR.Refused(f'the script that makes the items ended with status {p.returncode}: '
+                              + WLR.clean((p.stderr or p.stdout).strip()[-300:]))
+        if len(p.stdout) > GENERATE_MAX_BYTES:
+            raise WLR.Refused(f'the script that makes the items printed {len(p.stdout)} bytes (limit {GENERATE_MAX_BYTES})')
+        path = os.path.join(run_dir, 'items.generated.jsonl')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(p.stdout)
+        log(f'items made by {gen[0]}: {p.stdout.count(chr(10))} lines')
+        return path
 
     def write_winning_results(self, work, item_ids, path):
         """Export one canonical winning result per item from the table into S3 output, so

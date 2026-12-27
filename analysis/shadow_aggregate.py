@@ -19,6 +19,9 @@ Usage:
   python3 analysis/shadow_aggregate.py --gcs-uri gs://<status-bucket>/shadow/
   python3 analysis/shadow_aggregate.py --local-dir ./shadow_mirror/
 
+Nodes per first coefficient E_1 (which values of E_1 the search effort goes to):
+  … --by-e1 --test-run <run id>
+
 Test runs (PISOT_MODE=speculative) are left out unless asked for:
   … --test-run <run id>    only that run
   … --work all             proof and test events together
@@ -139,6 +142,96 @@ def summarize(events):
     }
 
 
+def _e1_label(prefix):
+    """The E_1 range of a piece, from `subtask_attempt.prefix` (its first range):
+    an int when E_1 is fixed (every piece of the first queue and of its resumes
+    and splits), 'lo..hi' or 'lo..' for a wider or open range, None when the
+    event carries no prefix (an older ledger)."""
+    try:
+        lo, hi = prefix[0][0], prefix[0][1]
+    except (TypeError, IndexError, KeyError):
+        return None
+    if not isinstance(lo, int):
+        return None
+    if hi == lo:
+        return lo
+    return f'{lo}..' if hi is None else f'{lo}..{hi}'
+
+
+def by_first_coefficient(recs):
+    """Nodes per value of the first coefficient E_1, for each cell.
+
+    recs: parsed shadow-ledger events (dicts) from one run or from many shards.
+    Returns {(case, t, delta, L): {'nodes': N, 'pieces': n, 'rows': [...]}} where
+    each row, ordered by E_1 descending, is
+        {'e1', 'a1', 'nodes', 'share', 'pieces', 'attempts', 'timeouts',
+         'sec', 'enum_sec', 'check_sec', 'lost_sec'}
+    a1 = 2 t L - E_1 (the certificates' A_1; not the pipeline's own a1, which is
+    A_1 + delta L).  Every spec or piece `subtask_attempt` counts once, with the
+    nodes of that attempt only (a resumed piece does not recount the nodes its
+    stopped run already counted), so the rows add up to the cell's search nodes.
+    Attempts without a `prefix` are kept in a row with e1 None, so the total still
+    matches the cell.  `pieces` counts distinct spec_hash values, `attempts` all
+    attempts.  Measurement only: nothing here feeds any proof decision."""
+    cells = {}
+    for rec in recs:
+        if rec.get('event') != 'subtask_attempt' or rec.get('kind') not in ('spec', 'piece'):
+            continue
+        try:
+            cell = (rec['case'], rec['t'], rec['delta'], rec['L'])
+        except KeyError:
+            continue
+        e1 = _e1_label(rec.get('prefix'))
+        row = cells.setdefault(cell, {}).setdefault(e1, {
+            'nodes': 0, 'attempts': 0, 'timeouts': 0, 'sec': 0.0, 'enum_sec': 0.0,
+            'check_sec': 0.0, 'lost_sec': 0.0, 'hashes': set()})
+        nodes = rec.get('nodes') if isinstance(rec.get('nodes'), int) else 0
+        sec = rec.get('elapsed') if isinstance(rec.get('elapsed'), (int, float)) else (
+            rec.get('attempt_wall_sec') if isinstance(rec.get('attempt_wall_sec'), (int, float)) else 0.0)
+        ph = rec.get('phases') or {}
+        row['nodes'] += nodes
+        row['attempts'] += 1
+        row['sec'] += sec
+        row['enum_sec'] += ph.get('enum_sec') or 0.0
+        row['check_sec'] += (ph.get('qparts_sec') or 0.0) + (ph.get('filter_sec') or 0.0)
+        if rec.get('outcome') == 'timeout':
+            row['timeouts'] += 1
+            row['lost_sec'] += sec
+        if rec.get('spec_hash'):
+            row['hashes'].add(rec['spec_hash'])
+    out = {}
+    for cell, rows in cells.items():
+        _case, t, _delta, L = cell
+        total = sum(r['nodes'] for r in rows.values())
+        order = sorted((k for k in rows if isinstance(k, int)), reverse=True)
+        order += sorted((k for k in rows if isinstance(k, str)))
+        order += [None] if None in rows else []
+        table = []
+        for k in order:
+            r = rows[k]
+            table.append({
+                'e1': k, 'a1': (2 * t * L - k) if isinstance(k, int) else None,
+                'nodes': r['nodes'], 'share': (r['nodes'] / total if total else None),
+                'pieces': len(r['hashes']), 'attempts': r['attempts'],
+                'timeouts': r['timeouts'], 'sec': round(r['sec'], 3),
+                'enum_sec': round(r['enum_sec'], 3), 'check_sec': round(r['check_sec'], 3),
+                'lost_sec': round(r['lost_sec'], 3)})
+        out[cell] = {'nodes': total, 'pieces': sum(x['pieces'] for x in table), 'rows': table}
+    return out
+
+
+def e1_table_lines(profile, cell):
+    """Markdown table for one cell of by_first_coefficient(), for report.md."""
+    rows = profile[cell]['rows']
+    lines = ['| E_1 | A_1 | Nodes | Share | Seconds |', '|---|---|---|---|---|']
+    for r in rows:
+        share = f"{100.0 * r['share']:.2f}%" if r['share'] is not None else '?'
+        e1 = '?' if r['e1'] is None else str(r['e1'])
+        a1 = '?' if r['a1'] is None else str(r['a1'])
+        lines.append(f"| {e1} | {a1} | {r['nodes']:,} | {share} | {r['sec']:,.1f} |")
+    return lines
+
+
 def _list_local(root):
     out = []
     for dirpath, _dirs, files in os.walk(root):
@@ -186,6 +279,9 @@ def main(argv=None):
     ap.add_argument('--work', choices=['proof', 'all'], default='proof',
                     help='proof events only (default), or test runs too')
     ap.add_argument('--test-run', default='', help='only this test run id')
+    ap.add_argument('--by-e1', action='store_true',
+                    help='also print the nodes per first coefficient E_1 for each cell '
+                         '(needs ledgers written with the piece prefix; older ones give one row)')
     args = ap.parse_args(argv)
 
     chunks = (_list_local(args.local_dir) if args.local_dir
@@ -200,6 +296,9 @@ def main(argv=None):
         with open(args.out, 'w', encoding='utf-8') as f:
             for _sort, line, _rec in events:
                 f.write(line + '\n')
+    if args.by_e1:
+        prof = by_first_coefficient([rec for _s, _l, rec in events])
+        summary['by_e1'] = {'%s%d d%d L%d' % cell: v for cell, v in sorted(prof.items())}
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0
 

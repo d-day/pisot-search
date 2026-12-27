@@ -177,11 +177,12 @@ Give the orchestrator only what it uses.\
 Each cloud gets its own identity, and none of the laptop's keys.
 
 * **AWS (IAM user with access keys):** reads the status bucket and the markers, writes its own status file, and describes instances.\
-  `StartInstances` is needed only for AWS nodes not marked `:watch`.
+  `StartInstances` is needed only for AWS nodes not marked `:watch`.\
+  `DescribeVolumes` lets the restart guard see an attached snapshot-inspection volume ([SNAPSHOT_INSPECT.md](SNAPSHOT_INSPECT.md)); without it the guard is blind, and the watchdog says so.
 
   ```json
   {"Version": "2012-10-17", "Statement": [
-    {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"},
+    {"Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:DescribeVolumes"], "Resource": "*"},
     {"Effect": "Allow", "Action": "ec2:StartInstances", "Resource": "arn:aws:ec2:*:*:instance/*",
      "Condition": {"StringLike": {"aws:ResourceTag/pisot-cluster": "*"}}},
     {"Effect": "Allow", "Action": "s3:GetObject",

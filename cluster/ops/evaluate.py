@@ -274,6 +274,12 @@ def jobcmd_uri(arg):
     return jobcmd.jobs_uri(arg)
 
 
+def wake_count(text):
+    """--wake: a number of nodes, or auto (the system picks the node). The rule lives in wake.py."""
+    import wake
+    return wake.count_arg(text)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--jobs', help='address of the job list, s3://<bucket>/queue/jobs')
@@ -295,7 +301,8 @@ def main(argv=None):
     p.add_argument('--series', required=True)
     p.add_argument('--by')
     p.add_argument('--priority', type=int, default=0)
-    p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes (docs/JOBS.md)')
+    p.add_argument('--wake', type=wake_count, metavar='N|auto',
+                   help='then start nodes: N of them, or auto to let the system pick (docs/JOBS.md)')
     p.add_argument('--yes', action='store_true')
     p.add_argument('--dry-run', action='store_true')
     p = sub.add_parser('wait', help='wait for an evaluation job to finish, then print its report')

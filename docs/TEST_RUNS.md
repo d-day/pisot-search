@@ -36,6 +36,19 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
 - **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
 - **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
+- **No description, no run:** a node refuses every test job that is on and lacks `--what`, `--learn` and `--series`, whatever it runs.\
+  That covers program jobs and watches, and a job that only calls itself `post-...`.\
+  The node's own power-on self-test is the one run without a description: a run named `post-...` with no program and no job.\
+  The rule reaches a node when it updates its code.
+- **Wrap it before you start it:** `--watch-unit PATTERN` follows a program that already runs as a systemd unit.\
+  A command typed into a shell is not one, so it cannot be wrapped that way, and no one-off wrapper exists yet.\
+  Propose one before running anything by hand: a hand-typed command shows only as `unmanaged activity`, with no words.\
+  `job.py start <id> --watch-unit PATTERN --node <node> --what ... --learn ... --series ...` gives a running unit its box.
+- **Side doors that are still open:** The scripts in `analysis/root_coordinate_cuts/ops/` run commands on a node over plain SSH.\
+  Do not use them for new work.\
+  `checks/test_node_work_is_visible.py` lists them.\
+  It fails for a new script that uses `ssh`, `scp`, `rsync`, `node_ssh`, `gcloud compute ssh` or `--user-data`.\
+  A person typing on a node is outside what it can stop.
 - **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not. `test.sh start` warns when a node's own `node.env` sets a different value, because a run's `--keep` applies only while it runs and the `node.env` value is what the node falls back to.\
   This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
   `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
@@ -49,18 +62,46 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 
 ### Before you start: propose, then wait
 
-Give Drew one proposal and wait for his choice. It has four parts:
+Give Drew one proposal and wait for his go.\
+The system picks the node, so he is never asked which one ([below](#the-system-picks-the-node)).\
+The proposal has four parts:
 
-1. **Available nodes.** List every node that could take the work now, including the PC's own node: its state (running, stopped, busy with what), cores and cost per hour.\
-   Read the state with `python3 cluster/ops/job.py status` (the orchestrator's feed), and quote its source and age in the proposal, for example "orchestrator feed, checked 87 s ago".\
+1. **Where it will run.** Add `--pick-only` to the job's own command (`job.py start ... --pick-only`).\
+   It writes and starts nothing, and prints each node's verdict and one `placement:` line.\
+   Quote that line with the node's state, cores and cost per hour. Read it now; do not list from memory.\
+   Read node state with `python3 cluster/ops/job.py status` (the orchestrator's feed) and quote its source and age, for example "orchestrator feed, checked 87 s ago".\
    Never take node state from memory, from `docs/FLEET.md`, or from `job.py fleet` in an old ops clone: `status` prints its source and age, and an old checkout may not have it.
-2. **Time estimates.** For each option, the expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
-3. **Cost and what it shows.** For each option, the cost in dollars and what the result can and cannot show.
-4. **A recommendation.** Say which option you would pick and why, from the three parts above.
+2. **Time estimates.** The expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
+3. **Cost and what it shows.** The cost in dollars, which includes powering a machine on if the pick needs it, and what the result can and cannot show.
+4. **A recommendation.** Say whether to go and why, from the three parts above. Offer another way to do the test only if it shows something different, not merely because it runs elsewhere.
 
-Drew's choice approves that one test, on the nodes and at the cost you showed. A larger or longer test needs a new proposal.
+Drew's go approves that one test, on the pick and at the cost you showed. A larger or longer test needs a new proposal.
 
+If the pick changes before you start, for example because a node went away, say so before running.\
 If a run grows past its estimate, say so when you notice. Do not let a five-minute check turn into hours unannounced.
+
+### The system picks the node
+
+Never ask Drew which node.\
+The job system already knows which nodes are up, which may be started, and what each costs.
+
+- **Run it with `--wake auto`:** `job.py start <id> ... --wake auto`.\
+  A node that is already up and can take the job is used, and nothing is powered on.\
+  If none is, the cheapest node that fits is started, after one yes about the cost.
+- **With no one to ask,** the command prints `not started: no one to ask here` and the command that approves the pick.\
+  Run that after Drew's go: `job.py wake <id> --wake auto --yes`.
+- **Which nodes fit:** the rules in `docs/JOBS.md`, "Wake nodes": opted in with `WAKE=auto`, not parked, enough disk for `--disk-gb`, within budget.\
+  The PC's own node and the orchestrator's machine are never picked.
+- **More than one node:** `--wake 2` only when the proposal said so and Drew approved the cost.\
+  `auto` is one node.
+- **Work tied to one machine:** `--certs`, `--recheck` and `--watch-unit` run where their files or program are, and a follow-up runs where the earlier job ran.\
+  Find the machine with `job.py where <earlier job>`: it says which node holds that job's data and whether it is running.\
+  Then pass `--same-node-as <earlier job>`, or `--node` for files you staged yourself.\
+  That is not a question for Drew.
+- **`test.sh` takes a node by name:** it is for the PC's own node and held nodes, where the node is already settled.\
+  When no node is named, use `job.py`.
+- **`evaluate.py run ... --wake auto`** works the same way.
+- **A node Drew names** is used as named. Use `--node` for it.
 
 ### What runs locally without a proposal
 
@@ -88,7 +129,7 @@ Anything that may run longer than about 10 minutes (600 s) shows partial results
 **When running it:**
 
 - **State the abandon rule in the proposal.** For a run expected to take longer than 10 minutes, add to the proposal the checkpoint times (for example at 5% and 25% of the estimate), what you will read, and the condition that means stop.
-- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's choice approves the rule with the test.
+- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's go approves the rule with the test.
 - **Read the partials at each checkpoint.** Say in one line what you saw: units done, rate, new ETA against the estimate. Do not wait for the end.
 - **Stop when the condition is met.** End the run you started (`test.sh <node> end`), keep its partial results, and tell Drew what the rule saw. Do not stop runs you did not start.
 - **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.
@@ -406,6 +447,10 @@ PISOT_T_MAX=0
 ```
 
 * That file has 1,167 survivors in 14 cells of t=11-13, with the answers known so far.
+* `analysis/survivor_budgets/easy_sample_2026-12-26.jsonl` has easy ones: 2,472 that the search's own
+  check settled as EMPTY, up to 100 random per cell, from 35 cells of t=12-13.\
+  Each line has `cell_total`, the easy survivors in its cell, so a time per cell can be scaled up.\
+  `make_easy_sample.py` in that folder rebuilds it, and `--check` says whether it still matches.
 * `PISOT_TEST_PER_CELL=4` takes only the first four of each cell.
 * `PISOT_TEST_WALK_CAP_A` and `PISOT_TEST_WALK_CAP_B` change the short walk's cap for that
   case; 0 skips the walk, so LLL goes first.\
@@ -424,6 +469,9 @@ PISOT_T_MAX=0
   The leaf checks stay in Python.
 * `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.\
   The answer is still FOUND or not; the list of solutions may be incomplete.
+* `PISOT_TEST_PROFILE=1` profiles the short and long walk with `cProfile` and writes `profile/`
+  (`report.txt`, `total.pstats`, one `.pstats` per cell).\
+  The seconds are inflated, so read the shares; the run is slower and its timings do not count as a benchmark.
 * The box shows how many survivors each stage settled: short walk, LLL, long walk. "Over budget"
   counts those that used up the LLL budget.\
   A verifier without these stages shows one, "Check".

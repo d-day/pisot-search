@@ -64,6 +64,16 @@ class Report(unittest.TestCase):
         self.assertIn('FOUND to be a valid Pisot', text)
         self.assertIn('differ from the known ones', text)
 
+    def test_profiled_checker_run(self):
+        good = {'total': 1, 'cells': 1, 'done': 1, 'empty': 1, 'found': 0, 'open': 0, 'agree': 1, 'disagree': 0}
+        d = self.checker_run('prof', good, 2.0)
+        text, _ = trr.report(d, None, os.path.join(self.tmp, 'none.jsonl'))
+        self.assertNotIn('Profiled', text)
+        run = json.load(open(os.path.join(d, 'run.json')))
+        write(d, 'run.json', dict(run, profile=True))
+        text, _ = trr.report(d, None, os.path.join(self.tmp, 'none.jsonl'))
+        self.assertIn('Profiled: the walk ran under `cProfile`', text)
+
     def test_cert_fast_path_line(self):
         line = ('fast path: 39846 accepted, 9 left to the exact function; '
                 'disagreements (CERTCHECK_MODE=both): 0; largest fast-exact gap (scaled by lden): 0e0')
