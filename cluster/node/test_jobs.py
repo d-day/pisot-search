@@ -1446,6 +1446,52 @@ class Nodes(unittest.TestCase):
         self.until_file(os.path.join(self.results('cr2'), 'rows.txt'))
         self.until_uncopied([])
 
+    def wait_for_text(self, text, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end and text not in self.node_logs():
+            time.sleep(0.1)
+        self.assertIn(text, self.node_logs())
+
+    def test_a_job_with_snapshot_min_copies_its_folder_while_it_runs_and_again_at_the_end(self):
+        self.ok('start', 'snap', '--t', '9', '--copy-results', '--snapshot-min', '1')
+        self.node(PISOT_JOBS_SNAPSHOT_UNIT_SEC='0.5')
+        self.until('n1 snap started')
+        self.write('data/n1/speculative/snap/rows.txt', 'a finished cell\n')
+        self.until_file(os.path.join(self.results('snap'), 'rows.txt'), timeout=30)
+        self.assertEqual(self.store.get('snap')['state'], 'on')           # the job has not ended
+        self.assertIn('snapshot 1 of the run folder copied to', self.node_logs())
+        self.assertIn('snapshots', self.store.nodes()['n1'])               # the report counts them
+        self.write('data/n1/speculative/snap/rows2.txt', 'a later cell\n')
+        self.write('end.snap', '0')
+        self.state('snap', 'done')
+        self.until_file(os.path.join(self.results('snap'), 'rows2.txt'))   # the final copy still happens
+
+    def test_a_copied_job_without_snapshot_min_copies_nothing_while_it_runs(self):
+        self.ok('start', 'nosnap', '--t', '9', '--copy-results')
+        self.node(PISOT_JOBS_SNAPSHOT_UNIT_SEC='0.2')
+        self.until('n1 nosnap started')
+        self.write('data/n1/speculative/nosnap/rows.txt', 'a finished cell\n')
+        time.sleep(3)
+        self.assertFalse(os.path.exists(self.results('nosnap')))
+        self.assertNotIn('snapshot', self.node_logs())
+        self.write('end.nosnap', '0')
+        self.state('nosnap', 'done')
+
+    def test_a_snapshot_that_fails_is_not_a_failed_copy_and_does_not_stop_the_job(self):
+        self.ok('start', 'snapf', '--t', '9', '--copy-results', '--snapshot-min', '1')
+        self.node(PISOT_JOBS_SNAPSHOT_UNIT_SEC='0.5', FAKE_AWS_FAIL='s3 sync')
+        self.until('n1 snapf started')
+        self.write('data/n1/speculative/snapf/rows.txt', 'a finished cell\n')
+        self.wait_for_text('snapshot 1 of the run folder not copied to S3')
+        self.assertNotIn('could not copy the results of snapf', self.ok('list'))   # only the end-of-job copy says that
+        self.assertEqual(self.store.get('snapf')['state'], 'on')
+        self.assertEqual(self.uncopied(), ['snapf'])                                 # still owed its end-of-job copy
+
+    def test_a_node_reports_the_commit_of_its_code(self):
+        self.node()
+        self.until('n1 idle no job for this node')
+        self.assertIn(', code ', self.ok('list'))
+
     def test_a_node_taken_off_the_job_copies_what_it_left_and_a_failed_copy_is_tried_at_the_next_start(self):
         self.crash_with_a_folder('cr3')
         self.ok('start', 'cr3', '--node', 'n2')                 # the job goes on without n1

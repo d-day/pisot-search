@@ -170,6 +170,8 @@ def wanted(a):
         out['proof'] = True
     if a.copy_results:
         out['copy'] = True
+    if a.snapshot_min is not None:
+        out['snapshot_min'] = a.snapshot_min
     if a.settings:
         out['settings'] = dict(a.settings)
     if a.alone or a.survivors or any(k in out for k in J.ON_ONE_MACHINE):
@@ -706,6 +708,41 @@ def wait(store, a, sleep=time.sleep, clock=time.time):
     return 0 if ok else 1
 
 
+def iso_utc(ts):
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ts))
+
+
+def status_notes(job, jobs, reports, data, now):
+    """For `job.py show`: where the job has run and since when (the node's own note, not the job's creation
+    time), what a node reports about it now, and for a waiting job what each node it may use is busy with
+    and which waiting jobs come before it. The queue part is a guide: the nodes decide.
+    jobs: {id: job}; reports: node reports; data: {node: note} from store.data_of."""
+    out = {}
+    ran = {}
+    for node, r in sorted(data.items()):
+        row = {'first_started': iso_utc(r['first_ts']) if r.get('first_ts') else None,
+               'last_noted': iso_utc(r['last_ts']) if r.get('last_ts') else None, 'state': r.get('state')}
+        ran[node] = {k: v for k, v in row.items() if v}
+    if ran:
+        out['ran_on'] = ran
+    fresh = {n: r for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC}
+    working = {n: {k: r[k] for k in ('progress', 'snapshots', 'code') if r.get(k) is not None}
+               for n, r in sorted(fresh.items()) if r.get('job') == job['id']}
+    if working:
+        out['running_on'] = working
+    elif job['state'] == 'on':
+        nodes = job['nodes'] or sorted(fresh)
+        taken = {r.get('job') for r in fresh.values()}
+        ahead = sorted((j for j in jobs.values()
+                        if j['id'] != job['id'] and j['state'] == 'on' and J.order(j) < J.order(job)
+                        and j['id'] not in taken
+                        and (not j['nodes'] or not job['nodes'] or set(j['nodes']) & set(job['nodes']))),
+                       key=J.order)
+        out['waiting'] = {'nodes': {n: fresh[n].get('job') or fresh[n].get('state', '?') for n in nodes if n in fresh},
+                          'waiting_jobs_ahead': [j['id'] for j in ahead]}
+    return out
+
+
 def disk_text(job, nodes):
     """' disk: about 400 GB, measured 310 GB on aws-east1' for the list, or ''."""
     grew = J.disk_growth(job['id'], nodes)
@@ -747,7 +784,8 @@ def listing(jobs, bad, nodes, now, everything=False):
         out.append(f'  {name:<16} ' + (doing if age < FRESH_SEC else f'silent (last: {doing})')
                    + f', {ago(r.get("ts"), now)} ago'
                    + (f', disk {r["disk_free_gb"]:g} of {r["disk_total_gb"]:g} GB free'
-                      if r.get('disk_free_gb') is not None and r.get('disk_total_gb') is not None else ''))
+                      if r.get('disk_free_gb') is not None and r.get('disk_total_gb') is not None else '')
+                   + (f', code {r["code"]}' if r.get('code') else ''))
         out += [f'    gave up {j}: {why}' for j, why in sorted((r.get('given_up') or {}).items())]
         out += [f'    skipped {j}: too little disk ({why})'
                 for j, why in sorted((r.get('skipped_disk') or {}).items())]
@@ -848,6 +886,8 @@ def parser():
                         'the node goes on to other jobs')
     p.add_argument('--copy-results', action='store_true', help='each node copies its run folder to S3 when the job '
                    'ends or stops, for "wait" and "results" (always on for --certs, --recheck and --watch-unit)')
+    p.add_argument('--snapshot-min', type=int, metavar='MIN', help='with --copy-results: also copy the run folder to '
+                   'S3 every MIN minutes while the job runs, so "results" shows partial output (default: only at the end)')
     p.add_argument('--note', help='free text, 200 characters')
     p.add_argument('--wake', type=wake.count_arg, metavar='N|auto',
                    help='then start nodes for it (docs/JOBS.md): N nodes, or auto to let the system pick the node '
@@ -1114,6 +1154,11 @@ def main(argv=None):
                 {'cells_kept': J.queue_of(store.uri, job) or 'on its node'}
             if J.copies_results(job):
                 extra['results'] = J.results_of(store.uri, a.id)
+            try:
+                good, _bad = store.jobs()
+                extra['status'] = status_notes(job, good, store.nodes(), store.data_of(a.id), now)
+            except (J.S3Transient, AttributeError) as e:        # the rest of `show` does not need them
+                extra['status'] = {'not_read': str(e)[:200]}
             print(json.dumps(dict(job, owner=None if job['shared'] else store.owner(a.id), **extra), indent=2))
         elif a.cmd == 'release':
             job = store.get(a.id)
