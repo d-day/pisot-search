@@ -255,13 +255,13 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 
 On an iPad in Safari the page was seen to scroll by about a screen with no touch.
 No desktop run reproduced it, so a small log records what the iPad sees.
-It is temporary: remove it or switch it off once the cause is found.
+It is temporary and stays until Drew says to remove it.
 
 * **Where:** a pill at the bottom right (`🐞 N unprompted · M lines`).\
-  Tap it for the log, with `Copy`, `Clear`, `Close` and `Off`.
-* **On by default:** so nobody has to type an address.\
-  `Off` switches it off and the page remembers that on this device.\
-  `?debug=0` does the same, and `?debug` switches it back on.
+  Tap it for the log, with `Copy`, `Clear` and `Close`.
+* **Always on:** so nobody has to type an address.\
+  It has no `Off` button, and `?debug=0` does nothing.\
+  An `Off` saved by an earlier version is cleared when the page opens.
 * **Scroll lines:** one per run of scrolling, with its events, its biggest step per frame and the redraws and slow frames inside it.\
   Each says `touching`, `after touch` (momentum) or `UNPROMPTED` (nothing touched the page for 3 s).\
   The pill counts the `UNPROMPTED` ones, and the `JERK` ones.
@@ -359,7 +359,7 @@ The explorer has no header tab; the heat-map box links to it.
 * **Redraw hold:** `python3 analysis/test_dashboard_hold.py` (also run by `make test-scripts`).\
   It plays the first visit, a return from the background, a poll in flight mid-visit and a hung poll through the page's own timing code.
 * **Layout-jump log:** `python3 analysis/test_dashboard_debug.py` (also run by `make test-scripts`).\
-  It runs the real script against a fake window and checks the runs, the jerk rules, the jank and render timing, the block placement, the reload, the cap and the Off switch.
+  It runs the real script against a fake window and checks the runs, the jerk rules, the jank and render timing, the block placement, the reload, the cap and that it cannot be switched off.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.

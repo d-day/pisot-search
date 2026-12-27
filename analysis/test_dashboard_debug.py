@@ -4,7 +4,7 @@ Run: python3 analysis/test_dashboard_debug.py
 
 It exists because the page was seen to scroll by a screen on an iPad with no touch, and no desktop run reproduced it.
 The real script runs in node against a fake window and document. The checks:
-  * it is on by default, and ?debug=0 or the Off button switches it off for good on that device (?debug on again);
+  * it is always on: ?debug=0 does nothing, there is no Off button, and an Off saved by an earlier version is cleared;
   * a run of scrolling is one line, labelled touching, after touch, or UNPROMPTED (no input for 3 s), with its events,
     peak step, redraws, slow frames and jerks; a touch on the panel is not input;
   * a frame whose movement suddenly changes while nothing touches the page is a JERK line with the last steps and the
@@ -15,7 +15,7 @@ The real script runs in node against a fake window and document. The checks:
     first report of a block is only its starting size, and a change under 1 px is ignored;
   * the log survives a reload (a second LOAD line, numbered, with the gap), and is capped;
   * timers that stop for seconds are logged as a stall;
-  * the pill counts unprompted scrolls, the panel shows the lines, Clear empties them, Off removes the panel;
+  * the pill counts unprompted scrolls, the panel shows the lines, Clear empties them, Close keeps the pill;
   * the page names the script once, calls it only behind a typeof guard, and does not need it to load.
 Skipped, and says so, where node is missing.
 """
@@ -95,22 +95,21 @@ def run(body, *args):
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
-def test_on_by_default_and_off_for_good():
+def test_always_on():
     got = run(r"""
-    const s = {};
+    const s = { pisotDebugOff: '1' };            // an Off that an earlier version saved on this device
     const st = { getItem: k => (k in s ? s[k] : null), setItem: (k, v) => { s[k] = String(v); }, removeItem: k => { delete s[k]; } };
-    out.plain = D.wanted('', st);
-    out.off = D.wanted('?debug=0', st);
-    out.stays_off = D.wanted('', st);          // a later visit without the parameter
-    out.on_again = D.wanted('?debug', st);
-    out.stays_on = D.wanted('', st);
-    out.off_word = D.wanted('?debug=off', st);
-    out.other_params = D.wanted('?t=13&L=3', { getItem: () => null, setItem() {}, removeItem() {} });
-    out.no_storage = D.wanted('', { getItem() { throw new Error('private mode'); } });
+    out.stale_off = D.wanted('', st);
+    out.stale_cleared = !('pisotDebugOff' in s);
+    out.zero = D.wanted('?debug=0', st);
+    out.word = D.wanted('?debug=off', st);
+    out.nothing_saved = !('pisotDebugOff' in s);
+    out.no_storage = D.wanted('', { removeItem() { throw new Error('private mode'); } });
+    out.mounted_with_stale_off = (() => { const x = env({ store: { pisotDebugOff: '1' } }); return x.mount() !== null && !('pisotDebugOff' in x.store); })();
+    out.mounted_with_zero = env({ search: '?debug=0' }).mount() !== null;
     """)
-    assert got == {'plain': True, 'off': False, 'stays_off': False, 'on_again': True, 'stays_on': True,
-                   'off_word': False, 'other_params': True, 'no_storage': True}, got
-    print('[ok] debug log: on by default; ?debug=0 and Off are remembered; ?debug turns it back on')
+    assert all(v is True for v in got.values()), got
+    print('[ok] debug log: always on; a saved Off is cleared; ?debug=0 does nothing')
 
 
 def test_a_page_without_a_dom_is_left_alone():
@@ -118,11 +117,9 @@ def test_a_page_without_a_dom_is_left_alone():
     const e = env();
     out.no_body = D.mount({ win: e.win, doc: { body: null, documentElement: {} }, now: () => 0 });
     out.no_create = D.mount({ win: e.win, doc: { body: {}, documentElement: {} }, now: () => 0 });
-    out.off = (() => { const x = env({ search: '?debug=0' }); return x.mount(); })();
-    out.listeners_added_when_off = 0;
     """)
-    assert got['no_body'] is None and got['no_create'] is None and got['off'] is None, got
-    print('[ok] debug log: no DOM, or switched off: mount returns nothing and the page is untouched')
+    assert got['no_body'] is None and got['no_create'] is None, got
+    print('[ok] debug log: a page with no DOM to watch: mount returns nothing and the page is untouched')
 
 
 def test_scroll_is_labelled_by_what_touched_the_page():
@@ -334,22 +331,21 @@ def test_the_panel():
     out.closed = body.style.display !== 'block';   // it starts closed (display:none in its cssText)
     pill.click(); out.opened = body.style.display;
     out.shows_unprompted = body.children[1].textContent.includes('UNPROMPTED');
-    const buttons = body.children[0].children;             // Copy, Clear, Close, Off
+    const buttons = body.children[0].children;             // Copy, Clear, Close
     out.buttons = buttons.map(b => b.textContent);
     buttons[1].click(); e.advance(600);
     out.cleared = d.log.entries.length; out.pill_after_clear = text();
-    buttons[3].click();                                    // Off
-    out.panel_gone = d.panel.parentNode === null;
-    e.scroll(100); e.advance(300); out.after_off = d.log.entries.length;   // nothing is logged any more
-    out.remembered_off = e.store.pisotDebugOff;
-    out.remount = env({ store: e.store }).mount();         // the next visit
+    buttons[2].click();                                    // Close: the log folds away, the pill stays
+    out.pill_stays = d.panel.parentNode !== null && body.style.display !== 'block';
+    e.scroll(100); e.advance(300); out.still_logging = d.log.entries.length;
+    out.nothing_saved_as_off = e.store.pisotDebugOff === undefined;
     """)
     assert got['pill'].startswith('🐞 1 unprompted'), got['pill']
     assert got['closed'] is True and got['opened'] == 'block' and got['shows_unprompted']
-    assert got['buttons'] == ['Copy', 'Clear', 'Close', 'Off'], got['buttons']
+    assert got['buttons'] == ['Copy', 'Clear', 'Close'], got['buttons']
     assert got['cleared'] == 0 and got['pill_after_clear'].startswith('🐞 0 unprompted'), got
-    assert got['panel_gone'] and got['after_off'] == 0 and got['remembered_off'] == '1' and got['remount'] is None, got
-    print('[ok] debug log: pill counts unprompted scrolls; Clear empties; Off removes the panel and is remembered')
+    assert got['pill_stays'] and got['still_logging'] >= 1 and got['nothing_saved_as_off'], got
+    print('[ok] debug log: pill counts unprompted scrolls; Clear empties; Close folds the log and the pill stays')
 
 
 def test_the_page_wires_it_in_safely():
@@ -372,7 +368,7 @@ if __name__ == '__main__':
     if not shutil.which('node'):
         print('test_dashboard_debug: SKIPPED (node is not installed)')
         sys.exit(0)
-    test_on_by_default_and_off_for_good()
+    test_always_on()
     test_a_page_without_a_dom_is_left_alone()
     test_scroll_is_labelled_by_what_touched_the_page()
     test_a_touch_on_the_panel_is_not_input()
