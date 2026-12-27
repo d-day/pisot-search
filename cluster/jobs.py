@@ -77,6 +77,9 @@ SETTINGS = {
     # Flowline 1/4: in-memory fan-out of a stopped piece's last child (0..16) and low-water look-ahead split (0..128).
     'PISOT_TEST_SHARE_FANOUT': ('[0-9]|1[0-6]', 'search'),
     'PISOT_TEST_SHARE_LOW_WATER': ('([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])', 'search'),
+    # Flowline 2/4: decouple enum_q from filter_lines and check Q lines in parallel chunks.
+    'PISOT_TEST_DECOUPLE_CHECK': ('[01]', 'search'),
+    'PISOT_TEST_CHECK_CHUNK_LINES': ('([1-9][0-9]{0,4}|100000)', 'search'),
     # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
     # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
     'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),

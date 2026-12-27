@@ -27,8 +27,10 @@ from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
                     cleanup_qcache, process_one_subtask, split_result,
                     cleanup_split, load_or_init_split, EnumTimeout,
-                    run_spec_isolated, apply_spec_outcome, _qcache_path,
-                    _enum_q_mode, _save_split, filter_lines)
+                    run_spec_isolated, apply_spec_outcome,
+                    run_enum_only, run_check_chunk_isolated,
+                    apply_enum_outcome, apply_check_chunk_outcome,
+                    _qcache_path, _enum_q_mode, _save_split, filter_lines)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
@@ -164,6 +166,32 @@ def share_request_count(workers, in_flight_n, open_queued, low_water=0):
     if low_water > 0:
         return max(idle_now, max(0, low_water - open_queued))
     return idle_now
+
+def decouple_check_enabled(env=None):
+    """PISOT_DECOUPLE_CHECK: run enum_q and filter_lines in separate pool tasks so
+    leftover ranges publish immediately and candidate lines check in parallel (0 = off)."""
+    return (os.environ if env is None else env).get('PISOT_DECOUPLE_CHECK', '').strip() == '1'
+
+
+def check_chunk_lines(env=None):
+    """PISOT_CHECK_CHUNK_LINES: candidate Q lines per parallel check task when
+    PISOT_DECOUPLE_CHECK=1 (1 to 100000, default 256)."""
+    raw = (os.environ if env is None else env).get('PISOT_CHECK_CHUNK_LINES', '').strip()
+    if raw == '':
+        return 256
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= 100000:
+        print(f'PISOT_CHECK_CHUNK_LINES={raw!r} ignored: use 1 to 100000 (default 256)',
+              flush=True)
+        return 256
+    return n
+
+
+def _check_chunk_key(ch):
+    return f"__chk__{ch['tag']}:{ch['start']}:{ch['end']}"
 
 
 def _running_enum_q():
@@ -1371,6 +1399,7 @@ def main():
                     return k, 'finish', None
                 if (case, delta) in (('A', 1), ('B', 0)) and \
                         st['subtasks_done'] == 0 and st['Q_count'] == 0 and \
+                        not st.get('pending_checks') and \
                         os.path.exists(qp) and not st.get('cache_checked'):
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'qcache', None
@@ -1379,7 +1408,7 @@ def main():
                     st['queue'] = st['pending_atomic']
                     st['pending_atomic'] = []
                     _save_split(st)
-                if not st['queue'] and not st.get('pending_atomic'):
+                if not st['queue'] and not st.get('pending_atomic') and not st.get('pending_checks'):
                     st['complete'] = True
                     if (case, delta) == ('A', 1):
                         # Publish the shared qcache for the B0 twin, as
@@ -1397,6 +1426,18 @@ def main():
                 if sp_key not in busy:
                     rr_idx = (rr_idx + offset + 1) % n
                     return k, 'spec', (sp, sp_key)
+        # Second pass: dispatch any pending parallel survivor-check chunks across idle cores.
+        for offset in pick_order(active, rr_idx, args.interleave_t):
+            k = active[(rr_idx + offset) % n]
+            st = states[k]
+            busy = in_flight_specs[k]
+            if '__qcache__' in busy:
+                continue
+            for ch in st.get('pending_checks') or ():
+                chk_key = _check_chunk_key(ch)
+                if chk_key not in busy:
+                    rr_idx = (rr_idx + offset + 1) % n
+                    return k, 'check', (ch, chk_key)
         return None
 
     def _release_leases():
@@ -1500,6 +1541,12 @@ def main():
         if fanout_n:
             bits.append(f'in-memory fan-out {fanout_n}')
         print(', '.join(bits), flush=True)
+    decouple_check = decouple_check_enabled() and mirror is None
+    chunk_lines = check_chunk_lines()
+    check_chunks_map = {}
+    check_chunks_done, check_chunk_sec, early_children_published = 0, 0.0, 0
+    if decouple_check:
+        print(f'decoupled search/check on (chunk_lines={chunk_lines})', flush=True)
     filter_stop = multiprocessing.Event()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
             concurrent.futures.ProcessPoolExecutor(
@@ -1560,15 +1607,27 @@ def main():
                         in_flight[fut_new] = (k, 'qcache', '__qcache__')
                         submit_info[fut_new] = (time.time(), args.sub_timeout, 0)
                         submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
+                    elif kind == 'check':
+                        ch, chk_key = payload
+                        in_flight_specs[k].add(chk_key)
+                        fut_new = ex.submit(
+                            run_check_chunk_isolated, case, t, delta, L,
+                            ch['tag'], ch['start'], ch['end'], trace_k
+                        )
+                        in_flight[fut_new] = (k, 'check', chk_key)
+                        check_chunks_map[fut_new] = ch
+                        submit_info[fut_new] = (time.time(), 0, 0)
+                        submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
                     else:
                         sp, sp_key = payload
                         eff_timeout = args.sub_timeout * (2 ** min(st.get('atomic_round', 0), 4))
                         in_flight_specs[k].add(sp_key)
+                        fn = run_enum_only if decouple_check else run_spec_isolated
                         fut_new = ex.submit(
-                            run_spec_isolated, case, t, delta, L, sp,
+                            fn, case, t, delta, L, sp,
                             eff_timeout, trace_k
                         )
-                        in_flight[fut_new] = (k, 'spec', sp_key)
+                        in_flight[fut_new] = (k, 'enum' if decouple_check else 'spec', sp_key)
                         submit_info[fut_new] = (time.time(), eff_timeout,
                                                 st.get('atomic_round', 0))
                         submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
@@ -1621,6 +1680,7 @@ def main():
             for fut in done_futs:
                 _reconcile()
                 key, kind, sp_key = in_flight.pop(fut)
+                chk_obj = check_chunks_map.pop(fut, None)
                 sub_ts, sub_timeout_eff, sub_round = submit_info.pop(fut, (None, None, None))
                 sub_since_start = submit_since_start.pop(fut, None)
                 if _STOP['at'] is not None and stop_requested:
@@ -1651,7 +1711,7 @@ def main():
                     if task_errors[key] >= 3:
                         _quarantine_task(key, repr(e))
                     continue
-                if kind == 'spec' and isinstance(res, dict) and \
+                if kind in ('spec', 'enum') and isinstance(res, dict) and \
                         res.get('status') == 'error':
                     task_errors[key] = task_errors.get(key, 0) + 1
                     print(key, f'ENUM_ERROR {task_errors[key]}/3:',
@@ -1673,6 +1733,81 @@ def main():
                                 attempt_wall_sec=(round(t_done - sub_ts, 6)
                                                   if sub_ts else None),
                                 eff_timeout=sub_timeout_eff)
+                elif kind == 'check':
+                    st = states[key]
+                    c_apply = time.perf_counter()
+                    status, st = apply_check_chunk_outcome(st, chk_obj, res, trace_k=trace_k)
+                    ckpt_sec = time.perf_counter() - c_apply
+                    states[key] = st
+                    ph = dict(res.get('phases') or {})
+                    ph.pop('t_end', None)
+                    if status != 'paused':
+                        check_chunks_done += 1
+                        check_chunk_sec += ph.get('filter_sec', 0.0)
+                    shadow.emit(
+                        'check_chunk_done', **_task_fields(key),
+                        tag=chk_obj['tag'], start=chk_obj['start'], end=chk_obj['end'],
+                        status=status, Q_count=res.get('Q_count', 0),
+                        survivors=len(res.get('survivors') or []),
+                        stats=res.get('stats'),
+                        filter_sec=round(ph.get('filter_sec', 0.0), 6),
+                        checkpoint_sec=round(ckpt_sec, 6),
+                        attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None))
+                elif kind == 'enum':
+                    st = states[key]
+                    watch_split = shadow.f is not None and res.get('status') == 'resumed'
+                    if watch_split:
+                        try:
+                            len_before = len(st['queue'])
+                            parent_queued = res.get('spec') in st['queue']
+                        except Exception:
+                            watch_split = False
+                    chunks_before = len(st.get('pending_checks') or ())
+                    c_apply = time.perf_counter()
+                    status, st = apply_enum_outcome(st, res, trace_k=trace_k,
+                                                    chunk_lines=chunk_lines)
+                    ckpt_sec = time.perf_counter() - c_apply
+                    states[key] = st
+                    new_chunks_n = len(st.get('pending_checks') or ()) - chunks_before
+                    if new_chunks_n > 0:
+                        shadow.emit('check_chunks_queued', **_task_fields(key),
+                                    tag=res.get('tag'), chunks=new_chunks_n,
+                                    Q_count=res.get('Q_count', 0))
+                    if status == 'resumed':
+                        early_children_published += 1
+                    if watch_split and status == 'resumed':
+                        try:
+                            kids = queue_front_children(st['queue'], len_before,
+                                                        parent_queued)
+                            shadow.emit(
+                                'split_at_cursor', **_task_fields(key),
+                                **split_at_cursor_fields(
+                                    sp_key, res.get('resume_cursor'), kids,
+                                    q_search._split_depth(st['t'])))
+                        except Exception as e:
+                            print('shadow ledger: split_at_cursor skipped:', repr(e),
+                                  flush=True)
+                    if shadow.f is not None:
+                        ph = dict(res.get('phases') or {})
+                        t_end = ph.pop('t_end', None)
+                        shadow.emit(
+                            'subtask_attempt', **_task_fields(key), kind='spec',
+                            spec_hash=hashlib.sha256(sp_key.encode()).hexdigest()[:16],
+                            **q_search.spec_prefix_fields(sp_key),
+                            status=status, outcome=res.get('status'),
+                            nodes=res.get('nodes', 0), Q_count=res.get('Q_count', 0),
+                            survivors=0, elapsed=res.get('elapsed'),
+                            phases={k2: round(v2, 6) for k2, v2 in ph.items()},
+                            checkpoint_sec=round(ckpt_sec, 6),
+                            result_lag_sec=(round(t_done - t_end, 6) if t_end else None),
+                            attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
+                            submit_since_start_sec=sub_since_start,
+                            eff_timeout=sub_timeout_eff, atomic_round=sub_round,
+                            decoupled_chunks=new_chunks_n,
+                            **({'cube_pair': res['cube_pair']}
+                               if res.get('cube_pair') else {}),
+                            **({'enum_reused': res['enum_reused']}
+                               if res.get('enum_reused') else {}))
                 else:
                     st = states[key]
                     # Only a resumed attempt fans out, and only then is the
@@ -1808,6 +1943,11 @@ def main():
                 **({'plain_fanout_splits': plain_fanout_splits,
                     'plain_fanout_partials': plain_fanout_partials}
                    if fanout_n else {}),
+                **({'decouple_check': True,
+                    'check_chunks_done': check_chunks_done,
+                    'check_chunk_sec': round(check_chunk_sec, 3),
+                    'early_children_published': early_children_published}
+                   if decouple_check else {}),
                 tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
     shadow.close()
 

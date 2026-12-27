@@ -1979,7 +1979,9 @@ class OneWay(unittest.TestCase):
                 J.check(job(settings={'PISOT_TEST_SHARE_LONG_SEC': v}))
         for name, good, bad in (
                 ('PISOT_TEST_SHARE_FANOUT', ('0', '1', '4', '16'), ('17', '-1', '04', 'abc')),
-                ('PISOT_TEST_SHARE_LOW_WATER', ('0', '8', '32', '128'), ('129', '-1', '08', 'abc'))):
+                ('PISOT_TEST_SHARE_LOW_WATER', ('0', '8', '32', '128'), ('129', '-1', '08', 'abc')),
+                ('PISOT_TEST_DECOUPLE_CHECK', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_CHECK_CHUNK_LINES', ('1', '256', '100000'), ('0', '100001', '-1', 'abc'))):
             for v in good:
                 with self.subTest(name=name, good=v):
                     j = J.check(job(settings={name: v}))

@@ -233,6 +233,24 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LOW_WATER:-}" ]; then
   fi
   export PISOT_SHARE_LOW_WATER="$PISOT_TEST_SHARE_LOW_WATER"
 fi
+# Flowline 2/4: decouple enum_q from filter_lines and check candidate lines in parallel chunks.
+# Test runs only; proof work never reads them.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_DECOUPLE_CHECK:-}" ]; then
+  case "$PISOT_TEST_DECOUPLE_CHECK" in
+    0|1) ;;
+    *) log "bad PISOT_TEST_DECOUPLE_CHECK=$PISOT_TEST_DECOUPLE_CHECK (expected 0 or 1)"; exit 2 ;;
+  esac
+  export PISOT_DECOUPLE_CHECK="$PISOT_TEST_DECOUPLE_CHECK"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CHECK_CHUNK_LINES:-}" ]; then
+  case "$PISOT_TEST_CHECK_CHUNK_LINES" in
+    ''|*[!0-9]*|0) log "bad PISOT_TEST_CHECK_CHUNK_LINES=$PISOT_TEST_CHECK_CHUNK_LINES (expected 1 to 100000)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_CHECK_CHUNK_LINES" -gt 100000 ]; then
+    log "bad PISOT_TEST_CHECK_CHUNK_LINES=$PISOT_TEST_CHECK_CHUNK_LINES (expected 1 to 100000)"; exit 2
+  fi
+  export PISOT_CHECK_CHUNK_LINES="$PISOT_TEST_CHECK_CHUNK_LINES"
+fi
 ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
       --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
       --results-file "$DATA/q_search_results.jsonl")
