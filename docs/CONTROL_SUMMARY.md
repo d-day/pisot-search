@@ -81,7 +81,7 @@ Never wipe `q_search_checkpoint/` unless explicitly asked (in-flight checkpoints
 1. Check which nodes write to the S3 queue.
    - **On the queue:** a node writes each finished cell to `s3://<status-bucket>/queue/t12-13/done/` itself (`cluster/s3_queue.py`), so there is nothing to sync by hand before a restart.
    - **Which nodes:** `docs/FLEET.md` notes which ones reach S3.\
-     `gcs-cent1` does; the old GCP shard (`--shard 0/4`) did not.
+     `gcs-cent1` is listed as reaching it (its credentials were not tested); the old GCP shard (`--shard 0/4`) did not.
 2. Ask before restarting a node that is not on the queue.
    - **Why:** it keeps its rows only in its own `data/` folder.
    - **Saving them:** the old way was to copy `done/` records into its `q_search_results.jsonl`; `cluster/ledger_archive.py` and `muse-resume/pipeline/merge_results.py` now add rows to the ledger.
