@@ -219,6 +219,64 @@ python3 cluster/ops/job.py start surv-1 --survivors analysis/survivor_budgets/ha
 * **Instead of `--items`,** not with it.\
   A job made with it is stored with `items_gen` and sets `PISOT_TEST_ITEMS=@generated` and `PISOT_TEST_ITEMS_GEN` on the node.
 
+## Rechecking on many nodes
+
+A recheck (`--recheck`) checks a folder of saved certificates one group at a time.\
+A group (`t`, case, `L`, mask) is self-contained, so many nodes can share the folder.\
+It takes two ordinary jobs: staging on the node that holds the folder, then a work-list job.
+
+```
+# 1. on the node that holds the folder: group it into the job's output folder (the node uploads it)
+python3 cluster/ops/job.py start stage-1 --node <node> --code <commit id> --workdir muse-resume/pipeline \
+    --disk-gb <folder size plus headroom> \
+    --program 'recheck_item.py stage /var/lib/pisot/data/recheck_inputs/<folder> {out}' --what ... --learn ... --series ...
+
+# 2. when stage-1 is done and its upload is complete: one item per group, on the nodes that can read S3
+python3 cluster/ops/job.py start recheck-1 --code <commit id> --workdir muse-resume/pipeline \
+    --item-concurrency <cores of the smallest node> --disk-gb <room for that many groups> \
+    --program 'recheck_item.py {item} {item_out} {workers}' \
+    --items-from 'recheck_item.py make-items --stage stage-1 --expect-sha256 <64 hex digits>' --what ... --learn ... --series ...
+
+# 3. when recheck-1 is done: add the items up, from the manifest and one node's winning_results.jsonl
+aws s3 cp <stage-1 output folder>/manifest.json ./manifest.json
+python3 muse-resume/pipeline/recheck_item.py summarise --manifest ./manifest.json --results winning_results.jsonl
+```
+
+* **Staging groups the folder once.**\
+  `recheck_item.py stage` groups the files as `recheck.plan` does, and writes `manifest.json` and one folder `groups/gNNNNN/` per group: its files (hard links, so no second copy on the disk), its claims file, and `group.json` with the size and SHA-256 of each file.\
+  Claims without certificate files, a file that belongs to no cell, or a file that changes while it is staged, refuse the staging.
+* **Each item is one group.**\
+  The node fetches the group with `aws s3 cp` from the staging job's output folder, next to its own (`PISOT_TEST_UPLOAD`), trying each file 5 times.\
+  It checks every size and SHA-256, runs `recheck.run` (the function a single-node recheck uses) and removes the files.
+* **The fetched files stay out of the upload.**\
+  They go next to the item file, not into `{item_out}`, which the node copies to S3.
+* **A group whose certificates fail fails its item.**\
+  The item exits with status 3 and keeps its answer in `result.json` and the log (`GROUP FAILED ...`).\
+  The runner retries it, skips it after 3 tries (so a failed group is checked 3 times), and the job ends `INCOMPLETE`.\
+  To find the failed groups, search the job log for `GROUP FAILED`: the summary only lists them as missing.\
+  A work-list job writes `passed` whenever every item settled, so a failed group must not settle: that is the only way the dashboard cannot show `passed` for a failed recheck.
+* **The same list on every node.**\
+  Every node reads the same `manifest.json`, and `--expect-sha256` refuses a folder whose `inputs_sha256` is not the one named.\
+  Use the `inputs_sha256` an earlier single-node recheck of the folder printed: the digest is computed in the same way.
+* **The summary** uses `recheck_run.verdict`, the function a single-node recheck uses.\
+  It passes only if every group has a complete answer that matches the manifest (digest, key, cell).\
+  All the answers must come from one `certify2.py` and one `recheck.py`.\
+  Use one node's `winning_results.jsonl`: every node that finishes writes the whole list.\
+  A group with no answer (a failed or skipped item) is listed as missing, and two different results for one item are listed as `conflicting`.
+* **The nodes must be able to read S3.**\
+  A program does not get the `AWS_*` variables of its node, so only nodes with an instance role can fetch.
+  * An Oracle or GCP node whose key is in its `node.env` fails in `make-items` (after about 200 s of tries) and gives the job up.
+  * Keep such nodes out of the job with `--node`, or wait until it is decided how they get the files.
+* **Not for `--big-results s3`.**\
+  The summary does not follow pointers to results kept in S3, so those groups would count as missing.\
+  The answer keeps only the table lines the window report reads, which keeps it small.
+* **Cost:** the folder is stored once in S3 (under the staging job's `test-runs` folder), and each node downloads the groups it takes.\
+  Between clouds that download is paid by the byte, so ask for a cost estimate before a large folder (36 GB in stage 2).\
+  Staging needs room for the grouped copy if the disk cannot hard-link, which is why the command names `--disk-gb`.
+* **Check the upload** of `stage-1` before step 2: a copy that fails does not fail the job, and the items of a partial copy fail instead.
+* **Not here:** `--certs` (the Rust checker) works on the same staged groups, but its item program is not built yet.\
+  Nothing here counts toward the proof, and the staging job and `recheck-1` are always tests.
+
 ## Splitting an item
 
 This is for an item that turns out to be too big for one run.\
