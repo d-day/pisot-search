@@ -92,6 +92,8 @@ SETTINGS = {
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     # Astra's walk in analysis/astra/verify_fast.py (integers, the same answers) instead of verify.py; check_run.py.
     'PISOT_TEST_WALK': ('python|fast', 'survivors'),
+    # One record per walk call in each survivor's line (analysis/astra/walk_trace.py), to compare two walk engines.
+    'PISOT_TEST_WALK_TRACE': ('[01]', 'survivors'),
     'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),
     'PISOT_TEST_PROFILE': ('[01]', 'survivors'),
     'PISOT_TEST_MAX_NODES': (_WHOLE_1, 'survivors'),

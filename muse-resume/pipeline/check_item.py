@@ -11,7 +11,7 @@ Two uses, both started by cluster/node/program_job.py (docs/WORK_LIST_JOBS.md, "
   check_item.py ITEM_FILE ITEM_OUT WORKERS
       checks the survivors of one item with the verifier, exactly as check_run.py does (the same
       functions: load_survivors, the stage timing, certify_Q_simplex and its settings from
-      PISOT_TEST_BB, _BB_THREADS, _WALK, _FIRST_HIT, _MAX_NODES, _LATE_CAP, _WALK_CAP_A and _WALK_CAP_B).
+      PISOT_TEST_BB, _BB_THREADS, _WALK, _WALK_TRACE, _FIRST_HIT, _MAX_NODES, _LATE_CAP, _WALK_CAP_A and _WALK_CAP_B).
       It writes ITEM_OUT/survivors.jsonl, one line per survivor with its answer and the seconds of
       each stage, and ITEM_OUT/result.json.
 
@@ -86,6 +86,7 @@ def settings_from(env):
             'first_hit': check_run.first_hit_from(env),
             'bb': check_run.bb_engine_from(env),
             'walk': check_run.walk_engine_from(env),
+            'walk_trace': check_run.walk_trace_from(env),
             'max_nodes': check_run.budget_from(env, 'MAX_NODES', recertify.DEFAULT_BUDGETS[-1]),
             'late_cap': check_run.budget_from(env, 'LATE_CAP', recertify.ASTRA_LATE_CAP)}
 
@@ -109,7 +110,8 @@ def solve_all(items, workers, cfg, on_result, serial=None, fn=None):
             while todo and len(live) < max(1, workers):
                 i = todo.popleft()
                 live[ex.submit(fn or check_run._check, i, items[i], cfg['max_nodes'], cfg['late_cap'],
-                               cfg['walk_caps'], cfg['first_hit'], cfg['bb'], cfg.get('walk', 'python'))] = i
+                               cfg['walk_caps'], cfg['first_hit'], cfg['bb'], cfg.get('walk', 'python'),
+                               cfg.get('walk_trace', False))] = i
             done, _ = concurrent.futures.wait(live, timeout=0.5,
                                               return_when=concurrent.futures.FIRST_COMPLETED)
             while not queue.empty():          # stage reports: nobody reads them here, but the pipe must not fill
@@ -157,7 +159,7 @@ def summarise(items, answers, cfg, payload, wall):
         'stage_sec': {k: round(v, 3) for k, v in sorted(stage.items())},
         'settings': {'max_nodes': cfg['max_nodes'], 'late_cap': cfg['late_cap'], 'walk_caps': cfg['walk_caps'],
                      'first_hit': cfg['first_hit'], 'bb': list(cfg['bb']),
-                     'walk': cfg.get('walk', 'python')},
+                     'walk': cfg.get('walk', 'python'), 'walk_trace': cfg.get('walk_trace', False)},
     }
 
 

@@ -237,7 +237,7 @@ def walk_check(engine):
 
 def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None,
                       astra_cap=None, astra_late_cap=None, first_hit=False,
-                      bb_engine='python', bb_threads=1, walk_engine='python'):
+                      bb_engine='python', bb_threads=1, walk_engine='python', walk_trace=None):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
 
     When Astra's exact residue-moment verifier (analysis/astra/verify.py) is available and
@@ -271,6 +271,10 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     analysis/astra/verify_fast.py, which must give exactly verify.check's answers with
     integers instead of Fractions. Only test runs set it (PISOT_TEST_WALK).
 
+    walk_trace (research only, default None): a list; each walk call appends a small record
+    of what it returned (analysis/astra/walk_trace.py). Only test runs set it
+    (PISOT_TEST_WALK_TRACE), to compare two walk engines.
+
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
@@ -297,7 +301,7 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
         if astra_cap is None:
             astra_cap = ASTRA_CAP
         early, walk_cut = _astra_attempt(case, delta, Qc, trace_k, astra_cap, dps, A_asc, d, t0,
-                                         walk=walk)
+                                         walk=walk, trace=walk_trace)
         if early is not None:
             return early
     else:
@@ -309,7 +313,7 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
             and astra_late_cap > astra_cap):
         # LLL gave up and the first walk was cut short: let the walk run longer.
         late, _ = _astra_attempt(case, delta, Qc, trace_k, astra_late_cap, dps, A_asc, d, t0,
-                                 walk=walk)
+                                 walk=walk, trace=walk_trace)
         if late is not None:
             late['lll_nodes_spent'] = res['bb_nodes']
             return late
@@ -317,13 +321,17 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     return res
 
 
-def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None):
+def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None, trace=None):
     """Astra's walk up to cap prefixes, then a direct test of whatever it leaves.
     Returns (result dict or None, walk_cut). None means not settled here;
     walk_cut says the walk stopped at the cap, so a higher cap could still help.
-    walk: the walk function (walk_check); None is verify.check."""
+    walk: the walk function (walk_check); None is verify.check.
+    trace: None, or a list that gets one record of this walk call (walk_trace.py)."""
     L = Qc[0]
     check = _astra_verify.check if walk is None else walk
+    if trace is not None:
+        import walk_trace   # next to verify.py; outside the try, so a missing module is not swallowed
+        check = walk_trace.traced(check, trace, cap)
     try:
         info = {}
         unres, a_nodes, _ = check(case, delta, Qc, k=trace_k, info=info, max_prefixes=cap)

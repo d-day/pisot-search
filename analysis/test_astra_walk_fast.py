@@ -320,6 +320,81 @@ class TestDeterminants(unittest.TestCase):
         self.check_random(2 ** 48, 1500, 6)
 
 
+def traced_run(check, case, delta, q, cap):
+    """What _astra_attempt does with PISOT_TEST_WALK_TRACE=1: (outcome, trace list)."""
+    import walk_trace
+    trace = []
+    return outcome(walk_trace.traced(check, trace, cap), case, delta, q, max_prefixes=cap), trace
+
+
+class TestTrace(unittest.TestCase):
+    """walk_trace.py: the record of each walk call that two runs are compared by."""
+
+    def inputs(self):
+        hard = check_run.load_survivors(os.path.join(REPO, HARD), per_cell=1)[:6]
+        return ([(c, d, q, 60) for c, d, q in ROWS[::10]] + [(c, d, q, 20000) for c, d, q in FULL_DEPTH]
+                + [(it['case'], it['delta'], it['Q'], 100) for it in hard])
+
+    def test_both_engines_give_the_same_trace(self):
+        seen = set()
+        for case, delta, q, cap in self.inputs():
+            ref, t_ref = traced_run(verify.check, case, delta, q, cap)
+            new, t_new = traced_run(vf.check, case, delta, q, cap)
+            self.assertEqual(t_new, t_ref, q)
+            self.assertEqual(new, ref)
+            e = t_ref[0]
+            seen.add((e['complete'], e['candidates'] is not None and e['candidates'] > 0))
+        self.assertEqual(len(seen), 3, seen)        # cut off; complete and empty; complete with candidates
+
+    def test_the_wrapper_changes_no_result_and_records_an_exception(self):
+        for case, delta, q, cap in self.inputs()[:8]:
+            self.assertEqual(traced_run(verify.check, case, delta, q, cap)[0],
+                             outcome(verify.check, case, delta, q, max_prefixes=cap))
+        bad = list(ROWS[0][2][:-1]) + [0]
+        got, trace = traced_run(vf.check, 'B', 1, bad, 10)
+        self.assertEqual(got[0], 'raise')
+        self.assertEqual(trace, [{'cap': 10, 'raised': [got[1], got[2]]}])
+
+    def test_an_entry_is_small_and_its_hash_covers_order(self):
+        import walk_trace
+        case, delta, q = FULL_DEPTH[-1]                    # two candidates
+        info = {}
+        verify.check(case, delta, q, info=info)
+        (got, trace) = traced_run(verify.check, case, delta, q, 20000)
+        e = trace[0]
+        self.assertEqual(sorted(e), ['candidates', 'candidates_sha256', 'cap', 'complete', 'ret'])
+        self.assertEqual(e['candidates_sha256'], walk_trace.candidates_digest(info['candidates']))
+        self.assertNotEqual(e['candidates_sha256'], walk_trace.candidates_digest(info['candidates'][::-1]))
+        self.assertLess(len(json.dumps(trace)), 300)
+
+    def test_a_wrong_fast_walk_makes_the_comparison_fail(self):
+        """A mutant from walk_fast_mutants.py (the cap one prefix early), run through compare_walk_runs.py."""
+        import tempfile
+        import compare_walk_runs as cw
+        import walk_fast_mutants as wm
+        with open(os.path.join(ASTRA, 'verify_fast.py')) as f:
+            src = f.read()
+        what, old, new, _ = next(m for m in wm.MUTANTS if m[0] == 'cap off by one')
+        mutant = wm.load(src.replace(old, new))
+        d = tempfile.mkdtemp()
+        runs = {}
+        for name, check, extra in (('ref', verify.check, {}), ('good', vf.check, {'fallbacks': 0}),
+                                   ('bad', mutant.check, {'fallbacks': 0})):
+            with open(os.path.join(d, name + '.jsonl'), 'w') as f:
+                for t, (case, delta, q) in enumerate(FULL_DEPTH):
+                    _, trace = traced_run(check, case, delta, q, 10)
+                    r = {'case': case, 't': t, 'delta': delta, 'L': q[0], 'Q': q, 'status': 'EMPTY',
+                         'walk_trace': trace, 'stage_sec': {'walk': 1.0}, 'sec': 1.0}
+                    if extra:
+                        r['walk'] = {'engine': 'fast', **extra}
+                    f.write(json.dumps(r) + '\n')
+            runs[name] = os.path.join(d, name + '.jsonl')
+        self.assertTrue(cw.compare(runs['ref'], runs['good'])['ok'])
+        bad = cw.compare(runs['ref'], runs['bad'])
+        self.assertFalse(bad['ok'])
+        self.assertEqual({tuple(x['fields']) for x in bad['differences']}, {('walk_trace',)})
+
+
 class TestSwitch(unittest.TestCase):
     def test_walk_engine_from_env(self):
         self.assertEqual(check_run.walk_engine_from({}), 'python')
@@ -336,9 +411,19 @@ class TestSwitch(unittest.TestCase):
         self.assertNotIn('walk_engine', check_run.solver_kwargs('A', 10, 20, caps, walk='python'))
         self.assertEqual(check_run.solver_kwargs('A', 10, 20, caps, walk='fast')['walk_engine'], 'fast')
 
+    def test_walk_trace_from_env(self):
+        self.assertFalse(check_run.walk_trace_from({}))
+        self.assertFalse(check_run.walk_trace_from({'PISOT_TEST_WALK_TRACE': '0'}))
+        self.assertTrue(check_run.walk_trace_from({'PISOT_TEST_WALK_TRACE': '1'}))
+        for bad in ('2', 'yes', 'true'):
+            with self.assertRaises(SystemExit) as e:
+                check_run.walk_trace_from({'PISOT_TEST_WALK_TRACE': bad})
+            self.assertIn('PISOT_TEST_WALK_TRACE', str(e.exception))
+
     def test_a_job_may_set_it_for_a_survivors_run_only(self):
         from cluster import jobs
         self.assertEqual(jobs.SETTINGS['PISOT_TEST_WALK'], ('python|fast', 'survivors'))
+        self.assertEqual(jobs.SETTINGS['PISOT_TEST_WALK_TRACE'], ('[01]', 'survivors'))
 
 
 class TestPipeline(unittest.TestCase):
@@ -390,6 +475,31 @@ class TestPipeline(unittest.TestCase):
         self.assertEqual(fast['walk']['fallbacks'], 0)
         keep = ('status', 'method', 'bb_nodes', 'leaves', 'search_complete', 'prefixes', 'pisot_solutions')
         self.assertEqual({k: fast[k] for k in keep}, {k: plain[k] for k in keep})
+
+    def test_walk_trace_with_either_engine_and_none_when_off(self):
+        item = check_run.load_survivors(os.path.join(REPO, EASY), per_cell=1)[0]
+        caps = {'A': 2000, 'B': 2000}
+        from queue import SimpleQueue
+        check_run._init_child(SimpleQueue(), False)
+        plain = check_run._check(0, item, 1000000, 2000, caps)
+        py = check_run._check(0, item, 1000000, 2000, caps, False, ('python', 1), 'python', True)
+        fast = check_run._check(0, item, 1000000, 2000, caps, False, ('python', 1), 'fast', True)
+        self.assertNotIn('walk_trace', plain)               # off: the line has the same keys as before
+        self.assertEqual(set(py) - set(plain), {'walk_trace'})
+        self.assertEqual(py['walk_trace'], fast['walk_trace'])
+        self.assertEqual(len(py['walk_trace']), 1)
+        self.assertEqual(py['walk_trace'][0]['cap'], caps[item['case']])
+        self.assertEqual(py['walk_trace'][0]['ret'][1], py['prefixes'])
+        print('example walk_trace:', json.dumps(py['walk_trace']), file=sys.stderr)
+
+    def test_the_long_walk_is_traced_after_the_short_one(self):
+        case, delta, q = FULL_DEPTH[0]
+        trace = []
+        r = self.solver.certify_Q_simplex(case, delta, q, astra_cap=3, max_nodes=1, astra_late_cap=20000,
+                                          walk_trace=trace)
+        self.assertEqual([e['cap'] for e in trace], [3, 20000])
+        self.assertFalse(trace[0]['complete'])
+        self.assertEqual(trace[1]['ret'][1], r['astra_prefixes'])
 
 
 if __name__ == '__main__':

@@ -467,12 +467,16 @@ PISOT_T_MAX=0
   One thread repeats the Python loop exactly, and a finished walk on
   several threads visits the same nodes.\
   The leaf checks stay in Python.
-* `PISOT_TEST_WALK=fast` runs Astra's walk in `analysis/astra/verify_fast.py` instead of `verify.py`.\
-  It must give exactly the same answers, with whole numbers instead of fractions and a determinant
-  that reuses the parent prefix's work; `analysis/test_astra_walk_fast.py` compares the two.\
-  Each survivor's line in `survivors.jsonl` then has `walk`: its calls, fallbacks to `verify.py`,
-  prefixes and seconds.\
-  It is not reviewed yet, so it is for comparison runs only and never for proof work.
+* `PISOT_TEST_WALK=fast` runs Astra's walk in `analysis/astra/verify_fast.py` instead of `verify.py`.
+  * **Same answers:** it uses whole numbers instead of fractions, and each determinant reuses the parent prefix's work.
+  * **Tests:** `analysis/test_astra_walk_fast.py` compares the two.
+  * **Counters:** each survivor's line then has `walk`: calls, fallbacks to `verify.py`, prefixes and seconds.
+  * **Not reviewed:** for comparison runs only, never for proof work.
+* `PISOT_TEST_WALK_TRACE=1` adds `walk_trace` to each survivor's line, with either walk.
+  * **Entries:** one per walk call, short walk first.
+  * **Contents:** the cap, the return values, `complete`, the number of candidates and `candidates_sha256`, or the exception.
+  * **Order counts:** the hash is over the candidate list in order.
+  * **Compare:** `analysis/astra/compare_walk_runs.py <run> <run>` exits 0 only when nothing differs.
 * `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.\
   The answer is still FOUND or not; the list of solutions may be incomplete.
 * `PISOT_TEST_PROFILE=1` profiles the short and long walk with `cProfile` and writes `profile/`
