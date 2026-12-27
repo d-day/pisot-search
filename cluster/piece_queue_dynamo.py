@@ -623,11 +623,18 @@ class DynamoPieceQueue:
         make a lone node wait for ever; the stale entry is forgotten and the piece can be claimed."""
         return row is not None and row['expires_ms'] + self.lease_ms < cut
 
-    def cell_counts(self, cell, fresh=False):
+    def cell_counts(self, cell, fresh=False, cached=False):
         """{'total', 'open', 'leased', 'expired', 'done'} for one seeded cell, from the local view
-        (re-read when fresh=True or when the view is older than scan_s)."""
+        (re-read when fresh=True or when the view is older than scan_s).  With cached=True the view is
+        never re-read: the counts are what this node last saw, or None when it has not seen the cell."""
         cell = ps.cell_key(cell)
-        v = self.scan(cell, force=fresh)
+        if cached:
+            with self._lock:
+                v = self._view.get(cell)
+            if v is None:
+                return None
+        else:
+            v = self.scan(cell, force=fresh)
         cut = self.now_ms() - self.skew_ms
         c = {'total': len(v['specs']), 'open': 0, 'leased': 0, 'expired': 0, 'done': 0}
         with self._lock:

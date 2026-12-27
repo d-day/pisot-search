@@ -782,5 +782,17 @@ class ReviewedAgain(unittest.TestCase):
         self.assertEqual(t.count('update_item'), writes)
 
 
+    def test_cached_counts_never_read_the_table(self):
+        t = FakeTable()
+        q, clock = seeded(t, roots=(ROOT_A, ROOT_B))
+        self.assertIsNone(q.cell_counts(CELL_B, cached=True))          # a cell never seen: no read to find out
+        q.scan(CELL)
+        reads = t.count('query') + t.count('get_item')
+        clock.t += 3600                                                # the view is long out of date
+        got = q.cell_counts(CELL, cached=True)
+        self.assertEqual((got['total'], got['open']), (2, 2))
+        self.assertEqual(t.count('query') + t.count('get_item'), reads)
+
+
 if __name__ == '__main__':
     unittest.main()
