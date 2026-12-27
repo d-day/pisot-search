@@ -105,19 +105,6 @@
         "keep_until": "The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).",
         "stored_gb": 8.75,
         "stored_on": "2026-12-25"
-      },
-      {
-        "alias": "gcp-t12-final",
-        "kind": "snapshot",
-        "provider": "gcp",
-        "place": "us",
-        "size_gb": 30,
-        "stored_gb": 1.67,
-        "made_on": "2026-12-20",
-        "source_node": "gcs-cent1",
-        "purpose": "Backup of the retired pisot-t12 machine's disk, taken before it was replaced by gcs-cent1.",
-        "keep_until": "undecided",
-        "stored_on": "2026-12-25"
       }
     ],
     "rates": {
