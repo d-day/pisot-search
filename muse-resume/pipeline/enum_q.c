@@ -801,11 +801,10 @@ long double lat_x0_[64];      // x0 as long double at level n
 __int128 HZ_[64], AZL_[64];   // H_m = L^m h_m (fixed by A_1..A_m);  AZL_i = A_i L^{i-1}
 double hzm_[64], azlm_[64], azm_[64], szm_[64], lpd_[64];   // magnitudes (double)
 long double inv_ipowL_[64];   // precomputed 1/L^k to avoid long-double division in tp_build
-long double hz_norm_[64];     // h_m = HZ_[m] / L^m
 int hz_ok_[64];
 long double tp_B_[64];        // |A_j| <= L*C(2t,j)
 long double tp_sw_[4][64];    // sqrt(|kappa_k|) per member
-long long tp_prunes=0, tp_nodes=0, ep_prunes=0;
+long long tp_prunes=0, tp_nodes=0, ep_prunes=0, ep_fast_accept=0, ep_fast_fallback=0;
 int ep_on=1;
 typedef struct { int ok; double r, d0, d1, err; } ep_coef_t;
 ep_coef_t ep_cf_[64][4];
@@ -826,7 +825,7 @@ static inline void hz_extend(int n){
   if(mg > 1e36) return;
   __int128 s=0;
   for(int i=1;i<=n;i++) s += AZL_[i]*HZ_[n-i];
-  HZ_[n] = -s; hz_ld_[n] = i128_ld(HZ_[n]); hz_norm_[n] = hz_ld_[n] * inv_ipowL_[n]; hzm_[n] = (double)fabsl(hz_ld_[n]); hz_ok_[n]=1;
+  HZ_[n] = -s; hz_ld_[n] = i128_ld(HZ_[n]); hzm_[n] = (double)fabsl(hz_ld_[n]); hz_ok_[n]=1;
 }
 
 // Exact affine tail rows for the known prefix A_0..A_p (p = n-1) at a level-n node.
@@ -841,7 +840,6 @@ static int tp_build(int n, __int128 x0, long double *gb, long double *gx, long d
   for(int k=1;k<=p;k++){ CN[k]=SZ_[k]; cnm[k]=szm_[k]; }
   double x0m = i128_absd(x0);
   int R = 0;
-  long double invL = inv_ipowL_[1];
   for(int k=p+1;k<=K;k++){
     if(ipowL_[k]==0) break;
     double mg=0.0;
@@ -851,33 +849,26 @@ static int tp_build(int n, __int128 x0, long double *gb, long double *gx, long d
     for(int i=1;i<=p;i++) s += AZL_[i]*CN[k-i];
     CN[k] = -s; cnm[k] = i128_absd(CN[k]);
     if(k == n) continue;                       // row k = n is the level-n term itself
-    __int128 cst = CN[k], g0 = 0;
-    long double gr[TPU];
-    for(int i=0;i<u;i++) gr[i] = 0.0L;
+    __int128 cst = CN[k], g[TPU+1];
     double cm = cnm[k]; int bad=0;
-    long double k_invL = (long double)k * invL;
+    for(int i=0;i<=u;i++) g[i]=0;
     for(int j=p+1;j<=k;j++){
       int jp = (j<=t) ? j : 2*t-j;
       double fm = (double)k*lpd_[j-1]*hzm_[k-j];
       if(ipowL_[j-1]==0 || fm > 1e28){ bad=1; break; }
+      __int128 f = (__int128)k*ipowL_[j-1]*HZ_[k-j];
       if(jp<=p){
         double m2 = fm*azm_[jp];
         if(m2 > 1e35){ bad=1; break; }
-        __int128 f = (__int128)k*ipowL_[j-1]*HZ_[k-j];
         cm += m2; cst -= f*AZ_[jp];
-      } else if(jp == n){
-        g0 -= (__int128)k*ipowL_[j-1]*HZ_[k-j];
-      } else {
-        // f / L^k = (k / L) * (HZ_[k-j] / L^{k-j}) = k_invL * hz_norm_[k-j]
-        gr[jp - n - 1] -= k_invL * hz_norm_[k-j];
-      }
+      } else g[jp-n] -= f;                     // index 0 <-> A_n, i+1 <-> A_{n+1+i}
     }
     if(bad) break;
-    { double gm = i128_absd(g0)*x0m; if(gm > 1e35 || cm + gm > 1e36) break; cst += g0*x0; }
+    { double gm = i128_absd(g[0])*x0m; if(gm > 1e35 || cm + gm > 1e36) break; cst += g[0]*x0; }
     long double inv_pk = inv_ipowL_[k];
     gb[R] = i128_ld(cst) * inv_pk;
-    gx[R] = i128_ld(g0) * inv_pk;
-    for(int i=0;i<u;i++) G[R][i] = gr[i];
+    gx[R] = i128_ld(g[0]) * inv_pk;
+    for(int i=0;i<u;i++) G[R][i] = i128_ld(g[i+1]) * inv_pk;
     R++;
   }
   return R;
@@ -1096,14 +1087,13 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
             long double r_ex = 0.0L, c0_ex = 0.0L;
             for(int a=0;a<nr;a++){ r_ex += qend[a] * C[u-1][a]; c0_ex += C[u-1][a] * C[u-1][a]; }
             if(c0_ex > 0.0L && r_ex > 1e-10L * sqrtl(c0_ex)){
-              long double e_orth = 0.0L, bsum = 0.0L;
+              long double e_orth = 0.0L;
               for(int i=0;i<u-1;i++){
                 long double sgn = ((u - 1 - i) & 1) ? 2.0L : -2.0L, d = 0.0L;
                 for(int a=0;a<nr;a++) d += qend[a] * (C[i][a] + sgn * C[u-1][a]);
                 e_orth += fabsl(d) * tp_B_[n+1+i];
-                bsum += tp_B_[n+1+i];
               }
-              if(e_orth <= 1e-6L * bsum){
+              if(e_orth <= 1e-9L && e_orth <= 1e-6L * r_ex){
                 long double d0 = 0.0L, d1 = 0.0L;
                 int vv = vars[0];
                 for(int a=0;a<nr;a++){
@@ -1117,12 +1107,14 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
                 ep_cf_[n][q].err = (double)e_orth + 1e-9;
                 ep_ready_[n] = 1;
                 ep_fast_ok = 1;
+                ep_fast_accept++;
               }
             }
           }
         }
       }
       if(!ep_fast_ok){
+      ep_fast_fallback++;
       long double U[4][64], Qm[4][64];
       for(int i=0;i<u-1;i++){
         long double sgn = ((u - 1 - i) & 1) ? 2.0L : -2.0L;
@@ -2623,7 +2615,7 @@ int main(int argc,char**argv){
       // level-0 / level-1 moment state: c_0 = 2t, Phi_0 = 1
       AZ_[0]=L; az_ld_[0]=(long double)L; SZ_[0]=(__int128)2*t; sz_ld_[0]=(long double)(2*t); vb_c_[0]=2.0L*t; vb_phi_[0][0]=1.0L; vb_beta_[0]=2.0L*t;
       vb_sD_[0]=vb_s0_[0]=vb_s4_[0]=0.0L; vb_ok_[0]=1; tz_ok_[0]=1;
-      HZ_[0]=1; hz_ld_[0]=1.0L; hz_norm_[0]=1.0L; hzm_[0]=1.0; hz_ok_[0]=1; hz_ok_[1]=0;
+      HZ_[0]=1; hz_ld_[0]=1.0L; hzm_[0]=1.0; hz_ok_[0]=1; hz_ok_[1]=0;
       __int128 azb, sb;
       if(vb_prepare(1, E1, &azb, &sb)){
         vb_set_moment(1, E1, azb, sb);
@@ -2690,6 +2682,7 @@ int main(int argc,char**argv){
   for(int n=1;n<t;n++) if(cp_hits[n]) fprintf(stderr," cube_pair_%d=%lld",n,cp_hits[n]);
   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld lat_prunes=%lld lat_quad=%lld",tp_nodes,tp_prunes,ep_prunes,lat_prunes,lat_quad_prunes);
+  if(ep_fast_accept || ep_fast_fallback) fprintf(stderr," ep_fast_accept=%lld ep_fast_fallback=%lld",ep_fast_accept,ep_fast_fallback);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
   if(mode!=MODE_RAW && !smode) fprintf(stderr," leaf_cert_calls=%lld leaf_cert_none=%lld leaf_cert_overturned=%lld",leaf_cert_calls,leaf_cert_none,leaf_cert_overturned);
   fprintf(stderr," nodes_owned:");
