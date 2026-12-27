@@ -317,7 +317,10 @@ class TestChangesFromOutside(unittest.TestCase):
         class Store:
             def __init__(self):
                 self.spec = job.J.check({'id': 'a', 't_min': 9, 't_max': 9, 'created_ts': 1, 'started_ts': 1,
-                                         'state': 'stopped', 'about': {}, 'by': 'drew'})
+                                         'state': 'stopped', 'by': 'drew',
+                                         'about': {'what': 'A short search is run on one node to try out the start notice.',
+                                                   'learn': 'Whether starting a described job sends exactly one phone notice.',
+                                                   'series': 'This test stands alone, as part of the unit tests.'}})
 
             def get(self, jid):
                 return dict(self.spec)

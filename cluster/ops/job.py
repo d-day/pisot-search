@@ -19,6 +19,7 @@
   job.py start big-1 --t 14 --disk-gb 400  say roughly how much disk it needs (short nodes skip it)
   job.py start follow-1 --same-node-as big-1 ...
                                            run on the node that ran big-1 (keeps local data there)
+  job.py where big-1                       which node holds big-1's data, and what state that machine is in
   job.py stop bench-1                      nodes save their place and move on
   job.py show bench-1
   job.py wait recheck-1                    progress until it is over, then its results and report
@@ -266,7 +267,8 @@ def start(store, a, now):
     if bad:
         sys.exit(f'error: --node {", ".join(bad)}: that machine runs the orchestrator and takes no jobs '
                  '(`takes_jobs` is false in docs/fleet.json). Nothing was added.')
-    dry = a.dry_run and not a.wake      # nothing is written; with --wake the job is, and only the start is dry
+    # nothing is written; with --wake the job is, and only the start is dry. --pick-only writes nothing at all.
+    dry = (a.dry_run and not a.wake) or a.pick_only
     if a.wake and want.get('watch'):
         sys.exit('error: --wake with --watch-unit: a node that is off runs no program to watch. Nothing was added.')
     old = store.get(a.id)
@@ -314,6 +316,9 @@ def start(store, a, now):
         extra = {k: v for k, v in want.items() if k not in FIXED}
         if 'about' in extra:        # one answer can be corrected on its own
             extra['about'] = run_about.check(dict(old['about'], **extra['about']))
+        # It is on after this. A node refuses an undescribed test job that is on, so say so now,
+        # not after the command has said "on" and a machine may have been woken for it.
+        J.require_description(dict(old, **extra, state='on'))
 
         def edit(j):
             if j['state'] == 'done':
@@ -350,7 +355,8 @@ def start(store, a, now):
     up = [n for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC
           and (not job['nodes'] or n in job['nodes']) and n not in short_nodes]
     print(f'nodes that can take it: {", ".join(sorted(up))}' if up else
-          'no node that can take it has reported in the last 15 minutes; start one with start.sh')
+          'no node that can take it has reported in the last 15 minutes; add --wake auto and the system picks and '
+          'starts one (job.py wake ' + job['id'] + ' --wake auto does the same for this job)')
     for line in disk_notes(job, reports, now):
         print(line)
     return job, reports
@@ -377,7 +383,71 @@ def wake_for(store, a, job=None, reports=None, prefetch=None):
         sys.exit(f'error: {a.id} is not a job that is on, so no node would take it')
     if job['watch']:
         sys.exit(f'error: {a.id} watches a running program, and a node that is off runs none: no node was started')
+    J.require_description(job)      # every node would refuse it: do not start a paid machine for that
     wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports, prefetch=prefetch)
+
+
+def where_rows(store, job_id, reports, states=None):
+    """[{node, ...}] for every node that holds data of `job_id`, best-known facts first. The notes the nodes wrote
+    (`record_data`) say most; the owner claim, the node reports and a job's own --node fill in for jobs that ran
+    before those notes existed. states: {node: state} from the fleet feed, or None when it could not be read."""
+    rows = {n: dict(r, source='note') for n, r in (store.data_of(job_id) if hasattr(store, 'data_of') else {}).items()}
+    for node, r in sorted(reports.items()):
+        grew = (r.get('disk_job_growth_gb') or {}).get(job_id)
+        if job_id in (r.get('ran_jobs') or ()) or grew is not None or r.get('job') == job_id:
+            row = rows.setdefault(node, {'source': 'report'})
+            if grew is not None:
+                row['gb'] = max(row.get('gb') or 0, grew)
+    owner = store.owner(job_id)
+    if owner:
+        rows.setdefault(owner, {'source': 'owner claim'})['owner'] = True
+    if not rows:
+        spec = store.get(job_id)
+        if spec and len(spec['nodes']) == 1:
+            rows[spec['nodes'][0]] = {'source': 'the job names it (--node)'}
+    for node, row in rows.items():
+        row['node'] = node
+        row['fleet_state'] = None if states is None else states.get(node, 'not in the fleet list')
+    return [rows[n] for n in sorted(rows)]
+
+
+def where_text(job_id, rows, now):
+    if not rows:
+        return (f'{job_id}: no record of where it ran. It may be older than the records, or never have started. '
+                'If you know the machine, name it with --node.')
+    out = [f'{job_id}: its data is on {", ".join(r["node"] for r in rows)}']
+    for r in rows:
+        bits = [f'{r["node"]}:']
+        if r.get('gb') is not None:
+            bits.append(f'about {r["gb"]:g} GB')
+        if r.get('dir'):
+            bits.append(f'in {r["dir"]} under its data folder' + ('' if r.get('exists', True) else ' (gone)'))
+        if r.get('last_ts'):
+            bits.append(f'{r.get("state", "seen")} {time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(r["last_ts"]))}')
+        if r.get('owner'):
+            bits.append('owner of the job')
+        bits.append(f'[{r["source"]}]')
+        out.append('  ' + ' '.join(bits))
+        state = r.get('fleet_state')
+        if state is None:
+            out.append('    machine state: could not be read just now')
+        elif state in ('stopped', 'terminated', 'not in the fleet list'):
+            out.append(f'    machine state: {state}' + (
+                ' (its disk stays; `--wake auto` on a follow-up with --same-node-as starts it)' if state == 'stopped'
+                else ' (the data may be in a teardown archive)'))
+        else:
+            out.append(f'    machine state: {state}')
+    out.append(f'To run something on this data: job.py start <new-id> ... --same-node-as {job_id} --wake auto')
+    return '\n'.join(out)
+
+
+def fleet_states(now):
+    """{node: state} from the public fleet feed, or None if it cannot be read (no credentials needed)."""
+    try:
+        rows, _ = wake.fleet_from_status(wake.fleet_status_url(), now=now)
+    except Exception:
+        return None
+    return {r['node']: r['state'] for r in rows} if rows else None
 
 
 def stop(store, a):
@@ -662,17 +732,26 @@ def parser():
     p.add_argument('--copy-results', action='store_true', help='each node copies its run folder to S3 when the job '
                    'ends or stops, for "wait" and "results" (always on for --certs, --recheck and --watch-unit)')
     p.add_argument('--note', help='free text, 200 characters')
-    p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes for it (docs/JOBS.md)')
+    p.add_argument('--wake', type=wake.count_arg, metavar='N|auto',
+                   help='then start nodes for it (docs/JOBS.md): N nodes, or auto to let the system pick the node '
+                        '(one that is up already, else the cheapest that fits) without asking which')
     p.add_argument('--yes', action='store_true', help='with --wake: do not ask before starting')
+    p.add_argument('--pick-only', action='store_true',
+                   help='write nothing and start nothing: check the job and say which node the system would '
+                        'pick for it (like --wake auto --dry-run, but the job is not queued)')
     p.add_argument('--dry-run', action='store_true',
                    help='check the job and say what would happen, and write nothing; with --wake the job is '
                         'still written, and only the start of nodes is a dry run')
     p.add_argument('--retry', action='store_true', help='let nodes that gave up on it try again')
     p = sub.add_parser('wake', help='start nodes for a job that is queued')
     p.add_argument('id')
-    p.add_argument('--wake', type=int, default=1, metavar='N', help='how many nodes (default 1)')
+    p.add_argument('--wake', type=wake.count_arg, default=1, metavar='N|auto',
+                   help='how many nodes (default 1), or auto: the system picks the node')
     p.add_argument('--yes', action='store_true')
     p.add_argument('--dry-run', action='store_true')
+    p = sub.add_parser('where', help='which node holds the data of a job (so a follow-up can run there)')
+    p.add_argument('id')
+    p.add_argument('--json', action='store_true', help='emit structured JSON')
     p = sub.add_parser('stop', help='nodes save their place and move on')
     p.add_argument('id')
     p = sub.add_parser('show', help='everything about one job')
@@ -762,6 +841,8 @@ def format_jobs_summary(doc, meta, everything=False):
 def main(argv=None):
     a = parser().parse_args(argv)
     now = int(time.time())
+    if a.cmd == 'start' and a.pick_only:      # the pick is made as for --wake auto; nothing is written or started
+        a.dry_run, a.wake = True, a.wake or wake.AUTO
     # --wake: the cloud reads that do not depend on the job (cluster files, machine state, parked markers,
     # status feeds) run in the background while the job list is read and the job written. Nothing is
     # decided or started from them until the job is in the list. PISOT_WAKE_PARALLEL=0 turns this off.
@@ -820,11 +901,15 @@ def main(argv=None):
             if job.get('state') == 'on' and not (a.dry_run and not a.wake):     # --dry-run writes nothing
                 tell('start', a.id, what_it_runs(job), by=a.by)
             if a.wake:
-                if prefetch:
+                if prefetch and not a.pick_only:
                     print(f'wake: job is in the list {time.time() - prefetch.began:.1f} s after the cloud reads began')
                 wake_for(store, a, job=job, reports=reports, prefetch=prefetch)
         elif a.cmd == 'wake':
             wake_for(store, a)
+        elif a.cmd == 'where':
+            rows = where_rows(store, a.id, store.nodes(), fleet_states(now))
+            print(json.dumps(rows, indent=1) if a.json else where_text(a.id, rows, now))
+            return 0 if rows else 1
         elif a.cmd == 'stop':
             stop(store, a)
         elif a.cmd == 'wait':

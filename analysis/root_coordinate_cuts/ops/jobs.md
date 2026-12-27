@@ -1,11 +1,26 @@
-# Job recipes (run inside ~/t14run/t14cuts2/gen on a node; LIB=$HOME/t14run/lib)
+# Job recipes (the commands of each program; run them as a program job, not by hand on a node)
 
-All long jobs are started with `nohup setsid ... > ../logs/NAME.log 2>&1 &` so they survive the SSH
-session. Every driver is resumable: a finished job leaves `NAME.res.json` and is skipped on restart.
+The table below lists the command line of each program, as it ran on 2026-12-22 and 23 inside `~/t14run/t14cuts2/gen` on a node, with `LIB=$HOME/t14run/lib`.\
+**Do not type them into a node.**\
+A program belongs in a job, so the run has a box on the dashboard with a plain-English description.
+
+Start one with:
+
+```
+python3 cluster/ops/job.py start ID --code runs/ID --workdir WORKDIR --program "PROGRAM ARGS" \
+    --pip ... --wake auto --what ... --learn ... --series ...
+```
+
+- **Placeholders:** `{out}`, `{workers}` and `{pylib}` stand for the output folder, the core count and the package folder (`docs/JOBS.md`, "Program jobs").
+- **Steps with a suite:** the sweep, the t=14 fin run and the claims step are in `rust/certsearch/README.md`.
+
+Every driver is resumable: a finished job leaves `NAME.res.json` and is skipped on restart.\
+A stopped job is started again with `job.py start ID`, which sets `PISOT_RESUME=1`.
 
 **Which search runs.**
 The search steps go through `engine.py run NAME.py ARGS`, which picks the engine from `T14CUTS_ENGINE`.
-`rust` is the default: the `certsearch` binary and the `rs_*.py` drivers that `rust/certsearch/deploy.sh` puts in `~/t14port/drivers`.
+`rust` is the default: the `certsearch` binary and the `rs_*.py` drivers.\
+A suite run builds the binary on the node, and the old by-hand route copied it with `rust/certsearch/deploy.sh` to `~/t14port/drivers`.
 `T14CUTS_ENGINE=python` runs the Python drivers of `gen/` instead.
 If the engine asked for cannot be used (no binary, no pin or a binary that does not match its pinned sha256, a failed selftest, a driver missing), the step stops with an error.
 Keep one engine per output folder: `fin.sh` and `fin2.sh` use whichever engine is set, so set `T14CUTS_ENGINE=python` for a folder the Python search started.
@@ -38,11 +53,11 @@ It never runs the other engine instead.
 | drop results that used an even polynomial under the old class rule | `python3 invalidate_even.py ../out/root T [apply]` | lists (or deletes) retry results won with c8, c12, c16, c24 outside class (1,1) |
 | residue splits (section 14) | set `T14CUTS_M3=1` for `drive2.py`, `fallback.py`, `push.py`, `drive_l2.py` | off by default |
 | survey of what survives (float) | `python3 parity_survey.py $LIB ../out/root NPROC T L` | surviving patterns by parity of the interval counts and residue state |
-| time-boxed ending for one t | `bash ../ops/close.sh T NPROC MINUTES L [L ...]` | split, retry, clean, claims, re-check; appends to `../logs/fin.log` |
+| time-boxed ending for one t (old route; the job form is a sweep with `--limit-min`) | `bash ../ops/close.sh T NPROC MINUTES L [L ...]` | split, retry, clean, claims, re-check; appends to `../logs/fin.log` |
 | picture | on the laptop: `bash ops/small.sh` output per node into a folder, `python gen/summarise.py FOLDER certs`, `python gen/heatmap.py certs/summary.json certs/heatmap_new_exclusions.html` | `summary.json`, the heat map |
 | before/after tables | on the laptop: `python gen/report.py certs/summary.json data/ledger_t13.json > certs/tables.md` | Markdown tables per t, level 2, re-check list |
-| end of a run on one node | from WSL: `bash ops/finish_node.sh CLUSTER NAME ARCHIVE_DIR FETCH_DIR out/root_tT ...`, then the project's `stop.sh CLUSTER --yes` | small bundle, verified archive, stay-up marker removed |
-| everything after the root search, for one t | `bash ../ops/fin.sh T LMIN NPROC` then `bash ../ops/fin2.sh T NPROC L [L ...]` | appends to `../logs/fin.log` |
+| end of a run on one node (old route; the job form is `job.py results ID`) | from WSL: `bash ops/finish_node.sh CLUSTER NAME ARCHIVE_DIR FETCH_DIR out/root_tT ...`, then the project's `stop.sh CLUSTER --yes` | small bundle, verified archive, stay-up marker removed |
+| everything after the root search, for one t (old route; the job forms are `suite.py --suites fin` for t=14, else a sweep and `claims.py`) | `bash ../ops/fin.sh T LMIN NPROC` then `bash ../ops/fin2.sh T NPROC L [L ...]` | appends to `../logs/fin.log` |
 
 Order for a new t: job list → root search → `fin.sh` (retry, push, claims, re-check) → `fin2.sh`
 (level 2 on what survived, claims, re-check). A push with other polynomial sets is

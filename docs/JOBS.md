@@ -22,6 +22,8 @@ python3 cluster/ops/job.py start bench-1 --t 9 --kind benchmark --by Drew --alon
 python3 cluster/ops/job.py start redo-1 --cells B13.1.7 B13.1.8 --kind verification --by Drew
 python3 cluster/ops/job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
 python3 cluster/ops/job.py start bench-1 --priority 5    # interrupts anything lower
+python3 cluster/ops/job.py start bench-1 --t 9 ... --pick-only   # which node would it take? writes nothing
+python3 cluster/ops/job.py start bench-1 --t 9 ... --wake auto   # queue it; the system picks and starts the node
 python3 cluster/ops/job.py stop bench-1                  # its place is saved
 python3 cluster/ops/job.py start bench-1                 # goes on from there
 ```
@@ -33,13 +35,17 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`status` exits `0`** when both fleet and jobs are read, **`2`** when only one is available, and **`1`** when neither is. `local-pc` is not in the orchestrator feed; check it locally.
 * **A job is a test unless you say `--proof`.**\
   A proof job also has to name its queue.
-* **Starting a job starts no machine,** unless you add `--wake N` (see "Wake nodes").\
-  Otherwise use
-  `cluster/ops/start.sh`.\
+* **Starting a job starts no machine,** unless you add `--wake auto` or `--wake N` (see "Wake nodes").\
+  `auto` lets the system pick the node, so nobody is asked which; `N` asks for that many.\
   The command says when no node that could take the job has reported lately.
 * **A new test job needs `--what`, `--learn` and `--series`,** in plain English for the dashboard
   (`docs/TEST_RUNS.md`).\
   The examples here leave them out.
+* **A node asks again.**\
+  `job.py start` asks for the three answers.\
+  The node asks again when it reads the list, so a job file written some other way is left alone.\
+  `job.py list` shows why, and `job.py wake` will not power a node for it.\
+  Proof, stopped and finished jobs are not asked.
 * **`--alone`** gives the whole job to one node, for benchmarks.\
   Otherwise nodes share the cells.
 * **`--cells B13.1.7 B13.1.8`** searches only those cells.\
@@ -127,7 +133,8 @@ python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 -
 python3 cluster/ops/job.py start watch-1 --watch-unit 'p1kit-runner@*.service' --node oci-big-1 --what ...
 ```
 
-* **`--node` is needed,** exactly once: the files, or the program, are on that machine.
+* **`--node` is needed,** exactly once: the files, or the program, are on that machine.\
+  It is the machine where you staged them, so nobody has to be asked; a follow-up can say `--same-node-as <earlier job>` instead.
 * **Staging the files** is a separate step, as before (`docs/TEST_RUNS.md`).
 * **Always a test:** these jobs name no queue, no cells and no other code, and count toward nothing.
 * **Update the nodes first.**\
@@ -198,6 +205,7 @@ Starting a job can also switch on machines to do it.
 ```
 python3 cluster/ops/job.py start bench-1 --t 9 ... --wake 2       # queue it, then start up to 2 nodes
 python3 cluster/ops/job.py wake bench-1 --dry-run                 # what would start, for a queued job
+python3 cluster/ops/job.py wake bench-1 --wake auto               # the same, with the system choosing
 python3 cluster/ops/evaluate.py run cut-7 ... --wake 1
 ```
 
@@ -206,6 +214,19 @@ With it, this command runs once on your machine, shows each
 node with its price and what it decided, and asks before starting anything (`--yes` skips the question).\
 Nothing runs in the background.\
 Nodes power themselves off after the grace period, so nothing here stops one.
+
+### `--wake auto`: the system picks the node
+
+Nobody has to say which node.\
+`--wake auto` uses a node that is already up and can take the job, and powers nothing on.\
+If there is none, it picks the cheapest node that passes every check below, and one machine only.
+
+* **It says what it chose:** one line, `placement: ...`, after the table of nodes.
+* **The one question is about money,** and only when a machine must be powered on.\
+  With no one to ask (an agent, a script) it prints `not started: no one to ask here` and the command that approves the pick, `job.py wake <id> --wake auto --yes`.
+* **`--pick-only`** on `start` shows the pick and writes nothing: the job is not queued, so no node can take it before it is approved.\
+  It is the preview for a proposal (`docs/TEST_RUNS.md`).
+* **`--wake N`** still asks for N nodes, up to 2.
 
 `job.py start --wake` does the slow cloud reads in the background while it reads the job list and writes the job.\
 The reads are the cluster files, machine state, parked markers and status feeds.
@@ -417,7 +438,17 @@ A job that resumes or reads a large local dataset stays on the node that holds i
 * **Follow-up jobs (`--same-node-as`):** `job.py start follow-up --same-node-as earlier-job ...` pins a new job to whichever node owns or ran `earlier-job`.\
   If `earlier-job` already ran on one node, `job.py start` fills `--node` automatically (including for `--certs` and `--recheck`).\
   If `earlier-job` has not run yet, nodes and `job.py wake` wait until it claims a node, then run the follow-up only there.
-* **What nodes remember:** each node records recent job IDs it has started in `jobs_ran.json` and reports them as `ran_jobs`, so `--same-node-as` also works after shared jobs.
+* **What nodes remember:** each node records recent job IDs it has started in `jobs_ran.json` and reports them as `ran_jobs`, so `--same-node-as` also works after shared jobs.\
+  That list keeps only the last 100, and the report's disk growth only the last 30, so it is not the long-term record.
+* **Where a job's data lives:** `python3 cluster/ops/job.py where <job id>` names the node or nodes, the size, the folder under the node's data folder, and whether that machine is running or stopped.\
+  It exits `1` when nothing is known. `--json` gives the same as a list.
+* **Where that comes from:** a node writes one small note, `where/<job id>@<node>.json` in the job list, when it starts a job and again when it stops working on it.\
+  It holds the folder (`speculative/<job id>`), the most the disk grew (`gb`), the first and last time (`first_ts`, `last_ts`), `running` or `ended`, and `exists`.\
+  Notes are never deleted and do not grow the node reports.\
+  A job that ran before this version has no note.\
+  `where` and `--same-node-as` then fall back to the owner claim, the reports and the job's own `--node`.
+* **What it does not know:** proof jobs (their work is in the proof queue), files nobody put there through a job, and whether the folder was deleted later.\
+  A node says `exists` as of its last note, and the fleet feed says whether the machine still exists.
 
 ## What a node does
 

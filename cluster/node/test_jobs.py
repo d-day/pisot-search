@@ -34,6 +34,10 @@ import jobs as J  # noqa: E402
 os.environ['OPS_NOTIFY'] = '0'
 
 URI = 's3://bucket/queue/jobs'
+# What a node needs before it reads a test job as one it may run (J.require_description).
+ABOUT = {'what': 'A test of the job list itself: it reads back a job that is described.',
+         'learn': 'Whether the list still gives back a job when its description is there.',
+         'series': 'This test stands alone, as part of the unit tests.'}
 PROOF_Q = 's3://bucket/queue/t12-13'
 
 
@@ -221,7 +225,8 @@ class Format(unittest.TestCase):
             def nodes(self):
                 return {}
         wlj = J.check(job(id='sweep-1', program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
-                          t_min=None, t_max=None, items='items.jsonl', lease_s=600, state='stopped', started_ts=1))
+                          t_min=None, t_max=None, items='items.jsonl', lease_s=600, state='stopped', started_ts=1,
+                          about=ABOUT))
         st = Store(wlj)
         with contextlib.redirect_stdout(io.StringIO()):
             cli.start(st, cli.parser().parse_args(['start', 'sweep-1', '--retry']), 9100)
@@ -640,7 +645,10 @@ class Nodes(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(src, "new_file")))   # never during a job
         self.write("end.a", "0")
         self.until("n1 b started")
-        self.assertTrue(os.path.exists(os.path.join(src, "new_file")))
+        with open(os.path.join(self.t, "log.n1"), errors="replace") as f:
+            node_log = f.read()
+        self.assertTrue(os.path.exists(os.path.join(src, "new_file")),
+                        "b started without the new code; the node said:\n" + node_log[-3000:])
         with open(os.path.join(self.t, "log.n1")) as f:
             self.assertEqual(f.read().count("new code: starting again"), 1)
         self.assertIsNone(n.poll())                      # the same process: systemd sees no restart
@@ -1142,7 +1150,8 @@ class Nodes(unittest.TestCase):
     def test_a_watch_that_ended_as_it_was_stopped_watches_again(self):
         self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
         env = J.job_env({}, 'n1', URI, J.check(dict(job('w', watch='x@*.service', nodes=['n1'], shared=False, t_min=None,
-                                                        t_max=None, started_ts=5), settings={'PISOT_TEST_FOREIGN_GAP': '1'})))
+                                                        t_max=None, started_ts=5, about=ABOUT),
+                                                    settings={'PISOT_TEST_FOREIGN_GAP': '1'})))
         env.update(self.env, PISOT_SRC=os.path.join(self.t, 'src'), PISOT_DATA=os.path.join(self.t, 'data', 'n1'),
                    PISOT_FOREIGN_TICK='0.1', PISOT_TEST_FOREIGN_WAIT='1')
 
@@ -1510,6 +1519,29 @@ class OneWay(unittest.TestCase):
         now[0] += 2
         self.assertIsNone(x.watched_running())
 
+    def test_a_watch_the_node_now_refuses_still_keeps_the_node_on(self):
+        """A program that is running keeps its node from powering off. If the job that watches it is
+        then refused (here: it has lost its description), the node still must not stop under it."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        refused = [False]
+
+        class Store(Rules.Store):
+            def jobs(self):
+                if refused[0]:
+                    return {}, {'w': 'no plain-English description for the dashboard (missing: what)'}
+                return super().jobs()
+
+        x = job_loop.Loop(Store([job('w', watch='p1kit-runner@*.service', nodes=['n1'], shared=False,
+                                     t_min=None, t_max=None, about=ABOUT)]),
+                          'n1', {}, d, d, clock=lambda: 1000.0)
+        x.sd.active = lambda pattern: ['p@1.service']
+        x.refresh()
+        self.assertEqual(x.watched_running(), 'p@1.service')
+        refused[0] = True
+        x.refresh()
+        self.assertEqual((x.jobs, x.watched_running()), ({}, 'p@1.service'))
+
     def follow(self, j, nodes, looks=3, owner=None, reads=None):
         """What `job.py wait` returns, or 'still waiting' after some looks."""
         class Store:
@@ -1730,6 +1762,91 @@ class DiskSize(unittest.TestCase):
         self.assertEqual(x.disk_fields(), {})
 
 
+class DataNotes(unittest.TestCase):
+    """The node writes where each job's data lives, so `job.py where` and --same-node-as can find it later."""
+
+    class Store(Rules.Store):
+        def __init__(self, jobs, noted=None, fail=False):
+            super().__init__(jobs)
+            self.notes, self.fail, self.noted = [], fail, noted or {}
+
+        def record_data(self, jid, node, info):
+            if self.fail:
+                raise OSError('S3 is down')
+            self.notes.append((jid, node, info))
+            return True
+
+        def data_of(self, jid):
+            return self.noted.get(jid, {})
+
+    def loop(self, store, node='n1'):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        return job_loop.Loop(store, node, {}, d, d)
+
+    def test_a_note_names_the_folder_size_and_state(self):
+        x = self.loop(self.Store([job('a')]))
+        os.makedirs(x.run_dir({'id': 'a'}))
+        x.note_log_start('a')
+        x.disk_growth['a'] = 12.2
+        x.note_data(J.check(job('a')), 'running')
+        x.note_data(J.check(job('a')), 'ended')
+        (first, last) = x.store.notes
+        self.assertEqual((first[0], first[1], first[2]['state']), ('a', 'n1', 'running'))
+        self.assertEqual((last[2]['dir'], last[2]['gb'], last[2]['state'], last[2]['exists']),
+                         ('speculative/a', 13, 'ended', True))
+        self.assertLessEqual(last[2]['first_ts'], last[2]['last_ts'])
+
+    def test_a_folder_that_was_never_made_is_noted_as_not_there(self):
+        x = self.loop(self.Store([job('a')]))
+        x.note_data(J.check(job('a')), 'ended')
+        self.assertFalse(x.store.notes[0][2]['exists'])
+
+    def test_a_proof_job_has_no_folder_of_its_own_so_nothing_is_noted(self):
+        x = self.loop(self.Store([]))
+        x.note_data(J.check(job('p', proof=True, queue='s3://b/queue/t14')), 'running')
+        self.assertEqual(x.store.notes, [])
+
+    def test_a_store_that_fails_or_has_no_notes_never_stops_the_job(self):
+        x = self.loop(self.Store([job('a')], fail=True))
+        x.note_data(J.check(job('a')), 'running')
+        x.note_data(J.check(job('a')), 'ended')                      # said once, not twice
+        self.assertEqual(x.data_note_failed, {'a'})
+        plain = self.loop(Rules.Store([job('a')]))                    # no record_data at all
+        plain.note_data(J.check(job('a')), 'running')
+
+    def test_starting_and_ending_a_job_write_a_note_each(self):
+        x = self.loop(self.Store([job('a')]))
+        x.refresh()
+        calls = []
+        x.copy_results = lambda j: calls.append('copy')
+        real = x.store.record_data
+        x.store.record_data = lambda *a: calls.append(a[2]['state']) or real(*a)
+        x.job = x.jobs['a']
+        x.child = None
+        x.stop = None
+        x.look_at_disk = lambda force=False: None
+        x.count_cost = lambda: None
+        x.mark_done = lambda j: None
+        x.ended(0)
+        self.assertEqual(calls[:2], ['copy', 'ended'])                # after the results are copied
+
+    def test_a_follow_up_is_taken_by_the_node_the_note_names_even_when_its_own_lists_forgot(self):
+        follow = job('b', same_node_as='a')
+        noted = {'a': {'n1': {'job': 'a', 'node': 'n1'}}}
+        mine, other = self.loop(self.Store([job('a'), follow], noted)), self.loop(self.Store([job('a'), follow], noted), 'n2')
+        mine.refresh()
+        other.refresh()
+        self.assertEqual(mine.ran_jobs, [])
+        self.assertTrue(mine.open_to_me(mine.jobs['b']))
+        self.assertFalse(other.open_to_me(other.jobs['b']))
+
+    def test_with_no_note_and_no_memory_nobody_takes_the_follow_up(self):
+        x = self.loop(self.Store([job('a'), job('b', same_node_as='a')]))
+        x.refresh()
+        self.assertFalse(x.open_to_me(x.jobs['b']))
+
+
 class LocalDataAffinity(unittest.TestCase):
     """A follow-up job with --same-node-as stays on the machine where the earlier job's data lives."""
 
@@ -1823,7 +1940,7 @@ class LocalDataAffinity(unittest.TestCase):
     def test_dry_run_checks_the_job_and_writes_nothing(self):
         class MemStore:
             def __init__(self):
-                self.specs = {'old-1': J.check(job('old-1'))}
+                self.specs = {'old-1': J.check(job('old-1', about=ABOUT))}
                 self.writes = []
 
             def get(self, jid):
@@ -1937,6 +2054,43 @@ class LocalDataAffinity(unittest.TestCase):
         with self.assertRaises(Exception):
             start('new-1', '--t', '9')                                        # a new test with no description
 
+    def test_a_job_with_no_description_is_not_started_again_or_woken_for(self):
+        """A node refuses an undescribed test job that is on (J.require_description). So `start`
+        must not turn one on, and `wake` must not power a machine for it."""
+        class MemStore:
+            def __init__(self, state):
+                self.specs = {'old-1': J.check(job('old-1', state=state))}   # written without a description
+                self.writes = []
+
+            def get(self, jid): return self.specs.get(jid)
+            def jobs(self): return dict(self.specs), {}
+            def change(self, jid, edit): self.writes.append(jid); raise AssertionError('written')
+            def nodes(self): return {}
+
+        about = ['--what', 'A short search of one line is run again, now with its description.',
+                 '--learn', 'Whether the job can be turned on again once it says what it does, and not before.',
+                 '--series', 'This test stands alone and has no follow-up.']
+        for state in ('on', 'stopped'):
+            st = MemStore(state)
+            with self.subTest(state=state, described=False):
+                a = cli.parser().parse_args(['start', 'old-1', '--priority', '5'])
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(J.BadJob) as cm:
+                    cli.start(st, a, 9100)
+                self.assertIn('plain-English description', str(cm.exception))
+                self.assertEqual(st.writes, [])
+        st = MemStore('stopped')
+        a = cli.parser().parse_args(['start', 'old-1', '--dry-run', *about])      # the three answers fix it
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.start(st, a, 9100)
+        self.assertIn('it would be on', out.getvalue())
+
+        woke = []
+        a = cli.parser().parse_args(['start', 'old-1', '--wake', '1'])
+        with mock.patch.object(cli.wake, 'run', lambda *args, **kw: woke.append(args)), \
+                self.assertRaises(J.BadJob):
+            cli.wake_for(MemStore('on'), a)
+        self.assertEqual(woke, [])                       # no machine was asked to start
+
     def test_dry_run_with_wake_still_writes_the_job(self):
         added = []
 
@@ -1958,7 +2112,8 @@ class LocalDataAffinity(unittest.TestCase):
 class JobStoreReads(unittest.TestCase):
     def test_readonly_methods_skip_etag_head_while_change_keeps_it(self):
         calls = []
-        raw_job = J.check({'id': 'j1', 't_min': 9, 't_max': 9, 'created_ts': 100, 'started_ts': 100})
+        raw_job = J.check({'id': 'j1', 't_min': 9, 't_max': 9, 'created_ts': 100, 'started_ts': 100,
+                           'about': ABOUT})
 
         class FakeQ:
             prefix = 'queue/jobs'
@@ -2012,7 +2167,7 @@ class JobStoreFastReads(unittest.TestCase):
     @staticmethod
     def spec(i):
         return J.stored(J.check({'id': f'j{i}', 't_min': 9, 't_max': 9, 'created_ts': 100 + i,
-                                 'started_ts': 100 + i}))
+                                 'started_ts': 100 + i, 'about': ABOUT}))
 
     def make(self, listing, reads, cache_dir=None, barrier=None, serial=None):
         class FakeQ:

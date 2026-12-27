@@ -128,17 +128,28 @@ def _run_one(label, argv, capture):
     return label, p.returncode, time.monotonic() - t0, out
 
 
-def run_all(cmds, jobs=1):
+def run_all(cmds, jobs=1, warn_sec=60.0, fail_sec=100.0):
     """Run (label, argv) pairs with up to `jobs` workers. Return (rc, results)."""
     jobs = max(1, int(jobs))
+    warn_sec = float(warn_sec or 0)
+    fail_sec = float(fail_sec or 0)
+    in_gha = os.environ.get('GITHUB_ACTIONS') == 'true'
     t0 = time.monotonic()
     results = []
+    too_slow = []
     if jobs == 1:
         for label, argv in cmds:
             res = _run_one(label, argv, capture=False)
             results.append(res)
             if res[1] != 0:
                 print(f'FAILED: {label} (exit {res[1]}, {res[2]:.1f}s)', flush=True)
+            elif fail_sec > 0 and res[2] > fail_sec:
+                msg = f'slow suite (>{fail_sec:g}s): {label} ({res[2]:.1f}s)'
+                print(f'::error::{msg}' if in_gha else f'ERROR: {msg}', flush=True)
+                too_slow.append((label, res[2]))
+            elif warn_sec > 0 and res[2] > warn_sec:
+                msg = f'slow suite (>{warn_sec:g}s): {label} ({res[2]:.1f}s)'
+                print(f'::warning::{msg}' if in_gha else f'WARNING: {msg}', flush=True)
     else:
         lock = threading.Lock()
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -154,6 +165,13 @@ def run_all(cmds, jobs=1):
                         if not out.endswith('\n'):
                             sys.stdout.write('\n')
                         sys.stdout.flush()
+                    if rc == 0 and fail_sec > 0 and dt > fail_sec:
+                        msg = f'slow suite (>{fail_sec:g}s): {label} ({dt:.1f}s)'
+                        print(f'::error::{msg}' if in_gha else f'ERROR: {msg}', flush=True)
+                        too_slow.append((label, dt))
+                    elif rc == 0 and warn_sec > 0 and dt > warn_sec:
+                        msg = f'slow suite (>{warn_sec:g}s): {label} ({dt:.1f}s)'
+                        print(f'::warning::{msg}' if in_gha else f'WARNING: {msg}', flush=True)
     failed = [(lbl, rc, dt) for lbl, rc, dt, _ in results if rc != 0]
     wall = time.monotonic() - t0
     passed = len(results) - len(failed)
@@ -161,6 +179,10 @@ def run_all(cmds, jobs=1):
     if failed:
         for lbl, rc, dt in failed:
             print(f'FAILED: {lbl} (exit {rc}, {dt:.1f}s)', flush=True)
+        return 1, results
+    if too_slow:
+        for lbl, dt in too_slow:
+            print(f'FAILED (>{fail_sec:g}s): {lbl} ({dt:.1f}s)', flush=True)
         return 1, results
     return 0, results
 
@@ -179,6 +201,10 @@ def main(argv=None):
     ap.add_argument('--run-unittest-shard', nargs=3, metavar=('MODULE', 'K', 'N'),
                     help='internal: execute shard K of N for unittest MODULE')
     ap.add_argument('--stdin', action='store_true', help='read commands (one per line) from stdin')
+    ap.add_argument('--warn-sec', type=float, default=60.0,
+                    help='warn when a passing suite takes longer than this many seconds (0 disables)')
+    ap.add_argument('--fail-sec', type=float, default=100.0,
+                    help='fail when a passing suite takes longer than this many seconds (0 disables)')
     args = ap.parse_args(argv)
     if args.run_unittest_shard:
         mod, k, n = args.run_unittest_shard
@@ -187,7 +213,7 @@ def main(argv=None):
     if not cmds:
         print('[parallel] no commands to run', file=sys.stderr)
         return 1
-    rc, _ = run_all(cmds, jobs=args.jobs)
+    rc, _ = run_all(cmds, jobs=args.jobs, warn_sec=args.warn_sec, fail_sec=args.fail_sec)
     return rc
 
 

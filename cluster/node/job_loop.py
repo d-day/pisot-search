@@ -171,6 +171,7 @@ class Loop:
             self.ran_jobs = [str(k) for k in raw_ran] if isinstance(raw_ran, list) else []
         except (OSError, ValueError, AttributeError, TypeError):
             self.ran_jobs = []                      # job ids this node has started (newest last)
+        self.data_note_failed = set()               # job ids whose data note could not be written (said once)
         self.skipped_disk = {}
         self.skipped_post = set()                      # active job id -> why it did not fit on this disk
         self.rate = hourly_usd(env)
@@ -249,6 +250,9 @@ class Loop:
         self.bad = bad
         watched = {j['id']: [j['watch'], int(j['settings'].get('PISOT_TEST_FOREIGN_GAP', 120))]
                    for j in self.jobs.values() if j['watch'] and j['state'] != 'done' and self.node in j['nodes']}
+        for jid, kept in self.watched.items():
+            if jid in bad:          # refused (say, no description): its program is running all the same
+                watched.setdefault(jid, kept)
         if watched != self.watched:
             self.watched = watched
             self.save(self.watched_path, watched)
@@ -307,7 +311,7 @@ class Loop:
             if owner is not None:
                 if owner != self.node:
                     return False
-            elif ref not in self.ran_jobs and ref not in self.disk_growth:
+            elif ref not in self.ran_jobs and ref not in self.disk_growth and not self.noted_data_of(ref):
                 return False
         short = self.disk_short_reason(job)
         if short:
@@ -400,6 +404,32 @@ class Loop:
     def run_dir(self, job):
         return os.path.join(self.data, 'speculative', job['id'])
 
+    def note_data(self, job, state):
+        """Write where this job's data lives on this node (S3 `where/<job>@<node>`), so that `job.py where` and
+        `--same-node-as` still find it after this node's own short lists have moved on. A proof job keeps its
+        work in the proof queue, not in a folder of its own, so it has none. Never holds up the job."""
+        record = getattr(self.store, 'record_data', None)
+        if job['proof'] or record is None:
+            return
+        jid, now = job['id'], int(time.time())
+        info = {'dir': f'speculative/{jid}', 'gb': math.ceil(self.disk_growth.get(jid, 0.0)),
+                'first_ts': int(self.started_at.get(jid, now)), 'last_ts': now, 'state': state,
+                'exists': os.path.isdir(self.run_dir(job))}
+        try:
+            record(jid, self.node, info)
+        except Exception as e:      # S3 down, a store without the folder: the job goes on
+            if jid not in self.data_note_failed:
+                self.data_note_failed.add(jid)
+                log(f'{jid}: could not note where its data is: {e!r}'[:200])
+
+    def noted_data_of(self, jid):
+        """Does S3 say this node holds data of job `jid`? Asked only when its own short lists do not know it."""
+        finder = getattr(self.store, 'data_of', None)
+        try:
+            return finder is not None and self.node in finder(jid)
+        except Exception:
+            return False
+
     def note_log_start(self, jid):
         """Remember how long worker.log is, so the copy can include only this job's part of it."""
         if jid not in self.started_at:
@@ -430,7 +460,7 @@ class Loop:
                 text = f.read().decode('utf-8', errors='replace')
         except OSError:
             return ''
-        found = re.findall(r'^\[program\] refused: (.*)$', text, re.M)
+        found = re.findall(r'^\[(?:program|foreign)\] refused: (.*)$', text, re.M)
         return self.scrub(found[-1].strip())[:240] if found else ''
 
     def write_log_excerpt(self, job, src):
@@ -597,6 +627,7 @@ class Loop:
             self.ran_jobs.append(jid)
             del self.ran_jobs[:-RAN_KEEP]
             self.save(self.ran_path, self.ran_jobs)
+            self.note_data(job, 'running')
         self.spent_at = self.clock()
         self.disk_base = None
         self.look_at_disk(force=True)           # the disk as the job finds it
@@ -675,6 +706,7 @@ class Loop:
         self.count_cost()
         if job is not None:
             self.copy_results(job)              # before the job is marked done: then its results are there
+            self.note_data(job, 'ended')
         self.job = None
         if self.stop is not None:
             if job is not None and rc == 0:     # it was finished before the stop: say so now

@@ -127,11 +127,37 @@ def noted(run_id=None, path=NOTES):
         return []
 
 
+def missing(about):
+    """The answers that are absent or blank, by name; an empty list when all three are there.
+    A node needs only this much to let a job start (cluster/jobs.py, require_description):
+    the wording is judged by `problems`, when the job is written and again when it starts."""
+    if not isinstance(about, dict):
+        return list(LIMITS)
+    return [n for n in LIMITS if not isinstance(about.get(n), str) or not about[n].strip()]
+
+
+# What the node's own power-on self-test never sets (cluster/node/run.sh clears all of them).
+NOT_A_SELFTEST = ('PISOT_TEST_PROGRAM', 'PISOT_TEST_FOREIGN', 'PISOT_TEST_CERTS', 'PISOT_TEST_RECHECK',
+                  'PISOT_TEST_SURVIVORS')
+
+
+def is_selftest(run_id, env):
+    """True for the node's own power-on self-test, in the exact shape run.sh starts it: kind and run
+    id both `post-...`, no job, and none of the settings that make a program, a watch or a checker
+    run. A hand-written job or settings file that only calls itself `post-...` is not one.
+    (Someone who can write the node's own settings can still copy this shape; no check here can stop that.)"""
+    return (env.get('PISOT_TEST_KIND', '').startswith('post-') and run_id.startswith('post-')
+            and not env.get('PISOT_JOB_ID') and not any(env.get(k) for k in NOT_A_SELFTEST))
+
+
 def refusal(run_file, run_id, env=None):
     """Why the worker must not start this run, or None. The self-test a node does when
-    it powers on is described in the notes file. A run that already began goes on."""
+    it powers on is described in the notes file. A run that already began goes on.
+
+    Only that self-test may go without a description (is_selftest), and it is not a job: every
+    job a node runs has PISOT_JOB_ID, so a job that merely calls itself `post-...` gets no waiver."""
     env = os.environ if env is None else env
-    if env.get('PISOT_TEST_KIND', '').startswith('post-'):
+    if is_selftest(run_id, env):
         return None
     try:
         with open(run_file) as f:

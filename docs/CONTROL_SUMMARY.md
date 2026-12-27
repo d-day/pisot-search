@@ -32,7 +32,8 @@ This lists the machines as they were on 2026-12-20.
 
 - **Nothing is on a timer.**\
   The GCP node keeps billing until someone stops it.\
-  Per `AGENTS.md`, show the available resources and costs and let Drew choose before launching or restarting anything.
+  Per `AGENTS.md`, show the costs and ask before launching or restarting anything.\
+  For a job, the system picks the node (`job.py start ... --wake auto`); for a new machine or a resize, Drew chooses where.
 - **Retained on AWS:** 7 EBS snapshots on 2026-12-25 (2 in `us-east-1`, 3 in `us-east-2`, 2 in `us-west-2`), plus 1 Google snapshot. The list with what each is for is in `docs/FLEET.md`, "Frozen disks".
 - **Cloud CLIs (in WSL Ubuntu):** `gcloud` (`~/google-cloud-sdk/bin/gcloud`), `aws` (`~/.local/bin/aws`), and `gh` on Windows (`C:\Program Files\GitHub CLI\gh.exe`, signed in as `d-day`).\
   Exact IDs and bucket URIs stay in local `docs/operational_secrets.md` / `docs/CONTROL_HISTORY.md` (gitignored).

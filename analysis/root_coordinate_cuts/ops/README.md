@@ -1,10 +1,17 @@
 # Running the certificate search on fleet nodes
 
-Status: working notes from the runs of 2026-12-22 and 23. These jobs are **not** fleet jobs: they do not
-use the queue, the worker or the dashboard. They run as the admin user in `~/t14run` on a node,
-next to the node's own service, and touch nothing under `/opt/pisot`.
+Status: working notes from the runs of 2026-12-22 and 23, plus the way to run each step as a job today.
+
+Those runs were done by hand: the scripts here log in to a node over SSH and run as the admin user in `~/t14run`, next to the node's own service.\
+That left nothing on the dashboard but `unmanaged activity`, with no words saying what was running.
+
+**Do not use the scripts here for new work.**\
+Run each step as a program job instead (see "One run, start to finish"), so the run has a box with a plain-English description.
 
 ## What is here
+
+These are the files of the old by-hand route, and the table says what each did.\
+The job form of each step is in "One run, start to finish".
 
 | file | purpose |
 |---|---|
@@ -24,32 +31,63 @@ next to the node's own service, and touch nothing under `/opt/pisot`.
 
 ## One run, start to finish
 
-```bash
-# from WSL, in this folder
-./make_bundle.sh ../data/root_t14_windows.json ../data/units1.json
-./node_do.sh gcs-cent1 start
-./node_do.sh gcs-cent1 up setup_node.sh
-# write a script with the job (see jobs.md), then:
-./node_do.sh gcs-cent1 cmd my_job.sh
-# ... later
-./node_do.sh gcs-cent1 fetch '~/t14run/t14cuts2/out/root/claims_t14.jsonl' ../certs/
+A program job runs a program from a commit on one node and copies its output to S3.\
+Every step of the old route has a job form, and the run gets a box on the dashboard with its description.
+
+`docs/JOBS.md` ("Program jobs") says how they work, and the programs are in `rust/certsearch/`.
+
+| Old step | As a job |
+|---|---|
+| `make_bundle.sh`, `put.sh` | the commit of the run |
+| `setup_node.sh` | `--pip` |
+| `node_do.sh ... start` | `--wake auto` |
+| root search, retries | `suite.py --suites sweep` |
+| `fin.sh` for t=14 | `suite.py --suites fin` |
+| `fin.sh`, `fin2.sh`, other t | a sweep, then `claims.py` |
+| exact re-check | `--recheck` on the sweep |
+| `small.sh`, `getfile.sh`, `fetch` | `job.py results` |
+| `stay`, `unstay.sh` | not needed |
+
+- **Which section:** the sweep is "The sweep run", the t=14 fin run is "The fin run" and the claims step is "The claims step after a sweep", all in `rust/certsearch/README.md`.
+- **`close.sh`:** it has no exact copy.\
+  A sweep takes a time limit (`--limit-min`) and can be cut into small A_1 ranges, which is what the time-boxed ending was written for.
+- **The node stays on while the job runs,** then for the 5-minute grace, and powers itself off.\
+  So there is no stay-up marker to set or remove.
+
 ```
+git push origin HEAD:runs/t15-root        # the code and the shard file; never merged
+python3 cluster/ops/job.py start t15-root --code runs/t15-root --workdir rust/certsearch \
+    --program "suite.py {out} --workers {workers} --suites sweep --shard data/SHARD_FILE.json --recheck" \
+    --pip numpy==VERSION scipy==VERSION --wake auto \
+    --what "..." --learn "..." --series "..."   # plain English, see docs/JOBS.md
+python3 cluster/ops/job.py wait t15-root        # progress, then the results and the report
+```
+
+The `--pip` versions are placeholders: pin the ones the nodes use.\
+Add `--node NODE` only when the files the run needs are on that machine.\
+`--wake auto` lets the system pick the node and power one on if none is up, which costs money, so it is a go or defer.
 
 ## Ending a run
 
-```bash
-# from WSL, in this folder: fetch tables and logs, archive the certificates, copy, verify, release
-./finish_node.sh gcs-cent1 gcs_t14_root ~/pisot-archives/t14cuts2-DATE ../fetched out/root
-~/pisot-ops-main/cluster/ops/stop.sh gcs-cent1 --yes      # drains, powers off, parks; start.sh brings it back
-python ../gen/summarise.py ../fetched ../certs            # then gen/report.py and gen/heatmap.py
+The job ends when the program does.\
+Its output is uploaded at the end, and the node powers itself off after the grace.\
+There is nothing to run on the node, and nothing to release.
+
+```
+python3 cluster/ops/job.py results t15-root     # copy what the node has sent so far
 ```
 
-`finish_node.sh` removes the stay-up marker only after the copied archive has the same sha256 as
-the one on the node. It does not stop the node. A held node (`PISOT_HOLD=1`) did **not** power
-off by itself after the marker was removed (aws-east2 was still up 18 minutes later), so stop it
-with `stop.sh`. The certificates also stay on the node's disk under `~/t14run/t14cuts2/out/`.
+- **The pictures** (`gen/summarise.py`, then `gen/report.py` and `gen/heatmap.py`) still read the small bundle that `small.sh` made, not a results folder.\
+  Changing `gen/summarise.py` to read a folder is a later step, so until then the pictures need that bundle.
+- **Old certificates stay where they are.**\
+  The ones from 2026-12-22 and 23 are on those nodes under `~/t14run/t14cuts2/out/`, and in WSL as archives (section 4 of the `analysis/root_coordinate_cuts` README).\
+  A job runs as the user `pisot` and cannot read a home folder, so it cannot reach them there.
 
 ## Things that bit me
+
+These are lessons from the by-hand runs, kept as history.\
+Some are about SSH, stay-up markers and the old scripts, and no longer apply to a job.\
+The ones about long tails, cut-off files, crashes and re-checks still do.
 
 - **Idle power-off.** A held node with no fleet work powers itself off after
   `PISOT_IDLE_GRACE_MIN` (5 minutes by default), whatever else is running on it.

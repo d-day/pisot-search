@@ -843,12 +843,26 @@ Its
 These are the commands to build the program and start each kind of job.
 
 ```
-# in WSL
+# in WSL, to try it on the laptop
 cd rust/certsearch && cargo build --release
-# static binary for the nodes
-RUSTFLAGS='-C target-feature=+crt-static' cargo build --release --target x86_64-unknown-linux-gnu
-bash rust/certsearch/deploy.sh <cluster>    # binary and drivers to ~/t14port/drivers/ on the node
 ```
+
+**On a node, nothing is copied.**\
+`suite.py` builds the binary on the node from the run's commit with `rust/build.sh`, pins its sha256 and runs its selftest.
+
+Start it as a program job, as in "Running it under the harness" and "The sweep run", so the run has a box on the dashboard:
+
+```
+git push origin HEAD:runs/certsearch-1        # the code for the run; never merged
+python3 cluster/ops/job.py start certsearch-1 --code runs/certsearch-1 \
+    --workdir rust/certsearch --program "suite.py {out} --workers {workers}" \
+    --what "..." --learn "..." --series "..."   # plain English, see docs/JOBS.md
+python3 cluster/ops/job.py results certsearch-1 # what the node has sent so far
+```
+
+`deploy.sh` in this folder is the old by-hand route.\
+It copies a binary built on the laptop to `~/t14port/drivers` over SSH, so nothing shows on the dashboard.\
+Do not use it for new work.
 
 ```
 certsearch root T CASE L MASK CLS LO HI OUTDIR [MAXNODES] [GROUPS]   one job of drive2.py
@@ -903,11 +917,11 @@ What the drivers do when something goes wrong (reviewed 2026-12-24, tests in `an
     If the engine asked for cannot be used, nothing runs, and the other engine does not run instead.\
     For Rust that means: no driver folder or a driver missing, no binary, a binary that is not executable, a binary whose sha256 is not its pin, or a binary whose `selftest` fails.
   - **A pin is required:** `T14CUTS_RS_SHA256`, or a file `certsearch.sha256` next to the binary that is used.\
-    `deploy.sh` writes that file from the sha256 of the local binary.\
+    `deploy.sh` (the old by-hand route, see "Build and run") writes that file from the sha256 of the local binary.\
     A pin that is not 64 hex digits is refused.\
     `T14CUTS_RS_ALLOW_UNPINNED=1` runs a binary without a pin, for development, and the engine line says "NOT PINNED".\
     The pin is checked when a step starts.
-  - **`deploy.sh` copies to a temporary name, checks the sha256 and the selftest, and only then replaces the binary**, so a bad copy keeps the old one.
+  - **`deploy.sh` copies to a temporary name, checks the sha256 and the selftest, and only then replaces the binary**, so a bad copy keeps the old one (the old by-hand route).
   - **The Rust files** are looked for in `T14CUTS_RS_DIR`, then `~/t14port/drivers`, then `rust/certsearch/drivers` of the checkout.
   - To redo jobs of a folder that the Python search made, set `T14CUTS_ENGINE=python`.
   - The switch does not judge exclusions: `certify2.py` (`recheck.py`) does that for either engine.

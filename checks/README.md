@@ -46,6 +46,22 @@ This says what each check looks for, so you know why one failed.
   It also warns about tables over 3 columns, headers over 2 words, cells over 6 words, sections opening without prose, and a `Plain English:` label.\
   It does not judge jargon, the rendered page, or screenshot currency.
 
+## The visibility test
+
+`checks/test_node_work_is_visible.py` keeps work on a node visible on the dashboard.\
+It is a unit test, so `make test` runs it, not `make check`.
+
+- **Jobs:** every kind of job that is on, written with no description, must be refused where the node reads the list.\
+  A stopped or finished job is not asked, so `job.py stop` and `show` still work on it.
+- **Runners:** the program runner and the watcher refuse a run with no description, as the search runners do.\
+  A refused watch still keeps its node from powering off under the program.
+- **Doors:** every script that can run a command on a node is on a list in the test.\
+  A new one fails the test until it is wrapped as a job, or joins `HARNESS` with a reason in a pull request that Drew reads.
+- **Open doors:** `OUTSIDE_THE_HARNESS` lists the seven scripts the audit of 2026-12-26 found.\
+  The list may only shrink, and a stale entry fails the test.
+- **What it cannot do:** stop a person with an SSH key from typing a command.\
+  The dashboard's `unmanaged activity` mark shows that case, without saying what the command is.
+
 ## Choosing the base
 
 The checks compare your changes with an earlier commit, called the base.
