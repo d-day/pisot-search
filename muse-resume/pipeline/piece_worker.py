@@ -41,6 +41,7 @@ import socket
 import sys
 import tempfile
 import threading
+import traceback
 import time
 import uuid
 
@@ -64,7 +65,7 @@ DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
 HEARTBEAT_EVERY_SEC = 10.0
 STUCK_POLLS = 10               # idle polls with nothing anyone can do before a node gives up
 TRANSIENT_GIVE_UP_SEC = 900.0  # the table or S3 unreachable this long ends the run (exit 1)
-SOFT_ASSEMBLY_FAILS = 12       # failed assembly attempts that are not a check failing, before blocking
+B0_QCACHE_TRIES = 3            # times filtering a cell from the qcache may fail before it is searched the usual way
 REFRESH_EVERY_SEC = 10.0       # how often the list of finished cells is read
 IDLE_POLL_SEC = 4.0
 MAX_PROACTIVE_ROUNDS = 8       # splits a new cell gets before its search starts; more come while it runs
@@ -183,6 +184,10 @@ class PieceQueueFatal(RuntimeError):
     """The run cannot go on and no other node can mend it: the worker ends with exit code 1."""
 
 
+class B0FilterError(RuntimeError):
+    """Filtering a cell from A1's qcache failed in the filter itself (not in what comes after it)."""
+
+
 class LeaseKeeper(threading.Thread):
     """The worker's second thread.  It renews every lease the worker holds, sends the fleet
     heartbeat and reads the fleet's demand, so a long step in the main loop (an assembly, a
@@ -218,6 +223,8 @@ class LeaseKeeper(threading.Thread):
 
     def stop(self):
         self._halt.set()
+        if self.is_alive() and threading.current_thread() is not self:
+            self.join(timeout=5.0)      # a renewal still under way must not undo a release
 
     def tick(self):
         for lease in self.held():
@@ -267,11 +274,34 @@ def _append_row_once(results_path, row):
                     return False
     except OSError:
         pass
+    _repair_tail(results_path)
     with open(results_path, 'a') as f:
         f.write(json.dumps(row) + '\n')
         f.flush()
         os.fsync(f.fileno())
     return True
+
+
+def _repair_tail(results_path):
+    """A crash in the middle of a write leaves a last line with no line break.  If it is a whole row
+    it only needs its line break; if it is half a row (it does not parse) it is not a row at all, and
+    is cut off so that it cannot take the next row with it or stop the results reader later."""
+    try:
+        with open(results_path, 'rb+') as f:
+            data = f.read()
+            if not data or data.endswith(b'\n'):
+                return
+            start = data.rfind(b'\n') + 1
+            try:
+                json.loads(data[start:].decode('utf-8'))
+                f.seek(0, os.SEEK_END)
+                f.write(b'\n')
+            except ValueError:
+                f.truncate(start)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
 
 
 def _run_piece_isolated(case, t, delta, L, spec, eff_timeout, trace_k):
@@ -449,14 +479,19 @@ def run_piece_queue(
     cell_t_depth = {}     # cell_str -> (t, split_depth)
     assembled_done = set(label(k) for k in done)
     b0_waiting = set()
+    b0_fails = {}         # B0 cell -> times filtering it from the qcache failed
     b0_retry_at = {}      # B0 cell -> mono time before which its qcache path is not tried again
-    asm_soft = {}         # cell -> assembly attempts that failed for a reason other than a check
+    asm_soft = {}         # cell -> mono time its finish first failed for a bad moment; cleared only by progress
+    pending_finish = {}   # cell -> what a finish needs again, once its row is in the file
+    reconcile_since = {}  # cell -> mono time a restart began finishing it
     quarantined = set()   # (cell, pid) pieces this node gave up on after 3 errors
     piece_errors = {}     # (cell, pid) -> consecutive errors
     atomic_round = {}     # (cell, pid) -> times it ran out of time and could not be split
     asm_next_at = {}      # cell -> mono time of the next assembly attempt
     asm_fail = {}         # cell -> assembly attempts that failed a check
     blocked = {}          # cell -> why it cannot be assembled
+    reconcile_checked = False   # the list of cells in the table has been read once since the start
+    reconcile_left = []   # cells finished in this file but not yet in the table: retried until done
     to_commit = []        # finished pieces whose commit hit a transient error: dicts
     fatal = []
 
@@ -471,8 +506,9 @@ def run_piece_queue(
 
     # Timing counters (diagnostics only; nothing here changes what the worker does).  `dsec` holds
     # the seconds the single dispatch thread spent in each call.  The names do not nest, except
-    # that the three assembly_* parts are included in `assemble`.  They are logged in the
-    # summary as `dispatch_<name>_sec` and `dispatch_<name>_n`.
+    # that the three assembly_* parts are included in `assemble`, and that an `assemble` which
+    # repeats the end of a cell's finish while seeding is included in `seed`.  They are logged in
+    # the summary as `dispatch_<name>_sec` and `dispatch_<name>_n`.
     dsec = collections.Counter()
     dcnt = collections.Counter()
 
@@ -560,18 +596,23 @@ def run_piece_queue(
             if not leases:
                 return
             lease = leases[0]
-            if q_search._spec_resume(lease.spec):
-                pq.release(lease)
-                return
-            kids = q_search._split_spec(q_search._spec_ranges(lease.spec), t, L, ceil,
-                                        depth=split_depth)
-            if not kids:
-                pq.release(lease)
-                return
-            pq.commit_piece(
-                lease, kind='split', identity=ident,
-                split_depth=split_depth, children=kids, nodes=0,
-            )
+            try:
+                if q_search._spec_resume(lease.spec):
+                    pq.release(lease)
+                    return
+                kids = q_search._split_spec(q_search._spec_ranges(lease.spec), t, L, ceil,
+                                            depth=split_depth)
+                if not kids:
+                    pq.release(lease)
+                    return
+                pq.commit_piece(
+                    lease, kind='split', identity=ident,
+                    split_depth=split_depth, children=kids, nodes=0,
+                )
+            except BaseException:
+                # Won here, handed to nobody: give it back, or this node waits for its own lease.
+                _release_quietly(lease)
+                raise
 
     def _fan_out(k, kids):
         """FANOUT (off by default): right after a piece that stopped early has committed its
@@ -625,6 +666,9 @@ def run_piece_queue(
         cores right away instead of re-enumerating."""
         for k in list(remaining):
             cell_str = label(k)
+            if cell_str in pending_finish:
+                _try_assemble_cells([cell_str])     # its row is written: repeat the steps after it
+                continue
             if cell_str in seeded_set or cell_str in assembled_done or cell_str in blocked:
                 continue
             if b0_retry_at.get(cell_str, 0.0) > mono() and (k[0], k[2]) == ('B', 0):
@@ -636,7 +680,8 @@ def run_piece_queue(
                           waiting_on=f'A{k[1]} d1 L{k[3]}')
                 continue
             # Fast B0 qcache path: A1's assembled qcache, if it is the one A1's summary names.
-            if (k[0], k[2]) == ('B', 0) and s3q is not None:
+            if (k[0], k[2]) == ('B', 0) and s3q is not None \
+                    and b0_fails.get(cell_str, 0) < B0_QCACHE_TRIES:
                 qblob = s3q.get_blob(_qcache_blob_name(k[1], k[3], trace_k))
                 twin = label(('A', k[1], 1, k[3]))
                 if qblob is not None and qcache_matches_a1(pq.get_cell_done(twin), qblob):
@@ -645,10 +690,22 @@ def run_piece_queue(
                             return True
                     except (DynamoPermanent, ResultStoreError):
                         raise
-                    except Exception as exc:
+                    except B0FilterError as exc:
+                        b0_fails[cell_str] = b0_fails.get(cell_str, 0) + 1
+                        left = B0_QCACHE_TRIES - b0_fails[cell_str]
                         log(f'piece queue: filtering {cell_str} from the qcache failed: {exc!r}; '
-                            'it is searched the usual way if this keeps happening', flush=True)
-                        b0_retry_at[cell_str] = mono() + 60.0
+                            + (f'trying again ({left} more)' if left > 0
+                               else 'searching it the usual way instead'), flush=True)
+                        b0_retry_at[cell_str] = mono() + (60.0 if left > 0 else 0.0)
+                        if left > 0:
+                            continue
+                    except Exception as exc:
+                        # After the filter (the marker, the table, the lease): a bad moment, not a bad
+                        # filter.  The B0 search is not started over for it.
+                        _soft_fail(cell_str, exc)
+                        log(f'piece queue: finishing {cell_str} from the qcache hit a bad moment: '
+                            f'{exc!r}; trying again', flush=True)
+                        b0_retry_at[cell_str] = mono() + 20.0
                         continue
                     # Another node is already assembling B0; skip seeding B0 for enum_q.
                     b0_retry_at[cell_str] = mono() + 20.0
@@ -682,12 +739,20 @@ def run_piece_queue(
         if pq.get_cell_done(cell_str) is not None:
             # Another node finished it while this one worked (its lease ran out): its row stands.
             _release_quietly(asm_lease)
+            pending_finish.pop(cell_str, None)
             done.add(k)
             assembled_done.add(cell_str)
             log(f'piece queue: {cell_str} was finished by another node; no second row', flush=True)
             return
+        # Only the holder of the assembly lease writes the row: renew it first, so the window in
+        # which another node could take the cell and write a second row is as short as it can be.
+        if not pq.renew(asm_lease) or not pq.trusted(asm_lease):
+            raise LeaseLost(f'assembly lease of {cell_str} was lost before its row was written')
         if not _append_row_once(results_path, row):
             log(f'piece queue: {cell_str} already has its row in {results_path}', flush=True)
+        # The row is in the file.  If a later step has a bad moment this node keeps the assembly
+        # lease and repeats the steps itself, so no other node takes the cell and writes a second row.
+        pending_finish[cell_str] = dict(k=k, row=row, lease=asm_lease, qcache=qcache_blob, cov=cov)
         summary = {
             'cell': cell_str, 'Q_count': row['Q_count'],
             'survivors': len(row['survivors']),
@@ -699,14 +764,19 @@ def run_piece_queue(
             summary.update(leaves=len(cov.leaves), splits=len(cov.splits))
         if s3q is not None:
             if qcache_blob is not None:
-                s3q.put_blob(_qcache_blob_name(t, L, trace_k), qcache_blob,
-                             content_type='application/gzip')
+                if not s3q.put_blob(_qcache_blob_name(t, L, trace_k), qcache_blob,
+                                    content_type='application/gzip'):
+                    raise RuntimeError('the qcache could not be uploaded to S3')
                 summary['qcache_sha256'] = hashlib.sha256(qcache_blob).hexdigest()
                 summary['qcache_lines'] = row['Q_count']
             s3q.mark_done(cell_str, row)
         if not pq.renew(asm_lease):
             raise LeaseLost(f'assembly lease of {cell_str} was lost before it could be finished')
         pq.finish_assemble(cell_str, asm_lease, summary)
+        keeper.drop(asm_lease)
+        asm_soft.pop(cell_str, None)
+        pending_finish.pop(cell_str, None)
+        reconcile_since.pop(cell_str, None)
         done.add(k)
         assembled_done.add(cell_str)
         if k in remaining:
@@ -754,7 +824,12 @@ def run_piece_queue(
                 except S3Transient:
                     return pq.trusted(asm_lease)
 
-            res = _filter_b0_from_qcache(ex, k, lines, workers, trace_k, stop_state, on_tick=_tick)
+            try:
+                res = _filter_b0_from_qcache(ex, k, lines, workers, trace_k, stop_state, on_tick=_tick)
+            except (DynamoPermanent, ResultStoreError):
+                raise
+            except Exception as exc:
+                raise B0FilterError(repr(exc)) from exc
             if res is None:
                 pq.release(asm_lease)
                 return False
@@ -772,11 +847,20 @@ def run_piece_queue(
             _record_finished_cell(k, row, asm_lease)
             return True
         except Exception:
+            if cell_str in pending_finish:
+                raise           # the row is in the file: keep the lease, _try_assemble_cells repeats the steps
             try:
                 pq.release(asm_lease)
             except Exception:
                 pass
             raise
+
+    def _soft_fail(cell_str, exc):
+        """A bad moment while finishing a cell.  The clock starts at the first one and stops only when
+        the cell makes progress, so slow attempts cannot keep postponing the end of a lasting outage."""
+        first = asm_soft.setdefault(cell_str, mono())
+        if mono() - first > TRANSIENT_GIVE_UP_SEC:
+            raise PieceQueueFatal(f'{cell_str} could not be finished for {mono() - first:.0f}s: {exc!r}')
 
     def _assembly_failed(cell_str, why, hard):
         n = asm_fail.get(cell_str, 0) + (1 if hard else 0)
@@ -785,7 +869,7 @@ def run_piece_queue(
         asm_next_at[cell_str] = mono() + delay * (0.75 + 0.5 * rng.random())
         log(f'piece queue: assembly of {cell_str} failed ({n}/5): {why}; trying again in '
             f'{delay:.0f}s', flush=True)
-        if hard and (n >= 5 or asm_soft.get(cell_str, 0) >= SOFT_ASSEMBLY_FAILS) and cell_str not in blocked:
+        if hard and n >= 5 and cell_str not in blocked:
             blocked[cell_str] = why
             log(f'ERROR: piece queue: {cell_str} cannot be assembled: {why}', flush=True)
             _note('task_blocked', cell=cell_str, reason=str(why)[:500])
@@ -797,19 +881,50 @@ def run_piece_queue(
                 continue
             if asm_next_at.get(cell_str, 0.0) > mono():
                 continue
+            pend = pending_finish.get(cell_str)
+            if pend is not None:
+                # The row is already in the file: repeat the steps after it, holding the same lease.
+                try:
+                    _record_finished_cell(pend['k'], pend['row'], pend['lease'],
+                                          qcache_blob=pend['qcache'], cov=pend['cov'])
+                except (DynamoPermanent, ResultStoreError):
+                    raise
+                except LeaseLost:
+                    pending_finish.pop(cell_str, None)      # taken over: the normal path decides now
+                    _release_quietly(pend['lease'])
+                except Exception as exc:
+                    _soft_fail(cell_str, exc)
+                    _assembly_failed(cell_str, repr(exc), hard=False)
+                continue
+            taken = []
+
+            def _hand_on(lease, taken=taken):
+                taken.append(lease)
+                keeper.add(lease)       # renewed from the keeper thread while the pieces are listed
             t_a = time.time()
             try:
-                status, info = _timed('assembly_try', pq.try_assemble, cell_str)
+                status, info = _timed('assembly_try', pq.try_assemble, cell_str, on_claim=_hand_on)
             except DynamoPermanent:
                 raise
             except S3Transient as exc:
+                for lease in taken:
+                    keeper.drop(lease)
+                _soft_fail(cell_str, exc)
                 _assembly_failed(cell_str, repr(exc), hard=False)
                 continue
+            except BaseException:
+                for lease in taken:
+                    keeper.drop(lease)
+                raise
+            if status != 'ready':
+                for lease in taken:
+                    keeper.drop(lease)
             if status == 'already_done':
                 done.add(k)
                 assembled_done.add(cell_str)
                 continue
             if status == 'repaired':
+                asm_soft.pop(cell_str, None)
                 log(f'piece queue: repaired {info["repaired"]} unpublished child(ren) in {cell_str}',
                     flush=True)
                 continue
@@ -817,6 +932,11 @@ def run_piece_queue(
                 _assembly_failed(cell_str, '; '.join(info.problems()), hard=True)
                 continue
             if status != 'ready':
+                # Pieces still open: the finish is not what is failing.  Another node merely holding
+                # the assembly lease says nothing about it, so that does not stop the clock.
+                held = isinstance(info, dict) and info.get('why') not in (None, 'incomplete', 'no_roots')
+                if not held:
+                    asm_soft.pop(cell_str, None)
                 asm_next_at[cell_str] = mono() + 5.0 * (0.75 + 0.5 * rng.random())
                 continue
             asm_lease, roots, outs, cov = info['lease'], info['roots'], info['outs'], info['cov']
@@ -871,13 +991,16 @@ def run_piece_queue(
             except (AssemblyError, ValueError, KeyError) as exc:
                 # A check failed or the data is malformed: never retried as if it were bad luck.
                 _release_quietly(asm_lease)
+                asm_soft.pop(cell_str, None)
                 _assembly_failed(cell_str, repr(exc), hard=True)
             except Exception as exc:
                 # The table, S3 or the S3 queue (its errors are RuntimeError) had a bad moment.
-                _release_quietly(asm_lease)
-                asm_soft[cell_str] = asm_soft.get(cell_str, 0) + 1
-                _assembly_failed(cell_str, repr(exc), hard=asm_soft[cell_str] >= SOFT_ASSEMBLY_FAILS
-                                 and cell_str not in blocked)
+                # With the row already written the lease is kept (see pending_finish).
+                if cell_str not in pending_finish or isinstance(exc, LeaseLost):
+                    pending_finish.pop(cell_str, None)
+                    _release_quietly(asm_lease)
+                _soft_fail(cell_str, exc)
+                _assembly_failed(cell_str, repr(exc), hard=False)
 
     def _release_quietly(lease):
         keeper.drop(lease)
@@ -930,6 +1053,10 @@ def run_piece_queue(
             return True
         except S3Transient as exc:
             entry['tries'] += 1
+            since = entry.setdefault('since', mono())
+            if mono() - since > TRANSIENT_GIVE_UP_SEC:
+                raise PieceQueueFatal(f'piece {lease.cell}/{lease.pid} could not be committed for '
+                                      f'{mono() - since:.0f}s: {exc!r}')
             entry['next_at'] = mono() + min(60.0, 2.0 ** entry['tries']) * (0.75 + 0.5 * rng.random())
             log(f'piece {lease.cell}/{lease.pid}: commit failed ({exc!r}); keeping the result and '
                 f'trying again (try {entry["tries"]})', flush=True)
@@ -943,6 +1070,18 @@ def run_piece_queue(
             cleanup_piece(*entry['cleanup'])
         return True
 
+    def _commit_or_keep(entry):
+        """Commit a finished piece now, unless a drain's deadline has passed: then keep it for the
+        last try (which also stops at the deadline) so the node leaves on time.  True when the
+        piece is settled now, False when it is kept."""
+        if stop_state.get('sig') is not None and time.time() >= (stop_state.get('deadline') or 0):
+            to_commit.append(entry)
+            return False
+        if not _commit_now(entry):
+            to_commit.append(entry)
+            return False
+        return True
+
     def _flush_commits():
         for entry in list(to_commit):
             if entry['next_at'] > mono():
@@ -950,7 +1089,7 @@ def run_piece_queue(
             if _commit_now(entry):
                 to_commit.remove(entry)
 
-    def _reconcile_finished():
+    def _reconcile_finished(strict=False):
         """A cell this node's results file or the S3 markers call done, but the table still shows
         open, had its finish cut short (a crash between the row, the marker and done/cell.json).
         Finish it now, so B0 can use A1's qcache and every node sees it done.  The row is not
@@ -959,7 +1098,9 @@ def run_piece_queue(
         try:
             cells_map = pq.list_cells()
         except S3Transient:
-            return
+            if strict:
+                raise           # the main loop's outage clock decides how long to wait
+            return False
         todo = [c for c, st in cells_map.items() if st == 'open' and c in by_label]
         for c in todo:
             key_by_cell.setdefault(c, by_label[c])
@@ -967,7 +1108,15 @@ def run_piece_queue(
         if todo:
             log(f'piece queue: finishing {len(todo)} cell(s) whose last run stopped before its '
                 f'summary was written: {", ".join(sorted(todo))}', flush=True)
+            reconcile_left.extend(c for c in todo if c not in reconcile_left)
             _try_assemble_cells(todo)
+        return True
+
+    def _busy_pieces():
+        """Pieces this node is running or holds a result for: never claimed a second time, even if
+        their lease looks lapsed from here."""
+        return ({(v[1].cell, v[1].pid) for v in in_flight.values()}
+                | {(e['lease'].cell, e['lease'].pid) for e in to_commit})
 
     def _nap(seconds):
         end = mono() + seconds
@@ -1009,7 +1158,7 @@ def run_piece_queue(
     open_hint = 0
     transient_n = 0
     transient_since = None
-    last_transient = -1e9
+    failed_last_round = False
     stop_requested = False
     paused_at = 0.0
     stuck_polls = 0
@@ -1030,14 +1179,37 @@ def run_piece_queue(
     try:
         with executor_factory() as ex:
             try:
-                _reconcile_finished()
+                reconcile_checked = bool(_reconcile_finished())
             except (S3Transient, wl.ClockSkew) as exc:
                 log(f'piece queue: could not check for unfinished cells yet: {exc!r}', flush=True)
             while True:
                 try:
+                    if failed_last_round:
+                        failed_last_round = False       # this round decides whether the outage is over
+                    else:
+                        transient_n, transient_since = 0, None
                     if not stop_requested:
                         _refresh_done_cells()
-                    if not remaining and not in_flight and not to_commit:
+                    if not reconcile_checked and not stop_requested:
+                        # The start could not read the list of cells: until it has, a cell this file
+                        # calls done may still be open in the table, and the run must not end.
+                        reconcile_checked = bool(_reconcile_finished(strict=True))
+                    if reconcile_left:
+                        # A quick restart can find the dead run's assembly lease still held: retry.
+                        reconcile_left[:] = [c for c in reconcile_left if c not in assembled_done]
+                        if reconcile_left and all(c in blocked for c in reconcile_left):
+                            raise PieceQueueFatal('cannot finish: ' + '; '.join(
+                                f'{c}: {blocked[c]}' for c in reconcile_left[:3]))
+                        for c in reconcile_left:
+                            since = reconcile_since.setdefault(c, mono())
+                            if mono() - since > TRANSIENT_GIVE_UP_SEC:
+                                raise PieceQueueFatal(f'{c} was finished in this results file but '
+                                                      f'could not be finished in the table for '
+                                                      f'{mono() - since:.0f}s')
+                        if reconcile_left and not stop_requested:
+                            _try_assemble_cells(list(reconcile_left))
+                    if not remaining and not in_flight and not to_commit and not reconcile_left \
+                            and reconcile_checked:
                         break
                     if max_subtasks and subtasks_run >= max_subtasks and not in_flight and not to_commit:
                         break
@@ -1082,7 +1254,7 @@ def run_piece_queue(
                             active_cells = [label(k) for k in seeded if label(k) not in blocked]
                             claimed, claim_stats = _timed(
                                 'claim', pq.claim_next, active_cells, max_claims=slots,
-                                skip=quarantined, on_claim=keeper.add)
+                                skip=quarantined | _busy_pieces(), on_claim=keeper.add)
                             open_hint = claim_stats['open_left']
                             if claim_stats['ready_to_assemble']:
                                 _try_assemble_cells(claim_stats['ready_to_assemble'])
@@ -1092,8 +1264,8 @@ def run_piece_queue(
                                 active_cells = [label(k) for k in seeded if label(k) not in blocked]
                                 more, claim_stats = _timed(
                                     'claim', pq.claim_next, active_cells,
-                                    max_claims=slots - len(claimed), skip=quarantined,
-                                    on_claim=keeper.add)
+                                    max_claims=slots - len(claimed),
+                                    skip=quarantined | _busy_pieces(), on_claim=keeper.add)
                                 claimed.extend(more)
                                 open_hint = claim_stats['open_left']
                                 if claim_stats['ready_to_assemble']:
@@ -1137,7 +1309,17 @@ def run_piece_queue(
                                       remote_idle=remote_idle, total=pieces_shared)
 
                     if not in_flight:
-                        if stop_requested or (not remaining and not to_commit):
+                        if stop_requested:
+                            try:        # one last try each, within the drain deadline; else searched again
+                                for entry in list(to_commit):
+                                    if time.time() >= (stop_state.get('deadline') or 0):
+                                        break
+                                    if _commit_now(entry):
+                                        to_commit.remove(entry)
+                            except (S3Transient, wl.ClockSkew, PieceQueueFatal):
+                                pass            # a drain leaves with exit 75; the piece is searched again
+                            break
+                        if not remaining and not to_commit and not reconcile_left and reconcile_checked:
                             break
                         if to_commit:
                             _nap(1.0)
@@ -1146,7 +1328,7 @@ def run_piece_queue(
                         # node is idle, so busy nodes split them.  Cells whose pieces are all sealed
                         # are assembled (rate-limited per cell); then wait, with a little jitter.
                         _refresh_done_cells()
-                        if not remaining:
+                        if not remaining and not reconcile_left and reconcile_checked:
                             break
                         # A node with nothing to do and nothing anyone else is doing is stuck:
                         # every piece left was given up on, or every cell left cannot be assembled.
@@ -1207,8 +1389,7 @@ def run_piece_queue(
                                          'kwargs': dict(kind='split', identity=ident,
                                                         split_depth=split_depth or 3, children=kids,
                                                         nodes=0)}
-                                if not _commit_now(entry):
-                                    to_commit.append(entry)
+                                _commit_or_keep(entry)
                                 subtasks_run += 1
                             else:
                                 key = (cell_str, lease.pid)
@@ -1249,9 +1430,7 @@ def run_piece_queue(
                                           nodes=nodes)
                         entry = {'k': k, 'lease': lease, 'tries': 0, 'next_at': 0.0, 'kwargs': kwargs,
                                  'cleanup': (case, t, delta, L, lease.spec)}
-                        if not _commit_now(entry):
-                            to_commit.append(entry)
-                        elif kwargs['kind'] == 'partial':
+                        if _commit_or_keep(entry) and kwargs['kind'] == 'partial':
                             _fan_out(k, kwargs['children'])
                         subtasks_run += 1
                         _note('subtask_attempt', case=case, t=t, delta=delta, L=L,
@@ -1265,14 +1444,17 @@ def run_piece_queue(
                 except (S3Transient, wl.ClockSkew) as exc:
                     # A bad moment on the table, S3 or the clock: keep every result in hand,
                     # give back leases that were won but never started, wait, and go on.
+                    # The clock of the outage starts at the first failure and stops only after a whole
+                    # clean round, never because two failures were far apart.
                     now_m = mono()
-                    if now_m - last_transient > 60.0:
-                        transient_n, transient_since = 0, now_m
+                    if transient_since is None:
+                        transient_since = now_m
                     transient_n += 1
-                    last_transient = now_m
+                    failed_last_round = True
                     for lease in keeper.held():
                         if not any(lease is v[1] for v in in_flight.values()) \
-                                and not any(e['lease'] is lease for e in to_commit):
+                                and not any(e['lease'] is lease for e in to_commit) \
+                                and not any(lease is p['lease'] for p in pending_finish.values()):
                             _release_quietly(lease)
                     if now_m - transient_since > TRANSIENT_GIVE_UP_SEC:
                         raise PieceQueueFatal(f'the table, S3 or the clock failed for '
@@ -1285,6 +1467,9 @@ def run_piece_queue(
     except (DynamoPermanent, ResultStoreError) as exc:
         error = f'permanent error: {exc!r}'
         log(f'ERROR: piece queue: {error}', flush=True)
+    except Exception as exc:
+        error = f'unexpected error: {exc!r}'
+        log(f'ERROR: piece queue: {error}\n{traceback.format_exc()}', flush=True)
     finally:
         keeper.stop()
         # Release any remaining leases on exit and restore PISOT_SPLIT_DEPTH.
