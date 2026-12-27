@@ -121,8 +121,11 @@ def saved_evidence(rows, ckpts, archived=()):
             out.setdefault(recertify.surv_key(*cell, s['Q']), []).append((where, s))
     for r in rows:
         add('the ledger', (r['case'], r['t'], r['delta'], r['L']), r.get('survivors') or [])
-    for r in map(ledger_archive.read_record, ledger_archive.archive_files(os.path.join(PIPE_DIR, 'ledger'))):
+    for p in ledger_archive.archive_files(os.path.join(PIPE_DIR, 'ledger')):
+        r = ledger_archive.read_record(p)
         cell = (r['case'], r['t'], r['delta'], r['L'])
+        if os.path.basename(p) != ledger_archive.cell_name(*cell) + '.json.gz':
+            raise RuntimeError(f'{p} holds another cell, {cell}')
         add('the ledger archive', cell, [s for s in r.get('survivors') or [] if cell in here or _must_stop(s)])
     for path in (os.path.join(CERT_DIR, 'recert_results.jsonl'), os.path.join(PIPE_DIR, 'recert_results.jsonl')):
         if os.path.exists(path):
@@ -334,9 +337,7 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
     # summary files, which are small. Their survivors are all at t >= 13, above cert_max_t.
     sys.path.insert(0, PIPE_DIR)
     import committed_ledger
-    la = committed_ledger.archive()
-    archived = {(c['case'], c['t'], c['delta'], c['L']): c
-                for c in la.compact_rows(committed_ledger.archive_dir_of(res_path))}
+    archived = committed_ledger.paired_rows(committed_ledger.archive_dir_of(res_path))     # stops on a gap
 
     ckpts = {}
     for p in sorted(glob.glob(os.path.join(PIPE_DIR, 'q_search_checkpoint', 'split_*.json'))):
