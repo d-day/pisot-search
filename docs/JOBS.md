@@ -585,6 +585,19 @@ If S3 cannot be read, a running job goes on.\
 `PISOT_HOLD=1` still means no work at all.\
 A node that is not x86-64 runs test jobs and leaves proof jobs alone (`docs/ORACLE.md`).
 
+### Held cells
+
+A node that leaves a job because others hold its last cells powers off after its grace period.\
+A crashed node's cells stay held up to 30 minutes, so nobody may be awake for them.\
+Nothing is lost: an unfinished cell is undecided, never counted as done.
+
+- **Setting:** `PISOT_JOBS_STAY_FOR_HELD_MIN` in `node.env`, in minutes.\
+  It is off (0) by default and capped at 120; 35 covers the 30-minute lease.
+- **What it does:** after such an exit the node stays on, idle, until a held cell is finished or freed, the job is no longer `on`, or the minutes pass.\
+  Then the usual grace period and power-off follow.
+- **Cost:** the node's hourly price for up to that long, and only after such an exit.
+- **Reaching a node:** it needs the code from this change (a node update) and the line in `node.env`.
+
 ## What keeps tests out of the proof
 
 Test work is kept apart from real results in several ways.
