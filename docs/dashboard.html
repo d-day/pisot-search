@@ -1390,6 +1390,16 @@ function mergeUnmanaged(feeds) {
   return { state: feeds.some(d => d.unmanaged && d.unmanaged.state === 'none') ? 'none' : 'unknown',
            cores: null, since_ts: null };
 }
+// A node about to power itself off says so in its last upload (watch_status.py --powering-off, run.sh final_status
+// poweroff). It knows at once; the cloud's `state` is read about every two minutes and can still say "running"
+// long after. The cloud's word wins for any other state, and the flag is trusted only for a while, so a feed left
+// from an earlier boot cannot hide a machine that has come back.
+const POWERING_OFF_TRUST_SEC = 900;
+function poweringOffOf(d, n) {
+  if (!d || d.powering_off !== true || !n || (n.state !== 'running' && n.state !== 'pending')) return false;
+  const age = feedAgeSec(d);
+  return age != null && age < POWERING_OFF_TRUST_SEC;
+}
 const coresText = u => { if (!Number.isFinite(u.cores)) return 'busy'; const c = Math.round(u.cores * 10) / 10; return `${u.estimated ? '~' : ''}${c >= 10 ? Math.round(c) : c.toFixed(1)} cores`; };
 
 // "2/3 up (64 vCPUs)": counts only instances with a live feed.
@@ -3915,8 +3925,9 @@ function orchNodeRow(n, d) {
   const tag = known ? providerName(key) : n.tagText || String(n.provider || '?').toUpperCase();
   // The watchdog asks the cloud for `state`; the feed is the node's own last report and stays "live" for a few
   // minutes after the machine is stopped. A stopped node shows its feed's age, not a CPU or task it no longer has.
-  const live = isLive(d) && n.state !== 'stopped';
-  const stateCls = n.state === 'running' ? (d && !live ? 'stale' : 'live') : n.state === 'pending' ? 'stale' : '';
+  const off = poweringOffOf(d, n);
+  const live = !off && isLive(d) && n.state !== 'stopped';
+  const stateCls = off ? '' : n.state === 'running' ? (d && !live ? 'stale' : 'live') : n.state === 'pending' ? 'stale' : '';
   // Three fixed slots (CPU or feed age, cost per hour, task). A slot with nothing to say stays an empty
   // <span>, so the columns line up from one row to the next.
   let slotCpu = '', slotHourly = '', slotTask = '';
@@ -3937,12 +3948,12 @@ function orchNodeRow(n, d) {
       : n.task ? `<span class="orch-task">${orchEsc(n.task)}${n.taskSub ? ` <span style="color:var(--muted);font-weight:400">${orchEsc(n.taskSub)}</span>` : ''}</span>`
       : n.pulse_task ? `<span class="orch-task">${orchEsc(n.pulse_task)}</span>`
       : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>';
-  } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
-  if (!slotCpu && Number.isFinite(n.pulse_cpu_pct)) {
+  } else if (d && !off) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
+  if (!off && !slotCpu && Number.isFinite(n.pulse_cpu_pct)) {
     const pct = Math.max(0, Math.min(100, n.pulse_cpu_pct));
     slotCpu = `<span class="orch-cpu" title="CPU use from orchestrator pulse"><i><b style="width:${pct.toFixed(0)}%"></b></i>${pct.toFixed(0)}%</span>`;
   }
-  if (!slotTask && n.pulse_task && !n.hold) {
+  if (!off && !slotTask && n.pulse_task && !n.hold) {
     slotTask = `<span class="orch-task">${orchEsc(n.pulse_task)}</span>`;
   }
   if (n.hold) {
@@ -3958,7 +3969,7 @@ function orchNodeRow(n, d) {
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : n.tagClass || ''}">${orchEsc(tag)}</span>` +
-    `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
+    `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
     diskOrFrozen +
