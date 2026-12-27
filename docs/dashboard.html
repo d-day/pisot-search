@@ -3937,7 +3937,7 @@ function orchNodeRow(n, d) {
       : n.task ? `<span class="orch-task">${orchEsc(n.task)}${n.taskSub ? ` <span style="color:var(--muted);font-weight:400">${orchEsc(n.taskSub)}</span>` : ''}</span>`
       : n.pulse_task ? `<span class="orch-task">${orchEsc(n.pulse_task)}</span>`
       : um && !(d.active_nodes > 0) ? `<span class="orch-hold">unmanaged · ${orchEsc(coresText(um))}</span>` : '<span>idle</span>';
-  } else if (d) slotCpu = `<span title="The node's feed stopped updating">feed ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))} old</span>`;
+  } else if (d) slotCpu = `<span title="The node's feed stopped updating">silent ${orchEsc(fmtDur(Math.round(feedAgeSec(d) || 0)))}</span>`;
   if (!slotCpu && Number.isFinite(n.pulse_cpu_pct)) {
     const pct = Math.max(0, Math.min(100, n.pulse_cpu_pct));
     slotCpu = `<span class="orch-cpu" title="CPU use from orchestrator pulse"><i><b style="width:${pct.toFixed(0)}%"></b></i>${pct.toFixed(0)}%</span>`;
@@ -4073,7 +4073,7 @@ function renderOrch(o, nodeFeeds, orchNodeFeed) {
   const sparkHtml = orchSparkSvg(orchCpuPts, parkedNote);
   if (wdState !== 'running') parts.push(`<span class="orch-alert" title="The watchdog is not running, so nothing restarts preempted nodes">watchdog ${orchEsc(wdState)}</span>`);
   if (alerts.length) parts.push(`<span class="orch-alert" title="${orchEsc(alerts.join('\n'))}">⚠ ${alerts.length} alert${alerts.length > 1 ? 's' : ''}</span>`);
-  if (!fresh) parts.push(`<span class="orch-hold">feed ${age != null ? fmtDur(age) : '?'} old</span>`);
+  if (!fresh) parts.push(`<span class="orch-hold">silent ${age != null ? fmtDur(age) : '?'}</span>`);
   else if (checkStuck) parts.push(`<span class="orch-alert" title="The watchdog is up but its last check was long ago">no check for ${fmtDur(checkAge)}</span>`);
   // "N parked" always follows the status. Phones hide it (the CPU line and the Nodes list say it), to keep the bar on one line.
   const parkedHtml = parked.length ? ` <span class="orch-parked">· <span class="orch-hold" title="${orchEsc(parked.map(n => `${n.name}: ${n.hold}`).join('\n'))}">${parked.length} parked</span></span>` : '';
