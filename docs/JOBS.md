@@ -385,7 +385,9 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
 ## Bundles and Lean projects
 
 A bundle is a private input to a program job: a `.tar.gz` that is not in the repository.\
-It exists because a program job's code comes from this public repository, and some work, such as a private Lean proof, cannot be published.\
+It exists because a program job's code comes from this public repository.\
+Some work, such as a private Lean proof, cannot be published.
+
 The program itself stays public and holds nothing private.
 
 ```
