@@ -368,9 +368,8 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
 Each of these cost a test run or a wrong comparison on 2026-12-27.
 
 - **Two queued jobs split the nodes.**\
-  Symptom: two nodes, two queued jobs, and each node runs a different job alone.\
-  Cause: every idle node takes a shared job.\
-  A node that finds nothing left to claim leaves after about 60 s and takes the next job.\
+  Symptom: each of two nodes runs a different queued job alone.\
+  Cause: a node with nothing left to claim leaves after about 60 s and takes the next job.\
   Do this: queue a comparison run only after the one before it has finished.
 - **`job.py wake N` counts nodes that are busy elsewhere.**\
   Symptom: you asked for two nodes and only one started.\
