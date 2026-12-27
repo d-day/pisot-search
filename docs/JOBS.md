@@ -587,8 +587,8 @@ A node that is not x86-64 runs test jobs and leaves proof jobs alone (`docs/ORAC
 
 ### Held cells
 
-A job a node leaves because other nodes hold its last cells is not finished, and the node would power off after its grace period.\
-The cells of a node that crashed stay held for up to 30 minutes, so nobody may be awake to take them when they free up.\
+A node that leaves a job because others hold its last cells powers off after its grace period.\
+A crashed node's cells stay held up to 30 minutes, so nobody may be awake for them.\
 Nothing is lost: an unfinished cell is undecided, never counted as done.
 
 - **Setting:** `PISOT_JOBS_STAY_FOR_HELD_MIN` in `node.env`, in minutes.\
