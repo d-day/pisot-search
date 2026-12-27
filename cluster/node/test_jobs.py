@@ -1931,7 +1931,8 @@ class OneWay(unittest.TestCase):
         tuning = {'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120', 'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': '3000',
                   'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': '10', 'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3',
                   'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': '0', 'PISOT_TEST_PIECE_QUEUE_FANOUT': '4',
-                  'PISOT_TEST_PIECE_QUEUE_TABLE2': '1', 'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '100'}
+                  'PISOT_TEST_PIECE_QUEUE_TABLE2': '1', 'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '100',
+                  'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': '4'}
         self.assertEqual(set(tuning), {n for n in J.SETTINGS if n.startswith('PISOT_TEST_PIECE_QUEUE_')},
                          'a new tuning setting: add it here')
         for name, value in tuning.items():
@@ -1953,6 +1954,7 @@ class OneWay(unittest.TestCase):
                  ('601', '999', '600.5')),
                 ('PISOT_TEST_PIECE_QUEUE_FANOUT', ('0', '1', '9', '10', '16'), ('17', '99', '-1')),
                 ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '999', '1000'), ('0', '1001', '-1', '2000')),
+                ('PISOT_TEST_PIECE_QUEUE_IO_WORKERS', ('1', '4', '8', '16'), ('0', '17', '-1', 'abc')),
                 ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1'))):
             for v in good:
                 with self.subTest(name=name, good=v):

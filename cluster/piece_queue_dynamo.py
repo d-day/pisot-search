@@ -32,6 +32,7 @@ children are always published before sealing the parent lease, takeovers heal
 any crashed post-commit publish, and assembly requires piece_store.walk().complete.
 """
 import collections
+import concurrent.futures
 import contextlib
 import gzip
 import json
@@ -247,7 +248,7 @@ class DynamoPieceQueue:
                  spill_bytes=DEFAULT_SPILL_BYTES, heartbeat_ttl_s=DEFAULT_HEARTBEAT_TTL_S,
                  clock=None, mono=None, rng=None, date_parser=None,
                  units_per_s=None, scan_s=DEFAULT_SCAN_S, sleep=None, second=None,
-                 table_units=TABLE_UNITS):
+                 table_units=TABLE_UNITS, io_workers=1):
         if not isinstance(owner, str) or not _OWNER_OK.fullmatch(owner):
             raise ValueError(f'owner {owner!r} must be 1..128 safe characters')
         if lease_s <= 0 or skew_s < 0:
@@ -277,6 +278,9 @@ class DynamoPieceQueue:
         self._scan_cost = {}      # cell -> read units its last scan took (with a budget)
         self._fleet_nodes = 1
         self.budget = None
+        self.io_workers = max(1, int(io_workers))
+        self._io_pool = (concurrent.futures.ThreadPoolExecutor(max_workers=self.io_workers)
+                         if self.io_workers > 1 else None)
         # second = (client, table name) of a second table (piece_table_split.py): every item lives
         # in one of the two, each table with its own unit budget.  None: one table, as always.
         if second is not None:
@@ -286,7 +290,8 @@ class DynamoPieceQueue:
                 ends = [BudgetedClient(c, units_per_s, units_per_s, mono=self.mono,
                                        sleep=sleep or time.sleep) for c in ends]
                 self.budget = MultiBudget(ends)
-            store.ddb = SplitClient(ends, [store.table, second[1]])
+            store.ddb = SplitClient(ends, [store.table, second[1]],
+                                    parallel_query=(self.io_workers > 1))
         elif units_per_s is not None:
             self.budget = BudgetedClient(store.ddb, units_per_s, units_per_s,
                                          mono=self.mono, sleep=sleep or time.sleep)
@@ -300,6 +305,15 @@ class DynamoPieceQueue:
             clock=self.clock, mono=self.mono, rng=self.rng,
             skew_limit_s=skew_limit_s, date_parser=date_parser,
         )
+
+    def close(self):
+        """Shut down concurrent I/O pools if enabled (Flowline 4/4)."""
+        if self._io_pool is not None:
+            self._io_pool.shutdown(wait=True)
+            self._io_pool = None
+        close_ddb = getattr(self.store.ddb, 'close', None)
+        if callable(close_ddb):
+            close_ddb()
 
     # ---- clock skew delegation --------------------------------------------
     def check_clock(self):
@@ -801,32 +815,71 @@ class DynamoPieceQueue:
                 specs = self._view[cell]['specs']
                 lost = tried = 0
                 healed = False
-                for pid in cand:
-                    if len(claimed) >= max_claims:
-                        break
-                    tried += 1
-                    try:
+                if self._io_pool is not None and max_claims - len(claimed) > 1 and len(cand) > 1:
+                    idx = 0
+                    while idx < len(cand) and len(claimed) < max_claims and lost < _LOSSES_BEFORE_RESCAN:
+                        batch_n = min(max_claims - len(claimed), len(cand) - idx, self.io_workers)
+                        batch = cand[idx:idx + batch_n]
+                        idx += batch_n
+                        tried += len(batch)
                         self._guard('claim', count_unknown=False)
-                        lease, why = self.try_claim_piece(cell, pid, specs[pid])
-                    except DynamoPermanent:
-                        raise
-                    except (S3Transient, wl.ClockSkew):
-                        if not claimed:
-                            raise
-                        self._bump('claims_cut_short')
-                        return claimed, {'open_left': open_left, 'live_leased': live_leased,
-                                         'unsealed': unsealed_all, 'ready_to_assemble': ready_to_assemble}
-                    if lease is not None:
-                        claimed.append(lease)
-                        if on_claim is not None:
-                            on_claim(lease)
-                        lost = 0
-                    elif why == 'held':
-                        lost += 1
-                        if lost >= _LOSSES_BEFORE_RESCAN:
+                        futs = [self._io_pool.submit(self.try_claim_piece, cell, pid, specs[pid])
+                                for pid in batch]
+                        perm_exc = trans_exc = None
+                        for fut in futs:
+                            try:
+                                lease, why = fut.result()
+                            except DynamoPermanent as exc:
+                                perm_exc = perm_exc or exc
+                                continue
+                            except (S3Transient, wl.ClockSkew) as exc:
+                                trans_exc = trans_exc or exc
+                                continue
+                            if lease is not None:
+                                claimed.append(lease)
+                                if on_claim is not None:
+                                    on_claim(lease)
+                                lost = 0
+                            elif why == 'held':
+                                lost += 1
+                            elif why == 'healed':
+                                healed = True
+                        if perm_exc is not None:
+                            raise perm_exc
+                        if trans_exc is not None:
+                            if not claimed:
+                                raise trans_exc
+                            self._bump('claims_cut_short')
+                            return claimed, {'open_left': open_left, 'live_leased': live_leased,
+                                             'unsealed': unsealed_all,
+                                             'ready_to_assemble': ready_to_assemble}
+                else:
+                    for pid in cand:
+                        if len(claimed) >= max_claims:
                             break
-                    elif why == 'healed':
-                        healed = True            # its children are new work: look again
+                        tried += 1
+                        try:
+                            self._guard('claim', count_unknown=False)
+                            lease, why = self.try_claim_piece(cell, pid, specs[pid])
+                        except DynamoPermanent:
+                            raise
+                        except (S3Transient, wl.ClockSkew):
+                            if not claimed:
+                                raise
+                            self._bump('claims_cut_short')
+                            return claimed, {'open_left': open_left, 'live_leased': live_leased,
+                                             'unsealed': unsealed_all, 'ready_to_assemble': ready_to_assemble}
+                        if lease is not None:
+                            claimed.append(lease)
+                            if on_claim is not None:
+                                on_claim(lease)
+                            lost = 0
+                        elif why == 'held':
+                            lost += 1
+                            if lost >= _LOSSES_BEFORE_RESCAN:
+                                break
+                        elif why == 'healed':
+                            healed = True            # its children are new work: look again
                 if len(claimed) >= max_claims or (lost < _LOSSES_BEFORE_RESCAN and not healed):
                     open_left += max(0, len(cand) - tried)
                     live_leased += live
@@ -950,8 +1003,23 @@ class DynamoPieceQueue:
     def _publish_children(self, cell, parent_pid, children):
         """Write open/<child_pid>.json for every child spec (idempotent)."""
         cell = ps.cell_key(cell)
-        for entry in children:
-            spec = entry['spec'] if isinstance(entry, dict) and 'spec' in entry else entry
+        specs = [entry['spec'] if isinstance(entry, dict) and 'spec' in entry else entry
+                 for entry in children]
+        if self._io_pool is not None and len(specs) > 1:
+            futs = [(spec, self._io_pool.submit(self.store.publish_open, cell, spec,
+                                                parent=parent_pid))
+                    for spec in specs]
+            published = [(spec, fut.result()) for spec, fut in futs]
+            with self._lock:
+                cache = self._open_cache.setdefault(cell, {})
+                v = self._view.get(cell)
+                for spec, cpid in published:
+                    cache[cpid] = spec
+                    if v is not None:
+                        v['specs'][cpid] = spec
+            self._bump('children_published', len(published))
+            return
+        for spec in specs:
             cpid = self.store.publish_open(cell, spec, parent=parent_pid)
             with self._lock:
                 self._open_cache.setdefault(cell, {})[cpid] = spec
