@@ -544,7 +544,7 @@ class Run:
         except (wl.ItemConflict, wl.ListComplete, wl.PayloadTooLarge) as e:
             log(f'refused: this list differs from the one already in the table, or an item is too big: {e}')
             return 2
-        except (WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
+        except (WLR.Failed, WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
             if self.stop is not None:
                 log('stopped while the list was being written')
                 return 75
@@ -619,8 +619,9 @@ class Run:
         if status in ('done', 'incomplete'):
             try:
                 every = sorted(work.items())          # the listed items and, after splits, their children
-            except Exception:                         # noqa: BLE001  (best effort: a report only)
+            except Exception as e:                    # noqa: BLE001  (best effort: a report only)
                 every = sorted(items)
+                log(f'winning_results.jsonl lists only the listed items, not any children: {e!r}'[:200])
             self.write_winning_results(work, every, os.path.join(out, 'winning_results.jsonl'))
         info.update(last_end=int(time.time()), last_rc=status)
         self.save(info_path, info)

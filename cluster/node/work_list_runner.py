@@ -120,8 +120,10 @@ def make_list(job_id, node, lease_s, env, splits=0, results_uri=''):
     if results_uri:
         try:
             results = wls.S3Results(results_uri)
-        except (wls.ResultStoreError, ValueError) as e:
+        except ValueError as e:
             raise Refused(f'cannot use S3 for large results: {clean(e)}')
+        except wls.ResultStoreError as e:           # no boto3 or an old botocore: a later start may work
+            raise Failed(f'cannot use S3 for large results: {clean(e)}')
     return wl.WorkList(store, job_id, f'{node}/1', lease_s=lease_s, results=results, splits=splits,
                        max_items=MAX_ITEMS if splits else None)
 
@@ -413,12 +415,16 @@ class ListRunner:
         rc = child.poll()
         result, complete, note = self._read_result(item_out, rc)
         split = None
-        if complete and isinstance(result, dict) and 'split' in result:
+        if complete and isinstance(result, dict) and result.get('split') is not None:    # "split": null is no split
             result = dict(result)
             split = result.pop('split')
+            bad = self._unsafe_child(item_id, split)
             if not getattr(self.wl, 'splits', 0):
                 complete, note, split = False, ('the program asked to split the item, but this job does not '
                                                 'allow splits (start it with --split-depth)'), None
+            elif bad:
+                complete, note, split = False, (f'the split makes the item id {bad!r}, which is not a safe folder '
+                                                'name (or is reserved), so nobody could run it'), None
         if complete and self.save is not None:
             # The table keeps the result at once, so the files must be in S3 first: a node that is lost
             # after recording would leave an item that counts as done and has no output.
@@ -432,6 +438,18 @@ class ListRunner:
             with self._lock:
                 self._item_times.append(max(0.0, self.clock() - item_started))
         self.kick()
+        return None
+
+    @staticmethod
+    def _unsafe_child(item_id, split):
+        """The first child id of a split that could not be run (an item id is a folder name), or None.
+        A split that is not well formed is left to WorkList.finish, which refuses it."""
+        if not isinstance(split, (list, tuple)):
+            return None
+        for ch in split:
+            suffix = ch.get('id') if isinstance(ch, dict) else (ch[0] if isinstance(ch, (list, tuple)) and ch else None)
+            if isinstance(suffix, str) and not safe_id(f'{item_id}.{suffix}'):
+                return f'{item_id}.{suffix}'
         return None
 
     def _drop(self, lease, item_id, why):
@@ -566,10 +584,12 @@ class ListRunner:
         if complete:
             with self._lock:
                 self.done_here.append(item_id)
-                if split is not None:
+            if split is not None and out == 'written':
+                with self._lock:
                     self.split_here[item_id] = len(split)
-            if split is not None:
                 self.log(f'item {item_id}: split into {len(split)} items ({out})')
+            elif split is not None:
+                self.log(f'item {item_id}: another result was recorded first ({out}); this split was dropped')
             else:
                 self.log(f'item {item_id}: done ({out})')
         else:

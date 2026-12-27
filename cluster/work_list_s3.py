@@ -5,7 +5,8 @@ record, so its bytes go to S3 and the done record carries a pointer:
 
   {"s3_uri", "sha256", "size", "attempt", "owner", "content_type"}
 
-A PROTOTYPE.  Nothing in the job runner or the workers uses it yet.
+Used by work-list jobs that ask for it (`--big-results s3`, cluster/node/work_list_runner.py
+make_list), off by default and not yet tried on a real node.
 
 Order of a write (WorkList.finish does the second and third step):
   1. upload the bytes to a key that belongs to ONE (list, item, attempt, hash);

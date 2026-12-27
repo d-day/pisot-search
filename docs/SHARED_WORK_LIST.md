@@ -771,8 +771,8 @@ New: `update_item` with a condition, the lease and seal records, `claim_next` wi
 This section lists what the list leaves out on purpose.\
 It matters because each omission is a place where the real job needs something else.
 
-* **No splitting inside an item.**\
-  An item runs whole; Plan B's split at the resume cursor is not here.
+* **No splitting at a resume cursor inside an item.**\
+  An item runs whole, or its program splits it into child items (`finish(split=...)`, `docs/WORK_LIST_JOBS.md`); Plan B's split at the resume cursor is not here.
 * **No `enum_q` coverage tree.**\
   The list is complete when the manifest matches and every id has a result; there is no proof about children.
 * **No multipart upload and no downloads to a file.**\

@@ -177,20 +177,22 @@ Its program can hand the rest of the work to the whole fleet instead of finishin
   Any other keys are kept as the item's own result.
 * **The children** are the items `<item>.<id>` (for example `case-0007.a`).\
   Every node sees them on its next look at the list and takes them like any item.
-* **The parent is done** once the split is recorded; its work is covered by the children.\
+* **The parent is done** once it is sealed; its work is covered by the children.\
+  Nodes learn of the children from the seal, in the same read that shows the parent done, so no node can see the parent done and its children missing.\
   The list is settled only when every child, and any children of those, has a result or is skipped.
 * **One record, no half split:** the children are listed inside the parent's own write-once result.\
-  The child records are written after it and before the parent is sealed.\
+  The child records are written after it, and the parent is sealed last, with the ids of its children on the seal.\
   A node lost in between leaves the parent unsealed, and the next claim of it writes the missing children and seals it.
 * **A result that was there first stands:** if another node recorded the item's result before this split, the split is dropped and only the children named by the record that stands are written.
 * **Limits** (a split over a limit is refused and counts as a failure of the item):
   * at most 64 children, with payloads of at most 4096 bytes each and 120 KB together;
-  * at most `--split-depth` levels, and at most 2000 items in all, children included;
+  * at most `--split-depth` levels, and about 2000 items in all, children included (the count is checked when a split is made, so splits made at the same moment can pass it by a few);
   * a child id is `<item>.<id>`, with `<id>` of 1 to 32 letters, digits, `_` or `-`.
-* **Without `--split-depth`,** a `"split"` in `result.json` counts as a failure of the item, with a log line that says why.
+* **Without `--split-depth`,** a `"split"` list in `result.json` counts as a failure of the item, with a log line that says why.\
+  `"split": null` is no split in either mode: the result is stored as it is.
 * **Reading the results:** the parent's record has a `split` list and the children have their own records.\
   `winning_results.jsonl` holds one line per item, children included; `job.py` consumers must add up the children, not the parent.\
-  The audit gives each split item a `split` field with the ids of its children.
+  The audit gives each split item a `split` field with the ids of its children, and lists an item as a gap while its children are missing.
 * **Nothing about the search changes:** this is for program jobs, which never count toward the proof.
 
 ## Big results
@@ -200,11 +202,16 @@ With `--big-results s3` the bytes go to S3 first, are checked for size and SHA-2
 
 * **Where:** `queue/test-runs/<id>/list_results/`, in the same job folder the nodes already copy their output to.\
   Each object is written once (conditional put), under a key that holds the item, the attempt and the hash.
+* **No new AWS permission is used,** but this is not the agreed design.\
+  The agreed design (`docs/SHARED_WORK_LIST.md`, question 12) is a prefix of its own, `work-results/`, where the node role may put, get and list but not delete.\
+  The node identities can already delete under `queue/*`, so this location cannot be made delete-proof.\
+  Nothing here deletes anything.
+* **The AWS change you deferred on 2026-12-25 is now due:** it was to come "once the runner is wired in", and this wires it in.\
+  Until it is approved and the location moves, treat `--big-results s3` as untried.
 * **Not tried on a real node.**\
-  It needs `boto3` with conditional puts on the node, and write access to that folder for the node role; neither has been checked.\
-  Your 2026-12-25 decision to wait with an AWS change still stands: this adds no permission, but it is untested against the real role.
+  It needs `boto3` with conditional puts on the node (an older `botocore` ends the node with status 1 and says so), and the node role must be allowed to write to that folder; neither has been checked.
 * **No deletes:** an object left by a lost race is harmless and stays.
-* **A node that is refused by S3** stops with status 1, like access denied on the table.
+* **A node that S3 refuses** stops with status 1, like access denied on the table.
 
 ## Checks before the first real use
 

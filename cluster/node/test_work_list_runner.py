@@ -26,7 +26,8 @@ import work_list as wl  # noqa: E402
 import work_list_runner as R  # noqa: E402
 import work_list_s3 as WS3  # noqa: E402
 from piece_store import S3Transient  # noqa: E402
-from test_work_list import LIST, make, other  # noqa: E402
+from test_work_list import LIST, FakeTable, make, other  # noqa: E402
+from piece_store_dynamo import DynamoPieceStore  # noqa: E402
 from test_work_list_s3 import FakeS3  # noqa: E402
 
 OK = ('import json,sys; p=json.load(open(sys.argv[1])); '
@@ -724,7 +725,7 @@ class RunList(unittest.TestCase):
         os.makedirs(out, exist_ok=True)
         up = PJ.Uploader('aws', out, 's3://bkt/q/test-runs/job-1/out', os.path.join(self.d, 'err'))
         argv = [sys.executable, os.path.join(self.cwd, 'run_item.py'), '{item}', '{item_out}']
-        with mock.patch.object(R, 'make_list', fake_make):
+        with mock.patch.object(R, 'make_list', fake_make), mock.patch.object(PJ.Uploader, 'finish', return_value=0):
             run.run_list(up, {'program': ['run_item.py']}, os.path.join(self.d, 'program.json'),
                          os.path.join(self.d, 'program.log'), self.d, out, self.cwd, os.path.join(self.d, 'code'),
                          'items.jsonl', 900, argv, {'PISOT_OUT': out}, {'{out}': out}, 'a' * 40)
@@ -1060,6 +1061,78 @@ class Splits(unittest.TestCase):
         self.assertIn('result store', r.fatal)
         self.assertEqual(e.w.status()['i000'].state, 'expired')           # the lease was given back at once
         self.assertEqual(e.w.counts()['done'], 0)
+
+
+class SplitsReview(unittest.TestCase):
+    """What the independent review of the first version found."""
+
+    def test_a_child_whose_id_could_not_be_run_is_refused_before_anything_is_recorded(self):
+        e = Env(0, splits=1)
+        self.addCleanup(e.close)
+        e.w.add_items({'winning_results': {'k': 0}})                       # the child would be winning_results.jsonl
+        script = ('import json,sys; json.dump({"complete": True, "split": [{"id": "jsonl", "payload": {}}]}, '
+                  'open(sys.argv[2]+"/result.json","w"))')
+        polls = iter(range(10 ** 6))
+        r = e.runner(script, fail_cap=1, stop=lambda: next(polls) > 400)      # a node that waits for ever is stopped
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(sorted(e.w.status()), ['winning_results'])          # no child, no half split
+        self.assertTrue(any('not a safe folder name' in m for m in e.logs))
+
+    def test_a_split_of_null_is_no_split_whether_splitting_is_on_or_off(self):
+        script = ('import json,sys; json.dump({"complete": True, "split": None}, open(sys.argv[2]+"/result.json","w"))')
+        for splits in (0, 1):
+            with self.subTest(splits=splits):
+                e = Env(1, splits=splits)
+                self.addCleanup(e.close)
+                r = e.runner(script)
+                self.assertEqual(r.run(), 'done')
+                self.assertEqual(r.split_here, {})
+                self.assertIsNone(e.w.read_result('i000')['result']['split'])
+
+    def test_a_split_that_lost_to_an_earlier_result_is_not_reported_as_made(self):
+        e = Env(1, splits=1)
+        self.addCleanup(e.close)
+        r = e.runner(SPLITTER)
+        real = e.w.finish                                                  # a program splits; another result stood first
+
+        def late(lease, result, program, **kw):
+            real(lease, {'whole': True}, program, complete=True)          # another node's result is there first
+            return real(lease, result, program, **kw)
+        with mock.patch.object(e.w, 'finish', side_effect=late):
+            self.assertEqual(r.run(), 'done')
+        self.assertEqual(r.split_here, {})
+        self.assertTrue(any('this split was dropped' in m for m in e.logs))
+        self.assertEqual(sorted(e.w.status()), ['i000'])
+
+
+class MakeList(unittest.TestCase):
+    """make_list passes the split depth, the item limit and the results store on to the WorkList."""
+
+    def make(self, **kw):
+        store = DynamoPieceStore(client=FakeTable(), host='h', backoff=0, retries=3, namespace='')
+        with mock.patch('piece_store_dynamo.DynamoPieceStore', return_value=store):
+            return R.make_list('job-1', 'n1', 900, {}, **kw)
+
+    def test_by_default_there_are_no_splits_no_limit_and_no_results_store(self):
+        w = self.make()
+        self.assertEqual((w.splits, w.max_items, w.results), (0, None, None))
+
+    def test_a_split_depth_sets_the_depth_and_the_item_limit(self):
+        w = self.make(splits=3)
+        self.assertEqual((w.splits, w.max_items), (3, R.MAX_ITEMS))
+
+    def test_a_results_location_builds_the_s3_store(self):
+        with mock.patch.object(WS3, 'make_client', return_value=FakeS3()):
+            w = self.make(results_uri='s3://bkt/q/job/list_results')
+        self.assertIsInstance(w.results, WS3.S3Results)
+        self.assertEqual((w.results.bucket, w.results.prefix), ('bkt', 'q/job/list_results'))
+
+    def test_a_bad_location_is_refused_and_a_missing_library_is_a_failed_start_not_a_refusal(self):
+        with self.assertRaises(R.Refused):
+            self.make(results_uri='not-a-uri')
+        with mock.patch.object(WS3, 'make_client', side_effect=WS3.ResultStoreError('old botocore')):
+            with self.assertRaises(R.Failed):
+                self.make(results_uri='s3://bkt/p')
 
 
 class BigResults(unittest.TestCase):

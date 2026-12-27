@@ -12,14 +12,17 @@ rules apply unchanged):
 
   sk = item/<id>    write-once  b = {"id", "payload"}          (put_if_absent)
   sk = lease/<id>   updated     o owner, a attempt, x expiry (epoch ms),
-                                n nonce, f seal (epoch ms, present = done)
+                                n nonce, f seal (epoch ms, present = done),
+                                ks the ids of the children of a split item,
+                                set together with the seal (see finish)
   sk = done/<id>    write-once  b = result record              (put_if_absent)
                     a large result is stored in S3 instead and the record
                     holds `pointer` (work_list_s3.py)
 
   sk = child/<id>   write-once  b = {"id", "payload", "parent", "depth"}
-                    an item made by splitting another one (only a list opened
-                    with splits=True reads or writes these; see finish)
+                    an item made by splitting another one (see finish).  It is
+                    found through the `ks` of its sealed parent, never by a
+                    query of its own, so a reader that sees the seal sees it.
   sk = manifest/list write-once {"v", "n", "sha256"}: how many items the list
                     has and a hash of their ids and payloads, written by
                     add_items AFTER the last item.  Until it exists and matches
@@ -618,6 +621,7 @@ class WorkList:
         return {'owner': it.get('o', {}).get('S'), 'attempt': _num(it.get('a'), 0),
                 'expires_ms': _num(it.get('x'), 0), 'nonce': it.get('n', {}).get('S'),
                 'sealed': 'f' in it,
+                'kids': [c for c in (it.get('ks') or {}).get('S', '').split(',') if c],
                 'failures': len((it.get('fs') or {}).get('NS') or [])}
 
     def _get_lease_row(self, item_id):
@@ -630,24 +634,42 @@ class WorkList:
     # ---- the item list -----------------------------------------------------
     def items(self, refresh=False):
         """{item id: payload}.  The listed items are read once per WorkList (items are
-        write-once), again when refresh is true.  A list opened with splits also holds
-        the child items made by splits: they are read again on every call, because they
-        appear while the job runs (one small query, empty until the first split)."""
+        write-once), again when refresh is true.  Child items made by splits are added
+        as status() (or audit) finds them; this call reads no children itself."""
         base = self._base_items(refresh)
-        if not self.splits:
-            return base
-        kids = self._read_children()
-        base.update({i: k[0] for i, k in kids.items()})
+        with self._lock:
+            base.update({i: k[0] for i, k in self._kids.items()})
         return base
 
-    def _read_children(self):
-        got = {}
-        for it in self._query('child'):
-            rec = json.loads(bytes(it['b']['B']))
-            got[rec['id']] = (rec['payload'], rec.get('parent'), int(rec.get('depth') or 1))
+    def _load_children(self, ids):
+        """Read the child records named by sealed parents.  A child record never changes, so
+        each is read once and kept.  Children are written BEFORE the seal that names them,
+        so a missing one is a read that has to be repeated (S3Transient), not a gap."""
         with self._lock:
-            self._kids = got
-        return dict(got)
+            need = [i for i in ids if i not in self._kids]
+        for cid in sorted(need):
+            body = self.store.get_bytes(self._name('child', cid))
+            if body is None:
+                raise S3Transient(f'child {cid} is named by a sealed item but its record is not there yet')
+            rec = json.loads(body)
+            with self._lock:
+                self._kids[cid] = (rec['payload'], rec.get('parent'), int(rec.get('depth') or 1))
+
+    def _scan(self):
+        """(items, lease rows) in one consistent view.  The lease rows are read FIRST: a sealed
+        parent names its children (`ks`), and they were written before the seal, so a node that
+        sees the seal also sees the children.  Reading the children first could miss a split that
+        lands between the two reads and call the list settled."""
+        self._verify()
+        leases = {it['sk']['S'][len('lease/'):]: self._lease_row(it)
+                  for it in self._query('lease')}
+        items = self._base_items()
+        if self.splits:
+            named = {c for row in leases.values() for c in row['kids']}
+            self._load_children(named)
+            with self._lock:
+                items.update({c: self._kids[c][0] for c in named})
+        return items, leases
 
     def depth_of(self, item_id):
         """How many splits made this item: 0 for a listed item.  Children are known
@@ -836,7 +858,7 @@ class WorkList:
                 if kids:
                     self._write_children(item_id, kids)
                     self._bump('children_healed', len(kids))
-                self._seal(item_id)
+                self._seal(item_id, [k['id'] for k in kids])
                 self._bump('healed')
                 return None, 'done'
         lease = Lease(self.list_id, item_id, self.owner, attempt, nonce, exp, now, mono)
@@ -1006,7 +1028,13 @@ class WorkList:
             self.release(lease, failed=True)
             self._bump('finish_incomplete')
             return 'incomplete'
-        kids = self._plan_split(lease, split) if split is not None else None
+        kids = None
+        if split is not None:
+            # A resend of a split whose record landed (the reply was lost) is the same split: take
+            # the children from that record, so limits that moved since cannot refuse it.
+            kids = self._own_split(lease)
+            if kids is None:
+                kids = self._plan_split(lease, split)
         pointer, inline = self._pointer_for(lease, result, content_type)
         st = self.skew_state()
         skew = (None if st['status'] == 'unknown' else
@@ -1029,14 +1057,22 @@ class WorkList:
             self._bump('pointer_written' if out == 'written' else 'pointer_orphaned')
         # The children that count are those of the record that stands: ours, or the one
         # that was there first.  They are written before the seal, never after it.
+        stands = []
         if self.splits or kids is not None:
-            stands = kids if out == 'written' else ((self.read_result(lease.item_id) or {}).get('split') or [])
+            stands = (kids or []) if out == 'written' else ((self.read_result(lease.item_id) or {}).get('split') or [])
             if stands:
                 self._write_children(lease.item_id, stands)
                 if out == 'written':
                     self._bump('splits_written')
-        self._seal(lease.item_id)
+        self._seal(lease.item_id, [k['id'] for k in stands])
         return out
+
+    def _own_split(self, lease):
+        """The children in this worker's own earlier done record of this attempt, or None."""
+        rec = self.read_result(lease.item_id)
+        if rec and rec.get('owner') == lease.owner and rec.get('attempt') == lease.attempt and rec.get('split'):
+            return rec['split']
+        return None
 
     def _plan_split(self, lease, split):
         """The children of a split as they go into the done record:
@@ -1047,7 +1083,7 @@ class WorkList:
             raise SplitRefused('a split needs a non-empty list of children')
         if len(split) > MAX_SPLIT_CHILDREN:
             raise SplitRefused(f'a split may make at most {MAX_SPLIT_CHILDREN} children, not {len(split)}')
-        known = self.items()                 # fresh children first: the depth comes from them
+        known, _ = self._scan()              # fresh view: the depth and the item count come from it
         if lease.item_id not in known:
             raise SplitRefused(f'item {lease.item_id} is not in this list')
         depth = self.depth_of(lease.item_id) + 1
@@ -1095,6 +1131,8 @@ class WorkList:
         for k in kids:
             body = _dumps({'id': k['id'], 'payload': k['payload'], 'parent': parent, 'depth': k['depth']})
             r = self._put_once(self._name('child', k['id']), body)
+            with self._lock:
+                self._kids[k['id']] = (k['payload'], parent, k['depth'])
             if r == 'written':
                 self._bump('children_written')
             else:
@@ -1121,19 +1159,26 @@ class WorkList:
                                   source, ctype)
         return ptr, None
 
-    def _seal(self, item_id):
-        """Mark the lease record done so no one claims it.  Best effort for
+    def _seal(self, item_id, kids=None):
+        """Mark the lease record done so no one claims it; `kids` (ids of the children of a
+        split item, already written) are named on it in the same write.  Best effort for
         trouble that may pass (throttling, timeouts): the item is still
         correct, the done record rules, and the next claim heals it.  A
         permanent error (access denied, no table) is raised: the result is
         already written, but the caller must hear that sealing is broken."""
         pk, sk = self._key('lease', item_id)
+        expr = 'SET #f = :t'
+        names, vals = {'#a': 'a', '#f': 'f'}, {':t': {'N': str(self.now_ms())}}
+        if kids:
+            expr += ', #k = :k'
+            names['#k'] = 'ks'
+            vals[':k'] = {'S': ','.join(kids)}
         try:
             st, _ = self._ddb('update_item', True, Key={'pk': {'S': pk}, 'sk': {'S': sk}},
-                              UpdateExpression='SET #f = :t',
+                              UpdateExpression=expr,
                               ConditionExpression='attribute_exists(#a)',
-                              ExpressionAttributeNames={'#a': 'a', '#f': 'f'},
-                              ExpressionAttributeValues={':t': {'N': str(self.now_ms())}})
+                              ExpressionAttributeNames=names,
+                              ExpressionAttributeValues=vals)
         except DynamoPermanent:
             raise
         except S3Transient:
@@ -1144,10 +1189,7 @@ class WorkList:
 
     # ---- status and scanning ----------------------------------------------
     def _states(self, deep=False):
-        self._verify()
-        items = self.items()
-        leases = {it['sk']['S'][len('lease/'):]: self._lease_row(it)
-                  for it in self._query('lease')}
+        items, leases = self._scan()
         done = set()
         if deep:
             pre = f'pieces/wl.{self.list_id}/done/'
@@ -1257,9 +1299,9 @@ class WorkList:
         lists them).  A reason starting 'unreadable' means a read failed, not
         that the object is bad.  The claims step must call this (or audit())
         before it trusts a pointer.  Costs one S3 GET per pointer, streamed."""
-        self._verify()
+        items, _ = self._scan()
         checked, problems = 0, {}
-        for item_id in sorted(self.items()):
+        for item_id in sorted(items):
             rec = self.read_result(item_id)
             if rec is None or rec.get('pointer') is None:
                 continue
@@ -1299,11 +1341,9 @@ class WorkList:
         verify_pointers is False (then pointers are listed unchecked).
         verify_pointers has no default: every caller must choose, because True
         reads every pointed-to object once, which is gigabytes for big sweeps."""
-        self._verify()
-        leases = {it['sk']['S'][len('lease/'):]: self._lease_row(it)
-                  for it in self._query('lease')}
+        items, leases = self._scan()
         rows, gaps, reasons = [], [], {}
-        for item_id in sorted(self.items()):
+        for item_id in sorted(items):
             rec = self.read_result(item_id)
             if rec is None:
                 gaps.append(item_id)
@@ -1319,6 +1359,9 @@ class WorkList:
                          'split': [k['id'] for k in rec.get('split') or []]})
             why = (self._record_problem(rec) if verify_pointers or rec.get('pointer') is None
                    else (None if rec.get('complete') is True else 'result is not complete'))
+            lost = [k['id'] for k in rec.get('split') or [] if k['id'] not in items]
+            if lost and not why:         # a split whose children are not (yet) there is not a finished answer
+                why = f'split into {len(lost)} children that are not there yet: {lost[:3]}'
             if why:
                 gaps.append(item_id)
                 reasons[item_id] = why
