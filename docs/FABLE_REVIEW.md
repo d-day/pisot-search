@@ -284,6 +284,14 @@ This is the main check that rules out candidates the search could not discard qu
   `B0` may then filter `A1`'s `qcache` instead of searching its own tree.
 - **Used:** `MODE_A1B0` in `muse-resume/pipeline/enum_q.c` and `_enum_q_mode` / `qcache` in `muse-resume/pipeline/q_search.py`.
 - **Status:** not reviewed (added 2026-12-26).
+- **Seen in the ledger (2026-12-27):** a Fable read of an old backup disk (`gcp-t12-final`, now deleted; its data is saved on Drew's laptop) compared its rows with the committed ledger.\
+  `A13.1.4` and `B13.0.4` give the same survivor sets as the ledger.\
+  The old `B13.0.4` row held every survivor twice, a race where the cache filter and standalone `B0` pieces both wrote them. The distinct sets are equal.
+- **Open, ledger rows on `main`:** `B12.0.5` (8,161 entries, 4,082 distinct) and `B13.0.3` (578 entries, 451 distinct) carry the same doubling; their distinct sets look intact (not rechecked by a second reader).\
+  Two rows are undecided because their provenance is not recorded.\
+  `B11.0.2` replays an empty cache (`Q_count` 0), while its twin `A11.1.2` has 4 lines.\
+  `A12.1.7` is a 0.025 s cache replay, not a search, and the run that wrote that cache is not recorded.\
+  Rerunning those two cells through the harness would settle it; it would only confirm or remove exclusions already counted, and finds no new ones.
 
 ### 18. Stage-2 Python AM–GM prefilter and factored filter — commit `e480efc`
 
@@ -383,3 +391,4 @@ This records each review and what it found.
 | 2026-12-26 | `A.14` Base derivative chain and v0.2/v0.3 prunes | Fable (not the author) | No gap found in the mathematics.<br>Double-precision root and sign guards measured, not proved: error `3.0e-4` at `t = 15`, growing 6 to 10 times per `t`; 0 of 1,424 real polynomials lost.<br>Second reviewer still wanted | [reviews/A14_derivative_chain_prunes_review.md](reviews/A14_derivative_chain_prunes_review.md) |
 | 2026-12-26 | `A.6` Energy-LP, Toeplitz, tail penalty | Fable (same model as author) | No gap found in the mathematics.<br>Toeplitz infeasibility test: margin measured only, about 10 times at `t = 15`.<br>`vb_whole_lb` premise not checked.<br>Second reviewer still wanted | [reviews/A6_A9_same_model_review.md](reviews/A6_A9_same_model_review.md) |
 | 2026-12-26 | `A.9` Direct test of ASTRA's leftover polynomials | Fable (same model as author) | No gap found, given item 2.<br>Ties in the count fall to the numerical root test; 0 ties in `626` candidates rerun.<br>Second reviewer still wanted | [reviews/A6_A9_same_model_review.md](reviews/A6_A9_same_model_review.md) |
+| 2026-12-27 | `A.17` rows in the ledger, from an old backup disk | Fable (not the author) | No conflict with the ledger.<br>`A13.1.4`, `B13.0.4` same survivors; 3 t = 12 cells covered by `ASTRA_EXCL_L`.<br>`B11.0.2` and `A12.1.7` undecided; `B12.0.5`, `B13.0.3` carry doubled lists | Notes not committed; see [PR #540](https://github.com/d-day/pisot-search/pull/540) |
