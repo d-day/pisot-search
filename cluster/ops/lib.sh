@@ -368,6 +368,31 @@ ops_by() {
   echo "$b"
 }
 
+# An AWS node must not be started while a snapshot-inspection volume is attached to it (docs/SNAPSHOT_INSPECT.md):
+# the copy of a root disk has the same label as the node's own, and the node may boot from the copy. The volumes
+# are the ones snapshot_volume.py makes, found by its tag key (pisot-snapshot-inspect). The answer is a count; no
+# volume id is printed. Exit 0: none attached, or the check itself failed (it warns and starts anyway, because
+# the watchdog's restart after a preemption must not stop on a missing permission). Exit 3: refused.
+# GUARD_REFUSED_RC is the code the watchdog looks for. Other providers have no such volumes.
+GUARD_REFUSED_RC=3
+snapshot_volume_guard() {
+  [ "${PROVIDER:-}" = aws ] || return 0
+  local id n
+  id="$(aws_id 2>/dev/null)" || id=""
+  if [ -z "$id" ] || [ "$id" = None ]; then return 0; fi     # no instance yet: nothing can be attached
+  n="$(aws_cli ec2 describe-volumes --filters "Name=tag-key,Values=pisot-snapshot-inspect" \
+         "Name=attachment.instance-id,Values=$id" --query 'length(Volumes)' --output text 2>/dev/null)" || n=""
+  case "$n" in
+    ''|*[!0-9]*)
+      warn "$CLUSTER: could not check for an attached snapshot-inspection volume (needs ec2:DescribeVolumes); starting anyway"
+      return 0 ;;
+    0) return 0 ;;
+  esac
+  echo "error: $CLUSTER: not started: $n snapshot-inspection volume(s) still attached to it, and it could boot from the copy." >&2
+  echo "       Delete them first: python3 cluster/ops/snapshot_volume.py status, then detach <alias> (docs/SNAPSHOT_INSPECT.md)." >&2
+  return "$GUARD_REFUSED_RC"
+}
+
 node_start() {
   _node_start_machine "$@" || return $?
   notify node_action action=start by="$(ops_by)"
@@ -380,6 +405,7 @@ _node_start_machine() {
          # (IncorrectSpotRequestState); try again every SPOT_RETRY_SEC seconds (default 5) for up to
          # five minutes in all, so the node starts soon after the request settles.
          cache_node_id
+         snapshot_volume_guard || return $?
          local i out n gap="${SPOT_RETRY_SEC:-5}"
          case "$gap" in ''|*[!0-9]*|0) gap=5 ;; esac
          n=$(( (300 + gap - 1) / gap + 1 ))

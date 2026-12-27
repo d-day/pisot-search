@@ -140,7 +140,7 @@ class Ops:
         takes the run up again by itself; otherwise test.sh starts it again."""
         st = self.lib(node, 'node_state')
         if st == 'stopped' or self.dry:
-            self.lib(node, 'unpark_node; node_start; wait_state running 300 && wait_ssh && wait_service 900')
+            self.lib(node, 'unpark_node; node_start && wait_state running 300 && wait_ssh && wait_service 900')
         ours = self.lib(node, "node_ssh \"f=/var/lib/pisot/data/test.env; [ -e \\$HOME/.pisot/test.env ] "
                               "&& f=\\$HOME/.pisot/test.env; $SUDO sed -n 's/^PISOT_SPECULATIVE_RUN_ID=//p' "
                               "\\$f 2>/dev/null; $SYSTEMCTL is-active pisot-node\" 2>/dev/null")
