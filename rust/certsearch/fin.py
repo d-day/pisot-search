@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The steps of the `fin` suite of suite.py: what ops/fin.sh does after a root search, as dashboard steps with a time limit.
+"""The steps of the `fin` suite of suite.py: what the retired ops/fin.sh (#494) did after a root search, as dashboard steps with a time limit.
 
   python3 fin.py prepare OUT --results DIR --windows FILE --engine rust|python [--search BIN] [--lmin N] [--sets S]
   python3 fin.py redo|fallback|push OUT [--workers N] [--budget-min M]
   python3 fin.py claims|check OUT [--workers N]
 
-fin.sh, for one t (here t = 14 only), runs: redo of crashed jobs, retry of the survivors (fallback), a push with more
+The old fin.sh, for one t (here t = 14 only), ran: redo of crashed jobs, retry of the survivors (fallback), a push with more
 polynomial sets, the claims, and the exact re-check.  These steps do the same, with three differences:
 
   - they work on a COPY of the results folder (OUT/fin/results), so the original, and its archive, is never touched;
@@ -43,8 +43,8 @@ RS = os.path.join(HERE, 'drivers')
 sys.path.insert(0, HERE)
 sys.path.insert(0, GEN)
 T = 14
-MAXNODES_PUSH = 200000                      # as ops/fin.sh
-DEFAULT_SETS = 'c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18'      # as ops/fin.sh
+MAXNODES_PUSH = 200000                      # the value the retired ops/fin.sh used
+DEFAULT_SETS = 'c5,c7,c11;c5,c7,c14,c18;c5,c7,c11,c14,c18'      # the sets the retired ops/fin.sh used
 DEFAULT_LMIN = 7
 ENGINES = ('rust', 'python')
 CELL_RE = re.compile(r'^t=(\d+) ([AB])(\d) L=(\d+)$')
@@ -449,12 +449,12 @@ def run_push(out, workers, budget):
 
 def run_claims(out):
     d = results_dir(out)
-    crc, _ = clean(d)                         # as close.sh: a cut-off file would make the re-check fail
+    crc, _ = clean(d)                         # as the retired close.sh did: a cut-off file would make the re-check fail
     if crc:
         return say(False, 'clean_partial.py exit %d' % crc)
     claims = os.path.join(d, 'claims_t%d.jsonl' % T)
     if os.path.exists(claims):
-        os.remove(claims)                     # written again from the result files, as fin.sh does
+        os.remove(claims)                     # written again from the result files, as the retired fin.sh did
     rc, _text, _cut = run_logged([sys.executable, os.path.join(GEN, 'collect.py'), lib(out), d,
                                   os.path.join(base(out), 'windows.json'), str(T), claims], dict(os.environ))
     if rc:

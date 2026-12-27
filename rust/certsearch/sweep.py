@@ -38,7 +38,7 @@ values the drivers cannot take are refused, and so are two cells that would sear
       "sets": ["c5,c7", "c5,c7,c11"],    required, not empty; each a comma list of polynomial groups of certify2.GROUPS,
                                          or "-" for none
       "classes": ["11", "10"],           level2 only, optional (absent: every admissible class of the mask)
-      "maxnodes": 200000,                level2 only, optional (default 200000, as ops/fin2.sh)
+      "maxnodes": 200000,                level2 only, optional (default 200000, as the retired ops/fin2.sh)
       "note": "..."}]}                   optional
 
 Output (OUT/sweep): lib/ (one rootgen.py, certify2.py, recheck.py for the whole run), shard.json and windows.json (copies),
@@ -106,7 +106,7 @@ CELL_KEYS = {'t', 'case', 'L', 'level', 'mask', 'A1', 'sets', 'classes', 'maxnod
 REQUIRED = ('t', 'case', 'L', 'level', 'A1', 'sets')
 MAXNODES_ROOT = 400000          # fixed inside drive2.py and rs_drive2.py; recorded in pins.json, not settable
 MAXNODES_PUSH = fin.MAXNODES_PUSH
-MAXNODES_L2 = 200000            # as ops/fin2.sh
+MAXNODES_L2 = 200000            # the value the retired ops/fin2.sh used
 SUFFIX = 'w'                    # T14CUTS_SUFFIX of the push of a root cell (fin uses y, push.py's default is x)
 EXIT_PARTIAL = 10              # a cell the time budget stopped or skipped: not finished (the suite gives it no row)
 EXIT_UNDECIDED = 11            # a cell the drivers finished, with jobs that decided nothing (node limit, retry error)
