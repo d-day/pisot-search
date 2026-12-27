@@ -17,7 +17,7 @@ Nothing here counts toward the proof; it tells whether this build of the search 
            they write through rust/certcheck (the checker of record)
   parity   the same three jobs through the Python drivers and through the Rust drivers, both outputs
            checked by certify2.py with claims, then compared (parity.py; not in the default suites)
-  fin      what ops/fin.sh does for t=14 after a root search, on a COPY of a finished results folder (--results,
+  fin      what the retired ops/fin.sh (#494) did for t=14 after a root search, on a COPY of a finished results folder (--results,
            --windows): redo of crashed jobs, retry of the survivors, a push, the claims and the exact re-check by
            certify2.py (fin.py; not in the default suites). The three search steps share a time budget (--limit-min);
            when it is used up they stop, and the claims and the re-check still run on what exists. A search stopped

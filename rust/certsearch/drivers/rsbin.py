@@ -3,7 +3,7 @@ The binary is $CERTSEARCH, or the file `certsearch` next to this script.
 
 The binary runs in its own process group and is killed with its driver: on SIGTERM or SIGINT of the
 driver process (what `pkill -f drive2.py` sends), and on Linux also when the driver dies of SIGKILL or
-is killed by the OOM killer. Without that, a time-boxed `close.sh` leaves binaries running that go on
+is killed by the OOM killer. Without that, a time-boxed `close.sh` (retired in #494) left binaries running that go on
 writing result files after the partial files have been cleaned up."""
 import hashlib, json, os, signal, subprocess, sys
 BIN = os.environ.get('CERTSEARCH') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'certsearch')

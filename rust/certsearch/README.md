@@ -297,7 +297,7 @@ Tests: `python3 -m unittest analysis.test_certsearch_parity` (stand-in binary, n
 
 ### The fin run (`--suites fin`)
 
-This is what `ops/fin.sh` does for t=14 after a root search, as a program job with a time limit and dashboard cells.\
+This is what the retired `ops/fin.sh` (#494) did for t=14 after a root search, now as a program job with a time limit and dashboard cells.\
 It retries what the search could not close and then runs the exact check over everything.\
 It is not in the default suites, so start it on its own:
 
@@ -317,7 +317,7 @@ The steps, one after another:
 - `fin-prepare`: copies the results, copies one `rootgen.py`, `certify2.py` and `recheck.py`, and checks the engine.
 - `fin-redo`: re-runs the jobs whose result records a crash (`gen/redo_errors.py`).
 - `fin-fallback`: retries each survivor on its own with smaller and larger polynomial sets.
-- `fin-push`: retries the survivors of L at or above `--lmin` (default 7) with the three sets of `fin.sh` and a larger node limit; `--sets -` skips it.
+- `fin-push`: retries the survivors of L at or above `--lmin` (default 7) with the three sets the retired `fin.sh` used and a larger node limit; `--sets -` skips it.
 - `fin-claims`: removes cut-off files, then `gen/collect.py` writes the claim records.
 - `fin-check`: `recheck.py`, which is `certify2.py` (exact rationals, outward-rounded intervals, series tail bounds), on every certificate and claim of the copy, including the ones the original run made.
 
@@ -381,7 +381,7 @@ The steps, one after another:
 
 Two options change what is run.\
 `--compare-engines rust` (or `python`) runs one engine alone: the report lists its results and compares nothing.\
-`--maxnodes N` (with `--sets`, default the three sets of `fin.sh`) runs the push driver on the asked jobs instead of the retry driver, so each job gets a node limit of `N` instead of the retry's 60,000.\
+`--maxnodes N` (with `--sets`, default the three sets the retired `fin.sh` used) runs the push driver on the asked jobs instead of the retry driver, so each job gets a node limit of `N` instead of the retry's 60,000.\
 The folder holds only the asked jobs, so nothing else is searched.\
 For example, `--compare-engines rust --maxnodes 200000` asks whether a larger node limit settles the jobs that ran out of nodes.
 
@@ -435,7 +435,7 @@ The full format is at the top of `sweep.py`; in short:
 - `"v": 1` (the integer 1) and `"cells"`, a list searched in its order; optional `"note"` and `"windows"` (a windows file whose sha256 is pinned and in which every branch must be alive).
 - Each cell has `t`, `case`, `L`, `level` (`root` or `level2`), `A1` (a list, or `{"lo": a, "hi": b}`) and `sets` (polynomial sets such as `"c5,c7"`).
 - `mask` is optional for a root cell (absent means all 8 masks) and required for a level-2 cell.
-- A level-2 cell may give `classes` (default: every admissible class of the mask) and `maxnodes` (default 200000, as `ops/fin2.sh`).
+- A level-2 cell may give `classes` (default: every admissible class of the mask) and `maxnodes` (default 200000, as the retired `ops/fin2.sh`).
 
 The file is refused before anything runs if any of these holds:
 
@@ -900,7 +900,7 @@ untouched.\
 
 What the drivers do when something goes wrong (reviewed 2026-12-24, tests in `analysis/test_certsearch_drivers.py`):
 - **The binary dies with its driver.**\
-  It runs in its own process group and is killed on SIGTERM or SIGINT of the driver (what `pkill -f drive2.py` sends in `close.sh`), and on Linux also when the driver is killed with SIGKILL.
+  It runs in its own process group and is killed on SIGTERM or SIGINT of the driver (what `pkill -f drive2.py` sent in the retired `close.sh`), and on Linux also when the driver is killed with SIGKILL.
 - **A crash leaves no cut-off file.**\
   If the binary dies before it writes its result, the driver deletes the job's certificate file and writes an error record that claims nothing.\
   Without that, `clean_partial.py` kept the file because a result record existed, and its last line could be cut off.
@@ -910,7 +910,7 @@ What the drivers do when something goes wrong (reviewed 2026-12-24, tests in `an
   - `rust` is the default (unset or empty counts as `rust`).\
     `python` runs the Python search.\
     Anything else is refused.
-  - `fin.sh`, `fin2.sh`, `close.sh` and `redo_errors.py` ask `engine.py`.\
+  - `redo_errors.py` asks `engine.py`, as the retired `fin.sh`, `fin2.sh` and `close.sh` did.\
     The commands in `ops/jobs.md` go through `engine.py run`.
   - **It fails closed.**\
     If the engine asked for cannot be used, nothing runs, and the other engine does not run instead.\
