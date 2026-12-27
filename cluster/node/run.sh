@@ -213,6 +213,44 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LONG_SEC:-}" ]; then
   fi
   export PISOT_SHARE_LONG_SEC="$PISOT_TEST_SHARE_LONG_SEC"
 fi
+# Flowline 1/4: in-memory fan-out (0..16) and low-water trigger (0..128) for the plain worker.
+# Test runs only; proof work never reads them.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_FANOUT:-}" ]; then
+  case "$PISOT_TEST_SHARE_FANOUT" in
+    ''|*[!0-9]*) log "bad PISOT_TEST_SHARE_FANOUT=$PISOT_TEST_SHARE_FANOUT (expected 0 to 16)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_SHARE_FANOUT" -gt 16 ]; then
+    log "bad PISOT_TEST_SHARE_FANOUT=$PISOT_TEST_SHARE_FANOUT (expected 0 to 16)"; exit 2
+  fi
+  export PISOT_SHARE_FANOUT="$PISOT_TEST_SHARE_FANOUT"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LOW_WATER:-}" ]; then
+  case "$PISOT_TEST_SHARE_LOW_WATER" in
+    ''|*[!0-9]*) log "bad PISOT_TEST_SHARE_LOW_WATER=$PISOT_TEST_SHARE_LOW_WATER (expected 0 to 128)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_SHARE_LOW_WATER" -gt 128 ]; then
+    log "bad PISOT_TEST_SHARE_LOW_WATER=$PISOT_TEST_SHARE_LOW_WATER (expected 0 to 128)"; exit 2
+  fi
+  export PISOT_SHARE_LOW_WATER="$PISOT_TEST_SHARE_LOW_WATER"
+fi
+# Flowline 2/4: decouple enum_q from filter_lines and check candidate lines in parallel chunks.
+# Test runs only; proof work never reads them.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_DECOUPLE_CHECK:-}" ]; then
+  case "$PISOT_TEST_DECOUPLE_CHECK" in
+    0|1) ;;
+    *) log "bad PISOT_TEST_DECOUPLE_CHECK=$PISOT_TEST_DECOUPLE_CHECK (expected 0 or 1)"; exit 2 ;;
+  esac
+  export PISOT_DECOUPLE_CHECK="$PISOT_TEST_DECOUPLE_CHECK"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CHECK_CHUNK_LINES:-}" ]; then
+  case "$PISOT_TEST_CHECK_CHUNK_LINES" in
+    ''|*[!0-9]*|0) log "bad PISOT_TEST_CHECK_CHUNK_LINES=$PISOT_TEST_CHECK_CHUNK_LINES (expected 1 to 100000)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_CHECK_CHUNK_LINES" -gt 100000 ]; then
+    log "bad PISOT_TEST_CHECK_CHUNK_LINES=$PISOT_TEST_CHECK_CHUNK_LINES (expected 1 to 100000)"; exit 2
+  fi
+  export PISOT_CHECK_CHUNK_LINES="$PISOT_TEST_CHECK_CHUNK_LINES"
+fi
 # Flowline 3/4: biased _split_spec cut point (10..90, default 50) and geometric initial E2 chunks (0|1).
 # Test runs only; proof work never reads them.
 if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SPLIT_BIAS_PCT:-}" ]; then

@@ -223,6 +223,9 @@ SHADOW_EVENTS = {
                             'progress, not a queue action (the attempt shows as resumed)'),
     'pieces_shared': ((), 'idle cores asked long pieces to stop and be shared; node-level, '
                           'the pieces themselves show up as resumed'),
+    'plain_fanout': ((), 'measurement: in-memory fan-out of a stopped piece remainder'),
+    'check_chunks_queued': ((), 'measurement: candidate lines queued for parallel survivor checks'),
+    'check_chunk_done': ((), 'measurement: one parallel survivor-check chunk finished'),
     'checkpoint_archived': ((), 'housekeeping after done/capped/mismatch'),
     'held_elsewhere_wait': ((), 'node-level idle: every remaining cell is leased '
                                    'elsewhere; no single cell to mark (not '

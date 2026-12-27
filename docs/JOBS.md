@@ -192,6 +192,10 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_WINDOW` | searches | worker round-robin window size, 1 to 128 |
 | `PISOT_TEST_STARTUP_BENCH` | searches | `1`: run the startup benchmark; `0`: skip it |
 | `PISOT_TEST_SHARE_LONG_SEC` | searches | seconds a piece must have run before idle cores of the same node split it, 0 to 600; `0`: off |
+| `PISOT_TEST_SHARE_FANOUT` | searches | in-memory fan-out splits, 0 to 16 |
+| `PISOT_TEST_SHARE_LOW_WATER` | searches | low-water queue trigger, 0 to 128 |
+| `PISOT_TEST_DECOUPLE_CHECK` | searches | `1`: decoupled parallel check; `0`: off |
+| `PISOT_TEST_CHECK_CHUNK_LINES` | searches | lines per chunk, 1 to 100000 |
 | `PISOT_TEST_SPLIT_BIAS_PCT` | searches | range split percentage, 10 to 90 |
 | `PISOT_TEST_INIT_E2_GEO` | searches | `1`: geometric `E2` chunks; `0`: uniform |
 | `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo`: copy each piece outcome to DynamoDB; `0`: off |
@@ -206,6 +210,7 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | after a piece stops early, halve its range children this many times in all, 0 to 16; `0`: off (default) |
 | `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | searches | read and write units a second each table is provisioned for, 1 to 1000; the queue paces itself to 80% of it, shared by the nodes. Default `25`, the free table. Raise the tables' capacity first: above it, calls are throttled |
 | `PISOT_TEST_PIECE_QUEUE_TABLE2` | searches | `1`: keep the queue's records in two free tables, one per region, for twice the units ([PIECE_QUEUE.md](PIECE_QUEUE.md)); `0`: one table (default) |
+| `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | searches | queue I/O threads, 1 to 16 |
 | `PISOT_TEST_SURVIVORS_TIER` | `--survivors` | `easy`, `hard` or `all` (default) |
 | `PISOT_TEST_SURVIVORS_PART` | `--survivors` | one part, such as `1/4` |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
