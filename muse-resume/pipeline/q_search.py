@@ -730,9 +730,9 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                  **({'walk': walk_id} if walk_id else {})}))
     if checkpoint:
         survivors = _with_kept(case, t, delta, L, survivors, append=True)
-        for p in (ckpt, _kept_path(case, t, delta, L)):
-            if os.path.exists(p):
-                os.remove(p)
+        # The caller has not stored the result yet, so the kept evidence stays: a rerun finds it again.
+        if os.path.exists(ckpt):
+            os.remove(ckpt)
     return {'case': case, 't': t, 'delta': delta, 'L': L, 'd': d,
             'ceiling': float(ceil), 'Q_count': len(lines),
             'survivors': survivors, 'stderr': stderr,

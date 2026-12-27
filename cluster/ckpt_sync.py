@@ -119,6 +119,12 @@ class CheckpointSync:
                 d.get('mode') or self.qs._enum_q_mode(case, delta),
                 d.get('research', ''), d.get('walk') or {})
 
+    @staticmethod
+    def _same_but_walk(a, b):
+        """Do two copies differ in nothing but the walk? Only then does the kept evidence of one hold for
+        the other: a copy of another trace has the same name in the store."""
+        return a[:-1] == b[:-1]
+
     # ---- snapshot / push --------------------------------------------------
     def snapshot(self, key):
         """(tar.gz bytes, meta) for the local checkpoint, or None if there is
@@ -196,10 +202,10 @@ class CheckpointSync:
         rm = self.remote_meta(key)
         if rm:
             # A further copy made with another walk is not resumed here, but it is not overwritten either.
-            if self._compat_of(key, rm)[:-1] == self._compat_of(key, meta)[:-1] and \
-                    progress(rm) > progress(meta):
+            same = self._same_but_walk(self._compat_of(key, rm), self._compat_of(key, meta))
+            if same and progress(rm) > progress(meta):
                 return 'remote_ahead'
-            if rm.get('kept'):
+            if same and rm.get('kept'):
                 self._keep(key, rm['kept'])
                 rows = evidence.by_q((meta.get('kept') or []) + rm['kept'])
                 meta = dict(meta, kept=[s for _, s in rows.values()])
@@ -220,8 +226,10 @@ class CheckpointSync:
         rm = self.remote_meta(key)
         if not rm:
             return 'no_remote'
-        self._keep(key, rm.get('kept'))
-        if self._compat_of(key, rm) != self._expected_compat(key):
+        theirs, ours = self._compat_of(key, rm), self._expected_compat(key)
+        if self._same_but_walk(theirs, ours):
+            self._keep(key, rm.get('kept'))
+        if theirs != ours:
             return 'incompatible'
         local = self.local_state(key)
         if local is not None and progress(local) >= progress(rm):
