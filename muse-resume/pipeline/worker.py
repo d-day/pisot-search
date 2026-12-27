@@ -39,6 +39,9 @@ EXIT_STOPPED = 75
 # Exit status when this node is idle but the job is not finished: every remaining
 # cell is leased by another node. run.sh must not mark the job done for it.
 EXIT_HELD_ELSEWHERE = 76
+# Exit status when nothing is left to do but cells were dropped after three errors each
+# (quarantined): the job is NOT finished and must not be marked done or announced as done.
+EXIT_QUARANTINED = 79
 
 # Graceful stop. SIGTERM/SIGINT drain briefly (cloud preemption gives ~30s);
 # SIGUSR1 drains patiently so nearly every in-flight subtask finishes and is
@@ -1718,6 +1721,20 @@ def main():
         shadow.close()
         _release_leases()
         raise SystemExit(EXIT_HELD_ELSEWHERE)
+    dropped = sorted(k for k in quarantined if k not in done)
+    if dropped:
+        # A quarantined cell has no result and no done marker, so the ledger stays right, but
+        # exiting 0 here would make the node mark the whole job done.
+        cells = [label(k) for k in dropped]
+        print(f'{len(cells)} cell(s) dropped after 3 errors each {cells}; job NOT finished', flush=True)
+        write_progress('pipeline_quarantined', time.time() - t0, tasks_done, 0,
+                       total_candidates, f'quarantined={cells}\n')
+        shadow.emit('run_end', reason='quarantined', cells=cells,
+                    subtasks_run=subtasks_run, tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _release_leases()
+        raise SystemExit(EXIT_QUARANTINED)
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,

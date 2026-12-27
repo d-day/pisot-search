@@ -1826,6 +1826,15 @@ class Rules(unittest.TestCase):
         self.assertIn('without a pass', x.given_up['a']['why'])
         self.assertIsNone(x.best())
 
+    def test_cells_dropped_after_repeated_errors_leave_the_job_alone_and_are_no_crash(self):
+        x = self.loop(job('a'))
+        x.job, x.asked = x.best(), False
+        self.assertIsNone(x.ended(job_loop.EXIT_QUARANTINED))
+        self.assertEqual(x.crashes, {})                             # not counted as a crash of the program
+        self.assertIn('dropped after three errors', x.given_up['a']['why'])
+        self.assertIn('--retry', x.given_up['a']['why'])
+        self.assertIsNone(x.best())                                 # no done mark, and not run again by itself
+
     def test_a_copy_started_by_hand_is_not_a_crash_and_is_tried_again_later(self):
         x = self.loop(job('a'))
         for _ in range(job_loop.MAX_CRASHES + 2):         # more than a crash would be given up after

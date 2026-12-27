@@ -8,6 +8,8 @@
 #                   (a budget-cap stop powers off at once: no grace at the cap)
 #   worker exit 76  idle, remaining cells leased by other nodes -> NOT done;
 #                   power off after the grace period (PISOT_POWEROFF_WHEN_IDLE=1)
+#   worker exit 79  nothing left to do, but cells were dropped after three errors each (the
+#                   worker's quarantine): NOT done, no job_done, never announced as done
 #   worker exit 78  a program job's program ran to its end but did not pass (it exited 3
 #                   or 4): NOT done, and not a crash; the job loop does not retry it
 #   run.sh exit 77  a job node found another copy of the test run started by hand: it
@@ -752,6 +754,19 @@ case "$rc" in
       fi
       stop_sidecars; [ "$MODE" = speculative ] && final_status
       exit 76 ;;   # systemd Restart=on-failure retries the claims in 30 s
+  79) # The worker has nothing left to do, but cells were dropped after three errors each (its quarantine):
+      # they have no result, so the job is NOT finished. Never write job_done here, and never announce the
+      # fleet as done. As a job the loop leaves it alone (79); on its own the node powers off after the grace
+      # period, or ends as stopped (75) so systemd does not run the same failing cells again every 30 s.
+      log "cells were dropped after repeated errors; job not finished (see worker.log)"
+      end_test failed; test_report
+      if [ "${PISOT_POWEROFF_WHEN_IDLE:-1}" = 1 ]; then
+        power_off_after_grace "cells dropped" "cells dropped after repeated errors; job not finished" high warning || exit 75
+        exit 0
+      fi
+      stop_sidecars
+      [ -n "${PISOT_JOB_ID:-}" ] && exit 79
+      exit 75 ;;
   78) # A program job's program ended with a failed or incomplete result (exit 3 or 4, or items skipped in a work list).
       # Not done, and not a crash: no crash count, no crash notice. The output was uploaded.
       log "the program ended without a pass; job not finished, not tried again by itself"

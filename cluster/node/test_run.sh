@@ -122,6 +122,15 @@ run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=bench-a >/dev/null
 run_node STUB_WORKER_RC=75 >/dev/null
 [ -n "$(find "$TMP/data" -name ended)" ] && fail "a proof run wrote a test run's end marker"
 
+# 3e2. Worker exit 79: cells were dropped after repeated errors, so the job is not finished. No job_done mark,
+# and not announced as done. On its own the node ends as stopped (75), as a job it says 79 so the loop leaves it alone.
+run_node STUB_WORKER_RC=79 PISOT_POWEROFF_WHEN_IDLE=0 | grep -q 'exit=75' || fail "worker exit 79 must end as stopped (75) on a node of its own"
+[ -f "$TMP/data/job_done" ] && fail "cells were dropped but the node marked the job done"
+run_node STUB_WORKER_RC=79 PISOT_POWEROFF_WHEN_IDLE=0 PISOT_JOB_ID=q1 | grep -q 'exit=79' || fail "worker exit 79 must reach the job loop as 79"
+[ -f "$TMP/data/job_done" ] && fail "cells were dropped but the job was marked done"
+run_node STUB_WORKER_RC=79 PISOT_POWEROFF_WHEN_IDLE=1 PISOT_IDLE_GRACE_MIN=0 | grep -q 'exit=0' || fail "worker exit 79 with the power-off on must end after the grace period"
+[ -f "$TMP/data/job_done" ] && fail "cells were dropped but the node marked the job done before powering off"
+
 # 3f. A checker run: survivors go to the verifier, no search and no queue. Proof runs ignore it.
 run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_T_MAX=0 |
   grep -q 'exit=0' || fail "checker run did not exit 0"
