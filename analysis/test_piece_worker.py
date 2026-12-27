@@ -933,6 +933,45 @@ class ReviewedThrice(unittest.TestCase):
         self.assertEqual(res['exit_code'], 75, res['error'])
         self.assertLess(clock.t - at['t'], 120)
 
+    def test_no_commit_starts_after_the_drain_deadline_whichever_try_it_passes_in(self):
+        """The test above meets the bug only when all 16 searches end before the loop looks at them.
+        Here they always do.  The deadline passes during commit number `last`: 2 is among the first
+        tries (the other 14 are kept untried), 20 is among the repeats of 16 failed ones."""
+        from piece_queue_dynamo import DynamoPieceQueue
+        roots = [[[i, i], [1, None], [1, None]] for i in range(1, 17)]
+        real_wait = concurrent.futures.wait
+
+        def wait_for_all(fs, timeout=None, return_when=None):
+            return real_wait(fs, timeout=30)
+
+        for last in (2, 20):
+            with self.subTest(last=last), mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+                t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+                stop, starts = {}, []
+
+                def down(pq, lease, **kw):
+                    starts.append(lease.pid)
+                    clock.t += 15                       # a commit that fails costs 15 seconds
+                    if len(starts) == last:
+                        stop.update(sig=15, deadline=0)
+                    raise S3Transient('the table is down')
+                with mock.patch.object(DynamoPieceQueue, 'commit_piece', down), \
+                        mock.patch.object(concurrent.futures, 'wait', wait_for_all):
+                    res = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, stop_state=stop, workers=16,
+                                      lease_s=3600, results_name=f'late{last}.jsonl')
+                self.assertEqual(res['exit_code'], 75, res['error'])
+                self.assertEqual(len(starts), last)     # not one more after the deadline
+                self.assertEqual(res['counters']['commits_left_at_drain'], 16)
+                self.assertEqual(rows(res['results']), [])
+                # Nothing is lost: the leases were given back, so the next start does all 16.
+                plan = Plan()
+                again = run_bounded(t, clock, plan, self.tmp, s3q=s3q, workers=16, lease_s=3600,
+                                    results_name=f'late{last}.jsonl')
+                self.assertEqual(again['exit_code'], 0, again['error'])
+                self.assertEqual(len(plan.calls), 16)
+                self.assertEqual(len(rows(again['results'])), 1)
+                self.assertEqual(again['counters']['commits_left_at_drain'], 0)
+
     def test_a_first_failed_marker_does_not_let_a_second_node_write_a_second_row(self):
         t, clock = FakeTable(), Clock()
         second = {}
