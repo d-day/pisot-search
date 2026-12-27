@@ -1,0 +1,64 @@
+run	node	kind	settings	note	wall_sec	units_written	units_read	paced_sec	throttled	units_written_t1	units_written_t2
+n2e-01	aws-east1	piece queue, one table, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	185	3328.0	536.0	137.9	0		
+n2e-02	aws-east1	piece queue, one table, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	197	3620.0	604.5	161.0	0		
+n2e-03	aws-east1	piece queue, one table, cap 25	fan-out 8, stop signal 30 s, workers 32	setting d	200	3216.0	556.5	139.3	0		
+n2e-04	aws-east1	piece queue, one table, cap 25	fan-out 2, stop signal 3 s, workers 16	setting e	198	2465.0	409.5	74.2	0		
+n2e-05	aws-east1	piece queue, one table, cap 25	fan-out 8, stop signal 3 s, workers 32	setting b	259	4787.0	809.5	209.7	0		
+n2e-06	aws-east1	piece queue, one table, cap 25	fan-out 2, stop signal 30 s, workers 16	setting g	212	2105.0	437.5	58.6	0		
+n2e-07	aws-east1	piece queue, one table, cap 25	fan-out 2, stop signal 3 s, workers 32	setting a	202	3817.0	652.5	172.6	0		
+n2e-08	aws-east1	piece queue, one table, cap 25	fan-out 8, stop signal 30 s, workers 16	setting h	210	2740.0	503.0	104.0	0		
+n2e-09	aws-east1	piece queue, one table, cap 25	fan-out 2, stop signal 30 s, workers 32	setting c	173	2850.0	515.5	119.6	0		
+n2e-10	aws-east1	piece queue, one table, cap 25	fan-out 8, stop signal 3 s, workers 16	setting f	215	2815.0	439.0	100.1	0		
+n2e-11	aws-east1	piece queue, one table, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	170	3056.0	487.0	122.7	0		
+n2w-01	aws-west2	piece queue, one table, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	214	3169.0	580.0	7.3	0		
+n2w-02	aws-west2	piece queue, one table, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	193	2946.0	484.0	6.7	0		
+n2w-03	aws-west2	piece queue, one table, cap 25	fan-out 8, stop signal 3 s, workers 16	setting f	244	2910.0	502.5	6.4	0		
+n2w-04	aws-west2	piece queue, one table, cap 25	fan-out 2, stop signal 30 s, workers 32	setting c	203	2650.0	497.5	6.1	0		
+n2w-05	aws-west2	piece queue, one table, cap 25	fan-out 8, stop signal 30 s, workers 16	setting h	202	1928.0	345.5	3.8	0		
+n2w-06	aws-west2	piece queue, one table, cap 25	fan-out 2, stop signal 3 s, workers 32	setting a	237	3496.0	651.0	9.4	0		
+n2w-07	aws-west2	piece queue, one table, cap 25	fan-out 2, stop signal 30 s, workers 16	setting g	204	2425.0	477.0	5.4	0		
+n2w-08	aws-west2	piece queue, one table, cap 25	fan-out 8, stop signal 3 s, workers 32	setting b	299	4496.0	778.0	10.7	0		
+n2w-09	aws-west2	piece queue, one table, cap 25	fan-out 2, stop signal 3 s, workers 16	setting e	227	2779.0	572.5	6.9	0		
+n2w-10	aws-west2	piece queue, one table, cap 25	fan-out 8, stop signal 30 s, workers 32	setting d	245	3538.0	618.5	9.0	0		
+n2w-11	aws-west2	piece queue, one table, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	201	2990.0	533.0	7.7	0		
+n4-01	oci-e3-ad2	plain worker	slice limit 120 s, take-over off	10-core Oracle node	665						
+n4-02	oci-e3-ad2	plain worker	slice limit 30 s, take-over off	10-core Oracle node	569						
+n4-03	oci-e3-ad2	plain worker	slice limit 120 s, take-over 10	10-core Oracle node	509						
+n4-04	oci-e3-ad2	plain worker	slice limit 30 s, take-over 10	10-core Oracle node	514						
+n4-05	oci-e3-ad2	plain worker	slice limit 120 s, take-over 5	10-core Oracle node	493						
+n4-06	oci-e3-ad2	plain worker	slice limit 60 s, take-over 5	10-core Oracle node	493						
+n4-07	oci-e3-ad2	plain worker	slice limit 30 s, take-over 20	10-core Oracle node	592						
+n4-08	oci-e3-ad2	plain worker	slice limit 60 s, take-over 10	10-core Oracle node	500						
+n4-09	oci-e3-ad2	plain worker	slice limit 60 s, take-over 20	10-core Oracle node	544						
+n4-10	oci-e3-ad2	plain worker	slice limit 30 s, take-over 5	10-core Oracle node	499						
+n4-11	oci-e3-ad2	plain worker	slice limit 120 s, take-over 20	10-core Oracle node	531						
+n4-12	oci-e3-ad2	plain worker	slice limit 120 s, take-over off	10-core Oracle node	629						
+n4-13	oci-e3-ad2	plain worker	slice limit 60 s, take-over off	10-core Oracle node	619						
+n4-14	oci-e3-ad2	plain worker	slice limit 120 s, take-over off	10-core Oracle node	629						
+n5-01	oci-e5-ad1	plain worker	workers 8, take-over off, slice limit 120 s	8-core Oracle node	648						
+n5-02	oci-e5-ad1	plain worker	workers 4, take-over off, slice limit 120 s	8-core Oracle node	828						
+n5-03	oci-e5-ad1	plain worker	workers 8, take-over off, slice limit 120 s	8-core Oracle node	648						
+n5-04	oci-e5-ad1	plain worker	workers 4, take-over 10, slice limit 120 s	8-core Oracle node	711						
+n5-05	oci-e5-ad1	plain worker	workers 16, take-over 10, slice limit 120 s	8-core Oracle node	514						
+n5-06	oci-e5-ad1	plain worker	workers 16, take-over off, slice limit 120 s	8-core Oracle node	580						
+n5-07	oci-e5-ad1	plain worker	workers 8, take-over 10, slice limit 120 s	8-core Oracle node	544						
+n6-01	aws-west2	piece queue, two tables, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	202	3039.0	614.5	2.4	0	1556.0	1483.0
+n6-02	aws-west2	piece queue, two tables, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	202	3121.0	629.5	2.1	0	1537.0	1584.0
+n6-03	aws-west2	piece queue, one table, cap 25	fan-out 2, stop signal 3 s, workers 32	setting a	241	3690.0	734.0	10.2	0		
+n6-04	aws-west2	piece queue, one table, cap 25	fan-out 4, stop signal 10 s, workers 32	setting z	255	3781.0	739.5	9.0	0		
+n6-05	aws-west2	piece queue, two tables, cap 25	fan-out 2, stop signal 3 s, workers 32	setting a	264	4176.0	927.5	3.4	0	2028.0	2148.0
+n6-06	aws-west2	piece queue, two tables, cap 25	fan-out 8, stop signal 3 s, workers 32	setting b	293	4484.0	859.0	4.5	0	2296.0	2188.0
+n7-01	aws-east1	piece queue, one table, cap 25	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	239	4388.0	729.0	201.0	0		
+n7-02	aws-east1	piece queue, one table, cap 100	fan-out 4, stop signal 10 s, workers 32	setting z, one node aws-east1	124	4737.0	658.0	16.5	0		
+n7-03	aws-east1	piece queue, one table, cap 100	fan-out 4, stop signal 10 s, workers 32	setting z, one node aws-east1	124	4807.0	644.0	15.0	0		
+n7-04	aws-east1	piece queue, one table, cap 100	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	135	6751.0	859.5	31.8	0		
+n7-05	aws-east1	piece queue, two tables, cap 100	fan-out 4, stop signal 10 s, workers 32	setting z, one node aws-east1	129	4192.0	645.5	0.0	0	2017.0	2175.0
+n7-06	aws-east1	piece queue, two tables, cap 100	fan-out 4, stop signal 10 s, workers 32	setting z, one node aws-east1	124	4386.0	620.5	0.0	0	2224.0	2162.0
+n7-07	aws-east1	piece queue, two tables, cap 100	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	125	6121.0	903.0	0.0	0	3182.0	2939.0
+n7-08	aws-east1	piece queue, one table, cap 100	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	131	5665.0	717.0	24.1	0		
+n7-09	aws-east1	piece queue, two tables, cap 100	fan-out 8, stop signal 3 s, workers 32	setting b, one node aws-east1	127	5961.0	773.0	0.0	0	2925.0	3036.0
+n7-10	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 25	no fan-out	three Oracle nodes, cell B12.1.4	671	6335.0	5302.0	864.6	0		
+n7-11	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 25	fan-out 4, stop signal 10 s	three Oracle nodes, cell B12.1.4	506	6248.0	4418.0	900.7	0		
+n7-12	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 25	fan-out 4, stop signal 10 s	three Oracle nodes, cell B12.1.4	505	6070.0	4165.5	872.8	0		
+n7-13	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 100	fan-out 4, stop signal 10 s	three Oracle nodes, cell B12.1.4	408	7006.0	3127.5	42.5	0		
+n7-14	oci-e3-ad2,oci-e5-ad1,oci-s3-ad1	piece queue, one table, cap 100	fan-out 4, stop signal 10 s	three Oracle nodes, cell B12.1.4	455	7317.0	3881.5	67.4	0		
