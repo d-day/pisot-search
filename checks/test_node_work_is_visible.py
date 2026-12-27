@@ -268,7 +268,6 @@ OUTSIDE_THE_HARNESS = {
     'analysis/root_coordinate_cuts/ops/q.sh': 'runs any local script on a node ("bash -s")',
     'analysis/root_coordinate_cuts/ops/put.sh': 'copies code to a node and unpacks it (no compute)',
     'analysis/root_coordinate_cuts/ops/getfile.sh': 'copies one file back from a node (no compute)',
-    'analysis/root_coordinate_cuts/ops/finish_node.sh': 'through q.sh: packs the results on a node and clears its stay-up mark',
 }
 
 THIS_FILE = os.path.relpath(os.path.abspath(__file__), REPO).replace(os.sep, '/')

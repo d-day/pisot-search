@@ -57,7 +57,7 @@ It is a unit test, so `make test` runs it, not `make check`.
   A refused watch still keeps its node from powering off under the program.
 - **Doors:** every script that can run a command on a node is on a list in the test.\
   A new one fails the test until it is wrapped as a job, or joins `HARNESS` with a reason in a pull request that Drew reads.
-- **Open doors:** `OUTSIDE_THE_HARNESS` lists the five scripts still open from the audit of 2026-12-26.\
+- **Open doors:** `OUTSIDE_THE_HARNESS` lists the four scripts still open from the audit of 2026-12-26.\
   The list may only shrink, and a stale entry fails the test.
 - **What it cannot do:** stop a person with an SSH key from typing a command.\
   The dashboard's `unmanaged activity` mark shows that case, without saying what the command is.
