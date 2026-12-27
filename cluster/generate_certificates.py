@@ -160,9 +160,6 @@ def settle_from_evidence(items, saved, cells):
 
 
 def _certify_one_survivor(item):
-    if item.get('unresolved'):      # a new check must not clear it (docs/ASTRA_WALK_FAST.md)
-        raise RuntimeError(f"{item['case']}{item['t']} d{item['delta']} L{item['L']} Q={item['Q']} has an "
-                           'unresolved direct test on record: settle it by hand before making a certificate')
     res = pisot_solver.certify_Q_simplex(
         item['case'], item['delta'], item['Q'], trace_k=item['trace_k']
     )

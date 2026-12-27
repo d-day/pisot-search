@@ -535,9 +535,12 @@ class Unresolved(Base):
     def test_no_certificate_is_made_from_it(self):
         import generate_certificates as gc
         item = {'case': 'A', 't': 6, 'delta': 1, 'L': 1, 'd': 16, 'Q': Q_PISOT, 'trace_k': 1, 'F0': 3.0, 'LB': 2.8}
-        self.assertEqual(gc._certify_one_survivor(dict(item, unresolved=False))['status'], 'FOUND')
-        with self.assertRaises(RuntimeError):
-            gc._certify_one_survivor(dict(item, unresolved=True))
+        self.assertEqual(gc._certify_one_survivor(dict(item))['status'], 'FOUND')
+        key = gc.recertify.surv_key('A', 6, 1, 1, Q_PISOT)
+        for status in ('BUDGET_EXCEEDED', 'ERROR'):
+            held = {'Q': Q_PISOT, 'lll_status': status, 'lll_method': 'astra_unresolved'}
+            with self.assertRaisesRegex(RuntimeError, 'unresolved direct test'):
+                gc.settle_from_evidence([dict(item)], {key: [('the ledger', held)]}, {('A', 6, 1, 1)})
 
 
 class Fingerprint(Base):
