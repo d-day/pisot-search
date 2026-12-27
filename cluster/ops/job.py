@@ -19,6 +19,7 @@
   job.py start big-1 --t 14 --disk-gb 400  say roughly how much disk it needs (short nodes skip it)
   job.py start follow-1 --same-node-as big-1 ...
                                            run on the node that ran big-1 (keeps local data there)
+  job.py where big-1                       which node holds big-1's data, and what state that machine is in
   job.py stop bench-1                      nodes save their place and move on
   job.py show bench-1
   job.py wait recheck-1                    progress until it is over, then its results and report
@@ -357,6 +358,69 @@ def wake_for(store, a, job=None, reports=None, prefetch=None):
     wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports, prefetch=prefetch)
 
 
+def where_rows(store, job_id, reports, states=None):
+    """[{node, ...}] for every node that holds data of `job_id`, best-known facts first. The notes the nodes wrote
+    (`record_data`) say most; the owner claim, the node reports and a job's own --node fill in for jobs that ran
+    before those notes existed. states: {node: state} from the fleet feed, or None when it could not be read."""
+    rows = {n: dict(r, source='note') for n, r in (store.data_of(job_id) if hasattr(store, 'data_of') else {}).items()}
+    for node, r in sorted(reports.items()):
+        grew = (r.get('disk_job_growth_gb') or {}).get(job_id)
+        if job_id in (r.get('ran_jobs') or ()) or grew is not None or r.get('job') == job_id:
+            row = rows.setdefault(node, {'source': 'report'})
+            if grew is not None:
+                row['gb'] = max(row.get('gb') or 0, grew)
+    owner = store.owner(job_id)
+    if owner:
+        rows.setdefault(owner, {'source': 'owner claim'})['owner'] = True
+    if not rows:
+        spec = store.get(job_id)
+        if spec and len(spec['nodes']) == 1:
+            rows[spec['nodes'][0]] = {'source': 'the job names it (--node)'}
+    for node, row in rows.items():
+        row['node'] = node
+        row['fleet_state'] = None if states is None else states.get(node, 'not in the fleet list')
+    return [rows[n] for n in sorted(rows)]
+
+
+def where_text(job_id, rows, now):
+    if not rows:
+        return (f'{job_id}: no record of where it ran. It may be older than the records, or never have started. '
+                'If you know the machine, name it with --node.')
+    out = [f'{job_id}: its data is on {", ".join(r["node"] for r in rows)}']
+    for r in rows:
+        bits = [f'{r["node"]}:']
+        if r.get('gb') is not None:
+            bits.append(f'about {r["gb"]:g} GB')
+        if r.get('dir'):
+            bits.append(f'in {r["dir"]} under its data folder' + ('' if r.get('exists', True) else ' (gone)'))
+        if r.get('last_ts'):
+            bits.append(f'{r.get("state", "seen")} {time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(r["last_ts"]))}')
+        if r.get('owner'):
+            bits.append('owner of the job')
+        bits.append(f'[{r["source"]}]')
+        out.append('  ' + ' '.join(bits))
+        state = r.get('fleet_state')
+        if state is None:
+            out.append('    machine state: could not be read just now')
+        elif state in ('stopped', 'terminated', 'not in the fleet list'):
+            out.append(f'    machine state: {state}' + (
+                ' (its disk stays; `--wake auto` on a follow-up with --same-node-as starts it)' if state == 'stopped'
+                else ' (the data may be in a teardown archive)'))
+        else:
+            out.append(f'    machine state: {state}')
+    out.append(f'To run something on this data: job.py start <new-id> ... --same-node-as {job_id} --wake auto')
+    return '\n'.join(out)
+
+
+def fleet_states(now):
+    """{node: state} from the public fleet feed, or None if it cannot be read (no credentials needed)."""
+    try:
+        rows, _ = wake.fleet_from_status(wake.fleet_status_url(), now=now)
+    except Exception:
+        return None
+    return {r['node']: r['state'] for r in rows} if rows else None
+
+
 def stop(store, a):
     if store.get(a.id) is None:
         sys.exit(f'error: no job {a.id}, or it cannot be read')
@@ -653,6 +717,9 @@ def parser():
                    help='how many nodes (default 1), or auto: the system picks the node')
     p.add_argument('--yes', action='store_true')
     p.add_argument('--dry-run', action='store_true')
+    p = sub.add_parser('where', help='which node holds the data of a job (so a follow-up can run there)')
+    p.add_argument('id')
+    p.add_argument('--json', action='store_true', help='emit structured JSON')
     p = sub.add_parser('stop', help='nodes save their place and move on')
     p.add_argument('id')
     p = sub.add_parser('show', help='everything about one job')
@@ -805,6 +872,10 @@ def main(argv=None):
                 wake_for(store, a, job=job, reports=reports, prefetch=prefetch)
         elif a.cmd == 'wake':
             wake_for(store, a)
+        elif a.cmd == 'where':
+            rows = where_rows(store, a.id, store.nodes(), fleet_states(now))
+            print(json.dumps(rows, indent=1) if a.json else where_text(a.id, rows, now))
+            return 0 if rows else 1
         elif a.cmd == 'stop':
             stop(store, a)
         elif a.cmd == 'wait':

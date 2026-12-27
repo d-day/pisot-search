@@ -609,10 +609,11 @@ class JobStore:
         except OSError:
             pass
 
-    def _list(self, sub):
+    def _list(self, sub, stem=''):
         """{name: etag}. Raises S3Transient when S3 cannot be read: an outage must
-        never look like an empty list, which would stop every running job."""
-        prefix, out, token = f'{self.q.prefix}/{sub}/', {}, None
+        never look like an empty list, which would stop every running job.
+        stem: only the names that start with it (the names come back without it)."""
+        prefix, out, token = f'{self.q.prefix}/{sub}/{stem}', {}, None
         while True:
             try:
                 if self.q.s3 is not None:
@@ -743,11 +744,30 @@ class JobStore:
         got = read_many(lambda n: self._read_json('nodes', n), self._list('nodes'))
         return {name: raw for name, raw in got.items() if isinstance(raw, dict)}
 
+    # Where a job's data lives: one small record per job and node, written by the node when it starts and
+    # when it stops working on the job, and kept for good. The node reports keep only the last jobs.
+    DATA_FIELDS = ('dir', 'gb', 'first_ts', 'last_ts', 'state', 'exists')
+
+    def record_data(self, job_id, node, info):
+        """Note that `node` holds data for `job_id`. info: the DATA_FIELDS that are known."""
+        body = {k: info[k] for k in self.DATA_FIELDS if k in info}
+        return self._write('where', f'{job_id}@{node}', dict(body, job=job_id, node=node))
+
+    def data_of(self, job_id):
+        """{node: record} for every node that noted data of `job_id`. Raises S3Transient when S3 cannot be read."""
+        names = list(self._list('where', stem=f'{job_id}@'))      # the node names
+        got = read_many(lambda n: self._read_json('where', f'{job_id}@{n}'), names)
+        return {n: r for n, r in sorted(got.items()) if isinstance(r, dict)}
+
     def job_nodes(self, job_id, reports=None):
         """Which node(s) own or have run `job_id`, sorted. Empty if it has not run anywhere yet."""
         owner = self.owner(job_id)
         if owner:
             return [owner]
+        finder = getattr(self, 'data_of', None)         # a stand-in store in a test may not have it
+        noted = sorted(finder(job_id)) if finder else []
+        if noted:
+            return noted
         reps = self.nodes() if reports is None else reports
         found = sorted(
             name for name, r in reps.items()

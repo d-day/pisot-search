@@ -1727,6 +1727,91 @@ class DiskSize(unittest.TestCase):
         self.assertEqual(x.disk_fields(), {})
 
 
+class DataNotes(unittest.TestCase):
+    """The node writes where each job's data lives, so `job.py where` and --same-node-as can find it later."""
+
+    class Store(Rules.Store):
+        def __init__(self, jobs, noted=None, fail=False):
+            super().__init__(jobs)
+            self.notes, self.fail, self.noted = [], fail, noted or {}
+
+        def record_data(self, jid, node, info):
+            if self.fail:
+                raise OSError('S3 is down')
+            self.notes.append((jid, node, info))
+            return True
+
+        def data_of(self, jid):
+            return self.noted.get(jid, {})
+
+    def loop(self, store, node='n1'):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        return job_loop.Loop(store, node, {}, d, d)
+
+    def test_a_note_names_the_folder_size_and_state(self):
+        x = self.loop(self.Store([job('a')]))
+        os.makedirs(x.run_dir({'id': 'a'}))
+        x.note_log_start('a')
+        x.disk_growth['a'] = 12.2
+        x.note_data(J.check(job('a')), 'running')
+        x.note_data(J.check(job('a')), 'ended')
+        (first, last) = x.store.notes
+        self.assertEqual((first[0], first[1], first[2]['state']), ('a', 'n1', 'running'))
+        self.assertEqual((last[2]['dir'], last[2]['gb'], last[2]['state'], last[2]['exists']),
+                         ('speculative/a', 13, 'ended', True))
+        self.assertLessEqual(last[2]['first_ts'], last[2]['last_ts'])
+
+    def test_a_folder_that_was_never_made_is_noted_as_not_there(self):
+        x = self.loop(self.Store([job('a')]))
+        x.note_data(J.check(job('a')), 'ended')
+        self.assertFalse(x.store.notes[0][2]['exists'])
+
+    def test_a_proof_job_has_no_folder_of_its_own_so_nothing_is_noted(self):
+        x = self.loop(self.Store([]))
+        x.note_data(J.check(job('p', proof=True, queue='s3://b/queue/t14')), 'running')
+        self.assertEqual(x.store.notes, [])
+
+    def test_a_store_that_fails_or_has_no_notes_never_stops_the_job(self):
+        x = self.loop(self.Store([job('a')], fail=True))
+        x.note_data(J.check(job('a')), 'running')
+        x.note_data(J.check(job('a')), 'ended')                      # said once, not twice
+        self.assertEqual(x.data_note_failed, {'a'})
+        plain = self.loop(Rules.Store([job('a')]))                    # no record_data at all
+        plain.note_data(J.check(job('a')), 'running')
+
+    def test_starting_and_ending_a_job_write_a_note_each(self):
+        x = self.loop(self.Store([job('a')]))
+        x.refresh()
+        calls = []
+        x.copy_results = lambda j: calls.append('copy')
+        real = x.store.record_data
+        x.store.record_data = lambda *a: calls.append(a[2]['state']) or real(*a)
+        x.job = x.jobs['a']
+        x.child = None
+        x.stop = None
+        x.look_at_disk = lambda force=False: None
+        x.count_cost = lambda: None
+        x.mark_done = lambda j: None
+        x.ended(0)
+        self.assertEqual(calls[:2], ['copy', 'ended'])                # after the results are copied
+
+    def test_a_follow_up_is_taken_by_the_node_the_note_names_even_when_its_own_lists_forgot(self):
+        follow = job('b', same_node_as='a')
+        noted = {'a': {'n1': {'job': 'a', 'node': 'n1'}}}
+        mine, other = self.loop(self.Store([job('a'), follow], noted)), self.loop(self.Store([job('a'), follow], noted), 'n2')
+        mine.refresh()
+        other.refresh()
+        self.assertEqual(mine.ran_jobs, [])
+        self.assertTrue(mine.open_to_me(mine.jobs['b']))
+        self.assertFalse(other.open_to_me(other.jobs['b']))
+
+    def test_with_no_note_and_no_memory_nobody_takes_the_follow_up(self):
+        x = self.loop(self.Store([job('a'), job('b', same_node_as='a')]))
+        x.refresh()
+        self.assertFalse(x.open_to_me(x.jobs['b']))
+
+
 class LocalDataAffinity(unittest.TestCase):
     """A follow-up job with --same-node-as stays on the machine where the earlier job's data lives."""
 

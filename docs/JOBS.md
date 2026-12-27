@@ -433,7 +433,17 @@ A job that resumes or reads a large local dataset stays on the node that holds i
 * **Follow-up jobs (`--same-node-as`):** `job.py start follow-up --same-node-as earlier-job ...` pins a new job to whichever node owns or ran `earlier-job`.\
   If `earlier-job` already ran on one node, `job.py start` fills `--node` automatically (including for `--certs` and `--recheck`).\
   If `earlier-job` has not run yet, nodes and `job.py wake` wait until it claims a node, then run the follow-up only there.
-* **What nodes remember:** each node records recent job IDs it has started in `jobs_ran.json` and reports them as `ran_jobs`, so `--same-node-as` also works after shared jobs.
+* **What nodes remember:** each node records recent job IDs it has started in `jobs_ran.json` and reports them as `ran_jobs`, so `--same-node-as` also works after shared jobs.\
+  That list keeps only the last 100, and the report's disk growth only the last 30, so it is not the long-term record.
+* **Where a job's data lives:** `python3 cluster/ops/job.py where <job id>` names the node or nodes, the size, the folder under the node's data folder, and whether that machine is running or stopped.\
+  It exits `1` when nothing is known. `--json` gives the same as a list.
+* **Where that comes from:** a node writes one small note, `where/<job id>@<node>.json` in the job list, when it starts a job and again when it stops working on it.\
+  It holds the folder (`speculative/<job id>`), the most the disk grew (`gb`), the first and last time (`first_ts`, `last_ts`), `running` or `ended`, and `exists`.\
+  Notes are never deleted and do not grow the node reports.\
+  A job that ran before this version has no note.\
+  `where` and `--same-node-as` then fall back to the owner claim, the reports and the job's own `--node`.
+* **What it does not know:** proof jobs (their work is in the proof queue), files nobody put there through a job, and whether the folder was deleted later.\
+  A node says `exists` as of its last note, and the fleet feed says whether the machine still exists.
 
 ## What a node does
 

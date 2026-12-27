@@ -80,7 +80,8 @@ The job system already knows which nodes are up, which may be started, and what 
 - **More than one node:** `--wake 2` only when the proposal said so and Drew approved the cost.\
   `auto` is one node.
 - **Work tied to one machine:** `--certs`, `--recheck` and `--watch-unit` run where their files or program are, and a follow-up runs where the earlier job ran.\
-  You know that machine from where you staged the files: pass `--node` for it, or `--same-node-as <earlier job>`.\
+  Find the machine with `job.py where <earlier job>`: it says which node holds that job's data and whether it is running.\
+  Then pass `--same-node-as <earlier job>`, or `--node` for files you staged yourself.\
   That is not a question for Drew.
 - **`test.sh` takes a node by name:** it is for the PC's own node and held nodes, where the node is already settled.\
   When no node is named, use `job.py`.
