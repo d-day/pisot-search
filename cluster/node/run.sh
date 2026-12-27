@@ -308,6 +308,13 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_LAZY_CLAIM:-}" ]; then
   esac
   export PISOT_LAZY_CLAIM="$PISOT_TEST_LAZY_CLAIM"
 fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WALK:-}" ]; then
+  case "$PISOT_TEST_WALK" in
+    python|fast) ;;
+    *) log "bad PISOT_TEST_WALK=$PISOT_TEST_WALK (expected python or fast)"; exit 2 ;;
+  esac
+  export PISOT_WALK_ENGINE="$PISOT_TEST_WALK"
+fi
 if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SPLIT_BIAS_PCT:-}" ]; then
   case "$PISOT_TEST_SPLIT_BIAS_PCT" in
     ''|*[!0-9]*) log "bad PISOT_TEST_SPLIT_BIAS_PCT=$PISOT_TEST_SPLIT_BIAS_PCT (expected 10 to 90)"; exit 2 ;;

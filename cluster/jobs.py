@@ -333,7 +333,8 @@ def _check_settings(job, work):
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')
         pattern, kind = SETTINGS[name]
         # the survivors' settings are read by the batch program of a survivors job (check_item.py), which is a program job
-        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']):
+        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']) \
+                and not (name == 'PISOT_TEST_WALK' and work == 'search'):
             raise BadJob(f'{name} has no effect here: it belongs to a job of the kind "{kind}", this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
