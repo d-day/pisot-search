@@ -358,6 +358,8 @@ The explorer has no header tab; the heat-map box links to it.
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
 * **Redraw hold:** `python3 analysis/test_dashboard_hold.py` (also run by `make test-scripts`).\
   It plays the first visit, a return from the background, a poll in flight mid-visit and a hung poll through the page's own timing code.
+* **Scroll hold:** `python3 analysis/test_dashboard_scrollhold.py` (also run by `make test-scripts`).\
+  It plays a swipe, its coasting, a relay pulse and a finger that never lifts through the page's own timing code, and checks that `#heatGrid` and `#testBoxes` are rewritten only when their HTML changed.
 * **Layout-jump log:** `python3 analysis/test_dashboard_debug.py` (also run by `make test-scripts`).\
   It runs the real script against a fake window and checks the runs, the jerk rules, the jank and render timing, the block placement, the reload, the cap and that it cannot be switched off.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
