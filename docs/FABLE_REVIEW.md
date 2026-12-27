@@ -284,14 +284,16 @@ This is the main check that rules out candidates the search could not discard qu
   `B0` may then filter `A1`'s `qcache` instead of searching its own tree.
 - **Used:** `MODE_A1B0` in `muse-resume/pipeline/enum_q.c` and `_enum_q_mode` / `qcache` in `muse-resume/pipeline/q_search.py`.
 - **Status:** not reviewed (added 2026-12-26).
-- **Seen in the ledger (2026-12-27):** a Fable read of an old backup disk (`gcp-t12-final`, now deleted; its data is saved on Drew's laptop) compared its rows with the committed ledger.\
-  `A13.1.4` and `B13.0.4` give the same survivor sets as the ledger.\
-  The old `B13.0.4` row held every survivor twice, a race where the cache filter and standalone `B0` pieces both wrote them. The distinct sets are equal.
-- **Open, ledger rows on `main`:** `B12.0.5` (8,161 entries, 4,082 distinct) and `B13.0.3` (578 entries, 451 distinct) carry the same doubling; their distinct sets look intact (not rechecked by a second reader).\
-  Two rows are undecided because their provenance is not recorded.\
-  `B11.0.2` replays an empty cache (`Q_count` 0), while its twin `A11.1.2` has 4 lines.\
-  `A12.1.7` is a 0.025 s cache replay, not a search, and the run that wrote that cache is not recorded.\
-  Rerunning those two cells through the harness would settle it; it would only confirm or remove exclusions already counted, and finds no new ones.
+- **Seen in the ledger (2026-12-27):** a Fable read of an old backup disk (`gcp-t12-final`, now deleted; its data is saved on Drew's laptop) compared its rows with the committed ledger.
+  - `A13.1.4` and `B13.0.4` give the same survivor sets as the ledger.
+  - The old `B13.0.4` row held every survivor twice, a race where the cache filter and standalone `B0` pieces both wrote them.
+  - The distinct sets are equal.
+- **Doubled lists on `main`:** `B12.0.5` (8,161 entries, 4,082 distinct) and `B13.0.3` (578 entries, 451 distinct) carry the same doubling.
+  - Their distinct sets look intact, but no second reader has rechecked this.
+- **Undecided rows on `main`:** two rows have no recorded provenance.
+  - `B11.0.2` replays an empty cache (`Q_count` 0), while its twin `A11.1.2` has 4 lines.
+  - `A12.1.7` is a 0.025 s cache replay, not a search, and the run that wrote that cache is not recorded.
+  - Rerunning them through the harness would settle it. It could only confirm or remove exclusions already counted, never add one.
 
 ### 18. Stage-2 Python AM–GM prefilter and factored filter — commit `e480efc`
 
