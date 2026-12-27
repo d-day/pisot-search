@@ -64,6 +64,8 @@ What it covers, and what it does not:
 So the volume should still exist for as short a time as possible, and `detach` is the first thing to do when the job ends.
 `snapshot_volume.py status` shows what is attached.
 
+0. **Keep the node up.** A job that fails at once leaves the node idle, and it powers itself off after its grace period with the volume attached.
+   `touch /var/lib/pisot/data/stay_up` on the node (as `pisot`) holds it ([README](../cluster/node/README.md), "Running out of work"); remove it in step 4.
 1. **Allow the mount on the node.** The node must be running.
    ```
    cluster/ops/snapshot_mount_setup.sh aws-east1 --check
@@ -77,15 +79,19 @@ So the volume should still exist for as short a time as possible, and `detach` i
 3. **Start the job on that node.** The files are on one machine, so `--node` names it ([AGENTS.md](../AGENTS.md), `NODE-PLACEMENT`).
    ```
    python3 cluster/ops/job.py start inspect-e1-archive --node aws-east1 \
-       --code <commit> --workdir cluster \
+       --code <40-digit commit id> --workdir cluster \
        --program "snapshot_inspect.py --out {out} --code {code} --alias aws-e1-archive --expect-gb 100" \
        --what ... --learn ... --series ...
    ```
-4. **Clean up first.** As soon as the job ends, delete the volume, then remove the mount rule. The report is in S3, so it can be read afterwards.
+   `--code` must be the full 40-digit id (`git rev-parse <commit>`).
+   A short id is not fetched: the node logs `couldn't find remote ref` and gives the job up after 3 tries.
+   A second try needs a new job id and a `--what` that says what is different.
+4. **Clean up first.** As soon as the job ends, delete the volume, then remove the mount rule and the `stay_up` file. The report is in S3, so it can be read afterwards.
    ```
    python3 cluster/ops/snapshot_volume.py detach aws-e1-archive
    cluster/ops/snapshot_mount_setup.sh aws-east1 --remove
    ```
+   Park the node again with `stop.sh` if it was parked before.
 5. **Read the report.** `job.py show inspect-e1-archive` prints where it is in S3.
 
 Run `python3 cluster/ops/snapshot_volume.py status` at any time to see which volumes exist.\

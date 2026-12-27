@@ -22,6 +22,13 @@ It needs a shared test run and a job that carries the setting:
 cluster/ops/job.py start <id> --t 12 --set PISOT_TEST_PIECE_QUEUE=dynamo ...
 ```
 
+`job.py start` refuses the setting in these cases:
+
+- **Proof job:** the queue is for test runs only.
+- **Job one node does alone:** nothing to share.
+- **With `PISOT_TEST_PIECE_MIRROR`:** both write the same records.
+- **Tuning settings alone:** `..._LEASE_SEC` and the others mean nothing without `PISOT_TEST_PIECE_QUEUE=dynamo`.
+
 Every node of the run must use the same setting.
 The worker refuses a node that differs from the run (the first node writes the setting into `run_settings.json`).
 A run cannot also use `PISOT_TEST_PIECE_MIRROR`, which writes the same records.
@@ -34,12 +41,26 @@ The last child, the rest of the outermost level, is one piece that carries most 
 With `PISOT_TEST_PIECE_QUEUE_FANOUT=n` (off by default) the node halves that child at once, then its halves, at most `n` times in all, so other cores can start on them.
 The halvings are ordinary `split` records, the same kind a timed-out piece commits.
 
+## What the dashboard shows
+
+Each node writes `pieces.json` in its run folder every 10 s, from its local view of the table (no extra reads).
+The status feed carries the sums as `test_run.pieces`, and the run's box shows them as a chip.
+
+- **Example:** `pieces 20/40 done in 2 open cells · 6 leased · 14 open · 2/12 cores idle on 3 nodes`
+- **Which view:** the newest node's
+- **When it goes:** after 2 minutes without a write
+
 ## What keeps it safe
+
+These rules stop a crash, a slow table or a lost lease from losing, doubling or hanging work.
 
 - **Write once.** A piece's result and a cell's summary are written once and never replaced.
 - **Counts are checked twice.** A piece is refused at commit if its Q or survivor lines do not number what it reported; the cell is refused at assembly if the pieces' files do not add up.
 - **Coverage is proved.** `piece_store.walk()` must find every piece reached exactly once, with no orphans, before a cell is assembled.
 - **Finish is repeatable.** The results row is written once per file, then the S3 marker, then `done/cell.json`; a crash between steps repeats the step, and a restarted node finishes any cell its results file calls done but the table still shows open.
+- **Nothing waits for ever.** A lease won but never started lapses from the local view after two lease lengths; a commit, an assembly or a table outage that lasts 15 minutes ends the run with exit code 1 (the clock stops only when the work moves on, never because failures were far apart); a quick restart keeps retrying the cell the dead run left unfinished, for at most 15 minutes.
+- **A B0 that cannot be filtered is searched.** After 3 failures of the filter itself, B0 is searched the usual way, piece by piece; a marker or table failure after the filter does not count.
+- **A torn last line is cut off.** A results file that ends in half a row loses that half row before the next row is added; a whole row missing only its line break gets the break.
 - **A cell's B0 qcache is tied to A1.** B0 is filtered from A1's saved Q lines only if the blob's hash and line count are the ones A1's summary recorded.
 
 ## The table budget
@@ -72,7 +93,10 @@ Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the
 
 ## Not done yet
 
+These are the known gaps, so nobody mistakes a passing test suite for a proven queue.
+
 - **Speed-up only with fan-out, on one cell.** `B12.1.4` went from 701 s to 428 s; other cells are untested. Results and limits are in [SHARING_DEAD_END.md](SHARING_DEAD_END.md).
 - **Result rows do not record `elapsed` or `stats`.** They are zero for cells finished by pieces, so these rows cannot be used for timing.
+- **Two rows are still possible in a rare case.** The node that holds a cell's assembly lease keeps it while it repeats a failed step after writing the row, so another node cannot write a second one. If that node dies for good after its row, another node finishes the cell and writes its own row in its own results file, and `checks/check_results.py` would flag the duplicate. Rows from test runs are not merged into the ledger.
 - **No whole-cell comparison.** That a cell finished by pieces equals the same cell searched whole is checked by `cluster/audit_cell.py` on the piece records, not yet by a side-by-side run.
 - **`math-fable` has not reviewed** the B0 cache rule or the assembly checks.

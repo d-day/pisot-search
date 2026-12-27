@@ -52,7 +52,7 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not. `test.sh start` warns when a node's own `node.env` sets a different value, because a run's `--keep` applies only while it runs and the `node.env` value is what the node falls back to.\
   This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
   `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
-  Readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes.
+  Past readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes ("What was shown about stops and crashes").
 - **The tools enforce it:** `stop.sh`, `teardown.sh` and `test.sh <node> end` refuse a node in its grace period.\
   `--skip-grace` overrides that, only at a budget cap or an abandon rule, and the report says so.
 - **Collect before off:** copy the node's data in that time: journal, `worker.log`, `post.log`, the run folder and its settings.\
@@ -793,6 +793,47 @@ A survivor the ledger left undecided counts as settled if a later
 recheck in `certificates/recert_results.jsonl` settled it.\
 To compare a changed enumerator with an earlier run, pass that
 run's results as `--ledger` with `--strict`.
+
+## What was shown about stops and crashes
+
+Five readiness runs (`ready-2` to `ready-6`) put three nodes on one shared t=12 test job and broke them on purpose.\
+The script that drove them is removed.\
+The reports are in `~/pisot-test-runs/ready-N/report.md` on the laptop (WSL).
+
+The plan: preempt one node at 10 minutes and bring it back 5 minutes later, and crash another at 20.\
+Then give the first node a clean stop at 30 and resume it 2 minutes later, with a 30-minute lease.
+
+| Run | Done | Takeover |
+|---|---|---|
+| `ready-2` | 17 of 26 | 5 of 5, 27.7 min |
+| `ready-3` | 17 of 26 | 4 of 4, 27.4 min |
+| `ready-4` | 18 of 26 | 4 of 4, 27.1 min |
+| `ready-5` | 11 of 26 | 5 of 5, 28.9 min |
+| `ready-6` | 12 of 26 | 5 of 5, 27.9 min |
+
+- **Done:** cells with a result, of the 26 in the job.
+- **Takeover:** the cells the crashed node held, claimed again by another node, and how long after the crash the last one was.
+
+- **Preemption:** each drained in 0.2 to 26.1 s with 0.0 core-seconds lost, and was working again after 6.5 to 8.1 minutes.
+- **Clean stop:** four runs recorded a drain of 0.3 to 1.9 s with 0.0 core-seconds lost, and the node worked again after 4.5 to 4.6 minutes.\
+  `ready-5` has no drain figures (it worked again after 3.6 minutes).
+- **Duplicates:** no cell was finished by more than one node.
+- **Why all five say FAILED:** 8 to 15 of the 26 cells had no result when each run ended.\
+  No report lists a wrong answer, or a cell lost after the crash.\
+  The reports do not record why the runs ended with cells unfinished.
+- **Answers:** only `ready-5` (11 cells) and `ready-6` (12 cells) compared their finished cells with the ledger; the first three say "0 compared".
+
+What to keep from the attempts:
+
+- **The lease trap:** a node out of work powers off after the grace (`PISOT_IDLE_GRACE_MIN`, default 5 minutes), but a crashed node's cells stay locked for the lease, up to 30 minutes.\
+  Survivors can be off before those cells are free, so the readiness runs set the grace to 30 to 40 minutes.\
+  Whether a proof job can strand cells the same way has not been checked.
+- **A crash test must hold cells:** `t=10` finished in 2.5 minutes on three nodes, before the crash, so the takeover was never tested.
+- **Size the work from a measurement,** not the ledger: ledger core-hours ran about four times too high on current code.
+- **AWS spot:** a cloud power-off takes about 6 minutes to confirm, and starting a node right after a stop fails with `IncorrectSpotRequestState`, so `node_start` retries (`SPOT_RETRY_SEC`).
+- **Not shown:** a crash that loses recent writes (the crash was a disk sync, then power off), that 30 minutes is a good lease, or any speed.
+- **The code:** the last `main` commit with the script is `13d4228`.\
+  A driver built on `job.py` is unmerged on the branch `origin/readiness-update`.
 
 ## Open decisions
 

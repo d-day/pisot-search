@@ -1394,6 +1394,76 @@ class Nodes(unittest.TestCase):
             time.sleep(0.2)
         self.assertIn('could not copy the results of crt', self.ok('list'))
 
+    def crash_with_a_folder(self, jid, *args):
+        """Start a copied search job on n1, leave a finished row in its run folder, and cut the node
+        dead: no drain, no copy. Returns the folder's path on the node."""
+        self.ok('start', jid, '--t', '9', '--copy-results', *args)
+        p = self.node()
+        self.until(f'n1 {jid} started')
+        run = os.path.join(self.t, 'data', 'n1', 'speculative', jid)
+        self.write(f'data/n1/speculative/{jid}/rows.txt', 'a finished cell\n')
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        self.assertFalse(os.path.exists(self.results(jid)))
+        return run
+
+    def until_file(self, path, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(path), f'{path} never appeared\n{self.node_logs()}')
+
+    def uncopied(self):
+        try:
+            with open(os.path.join(self.t, 'data', 'n1', 'jobs_uncopied.json')) as f:
+                return json.load(f)
+        except OSError:
+            return None
+
+    def until_uncopied(self, want, timeout=20):
+        """The marker is cleared just after the copy lands, so it is waited for."""
+        end = time.time() + timeout
+        while time.time() < end and self.uncopied() != want:
+            time.sleep(0.1)
+        self.assertEqual(self.uncopied(), want)
+
+    def test_a_node_that_crashed_copies_the_folder_it_left_once_the_job_is_over(self):
+        self.crash_with_a_folder('cr')
+        self.assertEqual(self.uncopied(), ['cr'])               # written down while the job ran
+        self.ok('stop', 'cr')
+        self.node()
+        self.until_file(os.path.join(self.results('cr'), 'rows.txt'))
+        self.until_uncopied([])
+
+    def test_a_node_that_crashed_on_a_job_still_its_own_copies_when_it_ends_and_not_before(self):
+        self.crash_with_a_folder('cr2')
+        self.node()
+        self.until('n1 cr2 started', count=2)                   # it took the job up again by itself
+        self.assertFalse(os.path.exists(self.results('cr2')))   # nothing is copied while the job is its own
+        self.assertEqual(self.uncopied(), ['cr2'])
+        self.write('end.cr2', '0')
+        self.state('cr2', 'done')
+        self.until_file(os.path.join(self.results('cr2'), 'rows.txt'))
+        self.until_uncopied([])
+
+    def test_a_node_taken_off_the_job_copies_what_it_left_and_a_failed_copy_is_tried_at_the_next_start(self):
+        self.crash_with_a_folder('cr3')
+        self.ok('start', 'cr3', '--node', 'n2')                 # the job goes on without n1
+        self.node(FAKE_AWS_FAIL='s3 sync')
+        end = time.time() + 20
+        while time.time() < end and 'could not copy the results of cr3' not in self.ok('list'):
+            time.sleep(0.2)
+        self.assertIn('could not copy the results of cr3', self.ok('list'))
+        self.assertEqual(self.uncopied(), ['cr3'])              # kept, so the next start tries again
+        self.assertFalse(os.path.exists(self.results('cr3')))
+        for p in self.procs:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+        self.node()
+        self.until_file(os.path.join(self.results('cr3'), 'rows.txt'))
+        self.until_uncopied([])
+
     def test_a_watch_job_ends_with_its_program_and_the_node_stays_up_until_then(self):
         self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
         self.write('src/analysis/test_run_report.py', 'print("REPORT OF THE RUN")\n')
@@ -1696,6 +1766,59 @@ class OneWay(unittest.TestCase):
         for kw in (dict(workers=4), dict(settings={'PISOT_TEST_LEASE_TTL': '60'}), dict(budget_usd=2), dict(copy=True)):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(proof=True, queue=PROOF_Q, **kw))
+
+    def test_the_piece_queue_is_for_a_shared_test_search_and_its_tuning_needs_it(self):
+        on = {'PISOT_TEST_PIECE_QUEUE': 'dynamo'}
+        ok = J.check(job(settings=dict(on, PISOT_TEST_PIECE_QUEUE_LEASE_SEC='120',
+                                       PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT='0')))
+        env = J.job_env({}, 'n1', URI, ok)
+        self.assertEqual([env['PISOT_TEST_PIECE_QUEUE'], env['PISOT_TEST_PIECE_QUEUE_LEASE_SEC']],
+                         ['dynamo', '120'])
+        J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': '0'}))          # explicitly off is fine
+        for why, kw in (
+                ('tuning without the queue', dict(settings={'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120'})),
+                ('tuning with the queue off', dict(settings={'PISOT_TEST_PIECE_QUEUE': '0',
+                                                             'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3'})),
+                ('a job one node does alone', dict(settings=on, shared=False)),
+                ('a proof job', dict(settings=on, proof=True, queue=PROOF_Q)),
+                ('with the piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
+                ('a survivor check', dict(settings=on, survivors='a/s.jsonl', t_min=None, t_max=None))):
+            with self.subTest(why), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))     # the mirror explicitly off
+
+    def test_every_piece_queue_tuning_setting_needs_the_queue_fan_out_included(self):
+        # PISOT_TEST_PIECE_QUEUE_FANOUT came after the rule: a new tuning setting is covered by its name
+        tuning = {'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120', 'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': '3000',
+                  'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': '10', 'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3',
+                  'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': '0', 'PISOT_TEST_PIECE_QUEUE_FANOUT': '4'}
+        self.assertEqual(set(tuning), {n for n in J.SETTINGS if n.startswith('PISOT_TEST_PIECE_QUEUE_')},
+                         'a new tuning setting: add it here')
+        for name, value in tuning.items():
+            for queue in ({}, {'PISOT_TEST_PIECE_QUEUE': '0'}):
+                with self.subTest(name=name, queue=queue), \
+                        self.assertRaisesRegex(J.BadJob, f'{name} only has an effect with'):
+                    J.check(job(settings=dict(queue, **{name: value})))
+            with self.subTest(name=name, queue='on'):
+                J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: value}))
+
+    def test_the_piece_queue_settings_accept_exactly_what_the_worker_accepts(self):
+        # piece_worker.settings(): lease 60..3600, spill 0..350000, share 0..600, depth 0..99, fan-out 0..16
+        for name, good, bad in (
+                ('PISOT_TEST_PIECE_QUEUE_LEASE_SEC', ('60', '300', '999', '1000', '3599', '3600'),
+                 ('59', '3601', '9999', '0', '5')),
+                ('PISOT_TEST_PIECE_QUEUE_SPILL_BYTES', ('0', '3000', '99999', '100000', '349999', '350000'),
+                 ('350001', '999999', '400000')),
+                ('PISOT_TEST_PIECE_QUEUE_SHARE_SEC', ('0', '10', '2.5', '599.999', '600'),
+                 ('601', '999', '600.5')),
+                ('PISOT_TEST_PIECE_QUEUE_FANOUT', ('0', '1', '9', '10', '16'), ('17', '99', '-1')),
+                ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1'))):
+            for v in good:
+                with self.subTest(name=name, good=v):
+                    J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
+            for v in bad:
+                with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
+                    J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
 
     def test_settings_are_a_list_of_known_names(self):
         ttl = J.check(job(settings={'PISOT_TEST_LEASE_TTL': '60'}))

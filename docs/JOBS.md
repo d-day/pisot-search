@@ -123,6 +123,8 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
 * **Nodes that cannot read the journal:** the unit needs `SupplementaryGroups=systemd-journal`, which `bootstrap.sh` installs.\
   A node set up earlier writes `not available` in the file until its unit file is replaced once, as root. Nothing else is held up.
 * **When:** each time the job ends or stops on a node, and before the job is marked done.
+* **After a crash:** a node that lost power or crashed before the job ended copies the folder at its next start, if the job is then done, stopped or no longer its own.\
+  A job still on for that node runs again and copies when it ends.
 * **For which jobs:** certificate checks, rechecks and watches always, because their results are on one machine's disk.\
   Searches and checker runs send theirs only with `--copy-results`.\
   A program job copies its own output, and `results` fetches that.
@@ -640,7 +642,6 @@ Each is its own pull request or its own decision.
    Its cluster file sets `PISOT_JOBS`, the work queue and the status feed, and the job list shows it reporting and taking `certsearch-stage2b-3` (read on 2026-12-25).\
    Whether its S3 credentials work from the node was not tested, so check that one first.
 2. **Move the scripts that need the older ways.**\
-   `cluster/ops/readiness.py` drives `test.sh --shared`.\
    `deploy.sh`, `oci_burst.sh` and `release.sh` use `PISOT_HOLD`.
 3. **Make `test.sh` a short front for `job.py`,** so its commands keep working.
 4. **Remove the rest:** the test settings file, `PISOT_MODE` and `PISOT_HOLD` as things a person sets.\

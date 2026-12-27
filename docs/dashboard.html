@@ -910,6 +910,7 @@
   </footer>
 
 <script src="dashboard_sim.js"></script>
+<script src="dashboard_debug.js"></script>
 <script>
 const DEFAULT_GCP = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_gcs_cent1.json';
 const DEFAULT_AWS_LIST = [
@@ -2803,8 +2804,10 @@ function mergeTestRuns(feeds) {
     if (!m) { m = { id: run.id, feeds: [], rows: new Map(), shas: new Set(), valid: 0,
                    working: false, finishedMs: Infinity, startedMs: Infinity,
                    kind: '', by: '', searcher: '', verifier: '', timer: 0, code: new Set(),
-                   work: '', shared: false, caps: '', stages: null, about: null }; runs.set(run.id, m); }
+                   work: '', shared: false, caps: '', stages: null, about: null, pieces: null }; runs.set(run.id, m); }
     if (run.shared === true) m.shared = true;
+    // Piece counts (docs/PIECE_QUEUE.md): each node reports its own view, the newest one is shown.
+    if (run.pieces && (!m.pieces || run.pieces.ts > m.pieces.ts)) m.pieces = run.pieces;
     m.feeds.push(feed);
     // Who started it, the kind, the timer and the code are facts about the nodes still running the run:
     // a node that has ended (idle, failed, stopped) or whose feed has gone quiet is no longer running it.
@@ -3020,6 +3023,8 @@ function testBoxHtml(run, headHtml, linesHtml) {
     [run.verifier && `verifier from ${run.verifier.replace('.', ' · ')}`],
     [run.timer && `${run.timer} s split timer`],
     [took && (over ? `finished in ${took}` : `running ${took}`)],
+    [run.pieces && !over && `pieces ${stageNum(run.pieces.done)}/${stageNum(run.pieces.total)} done in ${stageNum(run.pieces.cells)} open cell${stageNum(run.pieces.cells) === 1 ? '' : 's'}` +
+      ` · ${stageNum(run.pieces.leased)} leased · ${stageNum(run.pieces.open)} open · ${stageNum(run.pieces.idle_cores)}/${stageNum(run.pieces.cores)} cores idle on ${stageNum(run.pieces.nodes)} node${stageNum(run.pieces.nodes) === 1 ? '' : 's'}`],
     [run.code.size && `code ${[...run.code].join(', ')}`],
     [run.work === 'recheck' && 'exact recheck, Python checker'],
     [run.work === 'recheck' && /^[0-9a-f]{64}$/.test((run.stages || {}).checker_sha256 || '')
@@ -4259,10 +4264,18 @@ function render() {
 // moments; each is shown within ~1s without re-rendering per message.
 const RENDER_GAP_MS = 900;
 let lastRender = 0, renderQueued = false, polling = false;
+// Draw nothing while a poll is in flight and the page has nothing fresh to draw: on the first visit (nothing yet), and
+// when the tab comes back from the background (what it holds is minutes old, and every feed reads as dead). A redraw
+// then flips the layout (the test box and banners vanish, the page shrinks by a screen) and flips it back when the poll
+// lands, which on an iPad moves what you are looking at. The poll's own redraw follows within seconds. HOLD_MAX_MS
+// frees the page again if the network hangs, so it never freezes on a poll that does not return.
+const HOLD_MAX_MS = 8000;
+let drawn = false, resuming = false, pollStartedAt = 0;
+const holdRender = () => polling && (!drawn || resuming) && Date.now() - pollStartedAt < HOLD_MAX_MS;
 function scheduleRender() {
-  if (document.hidden || renderQueued) return;
+  if (document.hidden || renderQueued || holdRender()) return;
   renderQueued = true;
-  setTimeout(() => { renderQueued = false; if (!document.hidden) render(); },
+  setTimeout(() => { renderQueued = false; if (!document.hidden && !holdRender()) render(); },
              Math.max(0, RENDER_GAP_MS - (Date.now() - lastRender)));
 }
 // Simulator: its buttons are always on the page, but its switch starts off (or on, with ?simulate). While the switch
@@ -4301,17 +4314,22 @@ async function uiTick() {
   if (simOn()) return simTick();
   if (!polling && Date.now() - fullAt >= fullPollMs([lastFull.gcp, ...lastFull.aws.map(x => x.data), ...lastFull.ora.map(x => x.data)])) {
     polling = true;              // one poll at a time on a slow network
-    try { await pollFull(); } finally { polling = false; }
+    pollStartedAt = Date.now();
+    try { await pollFull(); } finally { polling = false; drawn = true; resuming = false; }
   }
+  if (holdRender()) return;      // another tick's poll is still running: its redraw comes when it lands
   if (Date.now() - lastRender >= RENDER_GAP_MS) render();
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { fullAt = 0; uiTick(); }
+  if (!document.hidden) { fullAt = 0; resuming = true; uiTick(); }
 });
 
 document.getElementById('pageBuilt').textContent = 'page published ' + new Date(document.lastModified).toLocaleString();
 uiTick();
 setInterval(uiTick, POLL_MS);
+// Layout-jump log (docs/dashboard_debug.js): a small pill at the bottom right. Temporary, on by default so no address
+// has to be typed; its Off button (or ?debug=0) switches it off. It only watches, and the page does not need it.
+if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender });
 </script>
 </body>
 </html>
