@@ -43,6 +43,23 @@ class ReconcileTest(unittest.TestCase):
         new.replace(self.path)
         self.assertEqual(src.read(), {('B',13,1,8)})
 
+    def test_archived_cells_count_as_done(self):
+        # A cell kept as a file under ledger/ has no S3 marker and no main-file row,
+        # yet a node must not redo it.
+        arch = self.base / 'ledger'
+        (arch / 't14').mkdir(parents=True)
+        (arch / 't14' / 'B_14_d1_L5.json.gz').write_bytes(b'x')
+        (arch / 't14' / 'B_14_d1_L5.compact.json').write_text('{}')
+        self.path.write_text(json.dumps(self.row) + '\n')
+        src = reconcile.Results(self.path, str(arch))
+        self.assertEqual(src.read(), {self.key, ('B', 14, 1, 5)})
+        self.assertEqual(src.read(), {('B', 14, 1, 5)})  # main file: only new rows
+        self.assertEqual(reconcile.Results(self.path).read(), {self.key})  # no archive given
+        p = reconcile.Poll(src, None, reconcile.Exclusions(None), MagicMock(), 0)
+        done = set()
+        p.update(done, print)
+        self.assertIn(('B', 14, 1, 5), done)
+
     def test_version_and_rollback(self):
         c = reconcile.Exclusions(self.cfg)
         self.caps(1, [self.key])
@@ -322,6 +339,7 @@ class ReconcileTest(unittest.TestCase):
             (self.base / f'split_{L}.json').write_text(json.dumps(dict(self.row, L=L, nodes_total=L)))
         with patch.object(watch_status, 'RESULTS', self.path), patch.object(
                 watch_status, 'CKPT_DIR', self.base), patch.object(
+                watch_status, 'ARCHIVE_DIR', self.base / 'ledger'), patch.object(
                 watch_status, 'live_caps', reconcile.Exclusions(None)):
             st = watch_status.collect_state()
         self.assertEqual(st['active_nodes'], 6)

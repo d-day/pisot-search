@@ -10,7 +10,7 @@ put them back. Measured in WebKit and Chromium against the live feeds with a slo
     resume:  the page shrank by about a screen and grew back before, no change after
 
 The real docs/dashboard.html script runs in node (analysis/dashboard_page.js, "hold" steps) with the network held or let go:
-  * first visit: no redraw by the first tick, a second tick, or a relay pulse, until the first poll has landed;
+  * first visit: no hold; the page draws on the next tick (a hold here made the site feel slow);
   * back from the background: the same, until that poll has landed;
   * the rest of the time a poll in flight does not stop the page redrawing (ages and pulses keep moving);
   * a poll that never returns frees the page after HOLD_MAX_MS, so the page cannot freeze;
@@ -42,22 +42,19 @@ def redraws(hold):
     return [(h['op'], h['now'] - NOW, h['redrew']) for h in hold]
 
 
-def test_first_visit_waits_for_the_first_poll():
+def test_first_visit_does_not_wait_for_the_first_poll():
     hold = play(
-        {'op': 'visible', 'now': NOW + 100, 'v': True}, {'op': 'net', 'v': True},
+        {'op': 'show', 'now': NOW + 100}, {'op': 'net', 'v': True},
         {'op': 'tick', 'now': NOW + 1000},      # starts the first poll, which is held
-        {'op': 'tick', 'now': NOW + 2000},      # a later tick, poll still in flight
-        {'op': 'pulse', 'now': NOW + 2500},     # a relay pulse asks for a redraw
+        {'op': 'tick', 'now': NOW + 2000},      # a later tick, poll still in flight: draws at once (Drew chose speed)
         {'op': 'release', 'now': NOW + 3000},   # the poll lands
     )
     if hold is None:
         return
     r = {(op, t): d for op, t, d in redraws(hold)}
-    assert r[('tick', 1000)] is False, 'the tick that starts the first poll must not draw an empty page first'
-    assert r[('tick', 2000)] is False, 'a second tick must not draw while the first poll is in flight'
-    assert r[('pulse', 2500)] is False, 'a relay pulse must not draw while the first poll is in flight'
+    assert r[('tick', 2000)] is True, 'the first visit must not hold the page back while the first poll is in flight'
     assert r[('release', 3000)] is True, 'the poll landing must draw'
-    print('[ok] hold: nothing is drawn by ticks or pulses until the first poll has landed, then it is')
+    print('[ok] hold: first visit draws on the next tick, without waiting for the first poll')
 
 
 def test_back_from_the_background_waits_for_a_fresh_poll():
@@ -119,7 +116,7 @@ def test_the_gate_is_in_one_place():
     assert len(uses) == 3, 'holdRender() is read by uiTick (1) and scheduleRender (2) and nowhere else: %d' % len(uses)
     assert len(re.findall(r'^const holdRender = ', html, re.M)) == 1, 'and defined once'
     assert 'resuming = true; uiTick();' in html, 'coming back from the background starts the hold'
-    assert 'drawn = true; resuming = false' in html, 'a finished poll (even a failed one) ends the hold'
+    assert 'polling = false; resuming = false;' in html, 'a finished poll (even a failed one) ends the hold'
     print('[ok] hold: one gate, read by uiTick and scheduleRender; ended by the poll finishing')
 
 
@@ -127,7 +124,7 @@ if __name__ == '__main__':
     if not shutil.which('node'):
         print('test_dashboard_hold: SKIPPED (node is not installed)')
         sys.exit(0)
-    test_first_visit_waits_for_the_first_poll()
+    test_first_visit_does_not_wait_for_the_first_poll()
     test_back_from_the_background_waits_for_a_fresh_poll()
     test_a_poll_in_flight_does_not_stop_the_usual_redraws()
     test_a_hung_poll_does_not_freeze_the_page()

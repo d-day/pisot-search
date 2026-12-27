@@ -254,6 +254,13 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
     res_path = os.path.join(PIPE_DIR, 'q_search_results.jsonl')
     rows = [json.loads(l) for l in open(res_path) if l.strip()]
     done_map = {(r['case'], r['t'], r['delta'], r['L']): r for r in rows}
+    # Cells kept as their own files under ledger/ are part of the ledger: counted from their
+    # summary files, which are small. Their survivors are all at t >= 13, above cert_max_t.
+    sys.path.insert(0, PIPE_DIR)
+    import committed_ledger
+    la = committed_ledger.archive()
+    archived = {(c['case'], c['t'], c['delta'], c['L']): c
+                for c in la.compact_rows(committed_ledger.archive_dir_of(res_path))}
 
     ckpts = {}
     for p in sorted(glob.glob(os.path.join(PIPE_DIR, 'q_search_checkpoint', 'split_*.json'))):
@@ -278,16 +285,18 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
                     d = degree_d(case, t, delta)
                     if L <= l_cap(case, d) and ceiling(case, t, delta, L, trace_k=2) > 0 and d <= 37:
                         expected.append((case, t, delta, L))
-        done_keys = [k for k in expected if k in done_map]
-        prog_keys = [k for k in expected if k not in done_map and k in ckpts]
-        unstarted = [k for k in expected if k not in done_map and k not in ckpts]
+        done_keys = [k for k in expected if k in done_map or k in archived]
+        prog_keys = [k for k in expected if k not in done_map and k not in archived and k in ckpts]
+        unstarted = [k for k in expected if k not in done_map and k not in archived and k not in ckpts]
         coverage_by_t[str(t)] = {
             'degrees': f'{2*t+2}-{2*t+4}',
             'expected_tasks': len(expected),
             'completed_tasks': len(done_keys),
             'in_progress_tasks': len(prog_keys),
             'not_started_tasks': len(unstarted),
-            'amgm_survivors_completed': sum(len(done_map[k].get('survivors', [])) for k in done_keys),
+            'amgm_survivors_completed': sum(
+                len(done_map[k].get('survivors', [])) if k in done_map else archived[k]['n_surv']
+                for k in done_keys),
             'amgm_survivors_in_progress': sum(len(ckpts[k].get('survivors', [])) for k in prog_keys),
         }
 
@@ -359,6 +368,7 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
         'enum_q_c_sha256': sha256_file(os.path.join(PIPE_DIR, 'enum_q.c')),
         'pisot_solver_py_sha256': sha256_file(os.path.join(PIPE_DIR, 'pisot_solver.py')),
         'q_search_results_jsonl_sha256': sha256_file(res_path),
+        'ledger_archive_cells': len(archived),
         'scope': {
             'trace': -2,
             'target_degrees': 'd <= 37 (testing conjecture D(2) = 38)',
@@ -373,7 +383,7 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
             ],
         },
         'summary': {
-            'completed_tasks_total': len(rows),
+            'completed_tasks_total': len(rows) + len(archived),
             'active_checkpoints_total': len(active_summary),
             'active_checkpoint_nodes_total': sum(a['nodes_explored'] for a in active_summary),
             'amgm_survivors_total': len(cert_results),

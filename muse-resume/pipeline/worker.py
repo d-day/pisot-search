@@ -785,7 +785,11 @@ def main():
         kill1 = amgm_filter('B', A1, 15, 1, trace_k=1)
         print('trace -1 d16A control (F0,LB,survivor):', ctrl1, flush=True)
         print('trace -1 d15B check   (F0,LB,survivor):', kill1, flush=True)
-    ledger = Results(results_path)
+    # Trace -2 only: the committed ledger/ folder beside the results file holds
+    # cells too big for the main file; they are done even with no S3 marker.
+    import committed_ledger
+    ledger = Results(results_path, committed_ledger.archive_dir_of(results_path)
+                     if trace_k == 2 else None)
     done = ledger.read()
     caps_mode = 'large' if args.assume_large_L_caps else args.caps_mode
     if trace_k != 2 and caps_mode != 'none':

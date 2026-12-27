@@ -459,14 +459,20 @@ class DynamoPieceQueue:
             'owners': sorted(owners),
         }
 
-    def set_fleet_nodes(self, nodes):
-        """Give this node its share of the table's read and write units: the units this queue
-        may use, divided by the nodes that are alive (at least 1 unit a second each)."""
+    def set_fleet_nodes(self, nodes, local_cores=None, total_cores=None):
+        """Give this node its share of the table's read and write units.
+
+        When local_cores and total_cores are given and positive, weight by core
+        share so a large node is not throttled down to a small node's budget.
+        Otherwise divide evenly across live nodes (at least 1 unit/s each)."""
         self._fleet_nodes = max(1, int(nodes))
         if self.budget is None:
             return None
-        self._fleet_nodes = max(1, int(nodes))
-        share = max(1.0, self.table_units * FLEET_SHARE / self._fleet_nodes)
+        if local_cores is not None and total_cores is not None and local_cores > 0 and total_cores > 0:
+            frac = local_cores / max(local_cores, total_cores)
+        else:
+            frac = 1.0 / self._fleet_nodes
+        share = max(1.0, self.table_units * FLEET_SHARE * frac)
         self.budget.set_rates(share, share)
         return share
 
