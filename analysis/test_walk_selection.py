@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,7 +59,7 @@ class Base(unittest.TestCase):
 
     def forget(self):
         """A process reads the setting once; each test is a new process as far as the module knows."""
-        self.ws._engine = None
+        self.ws._engine = self.ws._identity = None
 
     def select(self, engine):
         self.forget()
@@ -150,6 +151,101 @@ class Selection(Base):
         with self.assertRaises(SystemExit) as e:
             check_run.main(['--test-run', 'r1', '--run-dir', os.path.join(d, 'r1'), '--survivors', 'x'])
         self.assertIn('PISOT_TEST_WALK', str(e.exception))
+
+
+class ExecutingCode(Base):
+    """fast starts only when the code in memory is the reviewed code of the solver's own folder."""
+    START = 'import walk_selection as w; w.start(); print("started")'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tree = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.tree)
+        cls.pipe = os.path.join(cls.tree, 'muse-resume', 'pipeline')
+        cls.astra = os.path.join(cls.tree, 'analysis', 'astra')
+        os.makedirs(cls.pipe)
+        for n in ('pisot_solver.py', 'q_search.py', 'recertify.py', 'walk_selection.py'):
+            shutil.copy(os.path.join(PIPE, n), cls.pipe)
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.astra, ignore_errors=True)
+        os.makedirs(self.astra)
+        for n in ('verify.py', 'verify_fast.py', 'walk_reviewed.json'):
+            shutil.copy(os.path.join(ASTRA, n), self.astra)
+
+    def start(self, engine='fast', code=START, **env):
+        env.setdefault('PYTHONPATH', self.pipe)
+        return run_python(code, PISOT_ASTRA_WALK=engine, PYTHONDONTWRITEBYTECODE='1', **env)
+
+    def refused(self, text, **kw):
+        r = self.start(**kw)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn('started', r.stdout)
+        self.assertIn('ERROR: ', r.stderr)
+        self.assertIn(text, r.stderr)
+
+    def edit(self, name, old, new):
+        p = os.path.join(self.astra, name)
+        with open(p) as f:
+            s = f.read()
+        self.assertIn(old, s)
+        with open(p, 'w', newline='\n') as f:
+            f.write(s.replace(old, new))
+
+    def test_the_reviewed_code_starts_and_says_what_it_is(self):
+        r = self.start()
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1:]), (0, ['started']), r.stderr)
+        self.assertIn('verify.py 3526faee1f1dc4254536f49bb4f3a19ca0f9eb2b', r.stdout)
+        self.assertIn('verify_fast.py f3d723c90b1c5e77b1bb7e5fc6a8c83c7af25896', r.stdout)
+
+    def test_a_changed_walk_is_refused_and_python_does_not_care(self):
+        for name in ('verify.py', 'verify_fast.py'):
+            with self.subTest(name):
+                self.setUp()
+                with open(os.path.join(self.astra, name), 'a') as f:
+                    f.write('# one more line\n')
+                self.refused('math-fable or ASTRA')
+                self.assertEqual(self.start('python').stdout, 'started\n')
+
+    def test_another_verify_module_is_refused(self):
+        decoy = os.path.join(self.tree, 'decoy')
+        os.makedirs(decoy, exist_ok=True)
+        shutil.copy(os.path.join(self.astra, 'verify.py'), decoy)
+        self.refused('different verify.py',
+                     code='import sys; sys.path.insert(0, %r); import verify; ' % decoy + self.START)
+
+    def test_a_failed_import_stops_the_start_not_each_survivor(self):
+        os.remove(os.path.join(self.astra, 'verify_fast.py'))
+        self.refused('verify_fast')
+        code = ('import recertify; recertify._work(("B", 9, 1, 3, %r, 7, 2, 200))' % ROWS[0])
+        r = self.start(code=code)
+        self.assertIn('WalkSelectionError', r.stderr)
+
+    def test_replaced_functions_and_references_are_refused(self):
+        pre = 'import pisot_solver, verify, verify_fast as vf; '
+        for what in ('verify.det = lambda M: 1; ', 'vf._extend = lambda *a: [1]; ', 'vf.det = lambda M: 1; ',
+                     'import types; vf._ref = types.SimpleNamespace(check=verify.check); ',
+                     'pisot_solver._astra_verify = None; ', 'pisot_solver.walk_check = lambda e: verify.check; '):
+            with self.subTest(what):
+                self.refused('', code=pre + what + self.START)
+
+    def test_a_walk_that_is_switched_off_is_refused(self):
+        self.refused('STAGE1_ASTRA', STAGE1_ASTRA='0')
+
+    def test_a_missing_or_broken_list_is_refused(self):
+        self.edit('walk_reviewed.json', '"files"', '"file"')
+        self.refused('cannot be checked')
+
+    def test_a_worker_stops_at_the_start(self):
+        r = run_python('import sys, walk_selection as w, worker\n'
+                       'def no(solver): raise w.WalkSelectionError("not reviewed")\n'
+                       'w.check_code = no\nsys.argv[0] = "worker.py"\nworker.main()',
+                       '--results-file', os.path.join(self.tree, 'x.jsonl'), '--ckpt-dir', os.path.join(self.tree, 'c'),
+                       PYTHONPATH=PIPE, PISOT_ASTRA_WALK='fast')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('ERROR: not reviewed', r.stderr)
+        self.assertNotIn('pending_tasks', r.stdout)
 
 
 class DefaultUnchanged(Base):

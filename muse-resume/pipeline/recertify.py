@@ -100,7 +100,7 @@ def undecided_survivors(results_path, task=None):
 def _work(args):
     case, t, delta, L, Q, max_nodes, trace_k, late_cap = args
     import pisot_solver
-    walk = walk_selection.selected()    # outside the try: never an ERROR record
+    walk = walk_selection.current()    # outside the try: never an ERROR record
     t0 = time.time()
     try:
         res = pisot_solver.certify_Q_simplex(

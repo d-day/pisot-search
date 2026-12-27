@@ -96,6 +96,7 @@ def _pool_init(ckpt_dir, filter_stop=None):
     worker sets it when it drains, and the check saves its place and returns."""
     _child_paths(ckpt_dir)
     q_search.FILTER_STOP = filter_stop
+    walk_selection.current()       # a fast walk that must not run stops the pool here
     # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
     if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGUSR2, signal.SIG_IGN)

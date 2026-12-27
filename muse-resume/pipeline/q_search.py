@@ -325,7 +325,7 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
-                    walk = walk_selection.selected()   # outside the try: never an ERROR row
+                    walk = walk_selection.current()   # outside the try: never an ERROR row
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
@@ -627,7 +627,7 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
-                    walk = walk_selection.selected()   # outside the try: never an ERROR row
+                    walk = walk_selection.current()   # outside the try: never an ERROR row
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
