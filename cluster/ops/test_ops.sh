@@ -71,6 +71,7 @@ STUB
 cat > "$T/bin/ssh" <<STUB
 #!/bin/bash
 cmd="\${@: -1}"; echo "ssh \$*" >> "$LOG"
+[ -f "$T/ssh_down" ] && exit 255   # a guest that does not answer
 # Scripts sent on stdin (test.sh on a cloud node): keep them, answer from files.
 if [ "\$cmd" = "sudo bash -s" ]; then
   in="\$(cat)"; echo "\$in" >> "$T/remote.log"
@@ -666,6 +667,34 @@ check "oci stop of it says why"                                  grep -q 'powere
 rm -f "$T/marker_body" "$T/feed_body"; echo running > "$T/state"; reset
 out="$(ops start.sh t-ocig)"
 check "oci start of a really running node changes nothing"       not_logged 'action'
+
+# --- Oracle: RUNNING, no parked marker, but the node is silent and SSH is dead (guest_silent_off) ---
+rm -f "$T/marker_body"; feed $((NOW-3600)); touch "$T/ssh_down"; echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig --no-wait)"   # --no-wait: the stubbed ssh stays down, so there is no node to wait for
+check "silent: no marker, stale feed, no ssh: stops it first"    logged 'action STOP'
+check "silent: ...then starts it"                                logged 'action START'
+check "silent: ...and says why"                                  grep -q 'has not reported for 60 min and SSH does not answer' <<<"$out"
+check "silent: does not call it already running"                 not grep -q 'already running' <<<"$out"
+check "silent: stops before it starts"                           bash -c "[ \$(grep -n 'action STOP' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n 'action START' '$LOG' | head -1 | cut -d: -f1) ]"
+check "silent: probed ssh more than once before deciding"        bash -c "[ \$(grep -c '^ssh ' '$LOG') -ge 12 ]"
+rm -f "$T/ssh_down"; feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "silent feed but ssh answers: changes nothing"             not_logged 'action'
+check "silent feed but ssh answers: reads already running"       grep -q 'already running' <<<"$out"
+touch "$T/ssh_down"; feed $((NOW-100)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "fresh feed, ssh not answering: changes nothing"           not_logged 'action'
+check "fresh feed: does not even probe ssh"                      not_logged '^ssh '
+rm -f "$T/feed_body"; echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "unreadable feed, ssh dead: changes nothing"               not_logged 'action'
+feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig --dry-run)"
+check "dry run never probes or stops"                            bash -c "! grep -q 'action' '$LOG' && ! grep -q '^ssh ' '$LOG'"
+feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(PISOT_GUEST_SILENT_SEC=7200 ops start.sh t-ocig)"
+check "feed younger than PISOT_GUEST_SILENT_SEC: changes nothing" not_logged 'action'
+rm -f "$T/ssh_down" "$T/feed_body"; echo none > "$T/state"
 echo none > "$T/state"
 { cat "$T/ops/clusters/t-oci.env"; echo OCI_PREEMPTIBLE=1; } > "$T/ops/clusters/t-ocip.env"
 out="$(ops deploy.sh t-ocip --yes --dry-run)"

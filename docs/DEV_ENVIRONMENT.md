@@ -296,6 +296,11 @@ These are problems met when working on the cloud machines.
 - Look for the node's parked marker: `s3://<status bucket>/parked/<node>.json` with `"by":"node"`, and a status feed whose `updated_ts` is not newer.
 - `start.sh <node>` now handles it (stops the instance, then starts it); `stop.sh <node>` ends the billing.
 - A node that is `running` but silent in the job list for over 15 minutes is called out by `job.py fleet` for any provider.
+- **No marker either (seen on `oci-e3-ad2`, 2026-12-27).**\
+  The node had powered off cleanly after its grace period, but `start.sh` still said "already running", because `guest_parked_off` found no `"by":"node"` marker.\
+  `start.sh` now also stops-then-starts when the node's own status feed is over 15 minutes old (`PISOT_GUEST_SILENT_SEC`) and SSH fails 12 probes in a row (`PISOT_SILENT_SSH_TRIES`), in `guest_silent_off` in `cluster/ops/lib.sh`.\
+  An unreadable feed counts as not silent.\
+  It is not yet known why the marker was missing: the write in `park_self` is best effort and leaves no trace when it fails.
 
 ## Node lifecycle traps (from the operations history)
 
