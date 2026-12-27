@@ -369,10 +369,12 @@ Each of these cost a test run or a wrong comparison on 2026-12-27.
 
 - **Two queued jobs split the nodes.**\
   Symptom: two nodes, two queued jobs, and each node runs a different job alone.\
-  Cause: every idle node takes a shared job, but a node that finds nothing left to claim leaves after about 60 s and takes the next job.\
+  Cause: every idle node takes a shared job.\
+  A node that finds nothing left to claim leaves after about 60 s and takes the next job.\
   Do this: queue a comparison run only after the one before it has finished.
 - **`job.py wake N` counts nodes that are busy elsewhere.**\
-  Symptom: you asked for two nodes and only one started, and the plan says "enough nodes (2) are already wanted".\
+  Symptom: you asked for two nodes and only one started.\
+  The plan says "enough nodes (2) are already wanted".\
   Cause: the count includes a node that is running another session's job.\
   Do this: read the plan lines before approving, and pin the job with `--node` when the node set matters.
 - **`--wake auto` starts one node.**\
