@@ -80,6 +80,9 @@ SETTINGS = {
     # Flowline 2/4: decouple enum_q from filter_lines and check Q lines in parallel chunks.
     'PISOT_TEST_DECOUPLE_CHECK': ('[01]', 'search'),
     'PISOT_TEST_CHECK_CHUNK_LINES': ('([1-9][0-9]{0,4}|100000)', 'search'),
+    # Flowline 3/4: biased _split_spec cut point (10..90%, default 50) and geometric initial E2 chunks (0|1).
+    'PISOT_TEST_SPLIT_BIAS_PCT': ('([1-8][0-9]|90)', 'search'),
+    'PISOT_TEST_INIT_E2_GEO': ('[01]', 'search'),
     # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
     # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
     'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
