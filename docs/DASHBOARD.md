@@ -273,6 +273,20 @@ It is temporary: remove it or switch it off once the cause is found.
   The panel is `position: fixed`, so it adds nothing to the page's height.
 * **Code:** `docs/dashboard_debug.js`, loaded by `docs/dashboard.html`, which calls it once behind a `typeof` guard.
 
+## When the page redraws
+
+The page redraws about once a second, and polls the feeds less often.
+A redraw that ran while a poll was still on its way drew what the page had, and the layout jumped.
+
+* **First visit:** the page holds its redraws until the first poll has landed.\
+  Before, three redraws filled the page in steps (`1180`, `1660`, `1957`, `2324` px) and the content moved each time.
+* **Back from the background:** the page holds its redraws until a fresh poll has landed.\
+  Before, it drew the minutes-old feeds first (every feed reads as dead, so the test box and banners vanished and the page shrank by about a screen) and drew them back when the poll landed.
+* **The rest of the time:** a poll in flight changes nothing.\
+  Ages and pulses keep moving as before.
+* **A hung network:** the hold ends after `HOLD_MAX_MS` (8 s), so the page never freezes on a poll that does not return.
+* **Code:** `holdRender()` in `docs/dashboard.html`, read by `uiTick` and `scheduleRender`.
+
 ## Intro page
 
 The intro (`docs/intro.html`) is a seven-step visual tour for someone new to the project.\
@@ -336,6 +350,8 @@ The explorer has no header tab; the heat-map box links to it.
 * **Tutorial button:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
+* **Redraw hold:** `python3 analysis/test_dashboard_hold.py` (also run by `make test-scripts`).\
+  It plays the first visit, a return from the background, a poll in flight mid-visit and a hung poll through the page's own timing code.
 * **Layout-jump log:** `python3 analysis/test_dashboard_debug.py` (also run by `make test-scripts`).\
   It runs the real script against a fake window and checks the labels, the block placement, the reload, the cap and the Off switch.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
