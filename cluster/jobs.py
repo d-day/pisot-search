@@ -52,6 +52,7 @@ RECHECK_RE = re.compile(r'[A-Za-z0-9._-][A-Za-z0-9._/-]{0,300}')     # under $DA
 MAX_WORKERS = 4096
 MAX_ITEM_CONCURRENCY = 64
 MAX_SPLIT_DEPTH = 4
+GENERATED = '@generated'        # PISOT_TEST_ITEMS of a job whose items a script makes (items_gen)
 MAX_BUDGET = 30         # dollars, as for test.sh --budget
 # Work that is no search: the job names a program, a folder or a unit instead of lines.
 NO_SEARCH = ('program', 'certs', 'recheck', 'watch')
@@ -85,6 +86,7 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': ('[0-9]{1,3}(\\.[0-9]{1,3})?', 'search'),
     'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),
@@ -120,6 +122,9 @@ DEFAULTS = {
     # `split_depth` how many times an item may be split into child items by its program (0, the default,
     # means never); `list_results` 's3' sends a result over 50 KB to S3 (otherwise it must fit a table record).
     'items': '', 'lease_s': 900, 'item_concurrency': 1, 'split_depth': 0, 'list_results': '',
+    # `items_gen` is `items` made on every node by a script of the commit (its path and arguments), for a list
+    # that is too big or too changeable to commit: the nodes run it on the same commit and get the same list.
+    'items_gen': [],
     # Rough GB of disk the job adds on a node (its output, checkpoints and scratch files),
     # not counting the system and the code. 0 means nobody said.
     'disk_gb': 0,
@@ -189,8 +194,10 @@ def check(raw):
     work = work_of(job)
     if not isinstance(job['items'], str):
         raise BadJob('items must be text')
+    if not isinstance(job['items_gen'], list):
+        raise BadJob('items_gen must be a list of words')
     if work != 'program':
-        for name in ('code', 'workdir', 'pip', 'items', 'bundle'):
+        for name in ('code', 'workdir', 'pip', 'items', 'items_gen', 'bundle'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
         if job['lease_s'] != DEFAULTS['lease_s']:
@@ -294,7 +301,8 @@ def _check_settings(job, work):
         if name not in SETTINGS:
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')
         pattern, kind = SETTINGS[name]
-        if kind != work:
+        # the survivors' settings are read by the batch program of a survivors job (check_item.py), which is a program job
+        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']):
             raise BadJob(f'{name} has no effect here: it belongs to a job of the kind "{kind}", this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
@@ -358,9 +366,19 @@ def _check_program(job):
         raise BadJob('a program job searches no lines: leave out --t')
     if job['proof']:
         raise BadJob('a program job is never proof work')
-    if job['items']:
-        if not isinstance(job['items'], str) or not PATH_RE.fullmatch(job['items']) or \
-                not job['items'].endswith('.jsonl'):
+    if job['items'] and job['items_gen']:
+        raise BadJob('items or items_gen, not both: the list is a file of the commit, or made by a script of it')
+    if job['items_gen']:
+        gen = job['items_gen']
+        if len(gen) > MAX_ARGS or not all(
+                isinstance(x, str) and 0 < len(x) <= 300 and not any(ord(c) < 32 or ord(c) == 127 for c in x)
+                for x in gen):
+            raise BadJob(f'items_gen must be a list of 1 to {MAX_ARGS} short plain-text words: a script, then its arguments')
+        if not PATH_RE.fullmatch(gen[0]) or not gen[0].endswith('.py'):
+            raise BadJob(f'items_gen {gen[0]!r}: a .py file, as a path in the commit (from the work folder)')
+    if job['items'] or job['items_gen']:
+        if job['items'] and (not isinstance(job['items'], str) or not PATH_RE.fullmatch(job['items'])
+                             or not job['items'].endswith('.jsonl')):
             raise BadJob(f'items {job["items"]!r}: a .jsonl file, as a path in the commit (from the work folder)')
         _int(job, 'lease_s', LEASE_MIN_S, 3600)
         _int(job, 'item_concurrency', 1, MAX_ITEM_CONCURRENCY)
@@ -391,7 +409,7 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
                 'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy')
 
 
@@ -542,12 +560,14 @@ def job_env(env, node, jobs_uri, job):
                    PISOT_TEST_PROGRAM=json.dumps(job['program']), PISOT_TEST_CODE=job['code'],
                    PISOT_TEST_WORKDIR=job['workdir'], PISOT_TEST_PIP=' '.join(job['pip']),
                    PISOT_TEST_UPLOAD=program_output(jobs_uri, job['id']),
-                   PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0')
+                   PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0', **job['settings'])
         if job['bundle']:
             out.update(PISOT_TEST_BUNDLE=program_bundle(jobs_uri, job['id'], job['bundle']),
                        PISOT_TEST_BUNDLE_SHA=job['bundle'])
-        if job['items']:
-            out.update(PISOT_TEST_ITEMS=job['items'], PISOT_TEST_LEASE_S=str(job['lease_s']))
+        if job['items'] or job['items_gen']:
+            out.update(PISOT_TEST_ITEMS=job['items'] or GENERATED, PISOT_TEST_LEASE_S=str(job['lease_s']))
+            if job['items_gen']:
+                out['PISOT_TEST_ITEMS_GEN'] = json.dumps(job['items_gen'])
             if job['item_concurrency'] > 1:
                 out['PISOT_TEST_ITEM_CONCURRENCY'] = str(job['item_concurrency'])
             if job['split_depth']:

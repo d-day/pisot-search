@@ -168,6 +168,115 @@ In short: access denied ends the node's work and is never retried, and a short o
 * **`job.py results`:** copies each node's output folder, including `work_list_summary.json` and `winning_results.jsonl` (the canonical winning attempt per item read from the table when the list settles).
 * **Cost:** time is labelled `test:<id>` in the cost ledger.
 
+## Survivors on many nodes
+
+A checker run (`--survivors`) normally runs on one node.\
+With `--batch N` the survivors of the file are cut into items of `N`, and every node takes items from the shared list.
+
+```
+python3 cluster/ops/job.py start surv-1 --survivors analysis/survivor_budgets/hard_survivors_2026-12-22.jsonl \
+    --batch 25 --code <commit id> --set PISOT_TEST_BB=c --what ... --learn ... --series ...
+```
+
+* **It is an ordinary work-list job:** the program is `muse-resume/pipeline/check_item.py`, and the list is made by `check_item.py make-items` on every node (`--items-from`).\
+  No job kind is new, and nothing is uploaded.
+* **The file must be in the commit** named by `--code`, which must be a full commit id.\
+  Every node cuts the same file the same way; an item records how many survivors the file had and a SHA-256 of them, and a node whose file differs fails the item and checks nothing.\
+  The file must be a plain path of the repository; `--batch` is 1 to 500.
+* **The verifier is the same:** `check_item.py` uses the functions of `check_run.py`, and the settings `PISOT_TEST_BB`, `_BB_THREADS`, `_FIRST_HIT`, `_MAX_NODES`, `_LATE_CAP`, `_WALK_CAP_A` and `_WALK_CAP_B` work as there.\
+  `--t` and `--per-cell` narrow the survivors, as for a checker run.
+* **One item is a batch:** its survivors are checked by a pool of `{workers}` processes, and `{item_out}` gets `survivors.jsonl` (one line per survivor with its answer and stage seconds) and `result.json`.
+* **What the result says:**
+  * `complete` is true only when every survivor of the batch got an answer.\
+    A survivor whose check raised an error has none: the item is not complete and is run again, and after 3 tries it is skipped (status 78).
+  * `empty` and `found` count the settled survivors.\
+    `found` is what to look at first; the first 20 are named in `result.json` and all are in `survivors.jsonl`.
+  * **`open` counts survivors that ran out of budget.**\
+    They are undecided, not ruled out, and an item with `open` above 0 is still `complete`.
+  * `agree` and `disagree` compare with the answer the file already had.
+* **Adding it up:** each node that reaches the end writes `winning_results.jsonl` with one line per item of the whole list, so every such node has the same lines.\
+  Use the file of one node, or drop repeats by `id`; adding the files of all nodes counts each survivor once per node.
+  * The counts (`empty`, `found`, `open`, `errors`, `checked`) are under `result` in each line.
+  * Check that `checked` adds up to the file's survivors.\
+    An item that kept failing is skipped (status 78) and has no line, so a missing item is a batch with no answers; `errors` alone will not show it.
+  * There is no summary tool yet.
+* **Balance:** items are cut by count, and survivors differ a lot in cost.\
+  A few hard survivors in one item can keep one node busy while the others are idle; use a small `--batch` for the hard file.
+* **Size:** a list has at most 2000 items, so `--batch` must be at least the number of survivors divided by 2000.\
+  The file of 1,167 survivors with `--batch 25` makes 47 items.
+* **Not shown:** the dashboard draws the item counts of a program job, not the cells of a checker run.
+* **Nothing about the proof changes:** it is a program job, never proof work.
+
+## Lists made by a script
+
+`--items-from "script.py args"` is the general form: a script of the commit, run on every node, prints the items.
+
+* **Why:** a list that is too big or too changeable to commit can be made from data that is in the commit.
+* **The same list everywhere:** each node runs the script itself, so it must print the same lines every time.\
+  A node whose list differs from the one already in the table is refused (status 2).
+* **The script** is a `.py` file of the commit, started in the work folder with the node's Python; it has 10 minutes and may print up to 16 MB.\
+  The usual limits of a list apply (2000 items, 4096 bytes each).
+* **Instead of `--items`,** not with it.\
+  A job made with it is stored with `items_gen` and sets `PISOT_TEST_ITEMS=@generated` and `PISOT_TEST_ITEMS_GEN` on the node.
+
+## Rechecking on many nodes
+
+A recheck (`--recheck`) checks a folder of saved certificates one group at a time.\
+A group (`t`, case, `L`, mask) is self-contained, so many nodes can share the folder.\
+It takes two ordinary jobs: staging on the node that holds the folder, then a work-list job.
+
+```
+# 1. on the node that holds the folder: group it into the job's output folder (the node uploads it)
+python3 cluster/ops/job.py start stage-1 --node <node> --code <commit id> --workdir muse-resume/pipeline \
+    --disk-gb <folder size plus headroom> \
+    --program 'recheck_item.py stage /var/lib/pisot/data/recheck_inputs/<folder> {out}' --what ... --learn ... --series ...
+
+# 2. when stage-1 is done and its upload is complete: one item per group, on the nodes that can read S3
+python3 cluster/ops/job.py start recheck-1 --code <commit id> --workdir muse-resume/pipeline \
+    --item-concurrency <cores of the smallest node> --disk-gb <room for that many groups> \
+    --program 'recheck_item.py {item} {item_out} {workers}' \
+    --items-from 'recheck_item.py make-items --stage stage-1 --expect-sha256 <64 hex digits>' --what ... --learn ... --series ...
+
+# 3. when recheck-1 is done: add the items up, from the manifest and one node's winning_results.jsonl
+aws s3 cp <stage-1 output folder>/manifest.json ./manifest.json
+python3 muse-resume/pipeline/recheck_item.py summarise --manifest ./manifest.json --results winning_results.jsonl
+```
+
+* **Staging groups the folder once.**\
+  `recheck_item.py stage` groups the files as `recheck.plan` does, and writes `manifest.json` and one folder `groups/gNNNNN/` per group: its files (hard links, so no second copy on the disk), its claims file, and `group.json` with the size and SHA-256 of each file.\
+  Claims without certificate files, a file that belongs to no cell, or a file that changes while it is staged, refuse the staging.
+* **Each item is one group.**\
+  The node fetches the group with `aws s3 cp` from the staging job's output folder, next to its own (`PISOT_TEST_UPLOAD`), trying each file 5 times.\
+  It checks every size and SHA-256, runs `recheck.run` (the function a single-node recheck uses) and removes the files.
+* **The fetched files stay out of the upload.**\
+  They go next to the item file, not into `{item_out}`, which the node copies to S3.
+* **A group whose certificates fail fails its item.**\
+  The item exits with status 3 and keeps its answer in `result.json` and the log (`GROUP FAILED ...`).\
+  The runner retries it, skips it after 3 tries (so a failed group is checked 3 times), and the job ends `INCOMPLETE`.\
+  To find the failed groups, search the job log for `GROUP FAILED`: the summary only lists them as missing.\
+  A work-list job writes `passed` whenever every item settled, so a failed group must not settle: that is the only way the dashboard cannot show `passed` for a failed recheck.
+* **The same list on every node.**\
+  Every node reads the same `manifest.json`, and `--expect-sha256` refuses a folder whose `inputs_sha256` is not the one named.\
+  Use the `inputs_sha256` an earlier single-node recheck of the folder printed: the digest is computed in the same way.
+* **The summary** uses `recheck_run.verdict`, the function a single-node recheck uses.\
+  It passes only if every group has a complete answer that matches the manifest (digest, key, cell).\
+  All the answers must come from one `certify2.py` and one `recheck.py`.\
+  Use one node's `winning_results.jsonl`: every node that finishes writes the whole list.\
+  A group with no answer (a failed or skipped item) is listed as missing, and two different results for one item are listed as `conflicting`.
+* **The nodes must be able to read S3.**\
+  A program does not get the `AWS_*` variables of its node, so only nodes with an instance role can fetch.
+  * An Oracle or GCP node whose key is in its `node.env` fails in `make-items` (after about 200 s of tries) and gives the job up.
+  * Keep such nodes out of the job with `--node`, or wait until it is decided how they get the files.
+* **Not for `--big-results s3`.**\
+  The summary does not follow pointers to results kept in S3, so those groups would count as missing.\
+  The answer keeps only the table lines the window report reads, which keeps it small.
+* **Cost:** the folder is stored once in S3 (under the staging job's `test-runs` folder), and each node downloads the groups it takes.\
+  Between clouds that download is paid by the byte, so ask for a cost estimate before a large folder (36 GB in stage 2).\
+  Staging needs room for the grouped copy if the disk cannot hard-link, which is why the command names `--disk-gb`.
+* **Check the upload** of `stage-1` before step 2: a copy that fails does not fail the job, and the items of a partial copy fail instead.
+* **Not here:** `--certs` (the Rust checker) works on the same staged groups, but its item program is not built yet.\
+  Nothing here counts toward the proof, and the staging job and `recheck-1` are always tests.
+
 ## Splitting an item
 
 This is for an item that turns out to be too big for one run.\

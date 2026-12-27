@@ -700,6 +700,45 @@ class RunList(unittest.TestCase):
             s = json.load(f)
         self.assertEqual((s['status'], s['skipped']), ('incomplete', ['i000', 'i001', 'i002']))
 
+    GEN = ('import sys\n'
+           'n = int(sys.argv[1])\n'
+           'for k in range(n): print(\'{"id": "g%02d", "payload": {"k": %d}}\' % (k, k))\n')
+
+    def generator(self, text=None):
+        with open(os.path.join(self.cwd, 'make_items.py'), 'w') as f:
+            f.write(text or self.GEN)
+
+    def test_a_list_made_by_a_script_of_the_commit_is_run_like_a_list_from_a_file(self):
+        self.generator()
+        rc, out = self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': json.dumps(['make_items.py', '4'])})
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(self.w.items()), ['g00', 'g01', 'g02', 'g03'])
+        self.assertEqual(self.w.counts()['done'], 4)
+
+    def test_every_node_gets_the_same_list_and_a_node_whose_script_gives_another_is_refused(self):
+        self.generator()
+        env = {'PISOT_TEST_ITEMS_GEN': json.dumps(['make_items.py', '3'])}
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env=env)[0], 0)
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env=env)[0], 0)       # a second node: the same list
+        other = {'PISOT_TEST_ITEMS_GEN': json.dumps(['make_items.py', '5'])}
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env=other)[0], 2)
+
+    def test_a_script_that_fails_or_is_missing_or_is_not_a_script_refuses_the_job(self):
+        self.generator('import sys; sys.exit(3)')
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': '["make_items.py"]'})[0], 2)
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': '["nope.py"]'})[0], 2)
+        for bad in ('not json', '[]', '["run.sh"]', '[1]', '{"a": 1}'):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': bad})[0], 2)
+
+    def test_a_script_outside_the_commit_is_refused(self):
+        self.generator()
+        with open(os.path.join(self.d, 'outside.py'), 'w') as f:        # a real file, outside the checked-out commit
+            f.write(self.GEN)
+        link = os.path.join(self.cwd, 'link.py')
+        os.symlink(os.path.join(self.d, 'outside.py'), link)
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': '["link.py", "2"]'})[0], 2)
+
     def test_a_job_with_a_split_depth_splits_through_run_list_and_the_summary_and_the_export_count_the_children(self):
         self.w, self.f, self.clock = make(0, splits=1)
         self.f.attach_clock(self.clock, 0.0)

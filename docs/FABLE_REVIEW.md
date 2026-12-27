@@ -105,7 +105,10 @@ This is the main check that rules out candidates the search could not discard qu
 - **Check:** `python3 analysis/test_v04_bounds.py`.
 - **Note:** originally written by Fable.\
   A second reviewer from another model would add independence.
-- **Status:** not reviewed.
+- **Status:** reviewed 2026-12-26 by Fable (same model as the author, not independent), no gap found in the mathematics: [reviews/A6_A9_same_model_review.md](reviews/A6_A9_same_model_review.md).\
+  The Toeplitz infeasibility test (`om < -1e-9L`) has no proved rounding bound; its measured margin is about 17 times at t = 14 and 10 times at t = 15.\
+  The `vb_whole_lb` premise belongs to item 14 and was not checked.\
+  A reviewer from another model is still wanted.
 
 ### 7. MUSE Φ₃ forced Q(1) = 0 — commit `fdc0649` (no PR)
 
@@ -139,14 +142,18 @@ This is the main check that rules out candidates the search could not discard qu
 
 ### 9. Direct test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
 
-- **Claim:** when the walk of item 2 runs to full depth, the polynomials it leaves are the only ones in the simplex that can be Pisot, and each is decided by an exact Schur–Cohn count of its roots outside the unit circle.
+- **Claim:** when the walk of item 2 runs to full depth, the polynomials it leaves are the only ones in the simplex that can be Pisot, and each is decided by a Schur–Cohn count of its roots outside the unit circle.\
+  The count is exact integer arithmetic; when it ties (a root on the unit circle), the candidate is decided by a 60-digit numerical root test instead.
 - **Used:** method `astra_candidates` in `muse-resume/pipeline/pisot_solver.py`, on by default since PR #103.\
   It settles the survivors that block certifying t=12 and t=13.
 - **Read:** [docs/SURVIVOR_BUDGETS.md](SURVIVOR_BUDGETS.md) §5 and `decide_astra_candidates` in `pisot_solver.py`.
 - **Check:** `python3 analysis/test_recertify.py`; cross-check data in `analysis/survivor_budgets/`.
 - **Note:** written by Fable.\
   Needs a reviewer from another model.
-- **Status:** not reviewed.
+- **Status:** reviewed 2026-12-26 by Fable (same model as the author, not independent), no gap found, conditional on item 2: [reviews/A6_A9_same_model_review.md](reviews/A6_A9_same_model_review.md).\
+  The completeness flag, coefficient order and Schur–Cohn count are correct and exact.\
+  A tie in the count is decided by the numerical root test, which the earlier wording did not say; no tie occurred in 626 candidates rerun.\
+  A reviewer from another model is still wanted.
 
 ### 10. Older claimed L caps, the only caps for t ≤ 11 — `CLAIMED` in `worker.py` (initial commit, no PR)
 
@@ -243,10 +250,17 @@ This is the main check that rules out candidates the search could not discard qu
 
 ### 14. Base derivative chain and v0.2/v0.3 exact prunes — commits `72b0c07`, `6cda40a`, `c0ec25f`
 
-- **Claim:** the derivative-chain enumeration, exact `__int128` `y`/`w`/`u` bounds, Schur–Hermite and Schur `[0, 4]` discriminant caps, `F0`-coupled `Q(0)`/`Q(4)` integer floors, and v0.6.2 lifted pre-loop bounds never drop a valid `Q`.
+- **Claim:** the derivative-chain enumeration, exact `__int128` `y`/`w`/`u` bounds, Schur–Hermite and Schur `[0, 4]` discriminant caps, `F0`-coupled `Q(0)`/`Q(4)` integer floors, and v0.6.2 lifted pre-loop bounds never drop a valid `Q`.\
+  The exact `__int128` part is the `w` and `u` integers and the `Q(0)`/`Q(4)` floors; the `y` bound and the root, interval and sign tests are in double precision.
 - **Used:** every mode in `muse-resume/pipeline/enum_q.c` (`rec()`, `mode_whole_lb()`, `cur_q0_floor`, `cur_q4_floor`).
 - **Open:** root finding and sign checks in `rec()` use double precision with fixed guards (`rr[i]-rr[i-1] < 1e-8`, `rr[n-1] >= 4 - 1e-10`, leaf `|hv[i]+c| <= 1e-13`, `ceil(high*L - 1e-7)`), which are not proved.
-- **Status:** not reviewed (added 2026-12-26 during the comprehensive cuts audit).
+- **Author:** MUSE base chain; v0.1 to v0.3 prunes from the original session `05b6c72d` (model not named); v0.6.2 lifted bounds MUSE design with Gemini C integration. Not Fable.
+- **Status:** reviewed 2026-12-26 by Fable (not the author), no gap found in the mathematics: [reviews/A14_derivative_chain_prunes_review.md](reviews/A14_derivative_chain_prunes_review.md).\
+  The chain, the exact `w` and `u` integers, the Newton-type guards, both Schur caps, the `F0` floors and the lifted bounds are proved by hand.\
+  **Open:** the double-precision sign, interval and root guards are measured, not proved.\
+  Their error reaches `2.3e-5` at t = 14 and `3.0e-4` at t = 15, against a `1e-7` allowance, and grows 6 to 10 times per t.\
+  No real polynomial was lost in 1,424 tested (t = 11 to 17, trace ≥ 0, `L ≤ 4`).\
+  A second reviewer is wanted.
 
 ### 15. Leaf factored AM–GM test — `PR` [#1](https://github.com/d-day/pisot-search/pull/1), commit `743bec8`
 
@@ -366,3 +380,6 @@ This records each review and what it found.
 | 2026-12-25 | `A.11` ASTRA endpoint-first integer cut | Fable | No gap found in the argument or the C code.<br>Floating-point margins measured, not proved; on/off outputs identical on `27` cells.<br>Second reviewer still wanted | [reviews/A11_endpoint_first.md](reviews/A11_endpoint_first.md) |
 | 2026-12-26 | `A.13` root-coordinate caps | ASTRA | No gap found; 140 certificates and 27,384 combinations replayed independently.<br>Doc corrections and checker hardening recommended | [reviews/A13_root_caps.md](reviews/A13_root_caps.md) |
 | 2026-12-26 | `C.1` degree-9 conditions | Fable | No gap in the five conditions; Consequence and counts reworded.<br>Same family as author; other-model review still wanted | [reviews/C1_degree9_conditions_review.md](reviews/C1_degree9_conditions_review.md) |
+| 2026-12-26 | `A.14` Base derivative chain and v0.2/v0.3 prunes | Fable (not the author) | No gap found in the mathematics.<br>Double-precision root and sign guards measured, not proved: error `3.0e-4` at `t = 15`, growing 6 to 10 times per `t`; 0 of 1,424 real polynomials lost.<br>Second reviewer still wanted | [reviews/A14_derivative_chain_prunes_review.md](reviews/A14_derivative_chain_prunes_review.md) |
+| 2026-12-26 | `A.6` Energy-LP, Toeplitz, tail penalty | Fable (same model as author) | No gap found in the mathematics.<br>Toeplitz infeasibility test: margin measured only, about 10 times at `t = 15`.<br>`vb_whole_lb` premise not checked.<br>Second reviewer still wanted | [reviews/A6_A9_same_model_review.md](reviews/A6_A9_same_model_review.md) |
+| 2026-12-26 | `A.9` Direct test of ASTRA's leftover polynomials | Fable (same model as author) | No gap found, given item 2.<br>Ties in the count fall to the numerical root test; 0 ties in `626` candidates rerun.<br>Second reviewer still wanted | [reviews/A6_A9_same_model_review.md](reviews/A6_A9_same_model_review.md) |

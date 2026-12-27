@@ -13,7 +13,9 @@ job, through the environment:
   PISOT_TEST_BUNDLE    s3://... of the job's private input, a tar.gz named <sha256>.tgz ('' for none)
   PISOT_TEST_BUNDLE_SHA  the SHA-256 the bytes must have
   PISOT_TEST_UPLOAD    s3://... where the output folder is copied ('' for nowhere)
-  PISOT_TEST_ITEMS     a work-list job: the items file (JSON lines) in the work folder of the commit
+  PISOT_TEST_ITEMS     a work-list job: the items file (JSON lines) in the work folder of the commit,
+                       or "@generated" when a script of the commit makes the items (PISOT_TEST_ITEMS_GEN)
+  PISOT_TEST_ITEMS_GEN JSON list: that script of the commit and its arguments; every node runs it
   PISOT_TEST_LEASE_S   a work-list job: seconds a node may hold an item without renewing it
 
 In the arguments, {out} is the job's output folder, {workers} the number of cores to use,
@@ -164,6 +166,11 @@ def install(pip, dest, python=sys.executable):
         raise Failed(f'pip could not install {want}: {(p.stderr or p.stdout).strip()[-400:]}')
     with open(mark, 'w') as f:
         f.write(want + '\n')
+
+
+GENERATED = '@generated'        # PISOT_TEST_ITEMS when a script makes the items (cluster/jobs.py)
+GENERATE_TIMEOUT_S = 600
+GENERATE_MAX_BYTES = 16 * 1024 * 1024
 
 
 def scan_bundle(t):
@@ -638,7 +645,9 @@ class Run:
         node = self.env.get('PISOT_NODE_NAME', '') or 'node'
         path = os.path.join(cwd, items_rel)
         try:
-            if not (os.path.isfile(path) and inside(code, path)):
+            if items_rel == GENERATED:
+                path = self.generate_items(WLR, cwd, code, run_dir, sha)
+            elif not (os.path.isfile(path) and inside(code, path)):
                 raise WLR.Refused(f'commit {sha[:12]} has no items file {os.path.join(info.get("workdir", ""), items_rel)}')
             items = WLR.parse_items(path)
             splits, big_results = self.split_settings()
@@ -808,6 +817,36 @@ class Run:
                     target.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     pass
+
+    def generate_items(self, WLR, cwd, code, run_dir, sha):
+        """The items file of a job whose list a script of the commit makes (PISOT_TEST_ITEMS_GEN: the script,
+        then its arguments).  Every node runs the same script on the same commit, so every node writes the same
+        list; add_items refuses a node whose list differs.  Returns the path of the file it wrote."""
+        try:
+            gen = json.loads(self.env.get('PISOT_TEST_ITEMS_GEN') or '[]')
+        except ValueError:
+            raise WLR.Refused('PISOT_TEST_ITEMS_GEN is not JSON')
+        if not (isinstance(gen, list) and gen and all(isinstance(x, str) for x in gen) and gen[0].endswith('.py')):
+            raise WLR.Refused('PISOT_TEST_ITEMS_GEN must be a list: a .py script of the commit, then its arguments')
+        script = os.path.join(cwd, gen[0])
+        if not (os.path.isfile(script) and inside(code, script)):
+            raise WLR.Refused(f'commit {sha[:12]} has no script {gen[0]} to make the items')
+        try:
+            p = subprocess.run([sys.executable, script, *gen[1:]], cwd=cwd, stdin=subprocess.DEVNULL,
+                               env=program_env(self.env, {'PISOT_CODE': code}), capture_output=True, text=True,
+                               timeout=GENERATE_TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            raise WLR.Failed(f'the script that makes the items did not end in {GENERATE_TIMEOUT_S} s')
+        if p.returncode != 0:
+            raise WLR.Refused(f'the script that makes the items ended with status {p.returncode}: '
+                              + WLR.clean((p.stderr or p.stdout).strip()[-300:]))
+        if len(p.stdout) > GENERATE_MAX_BYTES:
+            raise WLR.Refused(f'the script that makes the items printed {len(p.stdout)} bytes (limit {GENERATE_MAX_BYTES})')
+        path = os.path.join(run_dir, 'items.generated.jsonl')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(p.stdout)
+        log(f'items made by {gen[0]}: {p.stdout.count(chr(10))} lines')
+        return path
 
     def write_winning_results(self, work, item_ids, path):
         """Export one canonical winning result per item from the table into S3 output, so

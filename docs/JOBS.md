@@ -32,6 +32,11 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   * the orchestrator's public HTTPS `status_fleet.json` (fresh within `5 min`, `~0.7 s`, no cluster files or credentials); skipped with `--live`;
   * the real cluster files: `PISOT_CLUSTERS_DIR`, then `cluster/ops/clusters/` beside the checkout, then `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main` (live cloud state, cores, price, budget);
   * the orchestrator's `status_orchestrator.json` fallback (state, spend, parked reason; cores and `$/hr` from `docs/fleet.json`).
+* **`fleet` says where its list came from.**\
+  The first line is `== Fleet (source: ...; checked N s ago)`; with `--json` that line goes to stderr, so stdout stays JSON.
+* **Both warn when the checkout is behind `origin/main`:** `WARNING: this checkout is N commits behind origin/main`.\
+  A checkout that is behind can lack a rule in `AGENTS.md` or a command; when you see the warning, run `git fetch` and read `git show origin/main:AGENTS.md`.\
+  The tool fetches `origin main` itself at most once an hour and never fails on it; `PISOT_NO_BEHIND_CHECK=1` turns the check off.
 * **`status` exits `0`** when both fleet and jobs are read, **`2`** when only one is available, and **`1`** when neither is. `local-pc` is not in the orchestrator feed; check it locally.
 * **A job is a test unless you say `--proof`.**\
   A proof job also has to name its queue.
@@ -69,7 +74,8 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   (`docs/TEST_RUNS.md`).
 * **Trying a cut** on the reference cells has its own command: `docs/EVALUATE.md`.
 * **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.\
-  Without `--t` it takes every line in the file.
+  Without `--t` it takes every line in the file.\
+  With `--batch N` and `--code <commit id>` many nodes check the file together, `N` survivors to an item (`docs/WORK_LIST_JOBS.md`, "Survivors on many nodes").
 * **`--certs`, `--recheck` and `--watch-unit`** check certificates or watch a running program (see "Certificates and watches").
 * **`--budget 2`** stops a node's work on the job once that node has spent 2 dollars on it (see "Budget of a job").
 * **`--workers 16`** uses 16 cores in place of the node's own number, in test jobs only.
@@ -173,6 +179,7 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_PIECE_QUEUE_SHARE_SEC` | searches | seconds a piece must have run before it can be split for an idle core, 0 to 600 |
 | `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | searches | how deep pieces split, 0 to 99 |
 | `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | searches | `1`: split a new cell before searching it; `0`: off |
+| `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | after a piece stops early, halve its range children this many times in all, 0 to 16; `0`: off (default) |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
 | `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |
