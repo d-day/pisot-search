@@ -103,6 +103,10 @@ def check_row(r):
             if not isinstance(w, dict) or w.get('engine') != 'fast' or not w.get('source') \
                     or not all(type(w.get(k)) is int for k in ('calls', 'fallbacks')):
                 bad('astra_walk does not say which walk ran, its source, calls and fallbacks')
+            elif status == 'EMPTY' and w.get('unresolved'):
+                bad('EMPTY although the direct test of a polynomial is unresolved')
+        if status == 'EMPTY' and s.get('lll_method') == 'astra_unresolved':
+            bad('EMPTY with the method astra_unresolved, which means undecided')
         if status not in ('EMPTY', 'FOUND'):
             undecided += 1
         key = tuple(Q)

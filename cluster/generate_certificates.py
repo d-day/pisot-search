@@ -104,6 +104,9 @@ def _run_tr1_task(task):
 
 
 def _certify_one_survivor(item):
+    if item.get('unresolved'):      # a new check must not clear it (docs/ASTRA_WALK_FAST.md)
+        raise RuntimeError(f"{item['case']}{item['t']} d{item['delta']} L{item['L']} Q={item['Q']} has an "
+                           'unresolved direct test on record: settle it by hand before making a certificate')
     res = pisot_solver.certify_Q_simplex(
         item['case'], item['delta'], item['Q'], trace_k=item['trace_k']
     )
@@ -310,6 +313,7 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
                     'case': r['case'], 't': r['t'], 'delta': r['delta'],
                     'L': r['L'], 'd': degree_d(r['case'], r['t'], r['delta']),
                     'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
+                    'unresolved': s.get('lll_method') == 'astra_unresolved',
                 })
     for k, ck in sorted(ckpts.items()):
         if k[1] > cert_max_t:
@@ -320,6 +324,7 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
                 'case': k[0], 't': k[1], 'delta': k[2],
                 'L': k[3], 'd': degree_d(k[0], k[1], k[2]),
                 'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
+                'unresolved': s.get('lll_method') == 'astra_unresolved',
             })
 
     print(f'[trace -2] {len(precached_results)} pre-certified EMPTY + {len(amgm_items)} to certify via pisot_solver on {workers} workers...', flush=True)

@@ -343,13 +343,20 @@ def recert_resolved(paths=None):
                         r = json.loads(line)
                     except ValueError:
                         continue
+                    if r.get('method') == 'astra_unresolved' and r.get('key'):
+                        if found.get(r['key']) != 'FOUND':      # no EMPTY settles it (docs/ASTRA_WALK_FAST.md)
+                            found[r['key']] = 'UNRESOLVED'
+                    if r.get('status') == 'EMPTY' and found.get(r.get('key')) == 'UNRESOLVED':
+                        continue
                     if r.get('status') in ('EMPTY', 'FOUND') and r.get('key'):
                         if found.get(r['key']) != 'FOUND':
                             found[r['key']] = r['status']
             cached = _recert_cache[path] = (sig, found)
         for k, v in cached[1].items():
-            if out.get(k) != 'FOUND':
+            if out.get(k) != 'FOUND' and not (v == 'EMPTY' and out.get(k) == 'UNRESOLVED'):
                 out[k] = v
+    if 'UNRESOLVED' in out.values():
+        out = {k: v for k, v in out.items() if v != 'UNRESOLVED'}
     return out
 
 

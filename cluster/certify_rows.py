@@ -10,6 +10,8 @@ A row t is CERTIFIED when all four hold:
      by an EMPTY record in the committed recheck evidence
      (certificates/recert_results.jsonl, written by recertify.py);
   4. no survivor anywhere in row t is FOUND (that would be a valid Pisot).
+A survivor with an unresolved direct test on record (method astra_unresolved, only written
+with the fast Astra walk: docs/ASTRA_WALK_FAST.md) is undecided, whatever other records say EMPTY.
 
 The universe is the one the workers and dashboard use (watch_status
 ._expected_keys): d <= 37, 2 <= L <= 60, positive ceiling, L at most the
@@ -40,6 +42,7 @@ LEDGER = os.path.join(PIPE, 'q_search_results.jsonl')
 RECERT = os.path.join(REPO, 'certificates', 'recert_results.jsonl')
 OUT = os.path.join(REPO, 'docs', 'certified_rows.json')
 T_RANGE = range(2, 18)
+UNRESOLVED = 'astra_unresolved'     # pisot_solver.ASTRA_UNRESOLVED
 
 SCOPE = ('trace -2, units (|c0| = 1), d <= 37, caps_mode=certified '
          '(claimed L-cap table + ASTRA exclusions + root-bound exclusions at '
@@ -86,16 +89,18 @@ def _jsonl(path):
 
 
 def load_recert(rows):
-    """surv_key -> 'EMPTY' | 'FOUND' from recheck records (others ignored)."""
+    """surv_key -> 'EMPTY' | 'FOUND' | 'UNRESOLVED' from recheck records (others ignored)."""
     out = {}
     for r in rows:
         st = r.get('status')
-        if st not in ('EMPTY', 'FOUND'):
+        if st != 'FOUND' and r.get('method') == UNRESOLVED:
+            st = 'UNRESOLVED'
+        if st not in ('EMPTY', 'FOUND', 'UNRESOLVED'):
             continue
         k = surv_key(r['case'], r['t'], r['delta'], r['L'], r['Q'])
         if r.get('key') not in (None, k):
             raise SystemExit(f'recheck record key does not match its Q: {r.get("key")}')
-        out[k] = 'FOUND' if 'FOUND' in (st, out.get(k)) else 'EMPTY'
+        out[k] = next(s for s in ('FOUND', 'UNRESOLVED', 'EMPTY') if s in (st, out.get(k)))
     return out
 
 
@@ -120,6 +125,8 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                 for s in r.get('survivors') or []:
                     q = tuple(int(c) for c in s['Q'])
                     status.setdefault(q, set()).add(s.get('lll_status') or 'MISSING')
+                    if s.get('lll_method') == UNRESOLVED:
+                        status[q].add('UNRESOLVED')
                     qs.append(q)
                 shapes.add((r.get('Q_count'), tuple(sorted(qs))))
             if key in expected and len(shapes) > 1:
@@ -131,9 +138,10 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                     continue
                 if key not in expected:
                     continue  # outside the universe: only FOUND matters
-                if 'EMPTY' in sts:
+                unresolved = 'UNRESOLVED' in sts or rc == 'UNRESOLVED'
+                if 'EMPTY' in sts and not unresolved:
                     empty_inline += 1
-                elif rc == 'EMPTY':
+                elif rc == 'EMPTY' and not unresolved:
                     empty_recert += 1
                 else:
                     undecided += 1

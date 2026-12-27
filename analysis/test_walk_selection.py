@@ -350,6 +350,189 @@ class Provenance(Base):
         self.assertEqual((r['status'], r['astra_walk']['engine'], r['astra_walk']['source']), ('EMPTY', 'fast', SOURCE))
 
 
+# P_1's Q: trace -1, degree 16. The walk leaves one polynomial, and it IS Pisot (exactly one root outside).
+Q_PISOT = [1, -9, 30, -46, 33, -10, 1]
+
+
+class Unresolved(Base):
+    """fast: when the walk finished but the direct test of what it left did not, nothing counts as EMPTY.
+
+    No real survivor is known to do this, so the numerical test and LLL are replaced by injected answers."""
+    LLL_EMPTY = {'status': 'EMPTY', 'method': 'lll', 'bb_nodes': 9, 'pisot_solutions': [], 'search_complete': True}
+
+    def certify(self, engine='fast', numeric=(False, True, 1.5, 1.2), lll=None, **kw):
+        """certify_Q_simplex on Q_PISOT with an injected root test and LLL answer: (result, provenance)."""
+        def root_test(P):
+            if isinstance(numeric, Exception):
+                raise numeric
+            return numeric
+        record = {}
+        kw = {'trace_k': 1, 'max_nodes': 9, **kw}
+        with mock.patch.object(pisot_solver, '_mp_pisot', root_test), \
+                mock.patch.object(pisot_solver, '_lll_certify', lambda *a, **k: dict(lll or self.LLL_EMPTY)):
+            args = {} if engine == 'python' else {'walk_record': record}
+            return pisot_solver.certify_Q_simplex('A', 1, Q_PISOT, walk_engine=engine, **args, **kw), record
+
+    def assertHeld(self, res, record, was='EMPTY'):
+        self.assertEqual((res['status'], res['method']), ('BUDGET_EXCEEDED', self.ws.UNRESOLVED))
+        self.assertEqual((record['method'], record['withheld']['status']), (self.ws.UNRESOLVED, was))
+        self.assertTrue(record['unresolved'])
+
+    def test_the_two_names_agree(self):
+        import certify_rows
+        self.assertEqual({pisot_solver.ASTRA_UNRESOLVED, certify_rows.UNRESOLVED}, {self.ws.UNRESOLVED})
+
+    def test_one_exact_root_outside_and_a_numerical_no_is_not_erased_by_lll(self):
+        # Without a record too: the rule belongs to the engine, not to who asks for provenance.
+        with mock.patch.object(pisot_solver, '_mp_pisot', lambda P: (False, True, 1.5, 1.2)), \
+                mock.patch.object(pisot_solver, '_lll_certify', lambda *a, **k: dict(self.LLL_EMPTY)):
+            r = pisot_solver.certify_Q_simplex('A', 1, Q_PISOT, trace_k=1, walk_engine='fast')
+        self.assertEqual(r['status'], 'BUDGET_EXCEEDED')
+        res, record = self.certify()
+        self.assertHeld(res, record)
+        u = record['unresolved'][0]
+        self.assertEqual((u['roots_outside'], u['numeric_pisot'], u['numeric_clear'], len(u['P_desc'])), (1, False, True, 17))
+
+    def test_the_reference_walk_is_unchanged(self):
+        """The same path in python mode still ends as LLL's EMPTY: this change does not touch the default."""
+        res, _ = self.certify('python')
+        self.assertEqual({k: v for k, v in res.items() if k != 'elapsed'}, self.LLL_EMPTY)
+
+    def test_every_way_the_direct_test_can_fail(self):
+        self.assertHeld(*self.certify(numeric=(True, False, 1.5, 1.0)))         # a root too close to the circle
+        res, record = self.certify(numeric=ValueError('no convergence'))
+        self.assertHeld(res, record)
+        self.assertIn('no convergence', record['unresolved'][0]['error'])
+        with mock.patch.object(pisot_solver, 'roots_outside_unit_circle', lambda P: None):
+            self.assertHeld(*self.certify(numeric=(False, False, 1.5, 1.0)))    # no exact count, unclear roots
+
+        def broken(P):
+            raise RuntimeError('broken count')
+        with mock.patch.object(pisot_solver, 'roots_outside_unit_circle', broken):
+            res, record = self.certify()
+        self.assertHeld(res, record)
+        self.assertIn('broken count', record['errors'][0]['error'])
+
+    def test_the_late_walk_too(self):
+        out = dict(self.LLL_EMPTY, status='BUDGET_EXCEEDED', search_complete=False)
+        res, record = self.certify(lll=out, astra_cap=2, astra_late_cap=20000)
+        self.assertHeld(res, record, was='BUDGET_EXCEEDED')
+        self.assertEqual((record['calls'], record['unresolved'][0]['cap']), (2, 20000))
+
+    def test_found_stands_and_a_settled_test_is_not_held(self):
+        found = dict(self.LLL_EMPTY, status='FOUND', pisot_solutions=[{'P_desc': [1]}])
+        res, record = self.certify(lll=found)
+        self.assertEqual((res['status'], res['method']), ('FOUND', 'lll'))
+        self.assertTrue(record['unresolved'])
+        res, record = self.certify(numeric=(True, True, 2.01, 0.9))
+        self.assertEqual((res['status'], res['method']), ('FOUND', 'astra_candidates'))
+        self.assertNotIn('unresolved', record)
+
+    def test_a_failed_walk_is_never_an_astra_exclusion(self):
+        import verify_fast
+
+        def boom(*a):
+            raise AssertionError('half')
+        with mock.patch.object(verify_fast, '_walk', boom):
+            res, record = self.certify()
+        self.assertEqual((res['status'], res['method'], record['method']), ('EMPTY', 'lll', 'lll'))
+        self.assertEqual(record['errors'][0]['error'], 'AssertionError: half')
+
+    def row(self, **lll):
+        """The inline ledger row of a survivor whose direct test is unresolved."""
+        self.select('fast')
+        rec = self.ws.new_record(self.ws.current())
+        rec.update(method=None, calls=1, fallbacks=0, unresolved=[{'cap': 2000, 'roots_outside': 1}])
+        row = {'Q': Q_CAND, 'lll_status': 'ERROR'}
+        self.ws.store(row, rec, ValueError('LLL broke'))
+        return {**row, **lll}
+
+    def test_an_error_after_it_keeps_the_flag(self):
+        row = self.row()
+        self.assertEqual((row['lll_method'], row['astra_walk']['method']), (self.ws.UNRESOLVED,) * 2)
+
+    def recheck(self, row, before=(), engine='python'):
+        """recertify.main on a ledger with that row; Q_CAND's real recheck is EMPTY. Returns the new records."""
+        self.select(engine)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        res, out = os.path.join(d, 'r.jsonl'), os.path.join(d, 'recert_results.jsonl')
+        with open(res, 'w') as f:
+            f.write(json.dumps({'case': 'A', 't': 12, 'delta': 1, 'L': 2, 'survivors': [row]}) + '\n')
+        with open(out, 'w') as f:
+            f.writelines(json.dumps(r) + '\n' for r in before)
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = recertify.main(['--results', res, '--procs', '1', '--budgets', '1', '--no-nice'])
+        with open(out) as f:
+            return rc, [json.loads(x) for x in f][len(before):], out
+
+    def test_a_later_recheck_with_either_walk_does_not_clear_it(self):
+        for engine in ('python', 'fast'):
+            with self.subTest(engine):
+                rc, (r,), out = self.recheck(self.row(), engine=engine)
+                self.assertEqual((rc, r['status'], r['method']), (1, 'BUDGET_EXCEEDED', self.ws.UNRESOLVED))
+                self.assertEqual(r['withheld'], {'status': 'EMPTY', 'method': 'astra_candidates'})
+                import watch_status
+                self.assertEqual(watch_status.recert_resolved([out]), {})
+
+    def test_a_flag_in_earlier_recheck_evidence_holds_too(self):
+        key = recertify.surv_key('A', 12, 1, 2, Q_CAND)
+        plain = {'Q': Q_CAND, 'lll_status': 'BUDGET_EXCEEDED', 'lll_method': 'lll'}
+        flag = {'key': key, 'status': 'BUDGET_EXCEEDED', 'method': self.ws.UNRESOLVED, 'max_nodes': 0, 'solver': 2}
+        empty = {'key': key, 'status': 'EMPTY', 'method': 'lll', 'max_nodes': 0, 'solver': 2}
+        for before in ([flag], [flag, empty], [empty, flag]):
+            rc, new, out = self.recheck(plain, before)
+            self.assertEqual((rc, [r['status'] for r in new]), (1, ['BUDGET_EXCEEDED']))
+        rc, new, _ = self.recheck(plain)
+        self.assertEqual((rc, [r['status'] for r in new]), (0, ['EMPTY']))      # no flag: as always
+
+    def test_recheck_readers(self):
+        import certify_rows
+        import watch_status
+        cell = dict(case='A', t=12, delta=1, L=2, Q=Q_CAND, key=recertify.surv_key('A', 12, 1, 2, Q_CAND))
+        flag = dict(cell, status='BUDGET_EXCEEDED', method=self.ws.UNRESOLVED)
+        empty, found = dict(cell, status='EMPTY', method='lll'), dict(cell, status='FOUND', method='lll')
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for n, (rows, want) in enumerate((([empty], 'EMPTY'), ([flag, empty], None), ([empty, flag], None),
+                                          ([flag, found, empty], 'FOUND'), ([found, flag], 'FOUND'))):
+            paths = [os.path.join(d, f'{n}-{i}.jsonl') for i in range(len(rows) + 1)]
+            for p, some in zip(paths, [rows] + [[r] for r in rows]):
+                with open(p, 'w') as f:
+                    f.writelines(json.dumps(r) + '\n' for r in some)
+            for files in (paths[:1], paths[1:]):        # in one file, or one file each
+                self.assertEqual(watch_status.recert_resolved(files), {cell['key']: want} if want else {}, rows)
+            self.assertEqual(certify_rows.load_recert(rows), {cell['key']: want or 'UNRESOLVED'})
+
+    def test_a_row_is_not_certified_over_it(self):
+        import certify_rows
+        import watch_status
+        key = ('A', 12, 1, 2)
+
+        def certify(statuses, recert=()):
+            """Is t=12 certified when A12 d1 L2 is its only cell, with these copies of one survivor?"""
+            rows = [{'case': 'A', 't': 12, 'delta': 1, 'L': 2, 'Q_count': 1, 'survivors': [dict(s, Q=Q_CAND)]}
+                    for s in statuses]
+            with mock.patch.object(watch_status, '_expected_keys', lambda t, capped: {key}):
+                return bool(certify_rows.certify(rows, dict(recert), [12])[0])
+        empty, budget = {'lll_status': 'EMPTY', 'lll_method': 'lll'}, {'lll_status': 'BUDGET_EXCEEDED', 'lll_method': 'lll'}
+        flag = dict(budget, lll_method=self.ws.UNRESOLVED)
+        k = certify_rows.surv_key(*key, Q_CAND)
+        self.assertTrue(certify([empty]))
+        self.assertTrue(certify([budget], {k: 'EMPTY'}))
+        self.assertFalse(certify([flag]))
+        self.assertFalse(certify([flag], {k: 'EMPTY'}))
+        self.assertFalse(certify([flag, empty]))
+        self.assertFalse(certify([empty], {k: 'UNRESOLVED'}))
+
+    def test_no_certificate_is_made_from_it(self):
+        import generate_certificates as gc
+        item = {'case': 'A', 't': 6, 'delta': 1, 'L': 1, 'd': 16, 'Q': Q_PISOT, 'trace_k': 1, 'F0': 3.0, 'LB': 2.8}
+        self.assertEqual(gc._certify_one_survivor(dict(item, unresolved=False))['status'], 'FOUND')
+        with self.assertRaises(RuntimeError):
+            gc._certify_one_survivor(dict(item, unresolved=True))
+
+
 class Fingerprint(Base):
     def test_python_is_the_old_formula_and_fast_adds_the_walk(self):
         """The dict and code id below are written out from q_search.py as it was before the setting (af383e7)."""

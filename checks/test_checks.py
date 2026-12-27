@@ -236,6 +236,11 @@ class Survivors(unittest.TestCase):
         for bad in (None, {}, dict(good, engine='python'), dict(good, source={}), dict(good, fallbacks=None),
                     {k: v for k, v in good.items() if k != 'calls'}):
             self.assertIn('astra_walk', self.problems(self.row(astra_walk=bad))[0])
+        held = dict(good, unresolved=[{'cap': 2000}])
+        self.assertEqual(self.problems(self.row(statuses=('BUDGET_EXCEEDED',), astra_walk=held,
+                                                lll_method='astra_unresolved')), [])
+        self.assertIn('unresolved', self.problems(self.row(astra_walk=held))[0])
+        self.assertIn('undecided', self.problems(self.row(lll_method='astra_unresolved'))[0])
 
     def test_repeats_are_notes_unless_they_disagree(self):
         r = self.row(statuses=('EMPTY', 'EMPTY', 'BUDGET_EXCEEDED', None))

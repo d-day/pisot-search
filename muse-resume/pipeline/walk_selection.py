@@ -22,6 +22,7 @@ ENGINES = ('python', 'fast')
 REVIEWED = 'walk_reviewed.json'     # in analysis/astra: the one list of reviewed versions
 REVIEW_NEEDED = ('Any change to verify.py or verify_fast.py needs a new review by math-fable or ASTRA before the '
                  'fast walk may be selected; after it, update the ids in analysis/astra/' + REVIEWED)
+UNRESOLVED = 'astra_unresolved'      # pisot_solver.ASTRA_UNRESOLVED
 SHARED = ('det', 'resultant', 'mul', 'lift', 'divlin')      # what verify_fast imports from verify
 _engine = None
 _identity = None
@@ -148,12 +149,25 @@ def new_record(engine):
     return {'engine': engine, 'source': {n: b[:12] for n, b in (_identity or {}).items()}}
 
 
-def store(row, record, error=None):
-    """Put the provenance in a survivor's ledger row or recheck record; nothing in python mode."""
+def store(row, record, error=None, method='lll_method'):
+    """Put the provenance in a survivor's ledger row or recheck record; nothing in python mode.
+    `method` is the row's own name for the method: an unresolved direct test shows there even when
+    a later step raised."""
     if record is not None:
         if error is not None:
             record['error'] = repr(error)[:300]
+        if record.get('unresolved') and record['method'] is None:
+            record['method'] = row[method] = UNRESOLVED
         row['astra_walk'] = record
+
+
+def withhold(res):
+    """A recheck result for a survivor with an unresolved direct test on record: an EMPTY does not
+    clear it, whichever walk gave it. The record stays undecided and keeps the flag."""
+    if res['status'] == 'FOUND' or res.get('method') == UNRESOLVED:
+        return res
+    return {**res, 'status': 'BUDGET_EXCEEDED' if res['status'] == 'EMPTY' else res['status'],
+            'method': UNRESOLVED, 'withheld': {'status': res['status'], 'method': res.get('method')}}
 
 
 def fingerprint():

@@ -63,15 +63,20 @@ def load_recert(path):
         except ValueError:
             continue  # torn last line
         e = out.setdefault(r['key'], {'resolved': None, 'max_budget': 0})
+        if r.get('method') == walk_selection.UNRESOLVED:
+            e['unresolved'] = True      # an EMPTY, earlier or later, does not clear it; FOUND does
         if r['status'] in ('EMPTY', 'FOUND'):
             e['resolved'] = r['status']
+        if e.get('unresolved') and e['resolved'] == 'EMPTY':
+            e['resolved'] = None
         if int(r.get('solver', 1)) >= SOLVER_VERSION:
             e['max_budget'] = max(e['max_budget'], int(r.get('max_nodes', 0)))
     return out
 
 
-def undecided_survivors(results_path, task=None):
-    """[(case, t, delta, L, Q, inline_status)] from the results ledger, deduped."""
+def undecided_survivors(results_path, task=None, unresolved=None):
+    """[(case, t, delta, L, Q, inline_status)] from the results ledger, deduped.
+    unresolved: a set that gets the keys whose direct test is on record as unresolved."""
     seen, out = set(), []
     if not os.path.exists(results_path):
         return out
@@ -90,6 +95,8 @@ def undecided_survivors(results_path, task=None):
             if st not in UNDECIDED:
                 continue
             k = surv_key(*key, s['Q'])
+            if unresolved is not None and s.get('lll_method') == walk_selection.UNRESOLVED:
+                unresolved.add(k)
             if k in seen:
                 continue
             seen.add(k)
@@ -119,7 +126,7 @@ def _work(args):
     except Exception as e:  # keep going; the survivor stays undecided
         out = {'status': 'ERROR', 'error': repr(e)[:300],
                'elapsed': round(time.time() - t0, 3)}
-    walk_selection.store(out, record)       # nothing in python mode
+    walk_selection.store(out, record, method='method')       # nothing in python mode
     return out
 
 
@@ -166,8 +173,14 @@ def main(argv=None):
         task = (c, int(t), int(d), int(L))
     budgets = [int(b) for b in a.budgets.split(',') if b]
 
-    survs = undecided_survivors(a.results, task)
+    unresolved_keys = set()
+    survs = undecided_survivors(a.results, task, unresolved_keys)
     recert = load_recert(out_path)
+    for k in unresolved_keys:
+        e = recert.setdefault(k, {'resolved': None, 'max_budget': 0})
+        e['unresolved'] = True
+        if e['resolved'] == 'EMPTY':
+            e['resolved'] = None
     unresolved, found, by_task = summarize(survs, recert)
     print(f'undecided inline: {len(survs)}  still unresolved: {unresolved}  '
           f'FOUND: {found}', flush=True)
@@ -201,6 +214,8 @@ def main(argv=None):
                 case, t, delta, L, Q = futs[fut][:5]
                 res = fut.result()
                 k = surv_key(case, t, delta, L, Q)
+                if recert.get(k, {}).get('unresolved'):
+                    res = walk_selection.withhold(res)
                 rec = {'key': k, 'case': case, 't': t, 'delta': delta, 'L': L, 'Q': Q,
                        'max_nodes': budget, 'solver': SOLVER_VERSION, 'host': host,
                        'ts': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
@@ -208,6 +223,8 @@ def main(argv=None):
                 out.write(json.dumps(rec) + '\n'); out.flush()
                 e = recert.setdefault(k, {'resolved': None, 'max_budget': 0})
                 e['max_budget'] = max(e['max_budget'], budget)
+                if res.get('method') == walk_selection.UNRESOLVED:
+                    e['unresolved'] = True
                 if res['status'] in ('EMPTY', 'FOUND'):
                     e['resolved'] = res['status']
                 if res['status'] == 'FOUND':

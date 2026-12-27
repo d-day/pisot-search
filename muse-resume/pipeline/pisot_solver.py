@@ -194,14 +194,23 @@ def _mp_pisot(P_desc):
     return (mods[0] > 1 + eps and mods[1] < 1 - eps), clear, float(mods[0]), float(mods[1])
 
 
-def decide_astra_candidates(cands, dps=60):
+# method of a survivor whose direct test is not settled (walk engine fast only). Undecided: more budget
+# does not help, and a later EMPTY does not clear it (docs/ASTRA_WALK_FAST.md, "Unresolved decisions").
+ASTRA_UNRESOLVED = 'astra_unresolved'
+
+
+def decide_astra_candidates(cands, dps=60, undecided=None):
     """Decide a complete list of Astra candidates: the only polynomials left in the simplex.
 
     Each P has no root on |z| = 1 (Astra keeps it only if resultant(P, P*) != 0),
     so P is Pisot exactly when it has one root outside the circle.
     Returns ('EMPTY', []) when no candidate is Pisot, ('FOUND', solutions) when
     one is, and (None, []) when any candidate could not be decided.
+    undecided: None, or a list that gets the first candidate that could not be decided and why.
     """
+    def note(P, n_out, **why):
+        if undecided is not None:
+            undecided.append({'P_desc': list(P), 'roots_outside': n_out, **why})
     sols = []
     for P in cands:
         n_out = roots_outside_unit_circle(P)
@@ -210,9 +219,11 @@ def decide_astra_candidates(cands, dps=60):
         mp.mp.dps = dps
         try:
             is_pisot, clear, beta, nxt = _mp_pisot(P)
-        except Exception:
+        except Exception as e:
+            note(P, n_out, error=repr(e)[:300])
             return None, []
         if not clear or (n_out == 1) != is_pisot:
+            note(P, n_out, numeric_pisot=bool(is_pisot), numeric_clear=bool(clear), beta=beta, next_mod=nxt)
             return None, []
         if is_pisot:
             sols.append({'P_desc': list(P), 'beta': beta, 'next_mod': nxt})
@@ -283,7 +294,7 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
-        'method': 'astra_exact' | 'astra_candidates' | 'lll',
+        'method': 'astra_exact' | 'astra_candidates' | 'lll' | 'astra_unresolved' (fast walk only),
         'd': int, 'L': int, 'F0': float, 'lat_vol': float,
         'lll_box': int, 'bb_nodes': int, 'leaves_checked': int,
         'pisot_solutions': list of {'P_desc': [...], 'beta': float, 'next_mod': float},
@@ -335,9 +346,20 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
 
 
 def _with_provenance(res, rec):
-    """Note in rec which method gave the answer. rec is None in python mode: res as it is."""
-    if rec is not None:
-        rec['method'] = res.get('method') or 'lll'      # LLL's early answers name no method
+    """Note in rec which method gave the answer. rec is None in python mode: res as it is.
+
+    When the walk finished but the direct test of a polynomial it left did not, no EMPTY is
+    accepted, LLL's included: LLL's leaf check is the same numerical root test, and an exact count
+    of one root outside says the polynomial IS Pisot. The survivor stays undecided under the method
+    ASTRA_UNRESOLVED. FOUND stands. This only ever turns EMPTY into undecided."""
+    if rec is None:
+        return res
+    method = res.get('method') or 'lll'                 # LLL's early answers name no method
+    if rec.get('unresolved') and res['status'] != 'FOUND':
+        rec['withheld'] = {'status': res['status'], 'method': method}
+        method = ASTRA_UNRESOLVED
+        res = dict(res, status='BUDGET_EXCEEDED', method=method)
+    rec['method'] = method
     return res
 
 
@@ -357,15 +379,16 @@ def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None, 
         import verify_fast
         rec['calls'] += 1
         fallbacks = verify_fast.STATS['fallbacks']
+    cands, undecided = [], []
     try:
         info = {}
         unres, a_nodes, _ = check(case, delta, Qc, k=trace_k, info=info, max_prefixes=cap)
-        status, method, sols, cands = None, 'astra_exact', [], []
+        status, method, sols = None, 'astra_exact', []
         if unres == 0:
             status = 'EMPTY'
         elif info.get('complete') and len(info['candidates']) == unres:
             cands = info['candidates']
-            status, sols = decide_astra_candidates(cands, dps)
+            status, sols = decide_astra_candidates(cands, dps, **({} if rec is None else {'undecided': undecided}))
             method = 'astra_candidates'
         if status is None:
             return None, a_nodes > cap
@@ -381,10 +404,14 @@ def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None, 
     except Exception as e:
         if rec is not None:
             rec.setdefault('errors', []).append({'cap': cap, 'error': f'{type(e).__name__}: {e}'[:300]})
+            if cands and not undecided:     # the walk finished; its candidates were not decided
+                undecided.append({'error': repr(e)[:300], 'candidates': len(cands)})
         return None, False  # fall through cleanly to exact LLL
     finally:
         if rec is not None:
             rec['fallbacks'] += verify_fast.STATS['fallbacks'] - fallbacks
+            if undecided:
+                rec.setdefault('unresolved', []).extend({'cap': cap, **u} for u in undecided)
 
 
 def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, first_hit=False,
