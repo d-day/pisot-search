@@ -18,6 +18,12 @@ do_start() {
   # An Oracle guest that powered itself off is still RUNNING to Oracle, so node_start must STOP it before it
   # can START it. Its proof is the parked marker, which unpark_node removes, so ask first (lib.sh guest_parked_off).
   GUEST_OFF=0; [ "$st" = stopped ] && [ "$PROVIDER" = oci ] && guest_parked_off && GUEST_OFF=1
+  # No marker, but Oracle says running while the node has been silent and SSH is dead (lib.sh guest_silent_off):
+  # the guest is off or hung, and START does nothing to a RUNNING instance, so STOP it first like the case above.
+  if [ "$st" = running ] && [ "$PROVIDER" = oci ] && guest_silent_off; then
+    say "$CLUSTER: Oracle lists it running, but it has not reported for $((SILENT_AGE_SEC / 60)) min and SSH does not answer; stopping, then starting it"
+    st=stopped; GUEST_OFF=1
+  fi
   UNPARK_PID=""; trap 'push_listen_stop; finish_unpark' EXIT
   [ "$st" = none ] || { unpark_node & UNPARK_PID=$!; }
   case "$st" in

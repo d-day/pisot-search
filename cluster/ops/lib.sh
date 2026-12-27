@@ -273,6 +273,34 @@ except Exception:
     off = False
 sys.exit(0 if off else 1)'
 }
+# The other way an Oracle guest ends up RUNNING but off: it went quiet with no parked marker (the marker
+# write is best effort, or something removed it). Proof is then two things together: the node's own status
+# feed has not been updated for PISOT_GUEST_SILENT_SEC (900, three missed 5-minute reports), and SSH does
+# not answer for PISOT_SILENT_SSH_TRIES probes in a row (12, about a minute, so a node that is only just
+# booting has time to answer). Anything unreadable counts as not silent. On success it sets SILENT_AGE_SEC.
+guest_silent_off() {
+  [ "${PROVIDER:-}" = oci ] && [ "${DRY_RUN:-0}" != 1 ] || return 1
+  local f="${PISOT_STATUS_S3_URI:-}"; [ -n "$f" ] || return 1
+  local age
+  age="$(aws s3 cp "$f" - --only-show-errors 2>/dev/null | python3 -c '
+import gzip, json, sys, time
+try:
+    raw = sys.stdin.buffer.read()
+    raw = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+    print(int(time.time() - int(json.loads(raw)["updated_ts"])))
+except Exception:
+    pass' 2>/dev/null)"
+  case "$age" in ""|*[!0-9]*) return 1 ;; esac
+  [ "$age" -gt "${PISOT_GUEST_SILENT_SEC:-900}" ] || return 1
+  cache_node_ip; [ -n "$(oci_ip)" ] || return 1
+  local i
+  for ((i = 0; i < ${PISOT_SILENT_SSH_TRIES:-12}; i++)); do
+    SSH_CONNECT_TIMEOUT="$SSH_PROBE_TIMEOUT" node_ssh true >/dev/null 2>&1 && return 1
+    sleep "$START_POLL"
+  done
+  SILENT_AGE_SEC="$age"
+  return 0
+}
 # Waits for Oracle to report STOPPED (after a STOP), up to $1 seconds.
 oci_wait_stopped() {
   local i
