@@ -792,6 +792,21 @@ def _spec_ranges(spec):
 def _spec_resume(spec):
     return spec.get('resume') if isinstance(spec, dict) else None
 
+def spec_prefix_fields(spec, levels=3):
+    """Shadow-ledger fields that say which part of the search a piece covers:
+    {'prefix': [[lo, hi], ...]} with the first `levels` ranges of the spec, hi
+    None for open.  The first range is the piece's E_1 range; every piece of the
+    first queue (load_or_init_split) and every resume or split of it has E_1
+    fixed, so lo == hi there.  `spec` is the spec itself or its json text (the
+    worker keeps the text).  Measurement only: returns {} for anything it does
+    not understand and never raises."""
+    try:
+        if isinstance(spec, (str, bytes)):
+            spec = json.loads(spec)
+        return {'prefix': [[r[0], r[1]] for r in _spec_ranges(spec)[:levels]]}
+    except Exception:
+        return {}
+
 def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
     args = [ENUM_Q, str(t), str(L), str(ceil.numerator),
             str(ceil.denominator)]

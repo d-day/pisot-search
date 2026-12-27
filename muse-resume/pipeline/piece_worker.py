@@ -1204,6 +1204,7 @@ def run_piece_queue(
                         subtasks_run += 1
                         _note('subtask_attempt', case=case, t=t, delta=delta, L=L,
                               kind='piece', spec_hash=lease.pid, status=st_kind,
+                              **q_search.spec_prefix_fields(lease.spec),
                               Q_count=q_count, survivors=len(surv), nodes=nodes,
                               attempt_wall_sec=round(time.time() - sub_ts, 4),
                               **_attempt_timing(res, t_collect, entry, kwargs))

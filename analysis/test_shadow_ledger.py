@@ -11,6 +11,8 @@ REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.a
 PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
 sys.path.insert(0, PIPE)
 
+sys.path.insert(0, os.path.join(REPO, 'analysis'))
+
 import q_search  # noqa: E402
 import worker    # noqa: E402
 
@@ -148,6 +150,8 @@ def test_worker_end_to_end():
         return
     tmp = tempfile.mkdtemp()
     try:
+        nodes_total = {}      # cell -> the cell's search nodes, from the results file
+
         def run(name, env_extra):
             d = os.path.join(tmp, name)
             env = dict(os.environ, **env_extra)
@@ -162,6 +166,7 @@ def test_worker_end_to_end():
             for ln in open(os.path.join(d, 'r.jsonl')):
                 x = json.loads(ln)
                 res[(x['case'], x['t'], x['delta'], x['L'])] = (x['Q_count'], x['survivors'])
+                nodes_total[(x['case'], x['t'], x['delta'], x['L'])] = (x.get('split') or {}).get('nodes_total')
             return d, res
         d_on, on = run('on', {})
         d_off, off = run('off', {'PISOT_SHADOW_LEDGER': '0'})
@@ -179,8 +184,19 @@ def test_worker_end_to_end():
         att = [e for e in ev if e['event'] == 'subtask_attempt' and e['kind'] == 'spec']
         assert att and all({'enum_sec', 'filter_sec'} <= set(e['phases']) for e in att)
         assert all('checkpoint_sec' in e for e in att)
+        # Each piece says which E_1 it covers, and the nodes per E_1 add up to the cell's nodes.
+        assert all(e.get('prefix') and e['prefix'][0][0] == e['prefix'][0][1] for e in att), 'no E_1 on a piece'
+        import shadow_aggregate
+        prof = shadow_aggregate.by_first_coefficient(ev)
+        checked = 0
+        for cell, p in prof.items():
+            assert all(r['e1'] is not None for r in p['rows']), cell
+            if nodes_total.get(cell):
+                assert p['nodes'] == nodes_total[cell], (cell, p['nodes'], nodes_total[cell])
+                checked += 1
+        assert checked, 'no cell with a node total to compare'
         print(f'[ok] worker end-to-end: {len(on)} tasks identical with ledger on/off; '
-              f'{len(att)} spec attempts logged; kill-switch writes nothing')
+              f'{len(att)} spec attempts logged, nodes per E_1 add up on {checked} cells; kill-switch writes nothing')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
