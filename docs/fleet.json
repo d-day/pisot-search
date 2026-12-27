@@ -107,19 +107,6 @@
         "stored_on": "2026-12-25"
       },
       {
-        "alias": "aws-w2-archive",
-        "kind": "snapshot",
-        "provider": "aws",
-        "place": "us-west-2",
-        "size_gb": 100,
-        "made_on": "2026-12-21",
-        "source_node": "aws-west2",
-        "purpose": "Copy of the W2 disk taken before its Spot request was cancelled.",
-        "keep_until": "undecided",
-        "stored_gb": 10.97,
-        "stored_on": "2026-12-25"
-      },
-      {
         "alias": "gcp-t12-final",
         "kind": "snapshot",
         "provider": "gcp",
