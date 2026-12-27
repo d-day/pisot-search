@@ -89,6 +89,22 @@ The worker prints `piece queue summary: {...}` at the end, and the shadow ledger
 - `quarantined`, `blocked_cells`: pieces given up after 3 errors, cells that could not be assembled (both end the run with exit code 1).
 - `commits_left_at_drain`: finished pieces a stopping node had not committed when it left; they are searched again (`0` when it did not stop).
 - `claims_cut_short`, `seals_failed`: bad moments the node rode out; a table or S3 outage of 15 minutes ends the run with exit code 1.
+- `dispatch_<name>_sec` and `dispatch_<name>_n`: seconds and calls of the single dispatch thread, for `claim`, `commit`, `assemble`, `refresh`, `seed`, `nap` and `wait`.
+  The names do not overlap, except that `assembly_try`, `assembly_data` and `assembly_finish` are parts of `assemble`.
+  `wait` is the thread idle while every core is busy, so a large `wait` is healthy; `claim` includes any pacing wait.
+- `fanout_splits`, `fanout_partials`: halvings made and partial pieces that got them; present only with `PISOT_TEST_PIECE_QUEUE_FANOUT` on.
+
+The shadow ledger also carries notes with the same detail per piece and cell:
+
+- `subtask_attempt`, one per finished piece: `attempt_wall_sec`, `phases` (`enum_sec`, `qparts_sec`, `filter_sec`, with `lll_sec` and `amgm_sec` inside the filter), `collect_wait_sec` (the result waiting for the dispatch thread), `commit_sec`, and `children` (up to 12 piece ids; the first is the resume child, the last is the rest of the outermost level).
+- `cell_assembled`, one per cell: `try_sec`, `data_sec`, `finish_sec`, `leaves`, `splits`.
+- `pieces_fanned`, one per partial piece that was fanned out: `splits` made and the running `total`.
+
+To find what bounds a run:
+
+- **Follow the chain.** Follow `children` from each piece to the next and add `attempt_wall_sec` along the longest path.
+- **Compare with wall time.** A chain close to the run's wall time means the run is chain-bound, as `pq-count-1` was (810 s of 834 s).
+- **Mind the gaps.** A split piece writes no `subtask_attempt`, so a fanned-out chain has gaps; measure it per node, as `pq-fan-4` was.
 
 Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the `ERROR:` line).
 
