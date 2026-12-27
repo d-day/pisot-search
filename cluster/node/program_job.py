@@ -453,6 +453,19 @@ class Run:
             raise Refused(f'PISOT_TEST_ITEM_CONCURRENCY must be 1 to 64, not {conc}')
         return items, lease, conc
 
+    def split_settings(self):
+        """(split depth, large results in S3) of a work-list job: (0, False) unless the job asks."""
+        try:
+            depth = int(self.env.get('PISOT_TEST_ITEM_SPLIT_DEPTH') or 0)
+        except ValueError:
+            raise Refused('PISOT_TEST_ITEM_SPLIT_DEPTH is not a number')
+        if not 0 <= depth <= 4:
+            raise Refused(f'PISOT_TEST_ITEM_SPLIT_DEPTH must be 0 to 4, not {depth}')
+        big = self.env.get('PISOT_TEST_LIST_RESULTS', '')
+        if big not in ('', 's3'):
+            raise Refused(f'PISOT_TEST_LIST_RESULTS must be empty or s3, not {big!r}')
+        return depth, big == 's3'
+
     def settings(self):
         e = self.env
         try:
@@ -628,17 +641,21 @@ class Run:
             if not (os.path.isfile(path) and inside(code, path)):
                 raise WLR.Refused(f'commit {sha[:12]} has no items file {os.path.join(info.get("workdir", ""), items_rel)}')
             items = WLR.parse_items(path)
-            work = WLR.make_list(job_id, node, lease_s, self.env)
+            splits, big_results = self.split_settings()
+            if big_results and not up.uri:
+                raise WLR.Refused('large results go to S3, but this job copies its output nowhere (no upload location)')
+            work = WLR.make_list(job_id, node, lease_s, self.env, splits=splits,
+                                 results_uri=f'{up.top}/list_results' if big_results else '')
             # add_items repeats safely: an identical list is not written twice, a different one is refused
             self.retry_short(lambda: work.add_items(items), 'writing the list', WLR.S3Transient, wl.retryable,
                              show=lambda e: WLR.clean(repr(e)))
-        except WLR.Refused as e:
+        except (WLR.Refused, Refused) as e:
             log(f'refused: {e}')
             return 2
         except (wl.ItemConflict, wl.ListComplete, wl.PayloadTooLarge) as e:
             log(f'refused: this list differs from the one already in the table, or an item is too big: {e}')
             return 2
-        except (WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
+        except (WLR.Failed, WLR.S3Transient, wl.ClockSkew, ImportError, OSError, ValueError) as e:
             if self.stop is not None:
                 log('stopped while the list was being written')
                 return 75
@@ -665,6 +682,8 @@ class Run:
                 return arg
             args = argv[:2] + [fill(x) for x in argv[2:]]
             env = dict(values, PISOT_ITEM_ID=item_id, PISOT_ITEM_ATTEMPT=str(attempt), PISOT_ITEM_OUT=item_out)
+            if splits:          # how many more times this item may be split: 0 means it must finish whole
+                env['PISOT_ITEM_SPLIT_LEFT'] = str(runner.split_left(item_id))
             with log_lock, open(logf, 'a') as lf:
                 lf.write(f'--- item {item_id} attempt {attempt} at {time.strftime("%Y-%m-%d %H:%M:%S")} UTC\n')
                 lf.flush()
@@ -697,6 +716,11 @@ class Run:
                    'failed_here': runner.failed_here, 'skipped': runner.skipped, 'fatal': runner.fatal}
         if concurrency > 1:
             summary['item_concurrency'] = concurrency
+        if splits:
+            summary['split_depth'] = splits
+            summary['split_here'] = runner.split_here
+        if big_results:
+            summary['large_results'] = 's3'
         try:
             counts = work.counts()
             summary['counts'] = counts
@@ -704,7 +728,12 @@ class Run:
             pass
         self.save(os.path.join(out, 'work_list_summary.json'), summary)
         if status in ('done', 'incomplete'):
-            self.write_winning_results(work, sorted(items), os.path.join(out, 'winning_results.jsonl'))
+            try:
+                every = sorted(work.items())          # the listed items and, after splits, their children
+            except Exception as e:                    # noqa: BLE001  (best effort: a report only)
+                every = sorted(items)
+                log(f'winning_results.jsonl lists only the listed items, not any children: {e!r}'[:200])
+            self.write_winning_results(work, every, os.path.join(out, 'winning_results.jsonl'))
         info.update(last_end=int(time.time()), last_rc=status)
         self.save(info_path, info)
         failed = up.finish([logf, info_path])
