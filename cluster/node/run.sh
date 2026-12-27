@@ -201,6 +201,30 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WINDOW:-}" ]; then
   fi
   WINDOW="$PISOT_TEST_WINDOW"
 fi
+# Flowline umbrella flag: turn on all binary / non-sweep Flowline defaults for one test run
+# without fixing the two tuning knobs (CHECK_CHUNK_LINES, SPLIT_BIAS_PCT). Proof work never reads it.
+# Individual PISOT_TEST_* settings still override any single default left unset here.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FLOWLINE_ENABLED:-}" ]; then
+  case "$PISOT_TEST_FLOWLINE_ENABLED" in
+    0) export PISOT_FLOWLINE_ENABLED=0 ;;
+    1)
+      export PISOT_FLOWLINE_ENABLED=1
+      _fl_lw=$((WORKERS / 2))
+      [ "$_fl_lw" -lt 1 ] && _fl_lw=1
+      [ "$_fl_lw" -gt 128 ] && _fl_lw=128
+      [ -z "${PISOT_TEST_SHARE_LONG_SEC:-}" ] && export PISOT_SHARE_LONG_SEC=5
+      [ -z "${PISOT_TEST_SHARE_FANOUT:-}" ] && export PISOT_SHARE_FANOUT=4
+      [ -z "${PISOT_TEST_SHARE_LOW_WATER:-}" ] && export PISOT_SHARE_LOW_WATER="$_fl_lw"
+      [ -z "${PISOT_TEST_DECOUPLE_CHECK:-}" ] && export PISOT_DECOUPLE_CHECK=1
+      [ -z "${PISOT_TEST_INIT_E2_GEO:-}" ] && export PISOT_INIT_E2_GEO=1
+      if [ "${PISOT_TEST_PIECE_QUEUE:-}" = dynamo ] && [ -z "${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-}" ]; then
+        export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=8
+      fi
+      log "flowline enabled: share_long_sec=${PISOT_SHARE_LONG_SEC:-override} fanout=${PISOT_SHARE_FANOUT:-override} low_water=${PISOT_SHARE_LOW_WATER:-override} decouple_check=${PISOT_DECOUPLE_CHECK:-override} init_e2_geo=${PISOT_INIT_E2_GEO:-override} io_workers=${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-n/a}"
+      ;;
+    *) log "bad PISOT_TEST_FLOWLINE_ENABLED=$PISOT_TEST_FLOWLINE_ENABLED (expected 0 or 1)"; exit 2 ;;
+  esac
+fi
 # A test run can switch sharing of long pieces on or off for itself (0 = off, up to 600 s); it replaces the
 # node's own PISOT_SHARE_LONG_SEC. Proof work never reads it. worker.py prints "sharing pieces older than ..."
 # and writes a pieces_shared event for every request, so a run shows whether it did anything.

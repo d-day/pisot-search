@@ -74,6 +74,8 @@ SETTINGS = {
     'PISOT_TEST_STARTUP_BENCH': ('[01]', 'search'),
     # Pieces running this many seconds are split for idle cores of the same node; 0 is off (worker.py share_long_sec).
     'PISOT_TEST_SHARE_LONG_SEC': ('(([0-9]|[1-9][0-9]|[1-5][0-9]{2})(\\.[0-9]{1,3})?|600)', 'search'),
+    # Umbrella flag: enables the binary / non-sweep Flowline defaults (cluster/node/run.sh); 0 is off.
+    'PISOT_TEST_FLOWLINE_ENABLED': ('[01]', 'search'),
     # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
     # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
     'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
