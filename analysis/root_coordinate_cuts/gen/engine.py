@@ -17,10 +17,10 @@ silently changed engine would not be the run that was asked for.
 What this does not decide: whether an exclusion is right.  That is certify2.py (recheck.py), after the search, for
 either engine.
 
-Where the Rust files are: T14CUTS_RS_DIR, else ~/t14port/drivers (rust/certsearch/deploy.sh puts them there),
+Where the Rust files are: T14CUTS_RS_DIR, else ~/t14port/drivers (an old by-hand copy; a suite run sets T14CUTS_RS_DIR itself),
 else rust/certsearch/drivers of this checkout.  The binary is $CERTSEARCH, else `certsearch` in that folder.
-A pin is REQUIRED: T14CUTS_RS_SHA256, or a file `certsearch.sha256` next to the binary that is used (deploy.sh
-writes it from the sha256 of the binary it copied).  The binary must match it, and a pin that is not 64 hex digits
+A pin is REQUIRED: T14CUTS_RS_SHA256, or a file `certsearch.sha256` next to the binary that is used
+(the sha256 of that binary; a suite run sets T14CUTS_RS_SHA256 itself).  The binary must match it, and a pin that is not 64 hex digits
 (an empty file, a word) is refused.  For development only, T14CUTS_RS_ALLOW_UNPINNED=1 runs a binary without a pin
 and the engine line says so.  The pin is checked when a step starts; a binary replaced while a step runs is not
 noticed until the next step."""
@@ -98,7 +98,7 @@ def resolve(env=None, selftest=True):
     d = rust_dir(env)
     if not os.path.isdir(d):
         raise EngineError('T14CUTS_ENGINE=rust (the default) but there is no driver folder %s '
-                          '(rust/certsearch/deploy.sh puts it on a node; T14CUTS_ENGINE=python asks for the Python search)' % d)
+                          '(a suite run sets it itself, see rust/certsearch/README.md "Build and run"; T14CUTS_ENGINE=python asks for the Python search)' % d)
     eng = Engine('rust', d)
     for n in DRIVERS:
         eng.driver(n)
@@ -120,8 +120,8 @@ def resolve(env=None, selftest=True):
             raise EngineError('the binary %s has sha256 %s, not the pinned %s (from %s)' % (binary, eng.sha, want, source))
         eng.pinned = True
     elif env.get('T14CUTS_RS_ALLOW_UNPINNED') != '1':
-        raise EngineError('no pin for the binary %s: set T14CUTS_RS_SHA256 or put its sha256 in %s.sha256 '
-                          '(rust/certsearch/deploy.sh does); T14CUTS_RS_ALLOW_UNPINNED=1 runs it unpinned, for development'
+        raise EngineError('no pin for the binary %s: set T14CUTS_RS_SHA256 or put its sha256 in %s.sha256; '
+                          'T14CUTS_RS_ALLOW_UNPINNED=1 runs it unpinned, for development'
                           % (binary, binary))
     if selftest:
         try:

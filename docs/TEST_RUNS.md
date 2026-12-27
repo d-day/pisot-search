@@ -44,7 +44,7 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
   A command typed into a shell is not one, so it cannot be wrapped that way, and no one-off wrapper exists yet.\
   Propose one before running anything by hand: a hand-typed command shows only as `unmanaged activity`, with no words.\
   `job.py start <id> --watch-unit PATTERN --node <node> --what ... --learn ... --series ...` gives a running unit its box.
-- **Side doors that are still open:** `analysis/root_coordinate_cuts/ops/` and `rust/certsearch/deploy.sh` run commands on a node over plain SSH.\
+- **Side doors that are still open:** The scripts in `analysis/root_coordinate_cuts/ops/` run commands on a node over plain SSH.\
   Do not use them for new work.\
   `checks/test_node_work_is_visible.py` lists them.\
   It fails for a new script that uses `ssh`, `scp`, `rsync`, `node_ssh`, `gcloud compute ssh` or `--user-data`.\
