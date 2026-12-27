@@ -248,7 +248,81 @@ class Run(unittest.TestCase):
         self.assertEqual(started3, [])
 
 
+class Auto(unittest.TestCase):
+    """--wake auto: the system picks the node; no one is asked which."""
+
+    def go(self, texts, **kw):
+        f = Fakes(texts)
+        lines = []
+        started = wake.run(dict(JOB), Store(), wake.AUTO, say=lines.append, ops=f.ops, read=f.read,
+                           names=sorted(texts), **kw)
+        return started, f, lines
+
+    def texts(self, **states):
+        out = {}
+        for name, (price, state) in states.items():
+            out[name] = cluster_text(name).replace('0.40', price).replace('stopped', state)
+        return out
+
+    def test_picks_the_cheapest_node_that_fits_and_says_so(self):
+        started, f, lines = self.go(self.texts(a=('0.90', 'stopped'), b=('0.30', 'stopped')), yes=True)
+        self.assertEqual((started, f.started), (['b'], ['b']))          # one node, the cheaper
+        place = [l for l in lines if l.startswith('placement:')]
+        self.assertEqual(len(place), 1)
+        self.assertIn('picked b', place[0])
+        self.assertIn('$0.30/h', place[0])
+
+    def test_a_node_that_is_up_already_means_nothing_is_started(self):
+        started, f, lines = self.go(self.texts(a=('0.90', 'running'), b=('0.30', 'stopped')), yes=True)
+        self.assertEqual((started, f.started), ([], []))
+        self.assertIn('placement: a already up and can take it; nothing to power on', lines)
+
+    def test_no_node_that_fits_says_so(self):
+        started, _, lines = self.go({'a': cluster_text('a', wake_flag='')}, yes=True)
+        self.assertEqual(started, [])
+        self.assertTrue(any(l.startswith('placement: no node can take it') for l in lines))
+
+    def test_nobody_to_ask_holds_the_pick_and_gives_the_approving_command(self):
+        def no_stdin(prompt):
+            raise EOFError
+        started, f, lines = self.go(self.texts(a=('0.40', 'stopped')), ask=no_stdin)
+        self.assertEqual((started, f.started), ([], []))
+        held = [l for l in lines if l.startswith('not started: no one to ask here')]
+        self.assertEqual(len(held), 1)
+        self.assertIn('job.py wake cut-1 --wake auto --yes', held[0])
+
+    def test_the_only_question_is_about_money_not_about_the_node(self):
+        asked = []
+        self.go(self.texts(a=('0.40', 'stopped')), ask=lambda q: asked.append(q) or 'n')
+        self.assertEqual(len(asked), 1)
+        self.assertIn('costs money', asked[0])
+        self.assertNotIn('which', asked[0].lower())
+
+    def test_a_dry_run_asks_nothing_and_starts_nothing(self):
+        def boom(prompt):
+            raise AssertionError('asked')
+        started, f, lines = self.go(self.texts(a=('0.40', 'stopped')), dry_run=True, ask=boom)
+        self.assertEqual((started, f.started), ([], []))
+        self.assertTrue(any('would start a' in l for l in lines))
+
+
 class Commands(unittest.TestCase):
+    def test_wake_accepts_a_number_or_auto_and_nothing_else(self):
+        self.assertEqual(wake.count_arg('2'), 2)
+        self.assertEqual(wake.count_arg('auto'), 'auto')
+        import argparse
+        for bad in ('0', '-1', 'two', ''):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                wake.count_arg(bad)
+
+    def test_wake_auto_parses_on_start_wake_and_evaluate(self):
+        import job
+        a = job.parser().parse_args(['start', 'x', '--t', '9', '--wake', 'auto'])
+        self.assertEqual(a.wake, 'auto')
+        self.assertEqual(job.parser().parse_args(['wake', 'x', '--wake', 'auto']).wake, 'auto')
+        import evaluate
+        self.assertEqual(evaluate.wake_count('auto'), 'auto')
+
     def test_start_without_wake_never_touches_the_cloud(self):
         import job
         called = []
@@ -320,6 +394,101 @@ class Commands(unittest.TestCase):
             wake.run = real_run
         self.assertEqual(called, {'get': 0, 'nodes': 0})
         self.assertEqual(seen['reports'], {'a': dict(GOOD_REPORT)})
+
+
+class Rules(unittest.TestCase):
+    """The agent rules must not tell anyone to ask Drew which node; they must point at the system's pick."""
+    REPO = os.path.dirname(os.path.dirname(HERE))
+
+    def text(self, rel):
+        with open(os.path.join(self.REPO, rel), encoding='utf-8') as f:
+            return f.read()
+
+    def test_no_rule_asks_for_a_choice_of_node(self):
+        old_wordings = ('available nodes with live state', 'List every node that could take the work',
+                        '**Available nodes.**', 'wait for his choice', 'Drew\'s choice approves that one test',
+                        'let Drew choose before launching')
+        for rel in ('AGENTS.md', 'docs/TEST_RUNS.md', 'docs/CONTROL_SUMMARY.md'):
+            body = self.text(rel)
+            for words in old_wordings:
+                self.assertNotIn(words, body, f'{rel} again asks for a choice of node: "{words}"')
+
+    def test_the_rules_point_at_the_pick_and_the_flags_exist(self):
+        agents, runs, jobs = self.text('AGENTS.md'), self.text('docs/TEST_RUNS.md'), self.text('docs/JOBS.md')
+        self.assertIn('NODE-PLACEMENT', agents)
+        for flag in ('--pick-only', '--wake auto'):
+            for name, body in (('AGENTS.md', agents), ('docs/TEST_RUNS.md', runs), ('docs/JOBS.md', jobs)):
+                self.assertIn(flag, body, f'{name} does not mention {flag}')
+        import job
+        self.assertTrue(job.parser().parse_args(['start', 'x', '--t', '9', '--pick-only']).pick_only)
+
+
+class PickOnly(unittest.TestCase):
+    """job.py start --pick-only: say which node the system would pick, without queueing the job."""
+
+    def run_main(self, extra):
+        import contextlib
+        import io
+        import job
+        added, started = [], []
+
+        class FakeStore:
+            def __init__(self, *a, **k):
+                pass
+
+            def get(self, jid):
+                return None
+
+            def jobs(self):
+                return {}, []
+
+            def nodes(self):
+                return {'a': dict(GOOD_REPORT, ts=time.time())}
+
+            def owner(self, jid):
+                return None
+
+            def add(self, j):
+                added.append(j)
+                return True
+
+        def ops(name, script, dry_run=False, timeout=180):
+            if 'start.sh' in script:
+                started.append(name)
+                return 0, ''
+            return 0, cluster_text(name)
+
+        def read(uri):
+            return ('missing', None) if '/parked/' in uri else ('ok', json.dumps({'cum_usd': 1.0}).encode())
+
+        real_prefetch = wake.Prefetch
+        argv = ['--jobs', 's3://b/queue/jobs', 'start', 'pick-1', '--t', '9', '--kind', 'smoke', '--by', 'Drew',
+                '--what', 'A short search of one small line, to see which machine the system chooses for it.',
+                '--learn', 'Whether the system finds a machine on its own, so that no one has to be asked.',
+                '--series', 'This test stands alone, apart from any larger comparison.', *extra]
+        out = io.StringIO()
+        with mock.patch.object(job.J, 'JobStore', FakeStore), \
+                mock.patch.object(wake, 'start_node', lambda name, ops=None: started.append(name) or True), \
+                mock.patch.object(wake, 'Prefetch', lambda: real_prefetch(['a'], ops, read)):
+            with contextlib.redirect_stdout(out):
+                code = job.main(argv)
+        return code, out.getvalue(), added, started
+
+    def test_pick_only_names_the_pick_and_writes_and_starts_nothing(self):
+        code, out, added, started = self.run_main(['--pick-only'])
+        self.assertEqual(code, 0)
+        self.assertEqual((added, started), ([], []))
+        self.assertIn('dry run, nothing written', out)
+        self.assertIn('placement: no node is up that can take it; picked a', out)
+        self.assertIn('dry run: would start a', out)
+        self.assertNotIn('wake: job is in the list', out)
+
+    def test_the_same_job_with_wake_auto_and_yes_does_queue_and_start(self):
+        code, out, added, started = self.run_main(['--wake', 'auto', '--yes'])
+        self.assertEqual(code, 0)
+        self.assertEqual([j['id'] for j in added], ['pick-1'])
+        self.assertEqual(started, ['a'])
+        self.assertIn('placement:', out)
 
 
 class Parallel(unittest.TestCase):

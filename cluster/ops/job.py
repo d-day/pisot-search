@@ -241,7 +241,8 @@ def start(store, a, now):
     if bad:
         sys.exit(f'error: --node {", ".join(bad)}: that machine runs the orchestrator and takes no jobs '
                  '(`takes_jobs` is false in docs/fleet.json). Nothing was added.')
-    dry = a.dry_run and not a.wake      # nothing is written; with --wake the job is, and only the start is dry
+    # nothing is written; with --wake the job is, and only the start is dry. --pick-only writes nothing at all.
+    dry = (a.dry_run and not a.wake) or a.pick_only
     if a.wake and want.get('watch'):
         sys.exit('error: --wake with --watch-unit: a node that is off runs no program to watch. Nothing was added.')
     old = store.get(a.id)
@@ -325,7 +326,8 @@ def start(store, a, now):
     up = [n for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC
           and (not job['nodes'] or n in job['nodes']) and n not in short_nodes]
     print(f'nodes that can take it: {", ".join(sorted(up))}' if up else
-          'no node that can take it has reported in the last 15 minutes; start one with start.sh')
+          'no node that can take it has reported in the last 15 minutes; add --wake auto and the system picks and '
+          'starts one (job.py wake ' + job['id'] + ' --wake auto does the same for this job)')
     for line in disk_notes(job, reports, now):
         print(line)
     return job, reports
@@ -634,15 +636,21 @@ def parser():
     p.add_argument('--copy-results', action='store_true', help='each node copies its run folder to S3 when the job '
                    'ends or stops, for "wait" and "results" (always on for --certs, --recheck and --watch-unit)')
     p.add_argument('--note', help='free text, 200 characters')
-    p.add_argument('--wake', type=int, metavar='N', help='then start up to N nodes for it (docs/JOBS.md)')
+    p.add_argument('--wake', type=wake.count_arg, metavar='N|auto',
+                   help='then start nodes for it (docs/JOBS.md): N nodes, or auto to let the system pick the node '
+                        '(one that is up already, else the cheapest that fits) without asking which')
     p.add_argument('--yes', action='store_true', help='with --wake: do not ask before starting')
+    p.add_argument('--pick-only', action='store_true',
+                   help='write nothing and start nothing: check the job and say which node the system would '
+                        'pick for it (like --wake auto --dry-run, but the job is not queued)')
     p.add_argument('--dry-run', action='store_true',
                    help='check the job and say what would happen, and write nothing; with --wake the job is '
                         'still written, and only the start of nodes is a dry run')
     p.add_argument('--retry', action='store_true', help='let nodes that gave up on it try again')
     p = sub.add_parser('wake', help='start nodes for a job that is queued')
     p.add_argument('id')
-    p.add_argument('--wake', type=int, default=1, metavar='N', help='how many nodes (default 1)')
+    p.add_argument('--wake', type=wake.count_arg, default=1, metavar='N|auto',
+                   help='how many nodes (default 1), or auto: the system picks the node')
     p.add_argument('--yes', action='store_true')
     p.add_argument('--dry-run', action='store_true')
     p = sub.add_parser('stop', help='nodes save their place and move on')
@@ -734,6 +742,8 @@ def format_jobs_summary(doc, meta, everything=False):
 def main(argv=None):
     a = parser().parse_args(argv)
     now = int(time.time())
+    if a.cmd == 'start' and a.pick_only:      # the pick is made as for --wake auto; nothing is written or started
+        a.dry_run, a.wake = True, a.wake or wake.AUTO
     # --wake: the cloud reads that do not depend on the job (cluster files, machine state, parked markers,
     # status feeds) run in the background while the job list is read and the job written. Nothing is
     # decided or started from them until the job is in the list. PISOT_WAKE_PARALLEL=0 turns this off.
@@ -790,7 +800,7 @@ def main(argv=None):
         elif a.cmd == 'start':
             job, reports = start(store, a, now)
             if a.wake:
-                if prefetch:
+                if prefetch and not a.pick_only:
                     print(f'wake: job is in the list {time.time() - prefetch.began:.1f} s after the cloud reads began')
                 wake_for(store, a, job=job, reports=reports, prefetch=prefetch)
         elif a.cmd == 'wake':

@@ -49,16 +49,43 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 
 ### Before you start: propose, then wait
 
-Give Drew one proposal and wait for his choice. It has four parts:
+Give Drew one proposal and wait for his go.\
+The system picks the node, so he is never asked which one ([below](#the-system-picks-the-node)).\
+The proposal has four parts:
 
-1. **Available nodes.** List every node that could take the work now, including the PC's own node: its state (running, stopped, busy with what), cores and cost per hour. Read the current state; do not list from memory.
-2. **Time estimates.** For each option, the expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
-3. **Cost and what it shows.** For each option, the cost in dollars and what the result can and cannot show.
-4. **A recommendation.** Say which option you would pick and why, from the three parts above.
+1. **Where it will run.** Add `--pick-only` to the job's own command (`job.py start ... --pick-only`).\
+   It writes and starts nothing, and prints each node's verdict and one `placement:` line.\
+   Quote that line with the node's state, cores and cost per hour. Read it now; do not list from memory.
+2. **Time estimates.** The expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
+3. **Cost and what it shows.** The cost in dollars, which includes powering a machine on if the pick needs it, and what the result can and cannot show.
+4. **A recommendation.** Say whether to go and why, from the three parts above. Offer another way to do the test only if it shows something different, not merely because it runs elsewhere.
 
-Drew's choice approves that one test, on the nodes and at the cost you showed. A larger or longer test needs a new proposal.
+Drew's go approves that one test, on the pick and at the cost you showed. A larger or longer test needs a new proposal.
 
+If the pick changes before you start, for example because a node went away, say so before running.\
 If a run grows past its estimate, say so when you notice. Do not let a five-minute check turn into hours unannounced.
+
+### The system picks the node
+
+Never ask Drew which node.\
+The job system already knows which nodes are up, which may be started, and what each costs.
+
+- **Run it with `--wake auto`:** `job.py start <id> ... --wake auto`.\
+  A node that is already up and can take the job is used, and nothing is powered on.\
+  If none is, the cheapest node that fits is started, after one yes about the cost.
+- **With no one to ask,** the command prints `not started: no one to ask here` and the command that approves the pick.\
+  Run that after Drew's go: `job.py wake <id> --wake auto --yes`.
+- **Which nodes fit:** the rules in `docs/JOBS.md`, "Wake nodes": opted in with `WAKE=auto`, not parked, enough disk for `--disk-gb`, within budget.\
+  The PC's own node and the orchestrator's machine are never picked.
+- **More than one node:** `--wake 2` only when the proposal said so and Drew approved the cost.\
+  `auto` is one node.
+- **Work tied to one machine:** `--certs`, `--recheck` and `--watch-unit` run where their files or program are, and a follow-up runs where the earlier job ran.\
+  You know that machine from where you staged the files: pass `--node` for it, or `--same-node-as <earlier job>`.\
+  That is not a question for Drew.
+- **`test.sh` takes a node by name:** it is for the PC's own node and held nodes, where the node is already settled.\
+  When no node is named, use `job.py`.
+- **`evaluate.py run ... --wake auto`** works the same way.
+- **A node Drew names** is used as named. Use `--node` for it.
 
 ### What runs locally without a proposal
 
@@ -86,7 +113,7 @@ Anything that may run longer than about 10 minutes (600 s) shows partial results
 **When running it:**
 
 - **State the abandon rule in the proposal.** For a run expected to take longer than 10 minutes, add to the proposal the checkpoint times (for example at 5% and 25% of the estimate), what you will read, and the condition that means stop.
-- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's choice approves the rule with the test.
+- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's go approves the rule with the test.
 - **Read the partials at each checkpoint.** Say in one line what you saw: units done, rate, new ETA against the estimate. Do not wait for the end.
 - **Stop when the condition is met.** End the run you started (`test.sh <node> end`), keep its partial results, and tell Drew what the rule saw. Do not stop runs you did not start.
 - **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.

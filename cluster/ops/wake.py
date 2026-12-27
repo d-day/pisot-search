@@ -4,6 +4,10 @@
   job.py start bench-1 --t 9 ... --wake 2       queue the job, then start up to 2 nodes
   job.py wake bench-1 [--wake 2] [--dry-run]    start nodes for a job that is already queued
   evaluate.py run cut-7 ... --wake 1
+  job.py start bench-1 --t 9 ... --wake auto    the system picks the node: one that is up already, else the cheapest
+
+`--wake auto` never asks which node. It prints one `placement:` line with the pick. The only question left is
+about money, and only when a machine has to be powered on; with no one to ask, it says how to approve.
 
 It runs once, on this machine, and starts nothing without a confirmation (or --yes). Nodes power
 themselves off after the grace period when no job is left, so nothing here stops a machine.
@@ -18,6 +22,7 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * its status feed can be read and is under 95% of its budget, and the budget is at most $30.
 Nodes already running or starting count toward the number asked for.
 """
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -38,6 +43,8 @@ import jobs as J  # noqa: E402
 import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and the markers)
 
 WAKE_MAX = 2            # nodes one command may start
+AUTO = 'auto'           # --wake auto: the system decides which node, and how many
+AUTO_NODES = 1          # ... and "how many" is one: the cheapest node that fits; --wake N asks for more
 NODE_BUDGET_MAX = 30.0  # a node's own cap, in dollars
 FLEET_HARD, FLEET_WARN = 200.0, 160.0   # the smaller cloud total (Amazon, $200)
 BUDGET_FRACTION = 0.95
@@ -226,6 +233,31 @@ class Prefetch:
         return self._value, self.finished - self.began, max(0.0, self.finished - asked)
 
 
+def count_arg(text):
+    """argparse type for --wake: a number of nodes, or `auto` to let the system decide how many (and which)."""
+    if text == AUTO:
+        return AUTO
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f'{text!r}: a number of nodes (1 or more), or "{AUTO}"')
+    return n
+
+
+def placement_line(steps, clusters, todo):
+    """One plain line that says where `--wake auto` put the job, so no one has to ask which node."""
+    price = {c['name']: c['hourly'] for c in clusters}
+    up = [name for name, action, _ in steps if action == 'up']
+    if up:
+        return f'placement: {", ".join(up)} already up and can take it; nothing to power on'
+    if todo:
+        return ('placement: no node is up that can take it; picked ' +
+                ', '.join(f'{n} (cheapest eligible, ${price.get(n, 0):.2f}/h)' for n in todo))
+    return 'placement: no node can take it right now (the reasons are listed above)'
+
+
 def start_node(name, ops=W.ops):
     rc, _ = ops(name, 'bash "$OPS_DIR/start.sh" "$CLUSTER" --no-wait --yes >&2', timeout=600)
     return rc == 0
@@ -249,20 +281,32 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     else:
         names = names if names is not None else _list_clusters(ops)
         clusters = gather(names, reports, ops, read)
+    auto = wanted == AUTO
+    wanted = AUTO_NODES if auto else wanted
     fleet = sum(float((c['feed'] or {}).get('cum_usd', 0) or 0) for c in clusters)
     steps = plan(job, clusters, wanted, fleet_spent=fleet, owner=owner, allowed_nodes=allowed_nodes)
     for name, action, why in steps:
         say(f'  {name:<14} {action:<6} {why}')
     todo = [name for name, action, _ in steps if action == 'start']
+    if auto:
+        say(placement_line(steps, clusters, todo))
     if not todo:
         say('nothing to start')
         return []
     if dry_run:
         say(f'dry run: would start {", ".join(todo)}')
         return []
-    if not yes and ask(f'Start {", ".join(todo)}? This costs money while they run. [y/N] ').strip().lower() != 'y':
-        say('not started')
-        return []
+    if not yes:
+        # The one question left is about money, never about which node: the pick is already made above.
+        try:
+            answer = ask(f'Start {", ".join(todo)}? This costs money while they run. [y/N] ')
+        except EOFError:        # no one is at the keyboard (an agent, a script): say how to approve, do not crash
+            say(f'not started: no one to ask here. To approve this pick: '
+                f'python3 cluster/ops/job.py wake {job["id"]} --wake {"auto" if auto else wanted} --yes')
+            return []
+        if answer.strip().lower() != 'y':
+            say('not started')
+            return []
     # The job is already in the list (the caller wrote it before asking), so the nodes may start at once,
     # all together; each message is still said in plan order.
     launched = clock()
