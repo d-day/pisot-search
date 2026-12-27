@@ -150,12 +150,12 @@ It matters because only an approved, unchanged version may ever be relied on.
 ## Selecting it for proof work
 
 This section says how the proof path would be switched, and what keeps the switch from being used by accident.\
-It is off: with `PISOT_ASTRA_WALK` absent, empty or `python`, results and rows are the same as before the setting existed.
+It is off: with `PISOT_ASTRA_WALK` absent, empty or `python`, the same survivors get the same answers from the same walk as before the setting existed.\
+What does change in that mode is listed under "What changes with the setting off".
 
 - **Fingerprint:** it has the same fields as before, but not the same value.\
   Its code id covers the bytes of `q_search.py` and `pisot_solver.py`, so a node that takes this change starts its unfinished piece checks again, once.\
   Any edit to those two files does the same.
-
 - **Setting:** `PISOT_ASTRA_WALK=python` or `fast`, in the node's own `node.env`.\
   Any other value stops the program at start-up.
 - **One selection:** `muse-resume/pipeline/walk_selection.py` reads the settings once per process.\
@@ -173,7 +173,35 @@ It is off: with `PISOT_ASTRA_WALK` absent, empty or `python`, results and rows a
   The solver takes the walk, its counters and the exact root count from them for every survivor.
 - **What is refused:** the modules the process had already loaded must match too, in every function, default, constant and import.\
   Before each survivor the private modules are compared with what they were at the start.
-- **What this does not cover:** Python itself, its standard library and `pisot_solver.py`.
+  So is what the solver is handed: the walk, its counters and the two functions of the exact root count.
+
+### What the start-up check does not cover
+
+The check runs inside the process it checks, so it catches mistakes and stale files, not a deliberate attack.\
+These can still change an answer after it has passed:
+
+- **Other pipeline code:** `pisot_solver.py`, `q_search.py`, `evidence.py` and `walk_selection.py`.
+- **Python and libraries:** Python itself, its standard library, `mpmath` and `sympy`.
+- **Objects changed in place:** the check asks whether a list or dictionary is still the same object, not whether its contents are.
+- **The list of reviewed versions:** `analysis/astra/walk_reviewed.json` is what everything is compared with.\
+  Changing it together with a walk file passes, so its changes need the same review.
+- **A second copy of `walk_selection.py`:** it loads and checks its own walk.
+- **A wholly made-up bound walk:** one that brings its own record of what was checked passes.
+
+### What changes with the setting off
+
+These apply to every node that takes this code, whichever walk it runs.
+
+- **Checkpoint metadata:** it has a new `kept` list when the cell has a `FOUND` row (`cluster/ckpt_sync.py`).\
+  Otherwise the metadata has the same fields as before.
+- **Dropped progress:** `FOUND` rows in it are saved first and put back into the cell's result (`q_search.py`).\
+  Before, they were lost and the survivor was checked again.
+- **Live view:** a recheck that says `FOUND` now counts as a solution, and an inline `EMPTY` it contradicts no longer counts as dead (`watch_status.py`).
+- **Unfinished piece checks:** they start again, once, because the code id changes.
+- **Merging:** `merge_results.py` keeps the strongest answer from any file, so a later `EMPTY` replaces an undecided one.
+- **Checks that stop more often:** `checks/check_results.py` fails when an answer is taken back or contradicted, and `cluster/ledger_archive.py add` reports a record that disagrees.
+- **Certificates:** `cluster/certify_rows.py` blocks a row when a recheck names a survivor the ledger does not list.\
+  `cluster/generate_certificates.py` reads all saved evidence and stops on a conflict.
 
 ## Provenance
 
@@ -184,13 +212,14 @@ Each such survivor has an extra field `astra_walk`, in `q_search_results.jsonl`,
 
 - **`engine`:** `fast`.
 - **`method`:** what settled the survivor: `astra_exact`, `astra_candidates`, `lll` or `astra_unresolved`.
-- **`source`:** the first 12 digits of the blob ids of `verify.py` and `verify_fast.py`.
+- **`source`:** the first 12 digits of the blob ids of `verify.py` and `verify_fast.py`.\
+  They must be the ids in `walk_reviewed.json`, or the row's `EMPTY` does not count.\
+  After a new version is pinned, older fast rows stop counting until the list also names their version, which needs a small change to `evidence.py`.
 - **`caps`:** `walk` and `late` are the prefix caps, `lll` the node budget; 0 means that step was off.
 - **`calls`, `fallbacks`:** walk calls for this survivor, and how many of them were redone by `verify.py`.
 - **`errors`:** only if a walk call raised: its cap and the exception.
 - **`error`:** only in a search row, if the whole check raised.
 - **`unresolved`, `withheld`:** only for an unresolved decision, described next.
-
 - **`scope`:** only in a test-only search run, where it is `test`.\
   Such a row counts for nothing in the ledger, even if its answer is right.
 
@@ -220,7 +249,8 @@ An example is an exact count of one root outside the unit circle, which means Pi
   Merging, rechecks, the live view, the row certifier and the certificate generator all use it, so the order of files does not matter.
 - **When progress is dropped:** a changed setting or a further copy from another node can replace saved progress.\
   `FOUND` and unresolved rows in it first go to `kept_<cell>.jsonl` beside the checkpoints, and the cell's result takes them back in.\
-  `cluster/ckpt_sync.py` also sends them with the checkpoint, and does not resume a copy made with the other walk.
+  `cluster/ckpt_sync.py` also sends them with the checkpoint, and does not resume a copy made with the other walk.\
+  It takes evidence only from a copy that differs in nothing but the walk; a copy of another trace has the same name in the bucket.
 - **Conflicts that stop:** `cluster/ledger_archive.py`, `checks/check_results.py` and `cluster/generate_certificates.py` stop when an answer would be lost or two contradict each other.\
   `cluster/certify_rows.py` also blocks a row when a recheck names a survivor the ledger does not list.
 - **A walk that raised:** it is recorded in `errors` and excludes nothing.\
@@ -236,10 +266,28 @@ The last ones are open, so results of fast runs still count for nothing.
 1. **Done:** the first review's conditions.\
    They are a stricter `compare_walk_runs.py`, a test of the `2**48` constant, a guard on the copied blocks, and a check that the right `verify.py` is loaded.
 2. **Done:** the full comparison above, with the long walks and the known-answer controls.
-3. **Built, not reviewed:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
-   They change verifier code, so `math-fable` or ASTRA must read them.
+3. **Done, apart from later edits:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
+   They were reviewed twice, and `math-fable`'s second review approves them with changes.\
+   No reviewer has read the edits made for that second review yet.
 4. **Open:** the project owner approves under `PROOF-PATH`.
-5. **Open for each new size:** the gate in the next section.
+5. **Open each time the walk is switched:** the rule "One walk per queue" below.
+6. **Open for each new size:** the gate under "First cells at a new size".
+
+### One walk per queue
+
+All proof nodes of one queue run the same walk, on code that has this setting.\
+Change the walk only while the queue is drained: no cell claimed, and no unfinished checkpoint left in the bucket.\
+It is a rule for people; no code enforces it.
+
+Without it an unresolved decision, or a `FOUND`, can be missed:
+
+1. A node with the reference walk uploads a checkpoint of a cell and stops.
+2. A node with the fast walk takes the cell, starts it afresh and records an unresolved decision.
+3. While it is behind the first copy, `cluster/ckpt_sync.py` answers `remote_ahead` before it merges the kept rows, so they stay on that node.\
+   If the cell is finished elsewhere, the node drops it without sending them.
+4. A node with the reference walk resumes the first copy and stores `EMPTY`.
+
+A node on older code is no better: it ignores `walk` and `kept` in the metadata, so it would resume a fast copy and drop the kept rows.
 
 ## First cells at a new size
 
