@@ -21,10 +21,9 @@ The job form of each step is in "One run, start to finish".
 | `fin.sh` | on the node, for one t: retry passes, claims, exact re-check |
 | `fin2.sh` | on the node, for one t and a list of L: level 2, its claims, exact re-check |
 | `close.sh` | on the node, for one t: the time-boxed ending. Stops the search, turns unfinished jobs into per-A_1 retries, runs them for a fixed number of minutes, removes cut-off files, writes claims, runs the exact re-check |
-| `getfile.sh` | from WSL, copy one file from a node with resume and sha256 |
 | `../gen/summarise.py` | reads each node's results (a folder from `job.py results`) and writes `summary.json`; `gen/heatmap.py` draws the picture |
 | `PORT_BRIEF.md` | hand-over brief for a Rust port of the checker and then the search |
-| `q.sh`, `put.sh` | lighter variants of `node_do.sh`: run a script / copy the code over plain ssh with a cached address |
+| `q.sh` | a lighter variant of `node_do.sh`: runs a script over plain ssh with a cached address |
 | `jobs.md` | the command for each step |
 | `../gen/engine.py` | the one place that picks the search engine (`T14CUTS_ENGINE`, Rust by default, Python when asked); `fin.sh`, `fin2.sh`, `close.sh` and `redo_errors.py` ask it; stops if the engine cannot be used, never falls back |
 
@@ -37,14 +36,14 @@ Every step of the old route has a job form, and the run gets a box on the dashbo
 
 | Old step | As a job |
 |---|---|
-| `make_bundle.sh`, `put.sh` | the commit of the run |
+| `make_bundle.sh`, `put.sh` (removed) | the commit of the run |
 | `setup_node.sh` | `--pip` |
 | `node_do.sh ... start` | `--wake auto` |
 | root search, retries | `suite.py --suites sweep` |
 | `fin.sh` for t=14 | `suite.py --suites fin` |
 | `fin.sh`, `fin2.sh`, other t | a sweep, then `claims.py` |
 | exact re-check | `--recheck` on the sweep |
-| `getfile.sh`, `fetch` | `job.py results` |
+| `getfile.sh` (removed), `fetch` | `job.py results` |
 | `stay`, `unstay` | not needed |
 
 - **Which section:** the sweep is "The sweep run", the t=14 fin run is "The fin run" and the claims step is "The claims step after a sweep", all in `rust/certsearch/README.md`.
@@ -107,7 +106,7 @@ The ones about long tails, cut-off files, crashes and re-checks still do.
   `nohup setsid CMD > LOG 2>&1 < /dev/null &`. Without `< /dev/null`, or with the job behind
   `A || B &`, the ssh call does not return until the job ends.
 - **The laptop.** `gcloud` and `aws` under WSL are slow Python programs and every transfer fills
-  the WSL page cache (it held 6.6 GB of 16 GB). `q.sh` and `put.sh` use plain ssh with the address
+  the WSL page cache (it held 6.6 GB of 16 GB). `q.sh` uses plain ssh with the address
   cached in a file; after a large fetch run
   `wsl -d Ubuntu -u root -- sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"`.
 - **Long tails.** `drive2.py` ends with a few very long jobs (cells with real survivors). The
@@ -142,7 +141,7 @@ The ones about long tails, cut-off files, crashes and re-checks still do.
   certificate step does not.
 - **Long ssh sessions get reset.** Two waits of more than 20 minutes on one connection ended
   with "Connection reset by peer", and one archive copy was cut off at 175 of 385 MB. Poll with
-  short calls, and copy with `getfile.sh`, which resumes and compares sha256.
+  short calls, and copy with `job.py results` (the old `getfile.sh` resumed and compared sha256).
 - **Look before stopping a shared node.** On 2026-12-23 I stopped gcs-cent1 after my last run
   while another session's Rust checker (`certcheck`, started by `~/t14port/run_final.sh`) was
   23 minutes into a run on the same node. I had to start the node again and start that run

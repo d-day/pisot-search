@@ -266,8 +266,6 @@ HARNESS = {
 OUTSIDE_THE_HARNESS = {
     'analysis/root_coordinate_cuts/ops/node_do.sh': 'up and cmd run any script on a node in ~/t14run',
     'analysis/root_coordinate_cuts/ops/q.sh': 'runs any local script on a node ("bash -s")',
-    'analysis/root_coordinate_cuts/ops/put.sh': 'copies code to a node and unpacks it (no compute)',
-    'analysis/root_coordinate_cuts/ops/getfile.sh': 'copies one file back from a node (no compute)',
 }
 
 THIS_FILE = os.path.relpath(os.path.abspath(__file__), REPO).replace(os.sep, '/')
