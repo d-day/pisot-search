@@ -369,9 +369,9 @@ def _with_provenance(res, rec):
     if rec.get('unresolved') and res['status'] != 'FOUND':
         rec['withheld'] = {'status': res['status'], 'method': method}
         method = ASTRA_UNRESOLVED
-        res = dict(res, status='BUDGET_EXCEEDED', method=method)
+        res = dict(res, status='BUDGET_EXCEEDED')
     rec['method'] = method
-    return res
+    return dict(res, method=method)                     # the row and its provenance name the same one
 
 
 def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None, trace=None, rec=None,

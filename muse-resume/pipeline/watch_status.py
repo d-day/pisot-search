@@ -37,6 +37,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from fractions import Fraction
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -355,8 +356,12 @@ def recert_resolved(paths=None):
     return out
 
 
+def _q_text(q):
+    return ','.join(str(int(c)) for c in q)
+
+
 def _surv_key(key, q):
-    return '%s|%d|%d|%d|' % key + ','.join(str(int(c)) for c in q)
+    return '%s|%d|%d|%d|' % key + _q_text(q)
 
 
 _STATUS_STR = {}
@@ -372,8 +377,9 @@ def _compact_row(r):
     hashes that list), and the survivor key of each one not EMPTY/FOUND (so
     recheck evidence can settle it), and which of those are held by an
     unresolved direct test. `qh` has a hash of every survivor's Q, so a FOUND
-    or unresolved recheck of an inline EMPTY is seen too. `split.nodes_total`
-    is kept for callers that read it.
+    or unresolved recheck of an inline EMPTY is seen too, and `qz` has the Qs
+    themselves, compressed, to settle a hash match (hash(-1) == hash(-2)).
+    `split.nodes_total` is kept for callers that read it.
     """
     surv = r.get('survivors') or []
     raw = [s.get('lll_status') for s in surv]
@@ -382,13 +388,15 @@ def _compact_row(r):
     und_beta = []
     found = []
     held = set()
-    qh = array('q')
+    qh, qs = array('q'), []
     for i, s in enumerate(surv):
         d = evidence.decision(s)
         try:
-            qh.append(hash(tuple(s['Q'])))
-        except (KeyError, TypeError):
-            qh.append(0)
+            h, q = hash(tuple(s['Q'])), _q_text(s['Q'])
+        except (KeyError, TypeError, ValueError):
+            h, q = 0, ''
+        qh.append(h)
+        qs.append(q)
         if d == 'FOUND':
             found.append((i, s.get('beta')))
         elif d != 'EMPTY':
@@ -404,7 +412,8 @@ def _compact_row(r):
            'nodes': _row_nodes(r), 'raw': raw, 'und': und,
            'und_beta': und_beta, 'found': found, 'd': r.get('d'),
            'n_empty': len(surv) - len(und) - len(found),
-           'n_found': len(found), 'held': held, 'qh': qh}
+           'n_found': len(found), 'held': held, 'qh': qh,
+           'qz': zlib.compress('\n'.join(qs).encode(), 1)}
     sp = r.get('split')
     if isinstance(sp, dict) and 'nodes_total' in sp:
         out['split'] = {'nodes_total': sp['nodes_total']}
@@ -420,12 +429,12 @@ def _compact_row(r):
 
 
 def _strong_rechecks(resolved):
-    """{cell: {hash of Q: 'FOUND'|'UNRESOLVED'}} of the rechecks that outrank an inline EMPTY."""
+    """{cell: {Q as text: 'FOUND'|'UNRESOLVED'}} of the rechecks that outrank an inline EMPTY."""
     out = {}
     for k, v in resolved.items():
         if v in ('FOUND', 'UNRESOLVED'):
             case, t, delta, L, q = k.split('|')
-            out.setdefault((case, int(t), int(delta), int(L)), {})[hash(tuple(map(int, q.split(','))))] = v
+            out.setdefault((case, int(t), int(delta), int(L)), {})[q] = v
     return out
 
 
@@ -435,7 +444,12 @@ def _overruled(cr, strong):
     if not here:
         return []
     other = {i for i, _ in cr['und']} | {i for i, _ in cr['found']}
-    return [(i, here[h]) for i, h in enumerate(cr['qh']) if h in here and i not in other]
+    hashes = {hash(tuple(map(int, q.split(',')))) for q in here}
+    maybe = [i for i, h in enumerate(cr['qh']) if h in hashes and i not in other]
+    if not maybe:
+        return []
+    qs = zlib.decompress(cr['qz']).decode().split('\n')
+    return [(i, here[qs[i]]) for i in maybe if qs[i] in here]
 
 
 def _valid_cells(crows, resolved):
