@@ -1,8 +1,8 @@
 # Subtask timeout and worker count: measurements
 
-**Keep the 120 s subtask timeout and one worker per vCPU.**\
+**120 s and one worker per vCPU are untested defaults, not verdicts.**\
 Neither had been measured when it was chosen.\
-Data from a production node now supports both.
+One production node's data shows both cost little there; it does not show either is best.
 
 ## Data
 
@@ -22,6 +22,21 @@ Data from a production node now supports both.
 
 A shorter timeout could recover at most about that 1.3%, less the cost of more pieces.\
 Asking `enum_q` to save its place on a stop removes the same loss directly.
+
+## What the queue profile added
+
+These numbers are from `qs-1` to `qs-7` (2026-12-27), on `t=12` cells with idle cores at the end ([QUEUE_REVIEW_FABLE.md](QUEUE_REVIEW_FABLE.md)).
+
+| Cell | Timer | Wall |
+|---|---|---|
+| `A12.0.5` | 120 s | 348 s, 308 s |
+| `A12.0.5` | 30 s | 276 s, 256 s |
+| `B12.1.4` | 120 s | 560 s, 536 s |
+| `B12.1.4` | 30 s and share-long | 463 s, 430 s |
+
+- **The timer sets a chain.** When cores are idle, the leftover search is handed out one timer-long slice at a time, so a shorter timer shortened the wall.
+- **Sizes differ.** The 1.3% above is lost work on stops; this is wall time at the end of a cell. They are different costs.
+- **Limits.** One value tried (30 s), once per node, on two cells; the `B12.1.4` row also changed share-long, so it is not a timer-only test. No curve and no best value.
 
 ## Workers
 
@@ -43,8 +58,8 @@ This fits split depth 6 working as intended, but it is not a controlled test.
 
 ## Not tested
 
-- **Other timeout values** were not run side by side.\
-  The conclusion comes from what the 120 s runs spent.
+- **Other timeout values** were not run side by side, except 30 s above, on `t=12` cells.\
+  The 120 s data comes from what one production node spent.
 - **More than 32 workers**, and other machine types.
 - **Worker counts at equal depth:** the comparison uses one run whose busy-core count fell over time, so position within a cell may affect it.
 - **Work lost without a drain**, such as a crash.
