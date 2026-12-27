@@ -3,6 +3,9 @@
 **Status: a plan only.\
 Nothing in it has been run, and nothing in it is switched on.**
 
+**Settings are still being evaluated.\
+The numbers and the order of steps below may change once the Step 1 measurement is in.**
+
 This records the audit that `math-fable` made on 2026-12-25.\
 It looks at the cuts and optimisations that could finish the `t = 14` row (`d = 30..32`) in 2 to 4 days on the current fleet.\
 `t = 15` (`d = 32..34`) is covered only where it changes the `t = 14` plan.
@@ -91,8 +94,13 @@ It replaces the 2 to 3 times guess with a measured number, and it decides whethe
 - **Known points:** `B1` `L = 5`, `E_1 = 97` and `98` took 26.7M and 70.4M nodes.
 - **Why it matters:** those slices map to `A_1 = 43` and `42`.
   The run shows whether `enum_q` spends its nodes inside or outside the `A_1` values the `certify2.py` survivors keep.
-- **Needs:** the usual proposal to Drew (`PROPOSE-FIRST`) and the dashboard harness (`HARNESS-ONLY`).
-  No proposal has been written yet.
+- **Correction (2026-12-27):** the planning review for this step found that `E_1 = 97` and `98` are not the peak.
+  The `t = 13` analogue (`E_1 = 89` and `90`) took only 0.12% of the nodes.
+  For `B1` `L = 5` at `t = 14` the `certify2.py` survivors keep `A_1 = 22..28`, which is `E_1 = 112..118`, so slices 97 and 98 lie outside that window.
+- **Test run:** `e1prof-b14-1` (cell `B14.1.5`, one already-up node, `$10` cap per node) is queued behind another test.
+  It counts nodes per `E_1` using the ledger change in PR #501.
+  The expected time is 6 to 18 hours, and it is not a proof run.
+- **Needs:** its result, which goes into this step and into `analysis/bench_history.py` in a follow-up PR.
 
 ### Step 2: use the whole-cell closures
 
