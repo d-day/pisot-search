@@ -651,8 +651,18 @@ class Fleet(unittest.TestCase):
         text = wake.format_fleet(rows)
         self.assertIn('local-pc', text)
         self.assertIn('aws-e2', text)
-        self.assertIn('$15.75/20', text)
+        self.assertIn('$4.25 of $20', text)                  # what it SPENT against its budget, not what is left
+        self.assertNotIn('$15.75', text)
         self.assertIn('65/100G', text)
+
+    def test_fleet_table_never_shows_remaining_budget_as_spend(self):
+        """An Oracle node ($90 budget) that spent $0.46 once printed as '$89.54/90' and read as $89.54 spent."""
+        row = dict(cluster='oci-s3-ad1', node='oci-s3-ad1', provider='oci', state='stopped', availability='STOPPED_MANUAL',
+                   workers=6, cpu_pct=None, hourly_usd=0.129, budget_usd=90.0, spent_usd=0.46, remaining_usd=89.54,
+                   wake='off', job=None, disk_free_gb=40, disk_total_gb=47, source='status_fleet')
+        text = wake.format_fleet([row])
+        self.assertIn('$0.46 of $90', text)
+        self.assertNotIn('89.54', text)
 
 
 class FleetSilence(unittest.TestCase):
