@@ -40,6 +40,7 @@ from fractions import Fraction
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
+ARCHIVE_DIR = os.path.join(BASE, 'ledger')   # one gzip file per big cell, cluster/ledger_archive.py
 
 # A node in a test run (PISOT_MODE=speculative; run.sh sets these three) reports
 # the run's own results, checkpoints and queue in a separate 'test_run' block.
@@ -185,6 +186,35 @@ def _queue_done_keys(queue=None):
             qd['thread'] = th
             th.start()
     return qd['keys']
+
+
+_ARCHIVED_NAME = re.compile(r'^([AB])_(\d+)_d([01])_L(\d+)\.json\.gz$')
+
+
+def archived_keys(archive=None):
+    """(case, t, delta, L) of every cell kept as its own gzip file under ledger/.
+
+    Only file names are read: a file is named for the one cell it holds, and
+    checks/check_results.py makes sure of that. An archived cell is not a row of
+    q_search_results.jsonl, so without this it counts as done only while its
+    queue done marker is in S3, and a cell that ran as a test run never has one.
+    """
+    out = set()
+    root = ARCHIVE_DIR if archive is None else archive
+    try:
+        dirs = [e.path for e in os.scandir(root) if e.is_dir() and re.fullmatch(r't\d+', e.name)]
+    except OSError:
+        return out
+    for d in dirs:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            m = _ARCHIVED_NAME.match(n)
+            if m:
+                out.add((m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))))
+    return out
 
 
 # Dashboard action taxonomy. These names are the contract between the
@@ -788,6 +818,7 @@ def collect_state():
     rows = index.refresh()
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
     done_keys |= _queue_done_keys()
+    done_keys |= archived_keys()
 
     resolved = recert_resolved()
     # Identity of FOUND survivors, so the dashboard can tell the expected

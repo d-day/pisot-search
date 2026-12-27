@@ -322,6 +322,7 @@ class ReconcileTest(unittest.TestCase):
             (self.base / f'split_{L}.json').write_text(json.dumps(dict(self.row, L=L, nodes_total=L)))
         with patch.object(watch_status, 'RESULTS', self.path), patch.object(
                 watch_status, 'CKPT_DIR', self.base), patch.object(
+                watch_status, 'ARCHIVE_DIR', self.base / 'ledger'), patch.object(
                 watch_status, 'live_caps', reconcile.Exclusions(None)):
             st = watch_status.collect_state()
         self.assertEqual(st['active_nodes'], 6)
