@@ -32,6 +32,7 @@ do_release() {
   fi
   node_ssh "$SUDO sed -i 's/^PISOT_HOLD=1/PISOT_HOLD=0/' $envf" || die "$CLUSTER: could not update $envf"
   node_ssh "$SYSTEMCTL restart pisot-node" || die "$CLUSTER: restart failed"
+  notify node_action action=restart by="$(ops_by)" detail="the hold was lifted, so it takes work"
   wait_service 300 || die "$CLUSTER: service did not come up after release"
   say "$CLUSTER: released; work starts from its checkpoints"
 }

@@ -10,6 +10,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import wake  # noqa: E402
 
+# These tests run job.main: it must never send a real phone notice from a laptop that has cluster files.
+os.environ['OPS_NOTIFY'] = '0'
+
 # A job as a node reads it: a test job that is on carries its description (jobs.require_description).
 JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on', 'proof': False,
        'about': {'what': 'A short search is run on a woken node to try out the wake command.',

@@ -30,6 +30,9 @@ import job as cli  # noqa: E402
 import job_loop  # noqa: E402
 import jobs as J  # noqa: E402
 
+# Same reason as in cluster/ops/test_wake.py: no real phone notice from a test.
+os.environ['OPS_NOTIFY'] = '0'
+
 URI = 's3://bucket/queue/jobs'
 # What a node needs before it reads a test job as one it may run (J.require_description).
 ABOUT = {'what': 'A test of the job list itself: it reads back a job that is described.',
