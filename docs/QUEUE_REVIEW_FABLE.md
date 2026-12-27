@@ -227,10 +227,11 @@ These are test runs and count for nothing toward the proof. They are recorded in
 
 ## Step 3, as I now see it
 
-I advise against sweeping every setting tonight.\
-Most arms would measure the same chains, on cells where the setting cannot show.\
-A smaller series on the cause 1 group, with several values each, repeats and two cell shapes, would give real verdicts.\
-Its design needs Drew's agreement first.
+I advise against sweeping every setting tonight.
+- **Why.** Most arms would measure the same chains, on cells where the setting cannot show.
+- **Instead.** A smaller series on the cause 1 group, with several values each, repeats and two cell shapes, would give real verdicts.
+- **Design.** A proposed design is in `QUEUE_SWEEP_DESIGN.md` (#535).
+- **Approval.** It needs Drew's agreement first.
 
 ## Not done
 
@@ -241,7 +242,7 @@ This lists what the review did not do, so it is not read as more than it is.
 - **`pq-fan-4` chain.** Fan-out halvings are not in the ledger, so its dependent chain was not rebuilt; only totals and timelines were read.
 - **Code not read in full.** `s3_queue.py`, `piece_store.py`, `work_list.py`, `claim_order.py`.
 - **`t=14`.** No cell sizes, configuration, Oracle shape or ETA method yet; those wait for measurements.
-- **Stale docs.** `SHARING_DEAD_END.md` (share-long \"no gain\" was measured on check-bound cells only) and `TIMEOUT_MEASUREMENTS.md` (120 s untested) are not corrected here.
+- **Stale docs.** Corrected in their own pull requests: `TIMEOUT_MEASUREMENTS.md` in #533 and `SHARING_DEAD_END.md` in #534.
 
 ## Reproduce
 
