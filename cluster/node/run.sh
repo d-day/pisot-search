@@ -213,6 +213,24 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LONG_SEC:-}" ]; then
   fi
   export PISOT_SHARE_LONG_SEC="$PISOT_TEST_SHARE_LONG_SEC"
 fi
+# Flowline 3/4: biased _split_spec cut point (10..90, default 50) and geometric initial E2 chunks (0|1).
+# Test runs only; proof work never reads them.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SPLIT_BIAS_PCT:-}" ]; then
+  case "$PISOT_TEST_SPLIT_BIAS_PCT" in
+    ''|*[!0-9]*) log "bad PISOT_TEST_SPLIT_BIAS_PCT=$PISOT_TEST_SPLIT_BIAS_PCT (expected 10 to 90)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_SPLIT_BIAS_PCT" -lt 10 ] || [ "$PISOT_TEST_SPLIT_BIAS_PCT" -gt 90 ]; then
+    log "bad PISOT_TEST_SPLIT_BIAS_PCT=$PISOT_TEST_SPLIT_BIAS_PCT (expected 10 to 90)"; exit 2
+  fi
+  export PISOT_SPLIT_BIAS_PCT="$PISOT_TEST_SPLIT_BIAS_PCT"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_INIT_E2_GEO:-}" ]; then
+  case "$PISOT_TEST_INIT_E2_GEO" in
+    0|1) ;;
+    *) log "bad PISOT_TEST_INIT_E2_GEO=$PISOT_TEST_INIT_E2_GEO (expected 0 or 1)"; exit 2 ;;
+  esac
+  export PISOT_INIT_E2_GEO="$PISOT_TEST_INIT_E2_GEO"
+fi
 ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
       --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
       --results-file "$DATA/q_search_results.jsonl")

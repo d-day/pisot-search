@@ -407,6 +407,12 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
     if pq:          # recorded only when on, so a run without it is recorded exactly as before
         rec['piece_queue'] = pq
         rec['piece_queue_depth'] = env_.get('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', '').strip()
+    bias = q_search.split_bias_pct(env_)
+    geo = q_search.init_e2_geo_enabled(env_)
+    if bias != 50:
+        rec['split_bias_pct'] = bias
+    if geo:
+        rec['init_e2_geo'] = True
     body = json.dumps(rec, sort_keys=True).encode()
     for attempt in range(tries):
         if queue.put_blob_once(RUN_SETTINGS, body):
@@ -430,6 +436,11 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
                         f'{old.get("piece_queue_depth", "") or "default"}), this node has '
                         f'{pq or "off"} ({rec.get("piece_queue_depth", "") or "default"}). Use the same '
                         'settings on every node of a run, or a new run id.')
+            if int(old.get('split_bias_pct', 50)) != bias or bool(old.get('init_e2_geo', False)) != geo:
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
+                        f'split_bias_pct={old.get("split_bias_pct", 50)}, '
+                        f'init_e2_geo={bool(old.get("init_e2_geo", False))}; this node has '
+                        f'{bias}, {geo}. Use the same settings on every node of a run, or a new run id.')
             return None
         time.sleep(wait * (attempt + 1))
     return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
@@ -1449,6 +1460,11 @@ def main():
     share_asked, share_at, pieces_shared = set(), 0.0, 0
     if share_sec:
         print(f'sharing pieces older than {share_sec:g}s when cores are idle', flush=True)
+    bias_pct = q_search.split_bias_pct()
+    init_geo = q_search.init_e2_geo_enabled()
+    if bias_pct != 50 or init_geo:
+        print(f'biased splitting active (split_bias_pct={bias_pct}, init_e2_geo={int(init_geo)})',
+              flush=True)
     filter_stop = multiprocessing.Event()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
             concurrent.futures.ProcessPoolExecutor(
@@ -1739,6 +1755,8 @@ def main():
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,
                 pieces_shared=pieces_shared,
+                **({'split_bias_pct': bias_pct} if bias_pct != 50 else {}),
+                **({'init_e2_geo': True} if init_geo else {}),
                 tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
     shadow.close()
 

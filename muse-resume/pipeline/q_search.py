@@ -712,7 +712,54 @@ def _emax_prefix(t, L, ceil, k, spec):
     bound = int(L * min(cand) * (1 + 1e-9)) + 2
     return min(best, bound)
 
-def _split_spec(spec, t, L, ceil, depth=None):
+def split_bias_pct(env=None):
+    """PISOT_SPLIT_BIAS_PCT: cut point percentage for _split_spec (10 to 90;
+    default 50 = exact midpoint). Lower values isolate the dense low-E2 side."""
+    raw = (os.environ if env is None else env).get('PISOT_SPLIT_BIAS_PCT', '').strip()
+    if raw == '':
+        return 50
+    try:
+        pct = int(raw)
+    except ValueError:
+        pct = 0
+    if not 10 <= pct <= 90:
+        return 50
+    return pct
+
+
+def init_e2_geo_enabled(env=None):
+    """PISOT_INIT_E2_GEO: use geometrically growing E2 initial chunks in
+    load_or_init_split so dense low-E2 starts fine and sparse high-E2 stays coarse."""
+    return (os.environ if env is None else env).get('PISOT_INIT_E2_GEO', '').strip() == '1'
+
+
+def e2_chunks(e2_top, e2max, geo=False):
+    """Contiguous disjoint [lo, hi] chunks covering [1, e2_top].
+
+    When geo=False (default): uniform width max(16, e2max // 8).
+    When geo=True: doubling widths starting at max(8, e2max // 32) so low-E2
+    work starts fine while sparse high-E2 collapses into fewer chunks."""
+    if e2_top < 1:
+        return []
+    out = []
+    if not geo:
+        width = max(16, e2max // 8)
+        for lo in range(1, e2_top + 1, width):
+            out.append((lo, min(lo + width - 1, e2_top)))
+        return out
+    lo = 1
+    width = max(8, e2max // 32)
+    while lo <= e2_top:
+        hi = min(lo + width - 1, e2_top)
+        if e2_top - hi < width:
+            hi = e2_top
+        out.append((lo, hi))
+        lo = hi + 1
+        width *= 2
+    return out
+
+
+def _split_spec(spec, t, L, ceil, depth=None, bias_pct=None):
     """Two disjoint specs whose union is spec, or None if atomic.  Splits the
     first prefix level (E1, E2, ..., E_depth) whose range has >1 value; levels
     beyond len(spec) are unrestricted ([1, None]) and are padded in only when
@@ -720,6 +767,8 @@ def _split_spec(spec, t, L, ceil, depth=None):
     the classic 3 ranges once E1..E3 are fixed."""
     if depth is None:
         depth = _split_depth(t) or 3
+    if bias_pct is None:
+        bias_pct = split_bias_pct()
     spec = [[lo, hi] for lo, hi in spec]
     for k in range(max(depth, len(spec))):
         if k >= len(spec):
@@ -733,7 +782,11 @@ def _split_spec(spec, t, L, ceil, depth=None):
                 return None          # provably empty: nothing to split
             spec[k][1] = hi
         if hi - lo >= 1:
-            mid = (lo + hi) // 2
+            if bias_pct == 50:
+                mid = (lo + hi) // 2
+            else:
+                span = hi - lo
+                mid = lo + max(0, min(span - 1, (span * bias_pct) // 100))
             a = [[l, h] for l, h in spec]; a[k][1] = mid
             b = [[l, h] for l, h in spec]; b[k][0] = mid + 1
             return [a, b]
@@ -952,7 +1005,7 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     # Order E1 with the empirical survivor sweet spot (F0 in [0.4, 2.0]) first,
     # followed by remaining E1 values descending — identical full partition.
     e2max = _emax(t, L, ceil, 2)
-    width = max(16, e2max // 8)
+    geo = init_e2_geo_enabled()
     is_A = (case == 'A')
     def _e1_F0(e1_val):
         a1 = 2 * t * L - e1_val + (L if delta else 0)
@@ -965,10 +1018,8 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     queue = []
     for e1 in ordered_e1:
         e2cap = int(comb(t, 2) * e1 * e1 / (L * t * t)) + 1
-        for lo in range(1, min(e2max, e2cap) + 1, width):
-            queue.append([[e1, e1],
-                          [lo, min(lo + width - 1, e2max, e2cap)],
-                          [1, None]])
+        for lo, hi in e2_chunks(min(e2max, e2cap), e2max, geo=geo):
+            queue.append([[e1, e1], [lo, hi], [1, None]])
     state = {'case': case, 't': t, 'delta': delta, 'L': L,
              'enum_version': ENUM_Q_VERSION, 'trace_k': trace_k,
              'mode': _enum_q_mode(case, delta),
