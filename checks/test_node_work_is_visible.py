@@ -263,10 +263,7 @@ HARNESS = {
 # ("Not dashboard-visible", analysis/root_coordinate_cuts/ops/README.md). This list may only
 # shrink. Moving one of them onto `job.py start --program` or `--watch-unit` (docs/JOBS.md) is how
 # an entry leaves it; the test fails when an entry is stale, so it cannot be forgotten.
-OUTSIDE_THE_HARNESS = {
-    'analysis/root_coordinate_cuts/ops/node_do.sh': 'up and cmd run any script on a node in ~/t14run',
-    'analysis/root_coordinate_cuts/ops/q.sh': 'runs any local script on a node ("bash -s")',
-}
+OUTSIDE_THE_HARNESS = {}
 
 THIS_FILE = os.path.relpath(os.path.abspath(__file__), REPO).replace(os.sep, '/')
 
