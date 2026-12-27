@@ -145,6 +145,7 @@ This stops the same proposal being made again.
 
 Do not propose more nodes, a smaller claim window, an earlier split or a new sharing layer to shorten a row.
 Propose one only if a profile shows a cell tail that is `enum_q`, not the survivor check.
+
 This rule does not cover fan-out (`PISOT_TEST_PIECE_QUEUE_FANOUT`), which helped; testing it on other cells is an ordinary proposal.
 
 Any run of this code still needs a proposal first ([TEST_RUNS.md](TEST_RUNS.md)).
