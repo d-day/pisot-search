@@ -25,10 +25,10 @@
 //             so a Safari reload or a tab restored after memory pressure shows up in the log.
 // The log is kept on the device (localStorage) so a reload does not lose it. Nothing is sent anywhere.
 //
-// Off switch, no address needed: the Off button in the panel (remembered on this device). The address
-// ?debug=0 does the same, and ?debug turns it back on.
+// Always on, until it is removed from the page: there is no Off button and no address that switches it off.
+// (An earlier version had both; a stale Off remembered by a device is cleared when the page opens.)
 //
-//   PisotDebug.mount(opts) -> {log, stop, jumps} or null when switched off or the page has no DOM to watch
+//   PisotDebug.mount(opts) -> {log, stop, jumps} or null when the page has no DOM to watch
 //   opts (all optional; the page passes getLastRender and hookRender): win, doc, storage, now, getLastRender,
 //   hookRender(wrap): called once with a function that wraps the page's render(), so redraws can be timed
 //   PisotDebug.wanted(search, storage), makeLog(now, entries), format(entry): exported for the test.
@@ -58,14 +58,10 @@ function clock(t) {
 const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n);
 const secs = ms => (ms / 1000).toFixed(1) + 's';
 
-// Is the log wanted? On unless switched off. ?debug=0 (or off) switches it off and remembers; ?debug switches it on.
+// Is the log wanted? Always. It forgets an Off that an earlier version saved on this device, and ignores ?debug=0.
 function wanted(search, storage) {
-  let q = null;
-  try { q = new URLSearchParams(search || '').get('debug'); } catch (e) { /* no URLSearchParams */ }
-  const remember = off => { try { if (off) storage.setItem(KEY_OFF, '1'); else storage.removeItem(KEY_OFF); } catch (e) { /* no storage */ } };
-  if (q === '0' || q === 'off') { remember(true); return false; }
-  if (q !== null) { remember(false); return true; }
-  try { return storage.getItem(KEY_OFF) !== '1'; } catch (e) { return true; }
+  try { storage.removeItem(KEY_OFF); } catch (e) { /* no storage */ }
+  return true;
 }
 
 // One line of the log.
@@ -361,8 +357,7 @@ function start(win, doc, now, st, getLastRender, hookRender) {
   });
   const clearBtn = button('Clear', () => { log.entries.length = 0; shown = ''; save(); refreshPanel(); });
   const closeBtn = button('Close', () => setOpen(false));
-  const offBtn = button('Off', () => { try { st.setItem(KEY_OFF, '1'); } catch (e) { /* no storage */ } stop(); });
-  for (const b of [copyBtn, clearBtn, closeBtn, offBtn]) bar.appendChild(b);
+  for (const b of [copyBtn, clearBtn, closeBtn]) bar.appendChild(b);
   body.appendChild(bar); body.appendChild(lines);
   panel.appendChild(pill); panel.appendChild(body);
 
