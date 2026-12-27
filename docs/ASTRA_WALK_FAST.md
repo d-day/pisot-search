@@ -150,19 +150,30 @@ It matters because only an approved, unchanged version may ever be relied on.
 ## Selecting it for proof work
 
 This section says how the proof path would be switched, and what keeps the switch from being used by accident.\
-It is off: with `PISOT_ASTRA_WALK` absent, empty or `python`, results, rows and fingerprints are the same as before the setting existed.
+It is off: with `PISOT_ASTRA_WALK` absent, empty or `python`, results and rows are the same as before the setting existed.
+
+- **Fingerprint:** it has the same fields as before, but not the same value.\
+  Its code id covers the bytes of `q_search.py` and `pisot_solver.py`, so a node that takes this change starts its unfinished piece checks again, once.\
+  Any edit to those two files does the same.
 
 - **Setting:** `PISOT_ASTRA_WALK=python` or `fast`, in the node's own `node.env`.\
   Any other value stops the program at start-up.
-- **Read once:** `muse-resume/pipeline/walk_selection.py` reads it, once per process.\
+- **One selection:** `muse-resume/pipeline/walk_selection.py` reads the settings once per process.\
+  The engine, the fingerprint and the row's record all come from that one answer.\
   Both inline checks in `q_search.py` and the recheck in `recertify.py` pass the engine explicitly, with the caps and LLL budgets they always had.
 - **Never in a test run:** `cluster/node/run.sh` removes it from test work and says so in the log.\
-  `worker.py --test-run`, `check_run.py` and `check_item.py` refuse it, and no job can carry it.
+  `worker.py --test-run`, `check_run.py`, `check_item.py` and a `recertify.py` started by hand in a test run refuse it, and no job can carry it.
+- **The test setting never in proof work:** `run.sh` turns `PISOT_TEST_WALK` into `PISOT_WALK_ENGINE` for a test-only search run.\
+  It first drops any inherited `PISOT_WALK_ENGINE`, and `cluster/jobs.py` does not hand one on.\
+  With `fast` in it, a proof worker, a recheck and a direct call all refuse to run unless `PISOT_RUN_MODE` and `PISOT_TEST_RUN_ID` say this is a test run.
 - **Start-up check:** with `fast`, a worker, a recheck and each pool process check the code once, before the first survivor.\
   A failed check stops the process instead of writing `ERROR` rows.
-- **What is checked:** both modules come from the solver's own `analysis/astra` folder.\
-  Both files are the reviewed versions, and every function in memory is the one that source compiles to.\
-  `verify_fast` uses the same reference module as the solver.
+- **What runs:** the start-up check reads both files from the solver's own `analysis/astra` folder and compares the bytes with the reviewed ids.\
+  It then runs those same bytes as private modules.\
+  The solver takes the walk, its counters and the exact root count from them for every survivor.
+- **What is refused:** the modules the process had already loaded must match too, in every function, default, constant and import.\
+  Before each survivor the private modules are compared with what they were at the start.
+- **What this does not cover:** Python itself, its standard library and `pisot_solver.py`.
 
 ## Provenance
 
@@ -180,8 +191,12 @@ Each such survivor has an extra field `astra_walk`, in `q_search_results.jsonl`,
 - **`error`:** only in a search row, if the whole check raised.
 - **`unresolved`, `withheld`:** only for an unresolved decision, described next.
 
-`checks/check_survivors.py` refuses a ledger row whose `astra_walk` is incomplete.\
-A resumable check also has the engine, the walk cap and both blob ids in its fingerprint, so progress made with one walk is never continued with the other.
+- **`scope`:** only in a test-only search run, where it is `test`.\
+  Such a row counts for nothing in the ledger, even if its answer is right.
+
+`checks/check_survivors.py` refuses a ledger row whose `astra_walk` is incomplete or does not add up, and `cluster/certify_rows.py` does not count its `EMPTY`.\
+A resumable check also has the engine, the walk cap and both blob ids in its fingerprint, so progress made with one walk is never continued with the other.\
+Progress of a test run also has the run's id.
 
 ## Unresolved decisions
 
@@ -192,12 +207,22 @@ An example is an exact count of one root outside the unit circle, which means Pi
   LLL's last step is the same numerical root test, so it can hide the conflict.\
   This behaviour is unchanged.
 - **Fast walk:** no `EMPTY` is accepted for that survivor.\
-  It is stored `BUDGET_EXCEEDED`, which every reader treats as undecided, with the method `astra_unresolved`.
+  It is stored `BUDGET_EXCEEDED` with the method `astra_unresolved`.\
+  If LLL then raised, the status is `ERROR`, with the same method.\
+  Every reader treats both as undecided.
+- **Fast walk in a test run:** the same rule holds.\
+  Before this rule a test run said `EMPTY` there, so a comparison with an older run can differ in this one way.
 - **What it records:** `unresolved` has the polynomial, its exact count and the numerical answer.\
   `withheld` has the answer that was not accepted.
-- **It stays:** `recertify.py`, `cluster/certify_rows.py`, `watch_status.py` and `generate_certificates.py` keep it undecided whatever another record says `EMPTY`.\
-  A `FOUND` still settles it.\
-  Nothing else clears it automatically: it needs a person and an independent check.
+- **It stays:** nothing but a `FOUND` clears it automatically.\
+  It needs a person and an independent check.
+- **One order for all readers:** `muse-resume/pipeline/evidence.py` ranks the answers on record for a survivor: `FOUND`, then unresolved, then `EMPTY`, then undecided.\
+  Merging, rechecks, the live view, the row certifier and the certificate generator all use it, so the order of files does not matter.
+- **When progress is dropped:** a changed setting or a further copy from another node can replace saved progress.\
+  `FOUND` and unresolved rows in it first go to `kept_<cell>.jsonl` beside the checkpoints, and the cell's result takes them back in.\
+  `cluster/ckpt_sync.py` also sends them with the checkpoint, and does not resume a copy made with the other walk.
+- **Conflicts that stop:** `cluster/ledger_archive.py`, `checks/check_results.py` and `cluster/generate_certificates.py` stop when an answer would be lost or two contradict each other.\
+  `cluster/certify_rows.py` also blocks a row when a recheck names a survivor the ledger does not list.
 - **A walk that raised:** it is recorded in `errors` and excludes nothing.\
   LLL then searches the whole box itself, so its `EMPTY` counts, under the method `lll`.
 - **How often:** never seen.\

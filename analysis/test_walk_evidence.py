@@ -1,0 +1,560 @@
+"""The failures an independent review of the proof-side fast walk reproduced (docs/ASTRA_WALK_FAST.md):
+
+    python3 -m unittest discover -s analysis -p test_walk_evidence.py
+
+Which code runs, and what happens to an answer when it is merged, reloaded, counted or its progress dropped.
+All data is made up; needs sympy and mpmath, like the solver.
+"""
+import contextlib
+import io
+import itertools
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_walk_selection as base  # noqa: E402  (its skip without sympy is this file's too)
+from test_walk_selection import CELL, LINES, PIPE, Q_CAND, ROWS, run_python  # noqa: E402
+import certify_rows  # noqa: E402
+import ledger_archive  # noqa: E402
+import merge_results  # noqa: E402
+import pisot_solver  # noqa: E402
+import q_search  # noqa: E402
+import recertify  # noqa: E402
+import watch_status  # noqa: E402
+from checks import check_results, check_survivors  # noqa: E402
+
+KEY = ('A', 12, 1, 2)
+WALK = {'engine': 'fast', 'source': {'verify.py': '3526faee1f1d', 'verify_fast.py': 'f3d723c90b1c'},
+        'method': 'lll', 'calls': 1, 'fallbacks': 0, 'caps': {'walk': 2000, 'late': 0, 'lll': 1000000}}
+HELD_WALK = dict(WALK, method='astra_unresolved', unresolved=[{'cap': 2000, 'roots_outside': 1}])
+
+
+def surv(status, method='lll', q=Q_CAND, **more):
+    return {'Q': list(q), 'lll_status': status, 'lll_method': method, **more}
+
+
+EMPTY, OPEN = surv('EMPTY'), surv('BUDGET_EXCEEDED')
+FOUND = surv('FOUND', pisot_solutions=[{'P_desc': [1, -1, -1], 'beta': 1.6, 'next_mod': 0.6}])
+HELD = surv('BUDGET_EXCEEDED', 'astra_unresolved', astra_walk=HELD_WALK)
+
+
+def row(*survivors, key=KEY):
+    return dict(zip(('case', 't', 'delta', 'L'), key), Q_count=1, survivors=list(survivors))
+
+
+def recheck(s, key=KEY):
+    """The same answer as a recheck record."""
+    out = {k: v for k, v in s.items() if not k.startswith('lll_')}
+    return {**out, 'status': s['lll_status'], 'method': s['lll_method'], 'key': recertify.surv_key(*key, s['Q']),
+            **dict(zip(('case', 't', 'delta', 'L'), key)), 'max_nodes': 1, 'solver': 2}
+
+
+def certified(rows, rechecks=(), key=KEY):
+    """(is the row certified when `key` is its only cell, its entry)"""
+    with mock.patch.object(watch_status, '_expected_keys', lambda t, capped: {key}):
+        yes, no = certify_rows.certify(rows, certify_rows.load_recert(rechecks), [key[1]])
+    return bool(yes), (yes + no)[0]
+
+
+class Files(base.Base):
+    def setUp(self):
+        super().setUp()
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+
+    def file(self, name, records):
+        p = os.path.join(self.d, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w') as f:
+            f.writelines(json.dumps(r) + '\n' for r in records)
+        return p
+
+
+class TestSettingOutsideATestRun(Files):
+    """Review item 11: PISOT_WALK_ENGINE=fast must never reach proof work."""
+    WORKER = 'import sys, worker; sys.argv[0] = "worker.py"; worker.main()'
+    TEST = {'PISOT_RUN_MODE': 'speculative', 'PISOT_TEST_RUN_ID': 'r1'}
+
+    def worker(self, *args, **env):
+        return run_python(self.WORKER, '--t-min', '1', '--t-max', '1', *args, PYTHONPATH=PIPE, **env)
+
+    def test_a_proof_worker_refuses_it(self):
+        args = ('--results-file', os.path.join(self.d, 'x.jsonl'), '--ckpt-dir', os.path.join(self.d, 'c'))
+        for more in ({}, {'PISOT_ASTRA_WALK': 'python'}, {'PISOT_RUN_MODE': 'proof'}, self.TEST):
+            with self.subTest(more):
+                r = self.worker(*args, PISOT_WALK_ENGINE='fast', **more)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('PISOT_WALK_ENGINE', r.stderr)
+
+    def test_direct_calls_and_a_recheck_refuse_it(self):
+        with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': 'fast'}):
+            for call in (lambda: q_search.filter_lines(*CELL, LINES[:1]), self.run_case,
+                         lambda: recertify._work((*CELL, ROWS[0], 7, 2, 0)), lambda: q_search._check_settings(2)):
+                self.forget()
+                with self.assertRaises(self.ws.WalkSelectionError):
+                    call()
+            self.forget()
+            with self.assertRaises(SystemExit) as e:
+                recertify.main(['--results', os.devnull, '--summary'])
+            self.assertIn('PISOT_WALK_ENGINE', str(e.exception))
+
+    def test_only_exact_values(self):
+        for bad in (' fast ', 'FAST', 'c'):
+            with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': bad, **self.TEST}):
+                self.forget()
+                with self.assertRaises(self.ws.WalkSelectionError):
+                    q_search._check_settings(2)
+
+    def test_a_direct_recheck_in_a_test_run_refuses_the_proof_setting(self):
+        for mark in ({'PISOT_TEST_RUN_ID': 'r1'}, {'PISOT_RUN_MODE': 'speculative'}):
+            with mock.patch.dict(os.environ, {'PISOT_ASTRA_WALK': 'fast', **mark}):
+                self.forget()
+                with self.assertRaises(SystemExit) as e:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        recertify.main(['--results', os.devnull, '--summary'])
+                self.assertIn('a test run must not have it', str(e.exception))
+
+    def test_a_test_checkpoint_is_not_resumed_by_proof_work_or_by_another_run(self):
+        saved = []
+        real = q_search._atomic_write
+
+        def write(p, text):
+            saved.append((p, text))
+            real(p, text)
+
+        def run():
+            """resumed_from, with the checkpoint as it was after two lines put back for the next run."""
+            with mock.patch.object(q_search, '_get_Q_lines', lambda *a, **kw: (LINES, '', False)), \
+                    mock.patch.object(q_search, 'CKPT_DIR', self.d), mock.patch.object(q_search, '_atomic_write', write):
+                out = q_search.run_case(*CELL, batch=2)['resumed_from']
+            if saved:
+                real(*saved[-1])
+            return out
+        self.select_test()
+        self.assertEqual((run(), run()), (0, 2))
+        self.select_test(run='r2')
+        self.assertEqual(run(), 0)
+        with mock.patch.dict(os.environ):
+            for k in ('PISOT_WALK_ENGINE', 'PISOT_RUN_MODE', 'PISOT_TEST_RUN_ID'):
+                os.environ.pop(k)
+            self.forget()
+            self.assertEqual(run(), 0)
+
+
+class BoundWalk(Files):
+    """Review item 1: proof work runs the reviewed bytes, whatever else the process holds."""
+    PRE = ('import types, pisot_solver as solver, verify, verify_fast as vf, walk_selection as w\n'
+           'def clone(f, **g): return types.FunctionType(f.__code__, dict(f.__globals__, **g), f.__name__, f.__defaults__)\n')
+
+    def start(self, change, after='print("started")'):
+        return run_python(self.PRE + change + '\nw.start()\n' + after, PYTHONPATH=PIPE, PISOT_ASTRA_WALK='fast')
+
+    def test_the_golden_ratio_control(self):
+        """The recursive binding of verify.outside: the code object is the reviewed one, the answer is not."""
+        r = self.start('p = [1, -1, -1]\nprint(solver.decide_astra_candidates([p])[0])\n'
+                       'verify.outside = clone(verify.outside, outside=lambda p: 0)\n'
+                       'print(solver.decide_astra_candidates([p])[0])')
+        self.assertEqual(r.stdout.split()[:2], ['FOUND', 'EMPTY'], r.stderr)      # the control works
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn('started', r.stdout)
+        self.assertIn('verify.py: outside in memory', r.stderr)
+
+    def test_what_is_refused_at_the_start(self):
+        for change in ('class C:\n def __new__(cls, *a): return (0, 7, None)\nvf._walk = C',
+                       'vf.check = clone(vf.check, _walk=lambda *a: (0, 8, None))',
+                       'vf._TWO48 = 2 ** 47', 'vf._TWO48 = float(2 ** 48)',
+                       'verify.check.__defaults__ = (3, False, None, None, None)',
+                       'verify.F = float', 'verify.gcd = lambda *a: 1', 'verify.range = lambda *a: []',
+                       'vf._Fallback = KeyError', 'del verify.controls'):
+            with self.subTest(change):
+                r = self.start(change)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertNotIn('started', r.stdout)
+                self.assertIn('in memory is not the one in the reviewed file', r.stderr)
+
+    def test_a_replacement_after_the_start_is_never_used(self):
+        """The old check kept the ids it had read at the start and let the solver use what had come since."""
+        r = self.start('', 'import json, recertify\n'
+                       'def no(*a, **k): raise SystemExit("the replacement ran")\n'
+                       'vf.check = vf._walk = verify.check = verify.outside = verify.mul = no\n'
+                       'vf._TWO48 = 1\n'
+                       'r = recertify._work(("A", 12, 1, 2, %r, 1, 2, 0))\n' % Q_CAND +
+                       'q = recertify._work(("A", 6, 1, 1, %r, 9, 1, 0))\n' % base.Q_PISOT +
+                       'print(json.dumps([r["status"], r["method"], q["status"], q["method"]]))')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout.splitlines()[-1]),
+                         ['EMPTY', 'astra_candidates', 'FOUND', 'astra_candidates'])
+
+    def test_a_change_inside_the_bound_walk_stops_the_next_survivor(self):
+        for change in ('g["_TWO48"] = 1', 'g["_walk"] = lambda *a: (0, 1, 1)', 'g["abs"] = lambda x: 0', 'del g["_num"]',
+                       'g["_walk"].__code__ = (lambda *a: (0, 1, 1)).__code__'):
+            with self.subTest(change):
+                r = self.start('', 'import recertify\ng = w._bound.check.__globals__\n' + change +
+                               '\nrecertify._work(("A", 12, 1, 2, %r, 1, 2, 0))\nprint("checked")' % Q_CAND)
+                self.assertIn('changed in memory after the start-up check', r.stderr)
+                self.assertNotIn('checked', r.stdout)
+
+    def test_the_loaded_modules_are_left_alone(self):
+        import verify
+        import verify_fast
+        self.select('fast')
+        self.ws.current()
+        self.assertIs(sys.modules['verify'], verify)
+        self.assertIs(sys.modules['verify_fast'], verify_fast)
+        self.assertIsNot(self.ws._bound.check, verify_fast.check)
+        self.assertIs(self.ws._bound.check.__globals__['_ref'].outside, self.ws._bound.outside)
+
+
+class Merging(Files):
+    """Review items 2 and 9: a merge, an archive step or the results guard must not lose or accept a conflict."""
+
+    def merge(self, *rows):
+        out = os.path.join(self.d, 'out.jsonl')
+        merge_results.merge_jsonl([self.file(f'{i}.jsonl', [r]) for i, r in enumerate(rows)], out)
+        with open(out) as f:
+            return [json.loads(x) for x in f]
+
+    def test_merge_keeps_the_strongest_answer_in_any_order(self):
+        for answers, want in (((EMPTY, HELD), HELD), ((EMPTY, FOUND), FOUND), ((EMPTY, HELD, FOUND), FOUND),
+                              ((OPEN, EMPTY), EMPTY), ((OPEN, HELD, EMPTY), HELD)):
+            for some in itertools.permutations(answers):
+                merged = self.merge(*map(row, some))
+                self.assertEqual(merged[0]['survivors'], [want])
+                self.assertEqual(certified(merged)[0], want is EMPTY)
+
+    def test_merge_of_agreeing_rows_is_unchanged(self):
+        first = dict(row(EMPTY), host='a')
+        self.assertEqual(self.merge(first, dict(row(dict(EMPTY, lll_sec=9)), host='b')), [first])
+
+    def test_archiving_a_cell_the_ledger_has_reports_what_would_be_lost(self):
+        ledger, archive = self.file('ledger.jsonl', [row(EMPTY)]), os.path.join(self.d, 'archive')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            for i, (s, problems) in enumerate(((HELD, 1), (FOUND, 1), (surv('EMPTY', q=ROWS[0]), 1), (EMPTY, 0), (OPEN, 0))):
+                self.assertEqual(ledger_archive.add([self.file(f'done{i}.json', [row(s)])], ledger, archive), problems, s)
+        self.assertFalse(os.path.exists(archive))
+        self.assertIn('UNRESOLVED', out.getvalue())
+
+    def errors(self, old, new):
+        return check_results.compare({KEY: (1, row(old))}, {KEY: (1, row(new))})[0]
+
+    def test_the_results_guard_fails_on_a_changed_answer(self):
+        for old, new in ((EMPTY, HELD), (EMPTY, FOUND), (HELD, EMPTY), (FOUND, EMPTY), (HELD, OPEN), (FOUND, HELD), (EMPTY, OPEN),
+                         (dict(EMPTY, astra_walk=WALK), EMPTY)):
+            self.assertEqual(len(self.errors(old, new)), 1, (old, new))
+        for old, new in ((OPEN, EMPTY), (OPEN, FOUND), (OPEN, HELD), (HELD, FOUND), (EMPTY, dict(EMPTY, lll_sec=1.0))):
+            self.assertEqual(self.errors(old, new), [], (old, new))
+
+
+class Readers(Files):
+    """Review items 4, 5, 6 and 9: what a reload, the watcher and the row certifier make of the evidence."""
+
+    def test_a_recheck_reload_does_not_depend_on_the_order(self):
+        for recs, want in (((FOUND, EMPTY), 'FOUND'), ((FOUND, HELD, EMPTY), 'FOUND'), ((HELD, EMPTY), None), ((OPEN, EMPTY), 'EMPTY')):
+            for some in itertools.permutations(map(recheck, recs)):
+                got = recertify.load_recert(self.file('r.jsonl', some))
+                self.assertEqual([e['resolved'] for e in got.values()], [want], [r['status'] for r in some])
+
+    def watch(self, inline, *rechecks):
+        """(undecided, valid, valid cells) of the live view."""
+        resolved = watch_status.recert_resolved([self.file('r%d.jsonl' % len(os.listdir(self.d)), rechecks)])
+        rows = [row(inline)]
+        t = {c['t']: c for c in watch_status.certificate_by_t(rows, {KEY}, lambda *k: False, resolved)}[KEY[1]]
+        rec, = t['records'].values()
+        return rec['undecided'], rec['valid'], len(watch_status._valid_cells(list(map(watch_status._compact_row, rows)), resolved))
+
+    def test_the_watcher_keeps_the_hold_and_the_solution(self):
+        for inline, rechecks, want in ((HELD, [EMPTY], (1, 0, 0)), (EMPTY, [HELD], (1, 0, 0)), (EMPTY, [FOUND], (0, 1, 1)),
+                                       (HELD, [FOUND], (0, 1, 1)), (OPEN, [HELD, EMPTY], (1, 0, 0)), (OPEN, [EMPTY], (0, 0, 0)),
+                                       (OPEN, [], (1, 0, 0)), (EMPTY, [EMPTY], (0, 0, 0)), (FOUND, [EMPTY], (0, 1, 1)),
+                                       (surv('EMPTY', astra_walk=HELD_WALK), [], (1, 0, 0))):
+            self.assertEqual(self.watch(inline, *map(recheck, rechecks)), want, (inline['lll_status'], [r['lll_status'] for r in rechecks]))
+
+    def test_the_watcher_shows_other_evidence_as_another_record(self):
+        """The dashboard merges nodes by fingerprint: a contradicted row must not look like the plain one."""
+        def fp(resolved):
+            t = {c['t']: c for c in watch_status.certificate_by_t([row(EMPTY)], {KEY}, lambda *k: False, resolved)}[KEY[1]]
+            return next(iter(t['records'].values()))['fingerprint']
+        k = recertify.surv_key(*KEY, Q_CAND)
+        self.assertEqual(fp({}), fp({k: 'EMPTY'}))
+        self.assertEqual(len({fp({}), fp({k: 'FOUND'}), fp({k: 'UNRESOLVED'})}), 3)
+
+    def test_a_recheck_of_a_survivor_the_ledger_lacks_blocks_the_row(self):
+        other = surv('EMPTY', q=ROWS[0])
+        for s in (EMPTY, HELD, FOUND):
+            for listed in ([], [other]):
+                ok, entry = certified([row(*listed)], [recheck(s)])
+                self.assertFalse(ok)
+                self.assertIn('1 recheck answers for survivors the ledger does not list', entry['reason'])
+        self.assertTrue(certified([row()])[0])
+        ok, entry = certified([row(OPEN)], [recheck(EMPTY)])
+        self.assertTrue(ok)
+        self.assertNotIn('unmatched_recheck_cells', entry)
+        # Outside the universe only a solution matters, as for ledger rows.
+        away = ('A', 12, 0, 60)
+        self.assertTrue(certified([row(EMPTY)], [recheck(EMPTY, away)])[0])
+        self.assertFalse(certified([row(EMPTY)], [recheck(FOUND, away)])[0])
+
+    def test_either_mark_of_a_hold_blocks(self):
+        only_record = surv('BUDGET_EXCEEDED', None, astra_walk=HELD_WALK)
+        del only_record['lll_method']
+        only_method = surv('BUDGET_EXCEEDED', 'astra_unresolved')
+        for s in (HELD, only_record, only_method, surv('EMPTY', astra_walk=HELD_WALK)):
+            self.assertFalse(certified([row(s)], [recheck(EMPTY)])[0], s)
+        rec = dict(recheck(HELD), method='lll', status='EMPTY')
+        self.assertFalse(certified([row(OPEN)], [rec])[0])
+
+    BAD = (dict(source='?'), dict(source={'verify.py': '3526faee1f1d'}), dict(source=dict(WALK['source'], **{'verify.py': 'x'})),
+           dict(calls=-1), dict(calls=0), dict(calls=True), dict(fallbacks=8), dict(fallbacks=-1), dict(method=None), dict(method='astra_exact'),
+           dict(caps=None), dict(caps={'walk': 1}), dict(caps={'walk': -1, 'late': 0, 'lll': 1}), dict(engine='python'),
+           dict(scope='test'), dict(errors=[1, 2]))
+
+    def check(self, s):
+        """check_survivors on one real survivor with this answer."""
+        with mock.patch.dict(os.environ, {'STAGE2_INLINE_LLL': '0'}):
+            real = q_search.filter_lines(*CELL, LINES[:1])[0][0]
+        return check_survivors.check_row({**row({**s, **real}, key=CELL), 'd': 21})[0]
+
+    def test_provenance_is_checked_in_full_and_where_it_is_used(self):
+        good = surv('EMPTY', astra_walk=WALK)
+        self.assertEqual(self.check(good), [])
+        self.assertTrue(certified([row(good)])[0])
+        for change in self.BAD:
+            bad = surv('EMPTY', astra_walk={**WALK, **change})
+            self.assertTrue(self.check(bad), change)
+            self.assertFalse(certified([row(bad)])[0], change)
+            self.assertFalse(certified([row(OPEN)], [recheck(bad)])[0], change)
+        self.assertEqual(self.check(HELD), [])
+        for s in (surv('BUDGET_EXCEEDED', 'astra_unresolved'), surv('BUDGET_EXCEEDED', astra_walk=dict(WALK, unresolved=[1])),
+                  surv('BUDGET_EXCEEDED', 'astra_unresolved', astra_walk=dict(WALK, method='astra_unresolved'))):
+            self.assertTrue(self.check(s), s)
+
+    def test_real_rows_of_every_kind_pass(self):
+        """What the solver writes is what the check accepts, an ERROR after a hold included."""
+        self.select('fast')
+        rows = q_search.filter_lines(*CELL, LINES)[0]
+        self.assertEqual(check_survivors.check_row({**row(*rows, key=CELL), 'd': 21})[0], [])
+
+        def boom(*a, **k):
+            raise RuntimeError('LLL broke')
+
+        def undecided(cands, dps, undecided=None, bound=None):
+            undecided.append({'roots_outside': 1})
+            return None, []
+
+        def candidates(*a, info=None, **k):
+            info.update(complete=True, candidates=[[1, -1, -1]])
+            return 1, 5, 1
+        self.ws.current()
+        swapped = self.ws._bound._replace(check=candidates)
+        with mock.patch.object(pisot_solver, '_lll_certify', boom), mock.patch.object(self.ws, '_bound', swapped), \
+                mock.patch.object(pisot_solver, 'decide_astra_candidates', undecided):
+            s = q_search.filter_lines(*CELL, LINES[:1])[0][0]
+        self.assertEqual((s['lll_status'], s['lll_method']), ('ERROR', 'astra_unresolved'))      # undecided, and held
+        self.assertEqual(check_survivors.check_row({**row(s, key=CELL), 'd': 21})[0], [])
+
+
+class Certificates(Files):
+    """Review item 3: a certificate is not made over evidence it did not read."""
+
+    def build(self, inline, rechecks=(), archived=(), sidecar=(), fresh='EMPTY', solutions=()):
+        import generate_certificates as gc
+        for name in ('enum_q.c', 'pisot_solver.py'):
+            shutil.copy(os.path.join(PIPE, name), self.d)
+        s = dict(inline, F0=1.0, LB=0.5)
+        self.file('q_search_results.jsonl', [row(s)])
+        cert = os.path.dirname(self.file('certificates/recert_results.jsonl', rechecks))
+        ckpt = os.path.join(self.d, 'q_search_checkpoint')
+        shutil.rmtree(ckpt, ignore_errors=True)
+        shutil.rmtree(os.path.join(self.d, 'ledger'), ignore_errors=True)
+        if archived:
+            p = ledger_archive.archive_path(KEY, os.path.join(self.d, 'ledger'))
+            os.makedirs(os.path.dirname(p))
+            with open(p, 'wb') as f:
+                f.write(ledger_archive.encode(row(*archived)))
+        if sidecar:
+            self.file('q_search_checkpoint/split_A_t12_d1_L2.json', [dict(row(), survivors=[])])
+            self.file('q_search_checkpoint/surv_A_t12_d1_L2.jsonl', sidecar)
+        res = {'status': fresh, 'bb_nodes': 1, 'simplex_points': 0, 'pisot_solutions': list(solutions), 'elapsed': 0.0}
+        with mock.patch.object(gc, 'PIPE_DIR', self.d), mock.patch.object(gc, 'CERT_DIR', cert), \
+                mock.patch.object(q_search, 'CKPT_DIR', ckpt), \
+                mock.patch.object(gc.concurrent.futures, 'ProcessPoolExecutor', ThreadPoolExecutor), \
+                mock.patch.object(gc.pisot_solver, 'certify_Q_simplex', lambda *a, **k: dict(res)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return gc.build_trace2_partial_certificate(1)['amgm_survivors_stage1_certificates']
+
+    def test_saved_evidence_stops_it(self):
+        for kw in (dict(inline=OPEN, rechecks=[recheck(HELD)]), dict(inline=EMPTY, rechecks=[recheck(HELD)]),
+                   dict(inline=OPEN, archived=[HELD]), dict(inline=EMPTY, sidecar=[HELD]), dict(inline=HELD),
+                   dict(inline=OPEN, rechecks=[recheck(FOUND)]),                 # the new check says EMPTY
+                   dict(inline=FOUND), dict(inline=EMPTY, rechecks=[recheck(FOUND)]),
+                   dict(inline=OPEN, rechecks=[recheck(EMPTY)], fresh='FOUND', solutions=FOUND['pisot_solutions']),
+                   dict(inline=EMPTY, rechecks=[recheck(dict(HELD, Q=ROWS[0]))])):          # not in the ledger
+            with self.subTest(kw):
+                with self.assertRaises(RuntimeError):
+                    self.build(**kw)
+
+    def test_agreeing_evidence_does_not_and_a_saved_solution_stays(self):
+        self.assertEqual([c['status'] for c in self.build(OPEN, [recheck(EMPTY)])], ['EMPTY'])
+        self.assertEqual([c['status'] for c in self.build(EMPTY, [recheck(EMPTY)])], ['EMPTY'])
+        other = {'P_desc': [1, -2, -1], 'beta': 2.4, 'next_mod': 0.4}
+        c, = self.build(FOUND, fresh='FOUND', solutions=[other])
+        self.assertEqual([p['P_desc'] for p in c['pisot_solutions']], [[1, -2, -1], [1, -1, -1]])
+
+
+class Restart(Files):
+    """Review item 7: progress may be dropped, a recorded solution or hold may not."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (('CKPT_DIR', self.d), ('FILTER_SAVE_SEC', 0.0)):
+            p = mock.patch.object(q_search, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.path = os.path.join(self.d, 'p.jsonl')
+
+    def held(self, n=0):
+        return dict(HELD, Q=ROWS[n])
+
+    def progress(self, *survivors):
+        """Progress of another version of the code with these rows in it."""
+        with open(self.path, 'w') as f:
+            f.write(json.dumps({'v': 1, 'ident': {'code': 'other'}}) + '\n')
+            f.write(json.dumps({'i': len(survivors), 'stats': {}, 'surv': list(survivors)}) + '\n{"torn')
+
+    def filter(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return q_search.filter_lines_resumable(*CELL, LINES, self.path, q_search._check_settings(2))
+
+    def test_a_restarted_check_keeps_the_hold_and_the_solution(self):
+        for strong in (self.held(), dict(FOUND, Q=ROWS[0])):
+            self.progress(strong, surv('EMPTY', q=ROWS[1]))
+            with contextlib.suppress(OSError):
+                os.remove(q_search._kept_path(*CELL))
+            for _ in range(2):                              # and again when it is only resumed
+                rows, _, done, _ = self.filter()
+                self.assertTrue(done)
+                self.assertEqual(rows[0], strong)
+                self.assertEqual([r['lll_status'] for r in rows[1:]], ['EMPTY', 'EMPTY'])
+
+    def test_plain_progress_leaves_no_file(self):
+        self.progress(surv('EMPTY', q=ROWS[0]), surv('BUDGET_EXCEEDED', q=ROWS[1]))
+        self.filter()
+        self.assertEqual(os.listdir(self.d), ['p.jsonl'])
+
+    def test_run_case_too(self):
+        ck = {'Q_count': 3, 'next_index': 2, 'survivors': [self.held()], 'stats': {}, 'walk': {'astra_walk': {'engine': 'fast'}}}
+        with open(q_search._ckpt_path(*CELL), 'w') as f:
+            json.dump(ck, f)
+        with mock.patch.object(q_search, '_get_Q_lines', lambda *a, **kw: (LINES, '', False)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            r = q_search.run_case(*CELL)
+        self.assertEqual((r['resumed_from'], r['survivors'][0]), (0, self.held()))
+        self.assertEqual(os.listdir(self.d), [])
+
+    def test_a_split_state_set_aside_too(self):
+        """The cell starts again from nothing; its result still has the hold, even for a survivor it did not see."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            state = q_search.load_or_init_split(*CELL)
+            q_search._append_survivors(state, [self.held(0), surv('EMPTY', q=ROWS[1])])
+            q_search._save_split(state)
+            pdir = q_search._parts_dir(*CELL)
+            os.makedirs(pdir)
+            self.path = os.path.join(pdir, 'x.filter.jsonl')
+            self.progress(self.held(2))
+            q_search._archive_split(*CELL, 'incompatible')
+            state = q_search.load_or_init_split(*CELL)
+        q_search._append_survivors(state, [surv('EMPTY', q=ROWS[0]), surv('EMPTY', q=ROWS[1])])
+        got = q_search.split_result(state)['survivors']
+        self.assertEqual([(s['Q'], s['lll_method']) for s in got],
+                         [(ROWS[0], 'astra_unresolved'), (ROWS[1], 'lll'), (ROWS[2], 'astra_unresolved')])
+        q_search.cleanup_split(*CELL)
+        self.assertEqual(os.listdir(self.d), ['archived'])
+
+
+class PortableCheckpoints(Files):
+    """Review item 7, cluster/ckpt_sync.py: another node's copy may replace the checkpoint, not the evidence."""
+
+    def setUp(self):
+        super().setUp()
+        self.blobs = {}
+        p = mock.patch.object(q_search, 'CKPT_DIR', None)
+        p.start()
+        self.addCleanup(p.stop)
+        q = contextlib.redirect_stdout(io.StringIO())
+        q.__enter__()
+        self.addCleanup(q.__exit__, None, None, None)
+
+    def node(self, name, engine=''):
+        """This process as another node: its own disk, the shared store and its own setting."""
+        import ckpt_sync
+        self.select(engine)
+        q_search.CKPT_DIR = os.path.join(self.d, name)
+        store = mock.Mock(get_blob=self.blobs.get, put_blob=lambda n, b, *a: self.blobs.update({n: b}) or True)
+        return ckpt_sync.CheckpointSync(store, q_search, host=name)
+
+    def write(self, nodes, *survivors):
+        state = q_search.load_or_init_split(*CELL)
+        q_search._append_survivors(state, list(survivors))
+        state['nodes_total'] = nodes
+        q_search._save_split(state)
+
+    def result(self):
+        return [s.get('lll_method') for s in q_search.split_result(q_search.load_or_init_split(*CELL))['survivors']]
+
+    held = dict(HELD, Q=ROWS[0])
+    empty = surv('EMPTY', q=ROWS[0])
+
+    def test_a_pull_keeps_the_local_hold(self):
+        sync = self.node('b')
+        self.write(2, self.empty)
+        self.assertEqual(sync.push(CELL), 'pushed')
+        sync = self.node('a')
+        self.write(1, self.held)
+        self.assertEqual(sync.pull_if_further(CELL), 'pulled')
+        self.assertEqual(self.result(), ['astra_unresolved'])
+
+    def test_a_copy_of_the_other_walk_is_not_resumed_or_overwritten_and_its_hold_is_kept(self):
+        sync = self.node('a', 'fast')
+        self.write(5, self.held)
+        self.assertEqual(sync.push(CELL), 'pushed')
+        sync = self.node('b')
+        self.assertEqual(sync.pull_if_further(CELL), 'incompatible')
+        self.write(2, self.empty)
+        self.assertEqual(self.result(), ['astra_unresolved'])
+        self.assertEqual(sync.push(CELL), 'remote_ahead')
+        self.write(9)
+        self.assertEqual(sync.push(CELL), 'pushed')             # further now: it replaces the copy, not the hold
+        sync = self.node('c')
+        self.assertEqual(sync.pull_if_further(CELL), 'pulled')
+        self.assertEqual(self.result(), ['astra_unresolved'])
+
+    def test_the_reference_walks_metadata_is_as_before(self):
+        sync = self.node('a')
+        self.write(1, self.empty)
+        meta = sync.snapshot(CELL)[1]
+        self.assertEqual(set(meta), {'task', 'host', 'ts', 'complete', 'nodes_total', 'subtasks_done', 'queue_len', 'surv_count',
+                                     'enum_version', 'trace_k', 'mode', 'sha256', 'bytes'})
+
+
+class TheRule(unittest.TestCase):
+    def test_priority(self):
+        import evidence
+        for some in itertools.product((FOUND, HELD, EMPTY, OPEN), repeat=2):
+            names = [evidence.decision(s) for s in some]
+            self.assertEqual(names, [evidence.decision(recheck(s)) for s in some])
+            self.assertEqual(evidence.combine(names), next(n for n in ('FOUND', 'UNRESOLVED', 'EMPTY', 'OPEN') if n in names))
+
+    def test_the_solver_uses_the_same_name(self):
+        import evidence
+        self.assertEqual(evidence.HELD_METHOD, pisot_solver.ASTRA_UNRESOLVED)
+
+
+if __name__ == '__main__':
+    unittest.main()
