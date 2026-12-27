@@ -274,8 +274,87 @@ python3 muse-resume/pipeline/recheck_item.py summarise --manifest ./manifest.jso
   Between clouds that download is paid by the byte, so ask for a cost estimate before a large folder (36 GB in stage 2).\
   Staging needs room for the grouped copy if the disk cannot hard-link, which is why the command names `--disk-gb`.
 * **Check the upload** of `stage-1` before step 2: a copy that fails does not fail the job, and the items of a partial copy fail instead.
-* **Not here:** `--certs` (the Rust checker) works on the same staged groups, but its item program is not built yet.\
+* **Not here:** the Rust checker (`--certs`) has its own item program on the same staged groups: see "Certificates on many nodes".\
   Nothing here counts toward the proof, and the staging job and `recheck-1` are always tests.
+
+## Certificates on many nodes
+
+`--certs` gives a folder of certificates to the Rust checker (`rust/certcheck-fast`) on one node.\
+This lets many nodes share the folder, as a recheck does.
+
+The folder is staged once, and each item checks one group.\
+It is two ordinary jobs with no new flag, and nothing in it counts toward the proof.
+
+```
+# 1. on the node that holds the folder: group it into the job's output folder (the node uploads it)
+python3 cluster/ops/job.py start stage-2 --node <node> --code <commit id> --workdir muse-resume/pipeline \
+    --disk-gb <folder size plus headroom> \
+    --program 'certcheck_item.py stage /var/lib/pisot/data/<folder> {out}' --what ... --learn ... --series ...
+
+# 2. when stage-2 is done and its upload is complete: one item per group, on the nodes that can read S3
+python3 cluster/ops/job.py start certs-1 --code <commit id> --workdir muse-resume/pipeline \
+    --item-concurrency <cores divided by the threads one group needs> --disk-gb <room for that many groups> \
+    --program 'certcheck_item.py {item} {item_out} {workers}' \
+    --items-from 'certcheck_item.py make-items --stage stage-2 --expect-sha256 <64 hex digits> --mode fast' \
+    --what ... --learn ... --series ...
+
+# 3. when certs-1 is done: add the items up, from the manifest and one node's winning_results.jsonl
+aws s3 cp <stage-2 output folder>/manifest.json ./manifest.json
+python3 muse-resume/pipeline/certcheck_item.py summarise --manifest ./manifest.json --results winning_results.jsonl
+```
+
+* **The staged copy is the one a recheck makes.**\
+  `certcheck_item.py stage` runs `recheck_item.py stage`, so the groups are those of `recheck.plan`.\
+  A group is `cell T CASE L MASK`, or `file NAME` for a leaf file.
+* **Staging also checks the Rust grouping.**\
+  It checks that the Rust checker would make the same groups from the folder, and removes `manifest.json` again if it would not.\
+  The two differ for a hidden `.jsonl` file (the plan skips it, the checker reads it) and for a claim whose `t` is written `14.0`.
+* **Each item runs the checker on a folder of one group.**\
+  It fetches the group like a recheck item (`aws s3 cp`, 5 tries a file, every size and SHA-256 checked, files kept outside `{item_out}`).\
+  Then it runs `certcheck-fast FOLDER {workers}` on that folder, which holds the group's files and its claims file and nothing else.
+* **Why a folder and not `certcheck-fast --files`:** `--files` makes one group named `files` and gives it no claims (`main.rs`), so the claims would go unchecked.\
+  Directory mode finds the claims file of the group by what is in it, as the folder run does.
+* **The answer is read like the folder run reads it.**\
+  The counts come from the `CERTCHECK_GROUP` line (what `certcheck_run.py` records), and must agree with the printed summary line.\
+  The checker must have listed exactly the one group the item names (`CERTCHECK_GROUPS`); any other group, no group line or no clear `RESULT:` line is a crash.
+* **Why this gives the folder's verdict:** a group's result does not depend on the other groups.\
+  The only value shared between groups in `main.rs` is the least bound so far.\
+  It only decides which fast-path records are recomputed exactly for the printed `worst`, never pass or fail.
+* **`worst` and the tables:** `worst` in the summary is the largest over the items.\
+  The `level 2` and table lines are not added up, and `certcheck_run.py` does not keep them either.
+* **A group that fails fails its item.**\
+  A failed certificate, an uncovered claim, an unusable record or claims without certificate files make the item exit 3.\
+  Its answer is kept in `result.json`, and `GROUP FAILED ...` is in the log.
+* **The job then ends `INCOMPLETE`, never `passed`,** as for a recheck: the runner retries the item and skips it after 3 tries.
+* **Anything else exits 1 with `"complete": false`:** a crash, a checker that cannot be built or started, a file that does not match the staged copy, or output that does not fit the group.
+* **The binary is built once per node.**\
+  The first item builds it with `rust/build.sh certcheck-fast` from the job's commit.\
+  It goes into `<data>/certcheck_bin/certcheck-<16 hex digits>/`, where `<data>` is `PISOT_DATA`; the Rust toolchain goes under `<data>/rust`.
+* **Items side by side wait for that one build** (a lock file).\
+  It is made under a temporary name and renamed into place, and `--selftest` must pass first.
+* **A binary is reused only if** the SHA-256 written next to it is its own, and the hash of the crate sources and `rust/build.sh` is this commit's.
+* **The build tools** `m4`, `gcc`, `make` and `curl` must be on the node, as for `--certs`; the item says which are missing and fails.\
+  An item that fails for this reason is skipped after 3 tries, so install the tools before the job starts.
+* **The mode** is an argument of `make-items` (`--mode fast|exact|both`, default `fast`), not `--set`: a job can only carry `PISOT_TEST_CERTCHECK_MODE` if it is a `--certs` job.\
+  Every item of the list has the same mode, and the summary refuses a mix.
+* **The summary** uses `certcheck_run.Run.totals()`, the class a folder run keeps its numbers with, and its words: `passed` or `FAILED`.\
+  `incomplete` is added for a run with groups missing.
+* **It passes only if** every group has a complete answer that matches the manifest (digest, key, cell, group name), no group failed, and all answers come from one binary (`checker_sha256`), one source hash (`recheck_sha256`) and one mode.\
+  A group with no answer is listed as missing; two different results for one item are listed as `conflicting`.
+* **What differs from a folder run in the totals:** `bytes` includes each group's claims file, and `sec` adds the items' own times.\
+  Both are only for display.
+* **The nodes must be able to read S3,** and the cost note, `--big-results s3` limit and "check the upload" advice of the recheck section hold here too.\
+  A program does not get the `AWS_*` variables of its node, so nodes with no instance role cannot fetch the groups.\
+  Between clouds the download is paid by the byte: ask for a cost estimate (and Drew's go) before a large folder.
+* **Threads and memory:** `{workers}` is the cores of the node divided by `--item-concurrency`, and each item gives that many threads to the checker.\
+  The checker reads a whole group into memory.\
+  The size of the largest group of a real folder has not been measured, so start with a low concurrency.
+* **Not checked:**
+  * a real run on real nodes, and the build on a node with no toolchain (`rust/build.sh` installs the pinned Rust the first time);
+  * the memory of the largest real group, and the speed-up over the folder run;
+  * the real checker on a whole real folder: it was run only on a tiny folder of a few records of the committed sample (`analysis/root_coordinate_cuts/certs/sample_t14_L8.tgz`) and four groups, once as a folder and once item by item, with the same counts;
+  * a claims file whose last line has no newline: `recheck.plan` joins its lines into the next file's first claim, so the staged claims file can differ from the folder (this is in the recheck staging too);
+  * `--mode both` on real certificates (the disagreement count is added up, and does not change the verdict, as in a folder run).
 
 ## Splitting an item
 
