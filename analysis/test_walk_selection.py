@@ -624,5 +624,28 @@ class DefaultUnchanged(Base):
         self.assertEqual(r.stdout.strip(), 'False False', r.stderr)
 
 
+class TestWalkAndProofWalk(unittest.TestCase):
+    """main's test-only PISOT_WALK_ENGINE and this branch's PISOT_ASTRA_WALK, as q_search.walk_for_check sees them."""
+
+    def test_each_alone_and_neither(self):
+        with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': ''}):
+            self.assertEqual(q_search.walk_for_check('python'), 'python')
+            self.assertEqual(q_search.walk_for_check('fast'), 'fast')
+        with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': 'fast'}):
+            self.assertEqual(q_search.walk_for_check('python'), 'fast')
+
+    def test_both_at_once_stops(self):
+        import walk_selection
+        with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': 'fast'}):
+            with self.assertRaises(walk_selection.WalkSelectionError):
+                q_search.walk_for_check('fast')
+
+    def test_test_setting_keeps_main_fingerprint_key_and_adds_no_proof_entry(self):
+        with mock.patch.dict(os.environ, {'PISOT_WALK_ENGINE': 'fast'}):
+            fp = q_search._check_settings(2)
+        self.assertEqual(fp['walk_engine'], 'fast')
+        self.assertNotIn('astra_walk', fp)
+
+
 if __name__ == '__main__':
     unittest.main()
