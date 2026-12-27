@@ -85,6 +85,46 @@ class ReconcileTest(unittest.TestCase):
     def test_external_completion(self):
         self.run_worker('done_elsewhere')
 
+    def run_erroring_worker(self):
+        """One cell whose every subtask ends in an error. Returns (exit code, attempts, results file exists)."""
+        self.caps(1, [])
+        q = MagicMock()
+        q.ENUM_Q = str(self.base / 'missing')
+        q.ENUM_Q_VERSION = 1
+        q.degree_d.return_value = 29
+        q.ceiling.side_effect = lambda *args, **kw: int(args == self.key)
+        q._qcache_path.return_value = str(self.base / 'not-cached')
+        q.load_or_init_split.return_value = dict(queue=[[1], [2]], complete=False, subtasks_done=0,
+                                                 splits=0, Q_count=0, survivors=[])
+        q.apply_spec_outcome.side_effect = lambda st, res, **kw: ('pending_atomic', st)   # as q_search does on an error
+        spec = importlib.util.spec_from_file_location('test_worker_err', PIPE / 'worker.py')
+        worker = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, q_search=q, stage1=MagicMock()):
+            spec.loader.exec_module(worker)
+        tries = []
+        worker.run_spec_isolated = lambda *a: tries.append(a) or {'status': 'error', 'error': 'boom'}
+        worker.Poll = lambda *a: reconcile.Poll(*a, interval=0)
+        args = ['worker', '--workers', '1', '--t-min', '13', '--t-max', '13',
+                '--caps-mode', 'certified', '--results-file', str(self.path)]
+        code = 0
+        with patch.object(sys, 'argv', args), patch.dict(os.environ, PISOT_EXCLUSIONS=str(self.cfg),
+                PISOT_SHADOW_LEDGER='0'), patch.object(cf, 'ProcessPoolExecutor', cf.ThreadPoolExecutor):
+            try:
+                worker.main()
+            except SystemExit as e:
+                code = e.code
+        return code, len(tries), self.path.exists(), worker
+
+    def test_a_cell_dropped_after_three_errors_is_not_a_finished_job(self):
+        """The cell gets no result and no done marker. The worker must not then exit 0, which makes the node
+        mark the whole job done (and, on a proof job, announce the fleet as done)."""
+        code, tries, wrote, worker = self.run_erroring_worker()
+        self.assertEqual(tries, 3)                       # three errors, then it is dropped
+        self.assertFalse(wrote)                          # no result row for it
+        self.assertNotEqual(code, 0, 'exit 0 says the job is finished while a cell has no result')
+        self.assertEqual(code, worker.EXIT_QUARANTINED)
+        self.assertNotIn(code, (0, worker.EXIT_STOPPED, worker.EXIT_HELD_ELSEWHERE))
+
     def run_worker(self, reason):
         self.caps(1, [])
         q = MagicMock()

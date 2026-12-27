@@ -12,6 +12,7 @@ How a job's run.sh ended decides what happens to the job:
   75   stopped: by this loop, to change jobs, or by the node itself (budget cap)
   76   other nodes hold the remaining cells: look again when that changes
   78   a program job's program ended without a pass (exit 3 or 4, or items skipped in a work list): leave the job alone at once
+  79   cells were dropped after three errors each (the worker's quarantine): not done; leave the job alone at once
   77   a copy of this run started by hand is running here: not a crash; try again in a minute
   2    the job's settings are refused: this node leaves the job alone
   else a crash: try again, and leave the job alone after 3 crashes
@@ -45,6 +46,7 @@ import jobs as J  # noqa: E402
 
 EXIT_STOPPED = 75
 EXIT_UNFINISHED = 78        # a program job's program ended with a failed or incomplete result
+EXIT_QUARANTINED = 79       # the worker dropped cells after repeated errors: the job is not finished
 EXIT_STRAY = 77             # run.sh found a copy of the run started by hand (stray guard)
 MAX_CRASHES = 3
 STAY_MAX_MIN = 120          # the most PISOT_JOBS_STAY_FOR_HELD_MIN may ask for
@@ -827,7 +829,7 @@ class Loop:
             return None
         jid = job['id']
         log(f'{jid} ended with status {rc}')
-        if rc not in (0, 2, 75, 76, EXIT_STRAY, EXIT_UNFINISHED):
+        if rc not in (0, 2, 75, 76, EXIT_STRAY, EXIT_UNFINISHED, EXIT_QUARANTINED):
             n = self.crashes[jid] = self.crashes.get(jid, 0) + 1
             if n >= MAX_CRASHES:
                 self.crashes.pop(jid)
@@ -845,6 +847,9 @@ class Loop:
                               'see program.log); '
                               'start it again with --retry when there is more to try '
                               '(items that failed 3 times stay skipped: they need a new job id)')
+        elif rc == EXIT_QUARANTINED:
+            self.give_up(job, 'cells were dropped after three errors each (see worker.log); the job is not finished; '
+                              'start it again with --retry once the cause is fixed')
         elif rc == 75 and not asked:
             log('stopped by the node itself, as at the budget cap')
             return EXIT_STOPPED
