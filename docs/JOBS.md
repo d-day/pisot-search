@@ -69,7 +69,8 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   (`docs/TEST_RUNS.md`).
 * **Trying a cut** on the reference cells has its own command: `docs/EVALUATE.md`.
 * **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.\
-  Without `--t` it takes every line in the file.
+  Without `--t` it takes every line in the file.\
+  With `--batch N` and `--code <commit id>` many nodes check the file together, `N` survivors to an item (`docs/WORK_LIST_JOBS.md`, "Survivors on many nodes").
 * **`--certs`, `--recheck` and `--watch-unit`** check certificates or watch a running program (see "Certificates and watches").
 * **`--budget 2`** stops a node's work on the job once that node has spent 2 dollars on it (see "Budget of a job").
 * **`--workers 16`** uses 16 cores in place of the node's own number, in test jobs only.
