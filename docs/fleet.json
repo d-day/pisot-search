@@ -55,19 +55,6 @@
         "stored_on": "2026-12-25"
       },
       {
-        "alias": "aws-e1-archive",
-        "kind": "snapshot",
-        "provider": "aws",
-        "place": "us-east-1",
-        "size_gb": 100,
-        "made_on": "2026-12-21",
-        "source_node": "aws-east1",
-        "purpose": "Copy of the E1 disk kept for a read-only check of its checkpoints.",
-        "keep_until": "undecided",
-        "stored_gb": 10.99,
-        "stored_on": "2026-12-25"
-      },
-      {
         "alias": "aws-e2-copy-of-e1-unwind",
         "kind": "snapshot",
         "provider": "aws",
