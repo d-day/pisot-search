@@ -8,6 +8,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+os.environ['PISOT_NO_BEHIND_CHECK'] = '1'      # job.main() must not run git or fetch in these tests
 import wake  # noqa: E402
 
 # These tests run job.main: it must never send a real phone notice from a laptop that has cluster files.
@@ -87,6 +88,28 @@ class Judge(unittest.TestCase):
         self.assertEqual(verdict(node('a', feed=None)), 'skip')
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.7})), 'skip')              # 95% of $8
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.5})), 'start')
+
+    def test_a_big_node_budget_passes_only_when_the_job_limits_what_one_node_may_spend(self):
+        oracle = dict(budget=90.0, feed={'cum_usd': 0.7}, provider='oci', hourly=0.14)
+        self.assertEqual(verdict(node('o', **oracle)), 'skip')                           # no per-node limit: $90 at risk
+        self.assertIn('--budget', wake.judge(node('o', **oracle), JOB)[1])
+        self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=0.5)), 'start')
+        self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=30)), 'start')
+        self.assertEqual(verdict(node('o', **dict(oracle, budget=0)), dict(JOB, budget_usd=0.5)), 'skip')    # budget unset
+        self.assertEqual(verdict(node('o', **dict(oracle, feed=None)), dict(JOB, budget_usd=0.5)), 'skip')   # feed unreadable
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 86.0})), dict(JOB, budget_usd=0.5)), 'skip')  # 95% of $90
+
+    def test_a_job_limit_does_not_raise_what_an_ordinary_node_is_judged_on(self):
+        self.assertEqual(verdict(node('a', budget=8.0, feed={'cum_usd': 7.7}), dict(JOB, budget_usd=0.5)), 'skip')
+        self.assertEqual(verdict(node('a', budget=40), JOB), 'skip')
+
+    def test_the_fleet_total_counts_the_job_limit_for_a_big_budget_node(self):
+        oracle = [node(n, budget=90.0, feed={'cum_usd': 0.7}, hourly=h) for n, h in (('o1', 0.13), ('o2', 0.14))]
+        job = dict(JOB, budget_usd=0.5, shared=True)
+        got = wake.plan(job, oracle, 2, fleet_spent=190.0)
+        self.assertEqual([a for _, a, _ in got], ['start', 'start'])                     # 190 + 0.5 + 0.5: under $200
+        none = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=190.0)
+        self.assertEqual([a for _, a, _ in none], ['skip', 'skip'])                      # no job limit: over $30 each
 
     def test_disk_gb_skips_short_and_older_nodes_and_credits_resumed_growth(self):
         big = dict(JOB, disk_gb=200)            # needs 240 GB
@@ -471,17 +494,28 @@ class PickOnly(unittest.TestCase):
             return ('missing', None) if '/parked/' in uri else ('ok', json.dumps({'cum_usd': 1.0}).encode())
 
         real_prefetch = wake.Prefetch
+        self.told = []      # every phone notice job.py would send; the stub sends nothing
         argv = ['--jobs', 's3://b/queue/jobs', 'start', 'pick-1', '--t', '9', '--kind', 'smoke', '--by', 'Drew',
                 '--what', 'A short search of one small line, to see which machine the system chooses for it.',
                 '--learn', 'Whether the system finds a machine on its own, so that no one has to be asked.',
                 '--series', 'This test stands alone, apart from any larger comparison.', *extra]
         out = io.StringIO()
         with mock.patch.object(job.J, 'JobStore', FakeStore), \
+                mock.patch.object(job, 'tell', lambda *a, **k: self.told.append(a)), \
                 mock.patch.object(wake, 'start_node', lambda name, ops=None: started.append(name) or True), \
                 mock.patch.object(wake, 'Prefetch', lambda: real_prefetch(['a'], ops, read)):
             with contextlib.redirect_stdout(out):
                 code = job.main(argv)
         return code, out.getvalue(), added, started
+
+    def test_pick_only_sends_no_phone_notice(self):
+        """A preview changes nothing, so it must not buzz a phone or use up the notice service's rate limit."""
+        self.run_main(['--pick-only'])
+        self.assertEqual(self.told, [])
+
+    def test_a_real_start_still_sends_its_notice(self):
+        self.run_main(['--wake', 'auto', '--yes'])
+        self.assertEqual([t[:2] for t in self.told], [('start', 'pick-1')])
 
     def test_pick_only_names_the_pick_and_writes_and_starts_nothing(self):
         code, out, added, started = self.run_main(['--pick-only'])
@@ -628,8 +662,18 @@ class Fleet(unittest.TestCase):
         text = wake.format_fleet(rows)
         self.assertIn('local-pc', text)
         self.assertIn('aws-e2', text)
-        self.assertIn('$15.75/20', text)
+        self.assertIn('$4.25 of $20', text)                  # what it SPENT against its budget, not what is left
+        self.assertNotIn('$15.75', text)
         self.assertIn('65/100G', text)
+
+    def test_fleet_table_never_shows_remaining_budget_as_spend(self):
+        """An Oracle node ($90 budget) that spent $0.46 once printed as '$89.54/90' and read as $89.54 spent."""
+        row = dict(cluster='oci-s3-ad1', node='oci-s3-ad1', provider='oci', state='stopped', availability='STOPPED_MANUAL',
+                   workers=6, cpu_pct=None, hourly_usd=0.129, budget_usd=90.0, spent_usd=0.46, remaining_usd=89.54,
+                   wake='off', job=None, disk_free_gb=40, disk_total_gb=47, source='status_fleet')
+        text = wake.format_fleet([row])
+        self.assertIn('$0.46 of $90', text)
+        self.assertNotIn('89.54', text)
 
 
 class FleetSilence(unittest.TestCase):
@@ -780,7 +824,7 @@ class FastFleetAndStatusTest(unittest.TestCase):
         ], {'source': 'status_fleet', 'stale': False, 'age_sec': 10, 'check_age_sec': 10,
             'owner': 'oci-free-micro', 'includes_local': False})), \
                 mock.patch.object(wake, 'fleet_snapshot', side_effect=AssertionError('must not call live cloud')), \
-                contextlib.redirect_stdout(buf):
+                contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
             rc = job.main(['fleet', '--json'])
         self.assertEqual(rc, 0)
         rows = json.loads(buf.getvalue())
@@ -823,6 +867,117 @@ class FastFleetAndStatusTest(unittest.TestCase):
             rc = job.main(['status'])
         self.assertEqual(rc, 2)
         self.assertIn('WARNING: STALE DATA', buf.getvalue())
+
+
+class BehindMain(unittest.TestCase):
+    """job.py warns when its checkout is behind origin/main, and says where `fleet` got its node list."""
+
+    def setUp(self):
+        import job, tempfile, types
+        self.job = job
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__('shutil').rmtree, self.dir, True)
+        self.stamp = os.path.join(self.dir, 'pisot_behind_check')
+        self.calls = []
+        self.behind, self.fetch_rc = '0', 0
+        self.R = types.SimpleNamespace
+
+    def fake_git(self, args, **kw):
+        sub = args[3:]                                       # after: git -C <repo>
+        self.calls.append(sub)
+        if sub[0] == 'rev-parse':
+            return self.R(returncode=0, stdout=self.stamp + '\n')
+        if sub[0] == 'fetch':
+            return self.R(returncode=self.fetch_rc, stdout='')
+        if sub[0] == 'rev-list':
+            return self.R(returncode=0, stdout=self.behind + '\n')
+        raise AssertionError(sub)
+
+    def note(self, now=10_000, env=None):
+        return self.job.behind_main_note(repo=self.dir, now=now, env={} if env is None else env, run=self.fake_git)
+
+    def fetched(self):
+        return any(c[0] == 'fetch' for c in self.calls)
+
+    def test_it_can_be_turned_off(self):
+        self.behind = '9'
+        self.assertEqual(self.note(env={'PISOT_NO_BEHIND_CHECK': '1'}), '')
+        self.assertEqual(self.calls, [])                     # no git at all
+
+    def test_a_current_checkout_says_nothing(self):
+        self.assertEqual(self.note(), '')
+
+    def test_a_checkout_behind_main_warns_with_the_count_and_the_fix(self):
+        self.behind = '36'
+        text = self.note()
+        self.assertIn('36 commits behind origin/main', text)
+        self.assertIn("git fetch", text)
+        self.assertIn('git show origin/main:AGENTS.md', text)
+        self.behind = '1'
+        self.assertIn('1 commit behind', self.note())
+
+    def test_it_fetches_when_its_stamp_is_over_an_hour_old_and_not_before(self):
+        self.note(now=10_000)
+        self.assertTrue(self.fetched())                      # no stamp yet
+        self.assertTrue(os.path.exists(self.stamp))
+        self.calls.clear()
+        self.note(now=10_000 + 3000)
+        self.assertFalse(self.fetched())                     # 50 minutes later: uses the last fetch
+        os.utime(self.stamp, (10_000, 10_000))
+        self.note(now=10_000 + 3601)
+        self.assertTrue(self.fetched())                      # over an hour
+
+    def test_an_offline_fetch_does_not_fail_and_is_not_retried_at_once(self):
+        self.fetch_rc, self.behind = 128, '2'
+        self.assertIn('2 commits behind', self.note(now=10_000))
+        self.assertTrue(os.path.exists(self.stamp))          # stamped after the failure
+        self.calls.clear()
+        self.note(now=10_100)
+        self.assertFalse(self.fetched())
+
+    def test_it_says_nothing_when_it_cannot_tell(self):
+        def no_git(args, **kw):
+            raise OSError('git not found')
+        self.assertEqual(self.job.behind_main_note(repo=self.dir, now=1, env={}, run=no_git), '')
+
+        def not_a_repo(args, **kw):
+            return self.R(returncode=128, stdout='')
+        self.assertEqual(self.job.behind_main_note(repo=self.dir, now=1, env={}, run=not_a_repo), '')
+
+    def test_fleet_header_names_the_source_and_the_age(self):
+        h = self.job.fleet_header({'source': 'status_fleet', 'check_age_sec': 87, 'stale': False})
+        self.assertIn('orchestrator feed', h)
+        self.assertIn('checked 87 s ago', h)
+        self.assertIn('cluster files', self.job.fleet_header({'source': 'live', 'check_age_sec': 0}))
+        self.assertIn('STALE', self.job.fleet_header({'source': 'orchestrator', 'check_age_sec': 900, 'stale': True}))
+        self.assertIn('age unknown', self.job.fleet_header({'source': 'none', 'check_age_sec': None}))
+
+    def run_fleet(self, *args, note=''):
+        import io, contextlib
+        out, err = io.StringIO(), io.StringIO()
+        rows = [{'node': 'a', 'cluster': 'a', 'provider': 'aws', 'state': 'stopped', 'workers': 32, 'cpu_pct': None,
+                 'hourly_usd': 0.4, 'budget_usd': 30, 'spent_usd': 1, 'remaining_usd': 29, 'wake': 'off', 'job': None,
+                 'disk_free_gb': 40, 'disk_total_gb': 96}]
+        meta = {'source': 'status_fleet', 'stale': False, 'check_age_sec': 5}
+        with mock.patch.object(self.job, 'resolve_fleet', return_value=(rows, meta)), \
+                mock.patch.object(self.job, 'behind_main_note', return_value=note), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = self.job.main(['fleet', *args])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_fleet_text_starts_with_the_warning_then_the_header(self):
+        rc, out, err = self.run_fleet(note='WARNING: this checkout is 3 commits behind origin/main, x')
+        lines = out.splitlines()
+        self.assertEqual(rc, 0)
+        self.assertTrue(lines[0].startswith('WARNING: this checkout is 3 commits behind'))
+        self.assertTrue(lines[1].startswith('== Fleet (source: orchestrator feed'))
+        self.assertIn('node ', lines[2])
+
+    def test_fleet_json_keeps_stdout_valid_json(self):
+        rc, out, err = self.run_fleet('--json', note='WARNING: behind')
+        self.assertEqual(json.loads(out)[0]['node'], 'a')
+        self.assertIn('WARNING: behind', err)
+        self.assertIn('== Fleet (source: orchestrator feed', err)
 
 
 if __name__ == '__main__':

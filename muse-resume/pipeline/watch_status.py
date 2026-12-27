@@ -223,6 +223,9 @@ SHADOW_EVENTS = {
                             'progress, not a queue action (the attempt shows as resumed)'),
     'pieces_shared': ((), 'idle cores asked long pieces to stop and be shared; node-level, '
                           'the pieces themselves show up as resumed'),
+    'plain_fanout': ((), 'measurement: in-memory fan-out of a stopped piece remainder'),
+    'check_chunks_queued': ((), 'measurement: candidate lines queued for parallel survivor checks'),
+    'check_chunk_done': ((), 'measurement: one parallel survivor-check chunk finished'),
     'checkpoint_archived': ((), 'housekeeping after done/capped/mismatch'),
     'held_elsewhere_wait': ((), 'node-level idle: every remaining cell is leased '
                                    'elsewhere; no single cell to mark (not '
@@ -963,6 +966,30 @@ def _test_file(name):
         return ''
 
 
+PIECES_MAX_AGE_SEC = 120
+
+
+def _pieces_state():
+    """The piece queue's counts (pieces.json, written by piece_worker.py), summed over the cells it is
+    working on, or None when this run does not use the queue or the file has gone quiet."""
+    try:
+        with open(os.path.join(TEST_DIR, 'pieces.json')) as f:
+            doc = json.load(f)
+        if not isinstance(doc, dict) or time.time() - float(doc['ts']) > PIECES_MAX_AGE_SEC:
+            return None
+        total = {k: 0 for k in ('total', 'open', 'leased', 'expired', 'done')}
+        for c in (doc.get('cells') or {}).values():
+            for k in total:
+                total[k] += int(c.get(k, 0))
+        fleet = doc.get('fleet') or {}
+        return dict(total, ts=int(doc['ts']), cells=len(doc.get('cells') or {}),
+                    cells_done=int(doc.get('cells_done', 0)),
+                    nodes=int(fleet.get('nodes', 0)), cores=int(fleet.get('cores', 0)),
+                    idle_cores=int(fleet.get('idle_cores', 0)))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def _test_stages():
     """A checker run's totals (check_run.py writes stages.json), or None."""
     try:
@@ -1070,6 +1097,8 @@ def _test_run_state():
             # (cluster/node/program_job.py) whose program writes its own cells and steps.
             'work': run.get('work'),
             'stages': _test_stages() if run.get('work') in ('survivors', 'certs', 'program', 'foreign', 'recheck') else None,
+            # The piece queue's counts (docs/PIECE_QUEUE.md); None unless the run uses it.
+            'pieces': _pieces_state(),
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,
@@ -1844,6 +1873,9 @@ def read_disk(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--once', action='store_true')
+    ap.add_argument('--powering-off', action='store_true',
+                    help='mark this upload as the last one before the machine powers itself off '
+                         '(payload field powering_off), so the dashboard need not wait for the cloud to say so')
     ap.add_argument('-i', '--interval', type=float,
                     default=float(os.environ.get('PISOT_STATUS_INTERVAL', '1')),
                     help='seconds between ticks, measured from tick start: the '
@@ -2143,6 +2175,9 @@ def main():
             'cpu_pct': cpu_pct,
             # CPU used outside the node's own service: busy, none or unknown, no names.
             'unmanaged': unmanaged,
+            # True only on the last upload before the node powers itself off (run.sh final_status powering-off);
+            # absent otherwise, so the next boot's first upload clears it. Display only.
+            'powering_off': True if args.powering_off else None,
             # Measured use of the node's disk (used_gb, total_gb, free_gb), or None when it could not be read.
             'disk': disk_seen['v'],
             'completed_tasks': st['completed_tasks'],

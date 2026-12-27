@@ -81,6 +81,18 @@ it grows with L.
 Two test runs on the same cells, one with the cut and one without, give whole-task timings
 and survivor sets. Both need `--caps-mode certified` so the cell file applies.
 
+**Run it as a test job:**
+
+```bash
+python3 cluster/ops/evaluate.py run cut-NAME --searcher COMMIT --enum-q ENUM_Q_CUBE_PAIR=2 \
+    --what TEXT --learn TEXT --series TEXT
+python3 cluster/ops/evaluate.py report cut-NAME
+```
+
+- **`run`:** adds a test job for the reference cells, with its description on the dashboard.
+- **`report`:** compares the answers with the ledger.
+- **The steps below:** they ran by hand, with the harness's checks skipped, and stay so the results above can be followed.
+
 **What is in place:**
 
 - **The switch:** `ENUM_Q_CUBE_PAIR=1` counts, `=2` prunes. It only acts on B1, trace −2,
@@ -92,7 +104,7 @@ and survivor sets. Both need `--caps-mode certified` so the cell file applies.
 - **One cell:** `analysis/only_cells.py` writes a `PISOT_EXCLUSIONS` file that leaves only
   the cells named.
 
-**Steps on one machine:**
+**Steps on one machine, by hand (how the 2026-12 runs were done; not for a new run):**
 
 ```bash
 python3 analysis/only_cells.py --t-min 13 --t-max 13 B13.1.5 > /tmp/only.json
@@ -122,6 +134,9 @@ Making the cut part of the proof still needs the steps above: exact arithmetic o
 written assumption, an `ENUM_Q_VERSION` bump, and Drew's approval.
 
 ## Reproduce
+
+These commands reproduce the stored results by hand, on whatever machine you are on, and nothing about them shows on the dashboard.
+A new run of the cut goes through `cluster/ops/evaluate.py` (see "Measuring it in a test run").
 
 ```bash
 cd analysis/cube-pair

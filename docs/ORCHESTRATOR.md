@@ -42,6 +42,11 @@ A wrong start costs money; a skipped one waits two minutes.
   Use it for AWS, whose persistent Spot requests restart nodes themselves.
 * **Alerts (ntfy):** budget cap, three failed starts in a row, an unreadable marker or feed.\
   Each is sent once until it clears.
+* **A job with no node awake (off by default):** `ORCH_ALERT_UNSTAFFED_MIN=10` in the orchestrator's settings, with `ORCH_JOBS_URI` (rollout steps: [JOBS.md](JOBS.md#switching-on-the-held-cells-settings)).\
+  It alerts, once per job, when a job is `on`, a node was seen running it, and no node has been awake to take it for that many minutes.\
+  It never wakes a node, because that costs money; the alert names `job.py wake <id> --wake auto`.
+  * **Why:** a crashed node's cells stay locked up to 30 minutes, and the other nodes may be off by then (`docs/TEST_RUNS.md`, "the lease trap").
+  * **Memory:** it only knows jobs it saw running since it started, so a job queued and never started does not alert.
 
 ## Status file
 
@@ -177,11 +182,12 @@ Give the orchestrator only what it uses.\
 Each cloud gets its own identity, and none of the laptop's keys.
 
 * **AWS (IAM user with access keys):** reads the status bucket and the markers, writes its own status file, and describes instances.\
-  `StartInstances` is needed only for AWS nodes not marked `:watch`.
+  `StartInstances` is needed only for AWS nodes not marked `:watch`.\
+  `DescribeVolumes` lets the restart guard see an attached snapshot-inspection volume ([SNAPSHOT_INSPECT.md](SNAPSHOT_INSPECT.md)); without it the guard is blind, and the watchdog says so.
 
   ```json
   {"Version": "2012-10-17", "Statement": [
-    {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"},
+    {"Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:DescribeVolumes"], "Resource": "*"},
     {"Effect": "Allow", "Action": "ec2:StartInstances", "Resource": "arn:aws:ec2:*:*:instance/*",
      "Condition": {"StringLike": {"aws:ResourceTag/pisot-cluster": "*"}}},
     {"Effect": "Allow", "Action": "s3:GetObject",

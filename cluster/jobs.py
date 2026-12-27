@@ -42,13 +42,19 @@ ENUM_Q_RE = re.compile(r'ENUM_Q_[A-Z0-9_]{1,40}')
 CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
 MAX_CELLS = 400
 T_LIMIT = 20
+# A program job's private input: a gzip tar named by the SHA-256 of its bytes (docs/JOBS.md, "Bundles").
+BUNDLE_RE = re.compile(r'[0-9a-f]{64}')
+MAX_BUNDLE_BYTES = 500 * 1024 * 1024
 PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_-]{0,30}')
 MAX_ARGS = 64
 CERTS_RE = re.compile(r'(/|~/)[A-Za-z0-9._/-]{1,300}')      # a folder on the node
 RECHECK_RE = re.compile(r'[A-Za-z0-9._-][A-Za-z0-9._/-]{0,300}')     # under $DATA/recheck_inputs
 MAX_WORKERS = 4096
 MAX_ITEM_CONCURRENCY = 64
+MAX_SPLIT_DEPTH = 4
+GENERATED = '@generated'        # PISOT_TEST_ITEMS of a job whose items a script makes (items_gen)
 MAX_BUDGET = 30         # dollars, as for test.sh --budget
+MAX_SNAPSHOT_MIN = 1440   # a snapshot of the run folder at least once a day
 # Work that is no search: the job names a program, a folder or a unit instead of lines.
 NO_SEARCH = ('program', 'certs', 'recheck', 'watch')
 # These read what is on one machine's disk, so the job has to name that machine.
@@ -68,6 +74,21 @@ SETTINGS = {
     'PISOT_TEST_STARTUP_BENCH': ('[01]', 'search'),
     # Pieces running this many seconds are split for idle cores of the same node; 0 is off (worker.py share_long_sec).
     'PISOT_TEST_SHARE_LONG_SEC': ('(([0-9]|[1-9][0-9]|[1-5][0-9]{2})(\\.[0-9]{1,3})?|600)', 'search'),
+    # Flowline 1/4: in-memory fan-out of a stopped piece's last child (0..16) and low-water look-ahead split (0..128).
+    'PISOT_TEST_SHARE_FANOUT': ('[0-9]|1[0-6]', 'search'),
+    'PISOT_TEST_SHARE_LOW_WATER': ('([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])', 'search'),
+    # Flowline 2/4: decouple enum_q from filter_lines and check Q lines in parallel chunks.
+    'PISOT_TEST_DECOUPLE_CHECK': ('[01]', 'search'),
+    'PISOT_TEST_CHECK_CHUNK_LINES': ('([1-9][0-9]{0,4}|100000)', 'search'),
+    # Flowline 3/4: biased _split_spec cut point (10..90%, default 50) and geometric initial E2 chunks (0|1).
+    'PISOT_TEST_SPLIT_BIAS_PCT': ('([1-8][0-9]|90)', 'search'),
+    'PISOT_TEST_INIT_E2_GEO': ('[01]', 'search'),
+    # Umbrella flag: enables the binary / non-sweep Flowline defaults (cluster/node/run.sh); 0 is off.
+    'PISOT_TEST_FLOWLINE_ENABLED': ('[01]', 'search'),
+    # Scheduling and splitting test settings (worker.py / q_search.py / claim_order.py).
+    'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),
+    'PISOT_TEST_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
+    'PISOT_TEST_LAZY_CLAIM': ('[01]', 'search'),
     # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
     # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
     'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
@@ -76,14 +97,27 @@ SETTINGS = {
     # The piece queue (muse-resume/pipeline/piece_worker.py, cluster/piece_queue_dynamo.py). The worker
     # refuses it outside a shared test run and checks the ranges before anything starts.
     'PISOT_TEST_PIECE_QUEUE': ('dynamo|0', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': ('[6-9][0-9]|[1-9][0-9]{2,3}', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': ('[0-9]{1,6}', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': ('[0-9]{1,3}(\\.[0-9]{1,3})?', 'search'),
+    # The ranges piece_worker.settings() accepts: a worker refuses anything else, an hour into a job.
+    'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': ('(6[0-9]|[7-9][0-9]|[1-9][0-9]{2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': ('([0-9]{1,5}|[12][0-9]{5}|3[0-4][0-9]{4}|350000)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': ('(([0-9]|[1-9][0-9]|[1-5][0-9]{2})(\\.[0-9]{1,3})?|600)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_TABLE2': ('[01]', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]{0,2}|1000)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': ('([1-9]|1[0-6])', 'search'),
+    # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).
+    'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', 'survivors'),
+    'PISOT_TEST_SURVIVORS_PART': ('[1-9][0-9]?/[1-9][0-9]?', 'survivors'),
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
+    # Astra's walk in analysis/astra/verify_fast.py (integers, the same answers) instead of verify.py; check_run.py.
+    'PISOT_TEST_WALK': ('python|fast', 'survivors'),
+    # One record per walk call in each survivor's line (analysis/astra/walk_trace.py), to compare two walk engines.
+    'PISOT_TEST_WALK_TRACE': ('[01]', 'survivors'),
     'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),
+    'PISOT_TEST_PROFILE': ('[01]', 'survivors'),
     'PISOT_TEST_MAX_NODES': (_WHOLE_1, 'survivors'),
     'PISOT_TEST_LATE_CAP': (_WHOLE_1, 'survivors'),
     'PISOT_TEST_WALK_CAP_A': (_WHOLE, 'survivors'),
@@ -104,11 +138,20 @@ DEFAULTS = {
     # A program job: the program (a path in the commit) and its arguments, the commit
     # or branch it comes from, the folder to run it in and pinned packages.
     'program': [], 'code': '', 'workdir': '', 'pip': [],
+    # A program job's private input: the SHA-256 of a tar.gz kept in S3 under the job's own test-runs folder.
+    # The node's runner fetches it with the node's own access, checks the hash and hands the program the
+    # unpacked folder as {bundle}. For code that must not be in this public repository.
+    'bundle': '',
     # A work-list job: a program job that many nodes do together, one item at a time
     # (docs/WORK_LIST_JOBS.md). `items` is a JSON-lines file in the work folder of the commit,
     # `lease_s` how long a node may hold an item without renewing it, `item_concurrency` how many
     # items one node runs at once (default 1). The job is then shared.
-    'items': '', 'lease_s': 900, 'item_concurrency': 1,
+    # `split_depth` how many times an item may be split into child items by its program (0, the default,
+    # means never); `list_results` 's3' sends a result over 50 KB to S3 (otherwise it must fit a table record).
+    'items': '', 'lease_s': 900, 'item_concurrency': 1, 'split_depth': 0, 'list_results': '',
+    # `items_gen` is `items` made on every node by a script of the commit (its path and arguments), for a list
+    # that is too big or too changeable to commit: the nodes run it on the same commit and get the same list.
+    'items_gen': [],
     # Rough GB of disk the job adds on a node (its output, checkpoints and scratch files),
     # not counting the system and the code. 0 means nobody said.
     'disk_gb': 0,
@@ -123,6 +166,7 @@ DEFAULTS = {
     'settings': {},     # test settings, from SETTINGS
     'budget_usd': 0,    # what one node may spend on it per start; 0: only the node's own cap
     'copy': False,      # copy each node's run folder to S3 when it ends or stops
+    'snapshot_min': 0,  # with copy: also copy it every this many minutes while it runs (0: only at the end)
 }
 
 
@@ -178,14 +222,19 @@ def check(raw):
     work = work_of(job)
     if not isinstance(job['items'], str):
         raise BadJob('items must be text')
+    if not isinstance(job['items_gen'], list):
+        raise BadJob('items_gen must be a list of words')
     if work != 'program':
-        for name in ('code', 'workdir', 'pip', 'items'):
+        for name in ('code', 'workdir', 'pip', 'items', 'items_gen', 'bundle'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
         if job['lease_s'] != DEFAULTS['lease_s']:
             raise BadJob('lease_s belongs to a work-list job')
         if job['item_concurrency'] != DEFAULTS['item_concurrency']:
             raise BadJob('item_concurrency belongs to a work-list job')
+        for name in ('split_depth', 'list_results'):
+            if job[name] != DEFAULTS[name]:
+                raise BadJob(f'{name} belongs to a work-list job')
     if job['watch_log'] and work != 'watch':
         raise BadJob('watch_log goes with watch')
     if work == 'program':
@@ -209,6 +258,9 @@ def check(raw):
         raise BadJob('copy must be true or false')
     if job['copy'] and work == 'program':
         raise BadJob('a program job copies its own output: leave out copy')
+    _int(job, 'snapshot_min', 0, MAX_SNAPSHOT_MIN)
+    if job['snapshot_min'] and not copies_results(job):
+        raise BadJob('snapshot_min needs the run folder to be copied: add copy')
     _check_settings(job, work)
     _int(job, 'created_ts', 0, 2 ** 40)
     _int(job, 'started_ts', 0, 2 ** 40)
@@ -262,7 +314,7 @@ def check(raw):
                          'make the proof skip cells')
         for name, want in (('caps_mode', 'certified'), ('searcher', ''), ('verifier', ''),
                            ('enum_q', {}), ('survivors', ''), ('shared', True), ('workers', 0),
-                           ('settings', {}), ('budget_usd', 0), ('copy', False)):
+                           ('settings', {}), ('budget_usd', 0), ('copy', False), ('snapshot_min', 0)):
             if job[name] != want:
                 raise BadJob(f'a proof job cannot change {name}; use a test job')
     elif job['queue']:
@@ -280,10 +332,42 @@ def _check_settings(job, work):
         if name not in SETTINGS:
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')
         pattern, kind = SETTINGS[name]
-        if kind != work:
+        # the survivors' settings are read by the batch program of a survivors job (check_item.py), which is a program job
+        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']) \
+                and not (name == 'PISOT_TEST_WALK' and work == 'search'):
             raise BadJob(f'{name} has no effect here: it belongs to a job of the kind "{kind}", this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
+    _check_survivor_choice(job, settings)
+    _check_piece_queue(job, settings)
+
+
+def _check_survivor_choice(job, settings):
+    """What check_run.py would refuse on the node, said here when the job is made."""
+    i, _, n = settings.get('PISOT_TEST_SURVIVORS_PART', '1/1').partition('/')
+    if int(i) > int(n):
+        raise BadJob(f'PISOT_TEST_SURVIVORS_PART: there is no part {i} of {n}')
+    source = job['survivors'] or next((x for x in job['items_gen'][2:3]), '')
+    if settings.get('PISOT_TEST_SURVIVORS_TIER', 'all') != 'all' and not str(source).endswith('.csv.gz'):
+        raise BadJob('PISOT_TEST_SURVIVORS_TIER needs a .csv.gz survivor file: a .jsonl file does not say which rows are easy')
+
+
+def _check_piece_queue(job, settings):
+    """The piece queue (docs/PIECE_QUEUE.md) is for a shared test search, and its tuning settings mean
+    nothing without it.  Said here, when the job is made, not by a worker that refuses an hour later."""
+    on = settings.get('PISOT_TEST_PIECE_QUEUE') == 'dynamo'
+    tuning = sorted(n for n in settings if n.startswith('PISOT_TEST_PIECE_QUEUE_'))
+    if tuning and not on:
+        raise BadJob(f'{", ".join(tuning)} only has an effect with PISOT_TEST_PIECE_QUEUE=dynamo')
+    if not on:
+        return
+    if job['proof']:
+        raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo is for test runs only: a proof job never reads it')
+    if not job['shared']:
+        raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo hands pieces from node to node: the job needs "shared": true')
+    if settings.get('PISOT_TEST_PIECE_MIRROR', '0') != '0':
+        raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo already writes piece records to DynamoDB: '
+                     'leave out PISOT_TEST_PIECE_MIRROR')
 
 
 def _check_one_machine(job, work):
@@ -336,16 +420,33 @@ def _check_program(job):
     pip = job['pip']
     if not isinstance(pip, list) or len(pip) > 40 or not all(isinstance(p, str) and PIP_RE.fullmatch(p) for p in pip):
         raise BadJob('pip must list at most 40 packages, each pinned as name==version')
+    if not isinstance(job['bundle'], str) or (job['bundle'] and not BUNDLE_RE.fullmatch(job['bundle'])):
+        raise BadJob('bundle must be the SHA-256 of the tar.gz: 64 lowercase hex digits')
+    if not job['bundle'] and any('{bundle}' in x for x in prog):
+        raise BadJob('the program uses {bundle}, but the job has no --bundle')
     if job['t_min'] is not None or job['t_max'] is not None:
         raise BadJob('a program job searches no lines: leave out --t')
     if job['proof']:
         raise BadJob('a program job is never proof work')
-    if job['items']:
-        if not isinstance(job['items'], str) or not PATH_RE.fullmatch(job['items']) or \
-                not job['items'].endswith('.jsonl'):
+    if job['items'] and job['items_gen']:
+        raise BadJob('items or items_gen, not both: the list is a file of the commit, or made by a script of it')
+    if job['items_gen']:
+        gen = job['items_gen']
+        if len(gen) > MAX_ARGS or not all(
+                isinstance(x, str) and 0 < len(x) <= 300 and not any(ord(c) < 32 or ord(c) == 127 for c in x)
+                for x in gen):
+            raise BadJob(f'items_gen must be a list of 1 to {MAX_ARGS} short plain-text words: a script, then its arguments')
+        if not PATH_RE.fullmatch(gen[0]) or not gen[0].endswith('.py'):
+            raise BadJob(f'items_gen {gen[0]!r}: a .py file, as a path in the commit (from the work folder)')
+    if job['items'] or job['items_gen']:
+        if job['items'] and (not isinstance(job['items'], str) or not PATH_RE.fullmatch(job['items'])
+                             or not job['items'].endswith('.jsonl')):
             raise BadJob(f'items {job["items"]!r}: a .jsonl file, as a path in the commit (from the work folder)')
         _int(job, 'lease_s', LEASE_MIN_S, 3600)
         _int(job, 'item_concurrency', 1, MAX_ITEM_CONCURRENCY)
+        _int(job, 'split_depth', 0, MAX_SPLIT_DEPTH)
+        if job['list_results'] not in ('', 's3'):
+            raise BadJob(f'list_results must be empty or "s3", not {job["list_results"]!r}')
         if not re.fullmatch(r'[0-9a-f]{40}', job['code']):
             raise BadJob('a work-list job needs --code as a full commit id (40 hex digits): every node must '
                          'run the same code, and a branch can move while the job runs')
@@ -359,6 +460,9 @@ def _check_program(job):
             raise BadJob('lease_s belongs to a work-list job: give items too')
         if job['item_concurrency'] != DEFAULTS['item_concurrency']:
             raise BadJob('item_concurrency belongs to a work-list job: give items too')
+        for name in ('split_depth', 'list_results'):
+            if job[name] != DEFAULTS[name]:
+                raise BadJob(f'{name} belongs to a work-list job: give items too')
     for name, empty in (('cells', []), ('survivors', ''), ('searcher', ''), ('verifier', ''),
                         ('enum_q', {}), ('queue', '')):
         if job[name] != empty:
@@ -367,8 +471,8 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'item_concurrency', 'disk_gb', 'same_node_as', 'certs', 'recheck',
-                'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy')
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+                'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min')
 
 
 def stored(job):
@@ -439,6 +543,11 @@ def disk_growth(job_id, nodes):
 
 def test_queue(jobs_uri, job_id):
     return f'{jobs_uri.rstrip("/").rsplit("/", 1)[0]}/test-runs/{job_id}'
+
+
+def program_bundle(jobs_uri, job_id, sha):
+    """Where a program job's private input is kept: next to its output, never inside it."""
+    return f'{test_queue(jobs_uri, job_id)}/in/{sha}.tgz'
 
 
 def program_output(jobs_uri, job_id):
@@ -513,11 +622,20 @@ def job_env(env, node, jobs_uri, job):
                    PISOT_TEST_PROGRAM=json.dumps(job['program']), PISOT_TEST_CODE=job['code'],
                    PISOT_TEST_WORKDIR=job['workdir'], PISOT_TEST_PIP=' '.join(job['pip']),
                    PISOT_TEST_UPLOAD=program_output(jobs_uri, job['id']),
-                   PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0')
-        if job['items']:
-            out.update(PISOT_TEST_ITEMS=job['items'], PISOT_TEST_LEASE_S=str(job['lease_s']))
+                   PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0', **job['settings'])
+        if job['bundle']:
+            out.update(PISOT_TEST_BUNDLE=program_bundle(jobs_uri, job['id'], job['bundle']),
+                       PISOT_TEST_BUNDLE_SHA=job['bundle'])
+        if job['items'] or job['items_gen']:
+            out.update(PISOT_TEST_ITEMS=job['items'] or GENERATED, PISOT_TEST_LEASE_S=str(job['lease_s']))
+            if job['items_gen']:
+                out['PISOT_TEST_ITEMS_GEN'] = json.dumps(job['items_gen'])
             if job['item_concurrency'] > 1:
                 out['PISOT_TEST_ITEM_CONCURRENCY'] = str(job['item_concurrency'])
+            if job['split_depth']:
+                out['PISOT_TEST_ITEM_SPLIT_DEPTH'] = str(job['split_depth'])
+            if job['list_results']:
+                out['PISOT_TEST_LIST_RESULTS'] = job['list_results']
         if job['about']:
             out[run_about.ENV] = run_about.encode(job['about'])
         return out

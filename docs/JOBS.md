@@ -32,6 +32,11 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   * the orchestrator's public HTTPS `status_fleet.json` (fresh within `5 min`, `~0.7 s`, no cluster files or credentials); skipped with `--live`;
   * the real cluster files: `PISOT_CLUSTERS_DIR`, then `cluster/ops/clusters/` beside the checkout, then `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main` (live cloud state, cores, price, budget);
   * the orchestrator's `status_orchestrator.json` fallback (state, spend, parked reason; cores and `$/hr` from `docs/fleet.json`).
+* **`fleet` says where its list came from.**\
+  The first line is `== Fleet (source: ...; checked N s ago)`; with `--json` that line goes to stderr, so stdout stays JSON.
+* **Both warn when the checkout is behind `origin/main`:** `WARNING: this checkout is N commits behind origin/main`.\
+  A checkout that is behind can lack a rule in `AGENTS.md` or a command; when you see the warning, run `git fetch` and read `git show origin/main:AGENTS.md`.\
+  The tool fetches `origin main` itself at most once an hour and never fails on it; `PISOT_NO_BEHIND_CHECK=1` turns the check off.
 * **`status` exits `0`** when both fleet and jobs are read, **`2`** when only one is available, and **`1`** when neither is. `local-pc` is not in the orchestrator feed; check it locally.
 * **A job is a test unless you say `--proof`.**\
   A proof job also has to name its queue.
@@ -69,7 +74,8 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   (`docs/TEST_RUNS.md`).
 * **Trying a cut** on the reference cells has its own command: `docs/EVALUATE.md`.
 * **`--survivors <file>`** makes a checker run: known survivors go to the verifier, no search.\
-  Without `--t` it takes every line in the file.
+  Without `--t` it takes every line in the file.\
+  With `--batch N` and `--code <commit id>` many nodes check the file together, `N` survivors to an item (`docs/WORK_LIST_JOBS.md`, "Survivors on many nodes").
 * **`--certs`, `--recheck` and `--watch-unit`** check certificates or watch a running program (see "Certificates and watches").
 * **`--budget 2`** stops a node's work on the job once that node has spent 2 dollars on it (see "Budget of a job").
 * **`--workers 16`** uses 16 cores in place of the node's own number, in test jobs only.
@@ -77,7 +83,9 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   With `--wake` the job is still written, and only the start of nodes is a dry run.
 * **`--set PISOT_TEST_...=value`** passes a test setting (see "Test settings").
 * **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").
+* **`--snapshot-min MIN`** (with `--copy-results`) also sends it every `MIN` minutes while the job runs, so `job.py results` shows partial output. Off by default.
 * **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").
+* **`--bundle FILE.tar.gz`** gives a program job private input that must not be in this public repository (see "Bundles and Lean projects").
 * **Settings are fixed once a job exists.**\
   To search something else, use a new id.\
   Priority,
@@ -116,11 +124,32 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
 * **Nodes that cannot read the journal:** the unit needs `SupplementaryGroups=systemd-journal`, which `bootstrap.sh` installs.\
   A node set up earlier writes `not available` in the file until its unit file is replaced once, as root. Nothing else is held up.
 * **When:** each time the job ends or stops on a node, and before the job is marked done.
+* **After a crash:** a node that lost power or crashed before the job ended copies the folder at its next start, if the job is then done, stopped or no longer its own.\
+  A job still on for that node runs again and copies when it ends.
 * **For which jobs:** certificate checks, rechecks and watches always, because their results are on one machine's disk.\
   Searches and checker runs send theirs only with `--copy-results`.\
   A program job copies its own output, and `results` fetches that.
 * **A copy that fails** does not hold up the job.\
   `list` and `wait` say so, and the folder stays on the node.
+* **Snapshots while it runs:** a job started with `--snapshot-min MIN` is copied every `MIN` minutes, the first time `MIN` minutes after it starts.\
+  A snapshot gives up after 2 minutes, is not retried before the next one, and is never counted as a failed copy: only the copy at the end of the job is.\
+  Nothing is copied while the node is draining. Proof jobs cannot use it.
+* **Counters:** the node log says `snapshot N of the run folder copied to ... in S s` or `not copied to S3: why`.\
+  The node report holds `snapshots` as `[copied, failed]`, and `job.py show` prints it under `status.running_on`.
+* **What a snapshot holds:** the same files as the final copy.\
+  A search that writes its rows only when a piece ends shows nothing new until then, so a snapshot is as fresh as the job's own output.
+
+## What `job.py show` and `job.py list` say about timing and code
+
+These fields tell you when a job really started, what it waits behind and which code a node runs.
+
+* **`show`, `status.ran_on`:** each node's own note of when it first started the job and when it last noted it.\
+  This is the real start. `created_ts` is only when the job was written.
+* **`show`, `status.running_on`:** for each node working on it now, its progress `[done, total]`, its snapshot counters and its commit.
+* **`show`, `status.waiting`:** for a job no node is working on, what each node it may use is busy with, and the waiting jobs that come before it in priority order.\
+  It is a guide only: a job for other nodes, or a node that has not reported for 15 minutes, can change the order.
+* **`list`, nodes:** each line ends with `code <commit>`, the first 12 characters of the commit the node's job loop runs.\
+  A node that has not restarted since an update still shows the old one. The orchestrator's public status feed does not carry it yet.
 
 ## Certificates and watches
 
@@ -163,6 +192,16 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_WINDOW` | searches | worker round-robin window size, 1 to 128 |
 | `PISOT_TEST_STARTUP_BENCH` | searches | `1`: run the startup benchmark; `0`: skip it |
 | `PISOT_TEST_SHARE_LONG_SEC` | searches | seconds a piece must have run before idle cores of the same node split it, 0 to 600; `0`: off |
+| `PISOT_TEST_SHARE_FANOUT` | searches | in-memory fan-out splits, 0 to 16 |
+| `PISOT_TEST_SHARE_LOW_WATER` | searches | low-water queue trigger, 0 to 128 |
+| `PISOT_TEST_DECOUPLE_CHECK` | searches | `1`: decoupled parallel check; `0`: off |
+| `PISOT_TEST_CHECK_CHUNK_LINES` | searches | lines per chunk, 1 to 100000 |
+| `PISOT_TEST_SPLIT_BIAS_PCT` | searches | range split percentage, 10 to 90 |
+| `PISOT_TEST_INIT_E2_GEO` | searches | `1`: geometric `E2` chunks; `0`: uniform |
+| `PISOT_TEST_FLOWLINE_ENABLED` | searches | `1`: enable Flowline defaults; `0`: off |
+| `PISOT_TEST_CLAIM_ORDER` | searches | `list`, `longest`, `balanced` or `random` |
+| `PISOT_TEST_SPLIT_DEPTH` | searches | split depth, 0 to 99 |
+| `PISOT_TEST_LAZY_CLAIM` | searches | `1`: lazy cell claiming; `0`: off |
 | `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo`: copy each piece outcome to DynamoDB; `0`: off |
 | `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | searches | seconds the end waits for the mirror's writer, 1 to 7200 |
 | `PISOT_TEST_PIECE_MIRROR_WRITERS` | searches | writer threads for the mirror, 1 to 16 |
@@ -172,15 +211,25 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_PIECE_QUEUE_SHARE_SEC` | searches | seconds a piece must have run before it can be split for an idle core, 0 to 600 |
 | `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | searches | how deep pieces split, 0 to 99 |
 | `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | searches | `1`: split a new cell before searching it; `0`: off |
+| `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | after a piece stops early, halve its range children this many times in all, 0 to 16; `0`: off (default) |
+| `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | searches | read and write units a second each table is provisioned for, 1 to 1000; the queue paces itself to 80% of it, shared by the nodes. Default `25`, the free table. Raise the tables' capacity first: above it, calls are throttled |
+| `PISOT_TEST_PIECE_QUEUE_TABLE2` | searches | `1`: keep the queue's records in two free tables, one per region, for twice the units ([PIECE_QUEUE.md](PIECE_QUEUE.md)); `0`: one table (default) |
+| `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | searches | queue I/O threads, 1 to 16 |
+| `PISOT_TEST_SURVIVORS_TIER` | `--survivors` | `easy`, `hard` or `all` (default) |
+| `PISOT_TEST_SURVIVORS_PART` | `--survivors` | one part, such as `1/4` |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
+| `PISOT_TEST_WALK` | `--survivors` | `python` or `fast` ([ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md)) |
+| `PISOT_TEST_WALK_TRACE` | `--survivors` | `0` or `1` |
 | `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |
+| `PISOT_TEST_PROFILE` | `--survivors` | `0` or `1` |
 | `PISOT_TEST_MAX_NODES` | `--survivors` | the LLL budget |
 | `PISOT_TEST_LATE_CAP` | `--survivors` | the long walk's cap |
 | `PISOT_TEST_WALK_CAP_A` | `--survivors` | the short walk's cap in case A |
 | `PISOT_TEST_WALK_CAP_B` | `--survivors` | the short walk's cap in case B |
 
-`docs/TEST_RUNS.md` says what each one does.
+`docs/TEST_RUNS.md` says what each one does.\
+`PISOT_TEST_SURVIVORS_TIER` needs a `.csv.gz` survivor file.
 
 ## Budget of a job
 
@@ -248,7 +297,9 @@ Anything unreadable means no.
 * **Powers off when idle:** its last report to the job list says so.\
   A held node, or one that has never reported,
   is skipped: start it once with `start.sh` so it reports.
-* **Budget:** its feed can be read and is under 95% of its budget, and the budget is set and at most $30.
+* **Budget:** its feed can be read and is under 95% of its budget, and the budget is set.\
+  A start may put at most $30 at risk: the job's per-node limit (`--budget`) if it has one, else the node's whole budget.\
+  A node with a larger budget, such as an Oracle node at $90, is started only for a job that sets `--budget`.
 
 Limits: at most 2 nodes per command, 1 for an `--alone` job.\
 Nodes already on or starting count toward the number.\
@@ -355,7 +406,7 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   It can read that user's files, including the
   node's settings, and on AWS it can use the machine's own access to S3.\
   What keeps nodes safe is
-  that only people who can push to the repository can name a program.\
+  that only people who can push to the repository can name a program (a bundle widens this: see "Bundles and Lean projects").\
   It is always a test: no
   proof queue, no cells, no other searcher, one node.
 * **Budget guard:** a node running a program job counts as busy.\
@@ -380,6 +431,76 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
     A program that writes none of it still shows its
     description, with an empty grid.\
     Read `program.log` in S3 (`job.py show` prints the address).
+
+## Bundles and Lean projects
+
+A bundle is a private input to a program job: a `.tar.gz` that is not in the repository.\
+It exists because a program job's code comes from this public repository.\
+Some work, such as a private Lean proof, cannot be published.
+
+The program itself stays public and holds nothing private.
+
+```
+tar -czf kit.tar.gz lean tools                         # on your machine: the files the job needs
+python3 cluster/ops/job.py start p1-b18 --pick-only --program "run_lean_bundle.sh {bundle}/lean {out} {workers} P1Kit.Cover" \
+    --code runs/p1-b18 --workdir analysis --bundle kit.tar.gz --disk-gb 30 --what ... --learn ... --series ...
+```
+
+* **What `start` does:** it hashes the file and uploads it to `<bucket>/queue/test-runs/<id>/in/<sha256>.tgz`, then writes the job.\
+  The upload comes first, so no node can see a job whose input is missing.\
+  `--dry-run` and `--pick-only` upload nothing.
+* **What the node does:** the node's own runner downloads it with the node's access, which the program never gets.\
+  It checks the SHA-256 and unpacks it to `bundle/` in the run folder, once per hash.\
+  A restart on the same node reuses the folder, so a build goes on from where it stopped.
+* **What the program gets:** `{bundle}` in its arguments, and `PISOT_BUNDLE` in its environment.\
+  `{bundle}` without `--bundle` is refused when the job is written.
+* **Limits:**
+  * at most 500 MB as a `.tar.gz`, 4 GB unpacked and 200,000 files;
+  * only plain files and folders: a path outside the folder, a link or a device is refused;
+  * a hash that does not match is refused.
+* **A refused bundle is not tried again,** because trying again would change nothing.\
+  `job.py start` applies the same checks before it writes the job.
+* **Never copied out:** the unpacked bundle and the download are left out of every copy of the run folder.\
+  `program.json` records the hash, so a result says which bundle made it.
+* **Fixed once the job exists:** a different bundle needs a new id.
+* **This widens who can run code on a node.**
+  * A program job's code used to come only from commits that people who can push to the repository can make.
+  * Now the bundle's own scripts (`job_check.sh`, Lake files) run as the node's user too.
+  * Anyone who can write the job list and `queue/test-runs/` in the bucket can therefore make a node run their code.
+  * That user can use the machine's own S3 access on AWS, as "Program jobs" already says.
+  * So treat write access to that bucket as the right to run code on the nodes.
+* **Bucket access:** whoever starts the job needs write access to `queue/test-runs/*`, as for any job.\
+  Treat the bucket as private: the bundle is only as private as it is.
+* **Update the nodes first.**\
+  A node on older code does not know the field and refuses the job.
+
+### Lean projects
+
+`analysis/run_lean_bundle.sh PROJECT_DIR OUT WORKERS [TARGET ...]` builds a Lean project from a bundle with `lake build --log-level=error`.
+
+* **Lean:** if the node has no `lake`, the script installs `elan` from a pinned release and checks its SHA-256 first.
+  * The pinned installer is for x86-64, so on an Arm node without Lean the job fails at once: choose an x86-64 node.
+  * `lake` then fetches the Lean version named in `lean-toolchain`.
+  * The Mathlib cache is fetched when the project depends on Mathlib.
+  * Building Mathlib from source takes hours, so a failed cache download fails the job.
+* **Memory and disk:** there is no memory field yet, so nothing stops a job that needs more memory than a node has.\
+  Compare the largest step with the node's memory in `job.py fleet` before you start, and say `--disk-gb` for the build output.
+* **Output:** `OUT` gets `build.log` (Lake's own output at its error level, with its step lines), `progress.log` (a line a minute), `result.json`, `toolchain.log` and `cache.log`.\
+  The build products stay in `PROJECT_DIR/.lake`, which is not copied.
+* **The proof's own checks** go in the bundle as `PROJECT_DIR/job_check.sh`, which runs after a good build with `OUT` as its argument.\
+  The script itself checks nothing about any particular proof.
+* **Exit statuses,** as in "Program jobs":
+
+| Status | Meaning | The job |
+|---|---|---|
+| `0` | built, and the check passed | done |
+| `3` | Lean error, or check said `3` | `GIVEN UP` |
+| `4` | the check said incomplete | `GIVEN UP` |
+| `1` | a download failed, or a kill | tried again, 3 times |
+
+* **Tests:** `python3 -m unittest analysis.test_run_lean_bundle -v` (a stand-in `lake`) and the bundle tests in `cluster.node.test_jobs`.
+* **Not run on a node yet.**\
+  The first real run is a test run with its own proposal, as for any work-list job.
 
 ## Work-list jobs
 
@@ -470,6 +591,7 @@ This is the loop each machine follows while it is on.
 | every cell is done | marks the job done |
 | other nodes hold the remaining cells | does other jobs; comes back when a cell is finished or freed |
 | a copy of the run was started by hand on this machine (exit 77) | starts nothing for it; not a crash; offers the job again after a minute |
+| cells were dropped after 3 errors each (exit 79) | leaves it alone, not done, not a crash; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | a program job's program exited 3 or 4 (not a pass) | leaves it alone at once, not done; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | it crashed 3 times in a row | leaves it alone; `list` shows `GIVEN UP`; `start <id> --retry` clears that |
 | its settings are refused | leaves it alone |
@@ -479,6 +601,45 @@ This is the loop each machine follows while it is on.
 If S3 cannot be read, a running job goes on.\
 `PISOT_HOLD=1` still means no work at all.\
 A node that is not x86-64 runs test jobs and leaves proof jobs alone (`docs/ORACLE.md`).
+
+### Held cells
+
+A node that leaves a job because others hold its last cells powers off after its grace period.\
+A crashed node's cells stay held up to 30 minutes, so nobody may be awake for them.\
+Nothing is lost: an unfinished cell is undecided, never counted as done.
+
+- **Setting:** `PISOT_JOBS_STAY_FOR_HELD_MIN` in `node.env`, in minutes.\
+  It is off (0) by default and capped at 120; 35 covers the 30-minute lease.
+- **What it does:** after such an exit the node stays on, idle, until a held cell is finished or freed, the job is no longer `on`, or the minutes pass.\
+  Then the usual grace period and power-off follow.
+- **Cost:** the node's hourly price for up to that long, and only after such an exit.
+- **Reaching a node:** it needs the code from this change (a node update) and the line in `node.env`.\
+  `cluster/ops/set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=35` writes the line and restarts the node's service; it warns when the node's code is too old to read it.
+
+### Switching on the held-cells settings
+
+One rollout turns on the node wait and the orchestrator alert together.\
+Merging this page changes nothing on a node or on the orchestrator.
+
+| Setting | Where | Value |
+|---|---|---|
+| `PISOT_JOBS_STAY_FOR_HELD_MIN` | `node.env` of each job node | `35` |
+| `ORCH_ALERT_UNSTAFFED_MIN` | `orchestrator.env` | `10` |
+| `ORCH_JOBS_URI` | `orchestrator.env` | the job list's address |
+
+1. **Code:** `cluster/ops/update.sh <cluster>` on each job node, so it has the held-cells code.\
+   A stopped node updates at its next start.
+2. **Node line:** `cluster/ops/set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=35` (the script, `cluster/ops/README.md`).\
+   Add the same line to the private `clusters/<cluster>.env`, or a redeploy drops it.
+3. **Orchestrator lines:** add `ORCH_ALERT_UNSTAFFED_MIN=10` to `~/.config/pisot/orchestrator.env` on the orchestrator.\
+   `ORCH_JOBS_URI` is already there while `status_jobs.json` is being published; add it if not, and `NTFY_TOPIC` must be set for a phone alert.
+4. **Restart:** `sudo systemctl restart pisot-orchestrator`; its start-up pulls the newest code.
+
+- **Approval:** each update, each `set_env.sh` run and the orchestrator restart is a `CLOUD-DEPLOY` go, asked per machine.
+- **Cost:** only after a held exit, at most the node's hourly price for 35 minutes: from about $0.08 (`oci-s3-ad1`) to about $0.37 (`aws-east1`).
+- **Proof of it working:** none yet.\
+  The tests cover both, but no real held exit has run, so the first one is the real test.
+- **Undo:** `set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=0`, and delete the orchestrator line.
 
 ## What keeps tests out of the proof
 
@@ -560,7 +721,6 @@ Each is its own pull request or its own decision.
    Its cluster file sets `PISOT_JOBS`, the work queue and the status feed, and the job list shows it reporting and taking `certsearch-stage2b-3` (read on 2026-12-25).\
    Whether its S3 credentials work from the node was not tested, so check that one first.
 2. **Move the scripts that need the older ways.**\
-   `cluster/ops/readiness.py` drives `test.sh --shared`.\
    `deploy.sh`, `oci_burst.sh` and `release.sh` use `PISOT_HOLD`.
 3. **Make `test.sh` a short front for `job.py`,** so its commands keep working.
 4. **Remove the rest:** the test settings file, `PISOT_MODE` and `PISOT_HOLD` as things a person sets.\

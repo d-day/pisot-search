@@ -241,48 +241,22 @@ class Command(Base):
 
 
 class OpsScripts(unittest.TestCase):
-    """The scripts that start the search go through engine.py; none starts a driver of the search directly."""
+    """The commands in ops/jobs.md go through engine.py; none starts a driver of the search directly.
+    (The scripts that used to start the search, fin.sh, fin2.sh and close.sh, are removed.)"""
     BARE = re.compile(r'python3?(\s+-\S+)*\s+(\S*/)?(drive2|fallback|push|drive_l2|leafdrive)\.py')
 
     def read(self, path):
         with open(path, encoding='utf-8') as f:
             return f.read()
 
-    def test_scripts_check_the_engine_and_start_no_driver_directly(self):
-        for name in ('fin.sh', 'fin2.sh', 'close.sh'):
-            text = self.read(os.path.join(OPS, name))
-            self.assertIn('python3 engine.py check', text, name)
-            if name != 'close.sh':
-                self.assertIn('python3 engine.py check || exit 1', text, name)
-            self.assertIn('python3 engine.py run ', text, name)
-            self.assertIsNone(self.BARE.search(text), name)
-
     def test_the_commands_in_jobs_md_go_through_engine_py(self):
         text = self.read(os.path.join(OPS, 'jobs.md'))
         self.assertIsNone(self.BARE.search(text))
         self.assertIn('engine.py run drive2.py', text)
 
-    def test_close_stops_the_search_before_it_asks_for_the_engine_and_still_ends_without_one(self):
-        text = self.read(os.path.join(OPS, 'close.sh'))
-        self.assertLess(text.index('pkill -f "drive2.py'), text.index('python3 engine.py check'))
-        self.assertIn('ENGINE_OK=0', text)
-        self.assertEqual(text.count('[ $ENGINE_OK = 1 ] && '), 2)          # both retry sweeps need the engine
-        for step in ('clean_partial.py', 'collect.py', 'recheck.py'):      # the ending does not
-            line = [l for l in text.splitlines() if step in l][0]
-            self.assertNotIn('ENGINE_OK', line)
-
     def test_the_node_address_cache_is_ignored_by_git(self):
         p = subprocess.run(['git', 'check-ignore', '-q', os.path.join(OPS, '.addr_some-cluster')], cwd=REPO)
         self.assertEqual(p.returncode, 0, 'ops/.addr_<cluster> (login name and IP) is not in .gitignore')
-
-    def test_the_checker_is_not_routed_through_the_engine(self):
-        for name in ('fin.sh', 'fin2.sh', 'close.sh'):
-            self.assertIn('python3 recheck.py', self.read(os.path.join(OPS, name)), name)
-
-    def test_the_bundle_carries_engine_py(self):
-        # make_bundle.sh copies gen/*.py, so the file is on the node next to the drivers
-        self.assertIn('gen/*.py', self.read(os.path.join(OPS, 'make_bundle.sh')))
-        self.assertTrue(os.path.isfile(os.path.join(GEN, 'engine.py')))
 
 
 if __name__ == '__main__':

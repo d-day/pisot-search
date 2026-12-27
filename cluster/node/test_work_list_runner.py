@@ -25,8 +25,11 @@ import program_job as PJ  # noqa: E402
 import run_about  # noqa: E402
 import work_list as wl  # noqa: E402
 import work_list_runner as R  # noqa: E402
+import work_list_s3 as WS3  # noqa: E402
 from piece_store import S3Transient  # noqa: E402
-from test_work_list import LIST, make, other  # noqa: E402
+from test_work_list import LIST, FakeTable, make, other  # noqa: E402
+from piece_store_dynamo import DynamoPieceStore  # noqa: E402
+from test_work_list_s3 import FakeS3  # noqa: E402
 
 OK = ('import json,sys; p=json.load(open(sys.argv[1])); '
       'json.dump({"complete": True, "k": p["k"]}, open(sys.argv[2]+"/result.json","w"))')
@@ -697,6 +700,90 @@ class RunList(unittest.TestCase):
             s = json.load(f)
         self.assertEqual((s['status'], s['skipped']), ('incomplete', ['i000', 'i001', 'i002']))
 
+    GEN = ('import sys\n'
+           'n = int(sys.argv[1])\n'
+           'for k in range(n): print(\'{"id": "g%02d", "payload": {"k": %d}}\' % (k, k))\n')
+
+    def generator(self, text=None):
+        with open(os.path.join(self.cwd, 'make_items.py'), 'w') as f:
+            f.write(text or self.GEN)
+
+    def test_a_list_made_by_a_script_of_the_commit_is_run_like_a_list_from_a_file(self):
+        self.generator()
+        rc, out = self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': json.dumps(['make_items.py', '4'])})
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(self.w.items()), ['g00', 'g01', 'g02', 'g03'])
+        self.assertEqual(self.w.counts()['done'], 4)
+
+    def test_every_node_gets_the_same_list_and_a_node_whose_script_gives_another_is_refused(self):
+        self.generator()
+        env = {'PISOT_TEST_ITEMS_GEN': json.dumps(['make_items.py', '3'])}
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env=env)[0], 0)
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env=env)[0], 0)       # a second node: the same list
+        other = {'PISOT_TEST_ITEMS_GEN': json.dumps(['make_items.py', '5'])}
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env=other)[0], 2)
+
+    def test_a_script_that_fails_or_is_missing_or_is_not_a_script_refuses_the_job(self):
+        self.generator('import sys; sys.exit(3)')
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': '["make_items.py"]'})[0], 2)
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': '["nope.py"]'})[0], 2)
+        for bad in ('not json', '[]', '["run.sh"]', '[1]', '{"a": 1}'):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': bad})[0], 2)
+
+    def test_a_script_outside_the_commit_is_refused(self):
+        self.generator()
+        with open(os.path.join(self.d, 'outside.py'), 'w') as f:        # a real file, outside the checked-out commit
+            f.write(self.GEN)
+        link = os.path.join(self.cwd, 'link.py')
+        os.symlink(os.path.join(self.d, 'outside.py'), link)
+        self.assertEqual(self.run_it(items_rel=PJ.GENERATED, env={'PISOT_TEST_ITEMS_GEN': '["link.py", "2"]'})[0], 2)
+
+    def test_a_job_with_a_split_depth_splits_through_run_list_and_the_summary_and_the_export_count_the_children(self):
+        self.w, self.f, self.clock = make(0, splits=1)
+        self.f.attach_clock(self.clock, 0.0)
+        self.program(
+            'import json,os,sys; p=json.load(open(sys.argv[1])); res={"complete": True, "left": os.environ["PISOT_ITEM_SPLIT_LEFT"]}\n'
+            'if p["k"] == 0 and os.environ["PISOT_ITEM_SPLIT_LEFT"] == "1": res["split"]=[{"id":"a","payload":{"k":7}},{"id":"b","payload":{"k":8}}]\n'
+            'json.dump(res, open(sys.argv[2]+"/result.json","w"))')
+        rc, out = self.run_it(env={'PISOT_TEST_ITEM_SPLIT_DEPTH': '1'})
+        self.assertEqual(rc, 0)
+        with open(os.path.join(out, 'work_list_summary.json')) as f:
+            summ = json.load(f)
+        self.assertEqual((summ['split_depth'], summ['split_here']), (1, {'i000': 2}))
+        with open(os.path.join(out, 'winning_results.jsonl')) as f:
+            rows = [json.loads(line) for line in f if line.strip()]
+        self.assertEqual([r['id'] for r in rows], ['i000', 'i000.a', 'i000.b', 'i001', 'i002'])
+        self.assertEqual(self.w.fetch_result('i000.a')['left'], '0')          # a child may not split again here
+
+    def test_the_split_depth_and_the_results_folder_reach_the_list(self):
+        seen = {}
+
+        def fake_make(job_id, node, lease_s, env, **kw):
+            seen.update(kw)
+            return self.w
+        a = type('A', (), {'sync_sec': 1e9, 'tick': 0.05, 'workers': 1, 'aws': 'aws'})()
+        run = PJ.Run(a, {'PISOT_JOB_ID': LIST, 'PISOT_NODE_NAME': 'n1', 'PISOT_TEST_ITEM_SPLIT_DEPTH': '2',
+                         'PISOT_TEST_LIST_RESULTS': 's3'})
+        run.stop = 15                                       # a stop request: the list is built, nothing runs
+        out = os.path.join(self.d, 'out')
+        os.makedirs(out, exist_ok=True)
+        up = PJ.Uploader('aws', out, 's3://bkt/q/test-runs/job-1/out', os.path.join(self.d, 'err'))
+        argv = [sys.executable, os.path.join(self.cwd, 'run_item.py'), '{item}', '{item_out}']
+        with mock.patch.object(R, 'make_list', fake_make), mock.patch.object(PJ.Uploader, 'finish', return_value=0):
+            run.run_list(up, {'program': ['run_item.py']}, os.path.join(self.d, 'program.json'),
+                         os.path.join(self.d, 'program.log'), self.d, out, self.cwd, os.path.join(self.d, 'code'),
+                         'items.jsonl', 900, argv, {'PISOT_OUT': out}, {'{out}': out}, 'a' * 40)
+        self.assertEqual(seen, {'splits': 2, 'results_uri': 's3://bkt/q/test-runs/job-1/list_results'})
+
+    def test_big_results_with_nowhere_to_copy_the_output_are_refused(self):
+        rc, out = self.run_it(env={'PISOT_TEST_LIST_RESULTS': 's3'})
+        self.assertEqual(rc, 2)
+
+    def test_a_bad_split_depth_or_results_setting_is_refused(self):
+        self.assertEqual(self.run_it(env={'PISOT_TEST_ITEM_SPLIT_DEPTH': '9'})[0], 2)
+        self.assertEqual(self.run_it(env={'PISOT_TEST_LIST_RESULTS': 'gcs'})[0], 2)
+
     def test_the_node_name_is_made_safe_for_an_s3_name_and_the_output_is_copied_while_the_job_runs(self):
         rc, seen, a = self.main_run(node='aws east/1', sync_sec=0.0)
         self.assertEqual(rc, 0)
@@ -940,6 +1027,186 @@ class Concurrency(unittest.TestCase):
             r._item_times = [40.0]
         self.assertEqual(one._eta_sec(8, 0.0), 320.0)
         self.assertEqual(four._eta_sec(8, 0.0), 80.0)
+
+
+# k == 0 splits in two; k == 100 (a child) splits again; the rest finish whole.
+SPLITTER = (
+    'import json,sys; p=json.load(open(sys.argv[1])); k=p["k"]\n'
+    'res={"complete": True, "k": k}\n'
+    'if k == 0: res["split"]=[{"id":"a","payload":{"k":100}},{"id":"b","payload":{"k":101}}]\n'
+    'if k == 100 and __import__("os").environ.get("AGAIN"): res["split"]=[{"id":"x","payload":{"k":200}}]\n'
+    'json.dump(res, open(sys.argv[2]+"/result.json","w"))')
+BIG = ('import json,sys; json.dump({"complete": True, "blob": "x" * 60000}, open(sys.argv[2]+"/result.json","w"))')
+HUGE = ('import json,sys; json.dump({"complete": True, "blob": "x" * 450000}, open(sys.argv[2]+"/result.json","w"))')
+
+
+class Splits(unittest.TestCase):
+    """A program that splits its item: the children are run by whoever is free."""
+
+    def test_the_children_of_a_split_are_run_and_the_list_settles_when_they_are_done(self):
+        e = Env(2, splits=1)
+        self.addCleanup(e.close)
+        r = e.runner(SPLITTER)
+        self.assertEqual(r.run(), 'done')
+        self.assertEqual(sorted(r.done_here), ['i000', 'i000.a', 'i000.b', 'i001'])
+        self.assertEqual(r.split_here, {'i000': 2})
+        self.assertEqual(e.w.counts()['done'], 4)
+        self.assertEqual(e.w.fetch_result('i000.b')['k'], 101)
+        self.assertNotIn('split', e.w.read_result('i000')['result'])         # the key is the record's, not the result's
+        self.assertEqual([x['id'] for x in e.w.read_result('i000')['split']], ['i000.a', 'i000.b'])
+        self.assertEqual(e.w.audit(verify_pointers=False)['gaps'], [])
+        self.assertTrue(any('split into 2' in m for m in e.logs))
+
+    def test_another_node_runs_the_children_the_first_node_made(self):
+        e = Env(1, splits=1)
+        self.addCleanup(e.close)
+        w2 = other(e.w, 'n2/1')
+        w2.splits = 1
+        a = e.runner(SPLITTER)
+        a.stop = lambda: bool(a.done_here)                   # node 1 ends after the split, before any child
+        self.assertEqual(a.run(), 'stopped')
+        self.assertEqual(a.done_here, ['i000'])
+        b = e.runner(SPLITTER, w=w2)
+        self.assertEqual(b.run(), 'done')
+        self.assertEqual(sorted(b.done_here), ['i000.a', 'i000.b'])
+        self.assertEqual(e.w.counts()['done'], 3)
+
+    def test_a_split_is_a_failure_when_the_job_does_not_allow_splits(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        r = e.runner(SPLITTER, fail_cap=1)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(e.w.counts()['done'], 0)
+        self.assertTrue(any('--split-depth' in m for m in e.logs))
+
+    def test_a_child_that_splits_past_the_depth_fails_and_the_rest_still_finishes(self):
+        e = Env(1, splits=1)
+        self.addCleanup(e.close)
+        with mock.patch.dict(os.environ, {'AGAIN': '1'}):
+            r = e.runner(SPLITTER, fail_cap=1)
+            self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(r.skipped, ['i000.a'])
+        self.assertEqual(sorted(r.done_here), ['i000', 'i000.b'])
+        self.assertTrue(any('splits deep' in m for m in e.logs))
+
+    def test_the_program_may_split_only_as_often_as_the_list_allows_and_is_told_how_often(self):
+        e = Env(1, splits=2)
+        self.addCleanup(e.close)
+        r = e.runner(SPLITTER)
+        self.assertEqual(r.split_left('i000'), 2)
+        r.run()
+        self.assertEqual(r.split_left('i000.a'), 1)
+        self.assertEqual(R.ListRunner.split_left(type('N', (), {'wl': object()})(), 'x'), 0)   # a list without splits
+
+    def test_a_result_store_that_refuses_the_node_ends_it_as_failed_and_gives_the_lease_back(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        r = e.runner(OK)
+        with mock.patch.object(e.w, 'finish', side_effect=WS3.ResultStoreError('denied')):
+            self.assertEqual(r.run(), 'failed')
+        self.assertIn('result store', r.fatal)
+        self.assertEqual(e.w.status()['i000'].state, 'expired')           # the lease was given back at once
+        self.assertEqual(e.w.counts()['done'], 0)
+
+
+class SplitsReview(unittest.TestCase):
+    """What the independent review of the first version found."""
+
+    def test_a_child_whose_id_could_not_be_run_is_refused_before_anything_is_recorded(self):
+        e = Env(0, splits=1)
+        self.addCleanup(e.close)
+        e.w.add_items({'winning_results': {'k': 0}})                       # the child would be winning_results.jsonl
+        script = ('import json,sys; json.dump({"complete": True, "split": [{"id": "jsonl", "payload": {}}]}, '
+                  'open(sys.argv[2]+"/result.json","w"))')
+        polls = iter(range(10 ** 6))
+        r = e.runner(script, fail_cap=1, stop=lambda: next(polls) > 400)      # a node that waits for ever is stopped
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(sorted(e.w.status()), ['winning_results'])          # no child, no half split
+        self.assertTrue(any('not a safe folder name' in m for m in e.logs))
+
+    def test_a_split_of_null_is_no_split_whether_splitting_is_on_or_off(self):
+        script = ('import json,sys; json.dump({"complete": True, "split": None}, open(sys.argv[2]+"/result.json","w"))')
+        for splits in (0, 1):
+            with self.subTest(splits=splits):
+                e = Env(1, splits=splits)
+                self.addCleanup(e.close)
+                r = e.runner(script)
+                self.assertEqual(r.run(), 'done')
+                self.assertEqual(r.split_here, {})
+                self.assertIsNone(e.w.read_result('i000')['result']['split'])
+
+    def test_a_split_that_lost_to_an_earlier_result_is_not_reported_as_made(self):
+        e = Env(1, splits=1)
+        self.addCleanup(e.close)
+        r = e.runner(SPLITTER)
+        real = e.w.finish                                                  # a program splits; another result stood first
+
+        def late(lease, result, program, **kw):
+            real(lease, {'whole': True}, program, complete=True)          # another node's result is there first
+            return real(lease, result, program, **kw)
+        with mock.patch.object(e.w, 'finish', side_effect=late):
+            self.assertEqual(r.run(), 'done')
+        self.assertEqual(r.split_here, {})
+        self.assertTrue(any('this split was dropped' in m for m in e.logs))
+        self.assertEqual(sorted(e.w.status()), ['i000'])
+
+
+class MakeList(unittest.TestCase):
+    """make_list passes the split depth, the item limit and the results store on to the WorkList."""
+
+    def make(self, **kw):
+        store = DynamoPieceStore(client=FakeTable(), host='h', backoff=0, retries=3, namespace='')
+        with mock.patch('piece_store_dynamo.DynamoPieceStore', return_value=store):
+            return R.make_list('job-1', 'n1', 900, {}, **kw)
+
+    def test_by_default_there_are_no_splits_no_limit_and_no_results_store(self):
+        w = self.make()
+        self.assertEqual((w.splits, w.max_items, w.results), (0, None, None))
+
+    def test_a_split_depth_sets_the_depth_and_the_item_limit(self):
+        w = self.make(splits=3)
+        self.assertEqual((w.splits, w.max_items), (3, R.MAX_ITEMS))
+
+    def test_a_results_location_builds_the_s3_store(self):
+        with mock.patch.object(WS3, 'make_client', return_value=FakeS3()):
+            w = self.make(results_uri='s3://bkt/q/job/list_results')
+        self.assertIsInstance(w.results, WS3.S3Results)
+        self.assertEqual((w.results.bucket, w.results.prefix), ('bkt', 'q/job/list_results'))
+
+    def test_a_bad_location_is_refused_and_a_missing_library_is_a_failed_start_not_a_refusal(self):
+        with self.assertRaises(R.Refused):
+            self.make(results_uri='not-a-uri')
+        with mock.patch.object(WS3, 'make_client', side_effect=WS3.ResultStoreError('old botocore')):
+            with self.assertRaises(R.Failed):
+                self.make(results_uri='s3://bkt/p')
+
+
+class BigResults(unittest.TestCase):
+    def test_a_result_over_50_kb_goes_to_s3_and_the_table_keeps_a_pointer(self):
+        s3 = FakeS3()
+        res = WS3.S3Results('s3://b/p', client=s3, sleep=lambda s: None, backoff=0)
+        e = Env(1, results=res)
+        self.addCleanup(e.close)
+        r = e.runner(BIG)
+        self.assertEqual(r.run(), 'done')
+        rec = e.w.read_result('i000')
+        self.assertIsNone(rec['result'])
+        self.assertEqual(rec['pointer']['size'] > 60000, True)
+        self.assertEqual(len(e.w.fetch_result('i000')['blob']), 60000)
+        self.assertEqual(len(s3.objects), 1)
+
+    def test_without_the_store_a_result_too_big_for_a_record_is_a_failure_of_the_item(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        r = e.runner(HUGE, fail_cap=1)
+        self.assertEqual(r.run(), 'incomplete')
+        self.assertEqual(e.w.counts()['done'], 0)
+
+    def test_without_the_store_a_result_of_60_kb_still_fits_a_record(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        self.assertEqual(e.runner(BIG).run(), 'done')
+        self.assertIsNone(e.w.read_result('i000').get('pointer'))
 
 
 class ProgressAndExport(unittest.TestCase):

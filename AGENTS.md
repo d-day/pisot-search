@@ -30,6 +30,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - CODE: `muse-resume/pipeline/` and `cluster/`.
 - FLEET: [docs/FLEET.md](docs/FLEET.md), generated from `docs/fleet.json`. Update `docs/fleet.json` in the same PR that deploys, resizes or deletes a node (`make check` enforces it).
 - FLEET-STATUS: Live node states and queued jobs are read via `python3 cluster/ops/job.py status` (`~0.7 s`, no cluster files or credentials needed) from `https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_fleet.json` and `.../status_jobs.json`. Use `job.py fleet --live` for a fresh cloud check.
+- STALE-WARNING: When `job.py status` or `job.py fleet` prints `WARNING: this checkout is N commits behind origin/main`, run `git fetch` and read `git show origin/main:AGENTS.md` before you propose or run anything. The tool fetches by itself once an hour, so with no warning you need no extra git.
 - TESTS: `analysis/`, `cluster/` and `checks/`. Run them all with `make test`.
 - ARCHIVE: removed search generations, legacy cluster scripts, control panel, System Atlas and `docs/archive/` live in git tag `archive-2026-12`.
 - FLEET-DIRECTION: granular work sharing, fast git updates and `PISOT_MODE` switching (change only while drained) are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md).
@@ -79,13 +80,13 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Development environment
 
-- READ-ENV: Before running commands on the Windows/WSL laptop or cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md).
-- ADD-TRAPS: When you hit a new environment problem and work around it, add it to `docs/DEV_ENVIRONMENT.md` in symptom / cause / fix form.
+- READ-ENV: Before running commands on cloud nodes or changing the test setup, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md). Traps of the operator's own computer (shells, WSL, installs) live in the operator's private notes, not in this repository.
+- ADD-TRAPS: When you hit a new problem with git, cloud nodes, agent tooling or tests and work around it, add it to `docs/DEV_ENVIRONMENT.md` in symptom / cause / fix form. Put problems that belong only to the operator's computer in their private notes instead.
 - HEAVY-COMPUTE: Keep heavy compute on the nodes, not on the laptop.
 
 ## Reporting results
 
-- GROUND-TRUTH: Check progress against the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` plus per-cell files in `muse-resume/pipeline/ledger/` (`cluster/ledger_archive.py`). Summaries in `docs/` go stale.
+- GROUND-TRUTH: Check progress against **both** stores of the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` (`t=2`–`t=12`, including all `34` `t=12` cells, plus `10` `t=13` rows) **and** `muse-resume/pipeline/ledger/t13/*.json.gz` (`18` archived `t=13` cells; `28` `t=13` cells combined). `docs/certified_rows.json` (`cluster/certify_rows.py`) and `cluster/ledger_archive.py` read both; summaries in `docs/` go stale.
 - UNDECIDED: A survivor marked `BUDGET_EXCEEDED` is undecided; never count it as ruled out.
 - CLAIM-LEVELS: Keep proven, computer-assisted and exploratory claims distinct, as `README.md` does.
 

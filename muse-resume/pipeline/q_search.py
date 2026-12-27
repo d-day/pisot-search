@@ -328,7 +328,8 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
-                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES
+                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
+                            walk_engine=walk_engine(),
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.
@@ -387,11 +388,25 @@ def _code_id():
     return _CODE_ID
 
 
+def walk_engine(env=None):
+    """PISOT_WALK_ENGINE: Astra walk engine for test-only search runs ('python' or 'fast')."""
+    v = (os.environ if env is None else env).get('PISOT_WALK_ENGINE', '').strip()
+    if v in ('', 'python'):
+        return 'python'
+    if v == 'fast':
+        return 'fast'
+    raise ValueError(f"PISOT_WALK_ENGINE must be 'python' or 'fast', not {v!r}")
+
+
 def _check_settings(trace_k):
     """Everything besides the Q lines that decides a survivor check's result."""
-    return {'code': _code_id(), 'trace_k': trace_k, 'research': research_settings(),
-            'inline_lll': os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
-            'lll_nodes': INLINE_LLL_NODES}
+    out = {'code': _code_id(), 'trace_k': trace_k, 'research': research_settings(),
+           'inline_lll': os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
+           'lll_nodes': INLINE_LLL_NODES}
+    we = walk_engine()
+    if we != 'python':
+        out['walk_engine'] = we
+    return out
 
 
 def _stop_requested():
@@ -628,7 +643,8 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
-                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES
+                            case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
+                            walk_engine=walk_engine(),
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.
@@ -712,7 +728,54 @@ def _emax_prefix(t, L, ceil, k, spec):
     bound = int(L * min(cand) * (1 + 1e-9)) + 2
     return min(best, bound)
 
-def _split_spec(spec, t, L, ceil, depth=None):
+def split_bias_pct(env=None):
+    """PISOT_SPLIT_BIAS_PCT: cut point percentage for _split_spec (10 to 90;
+    default 50 = exact midpoint). Lower values isolate the dense low-E2 side."""
+    raw = (os.environ if env is None else env).get('PISOT_SPLIT_BIAS_PCT', '').strip()
+    if raw == '':
+        return 50
+    try:
+        pct = int(raw)
+    except ValueError:
+        pct = 0
+    if not 10 <= pct <= 90:
+        return 50
+    return pct
+
+
+def init_e2_geo_enabled(env=None):
+    """PISOT_INIT_E2_GEO: use geometrically growing E2 initial chunks in
+    load_or_init_split so dense low-E2 starts fine and sparse high-E2 stays coarse."""
+    return (os.environ if env is None else env).get('PISOT_INIT_E2_GEO', '').strip() == '1'
+
+
+def e2_chunks(e2_top, e2max, geo=False):
+    """Contiguous disjoint [lo, hi] chunks covering [1, e2_top].
+
+    When geo=False (default): uniform width max(16, e2max // 8).
+    When geo=True: doubling widths starting at max(8, e2max // 32) so low-E2
+    work starts fine while sparse high-E2 collapses into fewer chunks."""
+    if e2_top < 1:
+        return []
+    out = []
+    if not geo:
+        width = max(16, e2max // 8)
+        for lo in range(1, e2_top + 1, width):
+            out.append((lo, min(lo + width - 1, e2_top)))
+        return out
+    lo = 1
+    width = max(8, e2max // 32)
+    while lo <= e2_top:
+        hi = min(lo + width - 1, e2_top)
+        if e2_top - hi < width:
+            hi = e2_top
+        out.append((lo, hi))
+        lo = hi + 1
+        width *= 2
+    return out
+
+
+def _split_spec(spec, t, L, ceil, depth=None, bias_pct=None):
     """Two disjoint specs whose union is spec, or None if atomic.  Splits the
     first prefix level (E1, E2, ..., E_depth) whose range has >1 value; levels
     beyond len(spec) are unrestricted ([1, None]) and are padded in only when
@@ -720,6 +783,8 @@ def _split_spec(spec, t, L, ceil, depth=None):
     the classic 3 ranges once E1..E3 are fixed."""
     if depth is None:
         depth = _split_depth(t) or 3
+    if bias_pct is None:
+        bias_pct = split_bias_pct()
     spec = [[lo, hi] for lo, hi in spec]
     for k in range(max(depth, len(spec))):
         if k >= len(spec):
@@ -733,7 +798,11 @@ def _split_spec(spec, t, L, ceil, depth=None):
                 return None          # provably empty: nothing to split
             spec[k][1] = hi
         if hi - lo >= 1:
-            mid = (lo + hi) // 2
+            if bias_pct == 50:
+                mid = (lo + hi) // 2
+            else:
+                span = hi - lo
+                mid = lo + max(0, min(span - 1, (span * bias_pct) // 100))
             a = [[l, h] for l, h in spec]; a[k][1] = mid
             b = [[l, h] for l, h in spec]; b[k][0] = mid + 1
             return [a, b]
@@ -791,6 +860,21 @@ def _spec_ranges(spec):
 
 def _spec_resume(spec):
     return spec.get('resume') if isinstance(spec, dict) else None
+
+def spec_prefix_fields(spec, levels=3):
+    """Shadow-ledger fields that say which part of the search a piece covers:
+    {'prefix': [[lo, hi], ...]} with the first `levels` ranges of the spec, hi
+    None for open.  The first range is the piece's E_1 range; every piece of the
+    first queue (load_or_init_split) and every resume or split of it has E_1
+    fixed, so lo == hi there.  `spec` is the spec itself or its json text (the
+    worker keeps the text).  Measurement only: returns {} for anything it does
+    not understand and never raises."""
+    try:
+        if isinstance(spec, (str, bytes)):
+            spec = json.loads(spec)
+        return {'prefix': [[r[0], r[1]] for r in _spec_ranges(spec)[:levels]]}
+    except Exception:
+        return {}
 
 def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
     args = [ENUM_Q, str(t), str(L), str(ceil.numerator),
@@ -937,7 +1021,7 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     # Order E1 with the empirical survivor sweet spot (F0 in [0.4, 2.0]) first,
     # followed by remaining E1 values descending — identical full partition.
     e2max = _emax(t, L, ceil, 2)
-    width = max(16, e2max // 8)
+    geo = init_e2_geo_enabled()
     is_A = (case == 'A')
     def _e1_F0(e1_val):
         a1 = 2 * t * L - e1_val + (L if delta else 0)
@@ -950,10 +1034,8 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     queue = []
     for e1 in ordered_e1:
         e2cap = int(comb(t, 2) * e1 * e1 / (L * t * t)) + 1
-        for lo in range(1, min(e2max, e2cap) + 1, width):
-            queue.append([[e1, e1],
-                          [lo, min(lo + width - 1, e2max, e2cap)],
-                          [1, None]])
+        for lo, hi in e2_chunks(min(e2max, e2cap), e2max, geo=geo):
+            queue.append([[e1, e1], [lo, hi], [1, None]])
     state = {'case': case, 't': t, 'delta': delta, 'L': L,
              'enum_version': ENUM_Q_VERSION, 'trace_k': trace_k,
              'mode': _enum_q_mode(case, delta),
@@ -1072,7 +1154,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
         _save_split(state)
         return 'resumed', state
     state['subtasks_done'] += 1
-    if not state['queue'] and not state['pending_atomic']:
+    if not state['queue'] and not state['pending_atomic'] and not state.get('pending_checks'):
         state['complete'] = True
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)
@@ -1153,7 +1235,222 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
     }
 
 
-def apply_spec_outcome(state, outcome, trace_k=2):
+def run_enum_only(case, t, delta, L, spec, eff_timeout, trace_k=2):
+    """Run only the enum_q search phase for one spec (Flowline 2/4).
+
+    Persists the Q lines to <pdir>/<tag>.txt and returns immediately with the
+    resume_cursor so the worker can publish leftover children without waiting
+    for filter_lines, and distribute candidate lines across cores in chunks."""
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
+    mode = _enum_q_mode(case, delta)
+    t0 = time.time()
+    c0 = time.perf_counter()
+    pdir = _parts_dir(case, t, delta, L)
+    tag = _spec_tag(spec)
+    ident = dict(_check_settings(trace_k), spec=spec, mode=mode, ceil=str(ceil),
+                 enum_q_version=ENUM_Q_VERSION)
+    saved = _saved_enum(pdir, tag, ident)
+    if saved is not None:
+        lines, stderr, nodes, resume_cursor = saved
+        c1 = c2 = time.perf_counter()
+    else:
+        try:
+            lines, stderr, nodes, resume_cursor = _run_enum_q(
+                t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
+        except EnumTimeout:
+            return {'status': 'timeout', 'spec': spec, 'tag': tag,
+                    'elapsed': time.time() - t0,
+                    'phases': {'enum_sec': time.perf_counter() - c0,
+                               't_end': time.time()}}
+        except EnumError as e:
+            return {'status': 'error', 'spec': spec, 'tag': tag,
+                    'elapsed': time.time() - t0, 'error': repr(e),
+                    'phases': {'enum_sec': time.perf_counter() - c0,
+                               't_end': time.time()}}
+        c1 = time.perf_counter()
+        os.makedirs(pdir, exist_ok=True)
+        _atomic_write(os.path.join(pdir, tag + '.txt'),
+                      '\n'.join(lines) + ('\n' if lines else ''))
+        _atomic_write(_enum_meta_path(pdir, tag), json.dumps(
+            {'ident': ident, 'Q_count': len(lines), 'nodes': nodes,
+             'resume_cursor': resume_cursor, 'stderr': stderr[-4000:]}))
+        c2 = time.perf_counter()
+    phases = {'enum_sec': c1 - c0, 'qparts_sec': c2 - c1, 't_end': time.time()}
+    cp = re.search(r'cube_pair_mode=(\d+) cube_pair_cuts=(\d+)', stderr)
+    extra = ({'cube_pair': {'mode': int(cp.group(1)), 'cuts': int(cp.group(2))}}
+             if cp else {})
+    resumed = {'enum_reused': True} if saved is not None else {}
+    return {
+        **extra,
+        **resumed,
+        'status': 'resumed' if resume_cursor else 'done',
+        'resume_cursor': resume_cursor,
+        'spec': spec,
+        'tag': tag,
+        'Q_count': len(lines),
+        'nodes': nodes,
+        'elapsed': time.time() - t0,
+        'phases': phases,
+    }
+
+
+def run_check_chunk_isolated(case, t, delta, L, tag, start, end, trace_k=2):
+    """Filter slice [start:end] of saved Q lines <pdir>/<tag>.txt (Flowline 2/4)."""
+    t0 = time.time()
+    c0 = time.perf_counter()
+    pdir = _parts_dir(case, t, delta, L)
+    qpath = os.path.join(pdir, tag + '.txt')
+    with open(qpath) as f:
+        all_lines = [ln for ln in f.read().splitlines() if ln.strip()]
+    chunk_lines = all_lines[start:end]
+    phases = {}
+    surv, stats, nxt = _filter_from(
+        case, t, delta, L, chunk_lines, trace_k=trace_k,
+        timing=phases, should_stop=_stop_requested)
+    phases['filter_sec'] = time.perf_counter() - c0
+    phases['t_end'] = time.time()
+    if nxt < len(chunk_lines):
+        return {
+            'status': 'paused',
+            'tag': tag, 'start': start, 'end': end,
+            'Q_count': len(chunk_lines),
+            'elapsed': time.time() - t0,
+            'phases': phases,
+        }
+    return {
+        'status': 'done',
+        'tag': tag, 'start': start, 'end': end,
+        'Q_count': len(chunk_lines),
+        'survivors': surv,
+        'stats': stats,
+        'elapsed': time.time() - t0,
+        'phases': phases,
+    }
+
+
+def apply_enum_outcome(state, outcome, trace_k=2, chunk_lines=256, fanout=0):
+    """Merge a completed run_enum_only outcome into `state` and checkpoint atomically.
+
+    Publishes _continue_specs children immediately on 'resumed' (Cause 2 fix) and
+    queues candidate Q lines into state['pending_checks'] in slices of chunk_lines
+    (Cause 3 fix).  Marks state['complete'] only when queue, pending_atomic and
+    pending_checks are all empty."""
+    case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
+    spec = outcome['spec']
+    try:
+        state['queue'].remove(spec)
+    except ValueError:
+        pass
+    state['elapsed'] += outcome['elapsed']
+    if outcome['status'] in ('timeout', 'error'):
+        if outcome['status'] == 'error':
+            state['enum_errors'] = state.get('enum_errors', 0) + 1
+        state['timeouts'] += 1
+        children = None if _spec_resume(spec) else _split_spec(_spec_ranges(spec), t, L, ceil)
+        if children is None:
+            state['pending_atomic'].append(spec)
+            _save_split(state)
+            return 'pending_atomic', state
+        state['splits'] += 1
+        state['queue'] = children + state['queue']
+        _save_split(state)
+        return 'split', state
+    state['nodes_total'] += outcome['nodes']
+    q_count = int(outcome.get('Q_count', 0))
+    tag = outcome['tag']
+    chunk_lines = max(1, int(chunk_lines or 256))
+    new_chunks = []
+    if q_count > 0:
+        for i in range(0, q_count, chunk_lines):
+            new_chunks.append({'tag': tag, 'start': i, 'end': min(i + chunk_lines, q_count)})
+        state.setdefault('pending_checks', []).extend(new_chunks)
+    if outcome['status'] == 'resumed':
+        kids = _continue_specs(spec, outcome['resume_cursor'], t, L, ceil)
+        if fanout:
+            kids, made = fan_out_children(kids, t, L, ceil, fanout)
+            if made:
+                outcome['fanout_splits'] = made
+        state['queue'][0:0] = kids
+        _save_split(state)
+        if not new_chunks:
+            clear_saved_check(case, t, delta, L, spec)
+        return 'resumed', state
+    state['subtasks_done'] += 1
+    if not state['queue'] and not state['pending_atomic'] and not state.get('pending_checks'):
+        state['complete'] = True
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
+    _save_split(state)
+    if not new_chunks:
+        clear_saved_check(case, t, delta, L, spec)
+    return ('complete' if state['complete'] else 'subtask_done'), state
+
+
+def apply_check_chunk_outcome(state, chunk, outcome, trace_k=2):
+    """Merge a completed run_check_chunk_isolated outcome into `state` atomically."""
+    case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
+    state['elapsed'] += outcome['elapsed']
+    if outcome['status'] == 'paused':
+        _save_split(state)
+        return 'paused', state
+    pending = state.setdefault('pending_checks', [])
+    try:
+        pending.remove(chunk)
+    except ValueError:
+        pass
+    _append_survivors(state, outcome['survivors'])
+    for k in outcome['stats']:
+        state['stats'][k] += outcome['stats'][k]
+    state['Q_count'] += outcome['Q_count']
+    tag = chunk['tag']
+    still_has_tag = any(c.get('tag') == tag for c in pending)
+    if not state['queue'] and not state['pending_atomic'] and not pending:
+        state['complete'] = True
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
+    _save_split(state)
+    if not still_has_tag:
+        pdir = _parts_dir(case, t, delta, L)
+        for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    return ('complete' if state['complete'] else 'chunk_done'), state
+
+
+
+def fan_out_children(children, t, L, ceil, budget, depth=None):
+    """Halve the last plain range child of _continue_specs breadth-first up to
+    `budget` times in memory, returning (new_children, splits_made).
+
+    Preserves exact disjoint coverage: each _split_spec call replaces one plain
+    range spec with two disjoint halves whose union equals it.  The resume spec
+    and nearer sibling ranges are left untouched.  budget <= 0 is a no-op."""
+    budget = int(budget or 0)
+    out = list(children)
+    if budget <= 0 or not out:
+        return out, 0
+    plain_idx = [i for i, c in enumerate(out) if not _spec_resume(c)]
+    if not plain_idx:
+        return out, 0
+    idx = plain_idx[-1]
+    queue = [out[idx]]
+    atomic = []
+    made = 0
+    while queue and made < budget:
+        spec = queue.pop(0)
+        halves = _split_spec(_spec_ranges(spec), t, L, ceil, depth=depth)
+        if not halves:
+            atomic.append(spec)
+            continue
+        made += 1
+        queue.extend(halves)
+    if made == 0:
+        return out, 0
+    return out[:idx] + atomic + queue + out[idx + 1:], made
+
+
+def apply_spec_outcome(state, outcome, trace_k=2, fanout=0):
     """Merge a completed run_spec_isolated outcome into `state` and checkpoint atomically.
     Crash-safe: specs stay in state['queue'] on disk until completed or split."""
     case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
@@ -1194,15 +1491,19 @@ def apply_spec_outcome(state, outcome, trace_k=2):
         # at the front of the queue.  The remainder is fanned out into
         # disjoint specs (one resume spec + sibling ranges) so idle workers
         # can take part of it instead of waiting for a serial resume chain.
-        state['queue'][0:0] = _continue_specs(spec, outcome['resume_cursor'],
-                                              t, L, ceil)
+        kids = _continue_specs(spec, outcome['resume_cursor'], t, L, ceil)
+        if fanout > 0:
+            kids, made = fan_out_children(kids, t, L, ceil, fanout)
+            if made:
+                outcome['fanout_splits'] = made
+        state['queue'][0:0] = kids
         _save_split(state)
         # Only after the merge is saved: a crash before this line reruns
         # nothing, as the spec has already left the saved queue.
         clear_saved_check(case, t, delta, L, spec)
         return 'resumed', state
     state['subtasks_done'] += 1
-    if not state['queue'] and not state['pending_atomic']:
+    if not state['queue'] and not state['pending_atomic'] and not state.get('pending_checks'):
         state['complete'] = True
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)

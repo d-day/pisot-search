@@ -16,6 +16,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -63,6 +64,7 @@ class FakeS3Q:
 
     def put_blob(self, name, body, content_type=None):
         self.blobs[name] = bytes(body)
+        return True                     # the real S3Queue.put_blob answers True iff it wrote
 
     def mark_done(self, cell, row):
         if self.fail_mark:
@@ -111,8 +113,10 @@ def run(table, clock, plan, tmp, *, name='n1', workers=2, s3q=None, pending=None
         shadow=None, done=None, config=None, lease_s=300, client=None, results_name=None,
         share=None, **kw):
     from test_piece_queue_dynamo import FakeBlobs
+    cfg_use = config or cfg()
     pq, _ = make_queue(client or table, owner=f'{name}/aaaa', clock=clock, spill_bytes=3000,
-                       lease_s=lease_s, blob_store=FakeBlobs())
+                       lease_s=lease_s, blob_store=FakeBlobs(),
+                       io_workers=cfg_use.get('io_workers', 1))
     results = os.path.join(tmp, results_name or f'results-{name}.jsonl')
     done = set() if done is None else done
     with mock.patch.object(pw, '_run_piece_isolated', plan), \
@@ -163,6 +167,140 @@ class Loop(unittest.TestCase):
         # A1's summary names the qcache it uploaded, byte for byte.
         blob = self.s3q.blobs[pw._qcache_blob_name(6, 4, 2)]
         self.assertTrue(pw.qcache_matches_a1(summary, blob))
+
+    # ---- FANOUT: the children of a piece that stopped early are halved at once ----
+
+    CURSOR = [3, 2, 1]
+
+    def stopped_early(self):
+        """A plan whose first root piece stops once at CURSOR (status 'resumed'); the rest is done."""
+        pid0 = ps.pid_of(ROOTS[0])
+        outer = self
+
+        class Stops(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                if ps.pid_of(spec) == pid0 and res['status'] == 'done':
+                    res['status'], res['resume_cursor'] = 'resumed', list(outer.CURSOR)
+                return res
+        kids = q_search._continue_specs(ROOTS[0], self.CURSOR, 6, 4,
+                                        q_search.ceiling('A', 6, 1, 4, trace_k=2),
+                                        depth=q_search._split_depth(6))
+        return Stops(), kids
+
+    def test_fanout_is_off_by_default_and_a_stopped_piece_commits_its_children_whole(self):
+        plan, kids = self.stopped_early()
+        res = self.run_one(plan)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['pq'].counters['pieces_committed_split'], 0)
+        self.assertNotIn('fanout_splits', res['counters'])
+        searched = {pid for pid, _ in plan.calls}
+        for kid in kids:
+            self.assertIn(ps.pid_of(kid), searched)
+
+    def test_fanout_halves_the_last_child_then_its_halves_and_the_cell_still_completes(self):
+        plan, kids = self.stopped_early()
+        shadow = Shadow()
+        res = self.run_one(plan, shadow=shadow, config=cfg(fanout=2))
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(rows(res['results'])), 1)
+        c = res['counters']
+        self.assertEqual((c['fanout_splits'], c['fanout_partials']), (2, 1))
+        self.assertEqual(res['pq'].counters['pieces_committed_split'], 2)
+        ceil = q_search.ceiling('A', 6, 1, 4, trace_k=2)
+        queue = [k for k in kids if not q_search._spec_resume(k)][-1:]
+        split, made = [], 0
+        while queue and made < 2:
+            spec = queue.pop(0)
+            halves = q_search._split_spec(q_search._spec_ranges(spec), 6, 4, ceil,
+                                          depth=q_search._split_depth(6))
+            if halves:
+                split.append(ps.pid_of(spec))
+                made += 1
+                queue.extend(halves)
+        searched = {pid for pid, _ in plan.calls}
+        self.assertEqual(len(split), 2)
+        self.assertEqual(split[0], ps.pid_of(kids[-1]))        # the last child goes first
+        for pid in split:                       # halved pieces are never searched whole
+            self.assertNotIn(pid, searched)
+        for kid in kids[:-1]:                   # the resume child and the nearer siblings run whole
+            self.assertIn(ps.pid_of(kid), searched)
+        self.assertIn(ps.pid_of([k for k in kids if q_search._spec_resume(k)][0]), searched)
+        fanned = [kw for name, kw in shadow.events if name == 'pieces_fanned']
+        self.assertEqual([kw['splits'] for kw in fanned], [2])
+
+    def test_the_audit_accepts_a_cell_whose_stopped_piece_was_fanned_out(self):
+        import audit_cell
+        plan, _kids = self.stopped_early()
+        res = self.run_one(plan, config=cfg(fanout=3))
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        rep = audit_cell.audit(res['pq'].store, CELL_KEY, rows(res['results'])[0], None)
+        # This harness seeds two made-up first pieces, so the audit's "roots.json is what
+        # load_or_init_split makes" check cannot pass here; every other check must.
+        others = [m for m in rep.failed if not m.startswith('roots.json has')]
+        self.assertEqual(others, [], rep.text(CELL))
+        self.assertTrue(any('lists exactly the children' in m for m in rep.passed), rep.text(CELL))
+
+    def test_fanout_stops_at_its_budget_and_never_splits_the_resume_child(self):
+        plan, kids = self.stopped_early()
+        res = self.run_one(plan, config=cfg(fanout=1))
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['counters']['fanout_splits'], 1)
+        resume_pid = ps.pid_of([k for k in kids if q_search._spec_resume(k)][0])
+        self.assertIn(resume_pid, {pid for pid, _ in plan.calls})
+
+    def test_the_fanout_setting_is_a_whole_number_from_0_to_16(self):
+        self.assertEqual(pw.settings({})['fanout'], 0)
+        self.assertEqual(pw.settings({pw.FANOUT_ENV: '16'})['fanout'], 16)
+        for bad in ('17', '-1', 'x', '1.5'):
+            with self.assertRaises(ValueError):
+                pw.settings({pw.FANOUT_ENV: bad})
+
+    def test_each_piece_note_says_where_its_time_went_and_how_long_it_waited(self):
+        class Timed(Plan):
+            def __call__(self, *a):
+                res = super().__call__(*a)
+                res['phases'] = {'enum_sec': 1.25, 'qparts_sec': 0.5, 'filter_sec': 2.0,
+                                 't_end': time.time() - 3.0}
+                return res
+
+        shadow = Shadow()
+        res = self.run_one(Timed(), shadow=shadow)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        notes = [kw for name, kw in shadow.events if name == 'subtask_attempt']
+        self.assertEqual(len(notes), 2)
+        for n in notes:
+            self.assertEqual(n['phases'], {'enum_sec': 1.25, 'qparts_sec': 0.5, 'filter_sec': 2.0})
+            self.assertGreaterEqual(n['collect_wait_sec'], 3.0)      # t_end was 3 s ago
+            self.assertGreaterEqual(n['commit_sec'], 0.0)
+            self.assertEqual((n['n_children'], n['children']), (0, []))
+
+    def test_a_piece_with_no_timings_still_gets_a_note_without_them(self):
+        shadow = Shadow()
+        self.run_one(shadow=shadow)
+        notes = [kw for name, kw in shadow.events if name == 'subtask_attempt']
+        self.assertEqual(len(notes), 2)
+        for n in notes:
+            self.assertEqual(n['phases'], {})
+            self.assertNotIn('collect_wait_sec', n)
+            self.assertIn('commit_sec', n)
+
+    def test_the_summary_counts_the_dispatch_thread_time_and_each_cell_notes_its_assembly(self):
+        shadow = Shadow()
+        res = self.run_one(shadow=shadow)
+        c = res['counters']
+        for name in ('claim', 'commit', 'assemble', 'assembly_try', 'assembly_data',
+                     'assembly_finish', 'refresh', 'wait'):
+            self.assertIn(f'dispatch_{name}_sec', c, name)
+            self.assertIn(f'dispatch_{name}_n', c, name)
+        self.assertEqual(c['dispatch_commit_n'], 2)             # one commit per piece
+        self.assertEqual(c['dispatch_assembly_data_n'], 1)
+        self.assertEqual(c['dispatch_assembly_finish_n'], 1)
+        asm = [kw for name, kw in shadow.events if name == 'cell_assembled']
+        self.assertEqual(len(asm), 1)
+        self.assertEqual(asm[0]['cell'], CELL)
+        for f in ('try_sec', 'data_sec', 'finish_sec', 'leaves', 'splits'):
+            self.assertIn(f, asm[0])
 
     def test_a_piece_that_times_out_is_split_and_the_cell_still_completes(self):
         pid = ps.pid_of(ROOTS[0])
@@ -563,6 +701,487 @@ class Keeper(unittest.TestCase):
         self.assertEqual(keeper.beats, 6)
         hb = [v for k, v in t.items.items() if k[1].startswith('heartbeat/')][0]
         self.assertEqual(int(hb['i']['N']), 0)                  # nothing offered while draining
+
+
+def run_bounded(*a, seconds=60, **kw):
+    """run(), but a hang is a failed test, not a stuck suite."""
+    out = {}
+
+    def go():
+        try:
+            out['res'] = run(*a, **kw)
+        except BaseException as exc:          # noqa: BLE001 - reported below
+            out['exc'] = exc
+    th = threading.Thread(target=go, daemon=True)
+    th.start()
+    th.join(seconds)
+    if th.is_alive():
+        raise AssertionError('the worker did not finish: it hangs')
+    if 'exc' in out:
+        raise out['exc']
+    return out['res']
+
+
+class MarkerOutage(FakeS3Q):
+    """The S3 marker cannot be written while the fake clock is inside [start, start + seconds)."""
+
+    def __init__(self, clock, seconds):
+        super().__init__()
+        self.clock, self.start, self.seconds = clock, clock.t, seconds
+
+    def mark_done(self, cell, row):
+        if self.start <= self.clock.t < self.start + self.seconds:
+            raise RuntimeError('mark_done: S3 said no')
+        super().mark_done(cell, row)
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ReviewedAgain(unittest.TestCase):
+    """What the second fresh review found: hangs, a restart that gave up early, a torn last line."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def clean_calls(self, **kw):
+        t, clock = FakeTable(), Clock()
+        res = run(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), results_name='clean.jsonl', **kw)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        return len(t.calls)
+
+    def test_a_burst_of_failures_during_the_first_splits_does_not_hang_a_lone_node(self):
+        n = self.clean_calls(workers=2, config=cfg(proactive_split=True))
+        for start in range(0, n, max(1, n // 16)):
+            with self.subTest(burst_from_call=start):
+                t, clock = FakeTable(), Clock()
+                t.fail_when = lambda op, pk, sk, a=start: a <= len(t.calls) - 1 < a + 9
+                res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=2,
+                                  config=cfg(proactive_split=True), results_name=f'p{start}.jsonl')
+                self.assertEqual(res['exit_code'], 0, res['error'])
+                self.assertEqual(len(rows(res['results'])), 1)
+
+    def test_an_upload_that_never_works_ends_the_run_with_exit_1_after_fifteen_minutes(self):
+        t, clock = FakeTable(), Clock()
+        t.fail_when = lambda op, pk, sk: op == 'put_item' and sk.startswith('out/')
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=1,
+                          results_name='nope.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('could not be committed', res['error'])
+        self.assertEqual(rows(res['results']), [])
+
+    def test_a_b0_filter_that_always_fails_ends_with_the_cell_searched_the_usual_way(self):
+        b0 = ('B', 6, 0, 4)
+
+        def broken(*a, **k):
+            raise RuntimeError('the filter is broken')
+        t, clock = FakeTable(), Clock()
+        with mock.patch.object(pw, '_filter_chunk', broken):
+            res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=2,
+                              pending=[CELL_KEY, b0], results_name='b0.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        got = {(r['case'], r['delta']): r for r in rows(res['results'])}
+        self.assertEqual(set(got), {('A', 1), ('B', 0)})
+        self.assertFalse(got[('B', 0)]['qcache_hit'])
+
+    def test_a_restart_before_the_dead_runs_assembly_lease_runs_out_still_finishes_the_cell(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        first = run(t, clock, Plan(), self.tmp, s3q=s3q, results_name='r.jsonl', workers=1)
+        self.assertEqual(first['exit_code'], 0)
+        pk = first['pq']._pk_cell(CELL)
+        del t.items[(pk, 'done/cell.json')]
+        lease = t.items[(pk, 'lease/__assemble__')]
+        lease.pop('f', None)                                    # never sealed
+        lease['o'] = {'S': 'dead/zzzz'}
+        lease['x'] = {'N': str(int(clock.t * 1000) + 120_000)}  # still held for two more minutes
+        run_pk = first['pq']._pk_run()
+        t.items[(run_pk, f'cell/{CELL}')] = {'pk': {'S': run_pk}, 'sk': {'S': f'cell/{CELL}'},
+                                             's': {'S': 'open'}}
+        again = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, name='n1', results_name='r.jsonl',
+                            workers=1, done={CELL_KEY}, pending=[])
+        self.assertEqual(again['exit_code'], 0, again['error'])
+        self.assertEqual(again['pq'].get_cell_done(CELL)['Q_count'], 4)
+        self.assertEqual(len(rows(first['results'])), 1)
+
+    def test_a_marker_outage_of_a_few_minutes_is_waited_out_and_a_long_one_ends_the_run(self):
+        t, clock = FakeTable(), Clock()
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=MarkerOutage(clock, 240), workers=1,
+                          results_name='short.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(rows(res['results'])), 1)
+        t, clock = FakeTable(), Clock()
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=MarkerOutage(clock, 5000), workers=1,
+                          results_name='long.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('could not be finished', res['error'])
+
+    def test_a_half_written_last_line_is_cut_off_and_a_whole_one_only_gets_its_line_break(self):
+        row5 = {'case': 'A', 't': 5, 'delta': 1, 'L': 3}
+        path = os.path.join(self.tmp, 'torn.jsonl')
+        with open(path, 'w') as f:
+            f.write(json.dumps(row5) + '\n{"case": "A", "t"')
+        self.assertTrue(pw._append_row_once(path, {'case': 'A', 't': 6, 'delta': 1, 'L': 4}))
+        with open(path) as f:
+            lines = f.read().splitlines()
+        self.assertEqual([json.loads(ln)['t'] for ln in lines], [5, 6])   # every line reads; no half row
+        whole = os.path.join(self.tmp, 'whole.jsonl')
+        with open(whole, 'w') as f:
+            f.write(json.dumps(row5))                                     # a full row, no line break
+        self.assertTrue(pw._append_row_once(whole, {'case': 'A', 't': 6, 'delta': 1, 'L': 4}))
+        self.assertEqual([r['t'] for r in rows(whole)], [5, 6])
+
+    def test_an_error_nobody_planned_for_ends_the_run_with_exit_1_and_a_summary(self):
+        t, clock = FakeTable(), Clock()
+        from piece_queue_dynamo import DynamoPieceQueue
+        with mock.patch.object(DynamoPieceQueue, 'seed_cell', side_effect=ValueError('odd roots')):
+            res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=1,
+                              results_name='odd.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('odd roots', res['error'])
+        self.assertIn('counters', res)
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ReviewedThrice(unittest.TestCase):
+    """What the third fresh review found: outages whose clock a slow attempt could keep resetting,
+    a restart that waited for ever, a B0 searched again for a marker outage, a second row."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_a_marker_that_never_works_ends_the_run_even_when_every_attempt_is_slow(self):
+        t, clock = FakeTable(), Clock()
+
+        class Slow(FakeS3Q):
+            def mark_done(self, cell, row):
+                clock.t += 130
+                raise RuntimeError('S3 said no')
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=Slow(), workers=1, results_name='f1.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('could not be finished', res['error'])
+
+    def test_a_listing_of_the_pieces_that_never_works_ends_the_run(self):
+        t, clock = FakeTable(), Clock()
+        t.fail_when = lambda op, pk, sk: op == 'query' and sk == 'out/'
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=1, results_name='f2.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('could not be finished', res['error'])
+
+    def test_a_table_that_is_down_for_ever_ends_the_run_even_when_each_failed_call_is_slow(self):
+        t, clock = FakeTable(), Clock()
+
+        def down(op, pk, sk):
+            if len(t.calls) > 12:
+                if threading.current_thread().name != 'piece-lease-keeper':
+                    clock.t += 10                         # a call that times out costs ten seconds
+                return True
+            return False
+        t.fail_when = down
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=1, results_name='f3.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+
+    def test_a_cell_marked_done_here_whose_pieces_were_never_searched_ends_the_run(self):
+        t, clock = FakeTable(), Clock()
+        pq, _ = make_queue(t, owner='o/1', clock=clock)
+        pq.seed_cell(CELL, __import__('test_piece_store').ident(), [list(r) for r in ROOTS])
+        res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=1, results_name='f4.jsonl',
+                          done={CELL_KEY}, pending=[])
+        self.assertEqual(res['exit_code'], 1)
+        self.assertIn('could not be finished in the table', res['error'])
+
+    def test_a_marker_outage_while_b0_finishes_does_not_start_b0_over(self):
+        t, clock = FakeTable(), Clock()
+        marker_rows = []
+
+        class Outage(FakeS3Q):
+            first = None
+
+            def mark_done(self, cell, row):
+                if cell.startswith('B'):
+                    self.first = self.first or clock.t
+                    if clock.t - self.first < 150:
+                        raise RuntimeError('S3 said no')
+                    marker_rows.append(row)
+                self.marked.append(cell)
+        plan = Plan()
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+        with mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res = run_bounded(t, clock, plan, self.tmp, s3q=Outage(), workers=2,
+                              pending=[CELL_KEY, ('B', 6, 0, 4)], results_name='f5.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(plan.calls), 2)                         # A1's two pieces; B0 not searched
+        got = {r['case']: r for r in rows(res['results'])}
+        self.assertTrue(got['B']['qcache_hit'])
+        self.assertTrue(all(r['qcache_hit'] for r in marker_rows))
+
+    def test_a_stop_with_results_waiting_does_not_try_them_all_past_the_drain_deadline(self):
+        t, clock = FakeTable(), Clock()
+        stop, at = {}, {}
+        roots = [[[i, i], [1, None], [1, None]] for i in range(1, 17)]
+
+        def failing(op, pk, sk):
+            if op == 'put_item' and sk.startswith('out/'):
+                clock.t += 3
+                n = len({c[2] for c in t.calls if c[0] == 'put_item' and c[2].startswith('out/')})
+                if n >= 2 and not stop:
+                    stop.update(sig=15, deadline=0)
+                    at['t'] = clock.t
+                return True
+            return False
+        t.fail_when = failing
+        with mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+            res = run_bounded(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), stop_state=stop, workers=16,
+                              results_name='f7.jsonl')
+        self.assertEqual(res['exit_code'], 75, res['error'])
+        self.assertLess(clock.t - at['t'], 120)
+
+    def test_no_commit_starts_after_the_drain_deadline_whichever_try_it_passes_in(self):
+        """The test above meets the bug only when all 16 searches end before the loop looks at them.
+        Here they always do.  The deadline passes during commit number `last`: 2 is among the first
+        tries (the other 14 are kept untried), 20 is among the repeats of 16 failed ones."""
+        from piece_queue_dynamo import DynamoPieceQueue
+        roots = [[[i, i], [1, None], [1, None]] for i in range(1, 17)]
+        real_wait = concurrent.futures.wait
+
+        def wait_for_all(fs, timeout=None, return_when=None):
+            return real_wait(fs, timeout=30)
+
+        for last in (2, 20):
+            with self.subTest(last=last), mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+                t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+                stop, starts = {}, []
+
+                def down(pq, lease, **kw):
+                    starts.append(lease.pid)
+                    clock.t += 15                       # a commit that fails costs 15 seconds
+                    if len(starts) == last:
+                        stop.update(sig=15, deadline=0)
+                    raise S3Transient('the table is down')
+                with mock.patch.object(DynamoPieceQueue, 'commit_piece', down), \
+                        mock.patch.object(concurrent.futures, 'wait', wait_for_all):
+                    res = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, stop_state=stop, workers=16,
+                                      lease_s=3600, results_name=f'late{last}.jsonl')
+                self.assertEqual(res['exit_code'], 75, res['error'])
+                self.assertEqual(len(starts), last)     # not one more after the deadline
+                self.assertEqual(res['counters']['commits_left_at_drain'], 16)
+                self.assertEqual(rows(res['results']), [])
+                # Nothing is lost: the leases were given back, so the next start does all 16.
+                plan = Plan()
+                again = run_bounded(t, clock, plan, self.tmp, s3q=s3q, workers=16, lease_s=3600,
+                                    results_name=f'late{last}.jsonl')
+                self.assertEqual(again['exit_code'], 0, again['error'])
+                self.assertEqual(len(plan.calls), 16)
+                self.assertEqual(len(rows(again['results'])), 1)
+                self.assertEqual(again['counters']['commits_left_at_drain'], 0)
+
+    def test_a_first_failed_marker_does_not_let_a_second_node_write_a_second_row(self):
+        t, clock = FakeTable(), Clock()
+        second = {}
+        plan = Plan()
+
+        class OnceDown(FakeS3Q):
+            def mark_done(self, cell, row):
+                if not second:
+                    second['th'] = threading.Thread(target=lambda: second.update(res=run(
+                        t, clock, plan, self.tmp_dir, name='n2', s3q=self, workers=1, lease_s=3600,
+                        results_name='n2.jsonl')), daemon=True)
+                    second['th'].start()
+                    time.sleep(0.2)
+                    raise RuntimeError('S3 said no')
+                super().mark_done(cell, row)
+        s3q = OnceDown()
+        s3q.tmp_dir = self.tmp
+        res = run_bounded(t, clock, plan, self.tmp, name='n1', s3q=s3q, workers=1, lease_s=3600,
+                          results_name='n1.jsonl')
+        second['th'].join(60)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(second['res']['exit_code'], 0)
+        self.assertEqual(len(rows(res['results'])) + len(rows(second['res']['results'])), 1)
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class PiecesFile(unittest.TestCase):
+    """pieces.json: the piece counts the status feed shows."""
+
+    def test_a_run_writes_its_piece_counts_when_asked_and_nothing_otherwise(self):
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, 'pieces.json')
+        t, clock = FakeTable(), Clock()
+        from piece_queue_dynamo import DynamoPieceQueue
+        seen = []
+        real = DynamoPieceQueue.cell_counts
+
+        def spy(self_, cell, fresh=False, cached=False):
+            seen.append(cached)
+            return real(self_, cell, fresh=fresh, cached=cached)
+        with mock.patch.object(DynamoPieceQueue, 'cell_counts', spy), \
+                mock.patch.object(pw, 'PIECES_PROGRESS_SEC', 0.0):
+            res = run(t, clock, Plan(), tmp, s3q=FakeS3Q(), workers=2, progress_path=path)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertTrue(seen and all(seen), 'pieces.json must count from the cached view, not read the table')
+        with open(path) as f:
+            doc = json.load(f)
+        self.assertEqual(set(doc), {'ts', 'node', 'cells', 'cells_done', 'fleet', 'in_flight',
+                                    'to_commit', 'counters'})
+        self.assertEqual(doc['fleet']['cores'] >= 1, True)
+        for cell in doc['cells'].values():
+            self.assertEqual(set(cell), {'total', 'open', 'leased', 'expired', 'done'})
+        other = tempfile.mkdtemp()
+        run(FakeTable(), Clock(), Plan(), other, s3q=FakeS3Q(), workers=2, results_name='x.jsonl')
+        self.assertEqual(os.listdir(other), ['x.jsonl'])               # no path, no file
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ReviewedFourth(unittest.TestCase):
+    """What the fourth review found: nodes resetting each other's outage clock, a restart that could
+    not read the list of cells and so ended with the cell unfinished, a second B0 row."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_two_nodes_that_cannot_list_the_pieces_both_end_the_run(self):
+        t, clock = FakeTable(), Clock()
+        def listing_fails(op, pk, sk):
+            if op == 'query' and sk == 'out/':
+                clock.sleep(10)                 # a timed-out read costs ten seconds
+                return True
+            return False
+        t.fail_when = listing_fails
+        out = {}
+
+        def go(name):
+            out[name] = run(t, clock, Plan(), self.tmp, name=name, s3q=FakeS3Q(), workers=1,
+                            results_name=f'{name}.jsonl')
+        threads = [threading.Thread(target=go, args=(n,), daemon=True) for n in ('n1', 'n2')]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(90)
+        self.assertFalse(any(th.is_alive() for th in threads), 'two nodes keep each other waiting')
+        self.assertEqual({r['exit_code'] for r in out.values()}, {1})
+
+    def test_a_restart_that_cannot_read_the_list_of_cells_at_first_still_finishes_the_cell(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        first = run(t, clock, Plan(), self.tmp, s3q=s3q, results_name='r.jsonl', workers=1)
+        self.assertEqual(first['exit_code'], 0)
+        pk = first['pq']._pk_cell(CELL)
+        del t.items[(pk, 'done/cell.json')]
+        t.items[(pk, 'lease/__assemble__')].pop('f', None)
+        clock.t += 1000
+        run_pk = first['pq']._pk_run()
+        t.items[(run_pk, f'cell/{CELL}')] = {'pk': {'S': run_pk}, 'sk': {'S': f'cell/{CELL}'},
+                                             's': {'S': 'open'}}
+        n = {'k': 0}
+
+        def list_fails_at_first(op, pk_, sk):
+            if op == 'query' and sk == 'cell/':
+                n['k'] += 1
+                return n['k'] <= 12
+            return False
+        t.fail_when = list_fails_at_first
+        again = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, name='n1', results_name='r.jsonl',
+                            workers=1, done={CELL_KEY}, pending=[])
+        self.assertEqual(again['exit_code'], 0, again['error'])
+        self.assertIsNotNone(again['pq'].get_cell_done(CELL))
+
+    def test_a_failed_marker_while_b0_finishes_does_not_give_the_cell_a_second_row(self):
+        t, clock = FakeTable(), Clock()
+        second = {}
+        plan = Plan()
+
+        class OnceDown(FakeS3Q):
+            failed = False
+
+            def mark_done(self, cell, row):
+                if cell.startswith('B') and not self.failed:
+                    self.failed = True
+                    second['th'] = threading.Thread(target=lambda: second.update(res=run(
+                        t, clock, plan, self.tmp_dir, name='n2', s3q=self, workers=1, lease_s=3600,
+                        pending=[CELL_KEY, ('B', 6, 0, 4)], results_name='n2.jsonl')), daemon=True)
+                    second['th'].start()
+                    time.sleep(0.3)
+                    raise RuntimeError('S3 said no')
+                super().mark_done(cell, row)
+        s3q = OnceDown()
+        s3q.tmp_dir = self.tmp
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+        with mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res = run_bounded(t, clock, plan, self.tmp, name='n1', s3q=s3q, workers=2, lease_s=3600,
+                              pending=[CELL_KEY, ('B', 6, 0, 4)], results_name='n1.jsonl')
+            second['th'].join(60)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(second['res']['exit_code'], 0, second['res']['error'])
+        b_rows = [r for r in rows(res['results']) + rows(second['res']['results']) if r['case'] == 'B']
+        self.assertEqual(len(b_rows), 1)
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class PipelinedDispatch(unittest.TestCase):
+    """Flowline 4/4: concurrent I/O workers for commits, claims and fan-out."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_pipelined_io_workers_matches_serial_and_emits_diagnostics(self):
+        roots = [[[i, i], [1, 8], [1, None]] for i in range(1, 9)]
+
+        class TimedPlan(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                res['phases'] = {'enum_sec': 0.25, 'filter_sec': 0.05}
+                return res
+
+        sh2 = Shadow()
+        with mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+            t1, c1 = FakeTable(), Clock()
+            r1 = run(t1, c1, TimedPlan(), self.tmp, s3q=FakeS3Q(), workers=4,
+                     config=cfg(io_workers=1), results_name='serial.jsonl')
+            t2, c2 = FakeTable(), Clock()
+            r2 = run(t2, c2, TimedPlan(), self.tmp, s3q=FakeS3Q(), workers=4,
+                     shadow=sh2, config=cfg(io_workers=4), results_name='pipe.jsonl')
+        self.assertEqual(r1['exit_code'], 0, r1['error'])
+        self.assertEqual(r2['exit_code'], 0, r2['error'])
+        self.assertEqual(rows(r1['results'])[0]['Q_count'], rows(r2['results'])[0]['Q_count'])
+        self.assertNotIn('io_workers', r1['counters'])
+        self.assertEqual(r2['counters']['io_workers'], 4)
+        self.assertEqual(r2['counters']['commits_pipelined'], 8)
+        att = [kw for n, kw in sh2.events if n == 'subtask_attempt']
+        self.assertEqual(len(att), 8)
+        self.assertTrue(all(a.get('compute_sec') == 0.3 for a in att))
+
+    def test_pipelined_commit_survives_transient_error_and_fanout(self):
+        roots = [[[1, 16], [1, None], [1, None]]]
+        pid0 = ps.pid_of(roots[0])
+        first_out = {'n': 0}
+
+        def flake_once(op, pk, sk):
+            if op == 'put_item' and sk.startswith('out/'):
+                first_out['n'] += 1
+                return first_out['n'] == 1
+            return False
+
+        class StopOnce(Plan):
+            stopped = False
+
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                if ps.pid_of(spec) == pid0 and not self.stopped:
+                    self.stopped = True
+                    res['status'] = 'resumed'
+                    res['resume_cursor'] = [3, 2, 1]
+                return res
+
+        with mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+            t, clock = FakeTable(), Clock()
+            t.fail_when = flake_once
+            res = run_bounded(t, clock, StopOnce(), self.tmp, s3q=FakeS3Q(), workers=4,
+                              config=cfg(io_workers=4, fanout=2), results_name='fan.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(rows(res['results'])), 1)
+        self.assertGreater(res['counters']['commits_pipelined'], 0)
+        self.assertGreater(res['counters'].get('fanout_splits', 0), 0)
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -34,6 +35,8 @@ if [ "$1 $2" = "s3 cp" ]; then
 fi
 case "$*" in
   *"State.Name"*) cat "$T/state_aws" ;;
+  *"describe-volumes"*) [ -f "$T/volumes_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the DescribeVolumes operation" >&2; exit 254; }
+     cat "$T/volumes" 2>/dev/null || echo 0 ;;
   *"start-instances"*) echo running > "$T/state_aws" ;;
 esac
 '''
@@ -184,6 +187,46 @@ class WatchdogTest(unittest.TestCase):
         self.assertNotIn('instances start', calls)        # g1 is running
         self.assertEqual(status['spend_usd'], 3.25)
 
+    def test_a_node_with_a_snapshot_volume_attached_is_held_not_failed(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        with open(os.path.join(self.t, 'volumes'), 'w') as f:
+            f.write('1\n')
+        for _ in range(4):                          # more than FAILS_BEFORE_ALERT: it is a hold, not a failed start
+            calls, status, out = self.run_once('a1')
+        self.assertNotIn('start-instances', calls)
+        self.assertIn('describe-volumes', calls)
+        self.assertIn('Name=tag-key,Values=pisot-snapshot-inspect', calls)
+        self.assertIn('Name=attachment.instance-id,Values=i-x', calls)
+        row = self.row(status, 'a1')
+        self.assertEqual(row['note'], 'start refused: a snapshot-inspection volume is attached')
+        self.assertNotIn('start failed', json.dumps(status))
+        self.assertTrue([a for a in status['alerts'] if 'start refused (a1)' in a], status['alerts'])
+        self.assertNotIn('vol-', out + json.dumps(status))      # no volume id is printed or published
+
+    def test_the_hold_ends_when_the_volume_is_gone(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        vol = os.path.join(self.t, 'volumes')
+        with open(vol, 'w') as f:
+            f.write('1\n')
+        calls, status, _ = self.run_once('a1')
+        self.assertNotIn('start-instances', calls)
+        os.remove(vol)                              # a person deleted it
+        calls, status, _ = self.run_once('a1')
+        self.assertIn('start-instances --instance-ids i-x', calls)
+        self.assertEqual(self.row(status, 'a1')['note'], 'started by the watchdog')
+
+    def test_a_guard_that_cannot_ask_aws_starts_the_node_and_says_so(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        open(os.path.join(self.t, 'volumes_fail'), 'w').close()
+        calls, status, out = self.run_once('a1')
+        self.assertIn('start-instances --instance-ids i-x', calls)
+        self.assertIn('could not check for a snapshot-inspection volume', self.row(status, 'a1')['note'])
+        self.assertTrue([a for a in status['alerts'] if 'restart guard blind (a1)' in a], status['alerts'])
+        self.assertIn('warning: a1: could not check', out)
+
     def test_dry_run_starts_nothing_publishes_nothing(self):
         self.state('gcp', 'stopped')
         self.put('status_g1.json', WORKING)
@@ -332,6 +375,49 @@ class PulseTest(unittest.TestCase):
         w.start_pulse(sender=FakeSender())
         w.stop_pulse()
         self.assertTrue(re.match(r'^[A-Za-z0-9_.-]{1,64}$', w.pulse_feed), w.pulse_feed)
+
+
+class GuardAlertsTest(unittest.TestCase):
+    """One Watchdog object over several rounds: a hold is not a failed start, and its alert comes again for a second incident."""
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.state, self.rc, self.warn, self.sent = 'stopped', 3, [], []
+        info = dict(provider='aws', status_uri='s3://bkt/status_a1.json', budget=0.0, node_name='a1', wake='off',
+                    hourly_usd=None, workers=None, jobs_enabled=False, queue_enabled=False)
+
+        def fake_ops(cluster, script, dry_run=False, timeout=180):
+            fake_ops.warnings = list(self.warn) if 'node_start' in script else []
+            if script == 'node_state':
+                return 0, self.state
+            return (self.rc, '') if 'node_start' in script else (0, '')
+        fake_ops.warnings = []
+        feed = json.dumps(WORKING).encode()
+        patches = [mock.patch.object(self.wd, 'ops', fake_ops), mock.patch.object(self.wd, 'cluster_info', lambda c: dict(info)),
+                   mock.patch.object(self.wd, 's3_read', lambda uri: ('ok', feed) if 'parked' not in uri else ('missing', None))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.w = self.wd.Watchdog({})
+        self.w.notify = lambda title, body, key=None: self.sent.append(key) if key not in self.sent else None
+
+    def test_refusals_are_never_counted_as_failed_starts(self):
+        for _ in range(5):
+            row = self.w.check('a1', 'restart')
+        self.assertEqual(row['note'], 'start refused: a snapshot-inspection volume is attached')
+        self.assertEqual(self.w.fails.get('a1', 0), 0)
+
+    def test_the_alert_is_asked_for_every_round_and_the_key_clears_when_the_node_runs(self):
+        keys = []
+        self.w.notify = lambda title, body, key=None: keys.append(key)
+        self.w.check('a1', 'restart')
+        self.w.check('a1', 'restart')
+        self.assertEqual(keys, [('guard', 'a1'), ('guard', 'a1')])      # dedup is notify's job, on the key
+        self.w.alerted.add(('guard', 'a1'))
+        self.state = 'running'                                          # a person deleted the volume and started it
+        self.w.check('a1', 'restart')
+        self.assertNotIn(('guard', 'a1'), self.w.alerted, 'a second incident must be able to alert again')
 
 
 class CpuTest(unittest.TestCase):
@@ -878,8 +964,128 @@ class PulseNodesTest(unittest.TestCase):
         p = w.pulse_payload(now=2000.0)
         self.assertEqual(p['nodes'], [
             {'n': 'aws-east1', 's': 'running', 'c': 47.2, 'j': 'bench-1'},
-            {'n': 'aws-east2', 's': 'stopped', 'c': None, 'j': 'stop.sh'},
+            {'n': 'aws-east2', 's': 'stopped', 'c': None, 'j': None},
         ])
+
+    def test_hold_is_not_sent_as_the_job(self):
+        """A parked node's hold reaches the page in the status file; as `j` too it showed twice on the dashboard."""
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json', 'ORCH_PULSE_NODES': '1'})
+        w.pulse_feed = 'status_orchestrator'
+        w.last_rows = [
+            {'name': 'oci-e3-ad2', 'state': 'running', 'hold': 'powered itself off: out of work'},
+            {'name': 'aws-east1', 'state': 'running', 'hold': 'stop.sh'},
+        ]
+        w.last_reports = {'aws-east1': {'job': 'bench-1'}}
+        p = w.pulse_payload(now=2000.0)
+        self.assertEqual([x['j'] for x in p['nodes']], [None, 'bench-1'])
+        self.assertNotIn('powered itself off', json.dumps(p))
+
+
+class UnstaffedJobTest(unittest.TestCase):
+    """A job that is on while no node is awake to work on it (the lease trap), off by default."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.sent = []
+
+    def make(self, **conf):
+        w = self.wd.Watchdog(dict({'ORCH_JOBS_URI': 's3://bkt/queue/jobs'}, **conf), dry_run=True)
+        w.jobs_source = 'ok'
+        w.notify = lambda title, body, key=None: self.sent.append((title, body, key)) or w.alerts.append(title)
+        return w
+
+    def feed(self, w, now, jobs=None, reports=None, rows=()):
+        w.last_good_jobs = {'a': {'id': 'a', 'state': 'on'}} if jobs is None else jobs
+        w.last_reports = reports or {}
+        w.check_unstaffed(list(rows), now=now)
+
+    def test_off_by_default(self):
+        w = self.make()
+        self.assertEqual(w.alert_unstaffed_sec, 0)
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        self.feed(w, 99999)
+        self.assertEqual(self.sent, [])
+        self.assertFalse(w.unstaffed)
+
+    def test_an_alert_comes_when_the_nodes_that_ran_a_job_are_all_off_for_long_enough(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='10')
+        self.assertEqual(w.alert_unstaffed_sec, 600)
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})                # a node is working on it
+        self.feed(w, 1500, reports={'n1': {'job': None, 'ts': 1500}})               # idle, so awake: nothing to say
+        self.feed(w, 1500 + 900 + 1, reports={'n1': {'job': None, 'ts': 1500}})      # its report is silent: off
+        self.assertEqual(self.sent, [])                                             # the clock has only just started
+        self.feed(w, 1500 + 900 + 1 + 300, reports={'n1': {'job': None, 'ts': 1500}})
+        self.assertEqual(self.sent, [])
+        self.feed(w, 1500 + 900 + 1 + 600, reports={'n1': {'job': None, 'ts': 1500}})
+        self.assertEqual(len(self.sent), 1)
+        title, body, key = self.sent[0]
+        self.assertEqual(title, 'Orchestrator: job has no node awake')
+        self.assertIn('job.py wake a --wake auto', body)
+        self.assertEqual(key, ('unstaffed', 'a'))
+        self.assertNotRegex(body, r's3://|arn:')                                    # nothing private in a phone alert
+
+    def test_no_alert_for_a_job_no_node_was_seen_running(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        for t in (1000, 5000, 90000):                                               # queued, nobody woken yet
+            self.feed(w, t)
+        self.assertEqual(self.sent, [])
+
+    def test_a_node_that_is_awake_or_being_started_is_not_an_empty_fleet(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        self.feed(w, 90000, reports={'n2': {'job': None, 'ts': 90000}})             # another node, idle but up
+        self.feed(w, 90300, reports={'n2': {'job': None, 'ts': 90300}})
+        self.assertEqual(self.sent, [])
+        w.last_fleet_meta = {'c1': {'node_name': 'n9'}}
+        self.feed(w, 90400, reports={}, rows=[{'name': 'c1', 'state': 'pending'}])  # `job.py wake` has started one
+        self.feed(w, 90600, reports={}, rows=[{'name': 'c1', 'state': 'pending'}])
+        self.assertEqual(self.sent, [])
+
+    def test_a_job_for_named_nodes_needs_one_of_them_awake(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        jobs = {'a': {'id': 'a', 'state': 'on', 'nodes': ['n1']}}
+        self.feed(w, 1000, jobs=jobs, reports={'n1': {'job': 'a', 'ts': 1000}})
+        other = {'n2': {'job': None, 'ts': 5000}}                                   # awake, but not allowed to take it
+        self.feed(w, 5000, jobs=jobs, reports=other)
+        self.feed(w, 5100, jobs=jobs, reports=dict(other, n2={'job': None, 'ts': 5100}))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_the_alert_clears_when_the_job_ends_or_a_node_takes_it_again(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        self.feed(w, 5000)
+        self.feed(w, 5100)
+        self.assertEqual(len(self.sent), 1)
+        w.alerted.add(('unstaffed', 'a'))                                           # as notify does with a real key
+        self.feed(w, 5200, reports={'n3': {'job': 'a', 'ts': 5200}})                # a node took it up again
+        self.assertNotIn(('unstaffed', 'a'), w.alerted)
+        self.assertIsNone(w.unstaffed['a']['empty_since'])
+        w.alerted.add(('unstaffed', 'a'))
+        self.feed(w, 5300, jobs={'a': {'id': 'a', 'state': 'done'}})                # the job is over
+        self.assertNotIn(('unstaffed', 'a'), w.alerted)
+        self.assertNotIn('a', w.unstaffed)
+
+    def test_with_the_real_notify_it_is_sent_once_and_shown_every_round(self):
+        w = self.wd.Watchdog({'ORCH_JOBS_URI': 's3://bkt/queue/jobs', 'ORCH_ALERT_UNSTAFFED_MIN': '1'}, dry_run=True)
+        w.jobs_source = 'ok'
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        with mock.patch.object(self.wd, 'log') as log:
+            for t, on_bar in ((5000, 0), (5100, 1), (5200, 1)):                     # the first round only starts the clock
+                w.alerts = []                                                       # the bar starts each round empty
+                self.feed(w, t)
+                self.assertEqual(len(w.alerts), on_bar, t)
+        self.assertEqual(sum('no node awake' in str(c) for c in log.call_args_list), 1)   # logged and sent once
+        self.assertIn(('unstaffed', 'a'), w.alerted)
+        self.assertEqual(len(w.alerts), 1)                                          # still on the bar in the last round
+
+    def test_the_alert_is_asked_for_every_round_so_the_bar_keeps_showing_it(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        for t in (5000, 5100, 5200, 5300):
+            self.feed(w, t)
+        self.assertEqual(len(self.sent), 3)                                         # `notify` itself sends once per key
 
 
 if __name__ == '__main__':

@@ -115,6 +115,25 @@ class Format(unittest.TestCase):
         self.assertEqual((env['PISOT_MODE'], env['PISOT_TEST_QUEUE'], env['ENUM_Q_CUBE_PAIR']),
                          ('speculative', 's3://bucket/queue/test-runs/a', '1'))
 
+    def test_a_bundle_is_named_by_its_hash_and_only_a_program_job_has_one(self):
+        sha = 'ab' * 32
+        prog = dict(program=['run.sh', '{bundle}'], code='main', shared=False, t_min=None, t_max=None)
+        good = J.check(job(bundle=sha, **prog))
+        env = J.job_env({}, 'n1', URI, dict(good, id='a'))
+        self.assertEqual((env['PISOT_TEST_BUNDLE'], env['PISOT_TEST_BUNDLE_SHA']),
+                         (f's3://bucket/queue/test-runs/a/in/{sha}.tgz', sha))
+        plain = dict(prog, program=['run.sh', 'x'])
+        self.assertNotIn('PISOT_TEST_BUNDLE', J.job_env({}, 'n1', URI, dict(J.check(job(**plain)), id='a')))
+        self.assertNotIn('bundle', J.stored(J.check(job(**plain))))     # older nodes read it as before
+        with self.assertRaises(J.BadJob):
+            J.check(job(**prog))                # {bundle} with no bundle
+        self.assertEqual(J.stored(good)['bundle'], sha)
+        for bad in ('x', 'AB' * 32, 'ab' * 31, 'ab' * 33, 7, ['ab' * 32]):
+            with self.subTest(bad), self.assertRaises(J.BadJob):
+                J.check(job(bundle=bad, **prog))
+        with self.assertRaises(J.BadJob):
+            J.check(job(bundle=sha))            # a search has no private input
+
     def test_a_program_job(self):
         prog = dict(program=['gen/drive.py', '{out}/root', '{workers}'], code='runs/roots-1', shared=False,
                     pip=['numpy==2.5.5'], workdir='analysis/t14', t_min=None, t_max=None)
@@ -209,6 +228,131 @@ class Format(unittest.TestCase):
         with self.assertRaises(J.BadJob):
             J.check(job(item_concurrency=2))
 
+    def test_split_depth_and_big_results_are_off_by_default_and_belong_to_a_work_list_job(self):
+        base = ['start', 'sweep-1', '--code', 'b2' * 20, '--workdir', 'rust', '--program', 'run_item.py {item} {item_out}',
+                '--what', 'x', '--learn', 'y', '--series', 'z']
+        blank = dict(t_min=None, t_max=None, about={})
+        plain = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl']))
+        self.assertNotIn('split_depth', plain)
+        self.assertNotIn('list_results', plain)
+        env = J.job_env({}, 'n1', URI, J.check(job(**dict(plain, **blank))))
+        self.assertNotIn('PISOT_TEST_ITEM_SPLIT_DEPTH', env)
+        self.assertNotIn('PISOT_TEST_LIST_RESULTS', env)
+        on = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl', '--split-depth', '2',
+                                                        '--big-results', 's3']))
+        checked = J.check(job(**dict(on, **blank)))
+        env = J.job_env({}, 'n1', URI, checked)
+        self.assertEqual((env['PISOT_TEST_ITEM_SPLIT_DEPTH'], env['PISOT_TEST_LIST_RESULTS']), ('2', 's3'))
+        self.assertEqual((J.stored(checked)['split_depth'], J.stored(checked)['list_results']), (2, 's3'))
+        for bad in (-1, 5, True, '2'):
+            with self.subTest(depth=bad), self.assertRaises(J.BadJob):
+                J.check(job(**dict(plain, **blank, split_depth=bad)))
+        with self.assertRaises(J.BadJob):
+            J.check(job(**dict(plain, **blank, list_results='gcs')))
+        one = cli.wanted(cli.parser().parse_args(base))                          # a program job with no items
+        for kw in (dict(split_depth=1), dict(list_results='s3')):
+            with self.subTest(kw=kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(one, **blank, **kw)))
+            with self.subTest(search=kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+
+    def test_a_list_made_by_a_script_is_a_work_list_job_and_nothing_else_may_carry_it(self):
+        sha = 'b2' * 20
+        gen = dict(program=['check_item.py', '{item}', '{item_out}'], code=sha, workdir='muse-resume/pipeline',
+                   shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])
+        checked = J.check(job(**gen))
+        env = J.job_env({}, 'n1', URI, checked)
+        self.assertEqual(env['PISOT_TEST_ITEMS'], '@generated')
+        self.assertEqual(json.loads(env['PISOT_TEST_ITEMS_GEN']), ['check_item.py', 'make-items', 'a/s.jsonl'])
+        self.assertIn('items_gen', J.stored(checked))
+        plain = J.check(job(**dict(gen, items_gen=[], items='items.jsonl')))
+        self.assertNotIn('items_gen', J.stored(plain))                     # older nodes still read every other job
+        self.assertNotIn('PISOT_TEST_ITEMS_GEN', J.job_env({}, 'n1', URI, plain))
+        for bad in (dict(items='items.jsonl'),                              # both
+                    dict(items_gen=['check_item.py'] * (J.MAX_ARGS + 1)), dict(items_gen=['run.sh']), dict(items_gen=['../x.py']),
+                    dict(items_gen=[1]), dict(items_gen='check_item.py'), dict(items_gen=['a.py', 'b\nc']),
+                    dict(shared=False), dict(code='main'), dict(t_min=12, t_max=12)):
+            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
+                J.check(job(**dict(gen, **bad)))
+        for kw in (dict(program=[], code='', workdir='', shared=False), dict()):
+            with self.subTest(other=kw), self.assertRaises(J.BadJob):       # a search or an unrelated job cannot carry it
+                J.check(job(**dict(kw, items_gen=['check_item.py'])))
+
+    def test_the_verifiers_settings_are_allowed_for_a_survivors_batch_job_only(self):
+        sha = 'b2' * 20
+        gen = dict(program=['check_item.py', '{item}', '{item_out}'], code=sha, workdir='muse-resume/pipeline',
+                   shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])
+        ok = J.check(job(**dict(gen, settings={'PISOT_TEST_BB': 'c', 'PISOT_TEST_MAX_NODES': '1000'})))
+        env = J.job_env({}, 'n1', URI, ok)
+        self.assertEqual((env['PISOT_TEST_BB'], env['PISOT_TEST_MAX_NODES']), ('c', '1000'))
+        with self.assertRaises(J.BadJob):
+            J.check(job(**dict(gen, settings={'PISOT_TEST_BB': 'rust'})))   # still checked against its pattern
+        listed = dict(gen, items_gen=[], items='items.jsonl')
+        with self.assertRaises(J.BadJob):                                   # an ordinary list job has no use for them
+            J.check(job(**dict(listed, settings={'PISOT_TEST_BB': 'c'})))
+
+    def test_job_py_start_with_survivors_and_batch_makes_the_work_list_job_of_check_item(self):
+        base = ['start', 'surv-1', '--survivors', 'analysis/survivor_budgets/hard.jsonl', '--batch', '50',
+                '--code', 'b2' * 20, '--what', 'x', '--learn', 'y', '--series', 'z']
+        w = cli.wanted(cli.parser().parse_args(base + ['--t', '12-14', '--per-cell', '3', '--set', 'PISOT_TEST_BB=c']))
+        self.assertEqual((w['shared'], w['program'][0], w['workdir']), (True, 'check_item.py', 'muse-resume/pipeline'))
+        self.assertEqual(w['items_gen'], ['check_item.py', 'make-items', 'analysis/survivor_budgets/hard.jsonl',
+                                          '--per-item', '50', '--t-min', '12', '--t-max', '14', '--per-cell', '3'])
+        for gone in ('survivors', 't_min', 't_max', 'per_cell'):
+            self.assertNotIn(gone, w)                                       # the job is a plain work-list job now
+        checked = J.check(job(**dict(w, t_min=None, t_max=None, about={})))
+        self.assertEqual(J.work_of(checked), 'program')
+        plain = cli.wanted(cli.parser().parse_args(base))
+        self.assertEqual(plain['items_gen'][-2:], ['--per-item', '50'])
+        for bad in (['--program', 'x.py'], ['--items', 'i.jsonl'], ['--items-from', 'g.py'], ['--alone'],
+                    ['--node', 'n1'], ['--cells', 'A12,1,3'], ['--workdir', 'rust']):
+            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
+                cli.wanted(cli.parser().parse_args(base + bad))
+        with self.assertRaises(J.BadJob):                                   # no commit: nodes could not agree on the file
+            cli.wanted(cli.parser().parse_args([x for x in base if x not in ('--code', 'b2' * 20)]))
+        with self.assertRaises(J.BadJob):
+            cli.wanted(cli.parser().parse_args(['start', 'x', '--batch', '5', '--code', 'b2' * 20]))   # needs --survivors
+        with self.assertRaises(J.BadJob):
+            cli.wanted(cli.parser().parse_args([a if a != '50' else '0' for a in base]))
+        for bad in (['--batch', '501'], ['--t', '14-12'], ['--split-depth', '1']):
+            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
+                cli.wanted(cli.parser().parse_args(base + bad))
+        for path in ('/etc/passwd', '../../x', 'a/../b.jsonl'):
+            with self.subTest(path=path), self.assertRaises(J.BadJob):
+                cli.wanted(cli.parser().parse_args([path if a == 'analysis/survivor_budgets/hard.jsonl' else a for a in base]))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'check_item_for_limit', os.path.join(os.path.dirname(J.__file__), '..', 'muse-resume', 'pipeline', 'check_item.py'))
+        item_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(item_mod)
+        self.assertEqual(cli.BATCH_MAX, item_mod.MAX_PER_ITEM)               # the largest item the program itself accepts
+        alone = cli.wanted(cli.parser().parse_args(['start', 'x', '--survivors', 'a/s.jsonl']))      # without --batch: as before
+        self.assertEqual((alone['shared'], alone['survivors'], 'items_gen' in alone), (False, 'a/s.jsonl', False))
+
+    def test_the_two_jobs_of_a_recheck_on_many_nodes_are_ordinary_jobs(self):
+        """docs/WORK_LIST_JOBS.md, "Rechecking on many nodes": a staging job, then a work-list job, no new flag."""
+        common = ['--code', 'b2' * 20, '--workdir', 'muse-resume/pipeline', '--what', 'x', '--learn', 'y', '--series', 'z']
+        stage = cli.wanted(cli.parser().parse_args(
+            ['start', 'stage-1', '--program', 'recheck_item.py stage /var/lib/pisot/data/recheck_inputs/t14/out/root {out}',
+             '--node', 'n1'] + common))
+        J.check(job(**dict(stage, t_min=None, t_max=None, about={})))
+        self.assertEqual((stage['shared'], stage['nodes']), (False, ['n1']))
+        sha = 'ab' * 32
+        check = cli.wanted(cli.parser().parse_args(
+            ['start', 'recheck-1', '--program', 'recheck_item.py {item} {item_out} {workers}',
+             '--items-from', f'recheck_item.py make-items --stage stage-1 --expect-sha256 {sha}'] + common))
+        done = J.check(job(**dict(check, t_min=None, t_max=None, about={})))
+        self.assertEqual((J.work_of(done), done['shared'], done['proof']), ('program', True, False))
+        self.assertEqual(done['items_gen'][:4], ['recheck_item.py', 'make-items', '--stage', 'stage-1'])
+        self.assertEqual(done['items_gen'][-1], sha)
+
+    def test_items_from_makes_a_work_list_job_from_a_script(self):
+        args = ['start', 'x', '--code', 'b2' * 20, '--program', 'run.py {item} {item_out}',
+                '--items-from', 'mk.py 3 --flag', '--what', 'x', '--learn', 'y', '--series', 'z']
+        w = cli.wanted(cli.parser().parse_args(args))
+        self.assertEqual((w['items_gen'], w['shared']), (['mk.py', '3', '--flag'], True))
+        J.check(job(**dict(w, t_min=None, t_max=None, about={})))
+
     def test_retry_starts_a_work_list_job_again_like_any_other_job(self):
         # After a crash or an outage it is the right command. It does not reset item failures (the docs say so).
         class Store:
@@ -239,6 +383,127 @@ class Format(unittest.TestCase):
         prog = J.stored(J.check(job(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)))
         self.assertEqual((prog['program'], prog['code']), (['x.py'], 'main'))
         self.assertNotIn('pip', prog)
+
+    @unittest.skipUnless(os.name == 'posix', 'needs symlinks and chmod')
+    def test_a_bundle_is_checked_and_unpacked_safely(self):
+        import errno
+        import fnmatch
+        import hashlib
+        import io
+        import tarfile
+        import program_job
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, ignore_errors=True)
+
+        def make(name, members):
+            path = os.path.join(t, name)
+            with tarfile.open(path, 'w:gz') as tar:
+                for kind, member, data in members:
+                    ti = tarfile.TarInfo(member)
+                    if kind == 'file':
+                        ti.size, ti.mode = len(data), 0o4755       # a set-id bit, which must not survive
+                        tar.addfile(ti, io.BytesIO(data))
+                    elif kind == 'dir':
+                        ti.type, ti.mode = tarfile.DIRTYPE, 0o755
+                        tar.addfile(ti)
+                    elif kind == 'link':
+                        ti.type, ti.linkname = tarfile.SYMTYPE, data
+                        tar.addfile(ti)
+                    elif kind == 'sparse':          # the old GNU kind, whose declared size can be false
+                        ti.type, ti.size = tarfile.GNUTYPE_SPARSE, data
+                        tar.addfile(ti)
+            with open(path, 'rb') as f:
+                return path, hashlib.sha256(f.read()).hexdigest()
+
+        def put(path, sha):
+            """The archive where a job's node would find it, named by its hash; returns the address."""
+            uri = os.path.join(t, 'store', sha, 'in', f'{sha}.tgz')
+            os.makedirs(os.path.dirname(uri), exist_ok=True)
+            shutil.copy(path, uri)
+            return uri
+
+        def fresh(name):
+            d = os.path.join(t, name)
+            os.makedirs(d)
+            return d
+
+        # A plain bundle is unpacked once per hash; the copy command is only run the first time.
+        path, sha = make('ok.tgz', [('dir', 'proj', None), ('file', 'proj/a.txt', b'hello')])
+        calls = os.path.join(t, 'calls')
+        aws = os.path.join(t, 'aws')
+        with open(aws, 'w') as f:
+            f.write(f'#!/bin/sh\necho "$@" >> "{calls}"\ncp "$3" "$4"\n')
+        os.chmod(aws, 0o755)
+        run = fresh('run')
+        uri = put(path, sha)
+        # The half of an earlier download that was killed is not left lying about.
+        stale = os.path.join(run, 'bundle.tgz.0900006B')
+        with open(stale, 'w') as f:
+            f.write('partial')
+        dest = program_job.fetch_bundle(aws, uri, sha, run)
+        self.assertEqual(dest, os.path.join(run, 'bundle'))
+        with open(os.path.join(dest, 'proj', 'a.txt')) as f:
+            self.assertEqual(f.read(), 'hello')
+        self.assertFalse(os.stat(os.path.join(dest, 'proj', 'a.txt')).st_mode & 0o6000)
+        self.assertEqual([n for n in os.listdir(run) if n.startswith('bundle.tgz')], [])
+        # Started again with the same hash: nothing is fetched, and what a build left in the folder stays.
+        built = os.path.join(dest, 'proj', 'built.olean')
+        with open(built, 'w') as f:
+            f.write('product')
+        program_job.fetch_bundle(aws, uri, sha, run)
+        self.assertTrue(os.path.exists(built))
+        with open(calls) as f:
+            self.assertEqual(len(f.read().splitlines()), 1)
+        # What a node sends out with a run folder never includes the bundle or a half-fetched one.
+        for name in ('bundle/proj/a.txt', 'bundle.tgz', 'bundle.tgz.0900006B'):
+            self.assertTrue(any(fnmatch.fnmatch(name, pat) for pat in job_loop.NOT_COPIED), name)
+
+        # Refused, because trying again would change nothing: the bytes are not the ones named
+        # (at an address that is right for the hash, so it is the contents that are checked) ...
+        other, _ = make('other.tgz', [('file', 'x', b'different bytes')])
+        wrong = put(other, 'cd' * 32)
+        with self.assertRaisesRegex(program_job.Refused, 'does not match its SHA-256'):
+            program_job.fetch_bundle(aws, wrong, 'cd' * 32, fresh('run-wrong'))
+        # ... or the address is not this hash's.
+        with self.assertRaisesRegex(program_job.Refused, 'address'):
+            program_job.fetch_bundle(aws, uri, 'cd' * 32, fresh('run-addr'))
+        # ... or the archive could write outside its folder, or is not made of plain files and folders.
+        escape = os.path.join(t, 'evil-abs')
+        for name, members, where in (('up', [('file', '../evil', b'x')], 'run-up/evil'),
+                                     ('abs', [('file', escape, b'x')], 'evil-abs'),
+                                     ('link', [('link', 'proj', '/etc')], 'run-link/bundle/proj'),
+                                     ('sparse', [('sparse', 'big', 0)], 'run-sparse/bundle/big')):
+            bad_path, bad_sha = make(name + '.tgz', members)
+            bad_run = fresh('run-' + name)
+            with self.subTest(name), self.assertRaises(program_job.Refused):
+                program_job.fetch_bundle(aws, put(bad_path, bad_sha), bad_sha, bad_run)
+            self.assertFalse(os.path.lexists(os.path.join(t, where)), where)
+            # The check does not rest on tarfile's own filter, which older Pythons do not have.
+            with tarfile.open(bad_path) as tf, self.assertRaises(program_job.Refused):
+                program_job.scan_bundle(tf)
+            self.assertEqual([n for n in os.listdir(bad_run) if n.startswith('bundle.tgz')], [])
+        # The limits stop it early, before it is all read or written.
+        big_path, big_sha = make('many.tgz', [('file', f'f{i}', b'12345') for i in range(5)])
+        for limit, value in (('MAX_BUNDLE_FILES', 3), ('MAX_UNPACKED_BYTES', 12)):
+            with self.subTest(limit), mock.patch.object(program_job, limit, value), \
+                    self.assertRaisesRegex(program_job.Refused, 'too big'):
+                program_job.fetch_bundle(aws, put(big_path, big_sha), big_sha, fresh('run-' + limit))
+        # A fault of this machine is not the bundle's fault: tried again, and nothing is marked done.
+        full = fresh('run-full')
+        with mock.patch.object(tarfile.TarFile, 'extractall', side_effect=OSError(errno.ENOSPC, 'No space left')), \
+                self.assertRaises(program_job.Failed):
+            program_job.fetch_bundle(aws, uri, sha, full)
+        self.assertFalse(os.path.exists(os.path.join(full, 'bundle', '.pisot_bundle')))
+        self.assertEqual(program_job.fetch_bundle(aws, uri, sha, full), os.path.join(full, 'bundle'))
+        # A copy that fails is not a reason to give up either.
+        with self.assertRaises(program_job.Failed):
+            program_job.fetch_bundle('false', uri, sha, fresh('run-nocopy'))
+        # `job.py start` applies the same rules, so a bundle the node would refuse never becomes a job.
+        with self.assertRaises(J.BadJob):
+            cli.bundle_sha(make('link2.tgz', [('link', 'proj', '/etc')])[0])
+        with self.assertRaises(J.BadJob):
+            cli.bundle_sha(os.path.join(t, 'calls'))                # not a tar.gz at all
+        self.assertEqual(cli.bundle_sha(path), sha)
 
     @unittest.skipUnless(os.name == 'posix', 'needs a shell script as python')
     def test_packages_are_installed_once_and_must_be_pinned(self):
@@ -763,6 +1028,42 @@ class Nodes(unittest.TestCase):
         with open(os.path.join(top, 'program.log')) as f:
             self.assertIn('--- start 2', f.read())
 
+    def test_a_program_job_gets_its_private_bundle_and_never_copies_it_out(self):
+        import hashlib
+        import tarfile
+        sha = self.commit_program()
+        tgz = os.path.join(self.t, 'kit.tar.gz')
+        with open(os.path.join(self.t, 'secret.txt'), 'w') as f:
+            f.write('private kit\n')
+        with tarfile.open(tgz, 'w:gz') as tar:
+            tar.add(os.path.join(self.t, 'secret.txt'), arcname='proj/secret.txt')
+        with open(tgz, 'rb') as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        # Without the bundle the program cannot use {bundle}: refused at once, nothing is written.
+        self.assertNotEqual(self.program_job('nob-1', sha, 'gen/prog.py {out}/roots {bundle}', '--dry-run').returncode, 0)
+        p = self.program_job('bund-1', sha, 'gen/prog.py {out}/roots {bundle}', '--bundle', tgz)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        kept = os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', 'bund-1', 'in', f'{digest}.tgz')
+        self.assertTrue(os.path.exists(kept), 'the bundle was not uploaded before the job was written')
+        self.node()
+        self.until('prog started resume=0')
+        run_dir = os.path.join(self.t, 'data', 'n1', 'speculative', 'bund-1')
+        with open(os.path.join(self.t, 'prog_env.json')) as f:
+            seen = json.load(f)
+        self.assertEqual(seen['argv'][1], os.path.join(run_dir, 'bundle'))
+        self.assertEqual(seen['env']['PISOT_BUNDLE'], os.path.join(run_dir, 'bundle'))
+        with open(os.path.join(run_dir, 'bundle', 'proj', 'secret.txt')) as f:
+            self.assertEqual(f.read(), 'private kit\n')
+        self.write('prog_end', '0')
+        self.until('prog exit-0')
+        self.state('bund-1', 'done')
+        with open(os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', 'bund-1', 'program.json')) as f:
+            self.assertEqual(json.load(f)['bundle'], digest)
+        # What a node sends to S3 holds the program's output and logs, not the private input.
+        sent = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(self.t, 's3'))
+                for n in names if n.endswith('secret.txt')]
+        self.assertEqual(sent, [])
+
     def test_a_program_job_that_fails_or_cannot_run(self):
         sha = self.commit_program()
         self.assertEqual(self.program_job('no-such', sha, 'gen/missing.py').returncode, 0)
@@ -1093,6 +1394,127 @@ class Nodes(unittest.TestCase):
             time.sleep(0.2)
         self.assertIn('could not copy the results of crt', self.ok('list'))
 
+    def crash_with_a_folder(self, jid, *args):
+        """Start a copied search job on n1, leave a finished row in its run folder, and cut the node
+        dead: no drain, no copy. Returns the folder's path on the node."""
+        self.ok('start', jid, '--t', '9', '--copy-results', *args)
+        p = self.node()
+        self.until(f'n1 {jid} started')
+        run = os.path.join(self.t, 'data', 'n1', 'speculative', jid)
+        self.write(f'data/n1/speculative/{jid}/rows.txt', 'a finished cell\n')
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        self.assertFalse(os.path.exists(self.results(jid)))
+        return run
+
+    def until_file(self, path, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(path), f'{path} never appeared\n{self.node_logs()}')
+
+    def uncopied(self):
+        try:
+            with open(os.path.join(self.t, 'data', 'n1', 'jobs_uncopied.json')) as f:
+                return json.load(f)
+        except OSError:
+            return None
+
+    def until_uncopied(self, want, timeout=20):
+        """The marker is cleared just after the copy lands, so it is waited for."""
+        end = time.time() + timeout
+        while time.time() < end and self.uncopied() != want:
+            time.sleep(0.1)
+        self.assertEqual(self.uncopied(), want)
+
+    def test_a_node_that_crashed_copies_the_folder_it_left_once_the_job_is_over(self):
+        self.crash_with_a_folder('cr')
+        self.assertEqual(self.uncopied(), ['cr'])               # written down while the job ran
+        self.ok('stop', 'cr')
+        self.node()
+        self.until_file(os.path.join(self.results('cr'), 'rows.txt'))
+        self.until_uncopied([])
+
+    def test_a_node_that_crashed_on_a_job_still_its_own_copies_when_it_ends_and_not_before(self):
+        self.crash_with_a_folder('cr2')
+        self.node()
+        self.until('n1 cr2 started', count=2)                   # it took the job up again by itself
+        self.assertFalse(os.path.exists(self.results('cr2')))   # nothing is copied while the job is its own
+        self.assertEqual(self.uncopied(), ['cr2'])
+        self.write('end.cr2', '0')
+        self.state('cr2', 'done')
+        self.until_file(os.path.join(self.results('cr2'), 'rows.txt'))
+        self.until_uncopied([])
+
+    def wait_for_text(self, text, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end and text not in self.node_logs():
+            time.sleep(0.1)
+        self.assertIn(text, self.node_logs())
+
+    def test_a_job_with_snapshot_min_copies_its_folder_while_it_runs_and_again_at_the_end(self):
+        self.ok('start', 'snap', '--t', '9', '--copy-results', '--snapshot-min', '1')
+        self.node(PISOT_JOBS_SNAPSHOT_UNIT_SEC='0.5')
+        self.until('n1 snap started')
+        self.write('data/n1/speculative/snap/rows.txt', 'a finished cell\n')
+        self.until_file(os.path.join(self.results('snap'), 'rows.txt'), timeout=30)
+        self.assertEqual(self.store.get('snap')['state'], 'on')           # the job has not ended
+        # The file reaches S3 while `aws s3 sync` is still running; the node logs the snapshot (and the
+        # report counts it) only after that command ends, so both are waited for, not read at once.
+        self.wait_for_text('snapshot 1 of the run folder copied to')
+        end = time.time() + 20
+        while time.time() < end and 'snapshots' not in self.store.nodes()['n1']:
+            time.sleep(0.1)
+        self.assertIn('snapshots', self.store.nodes()['n1'])               # the report counts them
+        self.write('data/n1/speculative/snap/rows2.txt', 'a later cell\n')
+        self.write('end.snap', '0')
+        self.state('snap', 'done')
+        self.until_file(os.path.join(self.results('snap'), 'rows2.txt'))   # the final copy still happens
+
+    def test_a_copied_job_without_snapshot_min_copies_nothing_while_it_runs(self):
+        self.ok('start', 'nosnap', '--t', '9', '--copy-results')
+        self.node(PISOT_JOBS_SNAPSHOT_UNIT_SEC='0.2')
+        self.until('n1 nosnap started')
+        self.write('data/n1/speculative/nosnap/rows.txt', 'a finished cell\n')
+        time.sleep(3)
+        self.assertFalse(os.path.exists(self.results('nosnap')))
+        self.assertNotIn('snapshot', self.node_logs())
+        self.write('end.nosnap', '0')
+        self.state('nosnap', 'done')
+
+    def test_a_snapshot_that_fails_is_not_a_failed_copy_and_does_not_stop_the_job(self):
+        self.ok('start', 'snapf', '--t', '9', '--copy-results', '--snapshot-min', '1')
+        self.node(PISOT_JOBS_SNAPSHOT_UNIT_SEC='0.5', FAKE_AWS_FAIL='s3 sync')
+        self.until('n1 snapf started')
+        self.write('data/n1/speculative/snapf/rows.txt', 'a finished cell\n')
+        self.wait_for_text('snapshot 1 of the run folder not copied to S3')
+        self.assertNotIn('could not copy the results of snapf', self.ok('list'))   # only the end-of-job copy says that
+        self.assertEqual(self.store.get('snapf')['state'], 'on')
+        self.assertEqual(self.uncopied(), ['snapf'])                                 # still owed its end-of-job copy
+
+    def test_a_node_reports_the_commit_of_its_code(self):
+        self.node()
+        self.until('n1 idle no job for this node')
+        self.assertIn(', code ', self.ok('list'))
+
+    def test_a_node_taken_off_the_job_copies_what_it_left_and_a_failed_copy_is_tried_at_the_next_start(self):
+        self.crash_with_a_folder('cr3')
+        self.ok('start', 'cr3', '--node', 'n2')                 # the job goes on without n1
+        self.node(FAKE_AWS_FAIL='s3 sync')
+        end = time.time() + 20
+        while time.time() < end and 'could not copy the results of cr3' not in self.ok('list'):
+            time.sleep(0.2)
+        self.assertIn('could not copy the results of cr3', self.ok('list'))
+        self.assertEqual(self.uncopied(), ['cr3'])              # kept, so the next start tries again
+        self.assertFalse(os.path.exists(self.results('cr3')))
+        for p in self.procs:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+        self.node()
+        self.until_file(os.path.join(self.results('cr3'), 'rows.txt'))
+        self.until_uncopied([])
+
     def test_a_watch_job_ends_with_its_program_and_the_node_stays_up_until_then(self):
         self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
         self.write('src/analysis/test_run_report.py', 'print("REPORT OF THE RUN")\n')
@@ -1317,6 +1739,85 @@ class Rules(unittest.TestCase):
             state[0] = change or state[0]
             self.assertEqual(x.best() is not None, taken, change)
 
+    # ---- staying up while other nodes hold cells (the lease trap, docs/TEST_RUNS.md) ----
+    def held_loop(self, **env):
+        """A node that has just ended job a with 76: the rest of its cells are held by others."""
+        real, J.queue_state = J.queue_state, lambda q, **kw: (5, False)
+        self.addCleanup(setattr, J, 'queue_state', real)
+        x = self.loop(job('a'))
+        x.env = dict(env)
+        x.job, x.asked = x.best(), False
+        self.assertIsNone(x.ended(76))
+        return x
+
+    def begin(self, x, job=None):
+        """What the node passes to the run.sh it starts now, for a job or idle (nothing is really started)."""
+        with mock.patch.object(job_loop.subprocess, 'Popen') as popen, mock.patch.object(x, 'report'):
+            x.start(job)
+        return popen.call_args.kwargs['env']
+
+    def idle_start(self, x):
+        return self.begin(x)
+
+    def test_a_node_stays_up_for_cells_held_by_others_only_when_asked(self):
+        x = self.held_loop()
+        self.assertIsNone(x.stay_reason())
+        env = self.idle_start(x)
+        self.assertEqual(env.get('PISOT_JOB_IDLE'), '1')            # the usual: grace period, then power off
+        self.assertNotIn('PISOT_HOLD', env)
+        y = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.assertEqual(y.stay_reason(), 'a')
+        env = self.idle_start(y)
+        self.assertEqual(env.get('PISOT_HOLD'), '1')                # held on, so it does not power off
+        self.assertNotIn('PISOT_JOB_IDLE', env)
+        sent = []
+        y.store.report = lambda node, what: sent.append(what) or True
+        y.reported = (None, 0)
+        y.report()
+        self.assertFalse(sent[-1]['idle_poweroff'])                 # `job.py wake` is told it stays up
+
+    def test_the_wait_ends_at_its_deadline_and_never_runs_past_the_cap(self):
+        x = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.now[0] += 34 * 60
+        self.assertEqual(x.stay_reason(), 'a')
+        self.now[0] += 2 * 60
+        self.assertIsNone(x.stay_reason())                          # 36 minutes on: the usual power-off again
+        self.assertEqual(self.idle_start(x).get('PISOT_JOB_IDLE'), '1')
+        y = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='99999')
+        self.now[0] += (job_loop.STAY_MAX_MIN + 1) * 60
+        self.assertIsNone(y.stay_reason())
+        z = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='soon')     # not a number: off
+        self.assertIsNone(z.stay_reason())
+
+    def test_the_wait_ends_when_the_job_is_over_or_the_node_takes_it_again(self):
+        x = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        x.store.now['a']['state'] = 'stopped'
+        x.refresh()
+        self.assertIsNone(x.stay_reason())                          # someone stopped the job
+        y = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.now[0] += 100
+        J.queue_state = lambda q, **kw: (5, True)                   # a lease ran out: a cell is free
+        self.assertEqual(y.best()['id'], 'a')
+        self.begin(y, y.best())                                     # it takes the job again
+        self.assertEqual(y.stay_until, {})
+
+    def test_the_idle_run_is_started_again_when_the_wait_is_over(self):
+        x = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.idle_start(x)
+        self.assertTrue(x.idle_stay)
+        sent = []
+        x.send = sent.append
+        x.report = x.snapshot = x.count_cost = lambda *a: None
+        x.wait = lambda seconds: None
+        x.child = mock.Mock()
+        x.job = None
+        self.assertIsNone(x.step())
+        self.assertEqual(sent, [])                                  # still waiting
+        self.now[0] += 36 * 60
+        self.assertIsNone(x.step())
+        self.assertEqual(sent, [signal.SIGTERM])                    # asked to start again, with the power-off
+        self.assertTrue(x.asked)
+
     def test_a_program_that_ended_without_a_pass_is_given_up_at_once_and_is_no_crash(self):
         x = self.loop(job('a'))
         x.job, x.asked = x.best(), False
@@ -1324,6 +1825,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(x.crashes, {})
         self.assertIn('without a pass', x.given_up['a']['why'])
         self.assertIsNone(x.best())
+
+    def test_cells_dropped_after_repeated_errors_leave_the_job_alone_and_are_no_crash(self):
+        x = self.loop(job('a'))
+        x.job, x.asked = x.best(), False
+        self.assertIsNone(x.ended(job_loop.EXIT_QUARANTINED))
+        self.assertEqual(x.crashes, {})                             # not counted as a crash of the program
+        self.assertIn('dropped after three errors', x.given_up['a']['why'])
+        self.assertIn('--retry', x.given_up['a']['why'])
+        self.assertIsNone(x.best())                                 # no done mark, and not run again by itself
 
     def test_a_copy_started_by_hand_is_not_a_crash_and_is_tried_again_later(self):
         x = self.loop(job('a'))
@@ -1396,6 +1906,63 @@ class OneWay(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(proof=True, queue=PROOF_Q, **kw))
 
+    def test_the_piece_queue_is_for_a_shared_test_search_and_its_tuning_needs_it(self):
+        on = {'PISOT_TEST_PIECE_QUEUE': 'dynamo'}
+        ok = J.check(job(settings=dict(on, PISOT_TEST_PIECE_QUEUE_LEASE_SEC='120',
+                                       PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT='0')))
+        env = J.job_env({}, 'n1', URI, ok)
+        self.assertEqual([env['PISOT_TEST_PIECE_QUEUE'], env['PISOT_TEST_PIECE_QUEUE_LEASE_SEC']],
+                         ['dynamo', '120'])
+        J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': '0'}))          # explicitly off is fine
+        for why, kw in (
+                ('tuning without the queue', dict(settings={'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120'})),
+                ('tuning with the queue off', dict(settings={'PISOT_TEST_PIECE_QUEUE': '0',
+                                                             'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3'})),
+                ('a job one node does alone', dict(settings=on, shared=False)),
+                ('a proof job', dict(settings=on, proof=True, queue=PROOF_Q)),
+                ('with the piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
+                ('a survivor check', dict(settings=on, survivors='a/s.jsonl', t_min=None, t_max=None))):
+            with self.subTest(why), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))     # the mirror explicitly off
+
+    def test_every_piece_queue_tuning_setting_needs_the_queue_fan_out_included(self):
+        # PISOT_TEST_PIECE_QUEUE_FANOUT came after the rule: a new tuning setting is covered by its name
+        tuning = {'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120', 'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': '3000',
+                  'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': '10', 'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3',
+                  'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': '0', 'PISOT_TEST_PIECE_QUEUE_FANOUT': '4',
+                  'PISOT_TEST_PIECE_QUEUE_TABLE2': '1', 'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '100',
+                  'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': '4'}
+        self.assertEqual(set(tuning), {n for n in J.SETTINGS if n.startswith('PISOT_TEST_PIECE_QUEUE_')},
+                         'a new tuning setting: add it here')
+        for name, value in tuning.items():
+            for queue in ({}, {'PISOT_TEST_PIECE_QUEUE': '0'}):
+                with self.subTest(name=name, queue=queue), \
+                        self.assertRaisesRegex(J.BadJob, f'{name} only has an effect with'):
+                    J.check(job(settings=dict(queue, **{name: value})))
+            with self.subTest(name=name, queue='on'):
+                J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: value}))
+
+    def test_the_piece_queue_settings_accept_exactly_what_the_worker_accepts(self):
+        # piece_worker.settings(): lease 60..3600, spill 0..350000, share 0..600, depth 0..99, fan-out 0..16
+        for name, good, bad in (
+                ('PISOT_TEST_PIECE_QUEUE_LEASE_SEC', ('60', '300', '999', '1000', '3599', '3600'),
+                 ('59', '3601', '9999', '0', '5')),
+                ('PISOT_TEST_PIECE_QUEUE_SPILL_BYTES', ('0', '3000', '99999', '100000', '349999', '350000'),
+                 ('350001', '999999', '400000')),
+                ('PISOT_TEST_PIECE_QUEUE_SHARE_SEC', ('0', '10', '2.5', '599.999', '600'),
+                 ('601', '999', '600.5')),
+                ('PISOT_TEST_PIECE_QUEUE_FANOUT', ('0', '1', '9', '10', '16'), ('17', '99', '-1')),
+                ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '999', '1000'), ('0', '1001', '-1', '2000')),
+                ('PISOT_TEST_PIECE_QUEUE_IO_WORKERS', ('1', '4', '8', '16'), ('0', '17', '-1', 'abc')),
+                ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1'))):
+            for v in good:
+                with self.subTest(name=name, good=v):
+                    J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
+            for v in bad:
+                with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
+                    J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
+
     def test_settings_are_a_list_of_known_names(self):
         ttl = J.check(job(settings={'PISOT_TEST_LEASE_TTL': '60'}))
         self.assertEqual(J.job_env({}, 'n1', URI, ttl)['PISOT_TEST_LEASE_TTL'], '60')
@@ -1403,6 +1970,11 @@ class OneWay(unittest.TestCase):
         for v in ('0', '1'):        # the library on or off for one test run (cluster/node/run.sh)
             lib = J.check(job(settings={'PISOT_TEST_AWS_LIB': v}))
             self.assertEqual(J.job_env({}, 'n1', URI, lib)['PISOT_TEST_AWS_LIB'], v)
+            fl = J.check(job(settings={'PISOT_TEST_FLOWLINE_ENABLED': v}))
+            self.assertEqual(J.job_env({}, 'n1', URI, fl)['PISOT_TEST_FLOWLINE_ENABLED'], v)
+        for v in ('2', 'true', 'yes', '', 1):
+            with self.subTest(bad_flowline_enabled=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={'PISOT_TEST_FLOWLINE_ENABLED': v}))
         for v in ('0', '10', '2.5', '599.999', '600'):     # sharing of long pieces on one node (worker.py share_long_sec)
             with self.subTest(share_long_sec=v):
                 sl = J.check(job(settings={'PISOT_TEST_SHARE_LONG_SEC': v}))
@@ -1410,6 +1982,24 @@ class OneWay(unittest.TestCase):
         for v in ('601', '600.5', '-1', '1e3', '.5', '5.', 'abc', '10 ', '', 10):
             with self.subTest(bad_share_long_sec=v), self.assertRaises(J.BadJob):
                 J.check(job(settings={'PISOT_TEST_SHARE_LONG_SEC': v}))
+        for name, good, bad in (
+                ('PISOT_TEST_SHARE_FANOUT', ('0', '1', '4', '16'), ('17', '-1', '04', 'abc')),
+                ('PISOT_TEST_SHARE_LOW_WATER', ('0', '8', '32', '128'), ('129', '-1', '08', 'abc')),
+                ('PISOT_TEST_DECOUPLE_CHECK', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_CHECK_CHUNK_LINES', ('1', '256', '100000'), ('0', '100001', '-1', 'abc')),
+                ('PISOT_TEST_SPLIT_BIAS_PCT', ('10', '25', '50', '90'), ('9', '91', '0', '-1', 'abc')),
+                ('PISOT_TEST_INIT_E2_GEO', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_CLAIM_ORDER', ('list', 'longest', 'balanced', 'random'), ('bogus', 'LIST', '')),
+                ('PISOT_TEST_SPLIT_DEPTH', ('0', '6', '99'), ('100', '-1', 'abc', '')),
+                ('PISOT_TEST_LAZY_CLAIM', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_WALK', ('python', 'fast'), ('slow', 'FAST', ''))):
+            for v in good:
+                with self.subTest(name=name, good=v):
+                    j = J.check(job(settings={name: v}))
+                    self.assertEqual(J.job_env({}, 'n1', URI, j)[name], v)
+            for v in bad:
+                with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
+                    J.check(job(settings={name: v}))
         for name, v in (('PISOT_TEST_PIECE_MIRROR', 'dynamo'), ('PISOT_TEST_PIECE_MIRROR', '0'),
                         ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '900'), ('PISOT_TEST_PIECE_MIRROR_WRITERS', '16')):
             with self.subTest(name=name, value=v):      # the piece mirror's settings reach a search job
@@ -1430,12 +2020,36 @@ class OneWay(unittest.TestCase):
             with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
                 J.check(job(settings={name: value}))
 
+    def test_which_survivors_to_check_is_a_setting_of_a_survivors_test_job_only(self):
+        tier, part = 'PISOT_TEST_SURVIVORS_TIER', 'PISOT_TEST_SURVIVORS_PART'
+        chk = dict(survivors='a/s.csv.gz', shared=False, t_min=None, t_max=None)
+        self.assertFalse({tier, part} & set(J.job_env({}, 'n1', URI, J.check(job(**chk)))))        # off unless asked
+        env = J.job_env({}, 'n1', URI, J.check(job(settings={tier: 'easy', part: '1/4'}, **chk)))
+        self.assertEqual((env[tier], env[part], env['PISOT_TEST_SURVIVORS']), ('easy', '1/4', 'a/s.csv.gz'))
+        batch = dict(program=['check_item.py', '{item}', '{item_out}'], code='b2' * 20, workdir='muse-resume/pipeline',
+                     shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.csv.gz'])
+        J.check(job(settings={tier: 'hard', part: '99/99'}, **batch))
+        J.check(job(settings={part: '2/3'}, **dict(chk, survivors='a/s.jsonl')))
+        for name, value in ((tier, 'medium'), (tier, ''), (part, '5/4'), (part, '0/4'), (part, '1/0'), (part, '1/100'),
+                            (part, '1'), (part, '1/4 '), (part, 14)):
+            with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
+                J.check(job(settings={name: value}, **chk))
+        for what, kw in (('a search', {}), ('a proof job', dict(proof=True, queue=PROOF_Q)),
+                         ('proof with a survivor file', dict(chk, shared=True, proof=True, queue=PROOF_Q))):
+            for on in ({tier: 'easy'}, {part: '1/4'}):
+                with self.subTest(what=what, on=on), self.assertRaises(J.BadJob):
+                    J.check(job(settings=on, **kw))
+        for kw in (dict(chk, survivors='a/s.jsonl'),
+                   dict(batch, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])):
+            with self.subTest(kw=kw), self.assertRaisesRegex(J.BadJob, 'csv.gz'):       # nothing there says which are easy
+                J.check(job(settings={tier: 'easy'}, **kw))
+
     def test_every_setting_test_sh_can_pass_has_a_place_in_a_job(self):
         """A new PISOT_TEST_ setting somewhere in the node's code must be given to jobs too."""
         import re
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
-               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY'}      # fields of a job
+               'ITEMS', 'ITEMS_GEN', 'LEASE_S', 'ITEM_CONCURRENCY', 'BUNDLE', 'BUNDLE_SHA', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
@@ -1989,7 +2603,7 @@ class LocalDataAffinity(unittest.TestCase):
         repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         os.makedirs(os.path.join(repo, 'smoke'))
-        for name in ('run_item.py', 'items1.jsonl'):
+        for name in ('run_item.py', 'items1.jsonl', 'check_item.py'):
             with open(os.path.join(repo, 'smoke', name), 'w') as f:
                 f.write('x\n')
         git = ['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t']
@@ -2017,6 +2631,12 @@ class LocalDataAffinity(unittest.TestCase):
         self.assertIn('no smoke/nope.py', str(cm.exception))
         self.assertIn('not in this clone', check(code='a' * 40))             # cannot be told: say so, do not refuse
         self.assertEqual(check(items=None), '')                              # no items file named
+        gen = ['check_item.py', 'make-items', 'smoke/items1.jsonl']        # --survivors F --batch N: F is named from the top
+        self.assertEqual(check(items=None, items_gen=gen), '')
+        with self.assertRaises(SystemExit) as cm:
+            check(items=None, items_gen=gen[:2] + ['smoke/typo.jsonl'])
+        self.assertIn('no smoke/typo.jsonl', str(cm.exception))
+        self.assertIn('the survivor file', str(cm.exception))
         self.assertEqual(cli.commit_has(repo, sha, 'smoke/run_item.py'), True)
         self.assertEqual(cli.commit_has('/no/such/repo', sha, 'x'), None)
 

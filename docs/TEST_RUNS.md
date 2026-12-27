@@ -52,7 +52,7 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not. `test.sh start` warns when a node's own `node.env` sets a different value, because a run's `--keep` applies only while it runs and the `node.env` value is what the node falls back to.\
   This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
   `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
-  Readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes.
+  Past readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes ("What was shown about stops and crashes").
 - **The tools enforce it:** `stop.sh`, `teardown.sh` and `test.sh <node> end` refuse a node in its grace period.\
   `--skip-grace` overrides that, only at a budget cap or an abandon rule, and the report says so.
 - **Collect before off:** copy the node's data in that time: journal, `worker.log`, `post.log`, the run folder and its settings.\
@@ -68,7 +68,9 @@ The proposal has four parts:
 
 1. **Where it will run.** Add `--pick-only` to the job's own command (`job.py start ... --pick-only`).\
    It writes and starts nothing, and prints each node's verdict and one `placement:` line.\
-   Quote that line with the node's state, cores and cost per hour. Read it now; do not list from memory.
+   Quote that line with the node's state, cores and cost per hour. Read it now; do not list from memory.\
+   Read node state with `python3 cluster/ops/job.py status` (the orchestrator's feed) and quote its source and age, for example "orchestrator feed, checked 87 s ago".\
+   Never take node state from memory, from `docs/FLEET.md`, or from `job.py fleet` in an old ops clone: `status` prints its source and age, and an old checkout may not have it.
 2. **Time estimates.** The expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
 3. **Cost and what it shows.** The cost in dollars, which includes powering a machine on if the pick needs it, and what the result can and cannot show.
 4. **A recommendation.** Say whether to go and why, from the three parts above. Offer another way to do the test only if it shows something different, not merely because it runs elsewhere.
@@ -465,8 +467,21 @@ PISOT_T_MAX=0
   One thread repeats the Python loop exactly, and a finished walk on
   several threads visits the same nodes.\
   The leaf checks stay in Python.
+* `PISOT_TEST_WALK=fast` runs Astra's walk in `analysis/astra/verify_fast.py` instead of `verify.py`.
+  * **Same answers:** it uses whole numbers instead of fractions, and each determinant reuses the parent prefix's work.
+  * **Tests:** `analysis/test_astra_walk_fast.py` compares the two.
+  * **Counters:** each survivor's line then has `walk`: calls, fallbacks to `verify.py`, prefixes and seconds.
+  * **Not approved for proof work:** two independent reviews found it equal to `verify.py` for ordinary inputs, with conditions; see [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md) for the input contract, evidence and what must happen first.
+* `PISOT_TEST_WALK_TRACE=1` adds `walk_trace` to each survivor's line, with either walk.
+  * **Entries:** one per walk call, short walk first.
+  * **Contents:** the cap, the return values, `complete`, the number of candidates and `candidates_sha256`, or the exception.
+  * **Order counts:** the hash is over the candidate list in order.
+  * **Compare:** `analysis/astra/compare_walk_runs.py <run> <run>` exits 0 only when nothing differs.
 * `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.\
   The answer is still FOUND or not; the list of solutions may be incomplete.
+* `PISOT_TEST_PROFILE=1` profiles the short and long walk with `cProfile` and writes `profile/`
+  (`report.txt`, `total.pstats`, one `.pstats` per cell).\
+  The seconds are inflated, so read the shares; the run is slower and its timings do not count as a benchmark.
 * The box shows how many survivors each stage settled: short walk, LLL, long walk. "Over budget"
   counts those that used up the LLL budget.\
   A verifier without these stages shows one, "Check".
@@ -484,6 +499,53 @@ To run it without a node:
 python3 muse-resume/pipeline/check_run.py --test-run check-1 --run-dir <folder>/check-1 \
     --survivors analysis/survivor_budgets/recert_results_2026-12-22.jsonl --per-cell 4
 ```
+
+### The whole population, in parts
+
+`analysis/survivor_stats/data/survivors.csv.gz` has every survivor of the certified lines: 510,855 rows.\
+A checker run can read it directly and take only some of its rows.\
+Without the settings below a run checks every row of its file, as before.
+
+* **File:** `--survivors analysis/survivor_stats/data/survivors.csv.gz`.\
+  The ending `.csv.gz` selects the reader; any other file is read as JSON lines.
+* **Easy or hard:** `--set PISOT_TEST_SURVIVORS_TIER=easy` takes the 509,688 rows the search's own check settled (tier 0).\
+  `hard` takes the other 1,167, which are the survivors of `recert_results_2026-12-22.jsonl`.\
+  A `.jsonl` file has no tiers, so the setting is refused with one.
+* **One part:** `--set PISOT_TEST_SURVIVORS_PART=1/4` takes rows 1, 5, 9 and so on, in file order.\
+  Rows are counted after the easy or hard choice, and before `--t` and `--per-cell`.\
+  The four easy parts have 127,422 rows each, share none, and together are all easy rows.
+
+### Known-answer controls
+
+A run over survivors only ever answers EMPTY, so it cannot show that a walk keeps a real Pisot polynomial.\
+`analysis/survivor_budgets/walk_controls_2026-12-27.jsonl` has 202 rows made from real ones.
+
+* **Rows:** 200 small planted polynomials, the degree-16 one of trace −1, and the degree-38 one of trace −2.
+* **Own trace:** a line's `k` means trace −`k`, in place of the search's −2.\
+  Any survivor file may use it, and `compare_walk_runs.py` counts it as part of the key.
+* **Expected answers:** FOUND for 201 of them.\
+  The degree-38 row has no expected answer: its walk stops at the cap, so it is only compared.
+* **Time:** the degree-38 row's long walk takes about a quarter of an hour with `verify.py`.\
+  `--set PISOT_TEST_LATE_CAP=30000` keeps a long walk in the comparison and cuts that to about 2 minutes.
+* **Checked by:** `compare_walk_runs.py` fails when a line contradicts its expected answer on either side.\
+  A control that should be FOUND but is not, or a known-EMPTY row that is FOUND, stops the comparison.\
+  A known-EMPTY row that stays undecided does not.
+* **Alarms:** the dashboard shows its "reported a valid Pisot" banner for this run, and phone alerts say "test run: valid Pisot".\
+  Both are expected here.
+* **Rebuild:** `make_walk_controls.py` in that folder makes the file, and `--check` says whether it still matches.
+
+### Check that nothing was left out
+
+`compare_walk_runs.py` compares two runs, and `--manifest` gives it the list of rows both must have.
+
+```
+python3 analysis/survivor_budgets/make_walk_manifests.py --out <folder>
+python3 analysis/astra/compare_walk_runs.py <reference run folder> <fast run folder> --manifest <folder>/easy_1of4.jsonl
+```
+
+* **Independent:** the script reads the `.csv.gz` itself, not through the reader the run uses.
+* **Checked first:** it writes nothing unless the parts are disjoint, are exactly the easy rows, and add up to the population with the hard ones.
+* **Not committed:** each easy list is about 15 MB and always comes out the same, so make them when needed.
 
 ### First checker run
 
@@ -782,6 +844,50 @@ A survivor the ledger left undecided counts as settled if a later
 recheck in `certificates/recert_results.jsonl` settled it.\
 To compare a changed enumerator with an earlier run, pass that
 run's results as `--ledger` with `--strict`.
+
+## What was shown about stops and crashes
+
+Five readiness runs (`ready-2` to `ready-6`) put three nodes on one shared t=12 test job and broke them on purpose.\
+The script that drove them is removed.\
+The reports are in `~/pisot-test-runs/ready-N/report.md` on the laptop (WSL).
+
+The plan: preempt one node at 10 minutes and bring it back 5 minutes later, and crash another at 20.\
+Then give the first node a clean stop at 30 and resume it 2 minutes later, with a 30-minute lease.
+
+| Run | Done | Takeover |
+|---|---|---|
+| `ready-2` | 17 of 26 | 5 of 5, 27.7 min |
+| `ready-3` | 17 of 26 | 4 of 4, 27.4 min |
+| `ready-4` | 18 of 26 | 4 of 4, 27.1 min |
+| `ready-5` | 11 of 26 | 5 of 5, 28.9 min |
+| `ready-6` | 12 of 26 | 5 of 5, 27.9 min |
+
+- **Done:** cells with a result, of the 26 in the job.
+- **Takeover:** the cells the crashed node held, claimed again by another node, and how long after the crash the last one was.
+
+- **Preemption:** each drained in 0.2 to 26.1 s with 0.0 core-seconds lost, and was working again after 6.5 to 8.1 minutes.
+- **Clean stop:** four runs recorded a drain of 0.3 to 1.9 s with 0.0 core-seconds lost, and the node worked again after 4.5 to 4.6 minutes.\
+  `ready-5` has no drain figures (it worked again after 3.6 minutes).
+- **Duplicates:** no cell was finished by more than one node.
+- **Why all five say FAILED:** 8 to 15 of the 26 cells had no result when each run ended.\
+  No report lists a wrong answer, or a cell lost after the crash.\
+  The reports do not record why the runs ended with cells unfinished.
+- **Answers:** only `ready-5` (11 cells) and `ready-6` (12 cells) compared their finished cells with the ledger; the first three say "0 compared".
+
+What to keep from the attempts:
+
+- **The lease trap:** a node out of work powers off after the grace (`PISOT_IDLE_GRACE_MIN`, default 5 minutes), but a crashed node's cells stay locked for the lease, up to 30 minutes.\
+  Survivors can be off before those cells are free, so the readiness runs set the grace to 30 to 40 minutes.
+- **The same trap for jobs from the job list:** `cluster/jobs.py` gives every search job, proof ones too, `PISOT_HELD_WAIT_SEC=60`, so the worker leaves after a minute.\
+  Found by reading the code on 2026-12-27, not run end to end.\
+  Stranded cells stay undone; none is counted as done.
+- **The fix, off by default:** `PISOT_JOBS_STAY_FOR_HELD_MIN` keeps such a node up while held cells may free up (`docs/JOBS.md`, "Held cells").
+- **A crash test must hold cells:** `t=10` finished in 2.5 minutes on three nodes, before the crash, so the takeover was never tested.
+- **Size the work from a measurement,** not the ledger: ledger core-hours ran about four times too high on current code.
+- **AWS spot:** a cloud power-off takes about 6 minutes to confirm, and starting a node right after a stop fails with `IncorrectSpotRequestState`, so `node_start` retries (`SPOT_RETRY_SEC`).
+- **Not shown:** a crash that loses recent writes (the crash was a disk sync, then power off), that 30 minutes is a good lease, or any speed.
+- **The code:** the last `main` commit with the script is `13d4228`.\
+  A driver built on `job.py` is unmerged on the branch `origin/readiness-update`.
 
 ## Open decisions
 

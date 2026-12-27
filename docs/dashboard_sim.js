@@ -208,6 +208,7 @@ function nodeFeed(plan, node, tau, nowMs, spec, ctx) {
     kind: spec.kind, by: 'Drew', about: spec.about, searcher: null, verifier: null,
     started_ts: Math.floor((nowMs - tau / ctx.speed * 1000) / 1000), work: spec.work || null,
     stages,
+    pieces: null,   // no simulated run uses the piece queue (docs/PIECE_QUEUE.md)
     caps_mode: 'certified', sub_timeout: spec.subTimeout || 0, git_sha: null,
     total, done: doneN, finished_ts: finished ? Math.floor(ctx.finishedAtMs / 1000) : null, ended: null, rows,
     surv: tasks.reduce((s, a) => s + a.surv, 0), dead: tasks.reduce((s, a) => s + a.dead_pisots, 0), valid: 0, valid_cells: [],

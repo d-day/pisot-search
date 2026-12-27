@@ -1,0 +1,116 @@
+"""Tests for what `job.py show` and `job.py list` say about a running or waiting job, and for the
+snapshot_min job field. No cloud and no S3: everything is plain data."""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE)))
+import job as cli  # noqa: E402
+import jobs as J  # noqa: E402
+
+NOW = 1_800_000_000
+
+
+def spec(jid, **kw):
+    base = {'id': jid, 't_min': 9, 't_max': 9, 'created_ts': 1, 'started_ts': 1, 'state': 'on'}
+    return J.check(dict(base, **kw))
+
+
+class SnapshotField(unittest.TestCase):
+    def test_off_by_default_and_not_stored_when_unused(self):
+        job = spec('a-1', copy=True)
+        self.assertEqual(job['snapshot_min'], 0)
+        self.assertNotIn('snapshot_min', J.stored(job))        # a node that has not updated still reads it
+
+    def test_it_is_stored_when_used(self):
+        job = spec('a-1', copy=True, snapshot_min=10)
+        self.assertEqual(J.stored(job)['snapshot_min'], 10)
+
+    def test_it_needs_the_run_folder_to_be_copied(self):
+        with self.assertRaises(J.BadJob):
+            spec('a-1', snapshot_min=10)
+
+    def test_it_must_be_a_whole_number_in_range(self):
+        for bad in (-1, 1.5, True, J.MAX_SNAPSHOT_MIN + 1, '5'):
+            with self.assertRaises(J.BadJob, msg=repr(bad)):
+                spec('a-1', copy=True, snapshot_min=bad)
+
+    def test_a_proof_job_cannot_have_it(self):
+        with self.assertRaises(J.BadJob):
+            spec('p-1', proof=True, queue='s3://b/queue/q', snapshot_min=5)
+
+    def test_the_command_line_flag_reaches_the_job(self):
+        a = cli.parser().parse_args(['start', 'x-1', '--t', '9', '--copy-results', '--snapshot-min', '10'])
+        self.assertEqual(cli.wanted(a)['snapshot_min'], 10)
+        b = cli.parser().parse_args(['start', 'x-2', '--t', '9', '--copy-results'])
+        self.assertNotIn('snapshot_min', cli.wanted(b))
+
+
+class ShowNotes(unittest.TestCase):
+    def notes(self, job, jobs=None, reports=None, data=None):
+        return cli.status_notes(job, jobs or {job['id']: job}, reports or {}, data or {}, NOW)
+
+    def test_the_start_time_is_the_nodes_own_note_not_the_creation_time(self):
+        job = spec('e-1', created_ts=NOW - 99999)
+        out = self.notes(job, data={'aws-east2': {'first_ts': NOW - 3600, 'last_ts': NOW - 60, 'state': 'running'}})
+        row = out['ran_on']['aws-east2']
+        self.assertEqual(row['state'], 'running')
+        self.assertEqual(row['first_started'], cli.iso_utc(NOW - 3600))
+        self.assertNotEqual(row['first_started'], cli.iso_utc(NOW - 99999))
+
+    def test_a_running_job_shows_the_nodes_progress_code_and_snapshots(self):
+        job = spec('e-1', copy=True, snapshot_min=10)
+        reports = {'aws-east2': {'ts': NOW - 30, 'job': 'e-1', 'progress': [0, 1], 'code': 'abc123456789',
+                                 'snapshots': [3, 1]}}
+        out = self.notes(job, reports=reports)
+        self.assertEqual(out['running_on'], {'aws-east2': {'progress': [0, 1], 'snapshots': [3, 1],
+                                                            'code': 'abc123456789'}})
+        self.assertNotIn('waiting', out)
+
+    def test_a_stale_report_does_not_count_as_running(self):
+        job = spec('e-1')
+        out = self.notes(job, reports={'n1': {'ts': NOW - 5000, 'job': 'e-1'}})
+        self.assertNotIn('running_on', out)
+        self.assertIn('waiting', out)
+
+    def test_a_waiting_job_says_what_each_node_is_busy_with_and_what_is_ahead(self):
+        mine = spec('mine', created_ts=5)
+        ahead = spec('older', created_ts=2)
+        running = spec('busy', created_ts=1)
+        later = spec('newer', created_ts=9)
+        done = spec('finished', created_ts=0, state='done')
+        jobs = {j['id']: j for j in (mine, ahead, running, later, done)}
+        reports = {'n1': {'ts': NOW, 'job': 'busy'}, 'n2': {'ts': NOW, 'state': 'idle'}}
+        out = self.notes(mine, jobs=jobs, reports=reports)['waiting']
+        self.assertEqual(out['nodes'], {'n1': 'busy', 'n2': 'idle'})
+        self.assertEqual(out['waiting_jobs_ahead'], ['older'])      # not the running, newer or done ones
+
+    def test_a_job_for_one_node_is_not_held_up_by_jobs_for_others(self):
+        mine = spec('mine', created_ts=5, shared=False, nodes=['n1'])
+        other = spec('other', created_ts=2, shared=False, nodes=['n2'])
+        same = spec('same', created_ts=3, shared=False, nodes=['n1'])
+        out = self.notes(mine, jobs={j['id']: j for j in (mine, other, same)},
+                         reports={'n1': {'ts': NOW, 'state': 'idle'}, 'n2': {'ts': NOW, 'state': 'idle'}})['waiting']
+        self.assertEqual(out['waiting_jobs_ahead'], ['same'])
+        self.assertEqual(list(out['nodes']), ['n1'])
+
+    def test_a_job_that_never_started_has_no_ran_on(self):
+        out = self.notes(spec('e-1', state='stopped'))
+        self.assertNotIn('ran_on', out)
+
+
+class ListShowsCode(unittest.TestCase):
+    def test_a_node_line_shows_its_commit_when_it_reports_one(self):
+        nodes = {'n1': {'ts': NOW - 10, 'state': 'idle', 'code': '3667656abcde'},
+                 'n2': {'ts': NOW - 10, 'state': 'idle'}}
+        text = cli.listing({}, {}, nodes, NOW)
+        line1 = next(l for l in text.splitlines() if l.strip().startswith('n1'))
+        line2 = next(l for l in text.splitlines() if l.strip().startswith('n2'))
+        self.assertIn('code 3667656abcde', line1)
+        self.assertNotIn('code', line2)
+
+
+if __name__ == '__main__':
+    unittest.main()

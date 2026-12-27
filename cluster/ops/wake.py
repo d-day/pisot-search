@@ -19,7 +19,8 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
     is fine. Budget cap, crash loop, failed self-test and unreadable markers are not;
   * its last report to the job list says it powers itself off when idle (a held node does not);
-  * its status feed can be read and is under 95% of its budget, and the budget is at most $30.
+  * its status feed can be read and is under 95% of its budget, and the budget is set; a start puts at most
+    $30 at risk: the job's own per-node limit (`--budget`) when it sets one, else the node's whole budget.
 Nodes already running or starting count toward the number asked for.
 """
 import argparse
@@ -74,6 +75,21 @@ def marker_verdict(marker):
     return f'parked ({marker.get("by") or "someone"}: {reason or "no reason"})'
 
 
+def job_limit(job):
+    """Dollars one node may spend on this job per start (`--budget`), or 0 when the job sets none."""
+    b = (job or {}).get('budget_usd') or 0
+    return float(b) if isinstance(b, (int, float)) and not isinstance(b, bool) and b > 0 else 0.0
+
+
+def at_risk(c, job, spent=0.0):
+    """Dollars a start could put at risk on this node: the job's per-node limit when it sets one, but never
+    more than the node has left; otherwise the node's whole remaining budget.  The $30 cap and the fleet
+    total are checked against this, not against the node's lifetime budget (an Oracle node carries $90)."""
+    left = c['budget'] - spent
+    limit = job_limit(job)
+    return min(limit, left) if limit else left
+
+
 def judge(c, job, owner=None, allowed_nodes=None):
     """('start' | 'up' | 'skip', why) for one cluster. c is a dict from gather()."""
     if c['provider'] == 'local':
@@ -112,12 +128,16 @@ def judge(c, job, owner=None, allowed_nodes=None):
     if not rep.get('idle_poweroff'):
         return 'skip', 'its last report does not say it powers off when idle (held, or an older node)'
     budget = c['budget']
-    if not 0 < budget <= NODE_BUDGET_MAX:
-        return 'skip', f'its budget is ${budget:.2f}; it must be set and at most ${NODE_BUDGET_MAX:.0f}'
+    if not budget > 0:
+        return 'skip', 'its budget is not set'
     feed = c['feed']
     if not isinstance(feed, dict):
         return 'skip', 'its status feed cannot be read'
     spent = float(feed.get('cum_usd', feed.get('est_usd', 0)) or 0)
+    risk = at_risk(c, job, spent=0.0)
+    if risk > NODE_BUDGET_MAX:
+        return 'skip', (f'its budget is ${budget:.2f}, over ${NODE_BUDGET_MAX:.0f}, and the job sets no per-node limit '
+                        f'(add --budget N, at most ${NODE_BUDGET_MAX:.0f})')
     if spent >= budget * BUDGET_FRACTION:
         return 'skip', f'it has spent ${spent:.2f} of ${budget:.2f}'
     return 'start', f'${c["hourly"]:.2f}/h, ${budget - spent:.2f} of budget left'
@@ -136,7 +156,7 @@ def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, al
     out, room, budget_total = [], max(0, cap - up), fleet_spent
     for c, action, why in verdicts:
         if action == 'start':
-            worst = c['budget'] - float((c['feed'] or {}).get('cum_usd', 0) or 0)
+            worst = at_risk(c, job, spent=float((c['feed'] or {}).get('cum_usd', 0) or 0))
             if room <= 0:
                 action, why = 'skip', f'enough nodes ({cap}) are already wanted'
             elif budget_total + worst > FLEET_HARD:
@@ -578,7 +598,7 @@ def format_fleet(rows):
         return (f'no cluster files (*.env) found in {W.clusters_dir()}\n'
                 'The real ones live in the WSL ops clone ~/pisot-ops-main/cluster/ops/clusters. '
                 'Run this from WSL, or set PISOT_CLUSTERS_DIR (or put the path in ~/.config/pisot/clusters_dir).')
-    out = ['node             prov   status             cores  cpu%   $/hr   budget rem     disk free   wake   job']
+    out = ['node             prov   status             cores  cpu%   $/hr   spent of budget disk free   wake   job']
     for r in rows:
         status = r.get('availability') or r['state']
         if status == 'PARKED' and r.get('hold'):
@@ -586,13 +606,17 @@ def format_fleet(rows):
         cores = str(r['workers']) if r['workers'] is not None else '-'
         cpu = f"{r['cpu_pct']:.0f}%" if isinstance(r.get('cpu_pct'), (int, float)) else '-'
         rate = f"${r['hourly_usd']:.2f}" if r['hourly_usd'] else '$0.00'
-        rem = f"${r['remaining_usd']:.2f}/{r['budget_usd']:.0f}" if r['remaining_usd'] is not None else (
-            f"${r['spent_usd']:.2f} used" if r.get('source') in ('orchestrator', 'status_fleet') and r.get('spent_usd') is not None else '-')
+        # SPENT first, then the budget it is measured against. This column once printed what was LEFT
+        # ("$89.54/90"), which reads as $89.54 spent on an Oracle node that had spent $0.46.
+        if r['budget_usd'] > 0 and r.get('spent_usd') is not None:
+            rem = f"${r['spent_usd']:.2f} of ${r['budget_usd']:.0f}"
+        else:
+            rem = (f"${r['spent_usd']:.2f} used" if r.get('source') in ('orchestrator', 'status_fleet') and r.get('spent_usd') is not None else '-')
         disk = (f"{r['disk_free_gb']:g}/{r['disk_total_gb']:g}G"
                 if r['disk_free_gb'] is not None and r['disk_total_gb'] is not None else '-')
         out.append(
             f"{r['node']:<16} {r['provider']:<6} {status:<18} {cores:<6} {cpu:<6} {rate:<6} "
-            f"{rem:<14} {disk:<11} {r['wake']:<6} {r['job'] or '-'}"
+            f"{rem:<15} {disk:<11} {r['wake']:<6} {r['job'] or '-'}"
         )
     # The cloud calling a node running proves only that the machine is on. A node that takes jobs reports
     # to the job list every few minutes, so a long silence means the guest is off or its agent is stuck.
