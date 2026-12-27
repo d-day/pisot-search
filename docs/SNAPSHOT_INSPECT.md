@@ -56,6 +56,7 @@ What it covers, and what it does not:
 
 * **Covered:** `start.sh`, `job.py --wake`, `test.sh`, `teardown.sh` and the orchestrator's watchdog all start AWS nodes through `node_start`, so all of them are refused. `start.sh` refuses before it removes the parked marker.
 * **Watchdog:** a refusal is a hold, not a failed start. It shows `start refused` on the dashboard, sends one alert, and starts the node by itself once the volume is deleted.
+* **Watchdog permission:** the orchestrator's AWS user needs `ec2:DescribeVolumes` ([ORCHESTRATOR.md](ORCHESTRATOR.md)). Without it the guard is blind there: the node starts, the row says `could not check for a snapshot-inspection volume`, and one alert is sent.
 * **Not covered:** AWS restarting an interrupted Spot node itself. Those nodes run on persistent requests that stop when AWS interrupts them ([ORCHESTRATOR.md](ORCHESTRATOR.md)). No script of ours is involved, so no guard can see it.
 * **Not covered:** a failed check. If the `DescribeVolumes` call fails, for example without that permission, the guard warns and the start goes ahead, so a missing permission cannot stop the watchdog restarting a preempted node.
 * **Not covered:** other providers. Only AWS volumes exist.

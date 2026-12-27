@@ -199,7 +199,14 @@ def ops(cluster, script, dry_run=False, timeout=180):
         return 124, ''
     if r.returncode and r.stderr.strip():
         log(f'{cluster}: {r.stderr.strip().splitlines()[-1]}')
+    # A command that worked can still warn; the snapshot-volume check (lib.sh) warns and goes on when it cannot ask AWS.
+    ops.warnings = [ln for ln in r.stderr.splitlines() if ln.startswith('warning:')]
+    for ln in ops.warnings:
+        log(f'{cluster}: {ln}')
     return r.returncode, r.stdout
+
+
+ops.warnings = []
 
 
 def is_truthy(val):
@@ -526,6 +533,8 @@ class Watchdog:
             if state in ('running', 'pending'):
                 self.fails[name] = 0
                 self.alerted.discard(('start', name))
+                self.alerted.discard(('guard', name))
+                self.alerted.discard(('guard-check', name))
             return row
         # A stopped node: start it only when nothing says to leave it off.
         if not info['status_uri']:
@@ -561,6 +570,12 @@ class Watchdog:
         if rc == 0:
             row['state'] = 'pending'
             row['note'] = 'started by the watchdog' + (' (dry run)' if self.dry_run else '')
+            if any('snapshot-inspection volume' in w for w in ops.warnings):
+                # Started, but the guard could not ask AWS (the IAM user lacks ec2:DescribeVolumes): say so, once.
+                row['note'] += '; could not check for a snapshot-inspection volume'
+                self.notify(f'Orchestrator: restart guard blind ({name})',
+                            f'{name} was started without checking for an attached snapshot-inspection volume: '
+                            f'the AWS user lacks ec2:DescribeVolumes (docs/ORCHESTRATOR.md).', key=('guard-check', name))
             self.fails[name] = 0
         else:
             self.fails[name] = self.fails.get(name, 0) + 1

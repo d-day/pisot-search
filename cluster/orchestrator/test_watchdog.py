@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -34,7 +35,8 @@ if [ "$1 $2" = "s3 cp" ]; then
 fi
 case "$*" in
   *"State.Name"*) cat "$T/state_aws" ;;
-  *"describe-volumes"*) cat "$T/volumes" 2>/dev/null || echo 0 ;;
+  *"describe-volumes"*) [ -f "$T/volumes_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the DescribeVolumes operation" >&2; exit 254; }
+     cat "$T/volumes" 2>/dev/null || echo 0 ;;
   *"start-instances"*) echo running > "$T/state_aws" ;;
 esac
 '''
@@ -205,9 +207,25 @@ class WatchdogTest(unittest.TestCase):
     def test_the_hold_ends_when_the_volume_is_gone(self):
         self.state('aws', 'stopped')
         self.put('status_a1.json', WORKING)
+        vol = os.path.join(self.t, 'volumes')
+        with open(vol, 'w') as f:
+            f.write('1\n')
+        calls, status, _ = self.run_once('a1')
+        self.assertNotIn('start-instances', calls)
+        os.remove(vol)                              # a person deleted it
         calls, status, _ = self.run_once('a1')
         self.assertIn('start-instances --instance-ids i-x', calls)
         self.assertEqual(self.row(status, 'a1')['note'], 'started by the watchdog')
+
+    def test_a_guard_that_cannot_ask_aws_starts_the_node_and_says_so(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        open(os.path.join(self.t, 'volumes_fail'), 'w').close()
+        calls, status, out = self.run_once('a1')
+        self.assertIn('start-instances --instance-ids i-x', calls)
+        self.assertIn('could not check for a snapshot-inspection volume', self.row(status, 'a1')['note'])
+        self.assertTrue([a for a in status['alerts'] if 'restart guard blind (a1)' in a], status['alerts'])
+        self.assertIn('warning: a1: could not check', out)
 
     def test_dry_run_starts_nothing_publishes_nothing(self):
         self.state('gcp', 'stopped')
@@ -357,6 +375,49 @@ class PulseTest(unittest.TestCase):
         w.start_pulse(sender=FakeSender())
         w.stop_pulse()
         self.assertTrue(re.match(r'^[A-Za-z0-9_.-]{1,64}$', w.pulse_feed), w.pulse_feed)
+
+
+class GuardAlertsTest(unittest.TestCase):
+    """One Watchdog object over several rounds: a hold is not a failed start, and its alert comes again for a second incident."""
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.state, self.rc, self.warn, self.sent = 'stopped', 3, [], []
+        info = dict(provider='aws', status_uri='s3://bkt/status_a1.json', budget=0.0, node_name='a1', wake='off',
+                    hourly_usd=None, workers=None, jobs_enabled=False, queue_enabled=False)
+
+        def fake_ops(cluster, script, dry_run=False, timeout=180):
+            fake_ops.warnings = list(self.warn) if 'node_start' in script else []
+            if script == 'node_state':
+                return 0, self.state
+            return (self.rc, '') if 'node_start' in script else (0, '')
+        fake_ops.warnings = []
+        feed = json.dumps(WORKING).encode()
+        patches = [mock.patch.object(self.wd, 'ops', fake_ops), mock.patch.object(self.wd, 'cluster_info', lambda c: dict(info)),
+                   mock.patch.object(self.wd, 's3_read', lambda uri: ('ok', feed) if 'parked' not in uri else ('missing', None))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.w = self.wd.Watchdog({})
+        self.w.notify = lambda title, body, key=None: self.sent.append(key) if key not in self.sent else None
+
+    def test_refusals_are_never_counted_as_failed_starts(self):
+        for _ in range(5):
+            row = self.w.check('a1', 'restart')
+        self.assertEqual(row['note'], 'start refused: a snapshot-inspection volume is attached')
+        self.assertEqual(self.w.fails.get('a1', 0), 0)
+
+    def test_the_alert_is_asked_for_every_round_and_the_key_clears_when_the_node_runs(self):
+        keys = []
+        self.w.notify = lambda title, body, key=None: keys.append(key)
+        self.w.check('a1', 'restart')
+        self.w.check('a1', 'restart')
+        self.assertEqual(keys, [('guard', 'a1'), ('guard', 'a1')])      # dedup is notify's job, on the key
+        self.w.alerted.add(('guard', 'a1'))
+        self.state = 'running'                                          # a person deleted the volume and started it
+        self.w.check('a1', 'restart')
+        self.assertNotIn(('guard', 'a1'), self.w.alerted, 'a second incident must be able to alert again')
 
 
 class CpuTest(unittest.TestCase):

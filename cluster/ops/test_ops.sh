@@ -25,7 +25,8 @@ case "\$*" in
   *"describe-volumes"*) [ -f "$T/vol_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the DescribeVolumes operation" >&2; exit 254; }
      cat "$T/vol_body" 2>/dev/null || echo 0 ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
-  *"start-instances"*) [ -f "$T/rm_done" ] || echo overlap > "$T/start_before_rm_done"
+  *"start-instances"*) [ -f "$T/start_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the StartInstances operation" >&2; exit 254; }
+     [ -f "$T/rm_done" ] || echo overlap > "$T/start_before_rm_done"
      n=\$(cat "$T/spot_fails" 2>/dev/null || echo 0)
      if [ "\$n" -gt 0 ]; then echo \$((n-1)) > "$T/spot_fails"
        echo "An error occurred (IncorrectSpotRequestState) when calling the StartInstances operation" >&2; exit 254; fi
@@ -757,6 +758,16 @@ check "guard: a running node is not checked"        bash -c "echo '$out' | grep 
 echo stopped > "$T/state"; reset
 out="$(PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-gcp; node_start" 2>&1)"; rc=$?
 check "guard: other providers are not asked"        bash -c "[ $rc = 0 ] && ! grep -q describe-volumes '$LOG'"
+echo stopped > "$T/state"; echo 1 > "$T/vol_body"; reset
+out="$(ops start.sh t-aws --no-wait --yes)"; rc=$?
+check "guard: start.sh --no-wait does not report success on a refusal" bash -c "[ $rc = 3 ]"
+echo 0 > "$T/vol_body"; : > "$T/start_fail"; reset
+out="$(ops start.sh t-aws --no-wait --yes)"; rc=$?
+check "start.sh stops with the failure when the cloud start fails" bash -c "[ $rc != 0 ] && echo '$out' | grep -q UnauthorizedOperation"
+rm -f "$T/start_fail"
+echo 1 > "$T/vol_body"; echo stopped > "$T/state"; reset
+out="$(ops teardown.sh t-aws --yes 2>&1)"; rc=$?
+check "guard: teardown of a stopped node does not start it, deletes nothing" bash -c "[ $rc != 0 ] && ! grep -q 'start-instances\\|terminate-instances' '$LOG' && echo '$out' | grep -q 'not started; nothing deleted'"
 rm -f "$T/vol_body"; echo stopped > "$T/state"
 
 # --- optional PISOT_START_TRACE JSONL ---

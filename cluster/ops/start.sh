@@ -26,8 +26,8 @@ do_start() {
     none)    die "$CLUSTER: no node found (deploy it first: deploy.sh $CLUSTER)" ;;
     running) finish_unpark; say "$CLUSTER: already running"; return 0 ;;
     pending) say "$CLUSTER: already starting" ;;
-    stopping) say "$CLUSTER: still stopping; waiting"; wait_state stopped 300 || die "$CLUSTER: did not reach stopped"; t0="$(date -u +%s)"; push_listen_start "$t0"; node_start ;;
-    stopped) say "$CLUSTER: starting"; t0="$(date -u +%s)"; push_listen_start "$t0"; node_start ;;
+    stopping) say "$CLUSTER: still stopping; waiting"; wait_state stopped 300 || die "$CLUSTER: did not reach stopped"; t0="$(date -u +%s)"; push_listen_start "$t0"; node_start || exit $? ;;
+    stopped) say "$CLUSTER: starting"; t0="$(date -u +%s)"; push_listen_start "$t0"; node_start || exit $? ;;
     *) die "$CLUSTER: unexpected state '$st'" ;;
   esac
   finish_unpark
