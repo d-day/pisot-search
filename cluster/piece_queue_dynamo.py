@@ -246,11 +246,15 @@ class DynamoPieceQueue:
                  skew_limit_s=DEFAULT_SKEW_LIMIT_S, blob_store=None,
                  spill_bytes=DEFAULT_SPILL_BYTES, heartbeat_ttl_s=DEFAULT_HEARTBEAT_TTL_S,
                  clock=None, mono=None, rng=None, date_parser=None,
-                 units_per_s=None, scan_s=DEFAULT_SCAN_S, sleep=None, second=None):
+                 units_per_s=None, scan_s=DEFAULT_SCAN_S, sleep=None, second=None,
+                 table_units=TABLE_UNITS):
         if not isinstance(owner, str) or not _OWNER_OK.fullmatch(owner):
             raise ValueError(f'owner {owner!r} must be 1..128 safe characters')
         if lease_s <= 0 or skew_s < 0:
             raise ValueError('lease_s must be positive and skew_s non-negative')
+        if table_units <= 0:
+            raise ValueError('table_units must be positive')
+        self.table_units = float(table_units)   # units a second each table is provisioned for
         self.store = store
         self.owner = owner
         self.lease_ms = int(lease_s * 1000)
@@ -448,7 +452,7 @@ class DynamoPieceQueue:
         if self.budget is None:
             return None
         self._fleet_nodes = max(1, int(nodes))
-        share = max(1.0, TABLE_UNITS * FLEET_SHARE / self._fleet_nodes)
+        share = max(1.0, self.table_units * FLEET_SHARE / self._fleet_nodes)
         self.budget.set_rates(share, share)
         return share
 

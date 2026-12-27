@@ -58,6 +58,7 @@ DEPTH_ENV = ENV + '_SPLIT_DEPTH'
 PROACTIVE_ENV = ENV + '_PROACTIVE_SPLIT'
 FANOUT_ENV = ENV + '_FANOUT'
 TABLE2_ENV = ENV + '_TABLE2'
+TABLE_UNITS_ENV = ENV + '_TABLE_UNITS'
 
 DEFAULT_LEASE_SEC = 300
 DEFAULT_SPILL_BYTES = 3_000
@@ -115,6 +116,7 @@ def settings(env=None):
         'proactive_split': env.get(PROACTIVE_ENV, '1').strip() != '0',
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
         'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
+        'table_units': _parse_int(env, TABLE_UNITS_ENV, 25, 1, 1000),
     }
 
 
@@ -426,6 +428,7 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
         store, owner, lease_s=cfg['lease_s'], spill_bytes=cfg['spill_bytes'],
         blob_store=blob_store, skew_limit_s=skew_limit_s,
         clock=clock, mono=mono, rng=rng, units_per_s=units_per_s, second=second,
+        table_units=cfg['table_units'],
     )
     return pq, cfg
 
@@ -1551,6 +1554,8 @@ def run_piece_queue(
             'are given back and they are searched again', flush=True)
     if cfg.get('fanout', 0):
         counters.update(fanout_splits=fan_stats['splits'], fanout_partials=fan_stats['partials'])
+    if cfg.get('table_units', 25) != 25:
+        counters.update(table_units=cfg['table_units'])
     if pq.budget is not None:
         counters.update(units_read=round(pq.budget.used['r'], 1),
                         units_written=round(pq.budget.used['w'], 1),
