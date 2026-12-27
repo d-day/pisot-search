@@ -167,6 +167,8 @@ HEARTBEAT B14.1.5 piece=3f0c9a1be27d4c55 t=14 L=5 elapsed=60.0 nodes=9120332 nps
   A piece stops about 10 seconds before `--sub-timeout` (120 by default), so with 60 it reports once, and with 200 never.
 * **Where to read it:** `worker_excerpt.log` in the job's results carries these lines ([JOBS.md](JOBS.md), "Follow a job and read its results").\
   That copy keeps the last 4 MB, so use 60 or more on long runs.
+* **To read it while the job runs,** start the job with `--copy-results --snapshot-min 10` as well.\
+  Each snapshot brings a fresh `worker_excerpt.log`.
 * **Did it take?**\
   The worker prints `enum_q heartbeat: ...` when it starts, or says that it ignored the value.
 * **It is part of the run's settings.**\
