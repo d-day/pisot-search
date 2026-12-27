@@ -17,6 +17,9 @@ rules apply unchanged):
                     a large result is stored in S3 instead and the record
                     holds `pointer` (work_list_s3.py)
 
+  sk = child/<id>   write-once  b = {"id", "payload", "parent", "depth"}
+                    an item made by splitting another one (only a list opened
+                    with splits=True reads or writes these; see finish)
   sk = manifest/list write-once {"v", "n", "sha256"}: how many items the list
                     has and a hash of their ids and payloads, written by
                     add_items AFTER the last item.  Until it exists and matches
@@ -64,6 +67,10 @@ from piece_store_dynamo import (DynamoPermanent, ItemTooLarge,  # noqa: E402,F40
 JSON_TYPE = 'application/json'      # as in work_list_s3.py (which this file does not import)
 OCTET_TYPE = 'application/octet-stream'
 MAX_PAYLOAD_BYTES = 4096
+MAX_SPLIT_CHILDREN = 64        # items one split may make
+MAX_SPLIT_BYTES = 120_000      # their payloads together: the done record must stay under the 400 KB item limit
+MAX_SPLIT_DEPTH = 4            # a child of a child of ...; the deepest a list may be asked to go
+_SUFFIX_OK = re.compile(r'^[A-Za-z0-9_-]{1,32}$')
 DEFAULT_LEASE_S = 900          # 15 minutes
 DEFAULT_SKEW_S = 60
 _ID_OK = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
@@ -81,7 +88,8 @@ COUNTER_NAMES = ('claims_won', 'claims_lost', 'takeovers', 'healed',
                  'seals', 'seal_failed', 'items_written', 'items_same',
                  'manifests_written', 'throttled',
                  'skew_refusals', 'skew_unknown', 'skew_stale', 'skew_bad_samples',
-                 'pointer_written', 'pointer_orphaned')
+                 'pointer_written', 'pointer_orphaned',
+                 'splits_written', 'children_written', 'children_healed')
 
 
 class PayloadTooLarge(ValueError):
@@ -100,6 +108,11 @@ def retryable(e):
     runner that retries on that test would retry "access denied" for ever.
     Use this instead."""
     return isinstance(e, S3Transient) and not getattr(e, 'permanent', False)
+
+
+class SplitRefused(ValueError):
+    """A split that would break a limit (children, depth, size, list size) or that this list does
+    not allow.  Nothing was written; asking again with the same split will not help."""
 
 
 class ClockSkew(RuntimeError):
@@ -250,6 +263,10 @@ class WorkList:
     results   an S3Results (work_list_s3.py) or None.  With it, a result over
               its threshold, and any bytes or file result, is stored in S3 and
               the done record carries a pointer (see finish)
+    splits    how deep an item may be split into child items (0, the default, switches
+              splitting off: a list then reads and writes exactly what it did before).
+              See finish(split=...).
+    max_items most items the list may hold in all, children included (None: no limit)
     mono      monotonic seconds (tests pass a fake); with the wall clock it
               ages the owner's own timers (due, trusted): the older age wins,
               so a step back of the wall clock cannot extend trust and a
@@ -258,7 +275,8 @@ class WorkList:
 
     def __init__(self, store, list_id, owner, lease_s=DEFAULT_LEASE_S,
                  skew_s=DEFAULT_SKEW_S, clock=None, rng=None, mono=None,
-                 skew_limit_s=DEFAULT_SKEW_LIMIT_S, date_parser=None, results=None):
+                 skew_limit_s=DEFAULT_SKEW_LIMIT_S, date_parser=None, results=None,
+                 splits=0, max_items=None):
         check_id('list id', list_id)
         if not owner or not isinstance(owner, str):
             raise ValueError('owner must be a non-empty string')
@@ -276,6 +294,10 @@ class WorkList:
         self.skew_limit_s = skew_limit_s
         self.date_parser = date_parser or parse_http_date
         self.results = results
+        if not isinstance(splits, int) or isinstance(splits, bool) or not 0 <= splits <= MAX_SPLIT_DEPTH:
+            raise ValueError(f'splits must be a whole number from 0 to {MAX_SPLIT_DEPTH}')
+        self.splits, self.max_items = splits, max_items
+        self._kids = {}               # {child id: (payload, parent, depth)}, as last read (splits only)
         self._samples = collections.deque(maxlen=SKEW_WINDOW)   # (mono, lo, hi, wall - mono)
         self._refresh_mono = None     # when the last refresh that got NO sample was tried
         self._refresh_lock = threading.Lock()   # one refresh at a time; the others wait for its answer
@@ -607,8 +629,38 @@ class WorkList:
 
     # ---- the item list -----------------------------------------------------
     def items(self, refresh=False):
-        """{item id: payload}.  Read once per WorkList (items are write-once),
-        again when refresh is true."""
+        """{item id: payload}.  The listed items are read once per WorkList (items are
+        write-once), again when refresh is true.  A list opened with splits also holds
+        the child items made by splits: they are read again on every call, because they
+        appear while the job runs (one small query, empty until the first split)."""
+        base = self._base_items(refresh)
+        if not self.splits:
+            return base
+        kids = self._read_children()
+        base.update({i: k[0] for i, k in kids.items()})
+        return base
+
+    def _read_children(self):
+        got = {}
+        for it in self._query('child'):
+            rec = json.loads(bytes(it['b']['B']))
+            got[rec['id']] = (rec['payload'], rec.get('parent'), int(rec.get('depth') or 1))
+        with self._lock:
+            self._kids = got
+        return dict(got)
+
+    def depth_of(self, item_id):
+        """How many splits made this item: 0 for a listed item.  Children are known
+        after items() or status() has seen them."""
+        with self._lock:
+            k = self._kids.get(item_id)
+        return k[2] if k else 0
+
+    def split_left(self, item_id):
+        """How many more times this item may be split (0 when splitting is off)."""
+        return max(0, self.splits - self.depth_of(item_id))
+
+    def _base_items(self, refresh=False):
         with self._lock:
             if self._items is not None and not refresh:
                 return dict(self._items)
@@ -633,7 +685,7 @@ class WorkList:
         if man is None:
             raise ListIncomplete(f'list {self.list_id}: no manifest, so add_items has not '
                                  f'finished (or never ran); nothing may be claimed or counted')
-        have = self.items(refresh=True)
+        have = self._base_items(refresh=True)
         if len(have) != man['n'] or digest_of(have) != man['sha256']:
             raise ListIncomplete(f'list {self.list_id}: the manifest says {man["n"]} items '
                                  f'but {len(have)} are present or their hash differs')
@@ -677,7 +729,7 @@ class WorkList:
                                    f'the {want["n"]} items given differ from it; nothing written')
             self._bump('items_same', len(given))
             return {'written': 0, 'same': len(given)}
-        have = self.items(refresh=True)
+        have = self._base_items(refresh=True)
         extra = sorted(set(have) - set(given))
         if extra:
             raise ItemConflict(f'the table holds items that are not in the list given: '
@@ -708,7 +760,7 @@ class WorkList:
             if (man['n'], man['sha256']) != (want['n'], want['sha256']):
                 raise ListComplete(f'list {self.list_id}: another manifest was written first '
                                    f'and differs from this one')
-        self.items(refresh=True)
+        self._base_items(refresh=True)
         self._verified = True          # we just wrote the items and the manifest that describes them
         return {'written': written, 'same': same}
 
@@ -774,10 +826,19 @@ class WorkList:
             raise S3Transient(f'claim {item_id}: no answer after {self.store.retries} tries')
         # A takeover may have landed on an item whose result is already there
         # but whose seal never was.  Look, and seal it instead of running it.
-        if attempt > 1 and self.store.get_bytes(self._name('done', item_id)) is not None:
-            self._seal(item_id)
-            self._bump('healed')
-            return None, 'done'
+        if attempt > 1:
+            body = self.store.get_bytes(self._name('done', item_id))
+            if body is not None:
+                # A split's children are written after its result and before the seal, so a
+                # node that was lost in between left them missing: write them now (the
+                # result lists them), then seal.
+                kids = (json.loads(body).get('split') or [])
+                if kids:
+                    self._write_children(item_id, kids)
+                    self._bump('children_healed', len(kids))
+                self._seal(item_id)
+                self._bump('healed')
+                return None, 'done'
         lease = Lease(self.list_id, item_id, self.owner, attempt, nonce, exp, now, mono)
         self._bump('claims_won')
         if attempt > 1:
@@ -891,7 +952,7 @@ class WorkList:
                 and self._age_ms(lease) < self.lease_ms * 2 / 3)
 
     # ---- finish ------------------------------------------------------------
-    def finish(self, lease, result, program=None, *, complete, content_type=None):
+    def finish(self, lease, result, program=None, *, complete, content_type=None, split=None):
         """Say the work on this item has ended.  `complete` is required: True
         only if the result is the whole answer for the item (the program ended
         normally AND says it covered everything: no time cap, no early stop).
@@ -921,13 +982,31 @@ class WorkList:
         raised (S3Transient: call finish again; the repeat meets its own
         object).  If the record then loses the race ('exists') the object is an
         orphan: harmless, never deleted here.  Without a store a bytes or file
-        result is refused (ValueError) and large JSON stays inline."""
+        result is refused (ValueError) and large JSON stays inline.
+
+        Splitting (only a list opened with splits > 0): `split` is a list of
+        (suffix, payload) pairs, or {"id": suffix, "payload": ...} dicts.  The
+        item's work is then covered by the child items `<item>.<suffix>`, not
+        by this result.  The children are listed IN the done record, so the
+        split and the result are one write-once record and cannot disagree:
+        either the whole split exists or none of it does.  The child records
+        (sk = child/<id>) are written after it and before the seal; a node lost
+        in between leaves them missing, and the next claim of the item (it is
+        not sealed) writes them from the record.  If another result was there
+        first, that one stands, and ITS children (if any) are the ones written.
+        Raises SplitRefused (nothing written) for more than MAX_SPLIT_CHILDREN
+        children, a deeper split than `splits` allows, payloads over
+        MAX_SPLIT_BYTES together, more items than `max_items`, or a bad suffix;
+        PayloadTooLarge for one payload over MAX_PAYLOAD_BYTES."""
         if not isinstance(complete, bool):
             raise ValueError('finish needs complete=True or complete=False')
+        if split is not None and not complete:
+            raise ValueError('only a complete result can split the item')
         if not complete:
             self.release(lease, failed=True)
             self._bump('finish_incomplete')
             return 'incomplete'
+        kids = self._plan_split(lease, split) if split is not None else None
         pointer, inline = self._pointer_for(lease, result, content_type)
         st = self.skew_state()
         skew = (None if st['status'] == 'unknown' else
@@ -939,6 +1018,8 @@ class WorkList:
                'program': program, 'result': inline}
         if pointer is not None:
             rec['pointer'] = pointer
+        if kids is not None:
+            rec['split'] = kids
         out = self._put_once(self._name('done', lease.item_id), _dumps(rec))
         if out == 'exists' and self._is_our_record(lease, rec):
             out = 'written'                  # an earlier finish of ours landed (its read-back failed)
@@ -946,8 +1027,80 @@ class WorkList:
         self._bump('finish_' + out)
         if pointer is not None:
             self._bump('pointer_written' if out == 'written' else 'pointer_orphaned')
+        # The children that count are those of the record that stands: ours, or the one
+        # that was there first.  They are written before the seal, never after it.
+        if self.splits or kids is not None:
+            stands = kids if out == 'written' else ((self.read_result(lease.item_id) or {}).get('split') or [])
+            if stands:
+                self._write_children(lease.item_id, stands)
+                if out == 'written':
+                    self._bump('splits_written')
         self._seal(lease.item_id)
         return out
+
+    def _plan_split(self, lease, split):
+        """The children of a split as they go into the done record:
+        [{"id", "payload", "depth"}, ...].  Raises SplitRefused or PayloadTooLarge."""
+        if not self.splits:
+            raise SplitRefused('this list does not allow splitting (it was opened with splits=0)')
+        if not isinstance(split, (list, tuple)) or not split:
+            raise SplitRefused('a split needs a non-empty list of children')
+        if len(split) > MAX_SPLIT_CHILDREN:
+            raise SplitRefused(f'a split may make at most {MAX_SPLIT_CHILDREN} children, not {len(split)}')
+        known = self.items()                 # fresh children first: the depth comes from them
+        if lease.item_id not in known:
+            raise SplitRefused(f'item {lease.item_id} is not in this list')
+        depth = self.depth_of(lease.item_id) + 1
+        if depth > self.splits:
+            raise SplitRefused(f'item {lease.item_id} is already {depth - 1} splits deep; this list '
+                               f'allows {self.splits}')
+        kids, seen, total = [], set(), 0
+        for ch in split:
+            if isinstance(ch, dict):
+                suffix, payload = ch.get('id'), ch.get('payload', {})
+            else:
+                try:
+                    suffix, payload = ch
+                except (TypeError, ValueError):
+                    raise SplitRefused('a child is (suffix, payload) or {"id": suffix, "payload": ...}')
+            if not isinstance(suffix, str) or not _SUFFIX_OK.match(suffix):
+                raise SplitRefused(f'child suffix {suffix!r} must be 1 to 32 of A-Z a-z 0-9 _ -')
+            cid = f'{lease.item_id}.{suffix}'
+            check_id('item id', cid)
+            if cid in seen:
+                raise SplitRefused(f'child {cid} is given twice')
+            seen.add(cid)
+            enc = _dumps(payload)
+            if len(enc) > MAX_PAYLOAD_BYTES:
+                raise PayloadTooLarge(f'child {cid}: payload is {len(enc)} bytes (limit {MAX_PAYLOAD_BYTES}); '
+                                      'nothing was written')
+            total += len(enc)
+            kids.append({'id': cid, 'payload': payload, 'depth': depth})
+        if total > MAX_SPLIT_BYTES:
+            raise SplitRefused(f'the children together are {total} bytes (limit {MAX_SPLIT_BYTES})')
+        # A child id is a fresh name.  The exception is this very split sent again (the first send landed,
+        # its answer was lost): its children exist already, with this item as their parent.
+        with self._lock:
+            mine = {c for c, k in self._kids.items() if k[1] == lease.item_id}
+        clash = sorted(c['id'] for c in kids if c['id'] in known and c['id'] not in mine)
+        if clash:
+            raise SplitRefused(f'items {clash[:3]} exist already')
+        if self.max_items is not None and len(known) + len([c for c in kids if c['id'] not in known]) > self.max_items:
+            raise SplitRefused(f'the list has {len(known)} items; {len(kids)} more would pass the limit '
+                               f'of {self.max_items}')
+        return kids
+
+    def _write_children(self, parent, kids):
+        """Write the child records of a split (write-once, so repeating is safe)."""
+        for k in kids:
+            body = _dumps({'id': k['id'], 'payload': k['payload'], 'parent': parent, 'depth': k['depth']})
+            r = self._put_once(self._name('child', k['id']), body)
+            if r == 'written':
+                self._bump('children_written')
+            else:
+                have = json.loads(self.store.get_bytes(self._name('child', k['id'])))
+                if _dumps(have['payload']) != _dumps(k['payload']) or have.get('parent') != parent:
+                    raise ItemConflict(f'child {k["id"]} exists with a different payload or parent')
 
     def _pointer_for(self, lease, result, content_type):
         """(pointer, inline result).  Uploads when the result is large (or
@@ -1162,7 +1315,8 @@ class WorkList:
                          'last_attempt': last, 'superseded': rec['attempt'] < last,
                          'complete': rec.get('complete') is True, 'skew': rec.get('skew'),
                          'program': rec.get('program'), 'sealed': bool(row and row['sealed']),
-                         'pointer': rec.get('pointer')})
+                         'pointer': rec.get('pointer'),
+                         'split': [k['id'] for k in rec.get('split') or []]})
             why = (self._record_problem(rec) if verify_pointers or rec.get('pointer') is None
                    else (None if rec.get('complete') is True else 'result is not complete'))
             if why:

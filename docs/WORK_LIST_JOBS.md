@@ -45,6 +45,13 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
 * **`--item-concurrency N`** (1 to 64, default 1) lets one node claim and run `N` items at once, useful for single-threaded scripts.\
   `{workers}` and `PISOT_WORKERS` are divided as `max(1, cores // N)` per item.\
   Keep the fleet-wide completion rate under ~0.5 items/s so the shared DynamoDB table stays within its 25 write units/s budget (~34 write units per item).
+* **`--split-depth N`** (0 to 4, default 0 = never) lets an item's program split itself into child items, up to `N` levels deep.\
+  See "Splitting an item" below.\
+  Off by default: without it a list reads and writes exactly what it did before.
+* **`--big-results s3`** sends a result over 50 KB to S3 and keeps a pointer in the table.\
+  Without it a result must fit a table record (under 400 KB); a bigger one fails its item.\
+  Off by default.\
+  See "Big results" below.
 * **Without `--items`,** a program job works as it does today, on one node.
 
 ## What changes in the job
@@ -69,7 +76,8 @@ A job gets two new fields: `items` (the path of the items file) and `lease_s`.\
 2. **Claim:** read the status of all items and take a free one that has failed fewer than 3 times, in random order.\
    When every item has a result or has failed 3 times, the list is settled and the node is finished.
 3. **Run:** write the payload to a file and start the program with `{item}` and `{item_out}`.\
-   The program also finds `PISOT_ITEM_ID`, `PISOT_ITEM_ATTEMPT` and `PISOT_ITEM_OUT`.
+   The program also finds `PISOT_ITEM_ID`, `PISOT_ITEM_ATTEMPT` and `PISOT_ITEM_OUT`.\
+   With `--split-depth` it also finds `PISOT_ITEM_SPLIT_LEFT`: how many more times this item may be split.
 4. **Renew:** while the program runs, renew the lease whenever `due()` says so.\
    If `renew` says the lease is lost, or `trusted()` is false, the program is stopped and nothing is recorded: the item may go to another node.\
 5. **When the program ends,** the same check is made once more, so a node whose lease ran out in that moment records nothing.\
@@ -87,7 +95,8 @@ A job gets two new fields: `items` (the path of the items file) and `lease_s`.\
    * A failed attempt is not copied before it is reported; its folder goes with the periodic copy.
 7. **Finish:** `complete=True` only if the program exited 0 and `{item_out}/result.json` says `"complete": true`.\
    Otherwise `complete=False`: the lease is given back and the failure count goes up.\
-   The result is the contents of `result.json`; it must fit in a table record.
+   The result is the contents of `result.json`; it must fit in a table record, unless the job has `--big-results s3`.\
+   A `"split"` list in `result.json` makes the item a split (next section).
 8. **A result that cannot be recorded at once** is kept and sent again, and the lease is renewed meanwhile.
    * It is kept for up to 10 minutes.
    * If the table stays silent, the lease can no longer be trusted after two thirds of its length (about 10 minutes of a 15-minute lease), and the result is dropped then.
@@ -135,6 +144,8 @@ In short: access denied ends the node's work and is never retried, and a short o
 | summary of a node's end | `queue/test-runs/<id>/out/<node>/work_list_summary.json` |
 | canonical winning results | `queue/test-runs/<id>/out/<node>/winning_results.jsonl` |
 | log and start record | `queue/test-runs/<id>/<node>.program.log` and `<node>.program.json` |
+| child items of splits | table `pisot-pieces`, under `wl.<job id>`, `child/<id>` |
+| large results | `queue/test-runs/<id>/list_results/` in S3, only with `--big-results s3` |
 
 * **Program output** uses the copy that program jobs already have: every 5 minutes and once at the end.\
   A complete item's folder is also copied at once, before its result is recorded (step 6).
@@ -142,9 +153,8 @@ In short: access denied ends the node's work and is never retried, and a short o
   Several attempts of one item can each leave a `result.json` that says complete; the record under `wl.<job id>` names the owner and attempt whose result stands.
 * **Each node has its own folder and file names,** and fetches nothing from the others.\
   With one shared folder a node that started later would put its older copies of a file back over a finished one.
-* **Results stay small** in the first version.\
-  Big results need a place the nodes may write without delete rights.\
-  You chose on 2026-12-25 to wait with that AWS change; a result that does not fit is a failure of its item, with a clear log line.
+* **Results stay small** unless the job has `--big-results s3` (see "Big results").\
+  A result that does not fit a record is then a failure of its item, with a clear log line.
 * **The table is shared by the whole fleet** at 25 write units per second.\
   The soak run measured about 24 to 25 units per second sustained (issue #312).
 
@@ -157,6 +167,44 @@ In short: access denied ends the node's work and is never retried, and a short o
   The dashboard shows those counts in the program-run box, and `job.py wait` prints `done/total` progress as items finish.
 * **`job.py results`:** copies each node's output folder, including `work_list_summary.json` and `winning_results.jsonl` (the canonical winning attempt per item read from the table when the list settles).
 * **Cost:** time is labelled `test:<id>` in the cost ledger.
+
+## Splitting an item
+
+This is for an item that turns out to be too big for one run.\
+Its program can hand the rest of the work to the whole fleet instead of finishing it alone.
+
+* **How:** the program writes `{"complete": true, "split": [{"id": "a", "payload": {...}}, ...]}` to `result.json` and exits 0.\
+  Any other keys are kept as the item's own result.
+* **The children** are the items `<item>.<id>` (for example `case-0007.a`).\
+  Every node sees them on its next look at the list and takes them like any item.
+* **The parent is done** once the split is recorded; its work is covered by the children.\
+  The list is settled only when every child, and any children of those, has a result or is skipped.
+* **One record, no half split:** the children are listed inside the parent's own write-once result.\
+  The child records are written after it and before the parent is sealed.\
+  A node lost in between leaves the parent unsealed, and the next claim of it writes the missing children and seals it.
+* **A result that was there first stands:** if another node recorded the item's result before this split, the split is dropped and only the children named by the record that stands are written.
+* **Limits** (a split over a limit is refused and counts as a failure of the item):
+  * at most 64 children, with payloads of at most 4096 bytes each and 120 KB together;
+  * at most `--split-depth` levels, and at most 2000 items in all, children included;
+  * a child id is `<item>.<id>`, with `<id>` of 1 to 32 letters, digits, `_` or `-`.
+* **Without `--split-depth`,** a `"split"` in `result.json` counts as a failure of the item, with a log line that says why.
+* **Reading the results:** the parent's record has a `split` list and the children have their own records.\
+  `winning_results.jsonl` holds one line per item, children included; `job.py` consumers must add up the children, not the parent.\
+  The audit gives each split item a `split` field with the ids of its children.
+* **Nothing about the search changes:** this is for program jobs, which never count toward the proof.
+
+## Big results
+
+A result over about 50 KB does not fit a table record.\
+With `--big-results s3` the bytes go to S3 first, are checked for size and SHA-256, and only then is the record written with a pointer.
+
+* **Where:** `queue/test-runs/<id>/list_results/`, in the same job folder the nodes already copy their output to.\
+  Each object is written once (conditional put), under a key that holds the item, the attempt and the hash.
+* **Not tried on a real node.**\
+  It needs `boto3` with conditional puts on the node, and write access to that folder for the node role; neither has been checked.\
+  Your 2026-12-25 decision to wait with an AWS change still stands: this adds no permission, but it is untested against the real role.
+* **No deletes:** an object left by a lost race is harmless and stays.
+* **A node that is refused by S3** stops with status 1, like access denied on the table.
 
 ## Checks before the first real use
 
@@ -171,7 +219,8 @@ In short: access denied ends the node's work and is never retried, and a short o
 
 ## What is not built
 
-* **Big results in S3,** until the AWS decision is taken up again.
+* **Big results on a real node:** the code is there (off by default) but is untested against the node role.
+* **A split chosen by the runner:** only the program decides to split; nothing splits an item because it is slow.
 * **Counts of open, held and done items in `job.py list`.**
 * **Making jobs the only way to run work** (removing `PISOT_MODE`, the test settings file, `PISOT_HOLD`, and turning `test.sh` into a front for `job.py`).\
   The steps are in `docs/JOBS.md`, "What is left before jobs are the only way".\
@@ -182,8 +231,8 @@ In short: access denied ends the node's work and is never retried, and a short o
 These were open questions in the design.\
 Each took the recommended answer; say so if you want one changed.
 
-1. **One item at a time per node:** yes.
-2. **Results kept small:** yes.
+1. **One item at a time per node:** by default; `--item-concurrency` raises it.
+2. **Results kept small:** by default; `--big-results s3` is the exception.
 3. **The program decides an item is complete,** through `result.json` with `"complete": true`, plus exit status 0.
 4. **Failure cap per item:** 3, then the item is skipped and the nodes end with status 78.
 5. **Lease length:** 15 minutes by default.\

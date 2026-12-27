@@ -48,6 +48,7 @@ CERTS_RE = re.compile(r'(/|~/)[A-Za-z0-9._/-]{1,300}')      # a folder on the no
 RECHECK_RE = re.compile(r'[A-Za-z0-9._-][A-Za-z0-9._/-]{0,300}')     # under $DATA/recheck_inputs
 MAX_WORKERS = 4096
 MAX_ITEM_CONCURRENCY = 64
+MAX_SPLIT_DEPTH = 4
 MAX_BUDGET = 30         # dollars, as for test.sh --budget
 # Work that is no search: the job names a program, a folder or a unit instead of lines.
 NO_SEARCH = ('program', 'certs', 'recheck', 'watch')
@@ -108,7 +109,9 @@ DEFAULTS = {
     # (docs/WORK_LIST_JOBS.md). `items` is a JSON-lines file in the work folder of the commit,
     # `lease_s` how long a node may hold an item without renewing it, `item_concurrency` how many
     # items one node runs at once (default 1). The job is then shared.
-    'items': '', 'lease_s': 900, 'item_concurrency': 1,
+    # `split_depth` how many times an item may be split into child items by its program (0, the default,
+    # means never); `list_results` 's3' sends a result over 50 KB to S3 (otherwise it must fit a table record).
+    'items': '', 'lease_s': 900, 'item_concurrency': 1, 'split_depth': 0, 'list_results': '',
     # Rough GB of disk the job adds on a node (its output, checkpoints and scratch files),
     # not counting the system and the code. 0 means nobody said.
     'disk_gb': 0,
@@ -186,6 +189,9 @@ def check(raw):
             raise BadJob('lease_s belongs to a work-list job')
         if job['item_concurrency'] != DEFAULTS['item_concurrency']:
             raise BadJob('item_concurrency belongs to a work-list job')
+        for name in ('split_depth', 'list_results'):
+            if job[name] != DEFAULTS[name]:
+                raise BadJob(f'{name} belongs to a work-list job')
     if job['watch_log'] and work != 'watch':
         raise BadJob('watch_log goes with watch')
     if work == 'program':
@@ -346,6 +352,9 @@ def _check_program(job):
             raise BadJob(f'items {job["items"]!r}: a .jsonl file, as a path in the commit (from the work folder)')
         _int(job, 'lease_s', LEASE_MIN_S, 3600)
         _int(job, 'item_concurrency', 1, MAX_ITEM_CONCURRENCY)
+        _int(job, 'split_depth', 0, MAX_SPLIT_DEPTH)
+        if job['list_results'] not in ('', 's3'):
+            raise BadJob(f'list_results must be empty or "s3", not {job["list_results"]!r}')
         if not re.fullmatch(r'[0-9a-f]{40}', job['code']):
             raise BadJob('a work-list job needs --code as a full commit id (40 hex digits): every node must '
                          'run the same code, and a branch can move while the job runs')
@@ -359,6 +368,9 @@ def _check_program(job):
             raise BadJob('lease_s belongs to a work-list job: give items too')
         if job['item_concurrency'] != DEFAULTS['item_concurrency']:
             raise BadJob('item_concurrency belongs to a work-list job: give items too')
+        for name in ('split_depth', 'list_results'):
+            if job[name] != DEFAULTS[name]:
+                raise BadJob(f'{name} belongs to a work-list job: give items too')
     for name, empty in (('cells', []), ('survivors', ''), ('searcher', ''), ('verifier', ''),
                         ('enum_q', {}), ('queue', '')):
         if job[name] != empty:
@@ -367,7 +379,7 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'item_concurrency', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'items', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
                 'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy')
 
 
@@ -498,6 +510,10 @@ def job_env(env, node, jobs_uri, job):
             out.update(PISOT_TEST_ITEMS=job['items'], PISOT_TEST_LEASE_S=str(job['lease_s']))
             if job['item_concurrency'] > 1:
                 out['PISOT_TEST_ITEM_CONCURRENCY'] = str(job['item_concurrency'])
+            if job['split_depth']:
+                out['PISOT_TEST_ITEM_SPLIT_DEPTH'] = str(job['split_depth'])
+            if job['list_results']:
+                out['PISOT_TEST_LIST_RESULTS'] = job['list_results']
         if job['about']:
             out[run_about.ENV] = run_about.encode(job['about'])
         return out

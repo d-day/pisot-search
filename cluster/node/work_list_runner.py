@@ -16,7 +16,13 @@ keeps the lease alive while the program runs, and records the answer.  It follow
     error (access denied, no table) ends the node's work: retryable() is false for it.
   * a stop request gives every held lease back (release) and ends the loop.
 
-The loop does one item at a time per node; the program uses the node's cores.
+A node runs `concurrency` items at once (default 1: the program then uses the node's cores).
+
+Splitting (off unless the list was opened with splits, `--split-depth` of a job): a program that
+finds its item too big for one run may write {"complete": true, "split": [{"id": "a", "payload": {...}},
+...]} in result.json and exit 0.  The item is then done, and its work is covered by the child items
+"<item>.<id>" that every node sees and claims like any other.  The program is told how many more times
+it may split in PISOT_ITEM_SPLIT_LEFT.  Without splits, such a result counts as a failure of the item.
 """
 import json
 import os
@@ -30,6 +36,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import work_list as wl  # noqa: E402
+import work_list_s3 as wls  # noqa: E402
 from piece_store import S3Transient  # noqa: E402
 
 FAIL_CAP = 3                    # failures of one item before the list skips it
@@ -103,12 +110,20 @@ def parse_items(path):
     return items
 
 
-def make_list(job_id, node, lease_s, env):
-    """The WorkList of this job on this node (list id = job id).  No results store: a result must
-    fit in a table record in the first version."""
+def make_list(job_id, node, lease_s, env, splits=0, results_uri=''):
+    """The WorkList of this job on this node (list id = job id).  Without `results_uri` there is no
+    results store: a result must fit in a table record.  With it (s3://bucket/prefix), a result over
+    50 KB goes to S3 and the record holds a pointer.  `splits` is how deep an item may be split."""
     from piece_store_dynamo import DynamoPieceStore
     store = DynamoPieceStore(host=node, namespace='')
-    return wl.WorkList(store, job_id, f'{node}/1', lease_s=lease_s)
+    results = None
+    if results_uri:
+        try:
+            results = wls.S3Results(results_uri)
+        except (wls.ResultStoreError, ValueError) as e:
+            raise Refused(f'cannot use S3 for large results: {clean(e)}')
+    return wl.WorkList(store, job_id, f'{node}/1', lease_s=lease_s, results=results, splits=splits,
+                       max_items=MAX_ITEMS if splits else None)
 
 
 class ListRunner:
@@ -138,6 +153,7 @@ class ListRunner:
         self.done_here = []                          # items this node finished
         self.failed_here = []
         self.skipped = []
+        self.split_here = {}                         # items this node split: {item: number of children}
         self.uncounted = {}                          # failures this node could not record in the table
         self.fatal = None
         self._started_at = None
@@ -313,6 +329,11 @@ class ListRunner:
         with self._lock:
             return self._capped_unlocked(s)
 
+    def split_left(self, item_id):
+        """How many more times this item may be split (0 when the job does not allow splits)."""
+        fn = getattr(self.wl, 'split_left', None)
+        return fn(item_id) if fn else 0
+
     def _take(self, states):
         with self._lock:
             cand = [i for i, s in states.items()
@@ -391,6 +412,13 @@ class ListRunner:
             return self._drop(lease, item_id, why)
         rc = child.poll()
         result, complete, note = self._read_result(item_out, rc)
+        split = None
+        if complete and isinstance(result, dict) and 'split' in result:
+            result = dict(result)
+            split = result.pop('split')
+            if not getattr(self.wl, 'splits', 0):
+                complete, note, split = False, ('the program asked to split the item, but this job does not '
+                                                'allow splits (start it with --split-depth)'), None
         if complete and self.save is not None:
             # The table keeps the result at once, so the files must be in S3 first: a node that is lost
             # after recording would leave an item that counts as done and has no output.
@@ -399,8 +427,8 @@ class ListRunner:
                 return self._drop(lease, item_id, why)
             with self._lock:
                 self.unsaved = 0
-        self._finish(lease, result, complete, note)
-        if complete:
+        self._finish(lease, result, complete, note, split)
+        if complete and split is None:
             with self._lock:
                 self._item_times.append(max(0.0, self.clock() - item_started))
         self.kick()
@@ -492,13 +520,18 @@ class ListRunner:
             return res, False, 'result.json does not say "complete": true'
         return res, True, ''
 
-    def _finish(self, lease, result, complete, note):
+    def _finish(self, lease, result, complete, note, split=None):
         item_id = lease.item_id
         t0 = self.clock()
         while True:
             try:
-                out = self.wl.finish(lease, result, self.program, complete=complete)
+                kw = {} if split is None else {'split': split}
+                out = self.wl.finish(lease, result, self.program, complete=complete, **kw)
                 break
+            except wls.ResultStoreError as e:               # the result store will not take it from this node
+                self._set_fatal(f'the result store refused this node ({_why(e)})')
+                self._give_back(lease, failed=False)
+                return
             except (wl.ItemTooLarge, ValueError) as e:      # a result that cannot be stored will not fit next time
                 self.log(f'item {item_id}: the result cannot be stored ({clean(e)}); counted as a failure')
                 self._give_back(lease, failed=True)
@@ -533,7 +566,12 @@ class ListRunner:
         if complete:
             with self._lock:
                 self.done_here.append(item_id)
-            self.log(f'item {item_id}: done ({out})')
+                if split is not None:
+                    self.split_here[item_id] = len(split)
+            if split is not None:
+                self.log(f'item {item_id}: split into {len(split)} items ({out})')
+            else:
+                self.log(f'item {item_id}: done ({out})')
         else:
             with self._lock:
                 self.failed_here.append(item_id)
