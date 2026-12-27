@@ -302,6 +302,19 @@ These are problems met when working on the cloud machines.
   An unreadable feed counts as not silent.\
   It is not yet known why the marker was missing: the write in `park_self` is best effort and leaves no trace when it fails.
 
+**Symptom:** starting several Oracle nodes in one command leaves one of them stopped.\
+`start.sh` prints `"status": 429` and `"Too many requests for the tenant"` for `instance_action`, then `did not reach running` after 90 s.
+
+**Cause:** Oracle rate-limits instance actions for the whole tenant, and `start.sh` sends one per node at once (inferred from the error).\
+Seen 2026-12-27 starting `oci-e3-ad2`, `oci-e5-ad1` and `oci-s3-ad1` together: the last was refused.
+
+**Do this:**
+
+- Start Oracle nodes one at a time, or a few seconds apart; an AWS node started in the same command was not affected.
+- Queue the job first, so a node that starts late still finds work.
+- A refused node stays cleanly `stopped` at Oracle; start it again alone. This was not tried on 2026-12-27, so whether an immediate retry succeeds is not confirmed.
+- A test that needs all its nodes up together should say so in its proposal, because a late or missing node changes what the run shows.
+
 ## Node lifecycle traps (from the operations history)
 
 Each of these has cost a powered-off node, a duplicate run or an idle bill at least once.
