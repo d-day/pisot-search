@@ -3,7 +3,8 @@
 
     python3 checks/check_survivors.py [--ledger FILE]
 
-Imports nothing from the pipeline that wrote the ledger. For every row it checks the
+Imports nothing from the pipeline that wrote the ledger, except evidence.py, the one rule for what a
+saved answer counts as. For every row it checks the
 degree and that the trace ceiling is positive. For every survivor it checks:
 
   * Q has t+1 integer coefficients and leading coefficient L;
@@ -11,7 +12,8 @@ degree and that the trace ceiling is positive. For every survivor it checks:
   * the saved lower bound LB does not exceed F0 (else it should have been filtered);
   * the LLL status fits the saved solutions: FOUND has some, EMPTY has none;
   * astra_walk, which only a row checked with another walk than the reference has, says which
-    walk ran, from which source, and counts its calls and fallbacks (docs/ASTRA_WALK_FAST.md).
+    walk ran, from which source, with which caps, and counts its calls and fallbacks; its method is
+    the row's, and it was not a test run (evidence.walk_problems, docs/ASTRA_WALK_FAST.md).
 
 The polynomial is not rebuilt coefficient by coefficient, as q_search.py does it, but
 compared at one integer x chosen above the root bound of the difference. Two integer
@@ -30,6 +32,8 @@ LLL step. Exit 1 on any failure.
 import argparse, glob, gzip, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitdiff import annotate
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'muse-resume', 'pipeline'))
+import evidence
 
 PATH = 'muse-resume/pipeline/q_search_results.jsonl'
 ARCHIVE = 'muse-resume/pipeline/ledger'
@@ -98,14 +102,11 @@ def check_row(r):
             bad('FOUND without a solution')
         elif status == 'EMPTY' and solutions:
             bad('EMPTY with a solution')
-        if 'astra_walk' in s:
-            w = s['astra_walk']
-            if not isinstance(w, dict) or w.get('engine') != 'fast' or not w.get('source') \
-                    or not all(type(w.get(k)) is int for k in ('calls', 'fallbacks')):
-                bad('astra_walk does not say which walk ran, its source, calls and fallbacks')
-            elif status == 'EMPTY' and w.get('unresolved'):
-                bad('EMPTY although the direct test of a polynomial is unresolved')
-        if status == 'EMPTY' and s.get('lll_method') == 'astra_unresolved':
+        for msg in evidence.walk_problems(s):
+            bad(msg)
+        if evidence.held(s) and 'astra_walk' not in s:
+            bad('the method astra_unresolved without the astra_walk record that explains it')
+        if status == 'EMPTY' and s.get('lll_method') == evidence.HELD_METHOD:
             bad('EMPTY with the method astra_unresolved, which means undecided')
         if status not in ('EMPTY', 'FOUND'):
             undecided += 1

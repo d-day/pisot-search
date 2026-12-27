@@ -14,10 +14,12 @@ Usage:
   python3 watch_status.py --s3-uri s3://<status-bucket>/status_aws.json --ntfy-topic <topic> --ntfy-alerts-only
 """
 import argparse
+from array import array
 import base64
 import glob
 import gzip
 import hashlib
+import evidence
 from reconcile import Exclusions
 from unmanaged_activity import Meter as UnmanagedMeter
 import json
@@ -325,7 +327,8 @@ _recert_cache = {}
 
 
 def recert_resolved(paths=None):
-    """{survivor key -> 'EMPTY'|'FOUND'} from recheck evidence files.
+    """{survivor key -> 'EMPTY'|'FOUND'|'UNRESOLVED'} from recheck evidence files, in any order: FOUND
+    wins, then an unresolved direct test, which stays undecided (evidence.py), then EMPTY.
     Keys match recertify.surv_key. Missing or torn files are skipped."""
     out = {}
     for path in (RECERT_PATHS if paths is None else paths):
@@ -343,20 +346,12 @@ def recert_resolved(paths=None):
                         r = json.loads(line)
                     except ValueError:
                         continue
-                    if r.get('method') == 'astra_unresolved' and r.get('key'):
-                        if found.get(r['key']) != 'FOUND':      # no EMPTY settles it (docs/ASTRA_WALK_FAST.md)
-                            found[r['key']] = 'UNRESOLVED'
-                    if r.get('status') == 'EMPTY' and found.get(r.get('key')) == 'UNRESOLVED':
-                        continue
-                    if r.get('status') in ('EMPTY', 'FOUND') and r.get('key'):
-                        if found.get(r['key']) != 'FOUND':
-                            found[r['key']] = r['status']
+                    d = evidence.decision(r)
+                    if r.get('key') and d != evidence.OPEN:
+                        found[r['key']] = evidence.combine([d, found.get(r['key'], evidence.OPEN)])
             cached = _recert_cache[path] = (sig, found)
         for k, v in cached[1].items():
-            if out.get(k) != 'FOUND' and not (v == 'EMPTY' and out.get(k) == 'UNRESOLVED'):
-                out[k] = v
-    if 'UNRESOLVED' in out.values():
-        out = {k: v for k, v in out.items() if v != 'UNRESOLVED'}
+            out[k] = evidence.combine([v, out.get(k, evidence.OPEN)])
     return out
 
 
@@ -375,8 +370,10 @@ def _compact_row(r):
     tick cost seconds. Kept per row: the cell key, Q_count, node count, the
     survivors' raw lll_status values in order (the certificate fingerprint
     hashes that list), and the survivor key of each one not EMPTY/FOUND (so
-    recheck evidence can settle it). `split.nodes_total` is kept for callers
-    that read it.
+    recheck evidence can settle it), and which of those are held by an
+    unresolved direct test. `qh` has a hash of every survivor's Q, so a FOUND
+    or unresolved recheck of an inline EMPTY is seen too. `split.nodes_total`
+    is kept for callers that read it.
     """
     surv = r.get('survivors') or []
     raw = [s.get('lll_status') for s in surv]
@@ -384,10 +381,19 @@ def _compact_row(r):
     und = []
     und_beta = []
     found = []
+    held = set()
+    qh = array('q')
     for i, s in enumerate(surv):
-        if raw[i] == 'FOUND':
+        d = evidence.decision(s)
+        try:
+            qh.append(hash(tuple(s['Q'])))
+        except (KeyError, TypeError):
+            qh.append(0)
+        if d == 'FOUND':
             found.append((i, s.get('beta')))
-        elif raw[i] != 'EMPTY':
+        elif d != 'EMPTY':
+            if d == 'UNRESOLVED':
+                held.add(i)
             try:
                 und.append((i, _surv_key(key, s.get('Q') or ())))
             except (TypeError, ValueError):
@@ -397,8 +403,8 @@ def _compact_row(r):
            'Q_count': r.get('Q_count'), 'n_surv': len(surv),
            'nodes': _row_nodes(r), 'raw': raw, 'und': und,
            'und_beta': und_beta, 'found': found, 'd': r.get('d'),
-           'n_empty': sum(1 for x in raw if x == 'EMPTY'),
-           'n_found': sum(1 for x in raw if x == 'FOUND')}
+           'n_empty': len(surv) - len(und) - len(found),
+           'n_found': len(found), 'held': held, 'qh': qh}
     sp = r.get('split')
     if isinstance(sp, dict) and 'nodes_total' in sp:
         out['split'] = {'nodes_total': sp['nodes_total']}
@@ -413,14 +419,34 @@ def _compact_row(r):
     return out
 
 
+def _strong_rechecks(resolved):
+    """{cell: {hash of Q: 'FOUND'|'UNRESOLVED'}} of the rechecks that outrank an inline EMPTY."""
+    out = {}
+    for k, v in resolved.items():
+        if v in ('FOUND', 'UNRESOLVED'):
+            case, t, delta, L, q = k.split('|')
+            out.setdefault((case, int(t), int(delta), int(L)), {})[hash(tuple(map(int, q.split(','))))] = v
+    return out
+
+
+def _overruled(cr, strong):
+    """[(i, 'FOUND'|'UNRESOLVED')]: the row's inline EMPTY survivors that a recheck contradicts."""
+    here = strong.get((cr['case'], cr['t'], cr['delta'], cr['L']))
+    if not here:
+        return []
+    other = {i for i, _ in cr['und']} | {i for i, _ in cr['found']}
+    return [(i, here[h]) for i, h in enumerate(cr['qh']) if h in here and i not in other]
+
+
 def _valid_cells(crows, resolved):
     """FOUND survivors (inline, or settled FOUND by recheck evidence) with
     their cell, degree and beta, in ledger and survivor order."""
-    out = []
+    out, strong = [], _strong_rechecks(resolved)
     for cr in crows:
         hits = list(cr['found'])
         hits += [(i, beta) for (i, k), beta in zip(cr['und'], cr['und_beta'])
                  if resolved.get(k) == 'FOUND']
+        hits += [(i, None) for i, v in _overruled(cr, strong) if v == 'FOUND']
         degree = cr['d'] or _degree_d(cr['case'], cr['t'], cr['delta'])
         for _, beta in sorted(hits, key=lambda h: h[0]):
             out.append({'case': cr['case'], 't': cr['t'],
@@ -431,8 +457,9 @@ def _valid_cells(crows, resolved):
 
 def _resolved_und(cr, resolved):
     """Final status of each not-EMPTY/FOUND survivor of a compact row."""
-    raw = cr['raw']
-    return tuple(resolved.get(k, str(raw[i] or 'MISSING')) for i, k in cr['und'])
+    raw, held = cr['raw'], cr['held']
+    return tuple('UNRESOLVED' if i in held and resolved.get(k) != 'FOUND'
+                 else resolved.get(k, str(raw[i] or 'MISSING')) for i, k in cr['und'])
 
 
 def _row_fingerprint(cr, fin):
@@ -454,6 +481,7 @@ def _row_fingerprint(cr, fin):
 def _certificate_from_compact(crows, done_keys, capped, resolved=None,
                               expected_for=None):
     resolved = resolved or {}
+    strong = _strong_rechecks(resolved)
     done_set = set(done_keys)
     by_t = {}
     for cr in crows:
@@ -469,8 +497,9 @@ def _certificate_from_compact(crows, done_keys, capped, resolved=None,
         for cr in by_t.get(t, ()):
             key = (cr['case'], t, cr['delta'], cr['L'])
             fin = _resolved_und(cr, resolved)
-            n_found = cr['n_found'] + sum(1 for x in fin if x == 'FOUND')
-            n_und = sum(1 for x in fin if x not in ('EMPTY', 'FOUND'))
+            over = _overruled(cr, strong)
+            n_found = cr['n_found'] + sum(1 for x in (*fin, *(v for _, v in over)) if x == 'FOUND')
+            n_und = sum(1 for x in (*fin, *(v for _, v in over)) if x not in ('EMPTY', 'FOUND'))
             if key not in expected:
                 # Extra rows beyond the certified universe do not block a
                 # certificate by existing; only unresolved/valid survivors
@@ -487,7 +516,8 @@ def _certificate_from_compact(crows, done_keys, capped, resolved=None,
                     'budget_exceeded': sum(1 for x in fin if x == 'BUDGET_EXCEEDED'),
                     'valid': n_found,
                     'rows': 1,
-                    'fingerprint': _row_fingerprint(cr, fin),
+                    'fingerprint': _row_fingerprint(cr, fin) if not over else hashlib.sha256(
+                        json.dumps([_row_fingerprint(cr, fin), over]).encode()).hexdigest()[:16],
                 }
             else:
                 rec['rows'] += 1
@@ -801,8 +831,9 @@ def collect_state():
     # degree-38 witness (A17 d1 L1) from an unexpected valid Pisot.
     valid_cells = _valid_cells(rows, resolved)
     tot_surv_done = sum(r['n_surv'] for r in rows)
-    dead_done = sum(r['n_empty'] for r in rows)
-    valid_done = sum(r['n_found'] for r in rows)
+    strong = _strong_rechecks(resolved)
+    dead_done = sum(r['n_empty'] - len(_overruled(r, strong)) for r in rows)
+    valid_done = len(valid_cells)
     pend_done = tot_surv_done - dead_done - valid_done
 
     # What this node is working on: the test run's cells if it is in one, else
@@ -1114,7 +1145,7 @@ def _test_run_state():
             'ended': ended,
             'rows': grid,
             'surv': sum(r['n_surv'] for r in rows) + work['surv'],
-            'dead': sum(r['n_empty'] for r in rows) + work['dead'],
+            'dead': sum(r['n_empty'] - len(_overruled(r, _strong_rechecks(resolved))) for r in rows) + work['dead'],
             'valid': len(_valid_cells(rows, resolved)) + work['valid'],
             'valid_cells': _valid_cells(rows, resolved),
         },

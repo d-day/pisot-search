@@ -23,6 +23,7 @@ import argparse, concurrent.futures, datetime, json, os, socket, sys, time
 BASE = os.path.dirname(os.path.abspath(__file__))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
+import evidence  # noqa: E402
 import walk_selection  # noqa: E402
 
 UNDECIDED = ('BUDGET_EXCEEDED', 'ERROR')
@@ -50,8 +51,18 @@ def surv_key(case, t, delta, L, Q):
     return f'{case}|{t}|{delta}|{L}|' + ','.join(str(int(c)) for c in Q)
 
 
+def _add(e, rec):
+    """Count one more record of a survivor in its entry of load_recert."""
+    d = evidence.combine([evidence.decision(rec), e['resolved'] or evidence.OPEN,
+                          evidence.UNRESOLVED if e.get('unresolved') else evidence.OPEN])
+    if d == evidence.UNRESOLVED:
+        e['unresolved'] = True
+    e['resolved'] = d if d in (evidence.EMPTY, evidence.FOUND) else None
+
+
 def load_recert(path):
-    """key -> {'resolved': status or None, 'max_budget': int}"""
+    """key -> {'resolved': status or None, 'max_budget': int}, whatever order the records are in
+    (evidence.py: FOUND, then an unresolved direct test, then EMPTY)."""
     out = {}
     if not os.path.exists(path):
         return out
@@ -63,12 +74,7 @@ def load_recert(path):
         except ValueError:
             continue  # torn last line
         e = out.setdefault(r['key'], {'resolved': None, 'max_budget': 0})
-        if r.get('method') == walk_selection.UNRESOLVED:
-            e['unresolved'] = True      # an EMPTY, earlier or later, does not clear it; FOUND does
-        if r['status'] in ('EMPTY', 'FOUND'):
-            e['resolved'] = r['status']
-        if e.get('unresolved') and e['resolved'] == 'EMPTY':
-            e['resolved'] = None
+        _add(e, r)
         if int(r.get('solver', 1)) >= SOLVER_VERSION:
             e['max_budget'] = max(e['max_budget'], int(r.get('max_nodes', 0)))
     return out
@@ -92,10 +98,10 @@ def undecided_survivors(results_path, task=None, unresolved=None):
             continue
         for s in r.get('survivors') or []:
             st = s.get('lll_status')
-            if st not in UNDECIDED:
+            if st not in UNDECIDED and evidence.decision(s) != evidence.UNRESOLVED:
                 continue
             k = surv_key(*key, s['Q'])
-            if unresolved is not None and s.get('lll_method') == walk_selection.UNRESOLVED:
+            if unresolved is not None and evidence.decision(s) == evidence.UNRESOLVED:
                 unresolved.add(k)
             if k in seen:
                 continue
@@ -177,10 +183,7 @@ def main(argv=None):
     survs = undecided_survivors(a.results, task, unresolved_keys)
     recert = load_recert(out_path)
     for k in unresolved_keys:
-        e = recert.setdefault(k, {'resolved': None, 'max_budget': 0})
-        e['unresolved'] = True
-        if e['resolved'] == 'EMPTY':
-            e['resolved'] = None
+        _add(recert.setdefault(k, {'resolved': None, 'max_budget': 0}), {'method': walk_selection.UNRESOLVED})
     unresolved, found, by_task = summarize(survs, recert)
     print(f'undecided inline: {len(survs)}  still unresolved: {unresolved}  '
           f'FOUND: {found}', flush=True)
@@ -223,10 +226,7 @@ def main(argv=None):
                 out.write(json.dumps(rec) + '\n'); out.flush()
                 e = recert.setdefault(k, {'resolved': None, 'max_budget': 0})
                 e['max_budget'] = max(e['max_budget'], budget)
-                if res.get('method') == walk_selection.UNRESOLVED:
-                    e['unresolved'] = True
-                if res['status'] in ('EMPTY', 'FOUND'):
-                    e['resolved'] = res['status']
+                _add(e, res)
                 if res['status'] == 'FOUND':
                     msg = f'VALID PISOT {case}{t} d{delta} L{L} Q={Q} {res["pisot_solutions"]}'
                     print(msg, flush=True)
