@@ -598,7 +598,7 @@ def format_fleet(rows):
         return (f'no cluster files (*.env) found in {W.clusters_dir()}\n'
                 'The real ones live in the WSL ops clone ~/pisot-ops-main/cluster/ops/clusters. '
                 'Run this from WSL, or set PISOT_CLUSTERS_DIR (or put the path in ~/.config/pisot/clusters_dir).')
-    out = ['node             prov   status             cores  cpu%   $/hr   budget rem     disk free   wake   job']
+    out = ['node             prov   status             cores  cpu%   $/hr   spent of budget disk free   wake   job']
     for r in rows:
         status = r.get('availability') or r['state']
         if status == 'PARKED' and r.get('hold'):
@@ -606,13 +606,17 @@ def format_fleet(rows):
         cores = str(r['workers']) if r['workers'] is not None else '-'
         cpu = f"{r['cpu_pct']:.0f}%" if isinstance(r.get('cpu_pct'), (int, float)) else '-'
         rate = f"${r['hourly_usd']:.2f}" if r['hourly_usd'] else '$0.00'
-        rem = f"${r['remaining_usd']:.2f}/{r['budget_usd']:.0f}" if r['remaining_usd'] is not None else (
-            f"${r['spent_usd']:.2f} used" if r.get('source') in ('orchestrator', 'status_fleet') and r.get('spent_usd') is not None else '-')
+        # SPENT first, then the budget it is measured against. This column once printed what was LEFT
+        # ("$89.54/90"), which reads as $89.54 spent on an Oracle node that had spent $0.46.
+        if r['budget_usd'] > 0 and r.get('spent_usd') is not None:
+            rem = f"${r['spent_usd']:.2f} of ${r['budget_usd']:.0f}"
+        else:
+            rem = (f"${r['spent_usd']:.2f} used" if r.get('source') in ('orchestrator', 'status_fleet') and r.get('spent_usd') is not None else '-')
         disk = (f"{r['disk_free_gb']:g}/{r['disk_total_gb']:g}G"
                 if r['disk_free_gb'] is not None and r['disk_total_gb'] is not None else '-')
         out.append(
             f"{r['node']:<16} {r['provider']:<6} {status:<18} {cores:<6} {cpu:<6} {rate:<6} "
-            f"{rem:<14} {disk:<11} {r['wake']:<6} {r['job'] or '-'}"
+            f"{rem:<15} {disk:<11} {r['wake']:<6} {r['job'] or '-'}"
         )
     # The cloud calling a node running proves only that the machine is on. A node that takes jobs reports
     # to the job list every few minutes, so a long silence means the guest is off or its agent is stuck.
