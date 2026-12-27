@@ -51,6 +51,7 @@ REPORT_SEC = 300
 PROGRESS_SEC = 60           # a report for new progress alone, at most this often
 COPY_SEC = 600              # how long one copy of a run folder may take ...
 COPY_STOP_SEC = 25          # ... and once the node itself was asked to stop
+SNAPSHOT_COPY_SEC = 120     # a snapshot of a running job's folder (snapshot_min) gives up after this long
 # Not copied with a run folder: code, builds and checkpoints are large and are not results.
 # The bundle is a job's private input: never copied out again.
 NOT_COPIED = ('code/*', 'bin/*', 'ckpt/*', 'pylib/*', 'bundle/*', 'bundle.tgz*', 'out/*', '*.tmp')
@@ -142,10 +143,11 @@ DEFAULT_POLL_SEC = 5.0
 
 class Loop:
     def __init__(self, store, node, env, data, src, poll=DEFAULT_POLL_SEC, tick=1.0, crash_wait=30.0,
-                 update_sec=600.0, copy_stop_sec=COPY_STOP_SEC, clock=time.monotonic):
+                 update_sec=600.0, copy_stop_sec=COPY_STOP_SEC, clock=time.monotonic, snapshot_unit_sec=60.0):
         self.store, self.node, self.env, self.data, self.src = store, node, env, data, src
         self.poll, self.tick, self.crash_wait = poll, min(tick, poll), crash_wait
         self.update_sec, self.copy_stop_sec, self.clock = update_sec, copy_stop_sec, clock
+        self.snapshot_unit_sec = snapshot_unit_sec     # a snapshot_min of 1 is this many seconds (tests shorten it)
         self.child = None           # the running run.sh
         self.job = None             # its job; None while idle
         self.asked = False          # did this loop tell the child to stop?
@@ -187,6 +189,9 @@ class Loop:
         except (OSError, ValueError, AttributeError, TypeError, KeyError):
             self.spent = {}         # job id -> {"started_ts", "usd"}, jobs with a budget only
         self.not_copied = set()     # jobs whose run folder could not be copied to S3
+        self.snapshot_at = {}       # job id -> clock time of its last snapshot (or of its start)
+        self.snapshots = {}         # job id -> [copies made, copies that failed] while it ran (for the report)
+        self.code = None            # short commit of the code this process runs, read once
         self.uncopied_path = os.path.join(data, 'jobs_uncopied.json')
         try:
             with open(self.uncopied_path) as f:
@@ -565,14 +570,17 @@ class Loop:
         except OSError as e:
             log(f'could not write {os.path.basename(final)}: {e}')
 
-    def copy_results(self, job):
+    def copy_results(self, job, snapshot=False):
         """Copy the job's run folder to S3, so its report can be read with this machine off.
-        A copy that fails is reported (`job.py list`) and never holds up the job."""
+        A copy that fails is reported (`job.py list`) and never holds up the job.
+        snapshot: a copy while the job still runs (its snapshot_min). It gives up sooner, and a failure or a
+        success leaves the end-of-job bookkeeping (not_copied, uncopied) alone."""
         src = self.run_dir(job)
         if job['proof'] or not J.copies_results(job):
             return
         if not os.path.isdir(src):
-            self.mark_uncopied(job['id'], False)         # nothing here to copy
+            if not snapshot:
+                self.mark_uncopied(job['id'], False)     # nothing here to copy
             return
         self.write_log_excerpt(job, src)
         self.write_settings(src)
@@ -582,6 +590,7 @@ class Loop:
         for pattern in NOT_COPIED:
             cmd += ['--exclude', pattern]
         why, begun, asked_at = '', time.monotonic(), None
+        limit = min(COPY_SEC, SNAPSHOT_COPY_SEC) if snapshot else COPY_SEC
         try:
             with open(os.path.join(self.data, 'jobs_copy.log'), 'a') as err:
                 p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=err, stderr=err)
@@ -589,7 +598,7 @@ class Loop:
                 now = time.monotonic()
                 if self.stop is not None and asked_at is None:
                     asked_at = now
-                if now - begun > COPY_SEC or (asked_at is not None and now - asked_at > self.copy_stop_sec):
+                if now - begun > limit or (asked_at is not None and now - asked_at > self.copy_stop_sec):
                     p.kill()
                     p.wait()
                     why = 'it took too long'
@@ -599,7 +608,12 @@ class Loop:
                 why = f'aws ended with status {p.returncode} (see jobs_copy.log)'
         except OSError as e:
             why = str(e)
-        if why:
+        if snapshot:
+            made = self.snapshots.setdefault(jid, [0, 0])
+            made[1 if why else 0] += 1
+            log(f'{jid}: snapshot {sum(made)} of the run folder ' + (
+                f'not copied to S3: {why}' if why else f'copied to {dest} in {time.monotonic() - begun:.0f} s'))
+        elif why:
             self.not_copied.add(jid)
             log(f'{jid}: the run folder was not copied to S3: {why}; it is in {src} on this node')
         else:
@@ -635,6 +649,22 @@ class Loop:
             self.late_tried.add(jid)
             log(f'{jid}: its run folder was left on this node; copying it now')
             self.copy_results(job)
+
+    def snapshot(self):
+        """While a job with snapshot_min runs, copy its run folder to S3 that often, so `job.py results` shows
+        partial output of a long test. The first copy comes one interval after the job starts. Not while the
+        node is draining or leaving the job."""
+        job = self.job
+        if job is None or self.child is None or self.asked or self.stop is not None:
+            return
+        every = job.get('snapshot_min', 0) * self.snapshot_unit_sec
+        if not every or job['proof'] or not J.copies_results(job):
+            return
+        now, last = self.clock(), self.snapshot_at.setdefault(job['id'], self.clock())
+        if now - last < every:
+            return
+        self.snapshot_at[job['id']] = now
+        self.copy_results(job, snapshot=True)
 
     # ---- children --------------------------------------------------------
     def start(self, job):
@@ -856,6 +886,11 @@ class Loop:
             what['ran_jobs'] = list(self.ran_jobs)
         if self.job and not self.job['proof']:
             what['progress'] = run_progress(self.run_dir(self.job))
+            if self.job.get('snapshot_min'):
+                what['snapshots'] = list(self.snapshots.get(self.job['id'], [0, 0]))   # [copied, failed]
+        if self.code is None:
+            self.code = self.head()[:12] or '?'
+        what['code'] = self.code        # for `job.py list`: which commit this node runs
         what.update(self.disk_fields())
         # A change in the disk numbers alone waits for the next regular report, new progress for a
         # minute; anything else goes at once.
@@ -908,6 +943,7 @@ class Loop:
                     self.asked = True
                     self.send(signal.SIGUSR1)    # patient: running searches save their place
         self.report()
+        self.snapshot()
         rc = self.wait(self.poll)
         return None if rc is None else self.ended(rc)
 
@@ -939,7 +975,8 @@ def main():
     loop = Loop(store, node, env, data, src, poll=float(env.get('PISOT_JOBS_POLL_SEC') or DEFAULT_POLL_SEC),
                 crash_wait=float(env.get('PISOT_JOBS_CRASH_WAIT_SEC') or 30),
                 update_sec=float(env.get('PISOT_JOBS_UPDATE_SEC') or 600),
-                copy_stop_sec=float(env.get('PISOT_JOBS_COPY_STOP_SEC') or COPY_STOP_SEC))
+                copy_stop_sec=float(env.get('PISOT_JOBS_COPY_STOP_SEC') or COPY_STOP_SEC),
+                snapshot_unit_sec=float(env.get('PISOT_JOBS_SNAPSHOT_UNIT_SEC') or 60))
     out = loop.run()
     if out == 'restart':
         log('new code: starting again')
