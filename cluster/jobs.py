@@ -81,9 +81,10 @@ SETTINGS = {
     # The piece queue (muse-resume/pipeline/piece_worker.py, cluster/piece_queue_dynamo.py). The worker
     # refuses it outside a shared test run and checks the ranges before anything starts.
     'PISOT_TEST_PIECE_QUEUE': ('dynamo|0', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': ('[6-9][0-9]|[1-9][0-9]{2,3}', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': ('[0-9]{1,6}', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': ('[0-9]{1,3}(\\.[0-9]{1,3})?', 'search'),
+    # The ranges piece_worker.settings() accepts: a worker refuses anything else, an hour into a job.
+    'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': ('(6[0-9]|[7-9][0-9]|[1-9][0-9]{2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': ('([0-9]{1,5}|[12][0-9]{5}|3[0-4][0-9]{4}|350000)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': ('(([0-9]|[1-9][0-9]|[1-5][0-9]{2})(\\.[0-9]{1,3})?|600)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),

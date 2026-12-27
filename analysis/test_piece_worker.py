@@ -966,8 +966,18 @@ class PiecesFile(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         path = os.path.join(tmp, 'pieces.json')
         t, clock = FakeTable(), Clock()
-        res = run(t, clock, Plan(), tmp, s3q=FakeS3Q(), workers=2, progress_path=path)
+        from piece_queue_dynamo import DynamoPieceQueue
+        seen = []
+        real = DynamoPieceQueue.cell_counts
+
+        def spy(self_, cell, fresh=False, cached=False):
+            seen.append(cached)
+            return real(self_, cell, fresh=fresh, cached=cached)
+        with mock.patch.object(DynamoPieceQueue, 'cell_counts', spy), \
+                mock.patch.object(pw, 'PIECES_PROGRESS_SEC', 0.0):
+            res = run(t, clock, Plan(), tmp, s3q=FakeS3Q(), workers=2, progress_path=path)
         self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertTrue(seen and all(seen), 'pieces.json must count from the cached view, not read the table')
         with open(path) as f:
             doc = json.load(f)
         self.assertEqual(set(doc), {'ts', 'node', 'cells', 'cells_done', 'fleet', 'in_flight',

@@ -1120,15 +1120,17 @@ def run_piece_queue(
         """pieces.json, read by the status feed: how many pieces of the cells this node knows about
         are open, leased or done, from the local view (no extra table reads), and what the fleet
         looks like.  A status file is never worth stopping the search for."""
-        if not progress_path or (not force and mono() < progress_at[0]):
-            return
+        if not progress_path or stop_requested or (not force and mono() < progress_at[0]):
+            return              # nothing while draining: a drain's last seconds are not for status
         progress_at[0] = mono() + PIECES_PROGRESS_SEC
         try:
             cells = {}
             for k in seeded:
                 c = label(k)
                 if c not in assembled_done and c not in blocked:
-                    cells[c] = pq.cell_counts(c)
+                    counts = pq.cell_counts(c, cached=True)     # what this node last saw: no table read
+                    if counts is not None:
+                        cells[c] = counts
             demand = keeper.demand
             doc = {'ts': int(time.time()), 'node': pq.owner.split('/')[0], 'cells': cells,
                    'cells_done': len(assembled_done),
