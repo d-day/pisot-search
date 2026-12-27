@@ -262,11 +262,17 @@ It is temporary: remove it or switch it off once the cause is found.
 * **On by default:** so nobody has to type an address.\
   `Off` switches it off and the page remembers that on this device.\
   `?debug=0` does the same, and `?debug` switches it back on.
-* **Scroll lines:** each says `touching`, `after touch` (momentum) or `UNPROMPTED` (nothing touched the page for 3 s).\
-  The pill counts the `UNPROMPTED` ones.
+* **Scroll lines:** one per run of scrolling, with its events, its biggest step per frame and the redraws and slow frames inside it.\
+  Each says `touching`, `after touch` (momentum) or `UNPROMPTED` (nothing touched the page for 3 s).\
+  The pill counts the `UNPROMPTED` ones, and the `JERK` ones.
+* **Jerk lines:** a frame whose movement suddenly changed (a reversal, or three times the step before) while nothing touched the page.\
+  It shows the last steps and how long ago the page last redrew.\
+  The page's ends are left out, because the iPad's rubber band moves there on its own.
+* **Jank and render lines:** `JANK` is a frame over 60 ms during a scroll, and `RENDER` is a redraw of the page that took 30 ms or more.\
+  The log wraps the page's `render()` to time it.
 * **Block lines:** a section changed height, by how much, and whether it lies `above`, `across` or `below` the top of the screen.\
   Safari does not keep your place when a block above the screen changes height.
-* **Page lines:** hidden, shown, frozen, restored, script errors, window and visual-viewport changes, and `STALL` when timers stop for seconds.
+* **Page lines:** hidden, shown, frozen, restored, script errors, window and visual-viewport size changes, and `STALL` when timers stop for seconds.
 * **Reloads:** each start of the page is a `LOAD #n` line with how it was reached (`reload`, `navigate`, `back_forward`).\
   The log is kept in `localStorage`, so a reload or a tab restored after memory pressure shows up in it.
 * **Reads and sends nothing:** it does no `fetch`, opens no socket and sends nothing off the device.\
@@ -353,7 +359,7 @@ The explorer has no header tab; the heat-map box links to it.
 * **Redraw hold:** `python3 analysis/test_dashboard_hold.py` (also run by `make test-scripts`).\
   It plays the first visit, a return from the background, a poll in flight mid-visit and a hung poll through the page's own timing code.
 * **Layout-jump log:** `python3 analysis/test_dashboard_debug.py` (also run by `make test-scripts`).\
-  It runs the real script against a fake window and checks the labels, the block placement, the reload, the cap and the Off switch.
+  It runs the real script against a fake window and checks the runs, the jerk rules, the jank and render timing, the block placement, the reload, the cap and the Off switch.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
