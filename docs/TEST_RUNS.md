@@ -527,6 +527,9 @@ A run over survivors only ever answers EMPTY, so it cannot show that a walk keep
   The degree-38 row has no expected answer: its walk stops at the cap, so it is only compared.
 * **Time:** the degree-38 row's long walk takes about a quarter of an hour with `verify.py`.\
   `--set PISOT_TEST_LATE_CAP=30000` keeps a long walk in the comparison and cuts that to about 2 minutes.
+* **Checked by:** `compare_walk_runs.py` fails when a line contradicts its expected answer on either side.\
+  A control that should be FOUND but is not, or a known-EMPTY row that is FOUND, stops the comparison.\
+  A known-EMPTY row that stays undecided does not.
 * **Alarms:** the dashboard shows its "reported a valid Pisot" banner for this run, and phone alerts say "test run: valid Pisot".\
   Both are expected here.
 * **Rebuild:** `make_walk_controls.py` in that folder makes the file, and `--check` says whether it still matches.
