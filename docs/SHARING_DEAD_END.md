@@ -9,7 +9,9 @@ Nothing here counts toward the proof.
 
 ## Why it did not help
 
-A row ends when its slowest cell ends, and the slow part of a cell is not the part sharing can split.
+A row ends when its slowest cell ends.\
+The slow part of a cell is not the part sharing can split.
+
 The search itself (`enum_q`) is cheap to split.
 The tail is the Python survivor check that runs after it, and that check is mostly the short Astra walk (`analysis/astra/verify.py`), which no piece split reaches.
 
@@ -32,11 +34,12 @@ Each item below was built, run on real nodes, and found not to shorten wall time
 ## What was measured
 
 This section gives the wall times of the real runs, so the claim above can be checked.
-All runs below got answers matching the committed ledger.
+All runs below got answers matching the committed ledger, and each cost cents.
 Raw results are in WSL under `~/pisot-test-runs/<job>/<node>`.
-Each run cost cents.
 
 ### Piece queue on `B12.1.4`, 1 to 4 nodes
+
+This is the clean scaling series: same cell, same setting, more nodes.
 
 | Job | Nodes | Wall |
 |---|---|---|
@@ -50,6 +53,8 @@ Each run cost cents.
 - **Tail.** Each run ended 17 to 106 s after its last piece attempt, which looks like serial assembly (inferred).
 
 ### Other runs
+
+These runs vary one thing at a time: late join, counters, earlier splitting, claim window.
 
 | Job | Setup | Wall |
 |---|---|---|
@@ -68,6 +73,8 @@ Each run cost cents.
 - **`pq-steal-1`.** Both nodes claimed pieces, and search nodes added up to 455,450,356 against 455,446,357 in the Dec 22 whole-cell run.
 
 ### Where the time is
+
+These measurements say where the survivor-check time goes.
 
 - **Easy survivors.** The walk is 99.3% of checker time: 280 core-s of walk against 6 of LLL on 2,472 survivors, about 50,000 core-s for all 504,607 (scaled, so rough).
 - **Inside the walk.** `det` is 34% and `Fraction` arithmetic called from `check` is 45% (`profile-walk-2`, PR #488, profiler inflates times about 1.4x).
@@ -107,8 +114,9 @@ This points at the levers the measurements leave.
 ## Rule for agents
 
 This stops the same proposal being made again.
-Do not propose more nodes, a smaller claim window, an earlier split or a new work-sharing layer to shorten a row.
-Propose it only if a profile shows a cell tail that is `enum_q`, not the survivor check.
+
+Do not propose more nodes, a smaller claim window, an earlier split or a new sharing layer to shorten a row.
+Propose one only if a profile shows a cell tail that is `enum_q`, not the survivor check.
 Any run of this code still needs a proposal first ([TEST_RUNS.md](TEST_RUNS.md)).
 
 ## Reproduce
