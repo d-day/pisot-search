@@ -248,8 +248,174 @@ class ExecutingCode(Base):
         self.assertNotIn('pending_tasks', r.stdout)
 
 
+SOURCE = {'verify.py': '3526faee1f1d', 'verify_fast.py': 'f3d723c90b1c'}
+
+
+class Provenance(Base):
+    """fast: every survivor's row says which walk ran, whatever settled it."""
+
+    def test_inline_rows_carry_it_at_both_call_sites(self):
+        self.select('fast')
+        for rows in (q_search.filter_lines(*CELL, LINES)[0], self.run_case()):
+            self.assertEqual(len(rows), 3)
+            for row in rows:
+                w = row['astra_walk']
+                self.assertEqual(set(row), OLD_KEYS | {'astra_walk'})
+                self.assertEqual((w['engine'], w['source'], w['fallbacks']), ('fast', SOURCE, 0))
+                self.assertEqual(w['method'], row['lll_method'])
+                self.assertEqual(w['caps'], {'walk': 2000, 'late': 0, 'lll': 1000000})
+                self.assertEqual(w['calls'], 1)
+                self.assertNotIn('errors', w)
+
+    def test_recheck_evidence_carries_it_for_every_method(self):
+        self.select('fast')
+        cap5 = mock.patch.object(recertify, 'ASTRA_CAP_A', 5)
+        for cell, q, nodes, late, ctx, method, calls in (
+                (CELL, ROWS[0], 7, 0, contextlib.nullcontext(), 'astra_exact', 1),
+                (('A', 12, 1, 2), Q_CAND, 1, 0, contextlib.nullcontext(), 'astra_candidates', 1),
+                (('A', 12, 1, 2), Q_CAND, 1, 2000, cap5, 'astra_candidates', 2),
+                (('A', 12, 1, 2), Q_CAND, 1, 0, cap5, 'lll', 1)):
+            with self.subTest(method, calls=calls), ctx:
+                r = recertify._work((*cell, q, nodes, 2, late))
+                w = r['astra_walk']
+                self.assertEqual((r['method'], w['method'], w['engine'], w['calls'], w['fallbacks'], w['source']),
+                                 (method, method, 'fast', calls, 0, SOURCE))
+                self.assertEqual((w['caps']['late'], w['caps']['lll']), (late, nodes))
+
+    def test_a_fallback_is_counted_for_its_survivor_only(self):
+        import verify_fast
+        self.select('fast')
+
+        def give_up(*a):
+            raise verify_fast._Fallback
+        self.ws.current()                       # checked before the walk is made to fall back
+        with mock.patch.object(verify_fast, '_walk', give_up):
+            r = recertify._work((*CELL, ROWS[0], 7, 2, 0))
+        self.assertEqual((r['status'], r['astra_walk']['fallbacks'], r['astra_walk']['calls']), ('EMPTY', 1, 1))
+        self.assertEqual(recertify._work((*CELL, ROWS[1], 7, 2, 0))['astra_walk']['fallbacks'], 0)
+
+    def test_exceptions_are_kept(self):
+        import verify_fast
+        self.select('fast')
+        self.ws.current()
+
+        def boom(*a, **kw):
+            raise ArithmeticError('moment denominator')
+        with mock.patch.object(verify_fast, '_walk', boom):
+            row = q_search.filter_lines(*CELL, LINES[:1])[0][0]
+        self.assertEqual((row['lll_status'], row['lll_method']), ('EMPTY', 'lll'))      # LLL searched the whole box
+        self.assertEqual(row['astra_walk']['errors'], [{'cap': 2000, 'error': 'ArithmeticError: moment denominator'}])
+        with mock.patch.object(verify_fast, '_walk', boom), \
+                mock.patch.object(pisot_solver, '_lll_certify', boom):
+            row = q_search.filter_lines(*CELL, LINES[:1])[0][0]
+            r = recertify._work((*CELL, ROWS[0], 7, 2, 0))
+        for x, status, error in ((row, row['lll_status'], row['astra_walk']['error']), (r, r['status'], r['error'])):
+            self.assertEqual((status, x['astra_walk']['calls'], len(x['astra_walk']['errors'])), ('ERROR', 1, 1))
+            self.assertIn('moment denominator', error)
+
+    def test_it_survives_the_checkpoint_the_sidecar_and_the_ledger(self):
+        import ledger_archive
+        self.select('fast')
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with mock.patch.object(q_search, 'CKPT_DIR', d), mock.patch.object(q_search, 'FILTER_SAVE_SEC', 0.0):
+            path, ident = os.path.join(d, 'p.jsonl'), q_search._check_settings(2)
+            rows = q_search.filter_lines_resumable(*CELL, LINES, path, ident)[0]
+            again, _, done, start = q_search.filter_lines_resumable(*CELL, LINES, path, ident)
+            self.assertEqual((again, done, start), (rows, True, 3))
+            state = q_search.load_or_init_split(*CELL)
+            q_search._append_survivors(state, rows)
+            record = q_search.split_result(state)
+        self.assertEqual(record['survivors'], rows)
+        self.assertTrue(all(s['astra_walk']['engine'] == 'fast' for s in record['survivors']))
+        from checks import check_survivors
+        self.assertEqual(check_survivors.check_row(json.loads(json.dumps(record))), ([], 0, 0))
+        p = os.path.join(d, 'B_9_d1_L3.json.gz')
+        with open(p, 'wb') as f:
+            f.write(ledger_archive.encode(record))
+        self.assertEqual(ledger_archive.read_record(p)['survivors'], rows)
+
+    def test_recheck_file_keeps_it(self):
+        self.select('fast')
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        res = os.path.join(d, 'r.jsonl')
+        with open(res, 'w') as f:
+            f.write(json.dumps({'case': 'A', 't': 12, 'delta': 1, 'L': 2, 'survivors': [
+                {'Q': Q_CAND, 'lll_status': 'BUDGET_EXCEEDED'}]}) + '\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(recertify.main(['--results', res, '--procs', '1', '--budgets', '1', '--no-nice']), 0)
+        with open(os.path.join(d, 'recert_results.jsonl')) as f:
+            r = json.loads(f.read())
+        self.assertEqual((r['status'], r['astra_walk']['engine'], r['astra_walk']['source']), ('EMPTY', 'fast', SOURCE))
+
+
+class Fingerprint(Base):
+    def test_python_is_the_old_formula_and_fast_adds_the_walk(self):
+        """The dict and code id below are written out from q_search.py as it was before the setting (af383e7)."""
+        import hashlib
+        h = hashlib.sha256()
+        for name in ('enum_q', 'q_search.py', 'pisot_solver.py'):
+            h.update(name.encode() + b'\0')
+            try:
+                with open(os.path.join(PIPE, name), 'rb') as f:
+                    h.update(f.read())
+            except OSError:
+                h.update(b'missing')
+        old = {'code': h.hexdigest()[:16], 'trace_k': 2, 'research': '', 'inline_lll': True, 'lll_nodes': 1000000}
+        self.assertEqual(json.dumps(q_search._check_settings(2)), json.dumps(old))
+        self.select('python')
+        self.assertEqual(json.dumps(q_search._check_settings(2)), json.dumps(old))
+        self.select('fast')
+        new = q_search._check_settings(2)
+        walk = new.pop('astra_walk')
+        self.assertEqual(new, old)
+        self.assertEqual((walk['engine'], walk['cap'], walk['verify.py'][:12], walk['verify_fast.py'][:12]),
+                         ('fast', 2000, *SOURCE.values()))
+
+    def test_progress_of_the_other_walk_is_not_resumed(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, 'p.jsonl')
+
+        def resumed_from():
+            return q_search.filter_lines_resumable(*CELL, LINES, path, q_search._check_settings(2))[3]
+        self.assertEqual((resumed_from(), resumed_from()), (0, 3))
+        self.select('fast')
+        self.assertEqual((resumed_from(), resumed_from()), (0, 3))
+        self.select('python')
+        self.assertEqual(resumed_from(), 0)
+
+    def test_run_cases_checkpoint_names_the_walk(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        saved = []
+
+        def run():
+            with mock.patch.object(q_search, '_get_Q_lines', lambda *a, **kw: (LINES, '', False)), \
+                    mock.patch.object(q_search, 'CKPT_DIR', d), \
+                    mock.patch.object(q_search, '_atomic_write', lambda p, text: saved.append((p, text))):
+                return q_search.run_case(*CELL, batch=2)['resumed_from']
+        self.assertEqual(run(), 0)
+        python = json.loads(saved[-1][1])
+        self.assertEqual(set(python), {'case', 't', 'delta', 'L', 'Q_count', 'next_index', 'survivors', 'stats'})
+        self.select('fast')
+        with open(saved[-1][0], 'w') as f:
+            f.write(saved[-1][1])
+        self.assertEqual(run(), 0)              # not continued: it was made with the other walk
+        self.assertEqual(json.loads(saved[-1][1])['walk']['engine'], 'fast')
+        with open(saved[-1][0], 'w') as f:
+            f.write(saved[-1][1])
+        self.assertEqual(run(), 2)
+
+
 class DefaultUnchanged(Base):
     """python, chosen or by default: the rows have the keys they always had."""
+
+    def test_the_solver_leaves_the_record_alone(self):
+        record = {}
+        pisot_solver.certify_Q_simplex('A', 1, Q_CAND, walk_engine='python', walk_record=record)
+        self.assertEqual(record, {})
 
     def rows(self):
         self.forget()

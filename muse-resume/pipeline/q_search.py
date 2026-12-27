@@ -326,12 +326,13 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
                     walk = walk_selection.current()   # outside the try: never an ERROR row
+                    record, failed = walk_selection.new_record(walk), None
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
                             case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
-                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk)
+                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk, record)
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.
@@ -342,8 +343,10 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
                             rec['pisot_solutions'] = lres['pisot_solutions']
                         if lres.get('search_complete') is False:
                             rec['lll_search_complete'] = False   # the list above may be short
-                    except Exception:
+                    except Exception as e:
                         rec['lll_status'] = 'ERROR'
+                        failed = e
+                    walk_selection.store(rec, record, failed)
                     t_lll += clock() - c2
                 survivors.append(rec)
         if after_line is not None:
@@ -394,7 +397,7 @@ def _check_settings(trace_k):
     """Everything besides the Q lines that decides a survivor check's result."""
     return {'code': _code_id(), 'trace_k': trace_k, 'research': research_settings(),
             'inline_lll': os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
-            'lll_nodes': INLINE_LLL_NODES}
+            'lll_nodes': INLINE_LLL_NODES, **walk_selection.fingerprint()}
 
 
 def _stop_requested():
@@ -601,10 +604,11 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
     stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
     start = 0
     ckpt = _ckpt_path(case, t, delta, L) if checkpoint else None
+    walk_id = walk_selection.fingerprint()      # {} for the reference walk
     if checkpoint and os.path.exists(ckpt):
         try:
             state = json.load(open(ckpt))
-            if state.get('Q_count') == len(lines):
+            if state.get('Q_count') == len(lines) and state.get('walk') == walk_id.get('astra_walk'):
                 start = state['next_index']
                 survivors = state['survivors']
                 stats = state['stats']
@@ -628,12 +632,13 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
                     walk = walk_selection.current()   # outside the try: never an ERROR row
+                    record, failed = walk_selection.new_record(walk), None
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
                             case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
-                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk)
+                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk, record)
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.
@@ -644,14 +649,17 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                             rec['pisot_solutions'] = lres['pisot_solutions']
                         if lres.get('search_complete') is False:
                             rec['lll_search_complete'] = False   # the list above may be short
-                    except Exception:
+                    except Exception as e:
                         rec['lll_status'] = 'ERROR'
+                        failed = e
+                    walk_selection.store(rec, record, failed)
                 survivors.append(rec)
         if checkpoint and (idx + 1) % batch == 0 and idx + 1 < len(lines):
             _atomic_write(ckpt, json.dumps(
                 {'case': case, 't': t, 'delta': delta, 'L': L,
                  'Q_count': len(lines), 'next_index': idx + 1,
-                 'survivors': survivors, 'stats': stats}))
+                 'survivors': survivors, 'stats': stats,
+                 **({'walk': walk_id['astra_walk']} if walk_id else {})}))
     if checkpoint and os.path.exists(ckpt):
         os.remove(ckpt)
     return {'case': case, 't': t, 'delta': delta, 'L': L, 'd': d,

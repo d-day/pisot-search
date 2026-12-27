@@ -101,23 +101,26 @@ def _work(args):
     case, t, delta, L, Q, max_nodes, trace_k, late_cap = args
     import pisot_solver
     walk = walk_selection.current()    # outside the try: never an ERROR record
+    record = walk_selection.new_record(walk)
     t0 = time.time()
     try:
         res = pisot_solver.certify_Q_simplex(
             case, delta, Q, trace_k=trace_k, max_nodes=max_nodes,
             astra_cap=ASTRA_CAP_A if case == 'A' else ASTRA_CAP_B, astra_late_cap=late_cap,
-            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk))
-        return {'status': res['status'], 'method': res.get('method'),
-                'astra_prefixes': res.get('astra_prefixes'),
-                'lll_nodes_spent': res.get('lll_nodes_spent'),
-                'bb_nodes': res.get('bb_nodes'), 'lll_box': res.get('lll_box'),
-                'leaves_checked': res.get('leaves_checked'),
-                'search_complete': res.get('search_complete'),
-                'pisot_solutions': res.get('pisot_solutions') or [],
-                'elapsed': round(time.time() - t0, 3)}
+            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk, record))
+        out = {'status': res['status'], 'method': res.get('method'),
+               'astra_prefixes': res.get('astra_prefixes'),
+               'lll_nodes_spent': res.get('lll_nodes_spent'),
+               'bb_nodes': res.get('bb_nodes'), 'lll_box': res.get('lll_box'),
+               'leaves_checked': res.get('leaves_checked'),
+               'search_complete': res.get('search_complete'),
+               'pisot_solutions': res.get('pisot_solutions') or [],
+               'elapsed': round(time.time() - t0, 3)}
     except Exception as e:  # keep going; the survivor stays undecided
-        return {'status': 'ERROR', 'error': repr(e)[:300],
-                'elapsed': round(time.time() - t0, 3)}
+        out = {'status': 'ERROR', 'error': repr(e)[:300],
+               'elapsed': round(time.time() - t0, 3)}
+    walk_selection.store(out, record)       # nothing in python mode
+    return out
 
 
 def summarize(survs, recert):

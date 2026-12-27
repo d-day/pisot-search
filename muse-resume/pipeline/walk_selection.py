@@ -140,12 +140,39 @@ def start():
     return engine
 
 
-def solver_kwargs(certify, engine):
+def new_record(engine):
+    """The provenance a survivor's row will carry, or None for the reference walk, whose rows stay as they
+    always were. certify_Q_simplex fills in the rest. Blob ids are cut to 12 digits: 500,000 rows carry them."""
+    if engine == 'python':
+        return None
+    return {'engine': engine, 'source': {n: b[:12] for n, b in (_identity or {}).items()}}
+
+
+def store(row, record, error=None):
+    """Put the provenance in a survivor's ledger row or recheck record; nothing in python mode."""
+    if record is not None:
+        if error is not None:
+            record['error'] = repr(error)[:300]
+        row['astra_walk'] = record
+
+
+def fingerprint():
+    """What the fast walk adds to the fingerprint of a resumable check; {} in python mode, so its
+    fingerprint is the one it always was. This file decides which walk runs, so it counts too."""
+    engine = current()
+    if engine == 'python':
+        return {}
+    import pisot_solver
+    return {'astra_walk': {'engine': engine, 'cap': pisot_solver.ASTRA_CAP, **_identity,
+                           'walk_selection.py': file_ids(os.path.abspath(__file__))[0]}}
+
+
+def solver_kwargs(certify, engine, record=None):
     """The walk arguments for pisot_solver.certify_Q_simplex. A test run may swap in a verifier from
     before the argument existed (PISOT_TEST_VERIFIER); it has only the reference walk, so nothing is passed."""
     known = inspect.signature(certify).parameters
     if 'walk_engine' in known or any(p.kind is p.VAR_KEYWORD for p in known.values()):
-        return {'walk_engine': engine}
+        return {'walk_engine': engine, **({} if record is None else {'walk_record': record})}
     if engine != 'python':
         raise WalkSelectionError(f'{ENV}={engine}, but this verifier has no walk_engine')
     return {}

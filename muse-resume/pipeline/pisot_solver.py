@@ -237,7 +237,8 @@ def walk_check(engine):
 
 def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None,
                       astra_cap=None, astra_late_cap=None, first_hit=False,
-                      bb_engine='python', bb_threads=1, walk_engine='python', walk_trace=None):
+                      bb_engine='python', bb_threads=1, walk_engine='python', walk_trace=None,
+                      walk_record=None):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
 
     When Astra's exact residue-moment verifier (analysis/astra/verify.py) is available and
@@ -275,6 +276,10 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     of what it returned (analysis/astra/walk_trace.py). Only test runs set it
     (PISOT_TEST_WALK_TRACE), to compare two walk engines.
 
+    walk_record (default None): a dict that gets the provenance of a walk that is not the
+    reference, for the survivor's ledger row (docs/ASTRA_WALK_FAST.md, "Provenance"). It is
+    filled as the check goes, so it is complete up to an exception. Left alone in python mode.
+
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
@@ -297,13 +302,21 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     if use_astra is None:
         use_astra = (os.environ.get('STAGE1_ASTRA', '1') != '0')
     walk = walk_check(walk_engine)
+    rec = None                  # provenance: only for a walk that is not the reference
+    if walk is not None:
+        rec = {} if walk_record is None else walk_record
+        used = use_astra and _astra_verify is not None
+        rec.update(engine=walk_engine, method=None, calls=0, fallbacks=0,
+                   caps={'walk': (ASTRA_CAP if astra_cap is None else astra_cap) if used else 0,
+                         'late': astra_late_cap or 0, 'lll': max_nodes})
+    more = {} if rec is None else {'rec': rec}
     if use_astra and _astra_verify is not None:
         if astra_cap is None:
             astra_cap = ASTRA_CAP
         early, walk_cut = _astra_attempt(case, delta, Qc, trace_k, astra_cap, dps, A_asc, d, t0,
-                                         walk=walk, trace=walk_trace)
+                                         walk=walk, trace=walk_trace, **more)
         if early is not None:
-            return early
+            return _with_provenance(early, rec)
     else:
         walk_cut = False
 
@@ -313,25 +326,37 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
             and astra_late_cap > astra_cap):
         # LLL gave up and the first walk was cut short: let the walk run longer.
         late, _ = _astra_attempt(case, delta, Qc, trace_k, astra_late_cap, dps, A_asc, d, t0,
-                                 walk=walk, trace=walk_trace)
+                                 walk=walk, trace=walk_trace, **more)
         if late is not None:
             late['lll_nodes_spent'] = res['bb_nodes']
-            return late
+            return _with_provenance(late, rec)
         res['elapsed'] = time.time() - t0
+    return _with_provenance(res, rec)
+
+
+def _with_provenance(res, rec):
+    """Note in rec which method gave the answer. rec is None in python mode: res as it is."""
+    if rec is not None:
+        rec['method'] = res.get('method') or 'lll'      # LLL's early answers name no method
     return res
 
 
-def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None, trace=None):
+def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None, trace=None, rec=None):
     """Astra's walk up to cap prefixes, then a direct test of whatever it leaves.
     Returns (result dict or None, walk_cut). None means not settled here;
     walk_cut says the walk stopped at the cap, so a higher cap could still help.
     walk: the walk function (walk_check); None is verify.check.
-    trace: None, or a list that gets one record of this walk call (walk_trace.py)."""
+    trace: None, or a list that gets one record of this walk call (walk_trace.py).
+    rec: None in python mode, else the provenance dict of certify_Q_simplex."""
     L = Qc[0]
     check = _astra_verify.check if walk is None else walk
     if trace is not None:
         import walk_trace   # next to verify.py; outside the try, so a missing module is not swallowed
         check = walk_trace.traced(check, trace, cap)
+    if rec is not None:
+        import verify_fast
+        rec['calls'] += 1
+        fallbacks = verify_fast.STATS['fallbacks']
     try:
         info = {}
         unres, a_nodes, _ = check(case, delta, Qc, k=trace_k, info=info, max_prefixes=cap)
@@ -353,8 +378,13 @@ def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None, 
             'leaves_checked': len(cands), 'pisot_solutions': sols,
             'simplex_points': 0, 'elapsed': time.time() - t0,
         }, False
-    except Exception:
+    except Exception as e:
+        if rec is not None:
+            rec.setdefault('errors', []).append({'cap': cap, 'error': f'{type(e).__name__}: {e}'[:300]})
         return None, False  # fall through cleanly to exact LLL
+    finally:
+        if rec is not None:
+            rec['fallbacks'] += verify_fast.STATS['fallbacks'] - fallbacks
 
 
 def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, first_hit=False,

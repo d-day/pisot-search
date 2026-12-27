@@ -230,6 +230,13 @@ class Survivors(unittest.TestCase):
         self.assertIn('ceiling', check_survivors.check_row(dict(self.row(1), L=2))[0][0])
         self.assertTrue(check_survivors.check_row([])[0] and check_survivors.check_row({})[0])
 
+    def test_the_provenance_of_another_walk_must_be_complete(self):
+        good = {'engine': 'fast', 'source': {'verify.py': '3526faee1f1d'}, 'calls': 1, 'fallbacks': 0}
+        self.assertEqual(self.problems(self.row(astra_walk=good)), [])
+        for bad in (None, {}, dict(good, engine='python'), dict(good, source={}), dict(good, fallbacks=None),
+                    {k: v for k, v in good.items() if k != 'calls'}):
+            self.assertIn('astra_walk', self.problems(self.row(astra_walk=bad))[0])
+
     def test_repeats_are_notes_unless_they_disagree(self):
         r = self.row(statuses=('EMPTY', 'EMPTY', 'BUDGET_EXCEEDED', None))
         _, repeats, undecided = check_survivors.check_row(r)

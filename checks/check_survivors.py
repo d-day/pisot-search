@@ -9,7 +9,9 @@ degree and that the trace ceiling is positive. For every survivor it checks:
   * Q has t+1 integer coefficients and leading coefficient L;
   * the saved A_coeffs_asc is exactly A(z) = z^t Q((z+1)^2/z) (z+1)^delta;
   * the saved lower bound LB does not exceed F0 (else it should have been filtered);
-  * the LLL status fits the saved solutions: FOUND has some, EMPTY has none.
+  * the LLL status fits the saved solutions: FOUND has some, EMPTY has none;
+  * astra_walk, which only a row checked with another walk than the reference has, says which
+    walk ran, from which source, and counts its calls and fallbacks (docs/ASTRA_WALK_FAST.md).
 
 The polynomial is not rebuilt coefficient by coefficient, as q_search.py does it, but
 compared at one integer x chosen above the root bound of the difference. Two integer
@@ -96,6 +98,11 @@ def check_row(r):
             bad('FOUND without a solution')
         elif status == 'EMPTY' and solutions:
             bad('EMPTY with a solution')
+        if 'astra_walk' in s:
+            w = s['astra_walk']
+            if not isinstance(w, dict) or w.get('engine') != 'fast' or not w.get('source') \
+                    or not all(type(w.get(k)) is int for k in ('calls', 'fallbacks')):
+                bad('astra_walk does not say which walk ran, its source, calls and fallbacks')
         if status not in ('EMPTY', 'FOUND'):
             undecided += 1
         key = tuple(Q)
