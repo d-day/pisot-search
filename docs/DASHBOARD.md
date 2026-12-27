@@ -323,3 +323,4 @@ The explorer has no header tab; the heat-map box links to it.
 * **ORCH list:** `python3 analysis/test_dashboard_orchnode.py` (also run by `make test-scripts`).
 * **Spend label:** `python3 analysis/test_dashboard_spent.py`.
 * **Disk figure:** `python3 analysis/test_dashboard_orchdisk.py`; the watcher side is in `analysis/test_watch_speed.py`.
+* **Powering off:** `python3 analysis/test_dashboard_poweringoff.py`. A node's last upload before it powers itself off carries `powering_off`; the Nodes list then reads `powering off` instead of the cloud's slower `running`.

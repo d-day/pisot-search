@@ -31,6 +31,7 @@ do_update() {
     drain_node patient
     node_ssh "$SYSTEMCTL start pisot-node" || die "$CLUSTER: restart failed"
   fi
+  notify node_action action=restart by="$(ops_by)" detail="update to the latest code"
   wait_service 900 || die "$CLUSTER: service pisot-node is not active (check: journalctl -u pisot-node)"
   say "$CLUSTER: working. $(show_update_line)"
 }

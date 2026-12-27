@@ -1,62 +1,91 @@
 # Running the certificate search on fleet nodes
 
-Status: working notes from the runs of 2026-12-22 and 23. These jobs are **not** fleet jobs: they do not
-use the queue, the worker or the dashboard. They run as the admin user in `~/t14run` on a node,
-next to the node's own service, and touch nothing under `/opt/pisot`.
+Status: working notes from the runs of 2026-12-22 and 23, plus the way to run each step as a job today.
+
+Those runs were done by hand: scripts logged in to a node over SSH and ran as the admin user in `~/t14run`, next to the node's own service.\
+That left nothing on the dashboard but `unmanaged activity`, with no words saying what was running.
+
+**The scripts are gone.**\
+Run each step as a program job (see "One run, start to finish"), so the run has a box with a plain-English description.
 
 ## What is here
 
+The old scripts (`node_do.sh`, `q.sh`, `setup_node.sh`, `make_bundle.sh`, `fin.sh`, `fin2.sh`, `close.sh`) are removed, and git history has them.\
+The table says what is left.
+
 | file | purpose |
 |---|---|
-| `node_do.sh` | state / start / stay / upload / run / fetch for one node, through the ops library |
-| `make_bundle.sh` | packs checker, generators and data files as `bundle.tgz` |
-| `setup_node.sh` | first script on a node: private numpy/scipy, folders, stay-up marker |
-| `fin.sh` | on the node, for one t: retry passes, claims, exact re-check |
-| `fin2.sh` | on the node, for one t and a list of L: level 2, its claims, exact re-check |
-| `close.sh` | on the node, for one t: the time-boxed ending. Stops the search, turns unfinished jobs into per-A_1 retries, runs them for a fixed number of minutes, removes cut-off files, writes claims, runs the exact re-check |
-| `small.sh` | on the node: prints tables, claims and logs (no certificates) as one compressed JSON; `gen/summarise.py` unpacks it and `gen/heatmap.py` draws the picture |
-| `finish_node.sh` | from WSL, the ending for one node: small bundle, archive on the node, verified copy, and only then the stay-up marker is removed |
-| `archive.sh`, `getfile.sh`, `unstay.sh` | the three steps of `finish_node.sh`: pack result folders with zstd, copy one file with resume and sha256, remove the marker |
+| `../gen/summarise.py` | reads each node's results (a folder from `job.py results`) and writes `summary.json`; `gen/heatmap.py` draws the picture |
 | `PORT_BRIEF.md` | hand-over brief for a Rust port of the checker and then the search |
-| `q.sh`, `put.sh` | lighter variants of `node_do.sh`: run a script / copy the code over plain ssh with a cached address |
-| `jobs.md` | the command for each step |
-| `../gen/engine.py` | the one place that picks the search engine (`T14CUTS_ENGINE`, Rust by default, Python when asked); `fin.sh`, `fin2.sh`, `close.sh` and `redo_errors.py` ask it; stops if the engine cannot be used, never falls back |
+| `jobs.md` | the command of each program, to run as a job |
+| `../gen/engine.py` | the one place that picks the search engine (`T14CUTS_ENGINE`, Rust by default, Python when asked); `redo_errors.py` asks it and the commands in `jobs.md` go through it; stops if the engine cannot be used, never falls back |
 
 ## One run, start to finish
 
-```bash
-# from WSL, in this folder
-./make_bundle.sh ../data/root_t14_windows.json ../data/units1.json
-./node_do.sh gcs-cent1 start
-./node_do.sh gcs-cent1 up setup_node.sh
-# write a script with the job (see jobs.md), then:
-./node_do.sh gcs-cent1 cmd my_job.sh
-# ... later
-./node_do.sh gcs-cent1 fetch '~/t14run/t14cuts2/out/root/claims_t14.jsonl' ../certs/
+A program job runs a program from a commit on one node and copies its output to S3.\
+Every step of the old route (all of its scripts are removed) has a job form, and the run gets a box on the dashboard with its description.
+
+`docs/JOBS.md` ("Program jobs") says how they work, and the programs are in `rust/certsearch/`.
+
+| Old step | As a job |
+|---|---|
+| `make_bundle.sh`, `put.sh` | the commit of the run |
+| `setup_node.sh` | `--pip` |
+| `node_do.sh ... start` | `--wake auto` |
+| root search, retries | `suite.py --suites sweep` |
+| `fin.sh` for t=14 | `suite.py --suites fin` |
+| `fin.sh`, `fin2.sh`, other t | a sweep, then `claims.py` |
+| exact re-check | `--recheck` on the sweep |
+| `getfile.sh`, `fetch` | `job.py results` |
+| `stay`, `unstay` | not needed |
+
+- **Which section:** the sweep is "The sweep run", the t=14 fin run is "The fin run" and the claims step is "The claims step after a sweep", all in `rust/certsearch/README.md`.
+- **`close.sh`:** it has no exact copy.\
+  A sweep takes a time limit (`--limit-min`) and can be cut into small A_1 ranges, which is what the time-boxed ending was written for.
+- **The node stays on while the job runs,** then for the 5-minute grace, and powers itself off.\
+  So there is no stay-up marker to set or remove.
+
 ```
+git push origin HEAD:runs/t15-root        # the code and the shard file; never merged
+python3 cluster/ops/job.py start t15-root --code runs/t15-root --workdir rust/certsearch \
+    --program "suite.py {out} --workers {workers} --suites sweep --shard data/SHARD_FILE.json --recheck" \
+    --pip numpy==VERSION scipy==VERSION --wake auto \
+    --what "..." --learn "..." --series "..."   # plain English, see docs/JOBS.md
+python3 cluster/ops/job.py wait t15-root        # progress, then the results and the report
+```
+
+The `--pip` versions are placeholders: pin the ones the nodes use.\
+Add `--node NODE` only when the files the run needs are on that machine.\
+`--wake auto` lets the system pick the node and power one on if none is up, which costs money, so it is a go or defer.
 
 ## Ending a run
 
-```bash
-# from WSL, in this folder: fetch tables and logs, archive the certificates, copy, verify, release
-./finish_node.sh gcs-cent1 gcs_t14_root ~/pisot-archives/t14cuts2-DATE ../fetched out/root
-~/pisot-ops-main/cluster/ops/stop.sh gcs-cent1 --yes      # drains, powers off, parks; start.sh brings it back
-python ../gen/summarise.py ../fetched ../certs            # then gen/report.py and gen/heatmap.py
+The job ends when the program does.\
+Its output is uploaded at the end, and the node powers itself off after the grace.\
+There is nothing to run on the node, and nothing to release.
+
+```
+python3 cluster/ops/job.py results t15-root     # copy what the node has sent so far
 ```
 
-`finish_node.sh` removes the stay-up marker only after the copied archive has the same sha256 as
-the one on the node. It does not stop the node. A held node (`PISOT_HOLD=1`) did **not** power
-off by itself after the marker was removed (aws-east2 was still up 18 minutes later), so stop it
-with `stop.sh`. The certificates also stay on the node's disk under `~/t14run/t14cuts2/out/`.
+- **The pictures:** `python gen/summarise.py FOLDER certs`, where `FOLDER` has one folder per node, each copied by `job.py results`.\
+  Then `gen/report.py` and `gen/heatmap.py` read `certs/summary.json`.\
+  `summarise.py` reads the tables, claims and logs in `out/root*` (or `root*`) and `logs/`, and never the certificates.
+- **Old certificates stay where they are.**\
+  The ones from 2026-12-22 and 23 are on those nodes under `~/t14run/t14cuts2/out/`, and in WSL as archives (section 4 of the `analysis/root_coordinate_cuts` README).\
+  A job runs as the user `pisot` and cannot read a home folder, so it cannot reach them there.
 
 ## Things that bit me
+
+These are lessons from the by-hand runs, kept as history.\
+Some are about SSH, stay-up markers and the old scripts, and no longer apply to a job.\
+The ones about long tails, cut-off files, crashes and re-checks still do.
 
 - **Idle power-off.** A held node with no fleet work powers itself off after
   `PISOT_IDLE_GRACE_MIN` (5 minutes by default), whatever else is running on it.
   aws-east1 went down this way 10 minutes into a leaf run. The documented switch is
   `touch /var/lib/pisot/data/stay_up` (`cluster/node/README.md`, "Running out of work");
-  `setup_node.sh` sets it and `node_do.sh <cluster> unstay` removes it. **Remove it when done,
-  or the node stays on and keeps billing.**
+  the old `setup_node.sh` set it and `node_do.sh <cluster> unstay` removed it. A job needs no marker.
 - **`start.sh` unparks.** Starting a node removes its parked marker, so the watchdog may start it
   again after a preemption. Stop it with `stop.sh` at the end to park it again.
 - **Hold.** A node with `PISOT_HOLD=0` in `/etc/pisot/node.env` resumes production work when it
@@ -69,14 +98,14 @@ with `stop.sh`. The certificates also stay on the node's disk under `~/t14run/t1
   `nohup setsid CMD > LOG 2>&1 < /dev/null &`. Without `< /dev/null`, or with the job behind
   `A || B &`, the ssh call does not return until the job ends.
 - **The laptop.** `gcloud` and `aws` under WSL are slow Python programs and every transfer fills
-  the WSL page cache (it held 6.6 GB of 16 GB). `q.sh` and `put.sh` use plain ssh with the address
+  the WSL page cache (it held 6.6 GB of 16 GB). The old `q.sh` used plain ssh with the address
   cached in a file; after a large fetch run
   `wsl -d Ubuntu -u root -- sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"`.
 - **Long tails.** `drive2.py` ends with a few very long jobs (cells with real survivors). The
-  retry passes, the claims and the re-check do not need them: run `fin.sh` on what is finished
+  retry passes, the claims and the re-check do not need them: run the fin suite on what is finished
   and again at the end; everything is resumable from its `*.res.json` files.
 - **Long tails, second lesson.** One root job covers a whole A_1 window in one process, so a
-  window with a few hard A_1 holds a core for hours while the other cores idle. `close.sh` is
+  window with a few hard A_1 holds a core for hours while the other cores idle. The old `close.sh` was
   the fix that worked: stop the search, let `gen/split_unfinished.py` mark the unfinished jobs,
   and `fallback.py` retries each A_1 of those windows on its own across all cores. It runs a
   quick sweep first (two polynomial sets, 1,500 nodes; 2,915 retries took about 3 minutes on 30
@@ -104,13 +133,12 @@ with `stop.sh`. The certificates also stay on the node's disk under `~/t14run/t1
   certificate step does not.
 - **Long ssh sessions get reset.** Two waits of more than 20 minutes on one connection ended
   with "Connection reset by peer", and one archive copy was cut off at 175 of 385 MB. Poll with
-  short calls, and copy with `getfile.sh`, which resumes and compares sha256.
+  short calls, and copy with `job.py results` (the old `getfile.sh` resumed and compared sha256).
 - **Look before stopping a shared node.** On 2026-12-23 I stopped gcs-cent1 after my last run
   while another session's Rust checker (`certcheck`, started by `~/t14port/run_final.sh`) was
   23 minutes into a run on the same node. I had to start the node again and start that run
-  again. `unstay.sh` now prints the busiest processes; read that list before `stop.sh`. A
-  Google node also comes back with a new address: refresh the cache with
-  `q.sh <cluster> <script> refresh`, or every helper keeps calling the old one.
+  again. `unstay.sh` (removed since) printed the busiest processes; now `job.py status` shows what each node is running, so read it before `stop.sh`. A
+  Google node also comes back with a new address; the removed `q.sh` cached it in `ops/.addr_<cluster>`.
 - **Two retry files for one class.** A pushed retry and a later retry can both exist for the
   same (mask, A_1, class), one of them without success. `collect_l2.py` and `drive_l2.py` now
   take one success as enough; an earlier version counted such a class as alive (it could only

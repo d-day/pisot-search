@@ -54,7 +54,15 @@ class RunAbout(unittest.TestCase):
             self.assertIn('jargon', R.refusal(path, 'r', {R.ENV: R.encode(
                 dict(GOOD, learn=GOOD['learn'] + ' It counts survivors.'))}))
             self.assertIsNone(R.refusal(path, 'r', {R.ENV: R.encode(GOOD)}))
-            self.assertIsNone(R.refusal(path, 'r', {'PISOT_TEST_KIND': 'post-fast'}))
+            # The node's own power-on self-test, in the shape run.sh starts it (cluster/node/run.sh).
+            self.assertIsNone(R.refusal(path, 'post-fast-n1-1735000000', {'PISOT_TEST_KIND': 'post-fast'}))
+            # Anything else that only calls itself that is a run like any other.
+            for run_id, env in (('r', {'PISOT_TEST_KIND': 'post-fast'}),
+                                ('post-x', {'PISOT_TEST_KIND': 'post-x', 'PISOT_JOB_ID': 'j'}),
+                                ('post-x', {'PISOT_TEST_KIND': 'post-x', 'PISOT_TEST_PROGRAM': '["a.py"]'}),
+                                ('post-x', {'PISOT_TEST_KIND': 'post-x', 'PISOT_TEST_FOREIGN': 'x.service'}),
+                                ('post-x', {'PISOT_TEST_KIND': 'verification'})):
+                self.assertIn('plain-English', R.refusal(path, run_id, env), (run_id, env))
             with open(path, 'w') as f:
                 json.dump({'run_id': 'r'}, f)
             self.assertIsNone(R.refusal(path, 'r', {}))      # began before the rule: goes on

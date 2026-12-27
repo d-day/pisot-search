@@ -30,7 +30,14 @@ import job as cli  # noqa: E402
 import job_loop  # noqa: E402
 import jobs as J  # noqa: E402
 
+# Same reason as in cluster/ops/test_wake.py: no real phone notice from a test.
+os.environ['OPS_NOTIFY'] = '0'
+
 URI = 's3://bucket/queue/jobs'
+# What a node needs before it reads a test job as one it may run (J.require_description).
+ABOUT = {'what': 'A test of the job list itself: it reads back a job that is described.',
+         'learn': 'Whether the list still gives back a job when its description is there.',
+         'series': 'This test stands alone, as part of the unit tests.'}
 PROOF_Q = 's3://bucket/queue/t12-13'
 
 
@@ -107,6 +114,25 @@ class Format(unittest.TestCase):
         env = J.job_env(left_over, 'n1', URI, J.check(job(enum_q={'ENUM_Q_CUBE_PAIR': '1'})))
         self.assertEqual((env['PISOT_MODE'], env['PISOT_TEST_QUEUE'], env['ENUM_Q_CUBE_PAIR']),
                          ('speculative', 's3://bucket/queue/test-runs/a', '1'))
+
+    def test_a_bundle_is_named_by_its_hash_and_only_a_program_job_has_one(self):
+        sha = 'ab' * 32
+        prog = dict(program=['run.sh', '{bundle}'], code='main', shared=False, t_min=None, t_max=None)
+        good = J.check(job(bundle=sha, **prog))
+        env = J.job_env({}, 'n1', URI, dict(good, id='a'))
+        self.assertEqual((env['PISOT_TEST_BUNDLE'], env['PISOT_TEST_BUNDLE_SHA']),
+                         (f's3://bucket/queue/test-runs/a/in/{sha}.tgz', sha))
+        plain = dict(prog, program=['run.sh', 'x'])
+        self.assertNotIn('PISOT_TEST_BUNDLE', J.job_env({}, 'n1', URI, dict(J.check(job(**plain)), id='a')))
+        self.assertNotIn('bundle', J.stored(J.check(job(**plain))))     # older nodes read it as before
+        with self.assertRaises(J.BadJob):
+            J.check(job(**prog))                # {bundle} with no bundle
+        self.assertEqual(J.stored(good)['bundle'], sha)
+        for bad in ('x', 'AB' * 32, 'ab' * 31, 'ab' * 33, 7, ['ab' * 32]):
+            with self.subTest(bad), self.assertRaises(J.BadJob):
+                J.check(job(bundle=bad, **prog))
+        with self.assertRaises(J.BadJob):
+            J.check(job(bundle=sha))            # a search has no private input
 
     def test_a_program_job(self):
         prog = dict(program=['gen/drive.py', '{out}/root', '{workers}'], code='runs/roots-1', shared=False,
@@ -246,7 +272,8 @@ class Format(unittest.TestCase):
             def nodes(self):
                 return {}
         wlj = J.check(job(id='sweep-1', program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
-                          t_min=None, t_max=None, items='items.jsonl', lease_s=600, state='stopped', started_ts=1))
+                          t_min=None, t_max=None, items='items.jsonl', lease_s=600, state='stopped', started_ts=1,
+                          about=ABOUT))
         st = Store(wlj)
         with contextlib.redirect_stdout(io.StringIO()):
             cli.start(st, cli.parser().parse_args(['start', 'sweep-1', '--retry']), 9100)
@@ -259,6 +286,127 @@ class Format(unittest.TestCase):
         prog = J.stored(J.check(job(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)))
         self.assertEqual((prog['program'], prog['code']), (['x.py'], 'main'))
         self.assertNotIn('pip', prog)
+
+    @unittest.skipUnless(os.name == 'posix', 'needs symlinks and chmod')
+    def test_a_bundle_is_checked_and_unpacked_safely(self):
+        import errno
+        import fnmatch
+        import hashlib
+        import io
+        import tarfile
+        import program_job
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, ignore_errors=True)
+
+        def make(name, members):
+            path = os.path.join(t, name)
+            with tarfile.open(path, 'w:gz') as tar:
+                for kind, member, data in members:
+                    ti = tarfile.TarInfo(member)
+                    if kind == 'file':
+                        ti.size, ti.mode = len(data), 0o4755       # a set-id bit, which must not survive
+                        tar.addfile(ti, io.BytesIO(data))
+                    elif kind == 'dir':
+                        ti.type, ti.mode = tarfile.DIRTYPE, 0o755
+                        tar.addfile(ti)
+                    elif kind == 'link':
+                        ti.type, ti.linkname = tarfile.SYMTYPE, data
+                        tar.addfile(ti)
+                    elif kind == 'sparse':          # the old GNU kind, whose declared size can be false
+                        ti.type, ti.size = tarfile.GNUTYPE_SPARSE, data
+                        tar.addfile(ti)
+            with open(path, 'rb') as f:
+                return path, hashlib.sha256(f.read()).hexdigest()
+
+        def put(path, sha):
+            """The archive where a job's node would find it, named by its hash; returns the address."""
+            uri = os.path.join(t, 'store', sha, 'in', f'{sha}.tgz')
+            os.makedirs(os.path.dirname(uri), exist_ok=True)
+            shutil.copy(path, uri)
+            return uri
+
+        def fresh(name):
+            d = os.path.join(t, name)
+            os.makedirs(d)
+            return d
+
+        # A plain bundle is unpacked once per hash; the copy command is only run the first time.
+        path, sha = make('ok.tgz', [('dir', 'proj', None), ('file', 'proj/a.txt', b'hello')])
+        calls = os.path.join(t, 'calls')
+        aws = os.path.join(t, 'aws')
+        with open(aws, 'w') as f:
+            f.write(f'#!/bin/sh\necho "$@" >> "{calls}"\ncp "$3" "$4"\n')
+        os.chmod(aws, 0o755)
+        run = fresh('run')
+        uri = put(path, sha)
+        # The half of an earlier download that was killed is not left lying about.
+        stale = os.path.join(run, 'bundle.tgz.0900006B')
+        with open(stale, 'w') as f:
+            f.write('partial')
+        dest = program_job.fetch_bundle(aws, uri, sha, run)
+        self.assertEqual(dest, os.path.join(run, 'bundle'))
+        with open(os.path.join(dest, 'proj', 'a.txt')) as f:
+            self.assertEqual(f.read(), 'hello')
+        self.assertFalse(os.stat(os.path.join(dest, 'proj', 'a.txt')).st_mode & 0o6000)
+        self.assertEqual([n for n in os.listdir(run) if n.startswith('bundle.tgz')], [])
+        # Started again with the same hash: nothing is fetched, and what a build left in the folder stays.
+        built = os.path.join(dest, 'proj', 'built.olean')
+        with open(built, 'w') as f:
+            f.write('product')
+        program_job.fetch_bundle(aws, uri, sha, run)
+        self.assertTrue(os.path.exists(built))
+        with open(calls) as f:
+            self.assertEqual(len(f.read().splitlines()), 1)
+        # What a node sends out with a run folder never includes the bundle or a half-fetched one.
+        for name in ('bundle/proj/a.txt', 'bundle.tgz', 'bundle.tgz.0900006B'):
+            self.assertTrue(any(fnmatch.fnmatch(name, pat) for pat in job_loop.NOT_COPIED), name)
+
+        # Refused, because trying again would change nothing: the bytes are not the ones named
+        # (at an address that is right for the hash, so it is the contents that are checked) ...
+        other, _ = make('other.tgz', [('file', 'x', b'different bytes')])
+        wrong = put(other, 'cd' * 32)
+        with self.assertRaisesRegex(program_job.Refused, 'does not match its SHA-256'):
+            program_job.fetch_bundle(aws, wrong, 'cd' * 32, fresh('run-wrong'))
+        # ... or the address is not this hash's.
+        with self.assertRaisesRegex(program_job.Refused, 'address'):
+            program_job.fetch_bundle(aws, uri, 'cd' * 32, fresh('run-addr'))
+        # ... or the archive could write outside its folder, or is not made of plain files and folders.
+        escape = os.path.join(t, 'evil-abs')
+        for name, members, where in (('up', [('file', '../evil', b'x')], 'run-up/evil'),
+                                     ('abs', [('file', escape, b'x')], 'evil-abs'),
+                                     ('link', [('link', 'proj', '/etc')], 'run-link/bundle/proj'),
+                                     ('sparse', [('sparse', 'big', 0)], 'run-sparse/bundle/big')):
+            bad_path, bad_sha = make(name + '.tgz', members)
+            bad_run = fresh('run-' + name)
+            with self.subTest(name), self.assertRaises(program_job.Refused):
+                program_job.fetch_bundle(aws, put(bad_path, bad_sha), bad_sha, bad_run)
+            self.assertFalse(os.path.lexists(os.path.join(t, where)), where)
+            # The check does not rest on tarfile's own filter, which older Pythons do not have.
+            with tarfile.open(bad_path) as tf, self.assertRaises(program_job.Refused):
+                program_job.scan_bundle(tf)
+            self.assertEqual([n for n in os.listdir(bad_run) if n.startswith('bundle.tgz')], [])
+        # The limits stop it early, before it is all read or written.
+        big_path, big_sha = make('many.tgz', [('file', f'f{i}', b'12345') for i in range(5)])
+        for limit, value in (('MAX_BUNDLE_FILES', 3), ('MAX_UNPACKED_BYTES', 12)):
+            with self.subTest(limit), mock.patch.object(program_job, limit, value), \
+                    self.assertRaisesRegex(program_job.Refused, 'too big'):
+                program_job.fetch_bundle(aws, put(big_path, big_sha), big_sha, fresh('run-' + limit))
+        # A fault of this machine is not the bundle's fault: tried again, and nothing is marked done.
+        full = fresh('run-full')
+        with mock.patch.object(tarfile.TarFile, 'extractall', side_effect=OSError(errno.ENOSPC, 'No space left')), \
+                self.assertRaises(program_job.Failed):
+            program_job.fetch_bundle(aws, uri, sha, full)
+        self.assertFalse(os.path.exists(os.path.join(full, 'bundle', '.pisot_bundle')))
+        self.assertEqual(program_job.fetch_bundle(aws, uri, sha, full), os.path.join(full, 'bundle'))
+        # A copy that fails is not a reason to give up either.
+        with self.assertRaises(program_job.Failed):
+            program_job.fetch_bundle('false', uri, sha, fresh('run-nocopy'))
+        # `job.py start` applies the same rules, so a bundle the node would refuse never becomes a job.
+        with self.assertRaises(J.BadJob):
+            cli.bundle_sha(make('link2.tgz', [('link', 'proj', '/etc')])[0])
+        with self.assertRaises(J.BadJob):
+            cli.bundle_sha(os.path.join(t, 'calls'))                # not a tar.gz at all
+        self.assertEqual(cli.bundle_sha(path), sha)
 
     @unittest.skipUnless(os.name == 'posix', 'needs a shell script as python')
     def test_packages_are_installed_once_and_must_be_pinned(self):
@@ -665,7 +813,10 @@ class Nodes(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(src, "new_file")))   # never during a job
         self.write("end.a", "0")
         self.until("n1 b started")
-        self.assertTrue(os.path.exists(os.path.join(src, "new_file")))
+        with open(os.path.join(self.t, "log.n1"), errors="replace") as f:
+            node_log = f.read()
+        self.assertTrue(os.path.exists(os.path.join(src, "new_file")),
+                        "b started without the new code; the node said:\n" + node_log[-3000:])
         with open(os.path.join(self.t, "log.n1")) as f:
             self.assertEqual(f.read().count("new code: starting again"), 1)
         self.assertIsNone(n.poll())                      # the same process: systemd sees no restart
@@ -779,6 +930,42 @@ class Nodes(unittest.TestCase):
         self.assertEqual((info['sha'], info['starts'], info['last_rc']), (sha, 2, 0))
         with open(os.path.join(top, 'program.log')) as f:
             self.assertIn('--- start 2', f.read())
+
+    def test_a_program_job_gets_its_private_bundle_and_never_copies_it_out(self):
+        import hashlib
+        import tarfile
+        sha = self.commit_program()
+        tgz = os.path.join(self.t, 'kit.tar.gz')
+        with open(os.path.join(self.t, 'secret.txt'), 'w') as f:
+            f.write('private kit\n')
+        with tarfile.open(tgz, 'w:gz') as tar:
+            tar.add(os.path.join(self.t, 'secret.txt'), arcname='proj/secret.txt')
+        with open(tgz, 'rb') as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        # Without the bundle the program cannot use {bundle}: refused at once, nothing is written.
+        self.assertNotEqual(self.program_job('nob-1', sha, 'gen/prog.py {out}/roots {bundle}', '--dry-run').returncode, 0)
+        p = self.program_job('bund-1', sha, 'gen/prog.py {out}/roots {bundle}', '--bundle', tgz)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        kept = os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', 'bund-1', 'in', f'{digest}.tgz')
+        self.assertTrue(os.path.exists(kept), 'the bundle was not uploaded before the job was written')
+        self.node()
+        self.until('prog started resume=0')
+        run_dir = os.path.join(self.t, 'data', 'n1', 'speculative', 'bund-1')
+        with open(os.path.join(self.t, 'prog_env.json')) as f:
+            seen = json.load(f)
+        self.assertEqual(seen['argv'][1], os.path.join(run_dir, 'bundle'))
+        self.assertEqual(seen['env']['PISOT_BUNDLE'], os.path.join(run_dir, 'bundle'))
+        with open(os.path.join(run_dir, 'bundle', 'proj', 'secret.txt')) as f:
+            self.assertEqual(f.read(), 'private kit\n')
+        self.write('prog_end', '0')
+        self.until('prog exit-0')
+        self.state('bund-1', 'done')
+        with open(os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', 'bund-1', 'program.json')) as f:
+            self.assertEqual(json.load(f)['bundle'], digest)
+        # What a node sends to S3 holds the program's output and logs, not the private input.
+        sent = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(self.t, 's3'))
+                for n in names if n.endswith('secret.txt')]
+        self.assertEqual(sent, [])
 
     def test_a_program_job_that_fails_or_cannot_run(self):
         sha = self.commit_program()
@@ -1167,7 +1354,8 @@ class Nodes(unittest.TestCase):
     def test_a_watch_that_ended_as_it_was_stopped_watches_again(self):
         self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
         env = J.job_env({}, 'n1', URI, J.check(dict(job('w', watch='x@*.service', nodes=['n1'], shared=False, t_min=None,
-                                                        t_max=None, started_ts=5), settings={'PISOT_TEST_FOREIGN_GAP': '1'})))
+                                                        t_max=None, started_ts=5, about=ABOUT),
+                                                    settings={'PISOT_TEST_FOREIGN_GAP': '1'})))
         env.update(self.env, PISOT_SRC=os.path.join(self.t, 'src'), PISOT_DATA=os.path.join(self.t, 'data', 'n1'),
                    PISOT_FOREIGN_TICK='0.1', PISOT_TEST_FOREIGN_WAIT='1')
 
@@ -1451,7 +1639,7 @@ class OneWay(unittest.TestCase):
         import re
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
-               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
+               'ITEMS', 'LEASE_S', 'ITEM_CONCURRENCY', 'BUNDLE', 'BUNDLE_SHA', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
@@ -1534,6 +1722,29 @@ class OneWay(unittest.TestCase):
         self.assertEqual(x.watched_running(), 'p@1.service')        # between two steps
         now[0] += 2
         self.assertIsNone(x.watched_running())
+
+    def test_a_watch_the_node_now_refuses_still_keeps_the_node_on(self):
+        """A program that is running keeps its node from powering off. If the job that watches it is
+        then refused (here: it has lost its description), the node still must not stop under it."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        refused = [False]
+
+        class Store(Rules.Store):
+            def jobs(self):
+                if refused[0]:
+                    return {}, {'w': 'no plain-English description for the dashboard (missing: what)'}
+                return super().jobs()
+
+        x = job_loop.Loop(Store([job('w', watch='p1kit-runner@*.service', nodes=['n1'], shared=False,
+                                     t_min=None, t_max=None, about=ABOUT)]),
+                          'n1', {}, d, d, clock=lambda: 1000.0)
+        x.sd.active = lambda pattern: ['p@1.service']
+        x.refresh()
+        self.assertEqual(x.watched_running(), 'p@1.service')
+        refused[0] = True
+        x.refresh()
+        self.assertEqual((x.jobs, x.watched_running()), ({}, 'p@1.service'))
 
     def follow(self, j, nodes, looks=3, owner=None, reads=None):
         """What `job.py wait` returns, or 'still waiting' after some looks."""
@@ -1755,6 +1966,91 @@ class DiskSize(unittest.TestCase):
         self.assertEqual(x.disk_fields(), {})
 
 
+class DataNotes(unittest.TestCase):
+    """The node writes where each job's data lives, so `job.py where` and --same-node-as can find it later."""
+
+    class Store(Rules.Store):
+        def __init__(self, jobs, noted=None, fail=False):
+            super().__init__(jobs)
+            self.notes, self.fail, self.noted = [], fail, noted or {}
+
+        def record_data(self, jid, node, info):
+            if self.fail:
+                raise OSError('S3 is down')
+            self.notes.append((jid, node, info))
+            return True
+
+        def data_of(self, jid):
+            return self.noted.get(jid, {})
+
+    def loop(self, store, node='n1'):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        return job_loop.Loop(store, node, {}, d, d)
+
+    def test_a_note_names_the_folder_size_and_state(self):
+        x = self.loop(self.Store([job('a')]))
+        os.makedirs(x.run_dir({'id': 'a'}))
+        x.note_log_start('a')
+        x.disk_growth['a'] = 12.2
+        x.note_data(J.check(job('a')), 'running')
+        x.note_data(J.check(job('a')), 'ended')
+        (first, last) = x.store.notes
+        self.assertEqual((first[0], first[1], first[2]['state']), ('a', 'n1', 'running'))
+        self.assertEqual((last[2]['dir'], last[2]['gb'], last[2]['state'], last[2]['exists']),
+                         ('speculative/a', 13, 'ended', True))
+        self.assertLessEqual(last[2]['first_ts'], last[2]['last_ts'])
+
+    def test_a_folder_that_was_never_made_is_noted_as_not_there(self):
+        x = self.loop(self.Store([job('a')]))
+        x.note_data(J.check(job('a')), 'ended')
+        self.assertFalse(x.store.notes[0][2]['exists'])
+
+    def test_a_proof_job_has_no_folder_of_its_own_so_nothing_is_noted(self):
+        x = self.loop(self.Store([]))
+        x.note_data(J.check(job('p', proof=True, queue='s3://b/queue/t14')), 'running')
+        self.assertEqual(x.store.notes, [])
+
+    def test_a_store_that_fails_or_has_no_notes_never_stops_the_job(self):
+        x = self.loop(self.Store([job('a')], fail=True))
+        x.note_data(J.check(job('a')), 'running')
+        x.note_data(J.check(job('a')), 'ended')                      # said once, not twice
+        self.assertEqual(x.data_note_failed, {'a'})
+        plain = self.loop(Rules.Store([job('a')]))                    # no record_data at all
+        plain.note_data(J.check(job('a')), 'running')
+
+    def test_starting_and_ending_a_job_write_a_note_each(self):
+        x = self.loop(self.Store([job('a')]))
+        x.refresh()
+        calls = []
+        x.copy_results = lambda j: calls.append('copy')
+        real = x.store.record_data
+        x.store.record_data = lambda *a: calls.append(a[2]['state']) or real(*a)
+        x.job = x.jobs['a']
+        x.child = None
+        x.stop = None
+        x.look_at_disk = lambda force=False: None
+        x.count_cost = lambda: None
+        x.mark_done = lambda j: None
+        x.ended(0)
+        self.assertEqual(calls[:2], ['copy', 'ended'])                # after the results are copied
+
+    def test_a_follow_up_is_taken_by_the_node_the_note_names_even_when_its_own_lists_forgot(self):
+        follow = job('b', same_node_as='a')
+        noted = {'a': {'n1': {'job': 'a', 'node': 'n1'}}}
+        mine, other = self.loop(self.Store([job('a'), follow], noted)), self.loop(self.Store([job('a'), follow], noted), 'n2')
+        mine.refresh()
+        other.refresh()
+        self.assertEqual(mine.ran_jobs, [])
+        self.assertTrue(mine.open_to_me(mine.jobs['b']))
+        self.assertFalse(other.open_to_me(other.jobs['b']))
+
+    def test_with_no_note_and_no_memory_nobody_takes_the_follow_up(self):
+        x = self.loop(self.Store([job('a'), job('b', same_node_as='a')]))
+        x.refresh()
+        self.assertFalse(x.open_to_me(x.jobs['b']))
+
+
 class LocalDataAffinity(unittest.TestCase):
     """A follow-up job with --same-node-as stays on the machine where the earlier job's data lives."""
 
@@ -1848,7 +2144,7 @@ class LocalDataAffinity(unittest.TestCase):
     def test_dry_run_checks_the_job_and_writes_nothing(self):
         class MemStore:
             def __init__(self):
-                self.specs = {'old-1': J.check(job('old-1'))}
+                self.specs = {'old-1': J.check(job('old-1', about=ABOUT))}
                 self.writes = []
 
             def get(self, jid):
@@ -1962,6 +2258,43 @@ class LocalDataAffinity(unittest.TestCase):
         with self.assertRaises(Exception):
             start('new-1', '--t', '9')                                        # a new test with no description
 
+    def test_a_job_with_no_description_is_not_started_again_or_woken_for(self):
+        """A node refuses an undescribed test job that is on (J.require_description). So `start`
+        must not turn one on, and `wake` must not power a machine for it."""
+        class MemStore:
+            def __init__(self, state):
+                self.specs = {'old-1': J.check(job('old-1', state=state))}   # written without a description
+                self.writes = []
+
+            def get(self, jid): return self.specs.get(jid)
+            def jobs(self): return dict(self.specs), {}
+            def change(self, jid, edit): self.writes.append(jid); raise AssertionError('written')
+            def nodes(self): return {}
+
+        about = ['--what', 'A short search of one line is run again, now with its description.',
+                 '--learn', 'Whether the job can be turned on again once it says what it does, and not before.',
+                 '--series', 'This test stands alone and has no follow-up.']
+        for state in ('on', 'stopped'):
+            st = MemStore(state)
+            with self.subTest(state=state, described=False):
+                a = cli.parser().parse_args(['start', 'old-1', '--priority', '5'])
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(J.BadJob) as cm:
+                    cli.start(st, a, 9100)
+                self.assertIn('plain-English description', str(cm.exception))
+                self.assertEqual(st.writes, [])
+        st = MemStore('stopped')
+        a = cli.parser().parse_args(['start', 'old-1', '--dry-run', *about])      # the three answers fix it
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.start(st, a, 9100)
+        self.assertIn('it would be on', out.getvalue())
+
+        woke = []
+        a = cli.parser().parse_args(['start', 'old-1', '--wake', '1'])
+        with mock.patch.object(cli.wake, 'run', lambda *args, **kw: woke.append(args)), \
+                self.assertRaises(J.BadJob):
+            cli.wake_for(MemStore('on'), a)
+        self.assertEqual(woke, [])                       # no machine was asked to start
+
     def test_dry_run_with_wake_still_writes_the_job(self):
         added = []
 
@@ -1983,7 +2316,8 @@ class LocalDataAffinity(unittest.TestCase):
 class JobStoreReads(unittest.TestCase):
     def test_readonly_methods_skip_etag_head_while_change_keeps_it(self):
         calls = []
-        raw_job = J.check({'id': 'j1', 't_min': 9, 't_max': 9, 'created_ts': 100, 'started_ts': 100})
+        raw_job = J.check({'id': 'j1', 't_min': 9, 't_max': 9, 'created_ts': 100, 'started_ts': 100,
+                           'about': ABOUT})
 
         class FakeQ:
             prefix = 'queue/jobs'
@@ -2037,7 +2371,7 @@ class JobStoreFastReads(unittest.TestCase):
     @staticmethod
     def spec(i):
         return J.stored(J.check({'id': f'j{i}', 't_min': 9, 't_max': 9, 'created_ts': 100 + i,
-                                 'started_ts': 100 + i}))
+                                 'started_ts': 100 + i, 'about': ABOUT}))
 
     def make(self, listing, reads, cache_dir=None, barrier=None, serial=None):
         class FakeQ:

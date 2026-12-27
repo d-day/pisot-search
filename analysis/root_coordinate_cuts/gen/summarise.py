@@ -1,17 +1,78 @@
 """python summarise.py FETCHED_DIR OUT_DIR
-Reads the per-node result bundles (ops/small.sh: tables, claims, logs; no certificates) and writes
+Reads the result of each node and writes
 OUT_DIR/summary.json: for every (t, case, L) that was run, the number of first coefficients A_1 and of
 (mask, A_1) branches before and after, whether every job finished, and whether the exact re-check of the
 directory that holds its claims passed.  Also unpacks the claims files, tables and logs under OUT_DIR/<node>/.
-Proves nothing; it only reports what the checker printed."""
+Proves nothing; it only reports what the checker printed.
+
+A node's result is either a folder (what `job.py results ID` copies: the result folders `out/root*` or `root*`
+with their tables and claims, and `logs/`; the certificates themselves are not read), or a bundle `NODE.json`
+made by the old ops/small.sh with the same contents.  FETCHED_DIR may hold both; the node is the folder's or
+the file's name."""
 import sys, json, os, glob, re
 src, dst = sys.argv[1], sys.argv[2]
+
+
+def _table(t):
+    return {k: dict(old=len(v['old']), new=v['new'], pairs_old=v.get('pairs_old'), pairs_new=v.get('pairs_new'),
+                    not_finished=v.get('not_finished', []), per_mask={m: a for m, a in v.get('per_mask', {}).items() if a})
+            for k, v in t.items()}
+
+
+def _read(path, tail=None):
+    with open(path, errors='replace') as f:
+        return f.read()
+
+
+def bundle_of(folder):
+    """The bundle the old small.sh printed on a node, built from a folder of results: the tables and claims of each
+    result folder, the level-2 tables, and the logs (all of a log if it is under 400 kB, else its last 60,000
+    characters).  None if the folder holds no result folder and no logs.  Names are as on the node:
+    out/<result folder>/<file> and logs/<file>."""
+    out = {'tables': {}, 'l2': {}, 'logs': {}, 'claims': {}}
+    base = os.path.join(folder, 'out') if os.path.isdir(os.path.join(folder, 'out')) else folder
+    found = False
+    for d in sorted(glob.glob(os.path.join(base, 'root*'))):
+        if not os.path.isdir(d):
+            continue
+        found = True
+        rel = 'out/' + os.path.basename(d)
+        for f in sorted(glob.glob(os.path.join(d, 'table_t*.json'))):
+            if os.path.basename(f).startswith('table_l2_t'):
+                continue
+            out['tables'][rel + '/' + os.path.basename(f)] = _table(json.load(open(f)))
+        for f in sorted(glob.glob(os.path.join(d, 'table_l2_t*.json'))):
+            out['l2'][rel + '/' + os.path.basename(f)] = [
+                dict(L=r['L'], case=r['case'], mask=r['mask'], A1=r['A1'], admissible=r['admissible'], left=len(r['surviving']),
+                     note=r['note']) for r in json.load(open(f))]
+        for f in sorted(glob.glob(os.path.join(d, 'claims*.jsonl'))):
+            out['claims'][rel + '/' + os.path.basename(f)] = _read(f)
+    logs = os.path.join(folder, 'logs')
+    for f in sorted(glob.glob(os.path.join(logs, 'table_t14_*.json'))):
+        found = True
+        out['tables']['logs/' + os.path.basename(f)] = _table(json.load(open(f)))
+    for f in sorted(glob.glob(os.path.join(logs, '*.log'))):
+        found = True
+        text = _read(f)
+        out['logs']['logs/' + os.path.basename(f)] = text if os.path.getsize(f) < 400000 else text[-60000:]
+    return out if found else None
+
+
+def sources():
+    """(node, bundle) for every bundle file and every folder of results in FETCHED_DIR."""
+    for f in sorted(glob.glob(os.path.join(src, '*.json'))):
+        yield os.path.basename(f)[:-5], json.load(open(f))
+    for sub in sorted(glob.glob(os.path.join(src, '*', ''))):
+        d = bundle_of(sub)
+        if d is not None:
+            yield os.path.basename(os.path.normpath(sub)), d
+
+
 # first L excluded by the production tables today (worker.py: min of ASTRA_EXCL_L and ROOT_EXCL_L); read-only copy
 PROD = {14: dict(A0=9, A1=8, B0=9, B1=9), 15: dict(A0=10, A1=9, B0=10, B1=9),
         16: dict(A0=10, A1=10, B0=11, B1=10), 17: dict(A0=11, A1=None, B0=11, B1=10)}
 squares = {}; checks = []; l2 = {}; base14 = {}
-for f in sorted(glob.glob(os.path.join(src, '*.json'))):
-    node = os.path.basename(f)[:-5]; d = json.load(open(f))
+for node, d in sources():
     nd = os.path.join(dst, node); os.makedirs(nd, exist_ok=True)
     for name, text in d['logs'].items():
         open(os.path.join(nd, os.path.basename(name)), 'w', newline='\n').write(re.sub(r'(?im)^.*(ntfy|token).*$', '[line removed]', text))

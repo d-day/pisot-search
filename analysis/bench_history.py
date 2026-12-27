@@ -2,10 +2,13 @@
 """Benchmark history: what each version of the search costs on the same work.
 
   python3 analysis/bench_history.py add --run-dir $DATA/speculative/<run id> [--machine c4-highcpu-32]
+  python3 analysis/bench_history.py add --run-dir <node 1 folder> --run-dir <node 2 folder> ...
   python3 analysis/bench_history.py show [--base RUN --other RUN]
 
 `add` appends one line to benchmarks/history.jsonl from a finished or stopped test
-run. `show` prints the table. With two runs it compares only the cells both
+run. For a run that nodes shared, give the folder of every node: the line then adds up
+their pieces and search nodes, takes the wall time from the first event to the last of
+any node, and lists each machine under `machines`. `show` prints the table. With two runs it compares only the cells both
 finished, so a run that was stopped early can still be compared.
 
 Per line: date, versions, processor, cores, wall time, totals per t, and for each
@@ -51,20 +54,36 @@ def cell_name(c):
 
 
 def summarize(run_dir, machine=''):
-    """One history line from a test run's folder."""
-    with open(os.path.join(run_dir, 'run.json')) as f:
-        run = json.load(f)
-    done = {cell_name(r): r for r in _lines(os.path.join(run_dir, 'results.jsonl'))}
+    """One history line from a test run's folder, or from the folders of all the nodes of one
+    shared run (a list)."""
+    dirs = [run_dir] if isinstance(run_dir, (str, os.PathLike)) else list(run_dir)
+    runs = []
+    for d in dirs:
+        with open(os.path.join(d, 'run.json')) as f:
+            runs.append(json.load(f))
+    run = runs[0]
+    done = {}
+    for d in dirs:
+        done.update({cell_name(r): r for r in _lines(os.path.join(d, 'results.jsonl'))})
     work = collections.defaultdict(lambda: [0, 0.0, 0, 0, 0.0])
     per_t = collections.defaultdict(lambda: collections.Counter())
     start, first, last = {}, None, None
-    for e in _lines(os.path.join(run_dir, 'shadow_ledger.jsonl')):
-        when = _ts(e['ts_wall'])
+    events = [(_ts(e['ts_wall']), i, e) for i, d in enumerate(dirs)
+              for e in _lines(os.path.join(d, 'shadow_ledger.jsonl'))]
+    events.sort(key=lambda x: x[0])         # one node's own order is kept (the sort is stable)
+    node = [{'cpu': None, 'vcpus': None, 'workers': r.get('workers'), 'pieces': 0, 'nodes': 0}
+            for r in runs]
+    for when, i, e in events:
         first, last = when if first is None else first, when
         if e['event'] == 'run_start':
             start = start or e
+            node[i]['cpu'], node[i]['vcpus'] = e.get('cpu_model'), e.get('vcpus')
         elif e['event'] == 'subtask_attempt':
-            sec, w, t = e.get('elapsed') or 0, work[cell_name(e)], per_t[e['t']]
+            # a piece-queue attempt reports its time as attempt_wall_sec
+            sec = e.get('elapsed') or e.get('attempt_wall_sec') or 0
+            w, t = work[cell_name(e)], per_t[e['t']]
+            node[i]['pieces'] += 1
+            node[i]['nodes'] += e.get('nodes') or 0
             w[0] += e.get('nodes') or 0
             w[1] += sec
             w[2] += 1
@@ -97,16 +116,22 @@ def summarize(run_dir, machine=''):
         c['cells_done'] = sum(1 for r in done.values() if r['t'] == t)
     extra = {}
     if run.get('work'):
-        with open(os.path.join(run_dir, 'stages.json')) as f:
+        with open(os.path.join(dirs[0], 'stages.json')) as f:
             extra = {'work': run['work'], 'stages': json.load(f)}
+    cpu, vcpus, workers = start.get('cpu_model'), start.get('vcpus'), run.get('workers')
+    if len(dirs) > 1:
+        extra['machines'] = node
+        cpu = ' + '.join(sorted({n['cpu'] for n in node if n['cpu']})) or None
+        vcpus = sum(n['vcpus'] or 0 for n in node)
+        workers = sum(n['workers'] or 0 for n in node)
     return {
         'run': run['run_id'], **extra,
         'date': datetime.datetime.fromtimestamp(first or run['started_ts'], datetime.timezone.utc)
                 .strftime('%Y-%m-%d'),
         'code': (run.get('git_sha') or '')[:7] or None,
         'searcher': run.get('searcher'), 'verifier': run.get('verifier'),
-        'machine': machine or None, 'cpu': start.get('cpu_model'), 'vcpus': start.get('vcpus'),
-        'workers': run.get('workers'), 'timer_sec': run.get('sub_timeout'),
+        'machine': machine or None, 'cpu': cpu, 'vcpus': vcpus,
+        'workers': workers, 'timer_sec': run.get('sub_timeout'),
         't': [run['t_min'], run['t_max']], 'caps': run.get('caps_mode'),
         'cells': len(run['cells']), 'cells_done': len(cells),
         'complete': len(cells) >= len(run['cells']),
@@ -136,7 +161,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('add')
-    p.add_argument('--run-dir', required=True)
+    p.add_argument('--run-dir', required=True, action='append',
+                   help='a run folder; repeat it for every node of a shared run')
     p.add_argument('--machine', default='', help='machine type, never a hostname')
     p.add_argument('--history', default=HISTORY)
     p = sub.add_parser('show')
@@ -146,7 +172,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     rows = {r['run']: r for r in _lines(a.history)}
     if a.cmd == 'add':
-        row = summarize(a.run_dir, a.machine)
+        row = summarize(a.run_dir if len(a.run_dir) > 1 else a.run_dir[0], a.machine)
         if row['run'] in rows:
             print(f"{row['run']} is already in the history")
             return 1

@@ -547,7 +547,7 @@ class Watchdog:
                 self.notify(f'Orchestrator: budget cap ({name})', f'{name} stays off: {why}', key=('budget', name))
             return row
         log(f'{name}: stopped, not parked, work left: starting it')
-        rc, _ = ops(name, 'node_start', dry_run=self.dry_run, timeout=300)
+        rc, _ = ops(name, 'OPS_ACTION_BY=orchestrator node_start', dry_run=self.dry_run, timeout=300)
         if rc == 0:
             row['state'] = 'pending'
             row['note'] = 'started by the watchdog' + (' (dry run)' if self.dry_run else '')
@@ -611,7 +611,9 @@ class Watchdog:
                     'n': node_name,
                     's': r.get('state') or 'unknown',
                     'c': cpu_n,
-                    'j': job_id or (r.get('hold') if r.get('hold') else None),
+                    # The job only. A parked node's hold already reaches the page as `hold` in the status
+                    # file; sending it here too made the dashboard print it twice (task text and "parked: ...").
+                    'j': job_id,
                 })
             p['nodes'] = compact
         return p

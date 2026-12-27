@@ -22,6 +22,8 @@ python3 cluster/ops/job.py start bench-1 --t 9 --kind benchmark --by Drew --alon
 python3 cluster/ops/job.py start redo-1 --cells B13.1.7 B13.1.8 --kind verification --by Drew
 python3 cluster/ops/job.py start t14 --t 14 --proof --queue s3://<bucket>/queue/t14
 python3 cluster/ops/job.py start bench-1 --priority 5    # interrupts anything lower
+python3 cluster/ops/job.py start bench-1 --t 9 ... --pick-only   # which node would it take? writes nothing
+python3 cluster/ops/job.py start bench-1 --t 9 ... --wake auto   # queue it; the system picks and starts the node
 python3 cluster/ops/job.py stop bench-1                  # its place is saved
 python3 cluster/ops/job.py start bench-1                 # goes on from there
 ```
@@ -33,13 +35,17 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`status` exits `0`** when both fleet and jobs are read, **`2`** when only one is available, and **`1`** when neither is. `local-pc` is not in the orchestrator feed; check it locally.
 * **A job is a test unless you say `--proof`.**\
   A proof job also has to name its queue.
-* **Starting a job starts no machine,** unless you add `--wake N` (see "Wake nodes").\
-  Otherwise use
-  `cluster/ops/start.sh`.\
+* **Starting a job starts no machine,** unless you add `--wake auto` or `--wake N` (see "Wake nodes").\
+  `auto` lets the system pick the node, so nobody is asked which; `N` asks for that many.\
   The command says when no node that could take the job has reported lately.
 * **A new test job needs `--what`, `--learn` and `--series`,** in plain English for the dashboard
   (`docs/TEST_RUNS.md`).\
   The examples here leave them out.
+* **A node asks again.**\
+  `job.py start` asks for the three answers.\
+  The node asks again when it reads the list, so a job file written some other way is left alone.\
+  `job.py list` shows why, and `job.py wake` will not power a node for it.\
+  Proof, stopped and finished jobs are not asked.
 * **`--alone`** gives the whole job to one node, for benchmarks.\
   Otherwise nodes share the cells.
 * **`--cells B13.1.7 B13.1.8`** searches only those cells.\
@@ -72,6 +78,7 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`--set PISOT_TEST_...=value`** passes a test setting (see "Test settings").
 * **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").
 * **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").
+* **`--bundle FILE.tar.gz`** gives a program job private input that must not be in this public repository (see "Bundles and Lean projects").
 * **Settings are fixed once a job exists.**\
   To search something else, use a new id.\
   Priority,
@@ -127,7 +134,8 @@ python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 -
 python3 cluster/ops/job.py start watch-1 --watch-unit 'p1kit-runner@*.service' --node oci-big-1 --what ...
 ```
 
-* **`--node` is needed,** exactly once: the files, or the program, are on that machine.
+* **`--node` is needed,** exactly once: the files, or the program, are on that machine.\
+  It is the machine where you staged them, so nobody has to be asked; a follow-up can say `--same-node-as <earlier job>` instead.
 * **Staging the files** is a separate step, as before (`docs/TEST_RUNS.md`).
 * **Always a test:** these jobs name no queue, no cells and no other code, and count toward nothing.
 * **Update the nodes first.**\
@@ -168,6 +176,7 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
 | `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |
+| `PISOT_TEST_PROFILE` | `--survivors` | `0` or `1` |
 | `PISOT_TEST_MAX_NODES` | `--survivors` | the LLL budget |
 | `PISOT_TEST_LATE_CAP` | `--survivors` | the long walk's cap |
 | `PISOT_TEST_WALK_CAP_A` | `--survivors` | the short walk's cap in case A |
@@ -198,6 +207,7 @@ Starting a job can also switch on machines to do it.
 ```
 python3 cluster/ops/job.py start bench-1 --t 9 ... --wake 2       # queue it, then start up to 2 nodes
 python3 cluster/ops/job.py wake bench-1 --dry-run                 # what would start, for a queued job
+python3 cluster/ops/job.py wake bench-1 --wake auto               # the same, with the system choosing
 python3 cluster/ops/evaluate.py run cut-7 ... --wake 1
 ```
 
@@ -206,6 +216,19 @@ With it, this command runs once on your machine, shows each
 node with its price and what it decided, and asks before starting anything (`--yes` skips the question).\
 Nothing runs in the background.\
 Nodes power themselves off after the grace period, so nothing here stops one.
+
+### `--wake auto`: the system picks the node
+
+Nobody has to say which node.\
+`--wake auto` uses a node that is already up and can take the job, and powers nothing on.\
+If there is none, it picks the cheapest node that passes every check below, and one machine only.
+
+* **It says what it chose:** one line, `placement: ...`, after the table of nodes.
+* **The one question is about money,** and only when a machine must be powered on.\
+  With no one to ask (an agent, a script) it prints `not started: no one to ask here` and the command that approves the pick, `job.py wake <id> --wake auto --yes`.
+* **`--pick-only`** on `start` shows the pick and writes nothing: the job is not queued, so no node can take it before it is approved.\
+  It is the preview for a proposal (`docs/TEST_RUNS.md`).
+* **`--wake N`** still asks for N nodes, up to 2.
 
 `job.py start --wake` does the slow cloud reads in the background while it reads the job list and writes the job.\
 The reads are the cluster files, machine state, parked markers and status feeds.
@@ -334,7 +357,7 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   It can read that user's files, including the
   node's settings, and on AWS it can use the machine's own access to S3.\
   What keeps nodes safe is
-  that only people who can push to the repository can name a program.\
+  that only people who can push to the repository can name a program (a bundle widens this: see "Bundles and Lean projects").\
   It is always a test: no
   proof queue, no cells, no other searcher, one node.
 * **Budget guard:** a node running a program job counts as busy.\
@@ -359,6 +382,76 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
     A program that writes none of it still shows its
     description, with an empty grid.\
     Read `program.log` in S3 (`job.py show` prints the address).
+
+## Bundles and Lean projects
+
+A bundle is a private input to a program job: a `.tar.gz` that is not in the repository.\
+It exists because a program job's code comes from this public repository.\
+Some work, such as a private Lean proof, cannot be published.
+
+The program itself stays public and holds nothing private.
+
+```
+tar -czf kit.tar.gz lean tools                         # on your machine: the files the job needs
+python3 cluster/ops/job.py start p1-b18 --pick-only --program "run_lean_bundle.sh {bundle}/lean {out} {workers} P1Kit.Cover" \
+    --code runs/p1-b18 --workdir analysis --bundle kit.tar.gz --disk-gb 30 --what ... --learn ... --series ...
+```
+
+* **What `start` does:** it hashes the file and uploads it to `<bucket>/queue/test-runs/<id>/in/<sha256>.tgz`, then writes the job.\
+  The upload comes first, so no node can see a job whose input is missing.\
+  `--dry-run` and `--pick-only` upload nothing.
+* **What the node does:** the node's own runner downloads it with the node's access, which the program never gets.\
+  It checks the SHA-256 and unpacks it to `bundle/` in the run folder, once per hash.\
+  A restart on the same node reuses the folder, so a build goes on from where it stopped.
+* **What the program gets:** `{bundle}` in its arguments, and `PISOT_BUNDLE` in its environment.\
+  `{bundle}` without `--bundle` is refused when the job is written.
+* **Limits:**
+  * at most 500 MB as a `.tar.gz`, 4 GB unpacked and 200,000 files;
+  * only plain files and folders: a path outside the folder, a link or a device is refused;
+  * a hash that does not match is refused.
+* **A refused bundle is not tried again,** because trying again would change nothing.\
+  `job.py start` applies the same checks before it writes the job.
+* **Never copied out:** the unpacked bundle and the download are left out of every copy of the run folder.\
+  `program.json` records the hash, so a result says which bundle made it.
+* **Fixed once the job exists:** a different bundle needs a new id.
+* **This widens who can run code on a node.**
+  * A program job's code used to come only from commits that people who can push to the repository can make.
+  * Now the bundle's own scripts (`job_check.sh`, Lake files) run as the node's user too.
+  * Anyone who can write the job list and `queue/test-runs/` in the bucket can therefore make a node run their code.
+  * That user can use the machine's own S3 access on AWS, as "Program jobs" already says.
+  * So treat write access to that bucket as the right to run code on the nodes.
+* **Bucket access:** whoever starts the job needs write access to `queue/test-runs/*`, as for any job.\
+  Treat the bucket as private: the bundle is only as private as it is.
+* **Update the nodes first.**\
+  A node on older code does not know the field and refuses the job.
+
+### Lean projects
+
+`analysis/run_lean_bundle.sh PROJECT_DIR OUT WORKERS [TARGET ...]` builds a Lean project from a bundle with `lake build --log-level=error`.
+
+* **Lean:** if the node has no `lake`, the script installs `elan` from a pinned release and checks its SHA-256 first.
+  * The pinned installer is for x86-64, so on an Arm node without Lean the job fails at once: choose an x86-64 node.
+  * `lake` then fetches the Lean version named in `lean-toolchain`.
+  * The Mathlib cache is fetched when the project depends on Mathlib.
+  * Building Mathlib from source takes hours, so a failed cache download fails the job.
+* **Memory and disk:** there is no memory field yet, so nothing stops a job that needs more memory than a node has.\
+  Compare the largest step with the node's memory in `job.py fleet` before you start, and say `--disk-gb` for the build output.
+* **Output:** `OUT` gets `build.log` (Lake's own output at its error level, with its step lines), `progress.log` (a line a minute), `result.json`, `toolchain.log` and `cache.log`.\
+  The build products stay in `PROJECT_DIR/.lake`, which is not copied.
+* **The proof's own checks** go in the bundle as `PROJECT_DIR/job_check.sh`, which runs after a good build with `OUT` as its argument.\
+  The script itself checks nothing about any particular proof.
+* **Exit statuses,** as in "Program jobs":
+
+| Status | Meaning | The job |
+|---|---|---|
+| `0` | built, and the check passed | done |
+| `3` | Lean error, or check said `3` | `GIVEN UP` |
+| `4` | the check said incomplete | `GIVEN UP` |
+| `1` | a download failed, or a kill | tried again, 3 times |
+
+* **Tests:** `python3 -m unittest analysis.test_run_lean_bundle -v` (a stand-in `lake`) and the bundle tests in `cluster.node.test_jobs`.
+* **Not run on a node yet.**\
+  The first real run is a test run with its own proposal, as for any work-list job.
 
 ## Work-list jobs
 
@@ -417,7 +510,17 @@ A job that resumes or reads a large local dataset stays on the node that holds i
 * **Follow-up jobs (`--same-node-as`):** `job.py start follow-up --same-node-as earlier-job ...` pins a new job to whichever node owns or ran `earlier-job`.\
   If `earlier-job` already ran on one node, `job.py start` fills `--node` automatically (including for `--certs` and `--recheck`).\
   If `earlier-job` has not run yet, nodes and `job.py wake` wait until it claims a node, then run the follow-up only there.
-* **What nodes remember:** each node records recent job IDs it has started in `jobs_ran.json` and reports them as `ran_jobs`, so `--same-node-as` also works after shared jobs.
+* **What nodes remember:** each node records recent job IDs it has started in `jobs_ran.json` and reports them as `ran_jobs`, so `--same-node-as` also works after shared jobs.\
+  That list keeps only the last 100, and the report's disk growth only the last 30, so it is not the long-term record.
+* **Where a job's data lives:** `python3 cluster/ops/job.py where <job id>` names the node or nodes, the size, the folder under the node's data folder, and whether that machine is running or stopped.\
+  It exits `1` when nothing is known. `--json` gives the same as a list.
+* **Where that comes from:** a node writes one small note, `where/<job id>@<node>.json` in the job list, when it starts a job and again when it stops working on it.\
+  It holds the folder (`speculative/<job id>`), the most the disk grew (`gb`), the first and last time (`first_ts`, `last_ts`), `running` or `ended`, and `exists`.\
+  Notes are never deleted and do not grow the node reports.\
+  A job that ran before this version has no note.\
+  `where` and `--same-node-as` then fall back to the owner claim, the reports and the job's own `--node`.
+* **What it does not know:** proof jobs (their work is in the proof queue), files nobody put there through a job, and whether the folder was deleted later.\
+  A node says `exists` as of its last note, and the fleet feed says whether the machine still exists.
 
 ## What a node does
 
