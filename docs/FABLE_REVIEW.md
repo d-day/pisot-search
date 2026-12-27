@@ -235,8 +235,9 @@ This is the main check that rules out candidates the search could not discard qu
   The reviewer should be another model or a person.
 - **Used since:** PR #146, merged 2026-12-22 with Drew's approval.\
   The caps are on by default.
-- **Status:** not reviewed.\
-  Review requested from ASTRA: [ASTRA_REVIEW_ROOT_CAPS.md](ASTRA_REVIEW_ROOT_CAPS.md).
+- **Status:** reviewed by ASTRA ([reviews/A13_root_caps.md](reviews/A13_root_caps.md), 2026-12-26). No gap found in the 15 caps.\
+  All 140 certificates replayed independently; all 27,384 coefficient combinations covered exactly once.\
+  The review recommends doc corrections and a checker hardening (`python -O` can skip its assertions); none is applied yet.
 
 ![Where the root-bound caps sit on the exclusion map (ringed: the 15 squares they added)](images/exclusions/root-caps.png)
 
@@ -335,14 +336,16 @@ These are unrefereed results, not inputs to the search.
   3. **Winding and order:** F has 18 zeros inside the unit disc (19 − d at 0, d − 1 conjugates) and F\* has one (1/θ), so F/F\* winds 17 times. With G(ϑ) = e^(−19iϑ/2) F(e^(iϑ)), Re G = cos(ϑ/2) b(2 + 2cos ϑ) and Im G = sin(ϑ/2) a(2 + 2cos ϑ). The argument runs from π to π + 17π/2, and the levels L_j = π + jπ/2 for j = 1, …, 16 give 0 < a₁ < b₁ < a₂ < ⋯ < a₈ < b₈ < 4, all simple.
   4. **Ninth roots:** B(1) = 2b(4) = 2P(1), so b(4) = P(1) < 0 and b₉ > 4. A(−1) = 2F(−1) = 2a(0), so a(0) = F(−1) < 0. Unlike the octic case, where a(0) > 0, this sign now says a₉ > 0. Parity then places a₉ > b₈. There is no bound on a₉, which may lie on either side of 4.
   5. **Range:** a(0) is a nonzero integer, so AM–GM gives S_a ≥ 9. Hence 9 ≤ S_a ≤ 16, that is 1 ≤ k ≤ 8.
-- **Consequence:** a lies in 𝒜_(S_a), the monic integer nonics with root sum S_a, nine distinct positive real roots and at least eight below 4. b lies in ℬ_(S_a+2), defined the same way but with exactly eight roots below 4 and b(4) < 0. A pair determines P, since F = (A + B)/2. So if the paper's three exclusion tests leave only P₁'s pair, P₁ is the only Pisot number of negative trace with degree ≤ 17.
+- **Consequence:** a lies in 𝒜_(S_a), the monic integer nonics with root sum S_a, nine distinct positive real roots and at least eight below 4. b lies in ℬ_(S_a+2), defined the same way but with exactly eight roots below 4 and b(4) < 0. A pair determines P, since F = (A + B)/2. So if the lists are complete and the paper's three exclusion tests leave only the pairs of P₁ and the degree-17 trace −1 unit P17, then P₁ (degree 16) and P17 (degree 17) are the only Pisot numbers of negative trace with degree ≤ 17 (none of degree ≤ 15, none of trace ≤ −2).
 - **Evidence so far (2026-12-22, Claude, laptop benchmark):**
   - **Lists:** a degree-generic copy of `enum.c` and `filt.py` reproduces the paper's degree-8 output byte for byte, its lists (10, 227, 2792, 25338) and its pair counts (722, 82,315). At degree 9, 𝒜_S is empty for S ≤ 14, |𝒜₁₅| = 36, |𝒜₁₆| = 850, |ℬ₁₇| = 12,147 and |ℬ₁₈| = 124,365. That leaves 832,197 parity-matched pairs (6,167 at S_a = 15 and 826,030 at S_a = 16). The enumeration took about 3.8 core-hours.
   - **Witness:** P₁ gives a = t⁹ − 16t⁸ + 104t⁷ − 356t⁶ + 696t⁵ − 789t⁴ + 503t³ − 166t² + 24t − 1 and b = t⁹ − 18t⁸ + 134t⁷ − 534t⁶ + 1232t⁵ − 1663t⁴ + 1267t³ − 500t² + 88t − 5. These match claims 1 and 4 (S_a = 16, S_b = 18, a(0) = F(−1) = −1, b(4) = P(1) = −37), satisfy a ≡ b (mod 2), and both appear in the enumerated lists.
-- **Run done (2026-12-22):** the pair tests (exact gcd, certified root order, certified unit-circle count of P) ran on the 832,197 pairs: 779,073 have a common factor, 46,955 have a bad root order, 2 survive, 0 undecided, 0 errors. The survivors are P₁ and a degree-17 trace −1 Pisot unit (found by this run). Code, lists and results: `analysis/degree16-extension/` (arrives in [PR #122](https://github.com/d-day/pisot-search/pull/122)). Conditions and code are still unreviewed.
+- **Run done (2026-12-22):** the pair tests (exact gcd, certified root order, certified unit-circle count of P) ran on the 832,197 pairs: 785,232 have a common factor and 46,963 have a bad root order (the 779,073 and 46,955 quoted earlier are `S_a = 16` only; `S_a = 15` adds 6,159 and 8), 2 survive, 0 undecided, 0 errors. The survivors are P₁ and a degree-17 trace −1 Pisot unit (found by this run). Code, lists and results: `analysis/degree16-extension/` (arrives in [PR #122](https://github.com/d-day/pisot-search/pull/122)). Conditions and code are still unreviewed.
 - **Wanted: independent replication:** a reviewer from a model other than Claude rederives the degree-9 conditions from the paper without reading the derivation above. The reviewer then writes an independent pair test, not a copy of `pairsN.py` (for example exact Sturm sequences instead of FLINT), and runs it on the committed lists in `analysis/degree16-extension/lists/`. The paper had two independent programs and three tests. This run has one program and two tests.
 - **Note:** derived by Claude. A reviewer from another model is wanted.
-- **Status:** not reviewed.
+- **Status:** reviewed by Fable, the same family as the author, so the other-model review is still wanted ([reviews/C1_degree9_conditions_review.md](reviews/C1_degree9_conditions_review.md), 2026-12-26). No gap in the five conditions.\
+  The Consequence and Run done wording are corrected above.\
+  Pair exclusion re-checked exactly on all 6,167 pairs at `S_a = 15` and 40,000 of 826,030 at `S_a = 16`; `a` lists re-enumerated for `S_a ≤ 15` only.
 
 ## Review log
 
@@ -361,3 +364,5 @@ This records each review and what it found.
 | 2026-12-23 | `A.12` Leaf test discriminant | Fable (design), Claude Sonnet 5.5 (code), Claude Opus (review) | Fix merged in `PR #173` and reviewed by Opus (long checks not rerun).<br>`0` `t ≥ 14` search results exist to rerun; `t = 13` measured, not proved | [reviews/A12_leaf_exact_discriminant.md](reviews/A12_leaf_exact_discriminant.md) |
 | 2026-12-23 | `B.` Root-coordinate cuts (`PR #184`) | `hard-opus` (same vendor) | Sound as far as checked; `3` should-fix items addressed (`recheck.py` checker hash, window check, `out/hard` relabelled).<br>Independent non-Anthropic review (ASTRA) still needed (`#215`) | [`PR #184` comment](https://github.com/d-day/pisot-search/pull/184#issuecomment-8003477684) |
 | 2026-12-25 | `A.11` ASTRA endpoint-first integer cut | Fable | No gap found in the argument or the C code.<br>Floating-point margins measured, not proved; on/off outputs identical on `27` cells.<br>Second reviewer still wanted | [reviews/A11_endpoint_first.md](reviews/A11_endpoint_first.md) |
+| 2026-12-26 | `A.13` root-coordinate caps | ASTRA | No gap found; 140 certificates and 27,384 combinations replayed independently.<br>Doc corrections and checker hardening recommended | [reviews/A13_root_caps.md](reviews/A13_root_caps.md) |
+| 2026-12-26 | `C.1` degree-9 conditions | Fable | No gap in the five conditions; Consequence and counts reworded.<br>Same family as author; other-model review still wanted | [reviews/C1_degree9_conditions_review.md](reviews/C1_degree9_conditions_review.md) |
