@@ -275,7 +275,12 @@ class SystemFolders(Base):
                      '/var/lib/polkit-1', '/var/lib/chrony', '/var/lib/udisks2', '/var/lib/snapd/void', '/var/lib/snapd/cookie',
                      '/var/lib/update-notifier/package-data-downloads/partial', '/var/lib/amazon', '/var/cache/apt/archives/partial',
                      '/var/cache/ldconfig', '/var/cache/pollinate', '/var/cache/private', '/var/cache/apparmor/f6da0254.0',
-                     '/etc/credstore.encrypted', '/etc/credstore']
+                     '/etc/credstore.encrypted', '/etc/credstore',
+                     '/etc/polkit-1/rules.d', '/etc/sudoers.d', '/etc/multipath', '/var/lib/ubuntu-advantage/apt-esm/var/lib/apt/lists/partial']
+    E1_OWNERS = {'/home/ubuntu': 1000, '/var/log/chrony': 110, '/var/spool/rsyslog': 102, '/var/lib/apt/lists/partial': 42,
+                 '/var/lib/chrony': 110, '/var/lib/update-notifier/package-data-downloads/partial': 42,
+                 '/var/lib/ubuntu-advantage/apt-esm/var/lib/apt/lists/partial': 42, '/var/cache/apt/archives/partial': 42,
+                 '/var/cache/pollinate': 106}
 
     def denied_run(self, denied, owners=None):
         """Inspect a disk with a good results file where the walk is denied entry to `denied`; owners maps path to uid (default root)."""
@@ -317,10 +322,20 @@ class SystemFolders(Base):
             self.assertEqual(self.inspect()['unreadable_count'], 1)
 
     def test_the_e1_archive_folder_list_leaves_only_the_home_folder_blocking(self):
-        rep = self.denied_run(self.E1_UNREADABLE, owners={'/home/ubuntu': 1000})
+        rep = self.denied_run(self.E1_UNREADABLE, owners=self.E1_OWNERS)   # owners as in the second E1 report
         self.assertEqual(rep['unreadable'], ['/home/ubuntu'])
         self.assertEqual(rep['root_only_skipped_count'], len(self.E1_UNREADABLE) - 1)
         self.assertTrue(si.verdict(rep).startswith('UNDECIDED: 1 folders or files could not be read'))
+
+    def test_a_service_account_owns_a_listed_folder_and_it_is_set_aside_but_a_login_user_does_not(self):
+        for uid, aside in ((0, 1), (42, 1), (110, 1), (999, 1), (1000, 0), (1001, 0), (65534, 0)):
+            rep = self.denied_run(['/var/lib/chrony'], owners={'/var/lib/chrony': uid})
+            self.assertEqual(rep['root_only_skipped_count'], aside, uid)
+            self.assertEqual(rep['unreadable_count'], 1 - aside, uid)
+
+    def test_a_service_account_does_not_make_an_unlisted_folder_safe(self):
+        rep = self.denied_run(['/var/lib/foo', '/home/svc'], owners={'/var/lib/foo': 110, '/home/svc': 110})
+        self.assertEqual((rep['unreadable_count'], rep['root_only_skipped_count']), (2, 0))
 
     def test_a_blocking_folder_is_reported_with_its_owner_and_mode(self):
         d = os.path.join(self.disk, 'home', 'ubuntu')

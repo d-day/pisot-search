@@ -53,7 +53,7 @@ OTHER_RESULTS_RE = re.compile(r'q_search_results|recert_results|results\.jsonl|u
 OTHER_CKPT_RE = re.compile(r'q_search_checkpoint', re.I)                       # q_search_checkpoint_tr3, a backup_ copy and the like: listed, never read
 ROOT_ONLY = ('/lost+found', '/root', '/etc/ssl/private', '/var/lib/private')   # folders only root can enter on any Linux disk: listed, not blocking
 # A folder the pisot user was refused entry to (a permission error, nothing else) is also set aside (listed, not
-# blocking) when root owns it and it is one of these system folders, or inside one: the ones seen on real disks
+# blocking) when root or a service account (uid below 1000) owns it and it is one of these system folders, or inside one: the ones seen on real disks
 # (`aws-e1-archive`) that hold logs, caches and service state. Any other folder blocks, known place or not: another
 # user's folder, /home, /opt, /srv, /mnt, /media, /data, docker or database data, a path with a name like pisot or
 # q_search, a path that could not be looked at, and any file or folder that failed to open inside a results file
@@ -65,7 +65,9 @@ SYSTEM_FOLDERS = ('/tmp/snap-private-tmp', '/var/log/private', '/var/log/chrony'
                   '/var/lib/polkit-1', '/var/lib/chrony', '/var/lib/udisks2', '/var/lib/snapd/void',
                   '/var/lib/snapd/cookie', '/var/lib/update-notifier/package-data-downloads/partial',
                   '/var/lib/amazon', '/var/cache/apt/archives/partial', '/var/cache/ldconfig', '/var/cache/pollinate',
-                  '/var/cache/private', '/var/cache/apparmor', '/etc/credstore.encrypted', '/etc/credstore')
+                  '/var/cache/private', '/var/cache/apparmor', '/etc/credstore.encrypted', '/etc/credstore',
+                  '/etc/polkit-1', '/etc/sudoers.d', '/etc/multipath', '/var/lib/ubuntu-advantage')
+SYSTEM_UID_BELOW = 1000       # root and the service accounts (chrony, _apt, syslog); a login user is 1000 or more
 SYSTEM_NAME_PREFIXES = ('/tmp/systemd-private-', '/var/tmp/systemd-private-')
 ALWAYS_BLOCK_RE = re.compile(r'pisot|q_search|recert|results\.jsonl|unwind|checkpoint|muse-resume|certs-t\d|t\d+run', re.I)   # in any part of the path
 BENIGN_CKPT_RE = re.compile(r'^(q_t\d+_L\d+_.*\.txt|\.tmp.*|.*\.part)$')      # piece files and temporary files of a running cell
@@ -214,7 +216,7 @@ def system_folder(rel_path, uid):
         return False
     if under(rel_path, ROOT_ONLY):
         return True
-    if uid != 0:
+    if uid is None or uid >= SYSTEM_UID_BELOW:
         return False
     return under(rel_path, SYSTEM_FOLDERS) or rel_path.startswith(SYSTEM_NAME_PREFIXES)
 
