@@ -254,8 +254,8 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 ## Layout-jump log (temporary)
 
 On an iPad in Safari the page was seen to scroll by about a screen with no touch.
-No desktop run reproduced it, so a small log records what the iPad itself sees.
-It is a diagnostic to find the cause, and it is meant to be removed or switched off afterwards.
+No desktop run reproduced it, so a small log records what the iPad sees.
+It is temporary: remove it or switch it off once the cause is found.
 
 * **Where:** a pill at the bottom right (`🐞 N unprompted · M lines`).\
   Tap it for the log, with `Copy`, `Clear`, `Close` and `Off`.
