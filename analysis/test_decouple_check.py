@@ -52,15 +52,14 @@ class DecoupleUnitTest(unittest.TestCase):
                     'elapsed': 0.0, 'complete': False, 'pending_atomic': [],
                 }
                 # 1. Resumed search publishes children immediately AND queues 3 check chunks.
+                out_res = {'status': 'resumed', 'spec': spec, 'tag': 't1', 'Q_count': 10,
+                           'nodes': 100, 'elapsed': 1.5, 'resume_cursor': [5, 3, 2]}
                 st_res, state = q.apply_enum_outcome(
-                    state,
-                    {'status': 'resumed', 'spec': spec, 'tag': 't1', 'Q_count': 10,
-                     'nodes': 100, 'elapsed': 1.5, 'resume_cursor': [5, 3, 2]},
-                    chunk_lines=4,
-                )
+                    state, out_res, chunk_lines=4, fanout=4)
                 self.assertEqual(st_res, 'resumed')
                 self.assertFalse(state['complete'])
                 self.assertGreater(len(state['queue']), 0)
+                self.assertGreater(out_res.get('fanout_splits', 0), 0)
                 self.assertEqual(state['pending_checks'], [
                     {'tag': 't1', 'start': 0, 'end': 4},
                     {'tag': 't1', 'start': 4, 'end': 8},

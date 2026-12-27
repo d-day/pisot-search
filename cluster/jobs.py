@@ -85,6 +85,10 @@ SETTINGS = {
     'PISOT_TEST_INIT_E2_GEO': ('[01]', 'search'),
     # Umbrella flag: enables the binary / non-sweep Flowline defaults (cluster/node/run.sh); 0 is off.
     'PISOT_TEST_FLOWLINE_ENABLED': ('[01]', 'search'),
+    # Scheduling and splitting test settings (worker.py / q_search.py / claim_order.py).
+    'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),
+    'PISOT_TEST_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
+    'PISOT_TEST_LAZY_CLAIM': ('[01]', 'search'),
     # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
     # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
     'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
@@ -329,7 +333,8 @@ def _check_settings(job, work):
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')
         pattern, kind = SETTINGS[name]
         # the survivors' settings are read by the batch program of a survivors job (check_item.py), which is a program job
-        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']):
+        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']) \
+                and not (name == 'PISOT_TEST_WALK' and work == 'search'):
             raise BadJob(f'{name} has no effect here: it belongs to a job of the kind "{kind}", this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
