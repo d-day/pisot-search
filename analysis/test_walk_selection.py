@@ -445,6 +445,13 @@ class Unresolved(Base):
         self.assertEqual((res['status'], res['method'], record['method']), ('EMPTY', 'lll', 'lll'))
         self.assertEqual(record['errors'][0]['error'], 'AssertionError: half')
 
+    def test_an_early_lll_answer_names_its_method(self):
+        """LLL's early EMPTY has no method; the row and its provenance must not differ in it."""
+        early = {k: v for k, v in self.LLL_EMPTY.items() if k != 'method'}
+        record = {}
+        self.assertEqual((pisot_solver._with_provenance(dict(early), record)['method'], record['method']), ('lll', 'lll'))
+        self.assertEqual(pisot_solver._with_provenance(early, None), early)         # the reference walk: as before
+
     def row(self, **lll):
         """The inline ledger row of a survivor whose direct test is unresolved."""
         self.select('fast')

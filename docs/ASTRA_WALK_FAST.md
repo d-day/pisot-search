@@ -195,6 +195,7 @@ These apply to every node that takes this code, whichever walk it runs.
 - **Checkpoint metadata:** it has a new `kept` list when the cell has a `FOUND` row (`cluster/ckpt_sync.py`).\
   Otherwise the metadata has the same fields as before.
 - **Dropped progress:** `FOUND` rows in it are saved first and put back into the cell's result (`q_search.py`).\
+  This includes a piece that was split after a restart, whose own progress is never opened again.\
   Before, they were lost and the survivor was checked again.
 - **Live view:** a recheck that says `FOUND` now counts as a solution, and an inline `EMPTY` it contradicts no longer counts as dead (`watch_status.py`).
 - **Order of rechecks:** `recertify.load_recert` now answers `FOUND` for a `FOUND` record followed by an `EMPTY` one.\
@@ -203,7 +204,8 @@ These apply to every node that takes this code, whichever walk it runs.
 - **Merging:** `merge_results.py` keeps the strongest answer from any file, so a later `EMPTY` replaces an undecided one.
 - **Checks that stop more often:** `checks/check_results.py` fails when an answer is taken back or contradicted, and `cluster/ledger_archive.py add` reports a record that disagrees.
 - **Certificates:** `cluster/certify_rows.py` blocks a row when a recheck names a survivor the ledger does not list.\
-  `cluster/generate_certificates.py` reads all saved evidence and stops on a conflict.
+  `cluster/generate_certificates.py` reads all saved evidence for every cell it certifies, also what this machine kept without a split file, and stops on a conflict.\
+  It reuses an `EMPTY` from the ledger only if that answer counts toward the proof.
 
 ## Provenance
 
@@ -251,6 +253,7 @@ An example is an exact count of one root outside the unit circle, which means Pi
   Merging, rechecks, the live view, the row certifier and the certificate generator all use it, so the order of files does not matter.
 - **When progress is dropped:** a changed setting or a further copy from another node can replace saved progress.\
   `FOUND` and unresolved rows in it first go to `kept_<cell>.jsonl` beside the checkpoints, and the cell's result takes them back in.\
+  Before a cell is stored, everything saved for it is read once more, the progress of split or abandoned pieces included.\
   `cluster/ckpt_sync.py` also sends them with the checkpoint, and does not resume a copy made with the other walk.\
   It takes evidence only from a copy that differs in nothing but the walk; a copy of another trace has the same name in the bucket.
 - **Known limit:** kept rows are also dropped from a bucket copy of the same trace made under another `ENUM_Q_VERSION` or research switch.\
@@ -270,9 +273,10 @@ The last ones are open, so results of fast runs still count for nothing.
 1. **Done:** the first review's conditions.\
    They are a stricter `compare_walk_runs.py`, a test of the `2**48` constant, a guard on the copied blocks, and a check that the right `verify.py` is loaded.
 2. **Done:** the full comparison above, with the long walks and the known-answer controls.
-3. **Done:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
+3. **Fixes to be reviewed:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
    `math-fable` approved them at commit `90b5853` in the third review round.\
-   ASTRA read the first round; its second round did not finish.
+   ASTRA's final review then asked for three fixes: saved answers of a piece that splits after a restart, evidence without a split file, and reuse of an `EMPTY` that does not count.\
+   They are made, and no reviewer has read them yet.
 4. **Open:** the project owner approves under `PROOF-PATH`.
 5. **Open each time the walk is switched:** the rule "One walk per queue" below.
 6. **Open for each new size:** the gate under "First cells at a new size".

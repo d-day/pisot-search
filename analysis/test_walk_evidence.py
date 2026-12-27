@@ -308,6 +308,21 @@ class Readers(Files):
                 got = recertify.load_recert(self.file('r.jsonl', some))
                 self.assertEqual([e['resolved'] for e in got.values()], [want], [r['status'] for r in some])
 
+    def test_the_watcher_compares_the_polynomial_not_its_hash(self):
+        """hash(-1) == hash(-2) in Python, so two survivors of a cell can have the same hash."""
+        a, b = [2, 5, -1], [2, 5, -2]
+        self.assertEqual(hash(tuple(a)), hash(tuple(b)))
+        crows = [watch_status._compact_row(row(surv('EMPTY', q=a), surv('EMPTY', q=b)))]
+
+        def resolved(*rechecks):
+            with mock.patch.dict(watch_status._recert_cache, clear=True):
+                return watch_status.recert_resolved([self.file('recheck.jsonl', rechecks)])
+        found, held = recheck(dict(FOUND, Q=a)), recheck(dict(HELD, Q=b))
+        self.assertEqual(len(watch_status._valid_cells(crows, resolved(found))), 1)
+        for some in ((found, held), (held, found)):
+            strong = watch_status._strong_rechecks(resolved(*some))
+            self.assertEqual(watch_status._overruled(crows[0], strong), [(0, 'FOUND'), (1, 'UNRESOLVED')])
+
     def watch(self, inline, *rechecks):
         """(undecided, valid, valid cells) of the live view."""
         resolved = watch_status.recert_resolved([self.file('r%d.jsonl' % len(os.listdir(self.d)), rechecks)])
@@ -460,6 +475,31 @@ class Certificates(Files):
                 with self.assertRaises(RuntimeError):
                     self.build(**kw)
 
+    def test_kept_evidence_without_a_split_file_stops_it(self):
+        ckpt = os.path.join(self.d, 'q_search_checkpoint')
+        for strong in (HELD, FOUND):
+            shutil.rmtree(ckpt, ignore_errors=True)
+            with mock.patch.object(q_search, 'CKPT_DIR', ckpt), contextlib.redirect_stdout(io.StringIO()):
+                q_search.keep_evidence(*KEY, [strong])
+            with mock.patch.object(shutil, 'rmtree'), self.assertRaises(RuntimeError):      # build() keeps the folder
+                self.build(EMPTY)
+
+    def test_an_empty_answer_that_does_not_count_is_not_reused(self):
+        for bad in (dict(EMPTY, astra_walk={}), dict(HELD, lll_status='EMPTY')):
+            with self.assertRaises(RuntimeError):                       # the new check says EMPTY, a recheck FOUND
+                self.build(bad, [recheck(FOUND)])
+            c, = self.build(bad, [recheck(FOUND)], fresh='FOUND', solutions=FOUND['pisot_solutions'])
+            self.assertEqual((c['status'], [p['P_desc'] for p in c['pisot_solutions']]), ('FOUND', [[1, -1, -1]]))
+
+    def test_a_reused_answer_never_drops_a_solution(self):
+        import generate_certificates as gc
+
+        def settle(items, saved, cells):
+            for it in items:
+                it.update(saved_empty=True, prior_solutions=FOUND['pisot_solutions'])
+        with mock.patch.object(gc, 'settle_from_evidence', settle), self.assertRaisesRegex(RuntimeError, 'taken as EMPTY'):
+            self.build(EMPTY)
+
     def test_agreeing_evidence_does_not_and_a_saved_solution_stays(self):
         self.assertEqual([c['status'] for c in self.build(OPEN, [recheck(EMPTY)])], ['EMPTY'])
         self.assertEqual([c['status'] for c in self.build(EMPTY, [recheck(EMPTY)])], ['EMPTY'])
@@ -521,6 +561,74 @@ class Restart(Files):
         self.assertEqual(os.listdir(self.d), [os.path.basename(q_search._kept_path(*CELL))])
         q_search.cleanup_split(*CELL)                           # what a caller does once it is stored
         self.assertEqual(os.listdir(self.d), [])
+
+    def interrupted(self, strong):
+        """(state, spec): a cell of one piece that an older version of the code left during its survivor
+        check, with `strong` in the saved progress. The next search of that piece times out."""
+        shutil.rmtree(self.d)
+        with contextlib.redirect_stdout(io.StringIO()):
+            state = q_search.load_or_init_split(*CELL)
+        ceil = q_search.ceiling(*CELL)
+        spec = next(s for s in state['queue'] if len(q_search._split_spec(s, CELL[1], CELL[3], ceil) or ()) == 2)
+        state['queue'] = [spec]
+        q_search._save_split(state)
+
+        def check(*a, after_line, **k):
+            after_line(1, [strong], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 1})
+            raise KeyboardInterrupt
+        old = dict(q_search._check_settings(2), code='older')
+        with mock.patch.object(q_search, '_check_settings', lambda *a: old), mock.patch.object(q_search, '_filter_from', check), \
+                mock.patch.object(q_search, '_run_enum_q', lambda *a, **k: (LINES, '', 1, None)), \
+                self.assertRaises(KeyboardInterrupt):
+            q_search.run_spec_isolated(*CELL, spec, 60)
+        self.assertEqual(q_search.saved_evidence(*CELL), [strong])
+        return state, spec
+
+    def published(self, state, strong):
+        """The cell's row has the saved answer, once, and no EMPTY; it is not certified."""
+        self.assertTrue(state['complete'])
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = q_search.split_result(state)
+        self.assertEqual([s for s in r['survivors'] if s['Q'] == strong['Q']], [strong])
+        self.assertFalse(certified([r], key=CELL)[0])
+        q_search.cleanup_split(*CELL)
+        self.assertEqual([n for n in os.listdir(self.d) if not n.startswith('q_t')], [])        # the Q cache stays
+
+    def test_a_restart_that_splits_the_piece_keeps_the_answer(self):
+        """The children have other names, so nothing opens the parent's progress again."""
+        for strong in (self.held(), dict(FOUND, Q=ROWS[0])):
+            with self.subTest(strong['lll_status']):
+                state, spec = self.interrupted(strong)
+                answers = iter(((LINES[:1], '', 1, None), ([], '', 1, None)))
+
+                def enum(t, L, ceil, timeout, piece, **k):
+                    if piece == spec:
+                        raise q_search.EnumTimeout(t, L, ceil, timeout)
+                    return next(answers)
+                statuses = []
+                with mock.patch.object(q_search, '_run_enum_q', enum), contextlib.redirect_stdout(io.StringIO()):
+                    while state['queue']:
+                        out = q_search.run_spec_isolated(*CELL, state['queue'][0], 60)
+                        statuses += [s['lll_status'] for s in out.get('survivors', [])]
+                        last, state = q_search.apply_spec_outcome(state, out)
+                self.assertEqual((last, state['splits'], statuses), ('complete', 1, ['EMPTY']))
+                self.published(state, strong)
+
+    def test_the_chunked_check_keeps_the_answer(self):
+        """It never reads the progress file, and removes it when the piece is merged."""
+        for strong in (self.held(), dict(FOUND, Q=ROWS[0])):
+            for lines in (LINES[:1], []):
+                with self.subTest(strong['lll_status'], lines=len(lines)):
+                    state, spec = self.interrupted(strong)
+                    with mock.patch.object(q_search, '_run_enum_q', lambda *a, **k: (lines, '', 1, None)), \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        out = q_search.run_enum_only(*CELL, spec, 60)
+                        _, state = q_search.apply_enum_outcome(state, out)
+                        for c in list(state.get('pending_checks', [])):
+                            done = q_search.run_check_chunk_isolated(*CELL, c['tag'], c['start'], c['end'])
+                            _, state = q_search.apply_check_chunk_outcome(state, c, done)
+                    self.assertFalse(os.path.exists(q_search._filter_progress_path(q_search._parts_dir(*CELL), q_search._spec_tag(spec))))
+                    self.published(state, strong)
 
     def test_a_split_state_set_aside_too(self):
         """The cell starts again from nothing; its result still has the hold, even for a survivor it did not see."""
