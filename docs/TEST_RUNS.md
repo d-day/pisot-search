@@ -157,9 +157,9 @@ HEARTBEAT B14.1.5 piece=3f0c9a1be27d4c55 t=14 L=5 elapsed=60.0 nodes=9120332 nps
 | `piece` | the piece's id |
 | `elapsed` | seconds since it started |
 | `nodes` | nodes visited so far |
-| `nps` | nodes per second since its last line |
+| `nps` | nodes/s since its last line |
 | `level` | the coefficient being tried now |
-| `E` | the first coefficients there, at most 6 |
+| `E` | up to 6 first coefficients there |
 
 * **One line is one core.**\
   For the speed of the whole node, add up the latest `nps` of the pieces now running.

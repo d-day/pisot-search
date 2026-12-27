@@ -221,6 +221,9 @@ class QSearch(unittest.TestCase):
                           ('nan', 0.0), ('inf', 0.0)):
             self.assertEqual(q_search.heartbeat_sec({HB: raw}), want, raw)
         self.assertEqual(q_search.heartbeat_sec({}), 0.0)
+        for env, want in (({}, ''), ({HB: '0'}, ''), ({HB: '60'}, 'every 60s'), ({HB: '60s'}, "'60s' ignored")):
+            note = q_search.heartbeat_note(env)
+            self.assertTrue(want in note if want else note == '', note)
         # '60s' would be 60 to C's atof: it must not reach the child.
         got, log = self.call(self.enum(), '60s')
         self.assertEqual((got[2], log), (4321, ''))

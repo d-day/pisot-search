@@ -567,6 +567,15 @@ def heartbeat_sec(env=None):
     return sec if 0 < sec < float('inf') else 0.0
 
 
+def heartbeat_note(env=None):
+    """What the worker prints about them when it starts: on, or a value it ignores; '' when off."""
+    raw = (os.environ if env is None else env).get(HEARTBEAT_ENV, '').strip()
+    sec = heartbeat_sec(env)
+    if sec:
+        return f'enum_q heartbeat: a {HEARTBEAT_PREFIX.strip()} line per running piece every {sec:g}s'
+    return '' if raw in ('', '0') else f'{HEARTBEAT_ENV}={raw!r} ignored: use seconds, 0 = off'
+
+
 def _heartbeat_name(case, t, delta, L, spec=None):
     """{'name': 'B14.1.5 piece=<piece id>'} for _run_enum_q, or {} with heartbeats off."""
     if not heartbeat_sec():

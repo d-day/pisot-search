@@ -770,12 +770,9 @@ def main():
     live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
           f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
-    hb = os.environ.get(q_search.HEARTBEAT_ENV, '').strip()
-    if q_search.heartbeat_sec():
-        print(f'enum_q heartbeat: a {q_search.HEARTBEAT_PREFIX.strip()} line per running piece every '
-              f'{q_search.heartbeat_sec():g}s', flush=True)
-    elif hb not in ('', '0'):
-        print(f'{q_search.HEARTBEAT_ENV}={hb!r} ignored: use seconds, 0 = off', flush=True)
+    hb_note = q_search.heartbeat_note()
+    if hb_note:
+        print(hb_note, flush=True)
     tasks_done = len(done)
     total_candidates = 0
     # Task order (t, L, (case, delta)): B1 first (largest ceiling/F0, highest
