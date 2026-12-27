@@ -4363,7 +4363,7 @@ setInterval(uiTick, POLL_MS);
 // Layout-jump log (docs/dashboard_debug.js): a small pill at the bottom right. Temporary, always on so no address
 // has to be typed, and it has no off switch. It only watches (it times render() by wrapping it),
 // and the page does not need it.
-if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender, hookRender: wrap => { render = wrap(render); } });
+if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender, getHold: () => scrollStats, hookRender: wrap => { render = wrap(render); } });
 </script>
 </body>
 </html>
