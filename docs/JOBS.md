@@ -439,7 +439,9 @@ A job that resumes or reads a large local dataset stays on the node that holds i
   It exits `1` when nothing is known. `--json` gives the same as a list.
 * **Where that comes from:** a node writes one small note, `where/<job id>@<node>.json` in the job list, when it starts a job and again when it stops working on it.\
   It holds the folder (`speculative/<job id>`), the most the disk grew while the job ran (`gb`), the first and last time (`first_ts`, `last_ts`), `running` or `ended`, and whether the folder was there (`exists`).\
-  Notes are never deleted and do not grow the node reports. A job that ran before this version has no note, so `where` and `--same-node-as` fall back to the owner claim, the reports and the job's own `--node`.
+  Notes are never deleted and do not grow the node reports.\
+  A job that ran before this version has no note.\
+  `where` and `--same-node-as` then fall back to the owner claim, the reports and the job's own `--node`.
 * **What it does not know:** proof jobs (their work is in the proof queue), files nobody put there through a job, and whether the folder was deleted later.\
   A node says `exists` as of its last note, and the fleet feed says whether the machine still exists.
 
