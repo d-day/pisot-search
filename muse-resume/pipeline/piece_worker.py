@@ -1072,11 +1072,15 @@ def run_piece_queue(
             cleanup_piece(*entry['cleanup'])
         return True
 
+    def _drain_over():
+        """True once a stop signal's drain deadline has passed: no new commit may start."""
+        return stop_state.get('sig') is not None and time.time() >= (stop_state.get('deadline') or 0)
+
     def _commit_or_keep(entry):
         """Commit a finished piece now, unless a drain's deadline has passed: then keep it for the
         last try (which also stops at the deadline) so the node leaves on time.  True when the
         piece is settled now, False when it is kept."""
-        if stop_state.get('sig') is not None and time.time() >= (stop_state.get('deadline') or 0):
+        if _drain_over():
             to_commit.append(entry)
             return False
         if not _commit_now(entry):
@@ -1086,6 +1090,8 @@ def run_piece_queue(
 
     def _flush_commits():
         for entry in list(to_commit):
+            if _drain_over():       # checked before each try: one slow try can use up the drain
+                return
             if entry['next_at'] > mono():
                 continue
             if _commit_now(entry):
@@ -1348,7 +1354,7 @@ def run_piece_queue(
                         if stop_requested:
                             try:        # one last try each, within the drain deadline; else searched again
                                 for entry in list(to_commit):
-                                    if time.time() >= (stop_state.get('deadline') or 0):
+                                    if _drain_over():
                                         break
                                     if _commit_now(entry):
                                         to_commit.remove(entry)
@@ -1525,7 +1531,11 @@ def run_piece_queue(
 
     counters = dict(pq.counters)
     counters.update(keeper_renewed=keeper.renewed, keeper_failed=keeper.failed,
-                    quarantined=len(quarantined), blocked_cells=len(blocked))
+                    quarantined=len(quarantined), blocked_cells=len(blocked),
+                    commits_left_at_drain=len(to_commit) if stop_requested else 0)
+    if counters['commits_left_at_drain']:
+        log(f'piece queue: left with {len(to_commit)} finished piece(s) not committed; their leases '
+            'are given back and they are searched again', flush=True)
     if cfg.get('fanout', 0):
         counters.update(fanout_splits=fan_stats['splits'], fanout_partials=fan_stats['partials'])
     if pq.budget is not None:

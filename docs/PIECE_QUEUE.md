@@ -87,6 +87,7 @@ The worker prints `piece queue summary: {...}` at the end, and the shadow ledger
 - `pieces_refused`: pieces that failed a count or size check (should be 0).
 - `throttled`, `paced_sec`, `units_read`, `units_written`: how close the run came to the table's limit.
 - `quarantined`, `blocked_cells`: pieces given up after 3 errors, cells that could not be assembled (both end the run with exit code 1).
+- `commits_left_at_drain`: finished pieces a stopping node had not committed when it left; they are searched again (`0` when it did not stop).
 - `claims_cut_short`, `seals_failed`: bad moments the node rode out; a table or S3 outage of 15 minutes ends the run with exit code 1.
 
 Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the `ERROR:` line).
