@@ -123,6 +123,8 @@ class CheckpointSync:
     def _same_but_walk(a, b):
         """Do two copies differ in nothing but the walk? Only then does the kept evidence of one hold for
         the other: a copy of another trace has the same name in the store."""
+        # Known limit: this also drops the kept rows of a copy of the same trace made under another
+        # ENUM_Q_VERSION, mode or research switch. Before this list existed, no such rows were kept at all.
         return a[:-1] == b[:-1]
 
     # ---- snapshot / push --------------------------------------------------

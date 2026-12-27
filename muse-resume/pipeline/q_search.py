@@ -658,6 +658,9 @@ def cleanup_qcache(t, L, ceil, mode='A1B0', trace_k=2):
         pass
 
 def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_k=2, d_max=37, mode_override=None):
+    """Enumerate and check one cell in this process; None if its ceiling or degree rules it out.
+    With checkpoint=True the caller must store the result and then call cleanup_split. Until then the
+    cell's kept evidence stays, and as its file name has no trace, a later run in the folder would take it."""
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     d = degree_d(case, t, delta)
     if ceil <= 0 or d > d_max:

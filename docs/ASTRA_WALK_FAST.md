@@ -197,6 +197,8 @@ These apply to every node that takes this code, whichever walk it runs.
 - **Dropped progress:** `FOUND` rows in it are saved first and put back into the cell's result (`q_search.py`).\
   Before, they were lost and the survivor was checked again.
 - **Live view:** a recheck that says `FOUND` now counts as a solution, and an inline `EMPTY` it contradicts no longer counts as dead (`watch_status.py`).
+- **Order of rechecks:** `recertify.load_recert` now answers `FOUND` for a `FOUND` record followed by an `EMPTY` one.\
+  Before, the later `EMPTY` won.
 - **Unfinished piece checks:** they start again, once, because the code id changes.
 - **Merging:** `merge_results.py` keeps the strongest answer from any file, so a later `EMPTY` replaces an undecided one.
 - **Checks that stop more often:** `checks/check_results.py` fails when an answer is taken back or contradicted, and `cluster/ledger_archive.py add` reports a record that disagrees.
@@ -251,6 +253,8 @@ An example is an exact count of one root outside the unit circle, which means Pi
   `FOUND` and unresolved rows in it first go to `kept_<cell>.jsonl` beside the checkpoints, and the cell's result takes them back in.\
   `cluster/ckpt_sync.py` also sends them with the checkpoint, and does not resume a copy made with the other walk.\
   It takes evidence only from a copy that differs in nothing but the walk; a copy of another trace has the same name in the bucket.
+- **Known limit:** kept rows are also dropped from a bucket copy of the same trace made under another `ENUM_Q_VERSION` or research switch.\
+  This is not worse than before, when no such rows were kept.
 - **Conflicts that stop:** `cluster/ledger_archive.py`, `checks/check_results.py` and `cluster/generate_certificates.py` stop when an answer would be lost or two contradict each other.\
   `cluster/certify_rows.py` also blocks a row when a recheck names a survivor the ledger does not list.
 - **A walk that raised:** it is recorded in `errors` and excludes nothing.\
@@ -266,9 +270,9 @@ The last ones are open, so results of fast runs still count for nothing.
 1. **Done:** the first review's conditions.\
    They are a stricter `compare_walk_runs.py`, a test of the `2**48` constant, a guard on the copied blocks, and a check that the right `verify.py` is loaded.
 2. **Done:** the full comparison above, with the long walks and the known-answer controls.
-3. **Done, apart from later edits:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
-   They were reviewed twice, and `math-fable`'s second review approves them with changes.\
-   No reviewer has read the edits made for that second review yet.
+3. **Done:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
+   `math-fable` approved them at commit `90b5853` in the third review round.\
+   ASTRA read the first round; its second round did not finish.
 4. **Open:** the project owner approves under `PROOF-PATH`.
 5. **Open each time the walk is switched:** the rule "One walk per queue" below.
 6. **Open for each new size:** the gate under "First cells at a new size".
