@@ -376,6 +376,26 @@ def stored(job):
     return {k: v for k, v in job.items() if not (k in NEWER_FIELDS and v == DEFAULTS[k])}
 
 
+def require_description(job):
+    """The job, or BadJob when a node could run it with nothing on the dashboard to say what it is.
+
+    `job.py start` already asks for --what, --learn and --series, but a job file written some
+    other way (straight into the list, or by older code) would skip that. So the node asks again,
+    where it reads the list (JobStore.jobs): a test job that is on needs all three answers, or the
+    node leaves it alone and `job.py list` says why. Only a job that is on can be started, so a
+    stopped or finished one is not asked: it stays readable, and `job.py stop` and `show` still
+    work on it. Starting it again changes it to on, and it is asked then. Proof jobs are the
+    search itself and have their own rows. cluster/run_about.py judges the wording; this only
+    asks that it is there."""
+    if job['proof'] or job['state'] != 'on':
+        return job
+    gone = run_about.missing(job['about'])
+    if gone:
+        raise BadJob('no plain-English description for the dashboard (missing: ' + ', '.join(gone)
+                     + '). Give --what, --learn and --series (docs/TEST_RUNS.md, "Say what the test is for")')
+    return job
+
+
 def disk_ok(job, free_gb, grown_gb=0):
     """(fits, need_gb) for a node with `free_gb` free and `grown_gb` already written by this job."""
     if not job.get('disk_gb'):
@@ -674,7 +694,7 @@ class JobStore:
                 raw = raws[name]
                 if raw is not None:
                     try:
-                        job = check(raw)
+                        job = require_description(check(raw))
                         if job['id'] != name:
                             raise BadJob(f'the file is named {name}, the job {job["id"]}')
                     except BadJob as e:

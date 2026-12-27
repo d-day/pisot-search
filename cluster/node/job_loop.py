@@ -249,6 +249,9 @@ class Loop:
         self.bad = bad
         watched = {j['id']: [j['watch'], int(j['settings'].get('PISOT_TEST_FOREIGN_GAP', 120))]
                    for j in self.jobs.values() if j['watch'] and j['state'] != 'done' and self.node in j['nodes']}
+        for jid, kept in self.watched.items():
+            if jid in bad:          # refused (say, no description): its program is running all the same
+                watched.setdefault(jid, kept)
         if watched != self.watched:
             self.watched = watched
             self.save(self.watched_path, watched)
@@ -430,7 +433,7 @@ class Loop:
                 text = f.read().decode('utf-8', errors='replace')
         except OSError:
             return ''
-        found = re.findall(r'^\[program\] refused: (.*)$', text, re.M)
+        found = re.findall(r'^\[(?:program|foreign)\] refused: (.*)$', text, re.M)
         return self.scrub(found[-1].strip())[:240] if found else ''
 
     def write_log_excerpt(self, job, src):

@@ -15,7 +15,14 @@ import textwrap
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from cluster import run_about  # noqa: E402
 from cluster.node import foreign_watch as fw  # noqa: E402
+
+# The description every watch needs before it starts (cluster/run_about.py): no description, no box.
+ABOUT = run_about.encode({
+    'what': 'A test of the watcher itself: it follows a pretend program and records what the program does.',
+    'learn': 'Whether the watcher still reads and reports when a description is given, so that nothing here is skipped.',
+    'series': 'This test stands alone, as part of the unit tests.'})
 
 FAKE = textwrap.dedent('''
     import json, os, sys
@@ -179,7 +186,8 @@ class Watching(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         e = {'PISOT_TEST_FOREIGN': 'p1kit-runner@*.service', 'PISOT_TEST_FOREIGN_GAP': '120',
-             'PISOT_TEST_RUN_ID': 'watch-t', 'PISOT_TEST_KIND': 'watch', 'PISOT_TEST_BY': 'tester'}
+             'PISOT_TEST_RUN_ID': 'watch-t', 'PISOT_TEST_KIND': 'watch', 'PISOT_TEST_BY': 'tester',
+             run_about.ENV: ABOUT}
         e.update(env or {})
         sd = fake.systemd()
         run = fw.Run(type('A', (), {'run_dir': d.name, 'tick': tick})(), e, sd)

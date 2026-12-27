@@ -375,6 +375,13 @@ class Run:
             signal.signal(s, self.on_signal)
         a = self.a
         run_dir = os.path.abspath(a.run_dir)
+        # Nothing starts, and nothing is made on disk, without the plain-English description the
+        # dashboard shows (the search runners ask the same: cluster/run_about.py, refusal).
+        why = run_about.refusal(os.path.join(run_dir, 'run.json'),
+                                self.env.get('PISOT_TEST_RUN_ID') or os.path.basename(run_dir), self.env)
+        if why:
+            log(f'refused: {why}')
+            return 2
         code, out, pylib = (os.path.join(run_dir, n) for n in ('code', 'out', 'pylib'))
         os.makedirs(out, exist_ok=True)
         info_path = os.path.join(run_dir, 'program.json')

@@ -290,6 +290,9 @@ def start(store, a, now):
         extra = {k: v for k, v in want.items() if k not in FIXED}
         if 'about' in extra:        # one answer can be corrected on its own
             extra['about'] = run_about.check(dict(old['about'], **extra['about']))
+        # It is on after this. A node refuses an undescribed test job that is on, so say so now,
+        # not after the command has said "on" and a machine may have been woken for it.
+        J.require_description(dict(old, **extra, state='on'))
 
         def edit(j):
             if j['state'] == 'done':
@@ -354,6 +357,7 @@ def wake_for(store, a, job=None, reports=None, prefetch=None):
         sys.exit(f'error: {a.id} is not a job that is on, so no node would take it')
     if job['watch']:
         sys.exit(f'error: {a.id} watches a running program, and a node that is off runs none: no node was started')
+    J.require_description(job)      # every node would refuse it: do not start a paid machine for that
     wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports, prefetch=prefetch)
 
 
