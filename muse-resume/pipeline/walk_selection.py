@@ -239,7 +239,12 @@ def _state(*mods):
 
 
 def intact(bound):
-    """Refuse if anything in the bound modules was replaced, added or removed since bind()."""
+    """Refuse if what the solver gets from `bound` is not what bind() took from the bound modules, or if
+    anything in those modules was replaced, added or removed since."""
+    (ref, _, _), (fast, _, _) = bound.state
+    if bound.check is not fast.get('check') or bound.stats is not fast.get('STATS') \
+            or bound.outside is not ref.get('outside') or bound.mul is not ref.get('mul'):
+        raise WalkSelectionError('the bound walk is not the one that was checked at the start')
     for names, items, functions in bound.state:
         if len(names) != len(items) or any(names.get(n, names) is not v for n, v in items) or any(
                 f.__code__ is not c or f.__defaults__ is not d or f.__kwdefaults__ is not k for f, c, d, k in functions):

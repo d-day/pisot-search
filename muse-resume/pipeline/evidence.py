@@ -9,6 +9,9 @@ One rule for every program that merges, reloads or counts answers, whatever orde
 
 A record is a survivor of a ledger row (lll_status, lll_method) or a recheck record (status, method).
 """
+import functools
+import json
+import os
 import re
 
 FOUND, UNRESOLVED, EMPTY, OPEN = ORDER = ('FOUND', 'UNRESOLVED', 'EMPTY', 'OPEN')
@@ -83,6 +86,18 @@ def _count(v, low=0):
     return type(v) is int and v >= low
 
 
+@functools.lru_cache(maxsize=None)
+def _reviewed_ids():
+    """{file name: the first 12 digits of its reviewed blob id} from walk_reviewed.json, None if it cannot be read."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'analysis', 'astra', 'walk_reviewed.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            files = json.load(f)['files']
+        return {n: files[n]['git_blob'][:12] for n in WALK_FILES}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def walk_problems(rec):
     """What is wrong with a record's astra_walk (the provenance of a walk that is not the reference), as a
     list of messages; [] for a record without one, which means the reference walk."""
@@ -101,6 +116,9 @@ def walk_problems(rec):
     if not isinstance(src, dict) or set(src) != set(WALK_FILES) \
             or not all(isinstance(b, str) and re.fullmatch('[0-9a-f]{12}', b) for b in src.values()):
         out.append('astra_walk does not name the source ids of verify.py and verify_fast.py')
+    elif src != _reviewed_ids():
+        out.append('astra_walk names source ids that are not the reviewed ones in analysis/astra/walk_reviewed.json'
+                   if _reviewed_ids() else 'analysis/astra/walk_reviewed.json cannot be read, so no source id is accepted')
     calls, fallbacks, caps = w.get('calls'), w.get('fallbacks'), w.get('caps')
     if not _count(calls, 0 if status == 'ERROR' else 1):
         out.append(f'astra_walk has {calls!r} calls')
