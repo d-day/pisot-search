@@ -959,6 +959,38 @@ class ReviewedThrice(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class PiecesFile(unittest.TestCase):
+    """pieces.json: the piece counts the status feed shows."""
+
+    def test_a_run_writes_its_piece_counts_when_asked_and_nothing_otherwise(self):
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, 'pieces.json')
+        t, clock = FakeTable(), Clock()
+        from piece_queue_dynamo import DynamoPieceQueue
+        seen = []
+        real = DynamoPieceQueue.cell_counts
+
+        def spy(self_, cell, fresh=False, cached=False):
+            seen.append(cached)
+            return real(self_, cell, fresh=fresh, cached=cached)
+        with mock.patch.object(DynamoPieceQueue, 'cell_counts', spy), \
+                mock.patch.object(pw, 'PIECES_PROGRESS_SEC', 0.0):
+            res = run(t, clock, Plan(), tmp, s3q=FakeS3Q(), workers=2, progress_path=path)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertTrue(seen and all(seen), 'pieces.json must count from the cached view, not read the table')
+        with open(path) as f:
+            doc = json.load(f)
+        self.assertEqual(set(doc), {'ts', 'node', 'cells', 'cells_done', 'fleet', 'in_flight',
+                                    'to_commit', 'counters'})
+        self.assertEqual(doc['fleet']['cores'] >= 1, True)
+        for cell in doc['cells'].values():
+            self.assertEqual(set(cell), {'total', 'open', 'leased', 'expired', 'done'})
+        other = tempfile.mkdtemp()
+        run(FakeTable(), Clock(), Plan(), other, s3q=FakeS3Q(), workers=2, results_name='x.jsonl')
+        self.assertEqual(os.listdir(other), ['x.jsonl'])               # no path, no file
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
 class ReviewedFourth(unittest.TestCase):
     """What the fourth review found: nodes resetting each other's outage clock, a restart that could
     not read the list of cells and so ended with the cell unfinished, a second B0 row."""

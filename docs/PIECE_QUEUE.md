@@ -22,6 +22,13 @@ It needs a shared test run and a job that carries the setting:
 cluster/ops/job.py start <id> --t 12 --set PISOT_TEST_PIECE_QUEUE=dynamo ...
 ```
 
+`job.py start` refuses the setting in these cases:
+
+- **Proof job:** the queue is for test runs only.
+- **Job one node does alone:** nothing to share.
+- **With `PISOT_TEST_PIECE_MIRROR`:** both write the same records.
+- **Tuning settings alone:** `..._LEASE_SEC` and the others mean nothing without `PISOT_TEST_PIECE_QUEUE=dynamo`.
+
 Every node of the run must use the same setting.
 The worker refuses a node that differs from the run (the first node writes the setting into `run_settings.json`).
 A run cannot also use `PISOT_TEST_PIECE_MIRROR`, which writes the same records.
@@ -33,6 +40,15 @@ A piece that stops early commits the rest of its range as children.
 The last child, the rest of the outermost level, is one piece that carries most of the work, so it can run alone for a long time (in the one-node run `pq-count-1` the longest chain of such pieces took 810 s of an 834 s run).
 With `PISOT_TEST_PIECE_QUEUE_FANOUT=n` (off by default) the node halves that child at once, then its halves, at most `n` times in all, so other cores can start on them.
 The halvings are ordinary `split` records, the same kind a timed-out piece commits.
+
+## What the dashboard shows
+
+Each node writes `pieces.json` in its run folder every 10 s, from its local view of the table (no extra reads).
+The status feed carries the sums as `test_run.pieces`, and the run's box shows them as a chip.
+
+- **Example:** `pieces 20/40 done in 2 open cells · 6 leased · 14 open · 2/12 cores idle on 3 nodes`
+- **Which view:** the newest node's
+- **When it goes:** after 2 minutes without a write
 
 ## What keeps it safe
 

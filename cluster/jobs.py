@@ -81,9 +81,10 @@ SETTINGS = {
     # The piece queue (muse-resume/pipeline/piece_worker.py, cluster/piece_queue_dynamo.py). The worker
     # refuses it outside a shared test run and checks the ranges before anything starts.
     'PISOT_TEST_PIECE_QUEUE': ('dynamo|0', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': ('[6-9][0-9]|[1-9][0-9]{2,3}', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': ('[0-9]{1,6}', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': ('[0-9]{1,3}(\\.[0-9]{1,3})?', 'search'),
+    # The ranges piece_worker.settings() accepts: a worker refuses anything else, an hour into a job.
+    'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': ('(6[0-9]|[7-9][0-9]|[1-9][0-9]{2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': ('([0-9]{1,5}|[12][0-9]{5}|3[0-4][0-9]{4}|350000)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': ('(([0-9]|[1-9][0-9]|[1-5][0-9]{2})(\\.[0-9]{1,3})?|600)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
@@ -306,6 +307,25 @@ def _check_settings(job, work):
             raise BadJob(f'{name} has no effect here: it belongs to a job of the kind "{kind}", this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
+    _check_piece_queue(job, settings)
+
+
+def _check_piece_queue(job, settings):
+    """The piece queue (docs/PIECE_QUEUE.md) is for a shared test search, and its tuning settings mean
+    nothing without it.  Said here, when the job is made, not by a worker that refuses an hour later."""
+    on = settings.get('PISOT_TEST_PIECE_QUEUE') == 'dynamo'
+    tuning = sorted(n for n in settings if n.startswith('PISOT_TEST_PIECE_QUEUE_'))
+    if tuning and not on:
+        raise BadJob(f'{", ".join(tuning)} only has an effect with PISOT_TEST_PIECE_QUEUE=dynamo')
+    if not on:
+        return
+    if job['proof']:
+        raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo is for test runs only: a proof job never reads it')
+    if not job['shared']:
+        raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo hands pieces from node to node: the job needs "shared": true')
+    if settings.get('PISOT_TEST_PIECE_MIRROR', '0') != '0':
+        raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo already writes piece records to DynamoDB: '
+                     'leave out PISOT_TEST_PIECE_MIRROR')
 
 
 def _check_one_machine(job, work):

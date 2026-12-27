@@ -1767,6 +1767,59 @@ class OneWay(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(proof=True, queue=PROOF_Q, **kw))
 
+    def test_the_piece_queue_is_for_a_shared_test_search_and_its_tuning_needs_it(self):
+        on = {'PISOT_TEST_PIECE_QUEUE': 'dynamo'}
+        ok = J.check(job(settings=dict(on, PISOT_TEST_PIECE_QUEUE_LEASE_SEC='120',
+                                       PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT='0')))
+        env = J.job_env({}, 'n1', URI, ok)
+        self.assertEqual([env['PISOT_TEST_PIECE_QUEUE'], env['PISOT_TEST_PIECE_QUEUE_LEASE_SEC']],
+                         ['dynamo', '120'])
+        J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': '0'}))          # explicitly off is fine
+        for why, kw in (
+                ('tuning without the queue', dict(settings={'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120'})),
+                ('tuning with the queue off', dict(settings={'PISOT_TEST_PIECE_QUEUE': '0',
+                                                             'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3'})),
+                ('a job one node does alone', dict(settings=on, shared=False)),
+                ('a proof job', dict(settings=on, proof=True, queue=PROOF_Q)),
+                ('with the piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
+                ('a survivor check', dict(settings=on, survivors='a/s.jsonl', t_min=None, t_max=None))):
+            with self.subTest(why), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))     # the mirror explicitly off
+
+    def test_every_piece_queue_tuning_setting_needs_the_queue_fan_out_included(self):
+        # PISOT_TEST_PIECE_QUEUE_FANOUT came after the rule: a new tuning setting is covered by its name
+        tuning = {'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120', 'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': '3000',
+                  'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': '10', 'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3',
+                  'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': '0', 'PISOT_TEST_PIECE_QUEUE_FANOUT': '4'}
+        self.assertEqual(set(tuning), {n for n in J.SETTINGS if n.startswith('PISOT_TEST_PIECE_QUEUE_')},
+                         'a new tuning setting: add it here')
+        for name, value in tuning.items():
+            for queue in ({}, {'PISOT_TEST_PIECE_QUEUE': '0'}):
+                with self.subTest(name=name, queue=queue), \
+                        self.assertRaisesRegex(J.BadJob, f'{name} only has an effect with'):
+                    J.check(job(settings=dict(queue, **{name: value})))
+            with self.subTest(name=name, queue='on'):
+                J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: value}))
+
+    def test_the_piece_queue_settings_accept_exactly_what_the_worker_accepts(self):
+        # piece_worker.settings(): lease 60..3600, spill 0..350000, share 0..600, depth 0..99, fan-out 0..16
+        for name, good, bad in (
+                ('PISOT_TEST_PIECE_QUEUE_LEASE_SEC', ('60', '300', '999', '1000', '3599', '3600'),
+                 ('59', '3601', '9999', '0', '5')),
+                ('PISOT_TEST_PIECE_QUEUE_SPILL_BYTES', ('0', '3000', '99999', '100000', '349999', '350000'),
+                 ('350001', '999999', '400000')),
+                ('PISOT_TEST_PIECE_QUEUE_SHARE_SEC', ('0', '10', '2.5', '599.999', '600'),
+                 ('601', '999', '600.5')),
+                ('PISOT_TEST_PIECE_QUEUE_FANOUT', ('0', '1', '9', '10', '16'), ('17', '99', '-1')),
+                ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1'))):
+            for v in good:
+                with self.subTest(name=name, good=v):
+                    J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
+            for v in bad:
+                with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
+                    J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
+
     def test_settings_are_a_list_of_known_names(self):
         ttl = J.check(job(settings={'PISOT_TEST_LEASE_TTL': '60'}))
         self.assertEqual(J.job_env({}, 'n1', URI, ttl)['PISOT_TEST_LEASE_TTL'], '60')
