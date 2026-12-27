@@ -5,6 +5,7 @@ and the installer is run against temporary folders.
 """
 import contextlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -78,12 +79,17 @@ class Choose(unittest.TestCase):
             sm.choose({'blockdevices': [ROOT_DISK, disk('/etc/passwd', fstype='ext4')]})
 
 
+FEATURES = 'Filesystem features:      has_journal ext_attr resize_inode dir_index filetype extent 64bit'
+
+
 class Commands(unittest.TestCase):
-    def run_main(self, argv, uid=0, mounted=False, tree=None, sh_rc=0):
+    def run_main(self, argv, uid=0, mounted=False, tree=None, sh_rc=0, features=FEATURES, dump_rc=0):
         calls = []
 
         def fake_sh(cmd):
             calls.append(cmd)
+            if cmd[0] == 'dumpe2fs':
+                return dump_rc, 'Filesystem volume name: x\n' + features + '\nFilesystem flags: signed_directory_hash\n', ''
             return sh_rc, '', 'boom' if sh_rc else ''
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sm.os, 'geteuid', create=True, return_value=uid), mock.patch.object(sm, 'is_mounted', return_value=mounted), \
@@ -96,12 +102,27 @@ class Commands(unittest.TestCase):
     def test_mount_runs_one_read_only_mount_on_the_fixed_path(self):
         rc, out, _, calls = self.run_main(['mount'])
         self.assertEqual(rc, 0)
-        self.assertEqual(out.strip(), '/mnt/pisot-snapshot')
-        self.assertEqual(calls, [['mount', '-t', 'ext4', '-o', 'ro,noload,nosuid,nodev,noexec', '/dev/nvme1n1', '/mnt/pisot-snapshot']])
+        self.assertEqual(calls[-1], ['mount', '-t', 'ext4', '-o', 'ro,noload,nosuid,nodev,noexec,errors=remount-ro',
+                                     '/dev/nvme1n1', '/mnt/pisot-snapshot'])
+        self.assertEqual([c[0] for c in calls], ['dumpe2fs', 'mount'])
 
-    def test_mount_twice_is_harmless(self):
-        rc, out, _, calls = self.run_main(['mount'], mounted=True)
-        self.assertEqual((rc, out.strip(), calls), (0, '/mnt/pisot-snapshot', []))
+    def test_mount_answers_in_json_with_the_disk_size_and_journal_state(self):
+        _, out, _, _ = self.run_main(['mount'])
+        self.assertEqual(json.loads(out), {'mount': '/mnt/pisot-snapshot', 'device': '/dev/nvme1n1',
+                                           'disk_bytes': 8 * 2 ** 30, 'recovery': 'no'})
+
+    def test_a_journal_that_needs_replaying_is_reported_not_hidden(self):
+        _, out, _, _ = self.run_main(['mount'], features=FEATURES + ' needs_recovery')
+        self.assertEqual(json.loads(out)['recovery'], 'yes')
+
+    def test_an_unreadable_journal_state_is_unknown_not_no(self):
+        _, out, _, _ = self.run_main(['mount'], dump_rc=1)
+        self.assertEqual(json.loads(out)['recovery'], 'unknown')
+
+    def test_mounting_over_a_leftover_is_refused_not_reported_as_success(self):
+        rc, out, err, calls = self.run_main(['mount'], mounted=True)
+        self.assertEqual((rc, out, calls), (2, '', []))
+        self.assertIn('already mounted', err)
 
     def test_umount_touches_only_the_fixed_path(self):
         rc, _, _, calls = self.run_main(['umount'], mounted=True)
@@ -138,7 +159,7 @@ class Installer(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.env = dict(os.environ, SBIN_DIR=os.path.join(self.tmp, 'sbin'), SUDOERS_DIR=os.path.join(self.tmp, 'sudoers.d'),
-                        OWNER=f'{os.getuid()}:{os.getgid()}' if hasattr(os, 'getuid') else '', VISUDO='true')
+                        OWNER=f'{os.getuid()}:{os.getgid()}' if hasattr(os, 'getuid') else '', VISUDO='true', UNMOUNT='true')
         self.helper = os.path.join(self.tmp, 'sbin', 'pisot-snapshot-mount')
         self.rule = os.path.join(self.tmp, 'sudoers.d', 'pisot-snapshot-mount')
 
@@ -182,6 +203,21 @@ class Installer(unittest.TestCase):
         self.assertFalse(os.path.exists(self.rule))
         self.assertFalse(os.path.exists(self.helper))
         self.assertEqual([n for n in os.listdir(os.path.join(self.tmp, 'sudoers.d'))], [])
+
+    def test_remove_unmounts_first_and_stops_if_it_cannot(self):
+        self.run_installer()
+        p = self.run_installer('--remove', UNMOUNT='false')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('could not unmount', p.stderr)
+        self.assertTrue(os.path.exists(self.helper) and os.path.exists(self.rule), 'nothing may be removed while a disk is mounted')
+        log = os.path.join(self.tmp, 'unmount.log')
+        p = self.run_installer('--remove', UNMOUNT=f'touch {log}')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(os.path.exists(log))
+        self.assertFalse(os.path.exists(self.helper))
+
+    def test_removing_what_is_not_installed_needs_no_unmount(self):
+        self.assertEqual(self.run_installer('--remove', UNMOUNT='false').returncode, 0)
 
     def test_an_unknown_option_is_refused(self):
         self.assertEqual(self.run_installer('--everything').returncode, 2)

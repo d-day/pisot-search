@@ -15,12 +15,16 @@ a program that can run `sudo ... mount` can mount the one spare disk and nothing
   mount    finds the disks that have nothing mounted on them (the node's own disk always has).
            It goes on only if exactly one such disk exists, and that disk (or its largest
            partition) holds an ext4 file system. It mounts it on /mnt/pisot-snapshot with
-           ro,noload,nosuid,nodev,noexec and prints that path as its last line.
+           ro,noload,nosuid,nodev,noexec,errors=remount-ro and prints one JSON line on stdout:
+           {"mount": path, "device": ..., "disk_bytes": ..., "recovery": "yes"|"no"|"unknown"}.
+           It refuses if something is already mounted there: run umount first.
   umount   unmounts /mnt/pisot-snapshot, and nothing else. Not mounted is not an error.
   status   says what is mounted there.
 
 Why read-only and `noload`: the file system on a snapshot may have an unfinished journal.
-`noload` reads it as it is instead of replaying (writing) the journal.
+`noload` reads it as it is instead of replaying (writing) the journal. A snapshot of a running
+machine can then be missing its newest changes, so `recovery` says whether the journal still
+needed replaying ("yes"): the reader must treat such a disk as not fully read.
 
 Exit status: 0 done, 2 refused (nothing was changed), 1 the system command failed.
 """
@@ -31,7 +35,7 @@ import subprocess
 import sys
 
 MOUNT_POINT = '/mnt/pisot-snapshot'
-OPTIONS = 'ro,noload,nosuid,nodev,noexec'
+OPTIONS = 'ro,noload,nosuid,nodev,noexec,errors=remount-ro'
 FS_OK = ('ext4',)
 DEVICE_RE = re.compile(r'^/dev/(nvme\d+n\d+(p\d+)?|xvd[a-z]+\d*|sd[a-z]+\d*|vd[a-z]+\d*)$')
 ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'}
@@ -59,6 +63,11 @@ def mountpoints(dev):
 
 def choose(tree):
     """The device to mount, from lsblk -J -b -p output. Raises Refused unless it is unambiguous."""
+    return choose_with_disk(tree)[0]
+
+
+def choose_with_disk(tree):
+    """(device to mount, the whole disk it is on). Raises Refused unless it is unambiguous."""
     disks = [d for d in tree.get('blockdevices', []) if d.get('type') == 'disk']
     free = [d for d in disks if not mountpoints(d)]
     if len(free) != 1:
@@ -75,7 +84,7 @@ def choose(tree):
     path = best.get('name', '')
     if not DEVICE_RE.match(path):
         raise Refused(f'refusing an unexpected device name: {path!r}')
-    return path
+    return path, disk
 
 
 def lsblk():
@@ -91,19 +100,29 @@ def is_mounted():
     return os.path.ismount(MOUNT_POINT)
 
 
+def recovery(dev):
+    """'yes' if the file system's journal still needs replaying, 'no' if not, 'unknown' if it cannot be read."""
+    rc, out, _ = sh(['dumpe2fs', '-h', dev])
+    if rc != 0:
+        return 'unknown'
+    for line in out.splitlines():
+        if line.startswith('Filesystem features:'):
+            return 'yes' if 'needs_recovery' in line.split() else 'no'
+    return 'unknown'
+
+
 def do_mount():
     if is_mounted():
-        print(f'already mounted: {MOUNT_POINT}', file=sys.stderr)
-        print(MOUNT_POINT)
-        return 0
-    dev = choose(lsblk())
+        raise Refused(f'something is already mounted on {MOUNT_POINT}; run umount first, so a leftover is never read as a new disk')
+    dev, disk = choose_with_disk(lsblk())
+    needs = recovery(dev)
     os.makedirs(MOUNT_POINT, mode=0o755, exist_ok=True)
     rc, _, err = sh(['mount', '-t', 'ext4', '-o', OPTIONS, dev, MOUNT_POINT])
     if rc != 0:
         print('mount failed: ' + err.strip(), file=sys.stderr)
         return 1
-    print(f'mounted {dev} read-only', file=sys.stderr)
-    print(MOUNT_POINT)
+    print(f'mounted {dev} read-only (journal recovery needed: {needs})', file=sys.stderr)
+    print(json.dumps({'mount': MOUNT_POINT, 'device': dev, 'disk_bytes': int(disk.get('size') or 0), 'recovery': needs}))
     return 0
 
 

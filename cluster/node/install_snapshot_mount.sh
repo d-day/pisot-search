@@ -4,15 +4,16 @@
 #   install_snapshot_mount.sh --check    say whether both are in place; change nothing
 #   install_snapshot_mount.sh --remove   take both away again
 #
-# Off by default: bootstrap.sh does not call this. `cluster/ops/snapshot_mount_setup.sh` runs it on a
-# node you name (docs/SNAPSHOT_INSPECT.md). What it installs:
-#   /usr/local/sbin/pisot-snapshot-mount        a COPY of cluster/node/snapshot_mount.py, owned by root.
-#                                               A copy, because /opt/pisot/src belongs to the pisot user
-#                                               and a file that user can edit must never run as root.
+# Off by default: bootstrap.sh does not call this. `cluster/ops/snapshot_mount_setup.sh` sends this script
+# and the helper from the laptop's checkout into a root-owned temporary folder on the node and runs it
+# there (docs/SNAPSHOT_INSPECT.md). It is never run from /opt/pisot/src: that tree belongs to the pisot
+# user, and a file that user can edit must never run as root. What it installs:
+#   /usr/local/sbin/pisot-snapshot-mount        a COPY of snapshot_mount.py (SRC), owned by root.
 #   /etc/sudoers.d/pisot-snapshot-mount         lets `pisot` run that helper with `mount` or `umount`, no more.
 # The first of the node's own sudo rules (bootstrap.sh) is left alone: poweroff stays the only other one.
 #
-# SRC, SBIN_DIR, SUDOERS_DIR, OWNER and VISUDO can be set for a test; a real run uses the defaults.
+# SRC is the helper to install (the ops script sets it to the copy it sent). SBIN_DIR, SUDOERS_DIR, OWNER,
+# VISUDO and UNMOUNT can be set for a test; a real run uses the defaults.
 set -eu
 MODE=install
 case "${1:-}" in --check) MODE=check ;; --remove) MODE=remove ;; "") ;; *) echo "usage: $0 [--check|--remove]" >&2; exit 2 ;; esac
@@ -24,6 +25,7 @@ SUDOERS_DIR="${SUDOERS_DIR:-/etc/sudoers.d}"
 OWNER="${OWNER:-root:root}"
 VISUDO="${VISUDO:-visudo}"
 HELPER="$SBIN_DIR/pisot-snapshot-mount"
+UNMOUNT="${UNMOUNT:-$HELPER umount}"
 RULE="$SUDOERS_DIR/pisot-snapshot-mount"
 LINE="pisot ALL=(root) NOPASSWD: $HELPER mount, $HELPER umount"
 
@@ -37,6 +39,10 @@ if [ "$MODE" = check ]; then
 fi
 
 if [ "$MODE" = remove ]; then
+  # Never strand a mounted disk: the helper is the only thing that can unmount it for the pisot user.
+  if [ -e "$HELPER" ]; then
+    $UNMOUNT || { echo "could not unmount the snapshot disk; nothing was removed" >&2; exit 1; }
+  fi
   rm -f "$RULE" "$HELPER"
   echo "removed the sudoers rule and the helper"
   exit 0

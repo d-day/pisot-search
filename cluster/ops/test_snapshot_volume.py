@@ -45,6 +45,8 @@ class FakeAws:
         if any(f in text for f in self.fail):
             return 255, f'An error occurred: cannot do {VOL} on {INST} with {SNAP}'
         if 'describe-volumes' in text:
+            if 'tag-key' in text:                     # status: by the tag key alone, in the region asked
+                return 0, json.dumps([dict(v, alias='aws-x-archive') for v in self.volumes if '--region us-east-1' in text])
             return 0, json.dumps(self.volumes)
         if 'describe-instances' in text:
             return 0, json.dumps(self.instances)
@@ -154,11 +156,35 @@ class Attach(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn('detach aws-x-archive', err)
 
-    def test_a_stopped_node_is_allowed_with_a_note(self):
-        aws = FakeAws(instances=[{'id': INST, 'az': 'us-east-1a', 'st': 'stopped'}])
-        rc, out, _ = go(['attach', 'aws-x-archive', '--node', 'aws-east1', '--yes'], aws)
-        self.assertEqual(rc, 0)
-        self.assertIn('is stopped', out)
+    def test_a_node_that_is_not_running_is_refused_because_it_could_boot_from_the_copy(self):
+        for st in ('stopped', 'pending', 'stopping'):
+            with self.subTest(st):
+                aws = FakeAws(instances=[{'id': INST, 'az': 'us-east-1a', 'st': st}])
+                rc, _, err = go(['attach', 'aws-x-archive', '--node', 'aws-east1', '--yes'], aws)
+                self.assertEqual(rc, 1)
+                self.assertIn('must be running', err)
+                self.assertIn('boot from the old copy', err)
+                self.assertNotIn('create-volume', aws.verbs())
+
+    def test_it_reminds_you_to_detach_before_any_stop(self):
+        _, out, _ = go(['attach', 'aws-x-archive', '--node', 'aws-east1', '--yes'], FakeAws())
+        self.assertIn('detach `aws-x-archive` before this node stops', out)
+
+    def test_a_failed_create_says_how_to_check_for_a_leftover(self):
+        aws = FakeAws(fail=('create-volume',))
+        rc, _, err = go(['attach', 'aws-x-archive', '--node', 'aws-east1', '--yes'], aws)
+        self.assertEqual(rc, 1)
+        self.assertIn('run `status`', err)
+
+    def test_an_unreadable_create_answer_is_a_clean_stop_not_a_crash(self):
+        class Odd(FakeAws):
+            def __call__(self, cmd, timeout=0):
+                if 'create-volume' in cmd:
+                    return 0, json.dumps({'unexpected': 1})
+                return super().__call__(cmd, timeout)
+        rc, _, err = go(['attach', 'aws-x-archive', '--node', 'aws-east1', '--yes'], Odd())
+        self.assertEqual(rc, 1)
+        self.assertIn('run `status`', err)
 
     def test_no_or_many_machines_for_the_node_is_refused(self):
         for insts in ([], [{'id': INST, 'az': 'a', 'st': 'running'}] * 2):
@@ -196,6 +222,18 @@ class Detach(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(set(aws.verbs()), {'describe-volumes'})
 
+    def test_a_volume_already_detaching_is_waited_for_not_detached_again(self):
+        aws = FakeAws(volumes=[self.vol(state='detaching')])
+        rc, _, err = go(['detach', 'aws-x-archive', '--yes'], aws)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn('detach-volume', aws.verbs())
+        self.assertIn('delete-volume', aws.verbs())
+
+    def test_a_volume_already_being_deleted_is_left_alone(self):
+        aws = FakeAws(volumes=[self.vol(state='deleting', att=None)])
+        go(['detach', 'aws-x-archive', '--yes'], aws)
+        self.assertNotIn('delete-volume', aws.verbs())
+
     def test_an_unattached_volume_is_only_deleted(self):
         aws = FakeAws(volumes=[self.vol(state='available', att=None)])
         go(['detach', 'aws-x-archive', '--yes'], aws)
@@ -216,6 +254,9 @@ class Status(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn('aws-x-archive: us-east-1, 100 GB, in-use, attached', out)
         self.assertNotIn(VOL, out)
+        find = [c for c in aws.calls if 'describe-volumes' in c]
+        self.assertTrue(all('Name=tag-key,Values=pisot-snapshot-inspect' in ' '.join(c) for c in find))
+        self.assertEqual(sorted({c[c.index('--region') + 1] for c in find}), ['us-east-1', 'us-west-2'])
 
     def test_status_with_none(self):
         _, out, _ = go(['status'], FakeAws())
@@ -228,8 +269,32 @@ class Status(unittest.TestCase):
 
 class Scrub(unittest.TestCase):
     def test_scrub_hides_every_kind_of_id(self):
-        s = sv.scrub(f'{SNAP} {VOL} {INST} ami-0123456789abcdef0 plain-word')
-        self.assertEqual(s, 'snap-<id> vol-<id> i-<id> ami-<id> plain-word')
+        s = sv.scrub(f'{SNAP} {VOL} {INST} ami-0123456789abcdef0 eni-0123456789abcdef0 vpc-0123456789abcdef0 plain-word')
+        self.assertEqual(s, 'snap-<id> vol-<id> i-<id> ami-<id> eni-<id> vpc-<id> plain-word')
+
+    def test_scrub_hides_arns_and_account_numbers(self):
+        acct = '1' * 12
+        s = sv.scrub(f'User: arn:aws:iam::{acct}:user/some-person is not authorized; account {acct}')
+        self.assertNotIn(acct, s)
+        self.assertNotIn('some-person', s)
+        self.assertIn('not authorized', s)
+
+    def test_an_error_with_an_arn_never_reaches_the_screen(self):
+        class Denied(FakeAws):
+            def __call__(self, cmd, timeout=0):
+                if 'create-volume' in cmd:
+                    return 254, 'User: arn:aws:iam::' + '1' * 12 + ':user/some-person is not authorized'
+                return super().__call__(cmd, timeout)
+        _, out, err = go(['attach', 'aws-x-archive', '--node', 'aws-east1', '--yes'], Denied())
+        self.assertNotIn('some-person', out + err)
+        self.assertNotIn('1' * 12, out + err)
+
+    def test_real_run_keeps_a_warning_out_of_the_json_but_shows_it_on_failure(self):
+        rc, out = sv.real_run([sys.executable, '-c', 'import sys; print("{}"); sys.stderr.write("a warning")'])
+        self.assertEqual((rc, out.strip()), (0, '{}'))
+        rc, out = sv.real_run([sys.executable, '-c', 'import sys; sys.stderr.write("it failed"); sys.exit(3)'])
+        self.assertEqual(rc, 3)
+        self.assertIn('it failed', out)
 
 
 if __name__ == '__main__':

@@ -4,27 +4,33 @@
 A program job (docs/JOBS.md, "Program jobs"); the whole recipe is docs/SNAPSHOT_INSPECT.md.
 
     python3 cluster/ops/job.py start inspect-e1-archive --node aws-east1 --code <commit> --workdir cluster \\
-        --program "snapshot_inspect.py --out {out} --code {code} --alias aws-e1-archive" \\
+        --program "snapshot_inspect.py --out {out} --code {code} --alias aws-e1-archive --expect-gb 100" \\
         --what ... --learn ... --series ...
 
 Before it runs, on the laptop: `snapshot_mount_setup.sh <cluster>` and `snapshot_volume.py attach`.
 
 What it does, in order:
-  1. mounts the node's one spare disk read-only with `sudo /usr/local/sbin/pisot-snapshot-mount mount`
+  1. unmounts anything left at the mount point, then mounts the node's one spare disk read-only with
+     `sudo /usr/local/sbin/pisot-snapshot-mount mount`
   2. walks it once: sizes by folder (three levels deep), every `q_search_results.jsonl`, every `q_search_checkpoint/`
   3. compares each results file with the committed ledger of this commit (`q_search_results.jsonl` plus the
-     gzip files in `muse-resume/pipeline/ledger/`): rows the ledger has, rows it lacks, rows that differ
+     gzip files in `muse-resume/pipeline/ledger/`): per cell, the counts and a hash of the survivors
   4. lists checkpoint cells and whether the ledger already has them
   5. unmounts, whatever happened, and writes `report.json` and `report.md` into --out
 
-The report holds counts, file names, sizes and cell keys, and never the content of a file. The snapshot
-is of a machine's whole disk and holds keys and settings; none of them is read or copied.
+The report holds counts, file names, sizes and cell keys, and never the content of a file. A snapshot
+is of a machine's whole disk and holds keys and settings; none of them is read or copied. Symbolic links
+are never followed: on a mounted snapshot an absolute link points at the running node, not at the snapshot.
 
-Exit status: 0 the report is written (it may say the snapshot holds results the ledger lacks: read it),
-1 it could not mount or read, 75 stopped on request. A walk that ran out of time says so in the report
-and exits 0 with `complete: false`: an incomplete look is undecided, never "nothing there".
+The verdict is COVERED only when everything was read and matched. It is UNDECIDED when anything stops that:
+the walk ran out of time, a folder could not be read (the `pisot` user cannot enter another user's home),
+the disk's journal still needed replaying (the newest changes may be missing), the disk is not the size
+asked for, or nothing recognisable was found. A look that did not finish is never "nothing there".
+
+Exit status: 0 the report is written (read its verdict), 1 it could not mount, read or unmount, 75 stopped on request.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -40,9 +46,12 @@ import ledger_archive  # noqa: E402
 HELPER = '/usr/local/sbin/pisot-snapshot-mount'
 RESULTS_NAME = 'q_search_results.jsonl'
 CKPT_NAME = 'q_search_checkpoint'
-CELL_RE = re.compile(r'(?:split|qparts|surv)_([AB])_t(\d+)_d(\d+)_L(\d+)')
-SKIP_LISTING = ('.ssh', '.aws', '.config', '.gnupg')     # folders by these names are never listed in the report
+CELL_RE = re.compile(r'(?:split|qparts|surv|ckpt)_([AB])_t(\d+)_d(\d+)_L(\d+)')
+OTHER_RESULTS_RE = re.compile(r'^(q_search_results.+\.jsonl|results\.jsonl|.*unwind.*\.tar\.gz)$')   # kept, never read: listed
+BENIGN_CKPT_RE = re.compile(r'^(q_t\d+_L\d+_.*\.txt|\.tmp.*|.*\.part)$')      # piece files and temporary files of a running cell
+SKIP_LISTING = ('.ssh', '.aws', '.config', '.gnupg')                           # folders by these names are never listed in the report
 MAX_KEYS_SHOWN = 40
+MAX_PATHS_SHOWN = 25
 
 
 class Stopped(Exception):
@@ -53,8 +62,25 @@ def on_term(signum, frame):
     raise Stopped()
 
 
+def valid_key(r):
+    """(case, t, delta, L) of a ledger row, or None unless it is exactly a cell: case A or B and whole numbers."""
+    if not isinstance(r, dict) or r.get('case') not in ('A', 'B'):
+        return None
+    nums = [r.get(k) for k in ('t', 'delta', 'L')]
+    if any(isinstance(n, bool) or not isinstance(n, int) for n in nums):
+        return None
+    return (r['case'], *nums)
+
+
+def signature(r):
+    """What two rows of one cell must share: the count, and a hash of the survivors themselves."""
+    surv = r.get('survivors', [])
+    digest = hashlib.sha256(json.dumps(surv, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()[:16]
+    return (r.get('Q_count'), len(surv) if isinstance(surv, list) else -1, digest)
+
+
 def ledger_rows(code):
-    """{(case, t, delta, L): (Q_count, number of survivors)} of the ledger in this commit."""
+    """{(case, t, delta, L): signature} of the ledger in this commit."""
     pipe = os.path.join(code, 'muse-resume', 'pipeline')
     rows = {}
     path = os.path.join(pipe, RESULTS_NAME)
@@ -63,10 +89,10 @@ def ledger_rows(code):
             for ln in f:
                 if ln.strip():
                     r = json.loads(ln)
-                    rows[(r['case'], r['t'], r['delta'], r['L'])] = (r.get('Q_count'), len(r.get('survivors', [])))
+                    rows[valid_key(r) or (r['case'], r['t'], r['delta'], r['L'])] = signature(r)
     for p in ledger_archive.archive_files(os.path.join(pipe, 'ledger')):
         r = ledger_archive.read_record(p)
-        rows[(r['case'], r['t'], r['delta'], r['L'])] = (r.get('Q_count'), len(r.get('survivors', [])))
+        rows[(r['case'], r['t'], r['delta'], r['L'])] = signature(r)
     return rows
 
 
@@ -81,12 +107,13 @@ def compare_results(path, ledger):
             total += 1
             try:
                 r = json.loads(ln)
-                key = (r['case'], r['t'], r['delta'], r['L'])
-                sig = (r.get('Q_count'), len(r.get('survivors', [])))
-            except (ValueError, KeyError, TypeError):
+                key = valid_key(r)
+                sig = signature(r) if key else None
+            except (ValueError, TypeError, AttributeError):
+                key = None
+            if key is None:
                 bad += 1
-                continue
-            if key not in ledger:
+            elif key not in ledger:
                 missing.append(key)
             elif ledger[key] != sig:
                 differ += 1
@@ -98,19 +125,28 @@ def compare_results(path, ledger):
             'differ_cells': [list(k) for k in sorted(set(differing))[:MAX_KEYS_SHOWN]]}
 
 
-def checkpoint_cells(ckpt_dir, ledger):
+def checkpoint_cells(ckpt_dir, ledger, unreadable):
     """Cells with checkpoint files in a folder, the bytes each holds, and whether the ledger has the cell."""
-    cells = {}
+    cells, unmatched = {}, 0
     newest = oldest = None
-    for dirpath, _, names in os.walk(ckpt_dir):
+
+    def onerror(e):
+        unreadable.append(str(getattr(e, 'filename', '') or ckpt_dir))
+    for dirpath, _, names in os.walk(ckpt_dir, followlinks=False, onerror=onerror):
         for n in names:
+            fp = os.path.join(dirpath, n)
+            if os.path.islink(fp):
+                continue
             m = CELL_RE.search(n) or CELL_RE.search(os.path.basename(dirpath))
             if not m:
+                if not BENIGN_CKPT_RE.match(n):
+                    unmatched += 1
                 continue
             key = (m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4)))
             try:
-                st = os.stat(os.path.join(dirpath, n))
+                st = os.stat(fp)
             except OSError:
+                unreadable.append(fp)
                 continue
             c = cells.setdefault(key, {'files': 0, 'bytes': 0})
             c['files'] += 1
@@ -119,48 +155,69 @@ def checkpoint_cells(ckpt_dir, ledger):
             oldest = st.st_mtime if oldest is None else min(oldest, st.st_mtime)
     out = [{'cell': list(k), 'files': v['files'], 'bytes': v['bytes'], 'in_ledger': k in ledger} for k, v in sorted(cells.items())]
     return {'cells': out, 'cells_not_in_ledger': sum(1 for c in out if not c['in_ledger']),
-            'oldest': oldest, 'newest': newest}
+            'unmatched_files': unmatched, 'oldest': oldest, 'newest': newest}
 
 
-def walk(root, ledger, max_seconds, clock=time.monotonic):
+def walk(root, max_seconds, clock=time.monotonic):
     """One pass over the mounted tree. Returns the findings and whether the pass finished."""
     start = clock()
-    sizes, results, ckpts, files = {}, [], [], 0
+    sizes, results, ckpts, others, links, unreadable, files = {}, [], [], [], [], [], 0
     complete = True
-    for dirpath, dirnames, names in os.walk(root, followlinks=False):
+
+    def onerror(e):
+        unreadable.append(str(getattr(e, 'filename', '') or root))
+    for dirpath, dirnames, names in os.walk(root, followlinks=False, onerror=onerror):
         if clock() - start > max_seconds:
             complete = False
             break
         rel = os.path.relpath(dirpath, root)
         top = '/' if rel == '.' else '/' + '/'.join(rel.split(os.sep)[:3])
         if CKPT_NAME in dirnames:
-            ckpts.append(os.path.join(dirpath, CKPT_NAME))
+            p = os.path.join(dirpath, CKPT_NAME)
+            (links if os.path.islink(p) else ckpts).append(p)
         for n in names:
             files += 1
             fp = os.path.join(dirpath, n)
             try:
                 st = os.lstat(fp)
             except OSError:
+                unreadable.append(fp)
                 continue
             blocks = getattr(st, 'st_blocks', None)      # disk use; Windows has none, and uses the file size
             sizes[top] = sizes.get(top, 0) + (blocks * 512 if blocks is not None else st.st_size)
             if n == RESULTS_NAME:
-                results.append(fp)
-    return {'complete': complete, 'files_seen': files, 'seconds': round(clock() - start, 1),
-            'sizes': sizes, 'results_files': results, 'checkpoint_dirs': ckpts}
+                (links if os.path.islink(fp) else results).append(fp)
+            elif OTHER_RESULTS_RE.match(n) and not os.path.islink(fp):
+                others.append(fp)
+    return {'complete': complete, 'files_seen': files, 'seconds': round(clock() - start, 1), 'sizes': sizes,
+            'results_files': results, 'checkpoint_dirs': ckpts, 'other_files': others, 'links': links, 'unreadable': unreadable}
 
 
 def inspect_tree(root, ledger, max_seconds=1800, clock=time.monotonic):
-    found = walk(root, ledger, max_seconds, clock)
+    found = walk(root, max_seconds, clock)
     rel = lambda p: '/' + os.path.relpath(p, root).replace(os.sep, '/')
+    unreadable = list(found['unreadable'])
     top = sorted(found['sizes'].items(), key=lambda kv: -kv[1])
     listed = [(p, b) for p, b in top if not any(part in SKIP_LISTING for part in p.split('/'))]
+    results = []
+    for p in found['results_files']:
+        try:
+            results.append(dict(path=rel(p), size=os.path.getsize(p), **compare_results(p, ledger)))
+        except OSError:
+            unreadable.append(p)
+    ckpts = []
+    for p in found['checkpoint_dirs']:
+        ckpts.append(dict(path=rel(p), **checkpoint_cells(p, ledger, unreadable)))
+    shown = [rel(p) for p in unreadable if p.startswith(root)] + [p for p in unreadable if not p.startswith(root)]
     return {
         'complete': found['complete'], 'files_seen': found['files_seen'], 'walk_seconds': found['seconds'],
         'total_bytes': sum(found['sizes'].values()),
         'biggest_folders': [{'path': p, 'bytes': b} for p, b in listed[:15]],
-        'results_files': [dict(path=rel(p), size=os.path.getsize(p), **compare_results(p, ledger)) for p in found['results_files']],
-        'checkpoint_dirs': [dict(path=rel(p), **checkpoint_cells(p, ledger)) for p in found['checkpoint_dirs']],
+        'results_files': results, 'checkpoint_dirs': ckpts,
+        'other_files': [{'path': rel(p), 'size': os.path.getsize(p)} for p in found['other_files'][:MAX_PATHS_SHOWN]],
+        'other_files_count': len(found['other_files']),
+        'links_skipped': [rel(p) for p in found['links'][:MAX_PATHS_SHOWN]], 'links_skipped_count': len(found['links']),
+        'unreadable_count': len(unreadable), 'unreadable': shown[:MAX_PATHS_SHOWN],
         'ledger_cells': len(ledger),
     }
 
@@ -170,27 +227,39 @@ def gb(n):
 
 
 def verdict(rep):
-    """The one-line answer: does this snapshot hold anything the ledger lacks?"""
+    """The one-line answer. COVERED needs everything read and everything matching."""
     if rep.get('error'):
         return 'UNDECIDED: ' + rep['error']
-    missing = sum(f['not_in_ledger'] for f in rep['results_files'])
-    differ = sum(f['in_ledger_differ'] for f in rep['results_files'])
-    unread = sum(f['unreadable'] for f in rep['results_files'])
-    ckpt = sum(d['cells_not_in_ledger'] for d in rep['checkpoint_dirs'])
-    if not rep['complete']:
+    if not rep.get('complete'):
         return 'UNDECIDED: the walk ran out of time before it finished the disk'
-    if missing or differ or unread or ckpt:
-        return (f'READ BY A PERSON: {missing} result rows not in the ledger, {differ} that differ, {unread} unreadable, '
-                f'{ckpt} checkpoint cells the ledger lacks')
-    return 'COVERED: every result row is in the ledger and every checkpoint cell is finished there'
+    if rep.get('unreadable_count'):
+        return (f'UNDECIDED: {rep["unreadable_count"]} folders or files could not be read (the pisot user may not enter another '
+                f'user\'s home folder), so what is in them is unknown')
+    if rep.get('journal_recovery') in ('yes', 'unknown'):
+        return ('UNDECIDED: the disk\'s journal ' + ('still needed replaying, so the newest changes may be missing'
+                if rep['journal_recovery'] == 'yes' else 'could not be checked'))
+    rf, cd = rep.get('results_files', []), rep.get('checkpoint_dirs', [])
+    if not rf and not cd and not rep.get('other_files_count') and not rep.get('links_skipped_count'):
+        return 'UNDECIDED: nothing recognisable was found (no results file, no checkpoint folder); wrong disk or an unknown layout'
+    missing = sum(f['not_in_ledger'] for f in rf)
+    differ = sum(f['in_ledger_differ'] for f in rf)
+    unread = sum(f['unreadable'] for f in rf)
+    ckpt = sum(d['cells_not_in_ledger'] for d in cd)
+    odd = sum(d.get('unmatched_files', 0) for d in cd) + rep.get('other_files_count', 0) + rep.get('links_skipped_count', 0)
+    if missing or differ or unread or ckpt or odd:
+        return (f'READ BY A PERSON: {missing} result rows not in the ledger, {differ} that differ, {unread} unreadable rows, '
+                f'{ckpt} checkpoint cells the ledger lacks, {odd} files or links of a kind this tool lists but does not read')
+    return 'COVERED: every result row matches the ledger (cell, counts and survivors) and every checkpoint cell is finished there'
 
 
 def markdown(rep, alias):
     L = [f'# Snapshot inspection: `{alias}`', '', f'**{verdict(rep)}**', '',
          f'The disk holds {gb(rep.get("total_bytes", 0))} GB in {rep.get("files_seen", 0):,} files '
          f'(walked in {rep.get("walk_seconds", 0)} s, `complete: {str(rep.get("complete")).lower()}`).',
-         f'The ledger of this commit has {rep.get("ledger_cells", 0)} cells.', '']
-    L += ['## Results files', '']
+         f'The ledger of this commit has {rep.get("ledger_cells", 0)} cells.']
+    if rep.get('device'):
+        L += [f'The disk is {gb(rep.get("disk_bytes", 0))} GB; journal recovery needed: `{rep.get("journal_recovery")}`.']
+    L += ['', '## Results files', '']
     for f in rep.get('results_files', []):
         L += [f'* `{f["path"]}`: {f["rows"]} rows, {gb(f["size"])} GB; `{f["in_ledger_same"]}` same as the ledger, '
               f'`{f["in_ledger_differ"]}` differ, `{f["not_in_ledger"]}` not in it, `{f["unreadable"]}` unreadable']
@@ -200,21 +269,29 @@ def markdown(rep, alias):
         L += ['* none found']
     L += ['', '## Checkpoints', '']
     for d in rep.get('checkpoint_dirs', []):
-        L += [f'* `{d["path"]}`: {len(d["cells"])} cells, `{d["cells_not_in_ledger"]}` not finished in the ledger']
+        L += [f'* `{d["path"]}`: {len(d["cells"])} cells, `{d["cells_not_in_ledger"]}` not finished in the ledger, '
+              f'`{d.get("unmatched_files", 0)}` files of an unknown kind']
         for c in d['cells']:
             if not c['in_ledger']:
                 k = c['cell']
                 L += [f'  * `{k[0]}{k[1]}.{k[2]}.{k[3]}`: {c["files"]} files, {c["bytes"]:,} bytes']
     if not rep.get('checkpoint_dirs'):
         L += ['* none found']
+    for title, key, count in (('Other results-like files (listed, not read)', 'other_files', 'other_files_count'),
+                              ('Links not followed', 'links_skipped', 'links_skipped_count'),
+                              ('Could not be read', 'unreadable', 'unreadable_count')):
+        if rep.get(count):
+            L += ['', f'## {title}', '', f'{rep[count]} in all; the first ones:']
+            L += [f'* `{x["path"] if isinstance(x, dict) else x}`' for x in rep.get(key, [])]
     L += ['', '## Biggest folders', '', '| Folder | GB |', '|---|---|']
     L += [f'| `{b["path"]}` | {gb(b["bytes"])} |' for b in rep.get('biggest_folders', [])]
     return '\n'.join(L) + '\n'
 
 
 def sudo_helper(verb):
+    """(exit status, stdout lines, stderr) of the root helper."""
     p = subprocess.run(['sudo', '-n', HELPER, verb], capture_output=True, text=True)
-    return p.returncode, p.stdout.strip().splitlines()[-1:] or [''], p.stderr.strip()
+    return p.returncode, p.stdout.strip().splitlines(), p.stderr.strip()
 
 
 def write_report(out, rep, alias):
@@ -226,36 +303,58 @@ def write_report(out, rep, alias):
         os.replace(tmp, os.path.join(out, name))
 
 
+def mount_disk():
+    """Clear any leftover, mount the spare disk, and return the helper's answer. Raises RuntimeError with the reason."""
+    sudo_helper('umount')                              # a leftover from an earlier run is never read as this disk
+    code, lines, err = sudo_helper('mount')
+    if code != 0:
+        raise RuntimeError(f'could not mount the spare disk ({err or "no message"}); '
+                           f'was snapshot_mount_setup.sh run and the volume attached?')
+    try:
+        return json.loads(lines[-1])
+    except (ValueError, IndexError):
+        raise RuntimeError('the mount helper gave an answer this program could not read')
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True, help='the job output folder ({out})')
     ap.add_argument('--code', default=os.path.dirname(HERE), help='top of the checked-out commit ({code})')
     ap.add_argument('--alias', default='snapshot', help='the frozen disk, for the report heading')
+    ap.add_argument('--expect-gb', type=float, help='the disk size to expect (the frozen disk\'s size_gb); a disk off by more than 2%% is undecided')
     ap.add_argument('--max-seconds', type=int, default=1800, help='stop walking after this long (default 1800)')
     ap.add_argument('--mount-root', help='test only: look in this folder instead of mounting a disk')
     a = ap.parse_args(argv)
     signal.signal(signal.SIGTERM, on_term)
-    mounted = False
+    mounted = unmount_failed = False
     rep, rc = {}, 0
     try:
         ledger = ledger_rows(a.code)
-        root = a.mount_root
+        root, info = a.mount_root, {}
         if root is None:
-            code, last, err = sudo_helper('mount')
-            if code != 0:
-                raise RuntimeError(f'could not mount the spare disk ({err or "no message"}); '
-                                   f'was snapshot_mount_setup.sh run and the volume attached?')
-            root, mounted = last[0], True
+            mounted = True                              # set first: a stop that lands during the mount still unmounts
+            info = mount_disk()
+            root = info['mount']
         rep = inspect_tree(root, ledger, a.max_seconds)
+        if info:
+            rep.update(device=info.get('device'), disk_bytes=info.get('disk_bytes'), journal_recovery=info.get('recovery'))
+            if a.expect_gb and abs(info.get('disk_bytes', 0) / 2 ** 30 - a.expect_gb) > 0.02 * a.expect_gb:
+                rep['error'] = (f'the disk is {gb(info.get("disk_bytes", 0))} GB but {a.expect_gb:g} GB was expected: '
+                                f'not the snapshot asked for')
     except Stopped:
         rep, rc = {'error': 'stopped on request', 'complete': False}, 75
-    except (OSError, RuntimeError, ValueError) as e:
-        rep, rc = {'error': str(e), 'complete': False}, 1
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as e:
+        rep, rc = {'error': f'{type(e).__name__}: {e}', 'complete': False}, 1
     finally:
         if mounted:
             code, _, err = sudo_helper('umount')
-            if code != 0:
+            unmount_failed = code != 0
+            if unmount_failed:
                 print('WARNING: the disk is still mounted: ' + err, file=sys.stderr)
+    if unmount_failed:
+        rep['error'] = (rep.get('error', '') + '; ' if rep.get('error') else '') + \
+            'the disk is STILL MOUNTED (run snapshot_mount_setup.sh --remove, which unmounts it, before detaching the volume)'
+        rc = rc or 1
     rep.setdefault('results_files', []); rep.setdefault('checkpoint_dirs', [])
     write_report(a.out, rep, a.alias)
     print(verdict(rep))

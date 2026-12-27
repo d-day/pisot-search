@@ -28,7 +28,8 @@ Mounting a disk needs root, so this adds one more rule, and it stays off until y
 * **Two commands:** the sudoers rule names `pisot-snapshot-mount mount` and `pisot-snapshot-mount umount`, and no others.
 * **No arguments:** the helper takes no device, path or option. It mounts the one disk that has nothing mounted on it, and refuses if there are none or several.
 * **Read-only:** it mounts `ext4` with `ro,noload,nosuid,nodev,noexec`, so nothing on the snapshot is changed or run.
-* **A root-owned copy:** the helper is copied out of `/opt/pisot/src`, which the `pisot` user owns, so that user cannot edit what runs as root.
+* **A root-owned copy:** `snapshot_mount_setup.sh` sends the helper and installer from your checkout into a root-owned temporary folder on the node, and runs them there. Nothing runs as root from `/opt/pisot/src`, which the `pisot` user owns and can edit.
+* **Leftovers:** the helper refuses to mount over something already mounted, and `--remove` unmounts before it removes anything.
 * **Off by default:** `bootstrap.sh` does not install it. `snapshot_mount_setup.sh <cluster> --remove` takes it away again.
 
 Two risks remain, and you should know them.
@@ -39,14 +40,20 @@ Two risks remain, and you should know them.
 ## How to run it
 
 Each step that costs money or changes a machine needs Drew's go first ([AGENTS.md](../AGENTS.md), `CLOUD-DEPLOY` and `SPENDING`).\
-Waking a node is quoted by `job.py start ... --pick-only`.
+Do steps 2 and 3 close together, with the node already running.
+
+Why the node must be running:
+
+* A copy of a root disk carries the same label as the disk the node boots from.
+* A node that stops and starts with the copy attached may boot from the old copy.
+* So `attach` refuses a node that is not running, and the volume must be detached before any stop or restart.
 
 1. **Allow the mount on the node.** The node must be running.
    ```
    cluster/ops/snapshot_mount_setup.sh aws-east1 --check
    cluster/ops/snapshot_mount_setup.sh aws-east1
    ```
-2. **Make and attach the volume.** The snapshot and node must be in the same region. `--dry-run` shows the plan and the price.
+2. **Make and attach the volume.** The snapshot and node must be in the same region, and the node must be running. `--dry-run` shows the plan and the price.
    ```
    python3 cluster/ops/snapshot_volume.py attach aws-e1-archive --node aws-east1 --dry-run
    python3 cluster/ops/snapshot_volume.py attach aws-e1-archive --node aws-east1
@@ -55,7 +62,7 @@ Waking a node is quoted by `job.py start ... --pick-only`.
    ```
    python3 cluster/ops/job.py start inspect-e1-archive --node aws-east1 \
        --code <commit> --workdir cluster \
-       --program "snapshot_inspect.py --out {out} --code {code} --alias aws-e1-archive" \
+       --program "snapshot_inspect.py --out {out} --code {code} --alias aws-e1-archive --expect-gb 100" \
        --what ... --learn ... --series ...
    ```
 4. **Read the report** (`job.py show inspect-e1-archive` prints where it is in S3).
@@ -74,10 +81,21 @@ The first line of `report.md` is the answer.
 
 | Verdict | Meaning | Action |
 |---|---|---|
-| `COVERED` | All rows are in the ledger | None needed |
-| `READ BY A PERSON` | The ledger lacks some rows | Look first |
-| `UNDECIDED` | The walk timed out | Run it again |
+| `COVERED` | All read, all matching | None needed |
+| `READ BY A PERSON` | Something differs or is odd | Look first |
+| `UNDECIDED` | Not everything was read | See below |
 
+`COVERED` needs everything read and everything matching: each row's cell, counts and a hash of its survivors.\
+Any of these makes it `UNDECIDED` instead, and a `UNDECIDED` snapshot must never be deleted on the strength of the report:
+
+* **Unreadable paths:** the job runs as `pisot`, which cannot enter another user's home folder. Snapshots of the old machines kept their results in `/home/ubuntu`, so they will usually come out `UNDECIDED`.
+* **Journal not replayed:** the disk is mounted with `noload`, so a snapshot taken from a running machine may lack its newest changes. The report says so.
+* **Out of time, wrong size, or nothing found:** the walk timed out, the disk is not the `--expect-gb` size, or no results file and no checkpoint folder was found.
+
+Reading those folders would need more privilege than this route gives (a root-owned reader, or an ID-mapped mount), so it is a separate decision for Drew.\
+For the four old `*-unwind` snapshots it is not needed: their results are already in the `unwind-*.tar.gz` archives, checked against the ledger on 2026-12-26.
+
+* **Links and odd files:** links are never followed, because an absolute link on a mounted snapshot points at the running node. They, and results-like files the tool lists but does not read, make the verdict `READ BY A PERSON`.
 * **Unfinished cells:** a checkpoint for a cell the ledger lacks is half-done search state, not a result.
 * **Never count undecided as covered:** `HONEST-REPORT` in `AGENTS.md` applies. A timeout or a failed mount is not an all-clear.
 * **Exit status:** `0` the report is written, `1` could not mount or read, `75` stopped on request.

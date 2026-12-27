@@ -36,7 +36,9 @@ TAG = 'pisot-snapshot-inspect'
 DEVICE = '/dev/sdf'
 GP3_USD_PER_GB_MONTH = 0.08          # list price in the US regions; an upper-bound estimate, not read from the Pricing API
 HOURS_PER_MONTH = 730
-ID_RE = re.compile(r'\b(snap|vol|i|ami|sg|subnet)-[0-9a-f]{8,}\b')
+ID_RE = re.compile(r'\b([a-z]{1,8})-[0-9a-f]{8,17}\b')          # snap-, vol-, i-, ami-, eni-, vpc-, sg-, ...
+ARN_RE = re.compile(r'arn:aws[\w-]*:[^\s\'",;]+')               # an ARN holds the account number and user names
+ACCOUNT_RE = re.compile(r'\b\d{12}\b')
 STATES = 'pending,running,stopping,stopped'
 
 
@@ -45,14 +47,16 @@ class Stop(Exception):
 
 
 def scrub(text):
-    return ID_RE.sub(lambda m: m.group(1) + '-<id>', str(text))
+    text = ARN_RE.sub('arn:<hidden>', str(text))
+    text = ACCOUNT_RE.sub('<account>', text)
+    return ID_RE.sub(lambda m: m.group(1) + '-<id>', text)
 
 
 def real_run(cmd, timeout=900):
-    """(returncode, stdout and stderr together) of a command; never raises."""
+    """(returncode, text) of a command; never raises. The text is stdout, plus stderr when the command failed."""
     try:
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
-        return p.returncode, p.stdout
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+        return p.returncode, p.stdout if p.returncode == 0 else p.stdout + p.stderr
     except (OSError, subprocess.TimeoutExpired) as e:
         return 127, str(e)
 
@@ -120,7 +124,10 @@ def attach(fleet, ids, alias, node, run, yes, dry, say=print, ask=input):
     say(f'plan: volume of {size} GB from `{alias}` in {inst["az"]}, attached to `{node}` ({inst["st"]}) as {DEVICE}')
     say(f'cost: at most ${estimate(size)} an hour (gp3 at ${GP3_USD_PER_GB_MONTH}/GB-month, an upper bound) until `detach {alias}`')
     if inst['st'] != 'running':
-        say(f'note: `{node}` is {inst["st"]}; the volume attaches now and is there when it starts')
+        raise Stop(f'`{node}` is {inst["st"]}, and must be running: a copy of a root disk has the same label as the one '
+                   f'the node boots from, so a node that starts with it attached may boot from the old copy. '
+                   f'Start it, attach, and run the job at once; detach before any stop.')
+    say(f'note: detach `{alias}` before this node stops or restarts; until then keep the node up (a stop with the volume attached is unsafe)')
     if dry:
         say('dry run: nothing was created'); return 0
     if not yes:
@@ -128,16 +135,16 @@ def attach(fleet, ids, alias, node, run, yes, dry, say=print, ask=input):
             raise Stop('confirmation needed but input is not interactive; pass --yes')
         if not ask('create and attach it? [y/N] ').strip().lower().startswith('y'):
             raise Stop('aborted; nothing was created')
-    vol = aws(run, region, 'ec2', 'create-volume', '--availability-zone', inst['az'], '--snapshot-id', snap,
-              '--volume-type', 'gp3',
-              '--tag-specifications',
-              f'ResourceType=volume,Tags=[{{Key={TAG},Value={alias}}},{{Key=Name,Value={TAG}-{alias}}}]')['VolumeId']
     try:
+        vol = aws(run, region, 'ec2', 'create-volume', '--availability-zone', inst['az'], '--snapshot-id', snap,
+                  '--volume-type', 'gp3',
+                  '--tag-specifications',
+                  f'ResourceType=volume,Tags=[{{Key={TAG},Value={alias}}},{{Key=Name,Value={TAG}-{alias}}}]')['VolumeId']
         aws(run, region, 'ec2', 'wait', 'volume-available', '--volume-ids', vol)
         aws(run, region, 'ec2', 'attach-volume', '--volume-id', vol, '--instance-id', inst['id'], '--device', DEVICE)
         aws(run, region, 'ec2', 'wait', 'volume-in-use', '--volume-ids', vol)
-    except Stop as e:
-        raise Stop(f'{e}\nthe volume for `{alias}` was created and may be half attached: run `detach {alias}` to remove it')
+    except (Stop, KeyError, TypeError) as e:
+        raise Stop(f'{e or "an answer this tool could not read"}\na volume for `{alias}` may have been created and half attached: run `status`, then `detach {alias}`')
     say(f'attached. When the inspection is over, run: snapshot_volume.py detach {alias}')
     return 0
 
@@ -166,7 +173,9 @@ def detach(fleet, ids, alias, run, yes, dry, say=print, ask=input):
         if not ask('detach and delete them? [y/N] ').strip().lower().startswith('y'):
             raise Stop('aborted; nothing was changed')
     for v in vols:
-        if v.get('att'):
+        if v['state'] in ('deleting', 'deleted'):
+            continue
+        if v.get('att') and v['state'] == 'in-use':          # one already detaching is only waited for
             aws(run, region, 'ec2', 'detach-volume', '--volume-id', v['id'])
         aws(run, region, 'ec2', 'wait', 'volume-available', '--volume-ids', v['id'])
         aws(run, region, 'ec2', 'delete-volume', '--volume-id', v['id'])
@@ -175,15 +184,17 @@ def detach(fleet, ids, alias, run, yes, dry, say=print, ask=input):
 
 
 def status(fleet, ids, run, say=print):
+    """Every volume carrying our tag, in every region a frozen AWS disk or node is in: found by the tag key alone."""
     entries = ids.get('ids', ids)
+    regions = sorted({(entries.get(d['alias']) or {}).get('region') or d['place'] for d in fleet['disks']['frozen'] if d['provider'] == 'aws'}
+                     | {n['place'] for n in fleet['nodes'] if n['provider'] == 'aws'})
     seen = 0
-    for d in fleet['disks']['frozen']:
-        if d['provider'] != 'aws' or d['alias'] not in entries:
-            continue
-        region = entries[d['alias']].get('region') or d['place']
-        for v in tagged_volumes(run, region, d['alias']):
+    for region in regions:
+        for v in aws(run, region, 'ec2', 'describe-volumes', '--filters', f'Name=tag-key,Values={TAG}',
+                     '--query', f'Volumes[].{{alias:Tags[?Key==`{TAG}`]|[0].Value,state:State,gb:Size,att:Attachments[0].InstanceId}}',
+                     timeout=120) or []:
             seen += 1
-            say(f'{d["alias"]}: {region}, {v["gb"]} GB, {v["state"]}, {"attached" if v.get("att") else "not attached"}')
+            say(f'{v["alias"]}: {region}, {v["gb"]} GB, {v["state"]}, {"attached" if v.get("att") else "not attached"}')
     if not seen:
         say('no snapshot volumes exist')
     return 0
