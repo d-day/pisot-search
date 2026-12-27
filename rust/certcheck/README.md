@@ -69,8 +69,9 @@ python3 cluster/ops/job.py wait certcheck-1    # progress, then the report
 - **Which crate:** the job builds `rust/certcheck-fast`, a copy of this crate with a fast path added (`rust/certcheck-fast/README.md`).
 - **This crate's verdicts:** add `--set PISOT_TEST_CERTCHECK_MODE=exact` for the exact function only, or `both` to compare the two.
 - **The folder** must be readable by the node's service user (`docs/TEST_RUNS.md`, "Check a folder of certificates"), so not under a home folder.
-- **Not used any more:** `deploy.sh` in this folder.\
-  It looks for the address file in a folder that does not exist, so it cannot run, and nothing calls it.
+- **No copy script:** this folder had a `deploy.sh`, removed because it could not run.\
+  It looked for the address file in a folder that does not exist, and nothing called it.\
+  It is in git history.
 
 **One-line re-check, as it was done on 2026-12-23** (before jobs could do it; kept as the record of the timing):
 
@@ -410,7 +411,7 @@ choosing the reading that proves less, and each is a place where a reviewer shou
 
 ## Where things are
 
-- This crate: source, `deploy.sh`, `corpus/mkcorpus.py`, `corpus/compare.py`.
+- This crate: source, `corpus/mkcorpus.py`, `corpus/compare.py`.
 - WSL Ubuntu, `~/t14port/`: build directories (`target`, `target-static`), the certificate sample
   (`portsample/`, 128 MB, copied from the nodes), the corpus (`corpus/`, `corpus_l2/`) with the
   comparison reports (`corpus/report.txt`, `corpus/report.json`, `corpus_l2/report.txt`; the
