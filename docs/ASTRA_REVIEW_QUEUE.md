@@ -1,0 +1,63 @@
+# Items waiting for an ASTRA review
+
+This is the list of mathematics that a model other than the author should still review, with `gpt-6.3-astra` as the reviewer.
+It sits beside [FABLE_REVIEW.md](FABLE_REVIEW.md), which records every review and its status.
+Update both when a review lands.
+
+## How a review is run
+
+Routing and effort levels are in [MODEL_ROUTING.md](MODEL_ROUTING.md).
+These rules are specific to this list.
+
+- **Fresh eyes:** give the reviewer the goal, the requirement and the files, not the author's conclusions or earlier review files.
+- **Derive first:** the reviewer derives the claim from the statement before reading the derivation under review.
+- **Plan only:** a subagent never starts a node or does anything on the `APPROVAL-GATE` list. It returns findings and a plan.
+- **Record:** the review goes into `docs/reviews/`, and the status and review-log row in `docs/FABLE_REVIEW.md` are updated in the same PR.
+- **Claim levels:** keep `proven`, `computer-assisted` and `measured` apart, as the existing reviews do.
+
+## Queue
+
+- **`A.13`:** done. Reviewed by ASTRA on 2026-12-26, no gap found: [reviews/A13_root_caps.md](reviews/A13_root_caps.md).
+- **`C.1`:** wanted. See below.
+- **`A.6`:** wanted. See below.
+- **`A.9`:** wanted. See below.
+
+## C.1: the degree-9 conditions
+
+The item shows that a Pisot number of negative trace and degree at most 17 gives a pair of monic degree-9 integer polynomials with five conditions.
+A finite exclusion run over committed lists then leaves two survivors.
+Details are in item `C.1` of [FABLE_REVIEW.md](FABLE_REVIEW.md).
+
+- **Reviewed so far:** Fable, the same family as the author: [reviews/C1_degree9_conditions_review.md](reviews/C1_degree9_conditions_review.md). It found no gap in the five conditions and corrected two wording errors.
+- **Task 1:** rederive the degree-9 conditions from the paper, without reading the derivation in `C.1` first.
+- **Task 2:** write an independent pair test, not a copy of `pairsN.py`. Exact Sturm sequences are one option. Run it on the committed lists in `analysis/degree16-extension/lists/`.
+- **Task 3:** re-enumerate the lists for `S_a = 16` and for the `b` lists. Fable re-enumerated only the `a` lists for `S_a ≤ 15`.
+- **Open point:** completeness of the lists rests on `long double` margins in `enumN.c` that are measured, not proved.
+- **Success:** the independent test reproduces the 832,197 pair count, the split into 785,232 common factors and 46,963 bad orders, and the two survivors.
+
+## A.6: energy-LP, Toeplitz and tail-penalty bounds
+
+The item claims that the unit-circle moment, Toeplitz/Verblunsky and energy-LP bounds, plus the certified tail penalty, are valid lower bounds.
+They are on by default in every non-RAW mode of `enum_q.c`, so an error would remove real candidates.
+
+- **Reviewed so far:** Fable, the same family as the author, on 2026-12-26: [reviews/A6_A9_same_model_review.md](reviews/A6_A9_same_model_review.md). No gap in the mathematics.
+- **Open point 1:** the Toeplitz infeasibility test (`om < -1e-9L`, `enum_q.c:344`) has only a measured margin, about 17 times at `t = 14` and 10 times at `t = 15`. A proof of the rounding error, or an exact decision near the threshold, would close it.
+- **Open point 2:** the energy and tail float tests rest on an estimate, not a proof, and nothing compares the C binary with exact arithmetic.
+- **Open point 3:** the tail penalty hard-codes the x87 epsilon without a `LDBL_MANT_DIG` guard.
+- **Not covered by the first review:** the `vb_whole_lb` premise, `ENUM_Q_TP_FAST=1`, `lat_prune` and the C binary itself.
+
+## A.9: direct test of ASTRA's leftover polynomials
+
+The item claims that when the walk of item 2 runs to full depth, the polynomials it leaves are the only ones in the simplex that can be Pisot, and that a Schur–Cohn count decides each.
+
+- **Reviewed so far:** Fable, the same family as the author, in the same file as `A.6`. No gap, given item 2.
+- **Open point 1:** a Schur–Cohn tie is decided by a 60-digit numerical root test, not exactly (`pisot_solver.py:207-216`). The review file says one sentence in the item overstates "exact".
+- **Task:** decide ties exactly, or show that the numerical decision is always right.
+- **Why ASTRA:** the walk of item 2 is ASTRA's own, so ASTRA can say whether the leftover set is what the walk was meant to leave. Fable wrote item 9 and is not an independent reviewer of it.
+
+## Other open reviews, not yet assigned
+
+These two are not queued for ASTRA yet.
+
+- **`A.14` guard band:** the double-precision root, interval and sign guards need a proved error bound or an exact re-decision. It needs approval first because it touches the proof path.
+- **Root-coordinate certificates (`#215`):** a non-Anthropic review is still outstanding.

@@ -54,6 +54,7 @@ MAX_ITEM_CONCURRENCY = 64
 MAX_SPLIT_DEPTH = 4
 GENERATED = '@generated'        # PISOT_TEST_ITEMS of a job whose items a script makes (items_gen)
 MAX_BUDGET = 30         # dollars, as for test.sh --budget
+MAX_SNAPSHOT_MIN = 1440   # a snapshot of the run folder at least once a day
 # Work that is no search: the job names a program, a folder or a unit instead of lines.
 NO_SEARCH = ('program', 'certs', 'recheck', 'watch')
 # These read what is on one machine's disk, so the job has to name that machine.
@@ -144,6 +145,7 @@ DEFAULTS = {
     'settings': {},     # test settings, from SETTINGS
     'budget_usd': 0,    # what one node may spend on it per start; 0: only the node's own cap
     'copy': False,      # copy each node's run folder to S3 when it ends or stops
+    'snapshot_min': 0,  # with copy: also copy it every this many minutes while it runs (0: only at the end)
 }
 
 
@@ -235,6 +237,9 @@ def check(raw):
         raise BadJob('copy must be true or false')
     if job['copy'] and work == 'program':
         raise BadJob('a program job copies its own output: leave out copy')
+    _int(job, 'snapshot_min', 0, MAX_SNAPSHOT_MIN)
+    if job['snapshot_min'] and not copies_results(job):
+        raise BadJob('snapshot_min needs the run folder to be copied: add copy')
     _check_settings(job, work)
     _int(job, 'created_ts', 0, 2 ** 40)
     _int(job, 'started_ts', 0, 2 ** 40)
@@ -288,7 +293,7 @@ def check(raw):
                          'make the proof skip cells')
         for name, want in (('caps_mode', 'certified'), ('searcher', ''), ('verifier', ''),
                            ('enum_q', {}), ('survivors', ''), ('shared', True), ('workers', 0),
-                           ('settings', {}), ('budget_usd', 0), ('copy', False)):
+                           ('settings', {}), ('budget_usd', 0), ('copy', False), ('snapshot_min', 0)):
             if job[name] != want:
                 raise BadJob(f'a proof job cannot change {name}; use a test job')
     elif job['queue']:
@@ -434,7 +439,7 @@ def _check_program(job):
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
 NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
-                'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy')
+                'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min')
 
 
 def stored(job):

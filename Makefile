@@ -116,6 +116,7 @@ CLUSTER_REST_1 = \
 	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_where -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_job_status -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_config_store -v" \
 	"$(PYTHON) -m unittest cluster.node.test_update -v" \
 	"$(PYTHON) -m unittest cluster.test_work_list -v" \

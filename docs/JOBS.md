@@ -83,6 +83,7 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
   With `--wake` the job is still written, and only the start of nodes is a dry run.
 * **`--set PISOT_TEST_...=value`** passes a test setting (see "Test settings").
 * **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").
+* **`--snapshot-min MIN`** (with `--copy-results`) also sends it every `MIN` minutes while the job runs, so `job.py results` shows partial output. Off by default.
 * **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").
 * **`--bundle FILE.tar.gz`** gives a program job private input that must not be in this public repository (see "Bundles and Lean projects").
 * **Settings are fixed once a job exists.**\
@@ -130,6 +131,25 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
   A program job copies its own output, and `results` fetches that.
 * **A copy that fails** does not hold up the job.\
   `list` and `wait` say so, and the folder stays on the node.
+* **Snapshots while it runs:** a job started with `--snapshot-min MIN` is copied every `MIN` minutes, the first time `MIN` minutes after it starts.\
+  A snapshot gives up after 2 minutes, is not retried before the next one, and is never counted as a failed copy: only the copy at the end of the job is.\
+  Nothing is copied while the node is draining. Proof jobs cannot use it.
+* **Counters:** the node log says `snapshot N of the run folder copied to ... in S s` or `not copied to S3: why`.\
+  The node report holds `snapshots` as `[copied, failed]`, and `job.py show` prints it under `status.running_on`.
+* **What a snapshot holds:** the same files as the final copy.\
+  A search that writes its rows only when a piece ends shows nothing new until then, so a snapshot is as fresh as the job's own output.
+
+## What `job.py show` and `job.py list` say about timing and code
+
+These fields tell you when a job really started, what it waits behind and which code a node runs.
+
+* **`show`, `status.ran_on`:** each node's own note of when it first started the job and when it last noted it.\
+  This is the real start. `created_ts` is only when the job was written.
+* **`show`, `status.running_on`:** for each node working on it now, its progress `[done, total]`, its snapshot counters and its commit.
+* **`show`, `status.waiting`:** for a job no node is working on, what each node it may use is busy with, and the waiting jobs that come before it in priority order.\
+  It is a guide only: a job for other nodes, or a node that has not reported for 15 minutes, can change the order.
+* **`list`, nodes:** each line ends with `code <commit>`, the first 12 characters of the commit the node's job loop runs.\
+  A node that has not restarted since an update still shows the old one. The orchestrator's public status feed does not carry it yet.
 
 ## Certificates and watches
 
@@ -261,7 +281,9 @@ Anything unreadable means no.
 * **Powers off when idle:** its last report to the job list says so.\
   A held node, or one that has never reported,
   is skipped: start it once with `start.sh` so it reports.
-* **Budget:** its feed can be read and is under 95% of its budget, and the budget is set and at most $30.
+* **Budget:** its feed can be read and is under 95% of its budget, and the budget is set.\
+  A start may put at most $30 at risk: the job's per-node limit (`--budget`) if it has one, else the node's whole budget.\
+  A node with a larger budget, such as an Oracle node at $90, is started only for a job that sets `--budget`.
 
 Limits: at most 2 nodes per command, 1 for an `--alone` job.\
 Nodes already on or starting count toward the number.\

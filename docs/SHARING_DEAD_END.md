@@ -72,7 +72,9 @@ It is the one sharing change that shortened a run, on the one cell tried, `B12.1
 - **Chain.** The longest chain of dependent pieces fell from 810 s (`pq-count-1`) to 416 s (`pq-fan-1`) and to 106 to 160 s per node (`pq-fan-4`).
 - **One node.** `pq-fan-1` gained only 12%, because that 10-core node was already about 87% busy and so bound by its cores.
 - **Answers.** All three runs matched the committed ledger, and `pq-fan-4` added up to 455,449,040 search nodes.
-- **Nodes.** The `pq-fan-4` job text says four machines, but only three run folders exist, and the reason is not recorded.
+- **Nodes.** The `pq-fan-4` job text says four machines, but only three ran.\
+  `oci-s3-ad1` did not start: Oracle refused it with HTTP 429 ("Too many requests for the tenant") when three Oracle nodes were started at once; see [DEV_ENVIRONMENT.md](DEV_ENVIRONMENT.md).\
+  The two Oracle nodes joined 117 s after `aws-west2`, so the run is 50 cores, not 56, with an uneven start.
 
 ### Other runs
 
