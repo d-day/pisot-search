@@ -34,6 +34,7 @@ if [ "$1 $2" = "s3 cp" ]; then
 fi
 case "$*" in
   *"State.Name"*) cat "$T/state_aws" ;;
+  *"describe-volumes"*) cat "$T/volumes" 2>/dev/null || echo 0 ;;
   *"start-instances"*) echo running > "$T/state_aws" ;;
 esac
 '''
@@ -183,6 +184,30 @@ class WatchdogTest(unittest.TestCase):
         self.assertIn('start-instances --instance-ids i-x', calls)
         self.assertNotIn('instances start', calls)        # g1 is running
         self.assertEqual(status['spend_usd'], 3.25)
+
+    def test_a_node_with_a_snapshot_volume_attached_is_held_not_failed(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        with open(os.path.join(self.t, 'volumes'), 'w') as f:
+            f.write('1\n')
+        for _ in range(4):                          # more than FAILS_BEFORE_ALERT: it is a hold, not a failed start
+            calls, status, out = self.run_once('a1')
+        self.assertNotIn('start-instances', calls)
+        self.assertIn('describe-volumes', calls)
+        self.assertIn('Name=tag-key,Values=pisot-snapshot-inspect', calls)
+        self.assertIn('Name=attachment.instance-id,Values=i-x', calls)
+        row = self.row(status, 'a1')
+        self.assertEqual(row['note'], 'start refused: a snapshot-inspection volume is attached')
+        self.assertNotIn('start failed', json.dumps(status))
+        self.assertTrue([a for a in status['alerts'] if 'start refused (a1)' in a], status['alerts'])
+        self.assertNotIn('vol-', out + json.dumps(status))      # no volume id is printed or published
+
+    def test_the_hold_ends_when_the_volume_is_gone(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        calls, status, _ = self.run_once('a1')
+        self.assertIn('start-instances --instance-ids i-x', calls)
+        self.assertEqual(self.row(status, 'a1')['note'], 'started by the watchdog')
 
     def test_dry_run_starts_nothing_publishes_nothing(self):
         self.state('gcp', 'stopped')

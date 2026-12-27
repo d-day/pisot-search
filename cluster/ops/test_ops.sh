@@ -22,6 +22,8 @@ case "\$*" in
   *"s3 cp s3://"*"/queue/up/"*) cat "$T/up_body" 2>/dev/null || exit 1 ;;
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
+  *"describe-volumes"*) [ -f "$T/vol_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the DescribeVolumes operation" >&2; exit 254; }
+     cat "$T/vol_body" 2>/dev/null || echo 0 ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
   *"start-instances"*) [ -f "$T/rm_done" ] || echo overlap > "$T/start_before_rm_done"
      n=\$(cat "$T/spot_fails" 2>/dev/null || echo 0)
@@ -725,6 +727,37 @@ echo stopped > "$T/state"; echo 1000 > "$T/spot_fails"; reset
 spot_start '' >/dev/null; rc=$?
 check "spot retry gives up after 5 minutes"         bash -c "[ \$(grep -c '^sleep 5\$' '$LOG') -eq 60 ] && [ \$(grep -c 'start-instances' '$LOG') -eq 61 ]"
 rm -f "$T/spot_fails"
+
+# --- restart guard: no start while a snapshot-inspection volume is attached (lib.sh snapshot_volume_guard) ---
+echo stopped > "$T/state"; echo 2 > "$T/vol_body"; reset
+out="$(spot_start '')"; rc=$?
+check "guard: node_start is refused with code 3"    bash -c "[ $rc = 3 ]"
+check "guard: nothing is started"                   not_logged 'start-instances'
+check "guard: it says how many and what to do"      bash -c "echo '$out' | grep -q '2 snapshot-inspection volume(s) still attached' && echo '$out' | grep -q 'snapshot_volume.py status'"
+check "guard: asks AWS for the tag on this node"    bash -c "grep -q 'describe-volumes.*Name=tag-key,Values=pisot-snapshot-inspect' '$LOG' && grep -q 'Name=attachment.instance-id,Values=i-test' '$LOG'"
+check "guard: sends no start notice"                not_logged 'pisot_ntfy'
+check "guard: the tag is the one snapshot_volume.py writes" grep -q "^TAG = 'pisot-snapshot-inspect'" "$HERE/snapshot_volume.py"
+reset; out="$(ops start.sh t-aws)"; rc=$?
+check "guard: start.sh refuses with code 3"         bash -c "[ $rc = 3 ]"
+check "guard: start.sh does not start"              not_logged 'start-instances'
+check "guard: start.sh does not unpark either"      not_logged 'parked/t-aws'
+check "guard: start.sh says it was refused"         bash -c "echo '$out' | grep -q 'not started'"
+reset; out="$(ops start.sh t-aws --dry-run)"; rc=$?
+check "guard: --dry-run is refused too"             bash -c "[ $rc = 3 ]"
+echo 0 > "$T/vol_body"; reset
+out="$(spot_start '')"; rc=$?
+check "guard: none attached, the node starts"       bash -c "[ $rc = 0 ] && grep -q 'start-instances' '$LOG'"
+echo stopped > "$T/state"; : > "$T/vol_fail"; reset
+out="$(spot_start '')"; rc=$?
+check "guard: a failed check warns and starts"      bash -c "[ $rc = 0 ] && grep -q 'start-instances' '$LOG' && echo '$out' | grep -q 'could not check for an attached snapshot-inspection volume'"
+rm -f "$T/vol_fail"
+echo running > "$T/state"; echo 1 > "$T/vol_body"; reset
+out="$(ops start.sh t-aws)"
+check "guard: a running node is not checked"        bash -c "echo '$out' | grep -q 'already running' && ! grep -q describe-volumes '$LOG'"
+echo stopped > "$T/state"; reset
+out="$(PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-gcp; node_start" 2>&1)"; rc=$?
+check "guard: other providers are not asked"        bash -c "[ $rc = 0 ] && ! grep -q describe-volumes '$LOG'"
+rm -f "$T/vol_body"; echo stopped > "$T/state"
 
 # --- optional PISOT_START_TRACE JSONL ---
 TRACE="$T/start_trace.jsonl"; rm -f "$TRACE"

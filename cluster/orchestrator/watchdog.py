@@ -56,6 +56,7 @@ OPS = os.environ.get('PISOT_OPS_DIR') or os.path.join(REPO, 'cluster', 'ops')
 CONF = os.environ.get('PISOT_ORCH_ENV') or os.path.expanduser('~/.config/pisot/orchestrator.env')
 PIPELINE = os.path.join(REPO, 'muse-resume', 'pipeline')
 FAILS_BEFORE_ALERT = 3
+GUARD_REFUSED_RC = 3       # lib.sh snapshot_volume_guard: a snapshot-inspection volume is attached, so the node is not started
 BUDGET_FRACTION = 0.95
 PULSE_EVERY_SEC = 1.0
 PUBLISH_EVERY_SEC = 30      # default for ORCH_PUBLISH_SEC
@@ -548,6 +549,15 @@ class Watchdog:
             return row
         log(f'{name}: stopped, not parked, work left: starting it')
         rc, _ = ops(name, 'OPS_ACTION_BY=orchestrator node_start', dry_run=self.dry_run, timeout=300)
+        if rc == GUARD_REFUSED_RC:
+            # Not a failed start: it is held on purpose until a person deletes the volume (docs/SNAPSHOT_INSPECT.md).
+            row['note'] = 'start refused: a snapshot-inspection volume is attached'
+            self.notify(f'Orchestrator: start refused ({name})',
+                        f'{name} is stopped and not started: a snapshot-inspection volume is attached to it. '
+                        f'Delete it with cluster/ops/snapshot_volume.py detach; the watchdog then starts the node.',
+                        key=('guard', name))
+            return row
+        self.alerted.discard(('guard', name))
         if rc == 0:
             row['state'] = 'pending'
             row['note'] = 'started by the watchdog' + (' (dry run)' if self.dry_run else '')

@@ -49,13 +49,19 @@ Why the node must be running, and why this is a real risk:
 * A job node powers itself off about 5 minutes after it runs out of work, so the copy can easily be attached when that happens.
 * So `attach` refuses a node that is not running, and you detach right after the job ends, before reading the report.
 
-**There is no automatic guard.**\
-Nothing in `start.sh`, `job.py --wake` or the orchestrator's watchdog checks for an attached snapshot volume.\
-Until a guard exists (a proposed follow-up, its own small pull request), `snapshot_volume.py status` is the check: run it before waking or starting any node.
+**A restart guard covers our own start paths.**
+`snapshot_volume_guard` in `cluster/ops/lib.sh` runs before every AWS start, and refuses with exit code `3` while a volume tagged `pisot-snapshot-inspect` is attached to the node.
 
-A guard would not cover every case.\
-Spot nodes run on persistent requests that stop when AWS interrupts them, and AWS restarts them itself ([ORCHESTRATOR.md](ORCHESTRATOR.md)).\
-So the volume should exist for as short a time as possible, and `detach` is the first thing to do when the job ends.
+What it covers, and what it does not:
+
+* **Covered:** `start.sh`, `job.py --wake`, `test.sh`, `teardown.sh` and the orchestrator's watchdog all start AWS nodes through `node_start`, so all of them are refused. `start.sh` refuses before it removes the parked marker.
+* **Watchdog:** a refusal is a hold, not a failed start. It shows `start refused` on the dashboard, sends one alert, and starts the node by itself once the volume is deleted.
+* **Not covered:** AWS restarting an interrupted Spot node itself. Those nodes run on persistent requests that stop when AWS interrupts them ([ORCHESTRATOR.md](ORCHESTRATOR.md)). No script of ours is involved, so no guard can see it.
+* **Not covered:** a failed check. If the `DescribeVolumes` call fails, for example without that permission, the guard warns and the start goes ahead, so a missing permission cannot stop the watchdog restarting a preempted node.
+* **Not covered:** other providers. Only AWS volumes exist.
+
+So the volume should still exist for as short a time as possible, and `detach` is the first thing to do when the job ends.
+`snapshot_volume.py status` shows what is attached.
 
 1. **Allow the mount on the node.** The node must be running.
    ```
