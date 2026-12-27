@@ -240,6 +240,9 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
     elif survivors:
         out.append(f"* Survivors from `{run.get('survivors')}`, LLL budget {_num(run.get('max_nodes'))} nodes, "
                    f"short walk caps {run.get('walk_caps') or 'as in recertify.py'}.")
+        if run.get('profile'):
+            out.append("* Profiled: the walk ran under `cProfile`, so its seconds are inflated and are not a "
+                       "benchmark. The result is in `profile/report.txt`.")
     else:
         out.append(f"* Cells: {row['cells']}, caps {row.get('caps') or '?'}, split timer {row.get('timer_sec') or '?'} s.")
     out += ['', '## Answers', '']

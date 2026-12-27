@@ -22,6 +22,7 @@ Everything is written to the run folder, in the files the status feed already re
 run.json (the cells), ckpt/split_*.json (cells in progress), results.jsonl (finished
 cells) and shadow_ledger.jsonl (events). New: survivors.jsonl, one line per survivor
 with its answer and the seconds of each stage, and stages.json, the totals.
+PISOT_TEST_PROFILE=1 also profiles the walk stages (check_profile.py) into profile/.
 Nothing here counts toward the proof. Exit codes are the worker's: 0 done, 75 stopped.
 """
 import argparse
@@ -38,6 +39,8 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(BASE))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
+import check_profile  # noqa: E402
+from check_profile import profile_from  # noqa: E402,F401  (here with the other settings)
 STAGES = ('walk', 'lll', 'late', 'check')
 SETTLED = ('EMPTY', 'FOUND')
 _child = {}
@@ -73,14 +76,14 @@ def cell_of(it):
     return it['case'], it['t'], it['delta'], it['L']
 
 
-def _init_child(queue):
+def _init_child(queue, profile=False):
     """Import the verifier once per process and wrap its stages."""
     import signal
     for name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
         if hasattr(signal, name):       # the parent decides when to stop
             signal.signal(getattr(signal, name), signal.SIG_IGN)
     import pisot_solver
-    _child.update(queue=queue, solver=pisot_solver, index=None, secs={})
+    _child.update(queue=queue, solver=pisot_solver, index=None, secs={}, profile=profile, rec=None)
 
     def wrap(name, stage_of):
         inner = getattr(pisot_solver, name, None)
@@ -90,10 +93,14 @@ def _init_child(queue):
         def timed(*a, **kw):
             stage = stage_of()
             queue.put((_child['index'], stage))
+            rec = _child['rec'] if stage in ('walk', 'late') else None   # LLL is not profiled
+            entered = rec.enter() if rec else False
             t0 = time.time()
             try:
                 return inner(*a, **kw)
             finally:
+                if rec:
+                    rec.leave(entered)
                 _child['secs'][stage] = _child['secs'].get(stage, 0) + time.time() - t0
         setattr(pisot_solver, name, timed)
         return True
@@ -165,6 +172,7 @@ def budget_from(env, name, default):
 
 def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1)):
     _child.update(index=index, secs={})
+    _child['rec'] = check_profile.Recorder() if _child.get('profile') else None
     t0 = time.time()
     if not _child['staged']:
         _child['queue'].put((index, 'check'))
@@ -180,6 +188,9 @@ def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False, bb=('pyth
         out = {'status': 'ERROR', 'error': repr(e)[:300]}
     out['sec'] = round(time.time() - t0, 3)
     out['stage_sec'] = {k: round(v, 3) for k, v in _child['secs'].items()} or {'check': out['sec']}
+    if _child['rec']:
+        out['profile'] = check_profile.child_stats(_child['rec'].prof)   # the parent takes it out again
+        _child['rec'] = None
     return out
 
 
@@ -352,6 +363,7 @@ def main(argv=None):
     walk_caps = walk_caps_from(os.environ, a.walk_cap_a, a.walk_cap_b)
     first_hit = first_hit_from(os.environ)
     bb = bb_engine_from(os.environ)
+    profile = profile_from(os.environ)
     if a.max_nodes is None:
         a.max_nodes = budget_from(os.environ, 'MAX_NODES', recertify.DEFAULT_BUDGETS[-1])
     if a.late_cap is None:
@@ -375,7 +387,7 @@ def main(argv=None):
         'v': 1, 'run_id': a.test_run, 'work': 'survivors', **details,
         't_min': min(i['t'] for i in items), 't_max': max(i['t'] for i in items),
         'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes, 'first_hit': first_hit, 'bb': list(bb),
-        'late_cap': a.late_cap, 'walk_caps': walk_caps, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells]})
+        'profile': profile, 'late_cap': a.late_cap, 'walk_caps': walk_caps, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells]})
     shadow.emit('run_start', cpu_model=worker._cpu_model(), vcpus=os.cpu_count(), git_sha=git_sha,
                 workers=a.workers, work='survivors', survivors=len(items), cells=len(run.cells))
     print(f'checker run {a.test_run}: {len(items)} survivors in {len(run.cells)} cells, '
@@ -387,8 +399,9 @@ def main(argv=None):
     queue = ctx.SimpleQueue()
     todo = collections.deque(i for i in range(len(items)) if i not in run.answer)
     live, t0, last = {}, time.time(), 0.0
+    profiles = check_profile.Profiles(a.run_dir) if profile else None
     ex = concurrent.futures.ProcessPoolExecutor(a.workers, mp_context=ctx,
-                                                initializer=_init_child, initargs=(queue,))
+                                                initializer=_init_child, initargs=(queue, profile))
     while todo or live:
         stopping = worker._STOP['sig'] is not None
         if stopping and (not live or time.time() >= worker._STOP['deadline']):
@@ -404,8 +417,10 @@ def main(argv=None):
         for fut in done:
             i = live.pop(fut)
             res = fut.result()
-            run.finish(i, res)
             it = items[i]
+            if profiles:                    # before finish(): the stats do not go into survivors.jsonl
+                profiles.add(cell_of(it), res.pop('profile', None))
+            run.finish(i, res)
             if res['status'] == 'FOUND' or (it['known'] and res['status'] in SETTLED
                                             and res['status'] != it['known']):
                 print(f"LOOK: {it['case']}{it['t']} d{it['delta']} L{it['L']} Q={it['Q']} is "
@@ -414,8 +429,12 @@ def main(argv=None):
             # Long checks report nothing for minutes: keep their cells fresh.
             run.dirty.update(cell_of(items[i]) for i in live.values())
             run.write()
+            if profiles:
+                profiles.maybe_write()
             last = time.time()
     run.write()
+    if profiles:
+        profiles.write()
     stopped = bool(todo or live)
     totals = run.totals()
     shadow.emit('run_end', reason='stopped' if stopped else 'done', wall_sec=round(time.time() - t0, 3),
