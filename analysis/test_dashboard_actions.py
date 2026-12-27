@@ -24,7 +24,7 @@ sys.path.insert(0, PIPE)
 sys.path.insert(0, os.path.join(REPO, 'cluster'))
 
 import watch_status as ws  # noqa: E402
-from s3_queue import S3WorkQueue  # noqa: E402
+from s3_queue import ClientError, S3WorkQueue  # noqa: E402
 
 
 def test_shadow_action_mapping_covers_emitted_states():
@@ -218,6 +218,12 @@ def test_action_feed_tail_counts_once():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _s3_error(code, operation):
+    if ClientError is Exception:
+        return ClientError(code)
+    return ClientError({'Error': {'Code': code, 'Message': code}}, operation)
+
+
 class FakeS3:
     def __init__(self):
         self.objects = {}  # key -> (body bytes, etag)
@@ -225,7 +231,7 @@ class FakeS3:
 
     def head_object(self, Bucket, Key):
         if Key not in self.objects:
-            raise RuntimeError('NotFound')
+            raise _s3_error('NotFound', 'HeadObject')
         return {'ETag': self.objects[Key][1]}
 
     def get_object(self, Bucket, Key):
@@ -235,9 +241,9 @@ class FakeS3:
     def put_object(self, Bucket, Key, Body, ContentType=None,
                    IfNoneMatch=None, IfMatch=None):
         if IfNoneMatch == '*' and Key in self.objects:
-            raise RuntimeError('PreconditionFailed')
+            raise _s3_error('PreconditionFailed', 'PutObject')
         if IfMatch is not None and self.objects.get(Key, (None, None))[1] != IfMatch:
-            raise RuntimeError('PreconditionFailed')
+            raise _s3_error('PreconditionFailed', 'PutObject')
         self.n += 1
         self.objects[Key] = (Body, f'etag-{self.n}')
         return {}
