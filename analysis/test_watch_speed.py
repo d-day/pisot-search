@@ -170,10 +170,11 @@ def _fresh_collect():
 
 def test_collect_state_incremental_equals_fresh():
     tmp = tempfile.mkdtemp()
-    old = (ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws.RECERT_PATHS)
+    old = (ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws.RECERT_PATHS, ws.ARCHIVE_DIR)
     try:
         ws.RESULTS = os.path.join(tmp, 'results.jsonl')
         ws.CKPT_DIR = os.path.join(tmp, 'ckpt')
+        ws.ARCHIVE_DIR = os.path.join(tmp, 'ledger')   # not the real archive
         os.makedirs(ws.CKPT_DIR)
         ws.live_caps = Exclusions(None)
         ws.RECERT_PATHS = [os.path.join(tmp, 'recert.jsonl')]
@@ -209,7 +210,7 @@ def test_collect_state_incremental_equals_fresh():
         assert a['pct'] == 99.9 and a['pending_lll'] == 3, a
         print('[ok] collect_state incremental == from scratch at every step')
     finally:
-        ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws.RECERT_PATHS = old
+        ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws.RECERT_PATHS, ws.ARCHIVE_DIR = old
         ws._ledgers.clear()
         ws._ckpt_cache.clear()
         ws._expected_cache.clear()
@@ -605,12 +606,13 @@ def test_main_split_cadence():
     tmp = tempfile.mkdtemp()
     srv = MiniWSServer('tok')
     uploads = []
-    old = (ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws._s3_putter, ws.schedule_loop)
+    old = (ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws._s3_putter, ws.schedule_loop, ws.ARCHIVE_DIR)
     env_old = {k: os.environ.get(k) for k in ('PISOT_PULSE_TOKEN', 'PISOT_SHADOW_EGRESS',
                                               'PISOT_SHADOW_LEDGER_PATH', 'PISOT_ACTION_FEED_STATE')}
     try:
         ws.RESULTS = os.path.join(tmp, 'results.jsonl')
         ws.CKPT_DIR = os.path.join(tmp, 'ckpt')
+        ws.ARCHIVE_DIR = os.path.join(tmp, 'ledger')   # not the real archive
         os.makedirs(ws.CKPT_DIR)
         with open(ws.RESULTS, 'w') as f:
             f.write(json.dumps(ROWS[0]) + '\n')
@@ -673,7 +675,7 @@ def test_main_split_cadence():
               f'uploads ({len(after[0][1])} B gz), finished cell uploaded {gap:.2f}s after the '
               f'previous upload (5s interval)')
     finally:
-        ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws._s3_putter, ws.schedule_loop = old
+        ws.RESULTS, ws.CKPT_DIR, ws.live_caps, ws._s3_putter, ws.schedule_loop, ws.ARCHIVE_DIR = old
         for k, v in env_old.items():
             if v is None:
                 os.environ.pop(k, None)
