@@ -7,7 +7,9 @@ Imports nothing from the pipeline that wrote the ledger. For every row it checks
 degree and that the trace ceiling is positive. For every survivor it checks:
 
   * Q has t+1 integer coefficients and leading coefficient L;
-  * the saved A_coeffs_asc is exactly A(z) = z^t Q((z+1)^2/z) (z+1)^delta;
+  * the saved A_coeffs_asc is exactly A(z) = z^t Q((z+1)^2/z) (z+1)^delta,
+    unless the row says it left that field out on purpose (`"slim": ["A_coeffs_asc"]`,
+    written by cluster/ledger_archive.py --slim; a row without that mark must have it);
   * the saved lower bound LB does not exceed F0 (else it should have been filtered);
   * the LLL status fits the saved solutions: FOUND has some, EMPTY has none.
 
@@ -69,6 +71,7 @@ def check_row(r):
             or delta not in (0, 1) or not isinstance(survivors, list):
         return ['malformed task key or survivor list'], 0, 0
     problems, seen, repeats, undecided = [], {}, 0, 0
+    slim = r.get('slim') if isinstance(r.get('slim'), list) else []
     d = 2 * t + delta + (3 if case == 'A' else 2)
     if r.get('d') != d:
         problems.append(f'degree is {r.get("d")}, should be {d}')
@@ -84,7 +87,9 @@ def check_row(r):
         if Q[0] != L:
             bad(f'Q has leading coefficient {Q[0]}, not L')
         A = s.get('A_coeffs_asc')
-        if not ints(A) or not matches(Q, A, delta):
+        if A is None and 'A_coeffs_asc' in slim:
+            pass                        # left out of this row on purpose
+        elif not ints(A) or not matches(Q, A, delta):
             bad('A_coeffs_asc is not the polynomial Q gives')
         LB, F0 = s.get('LB'), s.get('F0')
         if not all(isinstance(v, (int, float)) for v in (LB, F0)) or not LB <= F0 + 1e-9:

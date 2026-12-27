@@ -30,6 +30,8 @@ This says what each check looks for, so you know why one failed.
   Cells archived in `muse-resume/pipeline/ledger/` (one gzip file per cell, `cluster/ledger_archive.py`) must hold one such line for the cell their name says, may not also be in the main file, and are never changed or removed.
 - **Survivor check:** every survivor in the ledger.\
   The saved polynomial must be exactly the one its $Q$ gives, tested without the pipeline's code.\
+  A row marked `"slim": ["A_coeffs_asc"]` (`ledger_archive.py add --slim`) may leave the saved polynomial out, to keep a very large cell under GitHub's 100 MB limit.\
+  Without that mark, a missing polynomial fails.\
   Degree, bounds and LLL status must fit too.\
   Repeated survivors are only noted.\
   It does not show that the search found every candidate, and it does not redo the LLL step.
