@@ -219,9 +219,25 @@ def decide_astra_candidates(cands, dps=60):
     return ('FOUND' if sols else 'EMPTY'), sols
 
 
+WALK_ENGINES = ('python', 'fast')
+
+
+def walk_check(engine):
+    """The walk function for a walk engine: None for 'python' (verify.check, the default), or
+    verify_fast.check for 'fast' (research only: the same answers, integer arithmetic). An
+    ImportError is raised, not swallowed: the fast walk was asked for, so it is not silently
+    replaced."""
+    if engine not in WALK_ENGINES:
+        raise ValueError(f'walk engine must be one of {WALK_ENGINES}, not {engine!r}')
+    if engine == 'python':
+        return None
+    import verify_fast      # next to verify.py, on the path set above
+    return verify_fast.check
+
+
 def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None,
                       astra_cap=None, astra_late_cap=None, first_hit=False,
-                      bb_engine='python', bb_threads=1):
+                      bb_engine='python', bb_threads=1, walk_engine='python'):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
 
     When Astra's exact residue-moment verifier (analysis/astra/verify.py) is available and
@@ -251,6 +267,10 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     bb_walk.c, on bb_threads threads. With one thread it is the Python loop step for
     step; the exact leaf check and root test stay here. Only test runs set it.
 
+    walk_engine='fast' (research only, default 'python'): Astra's walk runs in
+    analysis/astra/verify_fast.py, which must give exactly verify.check's answers with
+    integers instead of Fractions. Only test runs set it (PISOT_TEST_WALK).
+
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
@@ -272,10 +292,12 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
 
     if use_astra is None:
         use_astra = (os.environ.get('STAGE1_ASTRA', '1') != '0')
+    walk = walk_check(walk_engine)
     if use_astra and _astra_verify is not None:
         if astra_cap is None:
             astra_cap = ASTRA_CAP
-        early, walk_cut = _astra_attempt(case, delta, Qc, trace_k, astra_cap, dps, A_asc, d, t0)
+        early, walk_cut = _astra_attempt(case, delta, Qc, trace_k, astra_cap, dps, A_asc, d, t0,
+                                         walk=walk)
         if early is not None:
             return early
     else:
@@ -286,7 +308,8 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     if (res['status'] == 'BUDGET_EXCEEDED' and walk_cut and astra_late_cap
             and astra_late_cap > astra_cap):
         # LLL gave up and the first walk was cut short: let the walk run longer.
-        late, _ = _astra_attempt(case, delta, Qc, trace_k, astra_late_cap, dps, A_asc, d, t0)
+        late, _ = _astra_attempt(case, delta, Qc, trace_k, astra_late_cap, dps, A_asc, d, t0,
+                                 walk=walk)
         if late is not None:
             late['lll_nodes_spent'] = res['bb_nodes']
             return late
@@ -294,15 +317,16 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     return res
 
 
-def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0):
+def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None):
     """Astra's walk up to cap prefixes, then a direct test of whatever it leaves.
     Returns (result dict or None, walk_cut). None means not settled here;
-    walk_cut says the walk stopped at the cap, so a higher cap could still help."""
+    walk_cut says the walk stopped at the cap, so a higher cap could still help.
+    walk: the walk function (walk_check); None is verify.check."""
     L = Qc[0]
+    check = _astra_verify.check if walk is None else walk
     try:
         info = {}
-        unres, a_nodes, _ = _astra_verify.check(case, delta, Qc, k=trace_k, info=info,
-                                                max_prefixes=cap)
+        unres, a_nodes, _ = check(case, delta, Qc, k=trace_k, info=info, max_prefixes=cap)
         status, method, sols, cands = None, 'astra_exact', [], []
         if unres == 0:
             status = 'EMPTY'
