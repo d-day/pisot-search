@@ -281,6 +281,14 @@ These are problems met when working on the cloud machines.
 - Run from WSL for writes (`start.sh`, `stop.sh`, `job.py start`) or `--live`; the tools look in `PISOT_CLUSTERS_DIR`, `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main`.
 - A node's job report in the job list is as old as its last run, so a stopped node's report is hours old by design; use state from the feed (which includes the `#442` Oracle guest-off fix).
 
+**Symptom:** in `~/pisot-ops-main`, `git fetch origin` prints nothing, `origin/main` is days old, and `git rev-list HEAD..origin/main` says `0` while `main` has moved on.\
+**Cause:** the clone's fetch setting tracks only `node-agent` (`git config --get-all remote.origin.fetch`), so `origin/main` is never updated; it also sits on a detached `HEAD`, and `git checkout --detach origin/main` there moves it backwards.\
+**Do this:**
+
+- Run `git fetch origin main`, check `git merge-base --is-ancestor HEAD FETCH_HEAD` (a fast-forward), then `git checkout --detach FETCH_HEAD`.
+- Note the old commit first (`git rev-parse --short HEAD`), so you can go back with `git checkout --detach <that commit>`.
+- The gitignored `cluster/ops/clusters/*.env` files stay in place across these moves.
+
 **Symptom:** an Oracle node shows `running` in `job.py fleet`, the orchestrator feed and `start.sh` ("already running"), but never claims a job, `ssh` times out on port 22 and its report in the job list is hours old.\
 **Cause:** the node powered itself off after running out of work. Oracle leaves the instance `RUNNING` (and bills it); AWS and Google show stopped.\
 **Do this:**
