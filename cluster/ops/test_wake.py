@@ -494,17 +494,28 @@ class PickOnly(unittest.TestCase):
             return ('missing', None) if '/parked/' in uri else ('ok', json.dumps({'cum_usd': 1.0}).encode())
 
         real_prefetch = wake.Prefetch
+        self.told = []      # every phone notice job.py would send; the stub sends nothing
         argv = ['--jobs', 's3://b/queue/jobs', 'start', 'pick-1', '--t', '9', '--kind', 'smoke', '--by', 'Drew',
                 '--what', 'A short search of one small line, to see which machine the system chooses for it.',
                 '--learn', 'Whether the system finds a machine on its own, so that no one has to be asked.',
                 '--series', 'This test stands alone, apart from any larger comparison.', *extra]
         out = io.StringIO()
         with mock.patch.object(job.J, 'JobStore', FakeStore), \
+                mock.patch.object(job, 'tell', lambda *a, **k: self.told.append(a)), \
                 mock.patch.object(wake, 'start_node', lambda name, ops=None: started.append(name) or True), \
                 mock.patch.object(wake, 'Prefetch', lambda: real_prefetch(['a'], ops, read)):
             with contextlib.redirect_stdout(out):
                 code = job.main(argv)
         return code, out.getvalue(), added, started
+
+    def test_pick_only_sends_no_phone_notice(self):
+        """A preview changes nothing, so it must not buzz a phone or use up the notice service's rate limit."""
+        self.run_main(['--pick-only'])
+        self.assertEqual(self.told, [])
+
+    def test_a_real_start_still_sends_its_notice(self):
+        self.run_main(['--wake', 'auto', '--yes'])
+        self.assertEqual([t[:2] for t in self.told], [('start', 'pick-1')])
 
     def test_pick_only_names_the_pick_and_writes_and_starts_nothing(self):
         code, out, added, started = self.run_main(['--pick-only'])
