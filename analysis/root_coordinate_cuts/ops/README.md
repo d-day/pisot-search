@@ -21,9 +21,8 @@ The job form of each step is in "One run, start to finish".
 | `fin.sh` | on the node, for one t: retry passes, claims, exact re-check |
 | `fin2.sh` | on the node, for one t and a list of L: level 2, its claims, exact re-check |
 | `close.sh` | on the node, for one t: the time-boxed ending. Stops the search, turns unfinished jobs into per-A_1 retries, runs them for a fixed number of minutes, removes cut-off files, writes claims, runs the exact re-check |
-| `small.sh` | on the node: prints tables, claims and logs (no certificates) as one compressed JSON; `gen/summarise.py` unpacks it and `gen/heatmap.py` draws the picture |
-| `finish_node.sh` | from WSL, the ending for one node: small bundle, archive on the node, verified copy, and only then the stay-up marker is removed |
-| `archive.sh`, `getfile.sh`, `unstay.sh` | the three steps of `finish_node.sh`: pack result folders with zstd, copy one file with resume and sha256, remove the marker |
+| `getfile.sh` | from WSL, copy one file from a node with resume and sha256 |
+| `../gen/summarise.py` | reads each node's results (a folder from `job.py results`) and writes `summary.json`; `gen/heatmap.py` draws the picture |
 | `PORT_BRIEF.md` | hand-over brief for a Rust port of the checker and then the search |
 | `q.sh`, `put.sh` | lighter variants of `node_do.sh`: run a script / copy the code over plain ssh with a cached address |
 | `jobs.md` | the command for each step |
@@ -45,8 +44,8 @@ Every step of the old route has a job form, and the run gets a box on the dashbo
 | `fin.sh` for t=14 | `suite.py --suites fin` |
 | `fin.sh`, `fin2.sh`, other t | a sweep, then `claims.py` |
 | exact re-check | `--recheck` on the sweep |
-| `small.sh`, `getfile.sh`, `fetch` | `job.py results` |
-| `stay`, `unstay.sh` | not needed |
+| `getfile.sh`, `fetch` | `job.py results` |
+| `stay`, `unstay` | not needed |
 
 - **Which section:** the sweep is "The sweep run", the t=14 fin run is "The fin run" and the claims step is "The claims step after a sweep", all in `rust/certsearch/README.md`.
 - **`close.sh`:** it has no exact copy.\
@@ -77,8 +76,9 @@ There is nothing to run on the node, and nothing to release.
 python3 cluster/ops/job.py results t15-root     # copy what the node has sent so far
 ```
 
-- **The pictures** (`gen/summarise.py`, then `gen/report.py` and `gen/heatmap.py`) still read the small bundle that `small.sh` made, not a results folder.\
-  Changing `gen/summarise.py` to read a folder is a later step, so until then the pictures need that bundle.
+- **The pictures:** `python gen/summarise.py FOLDER certs`, where `FOLDER` has one folder per node, each copied by `job.py results`.\
+  Then `gen/report.py` and `gen/heatmap.py` read `certs/summary.json`.\
+  `summarise.py` reads the tables, claims and logs in `out/root*` (or `root*`) and `logs/`, and never the certificates.
 - **Old certificates stay where they are.**\
   The ones from 2026-12-22 and 23 are on those nodes under `~/t14run/t14cuts2/out/`, and in WSL as archives (section 4 of the `analysis/root_coordinate_cuts` README).\
   A job runs as the user `pisot` and cannot read a home folder, so it cannot reach them there.
@@ -146,7 +146,7 @@ The ones about long tails, cut-off files, crashes and re-checks still do.
 - **Look before stopping a shared node.** On 2026-12-23 I stopped gcs-cent1 after my last run
   while another session's Rust checker (`certcheck`, started by `~/t14port/run_final.sh`) was
   23 minutes into a run on the same node. I had to start the node again and start that run
-  again. `unstay.sh` now prints the busiest processes; read that list before `stop.sh`. A
+  again. `unstay.sh` (removed since) printed the busiest processes; now `job.py status` shows what each node is running, so read it before `stop.sh`. A
   Google node also comes back with a new address: refresh the cache with
   `q.sh <cluster> <script> refresh`, or every helper keeps calling the old one.
 - **Two retry files for one class.** A pushed retry and a later retry can both exist for the

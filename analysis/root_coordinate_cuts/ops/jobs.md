@@ -55,9 +55,9 @@ It never runs the other engine instead.
 | residue splits (section 14) | set `T14CUTS_M3=1` for `drive2.py`, `fallback.py`, `push.py`, `drive_l2.py` | off by default |
 | survey of what survives (float) | `python3 parity_survey.py $LIB ../out/root NPROC T L` | surviving patterns by parity of the interval counts and residue state |
 | time-boxed ending for one t (old route; the job form is a sweep with `--limit-min`) | `bash ../ops/close.sh T NPROC MINUTES L [L ...]` | split, retry, clean, claims, re-check; appends to `../logs/fin.log` |
-| picture | on the laptop: `bash ops/small.sh` output per node into a folder, `python gen/summarise.py FOLDER certs`, `python gen/heatmap.py certs/summary.json certs/heatmap_new_exclusions.html` | `summary.json`, the heat map |
+| picture | on the laptop: `job.py results ID` for each node's job into one folder each, `python gen/summarise.py FOLDER certs`, `python gen/heatmap.py certs/summary.json certs/heatmap_new_exclusions.html` | `summary.json`, the heat map |
 | before/after tables | on the laptop: `python gen/report.py certs/summary.json data/ledger_t13.json > certs/tables.md` | Markdown tables per t, level 2, re-check list |
-| end of a run on one node (old route; the job form is `job.py results ID`) | from WSL: `bash ops/finish_node.sh CLUSTER NAME ARCHIVE_DIR FETCH_DIR out/root_tT ...`, then the project's `stop.sh CLUSTER --yes` | small bundle, verified archive, stay-up marker removed |
+| end of a run on one node | `python3 cluster/ops/job.py results ID` (the node powers itself off after the grace) | the output folder, copied from S3 |
 | everything after the root search, for one t (old route; the job forms are `suite.py --suites fin` for t=14, else a sweep and `claims.py`) | `bash ../ops/fin.sh T LMIN NPROC` then `bash ../ops/fin2.sh T NPROC L [L ...]` | appends to `../logs/fin.log` |
 
 Order for a new t: job list → root search → `fin.sh` (retry, push, claims, re-check) → `fin2.sh`
