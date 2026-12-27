@@ -158,9 +158,11 @@ def phases(run_dir, cell=None, out=print):
 def replay_input(node_dir, cell):
     """(pieces, children, roots) of one plain worker's ledger for one cell."""
     pieces, children, child_ids, order = {}, {}, set(), []
-    path = (glob.glob(os.path.join(node_dir, 'shadow_ledger.jsonl*')) or [None])[0]
-    if path is None or path.endswith(('.actions.json', '.egress.json')):
+    found = [p for p in sorted(glob.glob(os.path.join(node_dir, 'shadow_ledger.jsonl*')))
+             if not p.endswith(('.actions.json', '.egress.json'))]
+    if not found:
         raise SystemExit(f'no shadow_ledger.jsonl in {node_dir}')
+    path = found[0]
     for ev in read_events(path):
         if cell_of(ev) != cell:
             continue

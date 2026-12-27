@@ -96,6 +96,17 @@ class PieceChainTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):         # main prints its usage
             self.assertEqual(pc.main(['x', 'replay']), 2)
 
+    def test_sidecar_files_are_not_the_ledger(self):
+        # The run folder also holds shadow_ledger.jsonl.actions.json and .egress.json.
+        for name in ('shadow_ledger.jsonl.actions.json', 'shadow_ledger.jsonl.egress.json'):
+            with open(os.path.join(self.node, name), 'w') as f:
+                f.write('{}')
+        pieces, _children, roots = pc.replay_input(self.node, CELL)
+        self.assertEqual(len(pieces), 3)
+        self.assertEqual(sorted(roots), ['A', 'C'])
+        with self.assertRaises(SystemExit):
+            pc.replay_input(self.run_dir, CELL)             # a run folder has no ledger of its own
+
     def test_cell_text(self):
         self.assertEqual(pc.parse_cell('B,12,1,4'), CELL)
         with self.assertRaises(SystemExit):
