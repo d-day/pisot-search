@@ -363,6 +363,38 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
     `update.sh` holds back an update that would lose work, so it is safe at every start.
   - **Why only the micro:** the unit in `cluster/orchestrator/` assumes a normal clone owned by the admin user (the A1 layout).
 
+## Test jobs and comparison runs
+
+Each of these cost a test run or a wrong comparison on 2026-12-27.
+
+- **Two queued jobs split the nodes.**\
+  Symptom: each of two nodes runs a different queued job alone.\
+  Cause: a node with nothing left to claim leaves after about 60 s and takes the next job.\
+  Do this: queue a comparison run only after the one before it has finished.
+- **`job.py wake N` counts nodes that are busy elsewhere.**\
+  Symptom: you asked for two nodes and only one started.\
+  The plan says "enough nodes (2) are already wanted".\
+  Cause: the count includes a node that is running another session's job.\
+  Do this: read the plan lines before approving, and pin the job with `--node` when the node set matters.
+- **`--wake auto` starts one node.**\
+  Use `--wake 2` (or more) for a run meant for several nodes, and `--pick-only` to see which ones.
+- **`job.py wait` is what copies results to WSL.**\
+  Symptom: the job is done but `~/pisot-test-runs/<job>` is missing.\
+  Cause: the waiter was killed before it finished.\
+  Do this: run `job.py wait <id>` again; it copies a finished job's results.
+- **Piping `job.py wait` hides its progress.**\
+  `grep` or `cut` between it and a file holds the output back until the end.\
+  Run `python3 -u cluster/ops/job.py wait <id>` and read the file as it grows.
+- **A node you saw running may be off minutes later.**\
+  Nodes power off after their grace period, so a plan that said "already running" is stale by the time you queue the next job.\
+  Check `job.py status` just before you start a run that needs warm nodes.
+- **A new job with the same `--what` text is refused,** even when the older job is stopped.\
+  Say in the new text what is different this time, in 30 words or fewer per sentence.
+- **`--cells` still obeys the caps.**\
+  Symptom: the run reports fewer cells than you listed (4 of 6 on 2026-12-27).\
+  Cause: `--caps-mode certified` skips cells the proof has excluded, here `A12.0.9` and `B12.1.9`.\
+  Do this: compare `cells` in `run.json` with your list before reading a wall time.
+
 ## Pipeline and research lessons
 
 - **Nothing is "complete" by absence of failure.**\
@@ -374,6 +406,10 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
 - **Keep exact arithmetic exact.**\
   In the verifier, `sum(...)/2` produced float `0.0` instead of `Fraction(0)` and tripped an integrality assert.\
   Use `Fraction`/integers end to end in certification code.
+- **Busy time in a piece-queue run includes waiting.**\
+  A piece's `attempt_wall_sec` holds its `collect_wait_sec` (waiting for its children) and `commit_sec`.\
+  In `win-5-pq` those were 2,539 of 10,823 s, and real compute rose about 3%, not 57%.\
+  Compare `phases` (`enum_sec`, `filter_sec`) for work, and use the longest chain of dependent pieces, not core use, to explain a tail.
 - **`BUDGET_EXCEEDED` is undecided,** not ruled out (also in AGENTS.md).\
   A larger LLL budget rarely helps, because the boxes run to 10^10–10^13 points.\
   Exact leftover enumeration plus a root test is the way to close them.

@@ -819,6 +819,10 @@ check "node signal: start succeeds"                  grep -q 't-aws: working (no
 check "node signal: reads the up object"             logged 'aws s3 cp s3://bucket/queue/up/t-aws.json -'
 check "node signal: no ssh call at all"              not_logged '^ssh '
 check "node signal: no journalctl call"              not_logged 'journalctl'
+up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws --dry-run)"
+check "start --dry-run does not crash on the node signal" bash -c "! grep -q 'unbound variable' <<<'$out' && grep -q 't-aws: working' <<<'$out'"
+check "start --dry-run starts nothing"               not_logged 'start-instances'
 up_json bootold0000 "$(( $(now_s) - 3600 ))" old1234
 echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_NODE_WAIT=2 ops start.sh t-aws)"
 check "stale signal (older boot) is not accepted"    bash -c "! grep -q 'node signal:' <<<'$out'"

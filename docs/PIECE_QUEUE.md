@@ -27,7 +27,7 @@ The worker refuses a node that differs from the run (the first node writes the s
 A run cannot also use `PISOT_TEST_PIECE_MIRROR`, which writes the same records.
 
 Any test run needs a proposal first (`docs/TEST_RUNS.md`).
-Real runs have been done, and they showed no useful wall-time gain: see [SHARING_DEAD_END.md](SHARING_DEAD_END.md).
+Real runs have been done: the queue alone gave no useful wall-time gain, but with fan-out on one cell finished 1.6 times sooner (see [SHARING_DEAD_END.md](SHARING_DEAD_END.md)).
 
 A piece that stops early commits the rest of its range as children.
 The last child, the rest of the outermost level, is one piece that carries most of the work, so it can run alone for a long time (in the one-node run `pq-count-1` the longest chain of such pieces took 810 s of an 834 s run).
@@ -72,7 +72,7 @@ Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the
 
 ## Not done yet
 
-- **Real runs found no speed-up.** Results and limits are in [SHARING_DEAD_END.md](SHARING_DEAD_END.md).
+- **Speed-up only with fan-out, on one cell.** `B12.1.4` went from 701 s to 428 s; other cells are untested. Results and limits are in [SHARING_DEAD_END.md](SHARING_DEAD_END.md).
 - **Result rows do not record `elapsed` or `stats`.** They are zero for cells finished by pieces, so these rows cannot be used for timing.
 - **No whole-cell comparison.** That a cell finished by pieces equals the same cell searched whole is checked by `cluster/audit_cell.py` on the piece records, not yet by a side-by-side run.
 - **`math-fable` has not reviewed** the B0 cache rule or the assembly checks.
