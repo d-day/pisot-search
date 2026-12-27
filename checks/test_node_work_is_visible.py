@@ -304,6 +304,7 @@ HARNESS = {
     'cluster/ops/lib.sh': 'defines node_ssh and node_scp_from; start, stop, drain and state checks',
     'cluster/ops/deploy.sh': 'creates a node whose first boot installs the agent; refuses a test run with no description',
     'cluster/ops/release.sh': 'ends a hold on a node (settings and a restart of its service)',
+    'cluster/ops/set_env.sh': 'changes one allowlisted line of a running node\'s node.env (a drain and a restart of its service); refuses every other key',
     'cluster/ops/stop.sh': 'drains a node, then powers it off',
     'cluster/ops/teardown.sh': 'drains a node, copies its data off, then deletes it',
     'cluster/ops/test.sh': 'test runs: needs --what, --learn and --series before it writes anything',
