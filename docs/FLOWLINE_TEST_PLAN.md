@@ -10,7 +10,7 @@ Nothing here counts toward the proof, and every stage needs a `--pick-only` prop
 Block B (`n7-10`–`n7-14`, `B12.1.4` on `oci-e3-ad2`, `oci-s3-ad1`, and `oci-e5-ad1`) overturned our guess that Oracle `B12.1.4` was unpaced at `cap=25`.\
 Three nodes sharing one `20 WCU/s` budget stayed heavily pacing-bound (`865–901 s` summed pacing, ~`295 s/node`).
 
-| Runs | Setup | Wall (paced sum) |
+| Runs | Setup | Wall (paced) |
 |---|---|---|
 | `n7-10` | No fan-out, `cap=25` | `671 s` (`865 s`) |
 | `n7-11`, `n7-12` | Fan-out `4`, `cap=25` | `506`, `505 s` (`901`, `873 s`) |
