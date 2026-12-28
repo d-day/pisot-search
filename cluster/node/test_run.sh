@@ -146,8 +146,12 @@ run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk2 PISOT_TEST_SURVIVO
   PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
 grep -q 'survivors from b.jsonl checked' "$STUB_ARGS_LOG.runs" || fail "a checker run's notice must not speak of lines"
 
-# 3f1. PISOT_ASTRA_WALK belongs to proof work: it reaches a proof worker and never a test run.
-run_node PISOT_ASTRA_WALK=fast | grep -q 'exit=0' || fail "proof run with PISOT_ASTRA_WALK did not exit 0"
+# 3f1. PISOT_ASTRA_WALK belongs to proof work: defaults to fast in proof mode, honours python rollback, and never reaches a test run.
+run_node | grep -q 'exit=0' || fail "proof run with default PISOT_ASTRA_WALK did not exit 0"
+has_env PISOT_ASTRA_WALK=fast
+run_node PISOT_ASTRA_WALK=python | grep -q 'exit=0' || fail "proof run with PISOT_ASTRA_WALK=python did not exit 0"
+has_env PISOT_ASTRA_WALK=python
+run_node PISOT_ASTRA_WALK=fast | grep -q 'exit=0' || fail "proof run with PISOT_ASTRA_WALK=fast did not exit 0"
 has_env PISOT_ASTRA_WALK=fast
 run_node PISOT_ASTRA_WALK=fast PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=aw | grep -q 'exit=0' || fail "test run with PISOT_ASTRA_WALK in node.env did not exit 0"
 grep -q '^PISOT_ASTRA_WALK=' "$STUB_ARGS_LOG.env" && fail "a test run got the proof path's walk setting"
