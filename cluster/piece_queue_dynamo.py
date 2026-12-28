@@ -601,19 +601,26 @@ class DynamoPieceQueue:
     def set_fleet_nodes(self, nodes, local_cores=None, total_cores=None):
         """Give this node its share of the table's read and write units.
 
-        Reads are always split evenly across live nodes because scan cost does
-        not depend on core count. Writes are weighted by core share when
-        local_cores and total_cores are given and positive so a large node is
-        not throttled down to a small node's budget."""
+        Writes are weighted by core share when local_cores and total_cores are
+        given and positive so a large node is not throttled down to a small
+        node's budget. Reads give every node a small floor (up to 5.0 RCU/s)
+        and split any remaining read budget by core share so small nodes keep
+        scanning without starving larger ones."""
         self._fleet_nodes = max(1, int(nodes))
         if self.budget is None:
             return None
-        r_share = max(1.0, self.table_units * FLEET_SHARE / self._fleet_nodes)
-        if local_cores is not None and total_cores is not None and local_cores > 0 and total_cores > 0:
+        total_r = self.table_units * FLEET_SHARE
+        has_cores = (local_cores is not None and total_cores is not None
+                     and local_cores > 0 and total_cores > 0)
+        if has_cores:
             w_frac = local_cores / max(local_cores, total_cores)
+            r_floor = min(5.0, total_r / self._fleet_nodes)
+            rem_r = max(0.0, total_r - self._fleet_nodes * r_floor)
+            r_share = max(1.0, r_floor + rem_r * w_frac)
         else:
             w_frac = 1.0 / self._fleet_nodes
-        w_share = max(1.0, self.table_units * FLEET_SHARE * w_frac)
+            r_share = max(1.0, total_r / self._fleet_nodes)
+        w_share = max(1.0, total_r * w_frac)
         self.budget.set_rates(r_share, w_share)
         return w_share
 
