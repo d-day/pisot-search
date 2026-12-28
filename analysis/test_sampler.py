@@ -97,3 +97,58 @@ class ExactCellTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CutBoxTest(unittest.TestCase):
+    def box(self, **kw):
+        base = {"name": "Test cut", "status": "proposed", "owner": "Astra",
+                "rows": ["short row"], "note": "short note"}
+        base.update(kw)
+        return base
+
+    def test_valid_box(self):
+        sampler.validate_cut_box(self.box())
+
+    def test_name_too_long_fails_loudly(self):
+        with self.assertRaises(ValueError):
+            sampler.validate_cut_box(self.box(name="x" * 25))
+
+    def test_row_too_long_fails_loudly(self):
+        with self.assertRaises(ValueError):
+            sampler.validate_cut_box(self.box(rows=["x" * 29]))
+
+    def test_too_many_rows_fails(self):
+        with self.assertRaises(ValueError):
+            sampler.validate_cut_box(self.box(rows=["a", "b", "c", "d"]))
+
+    def test_note_too_long_fails(self):
+        with self.assertRaises(ValueError):
+            sampler.validate_cut_box(self.box(note="x" * 33))
+
+    def test_unknown_status_fails(self):
+        with self.assertRaises(ValueError):
+            sampler.validate_cut_box(self.box(status="maybe"))
+
+    def test_shipped_inventory_valid(self):
+        import json
+        with open(os.path.join(REPO, "docs/sampler_data.json")) as f:
+            data = json.load(f)
+        sampler.validate_cut_boxes(data["boxes"])
+        statuses = {b["status"] for b in data["boxes"]}
+        self.assertTrue({"active", "waiting-verify", "waiting-astra",
+                         "merged-off", "failed"} <= statuses)
+
+
+class CutboardUiTest(unittest.TestCase):
+    def test_page_embeds_current_data_and_limits(self):
+        import json
+        with open(os.path.join(REPO, "docs/sampler.html")) as f:
+            page = f.read()
+        with open(os.path.join(REPO, "docs/sampler_data.json")) as f:
+            data = json.load(f)
+        # Inline data must not drift from the JSON source.
+        self.assertIn(json.dumps(data["validation"]["cell"]), page)
+        for token in ("LIMITS = {name:24, rows:3, row:28, note:32}",
+                      "waiting-verify", "merged-off", "pinned.size>=4",
+                      "without ", "heat-row"):
+            self.assertIn(token, page)
