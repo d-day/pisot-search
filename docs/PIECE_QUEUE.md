@@ -134,6 +134,12 @@ Other runs' records and rows do not change.
 Each finished piece carries its counts in its record, and the cell's row in `results.jsonl` carries the sums as `research_counters`.
 The row's `stderr` text repeats them after `research:`.
 
+The classic worker (no piece queue) keeps them too: each `subtask_attempt` in its shadow ledger carries that attempt's counts.\
+The cell's split state and checkpoint carry the sums, so a stopped run's counts can still be read, and the row carries them as above.\
+Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
+
+- **Resumed from older progress:** a cell that had searched nodes before counting began gets `research_uncounted_nodes`, and its sums fall short by that much.
+
 - `cube_pair_mode`: the `ENUM_Q_CUBE_PAIR` value the cut ran with (the largest over the pieces, not a sum).
 - `cube_pair_cuts`, `cube_pair_<n>`: cube-pair hits in all, and at depth `n`.
 - `cp_probe_mode`, `cp_probe_m2`: set by `ENUM_Q_CUBE_PAIR_PROBE=1`; the bank's `M` used by tier 2 (both the largest over the pieces).
