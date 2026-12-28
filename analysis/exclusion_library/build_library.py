@@ -34,7 +34,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from entries import CUT_STATUS, CUTS, EVENTS, PROGRESS, PROGRESS_STATUS, STATUS  # noqa: E402
+from entries import CUT_STATUS, CUTS, EVENTS, LEFT_OUT, PROGRESS, PROGRESS_STATUS, STATUS  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT_JSON = os.path.join(REPO, 'docs', 'exclusion_library.json')
@@ -224,11 +224,11 @@ def build():
     timeline = [{'kind': k, 'id': i} for _, _, _, k, i in sorted(steps)]
     return {
         'about': 'Every exclusion the project has produced, the work aimed at more, and the cuts inside the '
-                 'search tree, for the trace -2 search. Built by analysis/exclusion_library/build_library.py '
+                 'search tree, for the trace -2 search, and what is left out on purpose. Built by analysis/exclusion_library/build_library.py '
                  'from worker.py, caps_check_run.txt, summary.json and sweep_snapshot.json. Do not edit by hand.',
         'grid': {'t': [GRID_T[0], GRID_T[-1]], 'L': [GRID_L[0], GRID_L[-1]], 'd_max': D_MAX},
         'status': STATUS, 'progress_status': PROGRESS_STATUS, 'cut_status': CUT_STATUS,
-        'events': events, 'progress': progress, 'cuts': cuts, 'timeline': timeline,
+        'events': events, 'progress': progress, 'cuts': cuts, 'left_out': LEFT_OUT, 'timeline': timeline,
     }
 
 
