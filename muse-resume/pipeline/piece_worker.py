@@ -431,7 +431,8 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
         region2 = env_.get('PISOT_PIECES_REGION_2') or SECOND_REGION
         second = (client2 if client2 is not None else make_client(region2, max_pool_connections=pool_conn),
                   table2)
-    raw_burst = os.environ.get('PISOT_PIECE_QUEUE_BURST_SEC', '').strip()
+    raw_burst = (os.environ.get('PISOT_TEST_PIECE_QUEUE_BURST_SEC', '')
+                 or os.environ.get('PISOT_PIECE_QUEUE_BURST_SEC', '')).strip()
     try:
         burst_s = float(raw_burst) if raw_burst else 2.0
     except ValueError:
