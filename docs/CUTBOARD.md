@@ -82,3 +82,17 @@ Any mode may put content there only if it fits that height.
 Content that does not fit goes below the grid, minimizable.\
 That budget is what keeps the grid still between pages.\
 No mode gets a taller top, however good its reason.
+
+## Rotation rule: settled cuts share one cell
+
+Active cuts are settled, so they share a single rotating box.\
+It cycles every `3` seconds, labelled `Active · i/N`.\
+Tap or hover pauses it; dots show the position.
+
+Failed cuts get the same trick in one `Failed · i/N` box.\
+Each dead end shows why it closed, then rotates away.\
+Neither rotating box puts a line on the chart by default.
+
+Waiting, proposed and merged-off cuts keep permanent boxes.\
+Those are the cuts that still need a decision from someone.\
+Layout space goes to undecided things, not settled ones.
