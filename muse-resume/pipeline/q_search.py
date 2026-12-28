@@ -37,11 +37,14 @@ ENUM_Q_VERSION = 3
 # with one set and ckpt_sync keeps those checkpoints separate.
 # ENUM_Q_CUBE_PAIR_PROBE=1 (default off) only counts and leaves the tree as it is; it is
 # listed here so that proof work refuses it too and its cp_probe_* counters are kept.
+# ENUM_Q_CUBE_PAIR_PROBE_A=1 (default off) is the same for the A1B0 and A0 trees (cpa_*
+# counters); enum_q.c activates it only on exact raw "1", unlike ENUM_Q_A1B0_ALIVE below.
 # ENUM_Q_A1B0_ALIVE=1 (default on in v3) narrows MODE_A1B0 subtrees once A1 or B0 is
 # proved dead; enum_q.c disables it only on exact raw "0" (rollback).
-RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE', 'ENUM_Q_TP_FAST')
+RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
+                'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_TP_FAST')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
-RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1'}
 
 
 def active_research_switches(env=None):
@@ -67,12 +70,14 @@ def research_settings(env=None):
 
 # Counters in enum_q's summary line that a research run wants kept. enum_q leaves some out
 # (cube_pair_* when the cut never applied, cp_probe_* unless ENUM_Q_CUBE_PAIR_PROBE=1 applied,
-# ep_fast_* when both are 0) and prints all but cube_pair_* and cp_probe_* on ordinary runs too
+# cpa_* unless ENUM_Q_CUBE_PAIR_PROBE_A=1 applied, ep_fast_* when both are 0) and prints all
+# but cube_pair_*, cp_probe_* and cpa_* on ordinary runs too
 # (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed does not say whether a research
 # switch was on.
 _RESEARCH_COUNTER_RE = re.compile(
     r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
     r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
+    r'|cpa_(?:mode|(?:kill|shadow|dead_(?:a1|b0)|hits_(?:a1|b0|a0)f[01])(?:_\d+)?)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 
@@ -99,7 +104,8 @@ def research_counter_fields(stderr, env=None):
 
 # Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
 # The same names as cluster/piece_store.py COUNTER_MAX_KEYS (a test keeps them equal).
-RESEARCH_MAX_COUNTERS = ('a1b0_alive_mode', 'cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2')
+RESEARCH_MAX_COUNTERS = ('a1b0_alive_mode', 'cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2',
+                         'cpa_mode')
 
 
 def merge_research_counters(state, counters, env=None):
