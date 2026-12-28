@@ -328,7 +328,7 @@ def update_failed(old, new, log):
 def task_quarantined(task, reason=''):
     first = str(reason).strip().splitlines()[-1][:120] if str(reason).strip() else None
     return Notice('task quarantined', body(
-        f'{task_label(task)} task', '3 errors in a row; other tasks continue', '', first),
+        f'{task_label(task)} task', 'set aside; other tasks continue', '', first),
         'high', 'warning')
 
 

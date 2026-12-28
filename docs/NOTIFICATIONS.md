@@ -337,7 +337,7 @@ aws-east2   [high]
 TASK QUARANTINED
 A13 d1 L8 task
 
-3 errors in a row; other tasks continue
+set aside; other tasks continue
 
 TimeoutExpired: enum_q timed out after 120 s
 

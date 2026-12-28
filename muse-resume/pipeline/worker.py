@@ -45,6 +45,7 @@ EXIT_HELD_ELSEWHERE = 76
 # Exit status when nothing is left to do but cells were dropped after three errors each
 # (quarantined): the job is NOT finished and must not be marked done or announced as done.
 EXIT_QUARANTINED = 79
+PULL_RETRY_SEC = (1, 5)        # waits between tries to take over a claimed cell's saved answers
 
 # Graceful stop. SIGTERM/SIGINT drain briefly (cloud preemption gives ~30s);
 # SIGUSR1 drains patiently so nearly every in-flight subtask finishes and is
@@ -1049,7 +1050,7 @@ def main():
         if not in_flight_specs.get(key):
             states.pop(key, None)
             in_flight_specs.pop(key, None)
-        print(key, 'QUARANTINED (3 consecutive errors; other workers continue):',
+        print(key, 'QUARANTINED (other workers continue):',
               reason, flush=True)
         shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
         # Topic from PISOT_NTFY_TOPIC or NTFY_TOPIC; unset sends nothing. Never raises.
@@ -1264,17 +1265,28 @@ def main():
 
     last_push = {}   # key -> wall time of the last checkpoint upload attempt
 
-    def _ckpt_pull(key):
-        """Before (re)starting a claimed cell, resume from the furthest copy."""
-        try:
-            local = ckpt_sync.local_state(key)
-            r = ckpt_sync.pull_if_further(key)
-        except Exception as exc:
-            _report('checkpoint_pull_error', **_task_fields(key), error=repr(exc)[:300])
-            return
+    def _ckpt_pull(key, body=True):
+        """Before (re)starting a claimed cell, take over the answers saved by its last owner, and with
+        body resume from the furthest copy. Returns '' or, if that failed each time, why: the cell must
+        then not run here, because it could be stored without a solution that is on record."""
+        for wait in (*PULL_RETRY_SEC, None):
+            try:
+                local = ckpt_sync.local_state(key)
+                if body:
+                    r = ckpt_sync.pull_if_further(key)
+                else:
+                    r = 'answers_only' if ckpt_sync.import_evidence(key) else 'no_remote'
+                break
+            except Exception as exc:
+                error = repr(exc)[:300]
+                _report('checkpoint_pull_error', **_task_fields(key), error=error)
+            if wait is None:
+                return error
+            _sleep_unless_stopped(wait)
         if r != 'no_remote':
             _report('checkpoint_pull', **_task_fields(key), result=r,
                     local_nodes=(local or {}).get('nodes_total'))
+        return ''
 
     def _ckpt_upload(key, snap):
         try:
@@ -1360,7 +1372,8 @@ def main():
     def _b0_cache_ready(k):
         """True if this node has the finished A1 twin's qcache.  B0 then only
         filters it, but solely from a fresh state: pulling another node's partial
-        standalone B0 checkpoint would force the slow path."""
+        standalone B0 checkpoint would force the slow path. Its saved answers are
+        still taken over (_ckpt_pull without body)."""
         case, t, delta, L = k
         return (case, delta) == ('B', 0) and os.path.exists(_qcache_path(
             t, L, ceiling(case, t, delta, L, trace_k=trace_k), mode='A1B0', trace_k=trace_k))
@@ -1403,10 +1416,12 @@ def main():
                     if b0_key in pending and not _reason(b0_key) and _claim(b0_key):
                         preclaimed.add(b0_key)
                 if ckpt_sync is not None:
-                    if not _b0_cache_ready(nxt):
-                        _tpull = time.perf_counter()
-                        _ckpt_pull(nxt)
-                        ckpt_pull_sec = round(time.perf_counter() - _tpull, 4)
+                    _tpull = time.perf_counter()
+                    failed = _ckpt_pull(nxt, body=not _b0_cache_ready(nxt))
+                    ckpt_pull_sec = round(time.perf_counter() - _tpull, 4)
+                    if failed:
+                        _quarantine_task(nxt, f'the answers saved by its last owner cannot be read: {failed}')
+                        continue
                     last_push[nxt] = time.time()
             c_load = time.perf_counter()
             try:
@@ -1756,7 +1771,7 @@ def main():
                                 attempt_wall_sec=(round(time.time() - sub_ts, 6)
                                                   if sub_ts else None))
                     if task_errors[key] >= 3:
-                        _quarantine_task(key, repr(e))
+                        _quarantine_task(key, f'3 errors in a row: {e!r}')
                     continue
                 if kind in ('spec', 'enum') and isinstance(res, dict) and \
                         res.get('status') == 'error':
@@ -1764,7 +1779,7 @@ def main():
                     print(key, f'ENUM_ERROR {task_errors[key]}/3:',
                           res.get('error'), flush=True)
                     if task_errors[key] >= 3:
-                        _quarantine_task(key, str(res.get('error')))
+                        _quarantine_task(key, f"3 errors in a row: {res.get('error')}")
                         continue
                 else:
                     task_errors[key] = 0
@@ -1981,7 +1996,7 @@ def main():
         # A quarantined cell has no result and no done marker, so the ledger stays right, but
         # exiting 0 here would make the node mark the whole job done.
         cells = [label(k) for k in dropped]
-        print(f'{len(cells)} cell(s) dropped after 3 errors each {cells}; job NOT finished', flush=True)
+        print(f'{len(cells)} cell(s) set aside after errors {cells}; job NOT finished', flush=True)
         write_progress('pipeline_quarantined', time.time() - t0, tasks_done, 0,
                        total_candidates, f'quarantined={cells}\n')
         shadow.emit('run_end', reason='quarantined', cells=cells,
