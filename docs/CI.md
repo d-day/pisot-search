@@ -5,23 +5,71 @@ CI classifies the changed paths first, then runs only the tiers those paths can 
 
 ## Which tier runs when
 
-| Change | Tiers that run |
-|---|---|
-| Docs only (`*.md`, `docs/`) | `checks` fast gate only |
-| `analysis/` or `checks/` | `checks` + `analysis` (6 shards) |
-| `cluster/` | `checks` + `cluster` (3 shards) + `fleet` (3 shards) |
-| `rust/` or `certificates/` | `checks` + `rust` (5 shards) |
-| `muse-resume/`, `*.c`, `*.h` | `checks` + `enum` build/self-test + `analysis` |
-| Workflow, `Makefile`, test runner, requirements | Everything |
-| Push to `main`, nightly, manual run | Everything |
+This is what `checks/classify_paths.py` does with each changed path.\\
+A pull request runs the union of the tiers its paths ask for.
 
-The `checks` fast gate runs on every pull request.\\
-It is the secret scan, results guard, survivor check, test-notes check, and docs lint.\\
-Non-docs changes also byte-compile the Python trees there, so syntax errors fail in seconds.
+| Changed path | Adds | Why |
+|---|---|---|
+| Prose no test reads | none | `docs_only` |
+| Dashboard page files, alone | `pages` | see below |
+| Other `docs/*.html`, `.json`, `.js` | `analysis` `fleet` `cluster` | tests read them |
+| `analysis/` | `analysis` | |
+| `analysis/dashboard_page.js` | `analysis` `fleet` | `test_test_runs.py` reads it |
+| `checks/` | `analysis` `cluster` | `checks/test_*.py` run in `cluster-rest-2` |
+| `cluster/` | `cluster` `fleet` `analysis` | about 30 analysis tests mention it |
+| `rust/` | `rust` `analysis` | `test_certsearch_suite.py` imports it; `rust` is 3 shards (`certcheck`, `certsearch`, `fast`) |
+| `certificates/` | `rust` | |
+| `muse-resume/`, `*.c`, `*.h` | `enum` `analysis` `fleet` `cluster` | fleet tests run the real `worker.py` |
+| Other `*.py` | `analysis` | |
+| Workflow, `Makefile`, `run_parallel.py`, `classify_paths.py`, `requirements*.txt` | all | `full` |
+| Push to `main`, nightly, manual run | all | `full` |
+
+A path outside this table adds no tier, so only the `checks` fast gate covers it.
+
+## What counts as docs only
+
+A file is docs only when no test reads it.\\
+That is every `*.md` except those in `READ_BY_TESTS` (`checks/classify_paths.py`).\\
+Pictures and archives under `docs/` count too.
+
+- **Read by a test:** `AGENTS.md`, `docs/FABLE_REVIEW.md`, `docs/CUTS_AND_EXCLUSIONS.md`, `docs/COST_ACCOUNTING.md`, `docs/JOBS.md`, and a few more.
+  These run `analysis`, `fleet` and `cluster`.
+- **Pages and data:** `docs/dashboard.html`, `docs/fleet.json` and the other `.html`, `.json` and `.js` files under `docs/` are never docs only.
+- **Renames:** the diff lists both the old and the new path, so code renamed into `docs/` is code.
+- **New mentions:** `checks/test_classify_paths.py` fails when a test names a documentation file that is in neither `READ_BY_TESTS` nor `MENTIONED_ONLY`.
+
+The diff is three-dot (`BASE...HEAD`), so only the pull request's own changes count, not what `main` gained since.
+
+The `checks` fast gate runs on every pull request and starts at once, without waiting for the classifier.\\
+It is the byte-compile of the Python trees, the secret scan, the test-notes check, and docs lint.\\
+The results guard and survivor check join them when the pull request touches the ledger or the code that reads it.
+
+- **Ledger paths:** `muse-resume/pipeline/q_search_results.jsonl`, `muse-resume/pipeline/ledger/`, `muse-resume/pipeline/evidence.py`.
+- **Check code:** `checks/check_results.py`, `checks/check_survivors.py`, `checks/gitdiff.py`, the `Makefile` and `.github/workflows/tests.yml`.
+- **Always:** pushes to `main`, the nightly run and manual runs check the whole ledger.
+- **Skipped:** a pull request elsewhere does not re-check ledger data it did not change.
+
+## The pages tier
+
+A change to the dashboard page should not wait for the whole suite.\\
+The `pages` tier runs `make test-pages` instead of `analysis`, `fleet` and `cluster` when every changed path is one of these (docs-only prose may come along):
+
+- **Page files:** `docs/dashboard.html`, `docs/dashboard_sim.js`, `docs/dashboard_debug.js`, `docs/exclusion_library.html`, `docs/intro.html`, `analysis/dashboard_page.js`.
+- **Page tests:** `analysis/test_dashboard_*.py`, `analysis/test_exclusion_library.py`, `analysis/test_watch_speed.py`.
+
+`make test-pages` runs every test that reads those files:\\
+
+- **Page tests:** the ones above.
+- **Fleet list:** `checks/test_fleet.py`.
+- **Run pages:** the 20 page-drawing tests of `analysis/test_test_runs.py` (`PAGES_RUN_TESTS` in the `Makefile`).
+
+`checks/test_classify_paths.py` fails when another test starts reading a page file, or when a new page-drawing test is not in the list.\\
+`docs/fleet.json`, `docs/certified_rows.json` and `docs/exclusion_library.json` are not page files: cluster, frontier and observatory tests read them too.\\
+A full run never uses the `pages` tier; `analysis`, `fleet` and `cluster` cover it.
 
 ## What blocks a merge
 
-Require the single `turnstile` summary check in branch protection.\\
+The single `turnstile` summary check is required in branch protection on `main`.\\
 It passes when every tier that ran passed, and skipped tiers count as passing.\\
 It fails when any tier that ran failed or was cancelled.
 
@@ -31,10 +79,25 @@ The `ci-run-time` workflow still warns when a whole run passes 2:00 or a suite p
 
 ## Caching
 
-- Pip downloads are cached by `setup-python` against `cluster/requirements.txt`.
-- Rust toolchains, cargo registry, and build targets are cached as before.
-- The built `enum_q` binary is cached, keyed on the hash of `enum_q.c` and this workflow.\\
+Each job that needs packages gets them from `.github/actions/python-deps`.
+
+- **Python packages:** the installed environment (`.venv`) is cached, keyed on `cluster/requirements.txt` and the exact Python version.\\
+  A cache hit skips `pip install`.
+- **Rust:** toolchains, cargo registry, and build targets are cached as before.
+- **`enum_q`:** the built binary is cached, keyed on the hash of `enum_q.c` and this workflow.\\
   A cache hit skips the compile; the solver self-test still runs.
+- **Classifier checkout:** it fetches every commit but no file contents, and checks out only `checks/`.\\
+  The three-dot diff needs the commit graph for the merge base, not the files.
+
+## Timeouts
+
+Every job has a `timeout-minutes`, so a hung step stops the job instead of holding the run for 20 minutes.\\
+One `actions/checkout` hung for 22 minutes in a run of #656; without a limit nothing stopped it.
+
+- **Rule:** about 3 times the longest job seen over the last 45 runs, rounded up to whole minutes, and never under 5 minutes.
+- **Rust:** 8 minutes, from a cold build with no caches at all (133 s for the longest shard).
+- **`checks`:** 10 minutes, because the ledger checks grow with every archived cell.
+- **Values:** `changes` 5, `checks` 10, `pages` 6, `analysis` 8, `fleet` 5, `cluster` 5, `enum` 5, `rust` 8, `turnstile` 5.
 
 ## Flaky tests
 
@@ -52,4 +115,4 @@ If a nightly run fails, treat it as a `main` failure: fix or revert before mergi
 ## Applying Turnstile
 
 The tiered workflow is installed at `.github/workflows/tests.yml`.\\
-One step is left: require the `turnstile` check in branch protection (`main` has none today).
+`main` branch protection requires the `turnstile` check.

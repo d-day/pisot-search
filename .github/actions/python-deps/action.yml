@@ -1,0 +1,27 @@
+name: Python and its packages
+description: >
+  Python 3.12 plus cluster/requirements.txt, with the installed packages kept in
+  a cache keyed on that file and the exact Python version. A cache hit skips pip.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      id: py
+      with:
+        python-version: "3.12"
+    - uses: actions/cache@v4
+      id: venv
+      with:
+        path: .venv
+        key: venv-${{ runner.os }}-${{ runner.arch }}-py${{ steps.py.outputs.python-version }}-${{ hashFiles('cluster/requirements.txt') }}
+    - name: Install Python dependencies (skipped on cache hit)
+      if: steps.venv.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        python -m venv .venv
+        .venv/bin/python -m pip install -r cluster/requirements.txt
+    - name: Put the cached environment first on PATH
+      shell: bash
+      run: |
+        echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+        echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
