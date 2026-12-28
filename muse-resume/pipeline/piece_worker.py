@@ -67,6 +67,9 @@ DEFAULT_LEASE_SEC = 300
 DEFAULT_SPILL_BYTES = 3_000
 DEFAULT_SHARE_SEC = 10.0
 DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
+DEFAULT_TABLE_UNITS = 25
+MAX_TABLE_UNITS = 200
+TABLE_UNITS_REFRESH_SEC = 30.0 # how often live describe_table capacity is re-checked
 DEFAULT_IO_WORKERS = 1
 MAX_IO_WORKERS = 16
 HEARTBEAT_EVERY_SEC = 10.0
@@ -121,7 +124,7 @@ def settings(env=None):
         'proactive_split': env.get(PROACTIVE_ENV, '1').strip() != '0',
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
         'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
-        'table_units': _parse_int(env, TABLE_UNITS_ENV, 25, 1, 1000),
+        'table_units': _parse_int(env, TABLE_UNITS_ENV, DEFAULT_TABLE_UNITS, 1, MAX_TABLE_UNITS),
         'io_workers': _parse_int(env, IO_WORKERS_ENV, DEFAULT_IO_WORKERS, 1, MAX_IO_WORKERS),
     }
 
@@ -318,6 +321,7 @@ class LeaseKeeper(threading.Thread):
         self.renewed = self.failed = self.beats = 0
         self._last_beat = None
         self._last_idle = None
+        self._last_units_check = None
 
     def add(self, lease):
         with self._mutex:
@@ -352,6 +356,9 @@ class LeaseKeeper(threading.Thread):
         since = None if self._last_beat is None else now - self._last_beat
         if since is None or since >= HEARTBEAT_EVERY_SEC or (flipped and since >= 2.0):
             try:
+                sample = getattr(self.pq, 'sample_ddb_telemetry', None)
+                if callable(sample):
+                    sample()
                 self.pq.heartbeat(self.workers, idle)
                 self._last_beat, self._last_idle = now, idle
                 self.beats += 1
@@ -363,6 +370,15 @@ class LeaseKeeper(threading.Thread):
                 self._last_beat = now          # try again in one interval, not every second
                 self.failed += 1
                 self.log(f'piece queue: heartbeat: {exc!r}', flush=True)
+        if self._last_units_check is None or now - self._last_units_check >= TABLE_UNITS_REFRESH_SEC:
+            self._last_units_check = now
+            refresh = getattr(self.pq, 'refresh_table_units', None)
+            if callable(refresh):
+                try:
+                    refresh(log=self.log, local_cores=self.workers,
+                            total_cores=self.demand.get('total_cores'))
+                except Exception as exc:
+                    self.log(f'piece queue: describe_table: {exc!r}', flush=True)
 
     def run(self):
         while True:
@@ -1423,7 +1439,14 @@ def run_piece_queue(
                                     pieces_timeouts=local_actions['timeout'],
                                     pieces_qcache=local_actions['qcache'],
                                     pieces_waiting=local_actions['waiting'],
-                                    pieces_faults=local_actions['fault'])}
+                                    pieces_faults=local_actions['fault']),
+                   'ddb': dict(getattr(pq, 'last_ddb_telemetry', {
+                       'actual': int(round(getattr(pq, 'table_units', DEFAULT_TABLE_UNITS))),
+                       'max': MAX_TABLE_UNITS,
+                       'wanted_s': 0.0,
+                       'paced_s': 0.0,
+                       'sdk_retried': 0,
+                   }))}
             tmp = progress_path + '.tmp'
             with open(tmp, 'w') as f:
                 json.dump(doc, f)
@@ -1585,6 +1608,11 @@ def run_piece_queue(
         f'lease={cfg["lease_s"]}s spill={cfg["spill_bytes"]}B '
         f'share={cfg["share_sec"]:g}s split_depth={cfg["split_depth"]}'
         + (f' io_workers={io_workers}' if io_workers > 1 else ''), flush=True)
+
+    refresh_units = getattr(pq, 'refresh_table_units', None)
+    if callable(refresh_units):
+        refresh_units(log=log, local_cores=workers)
+        keeper._last_units_check = mono()
 
     keeper.start()
     try:

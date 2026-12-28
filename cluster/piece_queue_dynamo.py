@@ -57,6 +57,7 @@ DEFAULT_SKEW_LIMIT_S = 30      # clock skew guard (same as work_list.py)
 DEFAULT_SPILL_BYTES = 3_000    # a piece whose gzipped data is above this spills its big files to S3
 KEEP_INLINE_BYTES = 1_024      # a spilled piece still keeps files this small inside its record
 TABLE_UNITS = 25               # the always-free table: 25 read and 25 write units per second, whole fleet
+MAX_TABLE_UNITS = 200          # hard system-wide cap for symmetric table capacity
 FLEET_SHARE = 0.8              # the part of them this queue may use (the rest: other jobs, mirror)
 DEFAULT_SCAN_S = 8.0           # a node re-reads a cell's pieces and leases at most this often
 DEFAULT_HEARTBEAT_TTL_S = 45   # fleet idle-demand heartbeat lifetime
@@ -168,6 +169,7 @@ class BudgetedClient:
         self.used = {'r': 0.0, 'w': 0.0}
         self.calls = 0
         self.waited_s = 0.0
+        self.waited_by_kind = {'r': 0.0, 'w': 0.0}
         self._local = threading.local()
 
     @contextlib.contextmanager
@@ -201,6 +203,7 @@ class BudgetedClient:
             self._sleep(wait)
             with self._lock:
                 self.waited_s += wait
+                self.waited_by_kind[kind] += wait
 
     def _charge(self, kind, resp, estimate):
         units = estimate
@@ -215,6 +218,19 @@ class BudgetedClient:
             self._tokens[kind] -= units
             self.used[kind] += units
             self.calls += 1
+
+    def snapshot_delta(self):
+        """Cumulative counters for computing per-heartbeat demand deltas."""
+        with self._lock:
+            return {
+                'r': self.used['r'],
+                'w': self.used['w'],
+                'waited_r': self.waited_by_kind['r'],
+                'waited_w': self.waited_by_kind['w'],
+                'waited_s': self.waited_s,
+                'rate_r': self.rate['r'],
+                'rate_w': self.rate['w'],
+            }
 
     def __getattr__(self, name):
         attr = getattr(self._c, name)
@@ -253,9 +269,11 @@ class DynamoPieceQueue:
             raise ValueError(f'owner {owner!r} must be 1..128 safe characters')
         if lease_s <= 0 or skew_s < 0:
             raise ValueError('lease_s must be positive and skew_s non-negative')
-        if table_units <= 0:
-            raise ValueError('table_units must be positive')
+        if table_units <= 0 or table_units > MAX_TABLE_UNITS:
+            raise ValueError(f'table_units must be between 1 and {MAX_TABLE_UNITS}')
+        self.table_units_configured = float(table_units)
         self.table_units = float(table_units)   # units a second each table is provisioned for
+        self._table_units_checked = False
         self.store = store
         self.owner = owner
         self.lease_ms = int(lease_s * 1000)
@@ -298,6 +316,26 @@ class DynamoPieceQueue:
                                          mono=self.mono, sleep=sleep or time.sleep,
                                          burst_s=self.burst_s)
             store.ddb = self.budget
+
+        self._tel_prev = self.budget.snapshot_delta() if self.budget is not None else None
+        self._tel_prev_sdk = int((getattr(store, 'counters', None) or {}).get('sdk_retried', 0))
+        self._tel_prev_mono = self.mono()
+        actual_init = (int(round(self.table_units))
+                       if float(self.table_units).is_integer() else round(self.table_units, 1))
+        self.last_ddb_telemetry = {
+            'actual': actual_init,
+            'max': MAX_TABLE_UNITS,
+            'wanted_s': 0.0,
+            'paced_s': 0.0,
+            'sdk_retried': 0,
+        }
+        self.last_ddb_deltas = {
+            'wcu_used': 0.0,
+            'rcu_used': 0.0,
+            'paced_s': 0.0,
+            'sdk_retried': 0,
+            'wanted_s': 0.0,
+        }
 
         # Reuse WorkList's clock-skew guard on the store's client without touching
         # any list records.  We attach a tiny observer using the exact same interval
@@ -460,6 +498,105 @@ class DynamoPieceQueue:
             'busy_nodes': busy,
             'owners': sorted(owners),
         }
+
+    def _fmt_table_units(self):
+        return (int(round(self.table_units))
+                if float(self.table_units).is_integer() else round(self.table_units, 1))
+
+    def read_table_units(self):
+        """Read-only describe_table lookup of ProvisionedThroughput.
+
+        Returns min(ReadCapacityUnits, WriteCapacityUnits) as float when both
+        are present and positive, or None when on-demand/unavailable/errored."""
+        try:
+            describe = getattr(self.store.ddb, 'describe_table', None)
+            if not callable(describe):
+                return None
+            resp = describe(TableName=self.store.table)
+            table = (resp or {}).get('Table') or {}
+            billing = (table.get('BillingModeSummary') or {}).get('BillingMode')
+            if billing == 'PAY_PER_REQUEST':
+                return None
+            pt = table.get('ProvisionedThroughput') or {}
+            rcu = pt.get('ReadCapacityUnits')
+            wcu = pt.get('WriteCapacityUnits')
+            if rcu is None or wcu is None:
+                return None
+            rcu_f, wcu_f = float(rcu), float(wcu)
+            if rcu_f <= 0 or wcu_f <= 0:
+                return None
+            return min(rcu_f, wcu_f)
+        except Exception:
+            return None
+
+    def refresh_table_units(self, *, log=None, local_cores=None, total_cores=None):
+        """Update table_units and BudgetedClient rates from live describe_table.
+
+        Caps the live capacity at MAX_TABLE_UNITS (200) and falls back to the
+        existing/configured capacity if describe_table returns None."""
+        raw = self.read_table_units()
+        if raw is None:
+            return None
+        capped = min(float(raw), float(MAX_TABLE_UNITS))
+        with self._lock:
+            prev = self.table_units
+            first = not self._table_units_checked
+            self._table_units_checked = True
+            changed = capped != prev
+            if changed:
+                self.table_units = capped
+                self.last_ddb_telemetry = dict(self.last_ddb_telemetry,
+                                               actual=self._fmt_table_units())
+        if changed or (first and capped != self.table_units_configured):
+            self.set_fleet_nodes(self._fleet_nodes, local_cores=local_cores, total_cores=total_cores)
+            if log is not None:
+                note = f' (capped from {raw:g} at {MAX_TABLE_UNITS})' if raw > MAX_TABLE_UNITS else ''
+                if first:
+                    log(f'piece queue: table capacity actual={capped:g} '
+                        f'configured={self.table_units_configured:g}{note}', flush=True)
+                else:
+                    log(f'piece queue: table capacity changed {prev:g} -> {capped:g}{note}',
+                        flush=True)
+        return capped
+
+    def sample_ddb_telemetry(self):
+        """Compute delta demand metrics since the previous heartbeat/sample."""
+        now = self.mono()
+        cur_sdk = int((getattr(self.store, 'counters', None) or {}).get('sdk_retried', 0))
+        cur = self.budget.snapshot_delta() if self.budget is not None else None
+        with self._lock:
+            dt = max(1.0, now - self._tel_prev_mono)
+            sdk_delta = max(0, cur_sdk - self._tel_prev_sdk)
+            wcu_used = rcu_used = paced_s = wanted_s = 0.0
+            if cur is not None and self._tel_prev is not None:
+                prev = self._tel_prev
+                rcu_used = max(0.0, cur['r'] - prev['r'])
+                wcu_used = max(0.0, cur['w'] - prev['w'])
+                waited_r = max(0.0, cur['waited_r'] - prev['waited_r'])
+                waited_w = max(0.0, cur['waited_w'] - prev['waited_w'])
+                paced_s = max(0.0, cur['waited_s'] - prev['waited_s'])
+                wanted_r_s = (rcu_used + waited_r * cur['rate_r']) / dt
+                wanted_w_s = (wcu_used + waited_w * cur['rate_w']) / dt
+                wanted_s = max(wanted_r_s, wanted_w_s)
+            self._tel_prev = cur
+            self._tel_prev_sdk = cur_sdk
+            self._tel_prev_mono = now
+            self.last_ddb_deltas = {
+                'wcu_used': round(wcu_used, 1),
+                'rcu_used': round(rcu_used, 1),
+                'paced_s': round(paced_s, 1),
+                'sdk_retried': sdk_delta,
+                'wanted_s': round(wanted_s, 1),
+            }
+            tel = {
+                'actual': self._fmt_table_units(),
+                'max': MAX_TABLE_UNITS,
+                'wanted_s': round(wanted_s, 1),
+                'paced_s': round(paced_s, 1),
+                'sdk_retried': sdk_delta,
+            }
+            self.last_ddb_telemetry = tel
+            return dict(tel)
 
     def set_fleet_nodes(self, nodes, local_cores=None, total_cores=None):
         """Give this node its share of the table's read and write units.

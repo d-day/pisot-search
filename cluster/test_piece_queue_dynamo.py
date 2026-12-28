@@ -924,5 +924,94 @@ class ReviewedAgain(unittest.TestCase):
         self.assertEqual(q.counters['pieces_claimed'], 1)
 
 
+class LiveCapacityAndTelemetry(unittest.TestCase):
+    def test_table_units_hard_max_200(self):
+        q, _ = make_queue(FakeTable(), table_units=200)
+        self.assertEqual(q.table_units, 200.0)
+        with self.assertRaises(ValueError):
+            make_queue(FakeTable(), table_units=201)
+        with self.assertRaises(ValueError):
+            make_queue(FakeTable(), table_units=0)
+
+    def test_read_and_refresh_table_units_from_describe_table(self):
+        t = FakeTable()
+        logs = []
+        sink = lambda msg, **kw: logs.append(msg)
+        q, _ = make_queue(t, units_per_s=20, table_units=25)
+        # Missing describe_table -> None, keeps configured 25.
+        self.assertIsNone(q.read_table_units())
+        self.assertIsNone(q.refresh_table_units(log=sink))
+        self.assertEqual(q.table_units, 25.0)
+        self.assertEqual(logs, [])
+
+        # On-demand -> None.
+        t.describe_table = lambda TableName: {
+            'Table': {'BillingModeSummary': {'BillingMode': 'PAY_PER_REQUEST'}}
+        }
+        self.assertIsNone(q.read_table_units())
+
+        # Asymmetric provisioned -> min(RCU, WCU), logged on startup mismatch.
+        t.describe_table = lambda TableName: {
+            'Table': {'ProvisionedThroughput': {'ReadCapacityUnits': 120, 'WriteCapacityUnits': 100}}
+        }
+        self.assertEqual(q.read_table_units(), 100.0)
+        self.assertEqual(q.refresh_table_units(log=sink), 100.0)
+        self.assertEqual(q.table_units, 100.0)
+        self.assertAlmostEqual(q.budget.rate['w'], 80.0)
+        self.assertAlmostEqual(q.budget.rate['r'], 80.0)
+        self.assertEqual(len(logs), 1)
+        self.assertIn('actual=100', logs[0])
+
+        # Unchanged -> no extra log line.
+        self.assertEqual(q.refresh_table_units(log=sink), 100.0)
+        self.assertEqual(len(logs), 1)
+
+        # Above 200 -> capped at 200 and logged.
+        t.describe_table = lambda TableName: {
+            'Table': {'ProvisionedThroughput': {'ReadCapacityUnits': 300, 'WriteCapacityUnits': 300}}
+        }
+        self.assertEqual(q.read_table_units(), 300.0)
+        self.assertEqual(q.refresh_table_units(log=sink), 200.0)
+        self.assertEqual(q.table_units, 200.0)
+        self.assertAlmostEqual(q.budget.rate['w'], 160.0)
+        self.assertEqual(len(logs), 2)
+        self.assertIn('capped from 300 at 200', logs[1])
+
+        # Error -> returns None, keeps last live value.
+        def boom(TableName):
+            raise RuntimeError('describe failed')
+        t.describe_table = boom
+        self.assertIsNone(q.read_table_units())
+        self.assertIsNone(q.refresh_table_units(log=sink))
+        self.assertEqual(q.table_units, 200.0)
+
+    def test_sample_ddb_telemetry_includes_pacing_pressure(self):
+        t = FakeTable()
+        q, clock = make_queue(t, units_per_s=20, table_units=25)
+        # Simulate a 10 s window: 200 WCU used, 12 s write pacing at rate 20 -> (200+240)/10 = 44.0
+        q.budget.used['w'] = 200.0
+        q.budget.used['r'] = 50.0
+        q.budget.waited_s = 12.0
+        q.budget.waited_by_kind['w'] = 12.0
+        q.store.counters['sdk_retried'] = 3
+        clock.sleep(10.0)
+        tel = q.sample_ddb_telemetry()
+        self.assertEqual(tel, {
+            'actual': 25,
+            'max': 200,
+            'wanted_s': 44.0,
+            'paced_s': 12.0,
+            'sdk_retried': 3,
+        })
+        self.assertEqual(q.last_ddb_deltas['wcu_used'], 200.0)
+        self.assertEqual(q.last_ddb_deltas['rcu_used'], 50.0)
+        # Next empty 10 s window resets deltas to 0.
+        clock.sleep(10.0)
+        tel2 = q.sample_ddb_telemetry()
+        self.assertEqual(tel2['wanted_s'], 0.0)
+        self.assertEqual(tel2['paced_s'], 0.0)
+        self.assertEqual(tel2['sdk_retried'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()

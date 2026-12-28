@@ -73,7 +73,7 @@ Tests whether cutting skewed intervals at `25%` instead of `50%` cuts the ~`80%`
 | `fl-bias-25` | `FLOWLINE_ENABLED=1`, `BIAS=25` | Plain |
 | `fl-pq-25` | `cap=25`, `BIAS=25` | Piece queue |
 
-- **Cells and size:** `A12.0.5` and `B12.1.4` with Phase A's chunk winner, 2 repeats each on one 32-vCPU node near the table (12 runs, ~35–45 min, est. ~$0.40–$0.55, free `25/25` table).
+- **Cells and size:** `A12.0.5` and `B12.1.4` with Phase A's chunk winner, 2 repeats each on one 32-vCPU node near the table (12 runs, ~35–45 min, est. ~$0.40–$0.55, free `25` table).
 - **Decision rule:** Adopt `BIAS=25` if `<1 s` pieces drop below `40%` and `units_written` drops `>=35%` without slowing plain-worker wall time by `>10%`.
 - **Abandon rule:** Stop any `A12.0.5` run past `6 min`, any `B12.1.4` run past `12 min`, or if `throttled > 3`.
 
@@ -89,7 +89,7 @@ Confirms `FLOWLINE_ENABLED=1` end-to-end on `A12.0.5` and verifies concurrent I/
 | `fl-w2-io8` | `cap=100`, `IO_WORKERS=8` | `aws-west2` |
 
 - **Optional spot check:** Add `IO_WORKERS=4` only if `io8` cuts `dispatch_commit + dispatch_claim` by `<60%` or triggers retries.
-- **Size and cost:** `A12.0.5` only, 2 repeats per arm (8 runs, ~20–25 min, est. ~$0.25–$0.40 plus ~$0.04 for temporary `100/100` capacity).
+- **Size and cost:** `A12.0.5` only, 2 repeats per arm (8 runs, ~20–25 min, est. ~$0.25–$0.40 plus ~$0.04 for temporary `100` capacity).
 - **Decision rule:** Promote `FLOWLINE_ENABLED=1` to proof-path review if `fl-a-on` reaches `<=135 s` on `A12.0.5` and `fl-w2-io8` cuts `aws-west2` wall time by `>=40 s` with `0` claim/commit errors.
 - **Abandon rule:** Halt on any ledger mismatch, `pieces_refused > 0`, `throttled > 3`, or run past `10 min`.
 
