@@ -366,6 +366,28 @@ class Auto(unittest.TestCase):
         self.assertEqual((started, f.started), ([], []))
         self.assertIn('placement: a already up and can take it; nothing to power on', lines)
 
+    def test_a_node_that_is_busy_with_another_job_is_not_picked(self):
+        busy = {'a': dict(GOOD_REPORT, job='old-1')}
+        steps = wake.plan(JOB, [node('a', state='running', hourly=0.9, report=busy['a']), node('b', hourly=0.3)], 1)
+        got = {n: (a, why) for n, a, why in steps}
+        self.assertEqual(got['a'][0], 'skip')
+        self.assertIn('busy with old-1', got['a'][1])
+        self.assertEqual(got['b'][0], 'start')                     # the cheaper stopped node is woken instead
+
+    def test_a_running_node_with_no_job_or_with_this_job_is_still_up(self):
+        self.assertEqual(verdict(node('a', state='running', report=dict(GOOD_REPORT, job=None))), 'up')
+        self.assertEqual(verdict(node('a', state='running', report=dict(GOOD_REPORT, job=JOB['id']))), 'up')
+
+    def test_a_job_pinned_to_a_busy_node_still_counts_it_as_up(self):
+        rep = dict(GOOD_REPORT, job='old-1')
+        c = node('a', state='running', report=rep)
+        self.assertEqual(verdict(c, dict(JOB, nodes=['a'])), 'up')                       # --node a
+        self.assertEqual(wake.judge(c, dict(JOB, shared=False), owner='a')[0], 'up')    # an --alone job's owner
+        self.assertEqual(wake.judge(c, dict(JOB), allowed_nodes=['a'])[0], 'up')         # --same-node-as
+
+    def test_a_node_that_is_only_starting_is_not_called_busy_from_an_old_report(self):
+        self.assertEqual(verdict(node('a', state='pending', report=dict(GOOD_REPORT, job='old-1'))), 'up')
+
     def test_no_node_that_fits_says_so(self):
         started, _, lines = self.go({'a': cluster_text('a', wake_flag='')}, yes=True)
         self.assertEqual(started, [])
