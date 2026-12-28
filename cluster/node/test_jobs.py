@@ -2071,6 +2071,19 @@ class OneWay(unittest.TestCase):
         self.assertIn('LEASE_TTL', used)
         self.assertEqual(used - own - made - known, set())
 
+    def test_the_fault_settings_reach_a_search_job_and_nothing_else(self):
+        for name, v in (('PISOT_TEST_CRASH_AFTER_SEC', '90'), ('PISOT_TEST_FAIL_CELL', 'B12.1.4'),
+                        ('PISOT_TEST_HELD_WAIT_SEC', '30')):
+            with self.subTest(name=name):
+                made = J.check(job(settings={name: v}))
+                self.assertEqual(J.job_env({}, 'n1', URI, made)[name], v)
+                self.assertNotIn(name, J.child_env({name: v}, 'n1', 'a'))       # a proof or program child never sees it
+        for name, v in (('PISOT_TEST_CRASH_AFTER_SEC', '0'), ('PISOT_TEST_CRASH_AFTER_SEC', '3601'),
+                        ('PISOT_TEST_CRASH_AFTER_SEC', 90), ('PISOT_TEST_FAIL_CELL', 'B12'),
+                        ('PISOT_TEST_FAIL_CELL', 'B12.1.4,B12.1.5'), ('PISOT_TEST_HELD_WAIT_SEC', '0')):
+            with self.subTest(name=name, value=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={name: v}))
+
     def test_jobs_that_use_none_of_it_are_stored_as_before(self):
         self.assertEqual(set(J.stored(J.check(job()))) & {'certs', 'recheck', 'watch', 'watch_log', 'workers',
                                                           'settings', 'budget_usd', 'copy'}, set())

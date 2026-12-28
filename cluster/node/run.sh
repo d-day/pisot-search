@@ -254,6 +254,31 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LONG_SEC:-}" ]; then
   fi
   export PISOT_SHARE_LONG_SEC="$PISOT_TEST_SHARE_LONG_SEC"
 fi
+# Faults for a test run (muse-resume/pipeline/fault_hooks.py): crash the worker once after N seconds, make one
+# cell fail, and wait N seconds (not twice the lease) for cells another holds. Test runs only; the worker also
+# refuses them outside a test run. worker.py prints a "fault hook:" line for each, so a run shows they were on.
+if [ "$MODE" = speculative ]; then
+  if [ -n "${PISOT_TEST_CRASH_AFTER_SEC:-}" ]; then
+    case "$PISOT_TEST_CRASH_AFTER_SEC" in
+      ''|*[!0-9]*|0*) log "bad PISOT_TEST_CRASH_AFTER_SEC=$PISOT_TEST_CRASH_AFTER_SEC (expected 1 to 3600 seconds)"; exit 2 ;;
+    esac
+    if [ "$PISOT_TEST_CRASH_AFTER_SEC" -gt 3600 ]; then
+      log "bad PISOT_TEST_CRASH_AFTER_SEC=$PISOT_TEST_CRASH_AFTER_SEC (expected 1 to 3600 seconds)"; exit 2
+    fi
+    export PISOT_CRASH_AFTER_SEC="$PISOT_TEST_CRASH_AFTER_SEC"
+  fi
+  if [ -n "${PISOT_TEST_FAIL_CELL:-}" ]; then
+    printf '%s' "$PISOT_TEST_FAIL_CELL" | grep -Eq '^[AB][1-9][0-9]?\.[01]\.[1-9][0-9]?$' ||
+      { log "bad PISOT_TEST_FAIL_CELL=$PISOT_TEST_FAIL_CELL (expected one cell such as B12.1.4)"; exit 2; }
+    export PISOT_FAIL_CELL="$PISOT_TEST_FAIL_CELL"
+  fi
+  if [ -n "${PISOT_TEST_HELD_WAIT_SEC:-}" ]; then
+    case "$PISOT_TEST_HELD_WAIT_SEC" in
+      ''|*[!0-9]*|0*) log "bad PISOT_TEST_HELD_WAIT_SEC=$PISOT_TEST_HELD_WAIT_SEC (expected whole seconds, 1 to 9999)"; exit 2 ;;
+    esac
+    export PISOT_HELD_WAIT_SEC="$PISOT_TEST_HELD_WAIT_SEC"
+  fi
+fi
 # Flowline 1/4: in-memory fan-out (0..16) and low-water trigger (0..128) for the plain worker.
 # Test runs only; proof work never reads them.
 if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_FANOUT:-}" ]; then

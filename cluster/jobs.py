@@ -69,6 +69,11 @@ SETTINGS = {
     'PISOT_TEST_FOREIGN_GAP': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_FOREIGN_WAIT': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
+    # Faults for a test run (muse-resume/pipeline/fault_hooks.py): kill the worker once, give up on one cell,
+    # and shorten how long a worker waits for cells another holds (worker.py PISOT_HELD_WAIT_SEC).
+    'PISOT_TEST_CRASH_AFTER_SEC': ('([1-9][0-9]{0,2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
+    'PISOT_TEST_FAIL_CELL': ('[AB][1-9][0-9]?\\.[01]\\.[1-9][0-9]?', 'search'),
+    'PISOT_TEST_HELD_WAIT_SEC': ('[1-9][0-9]{0,3}', 'search'),
     'PISOT_TEST_AWS_LIB': ('[01]', 'search'),
     'PISOT_TEST_WINDOW': ('([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])', 'search'),
     'PISOT_TEST_STARTUP_BENCH': ('[01]', 'search'),
