@@ -15,7 +15,7 @@ Usage:
   python3 pisot_solver.py --self-test         # verify d16A (tr=-1) & d38A (tr=-2) controls
   python3 pisot_solver.py --check-results     # certify every survivor in q_search_results.jsonl + checkpoints
 """
-import argparse, glob, json, os, sys, time
+import argparse, glob, json, math, os, sys, time
 from fractions import Fraction
 import mpmath as mp
 
@@ -429,11 +429,127 @@ def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None, 
                 rec.setdefault('unresolved', []).extend({'cap': cap, **u} for u in undecided)
 
 
+def _mpf_tuple_floor(t):
+    """Exact floor of an mpmath raw mpf tuple (sign, man, exp, bc); raises on nonfinite."""
+    sign, man, exp, _bc = t
+    if man == 0:
+        if exp != 0:
+            raise ValueError('nonfinite_interval')
+        return 0
+    if exp >= 0:
+        mag = man << exp
+        return -mag if sign else mag
+    q, r = divmod(man, 1 << (-exp))
+    if sign:
+        return -(q + (1 if r else 0))
+    return q
+
+
+def _mpf_tuple_ceil(t):
+    """Exact ceil of an mpmath raw mpf tuple (sign, man, exp, bc); raises on nonfinite."""
+    sign, man, exp, _bc = t
+    if man == 0:
+        if exp != 0:
+            raise ValueError('nonfinite_interval')
+        return 0
+    if exp >= 0:
+        mag = man << exp
+        return -mag if sign else mag
+    q, r = divmod(man, 1 << (-exp))
+    if sign:
+        return -q
+    return q + (1 if r else 0)
+
+
+def _iv_from_fraction(frac):
+    """Outward-rounded mp.iv.mpf enclosure of an exact Fraction."""
+    return mp.iv.mpf(frac.numerator) / mp.iv.mpf(frac.denominator)
+
+
+def _iv_from_float(x):
+    """Exact/outward mp.iv.mpf enclosure of a finite binary64 float."""
+    if not math.isfinite(x):
+        raise ValueError('nonfinite_float')
+    return _iv_from_fraction(Fraction.from_float(x))
+
+
+def _iv_abs_upper(x_iv):
+    """Exact upper endpoint of |x_iv| as an mp.iv.mpf point interval."""
+    up_t = abs(x_iv)._mpi_[1]
+    if up_t[1] == 0 and up_t[2] != 0:
+        raise ValueError('nonfinite_interval')
+    return mp.iv.make_mpf((up_t, up_t))
+
+
+def _certified_prune_error_ok(dim, ord_ranges, c_iv, G_full_iv, c_flt, G_flt, cutoff=1e-6):
+    """Certify that binary64 pruning with fixed -cutoff cannot discard any point with x_j > 0.
+
+    Returns (ok, max_err_float, reason). Uses the outward-rounded per-row bound:
+      E_j = dc_j + sum_k dg_{j,k} * b_k + gamma_p * (|c_flt[j]| + sum_k |G_flt[j][k]| * b_k)
+    where b_k = max(|lo_k|, |hi_k|), p = dim + 3, u = 2^-53, gamma_p = p*u / (1 - p*u).
+    """
+    big = 1 << 52
+    for lo_k, hi_k in ord_ranges:
+        if lo_k < -big or hi_k > big:
+            return False, float('inf'), 'range_exceeds_2p52'
+    if any(not math.isfinite(x) for x in c_flt):
+        return False, float('inf'), 'nonfinite_c'
+    for row in G_flt:
+        if any(not math.isfinite(x) for x in row):
+            return False, float('inf'), 'nonfinite_G'
+    b = [max(abs(lo_k), abs(hi_k)) for lo_k, hi_k in ord_ranges]
+    p = dim + 3
+    denom = (1 << 53) - p
+    if denom <= 0:
+        return False, float('inf'), 'dim_too_large'
+    gamma_iv = _iv_from_fraction(Fraction(p, denom))
+    cut_iv = _iv_from_float(cutoff)
+    max_e = 0.0
+    for j in range(dim + 1):
+        c_f_iv = _iv_from_float(c_flt[j])
+        dc_iv = abs(c_iv[j] - c_f_iv)
+        err_iv = dc_iv
+        mag_iv = abs(c_f_iv)
+        for k in range(dim):
+            g_f_iv = _iv_from_float(G_flt[j][k])
+            bk_iv = mp.iv.mpf(b[k])
+            dg_iv = abs(G_full_iv[j][k] - g_f_iv)
+            err_iv += dg_iv * bk_iv
+            mag_iv += abs(g_f_iv) * bk_iv
+        mag_up = mag_iv._mpi_[1]
+        if (mag_up[1] == 0 and mag_up[2] != 0) or (mag_up[1] != 0 and mag_up[2] + mag_up[3] > 990):
+            return False, float('inf'), 'intermediate_near_overflow'
+        err_iv += gamma_iv * mag_iv
+        up_t = err_iv._mpi_[1]
+        if up_t[1] == 0 and up_t[2] != 0:
+            return False, float('inf'), 'nonfinite_error_bound'
+        row_e = float(err_iv.b)
+        if row_e > max_e:
+            max_e = row_e
+        if not (err_iv.b < cut_iv.a):
+            return False, max_e, 'prune_error_exceeds_cutoff'
+    return True, max_e, None
+
+
+def _undecided_result(d, L, F0, t0, reason, lat_vol=0.0, box_pts=0, bb_nodes=0,
+                      leaves_checked=0, simplex_points=0, uncertain_leaves=0):
+    return {
+        'status': 'BUDGET_EXCEEDED', 'method': 'lll', 'd': d, 'L': L,
+        'F0': float(F0), 'lat_vol': lat_vol, 'lll_box': box_pts,
+        'bb_nodes': bb_nodes, 'leaves_checked': leaves_checked,
+        'pisot_solutions': [], 'simplex_points': simplex_points,
+        'search_complete': False, 'uncertain_leaves': uncertain_leaves,
+        'uncertain_reason': reason, 'elapsed': time.time() - t0,
+    }
+
+
 def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, first_hit=False,
                  bb_engine='python', bb_threads=1):
-    """Exact LLL + interval branch-and-bound over the whole residue simplex."""
+    """Exact LLL + certified-interval branch-and-bound over the whole residue simplex."""
 
+    iv_dps = max(dps, 60)
     mp.mp.dps = dps
+    mp.iv.dps = iv_dps
 
     # Build D(z) coefficients ascending (length d + 1):
     #   Case B: D(z) = -z * A(z)
@@ -465,22 +581,102 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
     dim = len(free)
     parity = [Dc[i] & 1 for i in free]
 
-    # Orbits of D(z)/z on |z|=1
-    y_roots = sorted(mp.re(r) for r in mp.polyroots([mp.mpf(c) for c in Qc], maxsteps=250, extraprec=40))
-    assert len(y_roots) == t
+    a1 = A_asc[1]
+    if case == 'A':
+        F0 = Fraction(2 * a1, L * L) - Fraction(2 * (trace_k + 1), L) - 1
+    else:
+        F0 = Fraction(2 * a1, L * L) - Fraction(2 * trace_k, L) - 1
+    F0_mp = mp.mpf(F0.numerator) / F0.denominator
+    F0_iv = _iv_from_fraction(F0)
+    if F0 <= 0:
+        return {'status': 'EMPTY', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': 0.0,
+                'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
+                'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
+                'uncertain_leaves': 0, 'elapsed': time.time() - t0}
+
+    # Isolate real roots of Q(y) rigorously with sympy.Poly.intervals
+    import sympy as sp
+    _ys = sp.Symbol('y')
+    q_poly = sp.Poly([int(c) for c in Qc], _ys, domain='ZZ')
+    eps_q = sp.Rational(1, 10 ** (iv_dps + 5))
+    try:
+        q_ivs = q_poly.intervals(eps=eps_q)
+    except Exception as exc:
+        return _undecided_result(d, L, F0, t0, f'root_isolation_failed:{type(exc).__name__}')
+    if len(q_ivs) != t:
+        return _undecided_result(d, L, F0, t0, 'root_count_mismatch')
     orbits = []
+    orbits_iv = []
+    orbit_zero_poly = []  # exact integer divisor in Z[z] (descending) whose root is zeta_j
     if delta == 1:
         orbits.append((-mp.mpf(1), 1))
+        orbits_iv.append((mp.iv.mpf(-1), 1))
+        orbit_zero_poly.append(sp.Poly([1, 1], _ys, domain='ZZ'))
     if case == 'A':
         orbits.append((mp.mpf(1), 1))
-    for yr in y_roots:
-        ct = (yr - 2) / 2
+        orbits_iv.append((mp.iv.mpf(1), 1))
+        orbit_zero_poly.append(sp.Poly([1, -1], _ys, domain='ZZ'))
+    _q_factors = [fac for fac, _ in sp.factor_list(q_poly)[1]]
+    for (lo_r, hi_r), mult in q_ivs:
+        if mult != 1:
+            return _undecided_result(d, L, F0, t0, 'multiple_root_in_Q')
+        lo_f = Fraction(int(lo_r.p), int(lo_r.q))
+        hi_f = Fraction(int(hi_r.p), int(hi_r.q))
+        if not (0 < lo_f and hi_f < 4):
+            return _undecided_result(d, L, F0, t0, 'root_outside_0_4')
+        lo_iv = _iv_from_fraction(lo_f)
+        hi_iv = _iv_from_fraction(hi_f)
+        yr_iv = mp.iv.make_mpf((lo_iv._mpi_[0], hi_iv._mpi_[1]))
+        ct_iv = (yr_iv - 2) / 2
+        rad_iv = 1 - ct_iv * ct_iv
+        if rad_iv.a <= 0:
+            return _undecided_result(d, L, F0, t0, 'root_near_endpoint')
+        st_iv = mp.iv.sqrt(rad_iv)
+        orbits_iv.append((mp.iv.mpc(ct_iv, st_iv), 2))
+        mid_f = (lo_f + hi_f) / 2
+        yr_mp = mp.mpf(mid_f.numerator) / mid_f.denominator
+        ct = (yr_mp - 2) / 2
         st = mp.sqrt(max(mp.mpf(0), 1 - ct * ct))
         orbits.append((mp.mpc(ct, st), 2))
-    assert len(orbits) == dim + 1, (len(orbits), dim)
+        # Exact minimal factor of z^deg(f) * f(z + 2 + 1/z) for this orbit's zero test.
+        # Prefer strict sign change; only accept a rational endpoint match when unique.
+        matches = []
+        for fac in _q_factors:
+            vlo = fac.eval(lo_r)
+            vhi = fac.eval(hi_r)
+            if (vlo < 0) != (vhi < 0) and vlo != 0 and vhi != 0:
+                matches = [fac]
+                break
+            if vlo == 0 or vhi == 0:
+                matches.append(fac)
+        zfac = None
+        if len(matches) == 1:
+            fac = matches[0]
+            fd = fac.degree()
+            fcoeffs = [int(c) for c in fac.all_coeffs()]
+            # Expand sum_k fcoeffs[k] * (z^2 + 2z + 1)^(fd-k) * z^k in ascending z
+            acc = [0] * (2 * fd + 1)
+            quad = [1, 2, 1]
+            for idx_c, fc in enumerate(fcoeffs):
+                pow_q = fd - idx_c
+                term = [1]
+                for _ in range(pow_q):
+                    term = _poly_mul(term, quad)
+                for ti, tv in enumerate(term):
+                    acc[ti + idx_c] += fc * tv
+            zfac = sp.Poly(list(reversed(acc)), _ys, domain='ZZ')
+        orbit_zero_poly.append(zfac)
+    if len(orbits) != dim + 1:
+        return _undecided_result(d, L, F0, t0, 'orbit_dim_mismatch')
 
     def eval_asc(c, x):
         v = mp.mpc(0)
+        for a in reversed(c):
+            v = v * x + a
+        return v
+
+    def eval_asc_iv(c, x):
+        v = mp.iv.mpc(0)
         for a in reversed(c):
             v = v * x + a
         return v
@@ -496,90 +692,153 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
             b[d - i] += s_sym
         basis.append(b)
 
-    a1 = A_asc[1]
-    if case == 'A':
-        F0 = Fraction(2 * a1, L * L) - Fraction(2 * (trace_k + 1), L) - 1
-    else:
-        F0 = Fraction(2 * a1, L * L) - Fraction(2 * trace_k, L) - 1
-    F0_mp = mp.mpf(F0.numerator) / F0.denominator
-    if F0 <= 0:
-        return {'status': 'EMPTY', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': 0.0,
-                'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
-                'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
-                'elapsed': time.time() - t0}
-
     r_const, M = [], []
+    r_const_iv, M_iv = [], []
     weights = [w for _, w in orbits]
-    for zeta, w in orbits:
+    for (zeta, w), (zeta_iv, _) in zip(orbits, orbits_iv):
         denom = 2 * zeta * eval_asc(Dd, zeta)
         r_const.append(mp.re(-eval_asc(const_p, zeta) / denom))
         M.append([mp.re(-eval_asc(b, zeta) / denom) for b in basis])
-
-    # Sanity-check exact residue sum identity sum w_j r_j == F0
-    err_c = abs(sum(weights[j] * r_const[j] for j in range(dim + 1)) - F0_mp)
-    err_m = max((abs(sum(weights[j] * M[j][k] for j in range(dim + 1))) for k in range(dim)), default=mp.mpf(0))
-    assert err_c < mp.mpf('1e-35') and err_m < mp.mpf('1e-35'), (err_c, err_m)
+        denom_iv = 2 * zeta_iv * eval_asc_iv(Dd, zeta_iv)
+        try:
+            r_const_iv.append((-eval_asc_iv(const_p, zeta_iv) / denom_iv).real)
+            M_iv.append([(-eval_asc_iv(b, zeta_iv) / denom_iv).real for b in basis])
+        except ZeroDivisionError:
+            return _undecided_result(d, L, F0, t0, 'zero_derivative_interval')
 
     # Parameterize u_k = parity[k] + 2 * n_k, n in Z^dim
     c_vec = [weights[j] * (r_const[j] + sum(M[j][k] * parity[k] for k in range(dim))) for j in range(dim + 1)]
     G = [[weights[j] * 2 * M[j][k] for k in range(dim)] for j in range(dim + 1)]
+    c_vec_iv = [weights[j] * (r_const_iv[j] + sum(M_iv[j][k] * parity[k] for k in range(dim))) for j in range(dim + 1)]
+    G_iv = [[weights[j] * 2 * M_iv[j][k] for k in range(dim)] for j in range(dim + 1)]
 
-    # Exact parity-lattice volume
-    G_sub = mp.matrix([[G[j][k] for k in range(dim)] for j in range(1, dim + 1)])
-    detG = abs(mp.det(G_sub))
-    lat_vol = float((F0_mp ** dim) / (mp.factorial(dim) * detG))
+    # Sanity-check exact residue sum identity sum w_j r_j == F0 in interval arithmetic
+    sum_c_iv = sum(c_vec_iv, mp.iv.mpf(0))
+    if not (sum_c_iv.a <= F0_iv.b and F0_iv.a <= sum_c_iv.b):
+        return _undecided_result(d, L, F0, t0, 'mass_identity_mismatch')
 
-    # LLL reduce normalized columns G[:, k] / F0 in R^{dim+1}
-    B_cols = [[float(G[j][k] / F0_mp) for j in range(dim + 1)] for k in range(dim)]
-    _, U_cols = lll_reduce(B_cols)
-    U_mp = mp.matrix([[U_cols[col][row] for col in range(dim)] for row in range(dim)])
-    assert abs(int(round(float(mp.det(U_mp))))) == 1
+    if dim == 0:
+        # Handle the zero-dimensional case without building an empty matrix.
+        order = []
+        U_cols = []
+        G_full_mp = [[] for _ in range(1)]
+        G_full_iv = [[] for _ in range(1)]
+        ord_ranges = []
+        ranges = []
+        box_pts = 1
+        lat_vol = 1.0
+        G_flt = [[]]
+        c_flt = [float(c_vec[0])]
+        rem_max = [[0.0]]
+    else:
+        # Exact parity-lattice volume
+        G_sub = mp.matrix([[G[j][k] for k in range(dim)] for j in range(1, dim + 1)])
+        detG = abs(mp.det(G_sub))
+        if detG == 0:
+            return _undecided_result(d, L, F0, t0, 'singular_submatrix')
+        lat_vol = float((F0_mp ** dim) / (mp.factorial(dim) * detG))
 
-    G_red_sub = G_sub * U_mp
-    G_red_inv = G_red_sub ** -1
-    c_sub = mp.matrix([c_vec[j] for j in range(1, dim + 1)])
-    m0 = -(G_red_inv * c_sub)
-    verts_m = [[m0[k] for k in range(dim)]]
-    for col in range(dim):
-        verts_m.append([m0[k] + F0_mp * G_red_inv[k, col] for k in range(dim)])
+        # LLL reduce normalized columns G[:, k] / F0 in R^{dim+1}
+        B_cols = [[float(G[j][k] / F0_mp) for j in range(dim + 1)] for k in range(dim)]
+        _, U_cols = lll_reduce(B_cols)
+        U_mp = mp.matrix([[U_cols[col][row] for col in range(dim)] for row in range(dim)])
+        if abs(int(round(float(mp.det(U_mp))))) != 1:
+            return _undecided_result(d, L, F0, t0, 'non_unimodular_basis', lat_vol=lat_vol)
 
-    ranges = []
-    box_pts = 1
-    for k in range(dim):
-        lo = min(v[k] for v in verts_m)
-        hi = max(v[k] for v in verts_m)
-        # Widen slightly for float safety, then exact check at leaves
-        ilo = int(mp.floor(lo - mp.mpf('1e-12'))) + 1
-        ihi = int(mp.ceil(hi + mp.mpf('1e-12'))) - 1
-        ranges.append((ilo, ihi))
-        box_pts *= max(0, ihi - ilo + 1)
+        # Build interval reduced submatrix with exact integer U_cols and certify R ≈ G_red^{-1}
+        G_red_sub = G_sub * U_mp
+        try:
+            R_mp = G_red_sub ** -1
+        except Exception:
+            return _undecided_result(d, L, F0, t0, 'singular_reduced_submatrix', lat_vol=lat_vol)
 
-    if box_pts == 0:
-        return {'status': 'EMPTY', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
-                'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
-                'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
-                'elapsed': time.time() - t0}
+        G_red_iv = [[sum(G_iv[j][r] * U_cols[c][r] for r in range(dim))
+                     for c in range(dim)] for j in range(1, dim + 1)]
+        R_iv = [[mp.iv.make_mpf((R_mp[i, j]._mpf_, R_mp[i, j]._mpf_)) for j in range(dim)] for i in range(dim)]
 
-    # Order coordinates narrowest-first for fastest branch-and-bound pruning
-    order = sorted(range(dim), key=lambda k: (ranges[k][1] - ranges[k][0], k))
-    G_full_mp = [[sum(G[j][r] * U_cols[order[k]][r] for r in range(dim)) for k in range(dim)]
-                 for j in range(dim + 1)]
-    ord_ranges = [ranges[k] for k in order]
-    G_flt = [[float(G_full_mp[j][k]) for k in range(dim)] for j in range(dim + 1)]
-    c_flt = [float(c_vec[j]) for j in range(dim + 1)]
+        # Neumann series residual check: rho = ||I - G_red * R||_inf < 0.5
+        rho_iv = mp.iv.mpf(0)
+        R_norm_iv = mp.iv.mpf(0)
+        try:
+            for i in range(dim):
+                row_e = mp.iv.mpf(0)
+                row_r = mp.iv.mpf(0)
+                for j in range(dim):
+                    s_ij = sum((G_red_iv[i][k] * R_iv[k][j] for k in range(dim)), mp.iv.mpf(0))
+                    e_ij = (mp.iv.mpf(1) if i == j else mp.iv.mpf(0)) - s_ij
+                    row_e += _iv_abs_upper(e_ij)
+                    row_r += _iv_abs_upper(R_iv[i][j])
+                if row_e.b > rho_iv.b:
+                    rho_iv = mp.iv.make_mpf((row_e._mpi_[1], row_e._mpi_[1]))
+                if row_r.b > R_norm_iv.b:
+                    R_norm_iv = mp.iv.make_mpf((row_r._mpi_[1], row_r._mpi_[1]))
+        except ValueError:
+            return _undecided_result(d, L, F0, t0, 'nonfinite_inverse_check', lat_vol=lat_vol)
 
-    rem_max = [[0.0] * (dim + 1) for _ in range(dim + 1)]
-    for j in range(dim + 1):
-        acc = 0.0
-        for k in range(dim - 1, -1, -1):
-            lo, hi = ord_ranges[k]
-            g = G_flt[j][k]
-            acc += g * hi if g >= 0 else g * lo
-            rem_max[j][k] = acc
+        if not (rho_iv.b < mp.mpf('0.5')):
+            return _undecided_result(d, L, F0, t0, 'inverse_not_certified', lat_vol=lat_vol)
+
+        err_inv_iv = (rho_iv / (mp.iv.mpf(1) - rho_iv)) * R_norm_iv
+        err_inv_up = err_inv_iv._mpi_[1]
+        if err_inv_up[1] == 0 and err_inv_up[2] != 0:
+            return _undecided_result(d, L, F0, t0, 'nonfinite_inverse_error', lat_vol=lat_vol)
+        err_lo = (1, err_inv_up[1], err_inv_up[2], err_inv_up[3]) if err_inv_up[1] else err_inv_up
+        err_box = mp.iv.make_mpf((err_lo, err_inv_up))
+        G_red_inv_iv = [[R_iv[i][j] + err_box for j in range(dim)] for i in range(dim)]
+
+        c_sub_iv = [c_vec_iv[j] for j in range(1, dim + 1)]
+        m0_iv = [-sum((G_red_inv_iv[k][j] * c_sub_iv[j] for j in range(dim)), mp.iv.mpf(0))
+                 for k in range(dim)]
+        verts_m_iv = [m0_iv]
+        for col in range(dim):
+            verts_m_iv.append([m0_iv[k] + F0_iv * G_red_inv_iv[k][col] for k in range(dim)])
+
+        ranges = []
+        box_pts = 1
+        try:
+            for k in range(dim):
+                ilo = min(_mpf_tuple_floor(v[k]._mpi_[0]) + 1 for v in verts_m_iv)
+                ihi = max(_mpf_tuple_ceil(v[k]._mpi_[1]) - 1 for v in verts_m_iv)
+                ranges.append((ilo, ihi))
+                box_pts *= max(0, ihi - ilo + 1)
+        except ValueError:
+            return _undecided_result(d, L, F0, t0, 'nonfinite_box_bounds', lat_vol=lat_vol)
+
+        if box_pts == 0:
+            return {'status': 'EMPTY', 'method': 'lll', 'd': d, 'L': L, 'F0': float(F0),
+                    'lat_vol': lat_vol, 'lll_box': 0, 'bb_nodes': 0, 'leaves_checked': 0,
+                    'pisot_solutions': [], 'simplex_points': 0, 'search_complete': True,
+                    'uncertain_leaves': 0, 'elapsed': time.time() - t0}
+
+        # Order coordinates narrowest-first for fastest branch-and-bound pruning
+        order = sorted(range(dim), key=lambda k: (ranges[k][1] - ranges[k][0], k))
+        G_full_mp = [[sum(G[j][r] * U_cols[order[k]][r] for r in range(dim)) for k in range(dim)]
+                     for j in range(dim + 1)]
+        G_full_iv = [[sum((G_iv[j][r] * U_cols[order[k]][r] for r in range(dim)), mp.iv.mpf(0))
+                      for k in range(dim)] for j in range(dim + 1)]
+        ord_ranges = [ranges[k] for k in order]
+        G_flt = [[float(G_full_mp[j][k]) for k in range(dim)] for j in range(dim + 1)]
+        c_flt = [float(c_vec[j]) for j in range(dim + 1)]
+
+        # Certify that the -1e-6 binary64 pruning cutoff cannot discard any interior point
+        prune_ok, _max_e, prune_reason = _certified_prune_error_ok(
+            dim, ord_ranges, c_vec_iv, G_full_iv, c_flt, G_flt, cutoff=1e-6)
+        if not prune_ok:
+            return _undecided_result(d, L, F0, t0, prune_reason, lat_vol=lat_vol, box_pts=box_pts)
+
+        rem_max = [[0.0] * (dim + 1) for _ in range(dim + 1)]
+        for j in range(dim + 1):
+            acc = 0.0
+            for k in range(dim - 1, -1, -1):
+                lo, hi = ord_ranges[k]
+                g = G_flt[j][k]
+                acc += g * hi if g >= 0 else g * lo
+                rem_max[j][k] = acc
 
     bb_nodes = 0
     leaves_checked = 0
     simplex_points = 0
+    uncertain_leaves = 0
     pisot_solutions = []
     budget_hit = False
     stopped = False             # first_hit: a Pisot solution was found, stop
@@ -591,15 +850,7 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
     rows = [list(c_flt)] + [[0.0] * (dim + 1) for _ in range(dim)]
     mv_ord = [0] * dim
 
-    def check_leaf(mv_ord):
-        """Exact check of one leaf; True if it gives a Pisot solution."""
-        nonlocal simplex_points
-        for j in range(dim + 1):
-            xj = c_vec[j] + sum(G_full_mp[j][r] * mv_ord[r] for r in range(dim))
-            if xj <= 0:
-                return False
-        simplex_points += 1
-        # Reconstruct original m -> n = U * m -> u -> P
+    def _build_Uc(mv_ord):
         mv = [0] * dim
         for pos, orig_k in enumerate(order):
             mv[orig_k] = mv_ord[pos]
@@ -610,6 +861,35 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
             Uc[idx_i] += uv[r]
             if d - idx_i != idx_i:
                 Uc[d - idx_i] += s_sym * uv[r]
+        return Uc
+
+    def check_leaf(mv_ord):
+        """Certified check of one leaf; True if it gives a Pisot solution."""
+        nonlocal simplex_points, uncertain_leaves
+        ambig_js = []
+        for j in range(dim + 1):
+            xj_iv = c_vec_iv[j]
+            for r in range(dim):
+                xj_iv = xj_iv + G_full_iv[j][r] * mv_ord[r]
+            if xj_iv.b <= 0:
+                return False
+            if xj_iv.a <= 0:
+                ambig_js.append(j)
+        Uc = None
+        if ambig_js:
+            Uc = _build_Uc(mv_ord)
+            Uc_poly = sp.Poly(list(reversed(Uc)), _ys, domain='ZZ')
+            for j in ambig_js:
+                zfac = orbit_zero_poly[j]
+                if zfac is not None and sp.rem(Uc_poly, zfac).is_zero:
+                    # Exact zero residue: S(zeta_j) == 0, outside the open simplex.
+                    return False
+            uncertain_leaves += 1
+            return False
+        simplex_points += 1
+        # Reconstruct original m -> n = U * m -> u -> P
+        if Uc is None:
+            Uc = _build_Uc(mv_ord)
         if case == 'B':
             Pc = [(Dc[i] - Uc[i]) // 2 for i in range(d + 1)]
             assert all((Dc[i] - Uc[i]) % 2 == 0 for i in range(d + 1))
@@ -617,14 +897,22 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
             Pc = [(Uc[i] - Dc[i]) // 2 for i in range(d + 1)]
             assert all((Uc[i] - Dc[i]) % 2 == 0 for i in range(d + 1))
         P_desc = list(reversed(Pc))
-        rts = mp.polyroots([mp.mpf(c) for c in P_desc], maxsteps=250, extraprec=30)
+        try:
+            rts = mp.polyroots([mp.mpf(c) for c in P_desc], maxsteps=250, extraprec=30)
+        except mp.mp.NoConvergence:
+            uncertain_leaves += 1
+            return False
         mods = sorted((abs(r) for r in rts), reverse=True)
-        is_pisot = (mods[0] > 1 + mp.mpf('1e-9') and mods[1] < 1 - mp.mpf('1e-9'))
+        is_pisot = (len(mods) >= 2 and mods[0] > 1 + mp.mpf('1e-9') and mods[1] < 1 - mp.mpf('1e-9'))
         if is_pisot:
             pisot_solutions.append({
                 'P_desc': P_desc, 'beta': float(mods[0]), 'next_mod': float(mods[1])
             })
-        return is_pisot
+            return True
+        # Certified strictly positive residues imply a valid Pisot polynomial; never reject
+        # a certified-interior leaf purely on unverified polyroots output.
+        uncertain_leaves += 1
+        return False
 
     def rec(k):
         nonlocal bb_nodes, leaves_checked, budget_hit, stopped
@@ -662,12 +950,13 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
     else:
         raise ValueError(f'bb_engine must be python or c, not {bb_engine!r}')
     # A verified solution settles the survivor whether or not the box was finished.
-    status = 'FOUND' if pisot_solutions else ('BUDGET_EXCEEDED' if budget_hit else 'EMPTY')
+    status = 'FOUND' if pisot_solutions else ('BUDGET_EXCEEDED' if (budget_hit or uncertain_leaves) else 'EMPTY')
     return {
         'status': status, 'method': 'lll', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
         'lll_box': box_pts, 'bb_nodes': bb_nodes, 'leaves_checked': leaves_checked,
         'pisot_solutions': pisot_solutions, 'simplex_points': simplex_points,
-        'search_complete': not (budget_hit or stopped),
+        'search_complete': not (budget_hit or stopped or uncertain_leaves),
+        'uncertain_leaves': uncertain_leaves,
         'elapsed': time.time() - t0,
     }
 
