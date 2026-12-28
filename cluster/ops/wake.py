@@ -136,10 +136,11 @@ def unmanaged_busy(c, now=None):
 
 
 def queued_for_nodes(job, jobs, reports, names, store=None, now=None):
-    """{node: [ids of other jobs waiting for it]} for the nodes in `names` (those that are starting).
+    """{node: [ids of other jobs waiting for it]} for the nodes in `names` (starting, or running with no job).
     A job is waiting when it is on, is not the job being placed, is not a watch, no node has reported working on
     it in the last SILENT_SEC, the node may run it (`--node`, an `--alone` job's owner, `--same-node-as`) and the
-    node has not given it up. A node that is starting will take such a job, so new work would disturb it.
+    node has not given it up, skipped it for disk or refused it. A node that is starting, or up with no job,
+    will take such a job at its next look at the list, so new work would disturb it.
     jobs: {id: job} from the job list; reports: the nodes' reports from the job list."""
     now = time.time() if now is None else now
     taken = {r.get('job') for r in (reports or {}).values()
@@ -159,15 +160,16 @@ def queued_for_nodes(job, jobs, reports, names, store=None, now=None):
                 continue
             if same is not None and n not in same:
                 continue
-            if j['id'] in ((reports or {}).get(n) or {}).get('given_up', {}):
-                continue
+            rep = (reports or {}).get(n) or {}
+            if any(j['id'] in (rep.get(k) or {}) for k in ('given_up', 'skipped_disk', 'refused')):
+                continue            # the node has said it will not run it
             out[n].append(j['id'])
     return {n: ids for n, ids in out.items() if ids}
 
 
 def judge(c, job, owner=None, allowed_nodes=None, queued=None):
     """('start' | 'up' | 'skip', why) for one cluster. c is a dict from gather().
-    queued: {node: [job ids]} from queued_for_nodes(): a starting node with jobs waiting for it is not free."""
+    queued: {node: [job ids]} from queued_for_nodes(): a starting or idle node with jobs waiting for it is not free."""
     if c['provider'] == 'local':
         return 'skip', 'this PC runs its own node: use test.sh'
     if c['name'] in nodes_that_take_no_jobs() or c['node'] in nodes_that_take_no_jobs():
@@ -198,8 +200,9 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None):
         if busy and busy != job['id'] and not pinned:
             return 'skip', f'busy with {busy}: new work would disturb it'
         waiting = (queued or {}).get(c['node'])
-        if c['state'] == 'pending' and waiting and not pinned:
-            return 'skip', (f'starting for {len(waiting)} queued job(s) ({", ".join(waiting[:3])}'
+        if waiting and not pinned and busy != job['id']:      # starting, or running with no job yet
+            return 'skip', (f'{"starting" if c["state"] == "pending" else "about to start work"} for '
+                            f'{len(waiting)} queued job(s) ({", ".join(waiting[:3])}'
                             f'{", ..." if len(waiting) > 3 else ""}): new work would disturb it')
         outside = unmanaged_busy(c)
         if outside is not None and not pinned:
@@ -389,12 +392,13 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     wanted = AUTO_NODES if auto else wanted
     fleet = sum(float((c['feed'] or {}).get('cum_usd', 0) or 0) for c in clusters)
     queued = None
-    starting = [c['node'] for c in clusters if c['state'] == 'pending']
+    starting = [c['node'] for c in clusters if c['state'] == 'pending'
+                or (c['state'] == 'running' and not (c['report'] or {}).get('job'))]
     if starting and hasattr(store, 'jobs'):
         try:
             queued = queued_for_nodes(job, store.jobs()[0], reports, starting, store=store)
         except Exception as e:      # an unreadable job list must not stop a start; say that the check was skipped
-            say(f'wake: could not read the job list to see what starting nodes are queued for ({str(e)[:80]})')
+            say(f'wake: could not read the job list to see what up nodes are queued for ({str(e)[:80]})')
     steps = plan(job, clusters, wanted, fleet_spent=fleet, owner=owner, allowed_nodes=allowed_nodes, queued=queued)
     for name, action, why in steps:
         say(f'  {name:<14} {action:<6} {why}')
