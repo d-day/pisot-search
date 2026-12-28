@@ -1415,34 +1415,54 @@ function renderFable() {
 }
 const DDB_DB_SVG = '<svg class="ddb-ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2.2"/><path d="M2.5 3.5v9c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-9"/><path d="M2.5 8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/></svg>';
 let lastDdbState = null;
-function pickDdbFeed(feeds) {
-  let best = null, bestMs = -1;
+let ddbPendingTarget = 0, ddbPendingUntil = 0;
+function sumDdbFeeds(feeds) {
+  const byHost = new Map();
+  let anon = 0;
+  let maxMs = -1;
   for (const d of (feeds || [])) {
     if (!d || typeof d.ddb !== 'object' || d.ddb === null || Array.isArray(d.ddb)) continue;
     const ms = feedMs(d);
-    if (!best || ms >= bestMs) { best = d.ddb; bestMs = ms; }
+    if (ms > maxMs) maxMs = ms;
+    const key = d.host || d.feed || `__anon_${anon++}`;
+    const prev = byHost.get(key);
+    if (!prev || ms >= prev.ms) byHost.set(key, { ddb: d.ddb, ms });
   }
-  return best;
+  const seen = Array.from(byHost.values());
+  if (!seen.length) return null;
+  let cap = 0, maxCap = 0, wanted = 0, paced = 0, retried = 0, nodes = 0;
+  for (const { ddb, ms } of seen) {
+    if (maxMs > 0 && ms > 0 && maxMs - ms > 60000) continue;
+    const a = Number.isFinite(ddb.actual) && ddb.actual > 0 ? Math.round(ddb.actual) : 25;
+    const m = Number.isFinite(ddb.max) && ddb.max > 0 ? Math.round(ddb.max) : 200;
+    if (a > cap) cap = a;
+    if (m > maxCap) maxCap = m;
+    if (Number.isFinite(ddb.wanted_s) && ddb.wanted_s >= 0) wanted += ddb.wanted_s;
+    if (Number.isFinite(ddb.paced_s) && ddb.paced_s >= 0) paced += ddb.paced_s;
+    if (Number.isFinite(ddb.sdk_retried) && ddb.sdk_retried >= 0) retried += Math.round(ddb.sdk_retried);
+    nodes += 1;
+  }
+  if (!nodes) return null;
+  return { cap: cap || 25, maxCap: maxCap || 200, wanted, paced, retried, nodes };
 }
 function ddbCapState(feeds) {
-  const raw = pickDdbFeed(feeds);
+  const raw = sumDdbFeeds(feeds);
   if (!raw) return null;
-  const cap = Number.isFinite(raw.actual) && raw.actual > 0 ? Math.round(raw.actual) : 25;
-  const maxCap = Number.isFinite(raw.max) && raw.max > 0 ? Math.round(raw.max) : 200;
-  const wanted = Number.isFinite(raw.wanted_s) && raw.wanted_s >= 0 ? raw.wanted_s : 0;
-  const paced = Number.isFinite(raw.paced_s) && raw.paced_s >= 0 ? raw.paced_s : 0;
-  const retried = Number.isFinite(raw.sdk_retried) && raw.sdk_retried >= 0 ? Math.round(raw.sdk_retried) : 0;
+  const { cap, maxCap, wanted, paced, retried, nodes } = raw;
+  const pending = ddbPendingTarget > cap && Date.now() < ddbPendingUntil;
+  if (!pending && ddbPendingTarget) { ddbPendingTarget = 0; ddbPendingUntil = 0; }
   const demand = Math.round(wanted);
   const tier = cap >= maxCap || cap >= 200 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
-  const throttled = cap < maxCap && (wanted > cap || paced >= 2 || retried > 0);
+  const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 2 || retried > 0);
   const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : 200) : null;
-  const text = `${demand} of ${cap}`;
-  const parts = [`DynamoDB capacity: ${text} (symmetric RCU/WCU, max ${maxCap})`];
+  const text = pending ? `→ ${ddbPendingTarget}…` : `${demand} of ${cap}`;
+  const parts = [`DynamoDB capacity: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
   if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
   if (retried > 0) parts.push(`sdk_retried ${retried}`);
-  if (throttled && nextTarget && nextTarget > cap) parts.push(`click to step up ${cap} → ${nextTarget}`);
+  if (pending) parts.push(`updating to ${ddbPendingTarget}`);
+  else if (throttled && nextTarget && nextTarget > cap) parts.push(`click to step up ${cap} → ${nextTarget}`);
   return {
-    cap, maxCap, demand, wanted, paced, retried, tier, throttled, nextTarget, text,
+    cap, maxCap, demand, wanted, paced, retried, nodes, pending, tier, throttled, nextTarget, text,
     cls: 'ddb-cap ' + tier + (throttled ? ' throttled' : ''),
     title: parts.join(' · '),
   };
@@ -1470,6 +1490,9 @@ async function requestDdbEscalate(st) {
     try { sessionStorage.setItem('pisot_ddb_token', token); } catch (e) {}
   }
   const pill = $('ddbCap');
+  ddbPendingTarget = st.nextTarget;
+  ddbPendingUntil = Date.now() + 60000;
+  if (pill) { patchHtml(pill, `${DDB_DB_SVG}<span>→ ${st.nextTarget}…</span>`); pill.title = `Updating DynamoDB capacity to ${st.nextTarget}…`; }
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -1477,8 +1500,14 @@ async function requestDdbEscalate(st) {
       body: JSON.stringify({ current: st.cap, target: st.nextTarget }),
     });
     const data = await res.json().catch(() => ({}));
-    if (pill) pill.title = res.ok ? `Escalation requested: ${st.cap} → ${st.nextTarget}` : `Escalation refused: ${data.error || res.status}`;
+    if (!res.ok) {
+      ddbPendingTarget = 0; ddbPendingUntil = 0;
+      if (pill) pill.title = `Escalation refused: ${data.error || res.status}`;
+    } else if (pill) {
+      pill.title = `Escalation requested: ${st.cap} → ${st.nextTarget}`;
+    }
   } catch (e) {
+    ddbPendingTarget = 0; ddbPendingUntil = 0;
     if (pill) pill.title = `Escalation failed: ${e && e.message ? e.message : e}`;
   }
 }

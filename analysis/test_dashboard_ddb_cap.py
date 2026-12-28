@@ -133,6 +133,20 @@ def test_pulse_updates_ddb_pill():
     print('[ok] ddb pill: 1 s pulse overrides stale full feed ddb state')
 
 
+def test_sums_live_nodes_and_skips_stale():
+    a = dict(_feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 40.2, 'paced_s': 0.5, 'sdk_retried': 0}, ts=TS), host='aws-e1')
+    b = dict(_feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 34.4, 'paced_s': 0.4, 'sdk_retried': 0}, ts=TS), host='aws-e2')
+    c = dict(_feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 28.0, 'paced_s': 0.2, 'sdk_retried': 0}, ts=TS), host='gcs-c1')
+    stale = dict(_feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 50.0, 'paced_s': 9.0, 'sdk_retried': 1}, ts=TS - 120), host='oci-old')
+    pages = tr.render({'now': NOW, 'gcp': c, 'aws': {'AWS-E1': a, 'AWS-E2': b, 'OCI-OLD': stale}})
+    if pages is None:
+        return
+    pill = pages[0]['ddbCap']
+    assert '103 of 100' in pill['html'] and 'throttled' in pill['cls'], pill
+    assert '3 nodes' in pill['title'], pill
+    print('[ok] ddb pill: sums wanted_s/paced_s across live nodes and ignores stale feeds')
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_') and callable(fn):
