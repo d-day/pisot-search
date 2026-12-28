@@ -5,35 +5,37 @@ It incorporates Sonnet's `n7-*` Block B results (`n7-10`–`n7-14` on three Orac
 
 Nothing here counts toward the proof, and no cloud run starts without a `--pick-only` proposal and Drew's approval (`PROPOSE-FIRST`).
 
-> **Approval (2026-12-28):** Drew approved **Flowline** and all associated technology on the proof path.> See [`docs/FLOWLINE_ANALYSIS.md`](FLOWLINE_ANALYSIS.md#proof-path-approval-2026-12-28) for exact scope and remaining separate `PROOF-PATH` gates.
+> **Approval (2026-12-28):** Drew approved **Flowline** and all associated technology on the proof path. See [`docs/FLOWLINE_ANALYSIS.md`](FLOWLINE_ANALYSIS.md#proof-path-approval-2026-12-28) for exact scope. **Flowline and DynamoDB (`PISOT_TEST_PIECE_QUEUE=dynamo`) are separate approvals**; both remain gated to `--test-run` until formal `PROOF-PATH` sign-off after the 4-cell `t=13` scale test.
+
+## What Flowline helps (and what it does not)
+
+- **Multi-node speedup:** on 3 AWS nodes (`fw9-aws3`, `A12.1.4`/`B12.0.4`/`B12.1.4`, cap `100`), Flowline cut wall time from `366.8 s` to `203.2 s` (`1.81x`, `-44.6%`), WCU `-30.5%`, and RCU `-64.8%`.
+- **Single-node baseline:** Flowline is designed for multi-node sharing; single-node `fw2-t12-win-gcs` looked slow only because `DECOUPLE_CHECK=1` starved `pending_checks` (`#585`), not from node bloat (`<= +0.0001%`).
 
 ## Defaults versus tuning
 
-All seven settings introduced across **Flowline** `#564`–`#567` default to off (`main` behavior).\
-When enabled, five have stable starting values and only two depend strongly on cell shape and check cost.
+All Flowline settings default to off (`main` behavior). When `PISOT_TEST_FLOWLINE_ENABLED=1` is set on a test job, `cluster/node/run.sh` applies these actual defaults (overridden by any explicit `PISOT_TEST_*` setting):
 
-| Setting | Default | Action |
+| Setting | Default | Umbrella (`FLOWLINE_ENABLED=1`) |
 |---|---|---|
-| `SHARE_FANOUT` | `0` | Umbrella (`4`) |
-| `SHARE_LOW_WATER` | `0` | Umbrella (`workers/2`) |
-| `DECOUPLE_CHECK` | `0` | Umbrella (`1`) |
-| `INIT_E2_GEO` | `0` | Umbrella (`1`) |
-| `IO_WORKERS` | `1` | Umbrella (`8`) |
-| `CHECK_CHUNK_LINES` | `256` | **Measure** (`64` vs `256`) |
-| `SPLIT_BIAS_PCT` | `50` | **Measure** (`25` vs `50`) |
+| `PISOT_SHARE_LOW_WATER` | `0` | `0` |
+| `PISOT_TEST_PIECE_QUEUE_SHARE_SEC` | `10` | `5` |
+| `PISOT_TEST_PIECE_QUEUE_FANOUT` | `0` | `4` |
+| `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | `99` | `4` |
+| `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | `1` | `4` (at cap `>=100`, else `1`) |
+| `PISOT_TEST_PIECE_QUEUE_BURST_SEC` | `2` | `60` (at cap `>=100`) |
 
-- **Chunk-size aligned:** Both `#565` and the revised `#569` use `256` as the default (testing `64` vs `256` directly).
-- **Zero-DynamoDB defaults:** `SHARE_FANOUT=4` and `SHARE_LOW_WATER=workers//2` run purely in memory with no write-unit cost.
-- **Binary toggles:** `DECOUPLE_CHECK` and `INIT_E2_GEO` are on/off switches (`INIT_E2_GEO` starts at `max(8, e2max // 32)` with `2x` doubling).
+- **No-ops in DynamoDB mode:** `DECOUPLE_CHECK`, `CHECK_CHUNK_LINES`, `SHARE_LONG_SEC`, `SHARE_FANOUT`, `SHARE_LOW_WATER`, and `PISOT_TEST_WINDOW` do nothing under `PISOT_TEST_PIECE_QUEUE=dynamo`.
+- **Overridden in DynamoDB mode:** `PISOT_TEST_SPLIT_DEPTH` is replaced by `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH`.
 
-## Umbrella flag contract (`PISOT_TEST_FLOWLINE_ENABLED`)
+## Measured results (`A12.1.4`, `B12.0.4`, `B12.1.4`)
 
-Setting `--set PISOT_TEST_FLOWLINE_ENABLED=1` turns on the five non-sweep defaults in `cluster/node/run.sh` for speculative test runs only.\
-Proof jobs ignore it and `cluster/jobs.py` refuses it on proof work.
-
-- **What it sets (when unset):** `PISOT_SHARE_LONG_SEC=5`, `PISOT_SHARE_FANOUT=4`, `PISOT_SHARE_LOW_WATER=clamp(workers//2, 1, 128)`, `PISOT_DECOUPLE_CHECK=1`, `PISOT_INIT_E2_GEO=1`, and `PISOT_TEST_PIECE_QUEUE_IO_WORKERS=8` (only when `PISOT_TEST_PIECE_QUEUE=dynamo`).
-- **What it leaves untouched:** `PISOT_TEST_CHECK_CHUNK_LINES` and `PISOT_TEST_SPLIT_BIAS_PCT`, so both stay explicit campaign variables.
-- **Overrides win:** Any explicit `PISOT_TEST_*` setting replaces its umbrella default.
+| Run | Wall time | Notes |
+|---|---|---|
+| `fw4-mc-ctrl` (OFF, 3 clouds) | `445.5 s` | `16,801` WCU, `9,343` RCU |
+| `fw9-aws3-ctrl` (OFF, 3 AWS) | `366.8 s` | `17,266` WCU, `15,279` RCU |
+| `fw9-aws3-on` (ON, 3 AWS) | **`203.2 s`** | `1.81x`, `11,997` WCU, `5,378` RCU |
+| `pq-crashover-1` (2 OCI, cap `25`) | `20m 42s` | `PASS`, `20,685` surv, `14` stolen, `1` healed, `$0.089` |
 
 ## `n7-*` Block B anchor (`B12.1.4`, 3 Oracle nodes)
 
