@@ -20,7 +20,6 @@ Usage (on Linux / WSL2 after building enum_q):
 """
 import argparse
 import concurrent.futures
-import glob
 import hashlib
 import json
 import os
@@ -109,11 +108,33 @@ def _run_tr1_task(task):
     }
 
 
-def saved_evidence(rows, ckpts, archived=()):
+RECHECK = 'a recheck'           # where a record came from; its answer is in other fields than a ledger survivor's
+
+
+def _lines(path):
+    """The records of a JSONL file; none if it is not there. Any other read error stops."""
+    try:
+        with open(path) as f:
+            return [json.loads(ln) for ln in f if ln.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def _names(folder):
+    """Like _lines, for a folder."""
+    try:
+        return sorted(os.listdir(folder))
+    except FileNotFoundError:
+        return []
+
+
+def saved_evidence(rows, ckpts, archived=None):
     """{survivor key: [(where, record), ...]} from everything saved: the ledger, its archive, the committed
     rechecks and those beside the ledger, the checkpoints with their sidecars, and what this machine kept
-    for any cell in `rows`, `ckpts` or `archived`, also one without a split file. Archived files are read one
+    for any cell in `rows`, `ckpts` or `archived`, also one without a split file. archived is
+    {cell: path}, the files committed_ledger.paired_rows checked; each must open and hold its cell. They are read one
     at a time, and of a cell that is only there just what a certificate must stop on: they are too big to hold."""
+    archived = archived or {}
     out, here = {}, {(r['case'], r['t'], r['delta'], r['L']) for r in rows} | set(ckpts)
 
     def add(where, cell, recs):
@@ -121,19 +142,15 @@ def saved_evidence(rows, ckpts, archived=()):
             out.setdefault(recertify.surv_key(*cell, s['Q']), []).append((where, s))
     for r in rows:
         add('the ledger', (r['case'], r['t'], r['delta'], r['L']), r.get('survivors') or [])
-    for p in ledger_archive.archive_files(os.path.join(PIPE_DIR, 'ledger')):
+    for cell, p in sorted(archived.items()):
         r = ledger_archive.read_record(p)
-        cell = (r['case'], r['t'], r['delta'], r['L'])
-        if os.path.basename(p) != ledger_archive.cell_name(*cell) + '.json.gz':
-            raise RuntimeError(f'{p} holds another cell, {cell}')
-        add('the ledger archive', cell, [s for s in r.get('survivors') or [] if cell in here or _must_stop(s)])
+        if (r['case'], r['t'], r['delta'], r['L']) != cell:
+            raise RuntimeError(f'{p} holds another cell, {(r["case"], r["t"], r["delta"], r["L"])}')
+        where = 'the ledger archive'
+        add(where, cell, [s for s in r['survivors'] if cell in here or _must_stop(where, s)])
     for path in (os.path.join(CERT_DIR, 'recert_results.jsonl'), os.path.join(PIPE_DIR, 'recert_results.jsonl')):
-        if os.path.exists(path):
-            with open(path) as f:
-                for ln in f:
-                    if ln.strip():
-                        r = json.loads(ln)
-                        add('a recheck', (r['case'], r['t'], r['delta'], r['L']), [r])
+        for r in _lines(path):
+            add(RECHECK, (r['case'], r['t'], r['delta'], r['L']), [r])
     for cell, ck in ckpts.items():
         add('a checkpoint', cell, q_search._load_all_survivors(ck))
     for cell in here | set(archived):
@@ -141,8 +158,12 @@ def saved_evidence(rows, ckpts, archived=()):
     return out
 
 
-def _must_stop(s):
-    return evidence.proof_decision(s) in (evidence.FOUND, evidence.UNRESOLVED)
+def _answer(where, s):
+    return evidence.proof_decision(s, recheck=where == RECHECK)
+
+
+def _must_stop(where, s):
+    return _answer(where, s) in (evidence.FOUND, evidence.UNRESOLVED)
 
 
 def settle_from_evidence(items, saved, cells):
@@ -154,7 +175,7 @@ def settle_from_evidence(items, saved, cells):
         key = recertify.surv_key(it['case'], it['t'], it['delta'], it['L'], it['Q'])
         listed.add(key)
         recs = saved.get(key, [])
-        have = {evidence.proof_decision(s): where for where, s in recs}
+        have = {_answer(where, s): where for where, s in recs}
         if evidence.FOUND in have:
             it['prior_solutions'] = [p for _, s in recs for p in s.get('pisot_solutions') or []]
             if evidence.EMPTY in have:
@@ -165,8 +186,8 @@ def settle_from_evidence(items, saved, cells):
     for key, recs in saved.items():
         case, t, delta, L, _ = key.split('|')
         if key not in listed and (case, int(t), int(delta), int(L)) in cells:
-            stop += [f'{key}: {evidence.proof_decision(s)} in {where}, not a survivor of this certificate'
-                     for where, s in recs if _must_stop(s)]
+            stop += [f'{key}: {_answer(where, s)} in {where}, not a survivor of this certificate'
+                     for where, s in recs if _must_stop(where, s)]
     if stop:
         raise RuntimeError(f'{len(stop)} saved answers must be settled by hand before making a certificate: '
                            + '; '.join(stop[:10]))
@@ -337,11 +358,15 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
     # summary files, which are small. Their survivors are all at t >= 13, above cert_max_t.
     sys.path.insert(0, PIPE_DIR)
     import committed_ledger
-    archived = committed_ledger.paired_rows(committed_ledger.archive_dir_of(res_path))     # stops on a gap
+    archived, archive_paths = committed_ledger.paired_rows(committed_ledger.archive_dir_of(res_path))     # stops on a gap
 
     ckpts = {}
-    for p in sorted(glob.glob(os.path.join(PIPE_DIR, 'q_search_checkpoint', 'split_*.json'))):
-        d = json.load(open(p))
+    ckpt_dir = os.path.join(PIPE_DIR, 'q_search_checkpoint')
+    for name in _names(ckpt_dir):
+        if not (name.startswith('split_') and name.endswith('.json')):
+            continue
+        with open(os.path.join(ckpt_dir, name)) as f:
+            d = json.load(f)
         ckpts[(d['case'], d['t'], d['delta'], d['L'])] = d
 
     CLAIMED = [(22, 6, 9), (25, 9, 10), (28, 9, 12), (30, 11, 13), (32, 11, 13),
@@ -407,7 +432,7 @@ def build_trace2_partial_certificate(workers, cert_max_t=11):
                 'L': k[3], 'd': degree_d(k[0], k[1], k[2]),
                 'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
             })
-    settle_from_evidence(precached_results + amgm_items, saved_evidence(rows, ckpts, archived),
+    settle_from_evidence(precached_results + amgm_items, saved_evidence(rows, ckpts, archive_paths),
                          set(done_map) | set(archived) | {k for k in ckpts if k[1] <= cert_max_t})
     for r in precached_results:         # they are not checked again, so nothing saved may say otherwise
         if r.pop('saved_empty', None) is not True or 'prior_solutions' in r:

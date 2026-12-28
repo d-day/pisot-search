@@ -37,6 +37,22 @@ def archive_files(archive_dir):
     return sorted(glob.glob(os.path.join(archive_dir, 't*', '*.json.gz')))
 
 
+def list_files(archive_dir, suffix='.json.gz'):
+    """archive_files (or the summaries) for a program that must not miss one: glob skips a folder it
+    cannot read, this raises. No archive folder at all means no files."""
+    out = []
+    try:
+        folders = os.listdir(archive_dir)
+    except FileNotFoundError:
+        return out
+    for d in (os.path.join(archive_dir, n) for n in folders if n.startswith('t')):
+        try:
+            out += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(suffix) and not n.startswith('.')]
+        except NotADirectoryError:
+            continue
+    return sorted(out)
+
+
 def key_of_name(name):
     """(case, t, delta, L) a cell file is named for, or None."""
     m = _NAME.match(os.path.basename(name))
@@ -98,15 +114,15 @@ def read_compact(path):
 
 
 def paired_rows(archive_dir):
-    """{cell: compact row}, or ValueError unless every cell file has a readable summary of its own cell and
+    """({cell: compact row}, {cell: path of its cell file}), or ValueError unless every cell file has a readable summary of its own cell and
     every summary has its cell file. For a program that must not miss a cell (compact_rows skips)."""
     cells, out, wrong = {}, {}, []
-    for p in archive_files(archive_dir):
+    for p in list_files(archive_dir):
         key = key_of_name(p)
         if key is None or key in cells:
             wrong.append(f'{os.path.basename(p)} is not named for one cell')
         cells[key] = p
-    for p in sorted(glob.glob(os.path.join(archive_dir, 't*', '*' + COMPACT_SUFFIX))):
+    for p in list_files(archive_dir, COMPACT_SUFFIX):
         name = os.path.basename(p)
         try:
             cr = read_compact(p)
@@ -125,7 +141,7 @@ def paired_rows(archive_dir):
     if wrong:
         raise ValueError(f'the ledger archive has {len(wrong)} unpaired file(s): ' + '; '.join(wrong[:10])
                          + '. See python3 cluster/ledger_archive.py summarize')
-    return out
+    return out, cells
 
 
 def compact_rows(archive_dir):

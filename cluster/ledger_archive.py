@@ -24,7 +24,6 @@ committed_ledger.py finds this module), never q_search_results.jsonl alone.
   python3 cluster/ledger_archive.py list
 """
 import argparse
-import glob
 import gzip
 import json
 import os
@@ -53,7 +52,8 @@ def archive_path(key, archive=ARCHIVE):
 
 
 def archive_files(archive=ARCHIVE):
-    return sorted(glob.glob(os.path.join(archive, 't*', '*.json.gz')))
+    """Every cell file. A folder that cannot be read raises; it is not an empty one."""
+    return _committed().list_files(archive)
 
 
 def read_text(path):
