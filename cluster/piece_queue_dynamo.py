@@ -1259,7 +1259,7 @@ class DynamoPieceQueue:
     def commit_piece(self, lease, *, kind, identity, split_depth, children=(),
                      q_bytes=b'', surv_jsonl_bytes=b'', cursor=None,
                      Q_count=0, survivors=0, nodes=0, fanout_splits=(),
-                     elapsed=None, stats=None):
+                     elapsed=None, stats=None, research_counters=None):
         """Commit a piece outcome (done / partial / split), publish all children
         of the winning record to open/, and seal lease/<pid> only afterwards.
 
@@ -1298,7 +1298,7 @@ class DynamoPieceQueue:
                 data=data, cursor=cursor, Q_count=int(Q_count),
                 survivors=int(survivors), nodes=int(nodes),
                 host=self.owner, version=ver,
-                elapsed=elapsed, stats=stats,
+                elapsed=elapsed, stats=stats, research_counters=research_counters,
             )
             try:
                 outcome, winning = self.store.commit_out(cell, rec)
@@ -1314,6 +1314,7 @@ class DynamoPieceQueue:
                     data=data, cursor=cursor, Q_count=int(Q_count),
                     survivors=int(survivors), nodes=int(nodes),
                     host=self.owner, version=ver,
+                    research_counters=research_counters,
                 )
                 outcome, winning = self.store.commit_out(cell, rec)
         if outcome == 'committed':
@@ -1448,7 +1449,9 @@ class DynamoPieceQueue:
     def assemble_data(self, cell, cov, outs, keep=None):
         """Download/unpack and verify all Q lines and survivors across every
         reachable done/partial piece in `cov`.  Returns
-        {'q_lines': [...], 'survivors': [...], 'nodes_total': int, 'leaves': int, 'splits': int}.
+        {'q_lines': [...], 'survivors': [...], 'nodes_total': int, 'leaves': int, 'splits': int},
+        and 'research_counters' when a piece carries them: their sums, with `pieces_counted` of
+        `pieces_searched` pieces (fewer means the sums fall short).
 
         Every piece's file must hold exactly the number of lines its record reports, and the
         cell's totals must be the sums of its pieces: a piece that fails either check raises
@@ -1461,6 +1464,7 @@ class DynamoPieceQueue:
         nodes_total = q_expected = s_expected = 0
         elapsed_total = 0.0
         stats_total = {k: 0 for k in ps.STAT_KEYS}
+        counted, searched = [], 0
         pids = sorted(set(cov.leaves) | set(cov.splits))
         for pid in pids:
             rec = outs[pid]
@@ -1473,6 +1477,9 @@ class DynamoPieceQueue:
                     stats_total[sk] += int(rec_stats.get(sk, 0))
             if rec['kind'] == 'split':
                 continue
+            searched += 1
+            if isinstance(rec.get('research_counters'), dict):
+                counted.append(rec['research_counters'])
             if keep is not None:
                 keep()
             by_name = {d['name']: d for d in rec.get('data') or []}
@@ -1505,6 +1512,8 @@ class DynamoPieceQueue:
             'stats': stats_total,
             'leaves': len(cov.leaves),
             'splits': len(cov.splits),
+            **({'research_counters': {**ps.sum_counters(counted), 'pieces_counted': len(counted),
+                                      'pieces_searched': searched}} if counted else {}),
         }
 
     def finish_assemble(self, cell, asm_lease, summary):

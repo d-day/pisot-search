@@ -9,6 +9,7 @@ Needs sympy and mpmath (cluster/requirements.txt). No enum_q needed: the search
 step is replaced by real Q lines from the repo ledger.
 """
 import json, os, shutil, sys, tempfile, unittest
+from unittest import mock
 
 REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
@@ -179,6 +180,31 @@ class ResumableCheckTest(unittest.TestCase):
         for k in ('Q_count', 'nodes_total', 'subtasks_done', 'surv_count', 'stats',
                   'dead_pisots', 'valid_pisots', 'pending_lll'):
             self.assertEqual(st_a.get(k), st_b.get(k), k)
+
+    def test_research_counters_survive_a_stop_and_need_a_switch(self):
+        """Read from the saved search after a stop, and present only with a research switch on."""
+        text = 'nodes_total=9 cube_pair_mode=2 cube_pair_cuts=5 cube_pair_4=5 tail_nodes=7 leaf_cert_calls=1'
+        real = q_search._run_enum_q
+        want = {'cube_pair_mode': 2, 'cube_pair_cuts': 5, 'cube_pair_4': 5, 'tail_nodes': 7, 'leaf_cert_calls': 1}
+        try:
+            for switch in ('2', ''):
+                q_search.CKPT_DIR = os.path.join(self.tmp, 'on' + switch)
+                calls = []
+                q_search._run_enum_q = lambda *a, **k: (calls.append(1), (list(self.lines), text, 9, None))[1]
+                with mock.patch.dict(os.environ, {'ENUM_Q_CUBE_PAIR': switch, 'ENUM_Q_TP_FAST': ''}):
+                    spec = q_search.load_or_init_split(*SPEC_CELL)['queue'][0]
+                    q_search.FILTER_STOP = StopAfter(3)
+                    self.assertEqual(q_search.run_spec_isolated(*SPEC_CELL, spec, 120)['status'], 'paused')
+                    q_search.FILTER_STOP = None
+                    out = q_search.run_spec_isolated(*SPEC_CELL, spec, 120)
+                    only = q_search.run_enum_only(*SPEC_CELL, spec, 120)
+                self.assertEqual(len(calls), 1)
+                for res in (out, only):
+                    self.assertEqual((res['status'], res['enum_reused']), ('done', True))
+                    self.assertEqual(res['cube_pair'], {'mode': 2, 'cuts': 5})
+                    self.assertEqual(res.get('research_counters'), want if switch else None)
+        finally:
+            q_search._run_enum_q = real
 
     def test_saved_search_from_other_settings_is_not_reused(self):
         calls = []

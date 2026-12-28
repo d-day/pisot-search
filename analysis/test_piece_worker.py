@@ -1571,5 +1571,204 @@ class ProofGuardsAndBgAsm(unittest.TestCase):
                         stats={'prefilter_rejected': -1, 'mod2_rejected': 0, 'exact_checked': 0})
 
 
+# Summary lines enum_q really printed, cut after the counters.
+# t=13, L=7, prefix 140 / 1204 / 5840-5842, ENUM_Q_CUBE_PAIR=2 ENUM_Q_TP_FAST=1.
+STDERR_BOTH = (
+    't=13 L=7 ceiling=21.500000 mode=4 solutions=0 nodes_total=44770 elapsed=1 nodes: 1 1 3 38 342 2515 16504 '
+    '25366 0 0 0 0 0 npre=3 vb_prunes=176033 vb_infeasible=0 ck_range_cut=11236072 bank=25 leaf_factored_rejects=0 '
+    'astra_calls=50540 astra_prunes=5771 astra_bhits=0 cube_pair_mode=2 cube_pair_cuts=157009 cube_pair_4=90 '
+    'cube_pair_5=1006 cube_pair_6=7152 cube_pair_7=38489 cube_pair_8=110272 ed_prunes=14357 phi3_forced_e1=0 '
+    'tail_nodes=41870 tail_prunes=291281 ep_prunes=462998 lat_prunes=0 lat_quad=0 ep_fast_accept=0 '
+    'ep_fast_fallback=25366 leaf_cert_calls=0 leaf_cert_none=0 leaf_cert_overturned=0 '
+    'nodes_owned: 0 0 3 38 342 2515 16504 25366 0 0 0 0 0')
+# t=8, L=3, an empty prefix range, the same switches: no cube_pair_* and no ep_fast_*.
+STDERR_BARE = (
+    't=8 L=3 ceiling=13.500000 mode=4 solutions=0 nodes_total=0 elapsed=0 nodes: 0 0 0 0 0 0 0 0 npre=1 vb_prunes=0 '
+    'vb_infeasible=0 ck_range_cut=0 bank=18 leaf_factored_rejects=0 ed_prunes=0 phi3_forced_e1=0 tail_nodes=0 '
+    'tail_prunes=0 ep_prunes=0 lat_prunes=0 lat_quad=0 leaf_cert_calls=0 leaf_cert_none=0 leaf_cert_overturned=0 '
+    'nodes_owned: 0 0 0 0 0 0 0 0')
+COUNTS_BOTH = {
+    'cube_pair_mode': 2, 'cube_pair_cuts': 157009, 'cube_pair_4': 90, 'cube_pair_5': 1006, 'cube_pair_6': 7152,
+    'cube_pair_7': 38489, 'cube_pair_8': 110272, 'tail_nodes': 41870, 'tail_prunes': 291281, 'ep_prunes': 462998,
+    'lat_prunes': 0, 'lat_quad': 0, 'ep_fast_accept': 0, 'ep_fast_fallback': 25366,
+    'leaf_cert_calls': 0, 'leaf_cert_none': 0, 'leaf_cert_overturned': 0}
+SWITCHES = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ResearchCounters(unittest.TestCase):
+    """enum_q's research counters: parsed, carried by each piece record, summed into the cell's row,
+    and no part of any identity or digest."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    class Counting(Plan):
+        """Every search prints `text(call number)`, read as run_spec_isolated reads it under `env`."""
+        def __init__(self, text, env, script=None):
+            super().__init__(script)
+            self.text, self.env = text, env
+
+        def __call__(self, case, t, delta, L, spec, eff, trace_k):
+            res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+            if res['status'] == 'done':
+                res['elapsed'] = 1.0
+                res.update(q_search.research_counter_fields(self.text(len(self.calls)), self.env))
+            return res
+
+    def finish(self, plan, name, **kw):
+        t = FakeTable()
+        res = run_bounded(t, Clock(), plan, self.tmp, s3q=FakeS3Q(), workers=1,
+                          results_name=name + '.jsonl', **kw)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        row, = rows(res['results'])
+        return row, res['pq'].list_out_fast(CELL), res['pq'].get_cell_done(CELL)
+
+    # ---- reading one stderr
+    def test_every_counter_is_read_from_a_real_summary_line(self):
+        self.assertEqual(q_search.parse_research_counters(STDERR_BOTH), COUNTS_BOTH)
+        got = q_search.research_counter_fields(STDERR_BOTH, SWITCHES)
+        self.assertEqual(got, {'cube_pair': {'mode': 2, 'cuts': 157009}, 'research_counters': COUNTS_BOTH})
+
+    def test_counters_enum_q_left_out_are_absent_not_zero(self):
+        got = q_search.research_counter_fields(STDERR_BARE, SWITCHES)
+        self.assertNotIn('cube_pair', got)
+        self.assertEqual(got['research_counters'], {k: 0 for k in (
+            'tail_nodes', 'tail_prunes', 'ep_prunes', 'lat_prunes', 'lat_quad',
+            'leaf_cert_calls', 'leaf_cert_none', 'leaf_cert_overturned')})
+        no_fast = STDERR_BOTH.replace(' ep_fast_accept=0 ep_fast_fallback=25366', '')
+        self.assertEqual(q_search.parse_research_counters(no_fast),
+                         {k: v for k, v in COUNTS_BOTH.items() if not k.startswith('ep_fast')})
+
+    def test_nothing_is_added_without_a_research_switch(self):
+        # An ordinary run prints tail_* and leaf_cert_* too, and ep_fast_fallback at t=13.
+        plain = STDERR_BOTH.replace('cube_pair_', 'x_')
+        for env in ({}, {'ENUM_Q_CUBE_PAIR': '0', 'ENUM_Q_TP_FAST': ''}):
+            self.assertEqual(q_search.research_counter_fields(plain, env), {})
+        self.assertEqual(q_search.research_counter_fields('', SWITCHES), {})
+        self.assertEqual(q_search.parse_research_counters(None), {})
+
+    def test_only_whole_names_with_whole_numbers_are_read(self):
+        text = 'xtail_nodes=5 tail_nodes=-3 lat_quad=4x astra_prunes=7 cube_pair_=1 cube_pair_12=6'
+        self.assertEqual(q_search.parse_research_counters(text), {'cube_pair_12': 6})
+
+    # ---- carried and summed
+    def test_the_cell_row_sums_the_counters_of_its_pieces(self):
+        # The first root times out and is split; its record of kind `split` searched nothing.
+        plan = self.Counting(lambda n: STDERR_BARE if n == 2 else STDERR_BOTH, SWITCHES,
+                             {ps.pid_of(ROOTS[0]): ['timeout']})
+        row, outs, _ = self.finish(plan, 'sums')
+        searched = [r for r in outs.values() if r['kind'] != 'split']
+        self.assertGreater(len(outs), len(searched))
+        full = [r for r in searched if r['research_counters'].get('cube_pair_mode')]
+        n = len(full)
+        self.assertGreater(n, 1)
+        self.assertEqual(n, len(searched) - 1)
+        self.assertTrue(all(r['research_counters'] == COUNTS_BOTH for r in full))
+        want = {k: v * n for k, v in COUNTS_BOTH.items()}
+        want.update(cube_pair_mode=2, pieces_counted=n + 1, pieces_searched=n + 1)
+        self.assertEqual(row['research_counters'], want)
+        self.assertRegex(row['stderr'], r'^piece_queue leaves=\d+ splits=\d+ nodes_total=\d+ research: ')
+        for k, v in want.items():
+            self.assertIn(f' {k}={v}', row['stderr'])
+        self.assertNotIn('\n', row['stderr'])
+
+    def test_a_stopped_piece_keeps_its_counters(self):
+        first = ps.pid_of(ROOTS[0])
+
+        class Stops(self.Counting):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                if ps.pid_of(spec) == first:
+                    res['status'], res['resume_cursor'] = 'resumed', [3, 2, 1]
+                return res
+        row, outs, _ = self.finish(Stops(lambda n: STDERR_BOTH, SWITCHES), 'partial')
+        self.assertEqual(outs[first]['kind'], 'partial')
+        self.assertEqual(outs[first]['research_counters'], COUNTS_BOTH)
+        self.assertEqual(row['research_counters']['tail_nodes'], 41870 * len(outs))
+
+    def test_a_piece_without_counters_shows_as_not_counted(self):
+        row, _, _ = self.finish(self.Counting(lambda n: STDERR_BOTH if n == 1 else '', SWITCHES), 'short')
+        got = row['research_counters']
+        self.assertEqual((got['pieces_counted'], got['pieces_searched']), (1, len(ROOTS)))
+        self.assertEqual(got['tail_nodes'], 41870)
+
+    def test_a_record_too_big_for_the_table_keeps_its_counters_in_the_retry(self):
+        from piece_store_dynamo import DynamoPieceStore, ItemTooLarge
+        real, refused, tries = DynamoPieceStore.commit_out, [], []
+
+        def commit(store, cell, rec):
+            tries.append(rec['pid'])
+            if not refused:
+                refused.append(rec['pid'])
+                raise ItemTooLarge('out/x.json', 500000)
+            return real(store, cell, rec)
+        with mock.patch.object(DynamoPieceStore, 'commit_out', commit):
+            row, outs, _ = self.finish(self.Counting(lambda n: STDERR_BOTH, SWITCHES), 'big')
+        self.assertEqual(tries.count(refused[0]), 2)
+        self.assertEqual(outs[refused[0]]['research_counters'], COUNTS_BOTH)
+        self.assertEqual(row['research_counters']['pieces_counted'], len(ROOTS))
+
+    # ---- no effect on anything else
+    def test_counters_change_no_id_identity_or_digest(self):
+        """The same cell finished with and without counters differs in the counters alone."""
+        row_a, outs_a, done_a = self.finish(self.Counting(lambda n: STDERR_BOTH, {}), 'plain')
+        row_b, outs_b, done_b = self.finish(self.Counting(lambda n: STDERR_BOTH, SWITCHES), 'counted')
+        self.assertNotIn('research', row_a['stderr'])
+        self.assertNotIn('research_counters', row_a)
+        self.assertTrue(row_b.pop('research_counters'))
+        row_b['stderr'] = row_b['stderr'].split(' research: ')[0]
+        self.assertEqual(json.dumps(row_a), json.dumps(row_b))      # the coverage digests included
+        self.assertIn('result_sha256', row_a['coverage'])
+        self.assertIn('identity_sha256', row_a['coverage'])
+        self.assertEqual(set(outs_a), set(outs_b))
+        for pid in outs_a:
+            a, b = dict(outs_a[pid]), dict(outs_b[pid])
+            self.assertNotIn('research_counters', a)
+            self.assertEqual(b.pop('research_counters'), COUNTS_BOTH)
+            a.pop('ts'), b.pop('ts')
+            self.assertEqual(a, b)
+        done_a.pop('ts'), done_b.pop('ts')
+        self.assertEqual(done_a, done_b)
+
+    def test_a_malformed_counter_is_refused_like_a_malformed_stat(self):
+        ident = pw._cell_identity(CELL_KEY, {}, 2, 4)
+        for bad in ({'tail_nodes': -1}, {'tail_nodes': True}, {'tail_nodes': '3'}, {'Tail nodes': 3}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                ps.make_out('split', ROOTS[0], CELL, '0123456789ab', ident, split_depth=4,
+                            children=[ROOTS[1]], research_counters=bad)
+
+    def test_the_committed_ledger_readers_accept_a_row_with_counters(self):
+        import certify_rows
+        import ledger_archive
+        import merge_results
+        sys.path.insert(0, os.path.join(REPO, 'checks'))
+        import check_results
+        row, _, _ = self.finish(self.Counting(lambda n: STDERR_BOTH, SWITCHES), 'readers')
+        for i, s in enumerate(row['survivors']):        # the fake search names survivors by text
+            s['Q'] = [1, i]
+        plain = {k: v for k, v in row.items() if k != 'research_counters'}
+        one, two = (os.path.join(self.tmp, n) for n in ('one.jsonl', 'two.jsonl'))
+        for path, r in ((one, row), (two, plain)):
+            with open(path, 'w') as f:
+                f.write(json.dumps(r) + '\n')
+        with open(one) as f:
+            _, problems = check_results.parse(f.read())
+        self.assertEqual(problems, [])
+        merged = os.path.join(self.tmp, 'merged.jsonl')
+        self.assertEqual(merge_results.merge_jsonl([one, two], merged)['overlaps'], 1)
+        self.assertEqual(rows(merged), [row])
+        archives = []
+        for name, r in (('counted', row), ('plain', plain)):
+            rec, arch = os.path.join(self.tmp, name + '.json'), os.path.join(self.tmp, name)
+            with open(rec, 'w') as f:
+                json.dump(r, f)
+            self.assertEqual(ledger_archive.add([rec], os.path.join(self.tmp, 'none.jsonl'), arch), 0)
+            self.assertEqual(list(ledger_archive.iter_rows(os.path.join(self.tmp, 'none.jsonl'), arch)), [r])
+            archives.append(list(ledger_archive.compact_rows(arch)))
+        self.assertEqual(*archives)                     # the committed summary leaves them out
+        self.assertEqual(certify_rows.certify([row], {}, [6]), certify_rows.certify([plain], {}, [6]))
+
+
 if __name__ == '__main__':
     unittest.main()
