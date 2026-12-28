@@ -12,6 +12,11 @@ TABLE_NAME="${PISOT_PIECES_TABLE:-pisot-pieces}"
 STATUS_BUCKET="${PISOT_STATUS_S3_BUCKET:-}"
 STATUS_KEY="${PISOT_STATUS_S3_KEY:-status_ddb.json}"
 STATUS_REGION="${PISOT_STATUS_S3_REGION:-us-east-2}"
+# Auto-raise is OFF unless PISOT_DDB_AUTO_RAISE=1 (it spends money: see docs/PIECE_QUEUE.md).
+# Set PISOT_WATCHDOG_RATE='rate(1 minute)' to react in about 1 to 3 minutes instead of 10.
+AUTO_RAISE="${PISOT_DDB_AUTO_RAISE:-0}"
+RAISE_MAX="${PISOT_DDB_RAISE_MAX:-500}"
+RATE="${PISOT_WATCHDOG_RATE:-rate(10 minutes)}"
 
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
@@ -93,7 +98,7 @@ JSON
 fi
 ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}"
 
-ENV_JSON="$(python3 -c "import json; print(json.dumps({'Variables':{'PISOT_DDB_TABLE':'$TABLE_NAME','PISOT_DDB_REGION':'$REGION','BASE_UNITS':'25','IDLE_MINUTES':'20','ACTIVE_SUM_THRESHOLD':'5.0','STATUS_S3_BUCKET':'$STATUS_BUCKET','STATUS_S3_KEY':'$STATUS_KEY','STATUS_S3_REGION':'$STATUS_REGION','HARD_MAX_UNITS':'500'}}))")"
+ENV_JSON="$(python3 -c "import json; print(json.dumps({'Variables':{'PISOT_DDB_TABLE':'$TABLE_NAME','PISOT_DDB_REGION':'$REGION','BASE_UNITS':'25','IDLE_MINUTES':'20','ACTIVE_SUM_THRESHOLD':'5.0','STATUS_S3_BUCKET':'$STATUS_BUCKET','STATUS_S3_KEY':'$STATUS_KEY','STATUS_S3_REGION':'$STATUS_REGION','HARD_MAX_UNITS':'500','AUTO_RAISE':'$AUTO_RAISE','RAISE_MAX_UNITS':'$RAISE_MAX'}}))")"
 if ! aws lambda get-function --function-name "$FN_NAME" --region "$REGION" >/dev/null 2>&1; then
   for _ in 1 2 3 4 5 6; do
     if aws lambda create-function \
@@ -121,7 +126,7 @@ FN_ARN="$(aws lambda get-function --function-name "$FN_NAME" --region "$REGION" 
 RULE_ARN="$(aws events put-rule \
   --name "$RULE_NAME" \
   --region "$REGION" \
-  --schedule-expression "rate(10 minutes)" \
+  --schedule-expression "$RATE" \
   --state ENABLED \
   --query RuleArn --output text)"
 

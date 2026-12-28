@@ -5,6 +5,11 @@ a developer laptop. When pisot-pieces sits above BASE_UNITS (25) with zero
 significant CloudWatch traffic for IDLE_MINUTES (20 min), lowers it straight
 back to BASE_UNITS in a single update_table call (respecting AWS's 4 decreases
 per UTC day + 1-hour post-4 cooldown).
+
+Optional auto-raise (off unless AUTO_RAISE=1): when the fleet is using at least
+RAISE_UTIL of the table (workers cap themselves at 80%, so a saturated fleet shows
+about 0.8, with no DynamoDB throttle events), or DynamoDB reports throttle events,
+step up exactly one rung of LADDER (25, 100, 200, 300, 400, 500) per run.
 """
 import datetime
 import json
@@ -19,6 +24,11 @@ STATUS_BUCKET = os.environ.get('STATUS_S3_BUCKET', '').strip()
 STATUS_KEY = os.environ.get('STATUS_S3_KEY', 'status_ddb.json').strip() or 'status_ddb.json'
 STATUS_REGION = os.environ.get('STATUS_S3_REGION', 'us-east-2').strip() or 'us-east-2'
 HARD_MAX_UNITS = int(os.environ.get('HARD_MAX_UNITS', '500'))
+LADDER = (25, 100, 200, 300, 400, 500)
+AUTO_RAISE = os.environ.get('AUTO_RAISE', '0').strip() == '1'
+RAISE_UTIL = float(os.environ.get('RAISE_UTIL', '0.7'))
+RAISE_MINUTES = int(os.environ.get('RAISE_MINUTES', '3'))
+RAISE_MAX_UNITS = int(os.environ.get('RAISE_MAX_UNITS', str(HARD_MAX_UNITS)))
 
 
 def _max_consumed(cw, table_name, metric_name, start, end):
@@ -33,6 +43,38 @@ def _max_consumed(cw, table_name, metric_name, start, end):
     )
     pts = res.get('Datapoints') or []
     return max((float(p.get('Sum', 0.0)) for p in pts), default=0.0)
+
+
+def _next_rung(cap, ceiling):
+    """Next ladder rung strictly above cap, or None when cap is at or past the ceiling."""
+    for rung in LADDER:
+        if rung > cap:
+            return rung if rung <= min(ceiling, HARD_MAX_UNITS) else None
+    return None
+
+
+def _sum_metric(cw, table_name, metric_name, start, end):
+    res = cw.get_metric_statistics(
+        Namespace='AWS/DynamoDB',
+        MetricName=metric_name,
+        Dimensions=[{'Name': 'TableName', 'Value': table_name}],
+        StartTime=start,
+        EndTime=end,
+        Period=60,
+        Statistics=['Sum'],
+    )
+    return [float(p.get('Sum', 0.0)) for p in (res.get('Datapoints') or [])]
+
+
+def _raise_signal(cw, table_name, cap, start, end, raise_util):
+    """Return (utilization, throttle_events, wants_raise) over [start, end]."""
+    util = 0.0
+    for name in ('ConsumedReadCapacityUnits', 'ConsumedWriteCapacityUnits'):
+        util = max(util, max(_sum_metric(cw, table_name, name, start, end), default=0.0) / 60.0 / cap)
+    throttles = 0.0
+    for name in ('ReadThrottleEvents', 'WriteThrottleEvents'):
+        throttles += sum(_sum_metric(cw, table_name, name, start, end))
+    return util, throttles, (util >= raise_util or throttles > 0)
 
 
 def _publish_status(s3, bucket, key, *, table_name, rcu, wcu, result, now):
@@ -63,8 +105,9 @@ def _publish_status(s3, bucket, key, *, table_name, rcu, wcu, result, now):
 def check_and_lower(*, ddb, cw, s3=None, status_bucket=STATUS_BUCKET, status_key=STATUS_KEY,
                     table_name=TABLE_NAME, base_units=BASE_UNITS,
                     idle_minutes=IDLE_MINUTES, active_threshold=ACTIVE_SUM_THRESHOLD,
-                    now=None):
-    """Describe table, check cooldown and CloudWatch activity, and lower directly to base_units."""
+                    auto_raise=AUTO_RAISE, raise_util=RAISE_UTIL, raise_minutes=RAISE_MINUTES,
+                    raise_max=RAISE_MAX_UNITS, now=None):
+    """Describe table; step up one rung on demand (if enabled); else lower to base_units when idle."""
     if now is None:
         now = datetime.datetime.now(datetime.timezone.utc)
     table = ddb.describe_table(TableName=table_name)['Table']
@@ -81,6 +124,22 @@ def check_and_lower(*, ddb, cw, s3=None, status_bucket=STATUS_BUCKET, status_key
         return _done({'action': 'skip', 'reason': f"status_{table.get('TableStatus')}"})
     if (table.get('BillingModeSummary') or {}).get('BillingMode') == 'PAY_PER_REQUEST':
         return _done({'action': 'noop', 'reason': 'on_demand'})
+
+    if auto_raise and rcu == wcu and rcu > 0:
+        util, throttles, wants = _raise_signal(
+            cw, table_name, rcu, now - datetime.timedelta(minutes=raise_minutes), now, raise_util)
+        if wants:
+            target = _next_rung(rcu, raise_max)
+            if target is None:
+                return _done({'action': 'skip', 'reason': 'at_raise_ceiling', 'cap': rcu,
+                              'utilization': round(util, 2), 'throttle_events': int(throttles)})
+            ddb.update_table(
+                TableName=table_name,
+                ProvisionedThroughput={'ReadCapacityUnits': target, 'WriteCapacityUnits': target},
+            )
+            return _done({'action': 'raised', 'table': table_name, 'from': rcu, 'to': target,
+                          'utilization': round(util, 2), 'throttle_events': int(throttles)},
+                         final_rcu=target, final_wcu=target)
 
     if rcu <= base_units and wcu <= base_units:
         return _done({'action': 'noop', 'reason': 'already_base', 'rcu': rcu, 'wcu': wcu})

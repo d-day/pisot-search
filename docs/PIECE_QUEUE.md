@@ -158,11 +158,12 @@ Three things to know when reading them:
 
 ## Symmetric capacity & live pacing
 
-`pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated **`100`**, and hard system-wide maximum **`200`**.
+`pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated in steps **`100`**, **`200`**, **`300`**, **`400`**, and a hard system-wide maximum of **`500`**.
 
 - **Workers follow the real table:** `DynamoPieceQueue.read_table_units()` calls read-only `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, pacing `BudgetedClient` to the table's actual provisioned capacity (capped at `200`; falls back to `TABLE_UNITS` if `describe_table` fails or the table is on-demand).
 - **Telemetry on the 10 s heartbeat & `pieces.json`:** nodes publish `ddb: {actual, max: 200, wanted_s, paced_s, sdk_retried}`, which `watch_status.py` forwards on the 1 s pulse feed.
 - **Dashboard pill (`#ddbCap`):** sits left of `#fableFuel` in `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s >= 2`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
+- **Auto-raise (off by default):** with `AUTO_RAISE=1` on the `pisot-ddb-idle-watchdog` Lambda, one rung up is taken when the last `3 min` show the fleet using at least `70%` of the table (workers stop at `80%`, so a full table shows no throttle events) or any DynamoDB throttle event. It stops at `RAISE_MAX_UNITS` (default `500`); the idle rule lowers it back to `25` after `20 min` of quiet. Deploy flags are in `cluster/orchestrator/deploy_ddb_watchdog.sh`.
 - **No dual queue:** `TABLE2=1` is retired; every run uses one symmetric capacity number (`25`, `100`, `200`).
 - **Key PRs merged:** `#585`, `#590`, `#595`, `#596`, `#603`, `#604`, `#608`, `#610`, `#612`, `#613`, `#617`, `#618`, `#619`, `#626`, `#627`.
 

@@ -34,7 +34,7 @@ One EventBridge rule wakes the idle watchdog every `10 min`, and one log group r
 | `/aws/lambda/pisot-ddb-idle-watchdog` | `14`-day retention | `10 min` audit log |
 | `pisot-ddb-idle-watchdog-10m` | `rate(10 minutes)` | Triggers watchdog |
 
-- **Log decisions:** each line records `active`, `decrease_cooldown`, `noop`, or `lowered`.
+- **Log decisions:** each line records `active`, `decrease_cooldown`, `noop`, `lowered`, or (with `AUTO_RAISE=1`) `raised` and `at_raise_ceiling`.
 - **Status feed:** every `10 min` wake-up also publishes a secret-free `status_ddb.json` beside `status_fleet.json` so the dashboard shows the real idle capacity instead of assuming `25`.
 - **Tracked in git:** `cluster/orchestrator/deploy_ddb_watchdog.sh` manages `pisot-ddb-watchdog`, `pisot-ddb-watchdog-logs` (`14`-day retention), and `pisot-ddb-watchdog-status` (`s3:PutObject` strictly on `status_ddb.json`).
 
