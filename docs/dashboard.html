@@ -1483,12 +1483,9 @@ async function requestDdbEscalate(st) {
   if (!url) { if (typeof alert === 'function') alert('Relay URL not connected; cannot escalate DynamoDB cap.'); return; }
   if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;
   let token = '';
-  try { token = sessionStorage.getItem('pisot_ddb_token') || ''; } catch (e) {}
-  if (!token && typeof prompt === 'function') {
-    token = (prompt('Relay escalation token (kept in this tab only):') || '').trim();
-    if (!token) return;
-    try { sessionStorage.setItem('pisot_ddb_token', token); } catch (e) {}
-  }
+  try { token = localStorage.getItem('pisot_ddb_token') || sessionStorage.getItem('pisot_ddb_token') || ''; } catch (e) {}
+  const headers = { 'content-type': 'application/json' };
+  if (token) headers.authorization = `Bearer ${token}`;
   const pill = $('ddbCap');
   ddbPendingTarget = st.nextTarget;
   ddbPendingUntil = Date.now() + 60000;
@@ -1496,7 +1493,7 @@ async function requestDdbEscalate(st) {
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      headers,
       body: JSON.stringify({ current: st.cap, target: st.nextTarget }),
     });
     const data = await res.json().catch(() => ({}));

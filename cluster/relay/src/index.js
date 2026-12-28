@@ -59,9 +59,12 @@ export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
     });
   }
   if (req.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405);
-  if (!env.DDB_ESCALATE_TOKEN) return json({ ok: false, error: 'escalation disabled' }, 503);
-  if (!(await tokenOk(req.headers.get('Authorization'), env.DDB_ESCALATE_TOKEN))) {
-    return json({ ok: false, error: 'unauthorized' }, 401);
+  const publicOk = env.DDB_PUBLIC_ORIGIN_OK === '1' && Boolean(req.headers.get('Origin'));
+  if (!publicOk) {
+    if (!env.DDB_ESCALATE_TOKEN) return json({ ok: false, error: 'escalation disabled' }, 503);
+    if (!(await tokenOk(req.headers.get('Authorization'), env.DDB_ESCALATE_TOKEN))) {
+      return json({ ok: false, error: 'unauthorized' }, 401);
+    }
   }
   let body;
   try { body = await req.json(); } catch (e) { return json({ ok: false, error: 'invalid JSON body' }, 400); }
