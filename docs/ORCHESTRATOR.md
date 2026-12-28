@@ -46,6 +46,7 @@ A wrong start costs money; a skipped one waits two minutes.
   It alerts, once per job, when a job is `on`, a node was seen running it, and no node has been awake to take it for that many minutes.\
   It never wakes a node, because that costs money; the alert names `job.py wake <id> --wake auto`.
   * **Why:** a crashed node's cells stay locked up to 30 minutes, and the other nodes may be off by then (`docs/TEST_RUNS.md`, "the lease trap").
+  * **Asleep:** a node the cloud calls stopped counts at once; any other node counts as awake for 15 minutes after its last report.
   * **Memory:** it only knows jobs it saw running since it started, so a job queued and never started does not alert.
 
 ## Status file
