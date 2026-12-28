@@ -298,7 +298,9 @@ Anything unreadable means no.
   A held node, or one that has never reported,
   is skipped: start it once with `start.sh` so it reports.
 * **Budget:** its feed can be read, the budget is set, and what it has spent is under 95% of its cap.\
-  The cap is the smaller of its budget and $30, so an Oracle node at $90 is held to $30 of lifetime spend.\
+  The cap is the smaller of the node's hard cap (its own budget) and its pacing cap.\
+  The pacing cap is `pacing_cap_usd` on the node in `docs/fleet.json`; an Oracle node has a hard cap of $90 and a pacing cap of $30.\
+  A node with no readable pacing cap is paced at $30, never left unpaced.\
   A start puts at risk what is left under the cap, or the job's per-node limit (`--budget`) if that is smaller.
 
 Limits: at most 2 nodes per command, 1 for an `--alone` job.\

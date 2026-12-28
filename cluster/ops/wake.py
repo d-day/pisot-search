@@ -19,9 +19,9 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
     is fine. Budget cap, crash loop, failed self-test and unreadable markers are not;
   * its last report to the job list says it powers itself off when idle (a held node does not);
-  * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its cap, the
-    smaller of its budget and $30 (an Oracle node at $90 is held to $30); a start puts at most what is left
-    under that cap at risk, or the job's own per-node limit (`--budget`) if that is smaller.
+  * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its cap: the smaller
+    of its hard cap (its budget) and its pacing cap (`pacing_cap_usd` for that node in docs/fleet.json); a start
+    puts at most what is left under that cap at risk, or the job's own per-node limit (`--budget`) if smaller.
 Nodes already running or starting count toward the number asked for.
 """
 import argparse
@@ -47,7 +47,7 @@ import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and 
 WAKE_MAX = 2            # nodes one command may start
 AUTO = 'auto'           # --wake auto: the system decides which node, and how many
 AUTO_NODES = 1          # ... and "how many" is one: the cheapest node that fits; --wake N asks for more
-NODE_BUDGET_MAX = 30.0  # a node's own cap, in dollars
+PACING_CAP_DEFAULT = 30.0   # used only for a node with no readable `pacing_cap_usd` in docs/fleet.json
 FLEET_HARD, FLEET_WARN = 200.0, 160.0   # the smaller cloud total (Amazon, $200)
 BUDGET_FRACTION = 0.95
 # What a node writes in its own marker when it powers off with nothing wrong (run.sh).
@@ -82,10 +82,23 @@ def job_limit(job):
     return float(b) if isinstance(b, (int, float)) and not isinstance(b, bool) and b > 0 else 0.0
 
 
+def pacing_cap(c, path=None):
+    """The pacing cap in dollars for one node: `pacing_cap_usd` on its entry in docs/fleet.json (looked up by the
+    cluster's node name, then its cluster name). A file that cannot be read, a node with no entry, or a value
+    that is not a positive number gives PACING_CAP_DEFAULT: a broken file must not switch the guard off."""
+    try:
+        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+            nodes = {n['name']: n for n in json.load(f).get('nodes', [])}
+        v = (nodes.get(c.get('node')) or nodes.get(c.get('name')) or {})['pacing_cap_usd']
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return PACING_CAP_DEFAULT
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else PACING_CAP_DEFAULT
+
+
 def node_cap(c):
-    """The most a node may spend over its life: its own budget, but never more than the $30 cap (an Oracle node
-    carries $90 and is held to $30)."""
-    return min(c['budget'], NODE_BUDGET_MAX)
+    """The most a node may spend before auto-wake leaves it off: the smaller of its hard cap (its own budget)
+    and its pacing cap (an Oracle node has a $90 hard cap and, today, a $30 pacing cap)."""
+    return min(c['budget'], pacing_cap(c))
 
 
 def at_risk(c, job, spent=0.0):
