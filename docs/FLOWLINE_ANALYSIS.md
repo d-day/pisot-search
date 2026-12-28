@@ -6,6 +6,21 @@ It saves the pre-test predictions confirmed by `n7-03` through `n7-09`, the thre
 Nothing here counts toward the proof.\
 Every measurement comes from test runs on `A12.0.5` (`647M` search nodes, `0` survivors) and `B12.1.4` (`455M` nodes, check-bound).
 
+## Proof-path approval (2026-12-28)
+
+This section records the repository owner's approval to enable **Flowline** and its associated scheduling and dispatch components on the proof path.Recording it here does not change any code defaults by itself.
+
+- **Approved verbatim (Drew, 2026-12-28):** "I am approving Flowline and all associated technology on the proof-path."
+- **Included components:**
+  - `PISOT_FLOWLINE_ENABLED` (umbrella flag in `cluster/node/run.sh`).
+  - `PISOT_SHARE_LONG_SEC` (`5` default under Flowline).
+  - `PISOT_SHARE_FANOUT` (`4` default) and `PISOT_SHARE_LOW_WATER` (`0` default in `cluster/node/run.sh`).
+  - `PISOT_DECOUPLE_CHECK` (`1` default) and `PISOT_TEST_CHECK_CHUNK_LINES` / `PISOT_CHECK_CHUNK_LINES`.
+  - `PISOT_INIT_E2_GEO` (`1` default) and `PISOT_SPLIT_BIAS_PCT`.
+  - Piece-queue Flowline settings under `PISOT_TEST_PIECE_QUEUE=dynamo`: `SHARE_SEC`, `FANOUT`, `SPLIT_DEPTH`, `IO_WORKERS`, and `BURST_SEC`.
+- **Not silently covered:** unrelated mathematical or exclusion switches (`ENUM_Q_TP_FAST`, `ENUM_Q_CUBE_PAIR`, `ENUM_Q_VERSION`, `verify_fast.py`, root-coordinate caps) keep their own `PROOF-PATH` gates.
+- **Code state:** this PR edits documentation only; switching proof defaults on in `cluster/node/run.sh` and `cluster/jobs.py` belongs in its own code PR.
+
 ## Key takeaway
 
 One table at `cap=100` (`PISOT_TEST_PIECE_QUEUE_TABLE_UNITS=100`) cut `A12.0.5` on `aws-east1` from `170–197 s` to `124 s`, near `82%` of the 32-vCPU floor.\

@@ -5,6 +5,8 @@ It incorporates Sonnet's `n7-*` Block B results (`n7-10`–`n7-14` on three Orac
 
 Nothing here counts toward the proof, and no cloud run starts without a `--pick-only` proposal and Drew's approval (`PROPOSE-FIRST`).
 
+> **Approval (2026-12-28):** Drew approved **Flowline** and all associated technology on the proof path.> See [`docs/FLOWLINE_ANALYSIS.md`](FLOWLINE_ANALYSIS.md#proof-path-approval-2026-12-28) for exact scope and remaining separate `PROOF-PATH` gates.
+
 ## Defaults versus tuning
 
 All seven settings introduced across **Flowline** `#564`–`#567` default to off (`main` behavior).\
