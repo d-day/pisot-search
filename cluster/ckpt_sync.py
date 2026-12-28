@@ -20,7 +20,8 @@ Safety rules:
   * The snapshot is self-consistent: the survivor sidecar is cut to exactly the
     count recorded in the split state it ships with, and a sidecar shorter than
     that count is refused (never ship state that has lost survivors).
-  * Push never overwrites a remote copy that is further along.
+  * Push never overwrites a remote copy that is further along: it adds this node's answers to that copy's
+    metadata and leaves the tarball, its hash and its progress as they are.
   * Pull never replaces a local copy that is as far along or further, checks the
     tarball's sha256 and member names, and archives (never deletes) the local
     copy it supersedes, via q_search._archive_split.
@@ -28,6 +29,7 @@ Safety rules:
   * A solution or an unresolved direct test (docs/ASTRA_WALK_FAST.md) is never lost with a copy: the
     metadata lists such survivors, a push carries over the ones already listed there, and a pull adds them
     to the node's kept evidence (q_search.keep_evidence) even when it does not take the checkpoint.
+    With no checkpoint to send, a push still sends them: metadata without a sha256 has no tarball.
   * Metadata that cannot be read is not missing metadata: push and pull raise, and nothing is replaced.
 """
 import hashlib, io, json, os, shutil, socket, sys, tarfile, time
@@ -130,6 +132,23 @@ class CheckpointSync:
         return a[:-1] == b[:-1]
 
     # ---- snapshot / push --------------------------------------------------
+    def _metadata(self, key, st):
+        """The metadata for the split state st, without the tarball's hash and size."""
+        enum_version, trace_k, mode = self._compat_of(key, st)[:3]
+        # The local split state records neither the research switches nor the walk; it was
+        # made with this node's own (a test run refuses to resume with others, and each
+        # survivor row names its walk).
+        research, walk, kept = self._research(), self._walk(), self._saved_evidence(key)
+        return {'task': task_name(key), 'host': self.host, 'ts': int(time.time()),
+                'complete': bool(st.get('complete')),
+                'nodes_total': int(st.get('nodes_total', 0) or 0),
+                'subtasks_done': int(st.get('subtasks_done', 0) or 0),
+                'queue_len': len(st.get('queue', []) or []),
+                'surv_count': int(st.get('surv_count', len(st.get('survivors', []) or []))),
+                'enum_version': enum_version, 'trace_k': trace_k, 'mode': mode,
+                **({'research': research} if research else {}),
+                **({'walk': walk} if walk else {}), **({'kept': kept} if kept else {})}
+
     def snapshot(self, key):
         """(tar.gz bytes, meta) for the local checkpoint, or None if there is
         none or it is inconsistent. Call from the thread that writes the split
@@ -179,41 +198,44 @@ class CheckpointSync:
                     except OSError:
                         continue   # removed by a concurrent finish
         blob = buf.getvalue()
-        enum_version, trace_k, mode = self._compat_of(key, st)[:3]
-        # The local split state records neither the research switches nor the walk; it was
-        # made with this node's own (a test run refuses to resume with others, and each
-        # survivor row names its walk).
-        research, walk, kept = self._research(), self._walk(), self._saved_evidence(key)
-        meta = {'task': task_name(key), 'host': self.host, 'ts': int(time.time()),
-                'complete': bool(st.get('complete')),
-                'nodes_total': int(st.get('nodes_total', 0) or 0),
-                'subtasks_done': int(st.get('subtasks_done', 0) or 0),
-                'queue_len': len(st.get('queue', []) or []),
-                'surv_count': int(st.get('surv_count', legacy)),
-                'enum_version': enum_version, 'trace_k': trace_k, 'mode': mode,
-                **({'research': research} if research else {}),
-                **({'walk': walk} if walk else {}), **({'kept': kept} if kept else {}),
-                'sha256': hashlib.sha256(blob).hexdigest(), 'bytes': len(blob)}
-        return blob, meta
+        return blob, dict(self._metadata(key, st), sha256=hashlib.sha256(blob).hexdigest(), bytes=len(blob))
 
     def push(self, key, snap=None):
-        """Upload the local checkpoint. Returns 'pushed', 'nothing',
-        'remote_ahead' (a further copy is already there) or 'failed'.
+        """Upload the local checkpoint, and with it the solutions and unresolved tests saved here. Returns
+          'pushed'        both are there now
+          'remote_ahead'  a further copy was there: it stays, with this node's answers in its metadata
+          'answers_only'  there is no usable local checkpoint: only the answers were sent
+          'nothing'       no checkpoint and no such answer here
+          'failed'        something was not sent.
         Raises, with nothing written, if the metadata there cannot be read."""
         snap = snap or self.snapshot(key)
-        if not snap:
-            return 'nothing'
-        blob, meta = snap
+        if snap:
+            blob, meta = snap
+        else:
+            compat = dict(zip(('enum_version', 'trace_k', 'mode'), self._expected_compat(key)))
+            blob, meta = None, self._metadata(key, compat)
+            if not meta.get('kept'):
+                return 'nothing'
         rm = self.remote_meta(key)
-        if rm:
+        if rm and self._same_but_walk(self._compat_of(key, rm), self._compat_of(key, meta)):
+            theirs = rm.get('kept') or []
+            self._keep(key, theirs)
+            best = evidence.by_q(theirs + (meta.get('kept') or []))
+            kept = [s for _, s in best.values()]
             # A further copy made with another walk is not resumed here, but it is not overwritten either.
-            same = self._same_but_walk(self._compat_of(key, rm), self._compat_of(key, meta))
-            if same and progress(rm) > progress(meta):
-                return 'remote_ahead'
-            if same and rm.get('kept'):
-                self._keep(key, rm['kept'])
-                rows = evidence.by_q((meta.get('kept') or []) + rm['kept'])
-                meta = dict(meta, kept=[s for _, s in rows.values()])
+            if blob is None or progress(rm) > progress(meta):
+                old = evidence.by_q(theirs)
+                if any(q not in old or old[q][0] != d for q, (d, _) in best.items()) and not self.q.put_blob(
+                        self._meta_name(key), json.dumps(dict(rm, kept=kept)).encode(), 'application/json'):
+                    return 'failed'
+                return 'answers_only' if blob is None else 'remote_ahead'
+            if kept:
+                meta = dict(meta, kept=kept)
+        elif rm and blob is None:
+            return 'failed'         # the copy there is of another search: nothing to add the answers to
+        if blob is None:
+            ok = self.q.put_blob(self._meta_name(key), json.dumps(meta).encode(), 'application/json')
+            return 'answers_only' if ok else 'failed'
         # Tarball first, metadata second: a reader that sees new metadata finds
         # the matching tarball; one that races sees a sha mismatch and skips.
         if not self.q.put_blob(self._tar_name(key), blob, 'application/gzip'):
@@ -236,12 +258,14 @@ class CheckpointSync:
     def pull_if_further(self, key):
         """Replace the local checkpoint with the remote one iff the remote is
         compatible and strictly further along. Returns 'pulled', 'no_remote',
-        'kept_local', 'incompatible' or 'bad_blob'. Raises like import_evidence."""
+        'answers_only', 'kept_local', 'incompatible' or 'bad_blob'. Raises like import_evidence."""
         rm = self.import_evidence(key)
         if not rm:
             return 'no_remote'
         if self._compat_of(key, rm) != self._expected_compat(key):
             return 'incompatible'
+        if not rm.get('sha256'):
+            return 'answers_only'
         local = self.local_state(key)
         if local is not None and progress(local) >= progress(rm):
             return 'kept_local'

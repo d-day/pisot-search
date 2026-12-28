@@ -213,6 +213,7 @@ These apply to every node that takes this code, whichever walk it runs.
   It does not start if an archived cell lacks its summary file, or a summary its cell, and it stops if a file or folder cannot be read.
 - **Fields that count:** a ledger survivor is ruled out only by its own `lll_status`, a recheck only by its own `status`.\
   If a record has both and they differ, the stronger answer counts, and it is never `EMPTY`.\
+  A field that is there with the value `null` differs from `EMPTY`; only an absent field is ignored.\
   `checks/check_survivors.py` reports such a ledger survivor.
 - **Spelling of a recheck:** `cluster/certify_rows.py` stops on a recheck whose `t`, `delta`, `L` or `Q` is not a whole number, such as `"09"`.
 - **Archived cells:** the summary file beside each one marks its unresolved decisions, so rechecks and the live view keep them.\
@@ -291,7 +292,8 @@ The last ones are open, so results of fast runs still count for nothing.
    ASTRA's final review then asked for three fixes: saved answers of a piece that splits after a restart, evidence without a split file, and reuse of an `EMPTY` that does not count.\
    ASTRA confirmed those three at `bc0b980` and asked for two more: saved files that cannot be read, and archived cells without their summary.\
    Its review of `6128944` then asked for six: three about answers another node saved, one about reading the archive, two about the row certifier.\
-   They are made, and no reviewer has read them yet.
+   ASTRA confirmed those six at `d9a3639` and asked for one more: answers saved by a node that is behind the copy in the bucket.\
+   That is made, with the hand-over gaps listed under "Handing a cell over", and no reviewer has read it yet.
 4. **Open:** the project owner approves under `PROOF-PATH`.
 5. **Open each time the walk is switched:** the rule "One walk per queue" below.
 6. **Open for each new size:** the gate under "First cells at a new size".
@@ -304,13 +306,26 @@ It is a rule for people; no code enforces it.
 
 Without it an unresolved decision, or a `FOUND`, can be missed:
 
-1. A node with the reference walk uploads a checkpoint of a cell and stops.
-2. A node with the fast walk takes the cell, starts it afresh and records an unresolved decision.
-3. While it is behind the first copy, `cluster/ckpt_sync.py` answers `remote_ahead` before it merges the kept rows, so they stay on that node.\
-   If the cell is finished elsewhere, the node drops it without sending them.
-4. A node with the reference walk resumes the first copy and stores `EMPTY`.
+- **Older code:** a node without this setting ignores `walk` and `kept` in the metadata.\
+  It would resume a fast copy, drop the kept rows and store `EMPTY`.
+- **Lost work:** a node does not resume a copy made with the other walk, so the cell starts afresh.\
+  Its saved answers are handed over in both directions.
 
-A node on older code is no better: it ignores `walk` and `kept` in the metadata, so it would resume a fast copy and drop the kept rows.
+### Handing a cell over
+
+A cell can pass from node to node before it is finished.\
+Whoever takes it next must see every `FOUND` and unresolved row saved for it.
+
+- **What is sent:** `cluster/ckpt_sync.py` lists those rows in the checkpoint's metadata.\
+  If the copy in the bucket is further along, it keeps its tarball, hash and progress, and only gets the missing rows.\
+  If the local checkpoint cannot be sent, the rows go alone.
+- **When:** every `PISOT_CKPT_SYNC_SEC` seconds and before a claim is given back.\
+  Cells set aside after errors, or dropped because a certificate now covers them, are included.
+- **Not covered, no last upload:** a killed node, a lost connection or claim, a failed upload, or a saved file that cannot be read.\
+  Rows saved since the last upload that worked stay on that node.\
+  Compare its `kept_*.jsonl` and checkpoints by hand before the cell counts.
+- **Not covered, switched off:** with `PISOT_CKPT_SYNC=0` nothing is handed over, so use it only for isolated runs.
+- **Not covered, piece queue:** it carries no separate evidence between nodes, and is for test runs only.
 
 ## First cells at a new size
 

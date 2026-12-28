@@ -907,7 +907,7 @@ class RowCertifier(Files):
 
     def test_a_recheck_status_on_a_ledger_survivor_certifies_nothing(self):
         for s in ({'Q': list(Q_CAND), 'status': 'EMPTY'}, dict(OPEN, status='EMPTY'), dict(EMPTY, status='BUDGET_EXCEEDED'),
-                  dict(EMPTY, status='FOUND')):
+                  dict(EMPTY, status='FOUND'), dict(EMPTY, status=None)):
             yes, no = certify_rows.certify(self.rows(12, KEY, s), {}, [12])
             self.assertEqual((yes, no[0]['undecided'] + no[0]['found']), ([], 1), s)
         yes, _ = certify_rows.certify(self.rows(12, KEY, EMPTY), {}, [12])
@@ -916,7 +916,8 @@ class RowCertifier(Files):
     def test_a_ledger_status_on_a_recheck_hides_no_solution(self):
         found = dict(recheck(FOUND), lll_status='EMPTY')
         del found['pisot_solutions']
-        for r, n in ((found, 'found'), (dict(recheck(OPEN), lll_status='EMPTY'), 'undecided')):
+        for r, n in ((found, 'found'), (dict(recheck(OPEN), lll_status='EMPTY'), 'undecided'),
+                     (dict(recheck(EMPTY), lll_status=None), 'undecided'), (dict(recheck(EMPTY), lll_status='EMPTY', status=None), 'undecided')):
             yes, no = certify_rows.certify(self.rows(12, KEY, OPEN), certify_rows.load_recert([r]), [12])
             self.assertEqual((yes, no[0][n]), ([], 1))
 
@@ -936,7 +937,7 @@ class RowCertifier(Files):
             certify_rows.certify(ledger + [dict(ledger[0], t='09')], {}, [9])
 
     def test_the_guard_reports_a_recheck_status_in_the_ledger(self):
-        for s in ({'Q': list(Q_CAND), 'status': 'EMPTY'}, dict(EMPTY, status='FOUND')):
+        for s in ({'Q': list(Q_CAND), 'status': 'EMPTY'}, dict(EMPTY, status='FOUND'), dict(EMPTY, status=None)):
             self.assertTrue(any('recheck field' in p for p in check_survivors.check_row(row(s))[0]))
 
 
@@ -1003,30 +1004,84 @@ class Claims(Files):
                 state.update(queue=[], complete=True)
             q_search._save_split(state)
 
-    def run_worker(self, strong, cache=False, fail=None, kept_error=0):
-        """(exit code, the stored survivors or None, output)."""
-        import importlib.util
-        import s3_queue
-        import stage1
+    def first_owner(self, s, nodes=1):
+        """A node saves one survivor of the cell, unfinished, and sends it. The next node's empty disk is then in place."""
         self.bucket.objs.clear()
         self.bucket.fail = lambda key, body: body
         q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
-        self.state(1, dict(strong, Q=ROWS[0]), False)
+        self.state(nodes, dict(s, Q=ROWS[0]), False)
         self.assertEqual(self.sync.push(self.B0), 'pushed')
-        q_search.CKPT_DIR = ckpt = tempfile.mkdtemp(dir=self.d)
+        q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
+
+    def cache(self, *lines):
+        with open(q_search._qcache_path(10, 4, q_search.ceiling(*self.B0, trace_k=2), mode='A1B0', trace_k=2), 'w') as f:
+            f.writelines(' '.join(map(str, q)) + '\n' for q in lines)
+
+    def paused_check(self, strong):
+        """This node filters the finished A1 twin's two cached lines, saves an answer for the first and stops there."""
+        self.cache(*ROWS[:2])
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(q_search, '_filter_from', self.one_line([strong])):
+            self.assertEqual(q_search.process_one_subtask(*self.B0)[0], 'paused')
+
+    @staticmethod
+    def one_line(*found):
+        """A _filter_from that is stopped after one line each time; its n-th call finds found[n]."""
+        found = list(found)
+
+        def step(*a, start, after_line, **kw):
+            new, stats = [dict(s, Q=ROWS[0]) for s in found.pop(0)], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 1}
+            after_line(start + 1, new, stats)
+            return new, stats, start + 1
+        return step
+
+    def sent(self):
+        """The decisions listed in the metadata in the store."""
+        return [evidence.decision(s) for s in json.loads(self.bucket.objs[self.META]).get('kept', [])]
+
+    def run_worker(self, strong, cache=False, fail=None, kept_error=0, between=None):
+        """(exit code, the stored survivors or None, output). between: what the owner after the first one does; the
+        first one then saves EMPTY at 900 nodes."""
+        if between:
+            self.first_owner(EMPTY, 900)
+            with contextlib.redirect_stdout(io.StringIO()):
+                between()
+        else:
+            self.first_owner(strong)
+        q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
         self.state(2, surv('EMPTY', q=ROWS[0]), True)
         self.before = dict(self.bucket.objs)
         self.bucket.fail = fail or self.bucket.fail
         self.bucket.reads.clear()
         if cache:
-            with open(q_search._qcache_path(10, 4, q_search.ceiling(*self.B0, trace_k=2), mode='A1B0', trace_k=2), 'w'):
-                pass
+            self.cache()
+        code, out = self.work(kept_error)
+        done = self.bucket.objs.get('q/done/B_10_d0_L4.json')
+        results = os.path.join(q_search.CKPT_DIR, 'r.jsonl')
+        if os.path.exists(results):
+            with open(results) as f:
+                self.assertEqual([json.loads(x) for x in f], [json.loads(done)] if done else [])
+        return code, [evidence.decision(s) for s in json.loads(done)['survivors']] if done else None, out
+
+    def work(self, kept_error=0, args=(), **env):
+        """(exit code, output) of the real worker on this node's disk, with B0 its only cell."""
+        import importlib.util
+        import multiprocessing
+        import reconcile
+        import s3_queue
+        import stage1
+        ckpt = q_search.CKPT_DIR
+        before = multiprocessing.get_start_method(allow_none=True)
+        multiprocessing.set_start_method('fork', force=True)        # its child process has what the test replaced
+        self.addCleanup(multiprocessing.set_start_method, before, force=True)
         spec = importlib.util.spec_from_file_location('worker_claims', os.path.join(PIPE, 'worker.py'))
         worker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(worker)
+        sys.modules[spec.name] = worker
+        self.addCleanup(sys.modules.pop, spec.name, None)
         worker.PULL_RETRY_SEC = (0, 0)
         skip = [[c, 10, d, L] for c in 'AB' for d in (0, 1) for L in range(2, 61) if (c, 10, d, L) != self.B0]
         excl = self.file('exclusions.json', [{'version': 1, 'trace_k': 2, 'exclude': skip}])
+        self.cap = lambda: self.file('exclusions.json', [{'version': 2, 'trace_k': 2, 'exclude': skip + [list(self.B0)]}])
         results = os.path.join(ckpt, 'r.jsonl')
         real, left, kept = open, [kept_error], q_search._kept_path(*self.B0)
 
@@ -1036,21 +1091,18 @@ class Claims(Files):
                 raise OSError(errno.EIO, 'Input/output error', p)
             return real(p, *a, **k)
         out, code = io.StringIO(), 0
-        env = dict(PISOT_EXCLUSIONS=excl, PISOT_RECERTIFY='0', PISOT_SHADOW_LEDGER='0', PISOT_HELD_WAIT_SEC='0.1')
+        env = dict(PISOT_EXCLUSIONS=excl, PISOT_RECERTIFY='0', PISOT_SHADOW_LEDGER='0', PISOT_HELD_WAIT_SEC='0.1', **env)
         argv = ['worker.py', '--t-min', '10', '--t-max', '10', '--caps-mode', 'certified', '--workers', '1',
-                '--results-file', results, '--s3-queue', 's3://b/q']
+                '--results-file', results, '--s3-queue', 's3://b/q', *args]
         with mock.patch.object(sys, 'argv', argv), mock.patch.dict(os.environ, env), \
-                mock.patch.object(s3_queue, 'S3WorkQueue', self.queue), mock.patch.object(q_search, 'open', flaky, create=True), \
+                mock.patch.object(s3_queue, 'S3WorkQueue', self.queue), \
+                mock.patch.object(reconcile.Poll.__init__, '__defaults__', (0,)), mock.patch.object(q_search, 'open', flaky, create=True), \
                 mock.patch.object(stage1, 'PROGRESS', os.path.join(ckpt, 'progress.txt')), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
                 worker.main()
             except SystemExit as e:
                 code = e.code
-        done = self.bucket.objs.get('q/done/B_10_d0_L4.json')
-        if os.path.exists(results):
-            with open(results) as f:
-                self.assertEqual([json.loads(x) for x in f], [json.loads(done)] if done else [])
-        return code, [evidence.decision(s) for s in json.loads(done)['survivors']] if done else None, out.getvalue()
+        return code, out.getvalue()
 
     def test_the_answer_of_the_last_owner_is_taken_over(self):
         for strong, want in ((FOUND, 'FOUND'), (HELD, 'UNRESOLVED')):
@@ -1078,6 +1130,83 @@ class Claims(Files):
                     self.assertIn('the answers saved by its last owner cannot be read', out)
                     self.assertNotIn('3 ', out.split('QUARANTINED', 1)[1].split('\n')[0])
                     self.assertEqual({k: self.bucket.objs[k] for k in self.before}, self.before)
+
+    def unchanged_but_for_the_answers(self, before):
+        tar = self.META.replace('.json', '.tar.gz')
+        self.assertEqual(self.bucket.objs[tar], before[tar])
+        old, new = (json.loads(o[self.META]) for o in (before, self.bucket.objs))
+        new.pop('kept')
+        self.assertEqual(new, old)
+
+    def test_an_owner_behind_the_copy_hands_its_answer_to_the_next_one(self):
+        """The sixth review: A saves EMPTY at 900 nodes, B saves a stronger answer with less progress, C finishes."""
+        def interrupted_cache_check():
+            self.sync.import_evidence(self.B0)
+            self.paused_check(strong)
+
+        def fresh_start_after_a_bad_body():
+            body = self.bucket.objs[self.META.replace('.json', '.tar.gz')]
+            self.bucket.fail = lambda key, b: b[:-9] if b == body else b
+            self.assertEqual(self.sync.pull_if_further(self.B0), 'bad_blob')
+            self.bucket.fail = lambda key, b: b
+            self.state(10, dict(strong, Q=ROWS[0]), False)
+
+        def b(save):
+            before = dict(self.bucket.objs)
+            save()
+            for _ in range(2):
+                self.assertEqual(self.sync.push(self.B0), 'remote_ahead')
+                self.unchanged_but_for_the_answers(before)
+        for engine, strong, want in (('', FOUND, 'FOUND'), ('fast', HELD, 'UNRESOLVED')):
+            self.select(engine)
+            for save in (interrupted_cache_check, fresh_start_after_a_bad_body):
+                for cache in (False, True):
+                    with self.subTest(want, save=save.__name__, cache=cache):
+                        code, got, out = self.run_worker(strong, cache=cache, between=lambda: b(save))
+                        self.assertEqual((code, got), (0, [want]), out)
+
+    def test_a_cell_set_aside_or_dropped_sends_its_answers(self):
+        """Its lease is given back, so another node may claim it."""
+        def fails(*a, **kw):
+            raise ValueError('made to fail')
+
+        def capped(key, body):
+            if key == self.META:
+                self.cap()
+            return body
+        for strong, want in ((FOUND, 'FOUND'), (HELD, 'UNRESOLVED')):
+            for how in ('set aside', 'dropped'):
+                with self.subTest(want, how=how):
+                    self.first_owner(EMPTY, 900)
+                    before = dict(self.bucket.objs)
+                    self.paused_check(strong)
+                    self.bucket.fail = capped if how == 'dropped' else self.bucket.fail
+                    with mock.patch.object(q_search, 'process_one_subtask', fails):
+                        code, out = self.work()
+                    self.assertEqual(code, 79 if how == 'set aside' else 0, out)
+                    self.assertIn('3 errors in a row' if how == 'set aside' else "'capped'", out)
+                    self.assertNotIn('q/done/B_10_d0_L4.json', self.bucket.objs)
+                    self.assertEqual(self.sent(), [want], out)
+                    self.unchanged_but_for_the_answers(before)
+
+    def test_an_older_upload_still_running_does_not_undo_the_last_one(self):
+        import threading
+        import time
+        real, late = self.bucket.put_object, []
+
+        def slow(Key, **kw):
+            if Key == self.META and threading.current_thread() is not threading.main_thread() and not late:
+                late.append(Key)
+                time.sleep(3)
+            return real(Key=Key, **kw)
+
+        q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
+        self.cache(*ROWS[:3])
+        with mock.patch.object(self.bucket, 'put_object', slow), \
+                mock.patch.object(q_search, '_filter_from', self.one_line([], [FOUND])):
+            code, out = self.work(args=('--max-subtasks', '2'), PISOT_CKPT_SYNC_SEC='0')
+        self.assertEqual((code, len(late)), (0, 1), out)
+        self.assertEqual(self.sent(), ['FOUND'], out)
 
 
 class PortableCheckpoints(Files):
@@ -1137,6 +1266,74 @@ class PortableCheckpoints(Files):
         self.assertEqual(sync.pull_if_further(CELL), 'pulled')
         self.assertEqual(self.result(), ['astra_unresolved'])
 
+    def test_a_push_behind_a_further_copy_adds_its_answers_and_nothing_else(self):
+        for engine, strong in (('', dict(FOUND, Q=ROWS[0])), ('fast', self.held)):
+            with self.subTest(engine):
+                self.blobs.clear()
+                sync = self.node('a' + engine, engine)
+                self.write(900, self.empty)
+                self.assertEqual(sync.push(CELL), 'pushed')
+                before = dict(self.blobs)
+                meta = 'ckpt/' + sync._meta_name(CELL).split('/')[-1]
+                sync = self.node('b' + engine, engine)
+                self.write(10, self.empty)
+                self.assertEqual((sync.push(CELL), self.blobs), ('remote_ahead', before))   # nothing to add
+                self.write(10, strong)
+                real, sync.q.put_blob = sync.q.put_blob, lambda *a: False
+                self.assertEqual((sync.push(CELL), self.blobs), ('failed', before))
+                sync.q.put_blob = real
+                self.assertEqual(sync.push(CELL), 'remote_ahead')
+                got = json.loads(self.blobs[meta])
+                self.assertEqual([evidence.decision(s) for s in got.pop('kept')], [evidence.decision(strong)])
+                self.assertEqual(got, json.loads(before[meta]))
+                self.assertEqual({**self.blobs, meta: 0}, {**before, meta: 0})
+                once = self.blobs[meta]
+                self.assertEqual((sync.push(CELL), self.blobs[meta]), ('remote_ahead', once))
+                sync = self.node('c' + engine, engine)
+                self.assertEqual(sync.pull_if_further(CELL), 'pulled')
+                self.assertEqual(q_search.load_or_init_split(*CELL)['nodes_total'], 900)
+                self.assertEqual(self.result(), [strong['lll_method']])
+
+    def test_answers_are_sent_when_there_is_no_checkpoint_to_send(self):
+        """The saved split is gone or shorter than its count, so the checkpoint itself is never sent."""
+        for further in (True, False):
+            with self.subTest(further=further):
+                self.blobs.clear()
+                if further:
+                    sync = self.node('a1')
+                    self.write(5, self.empty)
+                    self.assertEqual(sync.push(CELL), 'pushed')
+                before = dict(self.blobs)
+                sync = self.node(f'b{further}')
+                self.assertEqual((sync.push(CELL), self.blobs), ('nothing', before))
+                self.write(9, self.held, self.empty)
+                p = q_search._surv_path(*CELL)
+                with open(p) as f:
+                    first = f.readline()
+                with open(p, 'w') as f:
+                    f.write(first)
+                self.assertIsNone(sync.snapshot(CELL))
+                self.assertEqual(sync.push(CELL), 'answers_only')
+                self.assertEqual({k: v for k, v in self.blobs.items() if k.endswith('.gz')},
+                                 {k: v for k, v in before.items() if k.endswith('.gz')})
+                sync = self.node(f'c{further}')
+                self.assertEqual(sync.pull_if_further(CELL), 'pulled' if further else 'answers_only')
+                self.write(1, self.empty)
+                self.assertEqual(set(self.result()), {'astra_unresolved'})
+                self.write(9)
+                self.assertEqual(sync.push(CELL), 'pushed')
+                self.assertEqual(len(sync.remote_meta(CELL)['kept']), 1)
+
+    def test_a_copy_of_another_trace_is_not_given_these_answers(self):
+        sync = self.node('a')
+        self.write(5, self.empty)
+        self.assertEqual(sync.push(CELL), 'pushed')
+        before = dict(self.blobs)
+        sync = self.node('b')
+        sync.trace_k = 1
+        q_search.keep_evidence(*CELL, [self.held])
+        self.assertEqual((sync.push(CELL), self.blobs), ('failed', before))
+
     def test_evidence_of_another_trace_is_not_taken(self):
         """Both traces of a cell have the same name in the store."""
         sync = self.node('a')
@@ -1181,6 +1378,9 @@ class TheRule(unittest.TestCase):
                                    (dict(q, status='FOUND', lll_status='EMPTY'), 'FOUND', 'FOUND'),
                                    (dict(q, status='EMPTY', lll_status='FOUND'), 'FOUND', 'FOUND'),
                                    (dict(q, status='EMPTY', lll_status='BUDGET_EXCEEDED'), 'OPEN', 'OPEN'),
+                                   (dict(q, status=None, lll_status='EMPTY'), 'OPEN', 'OPEN'),
+                                   (dict(q, status='EMPTY', lll_status=None), 'OPEN', 'OPEN'),
+                                   (dict(q, status='EMPTY', lll_status='EMPTY'), 'EMPTY', 'EMPTY'),
                                    (dict(q, status='EMPTY', lll_status='EMPTY', method='astra_unresolved'), 'UNRESOLVED', 'UNRESOLVED')):
             self.assertEqual((evidence.decision(rec), evidence.decision(rec, recheck=True)), (ledger, again), rec)
 

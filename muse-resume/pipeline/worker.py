@@ -1198,9 +1198,12 @@ def main():
         states.pop(key, None)
         in_flight_specs.pop(key, None)
         if s3q and s3q.owns(label(key)):
-            io.submit(_release, label(key))
+            io.submit(_release, key, reason != 'lease_lost')
 
-    def _release(name):
+    def _release(key, send_answers):
+        name = label(key)
+        if send_answers and ckpt_sync is not None:
+            _ckpt_upload(key, None)     # its checkpoint is set aside; a solution or hold in it is not
         try:
             s3q.release(name)
         except Exception as exc:
@@ -1289,6 +1292,7 @@ def main():
             time.sleep(min(1.0, max(0.0, end - time.time())))
 
     last_push = {}   # key -> wall time of the last checkpoint upload attempt
+    uploads = []     # those handed to the io pool and not known to be finished
 
     def _ckpt_pull(key, body=True):
         """Before (re)starting a claimed cell, take over the answers saved by its last owner, and with
@@ -1318,21 +1322,32 @@ def main():
             r = ckpt_sync.push(key, snap)
         except Exception as exc:
             r = f'error {exc!r}'[:200]
+        if r == 'nothing':
+            return
+        size = {k: snap[1][k] for k in ('nodes_total', 'bytes')} if snap else {}
         if r != 'pushed':
             print('checkpoint push', label(key), r, flush=True)
-        shadow.emit('checkpoint_push', **_task_fields(key), result=r,
-                    nodes_total=snap[1]['nodes_total'], bytes=snap[1]['bytes'])
+        shadow.emit('checkpoint_push', **_task_fields(key), result=r, **size)
 
     def _ckpt_push_due(force=False):
         """Upload checkpoints of the cells this node holds leases on, every
         PISOT_CKPT_SYNC_SEC (default 600 s), and synchronously when forced
         (before leases are released). Snapshots are taken on this thread,
-        the only writer of split files; uploads go to the io pool."""
+        the only writer of split files; uploads go to the io pool. When forced,
+        cells set aside or being dropped are sent too: whoever claims one next
+        must see a solution or hold this node saved for it."""
         if ckpt_sync is None:
             return
         now = time.time()
-        for key in list(active):
-            if key in draining or key in quarantined or not s3q.owns(label(key)):
+        keys = list(active)
+        if force:
+            # An older upload still running could put its metadata over the last one.
+            for f in uploads:
+                f.cancel()
+            concurrent.futures.wait(uploads, timeout=60)
+            keys = list(dict.fromkeys([*active, *sorted(quarantined), *draining]))
+        for key in keys:
+            if not s3q.owns(label(key)):
                 continue
             if not force and now - last_push.get(key, 0) < ckpt_sync_sec:
                 continue
@@ -1342,12 +1357,10 @@ def main():
             except Exception as exc:
                 print('checkpoint snapshot failed', label(key), repr(exc), flush=True)
                 continue
-            if snap is None:
-                continue
-            if force:
+            if force or snap is None:
                 _ckpt_upload(key, snap)
             else:
-                io.submit(_ckpt_upload, key, snap)
+                uploads[:] = [f for f in uploads if not f.done()] + [io.submit(_ckpt_upload, key, snap)]
 
     def _b0_waits(k):
         """A1/B0 dedupe.  B-delta0 shares its Q enumeration with A-delta1 at

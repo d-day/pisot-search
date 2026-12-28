@@ -254,7 +254,7 @@ SHADOW_EVENTS = {
     'task_quarantined': (('fault',), 'cell set aside'),
     'checkpoint_pull_error': (('fault',), 'checkpoint download raised'),
     'archive_error': (('fault',), 'a stale checkpoint could not be read at startup'),
-    'checkpoint_push': (('fault',), 'only result failed/error; pushed, nothing, '
+    'checkpoint_push': (('fault',), 'only result failed/error; pushed, answers_only, '
                                     'remote_ahead are routine'),
     'checkpoint_pull': (('fault',), 'only result bad_blob; pulled, kept_local, '
                                     'incompatible are routine'),
@@ -321,12 +321,12 @@ def normalize_shadow_action(rec):
     if event in ('task_quarantined', 'checkpoint_pull_error', 'archive_error'):
         return 'fault'
     if event == 'checkpoint_push':
-        # ckpt_sync.push -> pushed|nothing|remote_ahead|failed; the worker
+        # ckpt_sync.push -> pushed|answers_only|remote_ahead|failed; the worker
         # reports an exception as 'error ...'. Only failures are unusual.
         res = str(rec.get('result') or '')
         return 'fault' if res == 'failed' or res.startswith('error') else None
     if event == 'checkpoint_pull':
-        # pulled|kept_local|incompatible are routine; a corrupt blob is not.
+        # pulled|answers_only|kept_local|incompatible are routine; a corrupt blob is not.
         return 'fault' if rec.get('result') == 'bad_blob' else None
     if event == 'subtask_attempt':
         if rec.get('kind') == 'qcache':
