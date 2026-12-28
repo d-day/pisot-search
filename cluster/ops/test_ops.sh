@@ -591,11 +591,22 @@ check "set_env reminds you of the cluster file"     grep -q 'clusters/t-aws.env'
 reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
 check "already set: nothing is drained or restarted" bash -c "grep -q 'already 35' <<<'$out' && ! grep -q -e USR1 -e 'systemctl start' '$LOG'"
 echo 0 > "$T/env_value"
-for bad in PISOT_HOLD=0 PISOT_JOBS=s3://x/y PISOT_JOBS_STAY_FOR_HELD_MIN=121 PISOT_JOBS_STAY_FOR_HELD_MIN=-1 \
-           PISOT_JOBS_STAY_FOR_HELD_MIN=soon PISOT_JOBS_STAY_FOR_HELD_MIN= PISOT_JOBS_STAY_FOR_HELD_MIN=99999; do
+for bad in PISOT_JOBS_STAY_FOR_HELD_MIN=121 PISOT_JOBS_STAY_FOR_HELD_MIN=-1 \
+           PISOT_JOBS_STAY_FOR_HELD_MIN=soon PISOT_JOBS_STAY_FOR_HELD_MIN= PISOT_JOBS_STAY_FOR_HELD_MIN=99999 \
+           PISOT_ASTRA_WALK=fastest PISOT_ASTRA_WALK= PISOT_ASTRA_WALK=Fast \
+           "PISOT_X=a b" "PISOT_X=a'b" 'PISOT_X=a`b' 'PISOT_X=a$b' 'PISOT_X=a"b' 'PISOT_X=a;b' 'PISOT_X=a|b' 'PISOT_X=a\b' 'PISOT_X=a&b'; do
   reset; out="$(ops set_env.sh t-aws "$bad" --yes)"
-  check "set_env refuses $bad"                      bash -c "grep -q 'error: PISOT' <<<'$out' && ! grep -q -e ssh -e 'describe-instances' '$LOG'"
+  check "set_env refuses $bad"                      grep -q 'error: PISOT' <<<"$out"
+  check "set_env reaches no machine for $bad"       bash -c "! grep -q -e ssh -e 'describe-instances' '$LOG'"
 done
+reset; out="$(ops set_env.sh t-aws 'PISOT_X$Y=1' --yes)"
+check "set_env refuses a name that is not capitals, digits, underscores" bash -c "! grep -q -e ssh -e 'describe-instances' '$LOG'"
+reset; out="$(ops set_env.sh t-aws PISOT_HOLD=0 --dry-run)"
+check "set_env now accepts any other well-formed setting" bash -c "grep -q 'dry-run' <<<'$out' && grep -q 'set PISOT_HOLD=0' <<<'$out'"
+reset; out="$(ops set_env.sh t-aws PISOT_ASTRA_WALK=fast --dry-run)"
+check "set_env accepts PISOT_ASTRA_WALK=fast (dry run)" bash -c "grep -q 'dry-run' <<<'$out' && grep -q 'set PISOT_ASTRA_WALK=fast' <<<'$out'"
+reset; out="$(ops set_env.sh t-aws PISOT_ASTRA_WALK=python --dry-run)"
+check "set_env accepts PISOT_ASTRA_WALK=python (dry run)" bash -c "grep -q 'set PISOT_ASTRA_WALK=python' <<<'$out'"
 reset; out="$(ops set_env.sh t-aws --yes)"
 check "set_env needs a setting"                     grep -q 'give one setting' <<<"$out"
 reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 PISOT_HOLD=0 --yes)"
