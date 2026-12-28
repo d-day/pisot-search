@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -27,6 +28,25 @@ def node(name, **kw):
          'report': dict(GOOD_REPORT), 'feed': {'cum_usd': 1.0}, 'budget': 8.0, 'hourly': 0.4}
     c.update(kw)
     return c
+
+
+def fleet_json(body):
+    """Point wake at a temporary docs/fleet.json: a dict or text, or None for no file at all."""
+    class Ctx:
+        def __enter__(self):
+            self.d = tempfile.TemporaryDirectory()
+            if body is not None:
+                os.makedirs(os.path.join(self.d.name, 'docs'))
+                with open(os.path.join(self.d.name, 'docs', 'fleet.json'), 'w', encoding='utf-8') as f:
+                    f.write(body if isinstance(body, str) else json.dumps(body))
+            self.p = mock.patch.object(wake, 'REPO', self.d.name)
+            self.p.start()
+            return self
+
+        def __exit__(self, *a):
+            self.p.stop()
+            self.d.cleanup()
+    return Ctx()
 
 
 def verdict(c, job=JOB):
@@ -105,6 +125,33 @@ class Judge(unittest.TestCase):
     def test_a_job_limit_does_not_raise_what_an_ordinary_node_is_judged_on(self):
         self.assertEqual(verdict(node('a', budget=8.0, feed={'cum_usd': 7.7}), dict(JOB, budget_usd=0.5)), 'skip')
         self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 29.0}), dict(JOB, budget_usd=0.5)), 'skip')
+
+    def test_the_pacing_cap_is_read_per_node_from_fleet_json(self):
+        with fleet_json({'nodes': [{'name': 'o', 'pacing_cap_usd': 10}, {'name': 'a', 'pacing_cap_usd': 50}]}):
+            self.assertEqual(wake.pacing_cap(node('o')), 10.0)
+            self.assertEqual(wake.pacing_cap(node('a')), 50.0)
+            self.assertEqual(wake.pacing_cap({'name': 'cluster-x', 'node': 'a'}), 50.0)      # found by node name
+            self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 9.5})), 'skip')    # 95% of this node's $10
+            self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 9.4})), 'start')
+            self.assertEqual(verdict(node('a', budget=90.0, feed={'cum_usd': 40.0})), 'start')  # its own $50, not o's $10
+            self.assertEqual(wake.node_cap(node('a', budget=8.0)), 8.0)                      # the hard cap still binds
+
+    def test_a_missing_or_broken_pacing_cap_falls_back_to_the_default_not_to_no_limit(self):
+        bad = [None, '{not json', '{}', {'nodes': []}, {'nodes': [{'name': 'o'}]}, {'nodes': [{'name': 'x', 'pacing_cap_usd': 5}]}]
+        bad += [{'nodes': [{'name': 'o', 'pacing_cap_usd': v}]} for v in (0, -5, True, '30', None)]
+        for body in bad:
+            with fleet_json(body):
+                self.assertEqual(wake.pacing_cap(node('o')), wake.PACING_CAP_DEFAULT, body)
+                self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 29.0})), 'skip', body)   # still paced
+        self.assertEqual(wake.pacing_cap(node('o'), '/no/such/file.json'), 30.0)
+        self.assertEqual(wake.PACING_CAP_DEFAULT, 30.0)
+
+    def test_the_real_fleet_file_gives_every_node_that_takes_jobs_a_cap(self):
+        with open(os.path.join(wake.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+            nodes = json.load(f)['nodes']
+        for n in nodes:
+            if n.get('takes_jobs') is not False and n['provider'] != 'local':
+                self.assertEqual(wake.pacing_cap({'node': n['name']}), float(n['pacing_cap_usd']), n['name'])
 
     def test_the_fleet_total_counts_what_is_left_under_the_cap_or_the_job_limit(self):
         oracle = [node(n, budget=90.0, feed={'cum_usd': 0.7}, hourly=h) for n, h in (('o1', 0.13), ('o2', 0.14))]
