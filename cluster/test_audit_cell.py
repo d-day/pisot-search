@@ -522,6 +522,19 @@ class AuditPasses(Base):
         self.assertTrue(rep.text(CELL).startswith('PASS'))
         self.assertIn("the local one from the cell's parts folder", rep.text(CELL))
 
+    def test_research_counters_do_not_change_the_verdict(self):
+        store, table, m, row, local_q = self.run_cell()
+        before = audit_cell.audit(store, KEY, row, local_q, local_source=self.source).text(CELL)
+        for pid, rec in self.outs(table).items():
+            if rec['kind'] != 'split':
+                rec['research_counters'] = {'cube_pair_mode': 2, 'cube_pair_cuts': 9, 'tail_nodes': 5}
+                self.put_json(table, self.okey(pid), rec)
+        row['research_counters'] = {'cube_pair_mode': 2, 'cube_pair_cuts': 1, 'pieces_counted': 1}
+        row['stderr'] += ' research: cube_pair_mode=2'
+        rep = audit_cell.audit(store, KEY, row, local_q, local_source=self.source)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+        self.assertEqual(rep.text(CELL), before)
+
     def test_no_progress_stop_commits_nothing_and_the_retry_passes(self):
         store, table, m, row, local_q = self.run_cell(no_progress_script())
         self.assertEqual(m.n['no_progress'], 1)

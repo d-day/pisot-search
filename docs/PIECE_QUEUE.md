@@ -123,6 +123,28 @@ To find what bounds a run:
 
 Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the `ERROR:` line).
 
+### Research counters
+
+`enum_q` counts how often its optional cuts (rules that skip parts of the search) fire, and these counts show whether a switch under test did anything.
+They are measurement only: they are in no piece id, identity or digest, and no result depends on them.
+
+They are kept only while a research switch (`ENUM_Q_CUBE_PAIR` or `ENUM_Q_TP_FAST`) is on; other runs' records and rows do not change.
+Each finished piece carries its counts in its record, and the cell's row in `results.jsonl` carries the sums as `research_counters`.
+The row's `stderr` text repeats them after `research:`.
+
+- `cube_pair_mode`: the `ENUM_Q_CUBE_PAIR` value the cut ran with (the largest over the pieces, not a sum).
+- `cube_pair_cuts`, `cube_pair_<n>`: cube-pair hits in all, and at depth `n`.
+- `ep_fast_accept`, `ep_fast_fallback`: endpoint projections set up by the short method, and those that needed the full one.
+- `tail_nodes`, `tail_prunes`, `ep_prunes`, `lat_prunes`, `lat_quad`: work and hits of the tail, endpoint and lattice cuts.
+- `leaf_cert_calls`, `leaf_cert_none`, `leaf_cert_overturned`: certified bounds asked for at the last level, those that gave no bound, and rejections the certified bound took back.
+- `pieces_counted`, `pieces_searched`: pieces that carried counts, and all searched pieces; if the first is smaller, the sums fall short.
+
+Three things to know when reading them:
+
+- **A missing name is not a zero.** `enum_q` leaves out `cube_pair_*` where the cut never applies (it needs a `B1` cell with `t` from `13` to `17` and `L` from `4` to `7`), and `ep_fast_*` when both are `0`.
+- **No counter shows `ENUM_Q_TP_FAST` at work.** Despite the name, `ep_fast_*` belongs to the endpoint cut and counts the same with that switch off; compare `tail_prunes`, `nodes_total` and time with a run without it.
+- **Some work is not counted.** A piece that timed out leaves no counts, and a `B0` cell filtered from the `A1` qcache has none because nothing was searched.
+
 ## Symmetric capacity & live pacing
 
 `pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated **`100`**, and hard system-wide maximum **`200`**.

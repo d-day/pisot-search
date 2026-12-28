@@ -1146,6 +1146,10 @@ def run_piece_queue(
                              'leaves': data['leaves'], 'splits': data['splits'],
                              'nodes_total': data['nodes_total']},
             }
+            counters = data.get('research_counters')
+            if counters:            # only in a run with a research switch on; measurement only
+                row['research_counters'] = counters
+                row['stderr'] += ' research: ' + ' '.join(f'{n}={v}' for n, v in counters.items())
             row['coverage'].update(
                 result_binding(row, ident=roots.get('identity'), qcache_sha256=qcache_sha))
             return ('ready', cell_str, k, row, asm_lease, qcache_gz, qtext, cov, data, try_sec, data_sec)
@@ -1874,6 +1878,7 @@ def run_piece_queue(
                         if piece_elapsed is None or isinstance(piece_elapsed, bool):
                             piece_elapsed = max(0.0, t_collect - sub_ts)
                         piece_stats = res.get('stats') if isinstance(res.get('stats'), dict) else None
+                        piece_counters = res.get('research_counters')
                         ls = cell_local_stats.setdefault(cell_str, {'nodes': 0, 'Q': 0, 'surv': 0})
                         ls['nodes'] += nodes
                         ls['Q'] += q_count
@@ -1897,12 +1902,14 @@ def run_piece_queue(
                             kwargs = dict(kind='partial', identity=ident, split_depth=split_depth,
                                           children=kids, q_bytes=q_bytes, surv_jsonl_bytes=surv_bytes,
                                           cursor=cursor, Q_count=q_count, survivors=len(surv),
-                                          nodes=nodes, elapsed=piece_elapsed, stats=piece_stats)
+                                          nodes=nodes, elapsed=piece_elapsed, stats=piece_stats,
+                                          research_counters=piece_counters)
                         else:
                             kwargs = dict(kind='done', identity=ident, split_depth=split_depth,
                                           children=(), q_bytes=q_bytes, surv_jsonl_bytes=surv_bytes,
                                           cursor=None, Q_count=q_count, survivors=len(surv),
-                                          nodes=nodes, elapsed=piece_elapsed, stats=piece_stats)
+                                          nodes=nodes, elapsed=piece_elapsed, stats=piece_stats,
+                                          research_counters=piece_counters)
                         entry = {'k': k, 'lease': lease, 'tries': 0, 'next_at': 0.0, 'kwargs': kwargs,
                                  'cleanup': (case, t, delta, L, lease.spec)}
                         if commit_ex is not None and not _drain_over():

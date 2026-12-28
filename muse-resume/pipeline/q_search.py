@@ -43,6 +43,35 @@ def research_settings(env=None):
     return ','.join(f'{k}={env[k].strip()}' for k in RESEARCH_ENV
                     if env.get(k, '').strip() not in ('', '0'))
 
+
+# Counters in enum_q's summary line that a research run wants kept. enum_q leaves some out
+# (cube_pair_* when the cut never applied, ep_fast_* when both are 0) and prints all but
+# cube_pair_* on ordinary runs too (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed
+# does not say whether a research switch was on.
+_RESEARCH_COUNTER_RE = re.compile(
+    r'(?<!\S)(cube_pair_(?:mode|cuts|\d+)|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
+    r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
+
+
+def parse_research_counters(stderr):
+    """{name: int} of every research counter printed in an enum_q stderr ({} when none)."""
+    return {k: int(v) for k, v in _RESEARCH_COUNTER_RE.findall(stderr or '')}
+
+
+def research_counter_fields(stderr, env=None):
+    """The optional counter fields of a finished piece's outcome (measurement only, like 'phases').
+
+    `cube_pair` {'mode', 'cuts'}: when enum_q printed them.
+    `research_counters` {name: int}: all counters, only while a research switch is on
+    (research_settings), so an ordinary run's outcome and row stay as they were."""
+    c = parse_research_counters(stderr)
+    out = {}
+    if 'cube_pair_mode' in c and 'cube_pair_cuts' in c:
+        out['cube_pair'] = {'mode': c['cube_pair_mode'], 'cuts': c['cube_pair_cuts']}
+    if c and research_settings(env):
+        out['research_counters'] = c
+    return out
+
 # Node budget for the inline Stage-1 check of each AM-GM survivor. Survivors
 # that exceed it are stored BUDGET_EXCEEDED (undecided) and settled later by
 # recertify.py. 2026-12-22 data (docs/SURVIVOR_BUDGETS.md): 50k left ~0.24% of
@@ -1388,13 +1417,8 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
         # piece stays queued and its next run continues from here.
         return {'status': 'paused', 'spec': spec, 'Q_count': len(lines),
                 'elapsed': time.time() - t0, 'phases': phases, **resumed}
-    # Research counters (measurement only, like 'phases'): present only when a
-    # research switch such as ENUM_Q_CUBE_PAIR was on in enum_q.
-    cp = re.search(r'cube_pair_mode=(\d+) cube_pair_cuts=(\d+)', stderr)
-    extra = ({'cube_pair': {'mode': int(cp.group(1)), 'cuts': int(cp.group(2))}}
-             if cp else {})
     return {
-        **extra,
+        **research_counter_fields(stderr),
         **resumed,
         'status': 'resumed' if resume_cursor else 'done',
         'resume_cursor': resume_cursor,
@@ -1449,12 +1473,9 @@ def run_enum_only(case, t, delta, L, spec, eff_timeout, trace_k=2):
              'resume_cursor': resume_cursor, 'stderr': stderr[-4000:]}))
         c2 = time.perf_counter()
     phases = {'enum_sec': c1 - c0, 'qparts_sec': c2 - c1, 't_end': time.time()}
-    cp = re.search(r'cube_pair_mode=(\d+) cube_pair_cuts=(\d+)', stderr)
-    extra = ({'cube_pair': {'mode': int(cp.group(1)), 'cuts': int(cp.group(2))}}
-             if cp else {})
     resumed = {'enum_reused': True} if saved is not None else {}
     return {
-        **extra,
+        **research_counter_fields(stderr),
         **resumed,
         'status': 'resumed' if resume_cursor else 'done',
         'resume_cursor': resume_cursor,
