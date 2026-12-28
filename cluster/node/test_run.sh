@@ -65,6 +65,18 @@ run_node() { # extra env assignments...
 
 fail() { echo "FAIL: $*" >&2; cat "$TMP/run.log" >&2; cat "$STUB_ARGS_LOG" >&2; exit 1; }
 
+# Helpers of section 5, used by sections 5 to 13 (so by parts 2 and 3).
+RUNS="$STUB_ARGS_LOG.runs"
+post_node() { rm -f "$RUNS"; run_node PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=0 PISOT_IDLE_GRACE_MIN=1 "$@"; }
+starts() { grep -c "^$1 " "$RUNS" 2>/dev/null || true; }
+fresh() { rm -rf "$TMP/data/post_passed" "$TMP/data/speculative/"post-*; }
+
+# The sections run in three parts so CI can put them in different jobs (each part takes a few
+# seconds of `sleep` in the grace and self-test cases): `bash test_run.sh 1` runs sections 1 to 3h,
+# `2` runs sections 4 to 6, `3` runs sections 7 to 13, and no argument (or `all`) runs all of them,
+# in this order, as before. Nothing is left out: a part is only a function wrapped around its sections.
+
+part1() {
 # 1. Default is proof: queue is passed, no isolation.
 run_node | grep -q 'exit=0' || fail "proof run did not exit 0"
 grep -q -- '--s3-queue' "$STUB_ARGS_LOG" || fail "proof run lost --s3-queue"
@@ -238,15 +250,14 @@ rm -f "$STUB_ARGS_LOG"
 run_node PISOT_TEST_FOREIGN='p1kit-runner@*.service' | grep -q 'exit=0' || fail "proof run with a watch setting did not exit 0"
 grep -q 'foreign_watch.py' "$STUB_ARGS_LOG" && fail "a proof run became a watch"
 
+}
+
+part2() {
 # 4. Unknown mode is refused.
 run_node PISOT_MODE=bogus | grep -q 'exit=2' || fail "unknown mode must exit 2"
 
 # 5. Power-on self-test: fast by default on proof nodes; once per boot and version, before the
 # work, as a private test run; a wrong answer or a crash means no work at all.
-RUNS="$STUB_ARGS_LOG.runs"
-post_node() { rm -f "$RUNS"; run_node PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=0 PISOT_IDLE_GRACE_MIN=1 "$@"; }
-starts() { grep -c "^$1 " "$RUNS" 2>/dev/null || true; }
-fresh() { rm -rf "$TMP/data/post_passed" "$TMP/data/speculative/"post-*; }
 post_node >/dev/null
 [ "$(starts speculative)" = 0 ] || fail "a self-test ran with PISOT_POST=off"
 post_node PISOT_POST= >/dev/null
@@ -292,6 +303,11 @@ fresh; run_node PISOT_POST=off STUB_UNAME=aarch64 PISOT_JOB_ID=p1 | grep -q 'exi
 grep -q -- '--s3-queue' "$STUB_ARGS_LOG" && fail "a refused proof job still started the worker"
 fresh; run_node PISOT_POST=off | grep -q 'exit=0' || fail "proof on x86_64 must still run"
 
+}
+
+part3() {
+# Section 6 makes this stub; part 3 may run alone, so it makes it again (the same line).
+printf '#!/bin/sh\necho "${STUB_UNAME:-x86_64}"\n' > "$TMP/bin/uname"; chmod +x "$TMP/bin/uname"
 # 7. Cost ledger: off unless PISOT_COST_LEDGER is set; when on, the sidecar starts and the
 #    activity file says what the machine is doing.
 fresh; run_node PISOT_POST=off | grep -q 'exit=0' || fail "ledger off: node did not finish"
@@ -515,4 +531,13 @@ run_node HOME="$TMP/home" PISOT_POST=off PISOT_UP_PUSH=1 PISOT_NTFY_TOPIC=$FAKE_
 [ "$(wc -l < "$STUB_ARGS_LOG.curl")" = 1 ] || fail "the up push was sent twice for one boot"
 grep -q 'phase=up_push sec=.* note=cached' "$TMP/run.log" || fail "a second start in one boot did not say cached"
 
-echo "test_run.sh: all passed"
+}
+
+case "${1:-all}" in
+  1) part1 ;;
+  2) part2 ;;
+  3) part3 ;;
+  all) part1; part2; part3 ;;
+  *) echo "usage: test_run.sh [1|2|3|all]" >&2; exit 2 ;;
+esac
+echo "test_run.sh ${1:-all}: all passed"
