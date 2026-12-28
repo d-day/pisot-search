@@ -1357,5 +1357,187 @@ class ProofBindingAndIdentity(unittest.TestCase):
         self.assertIsNone(res['pq'].get_cell_done(CELL))
 
 
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ProofGuardsAndBgAsm(unittest.TestCase):
+    """PR A: Fable 5.2 findings #1, #6, #7, #8."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def _stopped_once_plan(self):
+        pid0 = ps.pid_of(ROOTS[0])
+
+        class StopOnce(Plan):
+            stopped = False
+
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                if ps.pid_of(spec) == pid0 and not self.stopped:
+                    self.stopped = True
+                    res['status'] = 'resumed'
+                    res['resume_cursor'] = [3, 2, 1]
+                return res
+        return StopOnce()
+
+    def test_non_pipelined_exists_commit_does_not_fan_out(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        pid0 = ps.pid_of(ROOTS[0])
+        real_commit = DynamoPieceQueue.commit_piece
+        split_calls = []
+        real_split = q_search._split_spec
+
+        def fake_commit(self_, lease, **kw):
+            outcome, winning = real_commit(self_, lease, **kw)
+            if lease.pid == pid0 and kw.get('kind') == 'partial':
+                return 'exists', winning
+            return outcome, winning
+
+        def spy_split(*a, **kw):
+            split_calls.append(a)
+            return real_split(*a, **kw)
+
+        t, clock = FakeTable(), Clock()
+        with mock.patch.object(DynamoPieceQueue, 'commit_piece', fake_commit), \
+                mock.patch.object(q_search, '_split_spec', spy_split):
+            res = run_bounded(t, clock, self._stopped_once_plan(), self.tmp, s3q=FakeS3Q(),
+                              workers=1, config=cfg(io_workers=1, fanout=2),
+                              results_name='exists_no_fanout.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['counters'].get('fanout_splits', 0), 0)
+        self.assertEqual(split_calls, [], '_fan_out must not run when commit returns exists')
+
+    def test_non_pipelined_refused_commit_does_not_fan_out(self):
+        from piece_queue_dynamo import DynamoPieceQueue, PieceRefused
+        pid0 = ps.pid_of(ROOTS[0])
+        real_commit = DynamoPieceQueue.commit_piece
+        split_calls = []
+        real_split = q_search._split_spec
+        refused = {'once': False}
+
+        def fake_commit(self_, lease, **kw):
+            if lease.pid == pid0 and kw.get('kind') == 'partial' and not refused['once']:
+                refused['once'] = True
+                raise PieceRefused('bad partial')
+            return real_commit(self_, lease, **kw)
+
+        def spy_split(*a, **kw):
+            split_calls.append(a)
+            return real_split(*a, **kw)
+
+        t, clock = FakeTable(), Clock()
+        with mock.patch.object(DynamoPieceQueue, 'commit_piece', fake_commit), \
+                mock.patch.object(q_search, '_split_spec', spy_split):
+            res = run_bounded(t, clock, self._stopped_once_plan(), self.tmp, s3q=FakeS3Q(),
+                              workers=1, config=cfg(io_workers=1, fanout=2),
+                              results_name='refused_no_fanout.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['counters'].get('fanout_splits', 0), 0)
+        self.assertEqual(split_calls, [], '_fan_out must not run when commit is refused')
+
+    def test_b0_with_existing_roots_skips_qcache_shortcut(self):
+        b0 = ('B', 6, 0, 4)
+        b0_cell = pw.label(b0)
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        filtered = []
+
+        # Pre-seed A1 and complete it so its qcache exists in S3 and matches done/cell.json.
+        res_a = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, pending=[CELL_KEY],
+                            results_name='b0_roots.jsonl', workers=2)
+        self.assertEqual(res_a['exit_code'], 0, res_a['error'])
+
+        # Pre-seed B0's own roots.json before B0 is picked up, using the worker's identity.
+        b0_ident = pw._cell_identity(b0, {'mode': 'x', 'version': 1}, 2,
+                                     q_search._split_depth(b0[1]))
+        pq_b, _ = make_queue(t, owner='seeder/1111', clock=clock)
+        pq_b.seed_cell(b0_cell, b0_ident, [list(r) for r in ROOTS])
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            filtered.append(len(lines))
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+
+        with mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res_b = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, name='n2',
+                                pending=[CELL_KEY, b0], done={CELL_KEY},
+                                results_name='b0_roots.jsonl', workers=2)
+        self.assertEqual(res_b['exit_code'], 0, res_b['error'])
+        self.assertEqual(filtered, [], 'B0 with existing roots.json must not use A1 qcache')
+        b_rows = [r for r in rows(res_b['results']) if (r['case'], r['delta']) == ('B', 0)]
+        self.assertEqual(len(b_rows), 1)
+        self.assertFalse(b_rows[0]['qcache_hit'])
+
+    def test_qcache_path_resolved_on_main_thread_not_bg_asm_thread(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        real_qcache_path = q_search._qcache_path
+        main_thread = []
+        seen_threads = []
+
+        def spy_qcache_path(*a, **kw):
+            seen_threads.append((threading.current_thread().ident, q_search.CKPT_DIR))
+            return real_qcache_path(*a, **kw)
+
+        # Record the worker thread id from _first_queue_for (runs on the main dispatch thread).
+        real_first_q = lambda k, tk: (main_thread.append(threading.current_thread().ident),
+                                      [list(r) for r in ROOTS])[1]
+        orig_ckpt = q_search.CKPT_DIR
+        with mock.patch.object(q_search, '_qcache_path', spy_qcache_path):
+            from test_piece_queue_dynamo import FakeBlobs
+            pq, _ = make_queue(t, owner='n1/aaaa', clock=clock, spill_bytes=3000,
+                               blob_store=FakeBlobs())
+            results = os.path.join(self.tmp, 'main_qcache.jsonl')
+            with mock.patch.object(pw, '_run_piece_isolated', Plan()), \
+                    mock.patch.object(pw, '_first_queue_for', real_first_q), \
+                    mock.patch.object(pw, 'cleanup_piece', lambda *a: None):
+                res = pw.run_piece_queue(
+                    pq=pq, cfg=cfg(), pending=[CELL_KEY], done=set(), s3q=s3q,
+                    results_path=results, caps={'mode': 'x', 'version': 1}, trace_k=2,
+                    workers=1, sub_timeout=60, max_subtasks=0, shadow=Shadow(),
+                    live_caps=types.SimpleNamespace(keys=set()), stop_state={},
+                    pool_init=None, pause_enum_q=lambda: None,
+                    share_long_pieces=lambda *a: 0, kill_pool_children=lambda: None,
+                    start_recertify=lambda *a: None, write_progress=lambda *a, **k: None,
+                    t0=0.0, log=lambda *a, **k: None, require_clock=False,
+                    sleep=clock.sleep, mono=clock,
+                    executor_factory=lambda: concurrent.futures.ThreadPoolExecutor(1),
+                )
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertTrue(seen_threads, 'expected _qcache_path to be called for A1')
+        for tid, ckpt in seen_threads:
+            self.assertEqual(tid, main_thread[0],
+                             '_qcache_path must run on the main dispatch thread')
+            self.assertEqual(ckpt, orig_ckpt,
+                             'q_search.CKPT_DIR must not be swapped when _qcache_path runs')
+
+    def test_b0_qcache_assembly_lease_is_tracked_by_keeper(self):
+        b0 = ('B', 6, 0, 4)
+        b0_cell = pw.label(b0)
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        added, dropped = [], []
+        real_add = pw.LeaseKeeper.add
+        real_drop = pw.LeaseKeeper.drop
+
+        def spy_add(self_, lease):
+            if lease.cell == b0_cell and lease.pid == '__assemble__':
+                added.append(lease)
+            return real_add(self_, lease)
+
+        def spy_drop(self_, lease):
+            if lease.cell == b0_cell and lease.pid == '__assemble__':
+                dropped.append(lease)
+            return real_drop(self_, lease)
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+
+        with mock.patch.object(pw.LeaseKeeper, 'add', spy_add), \
+                mock.patch.object(pw.LeaseKeeper, 'drop', spy_drop), \
+                mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, pending=[CELL_KEY, b0],
+                              workers=2, results_name='b0_keeper.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(added), 1, 'expected B0 __assemble__ lease to be added to keeper')
+        self.assertGreaterEqual(len(dropped), 1,
+                                'expected B0 __assemble__ lease to be dropped from keeper')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -742,15 +742,34 @@ class DynamoPieceQueue:
             self._note(cell, pid, owner=self.owner, attempt=attempt, expires_ms=exp, sealed=False)
         return lease, ('takeover' if attempt > 1 else 'won')
 
+    def _piece_is_known(self, cell, pid):
+        """True if pid is a root in roots.json or exists in open/ (cached view first)."""
+        with self._lock:
+            v = self._view.get(cell)
+            if v is not None and pid in v['specs']:
+                return True
+            if pid in self._open_cache.get(cell, {}):
+                return True
+        roots = self.get_roots(cell)
+        if roots is not None and any(r['pid'] == pid for r in roots['roots']):
+            return True
+        pk = self._pk_cell(cell)
+        _, r = self._ddb('get_item', True,
+                         Key={'pk': {'S': pk}, 'sk': {'S': f'open/{pid}.json'}},
+                         ConsistentRead=True)
+        return 'Item' in r
+
     def try_claim_piece(self, cell, pid, spec=None):
         """Try to claim one piece.  Heals crashed post-commit children/seal on
-        takeover.  Returns (PieceLease|None, 'won'|'takeover'|'held'|'healed')."""
+        takeover.  Returns (PieceLease|None, 'won'|'takeover'|'held'|'healed'|'missing')."""
         cell = ps.cell_key(cell)
         self._guard('claim')
         if spec is None:
             spec = self.scan(cell)['specs'].get(pid)
             if spec is None:
                 return None, 'missing'
+        elif not self._piece_is_known(cell, pid):
+            return None, 'missing'
         lease, why = self._try_claim_raw(cell, pid, spec)
         if lease is None:
             # Somebody holds it; do not offer it again until the view is re-read.

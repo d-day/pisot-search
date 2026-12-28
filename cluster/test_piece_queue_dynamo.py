@@ -906,6 +906,23 @@ class ReviewedAgain(unittest.TestCase):
         self.assertIn(ps.pid_of(half2), specs)
         self.assertNotIn(ps.pid_of(kid_b), specs)
 
+    def test_try_claim_piece_refuses_unknown_pid_outside_roots_and_open(self):
+        t = FakeTable()
+        q, _ = seeded(t, roots=(ROOT_A,))
+        bogus = {'r': [[99, 99], [1, 2], [1, None]]}
+        bogus_pid = ps.pid_of(bogus)
+        lease, why = q.try_claim_piece(CELL, bogus_pid, bogus)
+        self.assertIsNone(lease)
+        self.assertEqual(why, 'missing')
+        self.assertNotIn((q._pk_cell(CELL), f'lease/{bogus_pid}'), t.items)
+        self.assertEqual(q.counters['pieces_claimed'], 0)
+        # Once published to open/, the same pid can be claimed legitimately.
+        q.store.publish_open(CELL, bogus, parent=pid_of(ROOT_A))
+        lease, why = q.try_claim_piece(CELL, bogus_pid, bogus)
+        self.assertIsNotNone(lease)
+        self.assertEqual(why, 'won')
+        self.assertEqual(q.counters['pieces_claimed'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()
