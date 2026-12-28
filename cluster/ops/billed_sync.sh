@@ -36,5 +36,9 @@ if [ -n "${COST_PUBLISH_URI:-}" ] && [ -n "${COST_LEDGER_URI:-}" ]; then
     *) python3 "$HERE/../cost.py" report --uri "$COST_LEDGER_URI" --json --publish "$COST_PUBLISH_URI" --billed-uri "$BILLED_PUBLISH_URI" >/dev/null \
          || { echo "billed_sync: could not publish the cost summary to $COST_PUBLISH_URI" >&2; rc=1; } ;;
   esac
+else
+  # Not an error (the summary is optional), but never silent: the dashboard's per-node figures come from it and
+  # go stale without it. A message, not a failure, so a host that does not publish it keeps a green timer.
+  echo "billed_sync: cost summary NOT published (status_cost.json will go stale): set COST_PUBLISH_URI and COST_LEDGER_URI in $CONF" >&2
 fi
 exit $rc

@@ -122,6 +122,26 @@ These are the web addresses the relay answers, and who uses each one.
 | `GET /latest`       | anyone     | Newest pulse per feed, JSON. |
 | `GET /stats`        | anyone     | Counters per UTC day: `pulses_in`, `pulse_bytes_in`, `delivered`, `delivered_bytes`, `node_connects`, `viewer_connects`, `viewers_rejected`, `peak_viewers`, `dropped_rate`, `dropped_size`. |
 | `GET /health`       | anyone     | `ok` |
+| `POST /ddb/escalate` | dashboard (token) | Step DynamoDB `pisot-pieces` capacity up symmetrically (`25 → 100` or `100 → 200`).<br>Requires `Authorization: Bearer <DDB_ESCALATE_TOKEN>`, allowed `Origin`, `target ∈ {100, 200}`, and `current < target ≤ 200`. |
+
+## DynamoDB capacity escalation
+
+The dashboard `#ddbCap` pill reads the optional `ddb` field (`{actual, max, wanted_s, paced_s, sdk_retried}`) carried on the 1 s pulse stream (`watch_status.py`).
+When a piece-queue run is active, it shows `<demand> of <cap>` in three symmetric tiers (`25` calm blue free tier, `100` yellow, `200` red with flame hard ceiling).
+
+Workers never hold `dynamodb:UpdateTable`.
+When demand exceeds the current cap (or pacing/retries occur), the pill glows red/amber (`! ↑`) and clicking calls `POST /ddb/escalate` on the relay, which forwards to an authenticated AWS Lambda Function URL (`pisot-ddb-escalate`, IAM scoped strictly to `dynamodb:UpdateTable` on `pisot-pieces`).
+
+Secrets set on the relay (via `wrangler secret put`, never in git):
+
+- **`DDB_ESCALATE_TOKEN`:** Bearer token checked on `POST /ddb/escalate` (`503` when unset, `401` on mismatch).
+- **`DDB_UPDATE_TOKEN`:** Bearer token forwarded to the updater endpoint (`DDB_UPDATE_URL`).
+- **`DDB_UPDATE_URL`:** HTTPS URL of the `pisot-ddb-escalate` Lambda Function URL (`501` when unset).
+
+Workers poll `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, so running nodes pick up an escalation automatically with no restart.
+
+To return `pisot-pieces` back to free tier automatically when idle, `cluster/orchestrator/ddb_idle_watchdog.py` runs as an AWS Lambda on a 10-minute EventBridge rule (`pisot-ddb-idle-watchdog-10m`, deployed via `cluster/orchestrator/deploy_ddb_watchdog.sh`).
+After `20 min` with no significant CloudWatch traffic (and respecting AWS's 4-decreases/UTC-day + 1-hour cooldown), it lowers capacity straight back to `25`.
 
 Limits: pulses over 16 KB or faster than 4/s per feed are dropped (and
 counted); at most `MAX_VIEWERS` (100) dashboards at once.\

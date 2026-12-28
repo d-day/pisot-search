@@ -22,6 +22,8 @@ import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, o
 import q_search
 import piece_mirror
 import piece_worker
+import walk_selection
+import fault_hooks
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
@@ -44,6 +46,7 @@ EXIT_HELD_ELSEWHERE = 76
 # Exit status when nothing is left to do but cells were dropped after three errors each
 # (quarantined): the job is NOT finished and must not be marked done or announced as done.
 EXIT_QUARANTINED = 79
+PULL_RETRY_SEC = (1, 5)        # waits between tries to take over a claimed cell's saved answers
 
 # Graceful stop. SIGTERM/SIGINT drain briefly (cloud preemption gives ~30s);
 # SIGUSR1 drains patiently so nearly every in-flight subtask finishes and is
@@ -95,6 +98,7 @@ def _pool_init(ckpt_dir, filter_stop=None):
     worker sets it when it drains, and the check saves its place and returns."""
     _child_paths(ckpt_dir)
     q_search.FILTER_STOP = filter_stop
+    walk_selection.current()       # a fast walk that must not run stops the pool here
     # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
     if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGUSR2, signal.SIG_IGN)
@@ -302,6 +306,7 @@ _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 # Research switches in enum_q.c that change which branches are searched. They
 # are recorded with every run, and a worker refuses proof work while one is on.
 RESEARCH_ENV = q_search.RESEARCH_ENV
+RESEARCH_DEFAULTS = q_search.RESEARCH_DEFAULTS
 RUN_SETTINGS = 'run_settings.json'   # in a shared test run's queue folder
 
 
@@ -312,11 +317,12 @@ def enum_q_env(env=None):
 
 
 def check_research_env(test_run, env=None):
-    """Refusal message when a research switch is on outside a test run, or None."""
+    """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
-    on = [k for k in RESEARCH_ENV if env.get(k, '').strip() not in ('', '0')]
+    on = [f'{k}={env[k].strip()}' for k in RESEARCH_ENV
+          if env.get(k, '').strip() and env[k].strip() != RESEARCH_DEFAULTS.get(k, '0')]
     if on and not test_run:
-        return (f'{", ".join(on)} is set: that is an unproven search cut, for '
+        return (f'{", ".join(on)} is set: that overrides the approved search defaults, for '
                 'test runs only. Pass --test-run, or unset it for proof work.')
     return None
 
@@ -382,6 +388,24 @@ def pick_order(active, start, interleave_t=False):
     if interleave_t:                      # asked to probe several t at once
         return list(offsets)
     return sorted(offsets, key=lambda o: active[(start + o) % n][1])
+
+
+def pick_next_work(st, busy, spec_key_fn):
+    """Pick the next ready unit for one active cell: pending check chunks first,
+    then queued enum specs. Keeping checks inside the per-cell round-robin loop
+    prevents other cells' enum queues from starving check chunks and blocking
+    cell completion / A1B0 qcache publication."""
+    if '__qcache__' in busy:
+        return None   # being finished from the A1 qcache: its own work is redundant
+    for ch in st.get('pending_checks') or ():
+        chk_key = _check_chunk_key(ch)
+        if chk_key not in busy:
+            return 'check', (ch, chk_key)
+    for sp in st['queue']:
+        sp_key = spec_key_fn(sp)
+        if sp_key not in busy:
+            return 'spec', (sp, sp_key)
+    return None
 
 
 def claim_order_for(pending, name, interleave_t=False, env=None):
@@ -470,12 +494,12 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
     env_ = os.environ if env is None else env
     # Nodes working pieces and nodes working whole cells must not share a run: both would
     # search the same cell. A run recorded before this field counts as "off".
-    pq = env_.get('PISOT_TEST_PIECE_QUEUE', '').strip()
+    pq = piece_worker._get(env_, piece_worker.ENV).strip()
     pq = '' if pq == '0' else pq
     rec = {'run_id': run_id, 'enum_q_env': now, 'host': socket.gethostname(), 'ts': int(time.time())}
     if pq:          # recorded only when on, so a run without it is recorded exactly as before
         rec['piece_queue'] = pq
-        rec['piece_queue_depth'] = env_.get('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', '').strip()
+        rec['piece_queue_depth'] = piece_worker._get(env_, piece_worker.DEPTH_ENV).strip()
     bias = q_search.split_bias_pct(env_)
     geo = q_search.init_e2_geo_enabled(env_)
     if bias != 50:
@@ -724,10 +748,12 @@ def main():
     refusal = check_test_run_args(args.test_run, args.s3_queue,
                                   args.results_file, args.ckpt_dir) \
         or check_research_env(args.test_run) \
+        or walk_selection.test_run_refusal(args.test_run) \
         or piece_mirror.check_args(args.test_run, args.s3_queue) \
         or piece_worker.check_args(args.test_run, args.s3_queue)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
+    walk_engine = walk_selection.start()
     if args.ckpt_dir:
         ckpt_dir = os.path.abspath(args.ckpt_dir)
         live_ckpt = os.path.abspath(os.path.join(BASE, 'q_search_checkpoint'))
@@ -767,7 +793,11 @@ def main():
         kill1 = amgm_filter('B', A1, 15, 1, trace_k=1)
         print('trace -1 d16A control (F0,LB,survivor):', ctrl1, flush=True)
         print('trace -1 d15B check   (F0,LB,survivor):', kill1, flush=True)
-    ledger = Results(results_path)
+    # Trace -2 only: the committed ledger/ folder beside the results file holds
+    # cells too big for the main file; they are done even with no S3 marker.
+    import committed_ledger
+    ledger = Results(results_path, committed_ledger.archive_dir_of(results_path)
+                     if trace_k == 2 else None)
     done = ledger.read()
     caps_mode = 'large' if args.assume_large_L_caps else args.caps_mode
     if trace_k != 2 and caps_mode != 'none':
@@ -840,6 +870,26 @@ def main():
         done.update(remote_done(s3q))
         init_phases['remote_done_sec'] = round(time.perf_counter() - _tp, 4)
         init_phases['s3_init_calls'] = _S3_STATS.n - _c0
+    # Test-only faults (fault_hooks.py): run.sh gives them to test runs only. A bad value ends the worker
+    # at once, because a test that asked for a fault and did not get one would look like a pass.
+    try:
+        fault_crash_sec = fault_hooks.crash_after_sec()
+        fault_cell = fault_hooks.fail_cell()
+    except fault_hooks.BadFault as exc:
+        print(f'FATAL: {exc}', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    if (fault_crash_sec is not None or fault_cell is not None) and not args.test_run:
+        print('FATAL: PISOT_CRASH_AFTER_SEC and PISOT_FAIL_CELL are for test runs only', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    if fault_cell is not None and piece_worker.requested():
+        print('FATAL: PISOT_FAIL_CELL does nothing with the piece queue; use it on a plain search job', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    fault_thread = None
+    if fault_crash_sec is not None:
+        fault_thread = fault_hooks.start_crash_timer(
+            fault_crash_sec, fault_hooks.marker_path(os.path.dirname(os.path.abspath(results_path))))
+    if fault_cell is not None:
+        print(f'fault hook: every sub-task of cell {fault_cell} will fail (PISOT_FAIL_CELL)', flush=True)
     _t_plan_start = time.perf_counter()
     # Portable checkpoints: the lease holder uploads its split state, and a new
     # claimant resumes from the furthest copy instead of starting over.
@@ -853,6 +903,9 @@ def main():
     live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
           f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
+    hb_note = q_search.heartbeat_note()
+    if hb_note:
+        print(hb_note, flush=True)
     tasks_done = len(done)
     total_candidates = 0
     # Task order (t, L, (case, delta)): B1 first (largest ceiling/F0, highest
@@ -911,6 +964,10 @@ def main():
                              '(see the lines above).')
         print('only_cells=' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in universe)
               + ': every other cell is left pending for other nodes', flush=True)
+    if fault_cell is not None and fault_cell not in universe:
+        print(f'FATAL: PISOT_FAIL_CELL={fault_cell} is not a cell this worker will search (outside the t range, '
+              'not a cell of this search, in another shard or capped); the fault could not happen', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
     order_name = os.environ.get('PISOT_CLAIM_ORDER', '').strip()
     if order_name and order_name != 'list':
         pending[:] = claim_order_for(pending, order_name, args.interleave_t)
@@ -983,6 +1040,7 @@ def main():
                 max_subtasks=args.max_subtasks or None,
                 inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
                 lazy_claim=lazy_claim,
+                **({'astra_walk': walk_engine} if walk_engine != 'python' else {}),
                 init_phases=init_phases)
     submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
     submit_since_start = {}  # Future -> perf_counter offset from worker start
@@ -1019,7 +1077,7 @@ def main():
         if not in_flight_specs.get(key):
             states.pop(key, None)
             in_flight_specs.pop(key, None)
-        print(key, 'QUARANTINED (3 consecutive errors; other workers continue):',
+        print(key, 'QUARANTINED (other workers continue):',
               reason, flush=True)
         shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
         # Topic from PISOT_NTFY_TOPIC or NTFY_TOPIC; unset sends nothing. Never raises.
@@ -1059,7 +1117,12 @@ def main():
             return
         case, t, delta, L = key
         c_fin = time.perf_counter()
-        r = split_result(state, trace_k=trace_k)
+        try:
+            r = split_result(state, trace_k=trace_k)
+        except (OSError, UnicodeError) as e:
+            # A saved file of the cell cannot be read, and a solution may be in it: store and delete nothing.
+            _quarantine_task(key, f'saved progress cannot be read: {e!r}')
+            return
         total_candidates += len(r['survivors'])
         with open(results_path, 'a') as f:
             f.write(json.dumps(r) + '\n'); f.flush()
@@ -1130,17 +1193,15 @@ def main():
             # resumable state and go through the normal claim gate again.
             pending.append(key)
         else:
-            _archive(key, reason)
+            try:
+                _archive(key, reason)
+            except (OSError, UnicodeError) as exc:          # left where it is
+                _report('archive_error', **_task_fields(key), error=str(exc))
         states.pop(key, None)
         in_flight_specs.pop(key, None)
         if s3q and s3q.owns(label(key)):
-            io.submit(_release, label(key))
-
-    def _release(name):
-        try:
-            s3q.release(name)
-        except Exception as exc:
-            print('lease release failed, falling back to expiry', name, exc, flush=True)
+            # Its checkpoint is set aside; a solution or hold in it is sent before the lease goes.
+            _upload_in_turn(key, None, release=True)
 
     def _abandon(key, reason):
         if key in active:
@@ -1225,39 +1286,88 @@ def main():
             time.sleep(min(1.0, max(0.0, end - time.time())))
 
     last_push = {}   # key -> wall time of the last checkpoint upload attempt
+    uploads = {}     # key -> its latest upload in the io pool, which runs after the one before it
+    claimed = set()  # every cell this process ever claimed; s3q.owns says which it still holds
 
-    def _ckpt_pull(key):
-        """Before (re)starting a claimed cell, resume from the furthest copy."""
-        try:
-            local = ckpt_sync.local_state(key)
-            r = ckpt_sync.pull_if_further(key)
-        except Exception as exc:
-            _report('checkpoint_pull_error', **_task_fields(key), error=repr(exc)[:300])
-            return
+    def _ckpt_pull(key, body=True):
+        """Before (re)starting a claimed cell, take over the answers saved by its last owner, and with
+        body resume from the furthest copy. Returns '' or, if that failed each time, why: the cell must
+        then not run here, because it could be stored without a solution that is on record."""
+        for wait in (*PULL_RETRY_SEC, None):
+            try:
+                local = ckpt_sync.local_state(key)
+                if body:
+                    r = ckpt_sync.pull_if_further(key)
+                else:
+                    r = 'answers_only' if ckpt_sync.import_evidence(key) else 'no_remote'
+                break
+            except Exception as exc:
+                error = repr(exc)[:300]
+                _report('checkpoint_pull_error', **_task_fields(key), error=error)
+            if wait is None:
+                return error
+            _sleep_unless_stopped(wait)
         if r != 'no_remote':
             _report('checkpoint_pull', **_task_fields(key), result=r,
                     local_nodes=(local or {}).get('nodes_total'))
+        return ''
 
     def _ckpt_upload(key, snap):
         try:
             r = ckpt_sync.push(key, snap)
         except Exception as exc:
             r = f'error {exc!r}'[:200]
+        if r == 'nothing':
+            return
+        size = {k: snap[1][k] for k in ('nodes_total', 'bytes')} if snap else {}
         if r != 'pushed':
             print('checkpoint push', label(key), r, flush=True)
-        shadow.emit('checkpoint_push', **_task_fields(key), result=r,
-                    nodes_total=snap[1]['nodes_total'], bytes=snap[1]['bytes'])
+        shadow.emit('checkpoint_push', **_task_fields(key), result=r, **size)
+
+    def _upload_in_turn(key, snap, release=False):
+        """Hand an upload to the io pool. Those of one cell run in the order they were handed over, and the
+        lease goes back, with release, only after the last. The pool starts jobs in order, so the one
+        waited for here is running or finished, and two threads cannot wait for each other."""
+        before = uploads.get(key)
+
+        def run():
+            if before is not None:
+                concurrent.futures.wait([before])
+            if not s3q.owns(label(key)):
+                return              # finished or lost since: the cell is no longer this node's to write to
+            if ckpt_sync is not None:
+                _ckpt_upload(key, snap)
+            if release:
+                try:
+                    s3q.release(label(key))
+                except Exception as exc:
+                    print('lease release failed, falling back to expiry', label(key), exc, flush=True)
+        uploads[key] = io.submit(run)
+
+    def _wait_for_uploads(key):
+        """Wait, however long it takes, until no upload of the cell is running: its lease is held till then."""
+        while key in uploads and not uploads[key].done():
+            concurrent.futures.wait([uploads[key]], timeout=60)
+            if not uploads[key].done():
+                print(f'WARNING: an upload of {label(key)} is still running; its lease is kept until it ends', flush=True)
 
     def _ckpt_push_due(force=False):
-        """Upload checkpoints of the cells this node holds leases on, every
-        PISOT_CKPT_SYNC_SEC (default 600 s), and synchronously when forced
-        (before leases are released). Snapshots are taken on this thread,
-        the only writer of split files; uploads go to the io pool."""
+        """Upload checkpoints of the active cells every PISOT_CKPT_SYNC_SEC (default 600 s).
+        Snapshots are taken on this thread, the only writer of split files; uploads go to the io pool.
+        When forced (before all leases are released), upload every cell this node holds a lease on, active
+        or not, on this thread and after its earlier uploads: whoever claims one next must see a solution
+        or hold this node saved for it. Cells with an upload still running come last."""
         if ckpt_sync is None:
             return
         now = time.time()
-        for key in list(active):
-            if key in draining or key in quarantined or not s3q.owns(label(key)):
+        keys = list(active)
+        if force:
+            keys = sorted((k for k in claimed if s3q.owns(label(k))),
+                          key=lambda k: (k in uploads and not uploads[k].done(), k))
+        for key in keys:
+            if force:
+                _wait_for_uploads(key)
+            if not s3q.owns(label(key)):
                 continue
             if not force and now - last_push.get(key, 0) < ckpt_sync_sec:
                 continue
@@ -1267,12 +1377,7 @@ def main():
             except Exception as exc:
                 print('checkpoint snapshot failed', label(key), repr(exc), flush=True)
                 continue
-            if snap is None:
-                continue
-            if force:
-                _ckpt_upload(key, snap)
-            else:
-                io.submit(_ckpt_upload, key, snap)
+            (_ckpt_upload if force else _upload_in_turn)(key, snap)
 
     def _b0_waits(k):
         """A1/B0 dedupe.  B-delta0 shares its Q enumeration with A-delta1 at
@@ -1301,9 +1406,13 @@ def main():
     def _claim(key):
         """Claim via S3 and remember fresh-claim vs steal for task_claim."""
         if not hasattr(s3q, 'try_claim_info'):  # queues without claim kinds
-            return bool(s3q.try_claim(label(key)))
+            if s3q.try_claim(label(key)):
+                claimed.add(key)
+                return True
+            return False
         info = s3q.try_claim_info(label(key))
         if info.get('claimed'):
+            claimed.add(key)
             claim_kinds[key] = info.get('kind') or 'claim'
             return True
         if info.get('reason') == 'done':
@@ -1322,7 +1431,8 @@ def main():
     def _b0_cache_ready(k):
         """True if this node has the finished A1 twin's qcache.  B0 then only
         filters it, but solely from a fresh state: pulling another node's partial
-        standalone B0 checkpoint would force the slow path."""
+        standalone B0 checkpoint would force the slow path. Its saved answers are
+        still taken over (_ckpt_pull without body)."""
         case, t, delta, L = k
         return (case, delta) == ('B', 0) and os.path.exists(_qcache_path(
             t, L, ceiling(case, t, delta, L, trace_k=trace_k), mode='A1B0', trace_k=trace_k))
@@ -1365,13 +1475,19 @@ def main():
                     if b0_key in pending and not _reason(b0_key) and _claim(b0_key):
                         preclaimed.add(b0_key)
                 if ckpt_sync is not None:
-                    if not _b0_cache_ready(nxt):
-                        _tpull = time.perf_counter()
-                        _ckpt_pull(nxt)
-                        ckpt_pull_sec = round(time.perf_counter() - _tpull, 4)
+                    _tpull = time.perf_counter()
+                    failed = _ckpt_pull(nxt, body=not _b0_cache_ready(nxt))
+                    ckpt_pull_sec = round(time.perf_counter() - _tpull, 4)
+                    if failed:
+                        _quarantine_task(nxt, f'the answers saved by its last owner cannot be read: {failed}')
+                        continue
                     last_push[nxt] = time.time()
             c_load = time.perf_counter()
-            st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            try:
+                st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            except (OSError, UnicodeError) as e:
+                _quarantine_task(nxt, f'saved progress cannot be read: {e!r}')
+                continue
             if mirror is not None:
                 mirror.cell_loaded(nxt, st)
             shadow.emit('task_claim', **_task_fields(nxt),
@@ -1428,27 +1544,13 @@ def main():
                     _save_split(st)
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'finish', None
-            # Find first spec in st['queue'] not already in flight
-            busy = in_flight_specs[k]
-            if '__qcache__' in busy:
-                continue   # being finished from the A1 qcache: its own specs are redundant
-            for sp in st['queue']:
-                sp_key = _spec_key(sp)
-                if sp_key not in busy:
-                    rr_idx = (rr_idx + offset + 1) % n
-                    return k, 'spec', (sp, sp_key)
-        # Second pass: dispatch any pending parallel survivor-check chunks across idle cores.
-        for offset in pick_order(active, rr_idx, args.interleave_t):
-            k = active[(rr_idx + offset) % n]
-            st = states[k]
-            busy = in_flight_specs[k]
-            if '__qcache__' in busy:
-                continue
-            for ch in st.get('pending_checks') or ():
-                chk_key = _check_chunk_key(ch)
-                if chk_key not in busy:
-                    rr_idx = (rr_idx + offset + 1) % n
-                    return k, 'check', (ch, chk_key)
+            # Dispatch ready check chunks or enum specs within the same round-robin
+            # pass so other cells' enum queues cannot starve pending checks.
+            work = pick_next_work(st, in_flight_specs[k], _spec_key)
+            if work is not None:
+                kind, payload = work
+                rr_idx = (rr_idx + offset + 1) % n
+                return k, kind, payload
         return None
 
     def _release_leases():
@@ -1718,6 +1820,7 @@ def main():
                         in_flight_specs.pop(key, None)
                     continue
                 try:
+                    fault_hooks.maybe_fail(key, fault_cell)
                     res = fut.result()
                 except Exception as e:
                     task_errors[key] = task_errors.get(key, 0) + 1
@@ -1728,7 +1831,7 @@ def main():
                                 attempt_wall_sec=(round(time.time() - sub_ts, 6)
                                                   if sub_ts else None))
                     if task_errors[key] >= 3:
-                        _quarantine_task(key, repr(e))
+                        _quarantine_task(key, f'3 errors in a row: {e!r}')
                     continue
                 if kind in ('spec', 'enum') and isinstance(res, dict) and \
                         res.get('status') == 'error':
@@ -1736,7 +1839,7 @@ def main():
                     print(key, f'ENUM_ERROR {task_errors[key]}/3:',
                           res.get('error'), flush=True)
                     if task_errors[key] >= 3:
-                        _quarantine_task(key, str(res.get('error')))
+                        _quarantine_task(key, f"3 errors in a row: {res.get('error')}")
                         continue
                 else:
                     task_errors[key] = 0
@@ -1953,7 +2056,7 @@ def main():
         # A quarantined cell has no result and no done marker, so the ledger stays right, but
         # exiting 0 here would make the node mark the whole job done.
         cells = [label(k) for k in dropped]
-        print(f'{len(cells)} cell(s) dropped after 3 errors each {cells}; job NOT finished', flush=True)
+        print(f'{len(cells)} cell(s) set aside after errors {cells}; job NOT finished', flush=True)
         write_progress('pipeline_quarantined', time.time() - t0, tasks_done, 0,
                        total_candidates, f'quarantined={cells}\n')
         shadow.emit('run_end', reason='quarantined', cells=cells,
@@ -1962,6 +2065,15 @@ def main():
         shadow.close()
         _release_leases()
         raise SystemExit(EXIT_QUARANTINED)
+    never = fault_hooks.unfired(fault_cell, fault_thread)
+    if never:
+        for line in never:
+            print(line, flush=True)
+        shadow.emit('run_end', reason='fault_not_fired', subtasks_run=subtasks_run, tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _release_leases()
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,

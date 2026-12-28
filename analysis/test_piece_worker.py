@@ -116,7 +116,8 @@ def run(table, clock, plan, tmp, *, name='n1', workers=2, s3q=None, pending=None
     cfg_use = config or cfg()
     pq, _ = make_queue(client or table, owner=f'{name}/aaaa', clock=clock, spill_bytes=3000,
                        lease_s=lease_s, blob_store=FakeBlobs(),
-                       io_workers=cfg_use.get('io_workers', 1))
+                       io_workers=cfg_use.get('io_workers', 1),
+                       table_units=cfg_use.get('table_units', 25))
     results = os.path.join(tmp, results_name or f'results-{name}.jsonl')
     done = set() if done is None else done
     with mock.patch.object(pw, '_run_piece_isolated', plan), \
@@ -228,6 +229,39 @@ class Loop(unittest.TestCase):
         self.assertIn(ps.pid_of([k for k in kids if q_search._spec_resume(k)][0]), searched)
         fanned = [kw for name, kw in shadow.events if name == 'pieces_fanned']
         self.assertEqual([kw['splits'] for kw in fanned], [2])
+
+    def test_a_fanned_out_cell_keeps_solutions_and_holds(self):
+        """From the piece that stopped early, and saved on this node for a survivor that a fanned-out
+        piece then found EMPTY."""
+        found = {'lll_status': 'FOUND', 'pisot_solutions': [{'P_desc': [1, -1, -1]}]}
+        held = {'lll_status': 'BUDGET_EXCEEDED', 'lll_method': 'astra_unresolved'}
+        for strong in (found, held):
+            for io_workers in (1, 4):
+                with self.subTest(strong['lll_status'], io_workers=io_workers), tempfile.TemporaryDirectory() as ckpt, \
+                        mock.patch.object(q_search, 'CKPT_DIR', ckpt):
+                    stops, _kids = self.stopped_early()
+                    qs = {}
+
+                    def plan(case, t, delta, L, spec, eff, trace_k):
+                        res = stops(case, t, delta, L, spec, eff, trace_k)
+                        q = qs.setdefault(ps.pid_of(spec), [4, len(qs)])
+                        own = strong if res['status'] == 'resumed' else {'lll_status': 'EMPTY'}
+                        if res['status'] != 'resumed' and len(qs) == len(ROOTS) + 3:
+                            q_search.keep_evidence(*CELL_KEY, [dict(strong, Q=q)])      # known here, not to the piece
+                            saved.append(q)
+                        res['survivors'] = [dict(own, Q=q)]
+                        return res
+                    saved = []
+                    self.t, self.clock, self.s3q = FakeTable(), Clock(), FakeS3Q()
+                    res = self.run_one(plan, config=cfg(fanout=3, io_workers=io_workers), workers=1,
+                                       results_name=f'{strong["lll_status"]}{io_workers}.jsonl')
+                    self.assertEqual(res['exit_code'], 0, res['error'])
+                    self.assertGreater(res['counters']['fanout_splits'], 0)
+                    self.assertEqual(len(saved), 1)
+                    row, = rows(res['results'])
+                    self.assertEqual(len(row['survivors']), len(qs))
+                    kept = [s['Q'] for s in row['survivors'] if s['lll_status'] != 'EMPTY']
+                    self.assertEqual(sorted(kept), sorted([qs[ps.pid_of(ROOTS[0])], saved[0]]))
 
     def test_the_audit_accepts_a_cell_whose_stopped_piece_was_fanned_out(self):
         import audit_cell
@@ -1022,10 +1056,23 @@ class PiecesFile(unittest.TestCase):
         with open(path) as f:
             doc = json.load(f)
         self.assertEqual(set(doc), {'ts', 'node', 'cells', 'cells_done', 'fleet', 'in_flight',
-                                    'to_commit', 'counters'})
+                                    'to_commit', 'counters', 'ddb'})
+        self.assertEqual(set(doc['ddb']), {'actual', 'max', 'wanted_s', 'paced_s', 'sdk_retried'})
+        self.assertEqual(doc['ddb']['max'], 500)
+        self.assertGreaterEqual(doc['ddb']['actual'], 1)
         self.assertEqual(doc['fleet']['cores'] >= 1, True)
         for cell in doc['cells'].values():
-            self.assertEqual(set(cell), {'total', 'open', 'leased', 'expired', 'done'})
+            self.assertEqual(set(cell), {'total', 'open', 'leased', 'expired', 'done',
+                                         'nodes', 'Q', 'surv'})
+        tel_path = os.path.join(tmp, 'ddb_telemetry.jsonl')
+        self.assertTrue(os.path.exists(tel_path))
+        with open(tel_path) as f:
+            tel_rows = [json.loads(ln) for ln in f if ln.strip()]
+        self.assertGreaterEqual(len(tel_rows), 1)
+        self.assertEqual(set(tel_rows[0]), {'ts', 'node', 'actual', 'max', 'wanted_s',
+                                            'paced_s', 'sdk_retried'})
+        self.assertEqual(tel_rows[0]['node'], doc['node'])
+        self.assertEqual(tel_rows[0]['max'], 500)
         other = tempfile.mkdtemp()
         run(FakeTable(), Clock(), Plan(), other, s3q=FakeS3Q(), workers=2, results_name='x.jsonl')
         self.assertEqual(os.listdir(other), ['x.jsonl'])               # no path, no file
@@ -1182,6 +1229,637 @@ class PipelinedDispatch(unittest.TestCase):
         self.assertEqual(len(rows(res['results'])), 1)
         self.assertGreater(res['counters']['commits_pipelined'], 0)
         self.assertGreater(res['counters'].get('fanout_splits', 0), 0)
+
+    def test_slow_assembly_does_not_block_claiming_other_cells(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        k1, k2 = ('B', 12, 1, 2), ('B', 12, 1, 3)
+        c1 = pw.label(k1)
+        asm_started = threading.Event()
+        second_cell_ran = threading.Event()
+        real_try = DynamoPieceQueue.try_assemble
+
+        def slow_try(self_, cell_str, on_claim=None):
+            if cell_str == c1 and not asm_started.is_set():
+                asm_started.set()
+                # If assembly ran on the dispatch thread, k2 could never run to set this event.
+                second_cell_ran.wait(timeout=10.0)
+            return real_try(self_, cell_str, on_claim=on_claim)
+
+        class TwoCellPlan(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                if (case, t, delta, L) == k2:
+                    second_cell_ran.set()
+                return super().__call__(case, t, delta, L, spec, eff, trace_k)
+
+        t, clock = FakeTable(), Clock()
+        with mock.patch.object(DynamoPieceQueue, 'try_assemble', slow_try):
+            res = run_bounded(t, clock, TwoCellPlan(), self.tmp, s3q=FakeS3Q(), workers=1,
+                              pending=[k1, k2], results_name='bg_asm.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertTrue(asm_started.is_set(), 'expected try_assemble to start for k1')
+        self.assertTrue(second_cell_ran.is_set(),
+                        'k2 should have been claimed and run while k1 assembly was blocked')
+        got = {(r['case'], r['t'], r['delta'], r['L']) for r in rows(res['results'])}
+        self.assertEqual(got, {k1, k2})
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ProofBindingAndIdentity(unittest.TestCase):
+    """Fable 5.2 findings #3, #4, #5: assembly tree check, row/done binding, identity env."""
+
+    def test_cell_identity_includes_enum_q_env_walk_engine_and_inline_lll_nodes(self):
+        env = {
+            'ENUM_Q_Z': '1',
+            'ENUM_Q_A': 'foo',
+            'ENUM_Q_EMPTY': '',
+            'PISOT_WALK_ENGINE': 'c',
+            'PISOT_INLINE_LLL_NODES': '500',
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            ident = pw._cell_identity(CELL_KEY, {}, 2, 4)
+        self.assertEqual(ident['enum_q_env'], {'ENUM_Q_A': 'foo', 'ENUM_Q_Z': '1'})
+        self.assertEqual(ident['walk_engine'], 'c')
+        self.assertEqual(ident['inline_lll_nodes'], '500')
+        clean_env = {k: '' for k in env}
+        with mock.patch.dict(os.environ, clean_env, clear=False):
+            os.environ.pop('PISOT_WALK_ENGINE', None)
+            os.environ.pop('PISOT_INLINE_LLL_NODES', None)
+            os.environ.pop('ENUM_Q_A', None)
+            os.environ.pop('ENUM_Q_Z', None)
+            ident_def = pw._cell_identity(CELL_KEY, {}, 2, 4)
+        self.assertEqual(ident_def['walk_engine'], 'default')
+        self.assertEqual(ident_def['inline_lll_nodes'], 'default')
+        self.assertNotIn('ENUM_Q_EMPTY', ident_def['enum_q_env'])
+
+    def test_result_binding_is_order_independent_and_recorded_in_row_and_done(self):
+        s1 = {'Q': 'a', 'lll_status': 'OK'}
+        s2 = {'Q': 'b', 'lll_status': 'EMPTY'}
+        r1 = {'Q_count': 2, 'survivors': [s1, s2]}
+        r2 = {'Q_count': 2, 'survivors': [s2, s1]}
+        b1 = pw.result_binding(r1, ident={'k': 1}, qcache_sha256='c' * 64)
+        b2 = pw.result_binding(r2, ident={'k': 1}, qcache_sha256='c' * 64)
+        self.assertEqual(b1, b2)
+        self.assertEqual(set(b1), {'result_sha256', 'identity_sha256', 'qcache_sha256'})
+
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        tmp = tempfile.mkdtemp()
+        b0 = ('B', 6, 0, 4)
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+
+        with mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res = run(t, clock, Plan(), tmp, s3q=s3q, pending=[CELL_KEY, b0], workers=2)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        got_rows = {r['case']: r for r in rows(res['results'])}
+        a1_row, b0_row = got_rows['A'], got_rows['B']
+        a1_done = res['pq'].get_cell_done('A_6_d1_L4')
+        b0_done = res['pq'].get_cell_done('B_6_d0_L4')
+        for r, d in ((a1_row, a1_done), (b0_row, b0_done)):
+            self.assertEqual(r['coverage']['result_sha256'], d['result_sha256'])
+            self.assertEqual(r['coverage']['identity_sha256'], d['identity_sha256'])
+            self.assertEqual(r['coverage']['qcache_sha256'], d['qcache_sha256'])
+        self.assertEqual(b0_row['qcache_sha256'], a1_done['qcache_sha256'])
+
+    def test_verify_assembled_tree_rejects_bad_roots_and_children(self):
+        key = ('A', 12, 1, 4)
+        real_roots = pw._first_queue_for(key, 2)
+        ident = pw._cell_identity(key, {}, 2, 4)
+        roots_rec = {
+            'roots': [{'pid': ps.pid_of(s), 'spec': s} for s in real_roots],
+            'identity': ident,
+        }
+        self.assertIsNone(pw._verify_assembled_tree(key, 2, roots_rec, {}))
+        # Tampered roots -> rejected.
+        bad_roots = dict(roots_rec, roots=roots_rec['roots'][:-1])
+        self.assertIsNotNone(pw._verify_assembled_tree(key, 2, bad_roots, {}))
+        # Tampered split child -> rejected.
+        spec = [[60, 60], [1, 100], [1, None]]
+        ceil = q_search.ceiling(*key, trace_k=2)
+        kids = q_search._split_spec(spec, 12, 4, ceil, depth=4, bias_pct=ident['split_bias_pct'])
+        pid = ps.pid_of(spec)
+        good_out = {pid: {'kind': 'split', 'spec': spec, 'split_depth': 4,
+                          'children': [{'pid': ps.pid_of(c), 'spec': c} for c in kids]}}
+        self.assertIsNone(pw._verify_assembled_tree(key, 2, roots_rec, good_out))
+        bad_out = {pid: dict(good_out[pid], children=good_out[pid]['children'][:-1])}
+        self.assertIsNotNone(pw._verify_assembled_tree(key, 2, roots_rec, bad_out))
+
+    def test_assembly_refuses_tampered_split_children_and_writes_no_done(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        tmp = tempfile.mkdtemp()
+        pid0 = ps.pid_of(ROOTS[0])
+        tampered = {'done': False}
+
+        def tamper_split(op, pk, sk):
+            if op == 'query' and sk == 'out/' and not tampered['done']:
+                for key, item in t.items.items():
+                    if key[1].startswith('out/'):
+                        rec = json.loads(bytes(item['b']['B']))
+                        if rec.get('kind') == 'split' and rec.get('children'):
+                            tampered['done'] = True
+                            rec['children'] = rec['children'][:-1]
+                            item['b'] = {'B': json.dumps(rec).encode()}
+                            break
+            return False
+
+        t.fail_when = tamper_split
+        res = run(t, clock, Plan({pid0: ['timeout']}), tmp, s3q=s3q, workers=1,
+                  results_name='bad_split.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertEqual(rows(res['results']), [])
+        self.assertIsNone(res['pq'].get_cell_done(CELL))
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ProofGuardsAndBgAsm(unittest.TestCase):
+    """PR A: Fable 5.2 findings #1, #6, #7, #8."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def _stopped_once_plan(self):
+        pid0 = ps.pid_of(ROOTS[0])
+
+        class StopOnce(Plan):
+            stopped = False
+
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                if ps.pid_of(spec) == pid0 and not self.stopped:
+                    self.stopped = True
+                    res['status'] = 'resumed'
+                    res['resume_cursor'] = [3, 2, 1]
+                return res
+        return StopOnce()
+
+    def test_non_pipelined_exists_commit_does_not_fan_out(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        pid0 = ps.pid_of(ROOTS[0])
+        real_commit = DynamoPieceQueue.commit_piece
+        split_calls = []
+        real_split = q_search._split_spec
+
+        def fake_commit(self_, lease, **kw):
+            outcome, winning = real_commit(self_, lease, **kw)
+            if lease.pid == pid0 and kw.get('kind') == 'partial':
+                return 'exists', winning
+            return outcome, winning
+
+        def spy_split(*a, **kw):
+            split_calls.append(a)
+            return real_split(*a, **kw)
+
+        t, clock = FakeTable(), Clock()
+        with mock.patch.object(DynamoPieceQueue, 'commit_piece', fake_commit), \
+                mock.patch.object(q_search, '_split_spec', spy_split):
+            res = run_bounded(t, clock, self._stopped_once_plan(), self.tmp, s3q=FakeS3Q(),
+                              workers=1, config=cfg(io_workers=1, fanout=2),
+                              results_name='exists_no_fanout.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['counters'].get('fanout_splits', 0), 0)
+        self.assertEqual(split_calls, [], '_fan_out must not run when commit returns exists')
+
+    def test_non_pipelined_refused_commit_does_not_fan_out(self):
+        from piece_queue_dynamo import DynamoPieceQueue, PieceRefused
+        pid0 = ps.pid_of(ROOTS[0])
+        real_commit = DynamoPieceQueue.commit_piece
+        split_calls = []
+        real_split = q_search._split_spec
+        refused = {'once': False}
+
+        def fake_commit(self_, lease, **kw):
+            if lease.pid == pid0 and kw.get('kind') == 'partial' and not refused['once']:
+                refused['once'] = True
+                raise PieceRefused('bad partial')
+            return real_commit(self_, lease, **kw)
+
+        def spy_split(*a, **kw):
+            split_calls.append(a)
+            return real_split(*a, **kw)
+
+        t, clock = FakeTable(), Clock()
+        with mock.patch.object(DynamoPieceQueue, 'commit_piece', fake_commit), \
+                mock.patch.object(q_search, '_split_spec', spy_split):
+            res = run_bounded(t, clock, self._stopped_once_plan(), self.tmp, s3q=FakeS3Q(),
+                              workers=1, config=cfg(io_workers=1, fanout=2),
+                              results_name='refused_no_fanout.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(res['counters'].get('fanout_splits', 0), 0)
+        self.assertEqual(split_calls, [], '_fan_out must not run when commit is refused')
+
+    def test_b0_with_existing_roots_skips_qcache_shortcut(self):
+        b0 = ('B', 6, 0, 4)
+        b0_cell = pw.label(b0)
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        filtered = []
+
+        # Pre-seed A1 and complete it so its qcache exists in S3 and matches done/cell.json.
+        res_a = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, pending=[CELL_KEY],
+                            results_name='b0_roots.jsonl', workers=2)
+        self.assertEqual(res_a['exit_code'], 0, res_a['error'])
+
+        # Pre-seed B0's own roots.json before B0 is picked up, using the worker's identity.
+        b0_ident = pw._cell_identity(b0, {'mode': 'x', 'version': 1}, 2,
+                                     q_search._split_depth(b0[1]))
+        pq_b, _ = make_queue(t, owner='seeder/1111', clock=clock)
+        pq_b.seed_cell(b0_cell, b0_ident, [list(r) for r in ROOTS])
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            filtered.append(len(lines))
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+
+        with mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res_b = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, name='n2',
+                                pending=[CELL_KEY, b0], done={CELL_KEY},
+                                results_name='b0_roots.jsonl', workers=2)
+        self.assertEqual(res_b['exit_code'], 0, res_b['error'])
+        self.assertEqual(filtered, [], 'B0 with existing roots.json must not use A1 qcache')
+        b_rows = [r for r in rows(res_b['results']) if (r['case'], r['delta']) == ('B', 0)]
+        self.assertEqual(len(b_rows), 1)
+        self.assertFalse(b_rows[0]['qcache_hit'])
+
+    def test_qcache_path_resolved_on_main_thread_not_bg_asm_thread(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        real_qcache_path = q_search._qcache_path
+        main_thread = []
+        seen_threads = []
+
+        def spy_qcache_path(*a, **kw):
+            seen_threads.append((threading.current_thread().ident, q_search.CKPT_DIR))
+            return real_qcache_path(*a, **kw)
+
+        # Record the worker thread id from _first_queue_for (runs on the main dispatch thread).
+        real_first_q = lambda k, tk: (main_thread.append(threading.current_thread().ident),
+                                      [list(r) for r in ROOTS])[1]
+        orig_ckpt = q_search.CKPT_DIR
+        with mock.patch.object(q_search, '_qcache_path', spy_qcache_path):
+            from test_piece_queue_dynamo import FakeBlobs
+            pq, _ = make_queue(t, owner='n1/aaaa', clock=clock, spill_bytes=3000,
+                               blob_store=FakeBlobs())
+            results = os.path.join(self.tmp, 'main_qcache.jsonl')
+            with mock.patch.object(pw, '_run_piece_isolated', Plan()), \
+                    mock.patch.object(pw, '_first_queue_for', real_first_q), \
+                    mock.patch.object(pw, 'cleanup_piece', lambda *a: None):
+                res = pw.run_piece_queue(
+                    pq=pq, cfg=cfg(), pending=[CELL_KEY], done=set(), s3q=s3q,
+                    results_path=results, caps={'mode': 'x', 'version': 1}, trace_k=2,
+                    workers=1, sub_timeout=60, max_subtasks=0, shadow=Shadow(),
+                    live_caps=types.SimpleNamespace(keys=set()), stop_state={},
+                    pool_init=None, pause_enum_q=lambda: None,
+                    share_long_pieces=lambda *a: 0, kill_pool_children=lambda: None,
+                    start_recertify=lambda *a: None, write_progress=lambda *a, **k: None,
+                    t0=0.0, log=lambda *a, **k: None, require_clock=False,
+                    sleep=clock.sleep, mono=clock,
+                    executor_factory=lambda: concurrent.futures.ThreadPoolExecutor(1),
+                )
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertTrue(seen_threads, 'expected _qcache_path to be called for A1')
+        for tid, ckpt in seen_threads:
+            self.assertEqual(tid, main_thread[0],
+                             '_qcache_path must run on the main dispatch thread')
+            self.assertEqual(ckpt, orig_ckpt,
+                             'q_search.CKPT_DIR must not be swapped when _qcache_path runs')
+
+    def test_b0_qcache_assembly_lease_is_tracked_by_keeper(self):
+        b0 = ('B', 6, 0, 4)
+        b0_cell = pw.label(b0)
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        added, dropped = [], []
+        real_add = pw.LeaseKeeper.add
+        real_drop = pw.LeaseKeeper.drop
+
+        def spy_add(self_, lease):
+            if lease.cell == b0_cell and lease.pid == '__assemble__':
+                added.append(lease)
+            return real_add(self_, lease)
+
+        def spy_drop(self_, lease):
+            if lease.cell == b0_cell and lease.pid == '__assemble__':
+                dropped.append(lease)
+            return real_drop(self_, lease)
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+
+        with mock.patch.object(pw.LeaseKeeper, 'add', spy_add), \
+                mock.patch.object(pw.LeaseKeeper, 'drop', spy_drop), \
+                mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res = run_bounded(t, clock, Plan(), self.tmp, s3q=s3q, pending=[CELL_KEY, b0],
+                              workers=2, results_name='b0_keeper.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertEqual(len(added), 1, 'expected B0 __assemble__ lease to be added to keeper')
+        self.assertGreaterEqual(len(dropped), 1,
+                                'expected B0 __assemble__ lease to be dropped from keeper')
+
+    def test_assembled_row_sums_piece_elapsed_and_stats(self):
+        class StatsPlan(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                res['elapsed'] = 1.25
+                res['stats'] = {'prefilter_rejected': 10, 'mod2_rejected': 3, 'exact_checked': 2}
+                return res
+
+        t, clock = FakeTable(), Clock()
+        res = run_bounded(t, clock, StatsPlan(), self.tmp, s3q=FakeS3Q(), workers=4,
+                          results_name='elapsed_stats.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        row = rows(res['results'])[0]
+        n = len(ROOTS)
+        self.assertAlmostEqual(row['elapsed'], 1.25 * n, places=3)
+        self.assertEqual(row['stats'], {
+            'prefilter_rejected': 10 * n,
+            'mod2_rejected': 3 * n,
+            'exact_checked': 2 * n,
+        })
+        ident = pw._cell_identity(CELL_KEY, {}, 2, 4)
+        with self.assertRaises(ValueError):
+            ps.make_out('split', ROOTS[0], CELL, '0123456789ab', ident,
+                        split_depth=4, children=[ROOTS[0]], elapsed=-0.1)
+        with self.assertRaises(ValueError):
+            ps.make_out('split', ROOTS[0], CELL, '0123456789ab', ident,
+                        split_depth=4, children=[ROOTS[0]],
+                        stats={'prefilter_rejected': -1, 'mod2_rejected': 0, 'exact_checked': 0})
+
+
+# Summary lines enum_q really printed, cut after the counters.
+# t=13, L=7, prefix 140 / 1204 / 5840-5842, ENUM_Q_CUBE_PAIR=2 ENUM_Q_TP_FAST=1.
+STDERR_BOTH = (
+    't=13 L=7 ceiling=21.500000 mode=4 solutions=0 nodes_total=44770 elapsed=1 nodes: 1 1 3 38 342 2515 16504 '
+    '25366 0 0 0 0 0 npre=3 vb_prunes=176033 vb_infeasible=0 ck_range_cut=11236072 bank=25 leaf_factored_rejects=0 '
+    'astra_calls=50540 astra_prunes=5771 astra_bhits=0 cube_pair_mode=2 cube_pair_cuts=157009 cube_pair_4=90 '
+    'cube_pair_5=1006 cube_pair_6=7152 cube_pair_7=38489 cube_pair_8=110272 ed_prunes=14357 phi3_forced_e1=0 '
+    'tail_nodes=41870 tail_prunes=291281 ep_prunes=462998 lat_prunes=0 lat_quad=0 ep_fast_accept=0 '
+    'ep_fast_fallback=25366 leaf_cert_calls=0 leaf_cert_none=0 leaf_cert_overturned=0 '
+    'nodes_owned: 0 0 3 38 342 2515 16504 25366 0 0 0 0 0')
+# t=8, L=3, an empty prefix range, the same switches: no cube_pair_* and no ep_fast_*.
+STDERR_BARE = (
+    't=8 L=3 ceiling=13.500000 mode=4 solutions=0 nodes_total=0 elapsed=0 nodes: 0 0 0 0 0 0 0 0 npre=1 vb_prunes=0 '
+    'vb_infeasible=0 ck_range_cut=0 bank=18 leaf_factored_rejects=0 ed_prunes=0 phi3_forced_e1=0 tail_nodes=0 '
+    'tail_prunes=0 ep_prunes=0 lat_prunes=0 lat_quad=0 leaf_cert_calls=0 leaf_cert_none=0 leaf_cert_overturned=0 '
+    'nodes_owned: 0 0 0 0 0 0 0 0')
+COUNTS_BOTH = {
+    'cube_pair_mode': 2, 'cube_pair_cuts': 157009, 'cube_pair_4': 90, 'cube_pair_5': 1006, 'cube_pair_6': 7152,
+    'cube_pair_7': 38489, 'cube_pair_8': 110272, 'tail_nodes': 41870, 'tail_prunes': 291281, 'ep_prunes': 462998,
+    'lat_prunes': 0, 'lat_quad': 0, 'ep_fast_accept': 0, 'ep_fast_fallback': 25366,
+    'leaf_cert_calls': 0, 'leaf_cert_none': 0, 'leaf_cert_overturned': 0}
+SWITCHES = {'ENUM_Q_CUBE_PAIR': '1', 'ENUM_Q_TP_FAST': '0'}
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ResearchCounters(unittest.TestCase):
+    """enum_q's research counters: parsed, carried by each piece record, summed into the cell's row,
+    and no part of any identity or digest."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    class Counting(Plan):
+        """Every search prints `text(done call number)`, read as run_spec_isolated reads it under `env`."""
+        def __init__(self, text, env, script=None):
+            super().__init__(script)
+            self.text, self.env, self.done_calls = text, env, 0
+
+        def __call__(self, case, t, delta, L, spec, eff, trace_k):
+            res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+            if res['status'] == 'done':
+                self.done_calls += 1
+                res['elapsed'] = 1.0
+                res.update(q_search.research_counter_fields(self.text(self.done_calls), self.env))
+            return res
+
+    def finish(self, plan, name, **kw):
+        t = FakeTable()
+        res = run_bounded(t, Clock(), plan, self.tmp, s3q=FakeS3Q(), workers=1,
+                          results_name=name + '.jsonl', **kw)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        row, = rows(res['results'])
+        return row, res['pq'].list_out_fast(CELL), res['pq'].get_cell_done(CELL)
+
+    # ---- reading one stderr
+    def test_every_counter_is_read_from_a_real_summary_line(self):
+        self.assertEqual(q_search.parse_research_counters(STDERR_BOTH), COUNTS_BOTH)
+        got = q_search.research_counter_fields(STDERR_BOTH, SWITCHES)
+        self.assertEqual(got, {'cube_pair': {'mode': 2, 'cuts': 157009}, 'research_counters': COUNTS_BOTH})
+
+    def test_counters_enum_q_left_out_are_absent_not_zero(self):
+        got = q_search.research_counter_fields(STDERR_BARE, SWITCHES)
+        self.assertNotIn('cube_pair', got)
+        self.assertEqual(got['research_counters'], {k: 0 for k in (
+            'tail_nodes', 'tail_prunes', 'ep_prunes', 'lat_prunes', 'lat_quad',
+            'leaf_cert_calls', 'leaf_cert_none', 'leaf_cert_overturned')})
+        no_fast = STDERR_BOTH.replace(' ep_fast_accept=0 ep_fast_fallback=25366', '')
+        self.assertEqual(q_search.parse_research_counters(no_fast),
+                         {k: v for k, v in COUNTS_BOTH.items() if not k.startswith('ep_fast')})
+
+    def test_nothing_is_added_without_a_research_switch(self):
+        # An ordinary run prints tail_* and leaf_cert_* too, and ep_fast_fallback at t=13.
+        plain = STDERR_BOTH.replace('cube_pair_', 'x_')
+        for env in ({}, {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': ''}):
+            self.assertEqual(q_search.research_counter_fields(plain, env), {})
+        self.assertEqual(q_search.research_counter_fields('', SWITCHES), {})
+        self.assertEqual(q_search.parse_research_counters(None), {})
+
+    def test_only_whole_names_with_whole_numbers_are_read(self):
+        text = 'xtail_nodes=5 tail_nodes=-3 lat_quad=4x astra_prunes=7 cube_pair_=1 cube_pair_12=6'
+        self.assertEqual(q_search.parse_research_counters(text), {'cube_pair_12': 6})
+
+    # ---- carried and summed
+    def test_the_cell_row_sums_the_counters_of_its_pieces(self):
+        # The first root times out and is split; its record of kind `split` searched nothing.
+        plan = self.Counting(lambda n: STDERR_BARE if n == 2 else STDERR_BOTH, SWITCHES,
+                             {ps.pid_of(ROOTS[0]): ['timeout']})
+        row, outs, _ = self.finish(plan, 'sums')
+        searched = [r for r in outs.values() if r['kind'] != 'split']
+        self.assertGreater(len(outs), len(searched))
+        full = [r for r in searched if r['research_counters'].get('cube_pair_mode')]
+        n = len(full)
+        self.assertGreater(n, 1)
+        self.assertEqual(n, len(searched) - 1)
+        self.assertTrue(all(r['research_counters'] == COUNTS_BOTH for r in full))
+        want = {k: v * n for k, v in COUNTS_BOTH.items()}
+        want.update(cube_pair_mode=2, pieces_counted=n + 1, pieces_searched=n + 1)
+        self.assertEqual(row['research_counters'], want)
+        self.assertRegex(row['stderr'], r'^piece_queue leaves=\d+ splits=\d+ nodes_total=\d+ research: ')
+        for k, v in want.items():
+            self.assertIn(f' {k}={v}', row['stderr'])
+        self.assertNotIn('\n', row['stderr'])
+
+    def test_a_stopped_piece_keeps_its_counters(self):
+        first = ps.pid_of(ROOTS[0])
+
+        class Stops(self.Counting):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                if ps.pid_of(spec) == first:
+                    res['status'], res['resume_cursor'] = 'resumed', [3, 2, 1]
+                return res
+        row, outs, _ = self.finish(Stops(lambda n: STDERR_BOTH, SWITCHES), 'partial')
+        self.assertEqual(outs[first]['kind'], 'partial')
+        self.assertEqual(outs[first]['research_counters'], COUNTS_BOTH)
+        self.assertEqual(row['research_counters']['tail_nodes'], 41870 * len(outs))
+
+    def test_a_piece_without_counters_shows_as_not_counted(self):
+        row, _, _ = self.finish(self.Counting(lambda n: STDERR_BOTH if n == 1 else '', SWITCHES), 'short')
+        got = row['research_counters']
+        self.assertEqual((got['pieces_counted'], got['pieces_searched']), (1, len(ROOTS)))
+        self.assertEqual(got['tail_nodes'], 41870)
+
+    def test_a_record_too_big_for_the_table_keeps_its_counters_in_the_retry(self):
+        from piece_store_dynamo import DynamoPieceStore, ItemTooLarge
+        real, refused, tries = DynamoPieceStore.commit_out, [], []
+
+        def commit(store, cell, rec):
+            tries.append(rec['pid'])
+            if not refused:
+                refused.append(rec['pid'])
+                raise ItemTooLarge('out/x.json', 500000)
+            return real(store, cell, rec)
+        with mock.patch.object(DynamoPieceStore, 'commit_out', commit):
+            row, outs, _ = self.finish(self.Counting(lambda n: STDERR_BOTH, SWITCHES), 'big')
+        self.assertEqual(tries.count(refused[0]), 2)
+        self.assertEqual(outs[refused[0]]['research_counters'], COUNTS_BOTH)
+        self.assertEqual(row['research_counters']['pieces_counted'], len(ROOTS))
+
+    # ---- no effect on anything else
+    def test_counters_change_no_id_identity_or_digest(self):
+        """The same cell finished with and without counters differs in the counters alone."""
+        row_a, outs_a, done_a = self.finish(self.Counting(lambda n: STDERR_BOTH, {}), 'plain')
+        row_b, outs_b, done_b = self.finish(self.Counting(lambda n: STDERR_BOTH, SWITCHES), 'counted')
+        self.assertNotIn('research', row_a['stderr'])
+        self.assertNotIn('research_counters', row_a)
+        self.assertTrue(row_b.pop('research_counters'))
+        row_b['stderr'] = row_b['stderr'].split(' research: ')[0]
+        self.assertEqual(json.dumps(row_a), json.dumps(row_b))      # the coverage digests included
+        self.assertIn('result_sha256', row_a['coverage'])
+        self.assertIn('identity_sha256', row_a['coverage'])
+        self.assertEqual(set(outs_a), set(outs_b))
+        for pid in outs_a:
+            a, b = dict(outs_a[pid]), dict(outs_b[pid])
+            self.assertNotIn('research_counters', a)
+            self.assertEqual(b.pop('research_counters'), COUNTS_BOTH)
+            a.pop('ts'), b.pop('ts')
+            self.assertEqual(a, b)
+        done_a.pop('ts'), done_b.pop('ts')
+        self.assertEqual(done_a, done_b)
+
+    def test_a_malformed_counter_is_refused_like_a_malformed_stat(self):
+        ident = pw._cell_identity(CELL_KEY, {}, 2, 4)
+        for bad in ({'tail_nodes': -1}, {'tail_nodes': True}, {'tail_nodes': '3'}, {'Tail nodes': 3}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                ps.make_out('split', ROOTS[0], CELL, '0123456789ab', ident, split_depth=4,
+                            children=[ROOTS[1]], research_counters=bad)
+
+    def test_the_committed_ledger_readers_accept_a_row_with_counters(self):
+        import certify_rows
+        import ledger_archive
+        import merge_results
+        sys.path.insert(0, os.path.join(REPO, 'checks'))
+        import check_results
+        row, _, _ = self.finish(self.Counting(lambda n: STDERR_BOTH, SWITCHES), 'readers')
+        for i, s in enumerate(row['survivors']):        # the fake search names survivors by text
+            s['Q'] = [1, i]
+        plain = {k: v for k, v in row.items() if k != 'research_counters'}
+        one, two = (os.path.join(self.tmp, n) for n in ('one.jsonl', 'two.jsonl'))
+        for path, r in ((one, row), (two, plain)):
+            with open(path, 'w') as f:
+                f.write(json.dumps(r) + '\n')
+        with open(one) as f:
+            _, problems = check_results.parse(f.read())
+        self.assertEqual(problems, [])
+        merged = os.path.join(self.tmp, 'merged.jsonl')
+        self.assertEqual(merge_results.merge_jsonl([one, two], merged)['overlaps'], 1)
+        self.assertEqual(rows(merged), [row])
+        archives = []
+        for name, r in (('counted', row), ('plain', plain)):
+            rec, arch = os.path.join(self.tmp, name + '.json'), os.path.join(self.tmp, name)
+            with open(rec, 'w') as f:
+                json.dump(r, f)
+            self.assertEqual(ledger_archive.add([rec], os.path.join(self.tmp, 'none.jsonl'), arch), 0)
+            self.assertEqual(list(ledger_archive.iter_rows(os.path.join(self.tmp, 'none.jsonl'), arch)), [r])
+            archives.append(list(ledger_archive.compact_rows(arch)))
+        self.assertEqual(*archives)                     # the committed summary leaves them out
+        self.assertEqual(certify_rows.certify([row], {}, [6]), certify_rows.certify([plain], {}, [6]))
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class SmallNodeAndDynamicCommitGate(unittest.TestCase):
+    """Tests for small-node __assemble__ defer and dynamic 1 -> io_workers commit gate."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_small_node_defers_assemble_once_when_large_fleet_present(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        roots = [[[1, 8], [1, None], [1, None]]]
+
+        def _measure(workers):
+            t, clock = FakeTable(), Clock()
+            big_q, _ = make_queue(t, owner='big/1111', clock=clock)
+            big_q.heartbeat_ttl_ms = 600_000
+            big_q.heartbeat(64, 32)
+            t0 = clock.t
+            first_try = []
+            real_try = DynamoPieceQueue.try_assemble
+
+            def spy_try(self_, cell_str, on_claim=None):
+                first_try.append(clock.t - t0)
+                return real_try(self_, cell_str, on_claim=on_claim)
+
+            with mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+                with mock.patch.object(DynamoPieceQueue, 'try_assemble', spy_try):
+                    res = run(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=workers,
+                              results_name=f'defer_{workers}.jsonl')
+            self.assertEqual(res['exit_code'], 0, res['error'])
+            self.assertTrue(first_try, f'expected try_assemble call for workers={workers}')
+            return first_try[0]
+
+        small_delay = _measure(6)
+        large_delay = _measure(32)
+        self.assertGreaterEqual(small_delay, 8.0)
+        self.assertLess(large_delay, 8.0)
+
+    def test_dynamic_commit_limit_gates_in_flight_commits_by_table_units(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        roots = [[[i, i], [1, 8], [1, None]] for i in range(1, 5)]
+
+        def _max_parallel_commits(table_units):
+            t, clock = FakeTable(), Clock()
+            lock = threading.Lock()
+            state = {'cur': 0, 'max': 0}
+            real_commit = DynamoPieceQueue.commit_piece
+            sync = threading.Barrier(4, timeout=5.0)
+
+            class SyncPlan(Plan):
+                def __call__(self, case, t_, delta, L, spec, eff, trace_k):
+                    res = super().__call__(case, t_, delta, L, spec, eff, trace_k)
+                    try:
+                        sync.wait()
+                    except threading.BrokenBarrierError:
+                        pass
+                    return res
+
+            def tracked_commit(self_, *args, **kwargs):
+                with lock:
+                    state['cur'] += 1
+                    state['max'] = max(state['max'], state['cur'])
+                try:
+                    time.sleep(0.15)
+                    return real_commit(self_, *args, **kwargs)
+                finally:
+                    with lock:
+                        state['cur'] -= 1
+
+            c = cfg(io_workers=4, table_units=table_units)
+            with mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+                with mock.patch.object(DynamoPieceQueue, 'commit_piece', tracked_commit):
+                    res = run(t, clock, SyncPlan(), self.tmp, s3q=FakeS3Q(), workers=4,
+                              config=c, results_name=f'dyn_gate_{table_units}.jsonl')
+            self.assertEqual(res['exit_code'], 0, res['error'])
+            self.assertEqual(res['counters']['commits_pipelined'], 4)
+            return state['max']
+
+        self.assertEqual(_max_parallel_commits(25), 1)
+        self.assertGreaterEqual(_max_parallel_commits(100), 2)
 
 
 if __name__ == '__main__':

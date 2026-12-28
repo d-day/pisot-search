@@ -584,6 +584,42 @@ class S3Sources(Fixture):
         # nothing of the certificates in OUT, whose files go back to S3
         self.assertFalse([f for r, _d, fs in os.walk(self.out) for f in fs if f.endswith('.jsonl') and not f.startswith('claims')])
 
+    def aws_calls(self):
+        with open(os.path.join(self.tmp.name, 'aws.log')) as f:
+            return f.read().splitlines()
+
+    def test_the_disk_is_checked_for_all_sources_before_any_is_copied(self):
+        shutil.copytree(os.path.join(self.bucket, 'queue', 'test-runs', 'stage-1'), os.path.join(self.bucket, 'queue', 'test-runs', 'stage-2'))
+        with mock.patch.object(claims, 'free_bytes', lambda p: 1):
+            rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws,
+                                '--source', 'stage-1', '--source', 'stage-2')
+        self.assertEqual(rc, 3, text)
+        self.assertIn('not enough disk for the 2 S3 sources together', text)
+        self.assertIn('nothing was copied', text)
+        self.assertIn('--disk-gb', text)
+        calls = self.aws_calls()
+        self.assertEqual([c.split()[1] for c in calls], ['ls', 'ls'])           # both sources listed, nothing synced or fetched
+        self.assertFalse(os.path.exists(os.path.join(self.data, 'src', 'stage-1')))
+
+    def test_each_source_is_listed_once_and_the_preflight_line_says_the_totals(self):
+        rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws, '--source', 'stage-1')
+        self.assertEqual(rc, 0, text)
+        self.assertRegex(text, r'CLAIMS preflight: 1 S3 sources hold [0-9.]+ GB; [0-9.]+ GB needed with a 20% margin; [0-9.]+ GB free')
+        self.assertEqual(len([c for c in self.aws_calls() if c.startswith('s3 ls')]), 1)
+
+    def test_an_earlier_copy_that_is_replaced_does_not_count_against_the_disk(self):
+        rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws, '--source', 'stage-1')
+        self.assertEqual(rc, 0, text)
+        have = claims.folder_bytes(os.path.join(self.data, 'src', 'stage-1'))
+        self.assertGreater(have, 0)
+        tight = lambda p: int(0.3 * have)               # less than the copy needs by itself, but the old copy is freed first
+        with mock.patch.object(claims, 'free_bytes', tight):
+            rc, text = run_main(self.out + '2', '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws, '--source', 'stage-1')
+        self.assertEqual(rc, 0, text)
+        with mock.patch.object(claims, 'free_bytes', lambda p: 0):
+            rc, text = run_main(self.out + '3', '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws, '--source', 'stage-1')
+        self.assertEqual(rc, 3, text)                    # without enough room even with the old copy freed
+
     def test_a_job_that_is_not_in_s3_fails(self):
         rc, text = run_main(self.out, '--t', '15', '--data', self.data, '--check', self.cc, '--aws', self.aws, '--source', 'stage-9')
         self.assertEqual(rc, 3, text)

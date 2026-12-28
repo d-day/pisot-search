@@ -210,7 +210,7 @@ class Worker(unittest.TestCase):
     def test_the_table_size_setting(self):
         self.assertEqual(self.pw.settings({})['table_units'], 25)
         self.assertEqual(self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '200'})['table_units'], 200)
-        for bad in ('0', '1001', 'x', '-5'):
+        for bad in ('0', '201', '1001', 'x', '-5'):
             with self.assertRaises(ValueError):
                 self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': bad})
 

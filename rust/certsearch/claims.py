@@ -221,9 +221,50 @@ def s3_size(aws, uri):
     return int(m.group(1)), int(n.group(1)) if n else None
 
 
+def source_paths(s, base, data):
+    """(S3 address, local folder) of an S3 source"""
+    uri = '%s/%s/out/%s' % (base, s['job'], s['sub'])
+    dest = os.path.join(data, 'src', s['name'], *s['sub'].split('/')) if s['sub'] == DEFAULT_SUB else os.path.join(data, 'src', s['name'])
+    return uri, dest
+
+
+def folder_bytes(path):
+    n = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                n += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return n
+
+
+def preflight(sources, data, base, aws):
+    """Before anything is copied: list every S3 source, add the sizes up and stop if the disk cannot hold them all.  The copy of an
+    earlier run that is about to be replaced does not count against the disk.  Returns {S3 address: (bytes, objects)}, which the
+    copy reuses, so each source is listed once.  (An earlier run died at the sixth source of nine, after pulling 10 GB.)"""
+    sizes, total, reclaim = {}, 0, 0
+    for s in sources:
+        if s['kind'] != 's3':
+            continue
+        uri, dest = source_paths(s, base, data)
+        sizes[uri] = s3_size(aws, uri)
+        total += sizes[uri][0]
+        reclaim += folder_bytes(dest)
+    free = free_bytes(data)
+    need = 1.2 * total
+    say('CLAIMS preflight: %d S3 sources hold %.2f GB; %.2f GB needed with a 20%% margin; %.1f GB free in %s (+ %.1f GB of earlier copies that are replaced)' % (
+        len(sizes), total / 1e9, need / 1e9, free / 1e9, data, reclaim / 1e9))
+    if free + reclaim < need:
+        raise ClaimsError('not enough disk for the %d S3 sources together: %.1f GB needed, %.1f GB free (+ %.1f GB of earlier copies that are replaced) '
+                          'in %s; nothing was copied.  Declare a larger --disk-gb on the job' % (len(sizes), need / 1e9, free / 1e9, reclaim / 1e9, data))
+    return sizes
+
+
 def pull(sources, data, base, aws):
     """Each source into a local folder; returns [(source, folder, shard path or None)]."""
     got = []
+    sizes = preflight(sources, data, base, aws)
     for s in sources:
         if s['kind'] == 'local':
             shard = None
@@ -235,12 +276,12 @@ def pull(sources, data, base, aws):
             say('source %s: local folder %s (used as it is); shard file %s' % (s['name'], s['path'], shard or 'none'))
             got.append((s, s['path'], shard))
             continue
-        uri = '%s/%s/out/%s' % (base, s['job'], s['sub'])
-        dest = os.path.join(data, 'src', s['name'], *s['sub'].split('/')) if s['sub'] == DEFAULT_SUB else os.path.join(data, 'src', s['name'])
-        size, objects = s3_size(aws, uri)
+        uri, dest = source_paths(s, base, data)
+        size, objects = sizes[uri]
         free = free_bytes(data)
         say('source %s: %s holds %d objects, %.2f GB; %.1f GB free in %s' % (s['name'], uri, objects or -1, size / 1e9, free / 1e9, data))
-        if free < 1.2 * size:
+        old_copy = folder_bytes(dest)                    # an earlier copy of this source is replaced below, so it does not count
+        if free + old_copy < 1.2 * size:
             raise ClaimsError('not enough disk for %s: %.1f GB needed, %.1f GB free' % (uri, 1.2 * size / 1e9, free / 1e9))
         shutil.rmtree(dest, ignore_errors=True)         # an earlier copy may hold files that are gone from S3 now
         if os.path.lexists(dest):

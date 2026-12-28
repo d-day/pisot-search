@@ -12,7 +12,7 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_test_runs (slow, has its own target),
 # test_v04_bounds (needs a built enum_q and numpy).
-SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_debug dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_hold dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_poweringoff dashboard_providers dashboard_scrollhold dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
+SCRIPT_TESTS = dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_ddb_cap dashboard_debug dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_hold dashboard_jobs dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_poweringoff dashboard_providers dashboard_scrollhold dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
 .PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
@@ -32,14 +32,18 @@ test:
 	fi
 
 # Slowest analysis suites scheduled first when TEST_JOBS > 1.
-ANALYSIS_PRIORITY = test_certsearch_sweep.py test_certsearch_suite.py test_fast_drain.py test_share_long.py recertify test_certsearch_fin.py test_exclusion_library.py certify_rows watch_speed test_phi3_weight.py
+ANALYSIS_PRIORITY = test_certsearch_sweep.py test_certsearch_suite.py test_fast_drain.py test_share_long.py recertify test_certsearch_fin.py test_exclusion_library.py watch_speed test_phi3_weight.py
+# Pulled out of CI on 2026-12-27 (Drew): it re-checks the whole committed ledger, took 70 to 112 s in CI after the
+# t=14 archive of #579 and grows with every new archive. Nothing runs it now. It still exists, and
+# `python3 cluster/certify_rows.py --check` still checks docs/certified_rows.json by hand. Its replacement is open.
+ANALYSIS_PULLED = test_certify_rows.py
 ANALYSIS_ARGS = --python "$(PYTHON)" --discover-dir analysis \
-  --skip test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
+  --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
   --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
 ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py
 ANALYSIS_FAST_ARGS = --python "$(PYTHON)" --discover-dir analysis \
-  --skip test_test_runs.py test_v04_bounds.py test_run_report.py $(ANALYSIS_SLOW_SKIP) $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
+  --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(ANALYSIS_SLOW_SKIP) $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
   --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
 test-analysis:

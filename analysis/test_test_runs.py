@@ -160,12 +160,12 @@ def test_worker_refuses_research_cut_outside_test_run():
     w = _worker()
     if w is None:
         return
-    for off in ({}, {'ENUM_Q_CUBE_PAIR': ''}, {'ENUM_Q_CUBE_PAIR': '0'}):
-        assert w.check_research_env('', off) is None, off
-    for on in ('1', '2', ' 2 '):
-        env = {'ENUM_Q_CUBE_PAIR': on}
-        assert 'ENUM_Q_CUBE_PAIR' in w.check_research_env('', env), on
-        assert w.check_research_env(RUN, env) is None, on
+    for ok in ({}, {'ENUM_Q_CUBE_PAIR': ''}, {'ENUM_Q_CUBE_PAIR': '2'}):
+        assert w.check_research_env('', ok) is None, ok
+    for override in ('0', '1', ' 1 '):
+        env = {'ENUM_Q_CUBE_PAIR': override}
+        assert 'ENUM_Q_CUBE_PAIR' in w.check_research_env('', env), override
+        assert w.check_research_env(RUN, env) is None, override
     env = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y', 'PATH': '/bin'}
     assert w.enum_q_env(env) == {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y'}
     # A test run cannot be finished with other settings than it began with.
@@ -180,6 +180,27 @@ def test_worker_refuses_research_cut_outside_test_run():
     assert 'new run id' in w.check_resume_env(path, RUN, {})
     assert 'new run id' in w.check_resume_env(path, RUN, {'ENUM_Q_CUBE_PAIR': '1'})
     assert w.check_resume_env(path, 'other', {}) is None
+
+
+def test_tp_fast_is_a_research_switch():
+    # At ENUM_Q_VERSION = 2, ENUM_Q_TP_FAST=1 and ENUM_Q_CUBE_PAIR=2 are the
+    # approved defaults. Non-default overrides (such as =0 or =1) must still be
+    # refused on proof work and kept apart in checkpoints and run records.
+    w = _worker()
+    if w is None:
+        return
+    assert 'ENUM_Q_TP_FAST' in w.q_search.RESEARCH_ENV
+    assert w.RESEARCH_ENV is w.q_search.RESEARCH_ENV
+    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '1'}) == ''
+    assert w.q_search.research_settings({'ENUM_Q_CUBE_PAIR': '2'}) == ''
+    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '0'}) == 'ENUM_Q_TP_FAST=0'
+    both = {'ENUM_Q_CUBE_PAIR': '1', 'ENUM_Q_TP_FAST': '0'}
+    assert w.q_search.research_settings(both) == 'ENUM_Q_CUBE_PAIR=1,ENUM_Q_TP_FAST=0'
+    for ok in ({'ENUM_Q_TP_FAST': ''}, {'ENUM_Q_TP_FAST': '1'}):
+        assert w.check_research_env('', ok) is None, ok
+    msg = w.check_research_env('', {'ENUM_Q_TP_FAST': '0'})
+    assert msg and 'ENUM_Q_TP_FAST' in msg
+    assert w.check_research_env(RUN, {'ENUM_Q_TP_FAST': '0'}) is None
 
 
 class _OnceQueue:
@@ -1573,6 +1594,34 @@ def test_piece_counts_reach_the_feed_and_the_page_only_while_fresh():
         assert 'pieces 20/40 done in 2 open cells · 6 leased · 14 open · 2/12 cores idle on 3 nodes' \
             in page['boxes'][0]['info'], page['boxes'][0]['info']
     print('[ok] piece counts reach the feed and the run box while fresh, and vanish when stale or torn')
+
+def test_checker_compares_with_cells_kept_in_the_ledger_archive():
+    cells = _universe(10)[:6]
+    with ProofDir() as tmp:
+        node = Node(tmp, 'n1', cells)
+        node.finish(*cells)
+        ledger = os.path.join(tmp, 'ledger.jsonl')
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cluster'))
+        import ledger_archive
+        with open(ledger, 'w') as f:
+            for k in cells[:4]:
+                f.write(json.dumps(_row(k)) + '\n')
+        archive = os.path.join(tmp, 'ledger')          # the folder beside the results file
+        for k in cells[4:]:
+            path = ledger_archive.archive_path(k, archive)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'wb') as f:
+                f.write(ledger_archive.encode(_row(k)))
+        problems, s = ctr.check([node.dir], (), ledger)
+        assert problems == [], problems
+        assert s['compared_with_ledger'] == 6, s       # 4 from the main file and 2 archived
+        # An archived cell that disagrees is a difference, not silently skipped.
+        path = ledger_archive.archive_path(cells[5], archive)
+        with open(path, 'wb') as f:
+            f.write(ledger_archive.encode(_row(cells[5], statuses=('FOUND',))))
+        assert ctr.check([node.dir], (), ledger)[0], 'an archived cell that disagrees was not reported'
+    print('[ok] the checker compares with cells kept as their own files beside the results file')
+
 
 if __name__ == '__main__':
     fns = [(name, fn) for name, fn in list(globals().items())

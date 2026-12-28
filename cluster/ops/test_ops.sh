@@ -591,11 +591,22 @@ check "set_env reminds you of the cluster file"     grep -q 'clusters/t-aws.env'
 reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
 check "already set: nothing is drained or restarted" bash -c "grep -q 'already 35' <<<'$out' && ! grep -q -e USR1 -e 'systemctl start' '$LOG'"
 echo 0 > "$T/env_value"
-for bad in PISOT_HOLD=0 PISOT_JOBS=s3://x/y PISOT_JOBS_STAY_FOR_HELD_MIN=121 PISOT_JOBS_STAY_FOR_HELD_MIN=-1 \
-           PISOT_JOBS_STAY_FOR_HELD_MIN=soon PISOT_JOBS_STAY_FOR_HELD_MIN= PISOT_JOBS_STAY_FOR_HELD_MIN=99999; do
+for bad in PISOT_JOBS_STAY_FOR_HELD_MIN=121 PISOT_JOBS_STAY_FOR_HELD_MIN=-1 \
+           PISOT_JOBS_STAY_FOR_HELD_MIN=soon PISOT_JOBS_STAY_FOR_HELD_MIN= PISOT_JOBS_STAY_FOR_HELD_MIN=99999 \
+           PISOT_ASTRA_WALK=fastest PISOT_ASTRA_WALK= PISOT_ASTRA_WALK=Fast \
+           "PISOT_X=a b" "PISOT_X=a'b" 'PISOT_X=a`b' 'PISOT_X=a$b' 'PISOT_X=a"b' 'PISOT_X=a;b' 'PISOT_X=a|b' 'PISOT_X=a\b' 'PISOT_X=a&b'; do
   reset; out="$(ops set_env.sh t-aws "$bad" --yes)"
-  check "set_env refuses $bad"                      bash -c "grep -q 'error: PISOT' <<<'$out' && ! grep -q -e ssh -e 'describe-instances' '$LOG'"
+  check "set_env refuses $bad"                      grep -q 'error: PISOT' <<<"$out"
+  check "set_env reaches no machine for $bad"       bash -c "! grep -q -e ssh -e 'describe-instances' '$LOG'"
 done
+reset; out="$(ops set_env.sh t-aws 'PISOT_X$Y=1' --yes)"
+check "set_env refuses a name that is not capitals, digits, underscores" bash -c "! grep -q -e ssh -e 'describe-instances' '$LOG'"
+reset; out="$(ops set_env.sh t-aws PISOT_HOLD=0 --dry-run)"
+check "set_env now accepts any other well-formed setting" bash -c "grep -q 'dry-run' <<<'$out' && grep -q 'set PISOT_HOLD=0' <<<'$out'"
+reset; out="$(ops set_env.sh t-aws PISOT_ASTRA_WALK=fast --dry-run)"
+check "set_env accepts PISOT_ASTRA_WALK=fast (dry run)" bash -c "grep -q 'dry-run' <<<'$out' && grep -q 'set PISOT_ASTRA_WALK=fast' <<<'$out'"
+reset; out="$(ops set_env.sh t-aws PISOT_ASTRA_WALK=python --dry-run)"
+check "set_env accepts PISOT_ASTRA_WALK=python (dry run)" bash -c "grep -q 'set PISOT_ASTRA_WALK=python' <<<'$out'"
 reset; out="$(ops set_env.sh t-aws --yes)"
 check "set_env needs a setting"                     grep -q 'give one setting' <<<"$out"
 reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 PISOT_HOLD=0 --yes)"
@@ -706,6 +717,35 @@ out="$(ops stop.sh t-ocig)"
 check "oci stop of a parked-off RUNNING guest ends the billing"  logged 'action STOP'
 check "oci stop of it is not the ACPI soft stop"                 not_logged 'action SOFTSTOP'
 check "oci stop of it says why"                                  grep -q 'powered off but Oracle still lists it as running' <<<"$out"
+# node_stop_off_guest: the orchestrator's STOP for a guest that is off but still billed (ORCH_STOP_OFF_GUESTS)
+nsh() { PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-ocig; $1" >/dev/null 2>&1; }
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo running > "$T/state"; reset
+nsh node_stop_off_guest; rc=$?
+check "off-guest stop: sends an API STOP"                        logged 'action STOP'
+check "off-guest stop: never the soft stop"                      not_logged 'action SOFTSTOP'
+check "off-guest stop: returns 0"                                bash -c "[ $rc = 0 ]"
+check "off-guest stop: Oracle then says STOPPED"                 bash -c "[ \"\$(cat '$T/state')\" = stopped ]"
+reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: asked again, sends nothing"               not_logged 'action'
+check "off-guest stop: asked again, returns 1"                   bash -c "[ $rc = 1 ]"
+reset; out="$(ops start.sh t-ocig)"
+check "start after the off-guest stop: no second STOP"           not_logged 'action STOP'
+check "start after the off-guest stop: just START"               logged 'action START'
+check "start after the off-guest stop: no STOP failure"          not grep -qi 'did not report STOPPED' <<<"$out"
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo stopped > "$T/state"; reset
+out="$(ops stop.sh t-ocig)"
+check "stop.sh of an already STOPPED parked-off guest: no STOP"  not_logged 'action'
+check "stop.sh of it says already stopped"                       grep -q 'already stopped' <<<"$out"
+feed $((NOW-100)); echo running > "$T/state"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: node reported after parking: nothing"     not_logged 'action'
+check "off-guest stop: node reported after parking: returns 1"   bash -c "[ $rc = 1 ]"
+marker $((NOW-3600)) alice; feed $((NOW-3600)); reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: parked by a person: nothing"              not_logged 'action'
+marker $((NOW-3600)) node; rm -f "$T/feed_body"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: unreadable feed: nothing"                 not_logged 'action'
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo running > "$T/state"; reset
+PATH="$T/bin:$PATH" HOME="$T/home" DRY_RUN=1 bash -c ". '$T/ops/lib.sh'; load_cluster t-ocig; DRY_RUN=1; node_stop_off_guest" >/dev/null 2>&1
+check "off-guest stop: dry run sends no STOP"                    not_logged 'action STOP'
 rm -f "$T/marker_body" "$T/feed_body"; echo running > "$T/state"; reset
 out="$(ops start.sh t-ocig)"
 check "oci start of a really running node changes nothing"       not_logged 'action'

@@ -580,9 +580,36 @@ class Budget(unittest.TestCase):
         q, _ = make_queue(t, units_per_s=5)
         self.assertAlmostEqual(q.set_fleet_nodes(7), 25 * 0.8 / 7)
         self.assertAlmostEqual(q.budget.rate['w'], 25 * 0.8 / 7)
+        self.assertAlmostEqual(q.set_fleet_nodes(4, local_cores=32, total_cores=56), 25 * 0.8 * 32 / 56)
+        self.assertAlmostEqual(q.budget.rate['r'], 25 * 0.8 / 4)
+        self.assertAlmostEqual(q.budget.rate['w'], 25 * 0.8 * 32 / 56)
+        self.assertAlmostEqual(q.set_fleet_nodes(4, local_cores=6, total_cores=56), 25 * 0.8 * 6 / 56)
+        self.assertAlmostEqual(q.budget.rate['r'], 25 * 0.8 / 4)
         self.assertEqual(q.set_fleet_nodes(100), 1.0)          # never starves a node
+        q_burst, _ = make_queue(FakeTable(), units_per_s=5, burst_s=30.0)
+        self.assertEqual(q_burst.budget.burst_s, 30.0)
         plain, _ = make_queue(FakeTable())
         self.assertIsNone(plain.set_fleet_nodes(7))
+
+    def test_read_budget_is_core_weighted_above_floor_and_falls_back(self):
+        t = FakeTable()
+        q, _ = make_queue(t, units_per_s=5, table_units=100)
+        total_r = 100 * 0.8
+        rem_r = total_r - 6 * 5.0
+        self.assertAlmostEqual(q.set_fleet_nodes(6, local_cores=8, total_cores=120),
+                               total_r * 8 / 120)
+        small_r = q.budget.rate['r']
+        self.assertAlmostEqual(small_r, 5.0 + rem_r * 8 / 120)
+        self.assertAlmostEqual(q.set_fleet_nodes(6, local_cores=32, total_cores=120),
+                               total_r * 32 / 120)
+        large_r = q.budget.rate['r']
+        self.assertAlmostEqual(large_r, 5.0 + rem_r * 32 / 120)
+        self.assertAlmostEqual(3 * small_r + 3 * large_r, total_r)
+        self.assertGreater(large_r, small_r)
+        for bad_local, bad_total in ((None, 120), (8, None), (0, 120), (8, 0), (-4, 120)):
+            q.set_fleet_nodes(6, local_cores=bad_local, total_cores=bad_total)
+            self.assertAlmostEqual(q.budget.rate['r'], total_r / 6)
+            self.assertAlmostEqual(q.budget.rate['w'], total_r / 6)
 
     def test_every_call_asks_the_table_what_it_used(self):
         t = FakeTable()
@@ -792,6 +819,218 @@ class ReviewedAgain(unittest.TestCase):
         got = q.cell_counts(CELL, cached=True)
         self.assertEqual((got['total'], got['open']), (2, 2))
         self.assertEqual(t.count('query') + t.count('get_item'), reads)
+
+    def test_direct_fanout_writes_split_records_and_only_leaf_open_items(self):
+        t = FakeTable()
+        q, _ = seeded(t, roots=(ROOT_A,))
+        lease = q.claim_next([CELL])[0][0]
+        kid_a = {'r': [[1, 1], [1, 10], [1, None]]}
+        kid_b = {'r': [[1, 1], [11, 20], [1, None]]}
+        half1 = {'r': [[1, 1], [11, 15], [1, None]]}
+        half2 = {'r': [[1, 1], [16, 20], [1, None]]}
+        outcome, _ = q.commit_piece(
+            lease, kind='partial', identity=ident(), split_depth=3,
+            children=[kid_a, kid_b], cursor=[1, 1], Q_count=0, survivors=0, nodes=10,
+            fanout_splits=[(kid_b, [half1, half2])],
+        )
+        self.assertEqual(outcome, 'committed')
+        outs = q.list_out_fast(CELL)
+        self.assertEqual(outs[lease.pid]['kind'], 'partial')
+        self.assertEqual(outs[ps.pid_of(kid_b)]['kind'], 'split')
+        open_pids = set(q.scan(CELL, force=True)['specs'])
+        self.assertIn(ps.pid_of(kid_a), open_pids)
+        self.assertIn(ps.pid_of(half1), open_pids)
+        self.assertIn(ps.pid_of(half2), open_pids)
+        self.assertNotIn(ps.pid_of(kid_b), open_pids)
+        self.assertEqual(q.counters['pieces_committed_split'], 1)
+        self.assertEqual(q.counters['pieces_claimed'], 1)
+
+    def test_heal_existing_out_recurses_past_direct_fanout_splits(self):
+        t = FakeTable()
+        q, clock = seeded(t, roots=(ROOT_A,))
+        lease = q.claim_next([CELL])[0][0]
+        kid_a = {'r': [[1, 1], [1, 10], [1, None]]}
+        kid_b = {'r': [[1, 1], [11, 20], [1, None]]}
+        half1 = {'r': [[1, 1], [11, 15], [1, None]]}
+        half2 = {'r': [[1, 1], [16, 20], [1, None]]}
+        rec = ps.make_out('split', lease.spec, CELL, '000000000001', ident(),
+                          split_depth=3, children=[kid_a, kid_b],
+                          nodes=10, host=q.owner, version=ps.RECORD_VERSION)
+        q.store.commit_out(CELL, rec)
+        srec = ps.make_out('split', kid_b, CELL, '000000000000', ident(),
+                           split_depth=3, children=[half1, half2], nodes=0,
+                           host=q.owner, version=ps.RECORD_VERSION)
+        q.store.commit_out(CELL, srec)
+        clock.t += q.lease_ms / 1000 + q.skew_ms / 1000 + 5
+        q2, _ = make_queue(t, clock=clock, owner='other-node')
+        got, why = q2.try_claim_piece(CELL, lease.pid, lease.spec)
+        self.assertIsNone(got)
+        self.assertEqual(why, 'healed')
+        specs = set(q2.scan(CELL, force=True)['specs'])
+        self.assertIn(ps.pid_of(kid_a), specs)
+        self.assertIn(ps.pid_of(half1), specs)
+        self.assertIn(ps.pid_of(half2), specs)
+        self.assertNotIn(ps.pid_of(kid_b), specs)
+
+    def test_four_concurrent_heals_do_not_deadlock_io_pool(self):
+        t = FakeTable()
+        roots = tuple({'r': [[i, i], [1, 10], [1, None]]} for i in range(1, 5))
+        q, clock = seeded(t, roots=roots)
+        claimed = q.claim_next([CELL], max_claims=4)[0]
+        self.assertEqual(len(claimed), 4)
+        for i, lease in enumerate(claimed, start=1):
+            c1 = {'r': [[i, i], [1, 5], [1, None]]}
+            c2 = {'r': [[i, i], [6, 10], [1, None]]}
+            rec = ps.make_out('split', lease.spec, CELL, '000000000001', ident(),
+                              split_depth=3, children=[c1, c2], nodes=0,
+                              host=q.owner, version=ps.RECORD_VERSION)
+            q.store.commit_out(CELL, rec)
+        clock.t += q.lease_ms / 1000 + q.skew_ms / 1000 + 5
+        q2, _ = make_queue(t, clock=clock, owner='other-node', io_workers=4)
+        try:
+            # Previously deadlocked when all 4 pool threads called _publish_children on _io_pool.
+            res = {}
+            th = threading.Thread(target=lambda: res.setdefault('got', q2.claim_next([CELL], max_claims=4)[0]),
+                                  daemon=True)
+            th.start()
+            th.join(timeout=5.0)
+            self.assertFalse(th.is_alive(), 'claim_next deadlocked on concurrent heals with io_workers=4')
+            self.assertEqual(q2.counters['pieces_healed'], 4)
+            self.assertEqual(len(res.get('got') or []), 4)
+        finally:
+            q2.close()
+
+    def test_exists_commit_uses_heal_and_skips_already_split_children(self):
+        t = FakeTable()
+        q, clock = seeded(t, roots=(ROOT_A,))
+        lease1 = q.claim_next([CELL])[0][0]
+        kid_a = {'r': [[1, 1], [1, 10], [1, None]]}
+        kid_b = {'r': [[1, 1], [11, 20], [1, None]]}
+        half1 = {'r': [[1, 1], [11, 15], [1, None]]}
+        half2 = {'r': [[1, 1], [16, 20], [1, None]]}
+        rec = ps.make_out('split', lease1.spec, CELL, '000000000001', ident(),
+                          split_depth=3, children=[kid_a, kid_b], nodes=0,
+                          host=q.owner, version=ps.RECORD_VERSION)
+        q.store.commit_out(CELL, rec)
+        srec = ps.make_out('split', kid_b, CELL, '000000000000', ident(),
+                           split_depth=3, children=[half1, half2], nodes=0,
+                           host=q.owner, version=ps.RECORD_VERSION)
+        q.store.commit_out(CELL, srec)
+        # Retry of commit_piece hits 'exists' and must recurse past kid_b without publishing it.
+        outcome, _ = q.commit_piece(lease1, kind='split', identity=ident(),
+                                    split_depth=3, children=[kid_a, kid_b])
+        self.assertEqual(outcome, 'exists')
+        specs = set(q.scan(CELL, force=True)['specs'])
+        self.assertIn(ps.pid_of(kid_a), specs)
+        self.assertIn(ps.pid_of(half1), specs)
+        self.assertIn(ps.pid_of(half2), specs)
+        self.assertNotIn(ps.pid_of(kid_b), specs)
+
+    def test_try_claim_piece_refuses_unknown_pid_outside_roots_and_open(self):
+        t = FakeTable()
+        q, _ = seeded(t, roots=(ROOT_A,))
+        bogus = {'r': [[99, 99], [1, 2], [1, None]]}
+        bogus_pid = ps.pid_of(bogus)
+        lease, why = q.try_claim_piece(CELL, bogus_pid, bogus)
+        self.assertIsNone(lease)
+        self.assertEqual(why, 'missing')
+        self.assertNotIn((q._pk_cell(CELL), f'lease/{bogus_pid}'), t.items)
+        self.assertEqual(q.counters['pieces_claimed'], 0)
+        # Once published to open/, the same pid can be claimed legitimately.
+        q.store.publish_open(CELL, bogus, parent=pid_of(ROOT_A))
+        lease, why = q.try_claim_piece(CELL, bogus_pid, bogus)
+        self.assertIsNotNone(lease)
+        self.assertEqual(why, 'won')
+        self.assertEqual(q.counters['pieces_claimed'], 1)
+
+
+class LiveCapacityAndTelemetry(unittest.TestCase):
+    def test_table_units_hard_max_500(self):
+        q, _ = make_queue(FakeTable(), table_units=500)
+        self.assertEqual(q.table_units, 500.0)
+        with self.assertRaises(ValueError):
+            make_queue(FakeTable(), table_units=501)
+        with self.assertRaises(ValueError):
+            make_queue(FakeTable(), table_units=0)
+
+    def test_read_and_refresh_table_units_from_describe_table(self):
+        t = FakeTable()
+        logs = []
+        sink = lambda msg, **kw: logs.append(msg)
+        q, _ = make_queue(t, units_per_s=20, table_units=25)
+        # Missing describe_table -> None, keeps configured 25.
+        self.assertIsNone(q.read_table_units())
+        self.assertIsNone(q.refresh_table_units(log=sink))
+        self.assertEqual(q.table_units, 25.0)
+        self.assertEqual(logs, [])
+
+        # On-demand -> None.
+        t.describe_table = lambda TableName: {
+            'Table': {'BillingModeSummary': {'BillingMode': 'PAY_PER_REQUEST'}}
+        }
+        self.assertIsNone(q.read_table_units())
+
+        # Asymmetric provisioned -> min(RCU, WCU), logged on startup mismatch.
+        t.describe_table = lambda TableName: {
+            'Table': {'ProvisionedThroughput': {'ReadCapacityUnits': 120, 'WriteCapacityUnits': 100}}
+        }
+        self.assertEqual(q.read_table_units(), 100.0)
+        self.assertEqual(q.refresh_table_units(log=sink), 100.0)
+        self.assertEqual(q.table_units, 100.0)
+        self.assertAlmostEqual(q.budget.rate['w'], 80.0)
+        self.assertAlmostEqual(q.budget.rate['r'], 80.0)
+        self.assertEqual(len(logs), 1)
+        self.assertIn('actual=100', logs[0])
+
+        # Unchanged -> no extra log line.
+        self.assertEqual(q.refresh_table_units(log=sink), 100.0)
+        self.assertEqual(len(logs), 1)
+
+        # Above 500 -> capped at 500 and logged.
+        t.describe_table = lambda TableName: {
+            'Table': {'ProvisionedThroughput': {'ReadCapacityUnits': 600, 'WriteCapacityUnits': 600}}
+        }
+        self.assertEqual(q.read_table_units(), 600.0)
+        self.assertEqual(q.refresh_table_units(log=sink), 500.0)
+        self.assertEqual(q.table_units, 500.0)
+        self.assertAlmostEqual(q.budget.rate['w'], 400.0)
+        self.assertEqual(len(logs), 2)
+        self.assertIn('capped from 600 at 500', logs[1])
+
+        # Error -> returns None, keeps last live value.
+        def boom(TableName):
+            raise RuntimeError('describe failed')
+        t.describe_table = boom
+        self.assertIsNone(q.read_table_units())
+        self.assertIsNone(q.refresh_table_units(log=sink))
+        self.assertEqual(q.table_units, 500.0)
+
+    def test_sample_ddb_telemetry_includes_pacing_pressure(self):
+        t = FakeTable()
+        q, clock = make_queue(t, units_per_s=20, table_units=25)
+        # Simulate a 10 s window: 200 WCU used, 12 s write pacing at rate 20 -> (200+240)/10 = 44.0
+        q.budget.used['w'] = 200.0
+        q.budget.used['r'] = 50.0
+        q.budget.waited_s = 12.0
+        q.budget.waited_by_kind['w'] = 12.0
+        q.store.counters['sdk_retried'] = 3
+        clock.sleep(10.0)
+        tel = q.sample_ddb_telemetry()
+        self.assertEqual(tel, {
+            'actual': 25,
+            'max': 500,
+            'wanted_s': 44.0,
+            'paced_s': 12.0,
+            'sdk_retried': 3,
+        })
+        self.assertEqual(q.last_ddb_deltas['wcu_used'], 200.0)
+        self.assertEqual(q.last_ddb_deltas['rcu_used'], 50.0)
+        # Next empty 10 s window resets deltas to 0.
+        clock.sleep(10.0)
+        tel2 = q.sample_ddb_telemetry()
+        self.assertEqual(tel2['wanted_s'], 0.0)
+        self.assertEqual(tel2['paced_s'], 0.0)
+        self.assertEqual(tel2['sdk_retried'], 0)
 
 
 if __name__ == '__main__':

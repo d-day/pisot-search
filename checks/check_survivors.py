@@ -3,13 +3,19 @@
 
     python3 checks/check_survivors.py [--ledger FILE]
 
-Imports nothing from the pipeline that wrote the ledger. For every row it checks the
+Imports nothing from the pipeline that wrote the ledger, except evidence.py, the one rule for what a
+saved answer counts as. For every row it checks the
 degree and that the trace ceiling is positive. For every survivor it checks:
 
   * Q has t+1 integer coefficients and leading coefficient L;
-  * the saved A_coeffs_asc is exactly A(z) = z^t Q((z+1)^2/z) (z+1)^delta;
+  * the saved A_coeffs_asc is exactly A(z) = z^t Q((z+1)^2/z) (z+1)^delta,
+    unless the row says it left that field out on purpose (`"slim": ["A_coeffs_asc"]`,
+    written by cluster/ledger_archive.py --slim; a row without that mark must have it);
   * the saved lower bound LB does not exceed F0 (else it should have been filtered);
-  * the LLL status fits the saved solutions: FOUND has some, EMPTY has none.
+  * the LLL status fits the saved solutions: FOUND has some, EMPTY has none;
+  * astra_walk, which only a row checked with another walk than the reference has, says which
+    walk ran, from which source, with which caps, and counts its calls and fallbacks; its method is
+    the row's, and it was not a test run (evidence.walk_problems, docs/ASTRA_WALK_FAST.md).
 
 The polynomial is not rebuilt coefficient by coefficient, as q_search.py does it, but
 compared at one integer x chosen above the root bound of the difference. Two integer
@@ -28,6 +34,8 @@ LLL step. Exit 1 on any failure.
 import argparse, glob, gzip, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitdiff import annotate
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'muse-resume', 'pipeline'))
+import evidence
 
 PATH = 'muse-resume/pipeline/q_search_results.jsonl'
 ARCHIVE = 'muse-resume/pipeline/ledger'
@@ -69,6 +77,7 @@ def check_row(r):
             or delta not in (0, 1) or not isinstance(survivors, list):
         return ['malformed task key or survivor list'], 0, 0
     problems, seen, repeats, undecided = [], {}, 0, 0
+    slim = r.get('slim') if isinstance(r.get('slim'), list) else []
     d = 2 * t + delta + (3 if case == 'A' else 2)
     if r.get('d') != d:
         problems.append(f'degree is {r.get("d")}, should be {d}')
@@ -84,7 +93,9 @@ def check_row(r):
         if Q[0] != L:
             bad(f'Q has leading coefficient {Q[0]}, not L')
         A = s.get('A_coeffs_asc')
-        if not ints(A) or not matches(Q, A, delta):
+        if A is None and 'A_coeffs_asc' in slim:
+            pass                        # left out of this row on purpose
+        elif not ints(A) or not matches(Q, A, delta):
             bad('A_coeffs_asc is not the polynomial Q gives')
         LB, F0 = s.get('LB'), s.get('F0')
         if not all(isinstance(v, (int, float)) for v in (LB, F0)) or not LB <= F0 + 1e-9:
@@ -96,6 +107,14 @@ def check_row(r):
             bad('FOUND without a solution')
         elif status == 'EMPTY' and solutions:
             bad('EMPTY with a solution')
+        if 'status' in s and s['status'] != status:
+            bad(f'has the recheck field status {s["status"]!r} beside lll_status {status!r}')
+        for msg in evidence.walk_problems(s):
+            bad(msg)
+        if evidence.held(s) and 'astra_walk' not in s:
+            bad('the method astra_unresolved without the astra_walk record that explains it')
+        if status == 'EMPTY' and s.get('lll_method') == evidence.HELD_METHOD:
+            bad('EMPTY with the method astra_unresolved, which means undecided')
         if status not in ('EMPTY', 'FOUND'):
             undecided += 1
         key = tuple(Q)

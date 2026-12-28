@@ -640,7 +640,7 @@ impl Layout {
             for (a, _) in &self.ybox {
                 f.add(a, &mone);
             }
-            if sgnr(&f.upper()) <= 0 {
+            if sgnr(&f.upper_plain()) <= 0 {
                 return true;
             }
             let mut f = LinForm::new();
@@ -648,7 +648,7 @@ impl Layout {
             for (_, b) in &self.ybox {
                 f.add(b, &one);
             }
-            if sgnr(&f.upper()) <= 0 {
+            if sgnr(&f.upper_plain()) <= 0 {
                 return true;
             }
         }
@@ -665,7 +665,7 @@ impl Layout {
         for (a, _) in &self.vbox {
             f.add(a, &mone);
         }
-        if sgnr(&f.upper()) <= 0 {
+        if sgnr(&f.upper_plain()) <= 0 {
             return true;
         }
         if self.vbox.iter().all(|b| b.1.is_some()) {
@@ -674,7 +674,7 @@ impl Layout {
             for (_, b) in &self.vbox {
                 f.add(b.as_ref().unwrap(), &one);
             }
-            if sgnr(&f.upper()) <= 0 {
+            if sgnr(&f.upper_plain()) <= 0 {
                 return true;
             }
         }

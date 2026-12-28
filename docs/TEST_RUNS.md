@@ -86,7 +86,8 @@ Never ask Drew which node.\
 The job system already knows which nodes are up, which may be started, and what each costs.
 
 - **Run it with `--wake auto`:** `job.py start <id> ... --wake auto`.\
-  A node that is already up and can take the job is used, and nothing is powered on.\
+  A node that is already up, has no other job on it and can take the job is used, and nothing is powered on.\
+  A node that is up but busy with another job is skipped.\
   If none is, the cheapest node that fits is started, after one yes about the cost.
 - **With no one to ask,** the command prints `not started: no one to ask here` and the command that approves the pick.\
   Run that after Drew's go: `job.py wake <id> --wake auto --yes`.
@@ -134,6 +135,48 @@ Anything that may run longer than about 10 minutes (600 s) shows partial results
 - **Stop when the condition is met.** End the run you started (`test.sh <node> end`), keep its partial results, and tell Drew what the rule saw. Do not stop runs you did not start.
 - **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.
 - **Partial is not proof.** Rows from an abandoned run count for nothing toward the proof. Do not count unfinished cells as ruled out.
+
+### See how far a running search has got
+
+A search piece normally says nothing until it ends.\
+With a progress line switched on, each running `enum_q` reports its speed and place while it works, so a rule such as "stop below 2M nodes per second" can be checked.
+
+It is off by default, and only a test job can ask for it:
+
+```
+python3 cluster/ops/job.py start <id> --cells B14.1.5 ... --enum-q ENUM_Q_HEARTBEAT_SEC=60
+```
+
+Each running piece then adds a line like this to `worker.log` about every 60 seconds:
+
+```
+HEARTBEAT B14.1.5 piece=3f0c9a1be27d4c55 t=14 L=5 elapsed=60.0 nodes=9120332 nps=152005 level=9 E=61,1502,20417,171210,935518,3410022
+```
+
+| Field | Meaning |
+|---|---|
+| `piece` | the piece's id |
+| `elapsed` | seconds since it started |
+| `nodes` | nodes visited so far |
+| `nps` | nodes/s since its last line |
+| `level` | the coefficient being tried now |
+| `E` | up to 6 first coefficients there |
+
+* **One line is one core.**\
+  For the speed of the whole node, add up the latest `nps` of the pieces now running.
+* **Pick an interval below the piece timer.**\
+  A piece stops about 10 seconds before `--sub-timeout` (120 by default), so with 60 it reports once, and with 200 never.
+* **Where to read it:** `worker_excerpt.log` in the job's results carries these lines ([JOBS.md](JOBS.md), "Follow a job and read its results").\
+  That copy keeps the last 4 MB, so use 60 or more on long runs.
+* **To read it while the job runs,** start the job with `--copy-results --snapshot-min 10` as well.\
+  Each snapshot brings a fresh `worker_excerpt.log`.
+* **Did it take?**\
+  The worker prints `enum_q heartbeat: ...` when it starts, or says that it ignored the value.
+* **It is part of the run's settings.**\
+  Every node of the run must have the same value, and a stopped run resumes only with the value it began with.
+* **An older `--searcher`** does not know the setting and stays silent.
+* **The search is the same.**\
+  The lines never reach the saved results; `analysis/test_enum_heartbeat.py` compares runs with and without them.
 
 ## Say what the test is for
 
@@ -472,6 +515,7 @@ PISOT_T_MAX=0
   * **Tests:** `analysis/test_astra_walk_fast.py` compares the two.
   * **Counters:** each survivor's line then has `walk`: calls, fallbacks to `verify.py`, prefixes and seconds.
   * **Not approved for proof work:** two independent reviews found it equal to `verify.py` for ordinary inputs, with conditions; see [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md) for the input contract, evidence and what must happen first.
+  * **Not the proof setting:** proof work has its own, `PISOT_ASTRA_WALK`, which a test run never gets.
 * `PISOT_TEST_WALK_TRACE=1` adds `walk_trace` to each survivor's line, with either walk.
   * **Entries:** one per walk call, short walk first.
   * **Contents:** the cap, the return values, `complete`, the number of candidates and `candidates_sha256`, or the exception.
@@ -883,6 +927,7 @@ What to keep from the attempts:
   Stranded cells stay undone; none is counted as done.
 - **The fix, off by default:** `PISOT_JOBS_STAY_FOR_HELD_MIN` keeps such a node up while held cells may free up (`docs/JOBS.md`, "Held cells").
 - **A crash test must hold cells:** `t=10` finished in 2.5 minutes on three nodes, before the crash, so the takeover was never tested.
+- **A crash on purpose:** a job can now kill its worker once and fail one cell (`docs/JOBS.md`, "Fault settings"); a fault that never happens ends the run with status `2`.
 - **Size the work from a measurement,** not the ledger: ledger core-hours ran about four times too high on current code.
 - **AWS spot:** a cloud power-off takes about 6 minutes to confirm, and starting a node right after a stop fails with `IncorrectSpotRequestState`, so `node_start` retries (`SPOT_RETRY_SEC`).
 - **Not shown:** a crash that loses recent writes (the crash was a disk sync, then power off), that 30 minutes is a good lease, or any speed.

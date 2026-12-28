@@ -48,6 +48,37 @@ class SnapshotField(unittest.TestCase):
         self.assertNotIn('snapshot_min', cli.wanted(b))
 
 
+class CopyByDefault(unittest.TestCase):
+    """A new test job copies its run folder unless told not to, so its results can be read after the node is off."""
+
+    def want(self, *argv):
+        a = cli.parser().parse_args(['start', 'c-1', *argv])
+        return cli.with_copy_default(a, cli.wanted(a))
+
+    def test_a_new_search_copies_without_being_asked(self):
+        self.assertIs(self.want('--t', '9').get('copy'), True)
+        self.assertIs(self.want('--cells', 'B10.1.4', '--alone').get('copy'), True)
+
+    def test_no_copy_results_turns_it_off(self):
+        self.assertNotIn('copy', self.want('--t', '9', '--no-copy-results'))
+
+    def test_the_two_flags_together_are_refused(self):
+        with self.assertRaises(SystemExit):
+            self.want('--t', '9', '--copy-results', '--no-copy-results')
+
+    def test_jobs_that_say_they_are_big_or_are_not_searches_stay_as_they_were(self):
+        self.assertNotIn('copy', self.want('--t', '9', '--disk-gb', '120'))
+        self.assertNotIn('copy', self.want('--t', '9', '--big-results', 's3'))
+        self.assertNotIn('copy', self.want('--t', '9', '--proof', '--queue', 's3://b/queue/q'))
+        self.assertNotIn('copy', self.want('--program', 'echo hi', '--code', 'abc1234'))
+        self.assertIs(self.want('--t', '9', '--disk-gb', '120', '--copy-results').get('copy'), True)   # asked for: still on
+
+    def test_a_job_that_already_copies_is_left_alone(self):
+        self.assertFalse(J.copy_by_default({'certs': 'x'}))
+        self.assertFalse(J.copy_by_default({'proof': True}))
+        self.assertTrue(J.copy_by_default({'t_min': 9, 't_max': 9}))
+
+
 class ShowNotes(unittest.TestCase):
     def notes(self, job, jobs=None, reports=None, data=None):
         return cli.status_notes(job, jobs or {job['id']: job}, reports or {}, data or {}, NOW)

@@ -19,9 +19,13 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
     is fine. Budget cap, crash loop, failed self-test and unreadable markers are not;
   * its last report to the job list says it powers itself off when idle (a held node does not);
-  * its status feed can be read and is under 95% of its budget, and the budget is set; a start puts at most
-    $30 at risk: the job's own per-node limit (`--budget`) when it sets one, else the node's whole budget.
-Nodes already running or starting count toward the number asked for.
+  * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its cap: the smaller
+    of its hard cap (its budget) and its pacing cap (`pacing_cap_usd` for that node in docs/fleet.json); a start
+    puts at most what is left under that cap at risk, or the job's own per-node limit (`--budget`) if smaller.
+  * it is not busy with another job: a running node whose last report names a different job is never picked,
+    because new work would disturb the old (a job pinned to a node by --node, --alone's owner or --same-node-as
+    still counts that node as up, since it can run nowhere else).
+Nodes already running or starting, and not busy, count toward the number asked for.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -46,7 +50,7 @@ import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and 
 WAKE_MAX = 2            # nodes one command may start
 AUTO = 'auto'           # --wake auto: the system decides which node, and how many
 AUTO_NODES = 1          # ... and "how many" is one: the cheapest node that fits; --wake N asks for more
-NODE_BUDGET_MAX = 30.0  # a node's own cap, in dollars
+PACING_CAP_DEFAULT = 30.0   # used only for a node with no readable `pacing_cap_usd` in docs/fleet.json
 FLEET_HARD, FLEET_WARN = 200.0, 160.0   # the smaller cloud total (Amazon, $200)
 BUDGET_FRACTION = 0.95
 # What a node writes in its own marker when it powers off with nothing wrong (run.sh).
@@ -81,13 +85,32 @@ def job_limit(job):
     return float(b) if isinstance(b, (int, float)) and not isinstance(b, bool) and b > 0 else 0.0
 
 
+def pacing_cap(c, path=None):
+    """The pacing cap in dollars for one node: `pacing_cap_usd` on its entry in docs/fleet.json (looked up by the
+    cluster's node name, then its cluster name). A file that cannot be read, a node with no entry, or a value
+    that is not a positive number gives PACING_CAP_DEFAULT: a broken file must not switch the guard off."""
+    try:
+        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+            nodes = {n['name']: n for n in json.load(f).get('nodes', [])}
+        v = (nodes.get(c.get('node')) or nodes.get(c.get('name')) or {})['pacing_cap_usd']
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return PACING_CAP_DEFAULT
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else PACING_CAP_DEFAULT
+
+
+def node_cap(c):
+    """The most a node may spend before auto-wake leaves it off: the smaller of its hard cap (its own budget)
+    and its pacing cap (an Oracle node has a $90 hard cap and, today, a $30 pacing cap)."""
+    return min(c['budget'], pacing_cap(c))
+
+
 def at_risk(c, job, spent=0.0):
-    """Dollars a start could put at risk on this node: the job's per-node limit when it sets one, but never
-    more than the node has left; otherwise the node's whole remaining budget.  The $30 cap and the fleet
-    total are checked against this, not against the node's lifetime budget (an Oracle node carries $90)."""
-    left = c['budget'] - spent
+    """Dollars a start could put at risk on this node: what it may still spend under its cap (`node_cap` minus
+    what it has SPENT), and no more than the job's per-node limit (`--budget`) when the job sets one.
+    The fleet total is checked against this."""
+    room = max(0.0, node_cap(c) - spent)
     limit = job_limit(job)
-    return min(limit, left) if limit else left
+    return min(limit, room) if limit else room
 
 
 def judge(c, job, owner=None, allowed_nodes=None):
@@ -117,6 +140,10 @@ def judge(c, job, owner=None, allowed_nodes=None):
         if not fits:
             return 'skip', f'only {free:g} GB free (needs {need} GB)'
     if c['state'] in ('running', 'pending'):
+        busy = (rep or {}).get('job') if c['state'] == 'running' else None
+        pinned = bool(job['nodes'] or owner or allowed_nodes)   # the job can run nowhere else: leave it to queue
+        if busy and busy != job['id'] and not pinned:
+            return 'skip', f'busy with {busy}: new work would disturb it'
         return 'up', f'already {c["state"]}'
     if c['state'] != 'stopped':
         return 'skip', f'its state is {c["state"] or "unknown"}, not stopped'
@@ -134,13 +161,10 @@ def judge(c, job, owner=None, allowed_nodes=None):
     if not isinstance(feed, dict):
         return 'skip', 'its status feed cannot be read'
     spent = float(feed.get('cum_usd', feed.get('est_usd', 0)) or 0)
-    risk = at_risk(c, job, spent=0.0)
-    if risk > NODE_BUDGET_MAX:
-        return 'skip', (f'its budget is ${budget:.2f}, over ${NODE_BUDGET_MAX:.0f}, and the job sets no per-node limit '
-                        f'(add --budget N, at most ${NODE_BUDGET_MAX:.0f})')
-    if spent >= budget * BUDGET_FRACTION:
-        return 'skip', f'it has spent ${spent:.2f} of ${budget:.2f}'
-    return 'start', f'${c["hourly"]:.2f}/h, ${budget - spent:.2f} of budget left'
+    cap = node_cap(c)
+    if spent >= cap * BUDGET_FRACTION:
+        return 'skip', f'it has spent ${spent:.2f} of its ${cap:.2f} cap'
+    return 'start', f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left'
 
 
 def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None):

@@ -11,7 +11,10 @@ pipeline guarantee when they write the file:
     (hand edits almost never reproduce that byte for byte);
   * every row has case, t, delta, L and survivors, and no (case, t, delta, L) repeats;
   * no row present at REV disappears (a stale `git reset` or hand delete);
-  * no existing row's survivor set changes (merge_results.py refuses that too).
+  * no existing row's survivor set changes (merge_results.py refuses that too);
+  * no survivor's recorded answer (FOUND, unresolved, EMPTY) is taken back or replaced by a
+    conflicting one, and no answer changes which walk it says gave it. Deciding an undecided
+    survivor, or a solution for an unresolved one, is fine (muse-resume/pipeline/evidence.py).
 
 Other fields of an existing row may change (merge order); those are reported, not failed.
 
@@ -19,11 +22,16 @@ Cells too large for that file live beside it, one gzip file per cell
 (muse-resume/pipeline/ledger/t<t>/<cell>.json.gz, see cluster/ledger_archive.py).
 Each must hold one json.dumps line for the cell its name says, a cell may not be in
 both places or archived twice, and an archived file is never changed or removed.
+Each cell file also has a small summary file beside it (`<cell>.compact.json`, written by
+`cluster/ledger_archive.py`) that the dashboard reads; a cell without one is a failure.
+A summary may be corrected later; analysis/test_ledger_compact.py checks it against its cell file.
 Exit 1 on any failure.
 """
 import argparse, glob, gzip, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitdiff import annotate, changed_files, resolve_base, show
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'muse-resume', 'pipeline'))
+import evidence
 
 PATH = 'muse-resume/pipeline/q_search_results.jsonl'
 ARCHIVE = 'muse-resume/pipeline/ledger'
@@ -63,6 +71,19 @@ def survivors(r):
     return sorted(json.dumps(s.get('Q') if isinstance(s, dict) else s) for s in r.get('survivors', []))
 
 
+def evidence_changes(old, new):
+    """What an existing row's new version takes back or contradicts, as messages."""
+    a, b = (evidence.by_q([s for s in r['survivors'] if isinstance(s, dict) and s.get('Q')]) for r in (old, new))
+    out = []
+    for q, (was, s) in sorted(a.items()):
+        now, n = b[q]
+        if was != now and (was, now) != (evidence.UNRESOLVED, evidence.FOUND) and was != evidence.OPEN:
+            out.append(f'survivor {list(q)} was {was} and is now {now}')
+        elif was == now != evidence.OPEN and s.get('astra_walk') != n.get('astra_walk'):
+            out.append(f'survivor {list(q)}: the record of which walk gave the answer changed')
+    return out
+
+
 def compare(base_rows, head_rows):
     """Return (errors, notes) comparing two parsed ledgers."""
     errors, notes = [], []
@@ -73,6 +94,8 @@ def compare(base_rows, head_rows):
         line, new = head_rows[key]
         if survivors(old) != survivors(new):
             errors.append((line, f'survivor set of existing task {key} changed'))
+        elif evidence_changes(old, new):
+            errors += [(line, f'task {key}: {m}') for m in evidence_changes(old, new)[:5]]
         elif old != new:
             notes.append((line, f'task {key}: fields other than survivors changed'))
     return errors, notes
@@ -115,6 +138,17 @@ def check_archive(head_rows, archive=ARCHIVE):
     return problems, len(files)
 
 
+def check_summaries(archive=ARCHIVE):
+    """[(path, message)] for each archived cell file with no summary file beside it."""
+    out = []
+    for path in archive_files(archive):
+        path = path.replace(os.sep, '/')
+        summary = path[:-len('.json.gz')] + '.compact.json'
+        if not os.path.exists(summary):
+            out.append((path, 'has no summary file; run python3 cluster/ledger_archive.py summarize'))
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--base', default='')
@@ -128,12 +162,12 @@ def main(argv=None):
         fails += 1
         annotate('error', PATH, line, msg)
     archive_problems, n_archived = check_archive(head_rows)
-    for path, msg in archive_problems:
+    for path, msg in archive_problems + check_summaries():
         fails += 1
         annotate('error', path, 0, msg)
     base = resolve_base(a.base)
     for path in changed_files(base, 'DMRT'):
-        if path.startswith(ARCHIVE + '/'):
+        if path.startswith(ARCHIVE + '/') and path.endswith('.json.gz'):
             fails += 1
             annotate('error', path, 0, 'archived ledger files are never changed, moved or removed')
     if base and PATH in changed_files(base, 'MD'):

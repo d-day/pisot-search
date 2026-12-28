@@ -100,6 +100,15 @@ No floating point takes part in a decision.\
 Floats appear only in the printed "least negative
 proved bound".
 
+### Mirror images in the linear bound
+
+The table finds the polynomials whose roots are the others' roots under y -> 4 - y (`Table::refl`: `c7` and `c14`, `c5` and `c10`, `c9` and `c18`, `c11` and `c22`, `c13` and `c26`, `c15` and `c30`, `c21` and `c42`; `c8`, `c12`, `c16`, `c20`, `c24`, `c28` and `c36` are their own mirror images; `c17` and `c19` have none).\
+The pair is found by exact equality of integer polynomials, and at start the table asserts that the enclosures of the roots add up to 4 in the reversed order.\
+`LinForm::upper` is the least of `upper_plain` (the bound before) and `upper_mirrored` (the same number with one polynomial of each pair written in the other's roots).\
+Why: diagnostics run `diag-empty-cell-1` found five empty cells whose exact bound is 0, which the plain bound reported as a small positive number, so the checker refused a correct certificate ("the bound is not negative at A1 = N").\
+The coverage of A1 by empty sums (`empty_sums`, `empty_v`) keeps `upper_plain`.\
+Status: computer-assisted, not independently reviewed; see `docs/FABLE_REVIEW.md`, section B.
+
 ## Acceptance test
 
 All runs are from 2026-12-23, on the nodes at nice 19. "Same" means: same count of groups,

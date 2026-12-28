@@ -311,6 +311,29 @@ oci_wait_stopped() {
   return 1
 }
 
+# What Oracle itself says about the instance (RUNNING, STOPPED, ...), empty if it cannot be read.
+oci_raw_state() {
+  oci_cli compute instance get --instance-id "$(oci_id)" --query 'data."lifecycle-state"' --raw-output 2>/dev/null
+}
+# True while Oracle still lists the instance RUNNING (and bills it) although its guest is proven off
+# (guest_parked_off). After a STOP, Oracle says STOPPED and this is false, though the proof still holds:
+# a STOP or START must not be sent on the strength of the proof alone.
+oci_running_but_guest_off() {
+  [ "${PROVIDER:-}" = oci ] || return 1
+  [ "$(oci_raw_state)" = RUNNING ] || return 1
+  guest_parked_off
+}
+# Ends the billing of an Oracle guest that powered itself off (Oracle keeps billing a RUNNING instance, docs/ORACLE.md)
+# with an API STOP. The guest is already off, so nothing is lost. Returns 0 if it sent the STOP, 1 if there was
+# nothing to do (anything unreadable counts as nothing to do), 2 if the STOP failed.
+node_stop_off_guest() {
+  cache_node_id
+  oci_running_but_guest_off || return 1
+  run oci_cli compute instance action --instance-id "$(oci_id)" --action STOP >/dev/null || return 2
+  notify node_action action=stop by="$(ops_by)"
+  return 0
+}
+
 # none | pending | running | stopping | stopped | terminated | (gcp: PROVISIONING STAGING SUSPENDING ...)
 # (oci: stopped also covers a RUNNING instance whose guest powered itself off; see guest_parked_off)
 node_state() {
@@ -425,7 +448,8 @@ _node_start_machine() {
          # A guest that powered itself off is still RUNNING to Oracle, which refuses START for it: STOP it
          # first (nothing is lost, the guest is already off), then start it.
          # (GUEST_OFF=1 is start.sh's answer, taken before it removed the parked marker.)
-         if [ "${GUEST_OFF:-0}" = 1 ] || guest_parked_off; then
+         # (Not when Oracle already says STOPPED, as after node_stop_off_guest: a STOP then fails.)
+         if { [ "${GUEST_OFF:-0}" = 1 ] || guest_parked_off; } && [ "$(oci_raw_state)" = RUNNING ]; then
            run oci_cli compute instance action --instance-id "$(oci_id)" --action STOP >/dev/null
            if [ "$DRY_RUN" != 1 ]; then oci_wait_stopped 180 || { echo "$CLUSTER: Oracle did not report STOPPED within 180 s" >&2; return 1; }; fi
          fi

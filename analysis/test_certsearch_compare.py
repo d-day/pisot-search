@@ -29,7 +29,7 @@ import suite  # noqa: E402
 
 POSIX = os.name == 'posix'
 ENV_KEYS = ('CERTSEARCH', 'T14CUTS_ENGINE', 'T14CUTS_RS_DIR', 'T14CUTS_RS_SHA256', 'T14CUTS_RS_ALLOW_UNPINNED',
-            'STUB_FAIL', 'STUB_SKIP', 'STUB_SLEEP', 'T14CUTS_FBREFUSALS')
+            'STUB_FAIL', 'STUB_SKIP', 'STUB_SLEEP', 'T14CUTS_FBREFUSALS', 'CERTSEARCH_DIAG', 'CERTSEARCH_PROGRESS')
 JOBS = 'B1:3:2:01:11;B1:4:0:11:15;B1:4:0:11:16'
 
 # What a retry driver leaves: one fb_*.res.json per survivor.  The two stand-ins differ on purpose: the rust one runs out of
@@ -39,10 +39,14 @@ FALLBACK_STUB = textwrap.dedent('''\
     ENGINE = %(engine)r
     out = sys.argv[2]
     json.dump(dict(argv=sys.argv[1:], engine=ENGINE, binary=os.environ.get('CERTSEARCH'), rs_dir=os.environ.get('T14CUTS_RS_DIR'),
-                   env_engine=os.environ.get('T14CUTS_ENGINE'), refusals=os.environ.get('T14CUTS_FBREFUSALS')), open(os.path.join(out, 'call_%%s.json' %% ENGINE), 'w'))
+                   env_engine=os.environ.get('T14CUTS_ENGINE'), refusals=os.environ.get('T14CUTS_FBREFUSALS'),
+                   diag=os.environ.get('CERTSEARCH_DIAG'), progress=os.environ.get('CERTSEARCH_PROGRESS')), open(os.path.join(out, 'call_%%s.json' %% ENGINE), 'w'))
     if os.environ.get('STUB_SLEEP'):
         import time
         open(os.path.join(out, 'fb_t14_B1_L3_m2_c01_11.tmp'), 'w').write('{"cut')
+        if os.environ.get('CERTSEARCH_DIAG'):
+            json.dump(dict(version=1, done=False, result=None, events=[], samples=[{}], last=dict(solves=4000, sec=3.0, depth=6, maxdepth=11), depth_hist={'6': 4000}),
+                      open(os.path.join(out, 'fb_t14_B1_L3_m2_c01_11.tmp.diag.json'), 'w'))
         time.sleep(float(os.environ['STUB_SLEEP']))
     if os.environ.get('STUB_FAIL'):
         sys.exit(3)
@@ -54,6 +58,13 @@ FALLBACK_STUB = textwrap.dedent('''\
                 continue
             bad = ENGINE == 'rust' and a %% 2 == 1
             log = [[[], 'survives', 5], [['c5', 'c7'], "error RuntimeError('node budget exhausted')" if bad else 'survives', 60001 if bad else 40]]
+            if bad and os.environ.get('CERTSEARCH_DIAG'):
+                json.dump(dict(version=1, done=True, result='error', last=dict(solves=50000, sec=10.0, depth=4, maxdepth=17), final=dict(solves=60001, sec=12.5, depth=0, maxdepth=19),
+                               samples=[{}, {}], depth_hist={'9': 400, '10': 300, '3': 5},
+                               events=[dict(kind='node budget exhausted', solve=60001, depth=4, a1=a, depth_hist={'9': 400}),
+                                       dict(kind='empty cell without a certificate', solve=900, depth=7, a1=a, farkas=True, candidates=2, margin=3.5e-10,
+                                            chains=21, n=14, verdicts=[dict(lden=1, refused='the cut is not valid'), dict(lden=2, refused='a bound is wrong')])]),
+                          open(os.path.join(out, 'diag_%%s_c5-c7.json' %% name), 'w'))
             json.dump(dict(case=r['case'], L=r['L'], mask=r['mask'], cls=r['cls'], A1=a, won=None, log=log, sec=1.5),
                       open(os.path.join(out, name + '.res.json'), 'w'))
     ''')
@@ -571,6 +582,100 @@ class Kind(unittest.TestCase):
         self.assertEqual(compare.kind_of("error RuntimeError('node budget exhausted')"), 'error: node budget exhausted')
         self.assertEqual(compare.kind_of('error RuntimeError("empty cell without a certificate: ((x)) A1=8")'), 'error: empty cell without a certificate')
         self.assertEqual(compare.kind_of("error ValueError('x')"), 'error: other')
+
+
+@unittest.skipUnless(POSIX, 'runs stand-in drivers as programs')
+class DiagMode(Fixture):
+    """--diag: the Rust engine is asked for diagnostics (output only), the Python engine and the default run are not."""
+
+    def test_off_by_default(self):
+        self.prepared()
+        cfg = get(os.path.join(compare.base(self.out), 'compare.json'))
+        self.assertIsNone(cfg['diag'])
+        main('run', self.out, '--engine', 'rust')
+        call = get(os.path.join(compare.folder(self.out, 'rust'), 'call_rust.json'))
+        self.assertEqual((call['diag'], call['progress']), (None, None))
+        self.assertFalse([f for f in self.listing(compare.folder(self.out, 'rust')) if f.startswith('diag_')])
+
+    def test_the_setting_is_recorded_and_only_the_rust_engine_gets_it(self):
+        rc, text = self.prepare(JOBS, '--diag', '--diag-progress', '777')
+        self.assertEqual(rc, 0, text)
+        self.assertIn('diagnostics on (heartbeat every 777 solves)', text)
+        self.assertEqual(get(os.path.join(compare.base(self.out), 'compare.json'))['diag'], 777)
+        main('run', self.out, '--engine', 'rust')
+        main('run', self.out, '--engine', 'python')
+        rust = get(os.path.join(compare.folder(self.out, 'rust'), 'call_rust.json'))
+        py = get(os.path.join(compare.folder(self.out, 'python'), 'call_python.json'))
+        self.assertEqual((rust['diag'], rust['progress']), ('1', '777'))
+        self.assertEqual((py['diag'], py['progress']), (None, None))
+
+    def test_the_callers_own_diag_variable_does_not_switch_it_on(self):
+        self.prepared()
+        with mock.patch.dict(os.environ, {'CERTSEARCH_DIAG': '1'}):
+            main('run', self.out, '--engine', 'rust')
+        self.assertIsNone(get(os.path.join(compare.folder(self.out, 'rust'), 'call_rust.json'))['diag'])
+
+    def test_other_diagnostics_settings_in_the_same_folder_are_refused(self):
+        self.prepare(JOBS, '--diag')
+        rc, text = self.prepare(JOBS)
+        self.assertEqual(rc, 1)
+        self.assertIn('other diagnostics settings', text)
+        self.assertEqual(self.prepare(JOBS, '--diag')[0], 0)
+
+    def test_a_bad_interval_is_refused(self):
+        rc, text = self.prepare(JOBS, '--diag', '--diag-progress', '0')
+        self.assertEqual(rc, 1)
+        self.assertIn('at least 1', text)
+
+    def test_the_report_lists_the_events_under_the_job(self):
+        self.prepare(JOBS, '--diag')
+        for e in ('rust', 'python'):
+            main('run', self.out, '--engine', e)
+        rc, text = main('report', self.out)
+        self.assertEqual(rc, 0, text)
+        for want in ('diagnostics fb_t14_B1_L3_m2_c01_11_c5-c7: finished', '60001 solves in 12 s, deepest 19', 'EVENT node budget exhausted at solve 60001',
+                     'EVENT empty cell at solve 900, depth 7', 'Farkas certificate present, 2 candidates all refused, largest gap 3.5e-10',
+                     'denominator 1 refused: the cut is not valid', 'denominator 2 refused: a bound is wrong', 'busiest depths 9:400, 10:300, 3:5'):
+            self.assertIn(want, text)
+        # only the Rust engine has diagnostics, on the odd A_1 it fails; the comparison itself is unchanged
+        self.assertEqual(text.count('EVENT node budget'), 2)
+
+    def test_the_report_without_diagnostics_has_no_diagnostics_lines(self):
+        self.prepared()
+        for e in ('rust', 'python'):
+            main('run', self.out, '--engine', e)
+        self.assertNotIn('EVENT', main('report', self.out)[1])
+
+    def test_an_unreadable_file_is_reported_not_fatal(self):
+        self.prepare(JOBS, '--diag')
+        main('run', self.out, '--engine', 'rust')
+        bad = os.path.join(compare.folder(self.out, 'rust'), 'diag_fb_t14_B1_L4_m0_c11_15_c5-c7.json')
+        put(bad, '{"cut')
+        rc, text = main('report', self.out)
+        self.assertEqual(rc, 0, text)
+        self.assertIn('unreadable', text)
+
+    def test_an_attempt_stopped_by_the_time_budget_still_shows_its_last_heartbeat(self):
+        self.prepare(JOBS, '--diag')
+        with mock.patch.dict(os.environ, {'STUB_SLEEP': '30'}):
+            rc, text = main('run', self.out, '--engine', 'rust', '--budget-min', '0.02')
+        self.assertIn('PARTIAL', text)
+        d = compare.folder(self.out, 'rust')
+        self.assertFalse([f for f in self.listing(d) if f.endswith('.tmp.diag.json')])
+        self.assertIn('diag_fb_t14_B1_L3_m2_c01_11_cutoff.json', self.listing(d))
+        rc, text = main('report', self.out)
+        self.assertIn('no result', text)
+        self.assertIn('diagnostics fb_t14_B1_L3_m2_c01_11_cutoff: CUT OFF (no end record', text)
+        self.assertIn('4000 solves in 3 s, deepest 11', text)
+
+    def test_the_suite_passes_it_on_to_prepare(self):
+        steps = suite.plan({'compare'}, self.out, 4, None, dict(results=self.results, jobs=None, rs_dir=None, engines=('rust',),
+                                                                  maxnodes=None, sets=None, diag=True, diag_progress=250))
+        argv = {x.name: x for x in steps}['compare-prepare'].argv
+        self.assertEqual((argv[argv.index('--diag-progress') + 1], '--diag' in argv), ('250', True))
+        off = {x.name: x for x in suite.plan({'compare'}, self.out, 4, None, dict(results=self.results, jobs=None, rs_dir=None,
+                                                                                   engines=('rust',), maxnodes=None, sets=None))}['compare-prepare'].argv
+        self.assertNotIn('--diag', off)
 
 
 class SuiteWiring(Fixture):

@@ -81,6 +81,8 @@ All are on by default.
 | **Leaf factored AM-GM test** (v0.4) | Every non-`RAW` leaf | Not reviewed (`A.15`; disc fixed in `A.12`) |
 | **Mod-2 parity rule (`par_B0`)** | `B0` | Math proved; code unreviewed (`A.16`) |
 | **Shared `A1B0` tree rule** | `A1` and `B0` | Not reviewed (`A.17`) |
+| **Cube-pair cut** (`ENUM_Q_VERSION = 2`) | `B1`, `t` = 13–17, `L` = 4–7 | Replay reviewed by Claude Opus 5.5; approved 2026-12-28 |
+| **Double-precision tail penalty** (`ENUM_Q_VERSION = 2`) | Every non-`RAW` mode | Reviewed by Claude Opus 5.5; approved 2026-12-28 |
 | **Stage-2 Python AM-GM & Φ₃ filters** (`q_search.py`) | Settling candidates | Not reviewed (`A.18`) |
 | **ASTRA exact verifier** | Settling survivors | Reviewed by Fable (`A.2`; second wanted) |
 | **Direct test of the walk's leftovers** | Settling survivors | Not reviewed (`A.9`) |

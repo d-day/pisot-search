@@ -1,26 +1,39 @@
 #!/usr/bin/env bash
 # Change one allowed setting in a running node's node.env, then restart its service.
 #   set_env.sh <cluster...|all> KEY=VALUE [--dry-run] [--yes] [--skip-grace]
-# Allowed: PISOT_JOBS_STAY_FOR_HELD_MIN, a whole number of minutes from 0 to 120 (docs/JOBS.md, "Held cells").
+# Any setting may be changed: a name of capital letters, digits and underscores, and a value of letters, digits and . _ / : , @ % + = - only.
+# Two settings are also checked: PISOT_JOBS_STAY_FOR_HELD_MIN (a whole number of minutes from 0 to 120, docs/JOBS.md "Held cells")
+# and PISOT_ASTRA_WALK (python or fast, docs/ASTRA_WALK_FAST.md; read the steps there before setting fast).
 # Running node: patient drain (as update.sh does), edit the one line, restart the service, read it back.
 # Stopped node: refused. Start it first; a stopped machine has no node.env to edit.
-# Any other key is refused: the list is in setting_problem below, and a new key is its own pull request.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 # Prints why KEY=VALUE may not be set, or nothing when it may.
+# The line is written through a shell on the node, so a name or value with any other character is refused.
 setting_problem() {   # setting_problem KEY VALUE
+  case "$1" in
+    ''|[!A-Z]*|*[!A-Z0-9_]*) echo "is not a setting name (capital letters, digits and underscores)"; return ;;
+  esac
+  case "$2" in
+    *[!A-Za-z0-9._/:,@%+=-]*) echo "has a character that is not allowed in a value (letters, digits and . _ / : , @ % + = - only)"; return ;;
+  esac
   case "$1" in
     PISOT_JOBS_STAY_FOR_HELD_MIN)
       case "$2" in ''|*[!0-9]*) echo "must be a whole number of minutes, 0 to 120"; return ;; esac
       { [ "${#2}" -le 3 ] && [ "$2" -le 120 ]; } || echo "must be 0 to 120 minutes" ;;
-    *) echo "is not on the list this script may change (PISOT_JOBS_STAY_FOR_HELD_MIN)" ;;
+    PISOT_ASTRA_WALK)
+      case "$2" in python|fast) ;; *) echo "must be python or fast (docs/ASTRA_WALK_FAST.md)" ;; esac ;;
   esac
 }
 # The file in the node's checkout that reads the setting. A node whose copy does not mention it has older code.
+# A setting not listed here is not checked: make sure the node's code reads it.
 code_file() {
-  case "$1" in PISOT_JOBS_STAY_FOR_HELD_MIN) echo cluster/node/job_loop.py ;; esac
+  case "$1" in
+    PISOT_JOBS_STAY_FOR_HELD_MIN) echo cluster/node/job_loop.py ;;
+    PISOT_ASTRA_WALK) echo muse-resume/pipeline/walk_selection.py ;;
+  esac
 }
 
 KEY=""; VALUE=""; REST=()

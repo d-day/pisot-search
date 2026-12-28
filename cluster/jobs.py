@@ -69,6 +69,9 @@ SETTINGS = {
     'PISOT_TEST_FOREIGN_GAP': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_FOREIGN_WAIT': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
+    # Faults for a test run (muse-resume/pipeline/fault_hooks.py): kill the worker once, and make one cell fail.
+    'PISOT_TEST_CRASH_AFTER_SEC': ('([1-9][0-9]{0,2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
+    'PISOT_TEST_FAIL_CELL': ('[AB][1-9][0-9]?\\.[01]\\.[1-9][0-9]?', 'search'),
     'PISOT_TEST_AWS_LIB': ('[01]', 'search'),
     'PISOT_TEST_WINDOW': ('([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])', 'search'),
     'PISOT_TEST_STARTUP_BENCH': ('[01]', 'search'),
@@ -102,10 +105,11 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': ('([0-9]{1,5}|[12][0-9]{5}|3[0-4][0-9]{4}|350000)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': ('(([0-9]|[1-9][0-9]|[1-5][0-9]{2})(\\.[0-9]{1,3})?|600)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_BURST_SEC': ('([1-9][0-9]?|[12][0-9]{2}|300)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_TABLE2': ('[01]', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]{0,2}|1000)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]?|[1-4][0-9]{2}|500)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': ('([1-9]|1[0-6])', 'search'),
     # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).
     'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', 'survivors'),
@@ -340,6 +344,7 @@ def _check_settings(job, work):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
     _check_survivor_choice(job, settings)
     _check_piece_queue(job, settings)
+    _check_fail_cell(job, settings)
 
 
 def _check_survivor_choice(job, settings):
@@ -350,6 +355,20 @@ def _check_survivor_choice(job, settings):
     source = job['survivors'] or next((x for x in job['items_gen'][2:3]), '')
     if settings.get('PISOT_TEST_SURVIVORS_TIER', 'all') != 'all' and not str(source).endswith('.csv.gz'):
         raise BadJob('PISOT_TEST_SURVIVORS_TIER needs a .csv.gz survivor file: a .jsonl file does not say which rows are easy')
+
+
+def _check_fail_cell(job, settings):
+    """The cell to fail must be one this job searches, or the fault never happens and the run looks like a pass."""
+    text = settings.get('PISOT_TEST_FAIL_CELL')
+    if text is None:
+        return
+    key = cell_key(text)
+    if job['t_min'] is None or not job['t_min'] <= key[1] <= job['t_max']:
+        raise BadJob(f'PISOT_TEST_FAIL_CELL {text}: t {key[1]} is outside the job\'s t range')
+    if job['cells'] and text not in job['cells']:
+        raise BadJob(f'PISOT_TEST_FAIL_CELL {text} is not one of the job\'s cells')
+    if settings.get('PISOT_TEST_PIECE_QUEUE') == 'dynamo':
+        raise BadJob('PISOT_TEST_FAIL_CELL does nothing with the piece queue; use it on a plain search job')
 
 
 def _check_piece_queue(job, settings):
@@ -566,6 +585,18 @@ def copies_results(job):
     return job['copy'] or work_of(job) in ON_ONE_MACHINE
 
 
+def copy_by_default(want):
+    """Does a new test job copy its run folder to S3 unless told not to (job.py start --no-copy-results)?
+
+    Yes for a search or a checker run, so `wait` and `results` can read what it did after the node is off. No for a
+    proof job (its results are in the proof queue), a program job (it copies its own output), a job that says it has
+    large output (--disk-gb, --big-results) and the work that always copies anyway. `want` is the job's settings
+    as the command line gave them.
+    """
+    return not (want.get('proof') or want.get('program') or want.get('disk_gb') or want.get('list_results')
+                or any(want.get(k) for k in ON_ONE_MACHINE))
+
+
 def lease_args(job):
     """For queue_state: how long a claim in the job's queue lasts, when the job says so."""
     ttl = job['settings'].get('PISOT_TEST_LEASE_TTL')
@@ -583,7 +614,7 @@ def queue_of(jobs_uri, job):
 # an earlier use of the node reaches the job.
 REPLACED = ('PISOT_MODE', 'PISOT_RUN_MODE', 'PISOT_SPECULATIVE_RUN_ID', 'PISOT_T_MIN', 'PISOT_T_MAX',
             'PISOT_CAPS_MODE', 'PISOT_SUB_TIMEOUT', 'PISOT_SHARD', 'PISOT_HOLD', 'PISOT_JOBS',
-            'PISOT_ONLY_CELLS')
+            'PISOT_ONLY_CELLS', 'PISOT_WALK_ENGINE')
 
 
 def child_env(env, node, job_id):
@@ -650,6 +681,9 @@ def job_env(env, node, jobs_uri, job):
         out['PISOT_CLAIM_NODES'] = ','.join(job['nodes'])
     if job['proof']:
         out.update(PISOT_MODE='proof', PISOT_S3_QUEUE=job['queue'])
+        if job['shared'] and job['queue']:
+            out.setdefault('PISOT_FLOWLINE_ENABLED', '1')
+            out.setdefault('PISOT_PIECE_QUEUE', 'dynamo')
         if job['cells']:
             # A filter on what this node claims; the queue's other cells are not touched.
             # (A test job instead gives its worker a list that excludes them.)

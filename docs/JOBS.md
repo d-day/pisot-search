@@ -82,7 +82,11 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`--dry-run`** checks the job and says what would happen, and writes nothing.\
   With `--wake` the job is still written, and only the start of nodes is a dry run.
 * **`--set PISOT_TEST_...=value`** passes a test setting (see "Test settings").
-* **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").
+* **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").\
+  A new search or checker test job does this without being asked.
+  * **Off:** `--no-copy-results`.
+  * **Left off unless you ask:** a proof job, a program job, and a job with `--disk-gb` or `--big-results`.
+  * **Existing jobs:** only jobs added from now on change; one already in the list keeps what it was started with.
 * **`--snapshot-min MIN`** (with `--copy-results`) also sends it every `MIN` minutes while the job runs, so `job.py results` shows partial output. Off by default.
 * **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").
 * **`--bundle FILE.tar.gz`** gives a program job private input that must not be in this public repository (see "Bundles and Lean projects").
@@ -127,7 +131,7 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
 * **After a crash:** a node that lost power or crashed before the job ended copies the folder at its next start, if the job is then done, stopped or no longer its own.\
   A job still on for that node runs again and copies when it ends.
 * **For which jobs:** certificate checks, rechecks and watches always, because their results are on one machine's disk.\
-  Searches and checker runs send theirs only with `--copy-results`.\
+  New searches and checker runs send theirs unless started with `--no-copy-results` (or with `--disk-gb` or `--big-results`, which leave it off).\
   A program job copies its own output, and `results` fetches that.
 * **A copy that fails** does not hold up the job.\
   `list` and `wait` say so, and the folder stays on the node.
@@ -188,6 +192,8 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_FOREIGN_GAP` | `--watch-unit` | seconds without the program that end the watch |
 | `PISOT_TEST_FOREIGN_WAIT` | `--watch-unit` | seconds to wait for it to start |
 | `PISOT_TEST_LEASE_TTL` | searches | seconds a claim lasts without a sign of life |
+| `PISOT_TEST_CRASH_AFTER_SEC` | searches | seconds until one crash, 1 to 3600 |
+| `PISOT_TEST_FAIL_CELL` | searches | one cell, such as `B12.1.4`, that fails |
 | `PISOT_TEST_AWS_LIB` | searches | `1`: queue calls use the pinned library; `0`: the `aws` command |
 | `PISOT_TEST_WINDOW` | searches | worker round-robin window size, 1 to 128 |
 | `PISOT_TEST_STARTUP_BENCH` | searches | `1`: run the startup benchmark; `0`: skip it |
@@ -210,9 +216,10 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` | searches | pieces with more packed data than this keep it in S3, 0 to 350000 |
 | `PISOT_TEST_PIECE_QUEUE_SHARE_SEC` | searches | seconds a piece must have run before it can be split for an idle core, 0 to 600 |
 | `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | searches | how deep pieces split, 0 to 99 |
+| `PISOT_TEST_PIECE_QUEUE_BURST_SEC` | searches | DynamoDB client burst token bank in seconds, 1 to 300 (default 2) |
 | `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | searches | `1`: split a new cell before searching it; `0`: off |
 | `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | after a piece stops early, halve its range children this many times in all, 0 to 16; `0`: off (default) |
-| `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | searches | read and write units a second each table is provisioned for, 1 to 1000; the queue paces itself to 80% of it, shared by the nodes. Default `25`, the free table. Raise the tables' capacity first: above it, calls are throttled |
+| `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | searches | read and write units a second each table is provisioned for, 1 to 200; the queue paces itself to 80% of it, shared by the nodes. Default `25`, the free table. Raise the tables' capacity first: above it, calls are throttled |
 | `PISOT_TEST_PIECE_QUEUE_TABLE2` | searches | `1`: keep the queue's records in two free tables, one per region, for twice the units ([PIECE_QUEUE.md](PIECE_QUEUE.md)); `0`: one table (default) |
 | `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | searches | queue I/O threads, 1 to 16 |
 | `PISOT_TEST_SURVIVORS_TIER` | `--survivors` | `easy`, `hard` or `all` (default) |
@@ -229,7 +236,8 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_WALK_CAP_B` | `--survivors` | the short walk's cap in case B |
 
 `docs/TEST_RUNS.md` says what each one does.\
-`PISOT_TEST_SURVIVORS_TIER` needs a `.csv.gz` survivor file.
+`PISOT_TEST_SURVIVORS_TIER` needs a `.csv.gz` survivor file.\
+The proof path's own walk setting, `PISOT_ASTRA_WALK`, is not a test setting, so no job can carry it.
 
 ## Budget of a job
 
@@ -267,8 +275,10 @@ Nodes power themselves off after the grace period, so nothing here stops one.
 ### `--wake auto`: the system picks the node
 
 Nobody has to say which node.\
-`--wake auto` uses a node that is already up and can take the job, and powers nothing on.\
-If there is none, it picks the cheapest node that passes every check below, and one machine only.
+`--wake auto` uses a node that is already up, has no other job on it and can take the job, and powers nothing on.\
+A node that is up but busy is never picked, because new work would disturb the old.\
+If there is none, it picks the cheapest stopped node that passes every check below, and one machine only.\
+A job pinned to a node (`--node`, an `--alone` job's owner, `--same-node-as`) still counts that node as up, since it can run nowhere else.
 
 * **It says what it chose:** one line, `placement: ...`, after the table of nodes.
 * **The one question is about money,** and only when a machine must be powered on.\
@@ -297,9 +307,11 @@ Anything unreadable means no.
 * **Powers off when idle:** its last report to the job list says so.\
   A held node, or one that has never reported,
   is skipped: start it once with `start.sh` so it reports.
-* **Budget:** its feed can be read and is under 95% of its budget, and the budget is set.\
-  A start may put at most $30 at risk: the job's per-node limit (`--budget`) if it has one, else the node's whole budget.\
-  A node with a larger budget, such as an Oracle node at $90, is started only for a job that sets `--budget`.
+* **Budget:** its feed can be read, the budget is set, and what it has spent is under 95% of its cap.\
+  The cap is the smaller of the node's hard cap (its own budget) and its pacing cap.\
+  The pacing cap is `pacing_cap_usd` on the node in `docs/fleet.json`; an Oracle node has a hard cap of $90 and a pacing cap of $30.\
+  A node with no readable pacing cap is paced at $30, never left unpaced.\
+  A start puts at risk what is left under the cap, or the job's per-node limit (`--budget`) if that is smaller.
 
 Limits: at most 2 nodes per command, 1 for an `--alone` job.\
 Nodes already on or starting count toward the number.\
@@ -413,6 +425,7 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   At the cap the program is told
   to stop, and the node waits up to 5 minutes for the output to be copied before it powers off.
 * **Cost and dashboard:** its time is labelled `test:<id>` in the cost ledger.
+  * After the job ends its live box is gone; the "Recent jobs" strip ([DASHBOARD.md](DASHBOARD.md)) still shows what it was for.
   * The dashboard shows it as a test run.\
     By itself it has no cells, so its grid stays empty.
   * The `about` button shows the `--what`, `--learn` and `--series` text.\
@@ -591,7 +604,7 @@ This is the loop each machine follows while it is on.
 | every cell is done | marks the job done |
 | other nodes hold the remaining cells | does other jobs; comes back when a cell is finished or freed |
 | a copy of the run was started by hand on this machine (exit 77) | starts nothing for it; not a crash; offers the job again after a minute |
-| cells were dropped after 3 errors each (exit 79) | leaves it alone, not done, not a crash; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
+| cells were set aside after errors (exit 79) | leaves it alone, not done, not a crash; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | a program job's program exited 3 or 4 (not a pass) | leaves it alone at once, not done; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | it crashed 3 times in a row | leaves it alone; `list` shows `GIVEN UP`; `start <id> --retry` clears that |
 | its settings are refused | leaves it alone |
@@ -615,6 +628,25 @@ Nothing is lost: an unfinished cell is undecided, never counted as done.
 - **Cost:** the node's hourly price for up to that long, and only after such an exit.
 - **Reaching a node:** it needs the code from this change (a node update) and the line in `node.env`.\
   `cluster/ops/set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=35` writes the line and restarts the node's service; it warns when the node's code is too old to read it.
+
+### Fault settings
+
+Two test settings make something go wrong on purpose, so a run can show what the fleet does about it.\
+They are off unless a test job carries them, and the worker refuses them anywhere else.\
+A bad value, or a fault that never happened, ends the worker with status `2`, so a fault that did not happen cannot look like a pass.
+
+- **Crash:** `PISOT_TEST_CRASH_AFTER_SEC` kills the worker once, with no clean exit, and takes the search processes below it too.\
+  Its claims stay held until the lease ends, `PISOT_TEST_LEASE_TTL`.\
+  A marker file in the run folder stops a second crash, so the restarted worker finishes the job.
+- **Once per node:** the marker is local, so on a job several nodes work, each crashes once.\
+  A new crash needs a new job id.
+- **Failing cell:** `PISOT_TEST_FAIL_CELL` fails every piece of one cell, which must be one the job searches.\
+  After three errors the worker drops the cell and ends with status `79`: the job is not done and says so.\
+  It does nothing with the piece queue, and a job that asks for both is refused.
+- **What shows:** the worker log has one `fault hook:` line for each fault, and the run report says `failed` after status `79`.\
+  A crash writes no report of its own, and its worker-crashed notice is sent at most once in 30 minutes.
+- **Held cells:** a worker already leaves held cells after about a minute in a job, so no setting is needed for that.
+- **Why they exist:** the held-cells wait and status `79` could only be tested against fakes before.
 
 ### Switching on the held-cells settings
 

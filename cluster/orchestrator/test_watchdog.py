@@ -52,6 +52,7 @@ echo "oci $*" >> "$T/calls.log"
 case "$*" in
   *"compute instance get"*) case "$(cat "$T/state_oci")" in running) echo RUNNING ;; stopped) echo STOPPED ;; *) exit 1 ;; esac ;;
   *"--action START"*) echo running > "$T/state_oci" ;;
+  *"--action STOP"*) [ -f "$T/stop_fail" ] && { echo "ServiceError: 403 NotAuthorizedOrNotFound" >&2; exit 1; }; echo stopped > "$T/state_oci" ;;
 esac
 '''
 
@@ -253,7 +254,74 @@ class WatchdogTest(unittest.TestCase):
         for word in ('node_stop_cloud', 'node_terminate', 'deploy.sh', 'teardown.sh', 'stop.sh'):
             self.assertNotIn(f"'{word}'", src)
             self.assertNotIn(f'ops(name, "{word}', src)
-        self.assertNotIn("ops(name, 'node_stop", src)
+        # The one stop it has: an Oracle guest that is off but still billed (ORCH_STOP_OFF_GUESTS). Exactly one call
+        # of that name, and no other command that begins "node_stop".
+        self.assertEqual(src.count("ops(name, 'node_stop"), 0)
+        self.assertEqual(src.count("ops(name, 'OPS_ACTION_BY=orchestrator node_stop_off_guest'"), 1)
+        self.assertEqual(src.count('node_stop_'), src.count('node_stop_off_guest'))
+
+    # An Oracle guest that powered itself off is still RUNNING to Oracle, which bills it (docs/ORACLE.md).
+    def guest_off(self, parked_ago=3600, fed_ago=3600, by='node'):
+        self.state('oci', 'running')
+        now = int(time.time())
+        self.put('status_oci_prod.json', dict(WORKING, updated_ts=now - fed_ago))
+        self.put('parked/o1.json', {'cluster': 'o1', 'parked_ts': now - parked_ago, 'by': by,
+                                    'reason': 'powered itself off: out of work'})
+
+    def test_an_off_guest_oracle_still_bills_is_left_alone_unless_asked(self):
+        self.guest_off()
+        calls, status, _ = self.run_once('o1')
+        self.assertNotIn('--action STOP', calls)
+        self.assertEqual(self.row(status, 'o1')['state'], 'stopped')       # node_state reads it as stopped
+        self.assertNotIn('stop_off_guests', status)
+
+    def test_an_off_guest_oracle_still_bills_gets_an_api_stop(self):
+        self.guest_off()
+        calls, status, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertIn('--action STOP', calls)
+        self.assertNotIn('--action START', calls)                          # parked by the node: left off
+        self.assertEqual(calls.count('--action STOP'), 1)
+        self.assertEqual(self.row(status, 'o1')['note'], 'stopped an Oracle guest that was off but still billed')
+        self.assertEqual(status['stop_off_guests'], {'stopped': 1, 'failed': 0})
+        calls, status, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')   # Oracle now says STOPPED
+        self.assertNotIn('--action STOP', calls)
+        self.assertEqual(status['stop_off_guests'], {'stopped': 0, 'failed': 0})
+
+    def test_a_working_oracle_node_is_never_stopped(self):
+        for kw in (dict(fed_ago=30), dict(parked_ago=30, fed_ago=30), dict(by='alice')):
+            self.guest_off(**kw)
+            calls, status, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+            self.assertNotIn('--action STOP', calls, kw)
+        self.guest_off()
+        os.remove(os.path.join(self.t, 's3', 'bkt', 'status_oci_prod.json'))       # unreadable feed
+        calls, _, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertNotIn('--action STOP', calls)
+        self.state('oci', 'running')
+        self.put('status_oci_prod.json', WORKING)                                    # no marker at all
+        os.remove(os.path.join(self.t, 's3', 'bkt', 'parked', 'o1.json'))
+        calls, _, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertNotIn('--action STOP', calls)
+
+    def test_only_oracle_is_ever_sent_this_stop(self):
+        self.state('gcp', 'running')
+        self.put('status_g1.json', dict(WORKING, updated_ts=1))
+        self.put('parked/g1.json', {'cluster': 'g1', 'parked_ts': 1, 'by': 'node', 'reason': 'powered itself off'})
+        calls, _, _ = self.run_once('g1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertNotIn('stop', calls)
+
+    def test_a_dry_run_sends_no_stop(self):
+        self.guest_off()
+        calls, status, _ = self.run_once('o1', '--dry-run', ORCH_STOP_OFF_GUESTS='1')
+        self.assertNotIn('--action STOP', calls)
+        self.assertEqual(self.row(status, 'o1')['note'], 'stopped an Oracle guest that was off but still billed (dry run)')
+
+    def test_a_failed_stop_is_counted_and_alerted(self):
+        self.guest_off()
+        open(os.path.join(self.t, 'stop_fail'), 'w').close()
+        calls, status, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertIn('--action STOP', calls)
+        self.assertEqual(status['stop_off_guests'], {'stopped': 0, 'failed': 1})
+        self.assertTrue(any(a.startswith('Orchestrator: Oracle STOP failed (o1)') for a in status['alerts']), status['alerts'])
 
 
 class FakeSender:
@@ -1041,6 +1109,34 @@ class UnstaffedJobTest(unittest.TestCase):
         w.last_fleet_meta = {'c1': {'node_name': 'n9'}}
         self.feed(w, 90400, reports={}, rows=[{'name': 'c1', 'state': 'pending'}])  # `job.py wake` has started one
         self.feed(w, 90600, reports={}, rows=[{'name': 'c1', 'state': 'pending'}])
+        self.assertEqual(self.sent, [])
+
+    def test_a_node_the_cloud_says_is_stopped_is_asleep_at_once(self):
+        # Seen on a real node: it was stopped on purpose, but its last report stayed fresh for 15 minutes, so the
+        # alert came about 25 minutes after the stop instead of 10.
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='10')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        stopped = [{'name': 'n1', 'state': 'stopped'}]
+        last = {'n1': {'job': None, 'ts': 1100}}                                    # fresh for another 900 s
+        self.feed(w, 1100, reports=last, rows=stopped)                              # the clock starts here
+        self.feed(w, 1400, reports=last, rows=stopped)
+        self.assertEqual(self.sent, [])
+        self.feed(w, 1700, reports=last, rows=stopped)                              # 600 s later, not 1500 s
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_stopped_node_that_last_reported_the_job_does_not_count_as_working_on_it(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='10')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        stale = {'n1': {'job': 'a', 'ts': 1090}}                                    # the last report before it stopped
+        for t in (1100, 1400, 1700):
+            self.feed(w, t, reports=stale, rows=[{'name': 'n1', 'state': 'stopping'}])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_running_node_with_a_fresh_report_is_still_awake(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        for t in (1100, 5000):
+            self.feed(w, t, reports={'n1': {'job': None, 'ts': t}}, rows=[{'name': 'n1', 'state': 'running'}])
         self.assertEqual(self.sent, [])
 
     def test_a_job_for_named_nodes_needs_one_of_them_awake(self):

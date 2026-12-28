@@ -18,28 +18,69 @@ Otherwise fall through to exact sympy factored filter (incl. Phi_3
 integrality).  Pre-filter therefore never rejects a true survivor
 up to the stated margin, which is >> float log/exp error (~1e-12).
 """
-import hashlib, json, math, os, re, shutil, subprocess, tempfile, time
+import hashlib, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time
 from fractions import Fraction
 from math import comb, exp, gcd, log
 import mpmath as mp
 from sympy import Poly, symbols, ZZ
+import evidence
+import walk_selection
 
 z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 1
-# Research switches in enum_q.c: unproven cuts, for test runs only. worker.py
-# refuses proof work while one is on, and ckpt_sync never resumes a checkpoint
-# made with other settings.
-RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR',)
+ENUM_Q_VERSION = 2
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 2 (approved 2026-12-28).
+# Passing a non-default value (for example ENUM_Q_CUBE_PAIR=0/1 or
+# ENUM_Q_TP_FAST=0) changes the search tree, so worker.py refuses proof work
+# with one set and ckpt_sync keeps those checkpoints separate.
+# ENUM_Q_CUBE_PAIR_PROBE=1 (default off) only counts and leaves the tree as it is; it is
+# listed here so that proof work refuses it too and its cp_probe_* counters are kept.
+RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE', 'ENUM_Q_TP_FAST')
+RESEARCH_DEFAULTS = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
 
 
 def research_settings(env=None):
-    """The research switches that are on, as 'NAME=value,...' ('' when none)."""
+    """Non-default search switches that are set, as 'NAME=value,...' ('' when none)."""
     env = os.environ if env is None else env
-    return ','.join(f'{k}={env[k].strip()}' for k in RESEARCH_ENV
-                    if env.get(k, '').strip() not in ('', '0'))
+    out = []
+    for k in RESEARCH_ENV:
+        v = env.get(k, '').strip()
+        if v and v != RESEARCH_DEFAULTS.get(k, '0'):
+            out.append(f'{k}={v}')
+    return ','.join(out)
+
+
+# Counters in enum_q's summary line that a research run wants kept. enum_q leaves some out
+# (cube_pair_* when the cut never applied, cp_probe_* unless ENUM_Q_CUBE_PAIR_PROBE=1 applied,
+# ep_fast_* when both are 0) and prints all but cube_pair_* and cp_probe_* on ordinary runs too
+# (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed does not say whether a research
+# switch was on.
+_RESEARCH_COUNTER_RE = re.compile(
+    r'(?<!\S)(cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
+    r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
+    r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
+
+
+def parse_research_counters(stderr):
+    """{name: int} of every research counter printed in an enum_q stderr ({} when none)."""
+    return {k: int(v) for k, v in _RESEARCH_COUNTER_RE.findall(stderr or '')}
+
+
+def research_counter_fields(stderr, env=None):
+    """The optional counter fields of a finished piece's outcome (measurement only, like 'phases').
+
+    `cube_pair` {'mode', 'cuts'}: when enum_q printed them.
+    `research_counters` {name: int}: all counters, only while a research switch is on
+    (research_settings), so an ordinary run's outcome and row stay as they were."""
+    c = parse_research_counters(stderr)
+    out = {}
+    if 'cube_pair_mode' in c and 'cube_pair_cuts' in c:
+        out['cube_pair'] = {'mode': c['cube_pair_mode'], 'cuts': c['cube_pair_cuts']}
+    if c and research_settings(env):
+        out['research_counters'] = c
+    return out
 
 # Node budget for the inline Stage-1 check of each AM-GM survivor. Survivors
 # that exceed it are stored BUDGET_EXCEEDED (undecided) and settled later by
@@ -324,12 +365,14 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    walk = walk_selection.current()   # outside the try: never an ERROR row
+                    record, failed = walk_selection.new_record(walk), None
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
                             case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
-                            walk_engine=walk_engine(),
+                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk, record)
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.
@@ -340,8 +383,10 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
                             rec['pisot_solutions'] = lres['pisot_solutions']
                         if lres.get('search_complete') is False:
                             rec['lll_search_complete'] = False   # the list above may be short
-                    except Exception:
+                    except Exception as e:
                         rec['lll_status'] = 'ERROR'
+                        failed = e
+                    walk_selection.store(rec, record, failed)
                     t_lll += clock() - c2
                 survivors.append(rec)
         if after_line is not None:
@@ -388,25 +433,11 @@ def _code_id():
     return _CODE_ID
 
 
-def walk_engine(env=None):
-    """PISOT_WALK_ENGINE: Astra walk engine for test-only search runs ('python' or 'fast')."""
-    v = (os.environ if env is None else env).get('PISOT_WALK_ENGINE', '').strip()
-    if v in ('', 'python'):
-        return 'python'
-    if v == 'fast':
-        return 'fast'
-    raise ValueError(f"PISOT_WALK_ENGINE must be 'python' or 'fast', not {v!r}")
-
-
 def _check_settings(trace_k):
     """Everything besides the Q lines that decides a survivor check's result."""
-    out = {'code': _code_id(), 'trace_k': trace_k, 'research': research_settings(),
-           'inline_lll': os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
-           'lll_nodes': INLINE_LLL_NODES}
-    we = walk_engine()
-    if we != 'python':
-        out['walk_engine'] = we
-    return out
+    return {'code': _code_id(), 'trace_k': trace_k, 'research': research_settings(),
+            'inline_lll': os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
+            'lll_nodes': INLINE_LLL_NODES, **walk_selection.fingerprint()}
 
 
 def _stop_requested():
@@ -420,7 +451,7 @@ def _load_filter_progress(path, ident):
     try:
         with open(path) as f:
             raw = f.read().split('\n')
-    except OSError:
+    except FileNotFoundError:
         return None
     try:
         head = json.loads(raw[0])
@@ -444,6 +475,70 @@ def _load_filter_progress(path, ident):
     return nxt, stats, surv
 
 
+# ---------- evidence that outlives a restart ----------
+# Saved progress is dropped when anything it depends on changed (another walk, other code), and a
+# checkpoint is set aside for a further one. A solution or an unresolved direct test in what is dropped
+# must not vanish with it: a fresh check that says EMPTY would then stand alone. Such rows (none in any
+# run so far) go to one file per cell first, and the cell's result takes them back in.
+def _kept_path(case, t, delta, L):
+    return os.path.join(CKPT_DIR, f'kept_{case}_t{t}_d{delta}_L{L}.jsonl')
+
+
+def _strong_rows(path):
+    """The FOUND and unresolved survivor rows anywhere in a saved file: a sidecar, a check's progress, a
+    split state or a checkpoint. Lines that do not parse are skipped, so a torn file gives what it has.
+    No file means no rows. A file that is there and cannot be read raises: a solution may be in it."""
+    out = []
+    try:
+        with open(path) as f:
+            for ln in f:
+                if 'FOUND' not in ln and 'unresolved' not in ln and 'pisot_solutions' not in ln:
+                    continue
+                try:
+                    rec = json.loads(ln)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                rows = [rec] if 'Q' in rec else (rec.get('surv') or []) + (rec.get('survivors') or [])
+                out += [s for s in rows if evidence.strong(s)]
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def keep_evidence(case, t, delta, L, rows):
+    """Add the FOUND and unresolved rows among `rows` to the cell's kept file, unless it has them."""
+    path = _kept_path(case, t, delta, L)
+    have = evidence.by_q(_strong_rows(path))
+    new = [s for q, (d, s) in evidence.by_q(filter(evidence.strong, rows)).items()
+           if evidence.combine([d, have.get(q, (evidence.OPEN,))[0]]) != have.get(q, (None,))[0]]
+    if new:
+        os.makedirs(CKPT_DIR, exist_ok=True)
+        with open(path, 'a') as f:
+            f.write('\n' + ''.join(json.dumps(s) + '\n' for s in new))      # the \n ends a torn line
+            f.flush()
+            os.fsync(f.fileno())
+        print(f'kept {len(new)} FOUND or unresolved survivor(s) of {case}{t} d{delta} L{L}: {path}', flush=True)
+
+
+def saved_evidence(case, t, delta, L):
+    """Every FOUND or unresolved row this node has saved for the cell, once per survivor."""
+    cell, pdir = (case, t, delta, L), _parts_dir(case, t, delta, L)
+    paths = [_kept_path(*cell), _surv_path(*cell), _split_state_path(*cell), _ckpt_path(*cell)]
+    try:
+        paths += [os.path.join(pdir, n) for n in sorted(os.listdir(pdir)) if n.endswith('.filter.jsonl')]
+    except FileNotFoundError:
+        pass
+    return [s for _, s in evidence.by_q([s for p in paths for s in _strong_rows(p)]).values()]
+
+
+def _with_kept(case, t, delta, L, survivors, append=False):
+    """The survivors with the cell's kept evidence applied (evidence.reconcile)."""
+    kept = _strong_rows(_kept_path(case, t, delta, L))
+    return evidence.reconcile(survivors, kept, append) if kept else survivors
+
+
 def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
                            trace_k=2, timing=None):
     """filter_lines that continues from, and keeps up, a progress file.
@@ -452,7 +547,8 @@ def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
     worker asked it to stop (FILTER_STOP); the progress file then holds every
     line checked so far, and the next call with the same ident picks up at the
     next line.  ident must cover everything the result depends on, including
-    the exact Q lines; saved progress for any other ident is discarded.
+    the exact Q lines; saved progress for any other ident is discarded, except that a
+    solution or an unresolved direct test in it is kept and wins over a new EMPTY.
     """
     ident = dict(ident, n_lines=len(lines),
                  lines_sha=hashlib.sha256('\n'.join(lines).encode()).hexdigest()[:16])
@@ -460,6 +556,9 @@ def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
     start, stats, prior = got if got else (0, None, [])
     if start > len(lines):
         start, stats, prior = 0, None, []
+    resumed = evidence.by_q(prior)
+    keep_evidence(case, t, delta, L, [s for s in _strong_rows(progress_path)
+                                      if tuple(s['Q']) not in resumed])
     # Rewrite compactly (header + one record), so later appends never follow a
     # torn line and the file stays small however often the check is resumed.
     text = json.dumps({'v': FILTER_PROGRESS_VERSION, 'ident': ident}) + '\n'
@@ -488,7 +587,7 @@ def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
             save(nxt, stats)
     finally:
         f.close()
-    return prior + surv, stats, nxt >= len(lines), start
+    return _with_kept(case, t, delta, L, prior + surv), stats, nxt >= len(lines), start
 
 
 def _enum_meta_path(pdir, tag):
@@ -523,8 +622,19 @@ def _saved_enum(pdir, tag, ident):
 def clear_saved_check(case, t, delta, L, spec):
     """Remove a merged piece's saved search results and check progress.  Its Q
     lines (<tag>.txt) stay: the A1 qcache is built from them."""
+    _clear_saved_tag(case, t, delta, L, _spec_tag(spec))
+
+
+def _clear_saved_tag(case, t, delta, L, tag):
+    """clear_saved_check by tag. The progress may be from before a restart that did not read it (the
+    chunked check never does), so its FOUND and unresolved rows are kept first. If that fails nothing is
+    removed: the merge is already saved, and split_result reads the file again before the cell is stored."""
     pdir = _parts_dir(case, t, delta, L)
-    tag = _spec_tag(spec)
+    try:
+        keep_evidence(case, t, delta, L, _strong_rows(_filter_progress_path(pdir, tag)))
+    except (OSError, UnicodeError) as e:
+        print(f'saved check of {case}{t} d{delta} L{L} left in place: {e!r}', flush=True)
+        return
     for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
         try:
             os.remove(p)
@@ -567,7 +677,93 @@ def _enum_q_mode(case, delta):
         return 'A1B0'
     return f'{case}{delta}'
 
-def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2):
+# Progress lines of a running enum_q, off by default. Measurement only: they are
+# passed on to the log and never reach the stderr that is stored and parsed.
+HEARTBEAT_ENV = 'ENUM_Q_HEARTBEAT_SEC'
+HEARTBEAT_PREFIX = 'HEARTBEAT '
+
+
+def heartbeat_sec(env=None):
+    """Seconds between enum_q's progress lines; 0.0 when unset, 0 or not a positive number."""
+    try:
+        sec = float((os.environ if env is None else env).get(HEARTBEAT_ENV, '').strip() or 0)
+    except ValueError:
+        return 0.0
+    return sec if 0 < sec < float('inf') else 0.0
+
+
+def heartbeat_note(env=None):
+    """What the worker prints about them when it starts: on, or a value it ignores; '' when off."""
+    raw = (os.environ if env is None else env).get(HEARTBEAT_ENV, '').strip()
+    sec = heartbeat_sec(env)
+    if sec:
+        return f'enum_q heartbeat: a {HEARTBEAT_PREFIX.strip()} line per running piece every {sec:g}s'
+    return '' if raw in ('', '0') else f'{HEARTBEAT_ENV}={raw!r} ignored: use seconds, 0 = off'
+
+
+def _heartbeat_name(case, t, delta, L, spec=None):
+    """{'name': 'B14.1.5 piece=<piece id>'} for _run_enum_q, or {} with heartbeats off."""
+    if not heartbeat_sec():
+        return {}
+    return {'name': f'{case}{t}.{delta}.{L}' + (f' piece={_spec_tag(spec)}' if spec is not None else '')}
+
+
+def _log_heartbeat(line, name):
+    """Print a progress line, with the cell and piece it is about. Pool processes
+    share the worker's stdout (worker.log), so it is one write per line. A log
+    that cannot be written must not disturb the search."""
+    if name:
+        line = HEARTBEAT_PREFIX + name + ' ' + line[len(HEARTBEAT_PREFIX):]
+    try:
+        sys.stdout.write(line.rstrip('\n') + '\n')
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def _run_child(args, env, timeout, name=None):
+    """subprocess.run(args, capture_output=True, text=True), and with heartbeats on
+    their lines go to the log as they arrive and are left out of .stderr.
+    Raises subprocess.TimeoutExpired like subprocess.run, with the child killed."""
+    sec = heartbeat_sec(env)
+    if not sec:
+        # A value only C's atof would accept ('60s') must not switch them on unread.
+        env.pop(HEARTBEAT_ENV, None)
+        return subprocess.run(args, env=env, capture_output=True, text=True, timeout=timeout)
+    env[HEARTBEAT_ENV] = f'{sec:g}'
+    kept, failed = [], []
+
+    def read_stderr(pipe):
+        try:
+            with pipe:
+                for line in pipe:
+                    if line.startswith(HEARTBEAT_PREFIX):
+                        _log_heartbeat(line, name)
+                    else:
+                        kept.append(line)
+        except Exception as e:
+            failed.append(e)
+
+    with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True) as proc:
+        # The thread owns stderr from here; communicate() then handles stdout and the timeout.
+        reader = threading.Thread(target=read_stderr, args=(proc.stderr,), daemon=True)
+        proc.stderr = None
+        try:
+            reader.start()
+            out, _ = proc.communicate(timeout=timeout)
+        except BaseException:
+            proc.kill()
+            raise
+    reader.join()
+    if failed:
+        # Never go on with part of stderr: a lost RESUME_CURSOR would make a
+        # stopped piece look finished.
+        raise failed[0]
+    return subprocess.CompletedProcess(args, proc.returncode, out, ''.join(kept))
+
+
+def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2, name=None):
     """Q lines for (t,L,ceiling); A1 and B0 share identical enumeration.
     Returns (lines, stderr, from_cache)."""
     qp = _qcache_path(t, L, ceil, mode=mode or 'RAW', trace_k=trace_k)
@@ -582,9 +778,8 @@ def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2):
         env['ENUM_Q_MODE'] = mode
     env['ENUM_Q_TRACE'] = str(trace_k)
     try:
-        proc = subprocess.run([ENUM_Q, str(t), str(L), str(ceil.numerator),
-                               str(ceil.denominator)],
-                              env=env, capture_output=True, text=True, timeout=timeout)
+        proc = _run_child([ENUM_Q, str(t), str(L), str(ceil.numerator),
+                           str(ceil.denominator)], env, timeout, name)
     except subprocess.TimeoutExpired as e:
         raise EnumTimeout(t, L, ceil, timeout) from e
     if proc.returncode != 0:
@@ -601,6 +796,9 @@ def cleanup_qcache(t, L, ceil, mode='A1B0', trace_k=2):
         pass
 
 def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_k=2, d_max=37, mode_override=None):
+    """Enumerate and check one cell in this process; None if its ceiling or degree rules it out.
+    With checkpoint=True the caller must store the result and then call cleanup_split. Until then the
+    cell's kept evidence stays, and as its file name has no trace, a later run in the folder would take it."""
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     d = degree_d(case, t, delta)
     if ceil <= 0 or d > d_max:
@@ -608,20 +806,24 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
     t0 = time.time()
     mode = mode_override if mode_override is not None else _enum_q_mode(case, delta)
     lines, stderr, from_cache = _get_Q_lines(
-        t, L, ceil, timeout, checkpoint, mode=mode, trace_k=trace_k)
+        t, L, ceil, timeout, checkpoint, mode=mode, trace_k=trace_k,
+        **_heartbeat_name(case, t, delta, L))
     survivors = []
     stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
     start = 0
     ckpt = _ckpt_path(case, t, delta, L) if checkpoint else None
+    walk_id = walk_selection.fingerprint()      # {} for the reference walk
     if checkpoint and os.path.exists(ckpt):
         try:
             state = json.load(open(ckpt))
-            if state.get('Q_count') == len(lines):
+            if state.get('Q_count') == len(lines) and state.get('walk', {}) == walk_id:
                 start = state['next_index']
                 survivors = state['survivors']
                 stats = state['stats']
         except (ValueError, KeyError, OSError):
             start = 0
+        if not start:
+            keep_evidence(case, t, delta, L, _strong_rows(ckpt))
     for idx in range(start, len(lines)):
         Qc = [int(x) for x in lines[idx].split()]
         # Exact mod-2 theorem: case B, d even (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
@@ -639,12 +841,14 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    walk = walk_selection.current()   # outside the try: never an ERROR row
+                    record, failed = walk_selection.new_record(walk), None
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
                             case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
-                            walk_engine=walk_engine(),
+                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk, record)
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.
@@ -655,16 +859,22 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                             rec['pisot_solutions'] = lres['pisot_solutions']
                         if lres.get('search_complete') is False:
                             rec['lll_search_complete'] = False   # the list above may be short
-                    except Exception:
+                    except Exception as e:
                         rec['lll_status'] = 'ERROR'
+                        failed = e
+                    walk_selection.store(rec, record, failed)
                 survivors.append(rec)
         if checkpoint and (idx + 1) % batch == 0 and idx + 1 < len(lines):
             _atomic_write(ckpt, json.dumps(
                 {'case': case, 't': t, 'delta': delta, 'L': L,
                  'Q_count': len(lines), 'next_index': idx + 1,
-                 'survivors': survivors, 'stats': stats}))
-    if checkpoint and os.path.exists(ckpt):
-        os.remove(ckpt)
+                 'survivors': survivors, 'stats': stats,
+                 **({'walk': walk_id} if walk_id else {})}))
+    if checkpoint:
+        survivors = _with_kept(case, t, delta, L, survivors, append=True)
+        # The caller has not stored the result yet, so the kept evidence stays: a rerun finds it again.
+        if os.path.exists(ckpt):
+            os.remove(ckpt)
     return {'case': case, 't': t, 'delta': delta, 'L': L, 'd': d,
             'ceiling': float(ceil), 'Q_count': len(lines),
             'survivors': survivors, 'stderr': stderr,
@@ -876,7 +1086,7 @@ def spec_prefix_fields(spec, levels=3):
     except Exception:
         return {}
 
-def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
+def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2, name=None):
     args = [ENUM_Q, str(t), str(L), str(ceil.numerator),
             str(ceil.denominator)]
     ranges = _spec_ranges(spec) if spec is not None else None
@@ -893,8 +1103,7 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
     if resume:
         env['ENUM_Q_RESUME'] = ','.join(str(x) for x in resume)
     try:
-        proc = subprocess.run(args, env=env, capture_output=True, text=True,
-                              timeout=timeout)
+        proc = _run_child(args, env, timeout, name)
     except subprocess.TimeoutExpired as e:
         raise EnumTimeout(t, L, ceil, timeout, spec) from e
     if proc.returncode != 0:
@@ -964,6 +1173,7 @@ def _archive_split(case, t, delta, L, reason):
     CKPT_DIR/archived/<task>_<reason>_<utc>/.  Returns the archive dir, or
     None if there was nothing to move.  Raises if a move fails, so a fresh
     run never starts on top of state that could not be set aside."""
+    keep_evidence(case, t, delta, L, saved_evidence(case, t, delta, L))
     srcs = [p for p in (_split_state_path(case, t, delta, L),
                         _surv_path(case, t, delta, L),
                         _parts_dir(case, t, delta, L)) if os.path.exists(p)]
@@ -1122,7 +1332,8 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     t0 = time.time()
     try:
         lines, stderr, nodes, _rc = _run_enum_q(
-            t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
+            t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k,
+            **_heartbeat_name(case, t, delta, L, spec))
     except (EnumTimeout, EnumError):
         state['timeouts'] += 1
         state['elapsed'] += time.time() - t0
@@ -1183,7 +1394,8 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
     else:
         try:
             lines, stderr, nodes, resume_cursor = _run_enum_q(
-                t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
+                t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k,
+                **_heartbeat_name(case, t, delta, L, spec))
         except EnumTimeout:
             return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0,
                     'phases': {'enum_sec': time.perf_counter() - c0,
@@ -1215,13 +1427,8 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
         # piece stays queued and its next run continues from here.
         return {'status': 'paused', 'spec': spec, 'Q_count': len(lines),
                 'elapsed': time.time() - t0, 'phases': phases, **resumed}
-    # Research counters (measurement only, like 'phases'): present only when a
-    # research switch such as ENUM_Q_CUBE_PAIR was on in enum_q.
-    cp = re.search(r'cube_pair_mode=(\d+) cube_pair_cuts=(\d+)', stderr)
-    extra = ({'cube_pair': {'mode': int(cp.group(1)), 'cuts': int(cp.group(2))}}
-             if cp else {})
     return {
-        **extra,
+        **research_counter_fields(stderr),
         **resumed,
         'status': 'resumed' if resume_cursor else 'done',
         'resume_cursor': resume_cursor,
@@ -1276,12 +1483,9 @@ def run_enum_only(case, t, delta, L, spec, eff_timeout, trace_k=2):
              'resume_cursor': resume_cursor, 'stderr': stderr[-4000:]}))
         c2 = time.perf_counter()
     phases = {'enum_sec': c1 - c0, 'qparts_sec': c2 - c1, 't_end': time.time()}
-    cp = re.search(r'cube_pair_mode=(\d+) cube_pair_cuts=(\d+)', stderr)
-    extra = ({'cube_pair': {'mode': int(cp.group(1)), 'cuts': int(cp.group(2))}}
-             if cp else {})
     resumed = {'enum_reused': True} if saved is not None else {}
     return {
-        **extra,
+        **research_counter_fields(stderr),
         **resumed,
         'status': 'resumed' if resume_cursor else 'done',
         'resume_cursor': resume_cursor,
@@ -1409,12 +1613,7 @@ def apply_check_chunk_outcome(state, chunk, outcome, trace_k=2):
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)
     if not still_has_tag:
-        pdir = _parts_dir(case, t, delta, L)
-        for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+        _clear_saved_tag(case, t, delta, L, tag)
     return ('complete' if state['complete'] else 'chunk_done'), state
 
 
@@ -1526,12 +1725,20 @@ def _assemble_qcache(case, t, delta, L, trace_k=2):
                   '\n'.join(lines) + ('\n' if lines else ''))
 
 def split_result(state, trace_k=2):
-    """Result row in the legacy run_case format + split diagnostics."""
+    """Result row in the legacy run_case format + split diagnostics.
+
+    Every FOUND or unresolved row saved for the cell is in it, also from the progress of a piece that
+    was split after a restart: its children never open the parent's file. Raises OSError if a saved file
+    cannot be read; the cell must then not be stored or cleaned up."""
     case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
+    survivors, saved = _load_all_survivors(state), saved_evidence(case, t, delta, L)
+    if saved:
+        survivors = evidence.reconcile(survivors, saved, append=True)
     return {'case': case, 't': t, 'delta': delta, 'L': L,
             'd': degree_d(case, t, delta),
             'ceiling': float(ceiling(case, t, delta, L, trace_k=trace_k)),
-            'Q_count': state['Q_count'], 'survivors': _load_all_survivors(state),
+            'Q_count': state['Q_count'],
+            'survivors': survivors,
             'stderr': (f"split subtasks_done={state['subtasks_done']} "
                        f"splits={state['splits']} "
                        f"timeouts={state['timeouts']} "
@@ -1545,7 +1752,8 @@ def split_result(state, trace_k=2):
                       'nodes_total': state['nodes_total']}}
 
 def cleanup_split(case, t, delta, L):
-    for p in [_split_state_path(case, t, delta, L), _surv_path(case, t, delta, L)]:
+    # Called once the cell's result is recorded, so all saved evidence is in it (split_result).
+    for p in [_split_state_path(case, t, delta, L), _surv_path(case, t, delta, L), _kept_path(case, t, delta, L)]:
         try: os.remove(p)
         except OSError: pass
     shutil.rmtree(_parts_dir(case, t, delta, L), ignore_errors=True)

@@ -57,6 +57,7 @@ DEFAULT_SKEW_LIMIT_S = 30      # clock skew guard (same as work_list.py)
 DEFAULT_SPILL_BYTES = 3_000    # a piece whose gzipped data is above this spills its big files to S3
 KEEP_INLINE_BYTES = 1_024      # a spilled piece still keeps files this small inside its record
 TABLE_UNITS = 25               # the always-free table: 25 read and 25 write units per second, whole fleet
+MAX_TABLE_UNITS = 500          # hard system-wide cap for symmetric table capacity
 FLEET_SHARE = 0.8              # the part of them this queue may use (the rest: other jobs, mirror)
 DEFAULT_SCAN_S = 8.0           # a node re-reads a cell's pieces and leases at most this often
 DEFAULT_HEARTBEAT_TTL_S = 45   # fleet idle-demand heartbeat lifetime
@@ -168,6 +169,7 @@ class BudgetedClient:
         self.used = {'r': 0.0, 'w': 0.0}
         self.calls = 0
         self.waited_s = 0.0
+        self.waited_by_kind = {'r': 0.0, 'w': 0.0}
         self._local = threading.local()
 
     @contextlib.contextmanager
@@ -201,6 +203,7 @@ class BudgetedClient:
             self._sleep(wait)
             with self._lock:
                 self.waited_s += wait
+                self.waited_by_kind[kind] += wait
 
     def _charge(self, kind, resp, estimate):
         units = estimate
@@ -215,6 +218,19 @@ class BudgetedClient:
             self._tokens[kind] -= units
             self.used[kind] += units
             self.calls += 1
+
+    def snapshot_delta(self):
+        """Cumulative counters for computing per-heartbeat demand deltas."""
+        with self._lock:
+            return {
+                'r': self.used['r'],
+                'w': self.used['w'],
+                'waited_r': self.waited_by_kind['r'],
+                'waited_w': self.waited_by_kind['w'],
+                'waited_s': self.waited_s,
+                'rate_r': self.rate['r'],
+                'rate_w': self.rate['w'],
+            }
 
     def __getattr__(self, name):
         attr = getattr(self._c, name)
@@ -248,14 +264,16 @@ class DynamoPieceQueue:
                  spill_bytes=DEFAULT_SPILL_BYTES, heartbeat_ttl_s=DEFAULT_HEARTBEAT_TTL_S,
                  clock=None, mono=None, rng=None, date_parser=None,
                  units_per_s=None, scan_s=DEFAULT_SCAN_S, sleep=None, second=None,
-                 table_units=TABLE_UNITS, io_workers=1):
+                 table_units=TABLE_UNITS, io_workers=1, burst_s=2.0):
         if not isinstance(owner, str) or not _OWNER_OK.fullmatch(owner):
             raise ValueError(f'owner {owner!r} must be 1..128 safe characters')
         if lease_s <= 0 or skew_s < 0:
             raise ValueError('lease_s must be positive and skew_s non-negative')
-        if table_units <= 0:
-            raise ValueError('table_units must be positive')
+        if table_units <= 0 or table_units > MAX_TABLE_UNITS:
+            raise ValueError(f'table_units must be between 1 and {MAX_TABLE_UNITS}')
+        self.table_units_configured = float(table_units)
         self.table_units = float(table_units)   # units a second each table is provisioned for
+        self._table_units_checked = False
         self.store = store
         self.owner = owner
         self.lease_ms = int(lease_s * 1000)
@@ -279,6 +297,7 @@ class DynamoPieceQueue:
         self._fleet_nodes = 1
         self.budget = None
         self.io_workers = max(1, int(io_workers))
+        self.burst_s = max(1.0, min(300.0, float(burst_s)))
         self._io_pool = (concurrent.futures.ThreadPoolExecutor(max_workers=self.io_workers)
                          if self.io_workers > 1 else None)
         # second = (client, table name) of a second table (piece_table_split.py): every item lives
@@ -288,14 +307,35 @@ class DynamoPieceQueue:
             ends = [store.ddb, second[0]]
             if units_per_s is not None:
                 ends = [BudgetedClient(c, units_per_s, units_per_s, mono=self.mono,
-                                       sleep=sleep or time.sleep) for c in ends]
+                                       sleep=sleep or time.sleep, burst_s=self.burst_s) for c in ends]
                 self.budget = MultiBudget(ends)
             store.ddb = SplitClient(ends, [store.table, second[1]],
                                     parallel_query=(self.io_workers > 1))
         elif units_per_s is not None:
             self.budget = BudgetedClient(store.ddb, units_per_s, units_per_s,
-                                         mono=self.mono, sleep=sleep or time.sleep)
+                                         mono=self.mono, sleep=sleep or time.sleep,
+                                         burst_s=self.burst_s)
             store.ddb = self.budget
+
+        self._tel_prev = self.budget.snapshot_delta() if self.budget is not None else None
+        self._tel_prev_sdk = int((getattr(store, 'counters', None) or {}).get('sdk_retried', 0))
+        self._tel_prev_mono = self.mono()
+        actual_init = (int(round(self.table_units))
+                       if float(self.table_units).is_integer() else round(self.table_units, 1))
+        self.last_ddb_telemetry = {
+            'actual': actual_init,
+            'max': MAX_TABLE_UNITS,
+            'wanted_s': 0.0,
+            'paced_s': 0.0,
+            'sdk_retried': 0,
+        }
+        self.last_ddb_deltas = {
+            'wcu_used': 0.0,
+            'rcu_used': 0.0,
+            'paced_s': 0.0,
+            'sdk_retried': 0,
+            'wanted_s': 0.0,
+        }
 
         # Reuse WorkList's clock-skew guard on the store's client without touching
         # any list records.  We attach a tiny observer using the exact same interval
@@ -459,16 +499,130 @@ class DynamoPieceQueue:
             'owners': sorted(owners),
         }
 
-    def set_fleet_nodes(self, nodes):
-        """Give this node its share of the table's read and write units: the units this queue
-        may use, divided by the nodes that are alive (at least 1 unit a second each)."""
+    def _fmt_table_units(self):
+        return (int(round(self.table_units))
+                if float(self.table_units).is_integer() else round(self.table_units, 1))
+
+    def read_table_units(self):
+        """Read-only describe_table lookup of ProvisionedThroughput.
+
+        Returns min(ReadCapacityUnits, WriteCapacityUnits) as float when both
+        are present and positive, or None when on-demand/unavailable/errored."""
+        try:
+            describe = getattr(self.store.ddb, 'describe_table', None)
+            if not callable(describe):
+                return None
+            resp = describe(TableName=self.store.table)
+            table = (resp or {}).get('Table') or {}
+            billing = (table.get('BillingModeSummary') or {}).get('BillingMode')
+            if billing == 'PAY_PER_REQUEST':
+                return None
+            pt = table.get('ProvisionedThroughput') or {}
+            rcu = pt.get('ReadCapacityUnits')
+            wcu = pt.get('WriteCapacityUnits')
+            if rcu is None or wcu is None:
+                return None
+            rcu_f, wcu_f = float(rcu), float(wcu)
+            if rcu_f <= 0 or wcu_f <= 0:
+                return None
+            return min(rcu_f, wcu_f)
+        except Exception:
+            return None
+
+    def refresh_table_units(self, *, log=None, local_cores=None, total_cores=None):
+        """Update table_units and BudgetedClient rates from live describe_table.
+
+        Caps the live capacity at MAX_TABLE_UNITS (200) and falls back to the
+        existing/configured capacity if describe_table returns None."""
+        raw = self.read_table_units()
+        if raw is None:
+            return None
+        capped = min(float(raw), float(MAX_TABLE_UNITS))
+        with self._lock:
+            prev = self.table_units
+            first = not self._table_units_checked
+            self._table_units_checked = True
+            changed = capped != prev
+            if changed:
+                self.table_units = capped
+                self.last_ddb_telemetry = dict(self.last_ddb_telemetry,
+                                               actual=self._fmt_table_units())
+        if changed or (first and capped != self.table_units_configured):
+            self.set_fleet_nodes(self._fleet_nodes, local_cores=local_cores, total_cores=total_cores)
+            if log is not None:
+                note = f' (capped from {raw:g} at {MAX_TABLE_UNITS})' if raw > MAX_TABLE_UNITS else ''
+                if first:
+                    log(f'piece queue: table capacity actual={capped:g} '
+                        f'configured={self.table_units_configured:g}{note}', flush=True)
+                else:
+                    log(f'piece queue: table capacity changed {prev:g} -> {capped:g}{note}',
+                        flush=True)
+        return capped
+
+    def sample_ddb_telemetry(self):
+        """Compute delta demand metrics since the previous heartbeat/sample."""
+        now = self.mono()
+        cur_sdk = int((getattr(self.store, 'counters', None) or {}).get('sdk_retried', 0))
+        cur = self.budget.snapshot_delta() if self.budget is not None else None
+        with self._lock:
+            dt = max(1.0, now - self._tel_prev_mono)
+            sdk_delta = max(0, cur_sdk - self._tel_prev_sdk)
+            wcu_used = rcu_used = paced_s = wanted_s = 0.0
+            if cur is not None and self._tel_prev is not None:
+                prev = self._tel_prev
+                rcu_used = max(0.0, cur['r'] - prev['r'])
+                wcu_used = max(0.0, cur['w'] - prev['w'])
+                waited_r = max(0.0, cur['waited_r'] - prev['waited_r'])
+                waited_w = max(0.0, cur['waited_w'] - prev['waited_w'])
+                paced_s = max(0.0, cur['waited_s'] - prev['waited_s'])
+                wanted_r_s = (rcu_used + waited_r * cur['rate_r']) / dt
+                wanted_w_s = (wcu_used + waited_w * cur['rate_w']) / dt
+                wanted_s = max(wanted_r_s, wanted_w_s)
+            self._tel_prev = cur
+            self._tel_prev_sdk = cur_sdk
+            self._tel_prev_mono = now
+            self.last_ddb_deltas = {
+                'wcu_used': round(wcu_used, 1),
+                'rcu_used': round(rcu_used, 1),
+                'paced_s': round(paced_s, 1),
+                'sdk_retried': sdk_delta,
+                'wanted_s': round(wanted_s, 1),
+            }
+            tel = {
+                'actual': self._fmt_table_units(),
+                'max': MAX_TABLE_UNITS,
+                'wanted_s': round(wanted_s, 1),
+                'paced_s': round(paced_s, 1),
+                'sdk_retried': sdk_delta,
+            }
+            self.last_ddb_telemetry = tel
+            return dict(tel)
+
+    def set_fleet_nodes(self, nodes, local_cores=None, total_cores=None):
+        """Give this node its share of the table's read and write units.
+
+        Writes are weighted by core share when local_cores and total_cores are
+        given and positive so a large node is not throttled down to a small
+        node's budget. Reads give every node a small floor (up to 5.0 RCU/s)
+        and split any remaining read budget by core share so small nodes keep
+        scanning without starving larger ones."""
         self._fleet_nodes = max(1, int(nodes))
         if self.budget is None:
             return None
-        self._fleet_nodes = max(1, int(nodes))
-        share = max(1.0, self.table_units * FLEET_SHARE / self._fleet_nodes)
-        self.budget.set_rates(share, share)
-        return share
+        total_r = self.table_units * FLEET_SHARE
+        has_cores = (local_cores is not None and total_cores is not None
+                     and local_cores > 0 and total_cores > 0)
+        if has_cores:
+            w_frac = local_cores / max(local_cores, total_cores)
+            r_floor = min(5.0, total_r / self._fleet_nodes)
+            rem_r = max(0.0, total_r - self._fleet_nodes * r_floor)
+            r_share = max(1.0, r_floor + rem_r * w_frac)
+        else:
+            w_frac = 1.0 / self._fleet_nodes
+            r_share = max(1.0, total_r / self._fleet_nodes)
+        w_share = max(1.0, total_r * w_frac)
+        self.budget.set_rates(r_share, w_share)
+        return w_share
 
     # ---- cell lifecycle ---------------------------------------------------
     def seed_cell(self, cell, identity, root_specs):
@@ -580,7 +734,8 @@ class DynamoPieceQueue:
         if v is not None and not force:
             # A big cell costs many units to read, and every node reads it: spread the nodes out
             # so that all of them together stay near a quarter of the table's read units.
-            every = max(self.scan_s, self._scan_cost.get(cell, 0.0) * self._fleet_nodes / 6.0)
+            read_budget = max(6.0, self.table_units * 0.24)
+            every = max(self.scan_s, self._scan_cost.get(cell, 0.0) * self._fleet_nodes / read_budget)
             if now - v['at'] < every * (0.75 + 0.5 * self.rng.random()):
                 self._bump('scans_skipped')
                 return v
@@ -731,15 +886,34 @@ class DynamoPieceQueue:
             self._note(cell, pid, owner=self.owner, attempt=attempt, expires_ms=exp, sealed=False)
         return lease, ('takeover' if attempt > 1 else 'won')
 
+    def _piece_is_known(self, cell, pid):
+        """True if pid is a root in roots.json or exists in open/ (cached view first)."""
+        with self._lock:
+            v = self._view.get(cell)
+            if v is not None and pid in v['specs']:
+                return True
+            if pid in self._open_cache.get(cell, {}):
+                return True
+        roots = self.get_roots(cell)
+        if roots is not None and any(r['pid'] == pid for r in roots['roots']):
+            return True
+        pk = self._pk_cell(cell)
+        _, r = self._ddb('get_item', True,
+                         Key={'pk': {'S': pk}, 'sk': {'S': f'open/{pid}.json'}},
+                         ConsistentRead=True)
+        return 'Item' in r
+
     def try_claim_piece(self, cell, pid, spec=None):
         """Try to claim one piece.  Heals crashed post-commit children/seal on
-        takeover.  Returns (PieceLease|None, 'won'|'takeover'|'held'|'healed')."""
+        takeover.  Returns (PieceLease|None, 'won'|'takeover'|'held'|'healed'|'missing')."""
         cell = ps.cell_key(cell)
         self._guard('claim')
         if spec is None:
             spec = self.scan(cell)['specs'].get(pid)
             if spec is None:
                 return None, 'missing'
+        elif not self._piece_is_known(cell, pid):
+            return None, 'missing'
         lease, why = self._try_claim_raw(cell, pid, spec)
         if lease is None:
             # Somebody holds it; do not offer it again until the view is re-read.
@@ -751,7 +925,7 @@ class DynamoPieceQueue:
             try:
                 existing = self.store.get_out(cell, pid)
                 if existing is not None:
-                    self._publish_children(cell, pid, existing.get('children') or [])
+                    self._heal_existing_out(cell, pid, existing)
                     self._seal(cell, pid)
                     self._bump('pieces_healed')
                     return None, 'healed'
@@ -1000,12 +1174,15 @@ class DynamoPieceQueue:
             self._note(cell, pid, expires_ms=0)
 
     # ---- publishing children & committing piece outcomes ------------------
-    def _publish_children(self, cell, parent_pid, children):
-        """Write open/<child_pid>.json for every child spec (idempotent)."""
+    def _publish_children(self, cell, parent_pid, children, serial=False):
+        """Write open/<child_pid>.json for every child spec (idempotent).
+
+        Set serial=True when called from inside an _io_pool task (e.g. healing
+        inside try_claim_piece) to avoid self-deadlocking the pool."""
         cell = ps.cell_key(cell)
         specs = [entry['spec'] if isinstance(entry, dict) and 'spec' in entry else entry
                  for entry in children]
-        if self._io_pool is not None and len(specs) > 1:
+        if not serial and self._io_pool is not None and len(specs) > 1:
             futs = [(spec, self._io_pool.submit(self.store.publish_open, cell, spec,
                                                 parent=parent_pid))
                     for spec in specs]
@@ -1062,9 +1239,34 @@ class DynamoPieceQueue:
             return ps.INLINE_VERSION, entries      # a v3 record needs at least one pointer
         return ps.SPILL_VERSION, entries
 
+    def _heal_existing_out(self, cell, root_pid, root_rec):
+        """Publish missing leaf open/ children for an already-committed out record.
+
+        When direct fan-out crashes after writing intermediate split out/<pid>
+        records, recurse into those splits instead of republishing them to open/."""
+        seen = {root_pid}
+        pending = [(root_pid, list(root_rec.get('children') or []))]
+        while pending:
+            parent_pid, children = pending.pop(0)
+            to_publish = []
+            for ch in children:
+                spec = ch['spec'] if isinstance(ch, dict) and 'spec' in ch else ch
+                cpid = ps.pid_of(spec)
+                if cpid in seen:
+                    continue
+                seen.add(cpid)
+                child_out = self.store.get_out(cell, cpid)
+                if child_out is not None:
+                    pending.append((cpid, list(child_out.get('children') or [])))
+                else:
+                    to_publish.append(ch)
+            if to_publish:
+                self._publish_children(cell, parent_pid, to_publish, serial=True)
+
     def commit_piece(self, lease, *, kind, identity, split_depth, children=(),
                      q_bytes=b'', surv_jsonl_bytes=b'', cursor=None,
-                     Q_count=0, survivors=0, nodes=0):
+                     Q_count=0, survivors=0, nodes=0, fanout_splits=(),
+                     elapsed=None, stats=None, research_counters=None):
         """Commit a piece outcome (done / partial / split), publish all children
         of the winning record to open/, and seal lease/<pid> only afterwards.
 
@@ -1103,6 +1305,7 @@ class DynamoPieceQueue:
                 data=data, cursor=cursor, Q_count=int(Q_count),
                 survivors=int(survivors), nodes=int(nodes),
                 host=self.owner, version=ver,
+                elapsed=elapsed, stats=stats, research_counters=research_counters,
             )
             try:
                 outcome, winning = self.store.commit_out(cell, rec)
@@ -1118,6 +1321,7 @@ class DynamoPieceQueue:
                     data=data, cursor=cursor, Q_count=int(Q_count),
                     survivors=int(survivors), nodes=int(nodes),
                     host=self.owner, version=ver,
+                    research_counters=research_counters,
                 )
                 outcome, winning = self.store.commit_out(cell, rec)
         if outcome == 'committed':
@@ -1125,8 +1329,44 @@ class DynamoPieceQueue:
         else:
             self._bump('pieces_already_committed')
         # Always publish the WINNER's children before sealing!
-        if winning.get('children'):
-            self._publish_children(cell, pid, winning['children'])
+        # Direct fan-out: write intermediate split out/<pid> records only AFTER
+        # the parent won (no orphans), publish only the final leaf open/ items,
+        # and seal the parent last. Audit and walk() see identical split records.
+        winning_children = list(winning.get('children') or [])
+        if outcome == 'committed' and kind == 'partial' and fanout_splits and winning_children:
+            known_pids = {ps.pid_of(c['spec'] if isinstance(c, dict) and 'spec' in c else c)
+                          for c in winning_children}
+            split_pids = set()
+            all_children = list(winning_children)
+            for s_spec, halves in fanout_splits:
+                spid = ps.pid_of(s_spec)
+                if spid not in known_pids or spid in split_pids or not halves:
+                    continue
+                s_rec = ps.make_out(
+                    'split', s_spec, cell, '000000000000', identity,
+                    split_depth=split_depth, children=list(halves),
+                    nodes=0, host=self.owner, version=ps.RECORD_VERSION,
+                )
+                s_out, s_win = self.store.commit_out(cell, s_rec)
+                if s_out == 'committed':
+                    self._bump('pieces_committed_split')
+                split_pids.add(spid)
+                for h in (s_win.get('children') or []):
+                    h_spec = h['spec'] if isinstance(h, dict) and 'spec' in h else h
+                    known_pids.add(ps.pid_of(h_spec))
+                    all_children.append(h)
+            leaves = [c for c in all_children
+                      if ps.pid_of(c['spec'] if isinstance(c, dict) and 'spec' in c else c)
+                      not in split_pids]
+            if leaves:
+                self._publish_children(cell, pid, leaves)
+        elif winning_children:
+            if outcome == 'exists':
+                # Another owner already committed; recurse past any direct fan-out
+                # splits instead of republishing already-split children to open/.
+                self._heal_existing_out(cell, pid, winning)
+            else:
+                self._publish_children(cell, pid, winning_children)
         self._seal(cell, pid)
         return outcome, winning
 
@@ -1216,7 +1456,9 @@ class DynamoPieceQueue:
     def assemble_data(self, cell, cov, outs, keep=None):
         """Download/unpack and verify all Q lines and survivors across every
         reachable done/partial piece in `cov`.  Returns
-        {'q_lines': [...], 'survivors': [...], 'nodes_total': int, 'leaves': int, 'splits': int}.
+        {'q_lines': [...], 'survivors': [...], 'nodes_total': int, 'leaves': int, 'splits': int},
+        and 'research_counters' when a piece carries them: their sums, with `pieces_counted` of
+        `pieces_searched` pieces (fewer means the sums fall short).
 
         Every piece's file must hold exactly the number of lines its record reports, and the
         cell's totals must be the sums of its pieces: a piece that fails either check raises
@@ -1227,12 +1469,24 @@ class DynamoPieceQueue:
         q_lines, q_seen = [], set()
         survivors = []
         nodes_total = q_expected = s_expected = 0
+        elapsed_total = 0.0
+        stats_total = {k: 0 for k in ps.STAT_KEYS}
+        counted, searched = [], 0
         pids = sorted(set(cov.leaves) | set(cov.splits))
         for pid in pids:
             rec = outs[pid]
             nodes_total += int(rec.get('nodes', 0))
+            if isinstance(rec.get('elapsed'), (int, float)) and not isinstance(rec.get('elapsed'), bool):
+                elapsed_total += float(rec['elapsed'])
+            rec_stats = rec.get('stats')
+            if isinstance(rec_stats, dict):
+                for sk in ps.STAT_KEYS:
+                    stats_total[sk] += int(rec_stats.get(sk, 0))
             if rec['kind'] == 'split':
                 continue
+            searched += 1
+            if isinstance(rec.get('research_counters'), dict):
+                counted.append(rec['research_counters'])
             if keep is not None:
                 keep()
             by_name = {d['name']: d for d in rec.get('data') or []}
@@ -1261,8 +1515,12 @@ class DynamoPieceQueue:
             'q_lines': q_lines,
             'survivors': survivors,
             'nodes_total': nodes_total,
+            'elapsed': round(elapsed_total, 3),
+            'stats': stats_total,
             'leaves': len(cov.leaves),
             'splits': len(cov.splits),
+            **({'research_counters': {**ps.sum_counters(counted), 'pieces_counted': len(counted),
+                                      'pieces_searched': searched}} if counted else {}),
         }
 
     def finish_assemble(self, cell, asm_lease, summary):

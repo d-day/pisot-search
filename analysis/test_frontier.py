@@ -41,7 +41,9 @@ class Frontier(unittest.TestCase):
             rc = F.main(['--t', '14', '--open-only', '--cells-arg'])
         self.assertEqual(rc, 0)
         names = buf.getvalue().strip().split(',')
-        self.assertEqual(len(names), 27)
+        # 27 cells in the row; B14.1.5 is in the ledger (PR #579), so 26 are open.
+        self.assertEqual(len(names), 26)
+        self.assertNotIn('B14.1.5', names)
         self.assertIn('B14.1.7', names)
 
         buf = io.StringIO()
@@ -50,7 +52,7 @@ class Frontier(unittest.TestCase):
         self.assertEqual(rc, 0)
         payload = json.loads(buf.getvalue())
         self.assertEqual(payload['t_range'], [14, 14])
-        self.assertEqual(len(payload['cells']), 27)
+        self.assertEqual(len(payload['cells']), 26)
 
     def test_parse_t_range_validation(self):
         self.assertEqual(F.parse_t_range('14'), (14, 14))

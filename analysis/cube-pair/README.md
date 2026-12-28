@@ -57,11 +57,29 @@ Output sets identical in all 8 windows (0 lost, 0 extra; one window has 76 outpu
 Cost per node is unchanged (~8–14 µs), so the saving is purely from the smaller tree, and
 it grows with L.
 
+**5. `enum_q`'s own decisions replay exactly.**
+
+The checks in item 1 test ASTRA's sampler, not the C code.
+`replay_c.py` reads every `cp_cut` call from `enum_q` and decides it again with ASTRA's exact rational bound.
+The details are in [docs/reviews/T1_tp_fast_and_cube_pair_replay.md](../../docs/reviews/T1_tp_fast_and_cube_pair_replay.md).
+
+- **Trace:** `ENUM_Q_CUBE_PAIR_TRACE=<file>`, read only while `ENUM_Q_CUBE_PAIR` is on, writes one line per call to that file. Output and counters stay the same.
+- **Result:** 374,730 calls on four small `t = 13` windows (`L = 4…7`), 228,664 prunes, 0 wrong prunes.
+- **Margin:** the kill closest to the boundary has exact value `-6.5e-5`; floating and exact values agree to `1.7e-7` after the code's `F` pad.
+- **Control:** a build that cuts at `value < 5` gets 6,544 flagged wrong prunes.
+
+```bash
+ENUM_Q_MODE=B1 ENUM_Q_TRACE=2 ENUM_Q_CUBE_PAIR=2 ENUM_Q_CUBE_PAIR_TRACE=/tmp/cp.txt \
+  ./enum_q 13 7 43 2 140 140 1204 1204 5840 5842 > /dev/null
+python3 replay_c.py /tmp/cp.txt
+```
+
 ## Caveats — why this is not switched on
 
 1. **Not certified.** The cut is floating point with a fixed −1e-5 margin (ASTRA says so
    too). The search is a completeness proof; an unsound cut would silently drop a
-   polynomial. Identical outputs on these windows are evidence, not proof.
+   polynomial. Identical outputs on these windows and the exact replay (item 5) are
+   evidence, not proof.
 2. **Narrow coverage.** Only t = 13, d = 1, B1, small windows near current resume
    cursors — no whole subtask or task, nothing at t = 14–17.
 3. **Checkpoint mixing.** Enabling it changes the tree; a task should run entirely with
@@ -75,6 +93,30 @@ it grows with L.
 2. Make the cut exact (rational or outward-rounded interval arithmetic), or record the
    float margin as an explicit assumption in the proof notes.
 3. Then ship behind the env flag, off by default, with an `ENUM_Q_VERSION` bump.
+
+## The count-only probe
+
+The probe measures what a wider cube-pair cut would save, without cutting anything.
+It answers two questions before any change to what the search excludes: does the cut pay off at `L` of 8 and more, and do more charge pairs or a second kernel order add much.
+
+- **Switch:** `ENUM_Q_CUBE_PAIR_PROBE=1`, off by default. It is a research switch, so proof work refuses it.
+- **Scope:** `B1`, trace −2, `t` = 13–17, every `L` ≥ 4. The cut itself stays at `L` = 4–7.
+- **Never prunes:** answers and every other counter are the same with it on or off (`analysis/test_cube_pair_probe.py`).
+- **Cost:** it evaluates up to 416 bounds per tested node (2 factor cases × 208 picks); on small windows the search took 0–15% longer.
+
+It runs three nested tiers, each a cut that would sit where `cp_cut` sits:
+
+| Tier | Charge pairs | Kernel order |
+|---|---|---|
+| `0` | the shipped 2 × 4 | `M = 2t` |
+| `1` | adds the 10 × 10 grid | `M = 2t` |
+| `2` | tier 1's pairs, both orders | adds `M ≈ 4t` |
+
+- **Grid:** `λ, μ` in `{0, 4, 8, 12, 16, 20, 24, 28, 32, 40}`, the list in [astra/ASTRA-central.md](astra/ASTRA-central.md) stage 2.
+- **Order:** tier 2 uses the bank member nearest `4t`; `cp_probe_m2` prints its `M`.
+- **Counters:** `cp_probe_hits<T>` and `cp_probe_shadow<T>`, explained in [docs/PIECE_QUEUE.md](../../docs/PIECE_QUEUE.md) under "Research counters".
+- **Reading them:** `cp_probe_shadow<T>` is the nodes that tier would have saved. Where the cut prunes (`L` = 4–7), tier 0 repeats it, so `cp_probe_shadow0` is `0` and tiers 1 and 2 show only the extra saving.
+- **Any charges are sound:** every `λ, μ ≥ 0` and every kernel order gives a valid bound, so the wider tiers need no new mathematics; turning one into a cut still needs an exact replay and Drew's approval (`PROOF-PATH`).
 
 ## Measuring it in a test run
 

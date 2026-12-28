@@ -20,18 +20,29 @@ def remote_done(queue):
 
 
 class Results:
-    """Tail complete lines. An atomic replacement starts a fresh scan."""
-    def __init__(self, path):
+    """Tail complete lines. An atomic replacement starts a fresh scan.
+
+    With archive_dir, cells kept as files under the committed ledger/ folder count
+    as done too (read from file names only, so no big file is opened).
+    """
+    def __init__(self, path, archive_dir=None):
         self.path = path
+        self.archive_dir = archive_dir
         self.identity = None
         self.offset = 0
 
+    def archived(self):
+        if not self.archive_dir:
+            return set()
+        import committed_ledger
+        return committed_ledger.archived_keys(self.archive_dir)
+
     def read(self):
+        keys = self.archived()
         try:
             stream = open(self.path, 'rb')
         except FileNotFoundError:
-            return set()
-        keys = set()
+            return keys
         with stream:
             st = os.fstat(stream.fileno())
             identity = st.st_dev, st.st_ino

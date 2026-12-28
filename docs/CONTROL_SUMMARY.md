@@ -108,6 +108,7 @@ This stops the nodes and saves what they found.
 2. Copy the finished-cell records from the S3 queue's `done/` folder to a local folder with `aws s3 sync`.\
    Do not `scp` rows off a node.
 3. Archive the records that are new: `python3 cluster/ledger_archive.py add done/*.json`.
+   - **Summaries:** it also writes the small summary file beside each new cell that the dashboard reads.
    - **Safe to repeat:** it skips cells already in `q_search_results.jsonl`.
    - **Never changes a cell:** an archived record that differs is reported as a problem.
 4. Check that `valid_pisots == 0` in the new rows, run `make check`, then commit on a branch and open a pull request.

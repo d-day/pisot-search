@@ -7,9 +7,11 @@ publishes status_orchestrator.json for the dashboard's orchestrator bar.
     python3 cluster/orchestrator/watchdog.py --dry-run  # say what it would start
 
 It drives the same cluster files and provider code as cluster/ops (lib.sh), so
-AWS, GCP and Oracle nodes are handled alike. It only ever reads state and starts
-nodes: it never stops, deploys or deletes anything. Give its cloud accounts no
-more than that (docs/ORCHESTRATOR.md).
+AWS, GCP and Oracle nodes are handled alike. It reads state and starts nodes, and
+deploys and deletes nothing. It stops exactly one kind of thing, and only when
+ORCH_STOP_OFF_GUESTS=1: an Oracle instance whose guest has powered itself off but
+which Oracle still lists as RUNNING and bills (docs/ORACLE.md). Nothing else is ever
+stopped (docs/ORCHESTRATOR.md).
 
 Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
   ORCH_CLUSTERS        cluster names under cluster/ops/clusters/; NAME:watch = report only
@@ -23,6 +25,9 @@ Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
                        95th percentile and share of minutes at or over Oracle's idle line in the status file
                        (off by default; docs/ORCHESTRATOR.md, "CPU minute log")
   ORCH_CPU_MINUTES_FILE  where the minutes go (default ~/.cache/pisot/cpu_minutes.jsonl)
+  ORCH_STOP_OFF_GUESTS 1 = send Oracle an API STOP for a node whose guest powered itself off (its own parked
+                       marker, no feed update since) while Oracle still lists it RUNNING and bills it. The
+                       guest is already off, so nothing is lost. Off by default; counted in the status file
   ORCH_PULSE_URL       pulse relay base URL (cluster/relay): with ORCH_PULSE_TOKEN, a small pulse goes
                        out every second, so the dashboard's orchestrator dot beats like a node's
   ORCH_PULSE_TOKEN     the relay's node token; keep it in the env file (chmod 600), never in git
@@ -412,6 +417,8 @@ class Watchdog:
         self.every = max(30, int(conf.get('ORCH_CHECK_SEC', '120') or 120))
         self.publish_every = publish_every(conf.get('ORCH_PUBLISH_SEC'), self.every)
         self.republished = 0
+        self.stop_off_guests = is_truthy(conf.get('ORCH_STOP_OFF_GUESTS'))
+        self.guest_stops = {'stopped': 0, 'failed': 0}
         self.fails, self.alerted, self.alerts = {}, set(), []
         self.started_ts = int(time.time())
         self.last_check_ts = None
@@ -536,6 +543,8 @@ class Watchdog:
             self.last_feeds[name] = feed
         else:
             self.last_feeds.pop(name, None)
+        if self.stop_off_guests and info['provider'] == 'oci' and state == 'stopped':
+            self.stop_off_guest(name, row)
         if state != 'stopped' or mode != 'restart':
             if state in ('running', 'pending'):
                 self.fails[name] = 0
@@ -592,6 +601,24 @@ class Watchdog:
                             key=('start', name))
         return row
 
+    def stop_off_guest(self, name, row):
+        """Oracle bills an instance whose guest powered itself off for as long as Oracle lists it RUNNING.
+        `node_state` reports such a node as stopped, so this asks lib.sh's node_stop_off_guest, which sends
+        STOP only after Oracle itself says RUNNING and the guest is proven off (parked marker by the node,
+        no feed update since). Anything unreadable means "do nothing"."""
+        rc, _ = ops(name, 'OPS_ACTION_BY=orchestrator node_stop_off_guest', dry_run=self.dry_run, timeout=120)
+        if rc == 0:
+            self.guest_stops['stopped'] += 1
+            row['note'] = 'stopped an Oracle guest that was off but still billed' + (' (dry run)' if self.dry_run else '')
+            log(f'{name}: guest powered off but Oracle still bills it: sent STOP')
+            self.alerted.discard(('guest-stop', name))
+        elif rc != 1:
+            self.guest_stops['failed'] += 1
+            row['note'] = 'could not stop an Oracle guest that is off but still billed'
+            self.notify(f'Orchestrator: Oracle STOP failed ({name})',
+                        f'{name}: its guest is off but Oracle still bills it, and the STOP failed '
+                        f'(the orchestrator needs INSTANCE_POWER_ACTIONS, docs/ORCHESTRATOR.md)', key=('guest-stop', name))
+
     def status(self, rows, state='running'):
         spend = sum(r.get('spend_usd', 0) for r in rows)
         doc = {
@@ -610,6 +637,8 @@ class Watchdog:
         if self.publish_every:
             doc['publish_every_sec'] = self.publish_every
             doc['republished'] = self.republished
+        if self.stop_off_guests:
+            doc['stop_off_guests'] = dict(self.guest_stops)
         if self.pulse is not None:
             # Lets the dashboard find the relay when no node feed is up, and shows the sender's health.
             doc['pulse_url'] = self.pulse_url
@@ -1135,12 +1164,16 @@ class Watchdog:
             return
         now_i = int(time.time() if now is None else now)
         reports = self.last_reports if isinstance(self.last_reports, dict) else {}
-        fresh = {n: rep for n, rep in reports.items()
-                 if isinstance(rep, dict) and now_i - float(rep.get('ts') or 0) < REPORT_SILENT_SEC}
-        awake = set(fresh)
-        for r in rows:              # a node that is being started counts as awake
+        asleep, starting = set(), set()
+        for r in rows:              # the cloud's own word for a node beats its last report, which stays fresh for 15 min
+            name = (self.last_fleet_meta.get(r['name']) or {}).get('node_name') or r['name']
             if r.get('state') == 'pending':
-                awake.add((self.last_fleet_meta.get(r['name']) or {}).get('node_name') or r['name'])
+                starting.add(name)
+            elif r.get('state') in ('stopped', 'stopping'):
+                asleep.add(name)
+        fresh = {n: rep for n, rep in reports.items() if n not in asleep
+                 and isinstance(rep, dict) and now_i - float(rep.get('ts') or 0) < REPORT_SILENT_SEC}
+        awake = set(fresh) | starting       # a node that is being started counts as awake
         items = jobs.values() if isinstance(jobs, dict) else jobs
         on = {str(j.get('id')): j for j in items if isinstance(j, dict) and j.get('state', 'on') == 'on'}
         for jid in [k for k in self.unstaffed if k not in on]:

@@ -7,8 +7,8 @@ It replaces the laptop watchdog (`cluster/all_shards_watchdog.sh`, disabled sinc
 * **Restarts preempted nodes:** a Spot or preemptible node that the cloud stopped is started again.
 * **Leaves parked nodes off:** a node stopped on purpose is "parked" and stays off until `start.sh`.
 * **Publishes its status:** `status_orchestrator.json`, shown as the bar above the provider columns on the dashboard.
-* **Never more:** it only reads state and starts nodes.\
-  It never stops, deploys or deletes anything; deploys and teardowns stay on the laptop.
+* **Never more:** it reads state and starts nodes, and deploys and deletes nothing; deploys and teardowns stay on the laptop.\
+  Its one stop is optional and off by default: an Oracle guest that powered itself off but is still `RUNNING` (billed) to Oracle, below.
 
 ## Parked nodes
 
@@ -42,10 +42,17 @@ A wrong start costs money; a skipped one waits two minutes.
   Use it for AWS, whose persistent Spot requests restart nodes themselves.
 * **Alerts (ntfy):** budget cap, three failed starts in a row, an unreadable marker or feed.\
   Each is sent once until it clears.
+* **Oracle guest off but still billed (off by default):** `ORCH_STOP_OFF_GUESTS=1` in the orchestrator's settings.\
+  Oracle keeps billing an instance whose guest ran `sudo poweroff` until it gets an API `STOP` ([ORACLE.md](ORACLE.md)).\
+  With the setting on, each round the watchdog asks, for every Oracle node it reads as stopped, whether Oracle itself still says `RUNNING` and the guest is proven off: the node's own parked marker, and no feed update since.\
+  Only then it sends `STOP`. The guest is already off, so nothing is lost. Billing ends within about four minutes of the power-off (120 s of proof, then the next round).\
+  The status file gets `stop_off_guests` (`stopped`, `failed` counts), the row says what it did, a failed `STOP` is an alert, and a phone notice goes out when `PISOT_NTFY_TOPIC` is set.\
+  Nothing else is stopped: not AWS, not Google, not a working Oracle node.
 * **A job with no node awake (off by default):** `ORCH_ALERT_UNSTAFFED_MIN=10` in the orchestrator's settings, with `ORCH_JOBS_URI` (rollout steps: [JOBS.md](JOBS.md#switching-on-the-held-cells-settings)).\
   It alerts, once per job, when a job is `on`, a node was seen running it, and no node has been awake to take it for that many minutes.\
   It never wakes a node, because that costs money; the alert names `job.py wake <id> --wake auto`.
   * **Why:** a crashed node's cells stay locked up to 30 minutes, and the other nodes may be off by then (`docs/TEST_RUNS.md`, "the lease trap").
+  * **Asleep:** a node the cloud calls stopped counts at once; any other node counts as awake for 15 minutes after its last report.
   * **Memory:** it only knows jobs it saw running since it started, so a job queued and never started does not alert.
 
 ## Status file
@@ -210,7 +217,7 @@ Each cloud gets its own identity, and none of the laptop's keys.
   ```
 
   Oracle cannot allow start without stop.\
-  The watchdog code never stops a node, and `test_watchdog.py` checks that.
+  The watchdog sends `STOP` only for the Oracle guest above, and `test_watchdog.py` checks that it is the one call.
 * **Nodes:** each node's own S3 key needs `s3:PutObject` on `parked/*` as well as on its status file, so it can park itself.\
   Without it, the watchdog still reads "finished" or "budget" from the feed.
 
@@ -251,7 +258,13 @@ Before enabling it on the orchestrator, grant these extra read/publish permissio
   `cost.py sync` forwards `OCI_AUTH` (or `--oci-auth`) to `oci --auth`.
 * **Google:** ensure the orchestrator's GCP identity has `roles/bigquery.jobUser` on the project and `roles/bigquery.dataViewer` (or dataset `READER`) on the billing export dataset.\
   If the orchestrator authenticates via Workload Identity Federation (`gcp-wif.env`), add a drop-in `/etc/systemd/system/pisot-billed-sync.service.d/gcp-keyless.conf` with `EnvironmentFile=/home/ubuntu/.config/pisot/gcp-wif.env` (matching `pisot-orchestrator.service`).
-* **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.
+* **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.\
+  Disabling it without the next item leaves `status_cost.json` with no publisher (it went stale for two days on 2026-12-26).
+* **The cost summary (`status_cost.json`):** the dashboard's per-node money figures come from it, not from `status_billed.json`.\
+  `billed_sync.sh` publishes it only when `billed.env` has both `COST_PUBLISH_URI` (`s3://<status bucket>/status_cost.json`) and `COST_LEDGER_URI` (`s3://<status bucket>/cost`).\
+  Without them the script says `cost summary NOT published` in the journal and the run stays green.\
+  The AWS identity then also needs `s3:ListBucket` (prefix `cost/*`) and `s3:GetObject` on `cost/*`, and `s3:PutObject` on `status_cost.json`.\
+  The dashboard flags a summary older than 36 h on each row (`⚠ 42h old`).
 
 ## Fable observatory (optional, off)
 

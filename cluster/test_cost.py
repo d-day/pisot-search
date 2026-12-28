@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cost  # noqa: E402
@@ -433,6 +434,32 @@ class ReportTest(unittest.TestCase):
         rep = cost.report(store, {'nodes': {'a': 'aws'}, 'standing': []}, DAY, DAY)
         self.assertAlmostEqual(rep['compute_usd'], 0.6 * 600 / 3600, places=4)
 
+    def test_the_report_reads_with_a_plain_boto3_client_not_the_aws_command(self):
+        # On a host whose boto3 is too old for conditional writes, S3WorkQueue falls back to one `aws` call per
+        # object; the report must hand CostStore a plain client so it never does (it loaded the orchestrator to
+        # a load average of 46). Other commands are left as they were.
+        seen = {}
+
+        class Spy:
+            def __init__(self, uri, client=None, quick=False):
+                seen['client'] = client
+
+        sentinel = object()
+        with mock.patch.object(cost, 'CostStore', Spy), mock.patch.object(cost, 'reading_client', lambda: sentinel), \
+                mock.patch.object(cost, 'report', lambda *a, **k: {}), \
+                mock.patch.object(cost, 'format_report', lambda rep: ''), \
+                mock.patch.object(cost, 'load_config', lambda p: {'nodes': {}, 'standing': []}):
+            cost.main(['report', '--uri', 's3://b/cost'])
+            self.assertIs(seen['client'], sentinel)
+            seen.clear()
+            with self.assertRaises(Exception):                      # the spy has no methods: the store was made, enough
+                cost.main(['standing', '--uri', 's3://b/cost'])
+        self.assertIsNone(seen.get('client', 'unset'))
+
+    def test_reading_client_is_none_without_boto3(self):
+        with mock.patch.dict(sys.modules, {'boto3': None}):
+            self.assertIsNone(cost.reading_client())
+
     def test_warns_when_a_node_or_standing_rows_are_missing(self):
         recs = [self.rec('a', T0, 3600, 'proof')]                       # node b has no records that day
         billed = [{'cloud': 'aws', 'date': DAY, 'usd': 5.0, 'source': 'cost-explorer', 'final': True}]
@@ -726,6 +753,15 @@ class BilledSyncScriptTest(unittest.TestCase):
         self.assertEqual([c.split()[0] for c in calls], ['sync'])
         rc, calls, _ = self.run_script({'COST_PUBLISH_URI': 's3://b/status_cost.json'})   # one setting is not enough
         self.assertEqual([c.split()[0] for c in calls], ['sync'])
+
+    def test_off_is_said_not_silent(self):
+        # status_cost.json went stale for two days on the orchestrator because this step skipped without a word.
+        rc, calls, err = self.run_script()
+        self.assertEqual(rc, 0)                                # still a green run: the summary is optional
+        self.assertIn('cost summary NOT published', err)
+        self.assertIn('COST_PUBLISH_URI and COST_LEDGER_URI', err)
+        rc, calls, err = self.run_script(self.BOTH)
+        self.assertNotIn('NOT published', err)                 # nothing to say when it is on
 
     def test_publishes_the_summary_after_the_sync(self):
         rc, calls, _ = self.run_script(self.BOTH)

@@ -2,7 +2,8 @@
 
 Run:  python3 -m unittest cluster/test_ckpt_sync.py -v
 """
-import io, json, os, shutil, sys, tempfile, time, types, unittest
+import io, json, os, shutil, subprocess, sys, tempfile, time, types, unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s3_queue  # noqa: E402
@@ -10,6 +11,13 @@ from s3_queue import S3WorkQueue
 from ckpt_sync import CheckpointSync
 
 KEY = ('A', 13, 0, 7)
+
+
+class NoSuchKey(s3_queue.ClientError):
+    """What S3 answers for an object that is not there."""
+    def __init__(self, key):
+        super().__init__({'Error': {'Code': 'NoSuchKey', 'Message': key}}, 'GetObject')
+        self.response = {'Error': {'Code': 'NoSuchKey'}}
 
 
 class FakeS3:
@@ -22,7 +30,7 @@ class FakeS3:
 
     def get_object(self, Bucket, Key):
         if Key not in self.objs:
-            raise KeyError(Key)
+            raise NoSuchKey(Key)
         return {'Body': io.BytesIO(self.objs[Key]), 'ETag': '"x"'}
 
     def list_objects_v2(self, **kw):
@@ -205,6 +213,55 @@ class CheckpointSyncTest(unittest.TestCase):
         self.assertEqual(self.e1.sync.push(KEY), 'pushed')
         self.assertEqual(self.e2.sync.pull_if_further(KEY), 'pulled')
         self.assertEqual(self.e2.state()['queue'], deep)
+
+    def test_metadata_that_cannot_be_read_is_not_missing_metadata(self):
+        self.e1.write(nodes=100, subtasks=40, surv_rows=1)
+        self.e1.sync.push(KEY)
+        self.e2.write(nodes=900, subtasks=321, surv_rows=4)
+        name, real = 'queue/t12-13/ckpt/A_13_d0_L7.json', self.bucket.get_object
+        before = dict(self.bucket.objs)
+
+        def denied(**kw):
+            raise s3_queue.ClientError({'Error': {'Code': 'AccessDenied'}}, 'GetObject')
+
+        def bare_404(**kw):                 # what the library makes of a 404 without a body
+            raise s3_queue.ClientError({'Error': {'Code': '404', 'Message': 'Not Found'}}, 'GetObject')
+
+        def times_out(**kw):
+            raise TimeoutError('read timed out')
+        for fault in (denied, bare_404, times_out, b'', b'{"nodes_total": 1', b'[]', b'{}'):
+            if isinstance(fault, bytes):
+                self.bucket.objs[name] = fault
+            else:
+                self.bucket.get_object = fault
+            now = dict(self.bucket.objs)
+            for call in (self.e2.sync.pull_if_further, self.e2.sync.import_evidence, self.e2.sync.push):
+                with self.assertRaises((s3_queue.S3Transient, ValueError)):
+                    call(KEY)
+            self.assertEqual(self.bucket.objs, now)                     # nothing was replaced
+            self.bucket.objs, self.bucket.get_object = dict(before), real
+        self.assertEqual(self.e2.sync.push(KEY), 'pushed')
+
+    def test_read_blob_with_the_aws_command(self):
+        q = S3WorkQueue('s3://b/q', client=self.bucket)
+        q.s3, q.aws = None, 'aws'
+
+        def answers(code, stderr='', body=b''):
+            def run(cmd, **kw):
+                if code is None:
+                    raise subprocess.TimeoutExpired(cmd, 60)
+                with open(cmd[-1], 'wb') as f:
+                    f.write(body)
+                return subprocess.CompletedProcess(cmd, code, None, stderr)
+            return mock.patch.object(s3_queue.subprocess, 'run', run)
+        with answers(0, body=b'x'):
+            self.assertEqual(q.read_blob('a'), b'x')
+        with answers(254, 'An error occurred (NoSuchKey) when calling the GetObject operation: ...'):
+            self.assertIsNone(q.read_blob('a'))
+        for bad in (answers(254, 'An error occurred (AccessDenied) when calling ...'),
+                    answers(254, 'An error occurred (404) when calling the GetObject operation: Not Found'), answers(255, 'Could not connect'), answers(None)):
+            with bad, self.assertRaises(s3_queue.S3Transient):
+                q.read_blob('a')
 
     def test_no_remote(self):
         self.assertEqual(self.e2.sync.pull_if_further(KEY), 'no_remote')

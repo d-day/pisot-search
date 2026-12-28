@@ -95,6 +95,17 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
 
+    def test_no_job_can_choose_the_proof_paths_walk(self):
+        for kw in (dict(proof=True, queue=PROOF_Q, settings={'PISOT_ASTRA_WALK': 'fast'}),
+                   dict(settings={'PISOT_ASTRA_WALK': 'fast'}), dict(enum_q={'PISOT_ASTRA_WALK': 'fast'}),
+                   dict(proof=True, queue=PROOF_Q, settings={'PISOT_TEST_WALK': 'fast'})):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        self.assertNotIn('PISOT_ASTRA_WALK', J.job_env({}, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q))))
+        # What run.sh sets from PISOT_TEST_WALK is never handed on from the node's own environment.
+        for j in (job(proof=True, queue=PROOF_Q), job()):
+            self.assertNotIn('PISOT_WALK_ENGINE', J.job_env({'PISOT_WALK_ENGINE': 'fast'}, 'n1', URI, J.check(j)))
+
     def test_environment_comes_from_the_job_alone(self):
         left_over = {'PISOT_MODE': 'speculative', 'PISOT_SPECULATIVE_RUN_ID': 'old', 'PISOT_T_MIN': '3',
                      'PISOT_TEST_SEARCHER': 'old', 'PISOT_SHARD': '0/2', 'PISOT_HOLD': '1', 'PISOT_JOBS': URI,
@@ -114,6 +125,14 @@ class Format(unittest.TestCase):
         env = J.job_env(left_over, 'n1', URI, J.check(job(enum_q={'ENUM_Q_CUBE_PAIR': '1'})))
         self.assertEqual((env['PISOT_MODE'], env['PISOT_TEST_QUEUE'], env['ENUM_Q_CUBE_PAIR']),
                          ('speculative', 's3://bucket/queue/test-runs/a', '1'))
+
+    def test_only_a_test_job_can_ask_for_enum_q_progress_lines(self):
+        on = {'ENUM_Q_HEARTBEAT_SEC': '60'}
+        self.assertEqual(J.job_env({}, 'n1', URI, J.check(job(enum_q=on)))['ENUM_Q_HEARTBEAT_SEC'], '60')
+        with self.assertRaises(J.BadJob):
+            J.check(job(proof=True, queue=PROOF_Q, enum_q=on))
+        # nor does a proof job inherit it from the node
+        self.assertNotIn('ENUM_Q_HEARTBEAT_SEC', J.job_env(on, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q))))
 
     def test_a_bundle_is_named_by_its_hash_and_only_a_program_job_has_one(self):
         sha = 'ab' * 32
@@ -1287,17 +1306,24 @@ class Nodes(unittest.TestCase):
             self.assertEqual('DID NOT PASS' in out, not verdict, out)
             self.assertTrue(os.path.exists(os.path.join(self.t, 'runs', jid, 'n1', 'worker_out.txt')))
 
-    def test_a_search_job_copies_its_folder_only_when_asked(self):
+    def test_a_search_job_copies_its_folder_unless_told_not_to(self):
+        # Since the default changed (copy on for a new search or checker test job), "plain" copies and
+        # "kept" (--no-copy-results) is the job that stays on the node, as "plain" did before.
         self.write('src/analysis/test_run_report.py', 'print("REPORT OF THE RUN")\n')
         self.ok('start', 'plain', '--t', '9')
         self.ok('start', 'sent', '--t', '9', '--copy-results', '--priority', '-1')
+        self.ok('start', 'kept', '--t', '9', '--no-copy-results', '--priority', '-2')
         self.write('end.plain', '0')
         self.write('end.sent', '0')
+        self.write('end.kept', '0')
         self.node()
+        self.state('kept', 'done')
         self.state('sent', 'done')
-        self.assertFalse(os.path.exists(self.results('plain')))
+        self.state('plain', 'done')
+        self.assertTrue(os.path.exists(os.path.join(self.results('plain'), 'report.md')))
         self.assertTrue(os.path.exists(os.path.join(self.results('sent'), 'report.md')))
-        self.assertIn('does not copy its results', self.job('results', 'plain').stderr)
+        self.assertFalse(os.path.exists(self.results('kept')))
+        self.assertIn('does not copy its results', self.job('results', 'kept').stderr)
 
     def test_the_copy_has_the_part_of_worker_log_written_while_the_job_ran(self):
         log = os.path.join(self.t, 'data', 'n1', 'worker.log')
@@ -1932,7 +1958,8 @@ class OneWay(unittest.TestCase):
                   'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': '10', 'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3',
                   'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': '0', 'PISOT_TEST_PIECE_QUEUE_FANOUT': '4',
                   'PISOT_TEST_PIECE_QUEUE_TABLE2': '1', 'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '100',
-                  'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': '4'}
+                  'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': '4',
+                  'PISOT_TEST_PIECE_QUEUE_BURST_SEC': '60'}
         self.assertEqual(set(tuning), {n for n in J.SETTINGS if n.startswith('PISOT_TEST_PIECE_QUEUE_')},
                          'a new tuning setting: add it here')
         for name, value in tuning.items():
@@ -1953,9 +1980,10 @@ class OneWay(unittest.TestCase):
                 ('PISOT_TEST_PIECE_QUEUE_SHARE_SEC', ('0', '10', '2.5', '599.999', '600'),
                  ('601', '999', '600.5')),
                 ('PISOT_TEST_PIECE_QUEUE_FANOUT', ('0', '1', '9', '10', '16'), ('17', '99', '-1')),
-                ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '999', '1000'), ('0', '1001', '-1', '2000')),
+                ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '200', '300', '400', '500'), ('0', '501', '1000', '-1', '2000')),
                 ('PISOT_TEST_PIECE_QUEUE_IO_WORKERS', ('1', '4', '8', '16'), ('0', '17', '-1', 'abc')),
-                ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1'))):
+                ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1')),
+                ('PISOT_TEST_PIECE_QUEUE_BURST_SEC', ('1', '60', '300'), ('0', '301', '-1'))):
             for v in good:
                 with self.subTest(name=name, good=v):
                     J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
@@ -2060,6 +2088,33 @@ class OneWay(unittest.TestCase):
         known = {k[len('PISOT_TEST_'):] for k in J.SETTINGS}
         self.assertIn('LEASE_TTL', used)
         self.assertEqual(used - own - made - known, set())
+
+    def test_the_fault_settings_reach_a_search_job_and_nothing_else(self):
+        for name, v in (('PISOT_TEST_CRASH_AFTER_SEC', '90'), ('PISOT_TEST_FAIL_CELL', 'B12.1.4')):
+            with self.subTest(name=name):
+                made = J.check(job(settings={name: v}, t_min=12, t_max=12))
+                self.assertEqual(J.job_env({}, 'n1', URI, made)[name], v)
+                self.assertNotIn(name, J.child_env({name: v}, 'n1', 'a'))       # a proof or program child never sees it
+        for name, v in (('PISOT_TEST_CRASH_AFTER_SEC', '0'), ('PISOT_TEST_CRASH_AFTER_SEC', '3601'),
+                        ('PISOT_TEST_CRASH_AFTER_SEC', 90), ('PISOT_TEST_FAIL_CELL', 'B12'),
+                        ('PISOT_TEST_FAIL_CELL', 'B12.1.4,B12.1.5')):
+            with self.subTest(name=name, value=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={name: v}, t_min=12, t_max=12))
+
+    def test_a_cell_to_fail_must_be_one_the_job_searches(self):
+        """A fault that cannot happen would let the run pass as if it had been tried."""
+        fail = {'PISOT_TEST_FAIL_CELL': 'B12.1.4'}
+        J.check(job(settings=fail, t_min=12, t_max=12))                              # all the cells of t=12
+        J.check(job(settings=fail, t_min=12, t_max=12, cells=['B12.1.4', 'B12.1.5']))
+        for why, kw in (('t outside the range', dict(t_min=9, t_max=9)),
+                        ('not among the cells', dict(t_min=12, t_max=12, cells=['B12.1.5'])),
+                        ('with the piece queue', dict(t_min=12, t_max=12,
+                                                      settings=dict(fail, PISOT_TEST_PIECE_QUEUE='dynamo')))):
+            kw.setdefault('settings', fail)
+            with self.subTest(why), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        with self.assertRaises(J.BadJob):                                           # L is 2 to 60
+            J.check(job(settings={'PISOT_TEST_FAIL_CELL': 'B12.1.1'}, t_min=12, t_max=12))
 
     def test_jobs_that_use_none_of_it_are_stored_as_before(self):
         self.assertEqual(set(J.stored(J.check(job()))) & {'certs', 'recheck', 'watch', 'watch_log', 'workers',

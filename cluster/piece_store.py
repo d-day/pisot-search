@@ -52,7 +52,7 @@ key and leave no place for the attempt that does the work, so validate_out()
 rejects any record whose children include its own pid.  The caller commits
 nothing and the piece is retried, as after an atomic timeout or an error.
 """
-import base64, binascii, hashlib, json, os, re, subprocess, sys, tempfile, threading, time
+import base64, binascii, hashlib, json, math, os, re, subprocess, sys, tempfile, threading, time
 import uuid, zlib
 from dataclasses import asdict, dataclass, field
 
@@ -72,8 +72,14 @@ MAX_UNPACKED = 8 * 1024 * 1024
 _UNPACK_CHUNK = 1 << 16
 KINDS = ('done', 'partial', 'split')
 DATA_NAMES = ('q.txt.gz', 'surv.jsonl.gz')
+STAT_KEYS = ('prefilter_rejected', 'mod2_rejected', 'exact_checked')
 IDENTITY_KEYS = ('enum_q_version', 'code_id', 'mode', 'trace_k', 'split_depth',
                  'research', 'caps')
+# Optional `research_counters` of an out record: enum_q's research counters for that attempt.
+# Measurement only: outside the identity, the pid and every hash. All are summed over a cell's
+# pieces except these, which name a setting and take the maximum.
+COUNTER_MAX_KEYS = ('cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2')
+_COUNTER_NAME = re.compile(r'^[a-z][a-z0-9_]{0,39}$')
 _HEX12 = re.compile(r'^[0-9a-f]{12}$')
 _HEX16 = re.compile(r'^[0-9a-f]{16}$')
 _HEX64 = re.compile(r'^[0-9a-f]{64}$')
@@ -303,6 +309,24 @@ def validate_out(rec):
         raise ValueError('host missing')
     if not isinstance(rec.get('ts'), (int, float)) or isinstance(rec.get('ts'), bool):
         raise ValueError('ts missing')
+    if 'elapsed' in rec:
+        el = rec['elapsed']
+        if isinstance(el, bool) or not isinstance(el, (int, float)) or not math.isfinite(el) or el < 0:
+            raise ValueError(f'elapsed {el!r} is not a finite number >= 0')
+    if 'stats' in rec:
+        st = rec['stats']
+        if not isinstance(st, dict):
+            raise ValueError(f'stats {st!r} is not an object')
+        for sk, sv in st.items():
+            if not _nonneg_int(sv):
+                raise ValueError(f'stats[{sk!r}] {sv!r} is not an int >= 0')
+    if 'research_counters' in rec:
+        rc = rec['research_counters']
+        if not isinstance(rc, dict):
+            raise ValueError(f'research_counters {rc!r} is not an object')
+        for ck, cv in rc.items():
+            if not _COUNTER_NAME.match(str(ck)) or not _nonneg_int(cv):
+                raise ValueError(f'research_counters[{ck!r}] {cv!r} is not a counter name with an int >= 0')
 
     cursor = rec.get('cursor', 'absent')
     if cursor == 'absent':
@@ -385,9 +409,20 @@ def validate_out(rec):
                          'data_skipped')
 
 
+def sum_counters(dicts):
+    """One {name: int} from many: sums, except COUNTER_MAX_KEYS (maximum). Names come out in
+    reading order, with cube_pair_4 before cube_pair_10."""
+    out = {}
+    for d in dicts:
+        for k, v in d.items():
+            out[k] = max(out.get(k, 0), v) if k in COUNTER_MAX_KEYS else out.get(k, 0) + v
+    return {k: out[k] for k in sorted(
+        out, key=lambda k: [int(p) if p.isdigit() else p for p in re.split(r'(\d+)', k)])}
+
+
 def make_out(kind, spec, cell, attempt, identity, *, split_depth, children=(), data=(),
              cursor=None, Q_count=0, survivors=0, nodes=0, host='', ts=None,
-             version=RECORD_VERSION):
+             version=RECORD_VERSION, elapsed=None, stats=None, research_counters=None):
     """Build (and validate) an out record.  children are specs; their pids
     are computed here.  version 1 takes data entries from put_data(),
     version 2 entries from inline_entry().
@@ -406,6 +441,12 @@ def make_out(kind, spec, cell, attempt, identity, *, split_depth, children=(), d
            'children': [{'pid': pid_of(c), 'spec': c} for c in _canon(list(children))],
            'data': _canon(list(data)), 'Q_count': Q_count, 'survivors': survivors,
            'nodes': nodes, 'host': host, 'ts': time.time() if ts is None else ts}
+    if elapsed is not None:
+        rec['elapsed'] = round(max(0.0, float(elapsed)), 3)
+    if stats is not None:
+        rec['stats'] = {k: int(stats.get(k, 0)) for k in STAT_KEYS}
+    if research_counters:
+        rec['research_counters'] = dict(research_counters)
     validate_out(rec)
     return rec
 

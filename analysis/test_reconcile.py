@@ -13,8 +13,16 @@ ROOT = Path(__file__).resolve().parents[1]
 PIPE = ROOT / 'muse-resume' / 'pipeline'
 sys.path[:0] = [str(PIPE), str(ROOT / 'cluster')]
 import reconcile
+import run_about
 import s3_queue
 import watch_status
+
+
+# What a test run must say about itself (the worker refuses a run without it).
+ABOUT = run_about.encode({
+    'what': 'A worker is told to give up on one cell, so we can see how it ends when a cell has failed three times.',
+    'learn': 'Whether a job with a dropped cell is reported as unfinished and is never reported as done.',
+    'series': 'This is one check of the fault settings used to try the held cells rollout on a real machine.'})
 
 
 class ReconcileTest(unittest.TestCase):
@@ -42,6 +50,23 @@ class ReconcileTest(unittest.TestCase):
         new.write_text(json.dumps(dict(self.row, L=8)) + '\n')
         new.replace(self.path)
         self.assertEqual(src.read(), {('B',13,1,8)})
+
+    def test_archived_cells_count_as_done(self):
+        # A cell kept as a file under ledger/ has no S3 marker and no main-file row,
+        # yet a node must not redo it.
+        arch = self.base / 'ledger'
+        (arch / 't14').mkdir(parents=True)
+        (arch / 't14' / 'B_14_d1_L5.json.gz').write_bytes(b'x')
+        (arch / 't14' / 'B_14_d1_L5.compact.json').write_text('{}')
+        self.path.write_text(json.dumps(self.row) + '\n')
+        src = reconcile.Results(self.path, str(arch))
+        self.assertEqual(src.read(), {self.key, ('B', 14, 1, 5)})
+        self.assertEqual(src.read(), {('B', 14, 1, 5)})  # main file: only new rows
+        self.assertEqual(reconcile.Results(self.path).read(), {self.key})  # no archive given
+        p = reconcile.Poll(src, None, reconcile.Exclusions(None), MagicMock(), 0)
+        done = set()
+        p.update(done, print)
+        self.assertIn(('B', 14, 1, 5), done)
 
     def test_version_and_rollback(self):
         c = reconcile.Exclusions(self.cfg)
@@ -85,8 +110,9 @@ class ReconcileTest(unittest.TestCase):
     def test_external_completion(self):
         self.run_worker('done_elsewhere')
 
-    def run_erroring_worker(self):
-        """One cell whose every subtask ends in an error. Returns (exit code, attempts, results file exists)."""
+    def run_erroring_worker(self, env=None, test_run=False, search_ok=False):
+        """One cell whose every subtask ends in an error. Returns (exit code, attempts, results file exists).
+        search_ok: the search itself answers well, so only a fault hook can make the cell fail."""
         self.caps(1, [])
         q = MagicMock()
         q.ENUM_Q = str(self.base / 'missing')
@@ -102,18 +128,26 @@ class ReconcileTest(unittest.TestCase):
         with patch.dict(sys.modules, q_search=q, stage1=MagicMock()):
             spec.loader.exec_module(worker)
         tries = []
-        worker.run_spec_isolated = lambda *a: tries.append(a) or {'status': 'error', 'error': 'boom'}
+        worker.run_spec_isolated = lambda *a: tries.append(a) or (
+            {'status': 'ok'} if search_ok and len(tries) <= 10 else {'status': 'error', 'error': 'boom'})   # a stuck run ends
         worker.Poll = lambda *a: reconcile.Poll(*a, interval=0)
+        results = self.path
+        if test_run:          # a test run keeps its results and checkpoints in a folder named after it
+            results = self.base / 'fault-test' / 'results.jsonl'
+            results.parent.mkdir(exist_ok=True)
+            env = dict(env or {}, PISOT_TEST_ABOUT=ABOUT)
         args = ['worker', '--workers', '1', '--t-min', '13', '--t-max', '13',
-                '--caps-mode', 'certified', '--results-file', str(self.path)]
+                '--caps-mode', 'certified', '--results-file', str(results)]
+        if test_run:
+            args += ['--test-run', 'fault-test', '--ckpt-dir', str(results.parent / 'ckpt')]
         code = 0
         with patch.object(sys, 'argv', args), patch.dict(os.environ, PISOT_EXCLUSIONS=str(self.cfg),
-                PISOT_SHADOW_LEDGER='0'), patch.object(cf, 'ProcessPoolExecutor', cf.ThreadPoolExecutor):
+                PISOT_SHADOW_LEDGER='0', **(env or {})), patch.object(cf, 'ProcessPoolExecutor', cf.ThreadPoolExecutor):
             try:
                 worker.main()
             except SystemExit as e:
                 code = e.code
-        return code, len(tries), self.path.exists(), worker
+        return code, len(tries), results.exists(), worker
 
     def test_a_cell_dropped_after_three_errors_is_not_a_finished_job(self):
         """The cell gets no result and no done marker. The worker must not then exit 0, which makes the node
@@ -124,6 +158,24 @@ class ReconcileTest(unittest.TestCase):
         self.assertNotEqual(code, 0, 'exit 0 says the job is finished while a cell has no result')
         self.assertEqual(code, worker.EXIT_QUARANTINED)
         self.assertNotIn(code, (0, worker.EXIT_STOPPED, worker.EXIT_HELD_ELSEWHERE))
+
+    def test_a_cell_the_job_asked_to_fail_is_dropped_like_one_that_failed_for_real(self):
+        """PISOT_FAIL_CELL: the search is fine, the hook makes the cell fail, and the worker ends the same
+        way: three tries, no result, the quarantine exit."""
+        code, tries, wrote, worker = self.run_erroring_worker(env=dict(PISOT_FAIL_CELL='B13.1.7'), test_run=True,
+                                                              search_ok=True)
+        self.assertEqual(code, worker.EXIT_QUARANTINED)
+        self.assertEqual(tries, 3)
+        self.assertFalse(wrote)
+
+    def test_the_fault_hooks_are_refused_outside_a_test_run_and_when_misspelt(self):
+        for env, test_run in ((dict(PISOT_FAIL_CELL='B13.1.7'), False), (dict(PISOT_CRASH_AFTER_SEC='60'), False),
+                              (dict(PISOT_FAIL_CELL='B13'), True), (dict(PISOT_CRASH_AFTER_SEC='0'), True),
+                              (dict(PISOT_FAIL_CELL='B13.1.9'), True)):        # a cell this run does not search
+            with self.subTest(env=env, test_run=test_run):
+                code, tries, wrote, worker = self.run_erroring_worker(env=env, test_run=test_run, search_ok=True)
+                self.assertEqual(code, 2)
+                self.assertEqual(tries, 0)              # it refused before any search
 
     def run_worker(self, reason):
         self.caps(1, [])
@@ -322,6 +374,7 @@ class ReconcileTest(unittest.TestCase):
             (self.base / f'split_{L}.json').write_text(json.dumps(dict(self.row, L=L, nodes_total=L)))
         with patch.object(watch_status, 'RESULTS', self.path), patch.object(
                 watch_status, 'CKPT_DIR', self.base), patch.object(
+                watch_status, 'ARCHIVE_DIR', self.base / 'ledger'), patch.object(
                 watch_status, 'live_caps', reconcile.Exclusions(None)):
             st = watch_status.collect_state()
         self.assertEqual(st['active_nodes'], 6)

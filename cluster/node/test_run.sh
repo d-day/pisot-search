@@ -146,6 +146,12 @@ run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk2 PISOT_TEST_SURVIVO
   PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
 grep -q 'survivors from b.jsonl checked' "$STUB_ARGS_LOG.runs" || fail "a checker run's notice must not speak of lines"
 
+# 3f1. PISOT_ASTRA_WALK belongs to proof work: it reaches a proof worker and never a test run.
+run_node PISOT_ASTRA_WALK=fast | grep -q 'exit=0' || fail "proof run with PISOT_ASTRA_WALK did not exit 0"
+has_env PISOT_ASTRA_WALK=fast
+run_node PISOT_ASTRA_WALK=fast PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=aw | grep -q 'exit=0' || fail "test run with PISOT_ASTRA_WALK in node.env did not exit 0"
+grep -q '^PISOT_ASTRA_WALK=' "$STUB_ARGS_LOG.env" && fail "a test run got the proof path's walk setting"
+
 # 3f2. A recheck run: saved certificates go to the exact checker, no search, no queue, one node.
 # Off unless PISOT_TEST_RECHECK is set; a proof run ignores it; it cannot be mixed with other test kinds.
 run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck PISOT_TEST_RECHECK=t14cuts2/out/root |
@@ -420,15 +426,22 @@ fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=f
 grep -qx 'PISOT_FLOWLINE_ENABLED=1' "$STUB_ARGS_LOG.env" || fail "missing PISOT_FLOWLINE_ENABLED=1"
 grep -qx 'PISOT_SHARE_LONG_SEC=5' "$STUB_ARGS_LOG.env" || fail "missing default PISOT_SHARE_LONG_SEC=5"
 grep -qx 'PISOT_SHARE_FANOUT=4' "$STUB_ARGS_LOG.env" || fail "missing default PISOT_SHARE_FANOUT=4"
-grep -qx 'PISOT_SHARE_LOW_WATER=16' "$STUB_ARGS_LOG.env" || fail "missing default PISOT_SHARE_LOW_WATER=16"
+grep -qx 'PISOT_SHARE_LOW_WATER=0' "$STUB_ARGS_LOG.env" || fail "missing default PISOT_SHARE_LOW_WATER=0"
 grep -qx 'PISOT_DECOUPLE_CHECK=1' "$STUB_ARGS_LOG.env" || fail "missing default PISOT_DECOUPLE_CHECK=1"
 grep -qx 'PISOT_INIT_E2_GEO=1' "$STUB_ARGS_LOG.env" || fail "missing default PISOT_INIT_E2_GEO=1"
 grep -q '^PISOT_TEST_PIECE_QUEUE_IO_WORKERS=' "$STUB_ARGS_LOG.env" && fail "plain run should not set piece-queue io workers"
 grep -qE '^PISOT_(CHECK_CHUNK_LINES|SPLIT_BIAS_PCT)=' "$STUB_ARGS_LOG.env" && fail "umbrella flag must leave tuning knobs untouched"
 grep -q 'flowline enabled:' "$TMP/run.log" || fail "missing flowline enabled startup log"
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-pq PISOT_WORKERS=10 PISOT_TEST_FLOWLINE_ENABLED=1 PISOT_TEST_PIECE_QUEUE=dynamo | grep -q 'exit=0' || fail "piece-queue flowline enabled failed"
-grep -qx 'PISOT_SHARE_LOW_WATER=5' "$STUB_ARGS_LOG.env" || fail "low-water should scale with workers//2"
-grep -qx 'PISOT_TEST_PIECE_QUEUE_IO_WORKERS=8' "$STUB_ARGS_LOG.env" || fail "piece-queue run missing default io_workers=8"
+grep -qx 'PISOT_SHARE_LOW_WATER=0' "$STUB_ARGS_LOG.env" || fail "low-water should default to 0"
+grep -qx 'PISOT_TEST_PIECE_QUEUE_SHARE_SEC=5' "$STUB_ARGS_LOG.env" || fail "piece-queue run missing default pq_share_sec=5"
+grep -qx 'PISOT_TEST_PIECE_QUEUE_FANOUT=4' "$STUB_ARGS_LOG.env" || fail "piece-queue run missing default pq_fanout=4"
+grep -qx 'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH=4' "$STUB_ARGS_LOG.env" || fail "piece-queue run missing default pq_split_depth=4"
+grep -qx 'PISOT_TEST_PIECE_QUEUE_IO_WORKERS=4' "$STUB_ARGS_LOG.env" || fail "piece-queue run at cap<=25 missing default io_workers=4"
+grep -qx 'PISOT_TEST_PIECE_QUEUE_BURST_SEC=60' "$STUB_ARGS_LOG.env" || fail "piece-queue run at cap<=25 missing default pq_burst_sec=60"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-pq100 PISOT_WORKERS=32 PISOT_TEST_FLOWLINE_ENABLED=1 PISOT_TEST_PIECE_QUEUE=dynamo PISOT_TEST_PIECE_QUEUE_TABLE_UNITS=100 | grep -q 'exit=0' || fail "piece-queue cap=100 flowline enabled failed"
+grep -qx 'PISOT_TEST_PIECE_QUEUE_IO_WORKERS=4' "$STUB_ARGS_LOG.env" || fail "piece-queue run at cap>=100 missing default io_workers=4"
+grep -qx 'PISOT_TEST_PIECE_QUEUE_BURST_SEC=60' "$STUB_ARGS_LOG.env" || fail "piece-queue run at cap>=100 missing default pq_burst_sec=60"
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-ovr PISOT_WORKERS=32 PISOT_TEST_FLOWLINE_ENABLED=1 PISOT_TEST_SHARE_LONG_SEC=12 PISOT_TEST_SHARE_FANOUT=0 PISOT_TEST_PIECE_QUEUE=dynamo PISOT_TEST_PIECE_QUEUE_IO_WORKERS=4 | grep -q 'exit=0' || fail "flowline override run failed"
 grep -qx 'PISOT_SHARE_LONG_SEC=12' "$STUB_ARGS_LOG.env" || fail "explicit SHARE_LONG_SEC override lost"
 grep -qx 'PISOT_SHARE_FANOUT=4' "$STUB_ARGS_LOG.env" && fail "explicit SHARE_FANOUT override was clobbered"
@@ -451,6 +464,13 @@ grep -qx 'PISOT_WALK_ENGINE=fast' "$STUB_ARGS_LOG.env" || fail "missing PISOT_WA
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-badw PISOT_TEST_WALK=bogus | grep -q 'exit=2' || fail "bad PISOT_TEST_WALK must exit 2"
 fresh; run_node PISOT_POST=off PISOT_TEST_WALK=fast | grep -q 'exit=0' || fail "proof run with PISOT_TEST_WALK failed"
 grep -q '^PISOT_WALK_ENGINE=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_WALK must not change proof work"
+# The variable it sets is never taken from node.env or a parent process, in proof work or in a test run.
+for mode in PISOT_POST=off "PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-inh"; do
+  # shellcheck disable=SC2086  # the settings are split on purpose
+  fresh; run_node PISOT_POST=off $mode PISOT_WALK_ENGINE=fast | grep -q 'exit=0' || fail "run with an inherited PISOT_WALK_ENGINE failed"
+  grep -q '^PISOT_WALK_ENGINE=' "$STUB_ARGS_LOG.env" && fail "an inherited PISOT_WALK_ENGINE reached the worker ($mode)"
+  grep -q 'PISOT_WALK_ENGINE=fast was inherited and is dropped' "$TMP/run.log" || fail "dropping PISOT_WALK_ENGINE was not logged"
+done
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-bad PISOT_TEST_FLOWLINE_ENABLED=2 | grep -q 'exit=2' || fail "bad PISOT_TEST_FLOWLINE_ENABLED must exit 2"
 fresh; run_node PISOT_POST=off PISOT_TEST_FLOWLINE_ENABLED=1 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_FLOWLINE_ENABLED failed"
 grep -qE '^PISOT_(FLOWLINE_ENABLED|SHARE_FANOUT|SHARE_LOW_WATER|DECOUPLE_CHECK|INIT_E2_GEO)=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_FLOWLINE_ENABLED must not change proof work"
