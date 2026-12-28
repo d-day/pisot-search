@@ -51,7 +51,5 @@ If a nightly run fails, treat it as a `main` failure: fix or revert before mergi
 
 ## Applying Turnstile
 
-The tiered workflow is proposed at `docs/ci/turnstile-tests.yml`.\\
-The GitHub App that opened this PR lacks the `workflows` permission, so it cannot write `.github/workflows/` itself.\\
-To apply: move that file over `.github/workflows/tests.yml`, delete the copy under `docs/ci/`, and push.\\
-Then require the `turnstile` check in branch protection.
+The tiered workflow is installed at `.github/workflows/tests.yml`.\\
+One step is left: require the `turnstile` check in branch protection (`main` has none today).
