@@ -152,3 +152,21 @@ class CutboardUiTest(unittest.TestCase):
                       "waiting-verify", "merged-off", "pinned.size>=4",
                       "without ", "heat-row"):
             self.assertIn(token, page)
+
+
+class SoundingPlanTest(unittest.TestCase):
+    def test_estimate_arithmetic(self):
+        import sounding_plan
+        plan = sounding_plan.estimate(
+            slices=100, paths_per_slice=2000, sec_per_path=0.001,
+            cores=10, rate_per_hour=1.0)
+        self.assertEqual(plan["paths"], 200000)
+        self.assertAlmostEqual(plan["core_hours"], 200 / 3600)
+        self.assertIn("modelled", plan["basis"])
+
+    def test_cap_breach_reported_not_trimmed(self):
+        import sounding_plan
+        plan = sounding_plan.estimate(1000, 2000, 1.0, 1, 10.0)
+        check = sounding_plan.check_caps({"aws": plan}, {"aws": 1.0})
+        self.assertFalse(check["aws"]["ok"])
+        self.assertGreater(check["aws"]["modelled_dollars"], 1.0)
