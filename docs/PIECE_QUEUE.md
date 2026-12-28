@@ -129,7 +129,9 @@ Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the
 
 - **Workers follow the real table:** `DynamoPieceQueue.read_table_units()` calls read-only `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, pacing `BudgetedClient` to the table's actual provisioned capacity (capped at `200`; falls back to `TABLE_UNITS` if `describe_table` fails or the table is on-demand).
 - **Telemetry on the 10 s heartbeat & `pieces.json`:** nodes publish `ddb: {actual, max: 200, wanted_s, paced_s, sdk_retried}`, which `watch_status.py` forwards on the 1 s pulse feed.
-- **Dashboard pill (`#ddbCap`):** sits left of `#fableFuel` in `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s > 0`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
+- **Dashboard pill (`#ddbCap`):** sits left of `#fableFuel` in `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s >= 2`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
+- **No dual queue:** `TABLE2=1` is retired; every run uses one symmetric capacity number (`25`, `100`, `200`).
+- **Key PRs merged:** `#585`, `#590`, `#595`, `#596`, `#603`, `#604`, `#608`, `#610`, `#612`, `#613`, `#617`, `#618`, `#619`, `#626`, `#627`.
 
 ## Not done yet
 
