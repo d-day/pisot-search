@@ -1011,12 +1011,15 @@ class DynamoPieceQueue:
             self._note(cell, pid, expires_ms=0)
 
     # ---- publishing children & committing piece outcomes ------------------
-    def _publish_children(self, cell, parent_pid, children):
-        """Write open/<child_pid>.json for every child spec (idempotent)."""
+    def _publish_children(self, cell, parent_pid, children, serial=False):
+        """Write open/<child_pid>.json for every child spec (idempotent).
+
+        Set serial=True when called from inside an _io_pool task (e.g. healing
+        inside try_claim_piece) to avoid self-deadlocking the pool."""
         cell = ps.cell_key(cell)
         specs = [entry['spec'] if isinstance(entry, dict) and 'spec' in entry else entry
                  for entry in children]
-        if self._io_pool is not None and len(specs) > 1:
+        if not serial and self._io_pool is not None and len(specs) > 1:
             futs = [(spec, self._io_pool.submit(self.store.publish_open, cell, spec,
                                                 parent=parent_pid))
                     for spec in specs]
@@ -1095,7 +1098,7 @@ class DynamoPieceQueue:
                 else:
                     to_publish.append(ch)
             if to_publish:
-                self._publish_children(cell, parent_pid, to_publish)
+                self._publish_children(cell, parent_pid, to_publish, serial=True)
 
     def commit_piece(self, lease, *, kind, identity, split_depth, children=(),
                      q_bytes=b'', surv_jsonl_bytes=b'', cursor=None,
@@ -1192,7 +1195,12 @@ class DynamoPieceQueue:
             if leaves:
                 self._publish_children(cell, pid, leaves)
         elif winning_children:
-            self._publish_children(cell, pid, winning_children)
+            if outcome == 'exists':
+                # Another owner already committed; recurse past any direct fan-out
+                # splits instead of republishing already-split children to open/.
+                self._heal_existing_out(cell, pid, winning)
+            else:
+                self._publish_children(cell, pid, winning_children)
         self._seal(cell, pid)
         return outcome, winning
 
