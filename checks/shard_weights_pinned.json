@@ -1,7 +1,7 @@
 {
  "analysis.test_fast_drain [3/3]": 50.0,
- "analysis.test_share_long [2/3]": 160.0,
+ "analysis.test_share_long [2/3]": 50.0,
  "analysis/test_astra_walk_fast.py": 51.0,
- "analysis/test_decouple_check.py": 160.0,
+ "analysis/test_decouple_check.py": 50.0,
  "analysis/test_walk_compare_harness.py": 47.0
 }

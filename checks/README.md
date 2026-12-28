@@ -81,11 +81,11 @@ A run is only as fast as its slowest job, so each job needs about the same secon
 - **Refresh:** download the logs of a few finished `tests` runs with `gh api --allow-escape-sequences repos/OWNER/NAME/actions/jobs/JOB_ID/logs > x.log`.\
   Then run `python3 checks/run_parallel.py --update-weights checks/shard_weights.json x.log ...`, which writes the median seconds per file.\
   A stale file only makes the jobs less even; it never skips a test.
-- **Pinned weights:** `checks/shard_weights_pinned.json` holds weights set by hand, for tests that start many processes (`analysis/test_decouple_check.py`, `analysis.test_share_long [2/3]`).\
-  A wall-clock median undercounts them, because they also slow whatever runs beside them, so they are weighed as roughly 4 cores for about 40 s.\
-  `--update-weights` keeps them.\
-  Three single-core tests (`test_walk_compare_harness.py`, `test_astra_walk_fast.py`, `test_fast_drain [3/3]`) are pinned at the `47`, `51` and `50` s a CI job measured, so no single job collects them all.\
-  Check the two numbers against the `[parallel] ... suites passed in` line of each job, and change them if one job is still slower.
+- **Pinned weights:** `checks/shard_weights_pinned.json` holds weights set by hand, so that a refresh does not undo them.\
+  Five slow tests are pinned at about the seconds a CI job measured: `test_walk_compare_harness.py` `47`, `test_astra_walk_fast.py` `51`, `test_fast_drain [3/3]` `50`, `test_decouple_check.py` `50` and `test_share_long [2/3]` `50`.\
+  This keeps them in different jobs. `--update-weights` keeps the pins.\
+  A first try pinned the last two at `160` (as if they used 4 cores). They use about `12` CPU seconds and mostly wait, and that made the two jobs holding them the slowest (`66` s and `58` s), so the pins were lowered.\
+  Check the numbers against the `[parallel] ... suites passed in` line of each job, and change them if one job is still slower.
 - **Preview:** `--list` prints what a job would run, with the seconds it expects, and runs nothing.
 - **Pieces:** a module larger than a fair share is split into pieces with `--shard-unittest` (`ANALYSIS_PIECES` in the `Makefile`).\
   A piece is `module [k/n]` and is weighed and dealt out like a file, so its pieces can land in different jobs.\
