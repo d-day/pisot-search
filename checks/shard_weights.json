@@ -93,7 +93,7 @@
  "analysis/test_run_lean_bundle.py": 16.3,
  "analysis/test_sampler.py": 32.6,
  "analysis/test_shadow_egress.py": 0.2,
- "analysis/test_shadow_ledger.py": 3.2,
+ "analysis/test_shadow_ledger.py": 20.0,
  "analysis/test_split_deep.py": 2.9,
  "analysis/test_summarise.py": 0.4,
  "analysis/test_test_run_report.py": 0.1,
