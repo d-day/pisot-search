@@ -2071,6 +2071,33 @@ class OneWay(unittest.TestCase):
         self.assertIn('LEASE_TTL', used)
         self.assertEqual(used - own - made - known, set())
 
+    def test_the_fault_settings_reach_a_search_job_and_nothing_else(self):
+        for name, v in (('PISOT_TEST_CRASH_AFTER_SEC', '90'), ('PISOT_TEST_FAIL_CELL', 'B12.1.4')):
+            with self.subTest(name=name):
+                made = J.check(job(settings={name: v}, t_min=12, t_max=12))
+                self.assertEqual(J.job_env({}, 'n1', URI, made)[name], v)
+                self.assertNotIn(name, J.child_env({name: v}, 'n1', 'a'))       # a proof or program child never sees it
+        for name, v in (('PISOT_TEST_CRASH_AFTER_SEC', '0'), ('PISOT_TEST_CRASH_AFTER_SEC', '3601'),
+                        ('PISOT_TEST_CRASH_AFTER_SEC', 90), ('PISOT_TEST_FAIL_CELL', 'B12'),
+                        ('PISOT_TEST_FAIL_CELL', 'B12.1.4,B12.1.5')):
+            with self.subTest(name=name, value=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={name: v}, t_min=12, t_max=12))
+
+    def test_a_cell_to_fail_must_be_one_the_job_searches(self):
+        """A fault that cannot happen would let the run pass as if it had been tried."""
+        fail = {'PISOT_TEST_FAIL_CELL': 'B12.1.4'}
+        J.check(job(settings=fail, t_min=12, t_max=12))                              # all the cells of t=12
+        J.check(job(settings=fail, t_min=12, t_max=12, cells=['B12.1.4', 'B12.1.5']))
+        for why, kw in (('t outside the range', dict(t_min=9, t_max=9)),
+                        ('not among the cells', dict(t_min=12, t_max=12, cells=['B12.1.5'])),
+                        ('with the piece queue', dict(t_min=12, t_max=12,
+                                                      settings=dict(fail, PISOT_TEST_PIECE_QUEUE='dynamo')))):
+            kw.setdefault('settings', fail)
+            with self.subTest(why), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        with self.assertRaises(J.BadJob):                                           # L is 2 to 60
+            J.check(job(settings={'PISOT_TEST_FAIL_CELL': 'B12.1.1'}, t_min=12, t_max=12))
+
     def test_jobs_that_use_none_of_it_are_stored_as_before(self):
         self.assertEqual(set(J.stored(J.check(job()))) & {'certs', 'recheck', 'watch', 'watch_log', 'workers',
                                                           'settings', 'budget_usd', 'copy'}, set())
