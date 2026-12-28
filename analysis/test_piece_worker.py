@@ -1602,7 +1602,7 @@ COUNTS_BOTH = {
     'cube_pair_7': 38489, 'cube_pair_8': 110272, 'tail_nodes': 41870, 'tail_prunes': 291281, 'ep_prunes': 462998,
     'lat_prunes': 0, 'lat_quad': 0, 'ep_fast_accept': 0, 'ep_fast_fallback': 25366,
     'leaf_cert_calls': 0, 'leaf_cert_none': 0, 'leaf_cert_overturned': 0}
-SWITCHES = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
+SWITCHES = {'ENUM_Q_CUBE_PAIR': '1', 'ENUM_Q_TP_FAST': '0'}
 
 
 @unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
@@ -1654,7 +1654,7 @@ class ResearchCounters(unittest.TestCase):
     def test_nothing_is_added_without_a_research_switch(self):
         # An ordinary run prints tail_* and leaf_cert_* too, and ep_fast_fallback at t=13.
         plain = STDERR_BOTH.replace('cube_pair_', 'x_')
-        for env in ({}, {'ENUM_Q_CUBE_PAIR': '0', 'ENUM_Q_TP_FAST': ''}):
+        for env in ({}, {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': ''}):
             self.assertEqual(q_search.research_counter_fields(plain, env), {})
         self.assertEqual(q_search.research_counter_fields('', SWITCHES), {})
         self.assertEqual(q_search.parse_research_counters(None), {})

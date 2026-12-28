@@ -144,7 +144,7 @@ double astra_base_[ASTRA_NS][64];   // log(R) - E_K(rho)
 double astra_coeff_[ASTRA_NS][64];  // (-1)^(r-1) * rho^r / (r * t)
 int ck_nb=0;                      // bank size
 int ck_M_[512];                   // M value per bank member (B5)
-int tp_fast=0;                    // ENUM_Q_TP_FAST=1: double-only tail projection/penalty (S1/S4)
+int tp_fast=1;                    // ENUM_Q_TP_FAST=0 to disable: double-only tail projection/penalty (default on in v2)
 double cur_logQ0=0.0, cur_logQ4=0.0; // per-candidate log(Q0_max)/log(Q4_max), set in rec (S5)
 double cur_reqA_[2][2];             // [is_A][delta] logD threshold for 2t*exp(...) > cur_F0*(1+1e-6)
 double ck_kap_T_[64][CKB] __attribute__((aligned(64))); // transposed kappa_k^{(M)} for stride-1 SIMD
@@ -223,7 +223,7 @@ static void ed_prepare(double f){
   ed_ready=1;
 }
 // Optional trace -2 B1 two-case prefix bound. No central-root assumption.
-// ENUM_Q_CUBE_PAIR=1 counts first hits, 2 prunes (experimental).
+// ENUM_Q_CUBE_PAIR=2 prunes (default in v2), 1 counts first hits, 0 disables.
 static int cp_mode, cp_used, cp_mask[64];
 static long long cp_hits[64];
 static double cp_cross[64], cp_bias[2][4][64];
@@ -260,8 +260,9 @@ static void cp_prepare(double F){
   if(!ed_ready || !(F>0) || !isfinite(F) || t<13 || t>17 ||
      L<4 || L>7 || mode!=MODE_B1 || trace_k!=2) return;
   const char *opt=getenv("ENUM_Q_CUBE_PAIR");
-  if(!opt || (atoi(opt)!=1 && atoi(opt)!=2)) return;
-  cp_mode=atoi(opt);
+  int m = (!opt || !opt[0]) ? 2 : atoi(opt);
+  if(m!=1 && m!=2) return;
+  cp_mode=m;
   cp_used=cp_mode;
   if(!cp_trace_init){
     cp_trace_init=1;
@@ -1099,7 +1100,7 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
     // when nq < u, ill-conditioned, or residual exceeds threshold.
     if(ep_on && mode==MODE_B1 && u>=2 && u<=4){
       int ep_fast_ok = 0;
-      if(nq == u){
+      if(t <= 12 && nq == u){
         double w[4]; int diag_ok = 1;
         for(int z=0;z<u;z++){
           if(fabs(Rd[z][z]) < 1e-12){ diag_ok = 0; break; }
@@ -1147,7 +1148,7 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
         }
       }
       if(!ep_fast_ok){
-      ep_fast_fallback++;
+      if(t <= 12) ep_fast_fallback++;
       long double U[4][64], Qm[4][64];
       for(int i=0;i<u-1;i++){
         long double sgn = ((u - 1 - i) & 1) ? 2.0L : -2.0L;
@@ -2327,7 +2328,8 @@ int main(int argc,char**argv){
     const char *lat_b=getenv("ENUM_Q_LAT_BUDGET");
     if(lat_b && lat_b[0]) lat_budget = atoi(lat_b);
     const char *tpf=getenv("ENUM_Q_TP_FAST");
-    if(tpf && tpf[0]=='1') tp_fast = 1;
+    if(tpf && tpf[0]=='0') tp_fast = 0;
+    else if(tpf && tpf[0]=='1') tp_fast = 1;
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");

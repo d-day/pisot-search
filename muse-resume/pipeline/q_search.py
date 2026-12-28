@@ -30,18 +30,24 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 1
-# Research switches in enum_q.c: unproven cuts, for test runs only. worker.py
-# refuses proof work while one is on, and ckpt_sync never resumes a checkpoint
-# made with other settings.
+ENUM_Q_VERSION = 2
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 2 (approved 2026-12-28).
+# Passing a non-default value (for example ENUM_Q_CUBE_PAIR=0/1 or
+# ENUM_Q_TP_FAST=0) changes the search tree, so worker.py refuses proof work
+# with one set and ckpt_sync keeps those checkpoints separate.
 RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR', 'ENUM_Q_TP_FAST')
+RESEARCH_DEFAULTS = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
 
 
 def research_settings(env=None):
-    """The research switches that are on, as 'NAME=value,...' ('' when none)."""
+    """Non-default search switches that are set, as 'NAME=value,...' ('' when none)."""
     env = os.environ if env is None else env
-    return ','.join(f'{k}={env[k].strip()}' for k in RESEARCH_ENV
-                    if env.get(k, '').strip() not in ('', '0'))
+    out = []
+    for k in RESEARCH_ENV:
+        v = env.get(k, '').strip()
+        if v and v != RESEARCH_DEFAULTS.get(k, '0'):
+            out.append(f'{k}={v}')
+    return ','.join(out)
 
 
 # Counters in enum_q's summary line that a research run wants kept. enum_q leaves some out
