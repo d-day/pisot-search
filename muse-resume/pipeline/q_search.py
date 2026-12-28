@@ -30,19 +30,18 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 2
-# Defaults built into enum_q.c at ENUM_Q_VERSION = 2 (approved 2026-12-28).
-# Passing a non-default value (for example ENUM_Q_CUBE_PAIR=0/1 or
-# ENUM_Q_TP_FAST=0) changes the search tree, so worker.py refuses proof work
+ENUM_Q_VERSION = 3
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 3 (approved 2026-12-28).
+# Passing a non-default value (for example ENUM_Q_A1B0_ALIVE=0, ENUM_Q_CUBE_PAIR=0/1,
+# or ENUM_Q_TP_FAST=0) changes the search tree, so worker.py refuses proof work
 # with one set and ckpt_sync keeps those checkpoints separate.
 # ENUM_Q_CUBE_PAIR_PROBE=1 (default off) only counts and leaves the tree as it is; it is
 # listed here so that proof work refuses it too and its cp_probe_* counters are kept.
-# ENUM_Q_A1B0_ALIVE=1 (default off) narrows MODE_A1B0 subtrees once A1 or B0 is proved dead.
-# enum_q.c activates it only on exact raw "1"; any other value (including '0', '2', ' 1 ') is
-# inert in C and therefore not a research setting.
+# ENUM_Q_A1B0_ALIVE=1 (default on in v3) narrows MODE_A1B0 subtrees once A1 or B0 is
+# proved dead; enum_q.c disables it only on exact raw "0" (rollback).
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE', 'ENUM_Q_TP_FAST')
-RESEARCH_DEFAULTS = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
-RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '1'}
+RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0'}
 
 
 def active_research_switches(env=None):
