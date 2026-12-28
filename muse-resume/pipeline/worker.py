@@ -306,6 +306,7 @@ _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 # Research switches in enum_q.c that change which branches are searched. They
 # are recorded with every run, and a worker refuses proof work while one is on.
 RESEARCH_ENV = q_search.RESEARCH_ENV
+RESEARCH_DEFAULTS = q_search.RESEARCH_DEFAULTS
 RUN_SETTINGS = 'run_settings.json'   # in a shared test run's queue folder
 
 
@@ -318,9 +319,10 @@ def enum_q_env(env=None):
 def check_research_env(test_run, env=None):
     """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
-    rs = q_search.research_settings(env)
-    if rs and not test_run:
-        return (f'{rs} is set: that overrides the approved search defaults, for '
+    on = [f'{k}={env[k].strip()}' for k in RESEARCH_ENV
+          if env.get(k, '').strip() and env[k].strip() != RESEARCH_DEFAULTS.get(k, '0')]
+    if on and not test_run:
+        return (f'{", ".join(on)} is set: that overrides the approved search defaults, for '
                 'test runs only. Pass --test-run, or unset it for proof work.')
     return None
 
