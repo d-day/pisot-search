@@ -64,3 +64,21 @@ Verification is mathematical, plus known-survivor and witness checks.
 Only then does a cut become `active`.\\
 Failed proposals stay on the board as `failed`, with the reason.\\
 Progress per row is orders of magnitude removed from the sampler baseline.
+
+## Layout rule: the grid is anchored
+
+The grid never moves and never changes geometry.\\
+Panels collapse, modes switch and detail text changes around it.\\
+Nothing above the grid may grow, shrink or appear.
+
+The `t=14` verdict and row progress sit below the grid.\\
+They live in a minimizable panel at the bottom of the page.\\
+Minimizing is remembered on the page, per browser.
+
+The strip above the grid is a fixed-height slot.\
+Its height is exactly the current legend strip, `28px`.\
+Any mode may put content there only if it fits that height.
+
+Content that does not fit goes below the grid, minimizable.\
+That budget is what keeps the grid still between pages.\
+No mode gets a taller top, however good its reason.

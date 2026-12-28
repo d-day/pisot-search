@@ -14,7 +14,12 @@ h1{font-size:16px;margin:0}.sub{font-size:12px;color:#8d9cbd;margin-top:3px}
 .seg{display:flex;background:#0e1528;border:1px solid #1f2b4d;border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap}
 .seg button{border:0;background:transparent;color:#8d9cbd;font:inherit;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;cursor:pointer}
 .seg button.on{background:#38bdf8;color:#082f49}.seg button:disabled{opacity:.45;cursor:default}
-.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:#8d9cbd;margin-bottom:10px}
+/* Fixed top slot: exactly the legend strip height. Any mode's
+   top content must fit this height; overflow goes below the grid.
+   This is what keeps the grid in the same place on every page. */
+.topslot{height:28px;min-height:28px;max-height:28px;overflow:hidden;margin-bottom:10px;display:flex;align-items:center}
+.legend{display:flex;flex-wrap:nowrap;gap:6px 16px;font-size:12px;color:#8d9cbd;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
+.legend::-webkit-scrollbar{display:none}
 .sw{width:13px;height:13px;border-radius:4px;display:inline-block;vertical-align:-2px;margin-right:5px}
 .heat-grid{display:grid;gap:4px}
 .heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch}
@@ -25,7 +30,16 @@ h1{font-size:16px;margin:0}.sub{font-size:12px;color:#8d9cbd;margin-top:3px}
 .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
 .hcell:hover,.hcell.selected{border-color:#38bdf8;background:rgba(56,189,248,.10)}
 .q{border-radius:3px}.hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
-.detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:10px 13px;margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;line-height:1.65;color:#c4d2ee}
+/* Layout rule (Drew, 2026-12-28): the grid is anchored. It never
+   moves or resizes when panels collapse, modes switch or detail
+   text changes. Everything else moves around it. Verdict/progress
+   live below the grid in a minimizable panel. */
+.panel{margin-top:16px;border:1px solid #1f2b4d;border-radius:11px;background:#0e1528}
+.panel-head{display:flex;justify-content:space-between;align-items:center;padding:9px 13px;cursor:pointer;background:none;border:0;width:100%;color:#c4d2ee;font:inherit;font-size:12px;text-transform:uppercase;letter-spacing:.07em;text-align:left}
+.panel-head .chev{color:#8d9cbd;font-size:14px}
+.panel-body{padding:0 13px 13px}
+.panel.min .panel-body{display:none}
+.detail{min-height:52px;background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:10px 13px;margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;line-height:1.65;color:#c4d2ee}
 .label{font-size:11px;color:#8d9cbd;text-transform:uppercase;letter-spacing:.07em;margin:16px 0 8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
 svg{width:100%;height:auto;display:block;background:#0e1528;border:1px solid #1f2b4d;border-radius:11px}
 .cuts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px;align-items:stretch}
@@ -52,10 +66,7 @@ svg{width:100%;height:auto;display:block;background:#0e1528;border:1px solid #1f
 <button disabled title="Later mode">Frontier</button>
 <button disabled title="Exclusion explorer">Excluded why</button>
 </div></div>
-<div class="detail" id="verdict"></div>
-<div class="label"><span>Progress attacking big rows</span><span>log10 nodes · illustrative until Sounding</span></div>
-<div id="progress"></div>
-<div class="legend">
+<div class="topslot"><div class="legend">
 <span><i class="sw" style="background:#13233a"></i>measured</span>
 <span><i class="sw" style="background:#14532d"></i>ready to run</span>
 <span><i class="sw" style="background:#d97706"></i>waiting cut</span>
@@ -63,12 +74,19 @@ svg{width:100%;height:auto;display:block;background:#0e1528;border:1px solid #1f
 <span><i class="sw" style="background:#dc2626"></i>expensive</span>
 <span><i class="sw" style="background:repeating-linear-gradient(45deg,#991b1b 0 4px,#450a0a 4px 8px)"></i>wide uncertainty</span>
 <span><i class="sw" style="background:#2a3350"></i>excluded ✕</span>
-</div>
+</div></div>
 <div class="heat-grid" id="grid"></div>
 <div class="detail" id="detail"></div>
 <div class="label"><span id="gtitle">Tree width by depth</span><span>log scale · tap a box to pin its line, max 4 extra</span></div>
 <svg viewBox="0 0 720 260" id="chart" role="img" aria-label="Tree width by depth chart"></svg>
 <div class="cuts" id="boxes"></div>
+<div class="panel" id="verdict-panel">
+<button class="panel-head" id="verdict-toggle" aria-expanded="true"><span>t=14 verdict · progress attacking big rows</span><span class="chev" id="verdict-chev">▾</span></button>
+<div class="panel-body">
+<div class="detail" id="verdict" style="margin-top:0"></div>
+<div class="label"><span>Progress attacking big rows</span><span>log10 nodes · illustrative until Sounding</span></div>
+<div id="progress"></div>
+</div></div>
 </div>
 <script>
 const DATA = {
@@ -1487,4 +1505,9 @@ boxesEl.querySelectorAll(".cutbox").forEach(el=>el.addEventListener("click",()=>
   drawChart();
 }));
 drawChart();
+
+const vPanel=document.getElementById("verdict-panel"),vToggle=document.getElementById("verdict-toggle"),vChev=document.getElementById("verdict-chev");
+function setVerdictMin(min){vPanel.classList.toggle("min",min);vToggle.setAttribute("aria-expanded",String(!min));vChev.textContent=min?"▸":"▾";try{localStorage.setItem("cutboard-verdict-min",min?"1":"0")}catch(e){}}
+try{setVerdictMin(localStorage.getItem("cutboard-verdict-min")==="1")}catch(e){}
+vToggle.addEventListener("click",()=>setVerdictMin(!vPanel.classList.contains("min")));
 </script></body></html>
