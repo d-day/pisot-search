@@ -18,7 +18,7 @@
 #   tests this belongs to (or that it stands alone). Plain English, shown on the dashboard;
 #   cluster/run_about.py refuses code words and jargon.
 # KIND: smoke, benchmark, verification (default) or eta. Counts toward nothing: see
-# docs/TEST_RUNS.md. --survivors gives saved survivors (a JSONL file in the repository)
+# docs/TEST_RUNS.md. --survivors gives saved survivors (a .jsonl or .csv.gz file in the repository)
 # to the verifier instead of searching. --certs gives a folder of root-coordinate certificates
 # on the node to the Rust checker, built there from the run's commit (pick the checker's mode
 # with --set PISOT_TEST_CERTCHECK_MODE=fast|exact|both). --recheck FOLDER re-verifies saved
@@ -109,8 +109,8 @@ prepare() {
     [ -n "$T_RANGE" ] || T_RANGE="1-0"
   fi
   if [ -n "$SURVIVORS" ]; then
-    [[ "$SURVIVORS" =~ ^[A-Za-z0-9._/-]+\.jsonl$ ]] && [[ "$SURVIVORS" != /* ]] && [[ "$SURVIVORS" != *..* ]] \
-      || die "--survivors: a .jsonl path inside the repository, like analysis/survivor_budgets/x.jsonl"
+    [[ "$SURVIVORS" =~ ^[A-Za-z0-9._/-]+\.(jsonl|csv\.gz)$ ]] && [[ "$SURVIVORS" != /* ]] && [[ "$SURVIVORS" != *..* ]] \
+      || die "--survivors: a .jsonl or .csv.gz path inside the repository, like analysis/survivor_budgets/x.jsonl"
     [ -n "$T_RANGE" ] || T_RANGE="1-0"
   fi
   if [ -n "$CELLS" ]; then

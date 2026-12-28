@@ -1467,7 +1467,12 @@ class Nodes(unittest.TestCase):
         self.write('data/n1/speculative/snap/rows.txt', 'a finished cell\n')
         self.until_file(os.path.join(self.results('snap'), 'rows.txt'), timeout=30)
         self.assertEqual(self.store.get('snap')['state'], 'on')           # the job has not ended
-        self.assertIn('snapshot 1 of the run folder copied to', self.node_logs())
+        # The file reaches S3 while `aws s3 sync` is still running; the node logs the snapshot (and the
+        # report counts it) only after that command ends, so both are waited for, not read at once.
+        self.wait_for_text('snapshot 1 of the run folder copied to')
+        end = time.time() + 20
+        while time.time() < end and 'snapshots' not in self.store.nodes()['n1']:
+            time.sleep(0.1)
         self.assertIn('snapshots', self.store.nodes()['n1'])               # the report counts them
         self.write('data/n1/speculative/snap/rows2.txt', 'a later cell\n')
         self.write('end.snap', '0')
@@ -1742,6 +1747,85 @@ class Rules(unittest.TestCase):
             state[0] = change or state[0]
             self.assertEqual(x.best() is not None, taken, change)
 
+    # ---- staying up while other nodes hold cells (the lease trap, docs/TEST_RUNS.md) ----
+    def held_loop(self, **env):
+        """A node that has just ended job a with 76: the rest of its cells are held by others."""
+        real, J.queue_state = J.queue_state, lambda q, **kw: (5, False)
+        self.addCleanup(setattr, J, 'queue_state', real)
+        x = self.loop(job('a'))
+        x.env = dict(env)
+        x.job, x.asked = x.best(), False
+        self.assertIsNone(x.ended(76))
+        return x
+
+    def begin(self, x, job=None):
+        """What the node passes to the run.sh it starts now, for a job or idle (nothing is really started)."""
+        with mock.patch.object(job_loop.subprocess, 'Popen') as popen, mock.patch.object(x, 'report'):
+            x.start(job)
+        return popen.call_args.kwargs['env']
+
+    def idle_start(self, x):
+        return self.begin(x)
+
+    def test_a_node_stays_up_for_cells_held_by_others_only_when_asked(self):
+        x = self.held_loop()
+        self.assertIsNone(x.stay_reason())
+        env = self.idle_start(x)
+        self.assertEqual(env.get('PISOT_JOB_IDLE'), '1')            # the usual: grace period, then power off
+        self.assertNotIn('PISOT_HOLD', env)
+        y = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.assertEqual(y.stay_reason(), 'a')
+        env = self.idle_start(y)
+        self.assertEqual(env.get('PISOT_HOLD'), '1')                # held on, so it does not power off
+        self.assertNotIn('PISOT_JOB_IDLE', env)
+        sent = []
+        y.store.report = lambda node, what: sent.append(what) or True
+        y.reported = (None, 0)
+        y.report()
+        self.assertFalse(sent[-1]['idle_poweroff'])                 # `job.py wake` is told it stays up
+
+    def test_the_wait_ends_at_its_deadline_and_never_runs_past_the_cap(self):
+        x = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.now[0] += 34 * 60
+        self.assertEqual(x.stay_reason(), 'a')
+        self.now[0] += 2 * 60
+        self.assertIsNone(x.stay_reason())                          # 36 minutes on: the usual power-off again
+        self.assertEqual(self.idle_start(x).get('PISOT_JOB_IDLE'), '1')
+        y = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='99999')
+        self.now[0] += (job_loop.STAY_MAX_MIN + 1) * 60
+        self.assertIsNone(y.stay_reason())
+        z = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='soon')     # not a number: off
+        self.assertIsNone(z.stay_reason())
+
+    def test_the_wait_ends_when_the_job_is_over_or_the_node_takes_it_again(self):
+        x = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        x.store.now['a']['state'] = 'stopped'
+        x.refresh()
+        self.assertIsNone(x.stay_reason())                          # someone stopped the job
+        y = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.now[0] += 100
+        J.queue_state = lambda q, **kw: (5, True)                   # a lease ran out: a cell is free
+        self.assertEqual(y.best()['id'], 'a')
+        self.begin(y, y.best())                                     # it takes the job again
+        self.assertEqual(y.stay_until, {})
+
+    def test_the_idle_run_is_started_again_when_the_wait_is_over(self):
+        x = self.held_loop(PISOT_JOBS_STAY_FOR_HELD_MIN='35')
+        self.idle_start(x)
+        self.assertTrue(x.idle_stay)
+        sent = []
+        x.send = sent.append
+        x.report = x.snapshot = x.count_cost = lambda *a: None
+        x.wait = lambda seconds: None
+        x.child = mock.Mock()
+        x.job = None
+        self.assertIsNone(x.step())
+        self.assertEqual(sent, [])                                  # still waiting
+        self.now[0] += 36 * 60
+        self.assertIsNone(x.step())
+        self.assertEqual(sent, [signal.SIGTERM])                    # asked to start again, with the power-off
+        self.assertTrue(x.asked)
+
     def test_a_program_that_ended_without_a_pass_is_given_up_at_once_and_is_no_crash(self):
         x = self.loop(job('a'))
         x.job, x.asked = x.best(), False
@@ -1749,6 +1833,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(x.crashes, {})
         self.assertIn('without a pass', x.given_up['a']['why'])
         self.assertIsNone(x.best())
+
+    def test_cells_dropped_after_repeated_errors_leave_the_job_alone_and_are_no_crash(self):
+        x = self.loop(job('a'))
+        x.job, x.asked = x.best(), False
+        self.assertIsNone(x.ended(job_loop.EXIT_QUARANTINED))
+        self.assertEqual(x.crashes, {})                             # not counted as a crash of the program
+        self.assertIn('dropped after three errors', x.given_up['a']['why'])
+        self.assertIn('--retry', x.given_up['a']['why'])
+        self.assertIsNone(x.best())                                 # no done mark, and not run again by itself
 
     def test_a_copy_started_by_hand_is_not_a_crash_and_is_tried_again_later(self):
         x = self.loop(job('a'))
@@ -1845,7 +1938,9 @@ class OneWay(unittest.TestCase):
         # PISOT_TEST_PIECE_QUEUE_FANOUT came after the rule: a new tuning setting is covered by its name
         tuning = {'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120', 'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': '3000',
                   'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': '10', 'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3',
-                  'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': '0', 'PISOT_TEST_PIECE_QUEUE_FANOUT': '4'}
+                  'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': '0', 'PISOT_TEST_PIECE_QUEUE_FANOUT': '4',
+                  'PISOT_TEST_PIECE_QUEUE_TABLE2': '1', 'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '100',
+                  'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': '4'}
         self.assertEqual(set(tuning), {n for n in J.SETTINGS if n.startswith('PISOT_TEST_PIECE_QUEUE_')},
                          'a new tuning setting: add it here')
         for name, value in tuning.items():
@@ -1866,6 +1961,8 @@ class OneWay(unittest.TestCase):
                 ('PISOT_TEST_PIECE_QUEUE_SHARE_SEC', ('0', '10', '2.5', '599.999', '600'),
                  ('601', '999', '600.5')),
                 ('PISOT_TEST_PIECE_QUEUE_FANOUT', ('0', '1', '9', '10', '16'), ('17', '99', '-1')),
+                ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '999', '1000'), ('0', '1001', '-1', '2000')),
+                ('PISOT_TEST_PIECE_QUEUE_IO_WORKERS', ('1', '4', '8', '16'), ('0', '17', '-1', 'abc')),
                 ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1'))):
             for v in good:
                 with self.subTest(name=name, good=v):
@@ -1881,6 +1978,11 @@ class OneWay(unittest.TestCase):
         for v in ('0', '1'):        # the library on or off for one test run (cluster/node/run.sh)
             lib = J.check(job(settings={'PISOT_TEST_AWS_LIB': v}))
             self.assertEqual(J.job_env({}, 'n1', URI, lib)['PISOT_TEST_AWS_LIB'], v)
+            fl = J.check(job(settings={'PISOT_TEST_FLOWLINE_ENABLED': v}))
+            self.assertEqual(J.job_env({}, 'n1', URI, fl)['PISOT_TEST_FLOWLINE_ENABLED'], v)
+        for v in ('2', 'true', 'yes', '', 1):
+            with self.subTest(bad_flowline_enabled=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={'PISOT_TEST_FLOWLINE_ENABLED': v}))
         for v in ('0', '10', '2.5', '599.999', '600'):     # sharing of long pieces on one node (worker.py share_long_sec)
             with self.subTest(share_long_sec=v):
                 sl = J.check(job(settings={'PISOT_TEST_SHARE_LONG_SEC': v}))
@@ -1888,6 +1990,24 @@ class OneWay(unittest.TestCase):
         for v in ('601', '600.5', '-1', '1e3', '.5', '5.', 'abc', '10 ', '', 10):
             with self.subTest(bad_share_long_sec=v), self.assertRaises(J.BadJob):
                 J.check(job(settings={'PISOT_TEST_SHARE_LONG_SEC': v}))
+        for name, good, bad in (
+                ('PISOT_TEST_SHARE_FANOUT', ('0', '1', '4', '16'), ('17', '-1', '04', 'abc')),
+                ('PISOT_TEST_SHARE_LOW_WATER', ('0', '8', '32', '128'), ('129', '-1', '08', 'abc')),
+                ('PISOT_TEST_DECOUPLE_CHECK', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_CHECK_CHUNK_LINES', ('1', '256', '100000'), ('0', '100001', '-1', 'abc')),
+                ('PISOT_TEST_SPLIT_BIAS_PCT', ('10', '25', '50', '90'), ('9', '91', '0', '-1', 'abc')),
+                ('PISOT_TEST_INIT_E2_GEO', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_CLAIM_ORDER', ('list', 'longest', 'balanced', 'random'), ('bogus', 'LIST', '')),
+                ('PISOT_TEST_SPLIT_DEPTH', ('0', '6', '99'), ('100', '-1', 'abc', '')),
+                ('PISOT_TEST_LAZY_CLAIM', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_WALK', ('python', 'fast'), ('slow', 'FAST', ''))):
+            for v in good:
+                with self.subTest(name=name, good=v):
+                    j = J.check(job(settings={name: v}))
+                    self.assertEqual(J.job_env({}, 'n1', URI, j)[name], v)
+            for v in bad:
+                with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
+                    J.check(job(settings={name: v}))
         for name, v in (('PISOT_TEST_PIECE_MIRROR', 'dynamo'), ('PISOT_TEST_PIECE_MIRROR', '0'),
                         ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '900'), ('PISOT_TEST_PIECE_MIRROR_WRITERS', '16')):
             with self.subTest(name=name, value=v):      # the piece mirror's settings reach a search job
@@ -1907,6 +2027,30 @@ class OneWay(unittest.TestCase):
                             ('PISOT_TEST_BB', 'c')):        # BB belongs to a checker run
             with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
                 J.check(job(settings={name: value}))
+
+    def test_which_survivors_to_check_is_a_setting_of_a_survivors_test_job_only(self):
+        tier, part = 'PISOT_TEST_SURVIVORS_TIER', 'PISOT_TEST_SURVIVORS_PART'
+        chk = dict(survivors='a/s.csv.gz', shared=False, t_min=None, t_max=None)
+        self.assertFalse({tier, part} & set(J.job_env({}, 'n1', URI, J.check(job(**chk)))))        # off unless asked
+        env = J.job_env({}, 'n1', URI, J.check(job(settings={tier: 'easy', part: '1/4'}, **chk)))
+        self.assertEqual((env[tier], env[part], env['PISOT_TEST_SURVIVORS']), ('easy', '1/4', 'a/s.csv.gz'))
+        batch = dict(program=['check_item.py', '{item}', '{item_out}'], code='b2' * 20, workdir='muse-resume/pipeline',
+                     shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.csv.gz'])
+        J.check(job(settings={tier: 'hard', part: '99/99'}, **batch))
+        J.check(job(settings={part: '2/3'}, **dict(chk, survivors='a/s.jsonl')))
+        for name, value in ((tier, 'medium'), (tier, ''), (part, '5/4'), (part, '0/4'), (part, '1/0'), (part, '1/100'),
+                            (part, '1'), (part, '1/4 '), (part, 14)):
+            with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
+                J.check(job(settings={name: value}, **chk))
+        for what, kw in (('a search', {}), ('a proof job', dict(proof=True, queue=PROOF_Q)),
+                         ('proof with a survivor file', dict(chk, shared=True, proof=True, queue=PROOF_Q))):
+            for on in ({tier: 'easy'}, {part: '1/4'}):
+                with self.subTest(what=what, on=on), self.assertRaises(J.BadJob):
+                    J.check(job(settings=on, **kw))
+        for kw in (dict(chk, survivors='a/s.jsonl'),
+                   dict(batch, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])):
+            with self.subTest(kw=kw), self.assertRaisesRegex(J.BadJob, 'csv.gz'):       # nothing there says which are easy
+                J.check(job(settings={tier: 'easy'}, **kw))
 
     def test_every_setting_test_sh_can_pass_has_a_place_in_a_job(self):
         """A new PISOT_TEST_ setting somewhere in the node's code must be given to jobs too."""

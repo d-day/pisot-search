@@ -70,7 +70,7 @@ This lists each message and what triggers it.
 | Node stopped from outside | `node stopping` | default | `cluster/ops/lib.sh` (`stop.sh`, `test.sh`) |
 | Node created | `node created` | default | `deploy.sh` |
 | Node deleted | `node deleted` | high | `cluster/ops/lib.sh` (`teardown.sh`) |
-| Node service restarted | `node service restarting` | default | `update.sh`, `release.sh`, `test.sh` |
+| Node service restarted | `node service restarting` | default | `update.sh`, `release.sh`, `set_env.sh`, `test.sh` |
 | Job started or restarted | `job started` | default | `job.py start` |
 | Job stopped | `job stopped` | default | `job.py stop` |
 | Job released | `job released` | default | `job.py release` |
@@ -124,7 +124,7 @@ A node that is off, or being deleted, cannot send anything.\
 So the tools that change a node send a notice of their own, right after the change succeeded.
 
 - **Where:** `notify` in `cluster/ops/lib.sh` wraps the three cloud actions (`node_start`, `node_stop_cloud`, `node_terminate`), so every script and the orchestrator is covered at once.\
-  `deploy.sh`, `update.sh`, `release.sh` and `test.sh` add their own for creating a machine and restarting a service.\
+  `deploy.sh`, `update.sh`, `release.sh`, `set_env.sh` and `test.sh` add their own for creating a machine and restarting a service.\
   `job.py` sends one when it starts, stops or releases a job.
 - **Who:** the notice says which script asked (`start.sh`, `stop.sh`, ...) or `orchestrator` when the watchdog restarted a stopped node (`OPS_ACTION_BY`).
 - **Title:** the node name.\
@@ -132,7 +132,7 @@ So the tools that change a node send a notice of their own, right after the chan
 - **Topic:** `PISOT_NTFY_TOPIC` in the cluster file (`cluster/ops/clusters/<name>.env`).\
   `job.py` takes it from its environment, else from the first cluster file that sets one.\
   With no topic nothing is sent.
-- **Not sent:** on `--dry-run`, when the action fails, and when the script has nothing to do (a node that is already running is not "started" again).
+- **Not sent:** on `--dry-run`, on `job.py start --pick-only` (a preview writes nothing), when the action fails, and when the script has nothing to do (a node that is already running is not "started" again).
 - **Off switch:** `OPS_NOTIFY=0`, for the ops scripts, the orchestrator and `job.py` alike.
 - **A failed send never fails the action.**
 

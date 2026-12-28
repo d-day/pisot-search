@@ -1,0 +1,36 @@
+name: ci-run-time
+
+# Whole-run time warning for the `tests` workflow (checks/ci_run_time.py).
+# It runs after `tests` finishes, as its own workflow, so it adds no waiting to `tests`.
+# It posts a note on the pull request (or the commit) when a run takes over 2:00, or when
+# a test suite goes over its own 60 s warning line. It never fails anything.
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  report:
+    # A pull request run replaced by a newer push is cancelled: nothing to report.
+    if: github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write        # commit comment, for a push to main
+      pull-requests: write   # pull request comment
+    steps:
+      # A workflow_run workflow runs the default branch's copy of this file and checks out the
+      # default branch, never the pull request's code. Keep it that way: nothing here may run
+      # code from the run it reports on.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: checks/ci_run_time.py
+          sparse-checkout-cone-mode: false
+      - name: Time the finished run and post a note if it was slow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 checks/ci_run_time.py --repo "$REPO" --run-id "$RUN_ID"

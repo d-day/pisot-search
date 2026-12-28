@@ -40,6 +40,7 @@ from fractions import Fraction
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
+ARCHIVE_DIR = os.path.join(BASE, 'ledger')   # one gzip file per big cell, cluster/ledger_archive.py
 
 # A node in a test run (PISOT_MODE=speculative; run.sh sets these three) reports
 # the run's own results, checkpoints and queue in a separate 'test_run' block.
@@ -187,6 +188,46 @@ def _queue_done_keys(queue=None):
     return qd['keys']
 
 
+def archived_keys(archive=None):
+    """(case, t, delta, L) of every cell kept as its own gzip file under ledger/.
+
+    File names only, nothing is opened. An archived cell is not a row of
+    q_search_results.jsonl, so without this it counts as done only while its
+    queue done marker is in S3, and a cell that ran as a test run never has one.
+    """
+    import committed_ledger
+    return committed_ledger.archived_keys(ARCHIVE_DIR if archive is None else archive)
+
+
+_archived_rows = {}   # summary file -> ((mtime_ns, size), compact row)
+
+
+def archived_rows(archive=None):
+    """Compact rows of the archived cells, from the small summary file beside each one.
+
+    A cell file is too big to open here (the machine has 1 GB), so a cell without a
+    summary file counts as done by name but adds nothing to the totals.
+    """
+    import committed_ledger as la
+    root = ARCHIVE_DIR if archive is None else archive
+    out = []
+    for p in sorted(glob.glob(os.path.join(root, 't*', '*' + la.COMPACT_SUFFIX))):
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        sig = (st.st_mtime_ns, st.st_size)
+        hit = _archived_rows.get(p)
+        if not hit or hit[0] != sig:
+            try:
+                hit = (sig, la.read_compact(p))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            _archived_rows[p] = hit
+        out.append(hit[1])
+    return out
+
+
 # Dashboard action taxonomy. These names are the contract between the
 # shadow-ledger events workers actually emit, the status feed, and the
 # emoji key in docs/dashboard.html. CI checks every mapping below against
@@ -223,6 +264,9 @@ SHADOW_EVENTS = {
                             'progress, not a queue action (the attempt shows as resumed)'),
     'pieces_shared': ((), 'idle cores asked long pieces to stop and be shared; node-level, '
                           'the pieces themselves show up as resumed'),
+    'plain_fanout': ((), 'measurement: in-memory fan-out of a stopped piece remainder'),
+    'check_chunks_queued': ((), 'measurement: candidate lines queued for parallel survivor checks'),
+    'check_chunk_done': ((), 'measurement: one parallel survivor-check chunk finished'),
     'checkpoint_archived': ((), 'housekeeping after done/capped/mismatch'),
     'held_elsewhere_wait': ((), 'node-level idle: every remaining cell is leased '
                                    'elsewhere; no single cell to mark (not '
@@ -783,8 +827,12 @@ def collect_state():
     if index is None:
         index = _ledgers[path] = LedgerIndex(path)
     rows = index.refresh()
+    have = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
+    # The committed ledger is the main file plus the per-cell files (cluster/ledger_archive.py).
+    rows = rows + [r for r in archived_rows() if (r['case'], r['t'], r['delta'], r['L']) not in have]
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
     done_keys |= _queue_done_keys()
+    done_keys |= archived_keys()
 
     resolved = recert_resolved()
     # Identity of FOUND survivors, so the dashboard can tell the expected

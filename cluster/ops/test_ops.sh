@@ -87,6 +87,11 @@ if [ "\$cmd" = "sudo bash -s" ]; then
 fi
 case "\$cmd" in
   *wind_down*) cat "$T/in_grace" 2>/dev/null ;;   # seconds in the grace period, if any
+  *job_loop.py*) [ -f "$T/old_code" ] && exit 1 ;;   # a node whose code lacks the setting
+  *"sed -n 's/^PISOT_JOBS_STAY_FOR_HELD_MIN=//p'"*) cat "$T/env_value" 2>/dev/null ;;
+  *mktemp*"PISOT_JOBS_STAY_FOR_HELD_MIN="*)    # set_env.sh's edit: keep the new value to read back
+    [ -f "$T/edit_fail" ] && exit 1
+    echo "\$cmd" | sed -n "s/.*echo 'PISOT_JOBS_STAY_FOR_HELD_MIN=\\([0-9]*\\)'.*/\\1/p" > "$T/env_value" ;;
   "sudo tar "*) cat "$T/run.tgz" 2>/dev/null ;;
   *"show -p ActiveState -p NRestarts pisot-node"*)
     [ -f "$T/inactive" ] && echo "ActiveState=inactive" || echo "ActiveState=active"
@@ -432,6 +437,8 @@ reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id grace-1 --kee
 check "a node.env grace of 40 is warned about"     grep -q 'sets PISOT_IDLE_GRACE_MIN=40, not the default 5' <<<"$out"
 check "...and the test still starts"               bash -c "grep -q 'grace-1 is running' <<<'$out' && grep -qx PISOT_IDLE_GRACE_MIN=15 '$OS'"
 echo stopped > "$T/state"; echo '1||0|0.5' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --survivors analysis/x.csv.gz --run-id chk-2 --set PISOT_TEST_SURVIVORS_TIER=easy --set PISOT_TEST_SURVIVORS_PART=1/4)"
+check "cloud test: part of a .csv.gz survivor file" bash -c "grep -qx PISOT_TEST_SURVIVORS=analysis/x.csv.gz '$OS' && grep -qx PISOT_TEST_SURVIVORS_TIER=easy '$OS' && grep -qx PISOT_TEST_SURVIVORS_PART=1/4 '$OS'"
 echo running > "$T/state"; echo '1|chk-1|1|0.7' > "$T/cinfo"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-a)"
 check "a node still on after a test is reused"     bash -c "grep -q 'still on after chk-1' <<<'$out' && ! grep -q 'instances start' '$LOG' && grep -qx PISOT_SPECULATIVE_RUN_ID=t9-a '$OS'"
@@ -573,6 +580,38 @@ check "new nodes are written held by default"       bash -c "$(declare -f hold_u
 echo 'PISOT_HOLD=0' >> "$T/ops/clusters/t-hold.env"
 check "an explicit PISOT_HOLD=0 is respected"        bash -c "$(declare -f hold_ud); T='$T'; hold_ud | grep -q '^PISOT_HOLD=0$'"
 check "release.sh exists and parses"                 bash -n "$T/ops/release.sh"
+
+# --- set_env.sh: one allowed line of node.env, then a restart ---
+echo running > "$T/state"; echo 0 > "$T/env_value"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "set_env drains the node first"               logged 'kill --kill-whom=main -s USR1 pisot-node'
+check "set_env writes the line into node.env"       logged "echo 'PISOT_JOBS_STAY_FOR_HELD_MIN=35' >>"
+check "set_env restarts the service"                logged 'systemctl start pisot-node'
+check "set_env reads the value back and says so"    grep -q 'PISOT_JOBS_STAY_FOR_HELD_MIN=35 is set' <<<"$out"
+check "set_env reminds you of the cluster file"     grep -q 'clusters/t-aws.env' <<<"$out"
+reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "already set: nothing is drained or restarted" bash -c "grep -q 'already 35' <<<'$out' && ! grep -q -e USR1 -e 'systemctl start' '$LOG'"
+echo 0 > "$T/env_value"
+for bad in PISOT_HOLD=0 PISOT_JOBS=s3://x/y PISOT_JOBS_STAY_FOR_HELD_MIN=121 PISOT_JOBS_STAY_FOR_HELD_MIN=-1 \
+           PISOT_JOBS_STAY_FOR_HELD_MIN=soon PISOT_JOBS_STAY_FOR_HELD_MIN= PISOT_JOBS_STAY_FOR_HELD_MIN=99999; do
+  reset; out="$(ops set_env.sh t-aws "$bad" --yes)"
+  check "set_env refuses $bad"                      bash -c "grep -q 'error: PISOT' <<<'$out' && ! grep -q -e ssh -e 'describe-instances' '$LOG'"
+done
+reset; out="$(ops set_env.sh t-aws --yes)"
+check "set_env needs a setting"                     grep -q 'give one setting' <<<"$out"
+reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 PISOT_HOLD=0 --yes)"
+check "set_env takes one setting at a time"         grep -q 'one setting at a time' <<<"$out"
+reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --dry-run)"
+check "set_env --dry-run changes nothing"           bash -c "grep -q 'dry-run' <<<'$out' && ! grep -q -e USR1 -e 'systemctl start' -e mktemp '$LOG'"
+echo stopped > "$T/state"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "set_env refuses a stopped node"              bash -c "grep -q 'start it first' <<<'$out' && ! grep -q -e USR1 -e 'start-instances' '$LOG'"
+echo running > "$T/state"; echo 200 > "$T/in_grace"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "set_env refuses a node in its grace period"  bash -c "grep -q 'in its grace period' <<<'$out' && ! grep -q -e USR1 -e mktemp '$LOG'"
+rm -f "$T/in_grace"
+: > "$T/old_code"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "set_env warns when the node's code is older"  grep -q 'does not read PISOT_JOBS_STAY_FOR_HELD_MIN yet' <<<"$out"
+rm -f "$T/old_code"; echo 0 > "$T/env_value"; : > "$T/edit_fail"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "a failed edit starts the service again"       bash -c "grep -q 'was not changed' <<<'$out' && grep -q 'systemctl start pisot-node' '$LOG'"
+rm -f "$T/edit_fail"
 
 # --- parked: stopped on purpose, so the orchestrator leaves it off ---
 sed -i '/PISOT_BAD/d' "$T/ops/clusters/t-aws.env"
@@ -986,6 +1025,9 @@ check "deploy.sh sends a created notice"           sent 'node_action action=depl
 : > "$NTFY_LOG"
 NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops update.sh t-aws >/dev/null
 check "update.sh sends a restart notice"           sent 'node_action action=restart by=update.sh detail=update to the latest code'
+echo 0 > "$T/env_value"; : > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes >/dev/null
+check "set_env.sh sends a restart notice"          sent 'node_action action=restart by=set_env.sh detail=set PISOT_JOBS_STAY_FOR_HELD_MIN=35 in node.env'
 : > "$NTFY_LOG"
 NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops stop.sh t-aws >/dev/null
 check "stop.sh sends a stop notice"                sent 'node_action action=stop by=stop.sh'

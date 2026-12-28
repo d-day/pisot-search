@@ -80,6 +80,8 @@ function env(over) {
   e.hook = wrap => { e.wrapped = wrap(function () { e.page.renderCalls++; e.t += e.renderCost || 0; }); };
   e.mountHooked = () => D.mount({ win, doc, now: () => e.t, getLastRender: () => e.t - 300, hookRender: e.hook });
   e.mount = () => D.mount({ win, doc, now: () => e.t, getLastRender: () => e.t - 300 });
+  e.hold = { deferred: 0 };
+  e.mountHeld = () => D.mount({ win, doc, now: () => e.t, getLastRender: () => e.t - 300, getHold: () => e.hold });
   e.block = (id, h, top) => { const el = new El('section'); el.id = id; el.rect = { height: h, top, bottom: top + h }; el.getBoundingClientRect = () => el.rect; e.blocks.push(el); return el; };
   e.report = (el, h, top) => { el.rect = { height: h, top, bottom: top + h }; e.ro.cb([{ target: el }]); };
   return e;
@@ -110,6 +112,26 @@ def test_always_on():
     """)
     assert all(v is True for v in got.values()), got
     print('[ok] debug log: always on; a saved Off is cleared; ?debug=0 does nothing')
+
+
+def test_the_log_says_whether_the_scroll_hold_ran():
+    got = run(r"""
+    const none = env(); const d0 = none.mount();                 // a page without the hold (an older page)
+    out.load_missing = D.format(d0.log.entries.find(x => x.kind === 'load'));
+    const e = env(); const d = e.mountHeld();                    // a page with the hold
+    out.load_on = D.format(d.log.entries.find(x => x.kind === 'load'));
+    e.scroll(100); e.hold.deferred = 3; e.scroll(140); e.advance(300);   // the hold kept three redraws back in this run
+    e.scroll(400); e.advance(300);                                        // a second run: nothing held
+    const runs = d.log.entries.filter(x => x.kind === 'scroll').map(D.format);
+    out.first = runs[0]; out.second = runs[1];
+    const o = none; o.scroll(100); o.scroll(140); o.advance(300);
+    out.old = D.format(d0.log.entries.filter(x => x.kind === 'scroll')[0]);
+    """)
+    assert 'scroll hold missing' in got['load_missing'], got
+    assert 'scroll hold on' in got['load_on'], got
+    assert ' · held 3 · ' in got['first'] and ' · held 0 · ' in got['second'], got
+    assert 'held' not in got['old'], got   # no hold, no "held" field: an old page's lines read as before
+    print('[ok] debug log: LOAD says scroll hold on / missing; each SCROLL line says how many redraws it held back')
 
 
 def test_a_page_without_a_dom_is_left_alone():
@@ -352,7 +374,7 @@ def test_the_page_wires_it_in_safely():
     with open(PAGE, encoding='utf-8') as f:
         html = f.read()
     assert html.count('<script src="dashboard_debug.js"></script>') == 1, 'the page must name the script once'
-    call = ("if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender, "
+    call = ("if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender, getHold: () => scrollStats, "
             "hookRender: wrap => { render = wrap(render); } });")
     assert html.count(call) == 1, 'the page must call it once, only behind a typeof guard'
     assert html.count('PisotDebug') == 2, 'nothing else on the page may depend on the log'
@@ -369,6 +391,7 @@ if __name__ == '__main__':
         print('test_dashboard_debug: SKIPPED (node is not installed)')
         sys.exit(0)
     test_always_on()
+    test_the_log_says_whether_the_scroll_hold_ran()
     test_a_page_without_a_dom_is_left_alone()
     test_scroll_is_labelled_by_what_touched_the_page()
     test_a_touch_on_the_panel_is_not_input()

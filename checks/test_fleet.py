@@ -142,6 +142,19 @@ class Disks(unittest.TestCase):
     def frozen(self, f):
         return f['disks']['frozen']
 
+    def made_up(self, i):
+        return {'alias': f'made-up-disk-{i}', 'kind': 'snapshot', 'provider': 'aws', 'place': 'us-east-1',
+                'size_gb': 30, 'made_on': '2026-12-20', 'source_node': 'aws-east1',
+                'purpose': 'A made-up disk for tests.', 'keep_until': 'Never.',
+                'stored_gb': 8.0, 'stored_on': '2026-12-25'}
+
+    def padded(self, f, n=4):
+        # The tests below edit disks by position; the real file may list none, so add made-up ones.
+        disks = self.frozen(f)
+        while len(disks) < n:
+            disks.append(self.made_up(len(disks)))
+        return disks
+
     def test_disk_outside_its_limits(self):
         err, _ = broken(lambda f: node(f, 'aws-east1').update(disk_gb=4))
         self.assertTrue(any('aws-east1' in e and 'below' in e for e in err), err)
@@ -166,6 +179,7 @@ class Disks(unittest.TestCase):
 
     def test_frozen_disk_fields_are_required(self):
         def go(f):
+            self.padded(f)
             del self.frozen(f)[0]['keep_until']
             self.frozen(f)[1]['source_node'] = 'no-such-node'
             self.frozen(f)[2]['size_gb'] = 0
@@ -176,9 +190,13 @@ class Disks(unittest.TestCase):
 
     def test_stored_data_and_rates_are_checked(self):
         def go(f):
+            self.padded(f)
             self.frozen(f)[0]['stored_gb'] = 999            # more than the disk's size
             self.frozen(f)[1]['stored_gb'] = -1             # not positive
             del self.frozen(f)[2]['stored_on']              # no day it was read
+            google = dict(self.frozen(f)[3], alias='made-up-google-disk', provider='gcp', place='us',
+                          source_node='gcs-cent1', size_gb=30, stored_gb=1.0, kind='snapshot')
+            self.frozen(f).append(google)                   # the real file may list no Google disk
             del f['disks']['rates']['gcp']                  # a stored Google disk with no rate
             f['disks']['rates']['aws']['usd_per_gb_month'] = 0
             del f['disks']['rates']['aws']['basis']
@@ -189,10 +207,11 @@ class Disks(unittest.TestCase):
 
     def test_a_disk_with_no_stored_size_only_warns(self):
         def go(f):
+            self.padded(f, 1)
             del self.frozen(f)[0]['stored_gb'], self.frozen(f)[0]['stored_on']
         err, warn = broken(go)
         self.assertEqual(err, [])
-        self.assertTrue(any(self.frozen(cf.load())[0]['alias'] in w and 'disk_sizes.py' in w for w in warn), warn)
+        self.assertTrue(any(self.made_up(0)['alias'] in w and 'disk_sizes.py' in w for w in warn), warn)
 
     def test_the_real_file_has_every_stored_size_and_a_rate_for_each_cloud_that_has_one(self):
         fleet = cf.load()
@@ -209,6 +228,7 @@ class Disks(unittest.TestCase):
 
     def test_duplicate_alias(self):
         def go(f):
+            self.padded(f, 2)
             self.frozen(f)[1]['alias'] = self.frozen(f)[0]['alias']
         err, _ = broken(go)
         self.assertTrue(any('appears twice' in e for e in err), err)
@@ -217,21 +237,24 @@ class Disks(unittest.TestCase):
         # Built from parts so this test file holds nothing that looks like a real id.
         fake = 'snap' + '-' + '0a1b2c3d4e5f60718'
         def go(f):
+            self.padded(f, 1)
             self.frozen(f)[0]['purpose'] = f'Copy kept as {fake}.'
         err, _ = broken(go)
         self.assertTrue(any('private identifier' in e for e in err), err)
         self.assertFalse(any(fake in e for e in err), 'the error must not repeat the id')
 
     def test_private_id_file_checks(self):
-        fleet = cf.load()
+        fleet = copy.deepcopy(cf.load())
+        self.padded(fleet, 2)
         ids = {d['alias']: 'x' for d in fleet['disks']['frozen']}
         err, warn = cf.problems(fleet, ids=ids)
         self.assertEqual(err, [])
         self.assertTrue(warn == [] or all('does not list' in w or 'days old' in w for w in warn), warn)
         gone = dict(ids)
-        gone.pop('gcp-t12-final')
+        victim = fleet['disks']['frozen'][0]['alias']       # any listed disk; none is special
+        gone.pop(victim)
         err, _ = cf.problems(fleet, ids=gone)
-        self.assertTrue(any('gcp-t12-final' in e and 'no id' in e for e in err), err)
+        self.assertTrue(any(victim in e and 'no id' in e for e in err), err)
         extra = dict(ids, **{'mystery-disk': 'x', 'disk:aws-east1': 'x'})
         _, warn = cf.problems(fleet, ids=extra)
         self.assertTrue(any('mystery-disk' in w for w in warn), warn)

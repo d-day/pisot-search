@@ -192,6 +192,16 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_WINDOW` | searches | worker round-robin window size, 1 to 128 |
 | `PISOT_TEST_STARTUP_BENCH` | searches | `1`: run the startup benchmark; `0`: skip it |
 | `PISOT_TEST_SHARE_LONG_SEC` | searches | seconds a piece must have run before idle cores of the same node split it, 0 to 600; `0`: off |
+| `PISOT_TEST_SHARE_FANOUT` | searches | in-memory fan-out splits, 0 to 16 |
+| `PISOT_TEST_SHARE_LOW_WATER` | searches | low-water queue trigger, 0 to 128 |
+| `PISOT_TEST_DECOUPLE_CHECK` | searches | `1`: decoupled parallel check; `0`: off |
+| `PISOT_TEST_CHECK_CHUNK_LINES` | searches | lines per chunk, 1 to 100000 |
+| `PISOT_TEST_SPLIT_BIAS_PCT` | searches | range split percentage, 10 to 90 |
+| `PISOT_TEST_INIT_E2_GEO` | searches | `1`: geometric `E2` chunks; `0`: uniform |
+| `PISOT_TEST_FLOWLINE_ENABLED` | searches | `1`: enable Flowline defaults; `0`: off |
+| `PISOT_TEST_CLAIM_ORDER` | searches | `list`, `longest`, `balanced` or `random` |
+| `PISOT_TEST_SPLIT_DEPTH` | searches | split depth, 0 to 99 |
+| `PISOT_TEST_LAZY_CLAIM` | searches | `1`: lazy cell claiming; `0`: off |
 | `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo`: copy each piece outcome to DynamoDB; `0`: off |
 | `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | searches | seconds the end waits for the mirror's writer, 1 to 7200 |
 | `PISOT_TEST_PIECE_MIRROR_WRITERS` | searches | writer threads for the mirror, 1 to 16 |
@@ -202,9 +212,14 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | searches | how deep pieces split, 0 to 99 |
 | `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | searches | `1`: split a new cell before searching it; `0`: off |
 | `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | after a piece stops early, halve its range children this many times in all, 0 to 16; `0`: off (default) |
+| `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | searches | read and write units a second each table is provisioned for, 1 to 1000; the queue paces itself to 80% of it, shared by the nodes. Default `25`, the free table. Raise the tables' capacity first: above it, calls are throttled |
+| `PISOT_TEST_PIECE_QUEUE_TABLE2` | searches | `1`: keep the queue's records in two free tables, one per region, for twice the units ([PIECE_QUEUE.md](PIECE_QUEUE.md)); `0`: one table (default) |
+| `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | searches | queue I/O threads, 1 to 16 |
+| `PISOT_TEST_SURVIVORS_TIER` | `--survivors` | `easy`, `hard` or `all` (default) |
+| `PISOT_TEST_SURVIVORS_PART` | `--survivors` | one part, such as `1/4` |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
-| `PISOT_TEST_WALK` | `--survivors` | `python` or `fast` |
+| `PISOT_TEST_WALK` | `--survivors` | `python` or `fast` ([ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md)) |
 | `PISOT_TEST_WALK_TRACE` | `--survivors` | `0` or `1` |
 | `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |
 | `PISOT_TEST_PROFILE` | `--survivors` | `0` or `1` |
@@ -213,7 +228,8 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_WALK_CAP_A` | `--survivors` | the short walk's cap in case A |
 | `PISOT_TEST_WALK_CAP_B` | `--survivors` | the short walk's cap in case B |
 
-`docs/TEST_RUNS.md` says what each one does.
+`docs/TEST_RUNS.md` says what each one does.\
+`PISOT_TEST_SURVIVORS_TIER` needs a `.csv.gz` survivor file.
 
 ## Budget of a job
 
@@ -575,6 +591,7 @@ This is the loop each machine follows while it is on.
 | every cell is done | marks the job done |
 | other nodes hold the remaining cells | does other jobs; comes back when a cell is finished or freed |
 | a copy of the run was started by hand on this machine (exit 77) | starts nothing for it; not a crash; offers the job again after a minute |
+| cells were dropped after 3 errors each (exit 79) | leaves it alone, not done, not a crash; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | a program job's program exited 3 or 4 (not a pass) | leaves it alone at once, not done; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | it crashed 3 times in a row | leaves it alone; `list` shows `GIVEN UP`; `start <id> --retry` clears that |
 | its settings are refused | leaves it alone |
@@ -584,6 +601,45 @@ This is the loop each machine follows while it is on.
 If S3 cannot be read, a running job goes on.\
 `PISOT_HOLD=1` still means no work at all.\
 A node that is not x86-64 runs test jobs and leaves proof jobs alone (`docs/ORACLE.md`).
+
+### Held cells
+
+A node that leaves a job because others hold its last cells powers off after its grace period.\
+A crashed node's cells stay held up to 30 minutes, so nobody may be awake for them.\
+Nothing is lost: an unfinished cell is undecided, never counted as done.
+
+- **Setting:** `PISOT_JOBS_STAY_FOR_HELD_MIN` in `node.env`, in minutes.\
+  It is off (0) by default and capped at 120; 35 covers the 30-minute lease.
+- **What it does:** after such an exit the node stays on, idle, until a held cell is finished or freed, the job is no longer `on`, or the minutes pass.\
+  Then the usual grace period and power-off follow.
+- **Cost:** the node's hourly price for up to that long, and only after such an exit.
+- **Reaching a node:** it needs the code from this change (a node update) and the line in `node.env`.\
+  `cluster/ops/set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=35` writes the line and restarts the node's service; it warns when the node's code is too old to read it.
+
+### Switching on the held-cells settings
+
+One rollout turns on the node wait and the orchestrator alert together.\
+Merging this page changes nothing on a node or on the orchestrator.
+
+| Setting | Where | Value |
+|---|---|---|
+| `PISOT_JOBS_STAY_FOR_HELD_MIN` | `node.env` of each job node | `35` |
+| `ORCH_ALERT_UNSTAFFED_MIN` | `orchestrator.env` | `10` |
+| `ORCH_JOBS_URI` | `orchestrator.env` | the job list's address |
+
+1. **Code:** `cluster/ops/update.sh <cluster>` on each job node, so it has the held-cells code.\
+   A stopped node updates at its next start.
+2. **Node line:** `cluster/ops/set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=35` (the script, `cluster/ops/README.md`).\
+   Add the same line to the private `clusters/<cluster>.env`, or a redeploy drops it.
+3. **Orchestrator lines:** add `ORCH_ALERT_UNSTAFFED_MIN=10` to `~/.config/pisot/orchestrator.env` on the orchestrator.\
+   `ORCH_JOBS_URI` is already there while `status_jobs.json` is being published; add it if not, and `NTFY_TOPIC` must be set for a phone alert.
+4. **Restart:** `sudo systemctl restart pisot-orchestrator`; its start-up pulls the newest code.
+
+- **Approval:** each update, each `set_env.sh` run and the orchestrator restart is a `CLOUD-DEPLOY` go, asked per machine.
+- **Cost:** only after a held exit, at most the node's hourly price for 35 minutes: from about $0.08 (`oci-s3-ad1`) to about $0.37 (`aws-east1`).
+- **Proof of it working:** none yet.\
+  The tests cover both, but no real held exit has run, so the first one is the real test.
+- **Undo:** `set_env.sh <cluster> PISOT_JOBS_STAY_FOR_HELD_MIN=0`, and delete the orchestrator line.
 
 ## What keeps tests out of the proof
 

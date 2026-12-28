@@ -78,8 +78,13 @@ These are the set ways of doing routine jobs, so that no work is lost.
 
 ### A. **`Warm-Resume + S3 Sync`** (Preferred Restart / Upgrade Strategy — 0% Lost Work)
 Never wipe `q_search_checkpoint/` unless explicitly asked (in-flight checkpoints routinely hold 40–120B nodes / $5–$15 of work):
-1. Sync any locally completed `t >= 12` tasks from `q_search_results.jsonl` into `s3://<status-bucket>/queue/t12-13/done/`.
-2. Sync S3 `done/` into GCP `q_search_results.jsonl` and delete duplicate `split_*.json` on GCP (because GCP runs `--shard 0/4` without S3 access).
+1. Check which nodes write to the S3 queue.
+   - **On the queue:** a node writes each finished cell to `s3://<status-bucket>/queue/t12-13/done/` itself (`cluster/s3_queue.py`), so there is nothing to sync by hand before a restart.
+   - **Which nodes:** `docs/FLEET.md` notes which ones reach S3.\
+     `gcs-cent1` is listed as reaching it (its credentials were not tested); the old GCP shard (`--shard 0/4`) did not.
+2. Ask before restarting a node that is not on the queue.
+   - **Why:** it keeps its rows only in its own `data/` folder.
+   - **Saving them:** the old way was to copy `done/` records into its `q_search_results.jsonl`; `cluster/ledger_archive.py` and `muse-resume/pipeline/merge_results.py` now add rows to the ledger.
 3. Update each node with `cluster/ops/update.sh CLUSTER`, and do not log in to restart a worker by hand.
    - **What it does:** a running node gets a patient drain and a restart, and its start-up step runs the safe updater (`cluster/node/update.sh`).\
      A stopped node updates itself the next time it starts.
@@ -94,12 +99,21 @@ Never wipe `q_search_checkpoint/` unless explicitly asked (in-flight checkpoints
 
 ### B. Clean Shutdown + Merge Results
 
-This stops every machine and saves what they found.
+This stops the nodes and saves what they found.
 
-1. Kill local `all_shards_watchdog.sh` first so it doesn't restart stopped VMs.
-2. Sync S3 `done/` + `scp` `q_search_results.jsonl` from GCP and all running AWS nodes.
-3. Stop GCP VM (`--async`) and all 3 AWS instances (`aws ec2 stop-instances`).
-4. Deduplicate/merge by `(case, t, delta, L)` into `muse-resume/pipeline/q_search_results.jsonl` on `main`, verify `valid_pisots == 0`, commit & push.
+1. Stop the nodes with `cluster/ops/stop.sh CLUSTER` (several clusters, or `all` with `--yes`).
+   - **What it does:** a patient drain, then power off.\
+     A node still in its out-of-work wait is refused unless you add `--skip-grace`, so its data can be collected first.
+   - **No restart:** the orchestrator leaves a node stopped on purpose alone (`docs/ORCHESTRATOR.md`).
+2. Copy the finished-cell records from the S3 queue's `done/` folder to a local folder with `aws s3 sync`.\
+   Do not `scp` rows off a node.
+3. Archive the records that are new: `python3 cluster/ledger_archive.py add done/*.json`.
+   - **Summaries:** it also writes the small summary file beside each new cell that the dashboard reads.
+   - **Safe to repeat:** it skips cells already in `q_search_results.jsonl`.
+   - **Never changes a cell:** an archived record that differs is reported as a problem.
+4. Check that `valid_pisots == 0` in the new rows, run `make check`, then commit on a branch and open a pull request.
+   - **Rows from another `q_search_results.jsonl`:** merge them with `muse-resume/pipeline/merge_results.py`, never by hand.
+   - **Conflicts:** it refuses two rows for one cell with different survivors.
 
 ### C. Push Notifications (`ntfy`) — Strict 5-Event Policy
 User only wants alerts for: (1) startup benchmark, (2) valid Pisot found (`urgent`), (3) job done, (4) watchdog/budget failure, (5) shard imbalance.\

@@ -8,6 +8,8 @@
 #                   (a budget-cap stop powers off at once: no grace at the cap)
 #   worker exit 76  idle, remaining cells leased by other nodes -> NOT done;
 #                   power off after the grace period (PISOT_POWEROFF_WHEN_IDLE=1)
+#   worker exit 79  nothing left to do, but cells were dropped after three errors each (the
+#                   worker's quarantine): NOT done, no job_done, never announced as done
 #   worker exit 78  a program job's program ran to its end but did not pass (it exited 3
 #                   or 4): NOT done, and not a crash; the job loop does not retry it
 #   run.sh exit 77  a job node found another copy of the test run started by hand: it
@@ -199,6 +201,47 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WINDOW:-}" ]; then
   fi
   WINDOW="$PISOT_TEST_WINDOW"
 fi
+# Flowline umbrella flag: turn on all binary / non-sweep Flowline defaults for one test run
+# without fixing the two tuning knobs (CHECK_CHUNK_LINES, SPLIT_BIAS_PCT). Proof work never reads it.
+# Individual PISOT_TEST_* settings still override any single default left unset here.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FLOWLINE_ENABLED:-}" ]; then
+  case "$PISOT_TEST_FLOWLINE_ENABLED" in
+    0)
+      export PISOT_FLOWLINE_ENABLED=0
+      [ -z "${PISOT_TEST_SHARE_LONG_SEC:-}" ] && export PISOT_SHARE_LONG_SEC=0
+      [ -z "${PISOT_TEST_SHARE_FANOUT:-}" ] && export PISOT_SHARE_FANOUT=0
+      [ -z "${PISOT_TEST_SHARE_LOW_WATER:-}" ] && export PISOT_SHARE_LOW_WATER=0
+      [ -z "${PISOT_TEST_DECOUPLE_CHECK:-}" ] && export PISOT_DECOUPLE_CHECK=0
+      [ -z "${PISOT_TEST_INIT_E2_GEO:-}" ] && export PISOT_INIT_E2_GEO=0
+      [ -z "${PISOT_TEST_SPLIT_BIAS_PCT:-}" ] && export PISOT_SPLIT_BIAS_PCT=50
+      ;;
+    1)
+      export PISOT_FLOWLINE_ENABLED=1
+      [ -z "${PISOT_TEST_SHARE_LONG_SEC:-}" ] && export PISOT_SHARE_LONG_SEC=5
+      [ -z "${PISOT_TEST_SHARE_FANOUT:-}" ] && export PISOT_SHARE_FANOUT=4
+      [ -z "${PISOT_TEST_SHARE_LOW_WATER:-}" ] && export PISOT_SHARE_LOW_WATER=0
+      [ -z "${PISOT_TEST_DECOUPLE_CHECK:-}" ] && export PISOT_DECOUPLE_CHECK=1
+      [ -z "${PISOT_TEST_INIT_E2_GEO:-}" ] && export PISOT_INIT_E2_GEO=1
+      if [ "${PISOT_TEST_PIECE_QUEUE:-}" = dynamo ]; then
+        [ -z "${PISOT_TEST_PIECE_QUEUE_SHARE_SEC:-}" ] && export PISOT_TEST_PIECE_QUEUE_SHARE_SEC=5
+        [ -z "${PISOT_TEST_PIECE_QUEUE_FANOUT:-}" ] && export PISOT_TEST_PIECE_QUEUE_FANOUT=4
+        if [ -z "${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-}" ]; then
+          _fl_units="${PISOT_TEST_PIECE_QUEUE_TABLE_UNITS:-25}"
+          case "$_fl_units" in
+            ''|*[!0-9]*) export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=1 ;;
+            *) if [ "$_fl_units" -ge 100 ]; then
+                 export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=4
+               else
+                 export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=1
+               fi ;;
+          esac
+        fi
+      fi
+      log "flowline enabled: share_long_sec=${PISOT_SHARE_LONG_SEC:-override} fanout=${PISOT_SHARE_FANOUT:-override} low_water=${PISOT_SHARE_LOW_WATER:-override} decouple_check=${PISOT_DECOUPLE_CHECK:-override} init_e2_geo=${PISOT_INIT_E2_GEO:-override} pq_share_sec=${PISOT_TEST_PIECE_QUEUE_SHARE_SEC:-n/a} pq_fanout=${PISOT_TEST_PIECE_QUEUE_FANOUT:-n/a} io_workers=${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-n/a}"
+      ;;
+    *) log "bad PISOT_TEST_FLOWLINE_ENABLED=$PISOT_TEST_FLOWLINE_ENABLED (expected 0 or 1)"; exit 2 ;;
+  esac
+fi
 # A test run can switch sharing of long pieces on or off for itself (0 = off, up to 600 s); it replaces the
 # node's own PISOT_SHARE_LONG_SEC. Proof work never reads it. worker.py prints "sharing pieces older than ..."
 # and writes a pieces_shared event for every request, so a run shows whether it did anything.
@@ -210,6 +253,92 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LONG_SEC:-}" ]; then
     log "bad PISOT_TEST_SHARE_LONG_SEC=$PISOT_TEST_SHARE_LONG_SEC (expected 0 to 600 seconds)"; exit 2
   fi
   export PISOT_SHARE_LONG_SEC="$PISOT_TEST_SHARE_LONG_SEC"
+fi
+# Flowline 1/4: in-memory fan-out (0..16) and low-water trigger (0..128) for the plain worker.
+# Test runs only; proof work never reads them.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_FANOUT:-}" ]; then
+  case "$PISOT_TEST_SHARE_FANOUT" in
+    ''|*[!0-9]*) log "bad PISOT_TEST_SHARE_FANOUT=$PISOT_TEST_SHARE_FANOUT (expected 0 to 16)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_SHARE_FANOUT" -gt 16 ]; then
+    log "bad PISOT_TEST_SHARE_FANOUT=$PISOT_TEST_SHARE_FANOUT (expected 0 to 16)"; exit 2
+  fi
+  export PISOT_SHARE_FANOUT="$PISOT_TEST_SHARE_FANOUT"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LOW_WATER:-}" ]; then
+  case "$PISOT_TEST_SHARE_LOW_WATER" in
+    ''|*[!0-9]*) log "bad PISOT_TEST_SHARE_LOW_WATER=$PISOT_TEST_SHARE_LOW_WATER (expected 0 to 128)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_SHARE_LOW_WATER" -gt 128 ]; then
+    log "bad PISOT_TEST_SHARE_LOW_WATER=$PISOT_TEST_SHARE_LOW_WATER (expected 0 to 128)"; exit 2
+  fi
+  export PISOT_SHARE_LOW_WATER="$PISOT_TEST_SHARE_LOW_WATER"
+fi
+# Flowline 2/4: decouple enum_q from filter_lines and check candidate lines in parallel chunks.
+# Test runs only; proof work never reads them.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_DECOUPLE_CHECK:-}" ]; then
+  case "$PISOT_TEST_DECOUPLE_CHECK" in
+    0|1) ;;
+    *) log "bad PISOT_TEST_DECOUPLE_CHECK=$PISOT_TEST_DECOUPLE_CHECK (expected 0 or 1)"; exit 2 ;;
+  esac
+  export PISOT_DECOUPLE_CHECK="$PISOT_TEST_DECOUPLE_CHECK"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CHECK_CHUNK_LINES:-}" ]; then
+  case "$PISOT_TEST_CHECK_CHUNK_LINES" in
+    ''|*[!0-9]*|0) log "bad PISOT_TEST_CHECK_CHUNK_LINES=$PISOT_TEST_CHECK_CHUNK_LINES (expected 1 to 100000)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_CHECK_CHUNK_LINES" -gt 100000 ]; then
+    log "bad PISOT_TEST_CHECK_CHUNK_LINES=$PISOT_TEST_CHECK_CHUNK_LINES (expected 1 to 100000)"; exit 2
+  fi
+  export PISOT_CHECK_CHUNK_LINES="$PISOT_TEST_CHECK_CHUNK_LINES"
+fi
+# Flowline 3/4: biased _split_spec cut point (10..90, default 50) and geometric initial E2 chunks (0|1).
+# Test runs only; proof work never reads them.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CLAIM_ORDER:-}" ]; then
+  case "$PISOT_TEST_CLAIM_ORDER" in
+    list|longest|balanced|random) ;;
+    *) log "bad PISOT_TEST_CLAIM_ORDER=$PISOT_TEST_CLAIM_ORDER (expected list, longest, balanced or random)"; exit 2 ;;
+  esac
+  export PISOT_CLAIM_ORDER="$PISOT_TEST_CLAIM_ORDER"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SPLIT_DEPTH:-}" ]; then
+  case "$PISOT_TEST_SPLIT_DEPTH" in
+    ''|*[!0-9]*) log "bad PISOT_TEST_SPLIT_DEPTH=$PISOT_TEST_SPLIT_DEPTH (expected 0 to 99)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_SPLIT_DEPTH" -gt 99 ]; then
+    log "bad PISOT_TEST_SPLIT_DEPTH=$PISOT_TEST_SPLIT_DEPTH (expected 0 to 99)"; exit 2
+  fi
+  export PISOT_SPLIT_DEPTH="$PISOT_TEST_SPLIT_DEPTH"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_LAZY_CLAIM:-}" ]; then
+  case "$PISOT_TEST_LAZY_CLAIM" in
+    0|1) ;;
+    *) log "bad PISOT_TEST_LAZY_CLAIM=$PISOT_TEST_LAZY_CLAIM (expected 0 or 1)"; exit 2 ;;
+  esac
+  export PISOT_LAZY_CLAIM="$PISOT_TEST_LAZY_CLAIM"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WALK:-}" ]; then
+  case "$PISOT_TEST_WALK" in
+    python|fast) ;;
+    *) log "bad PISOT_TEST_WALK=$PISOT_TEST_WALK (expected python or fast)"; exit 2 ;;
+  esac
+  export PISOT_WALK_ENGINE="$PISOT_TEST_WALK"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SPLIT_BIAS_PCT:-}" ]; then
+  case "$PISOT_TEST_SPLIT_BIAS_PCT" in
+    ''|*[!0-9]*) log "bad PISOT_TEST_SPLIT_BIAS_PCT=$PISOT_TEST_SPLIT_BIAS_PCT (expected 10 to 90)"; exit 2 ;;
+  esac
+  if [ "$PISOT_TEST_SPLIT_BIAS_PCT" -lt 10 ] || [ "$PISOT_TEST_SPLIT_BIAS_PCT" -gt 90 ]; then
+    log "bad PISOT_TEST_SPLIT_BIAS_PCT=$PISOT_TEST_SPLIT_BIAS_PCT (expected 10 to 90)"; exit 2
+  fi
+  export PISOT_SPLIT_BIAS_PCT="$PISOT_TEST_SPLIT_BIAS_PCT"
+fi
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_INIT_E2_GEO:-}" ]; then
+  case "$PISOT_TEST_INIT_E2_GEO" in
+    0|1) ;;
+    *) log "bad PISOT_TEST_INIT_E2_GEO=$PISOT_TEST_INIT_E2_GEO (expected 0 or 1)"; exit 2 ;;
+  esac
+  export PISOT_INIT_E2_GEO="$PISOT_TEST_INIT_E2_GEO"
 fi
 ARGS=(--t-min "${PISOT_T_MIN:-1}" --t-max "${PISOT_T_MAX:-0}" --caps-mode "${PISOT_CAPS_MODE:-certified}"
       --workers "$WORKERS" --window "$WINDOW" --sub-timeout "${PISOT_SUB_TIMEOUT:-120}"
@@ -752,6 +881,19 @@ case "$rc" in
       fi
       stop_sidecars; [ "$MODE" = speculative ] && final_status
       exit 76 ;;   # systemd Restart=on-failure retries the claims in 30 s
+  79) # The worker has nothing left to do, but cells were dropped after three errors each (its quarantine):
+      # they have no result, so the job is NOT finished. Never write job_done here, and never announce the
+      # fleet as done. As a job the loop leaves it alone (79); on its own the node powers off after the grace
+      # period, or ends as stopped (75) so systemd does not run the same failing cells again every 30 s.
+      log "cells were dropped after repeated errors; job not finished (see worker.log)"
+      end_test failed; test_report
+      if [ "${PISOT_POWEROFF_WHEN_IDLE:-1}" = 1 ]; then
+        power_off_after_grace "cells dropped" "cells dropped after repeated errors; job not finished" high warning || exit 75
+        exit 0
+      fi
+      stop_sidecars
+      [ -n "${PISOT_JOB_ID:-}" ] && exit 79
+      exit 75 ;;
   78) # A program job's program ended with a failed or incomplete result (exit 3 or 4, or items skipped in a work list).
       # Not done, and not a crash: no crash count, no crash notice. The output was uploaded.
       log "the program ended without a pass; job not finished, not tried again by itself"

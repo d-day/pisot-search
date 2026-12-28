@@ -6,7 +6,11 @@
 Started by cluster/node/run.sh when PISOT_TEST_SURVIVORS is set (docs/TEST_RUNS.md).
 FILE has one survivor or one earlier attempt per line: {"case", "t", "delta", "L", "Q"}
 and optionally "status" or "lll" (EMPTY or FOUND), the answer known so far. Lines for
-one survivor are merged.
+one survivor are merged. A line may also have "k", a whole number: the trace is -k instead of
+the search's -2 (known-answer controls, analysis/survivor_budgets/make_walk_controls.py).
+FILE.csv.gz is read as analysis/survivor_stats/data/survivors.csv.gz, the whole population;
+PISOT_TEST_SURVIVORS_TIER=easy|hard takes one kind of its rows, and
+PISOT_TEST_SURVIVORS_PART=1/4 takes one part of any file (load_survivors says how it is cut).
 
 Each survivor goes through pisot_solver.certify_Q_simplex exactly as in recertify.py.
 The stages it passes are recorded by wrapping two functions of that module; the solver
@@ -31,10 +35,14 @@ Nothing here counts toward the proof. Exit codes are the worker's: 0 done, 75 st
 import argparse
 import collections
 import concurrent.futures
+import csv
+import gzip
 import inspect
+import itertools
 import json
 import multiprocessing
 import os
+import re
 import sys
 import time
 
@@ -46,25 +54,68 @@ import check_profile  # noqa: E402
 from check_profile import profile_from  # noqa: E402,F401  (here with the other settings)
 STAGES = ('walk', 'lll', 'late', 'check')
 SETTLED = ('EMPTY', 'FOUND')
+TRACE_K = 2             # the search's trace is -2; a line's own "k" replaces it
+TIERS = ('all', 'easy', 'hard')
 _child = {}
 
 
-def load_survivors(path, t_min=1, t_max=99, per_cell=0):
-    """[{case, t, delta, L, Q, known}], lowest t first. known is EMPTY, FOUND or None."""
-    items = {}
+def _csv_rows(path, tier):
+    """The rows of survivors.csv.gz as survivor lines. Easy is its tier 0: the search's own inline
+    check settled the survivor (analysis/survivor_stats/README.md); hard is every other tier."""
+    with gzip.open(path, 'rt', encoding='utf-8', newline='') as f:
+        rows = csv.reader(f)
+        at = {name: i for i, name in enumerate(next(rows))}
+        case, t, delta, L, Q, status, tier_at = (at[n] for n in ('case', 't', 'delta', 'L', 'Q', 'inline_status', 'tier'))
+        for r in rows:
+            if tier == 'all' or (r[tier_at] == '0') == (tier == 'easy'):
+                yield {'case': r[case], 't': int(r[t]), 'delta': int(r[delta]), 'L': int(r[L]),
+                       'Q': r[Q].split(), 'status': r[status]}
+
+
+def _json_rows(path):
     with open(path) as f:
         for line in f:
-            if not line.strip():
-                continue
-            r = json.loads(line)
-            key = (r['t'], r['L'], r['case'], r['delta'], tuple(int(c) for c in r['Q']))
-            if not t_min <= r['t'] <= t_max:
-                continue
-            it = items.setdefault(key, {'case': r['case'], 't': r['t'], 'delta': r['delta'],
-                                        'L': r['L'], 'Q': list(key[4]), 'known': None})
-            for answer in (r.get('status'), r.get('lll')):
-                if answer in SETTLED:
-                    it['known'] = answer
+            if line.strip():
+                yield json.loads(line)
+
+
+def trace_k_of(r):
+    """The k of a survivor line or item (trace -k); the search's 2 when it has none."""
+    k = r.get('k', TRACE_K)
+    if isinstance(k, bool) or not isinstance(k, int):
+        raise ValueError(f'k must be a whole number, not {k!r}')
+    return k
+
+
+def load_survivors(path, t_min=1, t_max=99, per_cell=0, tier='all', part=None):
+    """[{case, t, delta, L, Q, known}], lowest t first. known is EMPTY, FOUND or None. An item has
+    "k" only when its line gives one that is not 2.
+    tier: easy or hard rows of a .csv.gz file only.
+    part (i, n): survivor number m of the file (0, 1, ... in file order, counting each survivor of the
+    tier once, before t_min, t_max and per_cell) is in part m mod n + 1. So the n parts are
+    disjoint, together they are everything, and each has rows of every large cell."""
+    if path.endswith('.csv.gz'):
+        rows = _csv_rows(path, tier)
+    elif tier != 'all':
+        raise SystemExit(f'ERROR: PISOT_TEST_SURVIVORS_TIER={tier} needs a .csv.gz survivor file, not {path}')
+    else:
+        rows = _json_rows(path)
+    items = {}
+    for r in rows:
+        k = trace_k_of(r)
+        key = (r['t'], r['L'], r['case'], r['delta'], tuple(int(c) for c in r['Q']), k)
+        it = items.get(key)
+        if it is None:
+            it = items[key] = {'case': r['case'], 't': r['t'], 'delta': r['delta'],
+                               'L': r['L'], 'Q': list(key[4]), 'known': None}
+            if k != TRACE_K:
+                it['k'] = k
+        for answer in (r.get('status'), r.get('lll')):
+            if answer in SETTLED:
+                it['known'] = answer
+    if part:
+        items = dict(itertools.islice(items.items(), part[0] - 1, None, part[1]))
+    items = {key: it for key, it in items.items() if t_min <= key[0] <= t_max}
     out, taken = [], collections.Counter()
     for key in sorted(items):
         cell = key[:4]
@@ -77,6 +128,16 @@ def load_survivors(path, t_min=1, t_max=99, per_cell=0):
 
 def cell_of(it):
     return it['case'], it['t'], it['delta'], it['L']
+
+
+def key_of(it):
+    """What makes a survivor (an item, or its line in survivors.jsonl) one of a kind."""
+    return (*cell_of(it), tuple(it['Q']), trace_k_of(it))
+
+
+def identity(it):
+    """The fields of an item that go in front of its answer; "k" only when it is not the search's."""
+    return {k: it[k] for k in ('case', 't', 'delta', 'L', 'Q', 'known', 'k') if k != 'k' or 'k' in it}
 
 
 def _init_child(queue, profile=False):
@@ -154,11 +215,27 @@ def walk_trace_from(env):
     return v == '1'
 
 
-def solver_kwargs(case, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1), walk='python'):
+def survivor_choice_from(env):
+    """(tier, part) from PISOT_TEST_SURVIVORS_TIER (all, easy or hard) and PISOT_TEST_SURVIVORS_PART
+    (i/n, a test run's --set): which rows of the survivor file to check. Default: all of them."""
+    tier = env.get('PISOT_TEST_SURVIVORS_TIER', '').strip() or 'all'
+    if tier not in TIERS:
+        raise SystemExit(f'ERROR: PISOT_TEST_SURVIVORS_TIER must be one of {", ".join(TIERS)}, not {tier!r}')
+    v = env.get('PISOT_TEST_SURVIVORS_PART', '').strip()
+    if not v:
+        return tier, None
+    m = re.fullmatch(r'([1-9][0-9]?)/([1-9][0-9]?)', v)
+    if not m or int(m.group(1)) > int(m.group(2)):
+        raise SystemExit(f'ERROR: PISOT_TEST_SURVIVORS_PART must be i/n with 1 <= i <= n <= 99, not {v!r}')
+    return tier, (int(m.group(1)), int(m.group(2)))
+
+
+def solver_kwargs(case, max_nodes, late_cap, walk_caps, first_hit=False, bb=('python', 1), walk='python',
+                  trace_k=TRACE_K):
     """certify_Q_simplex's settings for one survivor. walk_caps[case] is the short
     walk's cap; 0 skips the walk, so LLL comes first."""
     cap = walk_caps[case]
-    kw = {'trace_k': 2, 'max_nodes': max_nodes, 'astra_late_cap': late_cap, 'astra_cap': cap}
+    kw = {'trace_k': trace_k, 'max_nodes': max_nodes, 'astra_late_cap': late_cap, 'astra_cap': cap}
     if first_hit:
         kw['first_hit'] = True
     if bb != ('python', 1):
@@ -210,7 +287,7 @@ def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False, bb=('pyth
     if not _child['staged']:
         _child['queue'].put((index, 'check'))
     fn = _child['solver'].certify_Q_simplex
-    kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps, first_hit, bb, walk)
+    kw = solver_kwargs(it['case'], max_nodes, late_cap, walk_caps, first_hit, bb, walk, trace_k_of(it))
     known = inspect.signature(fn).parameters
     calls = None
     if trace:                               # this survivor's own list: nothing shared, nothing to mix up
@@ -220,6 +297,8 @@ def _check(index, it, max_nodes, late_cap, walk_caps, first_hit=False, bb=('pyth
             raise RuntimeError('PISOT_TEST_WALK is set but this verifier has no walk_engine')
         if 'walk_trace' in kw and 'walk_trace' not in known:
             raise RuntimeError('PISOT_TEST_WALK_TRACE is set but this verifier has no walk_trace')
+        if kw['trace_k'] != TRACE_K and 'trace_k' not in known:
+            raise RuntimeError('this survivor has its own k but this verifier has no trace_k')
         before = _walk_stats(walk)
         r = fn(it['case'], it['delta'], it['Q'], **{k: v for k, v in kw.items() if k in known})
         out = {'status': r['status'], 'method': r.get('method'), 'bb_nodes': r.get('bb_nodes'),
@@ -248,6 +327,7 @@ class Run:
         self.cells = collections.OrderedDict()
         for i, it in enumerate(items):
             self.cells.setdefault(cell_of(it), []).append(i)
+        self.left = {cell: len(idx) for cell, idx in self.cells.items()}    # survivors with no answer yet
         self.answer = {}                    # index -> record
         self.stage = {}                     # index -> stage it is in now
         self.entered = collections.Counter()
@@ -259,7 +339,7 @@ class Run:
         self._resume()
 
     def _resume(self):
-        index = {(*cell_of(it), tuple(it['Q'])): i for i, it in enumerate(self.items)}
+        index = {key_of(it): i for i, it in enumerate(self.items)}
         results = os.path.join(self.dir, 'results.jsonl')
         for path, take in ((results, self._take_cell), (self.path, None)):
             if not os.path.exists(path):
@@ -273,7 +353,7 @@ class Run:
                     if take:
                         take(r)
                         continue
-                    i = index.get((*cell_of(r), tuple(r['Q'])))
+                    i = index.get(key_of(r))
                     if i is not None and i not in self.answer:
                         self._count(i, r)
 
@@ -281,6 +361,8 @@ class Run:
         self.finished.add(cell_of(r))
 
     def _count(self, i, rec):
+        if i not in self.answer:
+            self.left[cell_of(self.items[i])] -= 1
         self.answer[i] = rec
         stages = [s for s in STAGES if s in rec.get('stage_sec', {})]
         for s in stages:
@@ -311,7 +393,7 @@ class Run:
 
     def finish(self, i, res):
         it = self.items[i]
-        rec = {**{k: it[k] for k in ('case', 't', 'delta', 'L', 'Q', 'known')}, **res}
+        rec = {**identity(it), **res}
         with open(self.path, 'a') as f:
             f.write(json.dumps(rec) + '\n')
         self.stage.pop(i, None)
@@ -323,10 +405,9 @@ class Run:
         self.close_if_done(cell)
 
     def close_if_done(self, cell):
-        idx = self.cells[cell]
-        if cell in self.finished or any(i not in self.answer for i in idx):
+        if cell in self.finished or self.left[cell]:
             return
-        recs = [self.answer[i] for i in idx]
+        recs = [self.answer[i] for i in self.cells[cell]]
         row = {'case': cell[0], 't': cell[1], 'delta': cell[2], 'L': cell[3], 'Q_count': len(recs),
                'split': {'nodes_total': 0, 'subtasks_done': len(recs)},
                'elapsed': round(sum(r['sec'] for r in recs), 3),
@@ -388,7 +469,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--test-run', required=True)
     ap.add_argument('--run-dir', required=True)
-    ap.add_argument('--survivors', required=True, help='JSONL; a relative path starts at the repository')
+    ap.add_argument('--survivors', required=True, help='JSONL or .csv.gz; a relative path starts at the repository')
     ap.add_argument('--t-min', type=int, default=1)
     ap.add_argument('--t-max', type=int, default=99)
     ap.add_argument('--per-cell', type=int, default=0, help='at most this many per cell (0: all)')
@@ -412,11 +493,12 @@ def main(argv=None):
     walk = walk_engine_from(os.environ)
     trace = walk_trace_from(os.environ)
     profile = profile_from(os.environ)
+    tier, part = survivor_choice_from(os.environ)
     if a.max_nodes is None:
         a.max_nodes = budget_from(os.environ, 'MAX_NODES', recertify.DEFAULT_BUDGETS[-1])
     if a.late_cap is None:
         a.late_cap = budget_from(os.environ, 'LATE_CAP', recertify.ASTRA_LATE_CAP)
-    items = load_survivors(os.path.join(REPO, a.survivors), a.t_min, a.t_max or 99, a.per_cell)
+    items = load_survivors(os.path.join(REPO, a.survivors), a.t_min, a.t_max or 99, a.per_cell, tier, part)
     if not items:
         raise SystemExit(f'ERROR: no survivors for t={a.t_min}..{a.t_max} in {a.survivors}')
     os.makedirs(os.path.join(a.run_dir, 'ckpt'), exist_ok=True)
@@ -435,11 +517,14 @@ def main(argv=None):
         'v': 1, 'run_id': a.test_run, 'work': 'survivors', **details,
         't_min': min(i['t'] for i in items), 't_max': max(i['t'] for i in items),
         'workers': a.workers, 'git_sha': git_sha, 'shared': False, 'max_nodes': a.max_nodes, 'first_hit': first_hit, 'bb': list(bb), 'walk': walk, 'walk_trace': trace,
-        'profile': profile, 'late_cap': a.late_cap, 'walk_caps': walk_caps, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells]})
+        'profile': profile, 'late_cap': a.late_cap, 'walk_caps': walk_caps, 'survivors': a.survivors, 'cells': [list(c) for c in run.cells],
+        **({'survivors_tier': tier} if tier != 'all' else {}),
+        **({'survivors_part': '%d/%d' % part} if part else {})})
     shadow.emit('run_start', cpu_model=worker._cpu_model(), vcpus=os.cpu_count(), git_sha=git_sha,
                 workers=a.workers, work='survivors', survivors=len(items), cells=len(run.cells))
     print(f'checker run {a.test_run}: {len(items)} survivors in {len(run.cells)} cells, '
-          f'{len(run.answer)} already done, {a.workers} workers, short walk caps {walk_caps}, walk {walk}, walk trace {trace}', flush=True)
+          f'{len(run.answer)} already done, {a.workers} workers, short walk caps {walk_caps}, walk {walk}, walk trace {trace}, '
+          f'rows {tier}, part {"%d/%d" % part if part else "all"}', flush=True)
     for cell in run.cells:
         run.close_if_done(cell)
 

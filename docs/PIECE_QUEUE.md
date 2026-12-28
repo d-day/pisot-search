@@ -41,6 +41,18 @@ The last child, the rest of the outermost level, is one piece that carries most 
 With `PISOT_TEST_PIECE_QUEUE_FANOUT=n` (off by default) the node halves that child at once, then its halves, at most `n` times in all, so other cores can start on them.
 The halvings are ordinary `split` records, the same kind a timed-out piece commits.
 
+## Two tables (`PISOT_TEST_PIECE_QUEUE_TABLE2=1`, off by default)
+
+The free table gives 25 read and 25 write units a second, and one queue paces itself to 20 of each.
+A second free table in `us-east-2` (`pisot-pieces-2`) gives another 25, so the queue can use twice as many.
+Each record goes to one of the two tables by a fixed hash of its key, so a lease or an out record is always found in the table that holds it.
+
+- **Queries:** a query asks both tables and merges the answer; if either fails, the whole query fails.
+- **Budgets:** each table has its own unit budget, so a busy table cannot spend the other's.
+- **Counters:** `units_written_t1` and `units_written_t2` show how evenly the load split; the plain `units_*` counters stay the sums.
+- **Fresh run id only:** never switch it on or off for a run id that already has records; they sit in the table that wrote them.
+- **Not measured yet:** the gain depends on how evenly the hash splits the writes, and on what limits a run besides the table.
+
 ## What the dashboard shows
 
 Each node writes `pieces.json` in its run folder every 10 s, from its local view of the table (no extra reads).
@@ -93,6 +105,9 @@ The worker prints `piece queue summary: {...}` at the end, and the shadow ledger
   The names do not overlap, except that `assembly_try`, `assembly_data` and `assembly_finish` are parts of `assemble`.
   `wait` is the thread idle while every core is busy, so a large `wait` is healthy; `claim` includes any pacing wait.
 - `fanout_splits`, `fanout_partials`: halvings made and partial pieces that got them; present only with `PISOT_TEST_PIECE_QUEUE_FANOUT` on.
+- `table_units`: the `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` setting, present only when it is not `25`.
+- `io_workers`, `commits_pipelined`: concurrent I/O worker threads and pipelined piece commits; present only when `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` is above `1`.
+- `table2`, `units_read_t1`, `units_written_t1`, `units_read_t2`, `units_written_t2`, `paced_sec_t1`, `paced_sec_t2`: units and pacing waits of each table; present only with `PISOT_TEST_PIECE_QUEUE_TABLE2` on. `units_read` and `units_written` stay the sums.
 
 The shadow ledger also carries notes with the same detail per piece and cell:
 

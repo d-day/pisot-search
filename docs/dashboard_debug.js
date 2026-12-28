@@ -29,7 +29,9 @@
 // (An earlier version had both; a stale Off remembered by a device is cleared when the page opens.)
 //
 //   PisotDebug.mount(opts) -> {log, stop, jumps} or null when the page has no DOM to watch
-//   opts (all optional; the page passes getLastRender and hookRender): win, doc, storage, now, getLastRender,
+//   opts (all optional; the page passes getLastRender, hookRender and getHold): win, doc, storage, now, getLastRender,
+//   getHold(): the page's scroll hold counters {deferred}; each SCROLL line says how many redraws it held back (held N)
+//   and each LOAD line says whether the page has the hold at all (scroll hold on / missing),
 //   hookRender(wrap): called once with a function that wraps the page's render(), so redraws can be timed
 //   PisotDebug.wanted(search, storage), makeLog(now, entries), format(entry): exported for the test.
 //
@@ -75,7 +77,7 @@ function format(e) {
         : `after touch ${secs(e.ago)}`;
       const dy = e.to - e.from;
       return `${at}SCROLL y ${e.from}→${e.to} (${signed(dy)}) · ${e.events} events in ${e.dur} ms · peak ${e.peak} px/frame · ${how}` +
-        ` · redraws ${e.renders}${e.renders ? ` (${e.renderMs} ms)` : ''} · jank ${e.jank} · jerks ${e.jerks} · h=${e.h} vh=${e.vh}`;
+        ` · redraws ${e.renders}${e.renders ? ` (${e.renderMs} ms)` : ''}${e.held == null ? '' : ` · held ${e.held}`} · jank ${e.jank} · jerks ${e.jerks} · h=${e.h} vh=${e.vh}`;
     }
     case 'jerk':
       return `${at}JERK y=${e.y} steps [${e.steps.map(signed).join(' ')}] px/frame · ${e.dt} ms since the last frame` +
@@ -91,7 +93,7 @@ function format(e) {
     case 'stall': return `${at}STALL timers paused ${secs(e.gap)} (page suspended or throttled)`;
     case 'error': return `${at}ERROR ${e.msg}`;
     case 'load':
-      return `${at}LOAD #${e.n} nav=${e.nav || '?'} ${e.vis} ${e.w}x${e.h}@${e.dpr}` +
+      return `${at}LOAD #${e.n} nav=${e.nav || '?'} ${e.vis} ${e.w}x${e.h}@${e.dpr} · scroll hold ${e.hold || 'missing'}` +
         (e.gap == null ? '' : ` · ${secs(e.gap)} after the last line of the previous load`) + (e.ua ? `\n    ${e.ua}` : '');
     default: return `${at}${e.kind}`;
   }
@@ -131,13 +133,13 @@ function mount(opts) {
     if (storage === undefined) { try { storage = win.localStorage; } catch (e) { storage = null; } }
     const st = storage || { getItem: () => null, setItem() {}, removeItem() {} };
     if (!wanted(win.location ? win.location.search : '', st)) return null;
-    return start(win, doc, now, st, opts.getLastRender, opts.hookRender);
+    return start(win, doc, now, st, opts.getLastRender, opts.hookRender, opts.getHold);
   } catch (e) {
     return null;   // a diagnostic must never take the page down
   }
 }
 
-function start(win, doc, now, st, getLastRender, hookRender) {
+function start(win, doc, now, st, getLastRender, hookRender, getHold) {
   let prior = [];
   try { const p = JSON.parse(st.getItem(KEY_LOG) || '[]'); if (Array.isArray(p)) prior = p.slice(-MAX_ENTRIES); } catch (e) { /* start empty */ }
   const log = makeLog(now, prior);
@@ -211,6 +213,10 @@ function start(win, doc, now, st, getLastRender, hookRender) {
     };
     jankRaf = raf(frame);
   }
+  // How many redraws the page's scroll hold has held back so far (null when the page has no such hold).
+  function heldNow() {
+    try { const h = typeof getHold === 'function' ? getHold() : null; return h && typeof h.deferred === 'number' ? h.deferred : null; } catch (e) { return null; }
+  }
   function endRun() {
     runTimer = null;
     if (!run) return;
@@ -219,7 +225,7 @@ function start(win, doc, now, st, getLastRender, hookRender) {
     lastRunEnd = now();
     log.add('scroll', { t: r.last, from: r.from, to: r.to, events: r.n, dur: r.last - r.t0, peak: r.peak, h: docH(), vh: win.innerHeight,
       touching: r.touching, ago: r.ago, unprompted: r.unprompted, renders: r.renders, renderMs: Math.round(r.renderMs),
-      jank: r.jank, jerks: r.jerks });
+      jank: r.jank, jerks: r.jerks, held: r.held0 == null ? null : heldNow() - r.held0 });
   }
   on(win, 'scroll', () => {
     const y = scrollY(), t = now();
@@ -228,7 +234,7 @@ function start(win, doc, now, st, getLastRender, hookRender) {
     const prompted = touching || (ago != null && ago <= QUIET_MS);
     if (!run) {
       run = { from: lastY, to: y, t0: t, last: t, n: 0, peak: 0, touching: false, ago, unprompted: false,
-        renders: 0, renderMs: 0, jank: 0, jerks: 0, steps: [] };
+        renders: 0, renderMs: 0, jank: 0, jerks: 0, steps: [], held0: heldNow() };
       startJank();
     }
     const step = y - lastY;
@@ -396,7 +402,7 @@ function start(win, doc, now, st, getLastRender, hookRender) {
     if (atEnd) lines.scrollTop = lines.scrollHeight;
   }
   doc.body.appendChild(panel);
-  log.add('load', { n: loads, nav, vis: doc.visibilityState, w: win.innerWidth, h: win.innerHeight, dpr: win.devicePixelRatio,
+  log.add('load', { n: loads, nav, hold: heldNow() == null ? 'missing' : 'on', vis: doc.visibilityState, w: win.innerWidth, h: win.innerHeight, dpr: win.devicePixelRatio,
     gap: prev == null ? null : now() - prev, ua: (win.navigator && win.navigator.userAgent) || '' });
   paint();
 

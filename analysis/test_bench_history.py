@@ -97,6 +97,15 @@ class BenchHistory(unittest.TestCase):
         self.assertEqual(bh.summarize(a), bh.summarize([a]))
         self.assertNotIn('machines', bh.summarize(a))
 
+    def test_check_chunk_done_counts_toward_search_sec_and_filter_sec(self):
+        chk = {'event': 'check_chunk_done', 'ts_wall': '2026-12-27T00:00:12Z',
+               'case': 'A', 't': 9, 'delta': 1, 'L': 2, 'filter_sec': 3.2}
+        a = self.node_dir('a', 0, [self.piece(100, 2.5, 10), chk], [2], 10)
+        row = bh.summarize(a)
+        self.assertAlmostEqual(row['search_sec'], 5.7)
+        self.assertAlmostEqual(row['filter_sec'], 3.2)
+        self.assertEqual(row['pieces'], 1)
+
     def test_add_takes_a_folder_for_every_node(self):
         a = self.node_dir('a', 0, [self.piece(100, 2.5, 10)], [2], 10)
         b = self.node_dir('b', 5, [self.piece(30, 4.0, 40)], [], 6)

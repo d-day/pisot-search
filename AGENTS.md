@@ -80,13 +80,13 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Development environment
 
-- READ-ENV: Before running commands on the Windows/WSL laptop or cloud nodes, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md).
-- ADD-TRAPS: When you hit a new environment problem and work around it, add it to `docs/DEV_ENVIRONMENT.md` in symptom / cause / fix form.
+- READ-ENV: Before running commands on cloud nodes or changing the test setup, read [docs/DEV_ENVIRONMENT.md](docs/DEV_ENVIRONMENT.md). Traps of the operator's own computer (shells, WSL, installs) live in the operator's private notes, not in this repository.
+- ADD-TRAPS: When you hit a new problem with git, cloud nodes, agent tooling or tests and work around it, add it to `docs/DEV_ENVIRONMENT.md` in symptom / cause / fix form. Put problems that belong only to the operator's computer in their private notes instead.
 - HEAVY-COMPUTE: Keep heavy compute on the nodes, not on the laptop.
 
 ## Reporting results
 
-- GROUND-TRUTH: Check progress against the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` plus per-cell files in `muse-resume/pipeline/ledger/` (`cluster/ledger_archive.py`). Summaries in `docs/` go stale.
+- GROUND-TRUTH: Check progress against **both** stores of the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` (`t=2`–`t=12`, including all `34` `t=12` cells, plus `10` `t=13` rows) **and** `muse-resume/pipeline/ledger/t13/*.json.gz` (`18` archived `t=13` cells; `28` `t=13` cells combined). `docs/certified_rows.json` (`cluster/certify_rows.py`) and `cluster/ledger_archive.py` read both; summaries in `docs/` go stale.
 - UNDECIDED: A survivor marked `BUDGET_EXCEEDED` is undecided; never count it as ruled out.
 - CLAIM-LEVELS: Keep proven, computer-assisted and exploratory claims distinct, as `README.md` does.
 

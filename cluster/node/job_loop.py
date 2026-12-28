@@ -12,6 +12,7 @@ How a job's run.sh ended decides what happens to the job:
   75   stopped: by this loop, to change jobs, or by the node itself (budget cap)
   76   other nodes hold the remaining cells: look again when that changes
   78   a program job's program ended without a pass (exit 3 or 4, or items skipped in a work list): leave the job alone at once
+  79   cells were dropped after three errors each (the worker's quarantine): not done; leave the job alone at once
   77   a copy of this run started by hand is running here: not a crash; try again in a minute
   2    the job's settings are refused: this node leaves the job alone
   else a crash: try again, and leave the job alone after 3 crashes
@@ -45,8 +46,10 @@ import jobs as J  # noqa: E402
 
 EXIT_STOPPED = 75
 EXIT_UNFINISHED = 78        # a program job's program ended with a failed or incomplete result
+EXIT_QUARANTINED = 79       # the worker dropped cells after repeated errors: the job is not finished
 EXIT_STRAY = 77             # run.sh found a copy of the run started by hand (stray guard)
 MAX_CRASHES = 3
+STAY_MAX_MIN = 120          # the most PISOT_JOBS_STAY_FOR_HELD_MIN may ask for
 REPORT_SEC = 300
 PROGRESS_SEC = 60           # a report for new progress alone, at most this often
 COPY_SEC = 600              # how long one copy of a run folder may take ...
@@ -219,6 +222,8 @@ class Loop:
             self.watched = {}       # job id -> [unit pattern, seconds without it that mean it ended]
         self.unit_seen = {}         # job id -> (clock time, unit) when it was last running
         self.idle_up = False        # is the idle run.sh one that never powers off?
+        self.idle_stay = False      # ... because held cells of a job it ran may soon be free (stay_reason)?
+        self.stay_until = {}        # job id -> clock time until which its held cells keep this node up
         self.first_refresh = True
         self.given_up_path = os.path.join(data, 'jobs_given_up.json')
         try:
@@ -305,6 +310,26 @@ class Loop:
             ):
                 return True
         return False
+
+    def stay_sec(self):
+        """How long a node that found the rest of a job's cells held by others stays up, in seconds. Off (0) unless
+        PISOT_JOBS_STAY_FOR_HELD_MIN is set; a crashed node's cells are held for up to 30 minutes, so 35 is the
+        value to set (docs/JOBS.md, "Held cells"). Never more than STAY_MAX_MIN."""
+        return 60.0 * max(0, min(_int_or(self.env.get('PISOT_JOBS_STAY_FOR_HELD_MIN'), 0), STAY_MAX_MIN))
+
+    def stay_reason(self):
+        """The job whose held cells keep this idle node up, or None. A node that ended a job with 76 would
+        otherwise power off after its grace period, while the cells of a node that crashed stay held until
+        their lease runs out, and then nobody is awake to take them. Ends at the deadline, when the job is no
+        longer on, or when the node takes the job again."""
+        now = self.clock()
+        for jid, until in list(self.stay_until.items()):
+            job = self.jobs.get(jid)
+            if now >= until or job is None or job['state'] != 'on' or jid not in self.held:
+                del self.stay_until[jid]
+                continue
+            return jid
+        return None
 
     def open_to_me(self, job):
         """May this node take the job now? Reads S3 only for owned, affine or held jobs."""
@@ -672,14 +697,18 @@ class Loop:
         if job is None:
             env = J.child_env(self.env, self.node, 'idle')
             unit = self.watched_running()
+            stay = None if unit else self.stay_reason()
             self.idle_up = unit is not None
-            if self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1' and not unit:
+            self.idle_stay = stay is not None
+            if self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1' and not unit and not stay:
                 env['PISOT_JOB_IDLE'] = '1'
                 env['PISOT_JOB_IDLE_WHY'] = ('no job for this node' if self.readable
                                              else 'the job list cannot be read')
             else:
                 env['PISOT_HOLD'] = '1'
-            log('no job to run' + (f'; staying on, because {unit} is still running' if unit else ''))
+            log('no job to run' + (f'; staying on, because {unit} is still running' if unit else '')
+                + (f'; staying on for at most {(self.stay_until[stay] - self.clock()) / 60:.0f} more min, because '
+                   f'other nodes hold cells of {stay} that may be free by then' if stay else ''))
         else:
             env = J.job_env(self.env, self.node, self.store.uri, job)
             kind = J.work_of(job)
@@ -695,6 +724,7 @@ class Loop:
         self.job, self.asked, self.passed_on = job, False, False
         if job is not None:
             jid = job['id']
+            self.stay_until.pop(jid, None)
             self.note_log_start(jid)
             if jid in self.ran_jobs:
                 self.ran_jobs.remove(jid)
@@ -799,7 +829,7 @@ class Loop:
             return None
         jid = job['id']
         log(f'{jid} ended with status {rc}')
-        if rc not in (0, 2, 75, 76, EXIT_STRAY, EXIT_UNFINISHED):
+        if rc not in (0, 2, 75, 76, EXIT_STRAY, EXIT_UNFINISHED, EXIT_QUARANTINED):
             n = self.crashes[jid] = self.crashes.get(jid, 0) + 1
             if n >= MAX_CRASHES:
                 self.crashes.pop(jid)
@@ -817,6 +847,9 @@ class Loop:
                               'see program.log); '
                               'start it again with --retry when there is more to try '
                               '(items that failed 3 times stay skipped: they need a new job id)')
+        elif rc == EXIT_QUARANTINED:
+            self.give_up(job, 'cells were dropped after three errors each (see worker.log); the job is not finished; '
+                              'start it again with --retry once the cause is fixed')
         elif rc == 75 and not asked:
             log('stopped by the node itself, as at the budget cap')
             return EXIT_STOPPED
@@ -826,6 +859,8 @@ class Loop:
             self.not_before[jid] = self.clock() + max(self.poll, 60.0)
         elif rc == 76:
             log(f'{jid}: other nodes hold the remaining cells')
+            if self.stay_sec() and jid not in self.stay_until:
+                self.stay_until[jid] = self.clock() + self.stay_sec()
             try:
                 self.held[jid] = J.queue_state(J.queue_of(self.store.uri, job), **J.lease_args(job))[0]
             except Exception:
@@ -833,6 +868,7 @@ class Loop:
             self.not_before[jid] = self.clock() + max(self.poll, 60.0)
         elif rc == 0:
             self.held.pop(jid, None)
+            self.stay_until.pop(jid, None)
             self.mark_done(job)
         return None
 
@@ -868,7 +904,7 @@ class Loop:
                 # for `job.py wake`: will this node power itself off when it has no job?
                 'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
                                  and self.env.get('PISOT_HOLD', '0') != '1'
-                                 and not (self.job is None and self.idle_up),
+                                 and not (self.job is None and (self.idle_up or self.idle_stay)),
                 'grace_min': _int_or(self.env.get('PISOT_IDLE_GRACE_MIN'), 5),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
@@ -935,6 +971,10 @@ class Loop:
                 elif (self.watched_running() is not None) != self.idle_up:
                     log('a watched program ' + ('ended' if self.idle_up else 'is running') + ': idling again')
                     self.asked = True       # started again at the next round, as this node should idle now
+                    self.send(signal.SIGTERM)
+                elif not self.idle_up and (self.stay_reason() is not None) != self.idle_stay:
+                    log('the wait for held cells is over: idling as usual')
+                    self.asked = True       # started again at the next round, now with the usual power-off
                     self.send(signal.SIGTERM)
             else:
                 why = self.reason_to_leave()

@@ -447,6 +447,13 @@ class Watchdog:
             self.jobs_done_limit = max(0, int(conf.get('ORCH_JOBS_DONE_LIMIT', '20') or 20))
         except ValueError:
             self.jobs_done_limit = 20
+        # Alert for a job that is on while no node is awake to work on it (off by default: minutes, 0 = off)
+        try:
+            self.alert_unstaffed_sec = 60 * max(0, int(conf.get('ORCH_ALERT_UNSTAFFED_MIN', '0') or 0))
+        except ValueError:
+            self.alert_unstaffed_sec = 0
+        self.unstaffed = {}         # job id -> {'seen': a node was seen running it, 'empty_since': ts or None}
+        self.last_good_jobs = None
         self.job_store = None
         self.jobs_mod = None
         self.fleet_meta_static = load_fleet_meta()
@@ -1013,7 +1020,7 @@ class Watchdog:
 
     def _read_jobs_round(self, now=None):
         """Read node reports (and job specs if ORCH_PUBLISH_JOBS=1) once per round."""
-        if not (self.publish_fleet or self.publish_jobs) or not self.jobs_uri:
+        if not (self.publish_fleet or self.publish_jobs or self.alert_unstaffed_sec) or not self.jobs_uri:
             self.jobs_source = 'off'
             return
         try:
@@ -1024,9 +1031,11 @@ class Watchdog:
             reports = store.nodes()
             self.last_reports = reports if isinstance(reports, dict) else {}
             self.jobs_source = 'ok'
-            if self.publish_jobs:
+            if self.publish_jobs or self.alert_unstaffed_sec:
                 good, bad = store.jobs()
-                self.last_jobs_doc = self.jobs_status(good, bad, self.last_reports, now=now)
+                self.last_good_jobs = good
+                if self.publish_jobs:
+                    self.last_jobs_doc = self.jobs_status(good, bad, self.last_reports, now=now)
         except Exception as exc:
             self.jobs_source = 'error'
             log(f'jobs read failed (keeping previous cache): {exc}')
@@ -1116,6 +1125,48 @@ class Watchdog:
             'jobs': out_jobs,
         }
 
+    def check_unstaffed(self, rows, now=None):
+        """Alert (ORCH_ALERT_UNSTAFFED_MIN, off by default) for a job that is on, that a node was seen running since
+        this orchestrator started, and that no node is awake to take: the last nodes powered off while cells held by
+        a node that crashed were still locked (their lease lasts up to 30 minutes; docs/TEST_RUNS.md, "the lease
+        trap"). It only says so. Waking a node costs money, so that stays a person's decision."""
+        jobs = self.last_good_jobs
+        if not self.alert_unstaffed_sec or self.jobs_source != 'ok' or jobs is None:
+            return
+        now_i = int(time.time() if now is None else now)
+        reports = self.last_reports if isinstance(self.last_reports, dict) else {}
+        fresh = {n: rep for n, rep in reports.items()
+                 if isinstance(rep, dict) and now_i - float(rep.get('ts') or 0) < REPORT_SILENT_SEC}
+        awake = set(fresh)
+        for r in rows:              # a node that is being started counts as awake
+            if r.get('state') == 'pending':
+                awake.add((self.last_fleet_meta.get(r['name']) or {}).get('node_name') or r['name'])
+        items = jobs.values() if isinstance(jobs, dict) else jobs
+        on = {str(j.get('id')): j for j in items if isinstance(j, dict) and j.get('state', 'on') == 'on'}
+        for jid in [k for k in self.unstaffed if k not in on]:
+            del self.unstaffed[jid]
+            self.alerted.discard(('unstaffed', jid))
+        for jid, job in sorted(on.items()):
+            rec = self.unstaffed.setdefault(jid, {'seen': False, 'empty_since': None})
+            if any(rep.get('job') == jid for rep in fresh.values()):
+                rec.update(seen=True, empty_since=None)
+                self.alerted.discard(('unstaffed', jid))
+                continue
+            able = awake & set(job['nodes']) if job.get('nodes') else awake
+            if able or not rec['seen']:
+                rec['empty_since'] = None
+                self.alerted.discard(('unstaffed', jid))
+                continue
+            if rec['empty_since'] is None:
+                rec['empty_since'] = now_i
+            waited = now_i - rec['empty_since']
+            if waited >= self.alert_unstaffed_sec:
+                self.notify('Orchestrator: job has no node awake',
+                            f'{jid} is on, but no node has been awake to work on it for {waited // 60} min. '
+                            f'Cells held by a node that crashed stay locked for up to 30 min. '
+                            f'Wake one: cluster/ops/job.py wake {jid} --wake auto (asks about the cost first).',
+                            key=('unstaffed', jid))
+
     def publish_extras(self, rows, include_jobs=False):
         """Publish optional public summary feeds (off by default)."""
         if self.publish_fleet:
@@ -1133,6 +1184,10 @@ class Watchdog:
         self.alerts = [a for a in self.alerts if not a.startswith('Orchestrator: ')][-10:]
         rows = [self.check(n, m) for n, m in self.clusters]
         self._read_jobs_round()
+        try:
+            self.check_unstaffed(rows)
+        except Exception as exc:    # an alert that cannot be worked out must not stop the watchdog
+            log(f'unstaffed-job check failed: {exc!r}')
         self.last_rows = list(rows)
         self.last_check_ts = int(time.time())
         return rows

@@ -513,7 +513,7 @@ PISOT_T_MAX=0
   * **Same answers:** it uses whole numbers instead of fractions, and each determinant reuses the parent prefix's work.
   * **Tests:** `analysis/test_astra_walk_fast.py` compares the two.
   * **Counters:** each survivor's line then has `walk`: calls, fallbacks to `verify.py`, prefixes and seconds.
-  * **Not reviewed:** for comparison runs only, never for proof work.
+  * **Not approved for proof work:** two independent reviews found it equal to `verify.py` for ordinary inputs, with conditions; see [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md) for the input contract, evidence and what must happen first.
 * `PISOT_TEST_WALK_TRACE=1` adds `walk_trace` to each survivor's line, with either walk.
   * **Entries:** one per walk call, short walk first.
   * **Contents:** the cap, the return values, `complete`, the number of candidates and `candidates_sha256`, or the exception.
@@ -541,6 +541,53 @@ To run it without a node:
 python3 muse-resume/pipeline/check_run.py --test-run check-1 --run-dir <folder>/check-1 \
     --survivors analysis/survivor_budgets/recert_results_2026-12-22.jsonl --per-cell 4
 ```
+
+### The whole population, in parts
+
+`analysis/survivor_stats/data/survivors.csv.gz` has every survivor of the certified lines: 510,855 rows.\
+A checker run can read it directly and take only some of its rows.\
+Without the settings below a run checks every row of its file, as before.
+
+* **File:** `--survivors analysis/survivor_stats/data/survivors.csv.gz`.\
+  The ending `.csv.gz` selects the reader; any other file is read as JSON lines.
+* **Easy or hard:** `--set PISOT_TEST_SURVIVORS_TIER=easy` takes the 509,688 rows the search's own check settled (tier 0).\
+  `hard` takes the other 1,167, which are the survivors of `recert_results_2026-12-22.jsonl`.\
+  A `.jsonl` file has no tiers, so the setting is refused with one.
+* **One part:** `--set PISOT_TEST_SURVIVORS_PART=1/4` takes rows 1, 5, 9 and so on, in file order.\
+  Rows are counted after the easy or hard choice, and before `--t` and `--per-cell`.\
+  The four easy parts have 127,422 rows each, share none, and together are all easy rows.
+
+### Known-answer controls
+
+A run over survivors only ever answers EMPTY, so it cannot show that a walk keeps a real Pisot polynomial.\
+`analysis/survivor_budgets/walk_controls_2026-12-27.jsonl` has 202 rows made from real ones.
+
+* **Rows:** 200 small planted polynomials, the degree-16 one of trace −1, and the degree-38 one of trace −2.
+* **Own trace:** a line's `k` means trace −`k`, in place of the search's −2.\
+  Any survivor file may use it, and `compare_walk_runs.py` counts it as part of the key.
+* **Expected answers:** FOUND for 201 of them.\
+  The degree-38 row has no expected answer: its walk stops at the cap, so it is only compared.
+* **Time:** the degree-38 row's long walk takes about a quarter of an hour with `verify.py`.\
+  `--set PISOT_TEST_LATE_CAP=30000` keeps a long walk in the comparison and cuts that to about 2 minutes.
+* **Checked by:** `compare_walk_runs.py` fails when a line contradicts its expected answer on either side.\
+  A control that should be FOUND but is not, or a known-EMPTY row that is FOUND, stops the comparison.\
+  A known-EMPTY row that stays undecided does not.
+* **Alarms:** the dashboard shows its "reported a valid Pisot" banner for this run, and phone alerts say "test run: valid Pisot".\
+  Both are expected here.
+* **Rebuild:** `make_walk_controls.py` in that folder makes the file, and `--check` says whether it still matches.
+
+### Check that nothing was left out
+
+`compare_walk_runs.py` compares two runs, and `--manifest` gives it the list of rows both must have.
+
+```
+python3 analysis/survivor_budgets/make_walk_manifests.py --out <folder>
+python3 analysis/astra/compare_walk_runs.py <reference run folder> <fast run folder> --manifest <folder>/easy_1of4.jsonl
+```
+
+* **Independent:** the script reads the `.csv.gz` itself, not through the reader the run uses.
+* **Checked first:** it writes nothing unless the parts are disjoint, are exactly the easy rows, and add up to the population with the hard ones.
+* **Not committed:** each easy list is about 15 MB and always comes out the same, so make them when needed.
 
 ### First checker run
 
@@ -872,8 +919,11 @@ Then give the first node a clean stop at 30 and resume it 2 minutes later, with 
 What to keep from the attempts:
 
 - **The lease trap:** a node out of work powers off after the grace (`PISOT_IDLE_GRACE_MIN`, default 5 minutes), but a crashed node's cells stay locked for the lease, up to 30 minutes.\
-  Survivors can be off before those cells are free, so the readiness runs set the grace to 30 to 40 minutes.\
-  Whether a proof job can strand cells the same way has not been checked.
+  Survivors can be off before those cells are free, so the readiness runs set the grace to 30 to 40 minutes.
+- **The same trap for jobs from the job list:** `cluster/jobs.py` gives every search job, proof ones too, `PISOT_HELD_WAIT_SEC=60`, so the worker leaves after a minute.\
+  Found by reading the code on 2026-12-27, not run end to end.\
+  Stranded cells stay undone; none is counted as done.
+- **The fix, off by default:** `PISOT_JOBS_STAY_FOR_HELD_MIN` keeps such a node up while held cells may free up (`docs/JOBS.md`, "Held cells").
 - **A crash test must hold cells:** `t=10` finished in 2.5 minutes on three nodes, before the crash, so the takeover was never tested.
 - **Size the work from a measurement,** not the ledger: ledger core-hours ran about four times too high on current code.
 - **AWS spot:** a cloud power-off takes about 6 minutes to confirm, and starting a node right after a stop fails with `IncorrectSpotRequestState`, so `node_start` retries (`SPOT_RETRY_SEC`).

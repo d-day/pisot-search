@@ -2,8 +2,10 @@
 
 Run: python3 analysis/test_certify_rows.py
 """
+import hashlib
 import json
 import os
+import random
 import shutil
 import sys
 import tempfile
@@ -34,6 +36,151 @@ def _recert(key, q, status):
 def _state(ledger, recert=()):
     rows, bad = cr.certify(ledger, cr.load_recert(list(recert)), t_range=[T])
     return (rows or bad)[0], bool(rows)
+
+
+# A frozen copy of cluster/certify_rows.certify as it was at be6d538, before the speedup of
+# 2026-12-27. test_same_answers_as_the_reference runs both on random ledgers and demands the
+# same output, so the faster code cannot change which rows are certified.
+def _reference_certify(ledger_rows, recert, t_range=cr.T_RANGE):
+    by_key = {}
+    for r in ledger_rows:
+        by_key.setdefault((r['case'], r['t'], r['delta'], r['L']), []).append(r)
+    rows, not_certified = [], []
+    for t in t_range:
+        expected = ws._expected_keys(t, cr.capped)
+        missing = sorted(k for k in expected if k not in by_key)
+        conflicts, undecided, found = [], 0, 0
+        undecided_cells = {}
+        empty_inline = empty_recert = 0
+        digest = hashlib.sha256()
+        for key in sorted(k for k in by_key if k[1] == t):
+            recs = by_key[key]
+            status = {}  # Q tuple -> set of inline statuses across duplicates
+            shapes = set()
+            for r in recs:
+                qs = []
+                for s in r.get('survivors') or []:
+                    q = tuple(int(c) for c in s['Q'])
+                    status.setdefault(q, set()).add(s.get('lll_status') or 'MISSING')
+                    qs.append(q)
+                shapes.add((r.get('Q_count'), tuple(sorted(qs))))
+            if key in expected and len(shapes) > 1:
+                conflicts.append('%s_%d_d%d_L%d' % key)
+            for q, sts in sorted(status.items()):
+                rc = recert.get(cr.surv_key(*key, q))
+                if 'FOUND' in sts or rc == 'FOUND':
+                    found += 1
+                    continue
+                if key not in expected:
+                    continue  # outside the universe: only FOUND matters
+                if 'EMPTY' in sts:
+                    empty_inline += 1
+                elif rc == 'EMPTY':
+                    empty_recert += 1
+                else:
+                    undecided += 1
+                    cell = undecided_cells.setdefault(key, [0, 0])
+                    cell[0] += 1
+                    if 'BUDGET_EXCEEDED' in sts:
+                        cell[1] += 1
+            if key in expected:
+                q_count = recs[0].get('Q_count')
+                digest.update(json.dumps([list(key), q_count, [list(q) for q in sorted(status)]],
+                                         separators=(',', ':')).encode())
+        entry = {'t': t, 'degrees': f'{2 * t + 2}-{2 * t + 4}', 'cells': len(expected),
+                 'cells_with_records': len(expected) - len(missing),
+                 'survivors': empty_inline + empty_recert + undecided,
+                 'empty_inline': empty_inline, 'empty_recheck': empty_recert,
+                 'undecided': undecided, 'found': found,
+                 'undecided_cells': [
+                     {'case': case, 'delta': delta, 'L': L, 'undecided': n,
+                      'budget_exceeded': b}
+                     for (case, _t, delta, L), (n, b)
+                     in sorted(undecided_cells.items())],
+                 'conflicting_cells': conflicts}
+        if expected and not missing and not conflicts and not undecided and not found:
+            entry['cells_sha256'] = digest.hexdigest()
+            rows.append(entry)
+        else:
+            reasons = []
+            if missing:
+                reasons.append(f'{len(missing)} cells without a ledger record')
+            if conflicts:
+                reasons.append(f'{len(conflicts)} cells with conflicting records')
+            if undecided:
+                reasons.append(f'{undecided} survivors undecided')
+            if found:
+                reasons.append(f'{found} survivors FOUND (valid Pisot: check by hand)')
+            entry['reason'] = '; '.join(reasons) or 'empty universe'
+            not_certified.append(entry)
+    return rows, not_certified
+
+
+def _random_case(rng):
+    """A ledger and recheck evidence that exercise every branch of certify.
+
+    Each case switches the ways a ledger can be wrong on or off, so some cases certify and
+    others hit each blocking reason on its own."""
+    miss, bad, found, clash, heal_all = (rng.random() < 0.4, rng.random() < 0.5, rng.random() < 0.25,
+                                         rng.random() < 0.3, rng.random() < 0.5)
+    ledger, recert_rows = [], []
+    for t in (9, 10):
+        keys = sorted(ws._expected_keys(t, cr.capped))
+        if miss:
+            keys = rng.sample(keys, len(keys) - rng.randint(1, 3))
+        keys += [('B', t, 1, 99), ('Z', t, 1, 5)]                          # outside the universe
+        for k in keys:
+            qs = [(rng.randint(-2, 3), rng.randint(0, 3)) for _ in range(rng.randint(0, 4))]
+            if rng.random() < 0.05 and qs:
+                qs.append(qs[0])                                           # the same Q twice
+            st = []
+            for _q in qs:
+                x = rng.random()
+                st.append('FOUND' if found and x < 0.05 else
+                          rng.choice(['BUDGET_EXCEEDED', 'ERROR', None]) if bad and x < 0.3 else 'EMPTY')
+            q_count = len(qs)
+            for q, status in zip(qs, st):
+                if status != 'EMPTY' and (heal_all or rng.random() < 0.6):  # settled by a recheck
+                    ans = 'EMPTY' if heal_all else rng.choice(['EMPTY', 'EMPTY', 'FOUND'] if found else ['EMPTY'])
+                    recert_rows.append(_recert(k, q, ans))
+                elif rng.random() < 0.05:
+                    recert_rows.append(_recert(k, q, 'BUDGET_EXCEEDED'))   # ignored by load_recert
+            for copy in range(rng.choice([1, 1, 1, 2, 3])):
+                row_qs, row_st, row_n = qs, st, q_count
+                if clash and copy and rng.random() < 0.5:                   # a duplicate that disagrees
+                    row_qs, row_st, row_n = qs[:-1], st[:-1], q_count + rng.choice([0, 1])
+                ledger.append(_row(k, list(zip(row_qs, row_st)), q_count=row_n))
+    recert = cr.load_recert(recert_rows)
+    # Keys that never match a survivor, as the old exact-string lookup never matched them.
+    recert['B|9|1|5|1,02'] = 'FOUND'      # not how an int is written
+    recert['B|9|1|5|x'] = 'FOUND'         # not numbers
+    recert['B|9|1|5|'] = 'FOUND'          # an empty Q
+    recert['no-bars'] = 'FOUND'
+    rng.shuffle(ledger)
+    return ledger, recert
+
+
+def test_same_answers_as_the_reference():
+    rng = random.Random(20261227)
+    seen = set()
+    for n in range(300):
+        ledger, recert = _random_case(rng)
+        for t_range in ([9], [10], [9, 10]):
+            got = cr.certify(ledger, recert, t_range=t_range)
+            want = _reference_certify(ledger, recert, t_range=t_range)
+            assert got == want, (n, t_range)
+            for e in got[0]:
+                seen.add('certified')
+                seen.add('certified with recheck') if e['empty_recheck'] else None
+            for e in got[1]:
+                seen.update(w for w, hit in (
+                    ('missing cells', 'without a ledger record' in e['reason']),
+                    ('conflicts', e['conflicting_cells']), ('FOUND', e['found']),
+                    ('undecided', e['undecided'])) if hit)
+    # The random cases must reach every outcome, or the comparison proves little.
+    need = {'certified', 'certified with recheck', 'missing cells', 'conflicts', 'FOUND', 'undecided'}
+    assert need <= seen, need - seen
+    print('[ok] certify gives the same answers as the frozen reference on 900 random ledgers')
 
 
 def test_rules():
@@ -198,6 +345,7 @@ def test_watch_status_uses_recheck_evidence():
 
 if __name__ == '__main__':
     test_rules()
+    test_same_answers_as_the_reference()
     test_check_mode_and_committed_file()
     test_archived_cells_count_as_ledger_records()
     test_watch_status_uses_recheck_evidence()

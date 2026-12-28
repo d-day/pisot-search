@@ -1574,6 +1574,34 @@ def test_piece_counts_reach_the_feed_and_the_page_only_while_fresh():
             in page['boxes'][0]['info'], page['boxes'][0]['info']
     print('[ok] piece counts reach the feed and the run box while fresh, and vanish when stale or torn')
 
+def test_checker_compares_with_cells_kept_in_the_ledger_archive():
+    cells = _universe(10)[:6]
+    with ProofDir() as tmp:
+        node = Node(tmp, 'n1', cells)
+        node.finish(*cells)
+        ledger = os.path.join(tmp, 'ledger.jsonl')
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cluster'))
+        import ledger_archive
+        with open(ledger, 'w') as f:
+            for k in cells[:4]:
+                f.write(json.dumps(_row(k)) + '\n')
+        archive = os.path.join(tmp, 'ledger')          # the folder beside the results file
+        for k in cells[4:]:
+            path = ledger_archive.archive_path(k, archive)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'wb') as f:
+                f.write(ledger_archive.encode(_row(k)))
+        problems, s = ctr.check([node.dir], (), ledger)
+        assert problems == [], problems
+        assert s['compared_with_ledger'] == 6, s       # 4 from the main file and 2 archived
+        # An archived cell that disagrees is a difference, not silently skipped.
+        path = ledger_archive.archive_path(cells[5], archive)
+        with open(path, 'wb') as f:
+            f.write(ledger_archive.encode(_row(cells[5], statuses=('FOUND',))))
+        assert ctr.check([node.dir], (), ledger)[0], 'an archived cell that disagrees was not reported'
+    print('[ok] the checker compares with cells kept as their own files beside the results file')
+
+
 if __name__ == '__main__':
     fns = [(name, fn) for name, fn in list(globals().items())
            if re.match(r'test_', name) and callable(fn)]

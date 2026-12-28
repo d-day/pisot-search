@@ -43,6 +43,23 @@ class ReconcileTest(unittest.TestCase):
         new.replace(self.path)
         self.assertEqual(src.read(), {('B',13,1,8)})
 
+    def test_archived_cells_count_as_done(self):
+        # A cell kept as a file under ledger/ has no S3 marker and no main-file row,
+        # yet a node must not redo it.
+        arch = self.base / 'ledger'
+        (arch / 't14').mkdir(parents=True)
+        (arch / 't14' / 'B_14_d1_L5.json.gz').write_bytes(b'x')
+        (arch / 't14' / 'B_14_d1_L5.compact.json').write_text('{}')
+        self.path.write_text(json.dumps(self.row) + '\n')
+        src = reconcile.Results(self.path, str(arch))
+        self.assertEqual(src.read(), {self.key, ('B', 14, 1, 5)})
+        self.assertEqual(src.read(), {('B', 14, 1, 5)})  # main file: only new rows
+        self.assertEqual(reconcile.Results(self.path).read(), {self.key})  # no archive given
+        p = reconcile.Poll(src, None, reconcile.Exclusions(None), MagicMock(), 0)
+        done = set()
+        p.update(done, print)
+        self.assertIn(('B', 14, 1, 5), done)
+
     def test_version_and_rollback(self):
         c = reconcile.Exclusions(self.cfg)
         self.caps(1, [self.key])
@@ -84,6 +101,46 @@ class ReconcileTest(unittest.TestCase):
 
     def test_external_completion(self):
         self.run_worker('done_elsewhere')
+
+    def run_erroring_worker(self):
+        """One cell whose every subtask ends in an error. Returns (exit code, attempts, results file exists)."""
+        self.caps(1, [])
+        q = MagicMock()
+        q.ENUM_Q = str(self.base / 'missing')
+        q.ENUM_Q_VERSION = 1
+        q.degree_d.return_value = 29
+        q.ceiling.side_effect = lambda *args, **kw: int(args == self.key)
+        q._qcache_path.return_value = str(self.base / 'not-cached')
+        q.load_or_init_split.return_value = dict(queue=[[1], [2]], complete=False, subtasks_done=0,
+                                                 splits=0, Q_count=0, survivors=[])
+        q.apply_spec_outcome.side_effect = lambda st, res, **kw: ('pending_atomic', st)   # as q_search does on an error
+        spec = importlib.util.spec_from_file_location('test_worker_err', PIPE / 'worker.py')
+        worker = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, q_search=q, stage1=MagicMock()):
+            spec.loader.exec_module(worker)
+        tries = []
+        worker.run_spec_isolated = lambda *a: tries.append(a) or {'status': 'error', 'error': 'boom'}
+        worker.Poll = lambda *a: reconcile.Poll(*a, interval=0)
+        args = ['worker', '--workers', '1', '--t-min', '13', '--t-max', '13',
+                '--caps-mode', 'certified', '--results-file', str(self.path)]
+        code = 0
+        with patch.object(sys, 'argv', args), patch.dict(os.environ, PISOT_EXCLUSIONS=str(self.cfg),
+                PISOT_SHADOW_LEDGER='0'), patch.object(cf, 'ProcessPoolExecutor', cf.ThreadPoolExecutor):
+            try:
+                worker.main()
+            except SystemExit as e:
+                code = e.code
+        return code, len(tries), self.path.exists(), worker
+
+    def test_a_cell_dropped_after_three_errors_is_not_a_finished_job(self):
+        """The cell gets no result and no done marker. The worker must not then exit 0, which makes the node
+        mark the whole job done (and, on a proof job, announce the fleet as done)."""
+        code, tries, wrote, worker = self.run_erroring_worker()
+        self.assertEqual(tries, 3)                       # three errors, then it is dropped
+        self.assertFalse(wrote)                          # no result row for it
+        self.assertNotEqual(code, 0, 'exit 0 says the job is finished while a cell has no result')
+        self.assertEqual(code, worker.EXIT_QUARANTINED)
+        self.assertNotIn(code, (0, worker.EXIT_STOPPED, worker.EXIT_HELD_ELSEWHERE))
 
     def run_worker(self, reason):
         self.caps(1, [])
@@ -282,6 +339,7 @@ class ReconcileTest(unittest.TestCase):
             (self.base / f'split_{L}.json').write_text(json.dumps(dict(self.row, L=L, nodes_total=L)))
         with patch.object(watch_status, 'RESULTS', self.path), patch.object(
                 watch_status, 'CKPT_DIR', self.base), patch.object(
+                watch_status, 'ARCHIVE_DIR', self.base / 'ledger'), patch.object(
                 watch_status, 'live_caps', reconcile.Exclusions(None)):
             st = watch_status.collect_state()
         self.assertEqual(st['active_nodes'], 6)

@@ -80,12 +80,16 @@
    {
     "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L8.json.gz",
     "line_sha256": "05d6d8fd29eea8dec60b000367165acea78ecfb2e8c2574f3cdec278a3e65d6c"
+   },
+   {
+    "path": "muse-resume/pipeline/ledger/t14/B_14_d1_L5.json.gz",
+    "line_sha256": "866500949bc3bcd04553c1e0b226b0b68e7f714839a06baaadf15f64df2a1aca"
    }
   ],
   "recheck": {
    "path": "certificates/recert_results.jsonl",
-   "sha256": "4822cb11c7ce181fcd39efdd27e83e45c36014074a1ddb1f4c856595428ec1a3",
-   "records": 1300
+   "sha256": "dbd2ff1a9a2f75110ff9b0cbbc8784a861ed6f2174204785ba0f58f19bc49212",
+   "records": 1376
   }
  },
  "certified": [
@@ -263,15 +267,15 @@
    "t": 14,
    "degrees": "30-32",
    "cells": 27,
-   "cells_with_records": 0,
-   "survivors": 0,
-   "empty_inline": 0,
-   "empty_recheck": 0,
+   "cells_with_records": 1,
+   "survivors": 1782510,
+   "empty_inline": 1782434,
+   "empty_recheck": 76,
    "undecided": 0,
    "found": 0,
    "undecided_cells": [],
    "conflicting_cells": [],
-   "reason": "27 cells without a ledger record"
+   "reason": "26 cells without a ledger record"
   },
   {
    "t": 15,

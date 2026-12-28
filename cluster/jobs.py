@@ -74,6 +74,21 @@ SETTINGS = {
     'PISOT_TEST_STARTUP_BENCH': ('[01]', 'search'),
     # Pieces running this many seconds are split for idle cores of the same node; 0 is off (worker.py share_long_sec).
     'PISOT_TEST_SHARE_LONG_SEC': ('(([0-9]|[1-9][0-9]|[1-5][0-9]{2})(\\.[0-9]{1,3})?|600)', 'search'),
+    # Flowline 1/4: in-memory fan-out of a stopped piece's last child (0..16) and low-water look-ahead split (0..128).
+    'PISOT_TEST_SHARE_FANOUT': ('[0-9]|1[0-6]', 'search'),
+    'PISOT_TEST_SHARE_LOW_WATER': ('([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])', 'search'),
+    # Flowline 2/4: decouple enum_q from filter_lines and check Q lines in parallel chunks.
+    'PISOT_TEST_DECOUPLE_CHECK': ('[01]', 'search'),
+    'PISOT_TEST_CHECK_CHUNK_LINES': ('([1-9][0-9]{0,4}|100000)', 'search'),
+    # Flowline 3/4: biased _split_spec cut point (10..90%, default 50) and geometric initial E2 chunks (0|1).
+    'PISOT_TEST_SPLIT_BIAS_PCT': ('([1-8][0-9]|90)', 'search'),
+    'PISOT_TEST_INIT_E2_GEO': ('[01]', 'search'),
+    # Umbrella flag: enables the binary / non-sweep Flowline defaults (cluster/node/run.sh); 0 is off.
+    'PISOT_TEST_FLOWLINE_ENABLED': ('[01]', 'search'),
+    # Scheduling and splitting test settings (worker.py / q_search.py / claim_order.py).
+    'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),
+    'PISOT_TEST_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
+    'PISOT_TEST_LAZY_CLAIM': ('[01]', 'search'),
     # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
     # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
     'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
@@ -89,6 +104,12 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_TABLE2': ('[01]', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]{0,2}|1000)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': ('([1-9]|1[0-6])', 'search'),
+    # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).
+    'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', 'survivors'),
+    'PISOT_TEST_SURVIVORS_PART': ('[1-9][0-9]?/[1-9][0-9]?', 'survivors'),
     'PISOT_TEST_BB': ('python|c', 'survivors'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     # Astra's walk in analysis/astra/verify_fast.py (integers, the same answers) instead of verify.py; check_run.py.
@@ -312,11 +333,23 @@ def _check_settings(job, work):
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')
         pattern, kind = SETTINGS[name]
         # the survivors' settings are read by the batch program of a survivors job (check_item.py), which is a program job
-        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']):
+        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']) \
+                and not (name == 'PISOT_TEST_WALK' and work == 'search'):
             raise BadJob(f'{name} has no effect here: it belongs to a job of the kind "{kind}", this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
+    _check_survivor_choice(job, settings)
     _check_piece_queue(job, settings)
+
+
+def _check_survivor_choice(job, settings):
+    """What check_run.py would refuse on the node, said here when the job is made."""
+    i, _, n = settings.get('PISOT_TEST_SURVIVORS_PART', '1/1').partition('/')
+    if int(i) > int(n):
+        raise BadJob(f'PISOT_TEST_SURVIVORS_PART: there is no part {i} of {n}')
+    source = job['survivors'] or next((x for x in job['items_gen'][2:3]), '')
+    if settings.get('PISOT_TEST_SURVIVORS_TIER', 'all') != 'all' and not str(source).endswith('.csv.gz'):
+        raise BadJob('PISOT_TEST_SURVIVORS_TIER needs a .csv.gz survivor file: a .jsonl file does not say which rows are easy')
 
 
 def _check_piece_queue(job, settings):

@@ -42,6 +42,11 @@ A wrong start costs money; a skipped one waits two minutes.
   Use it for AWS, whose persistent Spot requests restart nodes themselves.
 * **Alerts (ntfy):** budget cap, three failed starts in a row, an unreadable marker or feed.\
   Each is sent once until it clears.
+* **A job with no node awake (off by default):** `ORCH_ALERT_UNSTAFFED_MIN=10` in the orchestrator's settings, with `ORCH_JOBS_URI` (rollout steps: [JOBS.md](JOBS.md#switching-on-the-held-cells-settings)).\
+  It alerts, once per job, when a job is `on`, a node was seen running it, and no node has been awake to take it for that many minutes.\
+  It never wakes a node, because that costs money; the alert names `job.py wake <id> --wake auto`.
+  * **Why:** a crashed node's cells stay locked up to 30 minutes, and the other nodes may be off by then (`docs/TEST_RUNS.md`, "the lease trap").
+  * **Memory:** it only knows jobs it saw running since it started, so a job queued and never started does not alert.
 
 ## Status file
 

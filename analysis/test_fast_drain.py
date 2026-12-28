@@ -34,8 +34,17 @@ class FastDrainTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
-        cls.exe = os.path.join(cls.tmp, 'enum_q')
-        subprocess.run([CC, '-O2', '-o', cls.exe, os.path.join(PIPE, 'enum_q.c'), '-lm'], check=True)
+        # A copy of the code with its own enum_q: pool processes may import afresh
+        # (Python 3.14 no longer forks them), so patching q_search.ENUM_Q is not enough.
+        cls.pipe = os.path.join(cls.tmp, 'repo', 'muse-resume', 'pipeline')
+        os.makedirs(cls.pipe)
+        for name in os.listdir(PIPE):
+            if name.endswith(('.py', '.json', '.c')):
+                shutil.copy(os.path.join(PIPE, name), cls.pipe)
+        for name in ('analysis', 'cluster'):    # the pipeline finds these beside itself
+            os.symlink(os.path.join(REPO, name), os.path.join(cls.tmp, 'repo', name))
+        cls.exe = os.path.join(cls.pipe, 'enum_q')
+        subprocess.run([CC, '-O2', '-o', cls.exe, os.path.join(cls.pipe, 'enum_q.c'), '-lm'], check=True)
         # As in a pool process: enum_q inherits "ignore" until it installs its handler.
         cls.old = signal.signal(signal.SIGUSR2, signal.SIG_IGN)
 
@@ -118,13 +127,25 @@ class FastDrainTest(unittest.TestCase):
     def worker(self, d, *extra):
         os.makedirs(d, exist_ok=True)
         env = dict(os.environ, PISOT_SHADOW_LEDGER_PATH=os.path.join(d, 'shadow_ledger.jsonl'))
-        code = (f'import sys; sys.path.insert(0, {PIPE!r}); import q_search; '
-                f'q_search.ENUM_Q = {self.exe!r}; import worker; worker.main()')
         return subprocess.Popen(
-            [sys.executable, '-c', code, '--t-min', '8', '--t-max', '8', '--caps-mode', 'certified',
-             '--workers', '4', '--ckpt-dir', os.path.join(d, 'ck'),
+            [sys.executable, os.path.join(self.pipe, 'worker.py'), '--t-min', '8', '--t-max', '8',
+             '--caps-mode', 'certified', '--workers', '4', '--ckpt-dir', os.path.join(d, 'ck'),
              '--results-file', os.path.join(d, 'r.jsonl'), *extra],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=d)
+
+    def wait_for_handler(self, p, sig, limit=120):
+        """Until the worker catches sig (or has ended). Before that, sig kills it by the
+        default action; on a busy machine its imports alone can take several seconds."""
+        end = time.time() + limit
+        while p.poll() is None:
+            with open(f'/proc/{p.pid}/status') as f:
+                caught = int(f.read().split('SigCgt:')[1].split()[0], 16)
+            if caught >> (sig - 1) & 1:
+                return
+            if time.time() > end:
+                p.kill()
+                self.fail(f'worker had no {sig.name} handler after {limit}s: {p.communicate()[0][-2000:]}')
+            time.sleep(0.02)
 
     def results(self, d):
         with open(os.path.join(d, 'r.jsonl')) as f:
@@ -138,7 +159,8 @@ class FastDrainTest(unittest.TestCase):
         drains = 0
         for sig in (signal.SIGUSR1, signal.SIGTERM):
             p = self.worker(b)
-            time.sleep(2.5)
+            self.wait_for_handler(p, sig)
+            time.sleep(2.5)     # let it get into the search
             t0 = time.time()
             p.send_signal(sig)
             out, _ = p.communicate(timeout=300)
