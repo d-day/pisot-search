@@ -93,6 +93,9 @@ The job system already knows which nodes are up, which may be started, and what 
   Run that after Drew's go: `job.py wake <id> --wake auto --yes`.
 - **Which nodes fit:** the rules in `docs/JOBS.md`, "Wake nodes": opted in with `WAKE=auto`, not parked, enough disk for `--disk-gb`, within budget.\
   The PC's own node and the orchestrator's machine are never picked.
+- **A clearly one-off test:** add `--prefer fastest` (to `--pick-only` too) to start the node with the most cores instead of the cheapest.\
+  Use it only when the run is a single throwaway test and the wait matters more than the price; quote the pick's cores and cost in the proposal.\
+  Leave it off for anything repeated, long or proof-adjacent.
 - **More than one node:** `--wake 2` only when the proposal said so and Drew approved the cost.\
   `auto` is one node.
 - **Work tied to one machine:** `--certs`, `--recheck` and `--watch-unit` run where their files or program are, and a follow-up runs where the earlier job ran.\

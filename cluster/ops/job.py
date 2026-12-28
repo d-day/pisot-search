@@ -498,7 +498,8 @@ def wake_for(store, a, job=None, reports=None, prefetch=None):
     if job['watch']:
         sys.exit(f'error: {a.id} watches a running program, and a node that is off runs none: no node was started')
     J.require_description(job)      # every node would refuse it: do not start a paid machine for that
-    wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports, prefetch=prefetch)
+    wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports, prefetch=prefetch,
+             prefer=a.prefer)
 
 
 def where_rows(store, job_id, reports, states=None):
@@ -906,6 +907,10 @@ def parser():
                    help='then start nodes for it (docs/JOBS.md): N nodes, or auto to let the system pick the node '
                         '(one that is up already, else the cheapest that fits) without asking which')
     p.add_argument('--yes', action='store_true', help='with --wake: do not ask before starting')
+    p.add_argument('--prefer', type=wake.count_prefer, default=wake.CHEAPEST, metavar='cheapest|fastest',
+                   help='with --wake: which stopped node to start first. cheapest (the default) for ordinary work; '
+                        'fastest (most cores) for a clearly one-off test, where waiting costs more than the dollars. '
+                        'A node that is up already is still used first')
     p.add_argument('--pick-only', action='store_true',
                    help='write nothing and start nothing: check the job and say which node the system would '
                         'pick for it (like --wake auto --dry-run, but the job is not queued)')
@@ -918,6 +923,8 @@ def parser():
     p.add_argument('--wake', type=wake.count_arg, default=1, metavar='N|auto',
                    help='how many nodes (default 1), or auto: the system picks the node')
     p.add_argument('--yes', action='store_true')
+    p.add_argument('--prefer', type=wake.count_prefer, default=wake.CHEAPEST, metavar='cheapest|fastest',
+                   help='which stopped node to start first (see start --prefer); default cheapest')
     p.add_argument('--dry-run', action='store_true')
     p = sub.add_parser('where', help='which node holds the data of a job (so a follow-up can run there)')
     p.add_argument('id')
