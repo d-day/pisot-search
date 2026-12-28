@@ -3342,27 +3342,54 @@ class IdentityAndB0AuditTest(unittest.TestCase):
     def test_b0_qcache_audit_checks_twin_and_local_q(self):
         a1_key, b0_key = ('A', 12, 1, 4), ('B', 12, 0, 4)
         a1_cell, b0_cell = audit_cell.cell_label(a1_key), audit_cell.cell_label(b0_key)
-        store, _, _ = make_store()
+        store, table, _ = make_store()
+        sha = 'a' * 64
         row = {'case': 'B', 't': 12, 'delta': 0, 'L': 4, 'Q_count': 2,
-               'survivors': [], 'qcache_hit': True}
+               'survivors': [], 'qcache_hit': True, 'qcache_sha256': sha}
+        a1_done = {'cell': a1_cell, 'Q_count': 2, 'qcache_lines': 2, 'qcache_sha256': sha}
         # Missing twin A1 roots -> FAIL.
         rep = audit_cell.audit(store, b0_key, row, None)
         self.assertEqual(rep.status, audit_cell.FAIL, rep.text(b0_cell))
         self.assertTrue(any(a1_cell in m for m in rep.failed), rep.text(b0_cell))
-        # Twin A1 present, no local_q -> INCOMPLETE (not FAIL).
+        # Twin A1 roots present, a1_done missing -> INCOMPLETE (even with local_q).
         ident = piece_store.make_identity(
             enum_q_version=q_search.ENUM_Q_VERSION, code_id='test',
             mode=q_search._enum_q_mode('A', 1), trace_k=2, split_depth=4,
             research=[], caps={},
         )
         store.put_roots(a1_cell, ident, audit_cell.first_queue(a1_key, 2))
-        rep = audit_cell.audit(store, b0_key, row, None)
+        rep = audit_cell.audit(store, b0_key, row, ['1 2 3', '4 5 6'])
         self.assertEqual(rep.status, audit_cell.UNCHECKED, rep.text(b0_cell))
-        # Matching local_q -> PASS.
+        # Twin A1 done present and matching, no local_q -> INCOMPLETE.
+        rep = audit_cell.audit(store, b0_key, row, None, a1_done=a1_done)
+        self.assertEqual(rep.status, audit_cell.UNCHECKED, rep.text(b0_cell))
+        # Strict checks hold (via explicit a1_done) -> PASS with honest note.
+        rep = audit_cell.audit(store, b0_key, row, ['1 2 3', '4 5 6'], a1_done=a1_done)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(b0_cell))
+        self.assertTrue(any('not re-run by audit_cell.py' in m for m in rep.passed), rep.text(b0_cell))
+        # Strict checks hold (via store.get_bytes fallback) -> PASS.
+        table.items[(f'{NS}/pieces/{a1_cell}', 'done/cell.json')] = json.dumps(a1_done).encode()
         rep = audit_cell.audit(store, b0_key, row, ['1 2 3', '4 5 6'])
         self.assertEqual(rep.status, audit_cell.PASS, rep.text(b0_cell))
         # Mismatched local_q -> FAIL.
-        rep = audit_cell.audit(store, b0_key, row, ['1 2 3'])
+        rep = audit_cell.audit(store, b0_key, row, ['1 2 3'], a1_done=a1_done)
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(b0_cell))
+        # Mismatched Q_count / qcache_lines / qcache_sha256 -> FAIL.
+        rep = audit_cell.audit(store, b0_key, row, ['1 2 3', '4 5 6'],
+                               a1_done=dict(a1_done, Q_count=3))
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(b0_cell))
+        rep = audit_cell.audit(store, b0_key, row, ['1 2 3', '4 5 6'],
+                               a1_done=dict(a1_done, qcache_lines=1))
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(b0_cell))
+        rep = audit_cell.audit(store, b0_key, row, ['1 2 3', '4 5 6'],
+                               a1_done=dict(a1_done, qcache_sha256='b' * 64))
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(b0_cell))
+        # Missing or non-dict survivors -> FAIL.
+        bad_row = {k: v for k, v in row.items() if k != 'survivors'}
+        rep = audit_cell.audit(store, b0_key, bad_row, ['1 2 3', '4 5 6'], a1_done=a1_done)
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(b0_cell))
+        rep = audit_cell.audit(store, b0_key, dict(row, survivors=['not-a-dict']),
+                               ['1 2 3', '4 5 6'], a1_done=a1_done)
         self.assertEqual(rep.status, audit_cell.FAIL, rep.text(b0_cell))
 
 
