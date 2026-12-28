@@ -8,7 +8,8 @@ output of the `changes` job in `.github/workflows/tests.yml` (`full`, `docs_only
 
     python3 checks/classify_paths.py --event pull_request < paths.txt
 
-Any event other than a pull request runs every tier.  Standard library only.
+Any event other than a pull request runs every tier.
+`--ledger` instead prints whether the two ledger checks apply (`touches_ledger`).  Standard library only.
 """
 import argparse
 import sys
@@ -106,6 +107,25 @@ def tiers_for(path):
     return t
 
 
+# Everything the two ledger checks (`make check-results`, `make check-survivors`) read.
+LEDGER_PREFIXES = ('muse-resume/pipeline/ledger/',)
+LEDGER_FILES = ('muse-resume/pipeline/q_search_results.jsonl', 'muse-resume/pipeline/evidence.py',
+                'checks/check_results.py', 'checks/check_survivors.py', 'checks/gitdiff.py',
+                'Makefile', '.github/workflows/tests.yml')
+
+
+def touches_ledger(paths, event='pull_request'):
+    """True when the ledger checks have something new to look at.
+
+    Always true outside a pull request. For a pull request: the ledger file, the archived cells,
+    `evidence.py` (the one rule for survivors), the two check scripts, `gitdiff.py`, or the `Makefile` and
+    workflow that run them.
+    """
+    if event != 'pull_request':
+        return True
+    return any(p.strip() in LEDGER_FILES or p.strip().startswith(LEDGER_PREFIXES) for p in paths)
+
+
 def classify(paths, event='pull_request'):
     """Return the workflow outputs, as a dict of name -> bool."""
     out = dict.fromkeys(('full', 'docs_only') + TIERS, False)
@@ -133,8 +153,12 @@ def classify(paths, event='pull_request'):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--event', default='pull_request', help='GitHub event name; only pull_request is tiered')
+    ap.add_argument('--ledger', action='store_true', help='print only `ledger=true|false`: do the ledger checks apply')
     args = ap.parse_args(argv)
     paths = sys.stdin.read().splitlines()
+    if args.ledger:
+        print('ledger=%s' % ('true' if touches_ledger(paths, args.event) else 'false'))
+        return
     print('Changed files:', file=sys.stderr)
     for p in paths:
         print('  ' + p, file=sys.stderr)

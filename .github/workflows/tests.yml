@@ -52,14 +52,17 @@ jobs:
           fi
           python3 checks/classify_paths.py --event "$EVENT" < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
 
-  # Fast gate: every pull request, whatever it touches. Docs-only PRs
-  # run only this job (plus `changes` and the `turnstile` summary).
+  # Fast gate: every pull request, whatever it touches, and it starts at
+  # once (no `needs`) so a docs-only pull request waits only for this job.
+  # The two ledger checks re-read the whole results ledger (about 45 s), so
+  # a pull request that does not touch the ledger or the code that reads it
+  # skips them. Push to main, nightly and manual runs always run them.
   checks:
-    needs: changes
     runs-on: ubuntu-latest
     env:
       # Pull request: its base commit. Push to main: the commit before the push.
       BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,13 +72,26 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: cluster/requirements.txt
+      - name: Does this change touch the results ledger or what reads it?
+        id: ledger
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git diff --name-only --no-renames "$BASE...$PR_HEAD" > "$RUNNER_TEMP/changed.txt"
+          else
+            : > "$RUNNER_TEMP/changed.txt"
+          fi
+          python3 checks/classify_paths.py --event "${{ github.event_name }}" --ledger < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
+      - name: Python byte-compile (fast gate)
+        run: python3 -m compileall -q analysis cluster checks muse-resume
       - name: Secret scan (fails on new credentials or private identifiers)
+        if: success() || failure()
         run: make check-secrets BASE="$BASE"
       - name: Results ledger guard (fails on hand edits or lost rows)
-        if: success() || failure()
+        if: (success() || failure()) && steps.ledger.outputs.ledger == 'true'
         run: make check-results BASE="$BASE"
       - name: Survivor check (fails if a saved survivor is inconsistent)
-        if: success() || failure()
+        if: (success() || failure()) && steps.ledger.outputs.ledger == 'true'
         run: make check-survivors
       - name: Test descriptions (fails if one is not plain English)
         if: success() || failure()
@@ -83,9 +99,6 @@ jobs:
       - name: Docs lint (warnings only)
         if: success() || failure()
         run: make check-docs BASE="$BASE"
-      - name: Python byte-compile (fast gate)
-        if: (success() || failure()) && needs.changes.outputs.docs_only != 'true'
-        run: python3 -m compileall -q analysis cluster checks muse-resume
 
   # Analysis tier: sharded as before, only when analysis/checks/enum
   # paths change (or on a full run).

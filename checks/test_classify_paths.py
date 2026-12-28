@@ -22,6 +22,31 @@ def tiers(out):
     return {k: out[k] for k in cp.TIERS}
 
 
+class LedgerChecks(unittest.TestCase):
+    def test_ledger_and_its_readers_run_the_ledger_checks(self):
+        for p in ('muse-resume/pipeline/q_search_results.jsonl', 'muse-resume/pipeline/ledger/t13/B_13_d0_L2.json.gz',
+                  'muse-resume/pipeline/ledger/t13/B_13_d0_L2.compact.json', 'muse-resume/pipeline/evidence.py',
+                  'checks/check_results.py', 'checks/check_survivors.py', 'checks/gitdiff.py', 'Makefile',
+                  '.github/workflows/tests.yml'):
+            self.assertTrue(cp.touches_ledger(['docs/x.md', p]), p)
+
+    def test_other_changes_skip_the_ledger_checks(self):
+        for p in ('docs/CI.md', 'analysis/foo.py', 'muse-resume/pipeline/worker.py', 'checks/check_docs.py',
+                  'muse-resume/pipeline/ledger_notes.md', 'cluster/ledger_archive.py'):
+            self.assertFalse(cp.touches_ledger([p]), p)
+        self.assertFalse(cp.touches_ledger([]))
+
+    def test_every_event_but_pull_request_runs_the_ledger_checks(self):
+        for event in ('push', 'schedule', 'workflow_dispatch'):
+            self.assertTrue(cp.touches_ledger([], event), event)
+
+    def test_command_line(self):
+        for text, want in (('docs/CI.md\n', 'ledger=false'), ('docs/CI.md\nchecks/gitdiff.py\n', 'ledger=true')):
+            p = subprocess.run([sys.executable, os.path.join(HERE, 'classify_paths.py'), '--ledger'],
+                               input=text, capture_output=True, text=True, check=True)
+            self.assertEqual(p.stdout.strip(), want)
+
+
 class Tiers(unittest.TestCase):
     def check(self, out, full=False, docs_only=False, **tier):
         want = dict(NONE, **tier)
