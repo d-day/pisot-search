@@ -30,6 +30,7 @@ Aggressive splitting across cores AND across nodes:
 """
 import collections
 import concurrent.futures
+import contextlib
 import gzip
 import hashlib
 import json
@@ -169,6 +170,8 @@ def _cell_identity(key, caps, trace_k, split_depth):
     case, t, delta, L = key
     mode = q_search._enum_q_mode(case, delta)
     research = piece_mirror.research_list()
+    enum_q_env = {k: v for k, v in sorted(os.environ.items())
+                  if k.startswith('ENUM_Q_') and v != ''}
     return ps.make_identity(
         enum_q_version=q_search.ENUM_Q_VERSION,
         code_id=json.dumps([q_search.ENUM_Q_VERSION, trace_k, mode, ','.join(research)],
@@ -177,7 +180,102 @@ def _cell_identity(key, caps, trace_k, split_depth):
         research=research, caps=caps,
         init_e2_geo=bool(q_search.init_e2_geo_enabled()),
         split_bias_pct=int(q_search.split_bias_pct()),
+        enum_q_env=enum_q_env,
+        walk_engine=os.environ.get('PISOT_WALK_ENGINE', '').strip() or 'default',
+        inline_lll_nodes=os.environ.get('PISOT_INLINE_LLL_NODES', '').strip() or 'default',
     )
+
+
+def result_binding(row, ident=None, qcache_sha256=None):
+    """Deterministic digests binding a cell's results row to done/cell.json."""
+    surv_canon = sorted(json.dumps(s, sort_keys=True) for s in (row.get('survivors') or []))
+    payload = {'Q_count': row['Q_count'], 'survivors': surv_canon}
+    out = {
+        'result_sha256': hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        ).hexdigest(),
+    }
+    if ident is not None:
+        out['identity_sha256'] = hashlib.sha256(
+            json.dumps(ident, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        ).hexdigest()
+    if qcache_sha256:
+        out['qcache_sha256'] = qcache_sha256
+    return out
+
+
+_GEO_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _with_init_e2_geo(init_e2_geo):
+    """Temporarily apply an explicit init_e2_geo bool to PISOT_INIT_E2_GEO."""
+    if init_e2_geo is None:
+        yield
+        return
+    with _GEO_LOCK:
+        old = os.environ.get('PISOT_INIT_E2_GEO')
+        os.environ['PISOT_INIT_E2_GEO'] = '1' if init_e2_geo else '0'
+        try:
+            yield
+        finally:
+            if old is None:
+                os.environ.pop('PISOT_INIT_E2_GEO', None)
+            else:
+                os.environ['PISOT_INIT_E2_GEO'] = old
+
+
+def _verify_assembled_tree(k, trace_k, roots, outs):
+    """Pure-Python check of roots.json and partial/split children during assembly.
+    Returns an error message string if invalid, else None."""
+    _ensure_cluster_path()
+    import piece_store as ps
+    ident = (roots or {}).get('identity') or {}
+    init_e2_geo = ident.get('init_e2_geo')
+    if init_e2_geo is not None and not isinstance(init_e2_geo, bool):
+        return f'identity init_e2_geo {init_e2_geo!r} is not a bool'
+    with _with_init_e2_geo(init_e2_geo):
+        want_roots = _first_queue_for(k, trace_k)
+    got_entries = (roots or {}).get('roots') or []
+    got_roots = [r.get('spec') for r in got_entries]
+    if got_roots != want_roots:
+        return (f'roots.json has {len(got_roots)} root(s) that differ from the '
+                f'{len(want_roots)} expected by _first_queue_for')
+    got_pids = [r.get('pid') for r in got_entries]
+    if got_pids != [ps.pid_of(s) for s in want_roots]:
+        return 'roots.json piece ids do not match their specs'
+    if ident.get('enum_q_version') != q_search.ENUM_Q_VERSION:
+        return None
+    split_bias_pct = ident.get('split_bias_pct')
+    if split_bias_pct is not None and (
+            not isinstance(split_bias_pct, int) or isinstance(split_bias_pct, bool)
+            or not 10 <= split_bias_pct <= 90):
+        return f'identity split_bias_pct {split_bias_pct!r} is not an int in 10..90'
+    case, t, delta, L = k
+    ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+    for pid in sorted(outs):
+        rec = outs[pid]
+        kind = rec.get('kind')
+        if kind not in ('partial', 'split'):
+            continue
+        depth = rec.get('split_depth')
+        if not isinstance(depth, int) or isinstance(depth, bool):
+            return f'piece {pid}: {kind} has no whole-number split_depth'
+        spec = rec['spec']
+        if kind == 'partial':
+            exp = q_search._continue_specs(spec, rec['cursor'], t, L, ceil, depth=depth)
+        else:
+            if q_search._spec_resume(spec):
+                return f'piece {pid}: resumed piece recorded as split'
+            exp = q_search._split_spec(q_search._spec_ranges(spec), t, L, ceil,
+                                       depth=depth, bias_pct=split_bias_pct)
+            if exp is None:
+                return f'piece {pid}: recorded as split, but spec cannot be split'
+        have = [c['spec'] for c in (rec.get('children') or [])]
+        if have != exp:
+            return (f'piece {pid}: its {len(have)} recorded {kind} children differ from '
+                    f'the {len(exp)} expected')
+    return None
 
 
 def _first_queue_for(key, trace_k):
@@ -822,6 +920,13 @@ def run_piece_queue(
             'qcache_hit': bool(row.get('qcache_hit')),
             'assembled_by': pq.owner, 'ts': time.time(),
         }
+        cov_row = row.get('coverage') if isinstance(row.get('coverage'), dict) else {}
+        qcache_sha = (hashlib.sha256(qcache_blob).hexdigest() if qcache_blob is not None
+                      else row.get('qcache_sha256') or cov_row.get('qcache_sha256'))
+        binding = result_binding(row, qcache_sha256=qcache_sha)
+        if cov_row.get('identity_sha256'):
+            binding['identity_sha256'] = cov_row['identity_sha256']
+        summary.update(binding)
         if cov is not None:
             summary.update(leaves=len(cov.leaves), splits=len(cov.splits))
         if s3q is not None:
@@ -829,7 +934,7 @@ def run_piece_queue(
                 if not s3q.put_blob(_qcache_blob_name(t, L, trace_k), qcache_blob,
                                     content_type='application/gzip'):
                     raise RuntimeError('the qcache could not be uploaded to S3')
-                summary['qcache_sha256'] = hashlib.sha256(qcache_blob).hexdigest()
+                summary['qcache_sha256'] = qcache_sha
                 summary['qcache_lines'] = row['Q_count']
             s3q.mark_done(cell_str, row)
         if not pq.renew(asm_lease):
@@ -896,6 +1001,7 @@ def run_piece_queue(
                 pq.release(asm_lease)
                 return False
             surv, stats, elapsed = res
+            qcache_sha = hashlib.sha256(qblob).hexdigest()
             row = {
                 'case': case, 't': t, 'delta': delta, 'L': L,
                 'd': q_search.degree_d(case, t, delta),
@@ -904,8 +1010,11 @@ def run_piece_queue(
                 'stderr': 'qcache_hit (piece-queue parallel)',
                 'elapsed': round(elapsed, 3), 'stats': stats,
                 'resumed_from': 0, 'qcache_hit': True,
+                'qcache_sha256': qcache_sha,
                 'split': {'subtasks_done': 1, 'splits': 0, 'timeouts': 0, 'nodes_total': 0},
             }
+            row['coverage'] = result_binding(row, ident=_ensure_identity(k),
+                                             qcache_sha256=qcache_sha)
             _record_finished_cell(k, row, asm_lease)
             local_actions['qcache'] += 1
             return True
@@ -974,6 +1083,10 @@ def run_piece_queue(
             held = isinstance(info, dict) and info.get('why') not in (None, 'incomplete', 'no_roots')
             return ('not_ready', cell_str, held, try_sec)
         asm_lease, roots, outs, cov = info['lease'], info['roots'], info['outs'], info['cov']
+        why_tree = _verify_assembled_tree(k, trace_k, roots, outs)
+        if why_tree is not None:
+            _release_quietly(asm_lease)
+            return ('hard_fail', cell_str, why_tree, try_sec)
         t_b = time.time()
         try:
             data = pq.assemble_data(cell_str, cov, outs, keep=_asm_keeper(asm_lease))
@@ -981,6 +1094,17 @@ def run_piece_queue(
             case, t, delta, L = k
             q_lines = data['q_lines']
             surv = data['survivors']
+            qcache_gz = None
+            qcache_sha = None
+            if (case, delta) == ('A', 1):
+                qtext = ('\n'.join(q_lines) + ('\n' if q_lines else '')).encode('utf-8')
+                qcache_gz = gzip.compress(qtext, mtime=0)
+                qcache_sha = hashlib.sha256(qcache_gz).hexdigest()
+                ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+                q_search._atomic_write(
+                    q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k),
+                    qtext.decode('utf-8'),
+                )
             row = {
                 'case': case, 't': t, 'delta': delta, 'L': L,
                 'd': q_search.degree_d(case, t, delta),
@@ -997,15 +1121,8 @@ def run_piece_queue(
                              'leaves': data['leaves'], 'splits': data['splits'],
                              'nodes_total': data['nodes_total']},
             }
-            qcache_gz = None
-            if (case, delta) == ('A', 1):
-                qtext = ('\n'.join(q_lines) + ('\n' if q_lines else '')).encode('utf-8')
-                qcache_gz = gzip.compress(qtext, mtime=0)
-                ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
-                q_search._atomic_write(
-                    q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k),
-                    qtext.decode('utf-8'),
-                )
+            row['coverage'].update(
+                result_binding(row, ident=roots.get('identity'), qcache_sha256=qcache_sha))
             return ('ready', cell_str, k, row, asm_lease, qcache_gz, cov, data, try_sec, data_sec)
         except (DynamoPermanent, ResultStoreError) as exc:
             _release_quietly(asm_lease)

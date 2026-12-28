@@ -234,8 +234,28 @@ class Report:
         return '\n'.join(out)
 
 
+def _load_a1_done(store, twin_cell, a1_done=None):
+    """Return (summary_dict_or_None, error_str_or_None) for twin A1's done/cell.json."""
+    if a1_done is not None:
+        return a1_done, None
+    getter = getattr(store, 'get_cell_done', None)
+    if callable(getter):
+        try:
+            return getter(twin_cell), None
+        except Exception as e:
+            return None, f'twin {twin_cell} done/cell.json could not be read ({e})'
+    get_bytes = getattr(store, 'get_bytes', None)
+    if callable(get_bytes):
+        try:
+            body = get_bytes(f'pieces/{twin_cell}/done/cell.json')
+            return (None if body is None else json.loads(body)), None
+        except Exception as e:
+            return None, f'twin {twin_cell} done/cell.json could not be read ({e})'
+    return None, None
+
+
 def audit(store, key, row, local_q=None, trace_k=None, local_source='the given lines',
-          max_kept_lines=MAX_KEPT_LINES):
+          max_kept_lines=MAX_KEPT_LINES, a1_done=None):
     """Check cell `key`'s pieces in `store` (a piece_store.PieceStore) against
     its local results row (a dict, or None) and local Q lines (a list, or None
     when they are not available; `local_source` names where they came from,
@@ -271,6 +291,38 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
                          f'{q_search.ENUM_Q_VERSION}.')
                 return rep
             rep.ok(f'B0 cell finished from twin {twin_cell} qcache (no piece records expected).')
+            surv = row.get('survivors')
+            if not isinstance(surv, list) or not all(isinstance(s, dict) for s in surv):
+                rep.fail('B0 row survivors must be a list of dicts.')
+            else:
+                rep.ok(f'B0 row carries survivors list ({len(surv)} entries; note: survivor '
+                       're-filtering is not re-run by audit_cell.py).')
+            twin_done, done_err = _load_a1_done(store, twin_cell, a1_done=a1_done)
+            if done_err is not None:
+                rep.fail(done_err)
+            elif twin_done is None:
+                rep.skip(f'twin {twin_cell} done/cell.json is not available (give --a1-done '
+                         'or use a store with get_cell_done/get_bytes to verify qcache binding).')
+            elif not isinstance(twin_done, dict):
+                rep.fail(f'twin {twin_cell} done/cell.json is not a JSON object.')
+            else:
+                q_count = row.get('Q_count')
+                if twin_done.get('Q_count') != q_count:
+                    rep.fail(f'twin {twin_cell} done/cell.json Q_count is '
+                             f'{twin_done.get("Q_count")}, B0 row has {q_count}.')
+                elif twin_done.get('qcache_lines') != q_count:
+                    rep.fail(f'twin {twin_cell} done/cell.json qcache_lines is '
+                             f'{twin_done.get("qcache_lines")}, B0 row has {q_count}.')
+                else:
+                    row_sha = (row.get('qcache_sha256')
+                               or (row.get('coverage') or {}).get('qcache_sha256'))
+                    if row_sha is not None and twin_done.get('qcache_sha256') != row_sha:
+                        rep.fail(f'B0 row qcache_sha256 ({row_sha}) does not match twin '
+                                 f'{twin_cell} done/cell.json ({twin_done.get("qcache_sha256")}).')
+                    else:
+                        rep.ok(f'B0 row matches twin {twin_cell} done/cell.json '
+                               f'(Q_count={q_count}, qcache_lines={q_count}'
+                               + (f', qcache_sha256={row_sha[:16]}' if row_sha else '') + ').')
             if local_q is not None:
                 if row.get('Q_count') != len(local_q):
                     rep.fail(f'local Q_count is {row.get("Q_count")}, but {local_source} has '
@@ -679,6 +731,8 @@ def main(argv=None, store=None):
                          'per million lines.')
     ap.add_argument('--blob-uri', default='',
                     help='optional s3://<bucket>/<prefix> for version 3 S3-spilled piece blobs')
+    ap.add_argument('--a1-done', default='',
+                    help='optional JSON path to twin A1 done/cell.json (for B0 qcache_hit audits)')
     args = ap.parse_args(argv)          # a usage error exits 2 with argparse's message
     try:
         key = parse_cell(args.cell)
@@ -690,10 +744,17 @@ def main(argv=None, store=None):
         except OSError as e:
             raise CouldNotCheck(f'the results file {args.results} cannot be read '
                                 f'({e.strerror or e})') from e
+        a1_done = None
+        if args.a1_done:
+            try:
+                with open(args.a1_done) as f:
+                    a1_done = json.load(f)
+            except (OSError, ValueError) as e:
+                raise CouldNotCheck(f'the --a1-done file {args.a1_done} cannot be read ({e})') from e
         tk = local_trace_k(store, cell_label(key))
         local_q, source = read_local_q(key, args.local_q, args.ckpt_dir, trace_k=tk)
         rep = audit(store, key, row, local_q, trace_k=None, local_source=source,
-                    max_kept_lines=args.max_kept_lines)
+                    max_kept_lines=args.max_kept_lines, a1_done=a1_done)
     except CouldNotCheck as e:
         print(f'could not check: {e}')
         return UNCHECKED
