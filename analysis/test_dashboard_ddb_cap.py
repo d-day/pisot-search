@@ -65,7 +65,7 @@ def test_pill_sits_left_of_fable_in_heatmap_header():
     print('[ok] ddb pill: placed directly left of fableFuel in heatmap header')
 
 
-def test_hidden_without_ddb_and_defaults_safely():
+def test_visible_idle_without_ddb_and_defaults_safely():
     pages = tr.render(
         {'now': NOW, 'gcp': _feed()},
         {'now': NOW, 'gcp': _feed(ddb={})},
@@ -73,12 +73,12 @@ def test_hidden_without_ddb_and_defaults_safely():
     if pages is None:
         return
     absent, empty = pages[0]['ddbCap'], pages[1]['ddbCap']
-    assert absent['hidden'], absent
-    assert not empty['hidden'], empty
-    assert '0 of 25' in empty['html'] and '/' not in empty['html'].split('</span>')[0].split('<span>')[-1], empty
-    assert 'ddb-free' in empty['cls'] and 'throttled' not in empty['cls'], empty
-    assert empty['role'] == 'status', empty
-    print('[ok] ddb pill: hidden when absent, defaults safely to 0 of 25 calm blue')
+    for pill in (absent, empty):
+        assert not pill['hidden'], pill
+        assert '0 of 25' in pill['html'] and '/' not in pill['html'].split('</span>')[0].split('<span>')[-1], pill
+        assert 'ddb-free' in pill['cls'] and 'throttled' not in pill['cls'], pill
+        assert pill['role'] == 'status', pill
+    print('[ok] ddb pill: always visible, defaults safely to 0 of 25 calm blue when idle')
 
 
 def test_three_visual_tiers_and_of_wording():
