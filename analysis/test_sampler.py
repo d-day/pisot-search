@@ -137,3 +137,18 @@ class CutBoxTest(unittest.TestCase):
         statuses = {b["status"] for b in data["boxes"]}
         self.assertTrue({"active", "waiting-verify", "waiting-astra",
                          "merged-off", "failed"} <= statuses)
+
+
+class CutboardUiTest(unittest.TestCase):
+    def test_page_embeds_current_data_and_limits(self):
+        import json
+        with open(os.path.join(REPO, "docs/sampler.html")) as f:
+            page = f.read()
+        with open(os.path.join(REPO, "docs/sampler_data.json")) as f:
+            data = json.load(f)
+        # Inline data must not drift from the JSON source.
+        self.assertIn(json.dumps(data["validation"]["cell"]), page)
+        for token in ("LIMITS = {name:24, rows:3, row:28, note:32}",
+                      "waiting-verify", "merged-off", "pinned.size>=4",
+                      "without ", "heat-row"):
+            self.assertIn(token, page)
