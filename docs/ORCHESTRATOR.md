@@ -7,8 +7,8 @@ It replaces the laptop watchdog (`cluster/all_shards_watchdog.sh`, disabled sinc
 * **Restarts preempted nodes:** a Spot or preemptible node that the cloud stopped is started again.
 * **Leaves parked nodes off:** a node stopped on purpose is "parked" and stays off until `start.sh`.
 * **Publishes its status:** `status_orchestrator.json`, shown as the bar above the provider columns on the dashboard.
-* **Never more:** it only reads state and starts nodes.\
-  It never stops, deploys or deletes anything; deploys and teardowns stay on the laptop.
+* **Never more:** it reads state and starts nodes, and deploys and deletes nothing; deploys and teardowns stay on the laptop.\
+  Its one stop is optional and off by default: an Oracle guest that powered itself off but is still `RUNNING` (billed) to Oracle, below.
 
 ## Parked nodes
 
@@ -42,6 +42,12 @@ A wrong start costs money; a skipped one waits two minutes.
   Use it for AWS, whose persistent Spot requests restart nodes themselves.
 * **Alerts (ntfy):** budget cap, three failed starts in a row, an unreadable marker or feed.\
   Each is sent once until it clears.
+* **Oracle guest off but still billed (off by default):** `ORCH_STOP_OFF_GUESTS=1` in the orchestrator's settings.\
+  Oracle keeps billing an instance whose guest ran `sudo poweroff` until it gets an API `STOP` ([ORACLE.md](ORACLE.md)).\
+  With the setting on, each round the watchdog asks, for every Oracle node it reads as stopped, whether Oracle itself still says `RUNNING` and the guest is proven off: the node's own parked marker, and no feed update since.\
+  Only then it sends `STOP`. The guest is already off, so nothing is lost. Billing ends within about four minutes of the power-off (120 s of proof, then the next round).\
+  The status file gets `stop_off_guests` (`stopped`, `failed` counts), the row says what it did, a failed `STOP` is an alert, and a phone notice goes out when `PISOT_NTFY_TOPIC` is set.\
+  Nothing else is stopped: not AWS, not Google, not a working Oracle node.
 * **A job with no node awake (off by default):** `ORCH_ALERT_UNSTAFFED_MIN=10` in the orchestrator's settings, with `ORCH_JOBS_URI` (rollout steps: [JOBS.md](JOBS.md#switching-on-the-held-cells-settings)).\
   It alerts, once per job, when a job is `on`, a node was seen running it, and no node has been awake to take it for that many minutes.\
   It never wakes a node, because that costs money; the alert names `job.py wake <id> --wake auto`.
@@ -211,7 +217,7 @@ Each cloud gets its own identity, and none of the laptop's keys.
   ```
 
   Oracle cannot allow start without stop.\
-  The watchdog code never stops a node, and `test_watchdog.py` checks that.
+  The watchdog sends `STOP` only for the Oracle guest above, and `test_watchdog.py` checks that it is the one call.
 * **Nodes:** each node's own S3 key needs `s3:PutObject` on `parked/*` as well as on its status file, so it can park itself.\
   Without it, the watchdog still reads "finished" or "budget" from the feed.
 
