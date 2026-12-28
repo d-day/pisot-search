@@ -1434,7 +1434,7 @@ function sumDdbFeeds(feeds) {
   for (const { ddb, ms } of seen) {
     if (maxMs > 0 && ms > 0 && maxMs - ms > 60000) continue;
     const a = Number.isFinite(ddb.actual) && ddb.actual > 0 ? Math.round(ddb.actual) : 25;
-    const m = Number.isFinite(ddb.max) && ddb.max > 0 ? Math.round(ddb.max) : 400;
+    const m = Number.isFinite(ddb.max) && ddb.max > 0 ? Math.round(ddb.max) : 500;
     if (a > cap) cap = a;
     if (m > maxCap) maxCap = m;
     if (Number.isFinite(ddb.wanted_s) && ddb.wanted_s >= 0) wanted += ddb.wanted_s;
@@ -1443,7 +1443,7 @@ function sumDdbFeeds(feeds) {
     nodes += 1;
   }
   if (!nodes) return null;
-  return { cap: cap || 25, maxCap: maxCap || 400, wanted, paced, retried, nodes };
+  return { cap: cap || 25, maxCap: maxCap || 500, wanted, paced, retried, nodes };
 }
 function ddbCapState(feeds) {
   const raw = sumDdbFeeds(feeds);
@@ -1459,9 +1459,9 @@ function ddbCapState(feeds) {
   const pending = ddbPendingTarget > cap && Date.now() < ddbPendingUntil;
   if (!pending && ddbPendingTarget) { ddbPendingTarget = 0; ddbPendingUntil = 0; }
   const demand = Math.round(wanted);
-  const tier = cap >= maxCap || cap >= 400 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : (cap >= 200 ? 'ddb-max' : 'ddb-mid'));
+  const tier = cap >= maxCap || cap >= 500 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : (cap >= 200 ? 'ddb-max' : 'ddb-mid'));
   const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 2 || retried > 0);
-  const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : (cap < 200 ? 200 : (cap < 300 ? 300 : 400))) : null;
+  const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : (cap < 200 ? 200 : (cap < 300 ? 300 : (cap < 400 ? 400 : 500)))) : null;
   const text = pending ? `→ ${ddbPendingTarget}…` : `${demand} of ${cap}`;
   const parts = [`DynamoDB capacity: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
   if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
@@ -1485,17 +1485,14 @@ function ddbEscalateUrl() {
   } catch (e) { return null; }
 }
 async function requestDdbEscalate(st) {
-  if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 400) return;
+  if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 500) return;
   const url = ddbEscalateUrl();
   if (!url) { if (typeof alert === 'function') alert('Relay URL not connected; cannot escalate DynamoDB cap.'); return; }
   if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;
   let token = '';
-  try { token = sessionStorage.getItem('pisot_ddb_token') || ''; } catch (e) {}
-  if (!token && typeof prompt === 'function') {
-    token = (prompt('Relay escalation token (kept in this tab only):') || '').trim();
-    if (!token) return;
-    try { sessionStorage.setItem('pisot_ddb_token', token); } catch (e) {}
-  }
+  try { token = localStorage.getItem('pisot_ddb_token') || sessionStorage.getItem('pisot_ddb_token') || ''; } catch (e) {}
+  const headers = { 'content-type': 'application/json' };
+  if (token) headers.authorization = `Bearer ${token}`;
   const pill = $('ddbCap');
   ddbPendingTarget = st.nextTarget;
   ddbPendingUntil = Date.now() + 60000;
@@ -1503,7 +1500,7 @@ async function requestDdbEscalate(st) {
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      headers,
       body: JSON.stringify({ current: st.cap, target: st.nextTarget }),
     });
     const data = await res.json().catch(() => ({}));

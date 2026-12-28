@@ -34,8 +34,8 @@ class TestDdbEscalate(unittest.TestCase):
 
     def test_invalid_targets_and_bounds(self):
         for target, current in (
-            (0, 0), (25, 0), (50, 25), (150, 100), (401, 100), (500, 25),
-            (True, 0), ('100', 25), (100, 100), (100, 150), (200, 200), (400, 400), (100, -1),
+            (0, 0), (25, 0), (50, 25), (150, 100), (501, 100), (600, 25),
+            (True, 0), ('100', 25), (100, 100), (100, 150), (200, 200), (500, 500), (100, -1),
         ):
             with self.assertRaises(de.EscalationError) as ctx:
                 de.escalate_table(target, current, auth_header='Bearer tok', secret='tok',
@@ -52,12 +52,15 @@ class TestDdbEscalate(unittest.TestCase):
                                  table_name='pisot-pieces', client=fake)
         res4 = de.escalate_table(400, 300, auth_header='Bearer tok', secret='tok',
                                  table_name='pisot-pieces', client=fake)
-        self.assertEqual([r['actual'] for r in (res1, res2, res3, res4)], [100, 200, 300, 400])
+        res5 = de.escalate_table(500, 400, auth_header='Bearer tok', secret='tok',
+                                 table_name='pisot-pieces', client=fake)
+        self.assertEqual([r['actual'] for r in (res1, res2, res3, res4, res5)], [100, 200, 300, 400, 500])
         self.assertEqual(fake.calls, [
             {'TableName': 'pisot-pieces', 'ProvisionedThroughput': {'ReadCapacityUnits': 100, 'WriteCapacityUnits': 100}},
             {'TableName': 'pisot-pieces', 'ProvisionedThroughput': {'ReadCapacityUnits': 200, 'WriteCapacityUnits': 200}},
             {'TableName': 'pisot-pieces', 'ProvisionedThroughput': {'ReadCapacityUnits': 300, 'WriteCapacityUnits': 300}},
             {'TableName': 'pisot-pieces', 'ProvisionedThroughput': {'ReadCapacityUnits': 400, 'WriteCapacityUnits': 400}},
+            {'TableName': 'pisot-pieces', 'ProvisionedThroughput': {'ReadCapacityUnits': 500, 'WriteCapacityUnits': 500}},
         ])
 
     def test_unconfigured_table_returns_501(self):
