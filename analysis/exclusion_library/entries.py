@@ -650,12 +650,6 @@ CUTS = [
 # place that says it.  `review_items` names the row of section B of docs/FABLE_REVIEW.md it stands for.
 LEFT_OUT = [
     {
-        'id': 'certified-rows', 'title': 'Certified searched rows, t up to 13',
-        'why': 'A search result, not an exclusion: the rows were searched to the end and no Pisot polynomial was found. '
-               'The dashboard already shows them.',
-        'where': 'docs/certified_rows.json', 'review_items': [],
-    },
-    {
         'id': 'nonunit', 'title': 'Non-unit branch (|c0| of 2 or more)',
         'why': 'A different search, not yet run (issue #295). Its c1 windows and the c0 <= -10 kill are marked not verified.',
         'where': 'muse-resume/handoff_verify2/nonunit/REPORT.md', 'review_items': ['B.Non-unit branch'],
@@ -697,3 +691,26 @@ LEFT_OUT = [
         'where': 'docs/CUTS_AUDIT.md, section 4', 'review_items': [],
     },
 ]
+
+
+# Certified searched rows: a search result, not an exclusion, so it is an optional layer of the map and not a
+# timeline entry.  The rows and their counts are read from docs/certified_rows.json; only the colour, the words
+# and the two open caveats (quoted from that file's `scope`) are written here.
+CERTIFIED = {
+    'id': 'certified-rows', 'title': 'Certified searched rows',
+    'color': '#4ade80',
+    'plain': 'A row is certified when every cell of it has a ledger record, every survivor was settled as empty and no Pisot polynomial was found. '
+             'It is a search result, not an exclusion: the squares no exclusion covers were searched, and the rest were skipped by the caps '
+             'the row was run with. The dashboard shows these rows already; here they are an optional layer.',
+    'where': 'docs/certified_rows.json, written by cluster/certify_rows.py',
+    'caveats': [
+        {'t': 13, 'q': 'B1', 'L': 7, 'text': 'searched before the PR #128 Phi3 fix (slice 125) and not yet run again'},
+        {'t': 13, 'q': 'B1', 'L': 8, 'text': 'searched before the PR #128 Phi3 fix (slices 141-143) and not yet run again'},
+    ],
+    'caveat_quote': ['B13 delta=1 L=7', 'B13 delta=1 L=8'],      # the test checks these still stand in the file's scope
+    'review': 'Computed, with the caps of the row (item A.10 and the old caps at t up to 11, ASTRA and root-bound caps from t = 12; '
+              'some of them are not reviewed yet) and double-precision enum_q. The scope line of the file says so.',
+    'source': [('docs/certified_rows.json', BLOB + 'docs/certified_rows.json'),
+               ('cluster/certify_rows.py', BLOB + 'cluster/certify_rows.py'),
+               ('docs/reviews/A7_rerun_cells.md', BLOB + 'docs/reviews/A7_rerun_cells.md')],
+}

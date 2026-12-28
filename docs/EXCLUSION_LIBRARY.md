@@ -17,7 +17,7 @@ The map is the dashboard's heat map with the search results taken away.\
 One cell is a half-degree `t` and a leading coefficient `L`.\
 Its four squares are the cases `A0` and `A1` on top, `B0` and `B1` below.
 
-The explorer has three kinds of mark on one map.
+The explorer has three kinds of mark on one map, and one optional layer.
 
 | Mark | Kind | Meaning |
 |---|---|---|
@@ -27,6 +27,10 @@ The explorer has three kinds of mark on one map.
 
 A ✕ marks a cell whose four squares are all excluded, drawn in a frame of its weakest colour.
 
+The optional layer is the certified rows: green squares for the rows `t` = 2–13 that the search finished and certified.\
+It is a search result, not an exclusion, so it is off until you tick `show certified rows`.\
+A second setting puts it `under the exclusions` (the default) or `over the exclusions`.
+
 Start (nothing excluded):
 
 ![The map before any entry](images/exclusion_library_blank.png)
@@ -34,6 +38,26 @@ Start (nothing excluded):
 Today (all eleven map entries):
 
 ![The map with every exclusion and every piece of work in progress](images/exclusion_library_full.png)
+
+### Certified rows, optional
+
+The rows come from [certified_rows.json](certified_rows.json), written by `cluster/certify_rows.py`.\
+Under the exclusions, green shows only the squares that no exclusion covers, which are the squares the search actually ran.\
+Over the exclusions, green paints the whole row.
+
+Two squares are dotted: `B1` at `L` = 7 and 8 in row `t` = 13.\
+The file says they were searched before the `PR #128` fix and not yet run again.
+
+Under the exclusions (123 squares are green):
+
+![Certified rows under the exclusions](images/exclusion_library_cert_under.png)
+
+Over the exclusions (336 squares are green):
+
+![Certified rows over the exclusions](images/exclusion_library_cert_over.png)
+
+To open the page this way, use `#cert=under` or `#cert=over`.\
+The layer is hidden while a tree cut is shown, because that view hides every other layer too.
 
 ## What the colours mean
 
@@ -279,8 +303,6 @@ The explorer lists them in its last section, `Left out on purpose` (`LEFT_OUT` i
 - **Results kept on nodes:** the sweep's certificates are not in the repository, so only the branch shard files and the plan's figures are used.
 - **Review status of the sweep code:** `PR #247` and `PR #258` (`claims.py`) are merged; ASTRA review of `PR #184` (`#215`) is open.
 - **Older ASTRA notes:** `docs/ASTRA*.md` are pinned historical files, so their pictures live here and not in them.
-- **Certified searched rows:** `docs/certified_rows.json` (`t` ≤ 13) records rows the search finished with no Pisot polynomial found.\
-  That says the same about those blocks as an exclusion, but it is a search result and the dashboard already shows it, so the map leaves it out.
 - **The non-unit branch** (|c0| ≥ 2): `branch_b.py` and `subagent3_nonunit.py`.\
   Its c0 bounds are marked "NOT VERIFIED (no certificate)" in `muse-resume/handoff_verify2/nonunit/REPORT.md`, section A.
 - **The negative-trace result for degree up to 15:** [README.md](../README.md) states that no negative-trace Pisot number has degree ≤ 15.\

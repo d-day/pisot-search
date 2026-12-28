@@ -48,6 +48,9 @@
   .prog-ran { background-image:repeating-linear-gradient(135deg,#e2e8f0 0 2px,transparent 2px 5px) !important; }
   .prog-prepared { background-image:radial-gradient(circle,#94a3b8 1.3px,transparent 1.7px) !important; background-size:6px 6px !important; }
 
+  .cert-caveat { background-image:radial-gradient(circle,#fff 1.2px,transparent 1.6px) !important; background-size:5px 5px !important; }
+  .sw.cert { background:#4ade80; }
+
   /* timeline */
   .timeline { background:var(--card2); border:1px solid var(--border); border-radius:12px; padding:12px 14px; margin-bottom:14px; }
   .tl-top { display:flex; gap:12px; align-items:center; }
@@ -145,7 +148,7 @@
     <h1>Exclusion explorer</h1>
     <nav class="nav" id="nav"></nav>
   </div>
-  <p class="sub no-shot">Where the trace −2 search has been, or may be, cut down. Three kinds of mark share one map: <b>exclusions</b> (a block of the search holds nothing), <b>work in progress</b> (aimed at excluding more, nothing closed yet) and <b>tree cuts</b> (prunes inside the search that have no block of their own). Start from the blank grid and slide the timeline forward.</p>
+  <p class="sub no-shot">Where the trace −2 search has been, or may be, cut down. Three kinds of mark share one map: <b>exclusions</b> (a block of the search holds nothing), <b>work in progress</b> (aimed at excluding more, nothing closed yet) and <b>tree cuts</b> (prunes inside the search that have no block of their own). A fourth, optional layer shows the <b>certified rows</b> (a search result). Start from the blank grid and slide the timeline forward.</p>
 
   <section class="card" aria-label="Map" id="map">
     <h2 class="no-shot">The map</h2>
@@ -195,6 +198,12 @@
     <div id="cuts"></div>
   </section>
 
+  <section class="card no-shot" aria-label="Certified rows" id="sec-cert">
+    <div class="section-head"><h2>Certified rows</h2><span class="muted" id="n-cert"></span></div>
+    <p class="sub">An optional layer of the map, not an exclusion and not on the timeline. It marks the rows the search finished and certified, so you can see which squares were searched and which were skipped by a cap.</p>
+    <div id="cert"></div>
+  </section>
+
   <section class="card no-shot" aria-label="Left out" id="sec-left">
     <div class="section-head"><h2>Left out on purpose</h2><span class="muted" id="n-left"></span></div>
     <p class="sub">The review list (<code>docs/FABLE_REVIEW.md</code>) and the audit (<code>docs/CUTS_AUDIT.md</code>) record these too, but they are not exclusions, work in progress or cuts of this search, so they have no square or footprint. They are listed so that nothing looks forgotten.</p>
@@ -215,6 +224,9 @@ const QUADS = ['A0', 'A1', 'B0', 'B1'];
 const GT = LIB.grid.t, GL = LIB.grid.L;
 const ST = LIB.status, PS = LIB.progress_status, CS = LIB.cut_status;
 const T = LIB.timeline.length;
+const CERT = LIB.certified;
+const CERT_T = new Set(CERT.rows.map(r => r.t));
+const certCaveat = (t, q, L) => CERT.caveats.some(c => c.t === t && c.q === q && c.L === L);
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const byId = Object.fromEntries([...LIB.events, ...LIB.progress, ...LIB.cuts].map(e => [e.id, e]));
@@ -239,7 +251,8 @@ const actingCuts = (t, q, L, withOff) => CUT_ONE.filter(c => (withOff || c.on) &
 const rampColor = (n, max) => `hsl(199 85% ${18 + Math.round(47 * (n - 1) / Math.max(1, max - 1))}%)`;
 const state = { step: 0, status: Object.fromEntries(Object.keys(ST).map(k => [k, true])),
                 pstatus: Object.fromEntries(Object.keys(PS).map(k => [k, true])),
-                progOn: true, prod: false, low: false, sel: null, cut: null, cell: null, timer: null };
+                progOn: true, prod: false, low: false, sel: null, cut: null, cell: null, timer: null,
+                cert: false, certTop: false };      // certified rows: off by default, drawn under the exclusions
 
 const entryAt = i => byId[LIB.timeline[i].id];
 function visibleEvents() {
@@ -288,12 +301,18 @@ function renderLegend() {
   const cu = [`<span class="sw cutfp"></span><select id="cutSel" aria-label="Show where a cut acts">${cutOpts}</select>`,
     `<label class="chk" title="Rows t = 2 to 7 are not on the dashboard"><input type="checkbox" id="low" ${state.low ? 'checked' : ''}>also t = 2–7</label>`,
     `<span class="chk"><span class="sw blank"></span>not covered</span>`];
-  $('legend').innerHTML = row('Exclusions', ex) + row('In progress', pr) + row('Tree cut', cu);
+  const ce = [`<label class="chk" title="Rows searched to the end with no Pisot polynomial found (docs/certified_rows.json)"><input type="checkbox" id="certOn" ${state.cert ? 'checked' : ''}><span class="sw cert"></span>show certified rows</label>`,
+    `<label class="chk">draw them <select id="certOrder" aria-label="Where the certified rows sit among the layers" ${state.cert ? '' : 'disabled'}>` +
+    `<option value="under" ${state.certTop ? '' : 'selected'}>under the exclusions</option><option value="over" ${state.certTop ? 'selected' : ''}>over the exclusions</option></select></label>`,
+    `<span class="chk"><span class="sw cert cert-caveat"></span>open caveat (searched before a fix)</span>`];
+  $('legend').innerHTML = row('Exclusions', ex) + row('In progress', pr) + row('Certified rows', ce) + row('Tree cut', cu);
   $('legend').querySelectorAll('[data-status]').forEach(i => i.onchange = () => { state.status[i.dataset.status] = i.checked; draw(); });
   $('legend').querySelectorAll('[data-pstatus]').forEach(i => i.onchange = () => { state.pstatus[i.dataset.pstatus] = i.checked; draw(); });
   $('prod').onchange = e => { state.prod = e.target.checked; draw(); };
   $('progOn').onchange = e => { state.progOn = e.target.checked; draw(); };
   $('low').onchange = e => { state.low = e.target.checked; draw(); };
+  $('certOn').onchange = e => { state.cert = e.target.checked; draw(); };
+  $('certOrder').onchange = e => { state.certTop = e.target.value === 'over'; draw(); };
   $('cutSel').onchange = e => { state.cut = e.target.value || null; draw(); };
 }
 
@@ -301,18 +320,20 @@ function renderLayers() {
   $('layers').innerHTML =
     `<div class="layer"><h3><span class="sw" style="background:${ST.reviewed.color}"></span><span class="sw" style="background:${ST.certified.color}"></span><span class="sw" style="background:${ST.proposed.color}"></span>Exclusions</h3><p>Solid colour. A block that no search need visit. The colour is how well supported the proof is.</p></div>` +
     `<div class="layer"><h3><span class="sw prog-partial" style="background-color:var(--blank)"></span><span class="sw prog-ran" style="background-color:var(--blank)"></span><span class="sw prog-prepared" style="background-color:var(--blank)"></span>In progress</h3><p>Stripes or dots. Work aimed at a block that has not closed it. It can sit on top of nothing, or on a solid colour.</p></div>` +
-    `<div class="layer"><h3><span class="sw cutfp"></span>Tree cuts</h3><p>A separate view: pick one in the Tree cut menu and the exclusions give way to a count of the cuts acting on each square, or to one cut's footprint. Cuts that act on every square are not drawn on the big map (each has a small map on its card). A cut never removes a whole block.</p></div>`;
+    `<div class="layer"><h3><span class="sw cutfp"></span>Tree cuts</h3><p>A separate view: pick one in the Tree cut menu and the exclusions give way to a count of the cuts acting on each square, or to one cut's footprint. Cuts that act on every square are not drawn on the big map (each has a small map on its card). A cut never removes a whole block.</p></div>` +
+    `<div class="layer"><h3><span class="sw cert"></span>Certified rows (optional)</h3><p>Green. Rows t = ${CERT.rows[0].t} to ${CERT.rows[CERT.rows.length - 1].t} that were searched to the end with no Pisot polynomial found. A search result, not an exclusion; off until you switch it on, and it can sit under the exclusion colours or over them.</p></div>`;
 }
 function renderNav() {
   $('nav').innerHTML =
     `<a href="#map"><b>Map</b></a><a href="#sec-events">Exclusions <b>${LIB.events.length}</b></a>` +
     `<a href="#sec-progress">In progress <b>${LIB.progress.length}</b></a><a href="#sec-cuts">Tree cuts <b>${LIB.cuts.length}</b></a>` +
-    `<a href="#sec-left">Left out <b>${LIB.left_out.length}</b></a>` +
+    `<a href="#sec-cert">Certified rows <b>${CERT.rows.length}</b></a><a href="#sec-left">Left out <b>${LIB.left_out.length}</b></a>` +
     `<a href="dashboard.html">Dashboard ↗</a>`;
   $('n-events').textContent = LIB.events.length + ' entries';
   $('n-progress').textContent = LIB.progress.length + ' entries';
   $('n-cuts').textContent = LIB.cuts.length + ' entries';
   $('n-left').textContent = LIB.left_out.length + ' items';
+  $('n-cert').textContent = 't = ' + CERT.rows[0].t + ' to ' + CERT.rows[CERT.rows.length - 1].t;
 }
 
 function rowRange() {
@@ -322,7 +343,9 @@ function rowRange() {
 const Ls = () => Array.from({ length: GL[1] - GL[0] + 1 }, (_, i) => GL[0] + i);
 const selEntry = () => state.sel ? byId[state.sel] : null;
 
+let certTotal = 0;
 function drawGrid(vis, progs) {
+  certTotal = 0;
   const sel = selEntry(), selKind = sel ? kindOf(sel.id) : null;
   const cm = cutMode(), cut = cm === 'one' ? byId[state.cut] : null;
   const maxCnt = cm && cm !== 'one' ? Math.max(1, ...GRID_SQUARES.map(([t, q, L]) => actingCuts(t, q, L, cm === 'all').length)) : 1;
@@ -331,7 +354,7 @@ function drawGrid(vis, progs) {
     if (t === GT[0] && state.low) html += '<div class="hrow"><div class="sepline"></div></div>';
     let rowQ = 0, rowExist = 0, cells = '';
     for (const L of Ls()) {
-      let quads = '', exCount = 0, exist = 0, weakest = null;
+      let quads = '', exCount = 0, exist = 0, weakest = null, certN = 0;
       for (const q of QUADS) {
         if (!exists(t, q, L)) { quads += '<div class="q na" title="not a block of the search"></div>'; continue; }
         exist++;
@@ -355,13 +378,18 @@ function drawGrid(vis, progs) {
           const top = PROG_ORDER.find(k => pcov.some(p => p.status === k));
           cls += ` prog prog-${top}`;
         }
+        if (state.cert && CERT_T.has(t) && (state.certTop || !info)) {     // under: only where no exclusion covers the square
+          cls += ' on'; style = `background-color:${CERT.color}`;
+          if (certCaveat(t, q, L)) cls += ' cert-caveat';
+          certN++;
+        }
         if (sel) {
           if (selKind === 'event' && isNewOf(sel, t, q, L)) cls += ' ring';
           if (selKind === 'progress' && covers(sel, t, q, L)) cls += ' ring';
         }
         quads += `<div class="${cls}" ${style ? `style="${style}"` : ''}></div>`;
       }
-      rowQ += exCount; rowExist += exist;
+      rowQ += exCount; rowExist += exist; certTotal += certN;
       const whole = !cm && exist > 0 && exCount === exist;
       const isSel = state.cell && state.cell.t === t && state.cell.L === L;
       cells += `<button type="button" class="hcell${whole ? ' whole' : ''}${isSel ? ' sel' : ''}"${whole ? ` style="--edge:${ST[weakest].color}"` : ''} data-t="${t}" data-l="${L}" ` +
@@ -394,6 +422,11 @@ function drawDetail(vis, progs) {
     pl.push(`<div class="dq"><div><code>${q}</code></div><div>${pchip(p.status)} ${esc(p.title)} <span class="muted">(${p.date})${p.left && p.left[`${c.t}|${q}|${c.L}`] ? ' · ' + esc(p.left[`${c.t}|${q}|${c.L}`]) : ''}${shown ? '' : ' · not shown at this point'}</span></div></div>`);
   }
   h += '<h4>In progress</h4>' + (pl.join('') || '<span class="muted">nothing aimed at this block</span>');
+  const cr = CERT.rows.find(r => r.t === c.t);
+  h += '<h4>Certified row</h4>' + (cr ? `<div class="muted">Row t = ${c.t} (degrees ${esc(cr.degrees)}) is certified: ${cr.cells} cells, ${cr.survivors.toLocaleString()} survivors, ` +
+      `${cr.empty_inline.toLocaleString()} empty inline and ${cr.empty_recheck.toLocaleString()} by recheck, ${cr.undecided} undecided, ${cr.found} Pisot polynomials found.</div>` +
+      QUADS.filter(q => certCaveat(c.t, q, c.L)).map(q => `<div class="dq"><div><code>${q}</code></div><div>Open caveat: ${esc(CERT.caveats.find(k => k.t === c.t && k.q === q && k.L === c.L).text)}.</div></div>`).join('')
+    : `<div class="muted">${(CERT.not_certified.find(r => r.t === c.t) || {}).reason ? 'Row t = ' + c.t + ' is not certified: ' + esc(CERT.not_certified.find(r => r.t === c.t).reason) + '.' : 'Not a certified row.'}</div>`);
   const acts = CUT_ONE.filter(k => QUADS.some(q => inFootprint(k, c.t, q, c.L)));
   const where = k => { const q = QUADS.filter(q => inFootprint(k, c.t, q, c.L)); return q.length === 4 ? 'all four squares' : q.join(', '); };
   h += '<h4>Tree cuts that act here</h4>' + (acts.map(k =>
@@ -427,7 +460,8 @@ function drawSummary(vis, progs) {
   $('sumProg').innerHTML = '<tr><th>In progress, strongest mark per square</th><th class="n">squares</th></tr>' +
     PROG_ORDER.map(k => `<tr><td><span class="sw prog-${k}" style="background-color:var(--blank)"></span> ${PS[k].label}</td><td class="n">${pcount[k]}</td></tr>`).join('') +
     `<tr><th>All</th><th class="n">${ptot} of 560</th></tr>`;
-  $('count').textContent = `${total} of 560 squares excluded · ${wholeAll} of 140 cells gone entirely (✕) · ${ptot} squares with work in progress · t = 8–17, L = 2–15`;
+  $('count').textContent = `${total} of 560 squares excluded · ${wholeAll} of 140 cells gone entirely (✕) · ${ptot} squares with work in progress · t = 8–17, L = 2–15` +
+    (state.cert ? ` · ${certTotal} squares certified (${state.certTop ? 'over' : 'under'})` : '');
 }
 
 function drawCutNote() {
@@ -568,6 +602,22 @@ function drawCuts() {
   }).join('');
 }
 
+function drawCert() {
+  const mini = miniMap('Certified rows', (t, q, L) => CERT_T.has(t) ? { color: CERT.color, pat: certCaveat(t, q, L) ? 'prepared' : undefined } : null,
+    { lowT: 2 }, 'green: squares of a certified row; dotted: open caveat');
+  const rows = CERT.rows.map(r => `<tr><td>t = ${r.t}</td><td class="n">${r.cells}</td><td class="n">${r.survivors.toLocaleString()}</td><td class="n">${r.found}</td></tr>`).join('');
+  $('cert').innerHTML = `<article class="ev" id="e-certified-rows" style="border-left-color:${CERT.color}"><div class="ev-top"><span class="ev-title">${esc(CERT.title)}</span>` +
+    `<span class="chip" style="color:${CERT.color};border-color:${CERT.color}">a search result</span></div><p>${esc(CERT.plain)}</p>` +
+    `<dl class="facts">${factRow('On the map', `${CERT.rows.length} rows, t = ${CERT.rows[0].t} to ${CERT.rows[CERT.rows.length - 1].t}` + mini)}` +
+    `${factRow('Not certified', CERT.not_certified.map(r => `t = ${r.t}: ${esc(r.reason)}`).join('; '))}` +
+    `${factRow('Open caveats', CERT.caveats.map(c => `t = ${c.t}, ${c.q}, L = ${c.L}: ${esc(c.text)}`).join('<br>'))}` +
+    `${factRow('Where it lives', `<code>${esc(CERT.where)}</code>`)}${factRow('Review', esc(CERT.review))}</dl>` +
+    `<table class="sum"><tr><th>Row</th><th class="n">cells</th><th class="n">survivors</th><th class="n">found</th></tr>${rows}</table>` +
+    `<div class="links">${CERT.source.map(l => `<a href="${l.url}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('')}</div>` +
+    `<div class="ev-actions"><button class="btn" type="button" id="certBtn">${state.cert ? 'Hide from map' : 'Show on map'}</button></div></article>`;
+  $('certBtn').onclick = () => { state.cert = !state.cert; draw(); if (state.cert) $('heat').scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+}
+
 function drawLeftOut() {
   $('left').innerHTML = LIB.left_out.map(o =>
     `<div class="lo"><b>${esc(o.title)}</b><p>${esc(o.why)}</p><p class="muted">Recorded in <code>${esc(o.where)}</code></p></div>`).join('');
@@ -589,9 +639,9 @@ function wireCards() {
 function draw() {
   const vis = visibleEvents(), progs = visibleProgress();
   renderLegend(); drawTimeline(); drawGrid(vis, progs); drawDetail(vis, progs); drawSummary(vis, progs);
-  drawCutNote(); drawEvents(); drawProgress(); drawCuts(); drawLeftOut(); wireCards(); drawCaption();
+  drawCutNote(); drawEvents(); drawProgress(); drawCuts(); drawCert(); drawLeftOut(); wireCards(); drawCaption();
   const h = { step: state.step, ...(state.sel ? { ev: state.sel } : {}), ...(state.cut ? { cut: state.cut } : {}),
-    ...(state.prod ? { prod: 1 } : {}), ...(state.low ? { low: 1 } : {}), ...(state.progOn ? {} : { prog: 0 }),
+    ...(state.prod ? { prod: 1 } : {}), ...(state.cert ? { cert: state.certTop ? 'over' : 'under' } : {}), ...(state.low ? { low: 1 } : {}), ...(state.progOn ? {} : { prog: 0 }),
     ...(state.cell ? { t: state.cell.t, L: state.cell.L } : {}), ...(document.body.classList.contains('shot') ? { shot: 1 } : {}) };
   history.replaceState(null, '', '#' + new URLSearchParams(h));
 }
@@ -614,7 +664,7 @@ $('dl').onclick = () => {
   a.download = 'exclusion_library.json'; a.click();
 };
 
-// Start from the link: #step=7&ev=root-caps&cut=phi3 (or count, all)&t=14&L=9&prod=1&low=1&prog=0&shot=1
+// Start from the link: #cert=under (or over) shows the certified rows; #step=7&ev=root-caps&cut=phi3 (or count, all)&t=14&L=9&prod=1&low=1&prog=0&shot=1
 renderLayers(); renderNav();
 const h = new URLSearchParams(location.hash.slice(1));
 state.step = Math.max(0, Math.min(T, Number(h.get('step') || 0)));
@@ -624,6 +674,7 @@ if (byId[h.get('ev')] && kindOf(h.get('ev')) !== 'cut') {
 }
 if (byId[h.get('cut')] && kindOf(h.get('cut')) === 'cut' && byId[h.get('cut')].scope === 'subset') state.cut = h.get('cut');
 if (h.get('cut') === 'count' || h.get('cut') === 'all') state.cut = h.get('cut');
+state.cert = h.get('cert') === 'under' || h.get('cert') === 'over'; state.certTop = h.get('cert') === 'over';
 state.prod = h.get('prod') === '1'; state.low = h.get('low') === '1'; state.progOn = h.get('prog') !== '0';
 if (h.get('t') && h.get('L')) state.cell = { t: +h.get('t'), L: +h.get('L') };
 if (h.get('shot') === '1') document.body.classList.add('shot');

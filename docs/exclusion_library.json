@@ -2302,13 +2302,6 @@
  ],
  "left_out": [
   {
-   "id": "certified-rows",
-   "title": "Certified searched rows, t up to 13",
-   "why": "A search result, not an exclusion: the rows were searched to the end and no Pisot polynomial was found. The dashboard already shows them.",
-   "where": "docs/certified_rows.json",
-   "review_items": []
-  },
-  {
    "id": "nonunit",
    "title": "Non-unit branch (|c0| of 2 or more)",
    "why": "A different search, not yet run (issue #295). Its c1 windows and the c0 <= -10 kill are marked not verified.",
@@ -2369,6 +2362,187 @@
    "review_items": []
   }
  ],
+ "certified": {
+  "id": "certified-rows",
+  "title": "Certified searched rows",
+  "color": "#4ade80",
+  "plain": "A row is certified when every cell of it has a ledger record, every survivor was settled as empty and no Pisot polynomial was found. It is a search result, not an exclusion: the squares no exclusion covers were searched, and the rest were skipped by the caps the row was run with. The dashboard shows these rows already; here they are an optional layer.",
+  "where": "docs/certified_rows.json, written by cluster/certify_rows.py",
+  "caveats": [
+   {
+    "t": 13,
+    "q": "B1",
+    "L": 7,
+    "text": "searched before the PR #128 Phi3 fix (slice 125) and not yet run again"
+   },
+   {
+    "t": 13,
+    "q": "B1",
+    "L": 8,
+    "text": "searched before the PR #128 Phi3 fix (slices 141-143) and not yet run again"
+   }
+  ],
+  "caveat_quote": [
+   "B13 delta=1 L=7",
+   "B13 delta=1 L=8"
+  ],
+  "review": "Computed, with the caps of the row (item A.10 and the old caps at t up to 11, ASTRA and root-bound caps from t = 12; some of them are not reviewed yet) and double-precision enum_q. The scope line of the file says so.",
+  "source": [
+   {
+    "label": "docs/certified_rows.json",
+    "url": "https://github.com/d-day/pisot-search/blob/main/docs/certified_rows.json"
+   },
+   {
+    "label": "cluster/certify_rows.py",
+    "url": "https://github.com/d-day/pisot-search/blob/main/cluster/certify_rows.py"
+   },
+   {
+    "label": "docs/reviews/A7_rerun_cells.md",
+    "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A7_rerun_cells.md"
+   }
+  ],
+  "rows": [
+   {
+    "t": 2,
+    "degrees": "6-8",
+    "cells": 8,
+    "survivors": 0,
+    "empty_inline": 0,
+    "empty_recheck": 0,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 3,
+    "degrees": "8-10",
+    "cells": 23,
+    "survivors": 0,
+    "empty_inline": 0,
+    "empty_recheck": 0,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 4,
+    "degrees": "10-12",
+    "cells": 26,
+    "survivors": 0,
+    "empty_inline": 0,
+    "empty_recheck": 0,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 5,
+    "degrees": "12-14",
+    "cells": 26,
+    "survivors": 0,
+    "empty_inline": 0,
+    "empty_recheck": 0,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 6,
+    "degrees": "14-16",
+    "cells": 26,
+    "survivors": 0,
+    "empty_inline": 0,
+    "empty_recheck": 0,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 7,
+    "degrees": "16-18",
+    "cells": 26,
+    "survivors": 0,
+    "empty_inline": 0,
+    "empty_recheck": 0,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 8,
+    "degrees": "18-20",
+    "cells": 26,
+    "survivors": 0,
+    "empty_inline": 0,
+    "empty_recheck": 0,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 9,
+    "degrees": "20-22",
+    "cells": 26,
+    "survivors": 29,
+    "empty_inline": 29,
+    "empty_recheck": 0,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 10,
+    "degrees": "22-24",
+    "cells": 33,
+    "survivors": 220,
+    "empty_inline": 220,
+    "empty_recheck": 0,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 11,
+    "degrees": "24-26",
+    "cells": 34,
+    "survivors": 4837,
+    "empty_inline": 4832,
+    "empty_recheck": 5,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 12,
+    "degrees": "26-28",
+    "cells": 26,
+    "survivors": 51471,
+    "empty_inline": 51449,
+    "empty_recheck": 22,
+    "undecided": 0,
+    "found": 0
+   },
+   {
+    "t": 13,
+    "degrees": "28-30",
+    "cells": 28,
+    "survivors": 454298,
+    "empty_inline": 453158,
+    "empty_recheck": 1140,
+    "undecided": 0,
+    "found": 0
+   }
+  ],
+  "not_certified": [
+   {
+    "t": 14,
+    "reason": "26 cells without a ledger record"
+   },
+   {
+    "t": 15,
+    "reason": "30 cells without a ledger record"
+   },
+   {
+    "t": 16,
+    "reason": "33 cells without a ledger record"
+   },
+   {
+    "t": 17,
+    "reason": "26 cells without a ledger record"
+   }
+  ],
+  "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions + root-bound exclusions at t = 14-17, which are not reviewed yet), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json. Open: two cells of row t = 13 (B13 delta=1 L=7, E1 slice 125; B13 delta=1 L=8, slices 141-143) were searched before the PR #128 Phi3 fix and are not yet run again (docs/reviews/A7_rerun_cells.md, issue #349); row t = 13 is certified as the rule below reads, with that exception."
+ },
  "timeline": [
   {
    "kind": "event",

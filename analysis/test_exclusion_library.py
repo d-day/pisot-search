@@ -163,6 +163,7 @@ class ExclusionLibrary(unittest.TestCase):
         probe = ('<script>(function(){var pre=document.createElement("pre");pre.id="probe";var o={};'
                  '["events","progress","cuts"].forEach(function(k){o[k]=document.querySelectorAll("#"+k+" article").length;'
                  'o[k+"_maps"]=document.querySelectorAll("#"+k+" article svg.mini").length;});'
+                 'o.cert=document.querySelectorAll("#cert article svg.mini").length;'
                  'o.left=document.querySelectorAll("#left .lo").length;pre.textContent=JSON.stringify(o);document.body.appendChild(pre);})();</script></body>')
         with open(os.path.join(REPO, 'docs', 'exclusion_library.html'), encoding='utf-8') as f:
             page = f.read().replace('</body>', probe)
@@ -180,6 +181,23 @@ class ExclusionLibrary(unittest.TestCase):
             self.assertEqual(got[kind + '_maps'], got[kind], f'a card of {kind} has no map')
         self.assertEqual(sum(got[k + '_maps'] for k in ('events', 'progress', 'cuts')), want)
         self.assertEqual(got['left'], len(self.data['left_out']))
+        self.assertEqual(got['cert'], 1, 'the certified rows card has no map')
+
+    def test_certified_rows_are_the_files_rows_and_the_layer_is_off_and_under_by_default(self):
+        cert = self.data['certified']
+        with open(os.path.join(REPO, 'docs', 'certified_rows.json'), encoding='utf-8') as f:
+            doc = json.load(f)
+        self.assertEqual([r['t'] for r in cert['rows']], [r['t'] for r in doc['certified']])
+        self.assertEqual([r['t'] for r in cert['not_certified']], [r['t'] for r in doc['not_certified']])
+        for r, d in zip(cert['rows'], doc['certified']):
+            self.assertEqual((r['cells'], r['survivors'], r['found']), (d['cells'], d['survivors'], d['found']))
+        for quote in cert['caveat_quote']:          # the two cells the file itself says are not run again
+            self.assertIn(quote, doc['scope'])
+        self.assertEqual({(c['t'], c['q'], c['L']) for c in cert['caveats']}, {(13, 'B1', 7), (13, 'B1', 8)})
+        with open(os.path.join(HERE, 'exclusion_library', 'template.html'), encoding='utf-8') as f:
+            tpl = f.read()
+        self.assertIn('cert: false, certTop: false', tpl)    # off, and under the exclusions, until asked
+        self.assertNotIn('certified-rows', [o['id'] for o in self.data['left_out']])
 
     def test_the_dashboard_links_to_the_explorer_from_the_heat_map_box_only(self):
         # The header's "Exclusions" tab was removed on purpose; the heat-map box keeps the one link.
