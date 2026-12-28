@@ -128,7 +128,7 @@ static inline long double i128_ld(__int128 v){
   return neg ? -r : r;
 }
 static inline double i128_absd(__int128 v){ return (double)fabsl(i128_ld(v)); }
-long double az_ld_[64], sz_ld_[64], hz_ld_[64], ipowL_ld_[64];
+long double az_ld_[64], sz_ld_[64], ipowL_ld_[64];
 int vb_ok_[64];   // exact moments c_1..c_n available
 int tz_ok_[64];   // Levinson recursion numerically healthy up to level n
 double vb_tail_[2][2][64]; // [delta][is_A][n] : sum_{j>=n} max_alpha g_j  (incl. j=2t-1 endpoint term)
@@ -232,6 +232,28 @@ static const int cp_grid[2][4][2] = {
   {{12,20},{16,10},{6,24},{24,4}}
 };
 static const double cp_cos[6]={1,.5,-.5,-1,-.5,.5};
+// ENUM_Q_CUBE_PAIR_TRACE=<file> (only read while ENUM_Q_CUBE_PAIR is on): one line per cp_cut
+// call for analysis/cube-pair/replay_c.py, which re-decides each call in exact arithmetic.
+// Writes to that file only; the search, its output and its decisions are unchanged.
+static FILE *cp_trace_f;
+static int cp_trace_init;
+static void cp_trace_i128(__int128 v){
+  char b[48]; int i=47, neg=v<0; unsigned __int128 a=neg?-(unsigned __int128)v:(unsigned __int128)v;
+  b[i]=0; do{ b[--i]=(char)('0'+(int)(a%10)); a/=10; }while(a);
+  if(neg) b[--i]='-';
+  fprintf(cp_trace_f," %s",b+i);
+}
+static void __attribute__((noinline,cold)) cp_trace(int n, int mask_in, int mask_out,
+                                                    double b0, double diff, double cross){
+  fprintf(cp_trace_f,"CP %d %d %d %d %d %d %a E",cp_mode,t,L,n,mask_in,mask_out,cur_F0);
+  for(int i=0;i<=n;i++) fprintf(cp_trace_f," %lld",E_[i]);
+  fprintf(cp_trace_f," A");
+  for(int i=0;i<=n;i++) cp_trace_i128(AZ_[i]);
+  fprintf(cp_trace_f," V");
+  for(int f=0;f<2;f++) for(int i=0;i<4;i++)
+    fprintf(cp_trace_f," %a",b0+(1+cp_grid[f][i][0])*diff-(cp_grid[f][i][1]-2*f)*cross+cp_bias[f][i][n]);
+  fprintf(cp_trace_f,"\n");
+}
 
 static void cp_prepare(double F){
   cp_mode=0;
@@ -241,6 +263,11 @@ static void cp_prepare(double F){
   if(!opt || (atoi(opt)!=1 && atoi(opt)!=2)) return;
   cp_mode=atoi(opt);
   cp_used=cp_mode;
+  if(!cp_trace_init){
+    cp_trace_init=1;
+    const char *tr=getenv("ENUM_Q_CUBE_PAIR_TRACE");
+    if(tr && *tr && !(cp_trace_f=fopen(tr,"w"))){ perror("ENUM_Q_CUBE_PAIR_TRACE"); exit(2); }
+  }
   cp_mask[0]=3;
   cp_cross[0]=0;
   double base=ck_const_[0][0], diff=ck_const_[1][0]-base;
@@ -276,6 +303,7 @@ static inline int cp_cut(int n){
     }
   }
   cp_mask[n]=mask;
+  if(cp_trace_f) cp_trace(n,cp_mask[n-1],mask,b0,diff,cross);
   if(mask==0 && cp_mask[n-1]!=0) cp_hits[n]++;
   return !mask && cp_mode==2;
 }
@@ -830,7 +858,7 @@ static inline void hz_extend(int n){
   if(mg > 1e36) return;
   __int128 s=0;
   for(int i=1;i<=n;i++) s += AZL_[i]*HZ_[n-i];
-  HZ_[n] = -s; hz_ld_[n] = i128_ld(HZ_[n]); hzm_[n] = (double)fabsl(hz_ld_[n]); hz_ok_[n]=1;
+  HZ_[n] = -s; hzm_[n] = i128_absd(HZ_[n]); hz_ok_[n]=1;
 }
 
 // Exact affine tail rows for the known prefix A_0..A_p (p = n-1) at a level-n node.
@@ -2648,7 +2676,7 @@ int main(int argc,char**argv){
       // level-0 / level-1 moment state: c_0 = 2t, Phi_0 = 1
       AZ_[0]=L; az_ld_[0]=(long double)L; SZ_[0]=(__int128)2*t; sz_ld_[0]=(long double)(2*t); vb_c_[0]=2.0L*t; vb_phi_[0][0]=1.0L; vb_beta_[0]=2.0L*t;
       vb_sD_[0]=vb_s0_[0]=vb_s4_[0]=0.0L; vb_ok_[0]=1; tz_ok_[0]=1;
-      HZ_[0]=1; hz_ld_[0]=1.0L; hzm_[0]=1.0; hz_ok_[0]=1; hz_ok_[1]=0;
+      HZ_[0]=1; hzm_[0]=1.0; hz_ok_[0]=1; hz_ok_[1]=0;
       __int128 azb, sb;
       if(vb_prepare(1, E1, &azb, &sb)){
         vb_set_moment(1, E1, azb, sb);

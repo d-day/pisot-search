@@ -182,6 +182,26 @@ def test_worker_refuses_research_cut_outside_test_run():
     assert w.check_resume_env(path, 'other', {}) is None
 
 
+def test_tp_fast_is_a_research_switch():
+    # ENUM_Q_TP_FAST=1 swaps the certified long-double tail penalty for a
+    # double-only one: proof work must refuse it, and its checkpoints and run
+    # records must carry it like any other research switch.
+    w = _worker()
+    if w is None:
+        return
+    assert 'ENUM_Q_TP_FAST' in w.q_search.RESEARCH_ENV
+    assert w.RESEARCH_ENV is w.q_search.RESEARCH_ENV
+    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '1'}) == 'ENUM_Q_TP_FAST=1'
+    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '0'}) == ''
+    both = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
+    assert w.q_search.research_settings(both) == 'ENUM_Q_CUBE_PAIR=2,ENUM_Q_TP_FAST=1'
+    for off in ({'ENUM_Q_TP_FAST': ''}, {'ENUM_Q_TP_FAST': '0'}):
+        assert w.check_research_env('', off) is None, off
+    msg = w.check_research_env('', {'ENUM_Q_TP_FAST': '1'})
+    assert msg and 'ENUM_Q_TP_FAST' in msg
+    assert w.check_research_env(RUN, {'ENUM_Q_TP_FAST': '1'}) is None
+
+
 class _OnceQueue:
     """Stand-in for S3WorkQueue's create-only blob, shared by 'nodes'."""
     def __init__(self, store=None, broken=False):
