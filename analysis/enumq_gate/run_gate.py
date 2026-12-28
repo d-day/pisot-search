@@ -20,17 +20,21 @@ import time
 
 def run(cmd, env=None, cwd=None, input_text=None, timeout=600):
     t0 = time.perf_counter()
-    p = subprocess.run(
-        cmd,
-        env=env,
-        cwd=cwd,
-        input=input_text,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-    dt = time.perf_counter() - t0
-    return p, dt
+    try:
+        p = subprocess.run(
+            cmd,
+            env=env,
+            cwd=cwd,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        dt = time.perf_counter() - t0
+        return p, dt
+    except subprocess.TimeoutExpired:
+        dt = time.perf_counter() - t0
+        return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s"), dt
 
 
 def norm_stderr(s):
@@ -230,16 +234,17 @@ def main():
         flush()
 
         # 4. smode (ENUM_Q_F / ENUM_Q_S)
-        for m, dl in (("B1", 1), ("B0", 0), ("A1", 1), ("A0", 0)):
+        for m, dl, tt, LL in (("B1", 1, 7, 2), ("B0", 0, 7, 2), ("A1", 1, 7, 2), ("A0", 0, 7, 2),
+                              ("B1", 1, 8, 3), ("A1", 1, 8, 3), ("B0", 0, 8, 3), ("A0", 0, 8, 3)):
             case = m[0]
-            c = q_search.ceiling(case, 7, dl, 2, trace_k=2)
+            c = q_search.ceiling(case, tt, dl, LL, trace_k=2)
             for ss in ("3", ""):
-                lbl = f"smode_{m}_t7L2_S{ss or 'empty'}"
+                lbl = f"smode_{m}_t{tt}L{LL}_S{ss or 'empty'}"
                 check_case(
                     report["smode"],
                     lbl,
                     m,
-                    ["7", "2", str(c.numerator), str(c.denominator)],
+                    [str(tt), str(LL), str(c.numerator), str(c.denominator)],
                     extra_env={"ENUM_Q_F": "3,4,5", "ENUM_Q_S": ss},
                     targets=[k for k in ("new_native", "new_pgo") if k in bins],
                 )
@@ -262,20 +267,21 @@ def main():
             )
         flush()
 
-        # 6. Deep ENUM_Q_CUBE_PAIR=2 past level 1
+        # 6. Deep ENUM_Q_CUBE_PAIR=2 past level 1 (use fast B1 t=13 L=4 slices)
         deep_hits = 0
-        for e1 in (90, 95, 100, 105, 110, 114):
+        c13_4 = q_search.ceiling("B", 13, 1, 4, trace_k=2)
+        for e1 in (70, 74, 78, 82, 86, 90, 94):
             rec = check_case(
                 report["cube_pair_deep"],
-                f"cp_B1_13_5_e{e1}",
+                f"cp_B1_13_4_e{e1}",
                 "B1",
-                ["13", "5", "45", "2", str(e1), str(e1), "1", "0", "1", "0"],
+                ["13", "4", str(c13_4.numerator), str(c13_4.denominator), str(e1), str(e1), "1", "0", "1", "0"],
                 extra_env={"ENUM_Q_CUBE_PAIR": "2"},
                 targets=[k for k in ("new_native", "new_pgo") if k in bins],
             )
             if rec and any(f"cube_pair_{d}=" in rec.get("stderr_sample", "") for d in range(2, 13)):
                 deep_hits += 1
-        print(f"cube_pair deep-level slices hit: {deep_hits}/6", flush=True)
+        print(f"cube_pair deep-level slices hit: {deep_hits}/7", flush=True)
         flush()
 
         # 7. Resume / ENUM_Q_MAX_SEC test
