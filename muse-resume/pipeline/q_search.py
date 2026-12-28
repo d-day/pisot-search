@@ -100,7 +100,7 @@ def research_counter_fields(stderr, env=None):
 
 # Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
 # The same names as cluster/piece_store.py COUNTER_MAX_KEYS (a test keeps them equal).
-RESEARCH_MAX_COUNTERS = ('cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2')
+RESEARCH_MAX_COUNTERS = ('a1b0_alive_mode', 'cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2')
 
 
 def merge_research_counters(state, counters, env=None):
