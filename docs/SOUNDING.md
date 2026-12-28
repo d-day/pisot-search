@@ -43,3 +43,29 @@ The plan script prints modelled dollars per service against its cap.
 No run in this PR spends anything.\\
 It adds the plan and the estimator only.\\
 The first actual sounding needs its estimate checked against live caps.
+
+## First sounding, 2026-12-28 (local, $0)
+
+The first sounding ran locally, not on the fleet.\
+Fleet nodes were all stopped when checked that evening.\
+AWS nodes sat near their shown budgets, so nothing was launched.
+
+Scope: `t=14-17`, `L=2-8`, all four cases, `200` paths per `E1` slice.\
+That is `112` quadrant cells and `892,200` paths in `511 s` wall.\
+B1 peak cells also got cube-pair and endpoint-dual shadow runs.
+
+Sampled row totals (`L=2-8`): `t=14` `10^13.0`, `t=15` `10^14.26`.\
+`t=16` `10^15.38`, `t=17` `10^16.93`, relative SE `10-35%` per row.\
+Per-cell relative SE runs `10-65%`; wide cells are hatched on the board.
+
+Shadow shrink on B1 `L=4-7`, median over `16` cells:\
+cube-pair `-74%` (range `-44..-97%`), endpoint-dual `-38%`.\
+Ranges are wide at `200` paths per slice; treat them as first soundings.
+
+Modelled fleet cost for the same `1,524` core-seconds is cents.\
+That is modelled, not billed; actual spend was `$0` local.\
+A fleet rerun at more paths per slice is the way to narrow ranges.
+
+Reproduce with `analysis/sounding_run.py --enum-q ./enum_q`.\
+Aggregates live in `docs/sampler_data.json`, labelled sampled-local.\
+`L>=9` board states come from the real caps and were not sampled.
