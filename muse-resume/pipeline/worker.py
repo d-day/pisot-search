@@ -316,11 +316,11 @@ def enum_q_env(env=None):
 
 
 def check_research_env(test_run, env=None):
-    """Refusal message when a research switch is on outside a test run, or None."""
+    """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
-    on = [k for k in RESEARCH_ENV if env.get(k, '').strip() not in ('', '0')]
-    if on and not test_run:
-        return (f'{", ".join(on)} is set: that is an unproven search cut, for '
+    rs = q_search.research_settings(env)
+    if rs and not test_run:
+        return (f'{rs} is set: that overrides the approved search defaults, for '
                 'test runs only. Pass --test-run, or unset it for proof work.')
     return None
 

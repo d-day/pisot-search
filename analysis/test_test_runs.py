@@ -160,12 +160,12 @@ def test_worker_refuses_research_cut_outside_test_run():
     w = _worker()
     if w is None:
         return
-    for off in ({}, {'ENUM_Q_CUBE_PAIR': ''}, {'ENUM_Q_CUBE_PAIR': '0'}):
-        assert w.check_research_env('', off) is None, off
-    for on in ('1', '2', ' 2 '):
-        env = {'ENUM_Q_CUBE_PAIR': on}
-        assert 'ENUM_Q_CUBE_PAIR' in w.check_research_env('', env), on
-        assert w.check_research_env(RUN, env) is None, on
+    for ok in ({}, {'ENUM_Q_CUBE_PAIR': ''}, {'ENUM_Q_CUBE_PAIR': '2'}):
+        assert w.check_research_env('', ok) is None, ok
+    for override in ('0', '1', ' 1 '):
+        env = {'ENUM_Q_CUBE_PAIR': override}
+        assert 'ENUM_Q_CUBE_PAIR' in w.check_research_env('', env), override
+        assert w.check_research_env(RUN, env) is None, override
     env = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y', 'PATH': '/bin'}
     assert w.enum_q_env(env) == {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y'}
     # A test run cannot be finished with other settings than it began with.
@@ -183,23 +183,24 @@ def test_worker_refuses_research_cut_outside_test_run():
 
 
 def test_tp_fast_is_a_research_switch():
-    # ENUM_Q_TP_FAST=1 swaps the certified long-double tail penalty for a
-    # double-only one: proof work must refuse it, and its checkpoints and run
-    # records must carry it like any other research switch.
+    # At ENUM_Q_VERSION = 2, ENUM_Q_TP_FAST=1 and ENUM_Q_CUBE_PAIR=2 are the
+    # approved defaults. Non-default overrides (such as =0 or =1) must still be
+    # refused on proof work and kept apart in checkpoints and run records.
     w = _worker()
     if w is None:
         return
     assert 'ENUM_Q_TP_FAST' in w.q_search.RESEARCH_ENV
     assert w.RESEARCH_ENV is w.q_search.RESEARCH_ENV
-    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '1'}) == 'ENUM_Q_TP_FAST=1'
-    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '0'}) == ''
-    both = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
-    assert w.q_search.research_settings(both) == 'ENUM_Q_CUBE_PAIR=2,ENUM_Q_TP_FAST=1'
-    for off in ({'ENUM_Q_TP_FAST': ''}, {'ENUM_Q_TP_FAST': '0'}):
-        assert w.check_research_env('', off) is None, off
-    msg = w.check_research_env('', {'ENUM_Q_TP_FAST': '1'})
+    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '1'}) == ''
+    assert w.q_search.research_settings({'ENUM_Q_CUBE_PAIR': '2'}) == ''
+    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '0'}) == 'ENUM_Q_TP_FAST=0'
+    both = {'ENUM_Q_CUBE_PAIR': '1', 'ENUM_Q_TP_FAST': '0'}
+    assert w.q_search.research_settings(both) == 'ENUM_Q_CUBE_PAIR=1,ENUM_Q_TP_FAST=0'
+    for ok in ({'ENUM_Q_TP_FAST': ''}, {'ENUM_Q_TP_FAST': '1'}):
+        assert w.check_research_env('', ok) is None, ok
+    msg = w.check_research_env('', {'ENUM_Q_TP_FAST': '0'})
     assert msg and 'ENUM_Q_TP_FAST' in msg
-    assert w.check_research_env(RUN, {'ENUM_Q_TP_FAST': '1'}) is None
+    assert w.check_research_env(RUN, {'ENUM_Q_TP_FAST': '0'}) is None
 
 
 class _OnceQueue:
