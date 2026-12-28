@@ -7,7 +7,9 @@ One rule for every program that merges, reloads or counts answers, whatever orde
   EMPTY       ruled out.
   OPEN        anything else: undecided (BUDGET_EXCEEDED, ERROR, no status).
 
-A record is a survivor of a ledger row (lll_status, lll_method) or a recheck record (status, method).
+A record is a survivor of a ledger row (lll_status, lll_method) or a recheck record (status, method). The
+reader knows which and says so (recheck=True): the fields present do not decide it. A record with an answer
+in the other kind's field too counts as the stronger of the two, and as EMPTY only if both say so.
 """
 import functools
 import json
@@ -20,26 +22,25 @@ WALK_METHODS = ('astra_exact', 'astra_candidates', 'lll', HELD_METHOD)
 WALK_FILES = ('verify.py', 'verify_fast.py')
 
 
-def _status(rec):
-    ledger = 'lll_status' in rec or 'lll_method' in rec
-    return (rec.get('lll_status'), rec.get('lll_method')) if ledger else (rec.get('status'), rec.get('method'))
+def _status(rec, recheck=False):
+    return (rec.get('status'), rec.get('method')) if recheck else (rec.get('lll_status'), rec.get('lll_method'))
 
 
 def held(rec):
     """Is an unresolved direct test on this record? Either marker is enough."""
     w = rec.get('astra_walk')
-    return _status(rec)[1] == HELD_METHOD or (
+    return HELD_METHOD in (rec.get('lll_method'), rec.get('method')) or (
         isinstance(w, dict) and (bool(w.get('unresolved')) or w.get('method') == HELD_METHOD))
 
 
-def decision(rec):
+def decision(rec, recheck=False):
     """FOUND, UNRESOLVED, EMPTY or OPEN for one record."""
-    status = _status(rec)[0]
-    if status == 'FOUND' or rec.get('pisot_solutions'):
+    status, other = _status(rec, recheck)[0], _status(rec, not recheck)[0]
+    if FOUND in (status, other) or rec.get('pisot_solutions'):
         return FOUND
     if held(rec):
         return UNRESOLVED
-    return EMPTY if status == 'EMPTY' else OPEN
+    return EMPTY if status == EMPTY and other in (None, EMPTY) else OPEN
 
 
 def combine(decisions):
@@ -47,14 +48,14 @@ def combine(decisions):
     return min(decisions, key=ORDER.index, default=OPEN)
 
 
-def proof_decision(rec):
+def proof_decision(rec, recheck=False):
     """decision(), but an EMPTY whose provenance is not that of a valid proof run excludes nothing."""
-    d = decision(rec)
-    return UNRESOLVED if d == EMPTY and walk_problems(rec) else d
+    d = decision(rec, recheck)
+    return UNRESOLVED if d == EMPTY and walk_problems(rec, recheck) else d
 
 
 def strong(rec):
-    """Evidence that must outlive a restart: a solution or a hold."""
+    """Is this ledger survivor evidence that must outlive a restart: a solution or a hold?"""
     return decision(rec) in (FOUND, UNRESOLVED)
 
 
@@ -98,7 +99,7 @@ def _reviewed_ids():
         return None
 
 
-def walk_problems(rec):
+def walk_problems(rec, recheck=False):
     """What is wrong with a record's astra_walk (the provenance of a walk that is not the reference), as a
     list of messages; [] for a record without one, which means the reference walk."""
     if 'astra_walk' not in rec:
@@ -106,7 +107,7 @@ def walk_problems(rec):
     w = rec['astra_walk']
     if not isinstance(w, dict):
         return ['astra_walk is not an object']
-    status, method = _status(rec)
+    status, method = _status(rec, recheck)
     out = []
     if w.get('engine') != 'fast':
         out.append(f'astra_walk names the engine {w.get("engine")!r}, not fast')

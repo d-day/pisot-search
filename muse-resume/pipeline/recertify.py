@@ -53,7 +53,7 @@ def surv_key(case, t, delta, L, Q):
 
 def _add(e, rec):
     """Count one more record of a survivor in its entry of load_recert."""
-    d = evidence.combine([evidence.decision(rec), e['resolved'] or evidence.OPEN,
+    d = evidence.combine([evidence.decision(rec, recheck=True), e['resolved'] or evidence.OPEN,
                           evidence.UNRESOLVED if e.get('unresolved') else evidence.OPEN])
     if d == evidence.UNRESOLVED:
         e['unresolved'] = True

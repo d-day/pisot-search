@@ -251,7 +251,7 @@ SHADOW_EVENTS = {
     'subtask_discarded': (('release',), 'in-flight result dropped while draining'),
     'task_finish': (('complete',), 'cell finished'),
     'recertify_start': (('recertify',), 'undecided survivors sent to recheck'),
-    'task_quarantined': (('fault',), 'cell failed 3 times'),
+    'task_quarantined': (('fault',), 'cell set aside'),
     'checkpoint_pull_error': (('fault',), 'checkpoint download raised'),
     'archive_error': (('fault',), 'a stale checkpoint could not be read at startup'),
     'checkpoint_push': (('fault',), 'only result failed/error; pushed, nothing, '
@@ -388,7 +388,7 @@ def recert_resolved(paths=None):
                         r = json.loads(line)
                     except ValueError:
                         continue
-                    d = evidence.decision(r)
+                    d = evidence.decision(r, recheck=True)
                     if r.get('key') and d != evidence.OPEN:
                         found[r['key']] = evidence.combine([d, found.get(r['key'], evidence.OPEN)])
             cached = _recert_cache[path] = (sig, found)

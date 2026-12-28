@@ -80,9 +80,11 @@ def _sha256(path):
 
 def _jsonl(path):
     out = []
-    if not os.path.exists(path):
+    try:
+        f = open(path)
+    except FileNotFoundError:           # any other error stops: a FOUND may be in it
         return out
-    with open(path) as f:
+    with f:
         for n, line in enumerate(f, 1):
             if line.strip():
                 try:
@@ -94,12 +96,15 @@ def _jsonl(path):
 
 def load_recert(rows):
     """surv_key -> 'EMPTY' | 'FOUND' | 'UNRESOLVED' from recheck records (others ignored),
-    in any order: FOUND wins over UNRESOLVED, and that over EMPTY."""
+    in any order: FOUND wins over UNRESOLVED, and that over EMPTY. A cell or Q that is not whole
+    numbers is refused: its key could be a second spelling of another record's."""
     out = {}
     for r in rows:
-        st = evidence.proof_decision(r)
+        st = evidence.proof_decision(r, recheck=True)
         if st == evidence.OPEN:
             continue
+        if not all(type(v) is int for v in (r['t'], r['delta'], r['L'], *r['Q'])):
+            raise SystemExit(f'recheck record {r.get("key")}: t, delta, L and Q must be whole numbers')
         k = surv_key(r['case'], r['t'], r['delta'], r['L'], r['Q'])
         if r.get('key') not in (None, k):
             raise SystemExit(f'recheck record key does not match its Q: {r.get("key")}')
@@ -110,24 +115,24 @@ def load_recert(rows):
 def certify(ledger_rows, recert, t_range=T_RANGE):
     # Speed only, same answers. Index the recheck evidence by cell, then by Q tuple, so a survivor
     # is looked up without building its key string (the t=14 archive has 1.8 million survivors in
-    # one cell). A key is indexed by its Q only if writing that back gives the same string, so a lookup
-    # matches exactly when the old `recert.get(surv_key(...))` did. Any other key stays under its text,
-    # which no survivor matches.
-    recert_by_cell = {}
+    # one cell). A key is indexed by its Q only if writing cell and Q back gives the same string, so a
+    # lookup matches exactly when the old `recert.get(surv_key(...))` did. Any other key stays under its
+    # text, which no survivor matches, in the cell it names.
+    recert_by_cell = {}                     # (case, t, delta, L) -> {Q or text: answer}
     for k, v in recert.items():
-        cell, _, qs = k.rpartition('|')
+        if k.count('|') != 4:
+            continue
+        case, t, delta, L, qs = k.split('|')
+        cell = case, int(t), int(delta), int(L)
         try:
             q = tuple(int(x) for x in qs.split(',')) if qs else ()
         except ValueError:
             q = None
-        recert_by_cell.setdefault(cell, {})[q if q is not None and ','.join(map(str, q)) == qs else qs] = v
-    recert_cells = {}                       # t -> {cell: its recheck answers}
-    for cell, answers in recert_by_cell.items():
-        if cell.count('|') == 3:
-            case, t, delta, L = cell.split('|')
-            recert_cells.setdefault(int(t), {})[case, int(t), int(delta), int(L)] = answers
+        recert_by_cell.setdefault(cell, {})[k if q is None or surv_key(*cell, q) != k else q] = v
     by_key = {}
     for r in ledger_rows:
+        if not all(type(r[k]) is int for k in ('t', 'delta', 'L')):
+            raise SystemExit(f'ledger record {[r[k] for k in ("case", "t", "delta", "L")]}: t, delta and L must be whole numbers')
         by_key.setdefault((r['case'], r['t'], r['delta'], r['L']), []).append(r)
     rows, not_certified = [], []
     for t in t_range:
@@ -142,11 +147,12 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
         digest = hashlib.sha256()
         # Recheck answers for a survivor that no record of its cell lists. Outside the universe they matter
         # only when one is FOUND, like a ledger row there.
-        unmatched = {k: len(a) for k, a in recert_cells.get(t, {}).items() if k in expected or 'FOUND' in a.values()}
+        unmatched = {k: len(a) for k, a in recert_by_cell.items()
+                     if k[1] == t and (k in expected or 'FOUND' in a.values())}
         for key in sorted(k for k in by_key if k[1] == t):
             recs = by_key[key]
             in_universe = key in expected
-            cell_recert = recert_by_cell.get('%s|%s|%s|%s' % key)
+            cell_recert = recert_by_cell.get(key)
             multi = len(recs) > 1  # one record cannot disagree with itself
             status = {}  # Q tuple -> set of inline statuses across duplicates
             shapes = set()
@@ -155,7 +161,7 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                 for s in r.get('survivors') or []:
                     q = tuple(map(int, s['Q']))
                     d = evidence.proof_decision(s)
-                    st = (d,) if d == 'EMPTY' else (d, s.get('lll_status') or 'MISSING')
+                    st = (d, 'BUDGET_EXCEEDED') if s.get('lll_status') == 'BUDGET_EXCEEDED' else (d,)
                     seen = status.get(q)
                     if seen is None:
                         status[q] = set(st)
