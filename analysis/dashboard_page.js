@@ -168,6 +168,8 @@ for (const step of steps) {
     fable: { fuel: { html: el('fableFuel').innerHTML, cls: el('fableFuel').className, hidden: el('fableFuel').classList.contains('hidden'), title: el('fableFuel').title },
       dossier: { html: el('fableDossier').innerHTML, hidden: el('fableDossier').classList.contains('hidden') },
       spotlight: { html: el('fableSpotlight').innerHTML, hidden: el('fableSpotlight').classList.contains('hidden') } },
+    ddbCap: { html: el('ddbCap').innerHTML, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
+      title: el('ddbCap').title, role: el('ddbCap').getAttribute('role') },
     local: Object.fromEntries(['cardLocal', 'pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>

@@ -1175,6 +1175,47 @@ def _pieces_state(doc=None):
         return None
 
 
+def _pieces_ddb(doc=None):
+    """Optional DynamoDB capacity/demand object from pieces.json, or None when absent."""
+    doc = _pieces_doc() if doc is None else doc
+    if doc is None:
+        return None
+    raw = doc.get('ddb')
+    if not isinstance(raw, dict):
+        return None
+    try:
+        actual = int(raw.get('actual', 25))
+        if actual <= 0:
+            actual = 25
+    except (ValueError, TypeError):
+        actual = 25
+    try:
+        cap_max = int(raw.get('max', 200))
+        if cap_max <= 0:
+            cap_max = 200
+    except (ValueError, TypeError):
+        cap_max = 200
+    try:
+        wanted_s = max(0.0, round(float(raw.get('wanted_s', 0) or 0), 1))
+    except (ValueError, TypeError):
+        wanted_s = 0.0
+    try:
+        paced_s = max(0.0, round(float(raw.get('paced_s', 0) or 0), 1))
+    except (ValueError, TypeError):
+        paced_s = 0.0
+    try:
+        sdk_retried = max(0, int(raw.get('sdk_retried', 0) or 0))
+    except (ValueError, TypeError):
+        sdk_retried = 0
+    return {
+        'actual': actual,
+        'max': cap_max,
+        'wanted_s': wanted_s,
+        'paced_s': paced_s,
+        'sdk_retried': sdk_retried,
+    }
+
+
 def _test_stages():
     """A checker run's totals (check_run.py writes stages.json), or None."""
     try:
@@ -1738,7 +1779,7 @@ PULSE_FIELDS = (
     'completed_tasks', 'session_completed', 'surv_done', 'surv_active',
     'dead_pisots', 'valid_pisots', 'valid_cells', 'budget_cap_usd',
     'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms',
-    'test_run')
+    'test_run', 'ddb')
 PULSE_RECENT = 8
 
 
@@ -2411,6 +2452,9 @@ def main():
         if st['test_run']:
             payload['test_run'] = st['test_run']
             payload['test_certificate_by_t'] = st['test_certificate_by_t']
+        ddb_state = _pieces_ddb()
+        if ddb_state is not None:
+            payload['ddb'] = ddb_state
         if pulse_view_url:
             payload['pulse_url'] = pulse_view_url
         payload['publish_interval_sec'] = full_interval
