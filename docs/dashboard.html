@@ -87,6 +87,30 @@
   .fable-spot h3 { margin:0 0 4px; font-size:0.82rem; color:#c4b5fd; }
   .fable-spot .sp { padding:5px 0; border-top:1px solid #241d46; }
   .fable-spot .sp-k { color:#fbbf24; font-weight:700; }
+  /* Recent jobs: closed it is one faint line of text, open it is a card (finished jobs from status_jobs.json). */
+  .recent-jobs { margin-top:6px; font-size:0.7rem; color:var(--muted); }
+  .recent-jobs > summary { list-style:none; display:inline-block; cursor:pointer; opacity:.5; padding:1px 2px; }
+  .recent-jobs > summary::-webkit-details-marker { display:none; }
+  .recent-jobs > summary:before { content:"\25B8 "; }
+  .recent-jobs[open] > summary:before { content:"\25BE "; }
+  .recent-jobs > summary:hover, .recent-jobs[open] > summary { opacity:1; }
+  .recent-jobs .rj-body { margin-top:4px; border:1px solid var(--border); border-radius:10px; background:var(--card); padding:4px 12px; }
+  .recent-jobs .rj { border-top:1px solid var(--border); padding:6px 0; }
+  .recent-jobs .rj:first-child { border-top:0; }
+  .recent-jobs .rj > summary { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; list-style:none; cursor:pointer; }
+  .recent-jobs .rj > summary::-webkit-details-marker { display:none; }
+  .recent-jobs .rj > summary:before { content:"\25B8"; width:10px; }
+  .recent-jobs .rj[open] > summary:before { content:"\25BE"; }
+  .recent-jobs .rj-id { font:600 0.78rem ui-monospace,Menlo,Consolas,monospace; color:var(--text); }
+  .recent-jobs .rj-chip { font-size:0.66rem; font-weight:700; border:1px solid #22d3ee; color:#22d3ee; border-radius:6px; padding:0 6px; }
+  .recent-jobs .rj-chip.st-done { border-color:#22c55e; color:#22c55e; }
+  .recent-jobs .rj-chip.st-stopped { border-color:var(--amber); color:var(--amber); }
+  .recent-jobs .rj-one { flex-basis:100%; margin-left:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .recent-jobs .rj[open] .rj-one { display:none; }
+  .recent-jobs .rj-ans { margin:4px 0 2px 18px; }
+  .recent-jobs .rj-ans h4 { margin:7px 0 1px; font-size:0.64rem; text-transform:uppercase; letter-spacing:.06em; }
+  .recent-jobs .rj-ans p { margin:0; font-size:0.8rem; color:var(--text); }
+  .recent-jobs .rj-foot { padding:4px 0 2px; font-size:0.66rem; }
   .feed-pills .pill.billed { color: var(--muted); border-color: var(--border); }
   .feed-pills .pill.billed.live { color: var(--green); border-color: var(--green); }
   .feed-pills .pill.billed.stale { color: var(--amber); border-color: var(--amber); }
@@ -587,6 +611,7 @@
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
     <div class="cell-detail fable-dossier hidden" id="fableDossier" aria-live="polite"></div>
     <div class="fable-spot hidden" id="fableSpotlight"></div>
+    <details class="recent-jobs hidden" id="recentJobs"><summary id="recentJobsSum"></summary><div class="rj-body" id="recentJobsBody"></div></details>
   </section>
   <div id="heatTooltip"></div>
   <section class="kpis">
@@ -1413,6 +1438,53 @@ function renderFable() {
   const [, t, L] = String(typeof heatSelected === 'string' ? heatSelected : '').split('|');
   const box = $('fableDossier');
   if (box) { const h = t ? fableDossierHtml(fableDossiers, +t, +L) : ''; patchHtml(box, h); box.classList.toggle('hidden', !h); }
+}
+// Recent jobs: the jobs that have ended, from status_jobs.json (the orchestrator's public list). A running job has its
+// live test box; once it ends its feed is replaced by the node's idle one and that box is gone, so this strip is
+// the only place that still shows what the job was for. Closed by default (CSS makes it one faint line).
+const JOBS_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_jobs.json');
+const RECENT_JOBS_SHOWN = 6, JOBS_POLL_MS = 60 * 1000;
+const JOB_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+let jobsStatus = null, jobsAt = 0;
+function setJobsStatus(doc) { jobsStatus = doc && typeof doc === 'object' && Array.isArray(doc.jobs) ? doc : null; renderRecentJobs(); }
+function jobWhen(ts) {
+  const d = new Date((+ts || 0) * 1000);
+  if (!(+ts > 0) || isNaN(d)) return '';
+  const p = n => String(n).padStart(2, '0');
+  return `${JOB_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC`;
+}
+function recentJobsState(doc) {
+  const ended = ((doc && Array.isArray(doc.jobs)) ? doc.jobs : [])
+    .filter(j => j && TEST_RUN_ID_RE.test(j.id || '') && (j.state === 'done' || j.state === 'stopped'))
+    .sort((a, b) => (+b.started_ts || 0) - (+a.started_ts || 0));
+  if (!ended.length) return null;
+  const rows = ended.slice(0, RECENT_JOBS_SHOWN).map(j => {
+    const about = testAnswers(j.about);
+    const nodes = Array.isArray(j.nodes) ? j.nodes.filter(n => typeof n === 'string').length : 0;
+    const meta = [nodes === 1 ? orchEsc(j.nodes[0]) : nodes > 1 ? `${nodes} nodes` : '',
+      +j.cells_count > 0 ? `${+j.cells_count} cell${+j.cells_count === 1 ? '' : 's'}` : 'no cells',
+      +j.budget_usd > 0 ? `budget $${(+j.budget_usd).toFixed(2)}` : '',
+      jobWhen(j.started_ts) && `started ${jobWhen(j.started_ts)}`].filter(Boolean).join(' · ');
+    const kind = testWord(j.kind);
+    return `<details class="rj"><summary><span class="rj-id">${orchEsc(j.id)}</span>` +
+      (kind ? `<span class="rj-chip">${orchEsc(kind)}</span>` : '') +
+      `<span class="rj-chip st-${j.state}">${j.state}</span><span>${meta}</span>` +
+      (about ? `<span class="rj-one">${orchEsc(about.what)}</span>` : '') + '</summary>' +
+      `<div class="rj-ans">` + (about ? TEST_QUESTIONS.map(([k, title]) => `<h4>${title}</h4><p>${orchEsc(about[k])}</p>`).join('')
+        : '<p>Nobody wrote down what this run is for.</p>') + '</div></details>';
+  });
+  return { text: `Recent jobs · ${ended.length}`, shown: rows.length, total: ended.length,
+    html: rows.join('') + `<div class="rj-foot">${rows.length} of ${ended.length} ended jobs in status_jobs.json, newest first. A running job has its live test box.</div>` };
+}
+function renderRecentJobs() {
+  const box = $('recentJobs');
+  if (!box) return;
+  const st = recentJobsState(jobsStatus);
+  box.classList.toggle('hidden', !st);
+  if (!st) return;
+  patchHtml($('recentJobsSum'), st.text);
+  patchHtml($('recentJobsBody'), st.html);
+  $('recentJobsSum').title = 'Jobs that have ended, with what each was for. Closed by default.';
 }
 const DDB_DB_SVG = '<svg class="ddb-ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2.2"/><path d="M2.5 3.5v9c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-9"/><path d="M2.5 8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/></svg>';
 let lastDdbState = null;
@@ -3787,6 +3859,7 @@ let lastFull = { gcp: null, local: null, orch: null, orchNode: null, aws: DEFAUL
   ora: DEFAULT_ORA_LIST.map(item => ({ tag: item.tag, data: null })) };
 let fullAt = 0;
 async function pollFull() {
+  if (Date.now() - jobsAt > JOBS_POLL_MS) { jobsAt = Date.now(); const jd = await fetchOpt(JOBS_STATUS); if (jd) setJobsStatus(jd); }   // a failed read keeps the last list
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
     const [doc, notesDoc, summary, billedDoc, fStat, fDoss] = await Promise.all([
       fetchOpt('certified_rows.json'), fetchOpt('test_notes.json'),
