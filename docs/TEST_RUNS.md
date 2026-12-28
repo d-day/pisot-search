@@ -721,6 +721,22 @@ Most of the 52 s is starting the searcher 6,236 times.\
 The day-1 run was stopped with 8 of 120
 cells of t=9 finished.
 
+### Why a cell took as long as it did
+
+A cell's wall time is the longest chain of its pieces that had to run one after another, not the core count.\
+`analysis/piece_chain.py` reads the shadow ledgers that `job.py wait` copies to `~/pisot-test-runs/<job>/<node>/`.
+
+```
+python3 analysis/piece_chain.py phases ~/pisot-test-runs/<job> B,12,1,4
+python3 analysis/piece_chain.py replay ~/pisot-test-runs/<job>/<node> B,12,1,4 32
+```
+
+* **`phases`:** core-seconds spent searching, checking survivors, waiting for the dispatch thread and committing, busy processes per 30 s, the pieces that ended the run, and how long stopped pieces held their children.
+* **`replay`:** the longest chain of dependent pieces from a plain worker's ledger, and a model of the cell with children published at search stop and with the check cut into jobs.
+* **A model, not a measurement:** the pieces and their seconds stay fixed, and only when work becomes available changes.
+* **Plain worker only:** `replay` needs `split_at_cursor` events, which piece-queue ledgers do not have.
+* **Tests:** `python3 -m unittest analysis.test_piece_chain -v`.
+
 ## What keeps it apart from the proof
 
 | | Proof | Test run |
