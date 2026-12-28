@@ -591,6 +591,26 @@ class Budget(unittest.TestCase):
         plain, _ = make_queue(FakeTable())
         self.assertIsNone(plain.set_fleet_nodes(7))
 
+    def test_read_budget_is_core_weighted_above_floor_and_falls_back(self):
+        t = FakeTable()
+        q, _ = make_queue(t, units_per_s=5, table_units=100)
+        total_r = 100 * 0.8
+        rem_r = total_r - 6 * 5.0
+        self.assertAlmostEqual(q.set_fleet_nodes(6, local_cores=8, total_cores=120),
+                               total_r * 8 / 120)
+        small_r = q.budget.rate['r']
+        self.assertAlmostEqual(small_r, 5.0 + rem_r * 8 / 120)
+        self.assertAlmostEqual(q.set_fleet_nodes(6, local_cores=32, total_cores=120),
+                               total_r * 32 / 120)
+        large_r = q.budget.rate['r']
+        self.assertAlmostEqual(large_r, 5.0 + rem_r * 32 / 120)
+        self.assertAlmostEqual(3 * small_r + 3 * large_r, total_r)
+        self.assertGreater(large_r, small_r)
+        for bad_local, bad_total in ((None, 120), (8, None), (0, 120), (8, 0), (-4, 120)):
+            q.set_fleet_nodes(6, local_cores=bad_local, total_cores=bad_total)
+            self.assertAlmostEqual(q.budget.rate['r'], total_r / 6)
+            self.assertAlmostEqual(q.budget.rate['w'], total_r / 6)
+
     def test_every_call_asks_the_table_what_it_used(self):
         t = FakeTable()
         clock = Clock()

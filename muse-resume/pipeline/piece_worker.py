@@ -640,6 +640,7 @@ def run_piece_queue(
     piece_errors = {}     # (cell, pid) -> consecutive errors
     atomic_round = {}     # (cell, pid) -> times it ran out of time and could not be split
     asm_next_at = {}      # cell -> mono time of the next assembly attempt
+    asm_defer_until = {}  # cell -> mono time until which a small node defers claiming __assemble__
     asm_fail = {}         # cell -> assembly attempts that failed a check
     blocked = {}          # cell -> why it cannot be assembled
     reconcile_checked = False   # the list of cells in the table has been read once since the start
@@ -1290,6 +1291,14 @@ def run_piece_queue(
                     _soft_fail(cell_str, exc)
                     _assembly_failed(cell_str, repr(exc), hard=False)
                 continue
+            if workers < 16 and keeper.demand.get('total_cores', workers) >= 32:
+                defer_until = asm_defer_until.get(cell_str)
+                now = mono()
+                if defer_until is None:
+                    asm_defer_until[cell_str] = now + 8.0 + 4.0 * rng.random()
+                    continue
+                if now < defer_until:
+                    continue
             in_flight_asm[cell_str] = asm_ex.submit(_run_assemble_bg, cell_str, k)
 
     def _release_quietly(lease):
@@ -1455,6 +1464,10 @@ def run_piece_queue(
             with open(tmp, 'w') as f:
                 json.dump(doc, f)
             os.replace(tmp, progress_path)
+            tel_path = os.path.join(os.path.dirname(progress_path), 'ddb_telemetry.jsonl')
+            tel_row = {'ts': doc['ts'], 'node': doc['node'], **doc['ddb']}
+            with open(tel_path, 'a') as f:
+                f.write(json.dumps(tel_row, separators=(',', ':')) + '\n')
         except Exception:
             pass
 
@@ -1596,6 +1609,14 @@ def run_piece_queue(
                       Q_count=meta['q_count'], survivors=meta['surv_len'], nodes=meta['nodes'],
                       attempt_wall_sec=round(time.time() - meta['sub_ts'], 4),
                       **_attempt_timing(meta['res'], meta['t_collect'], entry, entry['kwargs']))
+
+    def _commit_limit():
+        units = getattr(pq, 'table_units', DEFAULT_TABLE_UNITS)
+        return 1 if units < 100 else io_workers
+
+    def _wait_commit_slot():
+        while len(in_flight_commits) >= _commit_limit() and not _drain_over():
+            _reap_commits(wait_any=True)
 
     def _cells_ready(cells):
         busy_cells = {m['lease'].cell for m in in_flight_commits.values()} | set(in_flight_asm)
@@ -1854,6 +1875,8 @@ def run_piece_queue(
                                                         split_depth=split_depth or 3, children=kids,
                                                         nodes=0)}
                                 if commit_ex is not None and not _drain_over():
+                                    _wait_commit_slot()
+                                if commit_ex is not None and not _drain_over():
                                     cfut = commit_ex.submit(_run_commit_bg, entry, False, ident,
                                                             split_depth or 3)
                                     in_flight_commits[cfut] = {'entry': entry, 'lease': lease,
@@ -1912,6 +1935,8 @@ def run_piece_queue(
                                           research_counters=piece_counters)
                         entry = {'k': k, 'lease': lease, 'tries': 0, 'next_at': 0.0, 'kwargs': kwargs,
                                  'cleanup': (case, t, delta, L, lease.spec)}
+                        if commit_ex is not None and not _drain_over():
+                            _wait_commit_slot()
                         if commit_ex is not None and not _drain_over():
                             cfut = commit_ex.submit(
                                 _run_commit_bg, entry, kwargs['kind'] == 'partial',

@@ -231,23 +231,8 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FLOWLINE_ENABLED:-}" ]; then
         [ -z "${PISOT_TEST_PIECE_QUEUE_SHARE_SEC:-}" ] && export PISOT_TEST_PIECE_QUEUE_SHARE_SEC=5
         [ -z "${PISOT_TEST_PIECE_QUEUE_FANOUT:-}" ] && export PISOT_TEST_PIECE_QUEUE_FANOUT=4
         [ -z "${PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH:-}" ] && export PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH=4
-        _fl_units="${PISOT_TEST_PIECE_QUEUE_TABLE_UNITS:-25}"
-        if [ -z "${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-}" ]; then
-          case "$_fl_units" in
-            ''|*[!0-9]*) export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=1 ;;
-            *) if [ "$_fl_units" -ge 100 ]; then
-                 export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=4
-               else
-                 export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=1
-               fi ;;
-          esac
-        fi
-        if [ -z "${PISOT_TEST_PIECE_QUEUE_BURST_SEC:-}" ]; then
-          case "$_fl_units" in
-            ''|*[!0-9]*) ;;
-            *) [ "$_fl_units" -ge 100 ] && export PISOT_TEST_PIECE_QUEUE_BURST_SEC=60 ;;
-          esac
-        fi
+        [ -z "${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-}" ] && export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=4
+        [ -z "${PISOT_TEST_PIECE_QUEUE_BURST_SEC:-}" ] && export PISOT_TEST_PIECE_QUEUE_BURST_SEC=60
       fi
       log "flowline enabled: share_long_sec=${PISOT_SHARE_LONG_SEC:-override} fanout=${PISOT_SHARE_FANOUT:-override} low_water=${PISOT_SHARE_LOW_WATER:-override} decouple_check=${PISOT_DECOUPLE_CHECK:-override} init_e2_geo=${PISOT_INIT_E2_GEO:-override} pq_share_sec=${PISOT_TEST_PIECE_QUEUE_SHARE_SEC:-n/a} pq_fanout=${PISOT_TEST_PIECE_QUEUE_FANOUT:-n/a} pq_split_depth=${PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH:-n/a} pq_burst_sec=${PISOT_TEST_PIECE_QUEUE_BURST_SEC:-n/a} io_workers=${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-n/a}"
       ;;
