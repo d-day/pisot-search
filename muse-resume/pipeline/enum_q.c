@@ -134,6 +134,7 @@ int ck_nb=0;                      // bank size
 int ck_M_[512];                   // M value per bank member (B5)
 int tp_fast=0;                    // ENUM_Q_TP_FAST=1: double-only tail projection/penalty (S1/S4)
 double cur_logQ0=0.0, cur_logQ4=0.0; // per-candidate log(Q0_max)/log(Q4_max), set in rec (S5)
+double cur_reqA_[2][2];             // [is_A][delta] logD threshold for 2t*exp(...) > cur_F0*(1+1e-6)
 double ck_kap_T_[64][CKB] __attribute__((aligned(64))); // transposed kappa_k^{(M)} for stride-1 SIMD
 // A "variant" is a vector of fixed point charges q_w >= 0 on the unit circle (closed under
 // conjugation).  For N unit atoms z_j and any variant,
@@ -405,27 +406,60 @@ static inline double vb_toep_logD(int n, int is_A, int delta, double Q0_max, dou
 }
 
 // Level-n whole-polynomial AM-GM lower bound: Energy-LP only (pre-Levinson).
+// For A0/A1/B1, fast-reject on ck1 < cur_reqA_[ia][dl] - 1e-11 before calling ck_level(0, n)
+// or exp(): since fmin(ck1, ck0+ext) <= ck1 and extra_min >= 0, this is exact without adding
+// a second exp() call on surviving candidates.
 static inline double vb_ck_mode_lb(int n, double Q0_max, double Q4_max, double *ck0_out, double *ck1_out){
+  double thresh = cur_F0 * (1.0 + 1e-6);
+  if(mode==MODE_B0){
+    double ck0 = ck_level(0, n);
+    *ck0_out = ck0; *ck1_out = ck0;
+    if(ck0 < cur_reqA_[0][0] - 1e-11) return thresh + 1.0;
+    return vb_whole_lb(0,0, ck0, Q0_max,Q4_max);
+  }
+  if(mode==MODE_A0 || mode==MODE_A1 || mode==MODE_B1){
+    int ia = (mode==MODE_A0 || mode==MODE_A1);
+    int dl = (mode==MODE_A1 || mode==MODE_B1);
+    double ck1 = (ck_nvar > 1) ? ck_level(1, n) : ck_level(0, n);
+    *ck1_out = ck1;
+    if(ck1 < cur_reqA_[ia][dl] - 1e-11){ *ck0_out = ck1; return thresh + 1.0; }
+    double ck0 = ck_level(0, n);
+    *ck0_out = ck0;
+    double lD = vb_ck_logD(ia, dl, ck1, ck0, Q0_max, Q4_max);
+    if(lD < cur_reqA_[ia][dl] - 1e-11) return thresh + 1.0;
+    return vb_whole_lb(ia, dl, lD, Q0_max, Q4_max);
+  }
   double ck0 = ck_level(0, n);
   double ck1 = (ck_nvar > 1) ? ck_level(1, n) : ck0;
   *ck0_out = ck0; *ck1_out = ck1;
-  if(mode==MODE_A0) return vb_whole_lb(1,0, vb_ck_logD(1,0,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  if(mode==MODE_A1) return vb_whole_lb(1,1, vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  if(mode==MODE_B0) return vb_whole_lb(0,0, vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  if(mode==MODE_B1) return vb_whole_lb(0,1, vb_ck_logD(0,1,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  double lbA = vb_whole_lb(1,1, vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  double lbB = vb_whole_lb(0,0, vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
+  double lDA = vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max);
+  double lDB = vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max);
+  if(lDA < cur_reqA_[1][1] - 1e-11 && lDB < cur_reqA_[0][0] - 1e-11) return thresh + 1.0;
+  double lbA = (lDA < cur_reqA_[1][1] - 1e-11) ? (thresh + 1.0) : vb_whole_lb(1,1, lDA, Q0_max,Q4_max);
+  double lbB = (lDB < cur_reqA_[0][0] - 1e-11) ? (thresh + 1.0) : vb_whole_lb(0,0, lDB, Q0_max,Q4_max);
   return fmin(lbA, lbB);
 }
 
 // Level-n whole-polynomial AM-GM lower bound: Toeplitz/Verblunsky + Energy-LP combined (exact v0.4 parity).
 static inline double vb_toep_mode_lb(int n, double Q0_max, double Q4_max, double ck0, double ck1){
-  if(mode==MODE_A0) return vb_whole_lb(1,0, fmin(vb_ck_logD(1,0,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,1,0,Q0_max,Q4_max)), Q0_max,Q4_max);
-  if(mode==MODE_A1) return vb_whole_lb(1,1, fmin(vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,1,1,Q0_max,Q4_max)), Q0_max,Q4_max);
-  if(mode==MODE_B0) return vb_whole_lb(0,0, fmin(vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), vb_toep_logD(n,0,0,Q0_max,Q4_max)), Q0_max,Q4_max);
-  if(mode==MODE_B1) return vb_whole_lb(0,1, fmin(vb_ck_logD(0,1,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,0,1,Q0_max,Q4_max)), Q0_max,Q4_max);
-  double lbA = vb_whole_lb(1,1, fmin(vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,1,1,Q0_max,Q4_max)), Q0_max,Q4_max);
-  double lbB = vb_whole_lb(0,0, fmin(vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), vb_toep_logD(n,0,0,Q0_max,Q4_max)), Q0_max,Q4_max);
+  double thresh = cur_F0 * (1.0 + 1e-6);
+  if(mode==MODE_B0){
+    double lD = fmin(vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), vb_toep_logD(n,0,0,Q0_max,Q4_max));
+    if(lD < cur_reqA_[0][0] - 1e-11) return thresh + 1.0;
+    return vb_whole_lb(0,0, lD, Q0_max,Q4_max);
+  }
+  if(mode==MODE_A0 || mode==MODE_A1 || mode==MODE_B1){
+    int ia = (mode==MODE_A0 || mode==MODE_A1);
+    int dl = (mode==MODE_A1 || mode==MODE_B1);
+    double lD = fmin(vb_ck_logD(ia,dl,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,ia,dl,Q0_max,Q4_max));
+    if(lD < cur_reqA_[ia][dl] - 1e-11) return thresh + 1.0;
+    return vb_whole_lb(ia,dl, lD, Q0_max,Q4_max);
+  }
+  double lDA = fmin(vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,1,1,Q0_max,Q4_max));
+  double lDB = fmin(vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), vb_toep_logD(n,0,0,Q0_max,Q4_max));
+  if(lDA < cur_reqA_[1][1] - 1e-11 && lDB < cur_reqA_[0][0] - 1e-11) return thresh + 1.0;
+  double lbA = (lDA < cur_reqA_[1][1] - 1e-11) ? (thresh + 1.0) : vb_whole_lb(1,1, lDA, Q0_max,Q4_max);
+  double lbB = (lDB < cur_reqA_[0][0] - 1e-11) ? (thresh + 1.0) : vb_whole_lb(0,0, lDB, Q0_max,Q4_max);
   return fmin(lbA, lbB);
 }
 
@@ -925,54 +959,90 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
       } \
     }while(0)
     { long double src_[64]; for(int a=0;a<nr;a++) src_[a]=sw[a]*gx[rows[a]]; TP_PROJECT(src_, rg); }
+    // Compute v-invariant lg_a, n2, d2, a2, and e1 tail inline on v == 0 (single pass for nv == 1),
+    // then reuse them on v > 0 (avoids redundant work in MODE_A1B0 without adding overhead for nv == 1).
+    long double lg_a[64], g_n2=0.0L, g_a2=0.0L, g_d2=0.0L, g_e1_tail=0.0L;
     for(int v=0;v<nv;v++){
       int vv = vars[v];
-      long double bb[64], rb[64], lb_a[64], lg_a[64];
+      long double bb[64], rb[64], lb_a[64];
       { long double src_[64];
         for(int a=0;a<nr;a++){ bb[a]=gb[rows[a]]+(long double)ck_offt_[vv][n+1+rows[a]]; src_[a]=sw[a]*bb[a]; }
         TP_PROJECT(src_, rb); }
       // lambda(X) = sw*(rb + X rg);  residual row value = bb + X gx + G.x
-      tp_coef_t c; long double a0=0,a1=0,a2=0;
-      c.n0=c.n1=c.n2=c.d0=c.d1=c.d2=c.d1a=0.0L;
-      for(int a=0;a<nr;a++){
-        long double lb_=sw[a]*rb[a], lg_=sw[a]*rg[a], gxa=gx[rows[a]];
-        lb_a[a]=lb_; lg_a[a]=lg_;
-        c.n0 += lb_*bb[a]; c.n1 += lb_*gxa + lg_*bb[a]; c.n2 += lg_*gxa;
-        a0 += fabsl(lb_*bb[a]); a1 += fabsl(lb_*gxa) + fabsl(lg_*bb[a]); a2 += fabsl(lg_*gxa);
-        c.d0 += rb[a]*rb[a]; c.d1 += rb[a]*rg[a]; c.d1a += fabsl(rb[a]*rg[a]); c.d2 += rg[a]*rg[a];
-      }
-      c.e0 = gam*a0; c.e1 = gam*a1; c.e2 = gam*a2;
-      for(int i=0;i<u;i++){
-        long double eb=0,eg=0,sb=0,sg=0;
+      tp_coef_t c; long double a0=0,a1=0;
+      c.n0=c.n1=c.d0=c.d1=c.d1a=0.0L;
+      if(v == 0){
+        long double a2=0.0L;
+        c.n2=c.d2=0.0L;
         for(int a=0;a<nr;a++){
-          long double gi=G[rows[a]][i], pb=lb_a[a]*gi, pg=lg_a[a]*gi;
-          eb+=pb; eg+=pg; sb+=fabsl(pb); sg+=fabsl(pg);
+          long double lb_=sw[a]*rb[a], lg_=sw[a]*rg[a], gxa=gx[rows[a]];
+          lb_a[a]=lb_; lg_a[a]=lg_;
+          c.n0 += lb_*bb[a]; c.n1 += lb_*gxa + lg_*bb[a]; c.n2 += lg_*gxa;
+          a0 += fabsl(lb_*bb[a]); a1 += fabsl(lb_*gxa) + fabsl(lg_*bb[a]); a2 += fabsl(lg_*gxa);
+          c.d0 += rb[a]*rb[a]; c.d1 += rb[a]*rg[a]; c.d1a += fabsl(rb[a]*rg[a]); c.d2 += rg[a]*rg[a];
         }
-        c.e0 += (fabsl(eb) + gam*sb)*tp_B_[n+1+i];
-        c.e1 += (fabsl(eg) + gam*sg)*tp_B_[n+1+i];
+        g_n2=c.n2; g_a2=a2; g_d2=c.d2;
+        c.e0 = gam*a0; c.e1 = gam*a1; c.e2 = gam*a2;
+        for(int i=0;i<u;i++){
+          long double eb=0,eg=0,sb=0,sg=0;
+          for(int a=0;a<nr;a++){
+            long double gi=G[rows[a]][i], pb=lb_a[a]*gi, pg=lg_a[a]*gi;
+            eb+=pb; eg+=pg; sb+=fabsl(pb); sg+=fabsl(pg);
+          }
+          long double e1i = (fabsl(eg) + gam*sg)*tp_B_[n+1+i];
+          g_e1_tail += e1i;
+          c.e0 += (fabsl(eb) + gam*sb)*tp_B_[n+1+i];
+          c.e1 += e1i;
+        }
+      } else {
+        c.n2=g_n2; c.d2=g_d2;
+        for(int a=0;a<nr;a++){
+          long double lb_=sw[a]*rb[a], lg_=lg_a[a], gxa=gx[rows[a]];
+          lb_a[a]=lb_;
+          c.n0 += lb_*bb[a]; c.n1 += lb_*gxa + lg_*bb[a];
+          a0 += fabsl(lb_*bb[a]); a1 += fabsl(lb_*gxa) + fabsl(lg_*bb[a]);
+          c.d0 += rb[a]*rb[a]; c.d1 += rb[a]*rg[a]; c.d1a += fabsl(rb[a]*rg[a]);
+        }
+        c.e0 = gam*a0; c.e1 = gam*a1 + g_e1_tail; c.e2 = gam*g_a2;
+        for(int i=0;i<u;i++){
+          long double eb=0,sb=0;
+          for(int a=0;a<nr;a++){
+            long double pb=lb_a[a]*G[rows[a]][i];
+            eb+=pb; sb+=fabsl(pb);
+          }
+          c.e0 += (fabsl(eb) + gam*sb)*tp_B_[n+1+i];
+        }
       }
       tp_cf_[n][q][v]=c;
       // PR #20 §1+§2: capture QR factor for integer-lattice sphere decoding (u <= lat_max_u)
       if(q == 0 && lat_on && u >= 2 && u <= lat_max_u && nq == u){
         lat_coef_t *lc = &lat_cf_[n][v];
         lc->ok = 1; lc->u = u; lc->m = tp_mem_[0]; lc->vv = vv;
+        if(v > 0){
+          const lat_coef_t *l0 = &lat_cf_[n][0];
+          memcpy(lc->R, l0->R, sizeof(lc->R));
+          memcpy(lc->y1, l0->y1, sizeof(lc->y1));
+          memcpy(lc->err, l0->err, sizeof(lc->err));
+        }
         for(int z=0;z<u;z++){
-          for(int i=0;i<u;i++) lc->R[z][i] = (i >= z) ? Rd[z][i] : 0.0;
-          long double s0=0.0L, s1=0.0L, ez=0.0L;
+          long double s0=0.0L;
           for(int a=0;a<nr;a++){
-            long double qza = (long double)Qd[z][a];
-            s0 += qza * sw[a] * bb[a];
-            s1 += qza * sw[a] * gx[rows[a]];
+            s0 += (long double)Qd[z][a] * sw[a] * bb[a];
           }
           lc->y0[z] = (double)s0;
-          lc->y1[z] = (double)s1;
-          for(int i=0;i<u;i++){
-            long double dot=0.0L;
-            for(int a=0;a<nr;a++) dot += (long double)Qd[z][a] * C[i][a];
-            double rzi = (i >= z) ? Rd[z][i] : 0.0;
-            ez += fabsl(dot - (long double)rzi) * tp_B_[n+1+i];
+          if(v == 0){
+            for(int i=0;i<u;i++) lc->R[z][i] = (i >= z) ? Rd[z][i] : 0.0;
+            long double s1=0.0L, ez=0.0L;
+            for(int a=0;a<nr;a++) s1 += (long double)Qd[z][a] * sw[a] * gx[rows[a]];
+            lc->y1[z] = (double)s1;
+            for(int i=0;i<u;i++){
+              long double dot=0.0L;
+              for(int a=0;a<nr;a++) dot += (long double)Qd[z][a] * C[i][a];
+              double rzi = (i >= z) ? Rd[z][i] : 0.0;
+              ez += fabsl(dot - (long double)rzi) * tp_B_[n+1+i];
+            }
+            lc->err[z] = (double)ez + 1e-7;
           }
-          lc->err[z] = (double)ez + 1e-7;
         }
         lat_ready_[n] = 1;
       }
@@ -1094,8 +1164,9 @@ static inline double tp_pen(int n, int q, int v, long double X){
 // Returns 1 if an integer completion survives (or budget hit), 0 if PROVED dead.
 typedef struct {
   const lat_coef_t *lc;
-  int n, u, m, vv, budget;
-  double y[TPU], bnd_no_tp, req, cn;
+  int n, u, m, vv, klim, budget, arrays_ready;
+  double y[TPU], bnd_no_tp, req, max_pen, cn, invL;
+  double a[64], abs_a[64], c[64], mag[64], B_lim[TPU];
   long double an_ld, cn_ld;
   long long x[TPU];
   int quad_killed;
@@ -1104,29 +1175,45 @@ typedef struct {
 static int lat_check_leaf(lat_ctx_t *ctx){
   int n = ctx->n, u = ctx->u, m = ctx->m, vv = ctx->vv;
   for(int i=0;i<u;i++){
-    if(fabs((double)ctx->x[i]) > (double)tp_B_[n+1+i] + 1.0) return 0;
+    if(fabs((double)ctx->x[i]) > ctx->B_lim[i]) return 0;
   }
   if(!lat_quad) return 1;
-  // Exact Newton power-sum recursion for c_k (k = n+1 .. 2t-1) in double with
-  // certified running magnitude error bound + early exit as soon as pen kills it.
-  double a[64], c[64], mag[64];
-  double invL = 1.0 / (double)L;
-  for(int j=1;j<n;j++) a[j] = (double)lat_a_[n][j];
-  a[n] = (double)ctx->an_ld;
-  for(int i=0;i<u;i++) a[n+1+i] = (double)ctx->x[i] * invL;
-  for(int j=t+1;j<2*t;j++) a[j] = a[2*t - j];
-  for(int k=1;k<n;k++){ c[k] = (double)vb_c_[k]; mag[k] = fabs(c[k]); }
-  c[n] = ctx->cn; mag[n] = fabs(c[n]);
+  // Lazy one-time population of invariant a[1..n], abs_a[1..n], c[1..n], mag[1..n]
+  // on the first surviving leaf (avoids setup work when lat_dfs visits 0 leaves).
+  double *a = ctx->a, *abs_a = ctx->abs_a, *c = ctx->c, *mag = ctx->mag;
+  double invL = ctx->invL;
+  if(!ctx->arrays_ready){
+    for(int j=1;j<n;j++){
+      double aj = (double)lat_a_[n][j], abj = fabs(aj);
+      a[j] = aj; abs_a[j] = abj;
+      if(2*t - j < 64){ a[2*t - j] = aj; abs_a[2*t - j] = abj; }
+    }
+    double an = (double)ctx->an_ld, abn = fabs(an);
+    a[n] = an; abs_a[n] = abn;
+    if(2*t - n < 64){ a[2*t - n] = an; abs_a[2*t - n] = abn; }
+    for(int k=1;k<n;k++){
+      double ck = (double)vb_c_[k];
+      c[k] = ck; mag[k] = fabs(ck);
+    }
+    c[n] = ctx->cn; mag[n] = fabs(ctx->cn);
+    ctx->arrays_ready = 1;
+  }
+  for(int i=0;i<u;i++){
+    int idx = n + 1 + i;
+    double ai = (double)ctx->x[i] * invL;
+    double abi = fabs(ai);
+    a[idx] = ai; abs_a[idx] = abi;
+    if(idx < t){ a[2*t - idx] = ai; abs_a[2*t - idx] = abi; }
+  }
   double pen = 0.0;
-  double max_pen = ctx->bnd_no_tp - ctx->req + 1e-5 * (1.0 + fabs(ctx->bnd_no_tp));
-  int klim = 2*t - 1;
-  if(klim > 63) klim = 63;
+  double max_pen = ctx->max_pen;
+  int klim = ctx->klim;
   for(int k=n+1;k<=klim;k++){
     double sk = -(double)k * a[k];
-    double mk = (double)k * fabs(a[k]);
+    double mk = (double)k * abs_a[k];
     for(int j=1;j<k;j++){
       sk -= a[j] * c[k-j];
-      mk += fabs(a[j]) * mag[k-j];
+      mk += abs_a[j] * mag[k-j];
     }
     c[k] = sk;
     mag[k] = mk;
@@ -1190,6 +1277,8 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
                             double tp_p[4][2], long double X, double cn, long double cn_ld){
   int dead = 1, any_quad = 0;
   long double an_ld = (lat_x0_[n] + X) / (long double)L;
+  int ctx_inited = 0;
+  lat_ctx_t ctx;
   for(int v=0; v<tp_nv; v++){
     const lat_coef_t *lc = &lat_cf_[n][v];
     if(!lc->ok){ dead = 0; break; }
@@ -1200,10 +1289,17 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     double S = bnd - tp_req[v] + 1e-5*(1.0 + fabs(bnd)) + 1e-4;
     if(S >= lat_slack){ dead = 0; break; }
     if(S < 0.0) continue;  // already dead
-    lat_ctx_t ctx;
+    if(!ctx_inited){
+      ctx.invL = 1.0 / (double)L;
+      ctx.klim = (2*t - 1 > 63) ? 63 : (2*t - 1);
+      ctx.arrays_ready = 0;
+      for(int i=0;i<lc->u;i++) ctx.B_lim[i] = (double)tp_B_[n+1+i] + 1.0;
+      ctx_inited = 1;
+    }
     ctx.lc = lc; ctx.n = n; ctx.u = lc->u; ctx.m = m; ctx.vv = vv;
     ctx.budget = lat_budget;
     ctx.bnd_no_tp = bnd_no_tp; ctx.req = tp_req[v];
+    ctx.max_pen = bnd_no_tp - tp_req[v] + 1e-5 * (1.0 + fabs(bnd_no_tp));
     ctx.cn = cn; ctx.an_ld = an_ld; ctx.cn_ld = cn_ld;
     ctx.quad_killed = 0;
     for(int z=0;z<lc->u;z++) ctx.y[z] = lc->y0[z] + lc->y1[z] * (double)X;
@@ -1596,10 +1692,15 @@ void rec(int k,double *g,double *roots){
   // v0.6.2 (#2): lift O(n) EW_n / AU_n / ph2 / ph4 base sums out of E-loop and tighten [Emin, Emax]
   __int128 ew_base = 0, au_base = 0;
   double En1_nd = 0.0, Ewn1_nd = 0.0, Ewn2_nd = 1.0, ph2_base = 0.0, ph4_base = 0.0;
+  double inv_L_binom = 0.0, inv_En1 = 0.0, inv_Ewn1 = 0.0, ewn_cap = 0.0;
   if(n >= 2 && Emax >= Emin){
+    inv_L_binom = 1.0 / ((double)L * binom_[t][n]);
     En1_nd = (double)E_[n-1] / L / binom_[t][n-1];
     Ewn1_nd = (double)EW_[n-1] / L / binom_[t][n-1];
     Ewn2_nd = (n==2) ? 1.0 : ((double)EW_[n-2] / L / binom_[t][n-2]);
+    inv_En1 = 1.0 / En1_nd;
+    inv_Ewn1 = 1.0 / Ewn1_nd;
+    ewn_cap = Ewn1_nd * Ewn1_nd / Ewn2_nd + 1e-12;
     for(int i=0;i<n;i++){
       __int128 tw = ibinom_[t-i][n-i] * ipow4_[n-i] * (__int128)E_[i];
       if(i&1) ew_base -= tw; else ew_base += tw;
@@ -1772,8 +1873,8 @@ void rec(int k,double *g,double *roots){
     // --- Pre-root-finding exact in-tree prunes (n >= 2) ---
     if(n>=2){
       // 1. y future-product bound on |Q(0)| = L*e_t(y) >= cur_q0_floor
-      double En = (double)E / L / binom_[t][n];
-      double Q0_max = (n<t) ? (L * En * pow_int(En / En1_nd, t - n)) : (double)E;
+      double En = (double)E * inv_L_binom;
+      double Q0_max = (n<t) ? (L * En * pow_int(En * inv_En1, t - n)) : (double)E;
       if(Q0_max < cur_q0_floor - 1e-12) continue;
 
       // 2. Exact __int128 w = 4 - y symmetric polynomial EW_n = L * e_n(w) (O(1) via lifted ew_base!)
@@ -1781,11 +1882,10 @@ void rec(int k,double *g,double *roots){
       if(ew_int < 1) continue;
       if(n==t && par_B0 && (ew_int & 1)) continue;
       EW_[n] = ew_int;
-      Ewn = (double)ew_int / L / binom_[t][n];
-      if(Ewn > Ewn1_nd * Ewn1_nd / Ewn2_nd + 1e-12) continue;
-      double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn / Ewn1_nd, t - n)) : ((double)ew_int);
+      Ewn = (double)ew_int * inv_L_binom;
+      if(Ewn > ewn_cap) continue;
+      double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn * inv_Ewn1, t - n)) : ((double)ew_int);
       if(Q4_max < cur_q4_floor - 1e-12) continue;
-      cur_logQ0 = log(Q0_max); cur_logQ4 = log(Q4_max);
 
       // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds (O(1) via au_base!)
       AU_[n] = au_base + (__int128)E; // exact L * a_n(u)
@@ -1815,12 +1915,19 @@ void rec(int k,double *g,double *roots){
       }
 
       // 3b. v0.4.1 conditional bounds: Energy-LP BEFORE Levinson (skips Levinson + 3x logl on pruned candidates!)
+      int have_logQ0 = 0, have_logQ4 = 0;
       if(vb_use){
         vb_set_moment(n, E, vb_azb, vb_sb);
         if(smode){
+          if(sm_vns >= 0){
+            if(sm_delta){ cur_logQ0 = log(Q0_max); have_logQ0 = 1; }
+            if(sm_isA)  { cur_logQ4 = log(Q4_max); have_logQ4 = 1; }
+          }
           if(smode_prune(n, Q0_max, Q4_max)){ sm_prunes++; continue; }
           if(vb_levinson(n)){ vb_infeasible++; continue; }
         } else {
+          if(mode==MODE_A1 || mode==MODE_B1 || mode==MODE_A1B0){ cur_logQ0 = log(Q0_max); have_logQ0 = 1; }
+          if(mode==MODE_A0 || mode==MODE_A1 || mode==MODE_A1B0){ cur_logQ4 = log(Q4_max); have_logQ4 = 1; }
           double ck0, ck1;
           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
@@ -1834,8 +1941,9 @@ void rec(int k,double *g,double *roots){
                 double pen = tp_has_p ? tp_p[q][v] : 0.0;
                 if(pen <= 0.0) continue;
                 int m = tp_mem_[q];
-                double lb = vb_whole_lb(ia, dl, ck_const_[vv][m] + ck_s_[vv][n][m] - pen, Q0_max, Q4_max);
-                if(lb > cur_F0*(1.0+1e-6)) vdead = 1;
+                double lD_pen = ck_const_[vv][m] + ck_s_[vv][n][m] - pen;
+                if(lD_pen < cur_reqA_[ia][dl] - 1e-11 ||
+                   vb_whole_lb(ia, dl, lD_pen, Q0_max, Q4_max) > cur_F0*(1.0+1e-6)) vdead = 1;
               }
               if(!vdead) dead = 0;
             }
@@ -1852,7 +1960,7 @@ void rec(int k,double *g,double *roots){
           if(astra_on && n >= astra_min_n && n < t){
             if(astra_mode_prune(n, Q0_max, Q4_max, ck0, ck1)){ astra_prunes++; continue; }
           }
-          hz_extend(n);
+          if(n <= t - 3) hz_extend(n); else hz_ok_[n] = 0;
         }
       } else { vb_ok_[n] = 0; tz_ok_[n] = 0; hz_ok_[n] = 0; }
 
@@ -1895,6 +2003,8 @@ void rec(int k,double *g,double *roots){
       double leaf_ld = 0.0; int leaf_ld_ok = 0;
       double leaf_ldx = 0.0; int leaf_cert = 0;   // certified bound of this leaf: 0 not asked, 1 in leaf_ldx, -1 none
       if(mode!=MODE_RAW && !smode){
+        if(!have_logQ0) cur_logQ0 = log(Q0_max);
+        if(!have_logQ4) cur_logQ4 = log(Q4_max);
         double log_disc_use = cur_log_disc_max;
         if(n == t){
           // Algebraic identity: disc(f) = t^t * prod_{i=0}^{t-2} |f(r_i)|, where f(r_i) = hv[i] + c (in double precision here)
@@ -1961,6 +2071,7 @@ void rec(int k,double *g,double *roots){
       for(int it=0;it<40 && hi-lo>1e-12;it++){
         double fm=0,fp=0;
         for(int ii=0;ii<=n;ii++){ fp=fp*x+fm; fm=fm*x+gnew[ii]; }
+        if(fm==0.0){ lo=hi=x; break; }
         if((fm>0)==(flo>0)){ lo=x; flo=fm; } else hi=x;
         double xn=(fp!=0)?x-fm/fp:(lo+hi)/2;
         if(xn<=lo||xn>=hi) xn=(lo+hi)/2;
@@ -2422,6 +2533,7 @@ int main(int argc,char**argv){
           for(int ia=0; ia<2; ia++) for(int dl=0; dl<2; dl++){
             int d = 2*t + dl + (ia ? 3 : 2);
             reqA[ia][dl] = -(double)(d + 2*t)*logL - 2.0*t*log(cur_F0*(1.0+1e-6)/(2.0*t));
+            cur_reqA_[ia][dl] = reqA[ia][dl];
           }
           // level-1 energy prune: Q0_max, Q4_max unknown -> use variant bounds without extra
           double ck0 = ck_level(0, 1);
@@ -2447,7 +2559,7 @@ int main(int argc,char**argv){
           if(ed_cut(1)) continue;
           if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
         }
-        hz_extend(1);
+        if(t >= 4) hz_extend(1);
       } else { vb_ok_[1] = 0; tz_ok_[1] = 0; }
     }
     double g[2]={(double)t,-S}; double roots[1]={S/t};
