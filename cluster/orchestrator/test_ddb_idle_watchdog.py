@@ -131,8 +131,8 @@ class AutoRaiseTests(unittest.TestCase):
         res = wd.check_and_lower(ddb=ddb, cw=busy, auto_raise=True, now=now)
         self.assertEqual((res['action'], res['reason']), ('skip', 'raise_settling'))
         self.assertEqual(ddb.updates, [])
-        # Raised 100 s ago: the lookback starts one minute after the raise, not 3 min back.
-        last_inc = now - datetime.timedelta(seconds=100)
+        # Raised 150 s ago: the lookback starts one minute after the raise, not 3 min back.
+        last_inc = now - datetime.timedelta(seconds=150)
         ddb = FakeDdb(rcu=100, wcu=100, last_inc=last_inc)
         res = wd.check_and_lower(ddb=ddb, cw=busy, auto_raise=True, now=now)
         self.assertEqual(res['action'], 'raised')
