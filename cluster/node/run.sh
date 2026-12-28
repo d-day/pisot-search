@@ -616,6 +616,16 @@ off_notice() {  # reason [headline] [priority] [tags]: the last notice before th
     data="$DATA" budget="${PISOT_BUDGET_USD:-}"
 }
 
+# Ends the cloud's billing before the poweroff, on clouds that go on billing a machine whose guest powered
+# itself off (Oracle). A no-op on the others and when PISOT_CLOUD_STOP=0. It prints one line, never fails and
+# never takes longer than 40 s, and the poweroff after it happens whatever it printed (cloud_stop.py).
+cloud_stop() {
+  [ "${PISOT_CLOUD_STOP:-1}" = 1 ] || return 0
+  local out; out="$(timeout 40 python3 "$SRC/cluster/node/cloud_stop.py" 2>&1 | tail -n 1)" || true
+  [ -n "$out" ] || out="cloud_stop: no answer"
+  log "$out"; echo "$(date -u +%FT%TZ) $out" >> "$DATA/cloud_stop.log" 2>/dev/null || true
+  return 0
+}
 # A poweroff on purpose leaves a marker beside the status file, s3://<bucket>/parked/<node>.json,
 # so the orchestrator's watchdog (cluster/orchestrator) does not start the node again; a
 # preemption leaves none. ops/start.sh removes it. Best effort: without S3 access, the
@@ -680,6 +690,7 @@ power_off_after_grace() {  # headline detail [priority] [tags]
   log "powering off ($1)"
   drop_test_overlay
   park_self "$1"
+  cloud_stop
   sleep 5; sudo poweroff
   return 0
 }
@@ -887,6 +898,7 @@ case "$rc" in
         log "budget cap reached ($(cat "$BUDGET_HIT")); progress is checkpointed; powering off"
         test_report; drop_test_overlay; final_status powering-off
         park_self "budget cap"
+        cloud_stop
         sleep 5; sudo poweroff; exit 75
       fi
       log "stopped on request; progress is checkpointed and resumes at next start"

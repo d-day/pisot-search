@@ -1217,6 +1217,145 @@ class PipelinedDispatch(unittest.TestCase):
         self.assertGreater(res['counters']['commits_pipelined'], 0)
         self.assertGreater(res['counters'].get('fanout_splits', 0), 0)
 
+    def test_slow_assembly_does_not_block_claiming_other_cells(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        k1, k2 = ('B', 12, 1, 2), ('B', 12, 1, 3)
+        c1 = pw.label(k1)
+        asm_started = threading.Event()
+        second_cell_ran = threading.Event()
+        real_try = DynamoPieceQueue.try_assemble
+
+        def slow_try(self_, cell_str, on_claim=None):
+            if cell_str == c1 and not asm_started.is_set():
+                asm_started.set()
+                # If assembly ran on the dispatch thread, k2 could never run to set this event.
+                second_cell_ran.wait(timeout=10.0)
+            return real_try(self_, cell_str, on_claim=on_claim)
+
+        class TwoCellPlan(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                if (case, t, delta, L) == k2:
+                    second_cell_ran.set()
+                return super().__call__(case, t, delta, L, spec, eff, trace_k)
+
+        t, clock = FakeTable(), Clock()
+        with mock.patch.object(DynamoPieceQueue, 'try_assemble', slow_try):
+            res = run_bounded(t, clock, TwoCellPlan(), self.tmp, s3q=FakeS3Q(), workers=1,
+                              pending=[k1, k2], results_name='bg_asm.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertTrue(asm_started.is_set(), 'expected try_assemble to start for k1')
+        self.assertTrue(second_cell_ran.is_set(),
+                        'k2 should have been claimed and run while k1 assembly was blocked')
+        got = {(r['case'], r['t'], r['delta'], r['L']) for r in rows(res['results'])}
+        self.assertEqual(got, {k1, k2})
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class ProofBindingAndIdentity(unittest.TestCase):
+    """Fable 5.2 findings #3, #4, #5: assembly tree check, row/done binding, identity env."""
+
+    def test_cell_identity_includes_enum_q_env_walk_engine_and_inline_lll_nodes(self):
+        env = {
+            'ENUM_Q_Z': '1',
+            'ENUM_Q_A': 'foo',
+            'ENUM_Q_EMPTY': '',
+            'PISOT_WALK_ENGINE': 'c',
+            'PISOT_INLINE_LLL_NODES': '500',
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            ident = pw._cell_identity(CELL_KEY, {}, 2, 4)
+        self.assertEqual(ident['enum_q_env'], {'ENUM_Q_A': 'foo', 'ENUM_Q_Z': '1'})
+        self.assertEqual(ident['walk_engine'], 'c')
+        self.assertEqual(ident['inline_lll_nodes'], '500')
+        clean_env = {k: '' for k in env}
+        with mock.patch.dict(os.environ, clean_env, clear=False):
+            os.environ.pop('PISOT_WALK_ENGINE', None)
+            os.environ.pop('PISOT_INLINE_LLL_NODES', None)
+            os.environ.pop('ENUM_Q_A', None)
+            os.environ.pop('ENUM_Q_Z', None)
+            ident_def = pw._cell_identity(CELL_KEY, {}, 2, 4)
+        self.assertEqual(ident_def['walk_engine'], 'default')
+        self.assertEqual(ident_def['inline_lll_nodes'], 'default')
+        self.assertNotIn('ENUM_Q_EMPTY', ident_def['enum_q_env'])
+
+    def test_result_binding_is_order_independent_and_recorded_in_row_and_done(self):
+        s1 = {'Q': 'a', 'lll_status': 'OK'}
+        s2 = {'Q': 'b', 'lll_status': 'EMPTY'}
+        r1 = {'Q_count': 2, 'survivors': [s1, s2]}
+        r2 = {'Q_count': 2, 'survivors': [s2, s1]}
+        b1 = pw.result_binding(r1, ident={'k': 1}, qcache_sha256='c' * 64)
+        b2 = pw.result_binding(r2, ident={'k': 1}, qcache_sha256='c' * 64)
+        self.assertEqual(b1, b2)
+        self.assertEqual(set(b1), {'result_sha256', 'identity_sha256', 'qcache_sha256'})
+
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        tmp = tempfile.mkdtemp()
+        b0 = ('B', 6, 0, 4)
+
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+
+        with mock.patch.object(pw, '_filter_chunk', fake_filter):
+            res = run(t, clock, Plan(), tmp, s3q=s3q, pending=[CELL_KEY, b0], workers=2)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        got_rows = {r['case']: r for r in rows(res['results'])}
+        a1_row, b0_row = got_rows['A'], got_rows['B']
+        a1_done = res['pq'].get_cell_done('A_6_d1_L4')
+        b0_done = res['pq'].get_cell_done('B_6_d0_L4')
+        for r, d in ((a1_row, a1_done), (b0_row, b0_done)):
+            self.assertEqual(r['coverage']['result_sha256'], d['result_sha256'])
+            self.assertEqual(r['coverage']['identity_sha256'], d['identity_sha256'])
+            self.assertEqual(r['coverage']['qcache_sha256'], d['qcache_sha256'])
+        self.assertEqual(b0_row['qcache_sha256'], a1_done['qcache_sha256'])
+
+    def test_verify_assembled_tree_rejects_bad_roots_and_children(self):
+        key = ('A', 12, 1, 4)
+        real_roots = pw._first_queue_for(key, 2)
+        ident = pw._cell_identity(key, {}, 2, 4)
+        roots_rec = {
+            'roots': [{'pid': ps.pid_of(s), 'spec': s} for s in real_roots],
+            'identity': ident,
+        }
+        self.assertIsNone(pw._verify_assembled_tree(key, 2, roots_rec, {}))
+        # Tampered roots -> rejected.
+        bad_roots = dict(roots_rec, roots=roots_rec['roots'][:-1])
+        self.assertIsNotNone(pw._verify_assembled_tree(key, 2, bad_roots, {}))
+        # Tampered split child -> rejected.
+        spec = [[60, 60], [1, 100], [1, None]]
+        ceil = q_search.ceiling(*key, trace_k=2)
+        kids = q_search._split_spec(spec, 12, 4, ceil, depth=4, bias_pct=ident['split_bias_pct'])
+        pid = ps.pid_of(spec)
+        good_out = {pid: {'kind': 'split', 'spec': spec, 'split_depth': 4,
+                          'children': [{'pid': ps.pid_of(c), 'spec': c} for c in kids]}}
+        self.assertIsNone(pw._verify_assembled_tree(key, 2, roots_rec, good_out))
+        bad_out = {pid: dict(good_out[pid], children=good_out[pid]['children'][:-1])}
+        self.assertIsNotNone(pw._verify_assembled_tree(key, 2, roots_rec, bad_out))
+
+    def test_assembly_refuses_tampered_split_children_and_writes_no_done(self):
+        t, clock, s3q = FakeTable(), Clock(), FakeS3Q()
+        tmp = tempfile.mkdtemp()
+        pid0 = ps.pid_of(ROOTS[0])
+        tampered = {'done': False}
+
+        def tamper_split(op, pk, sk):
+            if op == 'query' and sk == 'out/' and not tampered['done']:
+                for key, item in t.items.items():
+                    if key[1].startswith('out/'):
+                        rec = json.loads(bytes(item['b']['B']))
+                        if rec.get('kind') == 'split' and rec.get('children'):
+                            tampered['done'] = True
+                            rec['children'] = rec['children'][:-1]
+                            item['b'] = {'B': json.dumps(rec).encode()}
+                            break
+            return False
+
+        t.fail_when = tamper_split
+        res = run(t, clock, Plan({pid0: ['timeout']}), tmp, s3q=s3q, workers=1,
+                  results_name='bad_split.jsonl')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertEqual(rows(res['results']), [])
+        self.assertIsNone(res['pq'].get_cell_done(CELL))
+
 
 if __name__ == '__main__':
     unittest.main()

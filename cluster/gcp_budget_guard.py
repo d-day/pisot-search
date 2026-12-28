@@ -78,6 +78,18 @@ def calc_max_minutes(machine_type, budget_usd, override_hourly=0.0):
     return mins, rate
 
 
+def _cloud_stop():
+    """Before a poweroff: end the cloud's billing where the cloud needs a stop of its own (cloud_stop.py;
+    a no-op elsewhere and with PISOT_CLOUD_STOP=0). Never raises, never waits more than 40 s."""
+    if os.environ.get('PISOT_CLOUD_STOP', '1') != '1':
+        return
+    try:
+        subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'node', 'cloud_stop.py')],
+                       timeout=40, check=False)
+    except Exception as e:
+        print(f'cloud_stop failed: {e}', flush=True)
+
+
 def _ntfy(topic, notice):
     """Send a pisot_ntfy notice (wording lives there). An empty topic sends nothing."""
     pisot_ntfy.send_notice(notice, to=topic or '')
@@ -174,6 +186,7 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                 if not _worker_alive():
                     break
                 time.sleep(1)
+            _cloud_stop()
             subprocess.run(['sudo', 'poweroff'], check=False)
             return
 
@@ -191,6 +204,7 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                 idle_since = time.time()
             elif (time.time() - idle_since) >= idle_kill_min * 60:
                 _ntfy(ntfy_topic, pisot_ntfy.idle_backstop(idle_kill_min))
+                _cloud_stop()
                 subprocess.run(['sudo', 'poweroff'], check=False)
                 return
 

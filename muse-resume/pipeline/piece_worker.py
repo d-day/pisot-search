@@ -30,6 +30,7 @@ Aggressive splitting across cores AND across nodes:
 """
 import collections
 import concurrent.futures
+import contextlib
 import gzip
 import hashlib
 import json
@@ -170,13 +171,112 @@ def _cell_identity(key, caps, trace_k, split_depth):
     case, t, delta, L = key
     mode = q_search._enum_q_mode(case, delta)
     research = piece_mirror.research_list()
+    enum_q_env = {k: v for k, v in sorted(os.environ.items())
+                  if k.startswith('ENUM_Q_') and v != ''}
     return ps.make_identity(
         enum_q_version=q_search.ENUM_Q_VERSION,
         code_id=json.dumps([q_search.ENUM_Q_VERSION, trace_k, mode, ','.join(research)],
                            separators=(',', ':')),
         mode=mode, trace_k=trace_k, split_depth=split_depth,
         research=research, caps=caps,
+        init_e2_geo=bool(q_search.init_e2_geo_enabled()),
+        split_bias_pct=int(q_search.split_bias_pct()),
+        enum_q_env=enum_q_env,
+        walk_engine=os.environ.get('PISOT_WALK_ENGINE', '').strip() or 'default',
+        inline_lll_nodes=os.environ.get('PISOT_INLINE_LLL_NODES', '').strip() or 'default',
     )
+
+
+def result_binding(row, ident=None, qcache_sha256=None):
+    """Deterministic digests binding a cell's results row to done/cell.json."""
+    surv_canon = sorted(json.dumps(s, sort_keys=True) for s in (row.get('survivors') or []))
+    payload = {'Q_count': row['Q_count'], 'survivors': surv_canon}
+    out = {
+        'result_sha256': hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        ).hexdigest(),
+    }
+    if ident is not None:
+        out['identity_sha256'] = hashlib.sha256(
+            json.dumps(ident, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        ).hexdigest()
+    if qcache_sha256:
+        out['qcache_sha256'] = qcache_sha256
+    return out
+
+
+_GEO_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _with_init_e2_geo(init_e2_geo):
+    """Temporarily apply an explicit init_e2_geo bool to PISOT_INIT_E2_GEO."""
+    if init_e2_geo is None:
+        yield
+        return
+    with _GEO_LOCK:
+        old = os.environ.get('PISOT_INIT_E2_GEO')
+        os.environ['PISOT_INIT_E2_GEO'] = '1' if init_e2_geo else '0'
+        try:
+            yield
+        finally:
+            if old is None:
+                os.environ.pop('PISOT_INIT_E2_GEO', None)
+            else:
+                os.environ['PISOT_INIT_E2_GEO'] = old
+
+
+def _verify_assembled_tree(k, trace_k, roots, outs):
+    """Pure-Python check of roots.json and partial/split children during assembly.
+    Returns an error message string if invalid, else None."""
+    _ensure_cluster_path()
+    import piece_store as ps
+    ident = (roots or {}).get('identity') or {}
+    init_e2_geo = ident.get('init_e2_geo')
+    if init_e2_geo is not None and not isinstance(init_e2_geo, bool):
+        return f'identity init_e2_geo {init_e2_geo!r} is not a bool'
+    with _with_init_e2_geo(init_e2_geo):
+        want_roots = _first_queue_for(k, trace_k)
+    got_entries = (roots or {}).get('roots') or []
+    got_roots = [r.get('spec') for r in got_entries]
+    if got_roots != want_roots:
+        return (f'roots.json has {len(got_roots)} root(s) that differ from the '
+                f'{len(want_roots)} expected by _first_queue_for')
+    got_pids = [r.get('pid') for r in got_entries]
+    if got_pids != [ps.pid_of(s) for s in want_roots]:
+        return 'roots.json piece ids do not match their specs'
+    if ident.get('enum_q_version') != q_search.ENUM_Q_VERSION:
+        return None
+    split_bias_pct = ident.get('split_bias_pct')
+    if split_bias_pct is not None and (
+            not isinstance(split_bias_pct, int) or isinstance(split_bias_pct, bool)
+            or not 10 <= split_bias_pct <= 90):
+        return f'identity split_bias_pct {split_bias_pct!r} is not an int in 10..90'
+    case, t, delta, L = k
+    ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+    for pid in sorted(outs):
+        rec = outs[pid]
+        kind = rec.get('kind')
+        if kind not in ('partial', 'split'):
+            continue
+        depth = rec.get('split_depth')
+        if not isinstance(depth, int) or isinstance(depth, bool):
+            return f'piece {pid}: {kind} has no whole-number split_depth'
+        spec = rec['spec']
+        if kind == 'partial':
+            exp = q_search._continue_specs(spec, rec['cursor'], t, L, ceil, depth=depth)
+        else:
+            if q_search._spec_resume(spec):
+                return f'piece {pid}: resumed piece recorded as split'
+            exp = q_search._split_spec(q_search._spec_ranges(spec), t, L, ceil,
+                                       depth=depth, bias_pct=split_bias_pct)
+            if exp is None:
+                return f'piece {pid}: recorded as split, but spec cannot be split'
+        have = [c['spec'] for c in (rec.get('children') or [])]
+        if have != exp:
+            return (f'piece {pid}: its {len(have)} recorded {kind} children differ from '
+                    f'the {len(exp)} expected')
+    return None
 
 
 def _first_queue_for(key, trace_k):
@@ -826,6 +926,13 @@ def run_piece_queue(
             'qcache_hit': bool(row.get('qcache_hit')),
             'assembled_by': pq.owner, 'ts': time.time(),
         }
+        cov_row = row.get('coverage') if isinstance(row.get('coverage'), dict) else {}
+        qcache_sha = (hashlib.sha256(qcache_blob).hexdigest() if qcache_blob is not None
+                      else row.get('qcache_sha256') or cov_row.get('qcache_sha256'))
+        binding = result_binding(row, qcache_sha256=qcache_sha)
+        if cov_row.get('identity_sha256'):
+            binding['identity_sha256'] = cov_row['identity_sha256']
+        summary.update(binding)
         if cov is not None:
             summary.update(leaves=len(cov.leaves), splits=len(cov.splits))
         if s3q is not None:
@@ -833,7 +940,7 @@ def run_piece_queue(
                 if not s3q.put_blob(_qcache_blob_name(t, L, trace_k), qcache_blob,
                                     content_type='application/gzip'):
                     raise RuntimeError('the qcache could not be uploaded to S3')
-                summary['qcache_sha256'] = hashlib.sha256(qcache_blob).hexdigest()
+                summary['qcache_sha256'] = qcache_sha
                 summary['qcache_lines'] = row['Q_count']
             s3q.mark_done(cell_str, row)
         if not pq.renew(asm_lease):
@@ -900,6 +1007,7 @@ def run_piece_queue(
                 pq.release(asm_lease)
                 return False
             surv, stats, elapsed = res
+            qcache_sha = hashlib.sha256(qblob).hexdigest()
             row = {
                 'case': case, 't': t, 'delta': delta, 'L': L,
                 'd': q_search.degree_d(case, t, delta),
@@ -908,8 +1016,11 @@ def run_piece_queue(
                 'stderr': 'qcache_hit (piece-queue parallel)',
                 'elapsed': round(elapsed, 3), 'stats': stats,
                 'resumed_from': 0, 'qcache_hit': True,
+                'qcache_sha256': qcache_sha,
                 'split': {'subtasks_done': 1, 'splits': 0, 'timeouts': 0, 'nodes_total': 0},
             }
+            row['coverage'] = result_binding(row, ident=_ensure_identity(k),
+                                             qcache_sha256=qcache_sha)
             _record_finished_cell(k, row, asm_lease)
             local_actions['qcache'] += 1
             return True
@@ -941,10 +1052,191 @@ def run_piece_queue(
             log(f'ERROR: piece queue: {cell_str} cannot be assembled: {why}', flush=True)
             _note('task_blocked', cell=cell_str, reason=str(why)[:500])
 
+    def _run_assemble_bg(cell_str, k):
+        """Run the slow listing and data-fetch parts of cell assembly off the
+        dispatch thread.  Returns a verdict tuple for _reap_assemblies() to
+        apply on the main thread so state dicts stay single-threaded."""
+        taken = []
+
+        def _hand_on(lease, taken=taken):
+            taken.append(lease)
+            keeper.add(lease)       # renewed from the keeper thread while the pieces are listed
+        t_a = time.time()
+        try:
+            status, info = pq.try_assemble(cell_str, on_claim=_hand_on)
+        except (DynamoPermanent, ResultStoreError) as exc:
+            for lease in taken:
+                keeper.drop(lease)
+            return ('fatal', cell_str, exc, None)
+        except S3Transient as exc:
+            for lease in taken:
+                keeper.drop(lease)
+            return ('soft_fail', cell_str, exc, None)
+        except BaseException as exc:
+            for lease in taken:
+                keeper.drop(lease)
+            return ('fatal', cell_str, exc, None)
+        try_sec = time.time() - t_a
+        if status != 'ready':
+            for lease in taken:
+                keeper.drop(lease)
+            if status == 'already_done':
+                return ('already_done', cell_str, k, try_sec)
+            if status == 'repaired':
+                return ('repaired', cell_str, info['repaired'], try_sec)
+            if status == 'invalid':
+                return ('invalid', cell_str, '; '.join(info.problems()), try_sec)
+            held = isinstance(info, dict) and info.get('why') not in (None, 'incomplete', 'no_roots')
+            return ('not_ready', cell_str, held, try_sec)
+        asm_lease, roots, outs, cov = info['lease'], info['roots'], info['outs'], info['cov']
+        why_tree = _verify_assembled_tree(k, trace_k, roots, outs)
+        if why_tree is not None:
+            _release_quietly(asm_lease)
+            return ('hard_fail', cell_str, why_tree, try_sec)
+        t_b = time.time()
+        try:
+            data = pq.assemble_data(cell_str, cov, outs, keep=_asm_keeper(asm_lease))
+            data_sec = time.time() - t_b
+            case, t, delta, L = k
+            q_lines = data['q_lines']
+            surv = data['survivors']
+            qcache_gz = None
+            qcache_sha = None
+            if (case, delta) == ('A', 1):
+                qtext = ('\n'.join(q_lines) + ('\n' if q_lines else '')).encode('utf-8')
+                qcache_gz = gzip.compress(qtext, mtime=0)
+                qcache_sha = hashlib.sha256(qcache_gz).hexdigest()
+                ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
+                q_search._atomic_write(
+                    q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k),
+                    qtext.decode('utf-8'),
+                )
+            row = {
+                'case': case, 't': t, 'delta': delta, 'L': L,
+                'd': q_search.degree_d(case, t, delta),
+                'ceiling': float(q_search.ceiling(case, t, delta, L, trace_k=trace_k)),
+                'Q_count': len(q_lines), 'survivors': surv,
+                'stderr': (f'piece_queue leaves={data["leaves"]} splits={data["splits"]} '
+                           f'nodes_total={data["nodes_total"]}'),
+                'elapsed': 0.0,       # not tracked per piece in this version
+                'stats': {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0},
+                'resumed_from': 0, 'qcache_hit': False,
+                'split': {'subtasks_done': data['leaves'], 'splits': data['splits'],
+                          'timeouts': 0, 'nodes_total': data['nodes_total']},
+                'coverage': {'roots_sha256': roots['roots_sha256'],
+                             'leaves': data['leaves'], 'splits': data['splits'],
+                             'nodes_total': data['nodes_total']},
+            }
+            row['coverage'].update(
+                result_binding(row, ident=roots.get('identity'), qcache_sha256=qcache_sha))
+            return ('ready', cell_str, k, row, asm_lease, qcache_gz, cov, data, try_sec, data_sec)
+        except (DynamoPermanent, ResultStoreError) as exc:
+            _release_quietly(asm_lease)
+            return ('fatal', cell_str, exc, None)
+        except (AssemblyError, ValueError, KeyError) as exc:
+            _release_quietly(asm_lease)
+            return ('hard_fail', cell_str, repr(exc), try_sec)
+        except Exception as exc:
+            return ('data_soft_fail', cell_str, exc, asm_lease, try_sec)
+
+    def _apply_assemble_result(res):
+        tag = res[0]
+        cell_str = res[1]
+        if tag == 'fatal':
+            raise res[2]
+        if tag == 'soft_fail':
+            exc = res[2]
+            _soft_fail(cell_str, exc)
+            _assembly_failed(cell_str, repr(exc), hard=False)
+            return
+        if tag == 'already_done':
+            k, try_sec = res[2], res[3]
+            dsec['assembly_try'] += try_sec
+            dcnt['assembly_try'] += 1
+            done.add(k)
+            assembled_done.add(cell_str)
+            return
+        if tag == 'repaired':
+            repaired, try_sec = res[2], res[3]
+            dsec['assembly_try'] += try_sec
+            dcnt['assembly_try'] += 1
+            asm_soft.pop(cell_str, None)
+            log(f'piece queue: repaired {repaired} unpublished child(ren) in {cell_str}',
+                flush=True)
+            return
+        if tag == 'invalid':
+            why, try_sec = res[2], res[3]
+            dsec['assembly_try'] += try_sec
+            dcnt['assembly_try'] += 1
+            _assembly_failed(cell_str, why, hard=True)
+            return
+        if tag == 'not_ready':
+            held, try_sec = res[2], res[3]
+            dsec['assembly_try'] += try_sec
+            dcnt['assembly_try'] += 1
+            if not held:
+                asm_soft.pop(cell_str, None)
+            asm_next_at[cell_str] = mono() + 5.0 * (0.75 + 0.5 * rng.random())
+            return
+        if tag == 'hard_fail':
+            why, try_sec = res[2], res[3]
+            dsec['assembly_try'] += try_sec
+            dcnt['assembly_try'] += 1
+            asm_soft.pop(cell_str, None)
+            _assembly_failed(cell_str, why, hard=True)
+            return
+        if tag == 'data_soft_fail':
+            exc, asm_lease, try_sec = res[2], res[3], res[4]
+            dsec['assembly_try'] += try_sec
+            dcnt['assembly_try'] += 1
+            if cell_str not in pending_finish or isinstance(exc, LeaseLost):
+                pending_finish.pop(cell_str, None)
+                _release_quietly(asm_lease)
+            _soft_fail(cell_str, exc)
+            _assembly_failed(cell_str, repr(exc), hard=False)
+            return
+        if tag == 'ready':
+            _, _, k, row, asm_lease, qcache_gz, cov, data, try_sec, data_sec = res
+            dsec['assembly_try'] += try_sec
+            dcnt['assembly_try'] += 1
+            dsec['assembly_data'] += data_sec
+            dcnt['assembly_data'] += 1
+            t_c = time.time()
+            try:
+                _record_finished_cell(k, row, asm_lease, qcache_blob=qcache_gz, cov=cov)
+            except (DynamoPermanent, ResultStoreError):
+                raise
+            except Exception as exc:
+                if cell_str not in pending_finish or isinstance(exc, LeaseLost):
+                    pending_finish.pop(cell_str, None)
+                    _release_quietly(asm_lease)
+                _soft_fail(cell_str, exc)
+                _assembly_failed(cell_str, repr(exc), hard=False)
+                return
+            finally:
+                dsec['assembly_finish'] += time.time() - t_c
+                dcnt['assembly_finish'] += 1
+            _note('cell_assembled', cell=cell_str, leaves=data['leaves'],
+                  splits=data['splits'], try_sec=round(try_sec, 4),
+                  data_sec=round(data_sec, 4), finish_sec=round(time.time() - t_c, 4))
+
+    def _reap_assemblies(wait_any=False):
+        if not in_flight_asm:
+            return
+        if wait_any and not any(f.done() for f in in_flight_asm.values()):
+            concurrent.futures.wait(
+                in_flight_asm.values(), timeout=0.5,
+                return_when=concurrent.futures.FIRST_COMPLETED)
+        for cell_str in [c for c, f in list(in_flight_asm.items()) if f.done()]:
+            fut = in_flight_asm.pop(cell_str)
+            _apply_assemble_result(fut.result())
+
     def _try_assemble_cells(cells_to_check):
         for cell_str in cells_to_check:
             k = key_by_cell.get(cell_str)
             if k is None or cell_str in assembled_done or cell_str in blocked:
+                continue
+            if cell_str in in_flight_asm:
                 continue
             if asm_next_at.get(cell_str, 0.0) > mono():
                 continue
@@ -963,111 +1255,7 @@ def run_piece_queue(
                     _soft_fail(cell_str, exc)
                     _assembly_failed(cell_str, repr(exc), hard=False)
                 continue
-            taken = []
-
-            def _hand_on(lease, taken=taken):
-                taken.append(lease)
-                keeper.add(lease)       # renewed from the keeper thread while the pieces are listed
-            t_a = time.time()
-            try:
-                status, info = _timed('assembly_try', pq.try_assemble, cell_str, on_claim=_hand_on)
-            except DynamoPermanent:
-                raise
-            except S3Transient as exc:
-                for lease in taken:
-                    keeper.drop(lease)
-                _soft_fail(cell_str, exc)
-                _assembly_failed(cell_str, repr(exc), hard=False)
-                continue
-            except BaseException:
-                for lease in taken:
-                    keeper.drop(lease)
-                raise
-            if status != 'ready':
-                for lease in taken:
-                    keeper.drop(lease)
-            if status == 'already_done':
-                done.add(k)
-                assembled_done.add(cell_str)
-                continue
-            if status == 'repaired':
-                asm_soft.pop(cell_str, None)
-                log(f'piece queue: repaired {info["repaired"]} unpublished child(ren) in {cell_str}',
-                    flush=True)
-                continue
-            if status == 'invalid':
-                _assembly_failed(cell_str, '; '.join(info.problems()), hard=True)
-                continue
-            if status != 'ready':
-                # Pieces still open: the finish is not what is failing.  Another node merely holding
-                # the assembly lease says nothing about it, so that does not stop the clock.
-                held = isinstance(info, dict) and info.get('why') not in (None, 'incomplete', 'no_roots')
-                if not held:
-                    asm_soft.pop(cell_str, None)
-                asm_next_at[cell_str] = mono() + 5.0 * (0.75 + 0.5 * rng.random())
-                continue
-            asm_lease, roots, outs, cov = info['lease'], info['roots'], info['outs'], info['cov']
-            try_sec = time.time() - t_a
-            t_b = time.time()
-            try:
-                data = _timed('assembly_data', pq.assemble_data, cell_str, cov, outs,
-                              keep=_asm_keeper(asm_lease))
-                data_sec = time.time() - t_b
-                case, t, delta, L = k
-                q_lines = data['q_lines']
-                surv = data['survivors']
-                row = {
-                    'case': case, 't': t, 'delta': delta, 'L': L,
-                    'd': q_search.degree_d(case, t, delta),
-                    'ceiling': float(q_search.ceiling(case, t, delta, L, trace_k=trace_k)),
-                    'Q_count': len(q_lines), 'survivors': surv,
-                    'stderr': (f'piece_queue leaves={data["leaves"]} splits={data["splits"]} '
-                               f'nodes_total={data["nodes_total"]}'),
-                    'elapsed': 0.0,       # not tracked per piece in this version
-                    'stats': {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0},
-                    'resumed_from': 0, 'qcache_hit': False,
-                    'split': {'subtasks_done': data['leaves'], 'splits': data['splits'],
-                              'timeouts': 0, 'nodes_total': data['nodes_total']},
-                    'coverage': {'roots_sha256': roots['roots_sha256'],
-                                 'leaves': data['leaves'], 'splits': data['splits'],
-                                 'nodes_total': data['nodes_total']},
-                }
-                qcache_gz = None
-                if (case, delta) == ('A', 1):
-                    qtext = ('\n'.join(q_lines) + ('\n' if q_lines else '')).encode('utf-8')
-                    qcache_gz = gzip.compress(qtext, mtime=0)
-                    # Also populate local qcache for convenience.
-                    ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
-                    q_search._atomic_write(
-                        q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k),
-                        qtext.decode('utf-8'),
-                    )
-                t_c = time.time()
-                try:
-                    _record_finished_cell(k, row, asm_lease, qcache_blob=qcache_gz, cov=cov)
-                finally:
-                    dsec['assembly_finish'] += time.time() - t_c
-                    dcnt['assembly_finish'] += 1
-                _note('cell_assembled', cell=cell_str, leaves=data['leaves'],
-                      splits=data['splits'], try_sec=round(try_sec, 4),
-                      data_sec=round(data_sec, 4), finish_sec=round(time.time() - t_c, 4))
-            except DynamoPermanent:
-                raise
-            except ResultStoreError:
-                raise
-            except (AssemblyError, ValueError, KeyError) as exc:
-                # A check failed or the data is malformed: never retried as if it were bad luck.
-                _release_quietly(asm_lease)
-                asm_soft.pop(cell_str, None)
-                _assembly_failed(cell_str, repr(exc), hard=True)
-            except Exception as exc:
-                # The table, S3 or the S3 queue (its errors are RuntimeError) had a bad moment.
-                # With the row already written the lease is kept (see pending_finish).
-                if cell_str not in pending_finish or isinstance(exc, LeaseLost):
-                    pending_finish.pop(cell_str, None)
-                    _release_quietly(asm_lease)
-                _soft_fail(cell_str, exc)
-                _assembly_failed(cell_str, repr(exc), hard=False)
+            in_flight_asm[cell_str] = asm_ex.submit(_run_assemble_bg, cell_str, k)
 
     def _release_quietly(lease):
         keeper.drop(lease)
@@ -1271,6 +1459,8 @@ def run_piece_queue(
     filter_stop = multiprocessing.Event()
     in_flight = {}          # Future -> (key, PieceLease, eff_timeout, submit_ts)
     in_flight_commits = {}  # Future -> meta dict for pipelined commits (Flowline 4/4)
+    in_flight_asm = {}      # cell_str -> Future for background cell assembly
+    asm_ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     io_workers = max(1, int(cfg.get('io_workers', 1)))
     commit_ex = (concurrent.futures.ThreadPoolExecutor(max_workers=io_workers)
                  if io_workers > 1 else None)
@@ -1365,7 +1555,7 @@ def run_piece_queue(
                       **_attempt_timing(meta['res'], meta['t_collect'], entry, entry['kwargs']))
 
     def _cells_ready(cells):
-        busy_cells = {m['lease'].cell for m in in_flight_commits.values()}
+        busy_cells = {m['lease'].cell for m in in_flight_commits.values()} | set(in_flight_asm)
         return [c for c in cells if c not in busy_cells]
 
     if executor_factory is None:
@@ -1415,11 +1605,14 @@ def run_piece_queue(
                         if reconcile_left and not stop_requested:
                             _try_assemble_cells(list(reconcile_left))
                     _reap_commits()
+                    _reap_assemblies()
                     if not remaining and not in_flight and not in_flight_commits \
-                            and not to_commit and not reconcile_left and reconcile_checked:
+                            and not in_flight_asm and not to_commit and not reconcile_left \
+                            and reconcile_checked:
                         break
                     if max_subtasks and subtasks_run >= max_subtasks \
-                            and not in_flight and not in_flight_commits and not to_commit:
+                            and not in_flight and not in_flight_commits and not in_flight_asm \
+                            and not to_commit:
                         break
 
                     # Stop signal handling
@@ -1527,6 +1720,9 @@ def run_piece_queue(
                     if not in_flight:
                         if in_flight_commits:
                             _reap_commits(wait_any=True)
+                            continue
+                        if in_flight_asm:
+                            _reap_assemblies(wait_any=True)
                             continue
                         if stop_requested:
                             _reap_commits(wait_all=True)
@@ -1718,6 +1914,7 @@ def run_piece_queue(
     finally:
         if commit_ex is not None:
             commit_ex.shutdown(wait=True)
+        asm_ex.shutdown(wait=not stop_requested, cancel_futures=stop_requested)
         keeper.stop()
         # Release any remaining leases on exit and restore PISOT_SPLIT_DEPTH.
         for lease in keeper.held():
