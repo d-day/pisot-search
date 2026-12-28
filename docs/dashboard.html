@@ -251,6 +251,22 @@
   }
   .orch-nodes-note{padding:4px 0;overflow-wrap:anywhere}
   @media (max-width:480px){.orch-node-row .orch-name{min-width:0}}
+  @media (max-width:640px){
+    .orch-rows{display:grid;column-gap:6px;
+      grid-template-columns:max-content max-content max-content minmax(0,1fr)}
+    .orch-node-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center}
+    .orch-node-row .orch-facts{display:contents}
+    .orch-node-row .svc-tag,
+    .orch-node-row .orch-facts > :nth-child(2),
+    .orch-node-row .orch-spent,
+    .orch-node-row .orch-frozen{display:none}
+    .orch-node-row .orch-name{min-width:0}
+    .orch-node-row .orch-state{font-size:0;display:inline-flex;align-items:center}
+    .orch-node-row .orch-facts > :nth-child(1){white-space:nowrap}
+    .orch-node-row .orch-facts > :nth-child(3){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+    .orch-node-row .orch-facts > :nth-child(1):empty,
+    .orch-node-row .orch-facts > :nth-child(3):empty{display:block}
+  }
   .svc-card.offline { opacity: 0.55; }
   .sim-banner { display: none; }
   .sim-on .sim-banner { display: block; }
