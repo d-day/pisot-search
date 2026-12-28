@@ -107,7 +107,7 @@ def check_row(r):
             bad('FOUND without a solution')
         elif status == 'EMPTY' and solutions:
             bad('EMPTY with a solution')
-        if s.get('status') not in (None, status):
+        if 'status' in s and s['status'] != status:
             bad(f'has the recheck field status {s["status"]!r} beside lll_status {status!r}')
         for msg in evidence.walk_problems(s):
             bad(msg)

@@ -9,7 +9,8 @@ One rule for every program that merges, reloads or counts answers, whatever orde
 
 A record is a survivor of a ledger row (lll_status, lll_method) or a recheck record (status, method). The
 reader knows which and says so (recheck=True): the fields present do not decide it. A record with an answer
-in the other kind's field too counts as the stronger of the two, and as EMPTY only if both say so.
+in the other kind's field too counts as the stronger of the two, and as EMPTY only if both say so: a field
+that is there without a value (null) does not say so.
 """
 import functools
 import json
@@ -35,12 +36,12 @@ def held(rec):
 
 def decision(rec, recheck=False):
     """FOUND, UNRESOLVED, EMPTY or OPEN for one record."""
-    status, other = _status(rec, recheck)[0], _status(rec, not recheck)[0]
+    status, other = _status(rec, recheck)[0], rec.get('lll_status' if recheck else 'status', EMPTY)
     if FOUND in (status, other) or rec.get('pisot_solutions'):
         return FOUND
     if held(rec):
         return UNRESOLVED
-    return EMPTY if status == EMPTY and other in (None, EMPTY) else OPEN
+    return EMPTY if status == EMPTY and other == EMPTY else OPEN
 
 
 def combine(decisions):
