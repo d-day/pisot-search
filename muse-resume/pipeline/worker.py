@@ -23,6 +23,7 @@ import q_search
 import piece_mirror
 import piece_worker
 import walk_selection
+import fault_hooks
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
@@ -867,6 +868,26 @@ def main():
         done.update(remote_done(s3q))
         init_phases['remote_done_sec'] = round(time.perf_counter() - _tp, 4)
         init_phases['s3_init_calls'] = _S3_STATS.n - _c0
+    # Test-only faults (fault_hooks.py): run.sh gives them to test runs only. A bad value ends the worker
+    # at once, because a test that asked for a fault and did not get one would look like a pass.
+    try:
+        fault_crash_sec = fault_hooks.crash_after_sec()
+        fault_cell = fault_hooks.fail_cell()
+    except fault_hooks.BadFault as exc:
+        print(f'FATAL: {exc}', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    if (fault_crash_sec is not None or fault_cell is not None) and not args.test_run:
+        print('FATAL: PISOT_CRASH_AFTER_SEC and PISOT_FAIL_CELL are for test runs only', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    if fault_cell is not None and piece_worker.requested():
+        print('FATAL: PISOT_FAIL_CELL does nothing with the piece queue; use it on a plain search job', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    fault_thread = None
+    if fault_crash_sec is not None:
+        fault_thread = fault_hooks.start_crash_timer(
+            fault_crash_sec, fault_hooks.marker_path(os.path.dirname(os.path.abspath(results_path))))
+    if fault_cell is not None:
+        print(f'fault hook: every sub-task of cell {fault_cell} will fail (PISOT_FAIL_CELL)', flush=True)
     _t_plan_start = time.perf_counter()
     # Portable checkpoints: the lease holder uploads its split state, and a new
     # claimant resumes from the furthest copy instead of starting over.
@@ -941,6 +962,10 @@ def main():
                              '(see the lines above).')
         print('only_cells=' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in universe)
               + ': every other cell is left pending for other nodes', flush=True)
+    if fault_cell is not None and fault_cell not in universe:
+        print(f'FATAL: PISOT_FAIL_CELL={fault_cell} is not a cell this worker will search (outside the t range, '
+              'not a cell of this search, in another shard or capped); the fault could not happen', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
     order_name = os.environ.get('PISOT_CLAIM_ORDER', '').strip()
     if order_name and order_name != 'list':
         pending[:] = claim_order_for(pending, order_name, args.interleave_t)
@@ -1761,6 +1786,7 @@ def main():
                         in_flight_specs.pop(key, None)
                     continue
                 try:
+                    fault_hooks.maybe_fail(key, fault_cell)
                     res = fut.result()
                 except Exception as e:
                     task_errors[key] = task_errors.get(key, 0) + 1
@@ -2005,6 +2031,15 @@ def main():
         shadow.close()
         _release_leases()
         raise SystemExit(EXIT_QUARANTINED)
+    never = fault_hooks.unfired(fault_cell, fault_thread)
+    if never:
+        for line in never:
+            print(line, flush=True)
+        shadow.emit('run_end', reason='fault_not_fired', subtasks_run=subtasks_run, tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _release_leases()
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,

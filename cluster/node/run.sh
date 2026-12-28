@@ -63,7 +63,7 @@ JOBS="${PISOT_JOBS:-}"; [ "${PISOT_HOLD:-0}" = 1 ] && JOBS=""
 MODE="${PISOT_MODE:-proof}"
 [ -n "$JOBS" ] && MODE=proof
 # Set only below, for a speculative run; never inherited from node.env.
-unset PISOT_TEST_DIR PISOT_TEST_RUN_ID PISOT_TEST_SEARCHER_LABEL PISOT_TEST_VERIFIER_LABEL PISOT_TEST_GIT_SHA
+unset PISOT_TEST_DIR PISOT_TEST_RUN_ID PISOT_TEST_SEARCHER_LABEL PISOT_TEST_VERIFIER_LABEL PISOT_TEST_GIT_SHA PISOT_CRASH_AFTER_SEC PISOT_FAIL_CELL
 [ -z "${PISOT_WALK_ENGINE:-}" ] || log "PISOT_WALK_ENGINE=$PISOT_WALK_ENGINE was inherited and is dropped; only PISOT_TEST_WALK sets it, in a test run"
 unset PISOT_WALK_ENGINE
 WORKER=worker.py
@@ -258,6 +258,25 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_SHARE_LONG_SEC:-}" ]; then
     log "bad PISOT_TEST_SHARE_LONG_SEC=$PISOT_TEST_SHARE_LONG_SEC (expected 0 to 600 seconds)"; exit 2
   fi
   export PISOT_SHARE_LONG_SEC="$PISOT_TEST_SHARE_LONG_SEC"
+fi
+# Faults for a test run (muse-resume/pipeline/fault_hooks.py): crash the worker once after N seconds, and make one
+# cell fail. Test runs only: the worker refuses them outside a test run, and the unset above clears a stray copy
+# in a node's own settings. worker.py prints a "fault hook:" line for each, so a run shows they were on.
+if [ "$MODE" = speculative ]; then
+  if [ -n "${PISOT_TEST_CRASH_AFTER_SEC:-}" ]; then
+    case "$PISOT_TEST_CRASH_AFTER_SEC" in
+      ''|*[!0-9]*|0*) log "bad PISOT_TEST_CRASH_AFTER_SEC=$PISOT_TEST_CRASH_AFTER_SEC (expected 1 to 3600 seconds)"; exit 2 ;;
+    esac
+    if [ "$PISOT_TEST_CRASH_AFTER_SEC" -gt 3600 ]; then
+      log "bad PISOT_TEST_CRASH_AFTER_SEC=$PISOT_TEST_CRASH_AFTER_SEC (expected 1 to 3600 seconds)"; exit 2
+    fi
+    export PISOT_CRASH_AFTER_SEC="$PISOT_TEST_CRASH_AFTER_SEC"
+  fi
+  if [ -n "${PISOT_TEST_FAIL_CELL:-}" ]; then
+    printf '%s' "$PISOT_TEST_FAIL_CELL" | grep -Eq '^[AB][1-9][0-9]?\.[01]\.[1-9][0-9]?$' ||
+      { log "bad PISOT_TEST_FAIL_CELL=$PISOT_TEST_FAIL_CELL (expected one cell such as B12.1.4)"; exit 2; }
+    export PISOT_FAIL_CELL="$PISOT_TEST_FAIL_CELL"
+  fi
 fi
 # Flowline 1/4: in-memory fan-out (0..16) and low-water trigger (0..128) for the plain worker.
 # Test runs only; proof work never reads them.
