@@ -265,6 +265,20 @@ The checker bounds the right side from above:
 - the linear term: maximised coordinate by coordinate over a rational box that contains the
   pattern (intervals between cut points; for $v_m$ the cap from (5)).
 
+**Mirror images (added with the table check `Table::refl`).** Some auxiliary polynomials are mirror images of
+each other under $y\mapsto4-y$: for $c_7(y)=y^3-5y^2+6y-1$ and $c_{14}(y)=y^3-7y^2+14y-7$ one has
+$c_7(4-y)=-c_{14}(y)$ as integer polynomials, so the roots $r_0<r_1<r_2$ of $c_7$ and $s_0<s_1<s_2$ of
+$c_{14}$ satisfy $s_j=4-r_{2-j}$. The same holds for the pairs $(c_5,c_{10})$, $(c_9,c_{18})$,
+$(c_{11},c_{22})$, $(c_{13},c_{26})$, $(c_{15},c_{30})$, $(c_{21},c_{42})$, and each of $c_8,c_{12},c_{16},c_{20},c_{24},c_{28},c_{36}$ is
+its own mirror image ($r_j=4-r_{d-1-j}$). The checker finds the pairs by exact comparison of coefficients
+and confirms the order of the roots by their enclosures. In the linear term, a polynomial of a pair can then
+be eliminated: $\sum_ja_jr_j+\sum_jb_js_j=4\sum_jb_j+\sum_j(a_j-b_{2-j})r_j$. This is an identity, so it is another upper
+bound of the same number; the checker takes the least of the bound without elimination and the two with
+elimination (for a self-mirrored polynomial, the half of its roots that is free), each with the exact trace
+and the enclosures as before. A form such as $s_0+r_2-4$, whose value is exactly $0$, then has the bound $0$
+and no longer a small positive one. Nothing that was accepted before is refused, since the old bound is among the
+candidates. The coverage of $A_1$ by empty sums keeps the old bound.
+
 The result is affine in $A_1$, so its maximum over the range is at an end. **If the bound is
 negative, or zero with some $\kappa_c>0$, no Pisot unit lies in the pattern for any $A_1$ in
 the range.**
