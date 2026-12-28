@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cost  # noqa: E402
@@ -432,6 +433,32 @@ class ReportTest(unittest.TestCase):
         fake.objs[f'cost/minutes/a/{cost.hour_key(T0 - 86400)}.jsonl'] = line.encode()   # the day before
         rep = cost.report(store, {'nodes': {'a': 'aws'}, 'standing': []}, DAY, DAY)
         self.assertAlmostEqual(rep['compute_usd'], 0.6 * 600 / 3600, places=4)
+
+    def test_the_report_reads_with_a_plain_boto3_client_not_the_aws_command(self):
+        # On a host whose boto3 is too old for conditional writes, S3WorkQueue falls back to one `aws` call per
+        # object; the report must hand CostStore a plain client so it never does (it loaded the orchestrator to
+        # a load average of 46). Other commands are left as they were.
+        seen = {}
+
+        class Spy:
+            def __init__(self, uri, client=None, quick=False):
+                seen['client'] = client
+
+        sentinel = object()
+        with mock.patch.object(cost, 'CostStore', Spy), mock.patch.object(cost, 'reading_client', lambda: sentinel), \
+                mock.patch.object(cost, 'report', lambda *a, **k: {}), \
+                mock.patch.object(cost, 'format_report', lambda rep: ''), \
+                mock.patch.object(cost, 'load_config', lambda p: {'nodes': {}, 'standing': []}):
+            cost.main(['report', '--uri', 's3://b/cost'])
+            self.assertIs(seen['client'], sentinel)
+            seen.clear()
+            with self.assertRaises(Exception):                      # the spy has no methods: the store was made, enough
+                cost.main(['standing', '--uri', 's3://b/cost'])
+        self.assertIsNone(seen.get('client', 'unset'))
+
+    def test_reading_client_is_none_without_boto3(self):
+        with mock.patch.dict(sys.modules, {'boto3': None}):
+            self.assertIsNone(cost.reading_client())
 
     def test_warns_when_a_node_or_standing_rows_are_missing(self):
         recs = [self.rec('a', T0, 3600, 'proof')]                       # node b has no records that day
