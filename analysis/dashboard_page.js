@@ -67,7 +67,6 @@ const page = new Function('document', 'location', 'history', 'localStorage', 'Da
 // A "hold" step plays ops against the page's own uiTick / scheduleRender, with the network held or let go, and says after
 // each op whether the page redrew (lastRender is the fake clock's time of the last redraw, so each op gets its own time).
 //   {op: "visible", now, v}  the tab goes to the background (v false) or comes back (v true: the page's own handler runs)
-//   {op: "show"}           the tab is on screen from the start (a first load: no visibilitychange)
 //   {op: "net", v}           hold every fetch (true) or answer at once (false)
 //   {op: "tick", now}        one uiTick, as the interval fires it (not waited for)
 //   {op: "pulse", now}       a relay pulse asks for a redraw; its timer runs
@@ -78,7 +77,6 @@ async function playHold(ops) {
   for (const o of ops) {
     if (o.now != null) NOW = o.now;
     if (o.op === 'visible') { document.hidden = !o.v; if (o.v && docOn.visibilitychange) docOn.visibilitychange(); }
-    else if (o.op === 'show') document.hidden = false;
     else if (o.op === 'net') { gate.hold = o.v; if (!o.v) for (const r of gate.waiting.splice(0)) r(); }
     else if (['scroll', 'touchstart', 'touchend', 'touchcancel'].includes(o.op)) { for (const fn of winOn[o.op] || []) fn({}); }
     else if (o.op === 'tick') pending.push(page.uiTick());

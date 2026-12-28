@@ -107,53 +107,75 @@ def load_recert(rows):
     return out
 
 
-def _orphans(by_key, recert):
-    """{cell: n}: recheck answers for a survivor that no record of its cell lists."""
-    cells = {}
-    for k in recert:
-        case, t, delta, L, _ = k.split('|')
-        cells.setdefault((case, int(t), int(delta), int(L)), set()).add(k)
-    out = {}
-    for key, ks in cells.items():
-        n = len(ks - {surv_key(*key, s['Q']) for r in by_key.get(key, ()) for s in r.get('survivors') or []})
-        if n:
-            out[key] = n
-    return out
-
-
 def certify(ledger_rows, recert, t_range=T_RANGE):
+    # Speed only, same answers. Index the recheck evidence by cell, then by Q tuple, so a survivor
+    # is looked up without building its key string (the t=14 archive has 1.8 million survivors in
+    # one cell). A key is indexed by its Q only if writing that back gives the same string, so a lookup
+    # matches exactly when the old `recert.get(surv_key(...))` did. Any other key stays under its text,
+    # which no survivor matches.
+    recert_by_cell = {}
+    for k, v in recert.items():
+        cell, _, qs = k.rpartition('|')
+        try:
+            q = tuple(int(x) for x in qs.split(',')) if qs else ()
+        except ValueError:
+            q = None
+        recert_by_cell.setdefault(cell, {})[q if q is not None and ','.join(map(str, q)) == qs else qs] = v
+    recert_cells = {}                       # t -> {cell: its recheck answers}
+    for cell, answers in recert_by_cell.items():
+        if cell.count('|') == 3:
+            case, t, delta, L = cell.split('|')
+            recert_cells.setdefault(int(t), {})[case, int(t), int(delta), int(L)] = answers
     by_key = {}
     for r in ledger_rows:
         by_key.setdefault((r['case'], r['t'], r['delta'], r['L']), []).append(r)
-    orphans = _orphans(by_key, recert)
     rows, not_certified = [], []
     for t in t_range:
         expected = ws._expected_keys(t, capped)
         missing = sorted(k for k in expected if k not in by_key)
+        # cells_sha256 is written only for a certified row, and a row with a missing cell never is,
+        # so for such a row skip the sort and the hash (about a third of the work on the t=14 archive).
+        want_digest = bool(expected) and not missing
         conflicts, undecided, found = [], 0, 0
         undecided_cells = {}
         empty_inline = empty_recert = 0
         digest = hashlib.sha256()
+        # Recheck answers for a survivor that no record of its cell lists. Outside the universe they matter
+        # only when one is FOUND, like a ledger row there.
+        unmatched = {k: len(a) for k, a in recert_cells.get(t, {}).items() if k in expected or 'FOUND' in a.values()}
         for key in sorted(k for k in by_key if k[1] == t):
             recs = by_key[key]
+            in_universe = key in expected
+            cell_recert = recert_by_cell.get('%s|%s|%s|%s' % key)
+            multi = len(recs) > 1  # one record cannot disagree with itself
             status = {}  # Q tuple -> set of inline statuses across duplicates
             shapes = set()
             for r in recs:
                 qs = []
                 for s in r.get('survivors') or []:
-                    q = tuple(int(c) for c in s['Q'])
+                    q = tuple(map(int, s['Q']))
                     d = evidence.proof_decision(s)
-                    status.setdefault(q, set()).update((d, s.get('lll_status') or 'MISSING') if d != 'EMPTY' else (d,))
-                    qs.append(q)
-                shapes.add((r.get('Q_count'), tuple(sorted(qs))))
-            if key in expected and len(shapes) > 1:
+                    st = (d,) if d == 'EMPTY' else (d, s.get('lll_status') or 'MISSING')
+                    seen = status.get(q)
+                    if seen is None:
+                        status[q] = set(st)
+                    else:
+                        seen.update(st)
+                    if multi:
+                        qs.append(q)
+                if multi:
+                    shapes.add((r.get('Q_count'), tuple(sorted(qs))))
+            if in_universe and len(shapes) > 1:
                 conflicts.append('%s_%d_d%d_L%d' % key)
-            for q, sts in sorted(status.items()):
-                rc = recert.get(surv_key(*key, q))
+            if key in unmatched:
+                unmatched[key] = sum(q not in status for q in cell_recert)
+            ordered = sorted(status.items()) if want_digest else status.items()
+            for q, sts in ordered:
+                rc = cell_recert.get(q) if cell_recert else None
                 if 'FOUND' in sts or rc == 'FOUND':
                     found += 1
                     continue
-                if key not in expected:
+                if not in_universe:
                     continue  # outside the universe: only FOUND matters
                 unresolved = 'UNRESOLVED' in sts or rc == 'UNRESOLVED'
                 if 'EMPTY' in sts and not unresolved:
@@ -166,13 +188,11 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                     cell[0] += 1
                     if 'BUDGET_EXCEEDED' in sts:
                         cell[1] += 1
-            if key in expected:
+            if in_universe and want_digest:
                 q_count = recs[0].get('Q_count')
-                digest.update(json.dumps([list(key), q_count, [list(q) for q in sorted(status)]],
+                digest.update(json.dumps([list(key), q_count, [q for q, _ in ordered]],
                                          separators=(',', ':')).encode())
-        # A recheck answer outside the universe matters only when it is FOUND, like a ledger row there.
-        unmatched = {k: n for k, n in orphans.items() if k[1] == t and (k in expected or any(
-            v == 'FOUND' and q.startswith('%s|%d|%d|%d|' % k) for q, v in recert.items()))}
+        unmatched = {k: n for k, n in unmatched.items() if n}
         entry = {'t': t, 'degrees': f'{2 * t + 2}-{2 * t + 4}', 'cells': len(expected),
                  'cells_with_records': len(expected) - len(missing),
                  'survivors': empty_inline + empty_recert + undecided,

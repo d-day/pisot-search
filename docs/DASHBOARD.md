@@ -284,8 +284,8 @@ It is temporary and stays until Drew says to remove it.
 The page redraws about once a second, and polls the feeds less often.
 A redraw that ran while a poll was still on its way drew what the page had, and the layout jumped.
 
-* **First visit:** no hold. The page draws on the next tick and fills in as feeds land, so it feels fast.\
-  A hold here was tried and removed: it kept the page blank until the first poll landed. The cost is a few layout steps on load (`1180`, `1660`, `1957`, `2324` px).
+* **First visit:** the page holds its redraws until the first poll has landed.\
+  Before, three redraws filled the page in steps (`1180`, `1660`, `1957`, `2324` px) and the content moved each time.
 * **Back from the background:** the page holds its redraws until a fresh poll has landed.\
   Before, it drew the minutes-old feeds first (every feed reads as dead, so the test box and banners vanished and the page shrank by about a screen) and drew them back when the poll landed.
 * **The rest of the time:** a poll in flight changes nothing.\
