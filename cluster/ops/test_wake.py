@@ -217,6 +217,32 @@ class Plan(unittest.TestCase):
         self.assertEqual([n for n, a, _ in wake.plan(JOB, cs, 1)][:2], ['b', 'c'])
         self.assertEqual(self.actions(cs, 1)['b'], 'start')
 
+    def test_prefer_fastest_starts_the_node_with_most_cores_then_cheapest(self):
+        body = {'nodes': [{'name': 'a', 'vcpus': 8}, {'name': 'b', 'vcpus': 32}, {'name': 'c', 'vcpus': 32}]}
+        cs = [node('a', hourly=0.1), node('b', hourly=0.6), node('c', hourly=0.5), node('d', hourly=0.05)]
+        with fleet_json(body):
+            fast = wake.plan(JOB, cs, 1, prefer=wake.FASTEST)
+            self.assertEqual([n for n, _, _ in fast], ['c', 'b', 'a', 'd'])      # d: cores unknown, last
+            self.assertEqual({n: a for n, a, _ in fast}['c'], 'start')
+            cheap = wake.plan(JOB, cs, 1)                                         # the default is unchanged
+            self.assertEqual([n for n, _, _ in cheap], ['d', 'a', 'c', 'b'])
+
+    def test_prefer_fastest_still_uses_a_node_that_is_up_and_keeps_the_caps(self):
+        body = {'nodes': [{'name': 'a', 'vcpus': 8}, {'name': 'b', 'vcpus': 32}]}
+        with fleet_json(body):
+            got = {n: a for n, a, _ in wake.plan(JOB, [node('a', state='running'), node('b')], 1, prefer=wake.FASTEST)}
+            self.assertEqual(got, {'b': 'skip', 'a': 'up'})             # one node is wanted and it is already up
+            capped = wake.plan(JOB, [node('b')], 1, fleet_spent=195.0, prefer=wake.FASTEST)
+            self.assertEqual(capped[0][1], 'skip')                      # the fleet cap still applies
+
+    def test_node_vcpus_reads_fleet_json_and_gives_none_when_unknown(self):
+        with fleet_json({'nodes': [{'name': 'a', 'vcpus': 16}, {'name': 'z', 'vcpus': 'many'}]}):
+            self.assertEqual(wake.node_vcpus(node('a')), 16)
+            self.assertIsNone(wake.node_vcpus(node('z')))
+            self.assertIsNone(wake.node_vcpus(node('nobody')))
+        with fleet_json(None):
+            self.assertIsNone(wake.node_vcpus(node('a')))
+
     def test_the_fleet_cap_stops_a_start(self):
         got = wake.plan(JOB, [node('a')], 1, fleet_spent=195.0)
         self.assertEqual(got[0][1], 'skip')
@@ -361,6 +387,26 @@ class Auto(unittest.TestCase):
         self.assertIn('picked b', place[0])
         self.assertIn('$0.30/h', place[0])
 
+    def test_prefer_fastest_picks_the_bigger_node_and_says_so(self):
+        body = {'nodes': [{'name': 'a', 'vcpus': 32}, {'name': 'b', 'vcpus': 8}]}
+        with fleet_json(body):
+            started, f, lines = self.go(self.texts(a=('0.90', 'stopped'), b=('0.30', 'stopped')), yes=True,
+                                        prefer=wake.FASTEST)
+        self.assertEqual((started, f.started), (['a'], ['a']))
+        place = [l for l in lines if l.startswith('placement:')]
+        self.assertIn('picked a (fastest eligible, 32 vCPU, $0.90/h)', place[0])
+
+    def test_the_approve_command_repeats_prefer_fastest_only_when_set(self):
+        def approve(prefer):
+            lines = []
+            with mock.patch('builtins.input', side_effect=EOFError):
+                f = Fakes(self.texts(a=('0.90', 'stopped')))
+                wake.run(dict(JOB), Store(), wake.AUTO, say=lines.append, ops=f.ops, read=f.read, names=['a'],
+                         ask=input, prefer=prefer)
+            return [l for l in lines if l.startswith('not started')][0]
+        self.assertIn('--wake auto --yes', approve(wake.CHEAPEST))
+        self.assertIn('--wake auto --prefer fastest --yes', approve(wake.FASTEST))
+
     def test_a_node_that_is_up_already_means_nothing_is_started(self):
         started, f, lines = self.go(self.texts(a=('0.90', 'running'), b=('0.30', 'stopped')), yes=True)
         self.assertEqual((started, f.started), ([], []))
@@ -433,6 +479,24 @@ class Commands(unittest.TestCase):
         self.assertEqual(job.parser().parse_args(['wake', 'x', '--wake', 'auto']).wake, 'auto')
         import evaluate
         self.assertEqual(evaluate.wake_count('auto'), 'auto')
+
+    def test_prefer_parses_on_start_wake_and_evaluate_and_defaults_to_cheapest(self):
+        import argparse
+        import job
+        import evaluate
+        self.assertEqual(job.parser().parse_args(['start', 'x', '--t', '9']).prefer, 'cheapest')
+        self.assertEqual(job.parser().parse_args(['start', 'x', '--t', '9', '--prefer', 'fastest']).prefer, 'fastest')
+        self.assertEqual(job.parser().parse_args(['wake', 'x', '--prefer', 'fastest']).prefer, 'fastest')
+        self.assertEqual(job.parser().parse_args(['wake', 'x']).prefer, 'cheapest')
+        with self.assertRaises(argparse.ArgumentTypeError):
+            wake.count_prefer('cheap')
+        import job as jobcmd
+        for extra, want in (([], None), (['--prefer', 'fastest'], 'fastest')):
+            with mock.patch.object(jobcmd, 'main', return_value=0) as m:
+                evaluate.main(['run', 'e-1', '--searcher', 'enum_q.c', '--cells', 'B10.1.4', '--what', 'w',
+                               '--learn', 'l', '--series', 's', '--wake', 'auto'] + extra)
+            argv = m.call_args[0][0]
+            self.assertEqual(argv[argv.index('--prefer') + 1] if '--prefer' in argv else None, want)
 
     def test_start_without_wake_never_touches_the_cloud(self):
         import job

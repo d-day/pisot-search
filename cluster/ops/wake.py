@@ -5,6 +5,8 @@
   job.py wake bench-1 [--wake 2] [--dry-run]    start nodes for a job that is already queued
   evaluate.py run cut-7 ... --wake 1
   job.py start bench-1 --t 9 ... --wake auto    the system picks the node: one that is up already, else the cheapest
+  job.py start bench-1 --t 9 ... --wake auto --prefer fastest
+                                                a one-off test: one that is up already, else the node with the most cores
 
 `--wake auto` never asks which node. It prints one `placement:` line with the pick. The only question left is
 about money, and only when a machine has to be powered on; with no one to ask, it says how to approve.
@@ -50,6 +52,7 @@ import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and 
 WAKE_MAX = 2            # nodes one command may start
 AUTO = 'auto'           # --wake auto: the system decides which node, and how many
 AUTO_NODES = 1          # ... and "how many" is one: the cheapest node that fits; --wake N asks for more
+CHEAPEST, FASTEST = 'cheapest', 'fastest'   # --prefer: which stopped node to start first (default CHEAPEST)
 PACING_CAP_DEFAULT = 30.0   # used only for a node with no readable `pacing_cap_usd` in docs/fleet.json
 FLEET_HARD, FLEET_WARN = 200.0, 160.0   # the smaller cloud total (Amazon, $200)
 BUDGET_FRACTION = 0.95
@@ -96,6 +99,26 @@ def pacing_cap(c, path=None):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return PACING_CAP_DEFAULT
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else PACING_CAP_DEFAULT
+
+
+def node_vcpus(c, path=None):
+    """Cores of one node: `vcpus` on its entry in docs/fleet.json (looked up like `pacing_cap`), or None when
+    unknown. `--prefer fastest` uses this: more cores is faster, and a node with none known comes last."""
+    try:
+        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+            nodes = {n['name']: n for n in json.load(f).get('nodes', [])}
+        v = (nodes.get(c.get('node')) or nodes.get(c.get('name')) or {})['vcpus']
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+
+
+def order_key(c, prefer=CHEAPEST):
+    """Sort key for the order to try nodes in: cheapest first, or (`--prefer fastest`) most cores first,
+    then cheapest, then name. The job's own limits (`judge`) and the budget caps (`plan`) apply either way."""
+    if prefer == FASTEST:
+        return (-(node_vcpus(c) or 0), c['hourly'], c['name'])
+    return (c['hourly'], c['name'])
 
 
 def node_cap(c):
@@ -167,15 +190,16 @@ def judge(c, job, owner=None, allowed_nodes=None):
     return 'start', f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left'
 
 
-def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None):
+def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None, prefer=CHEAPEST):
     """[(name, action, why)] for the clusters, in the order to try them.
     wanted: how many nodes to have working on the job (capped at WAKE_MAX, 1 for an --alone job,
-    and at the cells still unfinished). fleet_spent: modelled dollars all nodes have spent so far."""
+    and at the cells still unfinished). fleet_spent: modelled dollars all nodes have spent so far.
+    prefer: CHEAPEST (the default) or FASTEST, the order to try stopped nodes in."""
     cap = 1 if not job['shared'] else min(wanted, WAKE_MAX)
     if unfinished is not None:
         cap = min(cap, unfinished)
     verdicts = [(c, *judge(c, job, owner=owner, allowed_nodes=allowed_nodes))
-                for c in sorted(clusters, key=lambda c: (c['hourly'], c['name']))]
+                for c in sorted(clusters, key=lambda c: order_key(c, prefer))]
     up = sum(1 for _, action, _ in verdicts if action == 'up')
     out, room, budget_total = [], max(0, cap - up), fleet_spent
     for c, action, why in verdicts:
@@ -290,13 +314,25 @@ def count_arg(text):
     return n
 
 
-def placement_line(steps, clusters, todo):
+def count_prefer(text):
+    """argparse type for --prefer."""
+    if text not in (CHEAPEST, FASTEST):
+        raise argparse.ArgumentTypeError(f'{text!r}: "{CHEAPEST}" (the default) or "{FASTEST}"')
+    return text
+
+
+def placement_line(steps, clusters, todo, prefer=CHEAPEST):
     """One plain line that says where `--wake auto` put the job, so no one has to ask which node."""
     price = {c['name']: c['hourly'] for c in clusters}
+    cores = {c['name']: node_vcpus(c) for c in clusters}
     up = [name for name, action, _ in steps if action == 'up']
     if up:
         return f'placement: {", ".join(up)} already up and can take it; nothing to power on'
     if todo:
+        if prefer == FASTEST:
+            return ('placement: no node is up that can take it; picked ' +
+                    ', '.join(f'{n} (fastest eligible, {cores[n] or "?"} vCPU, ${price.get(n, 0):.2f}/h)'
+                              for n in todo))
         return ('placement: no node is up that can take it; picked ' +
                 ', '.join(f'{n} (cheapest eligible, ${price.get(n, 0):.2f}/h)' for n in todo))
     return 'placement: no node can take it right now (the reasons are listed above)'
@@ -308,7 +344,7 @@ def start_node(name, ops=W.ops):
 
 
 def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=W.ops, read=W.s3_read,
-        names=None, reports=None, prefetch=None, clock=time.time):
+        names=None, reports=None, prefetch=None, clock=time.time, prefer=CHEAPEST):
     """Plan and (after confirmation) start nodes for the job. Returns the names started.
     prefetch: a Prefetch begun earlier; its facts replace the cloud reads done here."""
     reports = store.nodes() if reports is None else reports
@@ -328,12 +364,12 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     auto = wanted == AUTO
     wanted = AUTO_NODES if auto else wanted
     fleet = sum(float((c['feed'] or {}).get('cum_usd', 0) or 0) for c in clusters)
-    steps = plan(job, clusters, wanted, fleet_spent=fleet, owner=owner, allowed_nodes=allowed_nodes)
+    steps = plan(job, clusters, wanted, fleet_spent=fleet, owner=owner, allowed_nodes=allowed_nodes, prefer=prefer)
     for name, action, why in steps:
         say(f'  {name:<14} {action:<6} {why}')
     todo = [name for name, action, _ in steps if action == 'start']
     if auto:
-        say(placement_line(steps, clusters, todo))
+        say(placement_line(steps, clusters, todo, prefer))
     if not todo:
         say('nothing to start')
         return []
@@ -345,8 +381,9 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
         try:
             answer = ask(f'Start {", ".join(todo)}? This costs money while they run. [y/N] ')
         except EOFError:        # no one is at the keyboard (an agent, a script): say how to approve, do not crash
+            hint = f' --prefer {prefer}' if prefer != CHEAPEST else ''
             say(f'not started: no one to ask here. To approve this pick: '
-                f'python3 cluster/ops/job.py wake {job["id"]} --wake {"auto" if auto else wanted} --yes')
+                f'python3 cluster/ops/job.py wake {job["id"]} --wake {"auto" if auto else wanted}{hint} --yes')
             return []
         if answer.strip().lower() != 'y':
             say('not started')
