@@ -1434,7 +1434,7 @@ function sumDdbFeeds(feeds) {
   for (const { ddb, ms } of seen) {
     if (maxMs > 0 && ms > 0 && maxMs - ms > 60000) continue;
     const a = Number.isFinite(ddb.actual) && ddb.actual > 0 ? Math.round(ddb.actual) : 25;
-    const m = Number.isFinite(ddb.max) && ddb.max > 0 ? Math.round(ddb.max) : 200;
+    const m = Number.isFinite(ddb.max) && ddb.max > 0 ? Math.round(ddb.max) : 400;
     if (a > cap) cap = a;
     if (m > maxCap) maxCap = m;
     if (Number.isFinite(ddb.wanted_s) && ddb.wanted_s >= 0) wanted += ddb.wanted_s;
@@ -1443,7 +1443,7 @@ function sumDdbFeeds(feeds) {
     nodes += 1;
   }
   if (!nodes) return null;
-  return { cap: cap || 25, maxCap: maxCap || 200, wanted, paced, retried, nodes };
+  return { cap: cap || 25, maxCap: maxCap || 400, wanted, paced, retried, nodes };
 }
 function ddbCapState(feeds) {
   const raw = sumDdbFeeds(feeds);
@@ -1452,9 +1452,9 @@ function ddbCapState(feeds) {
   const pending = ddbPendingTarget > cap && Date.now() < ddbPendingUntil;
   if (!pending && ddbPendingTarget) { ddbPendingTarget = 0; ddbPendingUntil = 0; }
   const demand = Math.round(wanted);
-  const tier = cap >= maxCap || cap >= 200 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
+  const tier = cap >= maxCap || cap >= 400 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : (cap >= 200 ? 'ddb-max' : 'ddb-mid'));
   const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 2 || retried > 0);
-  const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : 200) : null;
+  const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : (cap < 200 ? 200 : (cap < 300 ? 300 : 400))) : null;
   const text = pending ? `→ ${ddbPendingTarget}…` : `${demand} of ${cap}`;
   const parts = [`DynamoDB capacity: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
   if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
@@ -1478,7 +1478,7 @@ function ddbEscalateUrl() {
   } catch (e) { return null; }
 }
 async function requestDdbEscalate(st) {
-  if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 200) return;
+  if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 400) return;
   const url = ddbEscalateUrl();
   if (!url) { if (typeof alert === 'function') alert('Relay URL not connected; cannot escalate DynamoDB cap.'); return; }
   if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;

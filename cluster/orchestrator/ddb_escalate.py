@@ -8,8 +8,8 @@ and never above 200, then applies symmetric ReadCapacityUnits = WriteCapacityUni
 import hmac
 import os
 
-ALLOWED_TARGETS = (100, 200)
-MAX_CAP = 200
+ALLOWED_TARGETS = (100, 200, 300, 400)
+MAX_CAP = 400
 
 
 class EscalationError(Exception):
@@ -21,9 +21,9 @@ class EscalationError(Exception):
 
 
 def validate_target(target, current):
-    """Validate target is strictly 100 or 200, > current, and <= 200."""
+    """Validate target is strictly 100, 200, 300, or 400, > current, and <= 400."""
     if isinstance(target, bool) or not isinstance(target, int) or target not in ALLOWED_TARGETS:
-        raise EscalationError('target must be 100 or 200', status=400)
+        raise EscalationError('target must be 100, 200, 300, or 400', status=400)
     if isinstance(current, bool) or not isinstance(current, (int, float)) or current < 0:
         raise EscalationError('current must be a non-negative number', status=400)
     if not (target > current and target <= MAX_CAP):
