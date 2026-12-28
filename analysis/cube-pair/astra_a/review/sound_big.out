@@ -1,0 +1,34 @@
+McKee-Smyth deg16 trace -1 Pisot: True deg 16 k 1 case A1 t 6 L 1 f 1
+P_2 deg38 trace -2 Pisot: True deg 38 k 2 case A1 t 17 L 1 f 1
+named+family Pisot units: 440
+deg 6 random Pisot units found 8272
+deg 7 random Pisot units found 3730
+deg 8 random Pisot units found 1517
+deg 9 random Pisot units found 619
+deg 10 random Pisot units found 254
+deg 11 random Pisot units found 101
+deg 12 random Pisot units found 54
+deg 13 random Pisot units found 13
+deg 14 random Pisot units found 2
+deg 16 random Pisot units found 0
+deg 18 random Pisot units found 0
+deg 20 random Pisot units found 0
+distinct tested: 8976
+A0f0 n=1332 t in [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] L in [1, 2, 3, 4, 5, 6, 7, 8] min B_j (j<t) = 1.823e-02 at ([1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 1], 0, 0, None, 1)
+A0f1 n=127 t in [2, 3, 4, 7, 10, 13, 16] L in [1, 2, 3, 4, 5, 6] min B_j (j<t) = 1.700e-02 at ([1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 1], 0, 2, 1, 1)
+A1f0 n=694 t in [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] L in [1, 2, 3, 4, 5, 6] min B_j (j<t) = 7.095e-02 at ([1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 1], 1, 0, 1, 1)
+A1f1 n=201 t in [2, 3, 4, 5, 6, 8, 11, 14, 17] L in [1, 2, 3, 4, 5] min B_j (j<t) = 7.636e-02 at ([1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 1], 1, 2, None, 1)
+B0f0 n=2371 t in [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] L in [1, 2, 3, 4, 5, 6, 7, 8] min B_j (j<t) = -1.421e-14 at ([1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1], 0, 0, None, 12)
+B0f1 n=124 t in [2, 3, 4, 5, 7, 10, 13, 16] L in [1, 2, 3, 4, 5, 6, 7] min B_j (j<t) = 4.186e+00 at ([1, -2, 0, -1, -1, 1, -1], 4, 0.5, None, 1)
+B1f0 n=2429 t in [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] L in [1, 2, 3, 4, 5, 6, 7, 8] min B_j (j<t) = 1.700e-02 at ([1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, -1], 1, 0, None, 1)
+B1f1 n=221 t in [2, 3, 4, 5, 8, 11, 14] L in [1, 2, 3, 4, 5, 6, 7, 8] min B_j (j<t) = 4.079e+00 at ([1, -1, -1, 0, -1, 0, 0, -1], 0.5, 0.5, None, 1)
+t>=13 examples by (bit,t,L): [(('A0f0', 13, 2), 2), (('A0f0', 14, 1), 1), (('A0f0', 14, 2), 3), (('A0f0', 15, 1), 1), (('A0f0', 15, 2), 3), (('A0f0', 16, 2), 2), (('A0f1', 13, 1), 1), (('A0f1', 13, 2), 1), (('A0f1', 16, 1), 1), (('A0f1', 16, 2), 1), (('A1f0', 13, 1), 1), (('A1f0', 13, 2), 3), (('A1f0', 14, 2), 2), (('A1f0', 15, 1), 1), (('A1f0', 15, 2), 3), (('A1f1', 14, 1), 1), (('A1f1', 14, 2), 1), (('A1f1', 17, 1), 1), (('B0f0', 13, 1), 1), (('B0f0', 13, 2), 2), (('B0f0', 13, 3), 2), (('B0f0', 14, 1), 1), (('B0f0', 14, 2), 3), (('B0f0', 14, 3), 2), (('B0f0', 15, 1), 1), (('B0f0', 15, 2), 3), (('B0f0', 15, 3), 2), (('B0f0', 16, 1), 1), (('B0f0', 16, 2), 2), (('B0f0', 16, 3), 2), (('B0f1', 13, 2), 1), (('B0f1', 16, 2), 1), (('B1f0', 13, 1), 2), (('B1f0', 13, 2), 3), (('B1f0', 13, 3), 2), (('B1f0', 14, 1), 2), (('B1f0', 14, 2), 2), (('B1f0', 14, 3), 2), (('B1f0', 15, 1), 2), (('B1f0', 15, 2), 3), (('B1f0', 15, 3), 2), (('B1f0', 16, 1), 2), (('B1f0', 16, 2), 3), (('B1f0', 16, 3), 2), (('B1f1', 14, 2), 1)]
+ctl_X4 control variant goes negative on 39 real Pisot units
+ctl_Y3 control variant goes negative on 5 real Pisot units
+ctl_cube3 control variant goes negative on 10 real Pisot units
+ctl_massA1forA0 control variant goes negative on 92 real Pisot units
+ctl_noeps control variant goes negative on 30 real Pisot units
+
+real	1m47.430s
+user	1m45.885s
+sys	0m1.571s

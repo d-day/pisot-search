@@ -41,3 +41,5 @@ Separate algebraic examples check the positive endpoint and show both shared alt
 These are rational checks on fixed prefixes, not a trace comparison.\
 The charge choices are guesses.\
 Production hit rates, independent proof review and floating-point certification remain open.
+
+An independent review by `math-fable` is in [`REVIEW.md`](REVIEW.md), with its scripts in `review/`.
