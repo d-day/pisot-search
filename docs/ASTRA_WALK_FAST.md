@@ -287,36 +287,63 @@ The last ones are open, so results of fast runs still count for nothing.
 1. **Done:** the first review's conditions.\
    They are a stricter `compare_walk_runs.py`, a test of the `2**48` constant, a guard on the copied blocks, and a check that the right `verify.py` is loaded.
 2. **Done:** the full comparison above, with the long walks and the known-answer controls.
-3. **Fixes to be reviewed:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
+3. **Reviewed, with changes to this document:** the selection, the start-up check, the provenance and the rule for unresolved decisions.\
    `math-fable` approved them at commit `90b5853` in the third review round.\
    ASTRA's final review then asked for three fixes: saved answers of a piece that splits after a restart, evidence without a split file, and reuse of an `EMPTY` that does not count.\
    ASTRA confirmed those three at `bc0b980` and asked for two more: saved files that cannot be read, and archived cells without their summary.\
    Its review of `6128944` then asked for six: three about answers another node saved, one about reading the archive, two about the row certifier.\
    ASTRA confirmed those six at `d9a3639` and asked for one more: answers saved by a node that is behind the copy in the bucket.\
    ASTRA confirmed that one at `7a1ab92`, for uploads that end in order, and asked for two more: uploads of one cell that overlap, and cells that are claimed but not started.\
-   Those are made, and no reviewer has read them yet.
+   ASTRA confirmed those two at `bdb6beda` and approved with changes.\
+   The one it requires before a switch is the step about local progress under "First use on proof work".\
+   Those changes are made in this document only, and ASTRA has not read them yet.
 4. **Open:** the project owner approves under `PROOF-PATH`.
-5. **Open each time the walk is switched:** the rule "One walk per queue" below.
+5. **Open each time the walk is switched:** the steps under "First use on proof work".
 6. **Open for each new size:** the gate under "First cells at a new size".
 
 ### One walk per queue
 
 All proof nodes of one queue run the same walk, on code that has this setting.\
 Change the walk only while the queue is drained: no cell claimed, and no unfinished checkpoint left in the bucket.\
-It is a rule for people; no code enforces it.
+Each node must also start the new walk with clean local progress.\
+These are rules for people; no code enforces them.
 
-For the first use of the fast walk on proof work:
-
-1. **Drain the queue,** as above.
-2. **Update every node** of the queue to code that has this setting and the hand-over below.
-3. **Set the same walk on every node,** then start them.
-
-Without it an unresolved decision, or a `FOUND`, can be missed:
+Without them an unresolved decision, or a `FOUND`, can be missed:
 
 - **Older code:** a node without this setting ignores `walk` and `kept` in the metadata.\
   It would resume a fast copy, drop the kept rows and store `EMPTY`.
 - **Lost work:** a node does not resume a copy made with the other walk, so the cell starts afresh.\
   Its saved answers are handed over in both directions.
+- **Old local progress:** the walk that made it is not recorded in it, so it can be taken for the new walk's.\
+  See "Progress left on a disk" under "Known limits".
+
+### First use on proof work
+
+After the owner's approval, stop every node of the queue, clear old local progress, set `PISOT_ASTRA_WALK=fast` in every `node.env`, and start again.\
+In the first run, check that every new survivor has `astra_walk` with 0 fallbacks.\
+At `t = 14`, compare with the reference walk before fast rows count.
+
+An empty bucket and no claims do not prove that the nodes have no unfinished work: it can still be on their disks.\
+So do steps 3 to 5 on every node, also on one that is powered off now and may join the queue later.\
+Going back to `python` takes the same steps.
+
+1. **Drain:** stop every node of the queue and wait until its worker has ended.\
+   No cell may be claimed, and every cell with a checkpoint in the bucket must be done.
+2. **Update:** every node gets code that has this setting and the hand-over below.
+3. **Reconcile:** look for saved answers in the node's `q_search_checkpoint/` folder, its subfolders included.\
+   By default it is in `/var/lib/pisot/data`.\
+   `grep -rlE 'FOUND|unresolved|pisot_solutions' q_search_checkpoint/` lists the files to read; not every hit is such an answer.\
+   Each `FOUND` or unresolved survivor must be in the stored row of its cell, or be recorded for that cell before it counts.\
+   If one is missing or a file cannot be read, stop and do not switch.
+4. **Set aside:** move that folder to a new name that says which walk made it, and leave an empty one with the same owner in its place.\
+   Never delete it: it can hold hours of paid work.
+5. **Set the walk:** put `PISOT_ASTRA_WALK=fast` in the node's `node.env`.\
+   Use the same value on every node of the queue.
+6. **Start one node,** let it finish a cell that has survivors, and check that cell's row before you start the others.\
+   Every survivor in it must have `astra_walk` with `engine` `fast` and `fallbacks` 0.\
+   A survivor without that field was checked with the reference walk, so old progress was used: stop.\
+   Also look for `errors` and `astra_unresolved`; none has been seen so far.
+7. **At `t = 14`,** follow "First cells at a new size": reference walk first, then compare every survivor of those cells with both walks.
 
 ### Handing a cell over
 
@@ -330,23 +357,49 @@ Whoever takes it next must see every `FOUND` and unresolved row saved for it.
   That includes cells set aside after errors, dropped because a certificate now covers them, or claimed and not started.
 - **In what order:** uploads of one cell take turns, and each reads the metadata again before it writes.\
   So an older upload that ends late cannot remove a row.
-- **How long:** a node that stops keeps a cell's claim until its uploads have ended, and says so in the log each minute.\
-  If the system kills it first, the claim runs out by itself after 30 minutes.
+- **How long:** a node that stops keeps a cell's claim until its uploads have ended.\
+  "A stop has no deadline" below says what that can delay.
+- **A finished cell is not a hand-over:** a cell can be marked done with a `FOUND` while an older upload of its metadata, without that row, is still under way.\
+  The metadata then ends up without it.\
+  The stored row is the answer that counts, and it is correct; no node claims a finished cell.
 
-Known limits:
+### Known limits
 
+This section lists the cases in which a saved answer or the right label is not kept, and what to do about them.\
+None of them is caught by code.
+
+- **Progress left on a disk:** the local split of a cell does not say which walk made it, and the uploader labels it with the node's current walk.\
+  ASTRA left an unfinished `B0` split of the reference walk on a node and switched to `fast` with an empty bucket.\
+  The old split was uploaded as a fast one, and another fast node resumed it.\
+  No answer was wrong, but such rows would mix both walks.\
+  This is why step 4 above sets local progress aside.
 - **No last upload:** a killed node, a lost connection or claim, a failed upload, or a saved file that cannot be read.\
   Rows saved since the last upload that worked stay on that node, and a failed upload does not keep the claim.\
   Compare its `kept_*.jsonl` and checkpoints by hand before the cell counts.
 - **Two owners at once:** the turns hold within one node.\
   If a node loses its claim during an upload, that upload can still overwrite the next owner's.
+- **A stop has no deadline:** the worker waits for its uploads, however long they take.\
+  Only the wait for an earlier upload, before the final one, writes a warning each minute.\
+  The final upload itself, and the wait when the worker closes its upload threads, say nothing.\
+  A call that never returns would hold up the next job and the power-off, because `cluster/node/run.sh` and `cluster/node/job_loop.py` wait for the worker.
+- **What does limit a stop:** `systemd` kills the worker after 75 seconds, but only when `systemd` stops the service.\
+  `boto3` as pinned gives up a call after 15 seconds without contact, and tries twice.\
+  The `aws` command gets 300 seconds for each uploaded file.\
+  None of these is a limit for the whole stop.\
+  A hard deadline would mean ending the worker first, and treating the hand-over as incomplete.\
+  A killed worker's claim runs out by itself after 30 minutes.
 - **Another search in the same queue:** a full upload replaces a copy made with another trace, `ENUM_Q_VERSION`, mode or research switch, even one that is further along, with its kept rows.\
-  Separate searches need separate queues.
+  Separate searches need separate queues and separate local storage.\
+  A cell that is claimed and not started is uploaded without the check that loading it would do.\
+  ASTRA forced a split of `ENUM_Q_VERSION` 0 onto a disk, and it replaced a further copy of version 1 with a `FOUND`.\
+  The current code writes version 1, so this needs an old or foreign file.
 - **Switched off:** with `PISOT_CKPT_SYNC=0` nothing is handed over, so use it only for isolated runs.
 - **Piece queue:** it carries no separate evidence between nodes, and is for test runs only.
 - **Storage that does not say what is missing:** only the error code `NoSuchKey` counts as "no metadata yet".\
   Amazon S3 gives it for a missing object if the node may list the bucket (`s3:ListBucket`), and `AccessDenied` if it may not.\
-  With `AccessDenied`, or a service that answers a bare 404, a fresh claim is retried and then set aside: no wrong row, but no progress either.\
+  This holds for `boto3` and for the `aws` command.
+- **Permission failures:** if the node may not list the queue at all, the worker exits with code 2 at the start, before it claims a cell.\
+  If it starts, but reading a cell's metadata is denied or answers a bare 404, it tries three times and sets the cell aside: no wrong row, but no progress either.\
   The bare 404 was tested with a local server and `NoSuchKey` once against the real bucket; `AccessDenied` for a missing object is from Amazon's documentation.
 
 ## First cells at a new size
