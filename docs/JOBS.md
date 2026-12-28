@@ -188,9 +188,9 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_FOREIGN_GAP` | `--watch-unit` | seconds without the program that end the watch |
 | `PISOT_TEST_FOREIGN_WAIT` | `--watch-unit` | seconds to wait for it to start |
 | `PISOT_TEST_LEASE_TTL` | searches | seconds a claim lasts without a sign of life |
-| `PISOT_TEST_CRASH_AFTER_SEC` | searches | kill the worker once, this many seconds after it starts, 1 to 3600 ([Fault settings](#fault-settings)) |
-| `PISOT_TEST_FAIL_CELL` | searches | one cell, such as `B12.1.4`, that always fails and is given up after three errors |
-| `PISOT_TEST_HELD_WAIT_SEC` | searches | seconds a worker waits for cells another node holds, 1 to 9999; the default is twice the lease |
+| `PISOT_TEST_CRASH_AFTER_SEC` | searches | seconds until one crash, 1 to 3600 |
+| `PISOT_TEST_FAIL_CELL` | searches | one cell, such as `B12.1.4`, that fails |
+| `PISOT_TEST_HELD_WAIT_SEC` | searches | seconds to wait for held cells |
 | `PISOT_TEST_AWS_LIB` | searches | `1`: queue calls use the pinned library; `0`: the `aws` command |
 | `PISOT_TEST_WINDOW` | searches | worker round-robin window size, 1 to 128 |
 | `PISOT_TEST_STARTUP_BENCH` | searches | `1`: run the startup benchmark; `0`: skip it |
@@ -624,7 +624,7 @@ Nothing is lost: an unfinished cell is undecided, never counted as done.
 
 ### Fault settings
 
-Three test settings make something go wrong on purpose, so a run can show what the fleet does about it.\
+Three test settings (rows in the table above) make something go wrong on purpose, so a run can show what the fleet does about it.\
 They are off unless a job carries them, and only test jobs can.\
 A bad value ends the worker at once with status `2`, because a fault that did not happen would look like a pass.
 
