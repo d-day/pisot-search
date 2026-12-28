@@ -55,7 +55,20 @@ They are **not verified**, because the price pages refused automated reads, so c
   With `ORCH_STOP_OFF_GUESTS=1` the orchestrator sends that `STOP` itself within about four minutes ([ORCHESTRATOR.md](ORCHESTRATOR.md)); both scripts skip the `STOP` when Oracle already says `STOPPED`.\
   Anything unreadable counts as running, so a working node is never reported stopped.\
   The node also asks for the `STOP` itself just before it powers off (`PISOT_CLOUD_STOP`, [node README](../cluster/node/README.md), "Cloud stop").\
-  Oracle refuses that call until a policy lets the node stop itself, which has not been granted; until then the orchestrator's `STOP` is the only one that works.
+  Oracle refuses that call unless a policy allows it, so only the nodes in the next bullet can do it; on every other node the orchestrator's `STOP` is the one that works.
+* **Node self-stop policy (since 2026-12-28, `oci-e3-ad2` only):** dynamic group `pisot-nodes` (rule `instance.id = '<the node's OCID>'`), tag `pisot-ops.node-stop = allowed` on the same instance, and policy `pisot-nodes` in the tenancy:
+
+  ```
+  Allow dynamic-group pisot-nodes to read instances in compartment pisot where target.resource.tag.pisot-ops.node-stop = 'allowed'
+  Allow dynamic-group pisot-nodes to use instances in compartment pisot where all {request.permission = 'INSTANCE_POWER_ACTIONS', target.resource.tag.pisot-ops.node-stop = 'allowed'}
+  ```
+
+  * **Not "only itself":** Oracle has no policy variable for the id of the instance being stopped, so that cannot be written.
+  * **The limit:** only nodes in the group can ask, and only tagged instances can be stopped.\
+    The orchestrator's machine is untagged, so it is out of reach.
+  * **To add a node:** add its `instance.id` to the group rule and tag it.\
+    Every tagged node can then stop every other tagged node.
+  * **To undo:** delete the policy, then the group, then the tag.
 * **Budget guard:** set `PISOT_HOURLY_USD` in the cluster file.\
   Without it the guard assumes $1.50/h for an Oracle shape name.
 * **`deploy.sh`:** prints the estimate from these rates and labels it unverified.
