@@ -116,7 +116,8 @@ def run(table, clock, plan, tmp, *, name='n1', workers=2, s3q=None, pending=None
     cfg_use = config or cfg()
     pq, _ = make_queue(client or table, owner=f'{name}/aaaa', clock=clock, spill_bytes=3000,
                        lease_s=lease_s, blob_store=FakeBlobs(),
-                       io_workers=cfg_use.get('io_workers', 1))
+                       io_workers=cfg_use.get('io_workers', 1),
+                       table_units=cfg_use.get('table_units', 25))
     results = os.path.join(tmp, results_name or f'results-{name}.jsonl')
     done = set() if done is None else done
     with mock.patch.object(pw, '_run_piece_isolated', plan), \
@@ -1057,12 +1058,21 @@ class PiecesFile(unittest.TestCase):
         self.assertEqual(set(doc), {'ts', 'node', 'cells', 'cells_done', 'fleet', 'in_flight',
                                     'to_commit', 'counters', 'ddb'})
         self.assertEqual(set(doc['ddb']), {'actual', 'max', 'wanted_s', 'paced_s', 'sdk_retried'})
-        self.assertEqual(doc['ddb']['max'], 200)
+        self.assertEqual(doc['ddb']['max'], 500)
         self.assertGreaterEqual(doc['ddb']['actual'], 1)
         self.assertEqual(doc['fleet']['cores'] >= 1, True)
         for cell in doc['cells'].values():
             self.assertEqual(set(cell), {'total', 'open', 'leased', 'expired', 'done',
                                          'nodes', 'Q', 'surv'})
+        tel_path = os.path.join(tmp, 'ddb_telemetry.jsonl')
+        self.assertTrue(os.path.exists(tel_path))
+        with open(tel_path) as f:
+            tel_rows = [json.loads(ln) for ln in f if ln.strip()]
+        self.assertGreaterEqual(len(tel_rows), 1)
+        self.assertEqual(set(tel_rows[0]), {'ts', 'node', 'actual', 'max', 'wanted_s',
+                                            'paced_s', 'sdk_retried'})
+        self.assertEqual(tel_rows[0]['node'], doc['node'])
+        self.assertEqual(tel_rows[0]['max'], 500)
         other = tempfile.mkdtemp()
         run(FakeTable(), Clock(), Plan(), other, s3q=FakeS3Q(), workers=2, results_name='x.jsonl')
         self.assertEqual(os.listdir(other), ['x.jsonl'])               # no path, no file
@@ -1592,7 +1602,7 @@ COUNTS_BOTH = {
     'cube_pair_7': 38489, 'cube_pair_8': 110272, 'tail_nodes': 41870, 'tail_prunes': 291281, 'ep_prunes': 462998,
     'lat_prunes': 0, 'lat_quad': 0, 'ep_fast_accept': 0, 'ep_fast_fallback': 25366,
     'leaf_cert_calls': 0, 'leaf_cert_none': 0, 'leaf_cert_overturned': 0}
-SWITCHES = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
+SWITCHES = {'ENUM_Q_CUBE_PAIR': '1', 'ENUM_Q_TP_FAST': '0'}
 
 
 @unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
@@ -1604,16 +1614,17 @@ class ResearchCounters(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
 
     class Counting(Plan):
-        """Every search prints `text(call number)`, read as run_spec_isolated reads it under `env`."""
+        """Every search prints `text(done call number)`, read as run_spec_isolated reads it under `env`."""
         def __init__(self, text, env, script=None):
             super().__init__(script)
-            self.text, self.env = text, env
+            self.text, self.env, self.done_calls = text, env, 0
 
         def __call__(self, case, t, delta, L, spec, eff, trace_k):
             res = super().__call__(case, t, delta, L, spec, eff, trace_k)
             if res['status'] == 'done':
+                self.done_calls += 1
                 res['elapsed'] = 1.0
-                res.update(q_search.research_counter_fields(self.text(len(self.calls)), self.env))
+                res.update(q_search.research_counter_fields(self.text(self.done_calls), self.env))
             return res
 
     def finish(self, plan, name, **kw):
@@ -1643,7 +1654,7 @@ class ResearchCounters(unittest.TestCase):
     def test_nothing_is_added_without_a_research_switch(self):
         # An ordinary run prints tail_* and leaf_cert_* too, and ep_fast_fallback at t=13.
         plain = STDERR_BOTH.replace('cube_pair_', 'x_')
-        for env in ({}, {'ENUM_Q_CUBE_PAIR': '0', 'ENUM_Q_TP_FAST': ''}):
+        for env in ({}, {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': ''}):
             self.assertEqual(q_search.research_counter_fields(plain, env), {})
         self.assertEqual(q_search.research_counter_fields('', SWITCHES), {})
         self.assertEqual(q_search.parse_research_counters(None), {})
@@ -1768,6 +1779,87 @@ class ResearchCounters(unittest.TestCase):
             archives.append(list(ledger_archive.compact_rows(arch)))
         self.assertEqual(*archives)                     # the committed summary leaves them out
         self.assertEqual(certify_rows.certify([row], {}, [6]), certify_rows.certify([plain], {}, [6]))
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class SmallNodeAndDynamicCommitGate(unittest.TestCase):
+    """Tests for small-node __assemble__ defer and dynamic 1 -> io_workers commit gate."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_small_node_defers_assemble_once_when_large_fleet_present(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        roots = [[[1, 8], [1, None], [1, None]]]
+
+        def _measure(workers):
+            t, clock = FakeTable(), Clock()
+            big_q, _ = make_queue(t, owner='big/1111', clock=clock)
+            big_q.heartbeat_ttl_ms = 600_000
+            big_q.heartbeat(64, 32)
+            t0 = clock.t
+            first_try = []
+            real_try = DynamoPieceQueue.try_assemble
+
+            def spy_try(self_, cell_str, on_claim=None):
+                first_try.append(clock.t - t0)
+                return real_try(self_, cell_str, on_claim=on_claim)
+
+            with mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+                with mock.patch.object(DynamoPieceQueue, 'try_assemble', spy_try):
+                    res = run(t, clock, Plan(), self.tmp, s3q=FakeS3Q(), workers=workers,
+                              results_name=f'defer_{workers}.jsonl')
+            self.assertEqual(res['exit_code'], 0, res['error'])
+            self.assertTrue(first_try, f'expected try_assemble call for workers={workers}')
+            return first_try[0]
+
+        small_delay = _measure(6)
+        large_delay = _measure(32)
+        self.assertGreaterEqual(small_delay, 8.0)
+        self.assertLess(large_delay, 8.0)
+
+    def test_dynamic_commit_limit_gates_in_flight_commits_by_table_units(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        roots = [[[i, i], [1, 8], [1, None]] for i in range(1, 5)]
+
+        def _max_parallel_commits(table_units):
+            t, clock = FakeTable(), Clock()
+            lock = threading.Lock()
+            state = {'cur': 0, 'max': 0}
+            real_commit = DynamoPieceQueue.commit_piece
+            sync = threading.Barrier(4, timeout=5.0)
+
+            class SyncPlan(Plan):
+                def __call__(self, case, t_, delta, L, spec, eff, trace_k):
+                    res = super().__call__(case, t_, delta, L, spec, eff, trace_k)
+                    try:
+                        sync.wait()
+                    except threading.BrokenBarrierError:
+                        pass
+                    return res
+
+            def tracked_commit(self_, *args, **kwargs):
+                with lock:
+                    state['cur'] += 1
+                    state['max'] = max(state['max'], state['cur'])
+                try:
+                    time.sleep(0.15)
+                    return real_commit(self_, *args, **kwargs)
+                finally:
+                    with lock:
+                        state['cur'] -= 1
+
+            c = cfg(io_workers=4, table_units=table_units)
+            with mock.patch.object(sys.modules[__name__], 'ROOTS', roots):
+                with mock.patch.object(DynamoPieceQueue, 'commit_piece', tracked_commit):
+                    res = run(t, clock, SyncPlan(), self.tmp, s3q=FakeS3Q(), workers=4,
+                              config=c, results_name=f'dyn_gate_{table_units}.jsonl')
+            self.assertEqual(res['exit_code'], 0, res['error'])
+            self.assertEqual(res['counters']['commits_pipelined'], 4)
+            return state['max']
+
+        self.assertEqual(_max_parallel_commits(25), 1)
+        self.assertGreaterEqual(_max_parallel_commits(100), 2)
 
 
 if __name__ == '__main__':

@@ -77,6 +77,59 @@ assert.ok(ys[1] < 2 && ys[0] > 13, JSON.stringify(ys));
 assert.ok(busy.includes('scale 0–100%'));
 assert.ok(!/<script|onerror/i.test(orchSparkSvg(quiet, '<script>alert(1)</script>')), 'the note is escaped');
 console.log('[ok] CPU line: right-anchored, scaled to at least 20%, escaped, empty below two points');
+
+// The idle-margin bars: tiny green rects in the last 4 px of the same 44x16 box, newest on the right, no new text.
+const days = [{ day: '2026-12-26', pct: 38.9 }, { day: '2026-12-27', pct: 25.9 }, { day: '2026-12-28', pct: 35.2 }];
+const withBars = orchSparkSvg(quiet, '', days);
+assert.ok(withBars.includes('width="44" height="16"'), 'the box does not grow');
+const rects = [...withBars.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="#34d399"\/>/g)]
+  .map(m => m.slice(1).map(Number));
+assert.strictEqual(rects.length, 3);
+assert.ok(rects.every(r => Math.abs(r[1] + r[3] - 16) < 0.06 && r[1] >= 12 - 0.06), 'bars sit on the floor, 4 px at most: ' + JSON.stringify(rects));
+assert.ok(rects[0][0] < rects[1][0] && rects[1][0] < rects[2][0], 'newest on the right');
+assert.ok(Math.abs(rects[2][0] + rects[2][2] - 44) < 0.06, 'the newest bar ends at the right edge');
+assert.ok(rects[0][3] > rects[1][3], 'a taller bar for a higher percentile');
+const barPts = withBars.match(/points="([^"]+)"/)[1].split(' ').map(p => Number(p.split(',')[1]));
+assert.ok(barPts.every(y => y < 11), 'the line stays above the bars: ' + JSON.stringify(barPts));
+assert.ok(!/<text/.test(withBars), 'no visible text');
+assert.ok(withBars.includes('bars: 95th percentile per day, 39% 26% 35%'), 'the tooltip lists them');
+// No days, or junk, or a null: exactly the line that was there before.
+const plain = orchSparkSvg(quiet);
+for (const none of [undefined, null, [], [null, {}, { pct: 'x' }, { pct: NaN }]]) {
+  assert.strictEqual(orchSparkSvg(quiet, '', none), plain);
+}
+assert.ok(!plain.includes('<rect'));
+// More than seven days: only the newest seven. A quiet day still shows one pixel.
+const many = Array.from({ length: 9 }, (_, i) => ({ day: 'd' + i, pct: i === 8 ? 0 : 30 }));
+const seven = orchSparkSvg(quiet, '', many);
+assert.strictEqual((seven.match(/<rect/g) || []).length, 7);
+assert.ok(seven.match(/height="([\d.]+)" fill/g).pop().includes('"1.0"'), 'the empty day is one pixel');
+assert.strictEqual(orchSparkSvg([[T0, 1]], '', days), '', 'still nothing below two points');
+console.log('[ok] CPU bars: green, inside the 44x16 box, newest right, junk ignored, seven at most');
+
+// The colour blend: red at ratio 1 or less, amber at 3, green at 8 or more, straight blends between; no ratio is green.
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+assert.strictEqual(orchBarColour(0.2), '#f87171');
+assert.strictEqual(orchBarColour(1), '#f87171');
+assert.strictEqual(orchBarColour(3), '#fbbf24');
+assert.strictEqual(orchBarColour(8), '#34d399');
+assert.strictEqual(orchBarColour(40), '#34d399');
+for (const none of [undefined, null, NaN, 'x']) assert.strictEqual(orchBarColour(none), '#34d399', String(none));
+// Halfway, worked out by hand from the stop colours: (248+251)/2, (113+191)/2, (113+36)/2 rounded up at .5, and so on.
+assert.deepStrictEqual(rgb(orchBarColour(2)), [250, 152, 75], 'halfway red to amber');
+assert.deepStrictEqual(rgb(orchBarColour(5.5)), [152, 201, 95], 'halfway amber to green');
+// A smooth run: no step of 0.1 in the ratio moves any colour channel by more than 12 (of 255).
+let prev = rgb(orchBarColour(1));
+for (let r = 1.1; r <= 8.01; r += 0.1) {
+  const c = rgb(orchBarColour(r));
+  assert.ok(c.every((x, k) => Math.abs(x - prev[k]) <= 12), `a smooth step at ${r.toFixed(1)}: ${prev} -> ${c}`);
+  prev = c;
+}
+// The bars take their colour from their own day, and a day with no ratio stays green.
+const mixed = orchSparkSvg(quiet, '', [{ pct: 30, ratio: 1 }, { pct: 30, ratio: 5.5 }, { pct: 30 }, { pct: 30, ratio: 9 }]);
+assert.deepStrictEqual([...mixed.matchAll(/ fill="(#[0-9a-f]{6})"\/>/g)].map(m => m[1]),
+  ['#f87171', orchBarColour(5.5), '#34d399', '#34d399']);
+console.log('[ok] CPU bars: red to amber to green blend, smooth, per day, plain green without a ratio');
 """
 
 
@@ -86,7 +139,8 @@ def test_orch_cpu_js():
         return
     parts = []
     for decl in (r'^const ORCH_CPU_KEEP_MS = [^\n]*\n', r'^let orchCpuPts = [^\n]*\n',
-                 r'^function noteOrchCpu\(.*?^\}\n', r'^function orchSparkSvg\(.*?^\}\n'):
+                 r'^function noteOrchCpu\(.*?^\}\n', r'^const ORCH_BAR_STOPS = [^\n]*\n',
+                 r'^function orchBarColour\(.*?^\}\n', r'^function orchSparkSvg\(.*?^\}\n'):
         m = re.search(decl, HTML, re.S | re.M)
         assert m, f'{decl} not found in dashboard.html'
         parts.append(m.group(0))

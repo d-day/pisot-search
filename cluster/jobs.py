@@ -109,7 +109,7 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_TABLE2': ('[01]', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]?|1[0-9]{2}|200)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]?|[1-4][0-9]{2}|500)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': ('([1-9]|1[0-6])', 'search'),
     # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).
     'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', 'survivors'),
@@ -681,6 +681,9 @@ def job_env(env, node, jobs_uri, job):
         out['PISOT_CLAIM_NODES'] = ','.join(job['nodes'])
     if job['proof']:
         out.update(PISOT_MODE='proof', PISOT_S3_QUEUE=job['queue'])
+        if job['shared'] and job['queue']:
+            out.setdefault('PISOT_FLOWLINE_ENABLED', '1')
+            out.setdefault('PISOT_PIECE_QUEUE', 'dynamo')
         if job['cells']:
             # A filter on what this node claims; the queue's other cells are not touched.
             # (A test job instead gives its worker a list that excludes them.)

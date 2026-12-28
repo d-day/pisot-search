@@ -128,12 +128,23 @@ Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the
 `enum_q` counts how often its optional cuts (rules that skip parts of the search) fire, and these counts show whether a switch under test did anything.
 They are measurement only: they are in no piece id, identity or digest, and no result depends on them.
 
-They are kept only while a research switch (`ENUM_Q_CUBE_PAIR` or `ENUM_Q_TP_FAST`) is on; other runs' records and rows do not change.
+They are kept only while a research switch is set to a non-default value: `ENUM_Q_CUBE_PAIR`, `ENUM_Q_CUBE_PAIR_PROBE` or `ENUM_Q_TP_FAST`.\
+Other runs' records and rows do not change.
+
 Each finished piece carries its counts in its record, and the cell's row in `results.jsonl` carries the sums as `research_counters`.
 The row's `stderr` text repeats them after `research:`.
 
+The classic worker (no piece queue) keeps them too: each `subtask_attempt` in its shadow ledger carries that attempt's counts.\
+The cell's split state and checkpoint carry the sums, so a stopped run's counts can still be read, and the row carries them as above.\
+Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
+
+- **Resumed from older progress:** a cell that had searched nodes before counting began gets `research_uncounted_nodes`, and its sums fall short by that much.
+
 - `cube_pair_mode`: the `ENUM_Q_CUBE_PAIR` value the cut ran with (the largest over the pieces, not a sum).
 - `cube_pair_cuts`, `cube_pair_<n>`: cube-pair hits in all, and at depth `n`.
+- `cp_probe_mode`, `cp_probe_m2`: set by `ENUM_Q_CUBE_PAIR_PROBE=1`; the bank's `M` used by tier 2 (both the largest over the pieces).
+- `cp_probe_hits<T>`, `cp_probe_hits<T>_<n>`: prefixes tier `T` (`0`, `1` or `2`) of the probe would cut, in all and at depth `n`.
+- `cp_probe_shadow<T>`, `cp_probe_shadow<T>_<n>`: nodes searched below a prefix tier `T` would have cut, so the nodes that tier would save.
 - `ep_fast_accept`, `ep_fast_fallback`: endpoint projections set up by the short method, and those that needed the full one.
 - `tail_nodes`, `tail_prunes`, `ep_prunes`, `lat_prunes`, `lat_quad`: work and hits of the tail, endpoint and lattice cuts.
 - `leaf_cert_calls`, `leaf_cert_none`, `leaf_cert_overturned`: certified bounds asked for at the last level, those that gave no bound, and rejections the certified bound took back.
@@ -141,7 +152,7 @@ The row's `stderr` text repeats them after `research:`.
 
 Three things to know when reading them:
 
-- **A missing name is not a zero.** `enum_q` leaves out `cube_pair_*` where the cut never applies (it needs a `B1` cell with `t` from `13` to `17` and `L` from `4` to `7`), and `ep_fast_*` when both are `0`.
+- **A missing name is not a zero.** `enum_q` leaves out `cube_pair_*` where the cut never applies (it needs a `B1` cell with `t` from `13` to `17` and `L` from `4` to `7`), `cp_probe_*` where the probe never applies (`B1`, `t` from `13` to `17`, `L` at least `4`), and `ep_fast_*` when both are `0`.
 - **No counter shows `ENUM_Q_TP_FAST` at work.** Despite the name, `ep_fast_*` belongs to the endpoint cut and counts the same with that switch off; compare `tail_prunes`, `nodes_total` and time with a run without it.
 - **Some work is not counted.** A piece that timed out leaves no counts, and a `B0` cell filtered from the `A1` qcache has none because nothing was searched.
 
@@ -155,11 +166,11 @@ Three things to know when reading them:
 - **No dual queue:** `TABLE2=1` is retired; every run uses one symmetric capacity number (`25`, `100`, `200`).
 - **Key PRs merged:** `#585`, `#590`, `#595`, `#596`, `#603`, `#604`, `#608`, `#610`, `#612`, `#613`, `#617`, `#618`, `#619`, `#626`, `#627`.
 
-## Not done yet
+## Proof-path status
 
-These are the known gaps, so nobody mistakes a passing test suite for a proven queue.
+`PISOT_PIECE_QUEUE=dynamo` and `PISOT_FLOWLINE_ENABLED=1` are now enabled by default for shared proof jobs (opt out with `PISOT_PIECE_QUEUE=0` / `PISOT_FLOWLINE_ENABLED=0`).
 
-- **Proof-mode gate still on.** `PISOT_TEST_PIECE_QUEUE=dynamo` and `PISOT_TEST_FLOWLINE_ENABLED=1` remain gated to `--test-run` until Drew approves formal `PROOF-PATH` rollout after the large `t=13` scale test.
-- **Two rows are still possible in a rare case.** The node that holds a cell's assembly lease keeps it while it repeats a failed step after writing the row, so another node cannot write a second one. If that node dies for good after its row, another node finishes the cell and writes its own row in its own results file, and `checks/check_results.py` would flag the duplicate. Rows from test runs are not merged into the ledger.
-- **No whole-cell comparison.** That a cell finished by pieces equals the same cell searched whole is checked by `cluster/audit_cell.py` on the piece records, not yet by a side-by-side run.
-- **Completed items (since earlier draft):** `elapsed` and `stats` are now tracked per piece and summed at assembly (`#619`); `math-fable` gave a GO on soundness with findings `#1–#8` fixed and merged (`#617`, `#618`); live crashover test `pq-crashover-1` passed (`3/3` cells, `20,685` survivors, `14` stolen, `1` healed, `0` errors).
+- **`PISOT_TEST_*` stays test-only:** `PISOT_TEST_PIECE_QUEUE=dynamo` is still refused without `--test-run`.
+- **`astrawalk` stays test-only:** `PISOT_WALK_ENGINE` is unaffected by this change.
+- **Evidence:** Fable 5.2 soundness review cleared (`#617`, `#618`), `pq-crashover-1` passed, and 6-node `t13-flow-6n-2` passed `check_test_run.py` + `audit_cell.py` (`8/8` cells, `18,696` pieces, `0` failures with `--blob-uri s3://<bucket>`, `8.0 s` finish spread, `1` retry in `1,227` heartbeats).
+- **Rare duplicate-row note:** if a node dies permanently *after* writing a cell's final row before clearing its lease, another node may write a second row, which `checks/check_results.py` flags.

@@ -87,6 +87,30 @@
   .fable-spot h3 { margin:0 0 4px; font-size:0.82rem; color:#c4b5fd; }
   .fable-spot .sp { padding:5px 0; border-top:1px solid #241d46; }
   .fable-spot .sp-k { color:#fbbf24; font-weight:700; }
+  /* Recent jobs: closed it is one faint line of text, open it is a card (finished jobs from status_jobs.json). */
+  .recent-jobs { margin-top:6px; font-size:0.7rem; color:var(--muted); }
+  .recent-jobs > summary { list-style:none; display:inline-block; cursor:pointer; opacity:.5; padding:1px 2px; }
+  .recent-jobs > summary::-webkit-details-marker { display:none; }
+  .recent-jobs > summary:before { content:"\25B8 "; }
+  .recent-jobs[open] > summary:before { content:"\25BE "; }
+  .recent-jobs > summary:hover, .recent-jobs[open] > summary { opacity:1; }
+  .recent-jobs .rj-body { margin-top:4px; border:1px solid var(--border); border-radius:10px; background:var(--card); padding:4px 12px; }
+  .recent-jobs .rj { border-top:1px solid var(--border); padding:6px 0; }
+  .recent-jobs .rj:first-child { border-top:0; }
+  .recent-jobs .rj > summary { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; list-style:none; cursor:pointer; }
+  .recent-jobs .rj > summary::-webkit-details-marker { display:none; }
+  .recent-jobs .rj > summary:before { content:"\25B8"; width:10px; }
+  .recent-jobs .rj[open] > summary:before { content:"\25BE"; }
+  .recent-jobs .rj-id { font:600 0.78rem ui-monospace,Menlo,Consolas,monospace; color:var(--text); }
+  .recent-jobs .rj-chip { font-size:0.66rem; font-weight:700; border:1px solid #22d3ee; color:#22d3ee; border-radius:6px; padding:0 6px; }
+  .recent-jobs .rj-chip.st-done { border-color:#22c55e; color:#22c55e; }
+  .recent-jobs .rj-chip.st-stopped { border-color:var(--amber); color:var(--amber); }
+  .recent-jobs .rj-one { flex-basis:100%; margin-left:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .recent-jobs .rj[open] .rj-one { display:none; }
+  .recent-jobs .rj-ans { margin:4px 0 2px 18px; }
+  .recent-jobs .rj-ans h4 { margin:7px 0 1px; font-size:0.64rem; text-transform:uppercase; letter-spacing:.06em; }
+  .recent-jobs .rj-ans p { margin:0; font-size:0.8rem; color:var(--text); }
+  .recent-jobs .rj-foot { padding:4px 0 2px; font-size:0.66rem; }
   .feed-pills .pill.billed { color: var(--muted); border-color: var(--border); }
   .feed-pills .pill.billed.live { color: var(--green); border-color: var(--green); }
   .feed-pills .pill.billed.stale { color: var(--amber); border-color: var(--amber); }
@@ -227,6 +251,22 @@
   }
   .orch-nodes-note{padding:4px 0;overflow-wrap:anywhere}
   @media (max-width:480px){.orch-node-row .orch-name{min-width:0}}
+  @media (max-width:640px){
+    .orch-rows{display:grid;column-gap:6px;
+      grid-template-columns:max-content max-content max-content minmax(0,1fr)}
+    .orch-node-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center}
+    .orch-node-row .orch-facts{display:contents}
+    .orch-node-row .svc-tag,
+    .orch-node-row .orch-facts > :nth-child(2),
+    .orch-node-row .orch-spent,
+    .orch-node-row .orch-frozen{display:none}
+    .orch-node-row .orch-name{min-width:0}
+    .orch-node-row .orch-state{font-size:0;display:inline-flex;align-items:center}
+    .orch-node-row .orch-facts > :nth-child(1){white-space:nowrap}
+    .orch-node-row .orch-facts > :nth-child(3){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+    .orch-node-row .orch-facts > :nth-child(1):empty,
+    .orch-node-row .orch-facts > :nth-child(3):empty{display:block}
+  }
   .svc-card.offline { opacity: 0.55; }
   .sim-banner { display: none; }
   .sim-on .sim-banner { display: block; }
@@ -540,7 +580,7 @@
       <div class="heat-titles">
         <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Coverage heatmap — where the proof stands</h2>
       </div>
-      <span id="ddbCap" class="ddb-cap hidden" role="status"></span>
+      <span id="ddbCap" class="ddb-cap ddb-free" role="status"></span>
       <span id="fableFuel" class="fable-fuel hidden" role="status"></span>
       <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
@@ -587,6 +627,7 @@
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
     <div class="cell-detail fable-dossier hidden" id="fableDossier" aria-live="polite"></div>
     <div class="fable-spot hidden" id="fableSpotlight"></div>
+    <details class="recent-jobs hidden" id="recentJobs"><summary id="recentJobsSum"></summary><div class="rj-body" id="recentJobsBody"></div></details>
   </section>
   <div id="heatTooltip"></div>
   <section class="kpis">
@@ -1330,6 +1371,7 @@ function renderBilledPill(summary, billed) {
 }
 const FABLE_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable.json');
 const FABLE_DOSSIERS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable_dossiers.json');
+const DDB_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_ddb.json');
 const FABLE_STALE_MS = 6 * 3600 * 1000;
 let fableStatus = null, fableDossiers = null;
 function setFableData(status, dossiers) { fableStatus = status || null; fableDossiers = dossiers || null; renderFable(); }
@@ -1413,36 +1455,128 @@ function renderFable() {
   const box = $('fableDossier');
   if (box) { const h = t ? fableDossierHtml(fableDossiers, +t, +L) : ''; patchHtml(box, h); box.classList.toggle('hidden', !h); }
 }
+// Recent jobs: the jobs that have ended, from status_jobs.json (the orchestrator's public list). A running job has its
+// live test box; once it ends its feed is replaced by the node's idle one and that box is gone, so this strip is
+// the only place that still shows what the job was for. Closed by default (CSS makes it one faint line).
+const JOBS_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_jobs.json');
+const RECENT_JOBS_SHOWN = 6, JOBS_POLL_MS = 60 * 1000;
+const JOB_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+let jobsStatus = null, jobsAt = 0;
+function setJobsStatus(doc) { jobsStatus = doc && typeof doc === 'object' && Array.isArray(doc.jobs) ? doc : null; renderRecentJobs(); }
+function jobWhen(ts) {
+  const d = new Date((+ts || 0) * 1000);
+  if (!(+ts > 0) || isNaN(d)) return '';
+  const p = n => String(n).padStart(2, '0');
+  return `${JOB_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC`;
+}
+function recentJobsState(doc) {
+  const ended = ((doc && Array.isArray(doc.jobs)) ? doc.jobs : [])
+    .filter(j => j && TEST_RUN_ID_RE.test(j.id || '') && (j.state === 'done' || j.state === 'stopped'))
+    .sort((a, b) => (+b.started_ts || 0) - (+a.started_ts || 0));
+  if (!ended.length) return null;
+  const rows = ended.slice(0, RECENT_JOBS_SHOWN).map(j => {
+    const about = testAnswers(j.about);
+    const nodes = Array.isArray(j.nodes) ? j.nodes.filter(n => typeof n === 'string').length : 0;
+    const meta = [nodes === 1 ? orchEsc(j.nodes[0]) : nodes > 1 ? `${nodes} nodes` : '',
+      +j.cells_count > 0 ? `${+j.cells_count} cell${+j.cells_count === 1 ? '' : 's'}` : 'no cells',
+      +j.budget_usd > 0 ? `budget $${(+j.budget_usd).toFixed(2)}` : '',
+      jobWhen(j.started_ts) && `started ${jobWhen(j.started_ts)}`].filter(Boolean).join(' · ');
+    const kind = testWord(j.kind);
+    return `<details class="rj"><summary><span class="rj-id">${orchEsc(j.id)}</span>` +
+      (kind ? `<span class="rj-chip">${orchEsc(kind)}</span>` : '') +
+      `<span class="rj-chip st-${j.state}">${j.state}</span><span>${meta}</span>` +
+      (about ? `<span class="rj-one">${orchEsc(about.what)}</span>` : '') + '</summary>' +
+      `<div class="rj-ans">` + (about ? TEST_QUESTIONS.map(([k, title]) => `<h4>${title}</h4><p>${orchEsc(about[k])}</p>`).join('')
+        : '<p>Nobody wrote down what this run is for.</p>') + '</div></details>';
+  });
+  return { text: `Recent jobs · ${ended.length}`, shown: rows.length, total: ended.length,
+    html: rows.join('') + `<div class="rj-foot">${rows.length} of ${ended.length} ended jobs in status_jobs.json, newest first. A running job has its live test box.</div>` };
+}
+function renderRecentJobs() {
+  const box = $('recentJobs');
+  if (!box) return;
+  const st = recentJobsState(jobsStatus);
+  box.classList.toggle('hidden', !st);
+  if (!st) return;
+  patchHtml($('recentJobsSum'), st.text);
+  patchHtml($('recentJobsBody'), st.html);
+  $('recentJobsSum').title = 'Jobs that have ended, with what each was for. Closed by default.';
+}
 const DDB_DB_SVG = '<svg class="ddb-ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2.2"/><path d="M2.5 3.5v9c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-9"/><path d="M2.5 8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/></svg>';
 let lastDdbState = null;
-function pickDdbFeed(feeds) {
-  let best = null, bestMs = -1;
+let ddbStatus = null;
+function setDdbStatus(doc) {
+  ddbStatus = (doc && typeof doc === 'object' && !Array.isArray(doc)) ? doc : null;
+}
+let ddbPendingTarget = 0, ddbPendingUntil = 0;
+function sumDdbFeeds(feeds) {
+  const byHost = new Map();
+  let anon = 0;
+  let maxMs = -1;
   for (const d of (feeds || [])) {
     if (!d || typeof d.ddb !== 'object' || d.ddb === null || Array.isArray(d.ddb)) continue;
     const ms = feedMs(d);
-    if (!best || ms >= bestMs) { best = d.ddb; bestMs = ms; }
+    if (ms > maxMs) maxMs = ms;
+    const key = d.host || d.feed || `__anon_${anon++}`;
+    const prev = byHost.get(key);
+    if (!prev || ms >= prev.ms) byHost.set(key, { ddb: d.ddb, ms });
   }
-  return best;
+  const seen = Array.from(byHost.values());
+  if (!seen.length) return null;
+  let cap = 0, maxCap = 0, wanted = 0, paced = 0, retried = 0, nodes = 0;
+  for (const { ddb, ms } of seen) {
+    if (maxMs > 0 && ms > 0 && maxMs - ms > 60000) continue;
+    const a = Number.isFinite(ddb.actual) && ddb.actual > 0 ? Math.round(ddb.actual) : 25;
+    const m = Number.isFinite(ddb.max) && ddb.max > 0 ? Math.round(ddb.max) : 500;
+    if (a > cap) cap = a;
+    if (m > maxCap) maxCap = m;
+    if (Number.isFinite(ddb.wanted_s) && ddb.wanted_s >= 0) wanted += ddb.wanted_s;
+    if (Number.isFinite(ddb.paced_s) && ddb.paced_s >= 0) paced += ddb.paced_s;
+    if (Number.isFinite(ddb.sdk_retried) && ddb.sdk_retried >= 0) retried += Math.round(ddb.sdk_retried);
+    nodes += 1;
+  }
+  if (!nodes) return null;
+  return { cap: cap || 25, maxCap: maxCap || 500, wanted, paced, retried, nodes };
 }
 function ddbCapState(feeds) {
-  const raw = pickDdbFeed(feeds);
-  if (!raw) return null;
-  const cap = Number.isFinite(raw.actual) && raw.actual > 0 ? Math.round(raw.actual) : 25;
-  const maxCap = Number.isFinite(raw.max) && raw.max > 0 ? Math.round(raw.max) : 200;
-  const wanted = Number.isFinite(raw.wanted_s) && raw.wanted_s >= 0 ? raw.wanted_s : 0;
-  const paced = Number.isFinite(raw.paced_s) && raw.paced_s >= 0 ? raw.paced_s : 0;
-  const retried = Number.isFinite(raw.sdk_retried) && raw.sdk_retried >= 0 ? Math.round(raw.sdk_retried) : 0;
+  const raw = sumDdbFeeds(feeds);
+  if (!raw) {
+    const a = ddbStatus && Number.isFinite(ddbStatus.actual) && ddbStatus.actual > 0 ? Math.round(ddbStatus.actual) : 0;
+    if (a > 0) {
+      const maxCap = Number.isFinite(ddbStatus.max) && ddbStatus.max > 0 ? Math.round(ddbStatus.max) : 500;
+      const tier = a >= maxCap || a >= 400 ? 'ddb-max' : (a <= 25 ? 'ddb-free' : 'ddb-mid');
+      const ageSec = Number.isFinite(ddbStatus.ts) && ddbStatus.ts > 0 ? Math.max(0, Math.round(Date.now() / 1000 - ddbStatus.ts)) : null;
+      const ageTxt = ageSec === null ? '' : (ageSec < 120 ? ` · checked ${ageSec}s ago` : ` · checked ${Math.round(ageSec / 60)}m ago`);
+      const why = ddbStatus.reason ? ` (${ddbStatus.reason})` : '';
+      return {
+        cap: a, maxCap, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
+        pending: false, tier, throttled: false, nextTarget: null,
+        text: `0 of ${a}`, cls: 'ddb-cap ' + tier,
+        title: `DynamoDB capacity: idle at ${a} (symmetric, watchdog${why}${ageTxt})`,
+      };
+    }
+    return {
+      cap: 0, maxCap: 500, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
+      pending: false, tier: 'ddb-free', throttled: false, nextTarget: null,
+      text: '— of ?', cls: 'ddb-cap ddb-free',
+      title: 'DynamoDB capacity: unknown (no active worker feed or status_ddb.json)',
+    };
+  }
+  const { cap, maxCap, wanted, paced, retried, nodes } = raw;
+  const pending = ddbPendingTarget > cap && Date.now() < ddbPendingUntil;
+  if (!pending && ddbPendingTarget) { ddbPendingTarget = 0; ddbPendingUntil = 0; }
   const demand = Math.round(wanted);
-  const tier = cap >= maxCap || cap >= 200 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
-  const throttled = cap < maxCap && (wanted > cap || paced >= 2 || retried > 0);
-  const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : 200) : null;
-  const text = `${demand} of ${cap}`;
-  const parts = [`DynamoDB capacity: ${text} (symmetric RCU/WCU, max ${maxCap})`];
+  const tier = cap >= maxCap || cap >= 400 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
+  const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 5 * nodes || retried > 0);
+  const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : (cap < 200 ? 200 : (cap < 300 ? 300 : (cap < 400 ? 400 : 500)))) : null;
+  const text = pending ? `${demand} of ${cap} → ${ddbPendingTarget}…` : `${demand} of ${cap}`;
+  const parts = [`DynamoDB capacity: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
   if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
   if (retried > 0) parts.push(`sdk_retried ${retried}`);
-  if (throttled && nextTarget && nextTarget > cap) parts.push(`click to step up ${cap} → ${nextTarget}`);
+  if (pending) parts.push(`updating to ${ddbPendingTarget}`);
+  else if (throttled && nextTarget && nextTarget > cap) parts.push(`click to step up ${cap} → ${nextTarget}`);
   return {
-    cap, maxCap, demand, wanted, paced, retried, tier, throttled, nextTarget, text,
+    cap, maxCap, demand, wanted, paced, retried, nodes, pending, tier, throttled, nextTarget, text,
     cls: 'ddb-cap ' + tier + (throttled ? ' throttled' : ''),
     title: parts.join(' · '),
   };
@@ -1458,27 +1592,33 @@ function ddbEscalateUrl() {
   } catch (e) { return null; }
 }
 async function requestDdbEscalate(st) {
-  if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 200) return;
+  if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 500) return;
   const url = ddbEscalateUrl();
   if (!url) { if (typeof alert === 'function') alert('Relay URL not connected; cannot escalate DynamoDB cap.'); return; }
   if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;
   let token = '';
-  try { token = sessionStorage.getItem('pisot_ddb_token') || ''; } catch (e) {}
-  if (!token && typeof prompt === 'function') {
-    token = (prompt('Relay escalation token (kept in this tab only):') || '').trim();
-    if (!token) return;
-    try { sessionStorage.setItem('pisot_ddb_token', token); } catch (e) {}
-  }
+  try { token = localStorage.getItem('pisot_ddb_token') || sessionStorage.getItem('pisot_ddb_token') || ''; } catch (e) {}
+  const headers = { 'content-type': 'application/json' };
+  if (token) headers.authorization = `Bearer ${token}`;
   const pill = $('ddbCap');
+  ddbPendingTarget = st.nextTarget;
+  ddbPendingUntil = Date.now() + 60000;
+  if (pill) { patchHtml(pill, `${DDB_DB_SVG}<span>→ ${st.nextTarget}…</span>`); pill.title = `Updating DynamoDB capacity to ${st.nextTarget}…`; }
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      headers,
       body: JSON.stringify({ current: st.cap, target: st.nextTarget }),
     });
     const data = await res.json().catch(() => ({}));
-    if (pill) pill.title = res.ok ? `Escalation requested: ${st.cap} → ${st.nextTarget}` : `Escalation refused: ${data.error || res.status}`;
+    if (!res.ok) {
+      ddbPendingTarget = 0; ddbPendingUntil = 0;
+      if (pill) pill.title = `Escalation refused: ${data.error || res.status}`;
+    } else if (pill) {
+      pill.title = `Escalation requested: ${st.cap} → ${st.nextTarget}`;
+    }
   } catch (e) {
+    ddbPendingTarget = 0; ddbPendingUntil = 0;
     if (pill) pill.title = `Escalation failed: ${e && e.message ? e.message : e}`;
   }
 }
@@ -3577,20 +3717,47 @@ function noteOrchCpu(o) {
   const newest = orchCpuPts.length ? orchCpuPts[orchCpuPts.length - 1][0] : 0;
   while (orchCpuPts.length && orchCpuPts[0][0] < newest - ORCH_CPU_KEEP_MS) orchCpuPts.shift();
 }
-function orchSparkSvg(pts, note = '') {
+// A bar's colour from its day's `ratio` (the share of busy minutes over what Oracle's rule needs): red at 1 or less
+// (that day alone would count as idle), amber at 3 (the watchdog's "watch" line), green at 8 or more, and a straight
+// blend in between. A day with no ratio (an older watchdog) is plain green.
+const ORCH_BAR_STOPS = [[1, [248, 113, 113]], [3, [251, 191, 36]], [8, [52, 211, 153]]];
+function orchBarColour(ratio) {
+  const S = ORCH_BAR_STOPS, last = S[S.length - 1];
+  let c = last[1];
+  if (Number.isFinite(ratio)) {
+    if (ratio <= S[0][0]) c = S[0][1];
+    else if (ratio < last[0]) {
+      const i = S.findIndex(s => ratio <= s[0]), [r0, c0] = S[i - 1], [r1, c1] = S[i], t = (ratio - r0) / (r1 - r0);
+      c = c0.map((x, k) => Math.round(x + (c1[k] - x) * t));
+    }
+  }
+  return '#' + c.map(x => x.toString(16).padStart(2, '0')).join('');
+}
+// `days` is the status file's cpu_minutes.daily: one {day, pct, ratio} per UTC day, newest last. Each becomes a tiny
+// bar in a strip under the line, inside the same 44x16 box (the line gets the rest), so the widget does not grow.
+function orchSparkSvg(pts, note = '', days = []) {
   if (!pts || pts.length < 2) return '';
-  const W = 44, H = 16, pad = 1.5;
+  const W = 44, H = 16, pad = 1.5, BARS = 7, BAR_TOP = 40;
+  const bars = (Array.isArray(days) ? days : []).filter(d => d && Number.isFinite(d.pct)).slice(-BARS);
+  const BH = bars.length ? 4 : 0, LH = bars.length ? H - BH - 1 : H;   // line height; bars use the last BH px
   const t1 = pts[pts.length - 1][0], t0 = t1 - ORCH_CPU_KEEP_MS;
   const top = Math.max(20, Math.ceil(Math.max(...pts.map(p => p[1])) / 10) * 10);
   const xy = pts.map(([t, v]) => `${Math.max(0, (t - t0) / ORCH_CPU_KEEP_MS * W).toFixed(1)},` +
-    `${(H - pad - Math.min(v, top) / top * (H - 2 * pad)).toFixed(1)}`).join(' ');
+    `${(LH - pad - Math.min(v, top) / top * (LH - 2 * pad)).toFixed(1)}`).join(' ');
   const last = pts[pts.length - 1][1];
   const tip = `Orchestrator CPU ${last.toFixed(0)}% · last ${Math.round((t1 - pts[0][0]) / 1000)}s · scale 0–${top}%` +
-    (note ? ` · ${note}` : '');
+    (note ? ` · ${note}` : '') +
+    (bars.length ? ` · bars: 95th percentile per day, ${bars.map(d => d.pct.toFixed(0) + '%').join(' ')} (Oracle idles a machine under 20%)` : '');
+  const gap = 1.5, bw = (W - gap * (BARS - 1)) / BARS;
+  const rects = bars.map((d, i) => {
+    const h = Math.max(1, Math.min(BH, d.pct / BAR_TOP * BH));
+    return `<rect x="${((BARS - bars.length + i) * (bw + gap)).toFixed(1)}" y="${(H - h).toFixed(1)}" ` +
+      `width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${orchBarColour(d.ratio)}"/>`;
+  }).join('');
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Orchestrator CPU">` +
     `<title>${orchEsc(tip)}</title>` +
-    `<line x1="0" y1="${H - pad}" x2="${W}" y2="${H - pad}" stroke="#1e2a4a" stroke-width="1"/>` +
-    `<polyline points="${xy}" fill="none" stroke="#2ee6a8" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+    `<line x1="0" y1="${LH - pad}" x2="${W}" y2="${LH - pad}" stroke="#1e2a4a" stroke-width="1"/>` +
+    `<polyline points="${xy}" fill="none" stroke="#2ee6a8" stroke-width="1.5" stroke-linejoin="round"/>${rects}</svg>`;
 }
 function orchSelfRow(o, d) {
   if (!o || !o.host) return '';
@@ -3650,7 +3817,7 @@ function renderOrch(o, nodeFeeds, orchNodeFeed) {
   ];
   noteOrchCpu(o);
   const parkedNote = parked.length ? `${parked.length} parked: ${parked.map(n => n.name).join(', ')}` : '';
-  const sparkHtml = orchSparkSvg(orchCpuPts, parkedNote);
+  const sparkHtml = orchSparkSvg(orchCpuPts, parkedNote, o.cpu_minutes && o.cpu_minutes.daily);
   if (wdState !== 'running') parts.push(`<span class="orch-alert" title="The watchdog is not running, so nothing restarts preempted nodes">watchdog ${orchEsc(wdState)}</span>`);
   if (alerts.length) parts.push(`<span class="orch-alert" title="${orchEsc(alerts.join('\n'))}">⚠ ${alerts.length} alert${alerts.length > 1 ? 's' : ''}</span>`);
   if (!fresh) parts.push(`<span class="orch-hold">silent ${age != null ? fmtDur(age) : '?'}</span>`);
@@ -3735,6 +3902,7 @@ let lastFull = { gcp: null, local: null, orch: null, orchNode: null, aws: DEFAUL
   ora: DEFAULT_ORA_LIST.map(item => ({ tag: item.tag, data: null })) };
 let fullAt = 0;
 async function pollFull() {
+  if (Date.now() - jobsAt > JOBS_POLL_MS) { jobsAt = Date.now(); const jd = await fetchOpt(JOBS_STATUS); if (jd) setJobsStatus(jd); }   // a failed read keeps the last list
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
     const [doc, notesDoc, summary, billedDoc, fStat, fDoss] = await Promise.all([
       fetchOpt('certified_rows.json'), fetchOpt('test_notes.json'),
@@ -3749,16 +3917,18 @@ async function pollFull() {
     tourButton();
   }
   const nAws = DEFAULT_AWS_LIST.length;
-  const [gcp, local, orch, orchNode, ...rest] = await Promise.all([
+  const [gcp, local, orch, orchNode, ddbDoc, ...rest] = await Promise.all([
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
     fetchOpt(DEFAULT_ORCH_NODE),
+    fetchOpt(DDB_STATUS),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
     ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
   ]);
+  setDdbStatus(ddbDoc);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   if (simOn()) { realFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes }; return; }
   lastFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes };

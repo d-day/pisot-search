@@ -306,6 +306,8 @@ _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 # Research switches in enum_q.c that change which branches are searched. They
 # are recorded with every run, and a worker refuses proof work while one is on.
 RESEARCH_ENV = q_search.RESEARCH_ENV
+RESEARCH_DEFAULTS = q_search.RESEARCH_DEFAULTS
+RESEARCH_EXACT_ACTIVE = getattr(q_search, 'RESEARCH_EXACT_ACTIVE', {})
 RUN_SETTINGS = 'run_settings.json'   # in a shared test run's queue folder
 
 
@@ -316,11 +318,21 @@ def enum_q_env(env=None):
 
 
 def check_research_env(test_run, env=None):
-    """Refusal message when a research switch is on outside a test run, or None."""
+    """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
-    on = [k for k in RESEARCH_ENV if env.get(k, '').strip() not in ('', '0')]
+    exact = RESEARCH_EXACT_ACTIVE if isinstance(RESEARCH_EXACT_ACTIVE, dict) else {}
+    on = []
+    for k in RESEARCH_ENV:
+        if k in exact:
+            raw = env.get(k, '')
+            if raw == exact[k]:
+                on.append(f'{k}={raw}')
+        else:
+            v = env.get(k, '').strip()
+            if v and v != RESEARCH_DEFAULTS.get(k, '0'):
+                on.append(f'{k}={v}')
     if on and not test_run:
-        return (f'{", ".join(on)} is set: that is an unproven search cut, for '
+        return (f'{", ".join(on)} is set: that overrides the approved search defaults, for '
                 'test runs only. Pass --test-run, or unset it for proof work.')
     return None
 
@@ -492,12 +504,12 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
     env_ = os.environ if env is None else env
     # Nodes working pieces and nodes working whole cells must not share a run: both would
     # search the same cell. A run recorded before this field counts as "off".
-    pq = env_.get('PISOT_TEST_PIECE_QUEUE', '').strip()
+    pq = piece_worker._get(env_, piece_worker.ENV).strip()
     pq = '' if pq == '0' else pq
     rec = {'run_id': run_id, 'enum_q_env': now, 'host': socket.gethostname(), 'ts': int(time.time())}
     if pq:          # recorded only when on, so a run without it is recorded exactly as before
         rec['piece_queue'] = pq
-        rec['piece_queue_depth'] = env_.get('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', '').strip()
+        rec['piece_queue_depth'] = piece_worker._get(env_, piece_worker.DEPTH_ENV).strip()
     bias = q_search.split_bias_pct(env_)
     geo = q_search.init_e2_geo_enabled(env_)
     if bias != 50:
@@ -1933,6 +1945,8 @@ def main():
                             decoupled_chunks=new_chunks_n,
                             **({'cube_pair': res['cube_pair']}
                                if res.get('cube_pair') else {}),
+                            **({'research_counters': res['research_counters']}
+                               if res.get('research_counters') else {}),
                             **({'enum_reused': res['enum_reused']}
                                if res.get('enum_reused') else {}))
                 else:
@@ -1998,6 +2012,8 @@ def main():
                             eff_timeout=sub_timeout_eff, atomic_round=sub_round,
                             **({'cube_pair': res['cube_pair']}
                                if res.get('cube_pair') else {}),
+                            **({'research_counters': res['research_counters']}
+                               if res.get('research_counters') else {}),
                             # Continued work: search reused from a stopped run,
                             # survivor check resumed at this line.
                             **{k2: res[k2] for k2 in ('enum_reused', 'filter_from')

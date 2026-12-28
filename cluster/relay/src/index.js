@@ -27,20 +27,20 @@ const json = (obj, status = 200, extraHeaders = {}) => new Response(JSON.stringi
              'cache-control': 'no-store', ...extraHeaders },
 });
 
-const DDB_ALLOWED_TARGETS = new Set([100, 200]);
+const DDB_ALLOWED_TARGETS = new Set([100, 200, 300, 400, 500]);
 
 function validateDdbEscalate(body) {
   if (!body || typeof body !== 'object') return { ok: false, status: 400, error: 'invalid JSON body' };
   const target = body.target;
   const current = body.current;
   if (!Number.isInteger(target) || !DDB_ALLOWED_TARGETS.has(target)) {
-    return { ok: false, status: 400, error: 'target must be 100 or 200' };
+    return { ok: false, status: 400, error: 'target must be 100, 200, 300, 400, or 500' };
   }
   if (typeof current !== 'number' || !Number.isFinite(current) || current < 0) {
     return { ok: false, status: 400, error: 'current must be a non-negative number' };
   }
-  if (!(target > current && target <= 200)) {
-    return { ok: false, status: 400, error: 'target must be greater than current and at most 200' };
+  if (!(target > current && target <= 500)) {
+    return { ok: false, status: 400, error: 'target must be greater than current and at most 500' };
   }
   return { ok: true, target, current };
 }
@@ -59,9 +59,12 @@ export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
     });
   }
   if (req.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405);
-  if (!env.DDB_ESCALATE_TOKEN) return json({ ok: false, error: 'escalation disabled' }, 503);
-  if (!(await tokenOk(req.headers.get('Authorization'), env.DDB_ESCALATE_TOKEN))) {
-    return json({ ok: false, error: 'unauthorized' }, 401);
+  const publicOk = env.DDB_PUBLIC_ORIGIN_OK === '1' && Boolean(req.headers.get('Origin'));
+  if (!publicOk) {
+    if (!env.DDB_ESCALATE_TOKEN) return json({ ok: false, error: 'escalation disabled' }, 503);
+    if (!(await tokenOk(req.headers.get('Authorization'), env.DDB_ESCALATE_TOKEN))) {
+      return json({ ok: false, error: 'unauthorized' }, 401);
+    }
   }
   let body;
   try { body = await req.json(); } catch (e) { return json({ ok: false, error: 'invalid JSON body' }, 400); }
@@ -88,7 +91,7 @@ export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
   if (!res.ok) {
     return json({ ok: false, error: upstream.error || `updater failed (${res.status})` }, res.status);
   }
-  return json({ ok: true, actual: v.target, max: 200, read_capacity_units: v.target, write_capacity_units: v.target }, 200);
+  return json({ ok: true, actual: v.target, max: 500, read_capacity_units: v.target, write_capacity_units: v.target }, 200);
 }
 
 async function tokenOk(header, secret) {

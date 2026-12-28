@@ -34,7 +34,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from entries import CUT_STATUS, CUTS, EVENTS, PROGRESS, PROGRESS_STATUS, STATUS  # noqa: E402
+from entries import CERTIFIED, CUT_STATUS, CUTS, EVENTS, LEFT_OUT, PROGRESS, PROGRESS_STATUS, STATUS  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT_JSON = os.path.join(REPO, 'docs', 'exclusion_library.json')
@@ -152,6 +152,18 @@ def sweep_cells(stage):
     return cells, left, snap
 
 
+def certified_rows():
+    """The rows docs/certified_rows.json certifies, with their counts, and the rows it says are not certified."""
+    doc = json.loads(read('docs/certified_rows.json'))
+    keep = ('t', 'degrees', 'cells', 'survivors', 'empty_inline', 'empty_recheck', 'undecided', 'found')
+    out = dict(CERTIFIED)
+    out['source'] = [{'label': a, 'url': b} for a, b in CERTIFIED['source']]
+    out['rows'] = [{k: r[k] for k in keep} for r in doc['certified']]
+    out['not_certified'] = [{'t': r['t'], 'reason': r['reason']} for r in doc['not_certified']]
+    out['scope'] = doc['scope']
+    return out
+
+
 def footprint_covers(fp, t, q, L):
     return q in fp['cases'] and fp['t'][0] <= t <= fp['t'][1] and fp['L'][0] <= L <= fp['L'][1]
 
@@ -224,11 +236,11 @@ def build():
     timeline = [{'kind': k, 'id': i} for _, _, _, k, i in sorted(steps)]
     return {
         'about': 'Every exclusion the project has produced, the work aimed at more, and the cuts inside the '
-                 'search tree, for the trace -2 search. Built by analysis/exclusion_library/build_library.py '
+                 'search tree, for the trace -2 search, and what is left out on purpose. Built by analysis/exclusion_library/build_library.py '
                  'from worker.py, caps_check_run.txt, summary.json and sweep_snapshot.json. Do not edit by hand.',
         'grid': {'t': [GRID_T[0], GRID_T[-1]], 'L': [GRID_L[0], GRID_L[-1]], 'd_max': D_MAX},
         'status': STATUS, 'progress_status': PROGRESS_STATUS, 'cut_status': CUT_STATUS,
-        'events': events, 'progress': progress, 'cuts': cuts, 'timeline': timeline,
+        'events': events, 'progress': progress, 'cuts': cuts, 'left_out': LEFT_OUT, 'certified': certified_rows(), 'timeline': timeline,
     }
 
 

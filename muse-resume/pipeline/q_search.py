@@ -30,26 +30,51 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 1
-# Research switches in enum_q.c: unproven cuts, for test runs only. worker.py
-# refuses proof work while one is on, and ckpt_sync never resumes a checkpoint
-# made with other settings.
-RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR', 'ENUM_Q_TP_FAST')
+ENUM_Q_VERSION = 2
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 2 (approved 2026-12-28).
+# Passing a non-default value (for example ENUM_Q_CUBE_PAIR=0/1 or
+# ENUM_Q_TP_FAST=0) changes the search tree, so worker.py refuses proof work
+# with one set and ckpt_sync keeps those checkpoints separate.
+# ENUM_Q_CUBE_PAIR_PROBE=1 (default off) only counts and leaves the tree as it is; it is
+# listed here so that proof work refuses it too and its cp_probe_* counters are kept.
+# ENUM_Q_A1B0_ALIVE=1 (default off) narrows MODE_A1B0 subtrees once A1 or B0 is proved dead.
+# enum_q.c activates it only on exact raw "1"; any other value (including '0', '2', ' 1 ') is
+# inert in C and therefore not a research setting.
+RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE', 'ENUM_Q_TP_FAST')
+RESEARCH_DEFAULTS = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '1'}
+
+
+def active_research_switches(env=None):
+    """List of 'NAME=value' strings for every non-default research switch active in env."""
+    env = os.environ if env is None else env
+    out = []
+    for k in RESEARCH_ENV:
+        if k in RESEARCH_EXACT_ACTIVE:
+            raw = env.get(k, '')
+            if raw == RESEARCH_EXACT_ACTIVE[k]:
+                out.append(f'{k}={raw}')
+        else:
+            v = env.get(k, '').strip()
+            if v and v != RESEARCH_DEFAULTS.get(k, '0'):
+                out.append(f'{k}={v}')
+    return out
 
 
 def research_settings(env=None):
-    """The research switches that are on, as 'NAME=value,...' ('' when none)."""
-    env = os.environ if env is None else env
-    return ','.join(f'{k}={env[k].strip()}' for k in RESEARCH_ENV
-                    if env.get(k, '').strip() not in ('', '0'))
+    """Non-default search switches that are set, as 'NAME=value,...' ('' when none)."""
+    return ','.join(active_research_switches(env))
 
 
 # Counters in enum_q's summary line that a research run wants kept. enum_q leaves some out
-# (cube_pair_* when the cut never applied, ep_fast_* when both are 0) and prints all but
-# cube_pair_* on ordinary runs too (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed
-# does not say whether a research switch was on.
+# (cube_pair_* when the cut never applied, cp_probe_* unless ENUM_Q_CUBE_PAIR_PROBE=1 applied,
+# ep_fast_* when both are 0) and prints all but cube_pair_* and cp_probe_* on ordinary runs too
+# (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed does not say whether a research
+# switch was on.
 _RESEARCH_COUNTER_RE = re.compile(
-    r'(?<!\S)(cube_pair_(?:mode|cuts|\d+)|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
+    r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
+    r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
+    r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 
 
@@ -70,6 +95,52 @@ def research_counter_fields(stderr, env=None):
         out['cube_pair'] = {'mode': c['cube_pair_mode'], 'cuts': c['cube_pair_cuts']}
     if c and research_settings(env):
         out['research_counters'] = c
+    return out
+
+
+# Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
+# The same names as cluster/piece_store.py COUNTER_MAX_KEYS (a test keeps them equal).
+RESEARCH_MAX_COUNTERS = ('cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2')
+
+
+def merge_research_counters(state, counters, env=None):
+    """Add one searched attempt's research counters to a cell's split state (the classic worker).
+
+    The piece queue keeps them per piece; this is the same for a worker that runs a cell from
+    its own split state. Call it before the attempt's nodes are added to `nodes_total`.
+    It touches the state only while a research switch is on, so an ordinary run's state,
+    checkpoint and row stay as they were. The first time it does, it records how many nodes
+    the cell had already searched without counts (a run resumed from older progress)."""
+    if not counters and not research_settings(env):
+        return
+    if 'research_counters' not in state:
+        state['research_counters'] = {}
+        state['research_pieces_counted'] = 0
+        state['research_pieces_searched'] = 0
+        state['research_uncounted_nodes'] = state.get('nodes_total', 0)
+    tot = state['research_counters']
+    for k, v in (counters or {}).items():
+        tot[k] = max(tot.get(k, 0), v) if k in RESEARCH_MAX_COUNTERS else tot.get(k, 0) + v
+    state['research_pieces_searched'] += 1
+    if counters:
+        state['research_pieces_counted'] += 1
+
+
+def research_row_fields(state):
+    """The cell row's research fields from its split state ({} when nothing was counted).
+
+    `research_counters`: the sums, with `pieces_counted` and `pieces_searched` as in a
+    piece-queue row; `research_uncounted_nodes`: nodes searched before counting began (only
+    when there were any, so the sums then fall short of the cell)."""
+    tot = state.get('research_counters')
+    if not tot:
+        return {}
+    names = sorted(tot, key=lambda k: [int(p) if p.isdigit() else p for p in re.split(r'(\d+)', k)])
+    out = {'research_counters': {**{k: tot[k] for k in names},
+                                 'pieces_counted': state.get('research_pieces_counted', 0),
+                                 'pieces_searched': state.get('research_pieces_searched', 0)}}
+    if state.get('research_uncounted_nodes'):
+        out['research_uncounted_nodes'] = state['research_uncounted_nodes']
     return out
 
 # Node budget for the inline Stage-1 check of each AM-GM survivor. Survivors
@@ -1348,6 +1419,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     _append_survivors(state, surv)
     for k in stats: state['stats'][k] += stats[k]
     state['Q_count'] += len(lines)
+    merge_research_counters(state, research_counter_fields(stderr).get('research_counters'))
     state['nodes_total'] += nodes
     state['elapsed'] += time.time() - t0
     if _rc:
@@ -1550,6 +1622,7 @@ def apply_enum_outcome(state, outcome, trace_k=2, chunk_lines=256, fanout=0):
         state['queue'] = children + state['queue']
         _save_split(state)
         return 'split', state
+    merge_research_counters(state, outcome.get('research_counters'))
     state['nodes_total'] += outcome['nodes']
     q_count = int(outcome.get('Q_count', 0))
     tag = outcome['tag']
@@ -1674,6 +1747,7 @@ def apply_spec_outcome(state, outcome, trace_k=2, fanout=0):
     for k in outcome['stats']:
         state['stats'][k] += outcome['stats'][k]
     state['Q_count'] += outcome['Q_count']
+    merge_research_counters(state, outcome.get('research_counters'))
     state['nodes_total'] += outcome['nodes']
     if outcome['status'] == 'resumed':
         # Zero-waste frontier resume: keep all Q/nodes/survivors and continue
@@ -1724,6 +1798,16 @@ def split_result(state, trace_k=2):
     survivors, saved = _load_all_survivors(state), saved_evidence(case, t, delta, L)
     if saved:
         survivors = evidence.reconcile(survivors, saved, append=True)
+    row = _split_row(state, case, t, delta, L, survivors, trace_k)
+    research = research_row_fields(state)
+    if research:            # only in a run with a research switch on; measurement only
+        row.update(research)
+        row['stderr'] += ' research: ' + ' '.join(
+            f'{n}={v}' for n, v in research['research_counters'].items())
+    return row
+
+
+def _split_row(state, case, t, delta, L, survivors, trace_k):
     return {'case': case, 't': t, 'delta': delta, 'L': L,
             'd': degree_d(case, t, delta),
             'ceiling': float(ceiling(case, t, delta, L, trace_k=trace_k)),
