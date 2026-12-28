@@ -19,6 +19,8 @@
   job.py start big-1 --t 14 --disk-gb 400  say roughly how much disk it needs (short nodes skip it)
   job.py start follow-1 --same-node-as big-1 ...
                                            run on the node that ran big-1 (keeps local data there)
+  job.py start late-1 --t 12 --node a --node b --node c --ddb-units auto ...
+                                           first raise the piece table for those nodes' cores, then add the job
   job.py where big-1                       which node holds big-1's data, and what state that machine is in
   job.py stop bench-1                      nodes save their place and move on
   job.py show bench-1
@@ -48,6 +50,7 @@ sys.path.append(os.path.join(REPO, 'muse-resume', 'pipeline'))
 import jobs as J  # noqa: E402
 import pisot_ntfy  # noqa: E402
 import wake  # noqa: E402
+import ddb_units  # noqa: E402
 import run_about  # noqa: E402
 import work_list as WL  # noqa: E402
 import work_list_runner as WLR  # noqa: E402
@@ -371,6 +374,33 @@ def with_copy_default(a, want):
     return want
 
 
+def ddb_pre_raise(a, nodes, dry, say=print, client=None, vcpus_of=None):
+    """--ddb-units: raise the piece table before the job is written, sized from the nodes it is pinned to.
+    Off without the flag. Called after the job is checked and before anything is written, so a bad job or an
+    unnamed node list changes nothing; a failed raise stops the start with the job not added. With --dry-run or
+    --pick-only it only says what it would do."""
+    spec = getattr(a, 'ddb_units', None)
+    if not spec:
+        return None
+    dry = dry or bool(getattr(a, 'dry_run', False))      # --dry-run with --wake still writes the job, never the table
+    try:
+        spec = ddb_units.parse_units(spec)
+        nodes = sorted(nodes or ())
+        if spec == 'auto':
+            cores, target = ddb_units.sized(nodes, vcpus_of or (lambda n: wake.node_vcpus({'name': n})))
+        else:
+            cores, target = None, spec
+        say(ddb_units.describe(nodes, cores, target, spec))
+        if dry:
+            say('ddb: dry run, so the table was not changed')
+            return None
+        res = ddb_units.raise_table(client or ddb_units.make_client(), ddb_units.table_name(), target)
+    except ddb_units.DdbUnitsError as exc:
+        sys.exit(f'error: {exc}. The table was not changed and {a.id} was not added.')
+    say(ddb_units.say_result(res))
+    return res
+
+
 def start(store, a, now):
     want = wanted(a)
     bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
@@ -411,6 +441,7 @@ def start(store, a, now):
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
             job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))
         kind = 'PROOF' if job['proof'] else 'test'
+        ddb_pre_raise(a, job['nodes'], dry)
         if dry:
             print(f'{a.id}: dry run, nothing written; it would be added as a {kind} job')
         else:
@@ -439,6 +470,7 @@ def start(store, a, now):
                 return None
             again = {} if j['state'] == 'on' and not a.retry else {'state': 'on', 'started_ts': now}
             return dict(j, **extra, **again)
+        ddb_pre_raise(a, old['nodes'], dry)
         if dry:
             job = edit(old)
             print(f'{a.id}: dry run, nothing written; it would be {job["state"]}, priority {job["priority"]}')
@@ -907,6 +939,12 @@ def parser():
                    help='then start nodes for it (docs/JOBS.md): N nodes, or auto to let the system pick the node '
                         '(one that is up already, else the cheapest that fits) without asking which')
     p.add_argument('--yes', action='store_true', help='with --wake: do not ask before starting')
+    p.add_argument('--ddb-units', metavar='auto|N',
+                   help='before the job is written, raise the piece table (pisot-pieces) so the nodes are not paced by it: '
+                        'auto sizes it from the cores of the nodes named with --node (about 1.5 units a core, rounded up '
+                        'to 100, 200, 300, 400 or 500), or give the number. Costs about $0.06 to $0.37 an hour while '
+                        'raised; the idle watchdog lowers it after 20 minutes of quiet. Off without this flag; '
+                        '--dry-run and --pick-only only say what it would do')
     p.add_argument('--prefer', type=wake.count_prefer, default=wake.CHEAPEST, metavar='cheapest|fastest',
                    help='with --wake: which stopped node to start first. cheapest (the default) for ordinary work; '
                         'fastest (most cores) for a clearly one-off test, where waiting costs more than the dollars. '

@@ -339,6 +339,26 @@ budgets would pass $200, and warns past $160 ($200 is Amazon's total, the smalle
   Whether AWS restarts a persistent Spot request
   after a stop from inside the node or from the API is documented as "no"; check it once before relying on it.
 
+### `--ddb-units`: raise the piece table before the run
+
+A run on the piece queue is slowed ("paced") when the shared `pisot-pieces` table is too small for its nodes.\
+`--ddb-units` raises the table first, so a short test gets clean timing from second zero.\
+It is off unless you pass it.
+
+```
+python3 cluster/ops/job.py start late-1 --t 12 --node a --node b --node c --ddb-units auto ... --pick-only
+python3 cluster/ops/job.py start late-1 --t 12 --node a --node b --node c --ddb-units auto ... --wake auto
+```
+
+- **`auto`:** sizes the table from the cores of the nodes named with `--node` (the list the job is pinned to), at about `1.5` units a core, rounded up to `100`, `200`, `300`, `400` or `500`. It needs `--node`, because without it the nodes are picked later.
+- **A number:** `--ddb-units 200` sets that rung, with no `--node` needed.
+- **Before the job is written:** nodes that are already up take a job the moment it is queued, so the raise comes first. A bad job, an unnamed node list or a failed raise stops the start with nothing added.
+- **Only raises:** a table already at or above the size is left alone. The idle watchdog lowers it after `20 min` of quiet.
+- **`--pick-only` and `--dry-run`:** print the size and the rough cost and change nothing.
+- **Cost:** about `$0.06` to `$0.37` an hour above the free `25`, by list price (an estimate, not your bill). Raising is a spend, so it goes in the proposal.
+- **Needs:** AWS credentials that may call `dynamodb:UpdateTable` (the operator's, in WSL) and `boto3` (`~/.venvs/pisot-aws/bin/python`).
+- **First guess:** `1.5` units a core is not fitted. Compare `ddb_telemetry.jsonl` (`wanted_s`, `paced_s`) from the first run and update `UNITS_PER_CORE` in `cluster/ops/ddb_units.py`.
+
 ## Program jobs
 
 A program job runs a program from a commit of this repository on one node, and copies
