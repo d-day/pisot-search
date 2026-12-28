@@ -176,6 +176,11 @@ class DecoupleParityTest(unittest.TestCase):
                 'PISOT_DECOUPLE_CHECK': '1',
                 'PISOT_CHECK_CHUNK_LINES': '4',
                 'PISOT_SHARE_LONG_SEC': '0.3',
+                # Without this, sharing starts only once the queue drains, and only if a piece
+                # older than 0.3 s is still running then. On a fast machine none is, and
+                # early_children_published is 0 (issue 658). 128 is the maximum: it asks long
+                # pieces to stop while many are still queued.
+                'PISOT_SHARE_LOW_WATER': '128',
             })
             self.assertGreater(sum(v[0] for v in base.values()), 0)
             self.assertEqual(dec, base)
