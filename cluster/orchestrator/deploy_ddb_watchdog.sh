@@ -21,6 +21,8 @@ PY
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 TABLE_ARN="arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/${TABLE_NAME}"
+LOG_GROUP="/aws/lambda/${FN_NAME}"
+LOG_GROUP_ARN="arn:aws:logs:${REGION}:${ACCOUNT_ID}:log-group:${LOG_GROUP}:*"
 
 if ! aws iam get-role --role-name "$ROLE_NAME" >/dev/null 2>&1; then
   cat > "$TMPDIR/trust.json" <<'JSON'
@@ -54,6 +56,22 @@ cat > "$TMPDIR/policy.json" <<JSON
 }
 JSON
 aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name "pisot-ddb-watchdog" --policy-document "file://$TMPDIR/policy.json"
+
+aws logs create-log-group --log-group-name "$LOG_GROUP" --region "$REGION" >/dev/null 2>&1 || true
+aws logs put-retention-policy --log-group-name "$LOG_GROUP" --retention-in-days 14 --region "$REGION" >/dev/null
+cat > "$TMPDIR/logs-policy.json" <<JSON
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "${LOG_GROUP_ARN}"
+    }
+  ]
+}
+JSON
+aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name "pisot-ddb-watchdog-logs" --policy-document "file://$TMPDIR/logs-policy.json"
 ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}"
 
 ENV_JSON="$(python3 -c "import json; print(json.dumps({'Variables':{'PISOT_DDB_TABLE':'$TABLE_NAME','PISOT_DDB_REGION':'$REGION','BASE_UNITS':'25','IDLE_MINUTES':'20','ACTIVE_SUM_THRESHOLD':'5.0'}}))")"

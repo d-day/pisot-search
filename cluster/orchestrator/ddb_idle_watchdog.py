@@ -7,6 +7,7 @@ back to BASE_UNITS in a single update_table call (respecting AWS's 4 decreases
 per UTC day + 1-hour post-4 cooldown).
 """
 import datetime
+import json
 import os
 
 BASE_UNITS = int(os.environ.get('BASE_UNITS', '25'))
@@ -95,8 +96,10 @@ def handler(event, _context):
     idle_min = event.get('idle_minutes', IDLE_MINUTES)
     if isinstance(idle_min, bool) or not isinstance(idle_min, int) or idle_min < 0:
         idle_min = IDLE_MINUTES
-    return check_and_lower(
+    out = check_and_lower(
         ddb=boto3.client('dynamodb', region_name=REGION),
         cw=boto3.client('cloudwatch', region_name=REGION),
         idle_minutes=idle_min,
     )
+    print(json.dumps(out, sort_keys=True))
+    return out
