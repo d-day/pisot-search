@@ -85,6 +85,34 @@ class TestLLLSafeguards(unittest.TestCase):
         with self.assertRaises(ValueError):
             ps._mpf_tuple_ceil(mp.mpf('-inf')._mpf_)
 
+    def test_mp_noconvergence_returns_undecided_not_attribute_error(self):
+        """Regression for ASTRA r2 blocker: mp.NoConvergence does not exist in mpmath 1.3.0."""
+        self.assertTrue(hasattr(mp.mp, 'NoConvergence'))
+        Q_d16 = ps._poly_mul(ps._poly_mul(ps._y_poly_phi(3), ps._y_poly_phi(5)), ps._y_poly_phi(7))
+        orig = mp.polyroots
+        try:
+            mp.polyroots = lambda *a, **kw: (_ for _ in ()).throw(mp.mp.NoConvergence('boom'))
+            r = ps.certify_Q_simplex('A', 1, Q_d16, trace_k=1, use_astra=False, bb_engine='python', max_nodes=200000)
+        finally:
+            mp.polyroots = orig
+        self.assertEqual(r['status'], 'BUDGET_EXCEEDED')
+        self.assertFalse(r['search_complete'])
+        self.assertGreater(r['uncertain_leaves'], 0)
+
+    def test_unverified_non_pisot_roots_at_interior_leaf_never_return_empty(self):
+        """Regression for ASTRA r2 blocker: bogus polyroots output cannot yield EMPTY."""
+        Q_d16 = ps._poly_mul(ps._poly_mul(ps._y_poly_phi(3), ps._y_poly_phi(5)), ps._y_poly_phi(7))
+        orig = mp.polyroots
+        try:
+            mp.polyroots = lambda coeffs, *a, **kw: [mp.mpf('0.25')] * (len(coeffs) - 1)
+            r = ps.certify_Q_simplex('A', 1, Q_d16, trace_k=1, use_astra=False, bb_engine='python', max_nodes=200000)
+        finally:
+            mp.polyroots = orig
+        self.assertEqual(r['status'], 'BUDGET_EXCEEDED')
+        self.assertFalse(r['search_complete'])
+        self.assertEqual(r['simplex_points'], 1)
+        self.assertEqual(r['uncertain_leaves'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

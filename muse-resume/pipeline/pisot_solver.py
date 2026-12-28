@@ -516,7 +516,8 @@ def _certified_prune_error_ok(dim, ord_ranges, c_iv, G_full_iv, c_flt, G_flt, cu
             dg_iv = abs(G_full_iv[j][k] - g_f_iv)
             err_iv += dg_iv * bk_iv
             mag_iv += abs(g_f_iv) * bk_iv
-        if float(mag_iv._mpi_[1][2]) > 990:
+        mag_up = mag_iv._mpi_[1]
+        if (mag_up[1] == 0 and mag_up[2] != 0) or (mag_up[1] != 0 and mag_up[2] + mag_up[3] > 990):
             return False, float('inf'), 'intermediate_near_overflow'
         err_iv += gamma_iv * mag_iv
         up_t = err_iv._mpi_[1]
@@ -637,26 +638,33 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
         ct = (yr_mp - 2) / 2
         st = mp.sqrt(max(mp.mpf(0), 1 - ct * ct))
         orbits.append((mp.mpc(ct, st), 2))
-        # Exact minimal factor of z^deg(f) * f(z + 2 + 1/z) for this orbit's zero test
-        zfac = None
+        # Exact minimal factor of z^deg(f) * f(z + 2 + 1/z) for this orbit's zero test.
+        # Prefer strict sign change; only accept a rational endpoint match when unique.
+        matches = []
         for fac in _q_factors:
             vlo = fac.eval(lo_r)
             vhi = fac.eval(hi_r)
-            if vlo == 0 or vhi == 0 or (vlo < 0) != (vhi < 0):
-                fd = fac.degree()
-                fcoeffs = [int(c) for c in fac.all_coeffs()]
-                # Expand sum_k fcoeffs[k] * (z^2 + 2z + 1)^(fd-k) * z^k in ascending z
-                acc = [0] * (2 * fd + 1)
-                quad = [1, 2, 1]
-                for idx_c, fc in enumerate(fcoeffs):
-                    pow_q = fd - idx_c
-                    term = [1]
-                    for _ in range(pow_q):
-                        term = _poly_mul(term, quad)
-                    for ti, tv in enumerate(term):
-                        acc[ti + idx_c] += fc * tv
-                zfac = sp.Poly(list(reversed(acc)), _ys, domain='ZZ')
+            if (vlo < 0) != (vhi < 0) and vlo != 0 and vhi != 0:
+                matches = [fac]
                 break
+            if vlo == 0 or vhi == 0:
+                matches.append(fac)
+        zfac = None
+        if len(matches) == 1:
+            fac = matches[0]
+            fd = fac.degree()
+            fcoeffs = [int(c) for c in fac.all_coeffs()]
+            # Expand sum_k fcoeffs[k] * (z^2 + 2z + 1)^(fd-k) * z^k in ascending z
+            acc = [0] * (2 * fd + 1)
+            quad = [1, 2, 1]
+            for idx_c, fc in enumerate(fcoeffs):
+                pow_q = fd - idx_c
+                term = [1]
+                for _ in range(pow_q):
+                    term = _poly_mul(term, quad)
+                for ti, tv in enumerate(term):
+                    acc[ti + idx_c] += fc * tv
+            zfac = sp.Poly(list(reversed(acc)), _ys, domain='ZZ')
         orbit_zero_poly.append(zfac)
     if len(orbits) != dim + 1:
         return _undecided_result(d, L, F0, t0, 'orbit_dim_mismatch')
@@ -726,6 +734,8 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
         # Exact parity-lattice volume
         G_sub = mp.matrix([[G[j][k] for k in range(dim)] for j in range(1, dim + 1)])
         detG = abs(mp.det(G_sub))
+        if detG == 0:
+            return _undecided_result(d, L, F0, t0, 'singular_submatrix')
         lat_vol = float((F0_mp ** dim) / (mp.factorial(dim) * detG))
 
         # LLL reduce normalized columns G[:, k] / F0 in R^{dim+1}
@@ -889,18 +899,19 @@ def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, f
         P_desc = list(reversed(Pc))
         try:
             rts = mp.polyroots([mp.mpf(c) for c in P_desc], maxsteps=250, extraprec=30)
-        except mp.NoConvergence:
+        except mp.mp.NoConvergence:
             uncertain_leaves += 1
             return False
         mods = sorted((abs(r) for r in rts), reverse=True)
-        is_pisot = (mods[0] > 1 + mp.mpf('1e-9') and mods[1] < 1 - mp.mpf('1e-9'))
+        is_pisot = (len(mods) >= 2 and mods[0] > 1 + mp.mpf('1e-9') and mods[1] < 1 - mp.mpf('1e-9'))
         if is_pisot:
             pisot_solutions.append({
                 'P_desc': P_desc, 'beta': float(mods[0]), 'next_mod': float(mods[1])
             })
             return True
-        if any(1 - mp.mpf('1e-9') <= m <= 1 + mp.mpf('1e-9') for m in mods):
-            uncertain_leaves += 1
+        # Certified strictly positive residues imply a valid Pisot polynomial; never reject
+        # a certified-interior leaf purely on unverified polyroots output.
+        uncertain_leaves += 1
         return False
 
     def rec(k):
