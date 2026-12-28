@@ -69,6 +69,29 @@ This says what each check looks for, so you know why one failed.
 
 `checks/test_ci_run_time.py` is a unit test, so `make test` runs it, not `make check`.
 
+## How the analysis test jobs are balanced
+
+`make test-analysis-1` to `make test-analysis-6` are the six CI jobs that share the `analysis/` tests.\
+A run is only as fast as its slowest job, so each job needs about the same seconds of work.
+
+- **Weights file:** `checks/shard_weights.json` lists the expected seconds of each test file.\
+  `run_parallel.py --shard K/6 --weights checks/shard_weights.json` hands out the longest files first, each to the job with the least work so far.
+- **New files:** a file with no entry counts `5` seconds (`--default-weight`).\
+  It still runs in exactly one job.
+- **Refresh:** download the logs of a few finished `tests` runs with `gh api --allow-escape-sequences repos/OWNER/NAME/actions/jobs/JOB_ID/logs > x.log`.\
+  Then run `python3 checks/run_parallel.py --update-weights checks/shard_weights.json x.log ...`, which writes the median seconds per file.\
+  A stale file only makes the jobs less even; it never skips a test.
+- **Preview:** `--list` prints what a job would run, with the seconds it expects, and runs nothing.
+- **Pieces:** a module larger than a fair share is split into pieces with `--shard-unittest` (`ANALYSIS_PIECES` in the `Makefile`).\
+  A piece is `module [k/n]` and is weighed and dealt out like a file, so its pieces can land in different jobs.\
+  A job can be no faster than its largest file or piece.\
+  The weights of `analysis.test_walk_evidence [k/3]` are the old whole-file median divided by 3, until a refresh measures them.
+- **One pool:** each job runs one pool of `TEST_JOBS` processes (CI passes `4`, the runner's cores).\
+  Before, five jobs also ran a second pool beside the first, so up to 6 test processes shared 4 cores.
+- **Guard:** `checks/test_shard_coverage.py` reads the real recipes and fails if the six jobs together do not run what `make test-analysis` runs, each suite once and every piece of a split module.\
+  It also fails for a test file in `analysis/` or `cluster/` that no job runs and is not in `KNOWN_UNRUN`, the commented list of files that are unrun on purpose or not yet decided.\
+  It needs `make`, so it is skipped on a machine without it.
+
 ## The visibility test
 
 `checks/test_node_work_is_visible.py` keeps work on a node visible on the dashboard.\
