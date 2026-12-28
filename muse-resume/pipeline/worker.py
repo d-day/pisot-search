@@ -494,12 +494,12 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
     env_ = os.environ if env is None else env
     # Nodes working pieces and nodes working whole cells must not share a run: both would
     # search the same cell. A run recorded before this field counts as "off".
-    pq = env_.get('PISOT_TEST_PIECE_QUEUE', '').strip()
+    pq = piece_worker._get(env_, piece_worker.ENV).strip()
     pq = '' if pq == '0' else pq
     rec = {'run_id': run_id, 'enum_q_env': now, 'host': socket.gethostname(), 'ts': int(time.time())}
     if pq:          # recorded only when on, so a run without it is recorded exactly as before
         rec['piece_queue'] = pq
-        rec['piece_queue_depth'] = env_.get('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', '').strip()
+        rec['piece_queue_depth'] = piece_worker._get(env_, piece_worker.DEPTH_ENV).strip()
     bias = q_search.split_bias_pct(env_)
     geo = q_search.init_e2_geo_enabled(env_)
     if bias != 50:

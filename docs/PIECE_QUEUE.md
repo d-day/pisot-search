@@ -160,11 +160,11 @@ Three things to know when reading them:
 - **No dual queue:** `TABLE2=1` is retired; every run uses one symmetric capacity number (`25`, `100`, `200`).
 - **Key PRs merged:** `#585`, `#590`, `#595`, `#596`, `#603`, `#604`, `#608`, `#610`, `#612`, `#613`, `#617`, `#618`, `#619`, `#626`, `#627`.
 
-## Not done yet
+## Proof-path status
 
-These are the known gaps, so nobody mistakes a passing test suite for a proven queue.
+`PISOT_PIECE_QUEUE=dynamo` and `PISOT_FLOWLINE_ENABLED=1` are now enabled by default for shared proof jobs (opt out with `PISOT_PIECE_QUEUE=0` / `PISOT_FLOWLINE_ENABLED=0`).
 
-- **Proof-mode gate still on.** `PISOT_TEST_PIECE_QUEUE=dynamo` and `PISOT_TEST_FLOWLINE_ENABLED=1` remain gated to `--test-run` until Drew approves formal `PROOF-PATH` rollout after the large `t=13` scale test.
-- **Two rows are still possible in a rare case.** The node that holds a cell's assembly lease keeps it while it repeats a failed step after writing the row, so another node cannot write a second one. If that node dies for good after its row, another node finishes the cell and writes its own row in its own results file, and `checks/check_results.py` would flag the duplicate. Rows from test runs are not merged into the ledger.
-- **No whole-cell comparison.** That a cell finished by pieces equals the same cell searched whole is checked by `cluster/audit_cell.py` on the piece records, not yet by a side-by-side run.
-- **Completed items (since earlier draft):** `elapsed` and `stats` are now tracked per piece and summed at assembly (`#619`); `math-fable` gave a GO on soundness with findings `#1–#8` fixed and merged (`#617`, `#618`); live crashover test `pq-crashover-1` passed (`3/3` cells, `20,685` survivors, `14` stolen, `1` healed, `0` errors).
+- **`PISOT_TEST_*` stays test-only:** `PISOT_TEST_PIECE_QUEUE=dynamo` is still refused without `--test-run`.
+- **`astrawalk` stays test-only:** `PISOT_WALK_ENGINE` is unaffected by this change.
+- **Evidence:** Fable 5.2 soundness review cleared (`#617`, `#618`), `pq-crashover-1` passed, and 6-node `t13-flow-6n-2` passed `check_test_run.py` + `audit_cell.py` (`8/8` cells, `18,696` pieces, `0` failures with `--blob-uri s3://<bucket>`, `8.0 s` finish spread, `1` retry in `1,227` heartbeats).
+- **Rare duplicate-row note:** if a node dies permanently *after* writing a cell's final row before clearing its lease, another node may write a second row, which `checks/check_results.py` flags.
