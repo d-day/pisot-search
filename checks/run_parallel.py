@@ -94,7 +94,8 @@ def weighted_shard(cmds, k, n, weights, default=5.0):
     return mine
 
 
-_TIMED_LINE = re.compile(r'== (\S+/\S+\.py) \[OK, ([0-9.]+)s\]')
+# A file (`analysis/test_x.py`) or one piece of a split module (`analysis.test_x [2/3]`).
+_TIMED_LINE = re.compile(r'== (\S+/\S+\.py|[\w.]+ \[\d+/\d+\]) \[OK, ([0-9.]+)s\]')
 
 
 def weights_from_logs(texts):

@@ -82,10 +82,14 @@ A run is only as fast as its slowest job, so each job needs about the same secon
   Then run `python3 checks/run_parallel.py --update-weights checks/shard_weights.json x.log ...`, which writes the median seconds per file.\
   A stale file only makes the jobs less even; it never skips a test.
 - **Preview:** `--list` prints what a job would run, with the seconds it expects, and runs nothing.
-- **Big files:** a file larger than a fair share is split into pieces with `--shard-unittest`.\
-  `analysis.test_walk_evidence` runs as 3 pieces in `test-analysis-5`.\
-  A job can be no faster than its largest file or piece.
-- **Guard:** `checks/test_checks.py` fails if the six jobs together do not run every test that `make test-analysis` runs, each exactly once.\
+- **Pieces:** a module larger than a fair share is split into pieces with `--shard-unittest` (`ANALYSIS_PIECES` in the `Makefile`).\
+  A piece is `module [k/n]` and is weighed and dealt out like a file, so its pieces can land in different jobs.\
+  A job can be no faster than its largest file or piece.\
+  The weights of `analysis.test_walk_evidence [k/3]` are the old whole-file median divided by 3, until a refresh measures them.
+- **One pool:** each job runs one pool of `TEST_JOBS` processes (CI passes `4`, the runner's cores).\
+  Before, five jobs also ran a second pool beside the first, so up to 6 test processes shared 4 cores.
+- **Guard:** `checks/test_shard_coverage.py` reads the real recipes and fails if the six jobs together do not run what `make test-analysis` runs, each suite once and every piece of a split module.\
+  It also fails for a test file in `analysis/` or `cluster/` that no job runs and is not in `KNOWN_UNRUN`, the commented list of files that are unrun on purpose or not yet decided.\
   It needs `make`, so it is skipped on a machine without it.
 
 ## The visibility test
