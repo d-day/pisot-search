@@ -800,6 +800,58 @@ class ReviewedAgain(unittest.TestCase):
         self.assertEqual((got['total'], got['open']), (2, 2))
         self.assertEqual(t.count('query') + t.count('get_item'), reads)
 
+    def test_direct_fanout_writes_split_records_and_only_leaf_open_items(self):
+        t = FakeTable()
+        q, _ = seeded(t, roots=(ROOT_A,))
+        lease = q.claim_next([CELL])[0][0]
+        kid_a = {'r': [[1, 1], [1, 10], [1, None]]}
+        kid_b = {'r': [[1, 1], [11, 20], [1, None]]}
+        half1 = {'r': [[1, 1], [11, 15], [1, None]]}
+        half2 = {'r': [[1, 1], [16, 20], [1, None]]}
+        outcome, _ = q.commit_piece(
+            lease, kind='partial', identity=ident(), split_depth=3,
+            children=[kid_a, kid_b], cursor=[1, 1], Q_count=0, survivors=0, nodes=10,
+            fanout_splits=[(kid_b, [half1, half2])],
+        )
+        self.assertEqual(outcome, 'committed')
+        outs = q.list_out_fast(CELL)
+        self.assertEqual(outs[lease.pid]['kind'], 'partial')
+        self.assertEqual(outs[ps.pid_of(kid_b)]['kind'], 'split')
+        open_pids = set(q.scan(CELL, force=True)['specs'])
+        self.assertIn(ps.pid_of(kid_a), open_pids)
+        self.assertIn(ps.pid_of(half1), open_pids)
+        self.assertIn(ps.pid_of(half2), open_pids)
+        self.assertNotIn(ps.pid_of(kid_b), open_pids)
+        self.assertEqual(q.counters['pieces_committed_split'], 1)
+        self.assertEqual(q.counters['pieces_claimed'], 1)
+
+    def test_heal_existing_out_recurses_past_direct_fanout_splits(self):
+        t = FakeTable()
+        q, clock = seeded(t, roots=(ROOT_A,))
+        lease = q.claim_next([CELL])[0][0]
+        kid_a = {'r': [[1, 1], [1, 10], [1, None]]}
+        kid_b = {'r': [[1, 1], [11, 20], [1, None]]}
+        half1 = {'r': [[1, 1], [11, 15], [1, None]]}
+        half2 = {'r': [[1, 1], [16, 20], [1, None]]}
+        rec = ps.make_out('split', lease.spec, CELL, '000000000001', ident(),
+                          split_depth=3, children=[kid_a, kid_b],
+                          nodes=10, host=q.owner, version=ps.RECORD_VERSION)
+        q.store.commit_out(CELL, rec)
+        srec = ps.make_out('split', kid_b, CELL, '000000000000', ident(),
+                           split_depth=3, children=[half1, half2], nodes=0,
+                           host=q.owner, version=ps.RECORD_VERSION)
+        q.store.commit_out(CELL, srec)
+        clock.t += q.lease_ms / 1000 + q.skew_ms / 1000 + 5
+        q2, _ = make_queue(t, clock=clock, owner='other-node')
+        got, why = q2.try_claim_piece(CELL, lease.pid, lease.spec)
+        self.assertIsNone(got)
+        self.assertEqual(why, 'healed')
+        specs = set(q2.scan(CELL, force=True)['specs'])
+        self.assertIn(ps.pid_of(kid_a), specs)
+        self.assertIn(ps.pid_of(half1), specs)
+        self.assertIn(ps.pid_of(half2), specs)
+        self.assertNotIn(ps.pid_of(kid_b), specs)
+
 
 if __name__ == '__main__':
     unittest.main()

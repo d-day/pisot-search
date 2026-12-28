@@ -762,7 +762,7 @@ class DynamoPieceQueue:
             try:
                 existing = self.store.get_out(cell, pid)
                 if existing is not None:
-                    self._publish_children(cell, pid, existing.get('children') or [])
+                    self._heal_existing_out(cell, pid, existing)
                     self._seal(cell, pid)
                     self._bump('pieces_healed')
                     return None, 'healed'
@@ -1073,9 +1073,33 @@ class DynamoPieceQueue:
             return ps.INLINE_VERSION, entries      # a v3 record needs at least one pointer
         return ps.SPILL_VERSION, entries
 
+    def _heal_existing_out(self, cell, root_pid, root_rec):
+        """Publish missing leaf open/ children for an already-committed out record.
+
+        When direct fan-out crashes after writing intermediate split out/<pid>
+        records, recurse into those splits instead of republishing them to open/."""
+        seen = {root_pid}
+        pending = [(root_pid, list(root_rec.get('children') or []))]
+        while pending:
+            parent_pid, children = pending.pop(0)
+            to_publish = []
+            for ch in children:
+                spec = ch['spec'] if isinstance(ch, dict) and 'spec' in ch else ch
+                cpid = ps.pid_of(spec)
+                if cpid in seen:
+                    continue
+                seen.add(cpid)
+                child_out = self.store.get_out(cell, cpid)
+                if child_out is not None:
+                    pending.append((cpid, list(child_out.get('children') or [])))
+                else:
+                    to_publish.append(ch)
+            if to_publish:
+                self._publish_children(cell, parent_pid, to_publish)
+
     def commit_piece(self, lease, *, kind, identity, split_depth, children=(),
                      q_bytes=b'', surv_jsonl_bytes=b'', cursor=None,
-                     Q_count=0, survivors=0, nodes=0):
+                     Q_count=0, survivors=0, nodes=0, fanout_splits=()):
         """Commit a piece outcome (done / partial / split), publish all children
         of the winning record to open/, and seal lease/<pid> only afterwards.
 
@@ -1136,8 +1160,39 @@ class DynamoPieceQueue:
         else:
             self._bump('pieces_already_committed')
         # Always publish the WINNER's children before sealing!
-        if winning.get('children'):
-            self._publish_children(cell, pid, winning['children'])
+        # Direct fan-out: write intermediate split out/<pid> records only AFTER
+        # the parent won (no orphans), publish only the final leaf open/ items,
+        # and seal the parent last. Audit and walk() see identical split records.
+        winning_children = list(winning.get('children') or [])
+        if outcome == 'committed' and kind == 'partial' and fanout_splits and winning_children:
+            known_pids = {ps.pid_of(c['spec'] if isinstance(c, dict) and 'spec' in c else c)
+                          for c in winning_children}
+            split_pids = set()
+            all_children = list(winning_children)
+            for s_spec, halves in fanout_splits:
+                spid = ps.pid_of(s_spec)
+                if spid not in known_pids or spid in split_pids or not halves:
+                    continue
+                s_rec = ps.make_out(
+                    'split', s_spec, cell, '000000000000', identity,
+                    split_depth=split_depth, children=list(halves),
+                    nodes=0, host=self.owner, version=ps.RECORD_VERSION,
+                )
+                s_out, s_win = self.store.commit_out(cell, s_rec)
+                if s_out == 'committed':
+                    self._bump('pieces_committed_split')
+                split_pids.add(spid)
+                for h in (s_win.get('children') or []):
+                    h_spec = h['spec'] if isinstance(h, dict) and 'spec' in h else h
+                    known_pids.add(ps.pid_of(h_spec))
+                    all_children.append(h)
+            leaves = [c for c in all_children
+                      if ps.pid_of(c['spec'] if isinstance(c, dict) and 'spec' in c else c)
+                      not in split_pids]
+            if leaves:
+                self._publish_children(cell, pid, leaves)
+        elif winning_children:
+            self._publish_children(cell, pid, winning_children)
         self._seal(cell, pid)
         return outcome, winning
 
