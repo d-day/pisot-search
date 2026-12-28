@@ -1,5 +1,5 @@
 """Tests for the repository checks. Synthetic data only; no real identifiers."""
-import gzip, io, json, os, subprocess, sys, tempfile, unittest, zipfile
+import gzip, io, json, os, re, shlex, shutil, subprocess, sys, tempfile, unittest, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check_docs, check_results, check_secrets, check_survivors
@@ -533,6 +533,94 @@ class RunParallel(unittest.TestCase):
                                     shard=f'{k}/2', shard_unittest=[]))()
             seen += [os.path.basename(lbl) for lbl, _ in run_parallel.build_commands(ap)]
         self.assertEqual(sorted(seen), ['test_a.py', 'test_b.py', 'test_c.py', 'test_d.py', 'test_e.py'])
+
+    @staticmethod
+    def cmds(names):
+        return [(f'analysis/{n}', ['x']) for n in names]
+
+    def test_weighted_shards_partition_every_command_once(self):
+        import run_parallel
+        weights = {'analysis/test_big.py': 60.0, 'analysis/test_mid.py': 30.0, 'analysis/test_a.py': 20.0,
+                   'analysis/test_b.py': 20.0, 'analysis/test_c.py': 10.0}
+        names = ['test_big.py', 'test_mid.py', 'test_a.py', 'test_b.py', 'test_c.py', 'test_new1.py', 'test_new2.py']
+        for n in (1, 2, 3, 4):
+            seen = []
+            for k in range(1, n + 1):
+                seen += [lbl for lbl, _ in run_parallel.weighted_shard(self.cmds(names), k, n, weights)]
+            self.assertEqual(sorted(seen), sorted(f'analysis/{x}' for x in names), n)
+
+    def test_weighted_shards_balance_by_seconds_not_by_count(self):
+        import run_parallel
+        weights = {'analysis/test_big.py': 60.0, 'analysis/test_mid.py': 30.0, 'analysis/test_a.py': 20.0,
+                   'analysis/test_b.py': 20.0, 'analysis/test_c.py': 10.0}
+        load = [sum(weights[lbl] for lbl, _ in run_parallel.weighted_shard(
+            self.cmds(['test_big.py', 'test_mid.py', 'test_a.py', 'test_b.py', 'test_c.py']), k, 2, weights))
+                for k in (1, 2)]
+        self.assertEqual(sorted(load), [70.0, 70.0])
+        # The 60 s file is alone with the 10 s one; round-robin by position would have paired it with others.
+        big = [lbl for lbl, _ in run_parallel.weighted_shard(
+            self.cmds(['test_big.py', 'test_mid.py', 'test_a.py', 'test_b.py', 'test_c.py']), 1, 2, weights)]
+        self.assertIn('analysis/test_big.py', big)
+        self.assertEqual(len(big), 2)
+
+    def test_weighted_shard_is_the_same_on_every_call_and_heaviest_first(self):
+        import run_parallel
+        weights = {'analysis/test_a.py': 3.0, 'analysis/test_b.py': 9.0, 'analysis/test_c.py': 6.0}
+        cmds = self.cmds(['test_a.py', 'test_b.py', 'test_c.py'])
+        first = run_parallel.weighted_shard(cmds, 1, 1, weights)
+        self.assertEqual([l for l, _ in first], ['analysis/test_b.py', 'analysis/test_c.py', 'analysis/test_a.py'])
+        self.assertEqual(first, run_parallel.weighted_shard(list(reversed(cmds)), 1, 1, weights))
+
+    def test_a_file_with_no_weight_counts_the_default_and_a_windows_path_matches(self):
+        import run_parallel
+        weights = {'analysis/test_a.py': 100.0}
+        cmds = [('analysis\\test_a.py', ['x']), ('analysis\\test_new.py', ['x'])]
+        self.assertEqual([l for l, _ in run_parallel.weighted_shard(cmds, 1, 2, weights, default=5.0)],
+                         ['analysis\\test_a.py'])
+        self.assertEqual([l for l, _ in run_parallel.weighted_shard(cmds, 2, 2, weights, default=5.0)],
+                         ['analysis\\test_new.py'])
+
+    def test_build_commands_uses_weights_only_when_given(self):
+        import run_parallel
+        d = tempfile.mkdtemp()
+        names = ('test_a.py', 'test_b.py', 'test_c.py', 'test_d.py')
+        for name in names:
+            with open(os.path.join(d, name), 'w') as f:
+                f.write('')
+        wfile = os.path.join(d, 'w.json')
+        with open(wfile, 'w') as f:
+            json.dump({os.path.join(d, 'test_a.py').replace('\\', '/'): 50.0}, f)
+        base = dict(discover_dir=d, skip=[], script_dir=d, scripts=[], priority=[], python=sys.executable,
+                    stdin=False, shard='1/2', shard_unittest=[])
+        plain = run_parallel.build_commands(type('A', (), base)())
+        self.assertEqual([os.path.basename(l) for l, _ in plain], ['test_a.py', 'test_c.py'])      # by position
+        weighted = run_parallel.build_commands(type('A', (), dict(base, weights=wfile, default_weight=5.0))())
+        self.assertEqual([os.path.basename(l) for l, _ in weighted], ['test_a.py'])               # alone: 50 s
+
+    def test_weights_come_from_the_median_of_the_logs(self):
+        import run_parallel
+        logs = ['2026-12-28T06:50:37Z == analysis/test_a.py [OK, 8.0s]\n'
+                '2026-12-28T06:50:38Z == analysis.test_share_long [2/3] [OK, 50.0s]\n'
+                '2026-12-28T06:50:39Z == analysis/test_b.py [FAILED (exit 1), 99.0s]\n',
+                '== analysis/test_a.py [OK, 10.0s]\n', '== analysis/test_a.py [OK, 30.0s]\n']
+        # A piece of a split module is weighed like a file (the balancer deals pieces out too); a failed suite is not.
+        self.assertEqual(run_parallel.weights_from_logs(logs),
+                         {'analysis.test_share_long [2/3]': 50.0, 'analysis/test_a.py': 10.0})
+
+    def test_update_weights_writes_the_file_and_refuses_an_empty_log(self):
+        import run_parallel
+        d = tempfile.mkdtemp()
+        log, out = os.path.join(d, 'a.log'), os.path.join(d, 'w.json')
+        with open(log, 'w') as f:
+            f.write('== analysis/test_a.py [OK, 4.26s]\n')
+        self.assertEqual(run_parallel.main(['--update-weights', out, log]), 0)
+        with open(out) as f:
+            self.assertEqual(json.load(f), {'analysis/test_a.py': 4.3})
+        with open(log, 'w') as f:
+            f.write('nothing timed here\n')
+        self.assertEqual(run_parallel.main(['--update-weights', out, log]), 1)
+        with open(out) as f:
+            self.assertEqual(json.load(f), {'analysis/test_a.py': 4.3})             # left as it was
 
 
 if __name__ == '__main__':
