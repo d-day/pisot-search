@@ -27,6 +27,7 @@ import pisot_ntfy  # noqa: E402
 
 AWS = 'http://169.254.169.254'
 GCP = 'http://metadata.google.internal/computeMetadata/v1'
+OCI = 'http://169.254.169.254/opc/v2'
 
 
 def http(method, url, headers=None, timeout=2.0):
@@ -51,6 +52,8 @@ class Cloud:
             self.kind = 'aws'
         elif self.fetch('GET', f'{GCP}/instance/id', {'Metadata-Flavor': 'Google'})[0] == 200:
             self.kind = 'gcp'
+        elif self.fetch('GET', f'{OCI}/instance/id', {'Authorization': 'Bearer Oracle'})[0] == 200:
+            self.kind = 'oci'   # no interruption notice is read for it (interruption() has no branch for it)
 
     def _aws_token(self):
         st, tok = self.fetch('PUT', f'{AWS}/latest/api/token',

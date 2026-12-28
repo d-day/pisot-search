@@ -142,5 +142,34 @@ class GraceCommitment(unittest.TestCase):
                                 f'{os.path.basename(path)}: missing {pattern}')
 
 
+class CloudStopComesFirst(unittest.TestCase):
+    """cloud_stop.py ends the cloud's billing right before a poweroff. It is never a way to power off early:
+    it is called only on the line before each poweroff in the two files that power the machine off, and
+    it contains no poweroff of its own (so the allow-list above still lists every one)."""
+
+    CALL = {'run.sh': re.compile(r'^\s*cloud_stop\s*$'), 'gcp_budget_guard.py': re.compile(r'^\s*_cloud_stop\(\)\s*$')}
+
+    def lines(self, name):
+        path = next(p for p in node_code() if os.path.basename(p) == name)
+        with open(path, encoding='utf-8') as f:
+            return path, f.read().splitlines()
+
+    def test_every_poweroff_is_right_after_a_cloud_stop(self):
+        for name, call in self.CALL.items():
+            path, lines = self.lines(name)
+            for n, text in poweroff_calls(path):
+                with self.subTest(f'{name}:{n}'):
+                    self.assertRegex(lines[n - 2], call, f'{name}:{n}: no cloud_stop on the line before this poweroff')
+
+    def test_there_is_no_cloud_stop_call_that_is_not_before_a_poweroff(self):
+        for name, call in self.CALL.items():
+            path, lines = self.lines(name)
+            calls = [i for i, text in enumerate(lines, 1) if call.match(text)]
+            self.assertEqual(calls, [n - 1 for n, _ in poweroff_calls(path)], name)
+
+    def test_cloud_stop_itself_powers_nothing_off(self):
+        self.assertEqual(poweroff_calls(os.path.join(HERE, 'cloud_stop.py')), [])
+
+
 if __name__ == '__main__':
     unittest.main()

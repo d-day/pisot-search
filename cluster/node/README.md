@@ -12,6 +12,7 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `cloud_init_once.sh` | Makes later boots skip cloud-init, on AWS only (see "Faster boots").<br>Called last by `bootstrap.sh`. |
 | `update.sh` | Safe self-update.<br>Holds back an update that would discard in-flight work. |
 | `run.sh` | Starts the worker, status feed and cost guard; forwards stop signals; reports how it ended. |
+| `cloud_stop.py` | Just before a poweroff, asks the cloud to end billing where the cloud needs that (Oracle); a no-op elsewhere (see "Cloud stop"). |
 | `job_loop.py` | Takes jobs from the shared list when `PISOT_JOBS` is set, and starts `run.sh` for each (`docs/JOBS.md`). |
 | `foreign_watch.py` | Watch-only run for a program the harness did not start, found by its systemd unit name: reads, never signals (`docs/TEST_RUNS.md`). |
 | `aws_lib.py`, `aws_lib.txt` | With `PISOT_AWS_LIB=1`: installs the pinned AWS library that the work queue then uses (see "AWS library"). |
@@ -26,6 +27,7 @@ Behaviour comes from one config file, `/etc/pisot/node.env`
 | `test_foreign_watch.py` | Tests for the watch-only run, with a fake systemctl and cgroup tree. |
 | `test_jobs.py` | Tests for jobs: the format, the list and nodes taking them. |
 | `test_notices.py` | Tests for the phone notices, the grace period and the budget warnings. |
+| `test_cloud_stop.py` | Tests for `cloud_stop.py`, with a fake Oracle and real signatures checked by `openssl`. |
 | `test_cloud_init_once.py` | Tests for `cloud_init_once.sh` and its call from `bootstrap.sh`. |
 
 Phone notices are listed in `docs/NOTIFICATIONS.md`.
@@ -145,6 +147,24 @@ Only three things end it early:
   powers off at once, with no grace period.
 
 See `docs/NOTIFICATIONS.md`.
+
+## Cloud stop
+
+On Oracle, a machine whose guest ran `poweroff` stays `RUNNING` and billed until the API gets a stop (`docs/ORACLE.md`).\
+The orchestrator sends that stop within about four minutes (`ORCH_STOP_OFF_GUESTS`, `docs/ORCHESTRATOR.md`).\
+The node now asks for it itself, just before each poweroff, as a second layer.
+
+* **One setting, no cloud in its name:** `PISOT_CLOUD_STOP`, on by default, `0` turns it off.\
+  `cloud_stop.py` finds the cloud from the metadata service and looks it up in its `HANDLERS` table.
+* **Other clouds:** AWS and Google have no entry, so it does nothing there and contacts only the machine's own metadata service.
+* **Oracle:** with the machine's own identity (an instance principal), it logs in to Oracle's auth service and sends `SOFTSTOP` for this instance.\
+  It needs `openssl`, which nodes already have, and nothing else.
+* **Policy:** Oracle refuses the call until a policy lets the node stop itself.\
+  Until then it prints `refused`, and the poweroff and the orchestrator's stop work as before.
+* **Never in the way:** it never raises, stops after 25 s, and `sudo poweroff` follows whatever it printed.\
+  It is called only on the line before each poweroff (`test_grace_commitment.py` checks this).
+* **Where to look:** `run.sh` logs one `cloud_stop:` line and appends it to `cloud_stop.log` in the data folder.\
+  The budget guard's poweroffs print the same line in its own log.
 
 ## Updating
 
