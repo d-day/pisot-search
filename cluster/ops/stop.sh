@@ -18,7 +18,7 @@ do_stop() {
   case "$st" in
     none|terminated) say "$CLUSTER: no node"; return 0 ;;
     stopped)
-      if [ "$PROVIDER" = oci ] && guest_parked_off; then
+      if [ "$PROVIDER" = oci ] && oci_running_but_guest_off; then
         say "$CLUSTER: its guest is powered off but Oracle still lists it as running, and bills it; stopping it"
         node_stop_cloud; park_node "stopped by stop.sh"
       else

@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -27,6 +28,25 @@ def node(name, **kw):
          'report': dict(GOOD_REPORT), 'feed': {'cum_usd': 1.0}, 'budget': 8.0, 'hourly': 0.4}
     c.update(kw)
     return c
+
+
+def fleet_json(body):
+    """Point wake at a temporary docs/fleet.json: a dict or text, or None for no file at all."""
+    class Ctx:
+        def __enter__(self):
+            self.d = tempfile.TemporaryDirectory()
+            if body is not None:
+                os.makedirs(os.path.join(self.d.name, 'docs'))
+                with open(os.path.join(self.d.name, 'docs', 'fleet.json'), 'w', encoding='utf-8') as f:
+                    f.write(body if isinstance(body, str) else json.dumps(body))
+            self.p = mock.patch.object(wake, 'REPO', self.d.name)
+            self.p.start()
+            return self
+
+        def __exit__(self, *a):
+            self.p.stop()
+            self.d.cleanup()
+    return Ctx()
 
 
 def verdict(c, job=JOB):
@@ -84,32 +104,71 @@ class Judge(unittest.TestCase):
 
     def test_budget_rules(self):
         self.assertEqual(verdict(node('a', budget=0)), 'skip')
-        self.assertEqual(verdict(node('a', budget=40)), 'skip')                          # over the $30 cap
+        self.assertEqual(verdict(node('a', budget=40)), 'start')                         # nothing spent: far under the $30 cap
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 28.5})), 'skip')  # 95% of the $30 cap
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 28.0})), 'start')
         self.assertEqual(verdict(node('a', feed=None)), 'skip')
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.7})), 'skip')              # 95% of $8
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.5})), 'start')
 
-    def test_a_big_node_budget_passes_only_when_the_job_limits_what_one_node_may_spend(self):
+    def test_a_big_node_budget_is_judged_on_what_it_has_spent_against_the_30_dollar_cap(self):
         oracle = dict(budget=90.0, feed={'cum_usd': 0.7}, provider='oci', hourly=0.14)
-        self.assertEqual(verdict(node('o', **oracle)), 'skip')                           # no per-node limit: $90 at risk
-        self.assertIn('--budget', wake.judge(node('o', **oracle), JOB)[1])
+        self.assertEqual(verdict(node('o', **oracle)), 'start')                          # $0.70 spent of the $30 cap: go, no --budget needed
         self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=0.5)), 'start')
         self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=30)), 'start')
-        self.assertEqual(verdict(node('o', **dict(oracle, budget=0)), dict(JOB, budget_usd=0.5)), 'skip')    # budget unset
-        self.assertEqual(verdict(node('o', **dict(oracle, feed=None)), dict(JOB, budget_usd=0.5)), 'skip')   # feed unreadable
-        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 86.0})), dict(JOB, budget_usd=0.5)), 'skip')  # 95% of $90
+        self.assertEqual(verdict(node('o', **dict(oracle, budget=0))), 'skip')           # budget unset
+        self.assertEqual(verdict(node('o', **dict(oracle, feed=None))), 'skip')          # feed unreadable
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 28.5}))), 'skip')    # 95% of the $30 cap, though $61 of $90 is left
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 28.0}))), 'start')
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 86.0})), dict(JOB, budget_usd=0.5)), 'skip')  # a job limit does not lift the cap
 
     def test_a_job_limit_does_not_raise_what_an_ordinary_node_is_judged_on(self):
         self.assertEqual(verdict(node('a', budget=8.0, feed={'cum_usd': 7.7}), dict(JOB, budget_usd=0.5)), 'skip')
-        self.assertEqual(verdict(node('a', budget=40), JOB), 'skip')
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 29.0}), dict(JOB, budget_usd=0.5)), 'skip')
 
-    def test_the_fleet_total_counts_the_job_limit_for_a_big_budget_node(self):
+    def test_the_pacing_cap_is_read_per_node_from_fleet_json(self):
+        with fleet_json({'nodes': [{'name': 'o', 'pacing_cap_usd': 10}, {'name': 'a', 'pacing_cap_usd': 50}]}):
+            self.assertEqual(wake.pacing_cap(node('o')), 10.0)
+            self.assertEqual(wake.pacing_cap(node('a')), 50.0)
+            self.assertEqual(wake.pacing_cap({'name': 'cluster-x', 'node': 'a'}), 50.0)      # found by node name
+            self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 9.5})), 'skip')    # 95% of this node's $10
+            self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 9.4})), 'start')
+            self.assertEqual(verdict(node('a', budget=90.0, feed={'cum_usd': 40.0})), 'start')  # its own $50, not o's $10
+            self.assertEqual(wake.node_cap(node('a', budget=8.0)), 8.0)                      # the hard cap still binds
+
+    def test_a_missing_or_broken_pacing_cap_falls_back_to_the_default_not_to_no_limit(self):
+        bad = [None, '{not json', '{}', {'nodes': []}, {'nodes': [{'name': 'o'}]}, {'nodes': [{'name': 'x', 'pacing_cap_usd': 5}]}]
+        bad += [{'nodes': [{'name': 'o', 'pacing_cap_usd': v}]} for v in (0, -5, True, '30', None)]
+        for body in bad:
+            with fleet_json(body):
+                self.assertEqual(wake.pacing_cap(node('o')), wake.PACING_CAP_DEFAULT, body)
+                self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 29.0})), 'skip', body)   # still paced
+        self.assertEqual(wake.pacing_cap(node('o'), '/no/such/file.json'), 30.0)
+        self.assertEqual(wake.PACING_CAP_DEFAULT, 30.0)
+
+    def test_the_real_fleet_file_gives_every_node_that_takes_jobs_a_cap(self):
+        with open(os.path.join(wake.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+            nodes = json.load(f)['nodes']
+        for n in nodes:
+            if n.get('takes_jobs') is not False and n['provider'] != 'local':
+                self.assertEqual(wake.pacing_cap({'node': n['name']}), float(n['pacing_cap_usd']), n['name'])
+
+    def test_the_fleet_total_counts_what_is_left_under_the_cap_or_the_job_limit(self):
         oracle = [node(n, budget=90.0, feed={'cum_usd': 0.7}, hourly=h) for n, h in (('o1', 0.13), ('o2', 0.14))]
         job = dict(JOB, budget_usd=0.5, shared=True)
         got = wake.plan(job, oracle, 2, fleet_spent=190.0)
         self.assertEqual([a for _, a, _ in got], ['start', 'start'])                     # 190 + 0.5 + 0.5: under $200
         none = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=190.0)
-        self.assertEqual([a for _, a, _ in none], ['skip', 'skip'])                      # no job limit: over $30 each
+        self.assertEqual([a for _, a, _ in none], ['skip', 'skip'])                      # no job limit: $29.30 each is over $200
+        open_room = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=100.0)
+        self.assertEqual([a for _, a, _ in open_room], ['start', 'start'])               # 100 + 29.3 + 29.3
+
+    def test_at_risk_is_what_is_left_under_the_cap_not_under_the_budget(self):
+        c = node('o', budget=90.0)
+        self.assertAlmostEqual(wake.at_risk(c, JOB, spent=0.7), 29.3)
+        self.assertAlmostEqual(wake.at_risk(c, dict(JOB, budget_usd=0.5), spent=0.7), 0.5)
+        self.assertAlmostEqual(wake.at_risk(c, JOB, spent=40.0), 0.0)
+        self.assertAlmostEqual(wake.at_risk(node('a', budget=8.0), JOB, spent=2.0), 6.0)
 
     def test_disk_gb_skips_short_and_older_nodes_and_credits_resumed_growth(self):
         big = dict(JOB, disk_gb=200)            # needs 240 GB

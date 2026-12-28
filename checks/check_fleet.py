@@ -233,6 +233,12 @@ def problems(fleet, clusters_dir=CLUSTERS, html=None, today=None, ids=False):
             err.append(f"node {n.get('name')}: state `{n.get('state')}` is not one of {sorted(STATES)}")
         if n.get('name') in by_name:
             err.append(f"node name `{n.get('name')}` appears twice")
+        cap = n.get('pacing_cap_usd')
+        if cap is None:
+            if n.get('takes_jobs') is not False and n.get('provider') != 'local':
+                err.append(f"node {n.get('name')}: missing `pacing_cap_usd` (the most auto-wake lets it spend before a person looks)")
+        elif not (is_number(cap) and cap > 0):
+            err.append(f"node {n.get('name')}: `pacing_cap_usd` must be a number above 0, not {cap!r}")
         by_name[n.get('name')] = n
     feeds = [n.get('status_feed') for n in nodes]
     for f in {f for f in feeds if feeds.count(f) > 1}:
@@ -491,7 +497,15 @@ def render(fleet):
                   ('Oracle, Always Free x86 micro', plan['oracle_free_micro'], '`oracle-free-micro`'),
                   ('Local', plan['local'], '`local`')],
                  [('Group', lambda r: r[0]), ('Nodes', lambda r: r[1]), ('Name in `fleet.json`', lambda r: r[2])]),
-           f"Active Oracle group: `{ora['active_group']}`.\n"]
+           f"Active Oracle group: `{ora['active_group']}`.\n",
+           '## Spending caps\n',
+           'Each node has two caps, and both are set per node.\n',
+           '* **Pacing cap:** `pacing_cap_usd` on the node in `docs/fleet.json`. The most it may have spent over its life before auto-wake stops starting it.',
+           '* **What it is for:** a pause for a person to look at the spend, not a hard stop. Raise it once the spend has been checked.',
+           '* **Hard cap:** the node\'s own budget, `PISOT_BUDGET_USD` in its private cluster file (for example $90 on an Oracle node). The node powers itself off there.',
+           '* **Auto-wake:** uses the smaller of the two.\n',
+           table([n for n in nodes if n.get('pacing_cap_usd') is not None],
+                 [('Node', lambda n: f"`{n['name']}`"), ('Pacing cap', lambda n: f"${n['pacing_cap_usd']:g}")])]
     sections = [('Google', 'gcp'), ('AWS', 'aws'), ('Oracle small group', 'oracle-small'),
                 ('Oracle big group', 'oracle-big'), ('Oracle Always Free Arm', 'oracle-free'),
                 ('Oracle Always Free x86 micro', 'oracle-free-micro'), ('Local', 'local')]

@@ -46,6 +46,26 @@ These counts are what the fleet is meant to be.
 
 Active Oracle group: `small`.
 
+## Spending caps
+
+Each node has two caps, and both are set per node.
+
+* **Pacing cap:** `pacing_cap_usd` on the node in `docs/fleet.json`. The most it may have spent over its life before auto-wake stops starting it.
+* **What it is for:** a pause for a person to look at the spend, not a hard stop. Raise it once the spend has been checked.
+* **Hard cap:** the node's own budget, `PISOT_BUDGET_USD` in its private cluster file (for example $90 on an Oracle node). The node powers itself off there.
+* **Auto-wake:** uses the smaller of the two.
+
+| Node | Pacing cap |
+|---|---|
+| `gcs-cent1` | $30 |
+| `aws-east1` | $30 |
+| `aws-east2` | $30 |
+| `aws-west2` | $30 |
+| `oci-e5-ad1` | $30 |
+| `oci-e3-ad2` | $30 |
+| `oci-s3-ad1` | $30 |
+| `oci-big-1` | $30 |
+
 ## Google
 
 
