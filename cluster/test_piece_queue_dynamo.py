@@ -852,6 +852,60 @@ class ReviewedAgain(unittest.TestCase):
         self.assertIn(ps.pid_of(half2), specs)
         self.assertNotIn(ps.pid_of(kid_b), specs)
 
+    def test_four_concurrent_heals_do_not_deadlock_io_pool(self):
+        t = FakeTable()
+        roots = tuple({'r': [[i, i], [1, 10], [1, None]]} for i in range(1, 5))
+        q, clock = seeded(t, roots=roots)
+        claimed = q.claim_next([CELL], max_claims=4)[0]
+        self.assertEqual(len(claimed), 4)
+        for i, lease in enumerate(claimed, start=1):
+            c1 = {'r': [[i, i], [1, 5], [1, None]]}
+            c2 = {'r': [[i, i], [6, 10], [1, None]]}
+            rec = ps.make_out('split', lease.spec, CELL, '000000000001', ident(),
+                              split_depth=3, children=[c1, c2], nodes=0,
+                              host=q.owner, version=ps.RECORD_VERSION)
+            q.store.commit_out(CELL, rec)
+        clock.t += q.lease_ms / 1000 + q.skew_ms / 1000 + 5
+        q2, _ = make_queue(t, clock=clock, owner='other-node', io_workers=4)
+        try:
+            # Previously deadlocked when all 4 pool threads called _publish_children on _io_pool.
+            res = {}
+            th = threading.Thread(target=lambda: res.setdefault('got', q2.claim_next([CELL], max_claims=4)[0]),
+                                  daemon=True)
+            th.start()
+            th.join(timeout=5.0)
+            self.assertFalse(th.is_alive(), 'claim_next deadlocked on concurrent heals with io_workers=4')
+            self.assertEqual(q2.counters['pieces_healed'], 4)
+            self.assertEqual(len(res.get('got') or []), 4)
+        finally:
+            q2.close()
+
+    def test_exists_commit_uses_heal_and_skips_already_split_children(self):
+        t = FakeTable()
+        q, clock = seeded(t, roots=(ROOT_A,))
+        lease1 = q.claim_next([CELL])[0][0]
+        kid_a = {'r': [[1, 1], [1, 10], [1, None]]}
+        kid_b = {'r': [[1, 1], [11, 20], [1, None]]}
+        half1 = {'r': [[1, 1], [11, 15], [1, None]]}
+        half2 = {'r': [[1, 1], [16, 20], [1, None]]}
+        rec = ps.make_out('split', lease1.spec, CELL, '000000000001', ident(),
+                          split_depth=3, children=[kid_a, kid_b], nodes=0,
+                          host=q.owner, version=ps.RECORD_VERSION)
+        q.store.commit_out(CELL, rec)
+        srec = ps.make_out('split', kid_b, CELL, '000000000000', ident(),
+                           split_depth=3, children=[half1, half2], nodes=0,
+                           host=q.owner, version=ps.RECORD_VERSION)
+        q.store.commit_out(CELL, srec)
+        # Retry of commit_piece hits 'exists' and must recurse past kid_b without publishing it.
+        outcome, _ = q.commit_piece(lease1, kind='split', identity=ident(),
+                                    split_depth=3, children=[kid_a, kid_b])
+        self.assertEqual(outcome, 'exists')
+        specs = set(q.scan(CELL, force=True)['specs'])
+        self.assertIn(ps.pid_of(kid_a), specs)
+        self.assertIn(ps.pid_of(half1), specs)
+        self.assertIn(ps.pid_of(half2), specs)
+        self.assertNotIn(ps.pid_of(kid_b), specs)
+
 
 if __name__ == '__main__':
     unittest.main()
