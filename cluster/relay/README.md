@@ -140,6 +140,9 @@ Secrets set on the relay (via `wrangler secret put`, never in git):
 
 Workers poll `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, so running nodes pick up an escalation automatically with no restart.
 
+To return `pisot-pieces` back to free tier automatically when idle, `cluster/orchestrator/ddb_idle_watchdog.py` runs as an AWS Lambda on a 10-minute EventBridge rule (`pisot-ddb-idle-watchdog-10m`, deployed via `cluster/orchestrator/deploy_ddb_watchdog.sh`).
+After `20 min` with no significant CloudWatch traffic (and respecting AWS's 4-decreases/UTC-day + 1-hour cooldown), it lowers capacity straight back to `25`.
+
 Limits: pulses over 16 KB or faster than 4/s per feed are dropped (and
 counted); at most `MAX_VIEWERS` (100) dashboards at once.\
 The relay overwrites
