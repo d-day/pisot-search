@@ -22,6 +22,7 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5   # longest 16 s; a hung checkout stops here, not after 11+ min
     outputs:
       full: ${{ steps.classify.outputs.full }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
@@ -65,6 +66,7 @@ jobs:
   # skips them. Push to main, nightly and manual runs always run them.
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10   # longest 63 s; the ledger checks grow with every archive
     env:
       # Pull request: its base commit. Push to main: the commit before the push.
       BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -110,6 +112,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.analysis == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 8   # longest 144 s
     strategy:
       fail-fast: false
       matrix:
@@ -140,6 +143,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pages == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 6   # about 40 s of tests; not in the history yet
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/python-deps
@@ -152,6 +156,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.fleet == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5   # longest 43 s (one run lost 22 min to a hung checkout)
     strategy:
       fail-fast: false
       matrix:
@@ -179,6 +184,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.cluster == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5   # longest 71 s
     strategy:
       fail-fast: false
       matrix:
@@ -202,6 +208,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.enum == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5   # longest 23 s
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/python-deps
@@ -221,10 +228,13 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 8   # longest cold build, no caches at all, 133 s
     strategy:
       fail-fast: false
       matrix:
-        suite: [certcheck-unchanged, certcheck-negated, certcheck-missing, certsearch, fast]
+        # `certcheck` is the unit tests, then the checker on the sample and on both
+        # broken copies of it (`make test-rust-certcheck`): what three shards ran before.
+        suite: [certcheck, certsearch, fast]
     env:
       # The version rust/build.sh pins for the nodes.
       RUSTUP_TOOLCHAIN: "1.100.1"
@@ -265,6 +275,7 @@ jobs:
     needs: [changes, checks, pages, analysis, fleet, cluster, enum, rust]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5   # longest 4 s
     steps:
       - name: Fail if any tier that ran failed or was cancelled
         env:

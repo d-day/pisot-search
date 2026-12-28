@@ -17,7 +17,7 @@ A pull request runs the union of the tiers its paths ask for.
 | `analysis/dashboard_page.js` | `analysis` `fleet` | `test_test_runs.py` reads it |
 | `checks/` | `analysis` `cluster` | `checks/test_*.py` run in `cluster-rest-2` |
 | `cluster/` | `cluster` `fleet` `analysis` | about 30 analysis tests mention it |
-| `rust/` | `rust` `analysis` | `test_certsearch_suite.py` imports it |
+| `rust/` | `rust` `analysis` | `test_certsearch_suite.py` imports it; `rust` is 3 shards (`certcheck`, `certsearch`, `fast`) |
 | `certificates/` | `rust` | |
 | `muse-resume/`, `*.c`, `*.h` | `enum` `analysis` `fleet` `cluster` | fleet tests run the real `worker.py` |
 | Other `*.py` | `analysis` | |
@@ -88,6 +88,16 @@ Each job that needs packages gets them from `.github/actions/python-deps`.
   A cache hit skips the compile; the solver self-test still runs.
 - **Classifier checkout:** it fetches every commit but no file contents, and checks out only `checks/`.\\
   The three-dot diff needs the commit graph for the merge base, not the files.
+
+## Timeouts
+
+Every job has a `timeout-minutes`, so a hung step stops the job instead of holding the run for 20 minutes.\\
+One `actions/checkout` hung for 22 minutes in a run of #656; without a limit nothing stopped it.
+
+- **Rule:** about 3 times the longest job seen over the last 45 runs, rounded up to whole minutes, and never under 5 minutes.
+- **Rust:** 8 minutes, from a cold build with no caches at all (133 s for the longest shard).
+- **`checks`:** 10 minutes, because the ledger checks grow with every archived cell.
+- **Values:** `changes` 5, `checks` 10, `pages` 6, `analysis` 8, `fleet` 5, `cluster` 5, `enum` 5, `rust` 8, `turnstile` 5.
 
 ## Flaky tests
 
