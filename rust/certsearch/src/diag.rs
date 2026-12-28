@@ -12,6 +12,7 @@
 use crate::pat::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -26,12 +27,12 @@ pub struct Diag {
     t0: Instant,
     pub depth: usize,
     pub maxdepth: usize,
-    pub bisects: usize,
     by_depth: BTreeMap<usize, usize>,
     events: Vec<Value>,
     dropped: usize,
     samples: Vec<Value>,
     last: Value,
+    fin: Value,
 }
 
 /// the diagnostics are wanted: CERTSEARCH_DIAG is set and is not "" or "0"
@@ -55,12 +56,12 @@ impl Diag {
             t0: Instant::now(),
             depth: 0,
             maxdepth: 0,
-            bisects: 0,
             by_depth: BTreeMap::new(),
             events: vec![],
             dropped: 0,
             samples: vec![],
             last: Value::Null,
+            fin: Value::Null,
         }
     }
     pub fn enter(&mut self) {
@@ -100,16 +101,16 @@ impl Diag {
         self.write(false, None);
     }
     pub fn finish(&mut self, result: &str, snap: Value) {
-        self.last = snap;
+        self.fin = snap;
         self.write(true, Some(result));
     }
     fn write(&self, done: bool, result: Option<&str>) {
         let v = json!({"version": 1, "done": done, "result": result, "events": self.events, "dropped_events": self.dropped,
-                       "samples": self.samples, "last": self.last, "depth_hist": self.depth_hist(), "bisects": self.bisects});
+                       "samples": self.samples, "last": self.last, "final": self.fin, "depth_hist": self.depth_hist()});
         let tmp = PathBuf::from(format!("{}.tmp", self.path.display()));
-        // a diagnostic must never stop a search: a failed write is reported and the search goes on
+        // a diagnostic must never stop a search: a failed write is reported (if stderr can take it) and the search goes on
         if let Err(e) = std::fs::write(&tmp, v.to_string()).and_then(|_| std::fs::rename(&tmp, &self.path)) {
-            eprintln!("certsearch: diagnostics not written to {}: {}", self.path.display(), e);
+            let _ = writeln!(std::io::stderr(), "certsearch: diagnostics not written to {}: {}", self.path.display(), e);
         }
     }
 }
@@ -185,6 +186,8 @@ mod tests {
         d.finish("excluded", json!({"solves": 12}));
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!((v["done"].clone(), v["result"].clone(), v["events"].as_array().unwrap().len()), (json!(true), json!("excluded"), 1));
+        // the last heartbeat stays as it was; the end of the run is a record of its own
+        assert_eq!((v["last"]["solves"].clone(), v["final"]["solves"].clone()), (json!(10), json!(12)));
         assert_eq!(d.maxdepth, 2);
         let _ = std::fs::remove_file(&p);
     }

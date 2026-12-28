@@ -205,6 +205,16 @@ def prepare(out, results, search, jobs_spec, rs_dir, engines_spec='rust,python',
         ('' if diag is None else '; diagnostics on (heartbeat every %d solves)' % diag))
 
 
+def keep_cutoff_diag(d):
+    """The sidecar of an attempt that was killed (time budget, stop) is still `fb_<job>.tmp.diag.json`: keep its last heartbeat as
+    `diag_fb_<job>_cutoff.json`, so the report can show where the search was when it was stopped."""
+    for f in glob.glob(os.path.join(d, 'fb_*.tmp.diag.json')):
+        try:
+            os.replace(f, os.path.join(d, 'diag_%s_cutoff.json' % os.path.basename(f)[:-len('.tmp.diag.json')]))
+        except OSError:
+            pass
+
+
 def run(out, engine, workers, budget):
     cfg = load_cfg(out)
     if engine not in cfg['engines']:
@@ -227,6 +237,7 @@ def run(out, engine, workers, budget):
     t0 = time.time()
     rc, _text, timed_out = fin.run_logged(cmd, env, budget)
     wall = time.time() - t0
+    keep_cutoff_diag(d)
     have = len(glob.glob(os.path.join(d, 'fb_t%d_*.res.json' % T)))      # the folder holds this run's jobs only
     if timed_out:
         crc, _ = fin.clean(d)
@@ -277,9 +288,10 @@ def diag_lines(path):
     last = d.get('last') or {}
     hist = d.get('depth_hist') or {}
     deepest = sorted(hist.items(), key=lambda kv: -kv[1])[:3]
-    out = ['           diagnostics %s: %s; %s solves in %.0f s, depth now %s, deepest %s, %d heartbeats, %d empty cells bisected%s' % (
-        os.path.basename(path)[len('diag_'):-len('.json')], 'finished' if d.get('done') else 'CUT OFF (no end record)',
-        last.get('solves'), last.get('sec') or 0, last.get('depth'), last.get('maxdepth'), len(d.get('samples') or []), d.get('bisects') or 0,
+    last = d.get('final') or last              # the end of the run, or the last heartbeat of a run that has none
+    out = ['           diagnostics %s: %s; %s solves in %.0f s, deepest %s, %d heartbeats%s' % (
+        os.path.basename(path)[len('diag_'):-len('.json')], 'finished' if d.get('done') else 'CUT OFF (no end record; the state is that of the last heartbeat)',
+        last.get('solves'), last.get('sec') or 0, last.get('maxdepth'), len(d.get('samples') or []),
         '; busiest depths %s' % ', '.join('%s:%s' % kv for kv in deepest) if deepest else '')]
     for ev in d.get('events') or []:
         if ev.get('kind') == 'empty cell without a certificate':
@@ -299,6 +311,15 @@ def diag_lines(path):
     return out
 
 
+def diag_report(out, cfg, engine, job, push):
+    """The diagnostics files of a job of the Rust engine, when the run asked for them."""
+    if engine != 'rust' or cfg.get('diag') is None:
+        return
+    for dp in sorted(glob.glob(os.path.join(folder(out, engine), 'diag_%s_*.json' % name_of(job, push)))):
+        for line in diag_lines(dp):
+            print(line, flush=True)
+
+
 def report(out):
     cfg = load_cfg(out)
     jobs = [(j[0], j[1], j[2], tuple(j[3]), j[4]) for j in cfg['jobs']]
@@ -314,6 +335,7 @@ def report(out):
             if o is None:
                 print('  %-6s no result' % e, flush=True)
                 missing.append((label(job), e))
+                diag_report(out, cfg, e, job, push)          # an attempt that was stopped still shows where it was
                 continue
             won, log, sec = o
             print('  %-6s %s in %s s' % (e, 'EXCLUDED with %s (NOT checked)' % won if won is not None else 'still survives', sec), flush=True)
@@ -321,10 +343,7 @@ def report(out):
                 print('           set %-24s %-34s %7s nodes' % ('+'.join(gs) or '(none)', kind, nodes), flush=True)
                 if kind.startswith('error'):
                     print('             %s' % full[:900], flush=True)
-            if e == 'rust' and cfg.get('diag') is not None:
-                for dp in sorted(glob.glob(os.path.join(folder(out, e), 'diag_%s_*.json' % name_of(job, push)))):
-                    for line in diag_lines(dp):
-                        print(line, flush=True)
+            diag_report(out, cfg, e, job, push)
         if all(res[e] is not None for e in engines):
             found += 1
             if len(engines) < 2:

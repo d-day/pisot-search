@@ -228,7 +228,7 @@ impl Search {
         let d = self.diag.as_ref();
         json!({"solves": self.nsolve, "depth": d.map_or(0, |d| d.depth), "maxdepth": d.map_or(0, |d| d.maxdepth), "a1": a1,
                "sec": d.map_or(0.0, |d| d.sec()), "leaves": self.nleaf, "records": self.nrec, "judged": self.njudge, "refused": self.nrefused,
-               "bisects": d.map_or(0, |d| d.bisects), "key": key.map(key_json)})
+               "key": key.map(key_json)})
     }
 
     /// the end of a `certsearch one` run: the last heartbeat and the result go to the sidecar
@@ -391,9 +391,6 @@ impl Search {
                         }
                     }
                     if l2.is_none() && lo < hi {
-                        if let Some(d) = self.diag.as_mut() {
-                            d.bisects += 1;
-                        }
                         // degenerate over the interval: decide the integers one by one
                         let mid = (lo + hi).div_euclid(2);
                         return Ok(self.node(key, lo, mid)? && self.node(key, mid + 1, hi)?);
@@ -676,6 +673,19 @@ mod diag_tests {
         let key = diag::key_of_record(&ev["record"]).unwrap();
         assert_eq!(json!(key_json(&key)), ev["key"]);
         assert_eq!(ev["record"]["range"], json!([8, 8]));
+        // the candidates the event lists were all refused by the judge, so they are among the refusals counted
+        assert!(n <= on.3, "{} verdicts, {} refusals", n, on.3);
+        // the record replays: the cell it names is empty again when solved from the start, as `certsearch node` does
+        let r = &ev["record"];
+        let cell = Cell::new(r["t"].as_u64().unwrap() as usize, r["case"].as_str().unwrap(), r["L"].as_i64().unwrap(), r["mask"].as_u64().unwrap() as u32, 2).unwrap();
+        let cls = (r["cls"][0].as_u64().unwrap() as u8, r["cls"][1].as_u64().unwrap() as u8);
+        let rl = rules(&cell.case, cell.mask, &key.gst, cls).expect("the class of the record is possible");
+        let (lo, hi) = (r["range"][0].as_i64().unwrap(), r["range"][1].as_i64().unwrap());
+        let pat = Pat::new(&cell, &key).ok().expect("the pattern of the record is complete");
+        let fm = FModel::root(&pat, &rl, lo, hi, None);
+        let o = fm.solve(1.0, 0.15, 1e-10, false);
+        assert!(o.st == St::Empty, "the replayed cell is {:?}, not empty", o.st);
+        assert_eq!(o.farkas.is_some(), ev["farkas"].as_bool().unwrap());
         let _ = std::fs::remove_file(&p);
     }
 

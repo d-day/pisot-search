@@ -44,6 +44,9 @@ FALLBACK_STUB = textwrap.dedent('''\
     if os.environ.get('STUB_SLEEP'):
         import time
         open(os.path.join(out, 'fb_t14_B1_L3_m2_c01_11.tmp'), 'w').write('{"cut')
+        if os.environ.get('CERTSEARCH_DIAG'):
+            json.dump(dict(version=1, done=False, result=None, events=[], samples=[{}], last=dict(solves=4000, sec=3.0, depth=6, maxdepth=11), depth_hist={'6': 4000}),
+                      open(os.path.join(out, 'fb_t14_B1_L3_m2_c01_11.tmp.diag.json'), 'w'))
         time.sleep(float(os.environ['STUB_SLEEP']))
     if os.environ.get('STUB_FAIL'):
         sys.exit(3)
@@ -56,7 +59,7 @@ FALLBACK_STUB = textwrap.dedent('''\
             bad = ENGINE == 'rust' and a %% 2 == 1
             log = [[[], 'survives', 5], [['c5', 'c7'], "error RuntimeError('node budget exhausted')" if bad else 'survives', 60001 if bad else 40]]
             if bad and os.environ.get('CERTSEARCH_DIAG'):
-                json.dump(dict(version=1, done=True, result='error', bisects=2, last=dict(solves=60001, sec=12.5, depth=4, maxdepth=19),
+                json.dump(dict(version=1, done=True, result='error', last=dict(solves=50000, sec=10.0, depth=4, maxdepth=17), final=dict(solves=60001, sec=12.5, depth=0, maxdepth=19),
                                samples=[{}, {}], depth_hist={'9': 400, '10': 300, '3': 5},
                                events=[dict(kind='node budget exhausted', solve=60001, depth=4, a1=a, depth_hist={'9': 400}),
                                        dict(kind='empty cell without a certificate', solve=900, depth=7, a1=a, farkas=True, candidates=2, margin=3.5e-10,
@@ -630,7 +633,7 @@ class DiagMode(Fixture):
             main('run', self.out, '--engine', e)
         rc, text = main('report', self.out)
         self.assertEqual(rc, 0, text)
-        for want in ('diagnostics fb_t14_B1_L3_m2_c01_11_c5-c7: finished', 'EVENT node budget exhausted at solve 60001',
+        for want in ('diagnostics fb_t14_B1_L3_m2_c01_11_c5-c7: finished', '60001 solves in 12 s, deepest 19', 'EVENT node budget exhausted at solve 60001',
                      'EVENT empty cell at solve 900, depth 7', 'Farkas certificate present, 2 candidates all refused, largest gap 3.5e-10',
                      'denominator 1 refused: the cut is not valid', 'denominator 2 refused: a bound is wrong', 'busiest depths 9:400, 10:300, 3:5'):
             self.assertIn(want, text)
@@ -651,6 +654,19 @@ class DiagMode(Fixture):
         rc, text = main('report', self.out)
         self.assertEqual(rc, 0, text)
         self.assertIn('unreadable', text)
+
+    def test_an_attempt_stopped_by_the_time_budget_still_shows_its_last_heartbeat(self):
+        self.prepare(JOBS, '--diag')
+        with mock.patch.dict(os.environ, {'STUB_SLEEP': '30'}):
+            rc, text = main('run', self.out, '--engine', 'rust', '--budget-min', '0.02')
+        self.assertIn('PARTIAL', text)
+        d = compare.folder(self.out, 'rust')
+        self.assertFalse([f for f in self.listing(d) if f.endswith('.tmp.diag.json')])
+        self.assertIn('diag_fb_t14_B1_L3_m2_c01_11_cutoff.json', self.listing(d))
+        rc, text = main('report', self.out)
+        self.assertIn('no result', text)
+        self.assertIn('diagnostics fb_t14_B1_L3_m2_c01_11_cutoff: CUT OFF (no end record', text)
+        self.assertIn('4000 solves in 3 s, deepest 11', text)
 
     def test_the_suite_passes_it_on_to_prepare(self):
         steps = suite.plan({'compare'}, self.out, 4, None, dict(results=self.results, jobs=None, rs_dir=None, engines=('rust',),

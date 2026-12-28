@@ -416,9 +416,10 @@ It exists to answer "why did this cell stop?" for a job like `B1:4:0:11:15`, whe
 
 - **Switch.** `--diag` (and `--diag-progress N`, default `5000` solves) on the compare suite makes the Rust engine run with `CERTSEARCH_DIAG=1` and `CERTSEARCH_PROGRESS=N`. `certsearch one` then writes `OUTFILE.diag.json`.
 - **Caller's environment.** A `CERTSEARCH_DIAG` in the caller's own environment is dropped, as every `CERTSEARCH_*` setting is; only `--diag` turns it on.
-- **Heartbeat.** Every N solves the sidecar is rewritten (atomically) with the solves, depth, deepest depth, current `A1`, seconds, leaves, certificates judged and refused, and the current pattern. A killed run leaves the last heartbeat.
+- **Heartbeat.** Every N solves the sidecar is rewritten (atomically) with the solves, depth, deepest depth, current `A1`, seconds, leaves, certificates judged and refused, and the current pattern (`last`). A run that ends normally adds `final`, the state at its end. A killed run leaves the last heartbeat on disk, and `compare` keeps it as `diag_<job>_cutoff.json` and reports it as `CUT OFF`.
 - **Empty cell.** One event per failure: the pattern key, `A1`, the depth and solve number, whether the float solver produced a Farkas certificate, how many candidates the exact judge was offered, the **full** refusal text for each, and the largest gap (`empty_margin`) of that very cell.
 - **Budget stop.** One event with the depth the search was at and the number of solves spent at each depth, so a run that dug deep is told apart from one that spread wide.
+- **One cell only.** `certsearch one` decides a single `A1`, so there is no bisection of an interval; the depth is the depth of the recursion through splits and cuts.
 - **Reproducer.** Each event holds a `record` that `certsearch node FILE` reads. The driver also writes it as `repro_<job>_<set>_<i>.json`.
 - **Files.** The retry and push drivers keep the sidecar as `diag_<job>_<set>.json` next to the result files, except for an attempt that excluded the cell. Neither name matches a pattern the claims step collects.
 - **Report.** `compare-report` lists the events under each job of the Rust engine, and says `CUT OFF` for a sidecar that has no end record.
@@ -696,7 +697,9 @@ What it does, step by step (each prints `CLAIMS step NAME: ...`):
   The files go to `claims_data/` next to `{out}`, never into `{out}`, so the certificates are not copied back to S3.\
   `--source ID:PATH` takes another folder of a job's output, for example `certsearch-fin-1:fin/results`.\
   A local folder also works as a source (for tests).\
-  Before anything is copied, `CLAIMS preflight:` lists every S3 source once, adds the sizes up and stops with `not enough disk for the N S3 sources together` if the data folder cannot hold them with a 20% margin (an earlier copy that is about to be replaced does not count). The copy then reuses the listed sizes.\
+  Before anything is copied, `CLAIMS preflight:` lists every `--source` once, adds the sizes up and stops with `not enough disk for the N S3 sources together` if the data folder cannot hold them with a 20% margin (an earlier copy that is about to be replaced does not count). The copy then reuses the listed sizes.\
+  The size is that of everything under each source, so it is an upper bound on what the sync copies; the small `--retry-source` files are not counted.\
+  Earlier copies are credited all at once but freed one source at a time, so a run can still stop at a later source with the per-source message, and then nothing more is copied.\
   So a run that is too big for its disk fails in seconds, with the number to declare as `--disk-gb`, not after several sources are pulled.\
   Each run starts with an empty copy of an S3 source, so a file removed from S3 cannot stay behind.\
   A run also starts by deleting the last run's `claims_report.json`, `claims_report.txt` and `{out}/claims/`, so a stopped or failed run never leaves an old `PASSED` beside it.\
