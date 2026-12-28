@@ -1012,16 +1012,93 @@ def _test_file(name):
 
 
 PIECES_MAX_AGE_SEC = 120
+_PIECE_CELL_RE = re.compile(r'^([AB])_(\d+)_d([01])_L(\d+)$')
 
 
-def _pieces_state():
-    """The piece queue's counts (pieces.json, written by piece_worker.py), summed over the cells it is
-    working on, or None when this run does not use the queue or the file has gone quiet."""
+def _pieces_doc():
+    """Fresh parsed pieces.json written by piece_worker.py, or None."""
     try:
         with open(os.path.join(TEST_DIR, 'pieces.json')) as f:
             doc = json.load(f)
         if not isinstance(doc, dict) or time.time() - float(doc['ts']) > PIECES_MAX_AGE_SEC:
             return None
+        return doc
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _pieces_active_tasks(doc, test_run_id):
+    """Build active_tasks entries from pieces.json so DynamoDB piece-queue runs
+    highlight their active cells and progress bars on the dashboard grid."""
+    if not doc:
+        return [], 0, 0
+    age = round(max(0.0, time.time() - float(doc['ts'])), 1)
+    tasks, tot_nodes, tot_surv = [], 0, 0
+    for ckey, c in sorted((doc.get('cells') or {}).items()):
+        m = _PIECE_CELL_RE.match(str(ckey))
+        if not m or not isinstance(c, dict):
+            continue
+        case, t, delta, L = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        done, total = int(c.get('done', 0)), int(c.get('total', 0))
+        nodes = int(c.get('nodes', 0))
+        surv = int(c.get('surv', 0))
+        tot_nodes += nodes
+        tot_surv += surv
+        tasks.append({
+            'label': f'{case}{t} d{delta} L{L}',
+            'case': case, 't': t, 'delta': delta, 'L': L,
+            'done': done, 'total': total, 'pct': _pct_floor(done, total),
+            'nodes': nodes, 'Q': int(c.get('Q', 0)), 'surv': surv,
+            'dead_pisots': 0, 'valid_pisots': 0, 'pending_lll': 0,
+            'ckpt_age_sec': age, 'state': 'running', 'waiting_on': None,
+            'test_run': test_run_id,
+        })
+    return tasks, tot_nodes, tot_surv
+
+
+def _pieces_action_counts(doc):
+    """Map pieces.json counters onto dashboard ACTION_NAMES for the event icons."""
+    c = (doc or {}).get('counters') or {}
+    if not isinstance(c, dict) or not c:
+        return {}
+    return {
+        'claim': int(c.get('pieces_claimed', 0)),
+        'steal': int(c.get('pieces_stolen', 0)),
+        'split': int(c.get('pieces_committed_split', 0)),
+        'timeout': int(c.get('pieces_timeouts', 0)),
+        'qcache': int(c.get('pieces_qcache', 0)),
+        'waiting': int(c.get('pieces_waiting', 0)),
+        'release': int(c.get('leases_released', 0)),
+        'complete': int(c.get('cells_assembled', 0)),
+        'fault': int(c.get('pieces_refused', 0)) + int(c.get('seals_failed', 0))
+                 + int(c.get('pieces_faults', 0)),
+    }
+
+
+def _merge_pieces_actions(snap, doc=None):
+    """Overlay fresh pieces.json counts onto action_feed counts so DynamoDB
+    piece-queue runs populate the dashboard event icons live."""
+    if not TEST_DIR:
+        return snap
+    doc = _pieces_doc() if doc is None else doc
+    extra = _pieces_action_counts(doc)
+    if not extra:
+        return snap
+    counts = dict((snap or {}).get('counts') or {})
+    for k, v in extra.items():
+        counts[k] = max(int(counts.get(k, 0)), int(v))
+    out = dict(snap or {})
+    out['counts'] = counts
+    return out
+
+
+def _pieces_state(doc=None):
+    """The piece queue's counts (pieces.json, written by piece_worker.py), summed over the cells it is
+    working on, or None when this run does not use the queue or the file has gone quiet."""
+    doc = _pieces_doc() if doc is None else doc
+    if doc is None:
+        return None
+    try:
         total = {k: 0 for k in ('total', 'open', 'leased', 'expired', 'done')}
         for c in (doc.get('cells') or {}).values():
             for k in total:
@@ -1031,7 +1108,7 @@ def _pieces_state():
                     cells_done=int(doc.get('cells_done', 0)),
                     nodes=int(fleet.get('nodes', 0)), cores=int(fleet.get('cores', 0)),
                     idle_cores=int(fleet.get('idle_cores', 0)))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -1089,8 +1166,17 @@ def _test_run_state():
     # run.sh writes why this node stopped working on the run (failed, stopped,
     # idle). The dashboard drops a run once no node is working on it.
     ended = _test_file('ended')[:40] or None
+    pieces_doc = _pieces_doc()
     if ended:
         work.update(active_tasks=[], active_nodes=0)
+    elif not work['active_tasks'] and pieces_doc is not None:
+        # DynamoDB piece-queue runs do not write split_*.json checkpoints; build
+        # active cell entries from pieces.json so the grid lights up per node.
+        pq_tasks, pq_nodes, pq_surv = _pieces_active_tasks(pieces_doc, TEST_RUN_ID)
+        if pq_tasks:
+            work['active_tasks'] = pq_tasks
+            work['active_nodes'] += pq_nodes
+            work['surv'] += pq_surv
     for a in work['active_tasks']:
         a['test_run'] = TEST_RUN_ID
 
@@ -1143,7 +1229,7 @@ def _test_run_state():
             'work': run.get('work'),
             'stages': _test_stages() if run.get('work') in ('survivors', 'certs', 'program', 'foreign', 'recheck') else None,
             # The piece queue's counts (docs/PIECE_QUEUE.md); None unless the run uses it.
-            'pieces': _pieces_state(),
+            'pieces': _pieces_state(pieces_doc),
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,
@@ -2243,7 +2329,7 @@ def main():
             'coverage_cells': st.get('coverage_cells', []),
             'certificate_by_t': st.get('certificate_by_t', []),
             'run_mode': st.get('run_mode', 'proof'),
-            'action_feed': action_feed.snapshot(),
+            'action_feed': _merge_pieces_actions(action_feed.snapshot()),
             'active_tasks': st['active_tasks'],
             'inactive_checkpoints': st['inactive_checkpoints'],
             'history': history,

@@ -510,6 +510,8 @@ def run_piece_queue(
     identities = {}       # cell_str -> identity dict
     cell_t_depth = {}     # cell_str -> (t, split_depth)
     assembled_done = set(label(k) for k in done)
+    cell_local_stats = {}     # cell_key -> {'nodes': int, 'Q': int, 'surv': int}
+    local_actions = {'timeout': 0, 'qcache': 0, 'waiting': 0, 'fault': 0}
     b0_waiting = set()
     b0_fails = {}         # B0 cell -> times filtering it from the qcache failed
     b0_retry_at = {}      # B0 cell -> mono time before which its qcache path is not tried again
@@ -710,6 +712,7 @@ def run_piece_queue(
                     b0_waiting.add(k)
                     _note('task_waiting', case=k[0], t=k[1], delta=k[2], L=k[3],
                           waiting_on=f'A{k[1]} d1 L{k[3]}')
+                    local_actions['waiting'] += 1
                 continue
             # Fast B0 qcache path: A1's assembled qcache, if it is the one A1's summary names.
             if (k[0], k[2]) == ('B', 0) and s3q is not None \
@@ -877,6 +880,7 @@ def run_piece_queue(
                 'split': {'subtasks_done': 1, 'splits': 0, 'timeouts': 0, 'nodes_total': 0},
             }
             _record_finished_cell(k, row, asm_lease)
+            local_actions['qcache'] += 1
             return True
         except Exception:
             if cell_str in pending_finish:
@@ -1166,6 +1170,9 @@ def run_piece_queue(
                 if c not in assembled_done and c not in blocked:
                     counts = pq.cell_counts(c, cached=True)     # what this node last saw: no table read
                     if counts is not None:
+                        ls = cell_local_stats.get(c)
+                        if ls:
+                            counts = dict(counts, **ls)
                         cells[c] = counts
             demand = keeper.demand
             doc = {'ts': int(time.time()), 'node': pq.owner.split('/')[0], 'cells': cells,
@@ -1173,9 +1180,15 @@ def run_piece_queue(
                    'fleet': {'nodes': demand.get('nodes', 1), 'cores': demand.get('total_cores', workers),
                              'idle_cores': demand.get('idle_cores', 0)},
                    'in_flight': len(in_flight), 'to_commit': len(to_commit),
-                   'counters': {n: pq.counters.get(n, 0) for n in
-                                ('pieces_claimed', 'pieces_stolen', 'pieces_healed',
-                                 'pieces_committed_split', 'pieces_committed_done')}}
+                   'counters': dict({n: pq.counters.get(n, 0) for n in
+                                     ('pieces_claimed', 'pieces_stolen', 'pieces_healed',
+                                      'pieces_committed_split', 'pieces_committed_done',
+                                      'leases_released', 'cells_assembled',
+                                      'pieces_refused', 'seals_failed')},
+                                    pieces_timeouts=local_actions['timeout'],
+                                    pieces_qcache=local_actions['qcache'],
+                                    pieces_waiting=local_actions['waiting'],
+                                    pieces_faults=local_actions['fault'])}
             tmp = progress_path + '.tmp'
             with open(tmp, 'w') as f:
                 json.dump(doc, f)
@@ -1619,6 +1632,10 @@ def run_piece_queue(
                                       + ('\n' if surv else '')).encode('utf-8')
                         q_count = int(res.get('Q_count', 0))
                         nodes = int(res.get('nodes', 0))
+                        ls = cell_local_stats.setdefault(cell_str, {'nodes': 0, 'Q': 0, 'surv': 0})
+                        ls['nodes'] += nodes
+                        ls['Q'] += q_count
+                        ls['surv'] += len(surv)
                         if q_bytes is None:
                             _give_up(k, lease, 'the search returned no Q lines')
                             continue

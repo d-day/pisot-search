@@ -1025,7 +1025,8 @@ class PiecesFile(unittest.TestCase):
                                     'to_commit', 'counters'})
         self.assertEqual(doc['fleet']['cores'] >= 1, True)
         for cell in doc['cells'].values():
-            self.assertEqual(set(cell), {'total', 'open', 'leased', 'expired', 'done'})
+            self.assertEqual(set(cell), {'total', 'open', 'leased', 'expired', 'done',
+                                         'nodes', 'Q', 'surv'})
         other = tempfile.mkdtemp()
         run(FakeTable(), Clock(), Plan(), other, s3q=FakeS3Q(), workers=2, results_name='x.jsonl')
         self.assertEqual(os.listdir(other), ['x.jsonl'])               # no path, no file
