@@ -428,7 +428,7 @@ The sidecar holds at most 20 events and 400 heartbeats, and says how many events
 The cost is one map update per solve and one small file write per heartbeat.\
 Only `certsearch one` reads the switch: `root`, `l2` and `leaf` do not.
 
-The tests: `cargo test` (a real stop of `A1:2:0:00:8` with the set `c5,c7,c14,c18` gives the same result, solve count, judge counts and certificate bytes with and without it), and `analysis/test_certsearch_drivers.py` and `analysis/test_certsearch_compare.py` with stand-in binaries.\
+The tests: `cargo test` (a stop of `A1:2:0:00:8` with the set `c5,c7,c14,c18`, forced by a test-only judge that refuses every certificate of an empty cell, gives the same result, solve count, judge counts and certificate bytes with and without it; the real stop that this cell had before the checker knew the mirror images `y -> 4 - y` is a separate test, `the_historical_zero_bound_certificate_is_accepted`), and `analysis/test_certsearch_drivers.py` and `analysis/test_certsearch_compare.py` with stand-in binaries.\
 It has not yet been compared on a real run through the dashboard.
 
 ### The sweep run (`--suites sweep`)

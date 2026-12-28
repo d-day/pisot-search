@@ -601,6 +601,7 @@ impl Search {
 
 #[cfg(test)]
 mod diag_tests {
+    use std::collections::BTreeMap;
     use super::*;
     use std::sync::{Arc, Mutex};
 
@@ -672,10 +673,12 @@ mod diag_tests {
 
     #[test]
     fn an_empty_cell_without_a_certificate_is_described_and_can_be_replayed() {
-        // This cell, `A1:2:0:00:8` with the set c5,c7,c14,c18, used to stop the retry because the exact checker did not
-        // know that the roots of c7 and c14 mirror each other (y -> 4 - y).  It does now (see
-        // `the_cell_that_stopped_the_retry_is_now_excluded`), so the stop is forced here by a judge that refuses every
-        // certificate: the event shape and the replay are what this test is about.
+        // The cell `A1:2:0:00:8` with the set c5,c7,c14,c18 used to stop the retry because the exact checker did not
+        // know that the roots of c7 and c14 mirror each other (y -> 4 - y).  It no longer does (see
+        // `the_cell_that_stopped_the_retry_no_longer_stops_it` and `the_historical_zero_bound_certificate_is_accepted`).
+        // So the stop is forced here by a judge that refuses every certificate of an empty cell.  The forced stop is at
+        // an EARLIER node than the historical one (solve 183, without c14, against solve 886), so this test only covers
+        // the shape of the event and the replay; the historical failure is covered by the test named above.
         let p = std::env::temp_dir().join(format!("certsearch_diag_empty_{}.json", std::process::id()));
         let _ = std::fs::remove_file(&p);
         let g = ["c5", "c7", "c14", "c18"];
@@ -717,6 +720,31 @@ mod diag_tests {
         let verdicts: Vec<Result<(), String>> = cands.iter().map(|c| judge_root(&cell, cls, &key, c).map(|_| ())).collect();
         assert!(verdicts.iter().any(|v| v.is_ok()), "the exact judge refused every candidate: {:?}", verdicts);
         let _ = std::fs::remove_file(&p);
+    }
+
+    /// The certificate of the empty sub-cell where the retry of `A1:2:0:00:8` with the set c5,c7,c14,c18 used to stop
+    /// (solve 886 on the code before the mirror images), written out by hand, not by the solver: den 1, lden 15,
+    /// every slack of the 15 that matter with weight 1, nu = (1, -1).  Its numerator is c14.0 + c7.2 - 4, whose exact value
+    /// is 0 (c14.0 = 4 - c7.2), so the bound is exactly 0 and the judge accepts it only with the mirror images.
+    /// Reconstructed independently by ASTRA (review of PR #625) from `Layout::slacks`; the slack numbers are theirs.
+    #[test]
+    fn the_historical_zero_bound_certificate_is_accepted() {
+        let rec: Value = serde_json::from_str(
+            r#"{"gst":{"c14":"n","c5":"q","c7":"w"},"cuts":["c7.0","c5.0","c14.0","c7.1","s2","c14.1","c5.1","c7.2","c14.2"],
+                "counts":[0,2,2,0,3,2,0,1,2,0],"wpos":{}}"#,
+        )
+        .unwrap();
+        let key = diag::key_of_record(&rec).unwrap();
+        let cell = Cell::new(14, "A1", 2, 0, 2).unwrap();
+        let pat = Pat::new(&cell, &key).ok().expect("the pattern is complete");
+        assert_eq!(pat.n, 25, "the certificate below is written for 25 coordinates");
+        let kap: BTreeMap<String, i64> = [7, 19, 25, 27, 29, 31, 35, 37, 39, 41, 43, 45, 49, 51, 53].iter().map(|i| (i.to_string(), 1)).collect();
+        let good = Cert { range: [8, 8], den: 1, lden: 15, lam: Default::default(), kap: Some(kap), nu: [1, -1], x: vec![0; 25], l2: None };
+        let r = judge_root(&cell, (0, 0), &key, &good);
+        assert!(r.is_ok(), "the exact judge refused the historical certificate: {:?}", r);
+        // with no multipliers the same pattern proves nothing
+        let none = Cert { kap: Some(Default::default()), nu: [0, 0], ..good.clone() };
+        assert!(judge_root(&cell, (0, 0), &key, &none).is_err());
     }
 
     /// The cell that stopped the retry (A1 L=2 mask 0 class 00, A1 = 8, set c5,c7,c14,c18) no longer does: the empty
