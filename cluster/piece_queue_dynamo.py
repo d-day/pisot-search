@@ -248,7 +248,7 @@ class DynamoPieceQueue:
                  spill_bytes=DEFAULT_SPILL_BYTES, heartbeat_ttl_s=DEFAULT_HEARTBEAT_TTL_S,
                  clock=None, mono=None, rng=None, date_parser=None,
                  units_per_s=None, scan_s=DEFAULT_SCAN_S, sleep=None, second=None,
-                 table_units=TABLE_UNITS, io_workers=1):
+                 table_units=TABLE_UNITS, io_workers=1, burst_s=2.0):
         if not isinstance(owner, str) or not _OWNER_OK.fullmatch(owner):
             raise ValueError(f'owner {owner!r} must be 1..128 safe characters')
         if lease_s <= 0 or skew_s < 0:
@@ -279,6 +279,7 @@ class DynamoPieceQueue:
         self._fleet_nodes = 1
         self.budget = None
         self.io_workers = max(1, int(io_workers))
+        self.burst_s = max(1.0, min(300.0, float(burst_s)))
         self._io_pool = (concurrent.futures.ThreadPoolExecutor(max_workers=self.io_workers)
                          if self.io_workers > 1 else None)
         # second = (client, table name) of a second table (piece_table_split.py): every item lives
@@ -288,13 +289,14 @@ class DynamoPieceQueue:
             ends = [store.ddb, second[0]]
             if units_per_s is not None:
                 ends = [BudgetedClient(c, units_per_s, units_per_s, mono=self.mono,
-                                       sleep=sleep or time.sleep) for c in ends]
+                                       sleep=sleep or time.sleep, burst_s=self.burst_s) for c in ends]
                 self.budget = MultiBudget(ends)
             store.ddb = SplitClient(ends, [store.table, second[1]],
                                     parallel_query=(self.io_workers > 1))
         elif units_per_s is not None:
             self.budget = BudgetedClient(store.ddb, units_per_s, units_per_s,
-                                         mono=self.mono, sleep=sleep or time.sleep)
+                                         mono=self.mono, sleep=sleep or time.sleep,
+                                         burst_s=self.burst_s)
             store.ddb = self.budget
 
         # Reuse WorkList's clock-skew guard on the store's client without touching
@@ -462,19 +464,21 @@ class DynamoPieceQueue:
     def set_fleet_nodes(self, nodes, local_cores=None, total_cores=None):
         """Give this node its share of the table's read and write units.
 
-        When local_cores and total_cores are given and positive, weight by core
-        share so a large node is not throttled down to a small node's budget.
-        Otherwise divide evenly across live nodes (at least 1 unit/s each)."""
+        Reads are always split evenly across live nodes because scan cost does
+        not depend on core count. Writes are weighted by core share when
+        local_cores and total_cores are given and positive so a large node is
+        not throttled down to a small node's budget."""
         self._fleet_nodes = max(1, int(nodes))
         if self.budget is None:
             return None
+        r_share = max(1.0, self.table_units * FLEET_SHARE / self._fleet_nodes)
         if local_cores is not None and total_cores is not None and local_cores > 0 and total_cores > 0:
-            frac = local_cores / max(local_cores, total_cores)
+            w_frac = local_cores / max(local_cores, total_cores)
         else:
-            frac = 1.0 / self._fleet_nodes
-        share = max(1.0, self.table_units * FLEET_SHARE * frac)
-        self.budget.set_rates(share, share)
-        return share
+            w_frac = 1.0 / self._fleet_nodes
+        w_share = max(1.0, self.table_units * FLEET_SHARE * w_frac)
+        self.budget.set_rates(r_share, w_share)
+        return w_share
 
     # ---- cell lifecycle ---------------------------------------------------
     def seed_cell(self, cell, identity, root_specs):
@@ -586,7 +590,8 @@ class DynamoPieceQueue:
         if v is not None and not force:
             # A big cell costs many units to read, and every node reads it: spread the nodes out
             # so that all of them together stay near a quarter of the table's read units.
-            every = max(self.scan_s, self._scan_cost.get(cell, 0.0) * self._fleet_nodes / 6.0)
+            read_budget = max(6.0, self.table_units * 0.24)
+            every = max(self.scan_s, self._scan_cost.get(cell, 0.0) * self._fleet_nodes / read_budget)
             if now - v['at'] < every * (0.75 + 0.5 * self.rng.random()):
                 self._bump('scans_skipped')
                 return v

@@ -431,11 +431,18 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
         region2 = env_.get('PISOT_PIECES_REGION_2') or SECOND_REGION
         second = (client2 if client2 is not None else make_client(region2, max_pool_connections=pool_conn),
                   table2)
+    raw_burst = os.environ.get('PISOT_PIECE_QUEUE_BURST_SEC', '').strip()
+    try:
+        burst_s = float(raw_burst) if raw_burst else 2.0
+    except ValueError:
+        burst_s = 2.0
+    burst_s = max(1.0, min(300.0, burst_s))
     pq = DynamoPieceQueue(
         store, owner, lease_s=cfg['lease_s'], spill_bytes=cfg['spill_bytes'],
         blob_store=blob_store, skew_limit_s=skew_limit_s,
         clock=clock, mono=mono, rng=rng, units_per_s=units_per_s, second=second,
         table_units=cfg['table_units'], io_workers=cfg['io_workers'],
+        burst_s=burst_s,
     )
     return pq, cfg
 
@@ -1738,6 +1745,9 @@ def run_piece_queue(
                             units_read_t1=round(t1.used['r'], 1), units_written_t1=round(t1.used['w'], 1),
                             units_read_t2=round(t2.used['r'], 1), units_written_t2=round(t2.used['w'], 1),
                             paced_sec_t1=round(t1.waited_s, 1), paced_sec_t2=round(t2.waited_s, 1))
+    store_counters = getattr(getattr(pq, 'store', None), 'counters', None)
+    if isinstance(store_counters, dict):
+        counters['sdk_retried'] = store_counters.get('sdk_retried', 0)
     for name in sorted(dsec):
         counters[f'dispatch_{name}_sec'] = round(dsec[name], 1)
         counters[f'dispatch_{name}_n'] = dcnt[name]
