@@ -43,7 +43,7 @@ PROBE = 'ENUM_Q_CUBE_PAIR_PROBE_A'
 ALIVE = 'ENUM_Q_A1B0_ALIVE'
 # (mode, window): t L ceiling_num ceiling_den, then E_1..E_k fixed (lo = hi)
 WA5 = ('A1B0', '13 5 43 2 102 102 908 908 4640 4640 15073 15073 32590 32590')         # A13.1.5 survivor prefix
-WA6 = ('A1B0', '13 6 42 2 120 120 1046 1046 5233 5233 16662 16662 35412 35412')       # A13.1.6 survivor prefix
+WA6 = ('A1B0', '13 6 42 2 120 120 1046 1046 5233 5233 16662 16662 35412 35412 51298 51298')  # A13.1.6
 WA4 = ('A1B0', '13 4 46 2 66 66 473 473 1943 1943')                                   # dies at depth 2
 W05 = ('A0', '13 5 41 2 100 100 867 867 4287 4287 13391 13391 27676 27676')           # A13.0.5 survivor prefix
 W06 = ('A0', '13 6 40 2 117 117 990 990 4781 4781 14592 14592 29471 29471')           # A13.0.6 survivor prefix
@@ -74,11 +74,12 @@ class ProbeA(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
-        cls.exe = {}
+        cls.exe, builds = {}, []
         for name, flags in (('plain', []), ('cut', ['-DCPA_TEST_CUT=1']), ('all', ['-DCPA_KILL_BELOW=1e300'])):
             cls.exe[name] = os.path.join(cls.tmp.name, 'enum_q_' + name)
-            subprocess.run([CC, '-O2', *flags, '-o', cls.exe[name], os.path.join(PIPE, 'enum_q.c'), '-lm'],
-                           check=True)
+            builds.append(subprocess.Popen([CC, '-O2', *flags, '-o', cls.exe[name],
+                                            os.path.join(PIPE, 'enum_q.c'), '-lm']))
+        assert all(b.wait() == 0 for b in builds), 'enum_q did not build'
         cls.cache = {}
 
     def run_q(self, win, build='plain', **env):
@@ -107,15 +108,15 @@ class ProbeA(unittest.TestCase):
 
     def test_prints_nothing_when_off_or_out_of_scope(self):
         b1 = ('B1', '13 7 43 2 140 140 1204 1204 5840 5842')
-        cases = [(WA5, {}), (WA5, {PROBE: '0'}), (WA5, {PROBE: '2'}), (WA5, {PROBE: ' 1'}),
-                 (WA5, {PROBE: '1 '}), (WA5, {PROBE: '01'}), (W05, {PROBE: 'yes'}),
+        cases = [(WA6, {}), (WA6, {PROBE: '0'}), (WA6, {PROBE: '2'}), (WA6, {PROBE: ' 1'}),
+                 (WA6, {PROBE: '1 '}), (WA6, {PROBE: '01'}), (W05, {PROBE: 'yes'}),
                  (b1, {PROBE: '1'}),                                                    # other mode
                  (('B0', '13 4 46 2 69 69 513 513 2158 2158'), {PROBE: '1'}),           # other mode
                  (('A1B0', '12 5 39 2 74 74 465 465 1638 1638'), {PROBE: '1'}),         # t < 13
                  (('A0', '5 3 20 1'), {PROBE: '1'}),                                    # t < 13
                  (('A0', '13 6 40 2 94 94 636 636 2438 2438'),                          # factored (S-mode)
                   {PROBE: '1', 'ENUM_Q_F': '3', 'ENUM_Q_S': '3'}),
-                 (WA5, {PROBE: '1', 'ENUM_Q_TRACE': '1'})]                              # trace -1
+                 (W05, {PROBE: '1', 'ENUM_Q_TRACE': '1'})]                              # trace -1
         for win, env in cases:
             with self.subTest(win=win, env=env):
                 plain_env = {k: v for k, v in env.items() if k != PROBE}
@@ -129,7 +130,7 @@ class ProbeA(unittest.TestCase):
         b1_out, b1_err = self.run_q(b1, ENUM_Q_CUBE_PAIR_PROBE='1')
         self.assertIn(' cp_probe_mode=1 ', b1_err)
         self.assertEqual((on_out, without_probe(on_err)), (b1_out, without_probe(b1_err)))
-        self.assertNotIn('cp_probe_', self.run_q(WA5, ENUM_Q_CUBE_PAIR_PROBE='1', **{PROBE: '1'})[1])
+        self.assertNotIn('cp_probe_', self.run_q(WA6, ENUM_Q_CUBE_PAIR_PROBE='1', **{PROBE: '1'})[1])
 
     def test_names_per_tree_and_depths_add_up(self):
         for win in WINDOWS:
