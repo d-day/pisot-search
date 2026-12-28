@@ -1434,7 +1434,7 @@ function ddbCapState(feeds) {
   const retried = Number.isFinite(raw.sdk_retried) && raw.sdk_retried >= 0 ? Math.round(raw.sdk_retried) : 0;
   const demand = Math.round(wanted);
   const tier = cap >= maxCap || cap >= 200 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
-  const throttled = cap < maxCap && (wanted > cap || paced > 0 || retried > 0);
+  const throttled = cap < maxCap && (wanted > cap || paced >= 2 || retried > 0);
   const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : 200) : null;
   const text = `${demand} of ${cap}`;
   const parts = [`DynamoDB capacity: ${text} (symmetric RCU/WCU, max ${maxCap})`];
