@@ -5,7 +5,7 @@ Each has a time. On or after that time, whoever starts a session runs the check,
 
 | Due (UTC) | Check | State |
 |---|---|---|
-| 2026-12-28 00:00 | `orch-cpu-first-look` | open |
+| 2026-12-28 00:00 | `orch-cpu-first-look` | done 2026-12-28 |
 | 2027-01-03 00:00 | `orch-cpu-week` | open |
 
 The CPU minute log was turned on at 2026-12-26 01:39 UTC (its first full minute is the line with `ts` 1798249140).\
@@ -23,6 +23,21 @@ Two days of one-minute CPU means will not settle it, but they show whether the 2
 * **Check it is running:** `written` is above 0 and rising, `errors` is 0, and `last_ts` is within a few minutes of now.
 * **Report:** `minutes`, `coverage`, `median`, `pct`, `share_over` against `need_share`, and the verdict.
 * **If it is not recording:** find out why before anything else; a week of nothing is the worst outcome.
+
+### Result (run 2026-12-28, about 18:20 UTC)
+
+The log is recording and the micro is well above Oracle's line so far, with 2.7 of the 7 days in.\
+Nothing needs deciding yet; `orch-cpu-week` stays the decision.
+
+* **Recording:** `errors` is `0`, `last_ts` was under 2 minutes old, and the file had `3869` lines.\
+  It has `9` gaps totalling `14` missing minutes, the largest `5` minutes at 2026-12-28 01:36 UTC (a watchdog restart).
+* **Whole log:** median `8.42%`, 95th percentile `35.27%`, `31.0%` of minutes at or over 20% against the `5.0%` the rule needs. Verdict `above`.
+* **Per UTC day:** minutes at or over 20% were `34.6%` (12-26), `26.4%` (12-27) and `32.7%` (12-28, partial). The 95th percentile was `38.9%`, `25.9%` and `35.2%`.
+* **Worst case:** the worst rolling 24 hours had `25.6%` of minutes at or over 20% and a 95th percentile of `24.1%`. The longest run under 20% was `16` minutes.
+* **Read from:** the raw `~/.cache/pisot/cpu_minutes.jsonl` on the micro (copied read-only), and `status_orchestrator.json` for the summary. Both agree.
+* **Thin margin:** most minutes over 20% sit between 20% and 40%, and only `1.3%` are above 40%.\
+  The load is many modest, regular bumps, so a lighter orchestrator (for example a longer `ORCH_PUBLISH_SEC`) could erode the margin. This cause is not checked against the micro's processes.
+* **Not covered:** this is the guest's own `/proc/stat`, not Oracle's metric, and it is CPU only.
 
 ## `orch-cpu-week`
 
