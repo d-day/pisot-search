@@ -69,11 +69,9 @@ SETTINGS = {
     'PISOT_TEST_FOREIGN_GAP': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_FOREIGN_WAIT': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
-    # Faults for a test run (muse-resume/pipeline/fault_hooks.py): kill the worker once, give up on one cell,
-    # and shorten how long a worker waits for cells another holds (worker.py PISOT_HELD_WAIT_SEC).
+    # Faults for a test run (muse-resume/pipeline/fault_hooks.py): kill the worker once, and make one cell fail.
     'PISOT_TEST_CRASH_AFTER_SEC': ('([1-9][0-9]{0,2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
     'PISOT_TEST_FAIL_CELL': ('[AB][1-9][0-9]?\\.[01]\\.[1-9][0-9]?', 'search'),
-    'PISOT_TEST_HELD_WAIT_SEC': ('[1-9][0-9]{0,3}', 'search'),
     'PISOT_TEST_AWS_LIB': ('[01]', 'search'),
     'PISOT_TEST_WINDOW': ('([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])', 'search'),
     'PISOT_TEST_STARTUP_BENCH': ('[01]', 'search'),
@@ -346,6 +344,7 @@ def _check_settings(job, work):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
     _check_survivor_choice(job, settings)
     _check_piece_queue(job, settings)
+    _check_fail_cell(job, settings)
 
 
 def _check_survivor_choice(job, settings):
@@ -356,6 +355,20 @@ def _check_survivor_choice(job, settings):
     source = job['survivors'] or next((x for x in job['items_gen'][2:3]), '')
     if settings.get('PISOT_TEST_SURVIVORS_TIER', 'all') != 'all' and not str(source).endswith('.csv.gz'):
         raise BadJob('PISOT_TEST_SURVIVORS_TIER needs a .csv.gz survivor file: a .jsonl file does not say which rows are easy')
+
+
+def _check_fail_cell(job, settings):
+    """The cell to fail must be one this job searches, or the fault never happens and the run looks like a pass."""
+    text = settings.get('PISOT_TEST_FAIL_CELL')
+    if text is None:
+        return
+    key = cell_key(text)
+    if job['t_min'] is None or not job['t_min'] <= key[1] <= job['t_max']:
+        raise BadJob(f'PISOT_TEST_FAIL_CELL {text}: t {key[1]} is outside the job\'s t range')
+    if job['cells'] and text not in job['cells']:
+        raise BadJob(f'PISOT_TEST_FAIL_CELL {text} is not one of the job\'s cells')
+    if settings.get('PISOT_TEST_PIECE_QUEUE') == 'dynamo':
+        raise BadJob('PISOT_TEST_FAIL_CELL does nothing with the piece queue; use it on a plain search job')
 
 
 def _check_piece_queue(job, settings):

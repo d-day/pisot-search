@@ -190,7 +190,6 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_LEASE_TTL` | searches | seconds a claim lasts without a sign of life |
 | `PISOT_TEST_CRASH_AFTER_SEC` | searches | seconds until one crash, 1 to 3600 |
 | `PISOT_TEST_FAIL_CELL` | searches | one cell, such as `B12.1.4`, that fails |
-| `PISOT_TEST_HELD_WAIT_SEC` | searches | seconds to wait for held cells |
 | `PISOT_TEST_AWS_LIB` | searches | `1`: queue calls use the pinned library; `0`: the `aws` command |
 | `PISOT_TEST_WINDOW` | searches | worker round-robin window size, 1 to 128 |
 | `PISOT_TEST_STARTUP_BENCH` | searches | `1`: run the startup benchmark; `0`: skip it |
@@ -624,20 +623,21 @@ Nothing is lost: an unfinished cell is undecided, never counted as done.
 
 ### Fault settings
 
-Three test settings (rows in the table above) make something go wrong on purpose, so a run can show what the fleet does about it.\
-They are off unless a job carries them, and only test jobs can.\
-A bad value ends the worker at once with status `2`, because a fault that did not happen would look like a pass.
+Two test settings make something go wrong on purpose, so a run can show what the fleet does about it.\
+They are off unless a test job carries them, and the worker refuses them anywhere else.\
+A bad value, or a fault that never happened, ends the worker with status `2`, so a fault that did not happen cannot look like a pass.
 
-- **Crash:** `PISOT_TEST_CRASH_AFTER_SEC` kills the worker once with no clean exit, and it takes the search processes below it too.\
-  The kill leaves a marker file named for the job, so the restarted worker finishes the job.\
+- **Crash:** `PISOT_TEST_CRASH_AFTER_SEC` kills the worker once, with no clean exit, and takes the search processes below it too.\
+  Its claims stay held until the lease ends, `PISOT_TEST_LEASE_TTL`.\
+  A marker file in the run folder stops a second crash, so the restarted worker finishes the job.
+- **Once per node:** the marker is local, so on a job several nodes work, each crashes once.\
   A new crash needs a new job id.
-- **Failing cell:** `PISOT_TEST_FAIL_CELL` fails every piece of one cell.\
+- **Failing cell:** `PISOT_TEST_FAIL_CELL` fails every piece of one cell, which must be one the job searches.\
   After three errors the worker drops the cell and ends with status `79`: the job is not done and says so.\
-  It does nothing with the piece queue, and the worker refuses that mix.
-- **Short wait:** `PISOT_TEST_HELD_WAIT_SEC` makes a worker give up on held cells sooner, with status `76`.\
-  A crashed worker's cells stay held for the lease, `PISOT_TEST_LEASE_TTL`, so use a wait shorter than the lease.
-- **What shows:** the worker log has one `fault hook:` line for each, and the first session's report says `failed`.\
-  A crash also sends the usual worker-crashed notice.
+  It does nothing with the piece queue, and a job that asks for both is refused.
+- **What shows:** the worker log has one `fault hook:` line for each fault, and the run report says `failed` after status `79`.\
+  A crash writes no report of its own, and its worker-crashed notice is sent at most once in 30 minutes.
+- **Held cells:** a worker already leaves held cells after about a minute in a job, so no setting is needed for that.
 - **Why they exist:** the held-cells wait and status `79` could only be tested against fakes before.
 
 ### Switching on the held-cells settings

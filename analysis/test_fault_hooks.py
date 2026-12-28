@@ -14,6 +14,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import unittest.mock
 
 REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
@@ -39,7 +40,8 @@ class Settings(unittest.TestCase):
     def test_off_unless_asked(self):
         self.assertIsNone(fh.crash_after_sec({}))
         self.assertIsNone(fh.fail_cell({}))
-        self.assertIsNone(fh.crash_after_sec({'PISOT_CRASH_AFTER_SEC': ' '}))
+        with self.assertRaises(fh.BadFault):             # blank is not "off": only an empty value is
+            fh.crash_after_sec({'PISOT_CRASH_AFTER_SEC': ' '})
 
     def test_good_values(self):
         self.assertEqual(fh.crash_after_sec({'PISOT_CRASH_AFTER_SEC': '90'}), 90)
@@ -48,22 +50,36 @@ class Settings(unittest.TestCase):
         self.assertEqual(fh.fail_cell({'PISOT_FAIL_CELL': 'A9.0.30'}), ('A', 9, 0, 30))
 
     def test_bad_values_are_refused_not_ignored(self):
-        for raw in ('0', '-5', '3601', 'abc', '1.5', '١٢'):
+        for raw in ('0', '-5', '3601', 'abc', '1.5', '١٢', '01', ' 90', '90 ', '9999'):
             with self.subTest(raw), self.assertRaises(fh.BadFault):
                 fh.crash_after_sec({'PISOT_CRASH_AFTER_SEC': raw})
-        for raw in ('B12', 'B12.1', 'C12.1.4', 'B12.2.4', 'B012.1.4', 'B12.1.4,B12.1.5', 'b12.1.4', 'B_12_d1_L4'):
+        for raw in ('B12', 'B12.1', 'C12.1.4', 'B12.2.4', 'B012.1.4', 'B12.1.4,B12.1.5', 'b12.1.4', 'B_12_d1_L4', ' B12.1.4'):
             with self.subTest(raw), self.assertRaises(fh.BadFault):
                 fh.fail_cell({'PISOT_FAIL_CELL': raw})
 
     def test_only_the_named_cell_fails(self):
         failing = ('B', 12, 1, 4)
+        before = fh.FIRED['fail']
         fh.maybe_fail(('B', 12, 1, 5), failing)
         fh.maybe_fail(('A', 12, 1, 4), failing)
         fh.maybe_fail(('B', 12, 1, 4), None)
+        self.assertEqual(fh.FIRED['fail'], before)
         with self.assertRaises(RuntimeError):
             fh.maybe_fail(('B', 12, 1, 4), failing)
         with self.assertRaises(RuntimeError):          # every time, not once
             fh.maybe_fail(['B', 12, 1, 4], failing)
+        self.assertEqual(fh.FIRED['fail'], before + 2)
+
+    def test_an_armed_fault_that_never_fired_is_reported(self):
+        saved = dict(fh.FIRED)
+        self.addCleanup(fh.FIRED.update, saved)
+        fh.FIRED['fail'] = 0
+        self.assertEqual(fh.unfired(None, None), [])
+        self.assertEqual(len(fh.unfired(('B', 12, 1, 4), None)), 1)
+        self.assertEqual(len(fh.unfired(None, object())), 1)
+        self.assertEqual(len(fh.unfired(('B', 12, 1, 4), object())), 2)
+        fh.FIRED['fail'] = 1
+        self.assertEqual(fh.unfired(('B', 12, 1, 4), None), [])
 
 
 class JobSettings(unittest.TestCase):
@@ -72,8 +88,7 @@ class JobSettings(unittest.TestCase):
     def test_the_job_list_and_the_worker_agree(self):
         for name, good, bad in (
                 ('PISOT_TEST_CRASH_AFTER_SEC', ('1', '90', '999', '1000', '3599', '3600'), ('0', '3601', '9999', '01', '-1', '')),
-                ('PISOT_TEST_FAIL_CELL', ('B12.1.4', 'A1.0.1'), ('B12', 'B12.2.4', 'B12.1.4 ', 'B12.1.4;x')),
-                ('PISOT_TEST_HELD_WAIT_SEC', ('1', '30', '9999'), ('0', '10000', 'x', ''))):
+                ('PISOT_TEST_FAIL_CELL', ('B12.1.4', 'A1.0.1'), ('B12', 'B12.2.4', 'B12.1.4 ', 'B12.1.4;x'))):
             self.assertIn(name, J.SETTINGS)
             pattern, kind = J.SETTINGS[name]
             self.assertEqual(kind, 'search')
@@ -94,12 +109,10 @@ class JobSettings(unittest.TestCase):
         start = sh.index('PISOT_TEST_CRASH_AFTER_SEC')
         block = sh[sh.rindex('if [ "$MODE" = speculative ]', 0, start):sh.index('# Flowline 1/4', start)]
         for given, taken in (('PISOT_TEST_CRASH_AFTER_SEC', 'PISOT_CRASH_AFTER_SEC'),
-                             ('PISOT_TEST_FAIL_CELL', 'PISOT_FAIL_CELL'),
-                             ('PISOT_TEST_HELD_WAIT_SEC', 'PISOT_HELD_WAIT_SEC')):
+                             ('PISOT_TEST_FAIL_CELL', 'PISOT_FAIL_CELL')):
             self.assertIn(f'export {taken}="${given}"', block)
-        with open(os.path.join(PIPE, 'worker.py'), encoding='utf-8') as f:
-            py = f.read()
-        self.assertIn("os.environ.get('PISOT_HELD_WAIT_SEC'", py)      # the name run.sh exports
+            # a stray copy in a node's own settings must not reach a proof or ordinary test run
+            self.assertRegex(sh, rf'(?m)^unset [^\n]*\b{taken}\b')
 
 
 class Crash(unittest.TestCase):
@@ -136,6 +149,15 @@ class Crash(unittest.TestCase):
         t = fh.start_crash_timer(1, bad, die=lambda: died.append(1), sleep=lambda s: None, say=lambda m: None)
         t.join(5)
         self.assertEqual(died, [])                     # a crash that cannot be remembered would repeat forever
+
+    def test_the_kill_repeats_until_nothing_is_left_below(self):
+        seen = []
+        rounds = iter([[11, 12], [13], []])
+        killed = []
+        with unittest.mock.patch.object(fh, 'descendants', lambda pid: next(rounds)):
+            fh.die_now(99, kill=lambda p, s: killed.append(p))
+        self.assertEqual(killed, [11, 12, 13, 99])      # the late arrival 13 is caught, the worker goes last
+        del seen
 
     def test_descendants_are_found_children_first(self):
         if not os.path.isdir('/proc'):

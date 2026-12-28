@@ -877,8 +877,9 @@ def main():
     if fault_cell is not None and piece_worker.requested():
         print('FATAL: PISOT_FAIL_CELL does nothing with the piece queue; use it on a plain search job', flush=True)
         raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    fault_thread = None
     if fault_crash_sec is not None:
-        fault_hooks.start_crash_timer(
+        fault_thread = fault_hooks.start_crash_timer(
             fault_crash_sec, fault_hooks.marker_path(os.path.dirname(os.path.abspath(results_path))))
     if fault_cell is not None:
         print(f'fault hook: every sub-task of cell {fault_cell} will fail (PISOT_FAIL_CELL)', flush=True)
@@ -956,6 +957,10 @@ def main():
                              '(see the lines above).')
         print('only_cells=' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in universe)
               + ': every other cell is left pending for other nodes', flush=True)
+    if fault_cell is not None and fault_cell not in universe:
+        print(f'FATAL: PISOT_FAIL_CELL={fault_cell} is not a cell this worker will search (outside the t range, '
+              'not a cell of this search, in another shard or capped); the fault could not happen', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
     order_name = os.environ.get('PISOT_CLAIM_ORDER', '').strip()
     if order_name and order_name != 'list':
         pending[:] = claim_order_for(pending, order_name, args.interleave_t)
@@ -1994,6 +1999,15 @@ def main():
         shadow.close()
         _release_leases()
         raise SystemExit(EXIT_QUARANTINED)
+    never = fault_hooks.unfired(fault_cell, fault_thread)
+    if never:
+        for line in never:
+            print(line, flush=True)
+        shadow.emit('run_end', reason='fault_not_fired', subtasks_run=subtasks_run, tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _release_leases()
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,

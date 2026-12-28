@@ -925,6 +925,7 @@ What to keep from the attempts:
   Stranded cells stay undone; none is counted as done.
 - **The fix, off by default:** `PISOT_JOBS_STAY_FOR_HELD_MIN` keeps such a node up while held cells may free up (`docs/JOBS.md`, "Held cells").
 - **A crash test must hold cells:** `t=10` finished in 2.5 minutes on three nodes, before the crash, so the takeover was never tested.
+- **A crash on purpose:** a job can now kill its worker once and fail one cell (`docs/JOBS.md`, "Fault settings"); a fault that never happens ends the run with status `2`.
 - **Size the work from a measurement,** not the ledger: ledger core-hours ran about four times too high on current code.
 - **AWS spot:** a cloud power-off takes about 6 minutes to confirm, and starting a node right after a stop fails with `IncorrectSpotRequestState`, so `node_start` retries (`SPOT_RETRY_SEC`).
 - **Not shown:** a crash that loses recent writes (the crash was a disk sync, then power off), that 30 minutes is a good lease, or any speed.

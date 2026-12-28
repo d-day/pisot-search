@@ -170,7 +170,8 @@ class ReconcileTest(unittest.TestCase):
 
     def test_the_fault_hooks_are_refused_outside_a_test_run_and_when_misspelt(self):
         for env, test_run in ((dict(PISOT_FAIL_CELL='B13.1.7'), False), (dict(PISOT_CRASH_AFTER_SEC='60'), False),
-                              (dict(PISOT_FAIL_CELL='B13'), True), (dict(PISOT_CRASH_AFTER_SEC='0'), True)):
+                              (dict(PISOT_FAIL_CELL='B13'), True), (dict(PISOT_CRASH_AFTER_SEC='0'), True),
+                              (dict(PISOT_FAIL_CELL='B13.1.9'), True)):        # a cell this run does not search
             with self.subTest(env=env, test_run=test_run):
                 code, tries, wrote, worker = self.run_erroring_worker(env=env, test_run=test_run, search_ok=True)
                 self.assertEqual(code, 2)
