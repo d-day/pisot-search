@@ -41,10 +41,13 @@ ANALYSIS_ARGS = --python "$(PYTHON)" --discover-dir analysis \
   --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
   --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
-ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py
+ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py test_walk_evidence.py
+# Expected seconds per analysis test file, so `--shard K/6` balances the six CI jobs by time instead of by position.
+# Refresh it from CI logs: `python3 checks/run_parallel.py --update-weights checks/shard_weights.json LOG...` (checks/README.md).
+ANALYSIS_WEIGHTS = checks/shard_weights.json
 ANALYSIS_FAST_ARGS = --python "$(PYTHON)" --discover-dir analysis \
   --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(ANALYSIS_SLOW_SKIP) $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
-  --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
+  --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY) --weights $(ANALYSIS_WEIGHTS)
 
 test-analysis:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS)
@@ -70,7 +73,9 @@ test-analysis-4:
 	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 test-analysis-5:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_FAST_ARGS) --shard 5/6
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 5/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_walk_evidence:3 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 test-analysis-6:
 	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 6/6 & p1=$$!; \
