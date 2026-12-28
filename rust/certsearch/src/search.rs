@@ -64,6 +64,9 @@ pub struct Search {
     parent: Option<Vec<f64>>,
     /// output-only diagnostics (CERTSEARCH_DIAG, `certsearch one`): never read by the search
     pub diag: Option<Diag>,
+    /// tests only: the judge refuses every certificate of an empty cell, to reach the stop "empty cell without a certificate"
+    #[cfg(test)]
+    pub force_refuse: bool,
 }
 
 /// id of a rational cut point N/D with D not dividing L, strictly inside (lo, hi), away from both ends and
@@ -127,6 +130,8 @@ impl Search {
             seeds: HashMap::new(),
             parent: None,
             diag: None,
+            #[cfg(test)]
+            force_refuse: false,
         }
     }
     pub fn level2(mut self, a1: i64, tol: Option<f64>) -> Search {
@@ -221,6 +226,18 @@ impl Search {
             *self.refusals.entry(why).or_insert(0) += 1;
         }
         r.map(|_| ())
+    }
+
+    /// The verdict on a certificate of an empty cell (a Farkas candidate).  In tests `force_refuse` makes the judge
+    /// refuse these, counted as a refusal, to reach the stop "empty cell without a certificate".
+    fn accept_farkas(&mut self, key: &Key, c: &Cert) -> Result<(), String> {
+        #[cfg(test)]
+        if self.force_refuse {
+            self.njudge += 1;
+            self.nrefused += 1;
+            return Err("test: refused".to_string());
+        }
+        self.accept_why(key, c)
     }
 
     /// where the search is, for a heartbeat or the end of a run (diagnostics only)
@@ -371,7 +388,7 @@ impl Search {
                     let mut verdicts: Vec<Value> = vec![];
                     if let Some(fk) = &o.farkas {
                         for c in farkas_candidates(pat.n, pat.tf, &fm.chains, fk, a_lo, a_hi) {
-                            match self.accept_why(key, &c) {
+                            match self.accept_farkas(key, &c) {
                                 Ok(()) => {
                                     let rec = leaf_json(&cell, self.cls, key, &c);
                                     self.emit(&rec, true)?;
@@ -584,6 +601,7 @@ impl Search {
 
 #[cfg(test)]
 mod diag_tests {
+    use std::collections::BTreeMap;
     use super::*;
     use std::sync::{Arc, Mutex};
 
@@ -600,11 +618,16 @@ mod diag_tests {
 
     /// (result, solves, judged, refused, certificate bytes, search) of A1 = 8 of the cell `A1:2:0:00`
     fn run(groups: &[&str], maxnodes: usize, diag_at: Option<(&std::path::Path, usize)>) -> (String, usize, usize, usize, Vec<u8>, Search) {
+        run_with(groups, maxnodes, diag_at, false)
+    }
+
+    fn run_with(groups: &[&str], maxnodes: usize, diag_at: Option<(&std::path::Path, usize)>, force_refuse: bool) -> (String, usize, usize, usize, Vec<u8>, Search) {
         let buf = Arc::new(Mutex::new(vec![]));
         let cell = Cell::new(14, "A1", 2, 0, 2).unwrap();
         let groups: Vec<String> = groups.iter().map(|g| g.to_string()).collect();
         let mut s = Search::new(cell, (0, 0), &groups, maxnodes, Some(Box::new(Sink(buf.clone()))));
         s.diag = diag_at.map(|(p, every)| Diag::new(p.to_path_buf(), every));
+        s.force_refuse = force_refuse;
         let r = match s.decide(8, 8) {
             Ok((e, _)) => (if e.is_empty() { "survives" } else { "excluded" }).to_string(),
             Err(SErr::Run(e)) | Err(SErr::Num(e)) => format!("error {}", e),
@@ -650,12 +673,17 @@ mod diag_tests {
 
     #[test]
     fn an_empty_cell_without_a_certificate_is_described_and_can_be_replayed() {
-        // the real case that stops the retry of `A1:2:0:00:8` with the set c5,c7,c14,c18
+        // The cell `A1:2:0:00:8` with the set c5,c7,c14,c18 used to stop the retry because the exact checker did not
+        // know that the roots of c7 and c14 mirror each other (y -> 4 - y).  It no longer does (see
+        // `the_cell_that_stopped_the_retry_no_longer_stops_it` and `the_historical_zero_bound_certificate_is_accepted`).
+        // So the stop is forced here by a judge that refuses every certificate of an empty cell.  The forced stop is at
+        // an EARLIER node than the historical one (solve 183, without c14, against solve 886), so this test only covers
+        // the shape of the event and the replay; the historical failure is covered by the test named above.
         let p = std::env::temp_dir().join(format!("certsearch_diag_empty_{}.json", std::process::id()));
         let _ = std::fs::remove_file(&p);
         let g = ["c5", "c7", "c14", "c18"];
-        let off = run(&g, 100_000, None);
-        let on = run(&g, 100_000, Some((&p, 500)));
+        let off = run_with(&g, 100_000, None, true);
+        let on = run_with(&g, 100_000, Some((&p, 500)), true);
         assert!(off.0.starts_with("error empty cell without a certificate"), "{}", off.0);
         assert_eq!((&off.0, off.1, off.2, off.3, &off.4), (&on.0, on.1, on.2, on.3, &on.4));
         let v = sidecar(&p);
@@ -686,7 +714,48 @@ mod diag_tests {
         let o = fm.solve(1.0, 0.15, 1e-10, false);
         assert!(o.st == St::Empty, "the replayed cell is {:?}, not empty", o.st);
         assert_eq!(o.farkas.is_some(), ev["farkas"].as_bool().unwrap());
+        // the real exact judge accepts a certificate of this cell (it refused all of them before it knew the mirror images)
+        let cands = farkas_candidates(pat.n, pat.tf, &fm.chains, o.farkas.as_ref().unwrap(), lo, hi);
+        assert_eq!(cands.len(), n, "the replay offers the candidates the event lists");
+        let verdicts: Vec<Result<(), String>> = cands.iter().map(|c| judge_root(&cell, cls, &key, c).map(|_| ())).collect();
+        assert!(verdicts.iter().any(|v| v.is_ok()), "the exact judge refused every candidate: {:?}", verdicts);
         let _ = std::fs::remove_file(&p);
+    }
+
+    /// The certificate of the empty sub-cell where the retry of `A1:2:0:00:8` with the set c5,c7,c14,c18 used to stop
+    /// (solve 886 on the code before the mirror images), written out by hand, not by the solver: den 1, lden 15,
+    /// every slack of the 15 that matter with weight 1, nu = (1, -1).  Its numerator is c14.0 + c7.2 - 4, whose exact value
+    /// is 0 (c14.0 = 4 - c7.2), so the bound is exactly 0 and the judge accepts it only with the mirror images.
+    /// Reconstructed independently by ASTRA (review of PR #625) from `Layout::slacks`; the slack numbers are theirs.
+    #[test]
+    fn the_historical_zero_bound_certificate_is_accepted() {
+        let rec: Value = serde_json::from_str(
+            r#"{"gst":{"c14":"n","c5":"q","c7":"w"},"cuts":["c7.0","c5.0","c14.0","c7.1","s2","c14.1","c5.1","c7.2","c14.2"],
+                "counts":[0,2,2,0,3,2,0,1,2,0],"wpos":{}}"#,
+        )
+        .unwrap();
+        let key = diag::key_of_record(&rec).unwrap();
+        let cell = Cell::new(14, "A1", 2, 0, 2).unwrap();
+        let pat = Pat::new(&cell, &key).ok().expect("the pattern is complete");
+        assert_eq!(pat.n, 25, "the certificate below is written for 25 coordinates");
+        let kap: BTreeMap<String, i64> = [7, 19, 25, 27, 29, 31, 35, 37, 39, 41, 43, 45, 49, 51, 53].iter().map(|i| (i.to_string(), 1)).collect();
+        let good = Cert { range: [8, 8], den: 1, lden: 15, lam: Default::default(), kap: Some(kap), nu: [1, -1], x: vec![0; 25], l2: None };
+        let r = judge_root(&cell, (0, 0), &key, &good);
+        assert!(r.is_ok(), "the exact judge refused the historical certificate: {:?}", r);
+        // with no multipliers the same pattern proves nothing
+        let none = Cert { kap: Some(Default::default()), nu: [0, 0], ..good.clone() };
+        assert!(judge_root(&cell, (0, 0), &key, &none).is_err());
+    }
+
+    /// The cell that stopped the retry (A1 L=2 mask 0 class 00, A1 = 8, set c5,c7,c14,c18) no longer does: the empty
+    /// sub-cell it stopped at has the exact bound 0 because c7(4 - y) = -c14(y), and the exact judge accepts its
+    /// certificate now.  The whole cell still survives this set (a feasible pattern with c5,c7 only); the retry
+    /// driver goes on to the next set, where before it stopped at the error.
+    #[test]
+    fn the_cell_that_stopped_the_retry_no_longer_stops_it() {
+        let r = run(&["c5", "c7", "c14", "c18"], 100_000, None);
+        assert_eq!(r.0, "survives", "{} (judged {}, refused {})", r.0, r.2, r.3);
+        assert!(r.5.survivor.is_some());
     }
 
     #[test]

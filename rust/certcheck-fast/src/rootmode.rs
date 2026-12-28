@@ -640,7 +640,7 @@ impl Layout {
             for (a, _) in &self.ybox {
                 f.add(a, &mone);
             }
-            if sgnr(&f.upper()) <= 0 {
+            if sgnr(&f.upper_plain()) <= 0 {
                 return true;
             }
             let mut f = LinForm::new();
@@ -648,7 +648,7 @@ impl Layout {
             for (_, b) in &self.ybox {
                 f.add(b, &one);
             }
-            if sgnr(&f.upper()) <= 0 {
+            if sgnr(&f.upper_plain()) <= 0 {
                 return true;
             }
         }
@@ -733,7 +733,7 @@ impl Layout {
         for (a, _) in &self.vbox {
             f.add(a, &mone);
         }
-        if sgnr(&f.upper()) <= 0 {
+        if sgnr(&f.upper_plain()) <= 0 {
             return true;
         }
         if self.vbox.iter().all(|b| b.1.is_some()) {
@@ -742,7 +742,7 @@ impl Layout {
             for (_, b) in &self.vbox {
                 f.add(b.as_ref().unwrap(), &one);
             }
-            if sgnr(&f.upper()) <= 0 {
+            if sgnr(&f.upper_plain()) <= 0 {
                 return true;
             }
         }
@@ -755,7 +755,8 @@ impl Layout {
 /// into its own coefficient and adds coef * hi (coef > 0) or coef * lo (coef < 0) of any other point to the
 /// constant; LinForm::upper then adds, per polynomial, a0 * trace + sum (a_k - a0) * hi_k with integer a_k.
 /// Every rational lo, hi of a point is enclosed by the point's (floor(lo 2^64), ceil(hi 2^64)), and the
-/// integer combinations are exact: the result encloses the exact value.  None if a point has no enclosure.
+/// integer combinations are exact: the result encloses `LinForm::upper_plain`, the bound without the mirror images
+/// (`Table::refl`), which the coverage of A1 by empty sums keeps using.  None if a point has no enclosure.
 pub fn upper_enclosure<'a>(pts: impl Iterator<Item = &'a Pt>, coef: i64) -> Option<(i128, i128)> {
     let tab = table();
     let (mut lo, mut hi) = (0i128, 0i128);
@@ -827,12 +828,12 @@ impl SumsCtx {
             for (a, _) in &self.ybox {
                 f.add(a, &mone);
             }
-            let u_lo = f.upper();
+            let u_lo = f.upper_plain();
             let mut f = LinForm::new();
             for (_, b) in &self.ybox {
                 f.add(b, &one);
             }
-            (u_lo, f.upper())
+            (u_lo, f.upper_plain())
         })
     }
     /// the same as Layout::empty_sums(cell, a1)

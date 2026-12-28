@@ -323,6 +323,7 @@ Review before any of these is switched on for proof nodes.
 | **Trace −3 piggyback** (`#60`, `#296`, `#345`) | Trace −3 subset claim; `k = 2`-specific `B1` cuts | `hanna/trace3-piggyback-doc` |
 | **Non-unit branch** (`#295`) | Unverified `c_1` windows and `c_0 ≤ -10` kill | `muse-resume/handoff_verify2/nonunit/REPORT.md` |
 | **Claude pruning proposals** (`#14`) | Draft proofs, non-unit sign/mass identity, dead ends | [docs/CLAUDE_PRUNING_PROPOSALS.md](CLAUDE_PRUNING_PROPOSALS.md) |
+| **Mirror images in `LinForm::upper`** (`feat/checker-reflected-pairs`) | The identity `c7(4 - y) = -c14(y)` and the other pairs; that eliminating one polynomial of a pair gives another valid upper bound | `analysis/root_coordinate_cuts/DERIVATION2.md` §9; `rust/certcheck/src/table.rs` |
 
 Details for Section B items:
 
@@ -339,6 +340,9 @@ Details for Section B items:
 - **Trace −3 piggyback:** closed [`PR #60`](https://github.com/d-day/pisot-search/pull/60), issue [`#296`](https://github.com/d-day/pisot-search/issues/296) (proposed to kill in `#345`).
 - **Non-unit branch (`|c_0| ≥ 2`):** issue [`#295`](https://github.com/d-day/pisot-search/issues/295); also read `docs/CLAUDE_PRUNING_PROPOSALS.md` §1–§2.
 - **Claude pruning proposals:** [`PR #14`](https://github.com/d-day/pisot-search/pull/14).
+- **Mirror images in the checker's linear bound:** branch `feat/checker-reflected-pairs` (changes what the exact checker accepts; completeness only, since the old bound is among the candidates).\
+  Derived by `math-fable`, checked by `gpt-6.3-astra` at low effort; both are statements about the same identity, so a second independent review at a higher effort is still wanted before the proof uses it.\
+  Review: the pair list and the root order (`Table::refl` and its build-time assertion), the elimination identity, and the self-mirrored half-root bound.
 
 ## C. Results not used by the search
 

@@ -265,6 +265,22 @@ The checker bounds the right side from above:
 - the linear term: maximised coordinate by coordinate over a rational box that contains the
   pattern (intervals between cut points; for $v_m$ the cap from (5)).
 
+**Mirror images (added with the table check `Table::refl`).** Some auxiliary polynomials are mirror images of
+each other under $y\mapsto4-y$: if $c$ and $c'$ have degree $d$, the identity of integer polynomials
+$c'(y)=(-1)^d c(4-y)$ means that their roots in increasing order satisfy $s_j=4-r_{d-1-j}$. For example
+$c_7(y)=y^3-5y^2+6y-1$ and $c_{14}(y)=y^3-7y^2+14y-7$ ($d=3$) give $c_7(4-y)=-c_{14}(y)$ and $s_j=4-r_{2-j}$;
+$c_5$ and $c_{10}$ ($d=2$) give $c_5(4-y)=c_{10}(y)$. The same holds for the pairs $(c_5,c_{10})$, $(c_9,c_{18})$,
+$(c_{11},c_{22})$, $(c_{13},c_{26})$, $(c_{15},c_{30})$, $(c_{21},c_{42})$, and each of $c_8,c_{12},c_{16},c_{20},c_{24},c_{28},c_{36}$ is
+its own mirror image ($r_j=4-r_{d-1-j}$). The checker finds the pairs by exact comparison of coefficients
+and confirms the order of the roots by their enclosures. In the linear term, a polynomial of a pair can then
+be eliminated: $\sum_ja_jr_j+\sum_jb_js_j=4\sum_jb_j+\sum_j(a_j-b_{2-j})r_j$. This is an identity, so it is another upper
+bound of the same number; the checker takes the least of the bound without elimination and the two with
+elimination, each with the exact trace and the enclosures as before; for a self-mirrored polynomial of even
+degree the candidate is instead $\sum_{k<d/2}\bigl[(a_k-a_{d-1-k})r_k+4a_{d-1-k}\bigr]$, with the upper end of the enclosure of $r_k$ where
+$a_k-a_{d-1-k}>0$ and the lower end where it is $<0$ (no trace is used there). A form such as $s_0+r_2-4$, whose value is exactly $0$, then has the bound $0$
+and no longer a small positive one. Nothing that was accepted before is refused, since the old bound is among the
+candidates. The coverage of $A_1$ by empty sums keeps the old bound.
+
 The result is affine in $A_1$, so its maximum over the range is at an end. **If the bound is
 negative, or zero with some $\kappa_c>0$, no Pisot unit lies in the pattern for any $A_1$ in
 the range.**

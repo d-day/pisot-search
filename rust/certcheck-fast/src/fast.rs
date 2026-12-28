@@ -520,8 +520,9 @@ impl FLin {
         }
         Some(())
     }
-    /// An upper bound of LinForm::upper for every choice of the coefficients in their intervals.
-    /// LinForm::upper(a) = a0 T + sum (a_k - a0) hi_k with a0 = min a_k (0 for absent roots), T the trace.
+    /// An upper bound of LinForm::upper_plain for every choice of the coefficients in their intervals.  LinForm::upper
+    /// is the least of upper_plain and the bound with the mirror images, so this bounds it too.
+    /// LinForm::upper_plain(a) = a0 T + sum (a_k - a0) hi_k with a0 = min a_k (0 for absent roots), T the trace.
     /// It equals max_k [ sum_{j != k} a_j hi_j + a_k (T - sum_{j != k} hi_j) ], and every coefficient there is
     /// positive (T - sum_{j != k} hi_j = r_k - sum_{j != k} (hi_j - r_j) > 0: the roots are > 0 and the
     /// enclosures are 2^-88 wide), so it is non-decreasing in every a_k: the upper ends of the intervals
