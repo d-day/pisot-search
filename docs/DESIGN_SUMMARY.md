@@ -71,3 +71,5 @@ This is the web page that shows the search as it runs.
 
 - Live at `https://d-day.github.io/pisot-search/dashboard.html` (GitHub Pages from `main/docs/`).
 - Features: 4-cluster live KPIs, overlapping GCP/AWS sparklines, coverage heatmap (fixed desktop `prefers-reduced-motion` glow in `51d115e`), coverage-by-half-degree bar (fixed `Math.max` shard merge in `4f25264`), ETA/cost table, survivor funnel.
+
+Probe line for CI timing; this branch is closed unmerged.
