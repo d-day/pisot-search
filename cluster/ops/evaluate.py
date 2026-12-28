@@ -229,6 +229,8 @@ def cmd_run(a):
         argv += ['--enum-q', kv]
     if a.wake:
         argv += ['--wake', str(a.wake)] + (['--yes'] if a.yes else []) + (['--dry-run'] if a.dry_run else [])
+        if a.prefer != 'cheapest':
+            argv += ['--prefer', a.prefer]
     if a.jobs:
         argv = ['--jobs', a.jobs] + argv
     return jobcmd.main(argv)
@@ -303,6 +305,8 @@ def main(argv=None):
     p.add_argument('--priority', type=int, default=0)
     p.add_argument('--wake', type=wake_count, metavar='N|auto',
                    help='then start nodes: N of them, or auto to let the system pick (docs/JOBS.md)')
+    p.add_argument('--prefer', choices=('cheapest', 'fastest'), default='cheapest',
+                   help='with --wake: cheapest (default) or fastest (most cores), for a clearly one-off test')
     p.add_argument('--yes', action='store_true')
     p.add_argument('--dry-run', action='store_true')
     p = sub.add_parser('wait', help='wait for an evaluation job to finish, then print its report')

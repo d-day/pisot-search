@@ -289,6 +289,10 @@ A job pinned to a node (`--node`, an `--alone` job's owner, `--same-node-as`) st
 * **`--pick-only`** on `start` shows the pick and writes nothing: the job is not queued, so no node can take it before it is approved.\
   It is the preview for a proposal (`docs/TEST_RUNS.md`).
 * **`--wake N`** still asks for N nodes, up to 2.
+* **`--prefer fastest`** is a hint for a clearly one-off test, where waiting costs more than the dollars.\
+  It starts the stopped node with the most cores (`vcpus` in `docs/fleet.json`; cheaper first on a tie, unknown cores last) instead of the cheapest.\
+  A node that is already up is still used first, and every check below and the budget caps apply unchanged.\
+  The default stays `cheapest`; `start`, `wake` and `evaluate.py run` take the flag, and the printed approve command repeats it.
 
 `job.py start --wake` does the slow cloud reads in the background while it reads the job list and writes the job.\
 The reads are the cluster files, machine state, parked markers and status feeds.
@@ -318,7 +322,7 @@ Anything unreadable means no.
 
 Limits: at most 2 nodes per command, 1 for an `--alone` job.\
 Nodes already on or starting count toward the number.\
-The cheapest node goes first.\
+The cheapest node goes first (the fastest with `--prefer fastest`).\
 The command refuses if the fleet's modelled spend plus the starting nodes' remaining
 budgets would pass $200, and warns past $160 ($200 is Amazon's total, the smaller of the two clouds). That spend is the nodes' own total since deploy, not the working total.
 

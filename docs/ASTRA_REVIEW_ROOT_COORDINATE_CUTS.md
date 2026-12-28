@@ -1,8 +1,10 @@
 # Review request for GPT-6.3-Astra: the root-coordinate certificates (t = 14 and 15)
 
-*Prepared 2026-12-26. Repository base: `main` at `6770102` (after PRs [#258](https://github.com/d-day/pisot-search/pull/258) and [#434](https://github.com/d-day/pisot-search/pull/434)).*\
+*Prepared 2026-12-26 on `main` at `6770102` (after PRs [#258](https://github.com/d-day/pisot-search/pull/258) and [#434](https://github.com/d-day/pisot-search/pull/434)).*\
+*Refreshed 2026-12-28 on `main` at `288150b`.*\
 *Principal investigator: Drew (`d-day`). Author of the claim under review: Fable (with Claude agents).*\
-*Updated 2026-12-28: the claims check was run again as `claims-t14-8`, after the checker changed ([PR #625](https://github.com/d-day/pisot-search/pull/625)). The earlier run, `claims-t14-7`, is kept below as history.*
+*Updated 2026-12-28: the claims check was run again as `claims-t14-8`, after the checker changed ([PR #625](https://github.com/d-day/pisot-search/pull/625)). The earlier run, `claims-t14-7`, is kept below as history.*\
+*Also updated 2026-12-28: "Where this review sits" is new, and the status of the other reviews under "Background" is current.*
 
 ## What we are asking
 
@@ -20,6 +22,17 @@ Work from the statements and the code.
 These exclusions do not feed the production caps ([PR #184](https://github.com/d-day/pisot-search/pull/184) is additive).\
 A gap you find changes no live search today.\
 It would stop anyone from using these exclusions later.
+
+## Where this review sits
+
+This review is "Step 0" of the plan for the `t = 14` row, [docs/T14_FABLE_PLAN.md](T14_FABLE_PLAN.md).\
+That plan is only a plan: as last updated on 2026-12-27, nothing in it has been run, and nothing in it is switched on.
+
+- **What depends on this review:** the plan's whole-cell closures (Step 2), `E_1` prefix skips (Step 3) and level-2 prefix skips (Step 4).
+- **What using them would be:** a change to the proof path, which needs Drew's approval.
+- **What the plan asks first:** a review of Theorems 1 and 2 and of §10 before any result becomes a cap.\
+  This brief asks for more than that: all of §2 to §15.
+- **Where it is tracked:** [docs/ASTRA_REVIEW_QUEUE.md](ASTRA_REVIEW_QUEUE.md) lists this review as outstanding (issue `#215`).
 
 ## What changed on 2026-12-28
 
@@ -272,6 +285,7 @@ Results stay in the cloud, and small reports can be copied.
 - Grid tests, sweeps, benchmarks and certificate runs go through the job queue after a proposal to Drew.
   Say exactly what to run and why, and Drew approves it.
 - The queue and its commands are in [docs/JOBS.md](JOBS.md).
+  The claims checks were program jobs, described under "Program jobs" there.
   The short entry page for a new researcher is [docs/RESEARCH_QUICKSTART.md](RESEARCH_QUICKSTART.md), and the proposal rule is in [docs/TEST_RUNS.md](TEST_RUNS.md).
 
 The cheapest independent check is a `certify2.py` run over a sample of the claims.\
@@ -286,6 +300,13 @@ It is background, not the review target, and it is a summary written by an agent
 
 It lists four active mechanisms (`A.6`, `A.9`, `A.10`, `A.13`) as not yet reviewed.\
 They are separate from this request.
+
+The audit is older than some reviews:
+
+- **`A.13`:** ASTRA reviewed it on 2026-12-26 and found no gap ([reviews/A13_root_caps.md](reviews/A13_root_caps.md)).
+- **`A.6` and `A.9`:** waiting for an ASTRA review, listed in [docs/ASTRA_REVIEW_QUEUE.md](ASTRA_REVIEW_QUEUE.md).\
+  Fable has reviewed them, which is not an independent review.
+- **`A.10`:** not in the queue; the audit lists it as unreviewed, and no later review was found.
 
 ## What to send back
 
