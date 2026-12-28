@@ -585,6 +585,18 @@ def copies_results(job):
     return job['copy'] or work_of(job) in ON_ONE_MACHINE
 
 
+def copy_by_default(want):
+    """Does a new test job copy its run folder to S3 unless told not to (job.py start --no-copy-results)?
+
+    Yes for a search or a checker run, so `wait` and `results` can read what it did after the node is off. No for a
+    proof job (its results are in the proof queue), a program job (it copies its own output), a job that says it has
+    large output (--disk-gb, --big-results) and the work that always copies anyway. `want` is the job's settings
+    as the command line gave them.
+    """
+    return not (want.get('proof') or want.get('program') or want.get('disk_gb') or want.get('list_results')
+                or any(want.get(k) for k in ON_ONE_MACHINE))
+
+
 def lease_args(job):
     """For queue_state: how long a claim in the job's queue lasts, when the job says so."""
     ttl = job['settings'].get('PISOT_TEST_LEASE_TTL')
