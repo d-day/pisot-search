@@ -10,7 +10,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import classify_paths as cp
 
-ALL = dict(analysis=True, fleet=True, cluster=True, rust=True, enum=True)
+ALL = dict(analysis=True, fleet=True, cluster=True, rust=True, enum=True)  # `pages` is false on a full run
 NONE = dict(analysis=False, fleet=False, cluster=False, rust=False, enum=False)
 
 
@@ -47,10 +47,46 @@ class LedgerChecks(unittest.TestCase):
             self.assertEqual(p.stdout.strip(), want)
 
 
+class Pages(unittest.TestCase):
+    def check(self, out, **want):
+        keys = dict(full=False, docs_only=False, pages=False, **NONE)
+        keys.update(want)
+        self.assertEqual({k: out[k] for k in keys}, keys)
+
+    def test_page_files_alone_run_only_the_pages_tier(self):
+        for p in sorted(cp.PAGES_FILES):
+            self.check(run(p), pages=True)
+
+    def test_page_tests_alone_run_only_the_pages_tier(self):
+        for p in ('analysis/test_dashboard_beats.py', 'analysis/test_exclusion_library.py', 'analysis/test_watch_speed.py'):
+            self.check(run(p), pages=True)
+
+    def test_pages_together_and_with_prose_no_test_reads(self):
+        self.check(run('docs/dashboard.html', 'analysis/dashboard_page.js', 'analysis/test_dashboard_eta.py',
+                       'docs/DESIGN_SUMMARY.md'), pages=True)
+
+    def test_anything_else_in_the_change_uses_the_normal_tiers(self):
+        self.check(run('docs/dashboard.html', 'docs/fleet.json'), analysis=True, fleet=True, cluster=True)
+        self.check(run('docs/dashboard.html', 'analysis/foo.py'), analysis=True, fleet=True, cluster=True)
+        self.check(run('docs/dashboard.html', 'cluster/ops/job.py'), analysis=True, fleet=True, cluster=True)
+        self.check(run('docs/dashboard.html', 'docs/JOBS.md'), analysis=True, fleet=True, cluster=True)
+        self.check(run('analysis/test_dashboard_eta.py', 'muse-resume/pipeline/worker.py'),
+                   analysis=True, fleet=True, cluster=True, enum=True)
+
+    def test_data_files_other_tests_read_are_not_pages(self):
+        for p in ('docs/fleet.json', 'docs/certified_rows.json', 'docs/exclusion_library.json', 'docs/test_notes.json'):
+            self.check(run(p), analysis=True, fleet=True, cluster=True)
+
+    def test_full_runs_have_no_pages_tier(self):
+        self.check(run('docs/dashboard.html', 'Makefile'), full=True, **ALL)
+        self.check(run('docs/dashboard.html', event='push'), full=True, **ALL)
+
+
 class Tiers(unittest.TestCase):
     def check(self, out, full=False, docs_only=False, **tier):
         want = dict(NONE, **tier)
         self.assertEqual((out['full'], out['docs_only'], tiers(out)), (full, docs_only, want))
+        self.assertFalse(out['pages'])
 
     def test_docs_only_prose_no_test_reads(self):
         self.check(run('docs/DESIGN_SUMMARY.md', 'README.md', 'analysis/survivor_stats/README.md'), docs_only=True)
@@ -64,9 +100,9 @@ class Tiers(unittest.TestCase):
                   'docs/JOBS.md', 'rust/certcheck/README.md', '.gitignore'):
             self.check(run(p), analysis=True, fleet=True, cluster=True)
 
-    def test_dashboard_page_and_fleet_json_run_analysis(self):
-        for p in ('docs/dashboard.html', 'docs/fleet.json', 'docs/certified_rows.json', 'docs/exclusion_library.json',
-                  'docs/dashboard_sim.js'):
+    def test_data_files_and_pages_with_other_changes_run_analysis(self):
+        # (a page file changed alone runs the pages tier instead: see `Pages`)
+        for p in ('docs/fleet.json', 'docs/certified_rows.json', 'docs/exclusion_library.json', 'docs/dashboard_x.html'):
             out = run(p)
             self.assertTrue(out['analysis'] and out['cluster'] and out['fleet'], p)
             self.assertFalse(out['docs_only'] or out['rust'] or out['enum'] or out['full'], p)
@@ -88,7 +124,7 @@ class Tiers(unittest.TestCase):
         self.check(run('checks/check_rust_certs.py'), rust=True, analysis=True, cluster=True)
 
     def test_dashboard_script_also_runs_fleet(self):
-        self.check(run('analysis/dashboard_page.js'), analysis=True, fleet=True, cluster=False)
+        self.check(run('analysis/dashboard_page.js', 'analysis/foo.py'), analysis=True, fleet=True, cluster=False)
 
     def test_plumbing_runs_everything(self):
         for p in ('.github/workflows/tests.yml', '.github/workflows/other.yml', 'Makefile', 'checks/run_parallel.py',
@@ -119,7 +155,7 @@ class Tiers(unittest.TestCase):
 
     def test_command_line_prints_the_outputs(self):
         p = subprocess.run([sys.executable, os.path.join(HERE, 'classify_paths.py'), '--event', 'pull_request'],
-                           input='docs/dashboard.html\n', capture_output=True, text=True, check=True)
+                           input='docs/fleet.json\n', capture_output=True, text=True, check=True)
         lines = p.stdout.split()
         self.assertIn('analysis=true', lines)
         self.assertIn('docs_only=false', lines)
@@ -169,6 +205,53 @@ class TestsReadingDocs(unittest.TestCase):
             if named:
                 missing.append('%s is named in %s' % (d, ', '.join(named[:3])))
         self.assertEqual(missing, [], 'add each to READ_BY_TESTS (a test opens it) or MENTIONED_ONLY (only a comment names it)')
+
+    def sources(self):
+        files = tracked()
+        if files is None:
+            self.skipTest('git is not available')
+        names = [f for f in files if os.path.basename(f).startswith('test_') and f.endswith(('.py', '.sh'))]
+        names += [f for f in files if f.startswith('checks/check_') and f.endswith('.py')]
+        out = {}
+        for f in names:
+            if f == 'checks/test_classify_paths.py':
+                continue
+            with open(os.path.join(REPO, f), encoding='utf-8', errors='ignore') as fh:
+                out[f] = fh.read()
+        return files, out
+
+    def test_page_files_are_read_only_by_the_tests_make_test_pages_runs(self):
+        _files, text = self.sources()
+        # test_test_runs.py is run for its page-drawing tests (PAGES_RUN_TESTS); check_fleet.py by checks/test_fleet.py.
+        covered = {'analysis/test_test_runs.py', 'checks/check_fleet.py', 'checks/test_fleet.py'}
+        stray = []
+        for page in sorted(cp.PAGES_FILES):
+            for f, t in text.items():
+                if os.path.basename(page) in t and not cp.is_pages_path(f) and f not in covered:
+                    stray.append('%s is read by %s' % (page, f))
+        self.assertEqual(stray, [], 'add the test to `make test-pages` and to PAGES_TESTS, or take the page out of PAGES_FILES')
+
+    def test_make_test_pages_runs_every_dashboard_test(self):
+        files, _ = self.sources()
+        with open(os.path.join(REPO, 'Makefile'), encoding='utf-8') as fh:
+            make = fh.read()
+        scripts = set(re.findall(r'\b(dashboard_\w+|watch_speed)\b', make.split('.PHONY')[0]))
+        want = {os.path.basename(f)[len('test_'):-len('.py')] for f in files
+                if cp.is_pages_path(f) and f.startswith('analysis/test_') and f != 'analysis/test_exclusion_library.py'}
+        self.assertEqual(sorted(want - scripts), [], 'in SCRIPT_TESTS of the Makefile, or test-pages does not run it')
+
+    def test_make_test_pages_runs_the_page_drawing_tests_of_test_test_runs(self):
+        with open(os.path.join(REPO, 'Makefile'), encoding='utf-8') as fh:
+            listed = set(re.search(r'^PAGES_RUN_TESTS = (\S+)', fh.read(), re.M).group(1).split(','))
+        with open(os.path.join(REPO, 'analysis', 'test_test_runs.py'), encoding='utf-8') as fh:
+            parts = re.split(r'(?m)^(?=def )', fh.read())
+        reading = set()
+        for part in parts:
+            m = re.match(r'def (test_\w+)', part)
+            if m and re.search(r'render\(|dashboard\.html|dashboard_page|fleet\.json', part):
+                reading.add(m.group(1))
+        self.assertEqual(sorted(reading - listed), [], 'add it to PAGES_RUN_TESTS in the Makefile')
+        self.assertEqual(sorted(listed - reading), [], 'PAGES_RUN_TESTS names a test that does not read the page')
 
     def test_listed_files_exist(self):
         files = tracked()

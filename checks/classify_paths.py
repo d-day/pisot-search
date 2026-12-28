@@ -15,6 +15,7 @@ import argparse
 import sys
 
 TIERS = ('analysis', 'fleet', 'cluster', 'rust', 'enum')
+OUTPUTS = ('full', 'docs_only', 'pages') + TIERS
 
 # CI plumbing: a change here can break every tier.
 PLUMBING_PREFIXES = ('.github/workflows/',)
@@ -79,6 +80,27 @@ def is_docs_only(path):
     return False
 
 
+# Pages tier: a change to nothing but these files, and prose no test reads, runs `make test-pages`
+# instead of the analysis, fleet and cluster tiers. Each page file is read only by the tests that
+# `make test-pages` runs: `checks/test_classify_paths.py` scans the test sources to prove it.
+#   docs/dashboard.html, analysis/dashboard_page.js: analysis/test_dashboard_*.py, test_exclusion_library.py,
+#     test_watch_speed.py, the page-drawing tests of test_test_runs.py (PAGES_RUN_TESTS in the Makefile),
+#     and checks/test_fleet.py (check_fleet.py compares the page's node tags with docs/fleet.json).
+#   docs/dashboard_sim.js, docs/dashboard_debug.js: their own analysis/test_dashboard_*.py.
+#   docs/exclusion_library.html, docs/intro.html: test_exclusion_library.py and test_dashboard_tour.py.
+# Not eligible: docs/fleet.json, docs/certified_rows.json and docs/exclusion_library.json, which cluster
+# tests, frontier tests and the observatory read too.
+PAGES_FILES = frozenset((
+    'docs/dashboard.html', 'docs/dashboard_sim.js', 'docs/dashboard_debug.js',
+    'docs/exclusion_library.html', 'docs/intro.html', 'analysis/dashboard_page.js',
+))
+PAGES_TESTS = ('analysis/test_dashboard_', 'analysis/test_exclusion_library.py', 'analysis/test_watch_speed.py')
+
+
+def is_pages_path(path):
+    return path in PAGES_FILES or (path.startswith(PAGES_TESTS) and path.endswith('.py'))
+
+
 def tiers_for(path):
     """The tiers a non-docs path can break, as a set of names (`full` included)."""
     t = set()
@@ -128,25 +150,33 @@ def touches_ledger(paths, event='pull_request'):
 
 def classify(paths, event='pull_request'):
     """Return the workflow outputs, as a dict of name -> bool."""
-    out = dict.fromkeys(('full', 'docs_only') + TIERS, False)
+    out = dict.fromkeys(OUTPUTS, False)
     if event != 'pull_request':
         out['full'] = True               # push to main, nightly, manual: everything runs
     else:
         out['docs_only'] = True
+        pages, other = False, False
         for p in (p.strip() for p in paths):
             if not p:
                 continue
             if is_docs_only(p):
                 continue
             out['docs_only'] = False
+            if is_pages_path(p):
+                pages = True
+            else:
+                other = True
             t = tiers_for(p)
             if 'full' in t:
                 out['full'] = True
             for tier in TIERS:
                 if tier in t:
                     out[tier] = True
+        if pages and not other and not out['full']:
+            # Only page files and their tests: `make test-pages` stands in for the python tiers.
+            out.update(pages=True, analysis=False, fleet=False, cluster=False)
     if out['full']:
-        out.update(docs_only=False, **dict.fromkeys(TIERS, True))
+        out.update(docs_only=False, pages=False, **dict.fromkeys(TIERS, True))
     return out
 
 

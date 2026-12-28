@@ -15,7 +15,7 @@ BASE ?=
 SCRIPT_TESTS = dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_ddb_cap dashboard_debug dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_hold dashboard_jobs dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_poweringoff dashboard_providers dashboard_scrollhold dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-pages test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
 # With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
 # so all local cores stay busy without waiting at suite boundaries.
 test:
@@ -179,6 +179,19 @@ test-cluster:
 	if [ "$(TEST_JOBS)" -gt 1 ]; then job_shards=8; audit_shards=8; wl_shards=3; fi; \
 	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" \
 	  --shard-unittest cluster.node.test_jobs:$$job_shards cluster.test_audit_cell:$$audit_shards cluster.node.test_work_list_runner:$$wl_shards --stdin
+
+# Pages tier (CI): the tests that read the dashboard page, its script harness and the exclusion library pages,
+# and nothing else. It runs when a pull request changes only those files (checks/classify_paths.py, PAGES_FILES).
+# The page-drawing tests of test_test_runs.py are named here because the rest of that file runs real workers.
+# checks/test_classify_paths.py fails when a test that reads a page file is missing from this list.
+PAGES_SCRIPTS = $(filter dashboard_% watch_speed,$(SCRIPT_TESTS))
+PAGES_RUN_TESTS = test_row_percent_counts_running_cells,test_dashboard_draws_the_run,test_two_runs_at_once,test_finished_run_clears,test_test_row_equals_normal_row,test_dashboard_draws_a_checker_run,test_dashboard_draws_a_certificate_check,test_dashboard_draws_a_program_run,test_dashboard_shows_the_undecided_cells_of_a_sweep,test_dashboard_draws_cells_that_share_one_progress_as_one_row,test_dashboard_draws_no_frozen_mark_on_a_program_run,test_each_kind_of_run_shows_the_marks_its_kind_has,test_the_frozen_mark_is_only_for_runs_whose_count_moves_inside_a_step,test_a_run_can_say_what_it_shows_and_the_page_ignores_what_it_cannot_read,test_dashboard_draws_a_recheck_run,test_excluded_cells_show_excluded,test_root_coordinate_overlay_is_only_an_outline,test_event_key_shows_only_what_the_run_can_emit,test_the_header_chips_come_from_nodes_still_running_the_run,test_piece_counts_reach_the_feed_and_the_page_only_while_fresh
+test-pages:
+	@printf '%s\n' \
+	  "$(PYTHON) analysis/test_exclusion_library.py" \
+	  "$(PYTHON) analysis/test_test_runs.py --only $(PAGES_RUN_TESTS)" \
+	  "$(PYTHON) -m unittest discover -s checks -p test_fleet.py -v" \
+	| $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --script-dir analysis --scripts $(PAGES_SCRIPTS) --priority test_exclusion_library.py --stdin
 
 test-scripts:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --script-dir analysis --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
