@@ -1614,16 +1614,17 @@ class ResearchCounters(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
 
     class Counting(Plan):
-        """Every search prints `text(call number)`, read as run_spec_isolated reads it under `env`."""
+        """Every search prints `text(done call number)`, read as run_spec_isolated reads it under `env`."""
         def __init__(self, text, env, script=None):
             super().__init__(script)
-            self.text, self.env = text, env
+            self.text, self.env, self.done_calls = text, env, 0
 
         def __call__(self, case, t, delta, L, spec, eff, trace_k):
             res = super().__call__(case, t, delta, L, spec, eff, trace_k)
             if res['status'] == 'done':
+                self.done_calls += 1
                 res['elapsed'] = 1.0
-                res.update(q_search.research_counter_fields(self.text(len(self.calls)), self.env))
+                res.update(q_search.research_counter_fields(self.text(self.done_calls), self.env))
             return res
 
     def finish(self, plan, name, **kw):
