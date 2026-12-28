@@ -277,6 +277,9 @@ Nodes power themselves off after the grace period, so nothing here stops one.
 Nobody has to say which node.\
 `--wake auto` uses a node that is already up, has no other job on it and can take the job, and powers nothing on.\
 A node that is up but busy is never picked, because new work would disturb the old.\
+Busy means its last report names another job, or its own status feed (under 5 minutes old) shows `unmanaged` CPU use: a program someone started by hand, which the job list cannot see.\
+A node that is starting, or up with no job, counts as busy when another job that is on is waiting for it: no node has taken that job, the node may run it, and it has not given it up, skipped it for disk or refused it.\
+A job pinned to the node by `--node`, `--alone` or `--same-node-as` ignores both checks.\
 If there is none, it picks the cheapest stopped node that passes every check below, and one machine only.\
 A job pinned to a node (`--node`, an `--alone` job's owner, `--same-node-as`) still counts that node as up, since it can run nowhere else.
 
