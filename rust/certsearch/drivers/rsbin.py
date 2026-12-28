@@ -88,6 +88,55 @@ def drop_partial(path):
             pass
 
 
+def diag_on():
+    """CERTSEARCH_DIAG is set (and not 0): `certsearch one` writes a sidecar next to its output file"""
+    return os.environ.get('CERTSEARCH_DIAG', '') not in ('', '0')
+
+
+def refusal_suffix(out):
+    """What the exact judge was asked and why it refused, for the status of a run error (T14CUTS_FBREFUSALS)."""
+    st = out.get('stats') or {}
+    return ' [judge: asked %s, refused %s; reasons %s; largest gap of the last empty cell %s]' % (
+        st.get('judged'), st.get('refused'), json.dumps(st.get('refusals'), sort_keys=True), st.get('empty_margin'))
+
+
+def clear_diag(tmp):
+    """Before a call: a sidecar of an earlier attempt must not be mistaken for this one's."""
+    try:
+        os.remove(tmp + '.diag.json')
+    except OSError:
+        pass
+
+
+def keep_diag(tmp, outdir, name, tag, result):
+    """After a call: move the sidecar `<tmp>.diag.json` to `diag_<name>_<tag>.json` and write one reproducer
+    `repro_<name>_<tag>_<i>.json` per event (the file `certsearch node` reads).  A run that was excluded needs
+    no record, so its sidecar is removed.  Nothing here can fail the job: diagnostics are optional."""
+    side = tmp + '.diag.json'
+    if not os.path.exists(side):
+        return None
+    try:
+        if result == 'excluded':
+            os.remove(side)
+            return None
+        dest = os.path.join(outdir, 'diag_%s_%s.json' % (name, tag))
+        os.replace(side, dest)
+        with open(dest) as f:
+            events = json.load(f).get('events') or []
+        for i, ev in enumerate(events):
+            if isinstance(ev.get('record'), dict):
+                save(os.path.join(outdir, 'repro_%s_%s_%d.json' % (name, tag, i)), ev['record'])
+        return dest
+    except (OSError, ValueError) as ex:
+        print('diagnostics not kept for %s: %r' % (name, ex), file=sys.stderr, flush=True)
+        return None
+
+
+def set_tag(gs):
+    """a file-name part for a set of polynomial groups"""
+    return '-'.join(gs) or 'none'
+
+
 def describe():
     """One log line saying which engine ran: the binary, its sha256, and every CERTSEARCH_* / T14CUTS_* setting
     in the environment (a switch that is not listed has its default)."""

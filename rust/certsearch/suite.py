@@ -429,6 +429,8 @@ def plan(suites, out, workers, fin=None, compare=None, sweep=None):
         prep += ['--engines', ','.join(compare['engines'])]
         if compare.get('maxnodes'):
             prep += ['--maxnodes', str(compare['maxnodes']), '--sets', compare['sets']]
+        if compare.get('diag'):
+            prep += ['--diag', '--diag-progress', str(compare['diag_progress'])]
         # The jobs are not cells of the grid: the steps show in the step counter only, as the gate does.
         steps.append(Step('compare-prepare', 'fin', prep, judge=judge_fin, limit_min=30))
         for e in compare['engines']:
@@ -693,6 +695,8 @@ def main(argv=None):
     ap.add_argument('--jobs', help='compare: retry jobs CASE:L:MASK:CLASS:A1 separated by ; (default: the seven that ended in a run error in the first fin run)')
     ap.add_argument('--compare-engines', default='rust,python', help='compare: rust, python or rust,python (default both)')
     ap.add_argument('--maxnodes', type=int, help='compare: run the push driver on the jobs with this node limit and --sets, not the retry driver (one engine alone is the point)')
+    ap.add_argument('--diag', action='store_true', help='compare: the rust engine also writes diagnostics of the cell where an attempt stops (output only; off by default)')
+    ap.add_argument('--diag-progress', type=int, default=5000, help='compare, with --diag: heartbeat every this many solves')
     ap.add_argument('--list', action='store_true', help='print the steps and stop')
     ap.add_argument('--feed', help='the run folder whose run.json, ckpt/, results.jsonl and stages.json the dashboard '
                                    'reads (default: the folder above OUT, when the program runner left program.json there)')
@@ -751,7 +755,8 @@ def main(argv=None):
         except ValueError as ex:
             print('ERROR: %s' % ex, file=sys.stderr)
             return 2
-        compare = dict(results=os.path.abspath(a.results), jobs=a.jobs, rs_dir=a.rs_dir, engines=engines, maxnodes=a.maxnodes, sets=a.sets)
+        compare = dict(results=os.path.abspath(a.results), jobs=a.jobs, rs_dir=a.rs_dir, engines=engines, maxnodes=a.maxnodes, sets=a.sets,
+                       diag=a.diag, diag_progress=a.diag_progress)
     steps = plan(suites, out, max(1, a.workers), fin, compare, sweep)
     if a.list:
         for s in steps:

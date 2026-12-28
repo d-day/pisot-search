@@ -5,6 +5,7 @@ import sys, json, os, glob, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from multiprocessing import Pool
 import rsbin
+REFUSALS = bool(os.environ.get('T14CUTS_FBREFUSALS'))    # diagnosis only: a run error's status also says what the exact judge refused (compare.py sets it)
 def job(a):
     T, case, L, mask, cls, A1, outdir, gsets, mx = a
     name = 'fb_t%d_%s_L%d_m%d_c%d%d_%d_%s' % (T, case, L, mask, cls[0], cls[1], A1, os.environ.get('T14CUTS_SUFFIX', 'x'))
@@ -18,11 +19,16 @@ def job(a):
     for gs in gsets:
         if tuple(gs) in done: continue
         tmp = os.path.join(outdir, name + '.tmp')
+        rsbin.clear_diag(tmp)
         out, err = rsbin.call(['one', T, case, L, mask, '%d%d' % tuple(cls), A1, tmp, mx, rsbin.gl(gs)])
         if err is not None or out is None:
             r, nsolve = 'error %s' % (err,), (out or {}).get('solves', 0)
         else:
             r, nsolve = out['result'], out['solves']
+            if REFUSALS and r.startswith('error'):
+                r += rsbin.refusal_suffix(out)
+        if rsbin.diag_on():
+            rsbin.keep_diag(tmp, outdir, name, rsbin.set_tag(gs), r)
         log.append([list(gs), r, nsolve, round(time.time() - t0, 1)])
         if r == 'excluded':
             os.replace(tmp, os.path.join(outdir, name + '.jsonl')); won = list(gs); break
