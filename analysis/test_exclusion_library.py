@@ -110,22 +110,94 @@ class ExclusionLibrary(unittest.TestCase):
         self.assertEqual(cuts['astra-moment']['grid_quadrants'], 360)      # L >= 7: 9 columns x 10 rows x 4
         self.assertEqual(cuts['cube-pair']['grid_quadrants'], 20)          # B1, t 13..17, L 4..7
         self.assertEqual(cuts['energy-bounds']['grid_quadrants'], 560)
-        self.assertEqual(cuts['tp-fast']['grid_quadrants'], 0)             # no footprint recorded
+        self.assertEqual(cuts['tp-fast']['grid_quadrants'], 560)           # the tail penalty of A.6: every non-RAW mode
+        self.assertEqual(cuts['mirror-pairs']['grid_quadrants'], 112)      # t = 14 and 15, all four cases, L = 2..15
+        self.assertEqual(cuts['extended-case-a-walk']['grid_quadrants'], 280)   # case A only
 
     def test_cuts_the_proof_search_uses_match_the_docs_table(self):
         """CUTS_AND_EXCLUSIONS.md lists the cuts that are on by default."""
         with open(os.path.join(REPO, 'docs', 'CUTS_AND_EXCLUSIONS.md'), encoding='utf-8') as f:
             doc = f.read()
         for needle in ('Energy-LP', 'mass-moment prefix prune', 'endpoint-first', 'endpoint-dual',
-                       'forced Q(1) = 0', 'Integer-lattice tail', 'ASTRA exact verifier', 'walk'):
+                       'forced Q(1) = 0', 'Integer-lattice tail', 'ASTRA exact verifier', 'walk',
+                       'Cube-pair cut', 'Double-precision tail penalty'):
             self.assertIn(needle, doc)
         on = {c['id'] for c in self.data['cuts'] if c['on']}
         listed = {'energy-bounds', 'leaf-disc', 'astra-moment', 'endpoint-first', 'endpoint-dual',
                   'phi3', 'lattice-tail', 'exact-tree-prunes', 'leaf-factored', 'parity-b0',
-                  'shared-a1b0', 'astra-exact', 'walk-leftovers', 'stage2-filters', 'lll-certifier'}
+                  'shared-a1b0', 'astra-exact', 'walk-leftovers', 'stage2-filters', 'lll-certifier',
+                  'cube-pair', 'tp-fast'}       # the last two became defaults at ENUM_Q_VERSION = 2 (PR #643)
         unlisted = {c['id'] for c in self.data['cuts'] if c['status'] == 'unlisted'}
         self.assertEqual(unlisted, set())
         self.assertEqual(on, listed)                  # every active production cut is on docs/FABLE_REVIEW.md
+
+    def test_every_item_of_the_review_list_is_in_the_library_or_left_out_on_purpose(self):
+        """Section A items 1..19 and every row of section B of docs/FABLE_REVIEW.md have an entry, or a reason."""
+        with open(os.path.join(REPO, 'docs', 'FABLE_REVIEW.md'), encoding='utf-8') as f:
+            doc = f.read()
+        a = doc.split('## A. Already used', 1)[1].split('## B. Proposed', 1)[0]
+        b = doc.split('## B. Proposed', 1)[1].split('Details for Section B', 1)[0]
+        have = {item for kind in ('events', 'progress', 'cuts', 'left_out') for e in self.data[kind] for item in e['review_items']}
+        numbers = re.findall(r'^### (\d+)\. ', a, re.M)
+        self.assertEqual(numbers, [str(n) for n in range(1, 20)], 'section A changed shape')
+        for n in numbers:
+            self.assertIn('A.' + n, have, f'item A.{n} of docs/FABLE_REVIEW.md is in no entry of the library')
+        rows = [re.sub(r'[*`]', '', line.split('|')[1]).strip() for line in b.splitlines()
+                if line.startswith('| ') and not line.startswith('| Item') and not line.startswith('|---')]
+        self.assertGreaterEqual(len(rows), 9)
+        for row in rows:
+            self.assertTrue(any(row.startswith(item[2:]) or item[2:] in row for item in have if item.startswith('B.')),
+                            f'row "{row}" of section B is in no entry of the library')
+
+    def test_every_entry_says_which_review_items_it_stands_for(self):
+        for kind in ('events', 'progress', 'cuts', 'left_out'):
+            for e in self.data[kind]:
+                self.assertIsInstance(e['review_items'], list, e['id'])
+
+    def test_every_card_has_a_picture_of_the_grid(self):
+        """Open the page in a browser: each exclusion, piece of work and cut has a small map, and the three kinds are all there."""
+        exe = IntroPage._find_browser()
+        if not exe:
+            self.skipTest('no Chrome, Chromium or Edge is installed')
+        want = len(self.data['events']) + len(self.data['progress']) + len(self.data['cuts'])
+        probe = ('<script>(function(){var pre=document.createElement("pre");pre.id="probe";var o={};'
+                 '["events","progress","cuts"].forEach(function(k){o[k]=document.querySelectorAll("#"+k+" article").length;'
+                 'o[k+"_maps"]=document.querySelectorAll("#"+k+" article svg.mini").length;});'
+                 'o.cert=document.querySelectorAll("#cert article svg.mini").length;'
+                 'o.left=document.querySelectorAll("#left .lo").length;pre.textContent=JSON.stringify(o);document.body.appendChild(pre);})();</script></body>')
+        with open(os.path.join(REPO, 'docs', 'exclusion_library.html'), encoding='utf-8') as f:
+            page = f.read().replace('</body>', probe)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'probe.html'
+            path.write_text(page, encoding='utf-8')
+            r = subprocess.run([exe, '--headless=new', '--disable-gpu', '--no-sandbox', '--virtual-time-budget=4000',
+                                '--user-data-dir=' + str(Path(tmp) / 'profile'), '--dump-dom', path.as_uri()],
+                               capture_output=True, timeout=120)
+        found = re.search(r'<pre id="probe">(.*?)</pre>', r.stdout.decode('utf-8', 'replace'), re.S)
+        self.assertTrue(found, 'the browser did not run the page script: ' + r.stderr.decode('utf-8', 'replace')[-400:])
+        got = json.loads(htmllib.unescape(found.group(1)))
+        for kind in ('events', 'progress', 'cuts'):
+            self.assertEqual(got[kind], len(self.data[kind]), kind)
+            self.assertEqual(got[kind + '_maps'], got[kind], f'a card of {kind} has no map')
+        self.assertEqual(sum(got[k + '_maps'] for k in ('events', 'progress', 'cuts')), want)
+        self.assertEqual(got['left'], len(self.data['left_out']))
+        self.assertEqual(got['cert'], 1, 'the certified rows card has no map')
+
+    def test_certified_rows_are_the_files_rows_and_the_layer_is_off_and_under_by_default(self):
+        cert = self.data['certified']
+        with open(os.path.join(REPO, 'docs', 'certified_rows.json'), encoding='utf-8') as f:
+            doc = json.load(f)
+        self.assertEqual([r['t'] for r in cert['rows']], [r['t'] for r in doc['certified']])
+        self.assertEqual([r['t'] for r in cert['not_certified']], [r['t'] for r in doc['not_certified']])
+        for r, d in zip(cert['rows'], doc['certified']):
+            self.assertEqual((r['cells'], r['survivors'], r['found']), (d['cells'], d['survivors'], d['found']))
+        for quote in cert['caveat_quote']:          # the two cells the file itself says are not run again
+            self.assertIn(quote, doc['scope'])
+        self.assertEqual({(c['t'], c['q'], c['L']) for c in cert['caveats']}, {(13, 'B1', 7), (13, 'B1', 8)})
+        with open(os.path.join(HERE, 'exclusion_library', 'template.html'), encoding='utf-8') as f:
+            tpl = f.read()
+        self.assertIn('cert: false, certTop: false', tpl)    # off, and under the exclusions, until asked
+        self.assertNotIn('certified-rows', [o['id'] for o in self.data['left_out']])
 
     def test_the_dashboard_links_to_the_explorer_from_the_heat_map_box_only(self):
         # The header's "Exclusions" tab was removed on purpose; the heat-map box keeps the one link.
@@ -149,8 +221,9 @@ class ExclusionLibrary(unittest.TestCase):
     def test_cut_scope_says_whether_a_map_is_worth_drawing(self):
         scope = {c['id']: c['scope'] for c in self.data['cuts']}
         self.assertEqual({k for k, v in scope.items() if v == 'subset'},
-                         {'astra-moment', 'endpoint-first', 'endpoint-dual', 'phi3', 'parity-b0', 'shared-a1b0', 'cube-pair', 'exact-leaf-rc'})
-        self.assertEqual({k for k, v in scope.items() if v == 'unrecorded'}, {'tp-fast', 'astra-walk', 'claude-pruning'})
+                         {'astra-moment', 'endpoint-first', 'endpoint-dual', 'phi3', 'parity-b0', 'shared-a1b0', 'cube-pair',
+                          'exact-leaf-rc', 'extended-case-a-walk', 'mirror-pairs'})
+        self.assertEqual({k for k, v in scope.items() if v == 'unrecorded'}, {'astra-walk', 'claude-pruning'})
         for c in self.data['cuts']:
             if c['scope'] == 'subset':
                 self.assertTrue(0 < c['grid_quadrants'] < 560, c['id'])
