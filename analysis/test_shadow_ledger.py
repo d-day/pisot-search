@@ -2,8 +2,8 @@
 
 Run:  python3 analysis/test_shadow_ledger.py
 Needs sympy and mpmath (cluster/requirements.txt). The end-to-end checks also
-need a built muse-resume/pipeline/enum_q (cluster/build_linux.sh); they are
-skipped with a message if it is missing.
+need muse-resume/pipeline/enum_q: they build it with gcc if it is missing (the
+binary is git-ignored) and are skipped with a message only when there is no compiler.
 """
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -78,10 +78,18 @@ def test_shadow_ledger_writer():
 
 
 def _have_enum_q():
+    """True if enum_q is there; builds it (like test_decouple_check.py) when it is missing and gcc is."""
     if os.access(q_search.ENUM_Q, os.X_OK):
         return True
-    print('[skip] end-to-end checks: no built enum_q at', q_search.ENUM_Q)
-    return False
+    cc = shutil.which('gcc') or shutil.which('cc')
+    if cc is None:
+        print('[skip] end-to-end checks: no built enum_q at', q_search.ENUM_Q, 'and no C compiler')
+        return False
+    tmp_exe = q_search.ENUM_Q + '.%d.tmp' % os.getpid()
+    subprocess.run([cc, '-O2', '-o', tmp_exe, os.path.join(PIPE, 'enum_q.c'), '-lm'], check=True)
+    os.replace(tmp_exe, q_search.ENUM_Q)         # atomic, so a test in another process never sees half a binary
+    print('[built] enum_q at', q_search.ENUM_Q, '(git-ignored; cluster/build_linux.sh builds the node version)')
+    return True
 
 
 def test_run_spec_isolated_phases():

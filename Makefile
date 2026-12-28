@@ -129,7 +129,11 @@ CLUSTER_REST_1 = \
 	"$(PYTHON) -m unittest cluster.test_work_list -v" \
 	"$(PYTHON) -m unittest cluster.test_job_helpers -v" \
 	"$(PYTHON) -m unittest cluster.test_evaluate -v" \
-	"$(PYTHON) -m unittest cluster.test_cost -v"
+	"$(PYTHON) -m unittest cluster.test_cost -v" \
+	"$(PYTHON) -m unittest cluster.node.test_cloud_stop -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_ddb_escalate -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_ddb_idle_watchdog -v" \
+	"$(PYTHON) -m unittest cluster.test_ckpt_sync -v"
 
 CLUSTER_REST_2 = \
 	"bash cluster/node/test_run.sh 2" \
