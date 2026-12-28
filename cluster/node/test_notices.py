@@ -552,6 +552,8 @@ class TestBudgetGuard(unittest.TestCase):
                          ['50% budget alert', '80% budget alert', 'budget cap'])
         self.assertTrue(all(s[1] == 'topic' for s in sent))
         self.assertIn(['sudo', 'poweroff'], runs)
+        self.assertTrue(runs.index(['sudo', 'poweroff']) > 0 and runs[runs.index(['sudo', 'poweroff']) - 1][-1].endswith('cloud_stop.py'),
+                        'the cloud stop comes right before the poweroff')
         self.assertTrue(os.path.exists(self.hit))
         with open(self.est) as f:
             est = json.load(f)
@@ -577,7 +579,9 @@ class TestBudgetGuard(unittest.TestCase):
                 os.remove(self.stay)
         sent, runs = self.watch([1.0] * 20, worker_alive=False, idle_kill_min=2, on_tick=on_tick)
         self.assertEqual([s[0] for s in sent], ['idle backstop'])
-        self.assertEqual(runs, [['sudo', 'poweroff']])
+        # The guard asks the cloud to end billing (cloud_stop.py; a no-op on most clouds) right before the poweroff.
+        self.assertEqual(runs, [[sys.executable, os.path.join(os.path.dirname(os.path.abspath(guard.__file__)), 'node', 'cloud_stop.py')],
+                                ['sudo', 'poweroff']])
 
     def test_no_topic_default(self):
         with mock.patch.dict(os.environ, {}, clear=True), \

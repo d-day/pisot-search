@@ -53,7 +53,9 @@ They are **not verified**, because the price pages refused automated reads, so c
   `node_state` (`cluster/ops/lib.sh`) now reports `stopped` when the node's own parked marker exists and its status feed has not updated since (`guest_parked_off`).\
   `start.sh` then stops the instance first and starts it; `stop.sh` stops it so billing ends.\
   With `ORCH_STOP_OFF_GUESTS=1` the orchestrator sends that `STOP` itself within about four minutes ([ORCHESTRATOR.md](ORCHESTRATOR.md)); both scripts skip the `STOP` when Oracle already says `STOPPED`.\
-  Anything unreadable counts as running, so a working node is never reported stopped.
+  Anything unreadable counts as running, so a working node is never reported stopped.\
+  The node also asks for the `STOP` itself just before it powers off (`PISOT_CLOUD_STOP`, [node README](../cluster/node/README.md), "Cloud stop").\
+  Oracle refuses that call until a policy lets the node stop itself, which has not been granted; until then the orchestrator's `STOP` is the only one that works.
 * **Budget guard:** set `PISOT_HOURLY_USD` in the cluster file.\
   Without it the guard assumes $1.50/h for an Oracle shape name.
 * **`deploy.sh`:** prints the estimate from these rates and labels it unverified.
