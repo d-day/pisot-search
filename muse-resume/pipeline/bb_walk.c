@@ -36,6 +36,7 @@
 //   E <nodes> <budget_hit>                at the end
 // The caller may kill the process after any leaf (pisot_solver's first_hit).
 #include <float.h>
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -211,7 +212,7 @@ static ll rd_ll(void) {
 static double rd_d(void) {
     char *end, *s = tok();
     double v = strtod(s, &end);
-    if (*end || end == s || v != v) die("a number was expected");
+    if (*end || end == s || !isfinite(v)) die("a finite number was expected");
     return v;
 }
 
