@@ -1,0 +1,1473 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cutboard — cut status and sampler cost</title>
+<style>
+/* Geometry lifted from docs/dashboard.html heat grid:
+   .heat-row 80px repeat(14,1fr) 46px, gap 4px; .hcell aspect 1.12,
+   2x2 quadrants, peak band, blue selection ring. */
+*{box-sizing:border-box}
+body{background:#0b1120;color:#e6edf7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;padding:16px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:16px;max-width:900px;margin:auto}
+.head{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+h1{font-size:16px;margin:0}.sub{font-size:12px;color:#8d9cbd;margin-top:3px}
+.seg{display:flex;background:#0e1528;border:1px solid #1f2b4d;border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:#8d9cbd;font:inherit;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;cursor:pointer}
+.seg button.on{background:#38bdf8;color:#082f49}.seg button:disabled{opacity:.45;cursor:default}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:#8d9cbd;margin-bottom:10px}
+.sw{width:13px;height:13px;border-radius:4px;display:inline-block;vertical-align:-2px;margin-right:5px}
+.heat-grid{display:grid;gap:4px}
+.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch}
+.colhead,.rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;text-align:center;align-self:center}
+.rowlabel{color:#c4d2ee;text-align:left;padding-left:6px;font-size:12px}
+.rowpct{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#8d9cbd;align-self:center}
+.hcell{position:relative;width:100%;min-width:0;aspect-ratio:1.12;padding:2px;overflow:hidden;border:1px solid transparent;border-radius:7px;background:transparent;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:2px;cursor:pointer}
+.hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
+.hcell:hover,.hcell.selected{border-color:#38bdf8;background:rgba(56,189,248,.10)}
+.q{border-radius:3px}.hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
+.detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:10px 13px;margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;line-height:1.65;color:#c4d2ee}
+.label{font-size:11px;color:#8d9cbd;text-transform:uppercase;letter-spacing:.07em;margin:16px 0 8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+svg{width:100%;height:auto;display:block;background:#0e1528;border:1px solid #1f2b4d;border-radius:11px}
+.cuts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px;align-items:stretch}
+.cutbox{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:10px 12px;min-height:104px;cursor:pointer}
+.cutbox.pinned{border-color:#38bdf8}
+.cutbox .name{font-size:11px;color:#8d9cbd;text-transform:uppercase;letter-spacing:.05em;display:flex;justify-content:space-between;gap:6px}
+.cutbox .rows{font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.8;margin-top:6px;color:#c4d2ee}
+.cutbox .note{font-size:11.5px;line-height:1.5;color:#8d9cbd;margin-top:4px}
+.badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.st-active{background:#0d2b22;color:#2ee6a8}.st-waiting-verify{background:#2e2108;color:#fbbf24}
+.st-waiting-astra{background:#2a1a08;color:#fb923c}.st-proposed{background:#12283f;color:#38bdf8}
+.st-shadow-evaluated{background:#12283f;color:#7dd3fc}.st-verified{background:#0d2b22;color:#6ee7b7}
+.st-merged-off{background:#241a3f;color:#a78bfa}.st-failed{background:#2b1215;color:#f87171}
+.err{background:#2b1215;border:1px solid #7f1d1d;border-radius:10px;padding:12px;color:#fecaca}
+@media(max-width:640px){.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.hcell{padding:1px;gap:1px;border-radius:4px}.cuts{gap:6px}.cutbox{padding:9px}.cutbox .rows{font-size:11px}}
+</style></head><body>
+<div class="card">
+<div class="head"><div><h1>Cutboard — where the cuts sit</h1>
+<div class="sub" id="honesty"></div></div>
+<div class="seg" role="tablist">
+<button disabled title="Main dashboard">Coverage</button>
+<button disabled title="Later mode">Audit ↻</button>
+<button class="on">Cost · sampler</button>
+<button disabled title="Later mode">Frontier</button>
+<button disabled title="Exclusion explorer">Excluded why</button>
+</div></div>
+<div class="legend">
+<span><i class="sw" style="background:#13233a"></i>measured</span>
+<span><i class="sw" style="background:#14532d"></i>ready to run</span>
+<span><i class="sw" style="background:#d97706"></i>waiting cut</span>
+<span><i class="sw" style="background:#a78bfa"></i>waiting verify</span>
+<span><i class="sw" style="background:#dc2626"></i>expensive</span>
+<span><i class="sw" style="background:repeating-linear-gradient(45deg,#991b1b 0 4px,#450a0a 4px 8px)"></i>wide uncertainty</span>
+<span><i class="sw" style="background:#2a3350"></i>excluded ✕</span>
+</div>
+<div class="heat-grid" id="grid"></div>
+<div class="detail" id="detail"></div>
+<div class="label"><span id="gtitle">Tree width by depth</span><span>log scale · tap a box to pin its line, max 4 extra</span></div>
+<svg viewBox="0 0 720 260" id="chart" role="img" aria-label="Tree width by depth chart"></svg>
+<div class="cuts" id="boxes"></div>
+</div>
+<script>
+const DATA = {
+ "generated": "2026-12-28",
+ "honesty": "Cut names/statuses/owners from docs/CUTS_AND_EXCLUSIONS.md + CUTS_AUDIT.md at 2b13afd. Shrink % measured where rows say measured; grid heat and row log10 progress are illustrative until sampler fleet runs fill them. Validation cell is real sampled data.",
+ "validation": {
+  "cell": "B1 t=8 L=4 E1=46",
+  "paths": 2000,
+  "seed": 7,
+  "exact_nodes": 11015,
+  "sampled_nodes_mean": 10925,
+  "sampled_nodes_se": 570,
+  "shadow": "endpoint-dual",
+  "shadow_saved_frac": 0.368,
+  "shadow_implied_nodes": 10985,
+  "eval_ns_per_call": 66
+ },
+ "t14_verdict": {
+  "ready": false,
+  "headline": "t=14 not ready to run whole",
+  "ready_cells": "L=2-4 ready; L>=9 excluded/capped",
+  "waiting": "L=5-6 prefix thinning; L=7-8 certs unreviewed",
+  "blockers": [
+   "root-coord certs review + wire caps",
+   "prefix exclusion in enum path",
+   "AWALK extend-or-kill decision"
+  ]
+ },
+ "boxes": [
+  {
+   "name": "Cube-pair",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B1 t13-17 L4-7",
+    "-37% nodes measured",
+    "on since Dec 28"
+   ],
+   "note": "replay-reviewed Opus 5.5",
+   "cells": "B1 t=14 L=4-7",
+   "proposer": "Astra",
+   "shrink_frac": 0.37,
+   "line_end_log10": 10.9
+  },
+  {
+   "name": "Double tail penalty",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "every non-RAW mode",
+    "-9% wall measured",
+    "on since Dec 28"
+   ],
+   "note": "reviewed Opus 5.5",
+   "cells": "all t=14",
+   "proposer": "Hanna",
+   "shrink_frac": 0.09,
+   "line_end_log10": 11.1
+  },
+  {
+   "name": "Endpoint-dual",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B1 only, reviewed A.3",
+    "shadow -36.8% sampled",
+    "eval 66 ns/call"
+   ],
+   "note": "exact checks 312,345",
+   "cells": "B1 t=14",
+   "proposer": "Astra",
+   "shrink_frac": 0.368,
+   "line_end_log10": 10.8
+  },
+  {
+   "name": "Endpoint-first",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B1 only, reviewed A.11",
+    "parity rule included"
+   ],
+   "note": "margins measured",
+   "cells": "B1 t=14",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Phi3 forced Q(1)=0",
+   "status": "active",
+   "owner": "Drew",
+   "rows": [
+    "B1 depth 1, gap fixed",
+    "2 t=13 cells rerun"
+   ],
+   "note": "fix unreviewed, #349",
+   "cells": "B1 t=14",
+   "proposer": "Hanna"
+  },
+  {
+   "name": "Mass-moment prune",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "L>=7, reviewed A.8",
+    "auto-on at L>=7"
+   ],
+   "note": "24,325 exact replays",
+   "cells": "t=14 L=7+",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Integer-lattice tail",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "every non-RAW mode",
+    "-39% nodes at t=10"
+   ],
+   "note": "reviewed A.5, needs A.6",
+   "cells": "all t=14",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Energy-LP + Toeplitz",
+   "status": "active",
+   "owner": "Fable",
+   "rows": [
+    "every non-RAW mode",
+    "never reviewed A.6",
+    "#347 non-Fable review"
+   ],
+   "note": "biggest unreviewed risk",
+   "cells": "all t=14",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Base derivative chain",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "every mode, exact",
+    "not reviewed A.14"
+   ],
+   "note": "float guards unproved",
+   "cells": "all t=14",
+   "proposer": "Neon"
+  },
+  {
+   "name": "Leaf tests",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "discriminant + AM-GM",
+    "certified bound v0.9"
+   ],
+   "note": "A.12 reviewed, A.15 not",
+   "cells": "all t=14 leaves",
+   "proposer": "Opus"
+  },
+  {
+   "name": "Mod-2 parity par_B0",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B0 only, math proved",
+    "code unreviewed A.16"
+   ],
+   "note": "",
+   "cells": "B0 t=14",
+   "proposer": ""
+  },
+  {
+   "name": "Shared A1B0 tree",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "A1 tree serves B0",
+    "not reviewed A.17"
+   ],
+   "note": "",
+   "cells": "A1/B0 t=14",
+   "proposer": ""
+  },
+  {
+   "name": "ASTRA branch caps",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "78 of 263 tasks t12-17",
+    "reviewed A.1"
+   ],
+   "note": "whole cells excluded",
+   "cells": "t=14 high L",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Root-bound caps",
+   "status": "waiting-astra",
+   "owner": "Astra",
+   "rows": [
+    "15 tasks t14-17, live",
+    "review A.13 requested",
+    "~1/3 of t=14 compute"
+   ],
+   "note": "extrapolated, not measured",
+   "cells": "t=14",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Root-coord certs",
+   "status": "waiting-verify",
+   "owner": "Drew",
+   "rows": [
+    "closes t14 L7-8",
+    "1,296 claims, 12.2M certs",
+    "replay pending"
+   ],
+   "note": "unreviewed; wire caps?",
+   "cells": "t=14 L=7-8",
+   "proposer": "Astra",
+   "line_end_log10": 7.0
+  },
+  {
+   "name": "Prefix exclusion L2",
+   "status": "shadow-evaluated",
+   "owner": "Astra",
+   "rows": [
+    "-93-95% (A1,A2) pairs",
+    "t14 L5-6 level 2",
+    "not in enum path yet"
+   ],
+   "note": "thin first, then enum",
+   "cells": "t=14 L=5-6",
+   "proposer": "Astra",
+   "shrink_frac": 0.94,
+   "line_end_log10": 9.2
+  },
+  {
+   "name": "Root-coord level 3",
+   "status": "waiting-astra",
+   "owner": "Astra",
+   "rows": [
+    "third power sum",
+    "not started, #185",
+    "prototype t14 L6"
+   ],
+   "note": "derive relaxation first",
+   "cells": "t=14 L=5-6",
+   "proposer": "Astra",
+   "line_end_log10": 8.6
+  },
+  {
+   "name": "Congruence lattice",
+   "status": "waiting-astra",
+   "owner": "Astra",
+   "rows": [
+    "152 patterns untouched",
+    "full lattice untested",
+    "cheap offline check"
+   ],
+   "note": "pair relations cut 0/25",
+   "cells": "t=14 L=6",
+   "proposer": "Astra",
+   "line_end_log10": 9.8
+  },
+  {
+   "name": "Soft Phi charges",
+   "status": "proposed",
+   "owner": "Astra",
+   "rows": [
+    "Phi3/4/6 at depth",
+    "est 0.5-0.7 log D",
+    "all cases"
+   ],
+   "note": "prototype behind flag",
+   "cells": "t=14-17",
+   "proposer": "Fable",
+   "line_end_log10": 10.5
+  },
+  {
+   "name": "Joint Q0-Q4 cap",
+   "status": "proposed",
+   "owner": "Astra",
+   "rows": [
+    "cheap offline check",
+    "may not beat ck1"
+   ],
+   "note": "check saved prefixes",
+   "cells": "t=14-17",
+   "proposer": "Fable"
+  },
+  {
+   "name": "ASTRA walk AWALK",
+   "status": "waiting-verify",
+   "owner": "Drew",
+   "rows": [
+    "-30 to -70% nodes t10-13",
+    "breaks t14 L>=7",
+    "extend or kill, #345"
+   ],
+   "note": "2^72 arithmetic limit",
+   "cells": "t=14 L=2-6",
+   "proposer": "Astra",
+   "shrink_frac": 0.5,
+   "line_end_log10": 10.2
+  },
+  {
+   "name": "Basis-change tree",
+   "status": "proposed",
+   "owner": "Fable",
+   "rows": [
+    "(Q0,Q1,Q2) + lattice",
+    "research, high value",
+    "Factor-100 prompt"
+   ],
+   "note": "attacks projection wall",
+   "cells": "t=15-17",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Non-unit branch",
+   "status": "proposed",
+   "owner": "Drew",
+   "rows": [
+    "|c0|>=2, scope decision",
+    "needed for D(2)=38",
+    "#295"
+   ],
+   "note": "new enumerator needed",
+   "cells": "all t",
+   "proposer": "Hanna"
+  },
+  {
+   "name": "bb_walk C loop",
+   "status": "merged-off",
+   "owner": "Drew",
+   "rows": [
+    "LLL survivor certifier",
+    "opt-in, test runs only",
+    "892s on 110 hard"
+   ],
+   "note": "outer loop unreviewed",
+   "cells": "survivors",
+   "proposer": "Opus"
+  },
+  {
+   "name": "S-mode fixed factor",
+   "status": "merged-off",
+   "owner": "nobody",
+   "rows": [
+    "ENUM_Q_F/S in enum",
+    "worse nodes measured",
+    "8.43M to 11.14M"
+   ],
+   "note": "do not enable",
+   "cells": "-",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Pair congruences m3",
+   "status": "merged-off",
+   "owner": "nobody",
+   "rows": [
+    "T14CUTS_M3=1, off",
+    "0 of 25 cut at L6"
+   ],
+   "note": "sound but too weak",
+   "cells": "t=14 L=6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Sampler + shadow",
+   "status": "merged-off",
+   "owner": "Drew",
+   "rows": [
+    "this PR, off by default",
+    "validated vs exact cell",
+    "needs fleet data run"
+   ],
+   "note": "turn on to fill grid",
+   "cells": "all cells",
+   "proposer": "Hanna"
+  },
+  {
+   "name": "Mass-moment L<7",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "-0.6% nodes, +4% wall",
+    "measured dead end"
+   ],
+   "note": "do not retry",
+   "cells": "L=2-6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "A0 endpoint-dual",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "0 prunes measured"
+   ],
+   "note": "roots pushed from +1",
+   "cells": "A0",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Congruence on Q alone",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "mathematically impossible",
+    "except B0 parity"
+   ],
+   "note": "do not retry",
+   "cells": "-",
+   "proposer": "Fable"
+  },
+  {
+   "name": "SPOTLIGHT ordering",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "heuristic only",
+    "cannot certify"
+   ],
+   "note": "proposed to kill",
+   "cells": "-",
+   "proposer": "Astra"
+  }
+ ],
+ "cells": [
+  {
+   "t": 8,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 14,
+   "L": 2,
+   "state": "ready",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 3,
+   "state": "ready",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 4,
+   "state": "ready",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 5,
+   "state": "waiting-cut",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 6,
+   "state": "waiting-cut",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 7,
+   "state": "waiting-verify",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 8,
+   "state": "waiting-verify",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 9,
+   "state": "ready",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 10,
+   "state": "ready",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 11,
+   "state": "ready",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 12,
+   "state": "ready",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 14,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 2,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 3,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 4,
+   "state": "expensive",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 5,
+   "state": "expensive",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 6,
+   "state": "expensive",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 7,
+   "state": "expensive",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 8,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 9,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 10,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 11,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 12,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 15,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 2,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 3,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 4,
+   "state": "wide",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 5,
+   "state": "wide",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 6,
+   "state": "wide",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 7,
+   "state": "wide",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 8,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 9,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 10,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 11,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 12,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 16,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 2,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 3,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 4,
+   "state": "wide",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 5,
+   "state": "wide",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 6,
+   "state": "wide",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 7,
+   "state": "wide",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 8,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 9,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 10,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 11,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 12,
+   "state": "probed",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "illustrative"
+  },
+  {
+   "t": 17,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "illustrative"
+  }
+ ],
+ "progress": [
+  {
+   "t": 14,
+   "baseline_log10": 12.4,
+   "current_log10": 11.2,
+   "verified_log10": 9.8,
+   "proposed_log10": 8.9,
+   "provenance": "illustrative",
+   "verdict": "not ready: L5-8 waiting"
+  },
+  {
+   "t": 15,
+   "baseline_log10": 14.1,
+   "current_log10": 12.8,
+   "verified_log10": 11.9,
+   "proposed_log10": 10.7,
+   "provenance": "illustrative",
+   "verdict": "campaign open"
+  },
+  {
+   "t": 16,
+   "baseline_log10": 15.9,
+   "current_log10": 14.6,
+   "verified_log10": 13.8,
+   "proposed_log10": 12.4,
+   "provenance": "illustrative",
+   "verdict": "campaign open"
+  },
+  {
+   "t": 17,
+   "baseline_log10": 17.8,
+   "current_log10": 16.5,
+   "verified_log10": 15.7,
+   "proposed_log10": 14.1,
+   "provenance": "illustrative",
+   "verdict": "witness row, campaign open"
+  }
+ ]
+};
+const LIMITS = {name:24, rows:3, row:28, note:32};
+const STATUSES = ["active","waiting-verify","waiting-astra","proposed","shadow-evaluated","verified","merged-off","failed"];
+function validateBoxes(boxes){
+  for(const b of boxes){
+    if(!b.name || b.name.length > LIMITS.name) throw new Error("cut name over "+LIMITS.name+" chars: "+b.name);
+    if(!STATUSES.includes(b.status)) throw new Error(b.name+": bad status "+b.status);
+    if((b.rows||[]).length > LIMITS.rows) throw new Error(b.name+": too many rows");
+    for(const r of b.rows||[]) if(r.length > LIMITS.row) throw new Error(b.name+": row over "+LIMITS.row+" chars: "+r);
+    if((b.note||"").length > LIMITS.note) throw new Error(b.name+": note over "+LIMITS.note+" chars");
+  }
+}
+const COLORS = {measured:"#13233a",ready:"#14532d","waiting-cut":"#d97706",
+  "waiting-verify":"#a78bfa",expensive:"#dc2626",probed:"#1d3a5f",excluded:"#2a3350"};
+const grid=document.getElementById("grid"), detail=document.getElementById("detail");
+document.getElementById("honesty").textContent =
+  "Validation cell real sampled data; grid heat illustrative until Sounding runs fill it.";
+let html='<div class="heat-row"><div></div>';
+for(let L=2;L<=15;L++) html+='<div class="colhead">'+L+'</div>';
+html+='<div></div></div>';
+for(let t=8;t<=17;t++){
+  html+='<div class="heat-row"><div class="rowlabel">t='+t+'</div>';
+  for(let L=2;L<=15;L++){
+    const c=DATA.cells.find(x=>x.t===t&&x.L===L);
+    const bg=c.state==="wide"
+      ? "background:repeating-linear-gradient(45deg,#991b1b 0 4px,#450a0a 4px 8px)"
+      : "background:"+(COLORS[c.state]||"#1d3a5f");
+    html+='<button class="hcell'+(L>=4&&L<=7?" peak":"")+'" data-t="'+t+'" data-l="'+L+'" data-state="'+c.state+'" aria-label="t '+t+' L '+L+' '+c.state+'">'
+      +('<span class="q" style="'+bg+'"></span>').repeat(4)
+      +(c.state==="excluded"?'<span class="x">✕</span>':"")+'</button>';
+  }
+  const prog=DATA.progress.find(p=>p.t===t);
+  html+='<div class="rowpct">'+(prog?"10^"+prog.current_log10:"")+'</div></div>';
+}
+grid.innerHTML=html;
+function showCell(el){
+  grid.querySelectorAll(".hcell").forEach(x=>x.classList.remove("selected"));
+  el.classList.add("selected");
+  const t=el.dataset.t, L=el.dataset.l, state=el.dataset.state;
+  document.getElementById("gtitle").textContent="Tree width by depth — t="+t+" L="+L;
+  const v=DATA.validation;
+  detail.innerHTML="<b>t="+t+" L="+L+"</b> · "+state
+    +(t==="14"&&L==="7"?" · B1 max cell: 11 active cuts + root-coord closure unreviewed":"")
+    +"<br>validation slice "+v.cell+": sampled "+v.sampled_nodes_mean+" ± "+v.sampled_nodes_se
+    +" nodes vs exact "+v.exact_nodes+" ("+v.paths+" paths, seed "+v.seed+")";
+}
+grid.querySelectorAll(".hcell").forEach(c=>c.addEventListener("click",()=>showCell(c)));
+showCell(grid.querySelector('[data-t="14"][data-l="7"]'));
+// Graph: current cuts always; default two biggest proposed; pin max 4 extra.
+const boxesEl=document.getElementById("boxes"), chart=document.getElementById("chart");
+let pinned=new Set();
+try{
+  validateBoxes(DATA.boxes);
+  const proposed=DATA.boxes.filter(b=>b.line_end_log10!=null&&b.status!=="active")
+    .sort((a,b)=>a.line_end_log10-b.line_end_log10).slice(0,2);
+  proposed.forEach(b=>pinned.add(b.name));
+  boxesEl.innerHTML=DATA.boxes.map(b=>
+    '<div class="cutbox'+(pinned.has(b.name)?" pinned":"")+'" data-name="'+b.name+'">'
+    +'<div class="name"><span>'+b.name+'</span><span class="badge st-'+b.status+'">'+b.status+'</span></div>'
+    +'<div class="rows">'+b.rows.join("<br>")+'</div>'
+    +(b.note?'<div class="note">'+b.note+'</div>':"")
+    +'<div class="note">next: '+b.owner+(b.cells?" · "+b.cells:"")+'</div></div>').join("");
+}catch(e){
+  boxesEl.innerHTML='<div class="err">Cut data invalid: '+e.message+'</div>';
+}
+function drawChart(){
+  const lines=[{label:"current cuts",color:"#f87171",end:11.2}];
+  for(const b of DATA.boxes){
+    if(!pinned.has(b.name)||b.line_end_log10==null) continue;
+    lines.push({label:(b.status==="active"?"without ":"")+b.name,
+      color:b.status==="active"?"#38bdf8":"#2ee6a8",end:b.line_end_log10});
+  }
+  const y=v=>215-(v-6)*26;
+  let s='<g stroke="#1f2b4d">'+[35,95,155,215].map(yy=>'<line x1="50" y1="'+yy+'" x2="700" y2="'+yy+'"/>').join("")+'</g>'
+    +'<g fill="#5f6f94" font-size="11" font-family="monospace"><text x="8" y="63">10^12</text><text x="8" y="141">10^9</text><text x="8" y="219">10^6</text><text x="50" y="245">depth 0</text><text x="620" y="245">depth 14</text></g>';
+  for(const ln of lines){
+    s+='<path d="M50,215 L220,160 L400,120 L560,'+(y(ln.end)+18)+' L700,'+y(ln.end)+'" fill="none" stroke="'+ln.color+'" stroke-width="3"/>'
+      +'<text x="520" y="'+(y(ln.end)-6)+'" fill="'+ln.color+'" font-size="12" font-weight="600">'+ln.label+'</text>';
+  }
+  chart.innerHTML=s;
+}
+boxesEl.querySelectorAll(".cutbox").forEach(el=>el.addEventListener("click",()=>{
+  const name=el.dataset.name;
+  if(pinned.has(name)) pinned.delete(name);
+  else{
+    if(pinned.size>=4) pinned.delete(pinned.values().next().value);
+    pinned.add(name);
+  }
+  boxesEl.querySelectorAll(".cutbox").forEach(x=>
+    x.classList.toggle("pinned",pinned.has(x.dataset.name)));
+  drawChart();
+}));
+drawChart();
+</script></body></html>
