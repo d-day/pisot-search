@@ -57,7 +57,9 @@ Output sets identical in all 8 windows (0 lost, 0 extra; one window has 76 outpu
 Cost per node is unchanged (~8–14 µs), so the saving is purely from the smaller tree, and
 it grows with L.
 
-**5. `enum_q`'s own decisions replay exactly.** The checks in item 1 test ASTRA's sampler, not the C code.
+**5. `enum_q`'s own decisions replay exactly.**
+
+The checks in item 1 test ASTRA's sampler, not the C code.
 `replay_c.py` reads every `cp_cut` call from `enum_q` and decides it again with ASTRA's exact rational bound.
 The details are in [docs/reviews/T1_tp_fast_and_cube_pair_replay.md](../../docs/reviews/T1_tp_fast_and_cube_pair_replay.md).
 
