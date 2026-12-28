@@ -362,6 +362,15 @@ def check_files_in_commit(job, repo=None):
                      f'{job.get("workdir") or "(the top)"}). Nothing was added.')
 
 
+def with_copy_default(a, want):
+    """A new test job copies its run folder unless --no-copy-results (J.copy_by_default says which jobs)."""
+    if a.copy_results and a.no_copy_results:
+        sys.exit('error: --copy-results and --no-copy-results together. Nothing was added.')
+    if 'copy' not in want and not a.no_copy_results and J.copy_by_default(want):
+        want['copy'] = True
+    return want
+
+
 def start(store, a, now):
     want = wanted(a)
     bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
@@ -379,6 +388,7 @@ def start(store, a, now):
                      'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
                      'or what to watch: --watch-unit')
         preflight_program(want)
+        with_copy_default(a, want)
         if want.get('same_node_as'):
             ref_id = want['same_node_as']
             if store.get(ref_id) is None:
@@ -885,7 +895,10 @@ def parser():
                    help='stop a node\'s work on the job once it has spent this much on it; '
                         'the node goes on to other jobs')
     p.add_argument('--copy-results', action='store_true', help='each node copies its run folder to S3 when the job '
-                   'ends or stops, for "wait" and "results" (always on for --certs, --recheck and --watch-unit)')
+                   'ends or stops, for "wait" and "results" (the default for a new search or checker test job; '
+                   'always on for --certs, --recheck and --watch-unit)')
+    p.add_argument('--no-copy-results', action='store_true', help='keep the run folder on the node only (the default '
+                   'for proof jobs, program jobs and jobs with --disk-gb or --big-results)')
     p.add_argument('--snapshot-min', type=int, metavar='MIN', help='with --copy-results: also copy the run folder to '
                    'S3 every MIN minutes while the job runs, so "results" shows partial output (default: only at the end)')
     p.add_argument('--note', help='free text, 200 characters')

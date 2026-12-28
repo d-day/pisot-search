@@ -162,6 +162,20 @@ class CostStore:
                 return out
 
 
+def reading_client():
+    """A plain boto3 S3 client for the report, or None where boto3 is missing.
+
+    The report only lists and reads objects, which any boto3 can do. Left to itself, S3WorkQueue sends every call
+    through the aws command when boto3 is too old for conditional writes (Ubuntu 24.04's apt copy, as on the
+    orchestrator host): about 2.5 CPU seconds an object, hundreds of objects a report, on a 1 GB machine.
+    """
+    try:
+        import boto3
+        return boto3.client('s3')
+    except Exception:
+        return None
+
+
 # ---- the node's own ledger ---------------------------------------------------
 def _valid(r):
     return isinstance(r, dict) and all(isinstance(r.get(k), (int, float)) for k in ('ts', 'secs', 'usd')) \
@@ -993,7 +1007,7 @@ def main(argv=None):
         return 0
     if a.cmd == 'sync':
         return sync_command(a)
-    store = CostStore(ledger_uri(a.uri))
+    store = CostStore(ledger_uri(a.uri), client=reading_client() if a.cmd == 'report' else None)
     today = day_of(time.time())
     if a.cmd == 'standing':
         days = standing(store, load_config(a.config), a.days)

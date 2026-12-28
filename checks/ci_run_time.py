@@ -2,9 +2,10 @@
 """Whole-run CI time warning.
 
 Reads one finished run of the `tests` workflow and says how long Drew waited for it and why.
-It posts a note on the pull request (or on the commit, for a push to main) when the run
-took longer than --warn-sec, or when any test suite went over its own warning line
-(`slow suite (>60s)` from checks/run_parallel.py).  It never fails the run.
+It posts a note on the pull request (or on the commit, for a push to main) only when the run
+took longer than --warn-sec.  Test suites over their own warning line (`slow suite (>60s)`
+from checks/run_parallel.py) are listed in that note, but alone they post nothing.
+It never fails the run.
 
 Standard library only; `gh` does the GitHub calls.  Run by .github/workflows/ci-run-time.yml.
 """
@@ -68,7 +69,7 @@ def analyse(run, jobs, log_text, warn_sec=WARN_SEC):
         out['cause'] = 'no single cause: every job was fast and started promptly'
     else:
         out['cause'] = 'none'
-    out['notify'] = out['over'] or bool(out['suites'])
+    out['notify'] = out['over']      # a slow suite alone no longer posts a note: each note is an email
     return out
 
 

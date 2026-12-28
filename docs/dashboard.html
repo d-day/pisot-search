@@ -189,6 +189,7 @@
   .orch-node-row .orch-facts{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;min-width:0}
   .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty{display:none}
   .orch-node-row .orch-spent{white-space:nowrap}
+  .orch-spent-stale{color:#f5b942}
   .orch-node-row .orch-why{color:var(--amber);white-space:nowrap}
   .orch-node-row .orch-disk{color:var(--muted);white-space:nowrap}
   .orch-node-row .orch-disk.low{color:var(--amber)}
@@ -3349,6 +3350,12 @@ function orchFrozenCell(name) {
 const SPENT_TIP = 'Estimated, not billed: the node\'s hours on times its hourly rate, as of its last published feed. ' +
   'What each cloud actually billed is in the Total Billed Cost card, by cloud (the totals we pull are per cloud, not per node).';
 const CLOUD_NAME = { aws: 'AWS', gcp: 'Google', oci: 'Oracle' };
+// status_cost.json says when it was built (generated_ts). Its per-node figures cover only the days it had seen, so an
+// old one understates every node; say so on the row instead of showing it as current. No timestamp: age unknown, no flag.
+function costSummaryAgeH(nowMs) {
+  const ts = Number(costLedger && costLedger.generated_ts || 0);
+  return ts > 0 ? Math.max(0, (nowMs / 1000 - ts) / 3600) : null;
+}
 function orchSpentSpan(n) {
   if (n.free) return '<span title="Oracle Always Free: no charge, so nothing is counted">$0.00 spent</span>';
   const b = costLedger && costLedger.billed_by_node, got = b && b.nodes && b.nodes[n.name];
@@ -3369,7 +3376,9 @@ function orchSpentSpan(n) {
       : (own ? `$${own.toFixed(2)} of this is ${cloud}'s own figure for this node (its tag); the rest is estimated for days before the tag counted from ${shared}`
              : `Estimated from ${shared.replace('bill for the', 'bill, for the')}`) +
         lostTxt + ' Bills run up to two days behind.';
-    return `<span title="${orchEsc(tip)}">$${got.usd.toFixed(2)}${got.basis === 'billed' ? '' : ' (est.)'}</span>`;
+    const ageH = costSummaryAgeH(Date.now()), old = ageH != null && ageH > BILLED_MAX_AGE_H;
+    const warn = old ? `STALE: this cost summary (status_cost.json) was built ${Math.round(ageH)} h ago, so newer machine time and bills are not in this figure.\n` : '';
+    return `<span${old ? ' class="orch-spent-stale"' : ''} title="${orchEsc(warn + tip)}">$${got.usd.toFixed(2)}${got.basis === 'billed' ? '' : ' (est.)'}${old ? ` ⚠ ${Math.round(ageH)}h old` : ''}</span>`;
   }
   return n.spend_usd != null && Number(n.spend_usd) > 0
     ? `<span title="${orchEsc(SPENT_TIP)}">$${Number(n.spend_usd).toFixed(2)} (est.)</span>` : '';

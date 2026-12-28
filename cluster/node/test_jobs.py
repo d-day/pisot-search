@@ -1306,17 +1306,24 @@ class Nodes(unittest.TestCase):
             self.assertEqual('DID NOT PASS' in out, not verdict, out)
             self.assertTrue(os.path.exists(os.path.join(self.t, 'runs', jid, 'n1', 'worker_out.txt')))
 
-    def test_a_search_job_copies_its_folder_only_when_asked(self):
+    def test_a_search_job_copies_its_folder_unless_told_not_to(self):
+        # Since the default changed (copy on for a new search or checker test job), "plain" copies and
+        # "kept" (--no-copy-results) is the job that stays on the node, as "plain" did before.
         self.write('src/analysis/test_run_report.py', 'print("REPORT OF THE RUN")\n')
         self.ok('start', 'plain', '--t', '9')
         self.ok('start', 'sent', '--t', '9', '--copy-results', '--priority', '-1')
+        self.ok('start', 'kept', '--t', '9', '--no-copy-results', '--priority', '-2')
         self.write('end.plain', '0')
         self.write('end.sent', '0')
+        self.write('end.kept', '0')
         self.node()
+        self.state('kept', 'done')
         self.state('sent', 'done')
-        self.assertFalse(os.path.exists(self.results('plain')))
+        self.state('plain', 'done')
+        self.assertTrue(os.path.exists(os.path.join(self.results('plain'), 'report.md')))
         self.assertTrue(os.path.exists(os.path.join(self.results('sent'), 'report.md')))
-        self.assertIn('does not copy its results', self.job('results', 'plain').stderr)
+        self.assertFalse(os.path.exists(self.results('kept')))
+        self.assertIn('does not copy its results', self.job('results', 'kept').stderr)
 
     def test_the_copy_has_the_part_of_worker_log_written_while_the_job_ran(self):
         log = os.path.join(self.t, 'data', 'n1', 'worker.log')

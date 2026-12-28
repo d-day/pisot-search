@@ -82,7 +82,11 @@ python3 cluster/ops/job.py start bench-1                 # goes on from there
 * **`--dry-run`** checks the job and says what would happen, and writes nothing.\
   With `--wake` the job is still written, and only the start of nodes is a dry run.
 * **`--set PISOT_TEST_...=value`** passes a test setting (see "Test settings").
-* **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").
+* **`--copy-results`** makes each node send its run folder to S3 (see "Follow a job and read its results").\
+  A new search or checker test job does this without being asked.
+  * **Off:** `--no-copy-results`.
+  * **Left off unless you ask:** a proof job, a program job, and a job with `--disk-gb` or `--big-results`.
+  * **Existing jobs:** only jobs added from now on change; one already in the list keeps what it was started with.
 * **`--snapshot-min MIN`** (with `--copy-results`) also sends it every `MIN` minutes while the job runs, so `job.py results` shows partial output. Off by default.
 * **`--program` with `--code`** makes a program job: a program from a commit, no search (see "Program jobs").
 * **`--bundle FILE.tar.gz`** gives a program job private input that must not be in this public repository (see "Bundles and Lean projects").
@@ -127,7 +131,7 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
 * **After a crash:** a node that lost power or crashed before the job ended copies the folder at its next start, if the job is then done, stopped or no longer its own.\
   A job still on for that node runs again and copies when it ends.
 * **For which jobs:** certificate checks, rechecks and watches always, because their results are on one machine's disk.\
-  Searches and checker runs send theirs only with `--copy-results`.\
+  New searches and checker runs send theirs unless started with `--no-copy-results` (or with `--disk-gb` or `--big-results`, which leave it off).\
   A program job copies its own output, and `results` fetches that.
 * **A copy that fails** does not hold up the job.\
   `list` and `wait` say so, and the folder stays on the node.
