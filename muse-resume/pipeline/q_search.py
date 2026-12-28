@@ -35,7 +35,9 @@ ENUM_Q_VERSION = 2
 # Passing a non-default value (for example ENUM_Q_CUBE_PAIR=0/1 or
 # ENUM_Q_TP_FAST=0) changes the search tree, so worker.py refuses proof work
 # with one set and ckpt_sync keeps those checkpoints separate.
-RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR', 'ENUM_Q_TP_FAST')
+# ENUM_Q_CUBE_PAIR_PROBE=1 (default off) only counts and leaves the tree as it is; it is
+# listed here so that proof work refuses it too and its cp_probe_* counters are kept.
+RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE', 'ENUM_Q_TP_FAST')
 RESEARCH_DEFAULTS = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
 
 
@@ -51,11 +53,13 @@ def research_settings(env=None):
 
 
 # Counters in enum_q's summary line that a research run wants kept. enum_q leaves some out
-# (cube_pair_* when the cut never applied, ep_fast_* when both are 0) and prints all but
-# cube_pair_* on ordinary runs too (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed
-# does not say whether a research switch was on.
+# (cube_pair_* when the cut never applied, cp_probe_* unless ENUM_Q_CUBE_PAIR_PROBE=1 applied,
+# ep_fast_* when both are 0) and prints all but cube_pair_* and cp_probe_* on ordinary runs too
+# (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed does not say whether a research
+# switch was on.
 _RESEARCH_COUNTER_RE = re.compile(
-    r'(?<!\S)(cube_pair_(?:mode|cuts|\d+)|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
+    r'(?<!\S)(cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
+    r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 
 

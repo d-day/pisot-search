@@ -38,6 +38,8 @@
 //
 // Output: one line per Q: integer coefficients L, -L e1, L e2, ... (descending)
 // Stderr: nodes by level, solutions, elapsed, prune counters.
+// With ENUM_Q_CUBE_PAIR_PROBE=1 (off by default; B1, trace -2, t = 13..17, L >= 4) also cp_probe_* counters:
+//   what wider cube-pair tests would cut, counted only (see cpp_prepare).
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
 // Build: gcc -O3 -march=native -o enum_q enum_q.c -lm   (needs __int128 and long double)
 #include <stdio.h>
@@ -148,6 +150,7 @@ int tp_fast=1;                    // ENUM_Q_TP_FAST=0 to disable: double-only ta
 double cur_logQ0=0.0, cur_logQ4=0.0; // per-candidate log(Q0_max)/log(Q4_max), set in rec (S5)
 double cur_reqA_[2][2];             // [is_A][delta] logD threshold for 2t*exp(...) > cur_F0*(1+1e-6)
 double ck_kap_T_[64][CKB] __attribute__((aligned(64))); // transposed kappa_k^{(M)} for stride-1 SIMD
+double ck_kap0_[CKB], ck_v0_[CKB];  // kappa_0^{(M)} and K_M(0) per bank member (read by the cube-pair probe only)
 // A "variant" is a vector of fixed point charges q_w >= 0 on the unit circle (closed under
 // conjugation).  For N unit atoms z_j and any variant,
 //   log Delta_z + sum_w 2 q_w sum_j log|z_j - w|
@@ -307,6 +310,107 @@ static inline int cp_cut(int n){
   if(cp_trace_f) cp_trace(n,cp_mask[n-1],mask,b0,diff,cross);
   if(mask==0 && cp_mask[n-1]!=0) cp_hits[n]++;
   return !mask && cp_mode==2;
+}
+// ENUM_Q_CUBE_PAIR_PROBE=1 (research switch, off by default): count what wider cube-pair tests
+// would cut. It never prunes: the search, its output and every other counter stay the same.
+// Scope: B1, trace -2, t = 13..17 like the cut, but every L >= 4. Three nested tiers:
+//   0: the shipped 2x4 picks (cp_grid) at bank member 0 (M = 2t), the cut's own test;
+//   1: tier 0 plus the 10x10 charge grid cpp_g x cpp_g at M = 2t;
+//   2: tier 1 plus all of those picks at the bank member with M nearest 4t (cp_probe_m2).
+// Any charges (lambda, mu) >= 0 and any bank member give a valid bound, as in cp_prepare.
+// Per tier T, stderr gets the first hits (cp_probe_hits<T>, by depth cp_probe_hits<T>_<n>) and the
+// nodes entered below a prefix that tier had killed (cp_probe_shadow<T>, by depth ..._<n>): the
+// nodes a cut with that tier, placed where cp_cut is, would not have visited. Where the cut
+// itself prunes (L = 4..7) tier 0 repeats it: cp_probe_hits0 = cube_pair_cuts, cp_probe_shadow0 = 0.
+#define CPP_NP 104
+static int cpp_on, cpp_used, cpp_mem[2], cpp_mask[3][64], cpp_pick[2][CPP_NP][2];
+static long long cpp_hits[3][64], cpp_shadow[3][64];
+static double cpp_cross[2][64], cpp_bias[2][2][CPP_NP][64];
+static const int cpp_g[10]={0,4,8,12,16,20,24,28,32,40};
+
+static void cpp_prepare(double F){
+  static int env=-1;
+  cpp_on=0;
+  if(env<0){
+    const char *opt=getenv("ENUM_Q_CUBE_PAIR_PROBE");
+    env=(opt && atoi(opt)==1);
+    for(int f=0;f<2;f++){
+      for(int i=0;i<4;i++){ cpp_pick[f][i][0]=cp_grid[f][i][0]; cpp_pick[f][i][1]=cp_grid[f][i][1]; }
+      for(int i=0;i<100;i++){ cpp_pick[f][4+i][0]=cpp_g[i/10]; cpp_pick[f][4+i][1]=cpp_g[i%10]; }
+    }
+  }
+  if(!env || !ed_ready || !(F>0) || !isfinite(F) || t<13 || t>17 ||
+     L<4 || mode!=MODE_B1 || trace_k!=2 || ck_nb<1) return;
+  cpp_mem[0]=0; cpp_mem[1]=0;
+  for(int i=1;i<ck_nb;i++) if(abs(ck_M_[i]-4*t) < abs(ck_M_[cpp_mem[1]]-4*t)) cpp_mem[1]=i;
+  for(int j=0;j<2;j++){
+    int mm=cpp_mem[j];
+    double p0=ck_kap0_[mm], v0=ck_v0_[mm];
+    double base=ck_const_[0][mm], diff=ck_const_[1][mm]-base;
+    cpp_cross[j][0]=0;
+    for(int f=0;f<2;f++)for(int i=0;i<CPP_NP;i++){
+      double l=cpp_pick[f][i][0],u=cpp_pick[f][i][1],a=(1+l)/2;
+      double b=f+u/2, B=b-2*f, N=2*t-2*f, J=N+l+f*u;
+      double T=N+a+b, S=a*a+b*b/2;
+      double v=p0*T*T-(N+S)*v0-b*b*log(3.)/4+
+        (N+2*t+3)*log((double)L)+J*log(F*(1+1e-6)/J)+(l>0 ? l*log(L*l) : 0.0);   // lambda log lambda -> 0
+      if(f && u>0) v+=u*log(L*u*sqrt(3.)/2);
+      if(!f) v+=u*log((double)L);
+      v-=base+2*a*diff;
+      for(int k=1;k<t;k++){
+        double w=-ck_kap_T_[k][mm], q=a+B*cp_cos[k%6];
+        v+=w*(a/2-q*q);
+        cpp_bias[j][f][i][k]=v;
+      }
+    }
+  }
+  for(int T=0;T<3;T++) cpp_mask[T][0]=3;
+  cpp_on=1; cpp_used=1;
+}
+// 1 when one of picks lo..hi-1 of member slot j rules factor case f out at depth n (cp_cut's rule).
+static inline int cpp_kill(int f, int lo, int hi, int j, int n, double b0, double diff, double cross){
+  for(int i=lo;i<hi;i++){
+    double value=b0+(1+cpp_pick[f][i][0])*diff-(cpp_pick[f][i][1]-2*f)*cross+cpp_bias[j][f][i][n];
+    if(isfinite(value) && value < -1e-5) return 1;
+  }
+  return 0;
+}
+// Called where cp_cut is, before it, for the same candidates. Only counts.
+static void cpp_step(int n){
+  if(n>=t) return;
+  double m=(n&1)?-(double)vb_c_[n]:(double)vb_c_[n];
+  double b0[2], diff[2], cross[2];
+  for(int j=0;j<2;j++){
+    int mm=cpp_mem[j];
+    cross[j]=cpp_cross[j][n]=cpp_cross[j][n-1]-ck_kap_T_[n][mm]*m*cp_cos[n%6];
+    b0[j]=ck_const_[0][mm]+ck_s_[0][n][mm];
+    diff[j]=ck_const_[1][mm]+ck_s_[1][n][mm]-b0[j];
+  }
+  int mk[3]={cpp_mask[0][n-1],cpp_mask[1][n-1],cpp_mask[2][n-1]};   // nested: mk[2] within mk[1] within mk[0]
+  for(int f=0;f<2;f++){
+    int bit=1<<f;
+    if(!(mk[0]&bit)) continue;
+    int k0=cpp_kill(f,0,4,0,n,b0[0],diff[0],cross[0]);
+    int k1=k0 || ((mk[1]&bit) && cpp_kill(f,4,CPP_NP,0,n,b0[0],diff[0],cross[0]));
+    int k2=k1 || ((mk[2]&bit) && cpp_kill(f,0,CPP_NP,1,n,b0[1],diff[1],cross[1]));
+    if(k0) mk[0]&=~bit;
+    if(k1) mk[1]&=~bit;
+    if(k2) mk[2]&=~bit;
+  }
+  for(int T=0;T<3;T++){
+    if(mk[T]==0 && cpp_mask[T][n-1]!=0) cpp_hits[T][n]++;
+    cpp_mask[T][n]=mk[T];
+  }
+}
+// A node at depth k was entered: count it for every tier that had killed its prefix.
+static inline void cpp_node(int k){
+  int i=(k<t)?k:t-1;
+  for(int T=0;T<3;T++) if(cpp_mask[T][i]==0) cpp_shadow[T][k]++;
+}
+// Depth n had no exact moments, so no test: the masks pass down unchanged.
+static inline void cpp_carry(int n){
+  if(n>=t) return;
+  for(int T=0;T<3;T++) cpp_mask[T][n]=cpp_mask[T][n-1];
 }
 static inline int ed_cut(int n){
   if(!ed_ready || n>=t) return 0;
@@ -1709,7 +1813,7 @@ void rec(int k,double *g,double *roots){
   if(timed_out) return;
   // While still `resuming`, this node is on the cursor path: the interrupted run
   // already entered (and counted) it, so do not count it twice.
-  if(!resuming){ nodes[k]++; if(own_lvl[k]) nodes_own[k]++; }
+  if(!resuming){ nodes[k]++; if(own_lvl[k]) nodes_own[k]++; if(cpp_on) cpp_node(k); }
   if(max_nodes && nodes[k]>max_nodes) return;
   if(k==t){
     if(roots[t-1]>=4.0-1e-10) return;
@@ -2025,6 +2129,7 @@ void rec(int k,double *g,double *roots){
           double ck0, ck1;
           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          if(cpp_on) cpp_step(n);
           if(cp_mode && cp_cut(n)) continue;
           if(ed_mode && ed_cut(n)) continue;
           if(tp_ready_[n]){
@@ -2056,7 +2161,7 @@ void rec(int k,double *g,double *roots){
           }
           if(n <= t - 3) hz_extend(n); else hz_ok_[n] = 0;
         }
-      } else { vb_ok_[n] = 0; tz_ok_[n] = 0; hz_ok_[n] = 0; }
+      } else { vb_ok_[n] = 0; tz_ok_[n] = 0; hz_ok_[n] = 0; if(cpp_on) cpp_carry(n); }
 
       // 4s. S-mode exact leaf test: factored AM-GM with exact disc(f_rem), f0, f4 and R_g
       if(smode && n == t){
@@ -2146,7 +2251,7 @@ void rec(int k,double *g,double *roots){
           else if(leaf_cert > 0) leaf_cert_overturned++;
         }
         if(ok_leaf){
-          nodes[t]++; nodes_own[t]++;
+          nodes[t]++; nodes_own[t]++; if(cpp_on) cpp_node(t);
           emit_solution();
         }
         continue;
@@ -2578,6 +2683,7 @@ int main(int argc,char**argv){
       }
       if(!okb) continue;
       for(int k=0;k<64;k++) ck_kap_T_[k][ck_nb] = (k>=1 && k<M) ? (double)kap[k] : 0.0;
+      ck_kap0_[ck_nb] = (double)kap0; ck_v0_[ck_nb] = (double)v0;
       for(int vv=0; vv<ck_nvar; vv++){
         // expand sites into points
         long double pth[80]; double pq[80]; int np = 0;
@@ -2721,13 +2827,14 @@ int main(int argc,char**argv){
         force_q1_zero = 0;
         if(ed_mode){
           ed_prepare(cur_F0);
-          if(smode) cp_mode=0; else cp_prepare(cur_F0);
+          if(smode){ cp_mode=0; cpp_on=0; } else { cp_prepare(cur_F0); cpp_prepare(cur_F0); }
+          if(cpp_on) cpp_step(1);
           if(cp_mode && cp_cut(1)) continue;
           if(ed_cut(1)) continue;
           if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
         }
         if(t >= 4) hz_extend(1);
-      } else { vb_ok_[1] = 0; tz_ok_[1] = 0; }
+      } else { vb_ok_[1] = 0; tz_ok_[1] = 0; cpp_on = 0; }
     }
     double g[2]={(double)t,-S}; double roots[1]={S/t};
     if(roots[0]>=4.0) continue;
@@ -2743,6 +2850,18 @@ int main(int argc,char**argv){
   if(cp_used){ long long cp_tot=0; for(int n=1;n<t;n++) cp_tot+=cp_hits[n];
     fprintf(stderr," cube_pair_mode=%d cube_pair_cuts=%lld",cp_used,cp_tot); }
   for(int n=1;n<t;n++) if(cp_hits[n]) fprintf(stderr," cube_pair_%d=%lld",n,cp_hits[n]);
+  if(cpp_used){
+    fprintf(stderr," cp_probe_mode=1 cp_probe_m2=%d",ck_M_[cpp_mem[1]]);
+    for(int T=0;T<3;T++){
+      long long h=0, s=0;
+      for(int n=1;n<=t;n++){ h+=cpp_hits[T][n]; s+=cpp_shadow[T][n]; }
+      fprintf(stderr," cp_probe_hits%d=%lld cp_probe_shadow%d=%lld",T,h,T,s);
+    }
+    for(int T=0;T<3;T++) for(int n=1;n<=t;n++){
+      if(cpp_hits[T][n]) fprintf(stderr," cp_probe_hits%d_%d=%lld",T,n,cpp_hits[T][n]);
+      if(cpp_shadow[T][n]) fprintf(stderr," cp_probe_shadow%d_%d=%lld",T,n,cpp_shadow[T][n]);
+    }
+  }
   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
   if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld ep_prunes=%lld lat_prunes=%lld lat_quad=%lld",tp_nodes,tp_prunes,ep_prunes,lat_prunes,lat_quad_prunes);
   if(ep_fast_accept || ep_fast_fallback) fprintf(stderr," ep_fast_accept=%lld ep_fast_fallback=%lld",ep_fast_accept,ep_fast_fallback);
