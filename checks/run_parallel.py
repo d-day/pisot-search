@@ -107,6 +107,18 @@ def weights_from_logs(texts):
     return {label: round(statistics.median(v), 1) for label, v in sorted(seen.items())}
 
 
+PINNED_NAME = 'shard_weights_pinned.json'
+
+
+def load_pinned(weights_path):
+    """Hand-set seconds from `shard_weights_pinned.json` beside `weights_path`; {} if there is none."""
+    path = os.path.join(os.path.dirname(weights_path) or '.', PINNED_NAME)
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        return {_slash(k): float(v) for k, v in json.load(f).items()}
+
+
 def update_weights(out_path, log_paths):
     texts = []
     for path in log_paths:
@@ -117,6 +129,9 @@ def update_weights(out_path, log_paths):
         print(f'[parallel] no timed suites found in {len(log_paths)} log(s); {out_path} not changed',
               file=sys.stderr)
         return 1
+    # Hand-set weights (tests that start many processes, so a wall-clock median undercounts them)
+    # sit in a file next to the weights file, and a refresh keeps them.
+    weights.update(load_pinned(out_path))
     with open(out_path, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(weights, f, indent=1)
         f.write('\n')
