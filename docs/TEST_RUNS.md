@@ -135,6 +135,48 @@ Anything that may run longer than about 10 minutes (600 s) shows partial results
 - **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.
 - **Partial is not proof.** Rows from an abandoned run count for nothing toward the proof. Do not count unfinished cells as ruled out.
 
+### See how far a running search has got
+
+A search piece normally says nothing until it ends.\
+With a progress line switched on, each running `enum_q` reports its speed and place while it works, so a rule such as "stop below 2M nodes per second" can be checked.
+
+It is off by default, and only a test job can ask for it:
+
+```
+python3 cluster/ops/job.py start <id> --cells B14.1.5 ... --enum-q ENUM_Q_HEARTBEAT_SEC=60
+```
+
+Each running piece then adds a line like this to `worker.log` about every 60 seconds:
+
+```
+HEARTBEAT B14.1.5 piece=3f0c9a1be27d4c55 t=14 L=5 elapsed=60.0 nodes=9120332 nps=152005 level=9 E=61,1502,20417,171210,935518,3410022
+```
+
+| Field | Meaning |
+|---|---|
+| `piece` | the piece's id |
+| `elapsed` | seconds since it started |
+| `nodes` | nodes visited so far |
+| `nps` | nodes/s since its last line |
+| `level` | the coefficient being tried now |
+| `E` | up to 6 first coefficients there |
+
+* **One line is one core.**\
+  For the speed of the whole node, add up the latest `nps` of the pieces now running.
+* **Pick an interval below the piece timer.**\
+  A piece stops about 10 seconds before `--sub-timeout` (120 by default), so with 60 it reports once, and with 200 never.
+* **Where to read it:** `worker_excerpt.log` in the job's results carries these lines ([JOBS.md](JOBS.md), "Follow a job and read its results").\
+  That copy keeps the last 4 MB, so use 60 or more on long runs.
+* **To read it while the job runs,** start the job with `--copy-results --snapshot-min 10` as well.\
+  Each snapshot brings a fresh `worker_excerpt.log`.
+* **Did it take?**\
+  The worker prints `enum_q heartbeat: ...` when it starts, or says that it ignored the value.
+* **It is part of the run's settings.**\
+  Every node of the run must have the same value, and a stopped run resumes only with the value it began with.
+* **An older `--searcher`** does not know the setting and stays silent.
+* **The search is the same.**\
+  The lines never reach the saved results; `analysis/test_enum_heartbeat.py` compares runs with and without them.
+
 ## Say what the test is for
 
 Every test run needs three answers in plain English.\

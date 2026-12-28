@@ -126,6 +126,14 @@ class Format(unittest.TestCase):
         self.assertEqual((env['PISOT_MODE'], env['PISOT_TEST_QUEUE'], env['ENUM_Q_CUBE_PAIR']),
                          ('speculative', 's3://bucket/queue/test-runs/a', '1'))
 
+    def test_only_a_test_job_can_ask_for_enum_q_progress_lines(self):
+        on = {'ENUM_Q_HEARTBEAT_SEC': '60'}
+        self.assertEqual(J.job_env({}, 'n1', URI, J.check(job(enum_q=on)))['ENUM_Q_HEARTBEAT_SEC'], '60')
+        with self.assertRaises(J.BadJob):
+            J.check(job(proof=True, queue=PROOF_Q, enum_q=on))
+        # nor does a proof job inherit it from the node
+        self.assertNotIn('ENUM_Q_HEARTBEAT_SEC', J.job_env(on, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q))))
+
     def test_a_bundle_is_named_by_its_hash_and_only_a_program_job_has_one(self):
         sha = 'ab' * 32
         prog = dict(program=['run.sh', '{bundle}'], code='main', shared=False, t_min=None, t_max=None)
