@@ -194,6 +194,9 @@ These apply to every node that takes this code, whichever walk it runs.
 
 - **Checkpoint metadata:** it has a new `kept` list when the cell has a `FOUND` row (`cluster/ckpt_sync.py`).\
   Otherwise the metadata has the same fields as before.
+- **Claiming a cell:** a node reads that metadata for every cell it claims, also a `B0` cell it only filters from its cache.\
+  If the metadata or the node's own saved answers cannot be read in three tries, the cell is set aside and not stored.\
+  Before, metadata that could not be read was taken for missing.
 - **Dropped progress:** `FOUND` rows in it are saved first and put back into the cell's result (`q_search.py`).\
   This includes a piece that was split after a restart, whose own progress is never opened again.\
   Before, they were lost and the survivor was checked again.
@@ -207,7 +210,11 @@ These apply to every node that takes this code, whichever walk it runs.
   `cluster/generate_certificates.py` reads all saved evidence for every cell it certifies, also what this machine kept without a split file, and stops on a conflict.\
   It reuses an `EMPTY` from the ledger only if that answer counts toward the proof.\
   It also stops on a solution or an unresolved decision in an archived cell, which it counts as completed but does not list.\
-  It does not start if an archived cell lacks its summary file, or a summary its cell.
+  It does not start if an archived cell lacks its summary file, or a summary its cell, and it stops if a file or folder cannot be read.
+- **Fields that count:** a ledger survivor is ruled out only by its own `lll_status`, a recheck only by its own `status`.\
+  If a record has both and they differ, the stronger answer counts, and it is never `EMPTY`.\
+  `checks/check_survivors.py` reports such a ledger survivor.
+- **Spelling of a recheck:** `cluster/certify_rows.py` stops on a recheck whose `t`, `delta`, `L` or `Q` is not a whole number, such as `"09"`.
 - **Archived cells:** the summary file beside each one marks its unresolved decisions, so rechecks and the live view keep them.\
   It also names its solutions, so a recheck of another survivor in the same cell shows in the live view.\
   A summary without either has the same content as before.
@@ -283,7 +290,8 @@ The last ones are open, so results of fast runs still count for nothing.
    `math-fable` approved them at commit `90b5853` in the third review round.\
    ASTRA's final review then asked for three fixes: saved answers of a piece that splits after a restart, evidence without a split file, and reuse of an `EMPTY` that does not count.\
    ASTRA confirmed those three at `bc0b980` and asked for two more: saved files that cannot be read, and archived cells without their summary.\
-   Those two are made, and no reviewer has read them yet.
+   Its review of `6128944` then asked for six: three about answers another node saved, one about reading the archive, two about the row certifier.\
+   They are made, and no reviewer has read them yet.
 4. **Open:** the project owner approves under `PROOF-PATH`.
 5. **Open each time the walk is switched:** the rule "One walk per queue" below.
 6. **Open for each new size:** the gate under "First cells at a new size".

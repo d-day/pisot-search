@@ -547,13 +547,15 @@ class Certificates(Files):
                     ledger_archive.add([self.file('done.json', [row(s, key=cell)])], self.file('none.jsonl', []), archive)
                 with mock.patch.object(gc, 'PIPE_DIR', self.d), mock.patch.object(gc, 'CERT_DIR', self.d), \
                         mock.patch.object(q_search, 'CKPT_DIR', os.path.join(self.d, 'none')):
-                    saved = gc.saved_evidence([], {}, [cell])
+                    saved = gc.saved_evidence([], {}, {cell: ledger_archive.archive_path(cell, archive)})
                 with self.assertRaises(RuntimeError) if stops else contextlib.nullcontext():
                     gc.settle_from_evidence([], saved, {cell})
         with mock.patch.object(q_search, 'CKPT_DIR', self.d), mock.patch.object(gc, 'PIPE_DIR', os.path.join(self.d, 'none')), \
                 mock.patch.object(gc, 'CERT_DIR', self.d), contextlib.redirect_stdout(io.StringIO()):
             q_search.keep_evidence(*cell, [HELD])
-            self.assertEqual(len(gc.saved_evidence([], {}, [cell])), 1)         # kept on this machine only
+            self.archive(row(EMPTY, key=cell), archive)
+            saved = gc.saved_evidence([], {}, {cell: ledger_archive.archive_path(cell, archive)})
+            self.assertEqual([where for recs in saved.values() for where, _ in recs], ['evidence kept on this machine'])
 
     def test_an_archive_file_without_its_partner_stops_it(self):
         """An interruption between the two writes of `ledger_archive.py add` leaves a cell without a summary."""
@@ -590,7 +592,47 @@ class Certificates(Files):
         gz = ledger_archive.archive_path(('A', 13, 1, 5), archive)
         os.replace(gz, gz.replace('L5', 'L6'))
         with mock.patch.object(gc, 'PIPE_DIR', self.d), self.assertRaisesRegex(RuntimeError, 'holds another cell'):
+            gc.saved_evidence([], {}, {('A', 13, 1, 6): gz.replace('L5', 'L6')})
+
+    def test_an_archive_folder_or_file_that_cannot_be_read_stops_it(self):
+        """At any of the reads, also after the files were paired."""
+        cell, archive = ('A', 13, 1, 5), os.path.join(self.d, 'ledger')
+        folder, gz = os.path.join(archive, 't13'), ledger_archive.archive_path(cell, archive)
+        real_scan, real_list, real_open = os.scandir, os.listdir, open
+        for n in range(1, 6):
+            for remove in (False, True):
+                self.archive(row(HELD, key=cell), archive)
+                seen = [0]
+
+                def listing(real):
+                    def f(p='.', *a):
+                        if os.fspath(p) == folder:
+                            seen[0] += 1
+                            if seen[0] == n and not remove:
+                                raise OSError(errno.EIO, 'Input/output error', folder)
+                            if seen[0] == n:
+                                os.remove(gz)
+                        return real(p, *a)
+                    return f
+                with mock.patch.object(os, 'scandir', listing(real_scan)), mock.patch.object(os, 'listdir', listing(real_list)), \
+                        self.assertRaises((OSError, ValueError, RuntimeError), msg=(n, remove)):
+                    self.build(EMPTY, keep_archive=True)
+        self.archive(row(HELD, key=cell), archive)
+
+        def broken(p, *a, **k):
+            if p == gz:
+                raise OSError(errno.EIO, 'Input/output error', gz)
+            return real_open(p, *a, **k)
+        with mock.patch('builtins.open', broken), self.assertRaises(OSError):
+            self.build(EMPTY, keep_archive=True)
+
+    def test_a_recheck_file_that_cannot_be_read_stops_it(self):
+        import generate_certificates as gc
+        os.makedirs(os.path.join(self.d, 'recert_results.jsonl'))               # a folder in its place
+        with mock.patch.object(gc, 'PIPE_DIR', self.d), mock.patch.object(gc, 'CERT_DIR', self.d), self.assertRaises(OSError):
             gc.saved_evidence([], {})
+        with self.assertRaises(OSError):
+            certify_rows._jsonl(os.path.join(self.d, 'recert_results.jsonl'))
 
     def test_an_empty_answer_that_does_not_count_is_not_reused(self):
         for bad in (dict(EMPTY, astra_walk={}), dict(HELD, lll_status='EMPTY')):
@@ -855,6 +897,189 @@ class Restart(Files):
         self.assertEqual(os.listdir(self.d), ['archived'])
 
 
+class RowCertifier(Files):
+    """ASTRA's fifth review, items 5 and 6: complete rows with one survivor whose answer could be misread."""
+
+    def rows(self, t, cell, s):
+        keys = watch_status._expected_keys(t, certify_rows.capped)
+        self.assertIn(cell, keys)
+        return [row(*([s] if k == cell else []), key=k) for k in sorted(keys)]
+
+    def test_a_recheck_status_on_a_ledger_survivor_certifies_nothing(self):
+        for s in ({'Q': list(Q_CAND), 'status': 'EMPTY'}, dict(OPEN, status='EMPTY'), dict(EMPTY, status='BUDGET_EXCEEDED'),
+                  dict(EMPTY, status='FOUND')):
+            yes, no = certify_rows.certify(self.rows(12, KEY, s), {}, [12])
+            self.assertEqual((yes, no[0]['undecided'] + no[0]['found']), ([], 1), s)
+        yes, _ = certify_rows.certify(self.rows(12, KEY, EMPTY), {}, [12])
+        self.assertEqual(len(yes), 1)
+
+    def test_a_ledger_status_on_a_recheck_hides_no_solution(self):
+        found = dict(recheck(FOUND), lll_status='EMPTY')
+        del found['pisot_solutions']
+        for r, n in ((found, 'found'), (dict(recheck(OPEN), lll_status='EMPTY'), 'undecided')):
+            yes, no = certify_rows.certify(self.rows(12, KEY, OPEN), certify_rows.load_recert([r]), [12])
+            self.assertEqual((yes, no[0][n]), ([], 1))
+
+    def test_a_second_spelling_of_a_cell_hides_no_solution(self):
+        cell = ('B', 9, 1, 5)
+        ledger = self.rows(9, cell, surv('EMPTY', q=(5, 2)))
+        good, bad = recheck(surv('EMPTY', q=(5, 2)), cell), recheck(surv('FOUND', q=(5, 99)), cell)
+        odd = dict(bad, t='09', key='B|09|1|5|5,99')
+        for rechecks in ([good, odd], [odd, good]):
+            with self.assertRaisesRegex(SystemExit, 'whole numbers'):
+                certify_rows.load_recert(rechecks)
+            answers = {r['key']: r['status'] for r in rechecks}             # and if one got that far
+            yes, no = certify_rows.certify(ledger, answers, [9])
+            self.assertEqual((yes, no[0]['unmatched_recheck_cells']), ([], ['B_9_d1_L5']))
+        self.assertEqual(len(certify_rows.certify(ledger, certify_rows.load_recert([good]), [9])[0]), 1)
+        with self.assertRaisesRegex(SystemExit, 'whole numbers'):
+            certify_rows.certify(ledger + [dict(ledger[0], t='09')], {}, [9])
+
+    def test_the_guard_reports_a_recheck_status_in_the_ledger(self):
+        for s in ({'Q': list(Q_CAND), 'status': 'EMPTY'}, dict(EMPTY, status='FOUND')):
+            self.assertTrue(any('recheck field' in p for p in check_survivors.check_row(row(s))[0]))
+
+
+class Bucket:
+    """An in-memory S3 client. fail(key) may raise or change what a read of that object gives."""
+
+    def __init__(self):
+        self.objs, self.reads, self.fail = {}, [], lambda key, body: body
+
+    def _get(self, key):
+        import s3_queue
+        if key not in self.objs:
+            e = s3_queue.ClientError({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
+            e.response = {'Error': {'Code': 'NoSuchKey'}}
+            raise e
+        return self.objs[key]
+
+    def get_object(self, Bucket, Key):
+        self.reads.append(Key)
+        body = self.fail(Key, self._get(Key))
+        return {'Body': io.BytesIO(body), 'ETag': str(hash(self.objs[Key]))}
+
+    def head_object(self, Bucket, Key):
+        return {'ETag': str(hash(self._get(Key)))}
+
+    def put_object(self, Bucket, Key, Body, IfNoneMatch=None, IfMatch=None, **kw):
+        import s3_queue
+        if (IfNoneMatch and Key in self.objs) or (IfMatch and IfMatch != str(hash(self.objs.get(Key)))):
+            raise s3_queue.ClientError({'Error': {'Code': 'PreconditionFailed'}}, 'PutObject')
+        self.objs[Key] = bytes(Body)
+
+    def delete_object(self, Bucket, Key):
+        self.objs.pop(Key, None)
+
+    def list_objects_v2(self, Bucket, Prefix='', **kw):
+        return {'Contents': [{'Key': k, 'LastModified': None} for k in sorted(self.objs) if k.startswith(Prefix)]}
+
+
+class Claims(Files):
+    """ASTRA's fifth review, items 1 to 3: the last owner of a cell left a solution or a hold in the metadata of its
+    checkpoint, and this node, which has the cell finished as EMPTY, claims it. The real worker, queue and sync."""
+    B0 = ('B', 10, 0, 4)
+    META = 'q/ckpt/B_10_d0_L4.json'
+
+    def setUp(self):
+        super().setUp()
+        import ckpt_sync
+        import s3_queue
+        self.bucket = Bucket()
+        real = s3_queue.S3WorkQueue
+        self.queue = lambda uri, **kw: real(uri, client=self.bucket, **kw)
+        p = mock.patch.object(q_search, 'CKPT_DIR', None)
+        p.start()
+        self.addCleanup(p.stop)
+        self.select('')
+        self.sync = ckpt_sync.CheckpointSync(self.queue('s3://b/q'), q_search, host='a')
+
+    def state(self, nodes, s, complete):
+        with contextlib.redirect_stdout(io.StringIO()):
+            state = q_search.load_or_init_split(*self.B0)
+            q_search._append_survivors(state, [s])
+            state.update(nodes_total=nodes, Q_count=1)
+            if complete:
+                state.update(queue=[], complete=True)
+            q_search._save_split(state)
+
+    def run_worker(self, strong, cache=False, fail=None, kept_error=0):
+        """(exit code, the stored survivors or None, output)."""
+        import importlib.util
+        import s3_queue
+        import stage1
+        self.bucket.objs.clear()
+        self.bucket.fail = lambda key, body: body
+        q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
+        self.state(1, dict(strong, Q=ROWS[0]), False)
+        self.assertEqual(self.sync.push(self.B0), 'pushed')
+        q_search.CKPT_DIR = ckpt = tempfile.mkdtemp(dir=self.d)
+        self.state(2, surv('EMPTY', q=ROWS[0]), True)
+        self.before = dict(self.bucket.objs)
+        self.bucket.fail = fail or self.bucket.fail
+        self.bucket.reads.clear()
+        if cache:
+            with open(q_search._qcache_path(10, 4, q_search.ceiling(*self.B0, trace_k=2), mode='A1B0', trace_k=2), 'w'):
+                pass
+        spec = importlib.util.spec_from_file_location('worker_claims', os.path.join(PIPE, 'worker.py'))
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        worker.PULL_RETRY_SEC = (0, 0)
+        skip = [[c, 10, d, L] for c in 'AB' for d in (0, 1) for L in range(2, 61) if (c, 10, d, L) != self.B0]
+        excl = self.file('exclusions.json', [{'version': 1, 'trace_k': 2, 'exclude': skip}])
+        results = os.path.join(ckpt, 'r.jsonl')
+        real, left, kept = open, [kept_error], q_search._kept_path(*self.B0)
+
+        def flaky(p, *a, **k):
+            if isinstance(p, str) and p == kept and left[0]:
+                left[0] -= 1
+                raise OSError(errno.EIO, 'Input/output error', p)
+            return real(p, *a, **k)
+        out, code = io.StringIO(), 0
+        env = dict(PISOT_EXCLUSIONS=excl, PISOT_RECERTIFY='0', PISOT_SHADOW_LEDGER='0', PISOT_HELD_WAIT_SEC='0.1')
+        argv = ['worker.py', '--t-min', '10', '--t-max', '10', '--caps-mode', 'certified', '--workers', '1',
+                '--results-file', results, '--s3-queue', 's3://b/q']
+        with mock.patch.object(sys, 'argv', argv), mock.patch.dict(os.environ, env), \
+                mock.patch.object(s3_queue, 'S3WorkQueue', self.queue), mock.patch.object(q_search, 'open', flaky, create=True), \
+                mock.patch.object(stage1, 'PROGRESS', os.path.join(ckpt, 'progress.txt')), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                worker.main()
+            except SystemExit as e:
+                code = e.code
+        done = self.bucket.objs.get('q/done/B_10_d0_L4.json')
+        if os.path.exists(results):
+            with open(results) as f:
+                self.assertEqual([json.loads(x) for x in f], [json.loads(done)] if done else [])
+        return code, [evidence.decision(s) for s in json.loads(done)['survivors']] if done else None, out.getvalue()
+
+    def test_the_answer_of_the_last_owner_is_taken_over(self):
+        for strong, want in ((FOUND, 'FOUND'), (HELD, 'UNRESOLVED')):
+            for kw in ({}, {'cache': True}, {'kept_error': 1}, {'kept_error': 1, 'cache': True}):
+                with self.subTest(want, **kw):
+                    code, got, out = self.run_worker(strong, **kw)
+                    self.assertEqual((code, got), (0, [want]), out)
+                    self.assertIn(self.META, self.bucket.reads)
+                    if kw.get('cache'):
+                        self.assertNotIn(self.META.replace('.json', '.tar.gz'), self.bucket.reads)
+
+    def test_a_cell_whose_last_answers_cannot_be_read_is_not_stored(self):
+        def times_out(key, body):
+            if key == self.META:
+                raise TimeoutError('read timed out')
+            return body
+
+        def cut(key, body):
+            return body[:-5] if key == self.META else body
+        for strong in (FOUND, HELD):
+            for kw in ({'fail': times_out}, {'fail': cut}, {'fail': times_out, 'cache': True}, {'kept_error': 99}):
+                with self.subTest(evidence.decision(strong), **kw):
+                    code, got, out = self.run_worker(strong, **kw)
+                    self.assertEqual((code, got), (79, None), out)
+                    self.assertIn('the answers saved by its last owner cannot be read', out)
+                    self.assertNotIn('3 ', out.split('QUARANTINED', 1)[1].split('\n')[0])
+                    self.assertEqual({k: self.bucket.objs[k] for k in self.before}, self.before)
+
+
 class PortableCheckpoints(Files):
     """Review item 7, cluster/ckpt_sync.py: another node's copy may replace the checkpoint, not the evidence."""
 
@@ -873,7 +1098,7 @@ class PortableCheckpoints(Files):
         import ckpt_sync
         self.select(engine)
         q_search.CKPT_DIR = os.path.join(self.d, name)
-        store = mock.Mock(get_blob=self.blobs.get, put_blob=lambda n, b, *a: self.blobs.update({n: b}) or True)
+        store = mock.Mock(get_blob=self.blobs.get, read_blob=self.blobs.get, put_blob=lambda n, b, *a: self.blobs.update({n: b}) or True)
         return ckpt_sync.CheckpointSync(store, q_search, host=name)
 
     def write(self, nodes, *survivors):
@@ -946,8 +1171,18 @@ class TheRule(unittest.TestCase):
     def test_priority(self):
         for some in itertools.product((FOUND, HELD, EMPTY, OPEN), repeat=2):
             names = [evidence.decision(s) for s in some]
-            self.assertEqual(names, [evidence.decision(recheck(s)) for s in some])
+            self.assertEqual(names, [evidence.decision(recheck(s), recheck=True) for s in some])
             self.assertEqual(evidence.combine(names), next(n for n in ('FOUND', 'UNRESOLVED', 'EMPTY', 'OPEN') if n in names))
+
+    def test_the_reader_says_which_fields_count(self):
+        """An answer in the other kind's field never makes an EMPTY, and a FOUND there is not lost."""
+        q = {'Q': list(Q_CAND)}
+        for rec, ledger, again in ((dict(q, status='EMPTY'), 'OPEN', 'EMPTY'), (dict(q, lll_status='EMPTY'), 'EMPTY', 'OPEN'),
+                                   (dict(q, status='FOUND', lll_status='EMPTY'), 'FOUND', 'FOUND'),
+                                   (dict(q, status='EMPTY', lll_status='FOUND'), 'FOUND', 'FOUND'),
+                                   (dict(q, status='EMPTY', lll_status='BUDGET_EXCEEDED'), 'OPEN', 'OPEN'),
+                                   (dict(q, status='EMPTY', lll_status='EMPTY', method='astra_unresolved'), 'UNRESOLVED', 'UNRESOLVED')):
+            self.assertEqual((evidence.decision(rec), evidence.decision(rec, recheck=True)), (ledger, again), rec)
 
     def test_the_solver_uses_the_same_name(self):
         self.assertEqual(evidence.HELD_METHOD, pisot_solver.ASTRA_UNRESOLVED)
