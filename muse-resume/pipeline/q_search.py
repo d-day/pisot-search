@@ -82,6 +82,52 @@ def research_counter_fields(stderr, env=None):
         out['research_counters'] = c
     return out
 
+
+# Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
+# The same names as cluster/piece_store.py COUNTER_MAX_KEYS (a test keeps them equal).
+RESEARCH_MAX_COUNTERS = ('cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2')
+
+
+def merge_research_counters(state, counters, env=None):
+    """Add one searched attempt's research counters to a cell's split state (the classic worker).
+
+    The piece queue keeps them per piece; this is the same for a worker that runs a cell from
+    its own split state. Call it before the attempt's nodes are added to `nodes_total`.
+    It touches the state only while a research switch is on, so an ordinary run's state,
+    checkpoint and row stay as they were. The first time it does, it records how many nodes
+    the cell had already searched without counts (a run resumed from older progress)."""
+    if not counters and not research_settings(env):
+        return
+    if 'research_counters' not in state:
+        state['research_counters'] = {}
+        state['research_pieces_counted'] = 0
+        state['research_pieces_searched'] = 0
+        state['research_uncounted_nodes'] = state.get('nodes_total', 0)
+    tot = state['research_counters']
+    for k, v in (counters or {}).items():
+        tot[k] = max(tot.get(k, 0), v) if k in RESEARCH_MAX_COUNTERS else tot.get(k, 0) + v
+    state['research_pieces_searched'] += 1
+    if counters:
+        state['research_pieces_counted'] += 1
+
+
+def research_row_fields(state):
+    """The cell row's research fields from its split state ({} when nothing was counted).
+
+    `research_counters`: the sums, with `pieces_counted` and `pieces_searched` as in a
+    piece-queue row; `research_uncounted_nodes`: nodes searched before counting began (only
+    when there were any, so the sums then fall short of the cell)."""
+    tot = state.get('research_counters')
+    if not tot:
+        return {}
+    names = sorted(tot, key=lambda k: [int(p) if p.isdigit() else p for p in re.split(r'(\d+)', k)])
+    out = {'research_counters': {**{k: tot[k] for k in names},
+                                 'pieces_counted': state.get('research_pieces_counted', 0),
+                                 'pieces_searched': state.get('research_pieces_searched', 0)}}
+    if state.get('research_uncounted_nodes'):
+        out['research_uncounted_nodes'] = state['research_uncounted_nodes']
+    return out
+
 # Node budget for the inline Stage-1 check of each AM-GM survivor. Survivors
 # that exceed it are stored BUDGET_EXCEEDED (undecided) and settled later by
 # recertify.py. 2026-12-22 data (docs/SURVIVOR_BUDGETS.md): 50k left ~0.24% of
@@ -1358,6 +1404,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     _append_survivors(state, surv)
     for k in stats: state['stats'][k] += stats[k]
     state['Q_count'] += len(lines)
+    merge_research_counters(state, research_counter_fields(stderr).get('research_counters'))
     state['nodes_total'] += nodes
     state['elapsed'] += time.time() - t0
     if _rc:
@@ -1560,6 +1607,7 @@ def apply_enum_outcome(state, outcome, trace_k=2, chunk_lines=256, fanout=0):
         state['queue'] = children + state['queue']
         _save_split(state)
         return 'split', state
+    merge_research_counters(state, outcome.get('research_counters'))
     state['nodes_total'] += outcome['nodes']
     q_count = int(outcome.get('Q_count', 0))
     tag = outcome['tag']
@@ -1684,6 +1732,7 @@ def apply_spec_outcome(state, outcome, trace_k=2, fanout=0):
     for k in outcome['stats']:
         state['stats'][k] += outcome['stats'][k]
     state['Q_count'] += outcome['Q_count']
+    merge_research_counters(state, outcome.get('research_counters'))
     state['nodes_total'] += outcome['nodes']
     if outcome['status'] == 'resumed':
         # Zero-waste frontier resume: keep all Q/nodes/survivors and continue
@@ -1734,6 +1783,16 @@ def split_result(state, trace_k=2):
     survivors, saved = _load_all_survivors(state), saved_evidence(case, t, delta, L)
     if saved:
         survivors = evidence.reconcile(survivors, saved, append=True)
+    row = _split_row(state, case, t, delta, L, survivors, trace_k)
+    research = research_row_fields(state)
+    if research:            # only in a run with a research switch on; measurement only
+        row.update(research)
+        row['stderr'] += ' research: ' + ' '.join(
+            f'{n}={v}' for n, v in research['research_counters'].items())
+    return row
+
+
+def _split_row(state, case, t, delta, L, survivors, trace_k):
     return {'case': case, 't': t, 'delta': delta, 'L': L,
             'd': degree_d(case, t, delta),
             'ceiling': float(ceiling(case, t, delta, L, trace_k=trace_k)),

@@ -1935,6 +1935,8 @@ def main():
                             decoupled_chunks=new_chunks_n,
                             **({'cube_pair': res['cube_pair']}
                                if res.get('cube_pair') else {}),
+                            **({'research_counters': res['research_counters']}
+                               if res.get('research_counters') else {}),
                             **({'enum_reused': res['enum_reused']}
                                if res.get('enum_reused') else {}))
                 else:
@@ -2000,6 +2002,8 @@ def main():
                             eff_timeout=sub_timeout_eff, atomic_round=sub_round,
                             **({'cube_pair': res['cube_pair']}
                                if res.get('cube_pair') else {}),
+                            **({'research_counters': res['research_counters']}
+                               if res.get('research_counters') else {}),
                             # Continued work: search reused from a stopped run,
                             # survivor check resumed at this line.
                             **{k2: res[k2] for k2 in ('enum_reused', 'filter_from')
