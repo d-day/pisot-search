@@ -123,6 +123,17 @@ class DecoupleUnitTest(unittest.TestCase):
 @unittest.skipUnless(CC and hasattr(signal, 'SIGUSR2') and os.path.isdir('/proc'),
                      'needs a C compiler, SIGUSR2 and /proc')
 class DecoupleParityTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # enum_q.c is compiled once for both tests; each test copies the binary into its own tree.
+        cls._bin_dir = tempfile.mkdtemp()
+        cls.enum_q = os.path.join(cls._bin_dir, 'enum_q')
+        subprocess.run([CC, '-O2', '-o', cls.enum_q, os.path.join(PIPE, 'enum_q.c'), '-lm'], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._bin_dir, ignore_errors=True)
+
     def test_decoupled_matches_monolithic_on_b10_d1_l4(self):
         with tempfile.TemporaryDirectory() as tmp:
             pipe = os.path.join(tmp, 'repo', 'muse-resume', 'pipeline')
@@ -130,8 +141,7 @@ class DecoupleParityTest(unittest.TestCase):
             for name in os.listdir(PIPE):
                 if name.endswith(('.py', '.json', '.c')):
                     shutil.copy(os.path.join(PIPE, name), pipe)
-            subprocess.run([CC, '-O2', '-o', os.path.join(pipe, 'enum_q'),
-                            os.path.join(pipe, 'enum_q.c'), '-lm'], check=True)
+            shutil.copy(self.enum_q, os.path.join(pipe, 'enum_q'))
             skip = [[c, 10, d, L] for c in 'AB' for d in (0, 1) for L in range(2, 61)
                     if (c, d, L) != ('B', 1, 4)]
             excl = os.path.join(tmp, 'exclusions.json')
@@ -181,8 +191,7 @@ class DecoupleParityTest(unittest.TestCase):
             for name in os.listdir(PIPE):
                 if name.endswith(('.py', '.json', '.c')):
                     shutil.copy(os.path.join(PIPE, name), pipe)
-            subprocess.run([CC, '-O2', '-o', os.path.join(pipe, 'enum_q'),
-                            os.path.join(pipe, 'enum_q.c'), '-lm'], check=True)
+            shutil.copy(self.enum_q, os.path.join(pipe, 'enum_q'))
             keep = {('A', 1, 2), ('B', 0, 2), ('B', 1, 4)}
             skip = [[c, 10, d, L] for c in 'AB' for d in (0, 1) for L in range(2, 61)
                     if (c, d, L) not in keep]
