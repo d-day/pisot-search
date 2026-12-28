@@ -622,6 +622,26 @@ class RunParallel(unittest.TestCase):
         with open(out) as f:
             self.assertEqual(json.load(f), {'analysis/test_a.py': 4.3})             # left as it was
 
+    def test_a_refresh_keeps_the_hand_set_weights(self):
+        import run_parallel
+        d = tempfile.mkdtemp()
+        log, out = os.path.join(d, 'a.log'), os.path.join(d, 'w.json')
+        with open(os.path.join(d, run_parallel.PINNED_NAME), 'w') as f:
+            json.dump({'analysis/test_hog.py': 160.0}, f)
+        with open(log, 'w') as f:
+            f.write('== analysis/test_a.py [OK, 4.0s]\n== analysis/test_hog.py [OK, 30.0s]\n')
+        self.assertEqual(run_parallel.main(['--update-weights', out, log]), 0)
+        with open(out) as f:
+            self.assertEqual(json.load(f), {'analysis/test_a.py': 4.0, 'analysis/test_hog.py': 160.0})
+
+    def test_the_shipped_pinned_weights_are_in_the_weights_file(self):
+        import run_parallel
+        pinned = run_parallel.load_pinned(os.path.join(HERE, 'shard_weights.json'))
+        self.assertTrue(pinned)
+        weights = run_parallel.load_weights(os.path.join(HERE, 'shard_weights.json'))
+        for label, sec in pinned.items():
+            self.assertEqual(weights.get(label), sec, label)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -106,6 +106,16 @@ Rerun the failed job once to unblock, then file an issue naming the test and the
 Do not add automatic retries to a tier: a silent retry hides real breakage.\\
 A test that flakes twice gets quarantined by name in the `Makefile` skip list, with the issue linked in a comment, until someone fixes it.
 
+## Runner pressure
+
+GitHub Free allows 20 jobs at once, and one full run is 19 jobs.
+
+- **Why:** a push to `main` runs every tier, so it competes with open pull requests for runners.
+- **Cap:** on pushes, `max-parallel` limits `analysis` to 2 jobs and `fleet`, `cluster` and `rust` to 1 each.
+- **Not capped:** pull requests, the nightly run and manual runs; every test still runs.
+- **Hung fetch:** `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME` make a `git fetch` with no data for 30 s fail, so `actions/checkout` retries it.
+- **Why that:** one hung fetch once held a job for 11 minutes.
+
 ## Full runs
 
 Pushes to `main` run every tier, so cross-tier breakage lands on `main` visibly, not silently.\\

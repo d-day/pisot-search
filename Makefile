@@ -41,7 +41,7 @@ ANALYSIS_ARGS = --python "$(PYTHON)" --discover-dir analysis \
   --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
   --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
-ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py test_walk_evidence.py
+ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py test_walk_evidence.py test_classic_research_counters.py
 # Expected seconds per analysis test file, so `--shard K/6` balances the six CI jobs by time instead of by position.
 # Refresh it from CI logs: `python3 checks/run_parallel.py --update-weights checks/shard_weights.json LOG...` (checks/README.md).
 ANALYSIS_WEIGHTS = checks/shard_weights.json
@@ -55,7 +55,8 @@ test-analysis:
 # The slow modules that run as pieces. A piece is `module [k/n]`: the module's test ids dealt round-robin into n parts.
 # They go through the same balancer as the plain files, so a heavy piece can land in any job.
 ANALYSIS_PIECES = analysis.test_certsearch_sweep:4 analysis.test_certsearch_suite:4 analysis.test_fast_drain:3 \
-  analysis.test_share_long:3 analysis.test_certsearch_claims:3 analysis.test_walk_evidence:3
+  analysis.test_share_long:3 analysis.test_certsearch_claims:3 analysis.test_walk_evidence:3 \
+  analysis.test_classic_research_counters:2
 ANALYSIS_SHARD_ARGS = $(ANALYSIS_FAST_ARGS) --shard-unittest $(ANALYSIS_PIECES)
 
 # One pool per job (CI passes TEST_JOBS=4, the runner's cores), not a pair of pools that together
