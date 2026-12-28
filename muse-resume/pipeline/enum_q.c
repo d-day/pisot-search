@@ -1586,13 +1586,15 @@ static int lat_dfs(lat_ctx_t *ctx, int z, double S_rem){
 static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *tp_req,
                             double tp_p[4][2], long double X, double cn, long double cn_ld,
                             int *mask_io, const int *tp_bit){
-  int dead = 1, any_quad = 0;
+  if(tp_nv <= 0) return 0;
+  int dead = 1, any_quad = 0, checked = 0;
   int cm = mask_io ? *mask_io : 0;
   long double an_ld = (lat_x0_[n] + X) / (long double)L;
   int ctx_inited = 0;
   lat_ctx_t ctx;
   for(int v=0; v<tp_nv; v++){
     if(mask_io && !(cm & tp_bit[v])) continue;
+    checked = 1;
     const lat_coef_t *lc = &lat_cf_[n][v];
     if(!lc->ok){ dead = 0; break; }
     int vv = tp_vars[v], m = lc->m;
@@ -1620,6 +1622,7 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     if(mask_io) cm &= ~tp_bit[v];
     if(ctx.quad_killed) any_quad = 1;
   }
+  if(!checked) return 0;
   if(mask_io) *mask_io = cm;
   if(dead){
     lat_prunes++;
@@ -2139,6 +2142,8 @@ void rec(int k,double *g,double *roots,int alive_mask){
   long long tp_E0 = Emin; int tp_nv = 0, tp_vars[2], tp_vA[2], tp_vD[2], tp_bit[2] = {0, 0};
   double tp_req[2] = {-1e300, -1e300};
   tp_ready_[n] = 0;
+  ep_ready_[n] = 0;
+  lat_ready_[n] = 0;
   if(tp_on && vb_use && !smode && n <= t - 2 && (Emax - Emin + 1) >= tp_min_w && 2*n - 1 > t){
     if(mode==MODE_A0){ tp_vars[0]=1; tp_vA[0]=1; tp_vD[0]=0; tp_nv=1; }
     else if(mode==MODE_A1){ tp_vars[0]=1; tp_vA[0]=1; tp_vD[0]=1; tp_nv=1; }
@@ -2369,7 +2374,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
             }
             if(dead){ tp_prunes++; continue; }
           }
-          if(lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, tp_cn, tp_cn_ld, &cm, tp_bit)) continue;
+          if(tp_ready_[n] && lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, tp_cn, tp_cn_ld, &cm, tp_bit)) continue;
           if(vb_levinson(n)){ vb_infeasible++; continue; }
           if(tz_ok_[n]){
             if(vb_toep_a1b0_alive(n, Q0_max, Q4_max, ck0, ck1, lbA_ck, lbB_ck, toep_gate * cur_F0, &cm)){ vb_prunes++; continue; }
@@ -2405,7 +2410,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           }
           // PR #20 §1+§2: run sphere decoding + quadratic tail ONLY on candidates
           // that survived all cheap O(1) prunes (Q0/Q4, u-space, CK, ED, tail-whole)!
-          if(lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, tp_cn, tp_cn_ld, NULL, NULL)) continue;
+          if(tp_ready_[n] && lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, tp_cn, tp_cn_ld, NULL, NULL)) continue;
           if(vb_levinson(n)){ vb_infeasible++; continue; }
           if(tz_ok_[n] && lb_ck >= toep_gate * cur_F0){
             double lb_tp = vb_toep_mode_lb(n, Q0_max, Q4_max, ck0, ck1);
