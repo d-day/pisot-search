@@ -96,23 +96,7 @@ class PickTest(unittest.TestCase):
 @unittest.skipUnless(CC and hasattr(signal, 'SIGUSR2') and os.path.isdir('/proc'),
                      'needs a C compiler, SIGUSR2 and /proc')
 class SameSearchTest(unittest.TestCase):
-    """The same search three ways must give the same results.
-
-    This was one test running three full searches (`off`, `on`, `fanout_lw`) side by side and
-    comparing the last two with the first. It is now two tests, each running `off` and one other
-    case, so CI can put them in different jobs; `off` therefore runs twice in all. Every assertion
-    of the single test is kept: the per-case checks in `_run_case` and the three comparisons.
-    """
-
-    # name -> (PISOT_SHARE_LONG_SEC, extra environment)
-    CASES = {'off': ('', None),
-             'on': ('0.3', None),
-             'fanout_lw': ('0.3', {'PISOT_SHARE_FANOUT': '4', 'PISOT_SHARE_LOW_WATER': '16'})}
-
-    def _run_cases(self, names):
-        """Run the named cases at once on one copy of the code; return {name: results}."""
-        import concurrent.futures
-        got = {}
+    def test_sharing_gives_the_same_results(self):
         with tempfile.TemporaryDirectory() as tmp:
             # A copy of the code with its own enum_q: pool processes may import afresh.
             pipe = os.path.join(tmp, 'repo', 'muse-resume', 'pipeline')
@@ -128,7 +112,7 @@ class SameSearchTest(unittest.TestCase):
             excl = os.path.join(tmp, 'exclusions.json')
             with open(excl, 'w') as f:
                 json.dump({'version': 1, 'trace_k': 2, 'exclude': skip}, f)
-
+            got = {}
             def _run_case(name, sec, extra_env=None):
                 d = os.path.join(tmp, name)
                 os.makedirs(d)
@@ -163,24 +147,19 @@ class SameSearchTest(unittest.TestCase):
                     self.assertGreater(resumed, 0)
                     self.assertGreater(end.get('plain_fanout_splits', 0), 0)
                 return name, res, f'[{name}: {len(rows)} cells, {end["pieces_shared"]} asked, {resumed} resumed, {time.time() - t0:.0f}s]'
-
-            with concurrent.futures.ThreadPoolExecutor(max_workers=len(names)) as pool:
-                futs = [pool.submit(_run_case, n, *self.CASES[n]) for n in names]
+            import concurrent.futures
+            cases = (('off', '', None),
+                     ('on', '0.3', None),
+                     ('fanout_lw', '0.3', {'PISOT_SHARE_FANOUT': '4', 'PISOT_SHARE_LOW_WATER': '16'}))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                futs = [pool.submit(_run_case, n, s, ex_e) for n, s, ex_e in cases]
                 for fut in futs:
                     name, res, msg = fut.result()
                     got[name] = res
                     print(msg, end=' ')
-        return got
-
-    def test_on_gives_the_same_results_as_off(self):
-        got = self._run_cases(('off', 'on'))
-        self.assertGreater(sum(v[0] for v in got['off'].values()), 0)
-        self.assertEqual(got['on'], got['off'])
-
-    def test_fanout_and_low_water_give_the_same_results_as_off(self):
-        got = self._run_cases(('off', 'fanout_lw'))
-        self.assertGreater(sum(v[0] for v in got['off'].values()), 0)
-        self.assertEqual(got['fanout_lw'], got['off'])
+            self.assertGreater(sum(v[0] for v in got['off'].values()), 0)
+            self.assertEqual(got['on'], got['off'])
+            self.assertEqual(got['fanout_lw'], got['off'])
 
 
 if __name__ == '__main__':
