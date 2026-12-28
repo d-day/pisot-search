@@ -1184,6 +1184,38 @@ class PipelinedDispatch(unittest.TestCase):
         self.assertGreater(res['counters']['commits_pipelined'], 0)
         self.assertGreater(res['counters'].get('fanout_splits', 0), 0)
 
+    def test_slow_assembly_does_not_block_claiming_other_cells(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        k1, k2 = ('B', 12, 1, 2), ('B', 12, 1, 3)
+        c1 = pw.label(k1)
+        asm_started = threading.Event()
+        second_cell_ran = threading.Event()
+        real_try = DynamoPieceQueue.try_assemble
+
+        def slow_try(self_, cell_str, on_claim=None):
+            if cell_str == c1 and not asm_started.is_set():
+                asm_started.set()
+                # If assembly ran on the dispatch thread, k2 could never run to set this event.
+                second_cell_ran.wait(timeout=10.0)
+            return real_try(self_, cell_str, on_claim=on_claim)
+
+        class TwoCellPlan(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                if (case, t, delta, L) == k2:
+                    second_cell_ran.set()
+                return super().__call__(case, t, delta, L, spec, eff, trace_k)
+
+        t, clock = FakeTable(), Clock()
+        with mock.patch.object(DynamoPieceQueue, 'try_assemble', slow_try):
+            res = run_bounded(t, clock, TwoCellPlan(), self.tmp, s3q=FakeS3Q(), workers=1,
+                              pending=[k1, k2], results_name='bg_asm.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertTrue(asm_started.is_set(), 'expected try_assemble to start for k1')
+        self.assertTrue(second_cell_ran.is_set(),
+                        'k2 should have been claimed and run while k1 assembly was blocked')
+        got = {(r['case'], r['t'], r['delta'], r['L']) for r in rows(res['results'])}
+        self.assertEqual(got, {k1, k2})
+
 
 if __name__ == '__main__':
     unittest.main()
