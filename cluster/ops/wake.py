@@ -41,6 +41,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_STATUS_BASE_URL = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com'
 STATUS_STALE_SEC = 300
+NODE_FEED_FRESH_SEC = 300   # a node's own status feed older than this says nothing about what it is doing now
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'cluster'))
 sys.path.insert(0, os.path.join(REPO, 'cluster', 'orchestrator'))
@@ -113,6 +114,27 @@ def at_risk(c, job, spent=0.0):
     return min(limit, room) if limit else room
 
 
+def unmanaged_busy(c, now=None):
+    """Cores of CPU a node uses outside its own service (a program somebody started by hand), or None when the
+    node's own status feed is missing, older than NODE_FEED_FRESH_SEC, or does not say `busy`.
+    This is the dashboard's "unmanaged activity" (muse-resume/pipeline/unmanaged_activity.py); the job list's
+    report cannot show it, because the program is not a job."""
+    feed = c.get('feed')
+    if not isinstance(feed, dict):
+        return None
+    u = feed.get('unmanaged')
+    if not isinstance(u, dict) or u.get('state') != 'busy':
+        return None
+    cores = u.get('cores')
+    if not isinstance(cores, (int, float)) or isinstance(cores, bool):
+        return None
+    try:
+        age = (time.time() if now is None else now) - float(feed['updated_ts'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return float(cores) if age <= NODE_FEED_FRESH_SEC else None
+
+
 def judge(c, job, owner=None, allowed_nodes=None):
     """('start' | 'up' | 'skip', why) for one cluster. c is a dict from gather()."""
     if c['provider'] == 'local':
@@ -144,6 +166,9 @@ def judge(c, job, owner=None, allowed_nodes=None):
         pinned = bool(job['nodes'] or owner or allowed_nodes)   # the job can run nowhere else: leave it to queue
         if busy and busy != job['id'] and not pinned:
             return 'skip', f'busy with {busy}: new work would disturb it'
+        outside = unmanaged_busy(c)
+        if outside is not None and not pinned:
+            return 'skip', f'busy with unmanaged activity ({outside:.1f} cores outside its service): new work would disturb it'
         return 'up', f'already {c["state"]}'
     if c['state'] != 'stopped':
         return 'skip', f'its state is {c["state"] or "unknown"}, not stopped'

@@ -374,6 +374,31 @@ class Auto(unittest.TestCase):
         self.assertIn('busy with old-1', got['a'][1])
         self.assertEqual(got['b'][0], 'start')                     # the cheaper stopped node is woken instead
 
+    def test_a_running_node_busy_outside_its_service_is_not_offered(self):
+        now = time.time()
+        feed = {'cum_usd': 1.0, 'updated_ts': now - 30, 'unmanaged': {'state': 'busy', 'cores': 3.5}}
+        c = node('a', state='running', feed=feed)
+        got = wake.judge(c, JOB)
+        self.assertEqual(got[0], 'skip')
+        self.assertIn('unmanaged activity (3.5 cores', got[1])
+        self.assertEqual(wake.judge(dict(c, state='pending'), JOB)[0], 'skip')       # a node that is starting too
+        self.assertEqual(wake.judge(c, dict(JOB, nodes=['a']))[0], 'up')              # --node a: nowhere else to go
+        steps = {n: a for n, a, _ in wake.plan(JOB, [c, node('b', hourly=0.9)], 1)}
+        self.assertEqual(steps, {'a': 'skip', 'b': 'start'})                          # the next node is woken instead
+
+    def test_unmanaged_busy_ignores_a_feed_that_is_old_idle_unreadable_or_missing(self):
+        now = time.time()
+        busy = {'state': 'busy', 'cores': 2}
+        for feed in (None, 'junk', {'updated_ts': now - 30}, {'updated_ts': now - 30, 'unmanaged': {'state': 'none'}},
+                     {'updated_ts': now - 30, 'unmanaged': {'state': 'unknown', 'cores': None}},
+                     {'updated_ts': now - 30, 'unmanaged': {'state': 'busy'}},
+                     {'updated_ts': now - 3600, 'unmanaged': busy}, {'unmanaged': busy},
+                     {'updated_ts': 'x', 'unmanaged': busy}):
+            self.assertIsNone(wake.unmanaged_busy(node('a', feed=feed), now), feed)
+            if feed is not None:
+                self.assertEqual(verdict(node('a', state='running', feed=feed)), 'up')
+        self.assertEqual(wake.unmanaged_busy(node('a', feed={'updated_ts': now - 30, 'unmanaged': busy}), now), 2.0)
+
     def test_a_running_node_with_no_job_or_with_this_job_is_still_up(self):
         self.assertEqual(verdict(node('a', state='running', report=dict(GOOD_REPORT, job=None))), 'up')
         self.assertEqual(verdict(node('a', state='running', report=dict(GOOD_REPORT, job=JOB['id']))), 'up')
