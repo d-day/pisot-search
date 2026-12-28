@@ -38,6 +38,7 @@
 //
 // Output: one line per Q: integer coefficients L, -L e1, L e2, ... (descending)
 // Stderr: nodes by level, solutions, elapsed, prune counters.
+// With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
 // Build: gcc -O3 -march=native -o enum_q enum_q.c -lm   (needs __int128 and long double)
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,6 +63,10 @@ static long long resume_in[64], resume_out[64];
 // any other caller would take the partial output for a complete one.
 static volatile sig_atomic_t stop_asked=0;
 static void on_stop_asked(int sig){ (void)sig; stop_asked=1; }
+// Progress line (ENUM_Q_HEARTBEAT_SEC > 0). Reads the search's counters, changes nothing in it.
+static int hb_on=0;
+static double hb_sec=0.0, hb_start=0.0, hb_last=0.0;
+static long long hb_chk=0, hb_last_nodes=0;
 double binom_[64][64], pow2_[64];
 __int128 ibinom_[64][64];
 __int128 ipow4_[64], ipow2_[64];
@@ -1487,6 +1492,30 @@ static inline void emit_solution(void){
   printf("\n");
 }
 
+static double mono_now(void){
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + 1e-9*(double)ts.tv_nsec;
+}
+
+// One line, one write: elapsed seconds, nodes so far, nodes per second since the last line, and the search
+// position: the level n being walked and the first (up to 6) coefficients E_1,E_2,... of the prefix there.
+// The name `nodes=` is on purpose not `nodes_total=`, which callers read from the final line.
+static __attribute__((noinline, cold)) void heartbeat(int n, long long E){
+  double now = mono_now();
+  if(now - hb_last < hb_sec) return;
+  long long tot = 0;
+  for(int k=1;k<=t;k++) tot += nodes[k];
+  char b[320];
+  int len = snprintf(b, sizeof b, "HEARTBEAT t=%d L=%d elapsed=%.1f nodes=%lld nps=%.0f level=%d E=",
+                     t, L, now - hb_start, tot, (double)(tot - hb_last_nodes)/(now - hb_last), n);
+  for(int i=1;i<=n && i<=6;i++)
+    len += snprintf(b + len, sizeof b - (size_t)len, "%s%lld", i>1 ? "," : "", i<n ? E_[i] : E);
+  b[len++] = '\n';
+  fwrite(b, 1, (size_t)len, stderr);
+  hb_last = now; hb_last_nodes = tot;
+}
+
 void rec(int k,double *g,double *roots){
   if(timed_out) return;
   // While still `resuming`, this node is on the cursor path: the interrupted run
@@ -1659,6 +1688,7 @@ void rec(int k,double *g,double *roots){
       resume_out[n] = E;
       return;
     }
+    if(hb_on && (++hb_chk & 4095) == 0) heartbeat(n, E);
     if(n==t && par_B0 && (E&1)) continue;
     E_[n]=E;
     double c=((n%2==0)?1.0:-1.0)*((double)E/L);
@@ -2042,6 +2072,9 @@ int main(int argc,char**argv){
       if(resume_in_len > 0) resuming = 1;
     }
     t_start_run = time(NULL);
+    const char *hbe=getenv("ENUM_Q_HEARTBEAT_SEC");
+    if(hbe && hbe[0]) hb_sec = atof(hbe);
+    if(hb_sec > 0){ hb_on = 1; hb_start = hb_last = mono_now(); }
     const char *lfe=getenv("ENUM_Q_LEAF_FACTORED");
     if(lfe && lfe[0]=='0') lf_on = 0;
     const char *ae=getenv("ENUM_Q_ASTRA");

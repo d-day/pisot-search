@@ -875,6 +875,9 @@ def main():
     live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
           f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
+    hb_note = q_search.heartbeat_note()
+    if hb_note:
+        print(hb_note, flush=True)
     tasks_done = len(done)
     total_candidates = 0
     # Task order (t, L, (case, delta)): B1 first (largest ceiling/F0, highest

@@ -18,7 +18,7 @@ Otherwise fall through to exact sympy factored filter (incl. Phi_3
 integrality).  Pre-filter therefore never rejects a true survivor
 up to the stated margin, which is >> float log/exp error (~1e-12).
 """
-import hashlib, json, math, os, re, shutil, subprocess, tempfile, time
+import hashlib, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time
 from fractions import Fraction
 from math import comb, exp, gcd, log
 import mpmath as mp
@@ -567,7 +567,93 @@ def _enum_q_mode(case, delta):
         return 'A1B0'
     return f'{case}{delta}'
 
-def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2):
+# Progress lines of a running enum_q, off by default. Measurement only: they are
+# passed on to the log and never reach the stderr that is stored and parsed.
+HEARTBEAT_ENV = 'ENUM_Q_HEARTBEAT_SEC'
+HEARTBEAT_PREFIX = 'HEARTBEAT '
+
+
+def heartbeat_sec(env=None):
+    """Seconds between enum_q's progress lines; 0.0 when unset, 0 or not a positive number."""
+    try:
+        sec = float((os.environ if env is None else env).get(HEARTBEAT_ENV, '').strip() or 0)
+    except ValueError:
+        return 0.0
+    return sec if 0 < sec < float('inf') else 0.0
+
+
+def heartbeat_note(env=None):
+    """What the worker prints about them when it starts: on, or a value it ignores; '' when off."""
+    raw = (os.environ if env is None else env).get(HEARTBEAT_ENV, '').strip()
+    sec = heartbeat_sec(env)
+    if sec:
+        return f'enum_q heartbeat: a {HEARTBEAT_PREFIX.strip()} line per running piece every {sec:g}s'
+    return '' if raw in ('', '0') else f'{HEARTBEAT_ENV}={raw!r} ignored: use seconds, 0 = off'
+
+
+def _heartbeat_name(case, t, delta, L, spec=None):
+    """{'name': 'B14.1.5 piece=<piece id>'} for _run_enum_q, or {} with heartbeats off."""
+    if not heartbeat_sec():
+        return {}
+    return {'name': f'{case}{t}.{delta}.{L}' + (f' piece={_spec_tag(spec)}' if spec is not None else '')}
+
+
+def _log_heartbeat(line, name):
+    """Print a progress line, with the cell and piece it is about. Pool processes
+    share the worker's stdout (worker.log), so it is one write per line. A log
+    that cannot be written must not disturb the search."""
+    if name:
+        line = HEARTBEAT_PREFIX + name + ' ' + line[len(HEARTBEAT_PREFIX):]
+    try:
+        sys.stdout.write(line.rstrip('\n') + '\n')
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def _run_child(args, env, timeout, name=None):
+    """subprocess.run(args, capture_output=True, text=True), and with heartbeats on
+    their lines go to the log as they arrive and are left out of .stderr.
+    Raises subprocess.TimeoutExpired like subprocess.run, with the child killed."""
+    sec = heartbeat_sec(env)
+    if not sec:
+        # A value only C's atof would accept ('60s') must not switch them on unread.
+        env.pop(HEARTBEAT_ENV, None)
+        return subprocess.run(args, env=env, capture_output=True, text=True, timeout=timeout)
+    env[HEARTBEAT_ENV] = f'{sec:g}'
+    kept, failed = [], []
+
+    def read_stderr(pipe):
+        try:
+            with pipe:
+                for line in pipe:
+                    if line.startswith(HEARTBEAT_PREFIX):
+                        _log_heartbeat(line, name)
+                    else:
+                        kept.append(line)
+        except Exception as e:
+            failed.append(e)
+
+    with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True) as proc:
+        # The thread owns stderr from here; communicate() then handles stdout and the timeout.
+        reader = threading.Thread(target=read_stderr, args=(proc.stderr,), daemon=True)
+        proc.stderr = None
+        try:
+            reader.start()
+            out, _ = proc.communicate(timeout=timeout)
+        except BaseException:
+            proc.kill()
+            raise
+    reader.join()
+    if failed:
+        # Never go on with part of stderr: a lost RESUME_CURSOR would make a
+        # stopped piece look finished.
+        raise failed[0]
+    return subprocess.CompletedProcess(args, proc.returncode, out, ''.join(kept))
+
+
+def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2, name=None):
     """Q lines for (t,L,ceiling); A1 and B0 share identical enumeration.
     Returns (lines, stderr, from_cache)."""
     qp = _qcache_path(t, L, ceil, mode=mode or 'RAW', trace_k=trace_k)
@@ -582,9 +668,8 @@ def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2):
         env['ENUM_Q_MODE'] = mode
     env['ENUM_Q_TRACE'] = str(trace_k)
     try:
-        proc = subprocess.run([ENUM_Q, str(t), str(L), str(ceil.numerator),
-                               str(ceil.denominator)],
-                              env=env, capture_output=True, text=True, timeout=timeout)
+        proc = _run_child([ENUM_Q, str(t), str(L), str(ceil.numerator),
+                           str(ceil.denominator)], env, timeout, name)
     except subprocess.TimeoutExpired as e:
         raise EnumTimeout(t, L, ceil, timeout) from e
     if proc.returncode != 0:
@@ -608,7 +693,8 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
     t0 = time.time()
     mode = mode_override if mode_override is not None else _enum_q_mode(case, delta)
     lines, stderr, from_cache = _get_Q_lines(
-        t, L, ceil, timeout, checkpoint, mode=mode, trace_k=trace_k)
+        t, L, ceil, timeout, checkpoint, mode=mode, trace_k=trace_k,
+        **_heartbeat_name(case, t, delta, L))
     survivors = []
     stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
     start = 0
@@ -876,7 +962,7 @@ def spec_prefix_fields(spec, levels=3):
     except Exception:
         return {}
 
-def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
+def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2, name=None):
     args = [ENUM_Q, str(t), str(L), str(ceil.numerator),
             str(ceil.denominator)]
     ranges = _spec_ranges(spec) if spec is not None else None
@@ -893,8 +979,7 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
     if resume:
         env['ENUM_Q_RESUME'] = ','.join(str(x) for x in resume)
     try:
-        proc = subprocess.run(args, env=env, capture_output=True, text=True,
-                              timeout=timeout)
+        proc = _run_child(args, env, timeout, name)
     except subprocess.TimeoutExpired as e:
         raise EnumTimeout(t, L, ceil, timeout, spec) from e
     if proc.returncode != 0:
@@ -1122,7 +1207,8 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     t0 = time.time()
     try:
         lines, stderr, nodes, _rc = _run_enum_q(
-            t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
+            t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k,
+            **_heartbeat_name(case, t, delta, L, spec))
     except (EnumTimeout, EnumError):
         state['timeouts'] += 1
         state['elapsed'] += time.time() - t0
@@ -1183,7 +1269,8 @@ def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
     else:
         try:
             lines, stderr, nodes, resume_cursor = _run_enum_q(
-                t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
+                t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k,
+                **_heartbeat_name(case, t, delta, L, spec))
         except EnumTimeout:
             return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0,
                     'phases': {'enum_sec': time.perf_counter() - c0,
