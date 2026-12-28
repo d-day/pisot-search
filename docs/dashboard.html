@@ -58,6 +58,16 @@
   .fable-fuel i b { display:block; height:100%; background:var(--green); }
   .fable-fuel.paced { color:var(--amber); border-color:var(--amber); } .fable-fuel.paced i b { background:var(--amber); }
   .fable-fuel.stopped, .fable-fuel.stale { color:var(--red); border-color:var(--red); } .fable-fuel.stopped i b { background:var(--red); }
+  .ddb-cap { display:inline-flex; align-items:center; gap:5px; font:600 0.72rem ui-monospace,Menlo,Consolas,monospace; padding:2px 9px; border:1px solid #38bdf8; border-radius:999px; color:#7dd3fc; background:rgba(14,116,144,.16); white-space:nowrap; transition:box-shadow .18s ease, border-color .18s ease; }
+  .ddb-cap svg.ddb-ico { width:12px; height:12px; flex:none; stroke:currentColor; fill:none; stroke-width:1.7; }
+  .ddb-cap.ddb-mid { color:#fcd34d; border-color:#f59e0b; background:rgba(180,83,9,.18); }
+  .ddb-cap.ddb-max { color:#fed7aa; border-color:#f97316; background:rgba(153,27,27,.36); box-shadow:0 0 10px rgba(249,115,22,.55), inset 0 0 6px rgba(220,38,38,.35); }
+  .ddb-cap.throttled { cursor:pointer; border-color:#ef4444; box-shadow:0 0 0 1px rgba(239,68,68,.55), 0 0 10px rgba(245,158,11,.55); }
+  .ddb-cap.throttled:hover { box-shadow:0 0 0 1px #f87171, 0 0 14px rgba(239,68,68,.75); }
+  .ddb-cap.throttled:focus-visible { outline:2px solid #f87171; outline-offset:2px; }
+  .ddb-cap .ddb-alert { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; border-radius:999px; background:#ef4444; color:#fff; font:800 0.65rem/1 ui-sans-serif,system-ui,sans-serif; flex:none; }
+  .ddb-cap .ddb-up { color:#fca5a5; font-weight:800; line-height:1; flex:none; }
+  .ddb-cap .ddb-flame { line-height:1; flex:none; }
   .fable-dossier { margin-top:10px; border:1px solid #3b2f63; border-left:3px solid #8b5cf6; border-radius:10px; padding:12px 16px; background:linear-gradient(180deg,#171233 0%,#121a2f 100%); }
   .fable-dossier .fd-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
   .fable-dossier .fd-tag { color:#c4b5fd; font-weight:700; font-size:0.92rem; font-family:ui-sans-serif,system-ui,sans-serif; }
@@ -404,7 +414,9 @@
   .heat-head{align-items:flex-start;flex-wrap:nowrap}
   .heat-titles{min-width:0}
   .heat-head > a.heat-hint{flex:none;font-family:inherit;font-size:12px;color:#8d9cbd;text-decoration:none;white-space:nowrap;background:#16223d;border:1px solid #2a3a66;border-radius:999px;padding:4px 12px}
-  .heat-head > .fable-fuel{margin-left:auto;align-self:center;flex:none}
+  .heat-head > .ddb-cap{margin-left:auto;align-self:center;flex:none}
+  .heat-head > .fable-fuel{align-self:center;flex:none}
+  .heat-head > .ddb-cap.hidden + .fable-fuel{margin-left:auto}
   .heat-head > a.heat-hint:hover{color:#e7edf9;border-color:#38bdf8}
   .heat-head > a.heat-hint:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .heat-legend{border-top:1px solid #1f2b4d;padding-top:9px;margin-bottom:10px;row-gap:6px}
@@ -528,6 +540,7 @@
       <div class="heat-titles">
         <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Coverage heatmap — where the proof stands</h2>
       </div>
+      <span id="ddbCap" class="ddb-cap hidden" role="status"></span>
       <span id="fableFuel" class="fable-fuel hidden" role="status"></span>
       <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
@@ -1400,6 +1413,108 @@ function renderFable() {
   const box = $('fableDossier');
   if (box) { const h = t ? fableDossierHtml(fableDossiers, +t, +L) : ''; patchHtml(box, h); box.classList.toggle('hidden', !h); }
 }
+const DDB_DB_SVG = '<svg class="ddb-ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2.2"/><path d="M2.5 3.5v9c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-9"/><path d="M2.5 8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/></svg>';
+let lastDdbState = null;
+function pickDdbFeed(feeds) {
+  let best = null, bestMs = -1;
+  for (const d of (feeds || [])) {
+    if (!d || typeof d.ddb !== 'object' || d.ddb === null || Array.isArray(d.ddb)) continue;
+    const ms = feedMs(d);
+    if (!best || ms >= bestMs) { best = d.ddb; bestMs = ms; }
+  }
+  return best;
+}
+function ddbCapState(feeds) {
+  const raw = pickDdbFeed(feeds);
+  if (!raw) return null;
+  const cap = Number.isFinite(raw.actual) && raw.actual > 0 ? Math.round(raw.actual) : 25;
+  const maxCap = Number.isFinite(raw.max) && raw.max > 0 ? Math.round(raw.max) : 200;
+  const wanted = Number.isFinite(raw.wanted_s) && raw.wanted_s >= 0 ? raw.wanted_s : 0;
+  const paced = Number.isFinite(raw.paced_s) && raw.paced_s >= 0 ? raw.paced_s : 0;
+  const retried = Number.isFinite(raw.sdk_retried) && raw.sdk_retried >= 0 ? Math.round(raw.sdk_retried) : 0;
+  const demand = Math.round(wanted);
+  const tier = cap >= maxCap || cap >= 200 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
+  const throttled = cap < maxCap && (wanted > cap || paced > 0 || retried > 0);
+  const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : 200) : null;
+  const text = `${demand} of ${cap}`;
+  const parts = [`DynamoDB capacity: ${text} (symmetric RCU/WCU, max ${maxCap})`];
+  if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
+  if (retried > 0) parts.push(`sdk_retried ${retried}`);
+  if (throttled && nextTarget && nextTarget > cap) parts.push(`click to step up ${cap} → ${nextTarget}`);
+  return {
+    cap, maxCap, demand, wanted, paced, retried, tier, throttled, nextTarget, text,
+    cls: 'ddb-cap ' + tier + (throttled ? ' throttled' : ''),
+    title: parts.join(' · '),
+  };
+}
+function ddbEscalateUrl() {
+  if (!relayUrl) return null;
+  try {
+    const u = new URL(relayUrl);
+    u.protocol = u.protocol === 'wss:' ? 'https:' : 'http:';
+    u.pathname = u.pathname.replace(/\/ws$/, '/ddb/escalate');
+    u.search = '';
+    return u.toString();
+  } catch (e) { return null; }
+}
+async function requestDdbEscalate(st) {
+  if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 200) return;
+  const url = ddbEscalateUrl();
+  if (!url) { if (typeof alert === 'function') alert('Relay URL not connected; cannot escalate DynamoDB cap.'); return; }
+  if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;
+  let token = '';
+  try { token = sessionStorage.getItem('pisot_ddb_token') || ''; } catch (e) {}
+  if (!token && typeof prompt === 'function') {
+    token = (prompt('Relay escalation token (kept in this tab only):') || '').trim();
+    if (!token) return;
+    try { sessionStorage.setItem('pisot_ddb_token', token); } catch (e) {}
+  }
+  const pill = $('ddbCap');
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ current: st.cap, target: st.nextTarget }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (pill) pill.title = res.ok ? `Escalation requested: ${st.cap} → ${st.nextTarget}` : `Escalation refused: ${data.error || res.status}`;
+  } catch (e) {
+    if (pill) pill.title = `Escalation failed: ${e && e.message ? e.message : e}`;
+  }
+}
+function renderDdbCap(feeds) {
+  const el = $('ddbCap');
+  if (!el) return;
+  const st = ddbCapState(feeds);
+  lastDdbState = st;
+  el.classList.toggle('hidden', !st);
+  if (!st) return;
+  el.className = st.cls;
+  el.title = st.title;
+  const flame = st.tier === 'ddb-max' ? '<span class="ddb-flame" aria-hidden="true">🔥</span>' : '';
+  const alert = st.throttled ? '<span class="ddb-alert" aria-hidden="true">!</span><span class="ddb-up" aria-hidden="true">↑</span>' : '';
+  patchHtml(el, `${DDB_DB_SVG}<span>${orchEsc(st.text)}</span>${flame}${alert}`);
+  if (st.throttled) {
+    el.setAttribute('role', 'button');
+    el.setAttribute('tabindex', '0');
+    el.setAttribute('aria-label', `${st.text}, throttled. Step up to ${st.nextTarget}`);
+  } else {
+    el.setAttribute('role', 'status');
+    if (el.removeAttribute) el.removeAttribute('tabindex');
+    el.setAttribute('aria-label', st.text);
+  }
+}
+(function wireDdbCap() {
+  const el = $('ddbCap');
+  if (!el || !el.addEventListener) return;
+  el.addEventListener('click', () => { if (lastDdbState && lastDdbState.throttled) requestDdbEscalate(lastDdbState); });
+  el.addEventListener('keydown', e => {
+    if (lastDdbState && lastDdbState.throttled && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      requestDdbEscalate(lastDdbState);
+    }
+  });
+})();
 const SVC_LABEL = { Ora: 'ORA-SMALL', Orb: 'ORA-BIG' };
 function renderServiceCard(prefix, d) {
   const card = $('card' + prefix);
@@ -2030,6 +2145,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
   patchHtml($('localNodesRow'), nodePill('local', 'PC', local, FEED_NODE_NAME.LOCAL));
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
+  renderDdbCap([...svcs, ...allNodes.map(n => n.d)].filter(Boolean));
   beatHeartbeat([...svcs, orch].filter(Boolean));
   const totNps = liveSvcs.reduce((s, d) => s + (d.current_nps || 0), 0);
   const totActNodes = liveSvcs.reduce((s, d) => s + (d.active_nodes || 0), 0);
