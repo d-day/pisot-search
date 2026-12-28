@@ -126,6 +126,7 @@ class TestsReadingDocs(unittest.TestCase):
             self.skipTest('git is not available')
         sources = [f for f in files if os.path.basename(f).startswith('test_') and f.endswith(('.py', '.sh'))]
         sources += [f for f in files if f.startswith('checks/check_') and f.endswith('.py')]
+        sources = [f for f in sources if f != 'checks/test_classify_paths.py']   # its sample paths are not reads
         text = {}
         for f in sources:
             with open(os.path.join(REPO, f), encoding='utf-8', errors='ignore') as fh:
