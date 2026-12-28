@@ -297,9 +297,9 @@ The last ones are open, so results of fast runs still count for nothing.
    ASTRA confirmed those two at `bdb6beda` and approved with changes.\
    The one it requires before a switch is the step about local progress under "First use on proof work".\
    Those changes are made in this document only, and ASTRA has not read them yet.
-4. **Open:** the project owner approves under `PROOF-PATH`.
-5. **Open each time the walk is switched:** the steps under "First use on proof work".
-6. **Open for each new size:** the gate under "First cells at a new size".
+4. **Done (2026-12-28):** the project owner approved `PISOT_ASTRA_WALK=fast` under `PROOF-PATH`; `cluster/node/run.sh` now defaults proof mode to `PISOT_ASTRA_WALK=fast` (rollback: `PISOT_ASTRA_WALK=python` in `node.env`).
+5. **Open each time the walk is switched:** the steps under "First use on proof work" (drain, update, clean local progress before starting `fast` on any node with prior `python` checkpoints).
+6. **Open for each new size:** the gate under "First cells at a new size" (`t = 14` reference comparison before fast `t = 14` rows count).
 
 ### One walk per queue
 

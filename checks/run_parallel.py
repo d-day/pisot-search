@@ -4,6 +4,8 @@
     python3 checks/run_parallel.py -j 4 --stdin < commands.txt
     python3 checks/run_parallel.py -j 4 --discover-dir analysis --shard 1/2 ...
     python3 checks/run_parallel.py -j 4 --shard-unittest cluster.node.test_jobs:4
+    python3 checks/run_parallel.py -j 2 --discover-dir analysis --shard 1/6 --weights checks/shard_weights.json
+    python3 checks/run_parallel.py --update-weights checks/shard_weights.json LOG [LOG ...]
 
 With -j 1 (the default), commands run one by one with live output. With -j N (N > 1),
 up to N commands run concurrently; each command's output is printed whole as it ends so
@@ -12,8 +14,11 @@ logs never interleave. Exits 1 if any command fails.
 import argparse
 import concurrent.futures
 import glob
+import json
 import os
+import re
 import shlex
+import statistics
 import subprocess
 import sys
 import threading
@@ -53,6 +58,70 @@ def _parse_shard(text):
     if not (1 <= k <= n):
         raise ValueError(f'invalid shard {text!r}')
     return k, n
+
+
+def _slash(label):
+    return label.replace('\\', '/')
+
+
+def load_weights(path):
+    """Seconds per command label, from a flat JSON file; None if no file was given."""
+    if not path:
+        return None
+    with open(path, encoding='utf-8') as f:
+        return {_slash(k): float(v) for k, v in json.load(f).items()}
+
+
+def weighted_shard(cmds, k, n, weights, default=5.0):
+    """The commands of 1-indexed shard `k` of `n`, balanced by expected seconds.
+
+    Longest first, each command goes to the shard with the least load so far (ties: lower
+    shard number). It depends only on the labels and the weights, so every shard computes the
+    same split on its own and each command lands in exactly one shard. A label with no weight
+    counts `default` seconds. The shard's own commands come back heaviest first.
+    """
+    def weight(cmd):
+        return weights.get(_slash(cmd[0]), default)
+
+    order = sorted(range(len(cmds)), key=lambda i: (-weight(cmds[i]), _slash(cmds[i][0])))
+    load = [0.0] * n
+    mine = []
+    for i in order:
+        shard = min(range(n), key=lambda j: (load[j], j))
+        load[shard] += weight(cmds[i])
+        if shard == k - 1:
+            mine.append(cmds[i])
+    return mine
+
+
+# A file (`analysis/test_x.py`) or one piece of a split module (`analysis.test_x [2/3]`).
+_TIMED_LINE = re.compile(r'== (\S+/\S+\.py|[\w.]+ \[\d+/\d+\]) \[OK, ([0-9.]+)s\]')
+
+
+def weights_from_logs(texts):
+    """Median seconds per file label over CI logs (lines like `== analysis/test_x.py [OK, 3.2s]`)."""
+    seen = {}
+    for text in texts:
+        for label, sec in _TIMED_LINE.findall(text):
+            seen.setdefault(_slash(label), []).append(float(sec))
+    return {label: round(statistics.median(v), 1) for label, v in sorted(seen.items())}
+
+
+def update_weights(out_path, log_paths):
+    texts = []
+    for path in log_paths:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            texts.append(f.read())
+    weights = weights_from_logs(texts)
+    if not weights:
+        print(f'[parallel] no timed suites found in {len(log_paths)} log(s); {out_path} not changed',
+              file=sys.stderr)
+        return 1
+    with open(out_path, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(weights, f, indent=1)
+        f.write('\n')
+    print(f'[parallel] wrote {len(weights)} weights to {out_path} from {len(log_paths)} log(s)')
+    return 0
 
 
 def build_commands(args):
@@ -112,7 +181,11 @@ def build_commands(args):
         cmds.sort(key=_key)
     if args.shard:
         k, n = _parse_shard(args.shard)
-        cmds = [c for i, c in enumerate(cmds) if i % n == k - 1]
+        weights = load_weights(getattr(args, 'weights', None))
+        if weights is None:
+            cmds = [c for i, c in enumerate(cmds) if i % n == k - 1]
+        else:
+            cmds = weighted_shard(cmds, k, n, weights, getattr(args, 'default_weight', 5.0))
     return cmds
 
 
@@ -196,16 +269,29 @@ def main(argv=None):
     ap.add_argument('--script-dir', help='directory for --scripts (default: --discover-dir)')
     ap.add_argument('--scripts', nargs='*', default=[], help='script test stems (without test_/.py)')
     ap.add_argument('--priority', nargs='*', default=[], help='slowest test filenames to schedule first')
-    ap.add_argument('--shard', help='run only 1-indexed K/N slice of commands (round-robin)')
+    ap.add_argument('--shard', help='run only 1-indexed K/N slice of commands (round-robin, or balanced '
+                                    'by --weights)')
+    ap.add_argument('--weights', help='JSON file of expected seconds per command label; makes --shard '
+                                      'balance by time instead of by position')
+    ap.add_argument('--default-weight', type=float, default=5.0,
+                    help='expected seconds for a command that --weights does not list (new test files)')
+    ap.add_argument('--update-weights', nargs='+', metavar=('OUT', 'LOG'),
+                    help='write OUT from the timings in CI log files LOG... (median per suite), then exit')
     ap.add_argument('--shard-unittest', nargs='*', default=[], help='MODULE:N unittest shards to run')
     ap.add_argument('--run-unittest-shard', nargs=3, metavar=('MODULE', 'K', 'N'),
                     help='internal: execute shard K of N for unittest MODULE')
     ap.add_argument('--stdin', action='store_true', help='read commands (one per line) from stdin')
+    ap.add_argument('--list', action='store_true', help='print the commands this would run, with their '
+                                                        'expected seconds if --weights is given, and exit')
     ap.add_argument('--warn-sec', type=float, default=60.0,
                     help='warn when a passing suite takes longer than this many seconds (0 disables)')
     ap.add_argument('--fail-sec', type=float, default=100.0,
                     help='fail when a passing suite takes longer than this many seconds (0 disables)')
     args = ap.parse_args(argv)
+    if args.update_weights:
+        if len(args.update_weights) < 2:
+            ap.error('--update-weights needs OUT and at least one LOG')
+        return update_weights(args.update_weights[0], args.update_weights[1:])
     if args.run_unittest_shard:
         mod, k, n = args.run_unittest_shard
         return run_unittest_shard(mod, int(k), int(n))
@@ -213,6 +299,11 @@ def main(argv=None):
     if not cmds:
         print('[parallel] no commands to run', file=sys.stderr)
         return 1
+    if args.list:
+        weights = load_weights(args.weights) or {}
+        for label, _ in cmds:
+            print(f'{weights.get(_slash(label), args.default_weight):6.1f}  {label}')
+        return 0
     rc, _ = run_all(cmds, jobs=args.jobs, warn_sec=args.warn_sec, fail_sec=args.fail_sec)
     return rc
 

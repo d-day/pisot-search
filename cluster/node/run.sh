@@ -256,6 +256,12 @@ if [ "$MODE" = proof ] && [ "${PISOT_FLOWLINE_ENABLED:-0}" = 1 ]; then
   fi
   log "proof flowline enabled: share_long_sec=${PISOT_SHARE_LONG_SEC:-override} fanout=${PISOT_SHARE_FANOUT:-override} low_water=${PISOT_SHARE_LOW_WATER:-override} decouple_check=${PISOT_DECOUPLE_CHECK:-override} init_e2_geo=${PISOT_INIT_E2_GEO:-override} pq=${PISOT_PIECE_QUEUE:-off} pq_share_sec=${PISOT_PIECE_QUEUE_SHARE_SEC:-n/a} pq_fanout=${PISOT_PIECE_QUEUE_FANOUT:-n/a} pq_split_depth=${PISOT_PIECE_QUEUE_SPLIT_DEPTH:-n/a} pq_burst_sec=${PISOT_PIECE_QUEUE_BURST_SEC:-n/a} io_workers=${PISOT_PIECE_QUEUE_IO_WORKERS:-n/a}"
 fi
+# Proof-mode fast Astra walk default (approved 2026-12-28, docs/ASTRA_WALK_FAST.md).
+# Test runs unset PISOT_ASTRA_WALK above; roll back on a proof node with PISOT_ASTRA_WALK=python.
+if [ "$MODE" = proof ]; then
+  [ -z "${PISOT_ASTRA_WALK:-}" ] && export PISOT_ASTRA_WALK=fast
+  log "proof astra walk: $PISOT_ASTRA_WALK"
+fi
 # A test run can switch sharing of long pieces on or off for itself (0 = off, up to 600 s); it replaces the
 # node's own PISOT_SHARE_LONG_SEC. Proof work never reads it. worker.py prints "sharing pieces older than ..."
 # and writes a pieces_shared event for every request, so a run shows whether it did anything.
