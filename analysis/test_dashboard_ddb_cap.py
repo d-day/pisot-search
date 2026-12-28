@@ -105,18 +105,21 @@ def test_three_visual_tiers_and_of_wording():
 def test_throttling_triggers_on_demand_paced_or_retried():
     pages = tr.render(
         {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 40, 'paced_s': 0, 'sdk_retried': 0})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 80, 'paced_s': 1.2, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 80, 'paced_s': 2.0, 'sdk_retried': 0})},
         {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 80, 'paced_s': 0, 'sdk_retried': 1})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 14, 'paced_s': 0.5, 'sdk_retried': 0})},
     )
     if pages is None:
         return
-    by_demand, by_paced, by_retry = (p['ddbCap'] for p in pages)
+    by_demand, by_paced, by_retry, mild = (p['ddbCap'] for p in pages)
     for pill, expected in ((by_demand, '25 → 100'), (by_paced, '100 → 200'), (by_retry, '100 → 200')):
         assert 'throttled' in pill['cls'], pill
         assert 'ddb-alert' in pill['html'] and 'ddb-up' in pill['html'], pill
         assert pill['role'] == 'button', pill
         assert expected in pill['title'], pill
-    print('[ok] ddb pill: throttled alert + step-up action for demand, paced_s, and sdk_retried')
+    assert 'throttled' not in mild['cls'] and 'ddb-free' in mild['cls'], mild
+    assert mild['role'] == 'status', mild
+    print('[ok] ddb pill: throttled alert + step-up action for demand, paced_s>=2, and sdk_retried (ignores mild pacing)')
 
 
 def test_pulse_updates_ddb_pill():
