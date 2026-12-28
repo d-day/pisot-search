@@ -69,16 +69,27 @@ def test_visible_idle_without_ddb_and_defaults_safely():
     pages = tr.render(
         {'now': NOW, 'gcp': _feed()},
         {'now': NOW, 'gcp': _feed(ddb={})},
+        {'now': NOW, 'gcp': _feed(), 'ddbStatus': {'actual': 400, 'max': 500, 'reason': 'active', 'ts': TS - 30}},
+        {'now': NOW, 'gcp': _feed(), 'ddbStatus': {'actual': 25, 'max': 500, 'reason': 'already_base', 'ts': TS - 30}},
     )
     if pages is None:
         return
-    absent, empty = pages[0]['ddbCap'], pages[1]['ddbCap']
-    for pill in (absent, empty):
-        assert not pill['hidden'], pill
-        assert '0 of 25' in pill['html'] and '/' not in pill['html'].split('</span>')[0].split('<span>')[-1], pill
-        assert 'ddb-free' in pill['cls'] and 'throttled' not in pill['cls'], pill
-        assert pill['role'] == 'status', pill
-    print('[ok] ddb pill: always visible, defaults safely to 0 of 25 calm blue when idle')
+    absent, empty, idle_high, idle_base = (p['ddbCap'] for p in pages)
+    assert not absent['hidden'], absent
+    assert '— of ?' in absent['html'] and 'unknown' in absent['title'], absent
+    assert 'ddb-free' in absent['cls'] and 'throttled' not in absent['cls'], absent
+    assert absent['role'] == 'status', absent
+
+    assert not empty['hidden'], empty
+    assert '0 of 25' in empty['html'] and '/' not in empty['html'].split('</span>')[0].split('<span>')[-1], empty
+    assert 'ddb-free' in empty['cls'] and 'throttled' not in empty['cls'], empty
+
+    assert '0 of 400' in idle_high['html'] and 'ddb-max' in idle_high['cls'] and 'ddb-flame' in idle_high['html'], idle_high
+    assert 'active' in idle_high['title'], idle_high
+
+    assert '0 of 25' in idle_base['html'] and 'ddb-free' in idle_base['cls'], idle_base
+    assert 'already_base' in idle_base['title'], idle_base
+    print('[ok] ddb pill: honest — of ? when unknown, real status_ddb.json cap when idle')
 
 
 def test_three_visual_tiers_and_of_wording():

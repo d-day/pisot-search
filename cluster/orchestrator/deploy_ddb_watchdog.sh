@@ -9,6 +9,9 @@ FN_NAME="pisot-ddb-idle-watchdog"
 RULE_NAME="pisot-ddb-idle-watchdog-10m"
 REGION="${PISOT_PIECES_REGION:-us-east-1}"
 TABLE_NAME="${PISOT_PIECES_TABLE:-pisot-pieces}"
+STATUS_BUCKET="${PISOT_STATUS_S3_BUCKET:-}"
+STATUS_KEY="${PISOT_STATUS_S3_KEY:-status_ddb.json}"
+STATUS_REGION="${PISOT_STATUS_S3_REGION:-us-east-2}"
 
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
@@ -72,9 +75,25 @@ cat > "$TMPDIR/logs-policy.json" <<JSON
 }
 JSON
 aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name "pisot-ddb-watchdog-logs" --policy-document "file://$TMPDIR/logs-policy.json"
+
+if [ -n "$STATUS_BUCKET" ]; then
+  cat > "$TMPDIR/status-policy.json" <<JSON
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${STATUS_BUCKET}/${STATUS_KEY}"
+    }
+  ]
+}
+JSON
+  aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name "pisot-ddb-watchdog-status" --policy-document "file://$TMPDIR/status-policy.json"
+fi
 ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}"
 
-ENV_JSON="$(python3 -c "import json; print(json.dumps({'Variables':{'PISOT_DDB_TABLE':'$TABLE_NAME','PISOT_DDB_REGION':'$REGION','BASE_UNITS':'25','IDLE_MINUTES':'20','ACTIVE_SUM_THRESHOLD':'5.0'}}))")"
+ENV_JSON="$(python3 -c "import json; print(json.dumps({'Variables':{'PISOT_DDB_TABLE':'$TABLE_NAME','PISOT_DDB_REGION':'$REGION','BASE_UNITS':'25','IDLE_MINUTES':'20','ACTIVE_SUM_THRESHOLD':'5.0','STATUS_S3_BUCKET':'$STATUS_BUCKET','STATUS_S3_KEY':'$STATUS_KEY','STATUS_S3_REGION':'$STATUS_REGION','HARD_MAX_UNITS':'500'}}))")"
 if ! aws lambda get-function --function-name "$FN_NAME" --region "$REGION" >/dev/null 2>&1; then
   for _ in 1 2 3 4 5 6; do
     if aws lambda create-function \
