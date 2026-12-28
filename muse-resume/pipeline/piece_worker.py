@@ -175,6 +175,8 @@ def _cell_identity(key, caps, trace_k, split_depth):
                            separators=(',', ':')),
         mode=mode, trace_k=trace_k, split_depth=split_depth,
         research=research, caps=caps,
+        init_e2_geo=bool(q_search.init_e2_geo_enabled()),
+        split_bias_pct=int(q_search.split_bias_pct()),
     )
 
 

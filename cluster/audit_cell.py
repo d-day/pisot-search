@@ -71,7 +71,7 @@ or the audit itself could not run (a missing --results file, a bad --cell,
 an unexpected error): it then prints "could not check: <reason>", never a
 traceback. Read the report.
 """
-import argparse, collections, hashlib, json, os, re, sys, tempfile
+import argparse, collections, contextlib, hashlib, json, os, re, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPELINE = os.path.join(os.path.dirname(HERE), 'muse-resume', 'pipeline')
@@ -156,11 +156,29 @@ def canon(obj):
     return json.dumps(obj, sort_keys=True)
 
 
-def first_queue(key, trace_k):
+@contextlib.contextmanager
+def _with_init_e2_geo(init_e2_geo):
+    """Temporarily apply an explicit init_e2_geo flag to PISOT_INIT_E2_GEO.
+    When None (legacy record without the key), leave the caller's env alone."""
+    if init_e2_geo is None:
+        yield
+        return
+    old = os.environ.get('PISOT_INIT_E2_GEO')
+    os.environ['PISOT_INIT_E2_GEO'] = '1' if init_e2_geo else '0'
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop('PISOT_INIT_E2_GEO', None)
+        else:
+            os.environ['PISOT_INIT_E2_GEO'] = old
+
+
+def first_queue(key, trace_k, init_e2_geo=None):
     """The queue load_or_init_split makes for a fresh cell, built in a scratch
     folder so no checkpoint is read or written."""
     old = q_search.CKPT_DIR
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory() as d, _with_init_e2_geo(init_e2_geo):
         q_search.CKPT_DIR = d
         try:
             return q_search.load_or_init_split(*key, trace_k=trace_k)['queue']
@@ -168,7 +186,7 @@ def first_queue(key, trace_k):
             q_search.CKPT_DIR = old
 
 
-def expected_children(rec, key, trace_k):
+def expected_children(rec, key, trace_k, split_bias_pct=None):
     """What the local path queues for this record, or a string saying why
     it cannot be recomputed."""
     case, t, delta, L = key
@@ -180,7 +198,8 @@ def expected_children(rec, key, trace_k):
         return q_search._continue_specs(spec, rec['cursor'], t, L, ceil, depth=depth)
     if q_search._spec_resume(spec):
         return 'a resumed piece is never split (a timeout puts it back as it is)'
-    kids = q_search._split_spec(q_search._spec_ranges(spec), t, L, ceil, depth=depth)
+    kids = q_search._split_spec(q_search._spec_ranges(spec), t, L, ceil, depth=depth,
+                                bias_pct=split_bias_pct)
     return 'its spec cannot be split' if kids is None else kids
 
 
@@ -233,6 +252,35 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
                  'was checked.')
         return rep
     if roots_rec is None:
+        if (case, delta) == ('B', 0) and isinstance(row, dict) and row.get('qcache_hit'):
+            twin_cell = cell_label(('A', t, 1, L))
+            try:
+                twin_roots = store.get_roots(twin_cell)
+            except (S3Transient, ValueError) as e:
+                rep.fail(f'B0 cell finished from the A1 qcache, but twin {twin_cell} '
+                         f'roots.json could not be read ({e}).')
+                return rep
+            if twin_roots is None:
+                rep.fail(f'B0 cell claims qcache_hit=True, but twin {twin_cell} has no '
+                         'roots.json in the store.')
+                return rep
+            twin_ident = twin_roots.get('identity') or {}
+            if twin_ident.get('enum_q_version') != q_search.ENUM_Q_VERSION:
+                rep.fail(f'twin {twin_cell} used enum_q version '
+                         f'{twin_ident.get("enum_q_version")}, this checkout has '
+                         f'{q_search.ENUM_Q_VERSION}.')
+                return rep
+            rep.ok(f'B0 cell finished from twin {twin_cell} qcache (no piece records expected).')
+            if local_q is not None:
+                if row.get('Q_count') != len(local_q):
+                    rep.fail(f'local Q_count is {row.get("Q_count")}, but {local_source} has '
+                             f'{len(local_q)} lines.')
+                else:
+                    rep.ok(f'Q_count matches {local_source} ({len(local_q)}).')
+            else:
+                rep.skip(f'B0 qcache lines from {twin_cell} were not re-filtered here '
+                         '(give --local-q to compare Q_count).')
+            return rep
         rep.fail('roots.json is missing: the mirror never wrote this cell (a cell finished '
                  'from the A1 qcache, or resumed before the mirror saw it, is skipped); '
                  'nothing else was checked.')
@@ -240,6 +288,16 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
     ident = roots_rec.get('identity') or {}
     if trace_k is None:
         trace_k = ident.get('trace_k', 2)
+    init_e2_geo = ident.get('init_e2_geo')
+    if init_e2_geo is not None and not isinstance(init_e2_geo, bool):
+        rep.fail(f'identity init_e2_geo {init_e2_geo!r} is not a bool.')
+        init_e2_geo = None
+    split_bias_pct = ident.get('split_bias_pct')
+    if split_bias_pct is not None and (
+            not isinstance(split_bias_pct, int) or isinstance(split_bias_pct, bool)
+            or not 10 <= split_bias_pct <= 90):
+        rep.fail(f'identity split_bias_pct {split_bias_pct!r} is not an int in 10..90.')
+        split_bias_pct = None
 
     # 1. Identity and roots.
     if ident.get('enum_q_version') != q_search.ENUM_Q_VERSION:
@@ -250,7 +308,7 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
                  f'{q_search._enum_q_mode(case, delta)!r}.')
     if roots_rec.get('cell') != cell:
         rep.fail(f'roots.json names cell {roots_rec.get("cell")!r}, not {cell}.')
-    want = first_queue(key, trace_k)
+    want = first_queue(key, trace_k, init_e2_geo=init_e2_geo)
     got = [r.get('spec') for r in roots_rec.get('roots') or []]
     pids = [r.get('pid') for r in roots_rec.get('roots') or []]
     if got != want:
@@ -261,7 +319,8 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
     elif roots_rec.get('roots_sha256') != piece_store.roots_sha256(pids):
         rep.fail('roots.json roots_sha256 does not match its piece ids.')
     else:
-        rep.ok(f'roots.json equals the {len(want)} first pieces load_or_init_split makes.')
+        geo_note = '' if init_e2_geo is None else f' (init_e2_geo={init_e2_geo})'
+        rep.ok(f'roots.json equals the {len(want)} first pieces load_or_init_split makes{geo_note}.')
 
     # 2. Every record on its own.
     try:
@@ -292,7 +351,7 @@ def audit(store, key, row, local_q=None, trace_k=None, local_source='the given l
                      f'local path uses {ident.get("split_depth")}.')
         if kind in ('partial', 'split'):
             try:
-                exp = expected_children(rec, key, trace_k)
+                exp = expected_children(rec, key, trace_k, split_bias_pct=split_bias_pct)
             except Exception as e:
                 raise CouldNotCheck(f'recomputing the children of piece {pid} failed '
                                     f'({e!r})') from e
@@ -615,8 +674,9 @@ def main(argv=None, store=None):
     ap.add_argument('--local-q', default='', help='a file or folder of the local Q lines')
     ap.add_argument('--max-kept-lines', type=int, default=MAX_KEPT_LINES,
                     help='Q and survivor lines whose digests are kept at most (default '
-                         f'{MAX_KEPT_LINES}); a bigger cell is reported as not checked. '
-                         'Raising it costs about 80 MB of memory per million lines.')
+                         f'{MAX_KEPT_LINES}); a bigger cell (e.g. B14.1.5 at ~3.7M Q lines) '
+                         'is reported as not checked. Raising it costs about 80 MB of memory '
+                         'per million lines.')
     ap.add_argument('--blob-uri', default='',
                     help='optional s3://<bucket>/<prefix> for version 3 S3-spilled piece blobs')
     args = ap.parse_args(argv)          # a usage error exits 2 with argparse's message

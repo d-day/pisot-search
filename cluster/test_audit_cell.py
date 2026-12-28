@@ -3291,5 +3291,80 @@ class InlineRecords(Base):
         self.assertFails(audit_cell.audit(store, KEY, row, local_q), 'unknown record version')
 
 
+@unittest.skipIf(_SKIP, _SKIP)
+class IdentityAndB0AuditTest(unittest.TestCase):
+    def test_identity_records_init_e2_geo_and_audit_ignores_caller_env(self):
+        # Build a cell with init_e2_geo=True, then audit it with caller env=0.
+        key = ('A', 12, 1, 4)
+        cell = audit_cell.cell_label(key)
+        store, table, _ = make_store()
+        with mock.patch.dict(os.environ, {'PISOT_INIT_E2_GEO': '1', 'PISOT_SPLIT_BIAS_PCT': '25'}):
+            roots = audit_cell.first_queue(key, 2)
+            roots_default = audit_cell.first_queue(key, 2, init_e2_geo=False)
+            self.assertNotEqual(roots, roots_default)
+            import piece_worker
+            ident = piece_worker._cell_identity(key, {}, 2, 4)
+        self.assertTrue(ident['init_e2_geo'])
+        self.assertEqual(ident['split_bias_pct'], 25)
+        store.put_roots(cell, ident, roots)
+        with mock.patch.dict(os.environ, {'PISOT_INIT_E2_GEO': '0', 'PISOT_SPLIT_BIAS_PCT': '50'}):
+            rep = audit_cell.audit(store, key, None, None)
+        self.assertTrue(any('init_e2_geo=True' in m for m in rep.passed), rep.text(cell))
+        self.assertFalse(any('first pieces that differ' in m for m in rep.failed), rep.text(cell))
+
+    def test_identity_split_bias_pct_recomputes_children_ignoring_caller_env(self):
+        key = ('A', 12, 1, 4)
+        ceil = q_search.ceiling(*key, trace_k=2)
+        spec = [[60, 60], [1, 100], [1, None]]
+        kids_25 = q_search._split_spec(spec, 12, 4, ceil, depth=4, bias_pct=25)
+        kids_50 = q_search._split_spec(spec, 12, 4, ceil, depth=4, bias_pct=50)
+        self.assertNotEqual(kids_25, kids_50)
+        rec = {'kind': 'split', 'spec': spec, 'split_depth': 4}
+        with mock.patch.dict(os.environ, {'PISOT_SPLIT_BIAS_PCT': '50'}):
+            got = audit_cell.expected_children(rec, key, 2, split_bias_pct=25)
+        self.assertEqual(got, kids_25)
+
+    def test_identity_rejects_bad_geo_or_bias_types(self):
+        key = ('A', 5, 0, 2)
+        cell = audit_cell.cell_label(key)
+        store, _, _ = make_store()
+        roots = audit_cell.first_queue(key, 2)
+        bad_ident = piece_store.make_identity(
+            enum_q_version=q_search.ENUM_Q_VERSION, code_id='test',
+            mode=q_search._enum_q_mode('A', 0), trace_k=2, split_depth=4,
+            research=[], caps={}, init_e2_geo='yes', split_bias_pct=99,
+        )
+        store.put_roots(cell, bad_ident, roots)
+        rep = audit_cell.audit(store, key, None, None)
+        self.assertTrue(any('init_e2_geo' in m for m in rep.failed), rep.text(cell))
+        self.assertTrue(any('split_bias_pct' in m for m in rep.failed), rep.text(cell))
+
+    def test_b0_qcache_audit_checks_twin_and_local_q(self):
+        a1_key, b0_key = ('A', 12, 1, 4), ('B', 12, 0, 4)
+        a1_cell, b0_cell = audit_cell.cell_label(a1_key), audit_cell.cell_label(b0_key)
+        store, _, _ = make_store()
+        row = {'case': 'B', 't': 12, 'delta': 0, 'L': 4, 'Q_count': 2,
+               'survivors': [], 'qcache_hit': True}
+        # Missing twin A1 roots -> FAIL.
+        rep = audit_cell.audit(store, b0_key, row, None)
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(b0_cell))
+        self.assertTrue(any(a1_cell in m for m in rep.failed), rep.text(b0_cell))
+        # Twin A1 present, no local_q -> INCOMPLETE (not FAIL).
+        ident = piece_store.make_identity(
+            enum_q_version=q_search.ENUM_Q_VERSION, code_id='test',
+            mode=q_search._enum_q_mode('A', 1), trace_k=2, split_depth=4,
+            research=[], caps={},
+        )
+        store.put_roots(a1_cell, ident, audit_cell.first_queue(a1_key, 2))
+        rep = audit_cell.audit(store, b0_key, row, None)
+        self.assertEqual(rep.status, audit_cell.UNCHECKED, rep.text(b0_cell))
+        # Matching local_q -> PASS.
+        rep = audit_cell.audit(store, b0_key, row, ['1 2 3', '4 5 6'])
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(b0_cell))
+        # Mismatched local_q -> FAIL.
+        rep = audit_cell.audit(store, b0_key, row, ['1 2 3'])
+        self.assertEqual(rep.status, audit_cell.FAIL, rep.text(b0_cell))
+
+
 if __name__ == '__main__':
     unittest.main()
