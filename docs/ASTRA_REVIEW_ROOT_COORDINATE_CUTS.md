@@ -36,7 +36,98 @@ Its full report is [analysis/root_coordinate_cuts/certs/claims-t14-7/claims_repo
 - **Pairs alive at t = 14, L = 2..9:** 31,872 before, 355 after (L = 2: 59, 3: 101, 4: 103, 5: 74, 6: 18, 7 to 9: 0).
 - **Why `INCOMPLETE`:** 4 retry searches and 1 cell ended without a result (`empty cell without a certificate`).
   Their `A_1` values stay alive, so no exclusion rests on them, and none of them closes a window.
+  The files are named in "How the run ended".
 - **Accepted by:** `certcheck-fast` in mode `both` (see "Which tools checked the claims"), not by `certify2.py`.
+- **Where the certificates are:** in S3, in the output of six earlier sweep jobs, not in git (see "Where the certificates are").
+
+## Where the certificates are
+
+The certificates are the files the checker accepted, one line each.\
+They are not in git, and the claims run did not save them in its own output.\
+They are in the job bucket, in the output of the sweep jobs that found them.
+
+The claims run read six sources.\
+Each source is a job output under `queue/test-runs/<id>/out/` in the bucket:
+
+| Source job | Folder read | GB pulled |
+|---|---|---:|
+| `certsearch-stage1a-1` | `sweep/cells` | 6.51 |
+| `certsearch-fin-1` | `fin/results` | 3.28 |
+| `certsearch-stage1b-1` | `sweep/cells` | 0.44 |
+| `certsearch-stage1b-2` | `sweep/cells` | 0.45 |
+| `certsearch-stage1b-3` | `sweep/cells` | 0.47 |
+| `certsearch-stage1b-4` | `sweep/cells` | 0.49 |
+
+- **What was pulled:** only the result files and certificate files of each folder.
+  The 12,130 result files the claims were built from come from these six folders after the merge.
+- **Two retry sources:** `certsearch-cap-1` and `certsearch-compare-7` (`compare/rust`, only `fb_*.res.json`).
+  They settle retry errors, and their results are not certified: they never exclude or claim anything.
+- **The run's own output:** `queue/test-runs/claims-t14-7/out/`.
+  It holds `claims_report.json`, `claims_report.txt`, `claims/` (the four claim files and `windows.json`) and `bin/certcheck-fast`.
+  `program.json` and `program.log` (2.1 GB) sit next to `out/`.
+  Only the text report is in git.
+- **The working copy:** the run linked the merged files into `/var/lib/pisot/data/speculative/claims-t14-7/claims_data` on `aws-east1`.
+  That node is parked, not deleted.
+  Nobody checked whether the folder is still on its disk, and nothing depends on it, because it was a copy of the six sources.
+- **Checked on 2026-12-27:** all six sources and both retry sources still exist in S3, with files in them.
+  The count of certificate files was not compared with the 12,130 result files, and no file was hashed again.
+- **No deleted disk is a source:** none of the frozen disks removed on 2026-12-27 is an input of this run.
+
+## How the run ended
+
+The run read every source and checked every claim it built.\
+It stopped with exit status `4`, which means "ran to the end, but not every claim could be settled".\
+That is not a failure of the check: it found 0 failed certificates and 0 uncovered claims.
+
+| | |
+|---|---|
+| Job | `claims-t14-7`, a program job on `aws-east1` |
+| Program | `rust/certsearch/claims.py` at commit `03c85cf` (ref `runs/claims-6`) |
+| Exit status | `4` (`INCOMPLETE`) |
+| Job list | `stopped`, `GIVEN UP` |
+| Starts | 2 |
+| Wall clock | 33 min 9 s, 2026-12-26 07:53:25 to 08:26:34 UTC |
+
+- **Exit statuses of `claims.py`:** `0` passed, `3` failed, `4` incomplete.
+  The job runner leaves `3` and `4` alone at once (no retry), so the job list shows `GIVEN UP`.
+  `job.py start claims-t14-7 --retry` would run it again ([docs/JOBS.md](JOBS.md)).
+- **Start 1 (07:53 to about 08:00 UTC) failed on disk:** it stopped with `not enough disk` while copying `certsearch-stage1b-2`, with 0.3 GB free of the 0.5 GB it needed.
+  The job declared `disk_gb: 0`, so the node did not reserve space.
+- **Start 2 (08:00:15 to 08:26:34 UTC) ran to the end:** it began with 70.6 GB free, and the free space stayed flat over the first sources, so it seems to have reused the copies of start 1.
+  What freed or added about 60 to 70 GB of disk between the two starts was not found.
+- **Cost:** about $0.35 of node time at `$0.63` an hour, which is an estimate from the fleet file.
+
+### Why it is `INCOMPLETE`
+
+Two items stopped the verdict from being `PASSED`.\
+Both leave their `A_1` values alive, so no exclusion rests on them.
+
+- **One cell with an undecided job:** `006-t14-A1-L6-root-m0` of `certsearch-stage1a-1`.
+  Its search ended with `RuntimeError('empty cell without a certificate ...')`.
+- **Four retry files that ended in an error:** at `t = 14`, among them `fb_t14_A1_L2_m0_c00_8.res.json`, `fb_t14_A1_L6_m0_c11_36_w.res.json` and `fb_t14_B1_L4_m0_c11_15.res.json`.
+  The report text names three of the four; this brief does not name the fourth.
+
+Other lines of the report that a reviewer should know:
+
+- **Left out by `--first-wins`:** 20 files of `certsearch-fin-1` differ from, or are missing in, the copy in `certsearch-stage1a-1`.
+  The first source owns the name.
+  The 83,875 certificates of the left-out files were also checked: 0 failed.
+- **`RETRY SETTLED`:** 1 undecided job (`008-t14-B0-L6-root-m0`) and 5 retry files had only errors that a retry source re-ran without error.
+  Their `A_1` stay alive, and the retry results are not certified.
+- **Thin exclusions:** 632 root jobs at `t = 14` and 4,004 at `t = 15` excluded `A_1` values with at most one certificate per excluded `A_1`.
+  The checker accepted them; the report lists them for a closer look.
+- **`t = 15` without certificate files:** 5,554 claimed `(A_1, class)` pairs (item 5 below).
+
+To rerun the same check, the job's program arguments were:
+
+```
+claims.py {out} --workers {workers} --t 14 --t 15 --level2 --first-wins
+  --windows data/windows_t14_6.json
+  --source certsearch-stage1a-1 --source certsearch-fin-1:fin/results
+  --source certsearch-stage1b-1 --source certsearch-stage1b-2
+  --source certsearch-stage1b-3 --source certsearch-stage1b-4
+  --retry-source certsearch-cap-1 --retry-source certsearch-compare-7
+```
 
 ## What to read
 
