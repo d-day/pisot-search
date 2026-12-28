@@ -125,9 +125,18 @@ def check_and_lower(*, ddb, cw, s3=None, status_bucket=STATUS_BUCKET, status_key
     if (table.get('BillingModeSummary') or {}).get('BillingMode') == 'PAY_PER_REQUEST':
         return _done({'action': 'noop', 'reason': 'on_demand'})
 
+    raise_start = now - datetime.timedelta(minutes=raise_minutes)
+    last_inc = pt.get('LastIncreaseDateTime')
+    if last_inc is not None:
+        # Only look at whole minutes after the last increase: older use and throttles
+        # belong to the old, smaller table and must not trigger another step.
+        if last_inc.tzinfo is None:
+            last_inc = last_inc.replace(tzinfo=datetime.timezone.utc)
+        raise_start = max(raise_start, last_inc + datetime.timedelta(minutes=1))
     if auto_raise and rcu == wcu and rcu > 0:
-        util, throttles, wants = _raise_signal(
-            cw, table_name, rcu, now - datetime.timedelta(minutes=raise_minutes), now, raise_util)
+        if (now - raise_start).total_seconds() < 60:
+            return _done({'action': 'skip', 'reason': 'raise_settling', 'cap': rcu})
+        util, throttles, wants = _raise_signal(cw, table_name, rcu, raise_start, now, raise_util)
         if wants:
             target = _next_rung(rcu, raise_max)
             if target is None:

@@ -10,7 +10,7 @@ import ddb_idle_watchdog as wd  # noqa: E402
 
 class FakeDdb:
     def __init__(self, rcu=200, wcu=200, status='ACTIVE', billing=None,
-                 dec_today=0, last_dec=None):
+                 dec_today=0, last_dec=None, last_inc=None):
         self.table = {
             'TableStatus': status,
             'ProvisionedThroughput': {
@@ -21,6 +21,8 @@ class FakeDdb:
         }
         if last_dec is not None:
             self.table['ProvisionedThroughput']['LastDecreaseDateTime'] = last_dec
+        if last_inc is not None:
+            self.table['ProvisionedThroughput']['LastIncreaseDateTime'] = last_inc
         if billing:
             self.table['BillingModeSummary'] = {'BillingMode': billing}
         self.updates = []
@@ -113,6 +115,33 @@ class AutoRaiseTests(unittest.TestCase):
         ddb, res = self.run_raise(100, FakeCwByMetric(ConsumedWriteCapacityUnits=per_min(25, 0.8)))
         self.assertNotEqual(res['action'], 'raised')
         self.assertEqual(ddb.updates, [])
+
+    def test_data_from_before_the_last_increase_is_ignored(self):
+        now = datetime.datetime(2026, 12, 28, 10, 0, tzinfo=datetime.timezone.utc)
+        starts = []
+
+        class SpyCw(FakeCwByMetric):
+            def get_metric_statistics(self, MetricName, **kw):
+                starts.append(kw['StartTime'])
+                return super().get_metric_statistics(MetricName, **kw)
+
+        busy = SpyCw(WriteThrottleEvents=4.0)
+        # Raised 30 s ago: under a minute of new data, so no second step yet.
+        ddb = FakeDdb(rcu=100, wcu=100, last_inc=now - datetime.timedelta(seconds=30))
+        res = wd.check_and_lower(ddb=ddb, cw=busy, auto_raise=True, now=now)
+        self.assertEqual((res['action'], res['reason']), ('skip', 'raise_settling'))
+        self.assertEqual(ddb.updates, [])
+        # Raised 100 s ago: the lookback starts one minute after the raise, not 3 min back.
+        last_inc = now - datetime.timedelta(seconds=100)
+        ddb = FakeDdb(rcu=100, wcu=100, last_inc=last_inc)
+        res = wd.check_and_lower(ddb=ddb, cw=busy, auto_raise=True, now=now)
+        self.assertEqual(res['action'], 'raised')
+        self.assertTrue(starts and all(t == last_inc + datetime.timedelta(minutes=1) for t in starts[-4:]))
+        # Raised long ago: normal 3-minute lookback.
+        starts.clear()
+        ddb = FakeDdb(rcu=100, wcu=100, last_inc=now - datetime.timedelta(hours=1))
+        wd.check_and_lower(ddb=ddb, cw=busy, auto_raise=True, now=now)
+        self.assertTrue(all(t == now - datetime.timedelta(minutes=3) for t in starts))
 
     def test_publishes_new_capacity_after_raise(self):
         import json as _json
