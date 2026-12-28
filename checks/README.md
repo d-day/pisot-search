@@ -56,7 +56,8 @@ This says what each check looks for, so you know why one failed.
 
 - **Whole-run line:** 120 s, from the run starting to its last job finishing (`WARN_SEC`).\
   The median run is about 83 s.
-- **Suite line:** any test suite over its own 60 s warning (`checks/run_parallel.py`) also triggers a note.
+- **Suite line:** a test suite over its own 60 s warning (`checks/run_parallel.py`) is listed in the note and the run's annotations.\
+  Alone it posts no note, because each note is an email.
 - **Where the note goes:** a comment on the pull request, or on the commit for a push to `main`.\
   It also writes a `::warning` line and the run summary.
 - **Cause line:** a checkout over 60 s, jobs starting over 45 s apart (runner queue), or one job over 90 s, in that order.
