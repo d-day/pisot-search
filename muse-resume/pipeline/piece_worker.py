@@ -1119,8 +1119,10 @@ def run_piece_queue(
                 'Q_count': len(q_lines), 'survivors': surv,
                 'stderr': (f'piece_queue leaves={data["leaves"]} splits={data["splits"]} '
                            f'nodes_total={data["nodes_total"]}'),
-                'elapsed': 0.0,       # not tracked per piece in this version
-                'stats': {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0},
+                'elapsed': float(data.get('elapsed', 0.0)),
+                'stats': dict(data.get('stats') or {'prefilter_rejected': 0,
+                                                    'mod2_rejected': 0,
+                                                    'exact_checked': 0}),
                 'resumed_from': 0, 'qcache_hit': False,
                 'split': {'subtasks_done': data['leaves'], 'splits': data['splits'],
                           'timeouts': 0, 'nodes_total': data['nodes_total']},
@@ -1840,6 +1842,10 @@ def run_piece_queue(
                                       + ('\n' if surv else '')).encode('utf-8')
                         q_count = int(res.get('Q_count', 0))
                         nodes = int(res.get('nodes', 0))
+                        piece_elapsed = res.get('elapsed')
+                        if piece_elapsed is None or isinstance(piece_elapsed, bool):
+                            piece_elapsed = max(0.0, t_collect - sub_ts)
+                        piece_stats = res.get('stats') if isinstance(res.get('stats'), dict) else None
                         ls = cell_local_stats.setdefault(cell_str, {'nodes': 0, 'Q': 0, 'surv': 0})
                         ls['nodes'] += nodes
                         ls['Q'] += q_count
@@ -1863,12 +1869,12 @@ def run_piece_queue(
                             kwargs = dict(kind='partial', identity=ident, split_depth=split_depth,
                                           children=kids, q_bytes=q_bytes, surv_jsonl_bytes=surv_bytes,
                                           cursor=cursor, Q_count=q_count, survivors=len(surv),
-                                          nodes=nodes)
+                                          nodes=nodes, elapsed=piece_elapsed, stats=piece_stats)
                         else:
                             kwargs = dict(kind='done', identity=ident, split_depth=split_depth,
                                           children=(), q_bytes=q_bytes, surv_jsonl_bytes=surv_bytes,
                                           cursor=None, Q_count=q_count, survivors=len(surv),
-                                          nodes=nodes)
+                                          nodes=nodes, elapsed=piece_elapsed, stats=piece_stats)
                         entry = {'k': k, 'lease': lease, 'tries': 0, 'next_at': 0.0, 'kwargs': kwargs,
                                  'cleanup': (case, t, delta, L, lease.spec)}
                         if commit_ex is not None and not _drain_over():
