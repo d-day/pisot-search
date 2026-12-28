@@ -5,15 +5,38 @@ CI classifies the changed paths first, then runs only the tiers those paths can 
 
 ## Which tier runs when
 
-| Change | Tiers that run |
-|---|---|
-| Docs only (`*.md`, `docs/`) | `checks` fast gate only |
-| `analysis/` or `checks/` | `checks` + `analysis` (6 shards) |
-| `cluster/` | `checks` + `cluster` (3 shards) + `fleet` (3 shards) |
-| `rust/` or `certificates/` | `checks` + `rust` (5 shards) |
-| `muse-resume/`, `*.c`, `*.h` | `checks` + `enum` build/self-test + `analysis` |
-| Workflow, `Makefile`, test runner, requirements | Everything |
-| Push to `main`, nightly, manual run | Everything |
+This is what `checks/classify_paths.py` does with each changed path.\\
+A pull request runs the union of the tiers its paths ask for.
+
+| Changed path | Adds | Why |
+|---|---|---|
+| Prose no test reads | none | `docs_only` |
+| `docs/*.html`, `docs/*.json`, `docs/*.js` | `analysis` `fleet` `cluster` | tests read them |
+| `analysis/` | `analysis` | |
+| `analysis/dashboard_page.js` | `analysis` `fleet` | `test_test_runs.py` reads it |
+| `checks/` | `analysis` `cluster` | `checks/test_*.py` run in `cluster-rest-2` |
+| `cluster/` | `cluster` `fleet` `analysis` | about 30 analysis tests mention it |
+| `rust/` | `rust` `analysis` | `test_certsearch_suite.py` imports it |
+| `certificates/` | `rust` | |
+| `muse-resume/`, `*.c`, `*.h` | `enum` `analysis` `fleet` `cluster` | fleet tests run the real `worker.py` |
+| Other `*.py` | `analysis` | |
+| Workflow, `Makefile`, `run_parallel.py`, `classify_paths.py`, `requirements*.txt` | all | `full` |
+| Push to `main`, nightly, manual run | all | `full` |
+
+A path outside this table adds no tier, so only the `checks` fast gate covers it.
+
+## What counts as docs only
+
+A file is docs only when no test reads it.\\
+That is every `*.md` except the ones in `READ_BY_TESTS` in `checks/classify_paths.py`, plus pictures and archives under `docs/`.
+
+- **Read by a test:** `AGENTS.md`, `docs/FABLE_REVIEW.md`, `docs/CUTS_AND_EXCLUSIONS.md`, `docs/COST_ACCOUNTING.md`, `docs/JOBS.md`, and a few more.
+  These run `analysis`, `fleet` and `cluster`.
+- **Pages and data:** `docs/dashboard.html`, `docs/fleet.json` and the other `.html`, `.json` and `.js` files under `docs/` are never docs only.
+- **Renames:** the diff lists both the old and the new path, so code renamed into `docs/` is code.
+- **New mentions:** `checks/test_classify_paths.py` fails when a test names a documentation file that is in neither `READ_BY_TESTS` nor `MENTIONED_ONLY`.
+
+The diff is three-dot (`BASE...HEAD`), so only the pull request's own changes count, not what `main` gained since.
 
 The `checks` fast gate runs on every pull request.\\
 It is the secret scan, results guard, survivor check, test-notes check, and docs lint.\\
@@ -21,7 +44,7 @@ Non-docs changes also byte-compile the Python trees there, so syntax errors fail
 
 ## What blocks a merge
 
-Require the single `turnstile` summary check in branch protection.\\
+The single `turnstile` summary check is required in branch protection on `main`.\\
 It passes when every tier that ran passed, and skipped tiers count as passing.\\
 It fails when any tier that ran failed or was cancelled.
 
@@ -52,4 +75,4 @@ If a nightly run fails, treat it as a `main` failure: fix or revert before mergi
 ## Applying Turnstile
 
 The tiered workflow is installed at `.github/workflows/tests.yml`.\\
-One step is left: require the `turnstile` check in branch protection (`main` has none today).
+`main` branch protection requires the `turnstile` check.
