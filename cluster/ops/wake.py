@@ -22,7 +22,10 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its cap: the smaller
     of its hard cap (its budget) and its pacing cap (`pacing_cap_usd` for that node in docs/fleet.json); a start
     puts at most what is left under that cap at risk, or the job's own per-node limit (`--budget`) if smaller.
-Nodes already running or starting count toward the number asked for.
+  * it is not busy with another job: a running node whose last report names a different job is never picked,
+    because new work would disturb the old (a job pinned to a node by --node, --alone's owner or --same-node-as
+    still counts that node as up, since it can run nowhere else).
+Nodes already running or starting, and not busy, count toward the number asked for.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -137,6 +140,10 @@ def judge(c, job, owner=None, allowed_nodes=None):
         if not fits:
             return 'skip', f'only {free:g} GB free (needs {need} GB)'
     if c['state'] in ('running', 'pending'):
+        busy = (rep or {}).get('job') if c['state'] == 'running' else None
+        pinned = bool(job['nodes'] or owner or allowed_nodes)   # the job can run nowhere else: leave it to queue
+        if busy and busy != job['id'] and not pinned:
+            return 'skip', f'busy with {busy}: new work would disturb it'
         return 'up', f'already {c["state"]}'
     if c['state'] != 'stopped':
         return 'skip', f'its state is {c["state"] or "unknown"}, not stopped'

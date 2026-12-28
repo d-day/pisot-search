@@ -86,7 +86,8 @@ Never ask Drew which node.\
 The job system already knows which nodes are up, which may be started, and what each costs.
 
 - **Run it with `--wake auto`:** `job.py start <id> ... --wake auto`.\
-  A node that is already up and can take the job is used, and nothing is powered on.\
+  A node that is already up, has no other job on it and can take the job is used, and nothing is powered on.\
+  A node that is up but busy with another job is skipped.\
   If none is, the cheapest node that fits is started, after one yes about the cost.
 - **With no one to ask,** the command prints `not started: no one to ask here` and the command that approves the pick.\
   Run that after Drew's go: `job.py wake <id> --wake auto --yes`.

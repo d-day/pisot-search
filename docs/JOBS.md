@@ -275,8 +275,10 @@ Nodes power themselves off after the grace period, so nothing here stops one.
 ### `--wake auto`: the system picks the node
 
 Nobody has to say which node.\
-`--wake auto` uses a node that is already up and can take the job, and powers nothing on.\
-If there is none, it picks the cheapest node that passes every check below, and one machine only.
+`--wake auto` uses a node that is already up, has no other job on it and can take the job, and powers nothing on.\
+A node that is up but busy is never picked, because new work would disturb the old.\
+If there is none, it picks the cheapest stopped node that passes every check below, and one machine only.\
+A job pinned to a node (`--node`, an `--alone` job's owner, `--same-node-as`) still counts that node as up, since it can run nowhere else.
 
 * **It says what it chose:** one line, `placement: ...`, after the table of nodes.
 * **The one question is about money,** and only when a machine must be powered on.\
