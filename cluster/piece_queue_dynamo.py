@@ -1121,7 +1121,8 @@ class DynamoPieceQueue:
 
     def commit_piece(self, lease, *, kind, identity, split_depth, children=(),
                      q_bytes=b'', surv_jsonl_bytes=b'', cursor=None,
-                     Q_count=0, survivors=0, nodes=0, fanout_splits=()):
+                     Q_count=0, survivors=0, nodes=0, fanout_splits=(),
+                     elapsed=None, stats=None):
         """Commit a piece outcome (done / partial / split), publish all children
         of the winning record to open/, and seal lease/<pid> only afterwards.
 
@@ -1160,6 +1161,7 @@ class DynamoPieceQueue:
                 data=data, cursor=cursor, Q_count=int(Q_count),
                 survivors=int(survivors), nodes=int(nodes),
                 host=self.owner, version=ver,
+                elapsed=elapsed, stats=stats,
             )
             try:
                 outcome, winning = self.store.commit_out(cell, rec)
@@ -1320,10 +1322,18 @@ class DynamoPieceQueue:
         q_lines, q_seen = [], set()
         survivors = []
         nodes_total = q_expected = s_expected = 0
+        elapsed_total = 0.0
+        stats_total = {k: 0 for k in ps.STAT_KEYS}
         pids = sorted(set(cov.leaves) | set(cov.splits))
         for pid in pids:
             rec = outs[pid]
             nodes_total += int(rec.get('nodes', 0))
+            if isinstance(rec.get('elapsed'), (int, float)) and not isinstance(rec.get('elapsed'), bool):
+                elapsed_total += float(rec['elapsed'])
+            rec_stats = rec.get('stats')
+            if isinstance(rec_stats, dict):
+                for sk in ps.STAT_KEYS:
+                    stats_total[sk] += int(rec_stats.get(sk, 0))
             if rec['kind'] == 'split':
                 continue
             if keep is not None:
@@ -1354,6 +1364,8 @@ class DynamoPieceQueue:
             'q_lines': q_lines,
             'survivors': survivors,
             'nodes_total': nodes_total,
+            'elapsed': round(elapsed_total, 3),
+            'stats': stats_total,
             'leaves': len(cov.leaves),
             'splits': len(cov.splits),
         }

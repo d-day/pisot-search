@@ -1538,6 +1538,35 @@ class ProofGuardsAndBgAsm(unittest.TestCase):
         self.assertGreaterEqual(len(dropped), 1,
                                 'expected B0 __assemble__ lease to be dropped from keeper')
 
+    def test_assembled_row_sums_piece_elapsed_and_stats(self):
+        class StatsPlan(Plan):
+            def __call__(self, case, t, delta, L, spec, eff, trace_k):
+                res = super().__call__(case, t, delta, L, spec, eff, trace_k)
+                res['elapsed'] = 1.25
+                res['stats'] = {'prefilter_rejected': 10, 'mod2_rejected': 3, 'exact_checked': 2}
+                return res
+
+        t, clock = FakeTable(), Clock()
+        res = run_bounded(t, clock, StatsPlan(), self.tmp, s3q=FakeS3Q(), workers=4,
+                          results_name='elapsed_stats.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        row = rows(res['results'])[0]
+        n = len(ROOTS)
+        self.assertAlmostEqual(row['elapsed'], 1.25 * n, places=3)
+        self.assertEqual(row['stats'], {
+            'prefilter_rejected': 10 * n,
+            'mod2_rejected': 3 * n,
+            'exact_checked': 2 * n,
+        })
+        ident = pw._cell_identity(CELL_KEY, {}, 2, 4)
+        with self.assertRaises(ValueError):
+            ps.make_out('split', ROOTS[0], CELL, '0123456789ab', ident,
+                        split_depth=4, children=[ROOTS[0]], elapsed=-0.1)
+        with self.assertRaises(ValueError):
+            ps.make_out('split', ROOTS[0], CELL, '0123456789ab', ident,
+                        split_depth=4, children=[ROOTS[0]],
+                        stats={'prefilter_rejected': -1, 'mod2_rejected': 0, 'exact_checked': 0})
+
 
 if __name__ == '__main__':
     unittest.main()
