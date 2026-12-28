@@ -129,6 +129,15 @@ class ShardCoverage(unittest.TestCase):
         self.assertEqual(unrun, {f for f in KNOWN_UNRUN if f.startswith('cluster/')},
                          'a cluster test is in no Makefile recipe; add it or, if on purpose, to KNOWN_UNRUN')
 
+    def test_test_run_sh_runs_all_three_parts_once_in_the_cluster_jobs(self):
+        # `bash cluster/node/test_run.sh N` runs part N of the script; the three parts are all of it.
+        parts = []
+        for target in ('test-cluster-rest-1', 'test-cluster-rest-2'):
+            parts += re.findall(r'cluster/node/test_run\.sh (\w+)', _make_n(target))
+        self.assertEqual(sorted(parts), ['1', '2', '3'])
+        # and the whole-script targets (`test-shell`, no argument) still run it all
+        self.assertIn('bash cluster/node/test_run.sh"', self.makefile)
+
     def test_known_unrun_files_exist(self):
         for rel in KNOWN_UNRUN:
             self.assertTrue(os.path.exists(os.path.join(REPO, rel)), f'{rel} is gone: drop it from KNOWN_UNRUN')

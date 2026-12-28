@@ -114,8 +114,9 @@ test-fleet-share:
 	$(PYTHON) analysis/test_test_runs.py --only test_two_nodes_share_a_run
 
 # Slowest cluster suites first so parallel workers stay balanced.
+# test_run.sh runs in 3 parts (sections 1-3h, 4-6, 7-13; most of its time is `sleep`), one part in this list and two in the next.
 CLUSTER_REST_1 = \
-	"bash cluster/node/test_run.sh" \
+	"bash cluster/node/test_run.sh 1" \
 	"bash cluster/ops/test_ops.sh" \
 	"bash cluster/ops/test_oci_burst.sh" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
@@ -130,6 +131,8 @@ CLUSTER_REST_1 = \
 	"$(PYTHON) -m unittest cluster.test_cost -v"
 
 CLUSTER_REST_2 = \
+	"bash cluster/node/test_run.sh 2" \
+	"bash cluster/node/test_run.sh 3" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_lease -v" \
 	"bash cluster/node/test_run_budget.sh" \
