@@ -1459,10 +1459,10 @@ function ddbCapState(feeds) {
   const pending = ddbPendingTarget > cap && Date.now() < ddbPendingUntil;
   if (!pending && ddbPendingTarget) { ddbPendingTarget = 0; ddbPendingUntil = 0; }
   const demand = Math.round(wanted);
-  const tier = cap >= maxCap || cap >= 500 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : (cap >= 200 ? 'ddb-max' : 'ddb-mid'));
-  const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 2 || retried > 0);
+  const tier = cap >= maxCap || cap >= 400 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
+  const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 5 * nodes || retried > 0);
   const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : (cap < 200 ? 200 : (cap < 300 ? 300 : (cap < 400 ? 400 : 500)))) : null;
-  const text = pending ? `→ ${ddbPendingTarget}…` : `${demand} of ${cap}`;
+  const text = pending ? `${demand} of ${cap} → ${ddbPendingTarget}…` : `${demand} of ${cap}`;
   const parts = [`DynamoDB capacity: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
   if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
   if (retried > 0) parts.push(`sdk_retried ${retried}`);

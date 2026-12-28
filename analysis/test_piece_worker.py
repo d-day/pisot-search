@@ -1072,7 +1072,7 @@ class PiecesFile(unittest.TestCase):
         self.assertEqual(set(tel_rows[0]), {'ts', 'node', 'actual', 'max', 'wanted_s',
                                             'paced_s', 'sdk_retried'})
         self.assertEqual(tel_rows[0]['node'], doc['node'])
-        self.assertEqual(tel_rows[0]['max'], 400)
+        self.assertEqual(tel_rows[0]['max'], 500)
         other = tempfile.mkdtemp()
         run(FakeTable(), Clock(), Plan(), other, s3q=FakeS3Q(), workers=2, results_name='x.jsonl')
         self.assertEqual(os.listdir(other), ['x.jsonl'])               # no path, no file

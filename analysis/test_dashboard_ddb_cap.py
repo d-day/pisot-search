@@ -83,9 +83,9 @@ def test_visible_idle_without_ddb_and_defaults_safely():
 
 def test_three_visual_tiers_and_of_wording():
     pages = tr.render(
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 14, 'paced_s': 0, 'sdk_retried': 0})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 55, 'paced_s': 0, 'sdk_retried': 0})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 200, 'max': 200, 'wanted_s': 165, 'paced_s': 5, 'sdk_retried': 2})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 14, 'paced_s': 0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 200, 'max': 500, 'wanted_s': 155, 'paced_s': 0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 500, 'max': 500, 'wanted_s': 420, 'paced_s': 5, 'sdk_retried': 2})},
     )
     if pages is None:
         return
@@ -93,21 +93,21 @@ def test_three_visual_tiers_and_of_wording():
     assert '14 of 25' in free['html'] and 'ddb-free' in free['cls'] and '<svg' in free['html'], free
     assert 'throttled' not in free['cls'] and 'ddb-flame' not in free['html'], free
 
-    assert '55 of 100' in mid['html'] and 'ddb-mid' in mid['cls'] and '<svg' in mid['html'], mid
+    assert '155 of 200' in mid['html'] and 'ddb-mid' in mid['cls'] and '<svg' in mid['html'], mid
     assert 'throttled' not in mid['cls'] and 'ddb-flame' not in mid['html'], mid
 
-    assert '165 of 200' in mx['html'] and 'ddb-max' in mx['cls'] and 'ddb-flame' in mx['html'], mx
+    assert '420 of 500' in mx['html'] and 'ddb-max' in mx['cls'] and 'ddb-flame' in mx['html'], mx
     assert 'throttled' not in mx['cls'] and 'ddb-alert' not in mx['html'], mx
     assert mx['role'] == 'status', mx
-    print('[ok] ddb pill: three tiers (25 blue, 100 amber, 200 fiery + flame) and hard ceiling')
+    print('[ok] ddb pill: three tiers (25 blue, 100-300 amber, 400-500 fiery + flame) and hard ceiling')
 
 
 def test_throttling_triggers_on_demand_paced_or_retried():
     pages = tr.render(
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 40, 'paced_s': 0, 'sdk_retried': 0})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 80, 'paced_s': 2.0, 'sdk_retried': 0})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 80, 'paced_s': 0, 'sdk_retried': 1})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 14, 'paced_s': 0.5, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 40, 'paced_s': 0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 80, 'paced_s': 5.0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 80, 'paced_s': 0, 'sdk_retried': 1})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 200, 'max': 500, 'wanted_s': 150, 'paced_s': 2.5, 'sdk_retried': 0})},
     )
     if pages is None:
         return
@@ -117,9 +117,9 @@ def test_throttling_triggers_on_demand_paced_or_retried():
         assert 'ddb-alert' in pill['html'] and 'ddb-up' in pill['html'], pill
         assert pill['role'] == 'button', pill
         assert expected in pill['title'], pill
-    assert 'throttled' not in mild['cls'] and 'ddb-free' in mild['cls'], mild
+    assert 'throttled' not in mild['cls'] and 'ddb-mid' in mild['cls'], mild
     assert mild['role'] == 'status', mild
-    print('[ok] ddb pill: throttled alert + step-up action for demand, paced_s>=2, and sdk_retried (ignores mild pacing)')
+    print('[ok] ddb pill: throttled alert scales paced threshold by node count (5*nodes)')
 
 
 def test_pulse_updates_ddb_pill():
