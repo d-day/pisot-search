@@ -52,6 +52,7 @@ import q_search
 from reconcile import label
 
 ENV = 'PISOT_TEST_PIECE_QUEUE'
+PROOF_ENV = 'PISOT_PIECE_QUEUE'
 ON = 'dynamo'
 LEASE_ENV = ENV + '_LEASE_SEC'
 SPILL_ENV = ENV + '_SPILL_BYTES'
@@ -87,13 +88,25 @@ PAUSE_EVERY_SEC = 0.5
 B0_CHUNK_LINES = 256          # lines per worker process when filtering A1 qcache in parallel
 
 
+def _proof_name(name):
+    return name.replace('PISOT_TEST_PIECE_QUEUE', PROOF_ENV, 1)
+
+
+def _get(env, name, default=''):
+    """Read PISOT_TEST_PIECE_QUEUE* first when set, else PISOT_PIECE_QUEUE*."""
+    val = env.get(name, '')
+    if val.strip() != '':
+        return val
+    return env.get(_proof_name(name), default)
+
+
 def requested(env=None):
     env = os.environ if env is None else env
-    return env.get(ENV, '').strip() not in ('', '0')
+    return _get(env, ENV).strip() not in ('', '0')
 
 
 def _parse_int(env, name, default, lo, hi):
-    raw = env.get(name, '').strip()
+    raw = _get(env, name).strip()
     if raw == '':
         return default
     if not raw.isdigit() or not lo <= int(raw) <= hi:
@@ -102,7 +115,7 @@ def _parse_int(env, name, default, lo, hi):
 
 
 def _parse_float(env, name, default, lo, hi):
-    raw = env.get(name, '').strip()
+    raw = _get(env, name).strip()
     if raw == '':
         return default
     try:
@@ -121,7 +134,7 @@ def settings(env=None):
         'spill_bytes': _parse_int(env, SPILL_ENV, DEFAULT_SPILL_BYTES, 0, 350_000),
         'share_sec': _parse_float(env, SHARE_ENV, DEFAULT_SHARE_SEC, 0.0, 600.0),
         'split_depth': _parse_int(env, DEPTH_ENV, DEFAULT_SPLIT_DEPTH, 0, 99),
-        'proactive_split': env.get(PROACTIVE_ENV, '1').strip() != '0',
+        'proactive_split': _get(env, PROACTIVE_ENV, '1').strip() != '0',
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
         'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
         'table_units': _parse_int(env, TABLE_UNITS_ENV, DEFAULT_TABLE_UNITS, 1, MAX_TABLE_UNITS),
@@ -130,21 +143,28 @@ def settings(env=None):
 
 
 def check_args(test_run, s3_queue, env=None):
-    """Refusal message for PISOT_TEST_PIECE_QUEUE, or None when off/valid."""
+    """Refusal message for PISOT_TEST_PIECE_QUEUE / PISOT_PIECE_QUEUE, or None when off/valid."""
     env = os.environ if env is None else env
-    v = env.get(ENV, '').strip()
-    if v in ('', '0'):
+    test_v = env.get(ENV, '').strip()
+    proof_v = env.get(PROOF_ENV, '').strip()
+    if test_v not in ('', '0'):
+        if test_v != ON:
+            return f'{ENV}={test_v!r}: use {ON} (on) or 0 (off).'
+        if not test_run:
+            return (f'{ENV}={ON} is for test runs only until parity is verified and proof '
+                    f'rollout is approved. Pass --test-run, or use {PROOF_ENV}={ON} for proof work.')
+        active_env = ENV
+    elif proof_v not in ('', '0'):
+        if proof_v != ON:
+            return f'{PROOF_ENV}={proof_v!r}: use {ON} (on) or 0 (off).'
+        active_env = PROOF_ENV
+    else:
         return None
-    if v != ON:
-        return f'{ENV}={v!r}: use {ON} (on) or 0 (off).'
-    if not test_run:
-        return (f'{ENV}={ON} is for test runs only until parity is verified and proof '
-                'rollout is approved. Pass --test-run, or unset it for proof work.')
     if not s3_queue:
-        return (f'{ENV}={ON} needs the test run\'s shared S3 queue (--s3-queue) for '
+        return (f'{active_env}={ON} needs the shared S3 queue (--s3-queue) for '
                 'done markers, settings checks and S3 blob spill.')
     if piece_mirror.requested(env):
-        return (f'{ENV}={ON} already writes piece records to DynamoDB; unset '
+        return (f'{active_env}={ON} already writes piece records to DynamoDB; unset '
                 f'{piece_mirror.ENV} so the two do not double-write.')
     try:
         settings(env)
@@ -152,7 +172,7 @@ def check_args(test_run, s3_queue, env=None):
         return str(e)
     why = piece_mirror.botocore_problem()
     if why:
-        return (f'{ENV}={ON} needs botocore (in-process DynamoDB client), but it cannot '
+        return (f'{active_env}={ON} needs botocore (in-process DynamoDB client), but it cannot '
                 f'be imported here: {why}.')
     return None
 

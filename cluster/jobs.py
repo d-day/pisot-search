@@ -681,6 +681,9 @@ def job_env(env, node, jobs_uri, job):
         out['PISOT_CLAIM_NODES'] = ','.join(job['nodes'])
     if job['proof']:
         out.update(PISOT_MODE='proof', PISOT_S3_QUEUE=job['queue'])
+        if job['shared'] and job['queue']:
+            out.setdefault('PISOT_FLOWLINE_ENABLED', '1')
+            out.setdefault('PISOT_PIECE_QUEUE', 'dynamo')
         if job['cells']:
             # A filter on what this node claims; the queue's other cells are not touched.
             # (A test job instead gives its worker a list that excludes them.)
