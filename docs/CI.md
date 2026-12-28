@@ -48,3 +48,10 @@ A test that flakes twice gets quarantined by name in the `Makefile` skip list, w
 Pushes to `main` run every tier, so cross-tier breakage lands on `main` visibly, not silently.\\
 The nightly schedule (03:17 UTC) and manual dispatch also run everything.\\
 If a nightly run fails, treat it as a `main` failure: fix or revert before merging more.
+
+## Applying Turnstile
+
+The tiered workflow is proposed at `docs/ci/turnstile-tests.yml`.\\
+The GitHub App that opened this PR lacks the `workflows` permission, so it cannot write `.github/workflows/` itself.\\
+To apply: move that file over `.github/workflows/tests.yml`, delete the copy under `docs/ci/`, and push.\\
+Then require the `turnstile` check in branch protection.
