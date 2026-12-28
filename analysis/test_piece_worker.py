@@ -1055,7 +1055,10 @@ class PiecesFile(unittest.TestCase):
         with open(path) as f:
             doc = json.load(f)
         self.assertEqual(set(doc), {'ts', 'node', 'cells', 'cells_done', 'fleet', 'in_flight',
-                                    'to_commit', 'counters'})
+                                    'to_commit', 'counters', 'ddb'})
+        self.assertEqual(set(doc['ddb']), {'actual', 'max', 'wanted_s', 'paced_s', 'sdk_retried'})
+        self.assertEqual(doc['ddb']['max'], 200)
+        self.assertGreaterEqual(doc['ddb']['actual'], 1)
         self.assertEqual(doc['fleet']['cores'] >= 1, True)
         for cell in doc['cells'].values():
             self.assertEqual(set(cell), {'total', 'open', 'leased', 'expired', 'done',

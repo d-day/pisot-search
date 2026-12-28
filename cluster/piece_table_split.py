@@ -140,3 +140,15 @@ class MultiBudget:
     @property
     def waited_s(self):
         return sum(b.waited_s for b in self._b)
+
+    def snapshot_delta(self):
+        snaps = [b.snapshot_delta() for b in self._b]
+        return {
+            'r': sum(s['r'] for s in snaps),
+            'w': sum(s['w'] for s in snaps),
+            'waited_r': sum(s['waited_r'] for s in snaps),
+            'waited_w': sum(s['waited_w'] for s in snaps),
+            'waited_s': sum(s['waited_s'] for s in snaps),
+            'rate_r': sum(s['rate_r'] for s in snaps),
+            'rate_w': sum(s['rate_w'] for s in snaps),
+        }

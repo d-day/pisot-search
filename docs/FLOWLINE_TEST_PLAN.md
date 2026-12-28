@@ -63,7 +63,7 @@ Tests whether cutting skewed ranges at `25%` instead of `50%` cuts the ~`80%` su
 | `fl2-pq-25` | `cap=25`, `BIAS=25` | Piece queue |
 
 - **Full settings:** Use Stage 1's chunk winner in all arms; `fl2-pq-25` adds `PISOT_TEST_PIECE_QUEUE=dynamo`, `FANOUT=4`, `SHARE_SEC=10`.
-- **Cells and size:** `A12.0.5` and `B12.1.4`, 2 repeats each on one 32-vCPU node near the table (12 runs, ~35–45 min, est. ~$0.40–$0.55, free `25/25` table).
+- **Cells and size:** `A12.0.5` and `B12.1.4`, 2 repeats each on one 32-vCPU node near the table (12 runs, ~35–45 min, est. ~$0.40–$0.55, free `25` table).
 - **Decision rule:** Adopt `BIAS=25` if `<1 s` pieces drop below `40%` and `units_written` drops `>=35%` without slowing plain wall time by `>10%`.
 - **Abandon rule:** Stop any run past `2x` expected time (`6 min` on `A12.0.5`, `12 min` on `B12.1.4`) or if `throttled > 3`.
 
@@ -77,7 +77,7 @@ Tests whether concurrent I/O workers eliminate the serial RTT wait on `aws-west2
 | `fl3-w2-io8` | `cap=100`, `IO_WORKERS=8` | `aws-west2` |
 | `fl3-multi-io8` | `cap=100`, `IO_WORKERS=8` | 3 Oracle / mixed |
 
-- **Cells and size:** `A12.0.5` on `aws-west2` (2 repeats each = 4 runs, ~12 min); `B12.1.4` on 3 nodes (2 runs, ~15 min). Est. ~$0.35–$0.60 plus ~$0.04 for temporary `100/100` capacity.
+- **Cells and size:** `A12.0.5` on `aws-west2` (2 repeats each = 4 runs, ~12 min); `B12.1.4` on 3 nodes (2 runs, ~15 min). Est. ~$0.35–$0.60 plus ~$0.04 for temporary `100` capacity.
 - **What to read:** `dispatch_commit_sec`, `dispatch_claim_sec`, `compute_sec`, `commits_pipelined`, `paced_sec`, and `wall_sec`.
 - **Decision rule:** Adopt `IO_WORKERS=8` if `aws-west2` wall time drops `>=40 s` and `dispatch_commit + dispatch_claim` drops `>=60%` with `0` claim/commit errors.
 - **Abandon rule:** Halt on any ledger mismatch, `pieces_refused > 0`, `throttled > 3`, or run past `10 min`.
