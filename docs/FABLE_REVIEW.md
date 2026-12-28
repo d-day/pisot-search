@@ -323,7 +323,7 @@ Review before any of these is switched on for proof nodes.
 | **Trace −3 piggyback** (`#60`, `#296`, `#345`) | Trace −3 subset claim; `k = 2`-specific `B1` cuts | `hanna/trace3-piggyback-doc` |
 | **Non-unit branch** (`#295`) | Unverified `c_1` windows and `c_0 ≤ -10` kill | `muse-resume/handoff_verify2/nonunit/REPORT.md` |
 | **Claude pruning proposals** (`#14`) | Draft proofs, non-unit sign/mass identity, dead ends | [docs/CLAUDE_PRUNING_PROPOSALS.md](CLAUDE_PRUNING_PROPOSALS.md) |
-| **Mirror images in `LinForm::upper`** (`feat/checker-reflected-pairs`) | The identity `c7(4 - y) = -c14(y)` and the other pairs; that eliminating one polynomial of a pair gives another valid upper bound | `analysis/root_coordinate_cuts/DERIVATION2.md` §9; `rust/certcheck/src/table.rs` |
+| **Mirror images in `LinForm::upper`** (`PR #625`, merged 2026-12-28) | The identity `c7(4 - y) = -c14(y)` and the other pairs; that eliminating one polynomial of a pair gives another valid upper bound | `analysis/root_coordinate_cuts/DERIVATION2.md` §9; `rust/certcheck/src/table.rs` |
 
 Details for Section B items:
 
@@ -340,8 +340,9 @@ Details for Section B items:
 - **Trace −3 piggyback:** closed [`PR #60`](https://github.com/d-day/pisot-search/pull/60), issue [`#296`](https://github.com/d-day/pisot-search/issues/296) (proposed to kill in `#345`).
 - **Non-unit branch (`|c_0| ≥ 2`):** issue [`#295`](https://github.com/d-day/pisot-search/issues/295); also read `docs/CLAUDE_PRUNING_PROPOSALS.md` §1–§2.
 - **Claude pruning proposals:** [`PR #14`](https://github.com/d-day/pisot-search/pull/14).
-- **Mirror images in the checker's linear bound:** branch `feat/checker-reflected-pairs` (changes what the exact checker accepts; completeness only, since the old bound is among the candidates).\
-  Derived by `math-fable`, checked by `gpt-6.3-astra` at low effort; both are statements about the same identity, so a second independent review at a higher effort is still wanted before the proof uses it.\
+- **Mirror images in the checker's linear bound:** [`PR #625`](https://github.com/d-day/pisot-search/pull/625), merged 2026-12-28 (changes what the exact checker accepts; completeness only, since the old bound is among the candidates).\
+  Derived by `math-fable`, then reviewed by `gpt-6.3-astra` at high effort: approve with conditions, which were met before the merge ([reviews/B_mirror_pairs_astra.md](reviews/B_mirror_pairs_astra.md)).\
+  Still wanted: a second reviewer, as for the other items.\
   Review: the pair list and the root order (`Table::refl` and its build-time assertion), the elimination identity, and the self-mirrored half-root bound.
 
 ## C. Results not used by the search
@@ -403,3 +404,4 @@ This records each review and what it found.
 | 2026-12-27 | `A.17` rows in the ledger, from an old backup disk | Fable (not the author) | No conflict with the ledger.<br>`A13.1.4`, `B13.0.4` same survivors; 3 t = 12 cells covered by `ASTRA_EXCL_L`.<br>`B11.0.2` and `A12.1.7` undecided; `B12.0.5`, `B13.0.3` carry doubled lists | Notes not committed; see [PR #540](https://github.com/d-day/pisot-search/pull/540) |
 | 2026-12-27 | `B.` `ENUM_Q_TP_FAST` | Claude Opus 5.5 (not the author) | Rounding sound as far as checked: 0 of 222,530 penalties above the exact bound.<br>Either `gam` or the pads alone suffices.<br>Off by default; now a research switch | [reviews/T1_tp_fast_and_cube_pair_replay.md](reviews/T1_tp_fast_and_cube_pair_replay.md) |
 | 2026-12-27 | `B.` Cube-pair cut | Claude Opus 5.5 (not the author) | `enum_q`'s own decisions replayed exactly: 374,730 calls on four `t = 13` windows, 0 wrong prunes.<br>Closest kill `-6.5e-5`.<br>Whole cells and `t ≥ 14` not checked | [reviews/T1_tp_fast_and_cube_pair_replay.md](reviews/T1_tp_fast_and_cube_pair_replay.md) |
+| 2026-12-28 | `B.` Mirror images in the checker's linear bound (`PR #625`) | ASTRA (`gpt-6.3-astra`, high effort; not the author) | Approve with conditions, met before the merge: mirror arithmetic, pair list, pair accounting and fast-path soundness confirmed.<br>A test stopped at an earlier node than the historical failure (fixed by a direct regression); doc fixes.<br>Second reviewer still wanted | [reviews/B_mirror_pairs_astra.md](reviews/B_mirror_pairs_astra.md) |
