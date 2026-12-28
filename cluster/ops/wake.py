@@ -135,8 +135,39 @@ def unmanaged_busy(c, now=None):
     return float(cores) if age <= NODE_FEED_FRESH_SEC else None
 
 
-def judge(c, job, owner=None, allowed_nodes=None):
-    """('start' | 'up' | 'skip', why) for one cluster. c is a dict from gather()."""
+def queued_for_nodes(job, jobs, reports, names, store=None, now=None):
+    """{node: [ids of other jobs waiting for it]} for the nodes in `names` (those that are starting).
+    A job is waiting when it is on, is not the job being placed, is not a watch, no node has reported working on
+    it in the last SILENT_SEC, the node may run it (`--node`, an `--alone` job's owner, `--same-node-as`) and the
+    node has not given it up. A node that is starting will take such a job, so new work would disturb it.
+    jobs: {id: job} from the job list; reports: the nodes' reports from the job list."""
+    now = time.time() if now is None else now
+    taken = {r.get('job') for r in (reports or {}).values()
+             if isinstance(r, dict) and r.get('job') and (_report_age(r, now) or 0) <= SILENT_SEC}
+    owner_of = getattr(store, 'owner', None)
+    nodes_of = getattr(store, 'job_nodes', None)
+    out = {n: [] for n in names}
+    for j in sorted(jobs.values(), key=J.order):
+        if j['id'] == job['id'] or j.get('state') != 'on' or j.get('watch') or j['id'] in taken:
+            continue
+        owner = owner_of(j['id']) if (j.get('shared') is False and owner_of) else None
+        same = (nodes_of(j['same_node_as'], reports=reports) if (j.get('same_node_as') and nodes_of) else None)
+        for n in names:
+            if j.get('nodes') and n not in j['nodes']:
+                continue
+            if owner and n != owner:
+                continue
+            if same is not None and n not in same:
+                continue
+            if j['id'] in ((reports or {}).get(n) or {}).get('given_up', {}):
+                continue
+            out[n].append(j['id'])
+    return {n: ids for n, ids in out.items() if ids}
+
+
+def judge(c, job, owner=None, allowed_nodes=None, queued=None):
+    """('start' | 'up' | 'skip', why) for one cluster. c is a dict from gather().
+    queued: {node: [job ids]} from queued_for_nodes(): a starting node with jobs waiting for it is not free."""
     if c['provider'] == 'local':
         return 'skip', 'this PC runs its own node: use test.sh'
     if c['name'] in nodes_that_take_no_jobs() or c['node'] in nodes_that_take_no_jobs():
@@ -166,6 +197,10 @@ def judge(c, job, owner=None, allowed_nodes=None):
         pinned = bool(job['nodes'] or owner or allowed_nodes)   # the job can run nowhere else: leave it to queue
         if busy and busy != job['id'] and not pinned:
             return 'skip', f'busy with {busy}: new work would disturb it'
+        waiting = (queued or {}).get(c['node'])
+        if c['state'] == 'pending' and waiting and not pinned:
+            return 'skip', (f'starting for {len(waiting)} queued job(s) ({", ".join(waiting[:3])}'
+                            f'{", ..." if len(waiting) > 3 else ""}): new work would disturb it')
         outside = unmanaged_busy(c)
         if outside is not None and not pinned:
             return 'skip', f'busy with unmanaged activity ({outside:.1f} cores outside its service): new work would disturb it'
@@ -192,14 +227,14 @@ def judge(c, job, owner=None, allowed_nodes=None):
     return 'start', f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left'
 
 
-def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None):
+def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None, queued=None):
     """[(name, action, why)] for the clusters, in the order to try them.
     wanted: how many nodes to have working on the job (capped at WAKE_MAX, 1 for an --alone job,
     and at the cells still unfinished). fleet_spent: modelled dollars all nodes have spent so far."""
     cap = 1 if not job['shared'] else min(wanted, WAKE_MAX)
     if unfinished is not None:
         cap = min(cap, unfinished)
-    verdicts = [(c, *judge(c, job, owner=owner, allowed_nodes=allowed_nodes))
+    verdicts = [(c, *judge(c, job, owner=owner, allowed_nodes=allowed_nodes, queued=queued))
                 for c in sorted(clusters, key=lambda c: (c['hourly'], c['name']))]
     up = sum(1 for _, action, _ in verdicts if action == 'up')
     out, room, budget_total = [], max(0, cap - up), fleet_spent
@@ -353,7 +388,14 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     auto = wanted == AUTO
     wanted = AUTO_NODES if auto else wanted
     fleet = sum(float((c['feed'] or {}).get('cum_usd', 0) or 0) for c in clusters)
-    steps = plan(job, clusters, wanted, fleet_spent=fleet, owner=owner, allowed_nodes=allowed_nodes)
+    queued = None
+    starting = [c['node'] for c in clusters if c['state'] == 'pending']
+    if starting and hasattr(store, 'jobs'):
+        try:
+            queued = queued_for_nodes(job, store.jobs()[0], reports, starting, store=store)
+        except Exception as e:      # an unreadable job list must not stop a start; say that the check was skipped
+            say(f'wake: could not read the job list to see what starting nodes are queued for ({str(e)[:80]})')
+    steps = plan(job, clusters, wanted, fleet_spent=fleet, owner=owner, allowed_nodes=allowed_nodes, queued=queued)
     for name, action, why in steps:
         say(f'  {name:<14} {action:<6} {why}')
     todo = [name for name, action, _ in steps if action == 'start']

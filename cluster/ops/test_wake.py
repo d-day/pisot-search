@@ -361,6 +361,28 @@ class Auto(unittest.TestCase):
         self.assertIn('picked b', place[0])
         self.assertIn('$0.30/h', place[0])
 
+    def test_run_reads_the_job_list_so_a_starting_node_with_queued_work_is_skipped(self):
+        class Listed(Store):
+            def __init__(self, bad=False):
+                self.bad = bad
+
+            def jobs(self):
+                if self.bad:
+                    raise OSError('s3 down')
+                return {'old-1': {'id': 'old-1', 'state': 'on', 'nodes': [], 'shared': True, 'watch': None,
+                                  'priority': 0, 'created_ts': 1, 'same_node_as': None}}, {}
+        texts = self.texts(a=('0.30', 'pending'), b=('0.90', 'stopped'))
+        f, lines = Fakes(texts), []
+        started = wake.run(dict(JOB), Listed(), wake.AUTO, yes=True, say=lines.append, ops=f.ops, read=f.read,
+                           names=['a', 'b'])
+        self.assertEqual(started, ['b'])                                       # a is starting for old-1: b is woken
+        self.assertTrue(any('starting for 1 queued job(s) (old-1)' in l for l in lines))
+        f, lines = Fakes(texts), []
+        started = wake.run(dict(JOB), Listed(bad=True), wake.AUTO, yes=True, say=lines.append, ops=f.ops,
+                           read=f.read, names=['a', 'b'])
+        self.assertEqual(started, [])                                          # unreadable: as before, a counts as up
+        self.assertTrue(any('could not read the job list' in l for l in lines))
+
     def test_a_node_that_is_up_already_means_nothing_is_started(self):
         started, f, lines = self.go(self.texts(a=('0.90', 'running'), b=('0.30', 'stopped')), yes=True)
         self.assertEqual((started, f.started), ([], []))
@@ -398,6 +420,45 @@ class Auto(unittest.TestCase):
             if feed is not None:
                 self.assertEqual(verdict(node('a', state='running', feed=feed)), 'up')
         self.assertEqual(wake.unmanaged_busy(node('a', feed={'updated_ts': now - 30, 'unmanaged': busy}), now), 2.0)
+
+    def test_a_starting_node_with_a_queued_job_waiting_is_not_offered(self):
+        c = node('a', state='pending')
+        got = wake.judge(c, JOB, queued={'a': ['old-1', 'old-2']})
+        self.assertEqual(got[0], 'skip')
+        self.assertIn('starting for 2 queued job(s) (old-1, old-2)', got[1])
+        self.assertEqual(wake.judge(c, JOB, queued={'b': ['old-1']})[0], 'up')            # waiting for another node
+        self.assertEqual(wake.judge(c, JOB)[0], 'up')                                       # nothing known: as before
+        self.assertEqual(wake.judge(c, dict(JOB, nodes=['a']), queued={'a': ['old-1']})[0], 'up')   # pinned here
+        self.assertEqual(wake.judge(node('a', state='running'), JOB, queued={'a': ['old-1']})[0], 'up')  # not starting
+        steps = {n: a for n, a, _ in wake.plan(JOB, [c, node('b', hourly=0.9)], 1, queued={'a': ['old-1']})}
+        self.assertEqual(steps, {'a': 'skip', 'b': 'start'})
+
+    def test_which_queued_jobs_wait_for_a_starting_node(self):
+        def j(i, **kw):
+            return dict({'id': i, 'state': 'on', 'nodes': [], 'shared': True, 'watch': None, 'priority': 0,
+                         'created_ts': 1, 'same_node_as': None}, **kw)
+        now = 10000.0
+        jobs = {x['id']: x for x in (
+            j('cut-1'),                                   # the job being placed: never counts
+            j('wait-1'), j('stopped-1', state='stopped'), j('done-1', state='done'), j('watch-1', watch='u'),
+            j('taken-1'), j('given-1'), j('other-1', nodes=['b']), j('mine-1', nodes=['a']))}
+        reports = {'x': {'job': 'taken-1', 'ts': now - 60},                 # a node is working on it
+                   'a': {'given_up': {'given-1': 'no'}}}
+        got = wake.queued_for_nodes(JOB, jobs, reports, ['a', 'b'], now=now)
+        self.assertEqual(sorted(got['a']), ['mine-1', 'wait-1'])
+        self.assertEqual(sorted(got['b']), ['given-1', 'other-1', 'wait-1'])   # given-1 was given up by a only
+        old = {'x': {'job': 'taken-1', 'ts': now - 5000}}                    # a report that old says nothing
+        self.assertIn('taken-1', wake.queued_for_nodes(JOB, jobs, old, ['a'], now=now)['a'])
+
+        class Owned:
+            def owner(self, jid):
+                return 'b' if jid == 'alone-1' else None
+
+            def job_nodes(self, jid, reports=None):
+                return ['b'] if jid == 'run-1' else []
+        more = {'alone-1': j('alone-1', shared=False), 'follow-1': j('follow-1', same_node_as='run-1')}
+        got = wake.queued_for_nodes(JOB, more, {}, ['a', 'b'], store=Owned(), now=now)
+        self.assertEqual(got, {'b': ['alone-1', 'follow-1']})               # an owned or follow-up job waits for its node only
 
     def test_a_running_node_with_no_job_or_with_this_job_is_still_up(self):
         self.assertEqual(verdict(node('a', state='running', report=dict(GOOD_REPORT, job=None))), 'up')
