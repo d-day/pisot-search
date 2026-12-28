@@ -123,12 +123,19 @@ To find what bounds a run:
 
 Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the `ERROR:` line).
 
+## Symmetric capacity & live pacing
+
+`pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated **`100`**, and hard system-wide maximum **`200`**.
+
+- **Workers follow the real table:** `DynamoPieceQueue.read_table_units()` calls read-only `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, pacing `BudgetedClient` to the table's actual provisioned capacity (capped at `200`; falls back to `TABLE_UNITS` if `describe_table` fails or the table is on-demand).
+- **Telemetry on the 10 s heartbeat & `pieces.json`:** nodes publish `ddb: {actual, max: 200, wanted_s, paced_s, sdk_retried}`, which `watch_status.py` forwards on the 1 s pulse feed.
+- **Dashboard pill (`#ddbCap`):** sits left of `#fableFuel` in `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s > 0`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
+
 ## Not done yet
 
 These are the known gaps, so nobody mistakes a passing test suite for a proven queue.
 
-- **Speed-up only with fan-out, on one cell.** `B12.1.4` went from 701 s to 428 s; other cells are untested. Results and limits are in [SHARING_DEAD_END.md](SHARING_DEAD_END.md).
-- **Result rows do not record `elapsed` or `stats`.** They are zero for cells finished by pieces, so these rows cannot be used for timing.
+- **Proof-mode gate still on.** `PISOT_TEST_PIECE_QUEUE=dynamo` and `PISOT_TEST_FLOWLINE_ENABLED=1` remain gated to `--test-run` until Drew approves formal `PROOF-PATH` rollout after the large `t=13` scale test.
 - **Two rows are still possible in a rare case.** The node that holds a cell's assembly lease keeps it while it repeats a failed step after writing the row, so another node cannot write a second one. If that node dies for good after its row, another node finishes the cell and writes its own row in its own results file, and `checks/check_results.py` would flag the duplicate. Rows from test runs are not merged into the ledger.
 - **No whole-cell comparison.** That a cell finished by pieces equals the same cell searched whole is checked by `cluster/audit_cell.py` on the piece records, not yet by a side-by-side run.
-- **`math-fable` has not reviewed** the B0 cache rule or the assembly checks.
+- **Completed items (since earlier draft):** `elapsed` and `stats` are now tracked per piece and summed at assembly (`#619`); `math-fable` gave a GO on soundness with findings `#1–#8` fixed and merged (`#617`, `#618`); live crashover test `pq-crashover-1` passed (`3/3` cells, `20,685` survivors, `14` stolen, `1` healed, `0` errors).
