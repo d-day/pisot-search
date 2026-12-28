@@ -70,13 +70,18 @@ class Analyse(unittest.TestCase):
         skipped = {'name': 'skipped', 'started_at': None, 'completed_at': None, 'steps': []}
         self.assertEqual(C.analyse(run(72), NORMAL + [skipped], '')['jobs'], 3)
 
-    def test_a_slow_suite_alone_triggers_a_note(self):
+    def test_a_slow_suite_alone_posts_no_note_but_is_recorded(self):
         log = ('x\t::warning::slow suite (>60s): analysis/test_decouple_check.py (83.1s)\n'
                'y\tslow suite (>60s): analysis/test_decouple_check.py (64.0s)\n')
         a = C.analyse(run(72), NORMAL, log)
         self.assertFalse(a['over'])
-        self.assertTrue(a['notify'])
+        self.assertFalse(a['notify'])
         self.assertEqual(a['suites'], [('analysis/test_decouple_check.py', 83.1, 60.0)])
+
+    def test_a_slow_suite_in_an_over_line_run_still_posts_and_is_listed(self):
+        a = C.analyse(run(130), NORMAL, 'slow suite (>60s): s.py (61.5s)')
+        self.assertTrue(a['notify'])
+        self.assertEqual(a['suites'], [('s.py', 61.5, 60.0)])
 
 
 class Render(unittest.TestCase):
