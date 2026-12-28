@@ -224,9 +224,12 @@ class CheckpointSyncTest(unittest.TestCase):
         def denied(**kw):
             raise s3_queue.ClientError({'Error': {'Code': 'AccessDenied'}}, 'GetObject')
 
+        def bare_404(**kw):                 # what the library makes of a 404 without a body
+            raise s3_queue.ClientError({'Error': {'Code': '404', 'Message': 'Not Found'}}, 'GetObject')
+
         def times_out(**kw):
             raise TimeoutError('read timed out')
-        for fault in (denied, times_out, b'', b'{"nodes_total": 1', b'[]', b'{}'):
+        for fault in (denied, bare_404, times_out, b'', b'{"nodes_total": 1', b'[]', b'{}'):
             if isinstance(fault, bytes):
                 self.bucket.objs[name] = fault
             else:
@@ -255,7 +258,8 @@ class CheckpointSyncTest(unittest.TestCase):
             self.assertEqual(q.read_blob('a'), b'x')
         with answers(254, 'An error occurred (NoSuchKey) when calling the GetObject operation: ...'):
             self.assertIsNone(q.read_blob('a'))
-        for bad in (answers(254, 'An error occurred (AccessDenied) when calling ...'), answers(255, 'Could not connect'), answers(None)):
+        for bad in (answers(254, 'An error occurred (AccessDenied) when calling ...'),
+                    answers(254, 'An error occurred (404) when calling the GetObject operation: Not Found'), answers(255, 'Could not connect'), answers(None)):
             with bad, self.assertRaises(s3_queue.S3Transient):
                 q.read_blob('a')
 

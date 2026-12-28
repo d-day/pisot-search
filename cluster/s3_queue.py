@@ -408,7 +408,7 @@ class S3WorkQueue:
                 return self.s3.get_object(Bucket=self.bucket, Key=s3_key)['Body'].read()
             except Exception as e:
                 code = str(((getattr(e, 'response', None) or {}).get('Error') or {}).get('Code'))
-                if code in ('NoSuchKey', '404'):
+                if code == 'NoSuchKey':         # a bare 404 does not say what is missing
                     return None
                 raise S3Transient(f'get {s3_key}: {e!r}') from e
         fd, tmp = tempfile.mkstemp(prefix='s3blob_read_')

@@ -132,7 +132,7 @@ class Install(unittest.TestCase):
 class FakeS3(http.server.BaseHTTPRequestHandler):
     """The S3 calls the queue makes, with S3's conditional writes. Lists two keys a page."""
     protocol_version = 'HTTP/1.1'
-    objs, lock, broken = {}, threading.Lock(), False
+    objs, lock, broken, bare = {}, threading.Lock(), False, False
 
     def log_message(self, *a):
         pass
@@ -198,6 +198,8 @@ class FakeS3(http.server.BaseHTTPRequestHandler):
         if 'list-type' in q:
             return self._list(q)
         cur = self.objs.get(self._key())
+        if FakeS3.bare:
+            return self._send(404)
         if cur is None:
             return self._error(404, 'NoSuchKey')
         self._send(200, cur[0], ETag=cur[1])
@@ -223,7 +225,7 @@ class Queue(unittest.TestCase):
     def setUp(self):
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), FakeS3)
         self.server.daemon_threads = True
-        FakeS3.objs, FakeS3.broken = {}, False
+        FakeS3.objs, FakeS3.broken, FakeS3.bare = {}, False, False
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -298,6 +300,14 @@ class Queue(unittest.TestCase):
         self.assertIsNone(self.b.read_blob('ckpt/none.json'))
         self.assertTrue(self.a.put_blob_once('one.json', b'1'))
         self.assertFalse(self.b.put_blob_once('one.json', b'2'))
+
+    def test_a_404_that_names_nothing_is_not_a_missing_object(self):
+        self.assertTrue(self.a.put_blob('ckpt/x.json', b'1'))
+        FakeS3.bare = True
+        with self.assertRaises(S3Transient):
+            self.b.read_blob('ckpt/x.json')
+        FakeS3.bare = False
+        self.assertEqual(self.b.read_blob('ckpt/x.json'), b'1')
 
     def test_a_dropped_connection_is_not_a_refusal(self):
         self.assertTrue(self.a.try_claim('A_8_d0_L3'))
