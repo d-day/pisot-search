@@ -743,6 +743,149 @@ class CpuMinutesTest(unittest.TestCase):
         self.assertEqual(self.wd.idle_rule(bad), self.wd.IDLE_RULE_DEFAULT)
 
 
+class CpuTrendTest(unittest.TestCase):
+    """The micro's idle margin: one 95th percentile per UTC day for the dashboard's bars, a risk level from the
+    last 24 h, and (ORCH_CPU_WARN) one alert per level."""
+    NOW = 20 * 86400                                  # a UTC midnight
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.rule = dict(watchdog.IDLE_RULE_DEFAULT)
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def minutes(self, count, value_of):
+        """`count` whole minutes ending just before NOW, oldest first; value_of(i) with i = minutes before NOW."""
+        return [(self.NOW - 60 * i, value_of(i)) for i in range(count, 0, -1)]
+
+    def week(self, last_day, older):
+        return self.minutes(7 * 1440, lambda i: last_day(i) if i <= 1440 else older(i))
+
+    def summary(self, mins):
+        return self.wd.summarize_minutes(mins, self.NOW, self.rule)
+
+    def test_one_percentile_per_utc_day_newest_last_and_short_days_left_out(self):
+        day = lambda ts: time.strftime('%Y-%m-%d', time.gmtime(ts))
+        d3, d2, d1 = self.NOW - 3 * 86400, self.NOW - 2 * 86400, self.NOW - 86400
+        mins = [(d3 + 60 * i, 5.0) for i in range(1440)]                              # a whole day at 5%
+        mins += [(d2 + 60 * i, 50.0 if i % 2 else 1.0) for i in range(1440)]          # half the minutes busy
+        mins += [(d1 + 60 * i, 9.0) for i in range(30)]                               # 30 minutes only: left out
+        mins += [(self.NOW + 60 * i, 33.0) for i in range(100)]                       # today, partial but over 60
+        daily = self.wd.daily_percentiles(mins, self.rule)
+        self.assertEqual([(d['day'], d['minutes'], d['pct']) for d in daily],
+                         [(day(d3), 1440, 5.0), (day(d2), 1440, 50.0), (day(self.NOW), 100, 33.0)])
+
+    def test_at_most_seven_days(self):
+        mins = [(self.NOW - 10 * 86400 + 60 * i, 25.0) for i in range(10 * 1440)]
+        daily = self.wd.daily_percentiles(mins, self.rule)
+        self.assertEqual(len(daily), 7)
+        self.assertEqual(daily[-1]['minutes'], 1440)
+
+    def test_status_carries_daily_last24_and_risk_only_when_there_is_data(self):
+        self.assertNotIn('daily', self.summary([]))
+        doc = self.summary(self.week(lambda i: 50.0 if i % 3 == 0 else 1.0, lambda i: 50.0 if i % 3 == 0 else 1.0))
+        self.assertEqual(len(doc['daily']), 7)
+        self.assertEqual(doc['last24']['minutes'], 1440)
+        self.assertEqual(doc['risk'], 'ok')
+
+    def test_each_risk_level(self):
+        third = lambda i: 50.0 if i % 3 == 0 else 1.0                   # a third of the minutes over the line
+        twelfth = lambda i: 50.0 if i % 12 == 0 else 1.0                # 8%: passes, but under 3x the 5% needed
+        fiftieth = lambda i: 50.0 if i % 50 == 0 else 1.0               # 2%: the day alone would fail
+        quiet = lambda i: 1.0
+        self.assertEqual(self.summary(self.week(third, third))['risk'], 'ok')
+        self.assertEqual(self.summary(self.week(twelfth, third))['risk'], 'watch')
+        low = self.summary(self.week(fiftieth, third))
+        self.assertEqual((low['verdict'], low['risk']), ('above', 'low'))
+        idle = self.summary(self.week(quiet, quiet))
+        self.assertEqual((idle['verdict'], idle['risk']), ('below', 'idle'))
+
+    def test_no_level_is_given_for_a_day_that_is_too_little_recorded(self):
+        doc = self.summary(self.minutes(100, lambda i: 1.0))
+        self.assertNotIn('risk', doc)
+        self.assertEqual(doc['last24']['minutes'], 100)
+        thin = self.summary(self.minutes(1440 - 200, lambda i: 1.0))         # under 90% of the day
+        self.assertNotIn('risk', thin)
+
+    def test_a_young_log_cannot_say_idle_but_a_quiet_day_is_low(self):
+        doc = self.summary(self.minutes(2 * 1440, lambda i: 1.0))            # 2 of 7 days: coverage far under 0.9
+        self.assertEqual((doc['verdict'], doc['risk']), ('below', 'low'))
+
+    def watchdog(self, warn=True, topic='t'):
+        conf = {'ORCH_CPU_MINUTES': '1', 'ORCH_CPU_MINUTES_FILE': os.path.join(self.dir, 'm.jsonl')}
+        if warn:
+            conf['ORCH_CPU_WARN'] = '1'
+        if topic:
+            conf['NTFY_TOPIC'] = topic
+        w = self.wd.Watchdog(conf)
+        w.rule = dict(self.rule)
+        w.open_cpu_log(now=self.NOW)
+        return w
+
+    def set_minutes(self, w, mins):
+        with w.cpu_lock:
+            w.cpu_minutes = self.wd.collections.deque(mins)
+            w.cpu_summary = None
+
+    def test_warning_is_off_by_default(self):
+        w = self.watchdog(warn=False)
+        self.set_minutes(w, self.week(lambda i: 1.0, lambda i: 1.0))
+        with mock.patch.object(self.wd.urllib.request, 'urlopen') as sent:
+            self.assertIsNone(w.check_cpu_risk(now=self.NOW))
+        sent.assert_not_called()
+        self.assertEqual(w.alerts, [])
+        self.assertIn('risk', w.cpu_fields(full=True, now=self.NOW)['cpu_minutes'], 'the field still shows')
+
+    def test_one_alert_per_level_until_it_clears(self):
+        third = lambda i: 50.0 if i % 3 == 0 else 1.0
+        twelfth = lambda i: 50.0 if i % 12 == 0 else 1.0
+        fiftieth = lambda i: 50.0 if i % 50 == 0 else 1.0
+        w = self.watchdog()
+        with mock.patch.object(self.wd.urllib.request, 'urlopen') as sent:
+            self.set_minutes(w, self.week(third, third))
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'ok')
+            self.assertEqual(sent.call_count, 0)
+            self.set_minutes(w, self.week(twelfth, third))
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'watch')
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'watch')
+            self.assertEqual(sent.call_count, 1, 'sent once however many rounds it lasts')
+            self.assertEqual(len(w.alerts), 2, 'but it stays on the bar every round')
+            self.set_minutes(w, self.week(fiftieth, third))
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'low')
+            self.assertEqual(sent.call_count, 2)
+            self.set_minutes(w, self.week(third, third))                 # recovered
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'ok')
+            self.assertFalse([k for k in w.alerted if k[0] == 'cpu-risk'])
+            self.set_minutes(w, self.week(twelfth, third))               # worse again: sent again
+            w.check_cpu_risk(now=self.NOW)
+            self.assertEqual(sent.call_count, 3)
+        body = sent.call_args[0][0].data.decode()
+        self.assertIn('close to Oracle', body)
+        self.assertNotRegex(body, r'ocid1|s3://|ntfy\.sh')
+
+    def test_too_little_recorded_sends_nothing(self):
+        w = self.watchdog()
+        self.set_minutes(w, self.minutes(100, lambda i: 1.0))
+        with mock.patch.object(self.wd.urllib.request, 'urlopen') as sent:
+            self.assertIsNone(w.check_cpu_risk(now=self.NOW))
+        sent.assert_not_called()
+
+    def test_idle_alert_names_the_window(self):
+        w = self.watchdog(topic='')
+        self.set_minutes(w, self.week(lambda i: 1.0, lambda i: 1.0))
+        self.assertEqual(w.check_cpu_risk(now=self.NOW), 'idle')
+        self.assertIn('Oracle may stop the free machine', w.alerts[-1])
+        self.assertTrue(w.alerts[-1].startswith('Orchestrator: free micro CPU idle'))
+
+    def test_a_failure_in_the_check_does_not_stop_the_round(self):
+        w = self.watchdog()
+        w.clusters = []
+        with mock.patch.object(w, 'check_cpu_risk', side_effect=RuntimeError('boom')):
+            self.assertEqual(w.round(), [])
+
+
 class PublishTest(unittest.TestCase):
     """The status file goes up again every ORCH_PUBLISH_SEC inside a round, so its time and CPU stay fresh."""
     def setUp(self):

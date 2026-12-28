@@ -77,6 +77,35 @@ assert.ok(ys[1] < 2 && ys[0] > 13, JSON.stringify(ys));
 assert.ok(busy.includes('scale 0–100%'));
 assert.ok(!/<script|onerror/i.test(orchSparkSvg(quiet, '<script>alert(1)</script>')), 'the note is escaped');
 console.log('[ok] CPU line: right-anchored, scaled to at least 20%, escaped, empty below two points');
+
+// The idle-margin bars: tiny green rects in the last 4 px of the same 44x16 box, newest on the right, no new text.
+const days = [{ day: '2026-12-26', pct: 38.9 }, { day: '2026-12-27', pct: 25.9 }, { day: '2026-12-28', pct: 35.2 }];
+const withBars = orchSparkSvg(quiet, '', days);
+assert.ok(withBars.includes('width="44" height="16"'), 'the box does not grow');
+const rects = [...withBars.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="#34d399"\/>/g)]
+  .map(m => m.slice(1).map(Number));
+assert.strictEqual(rects.length, 3);
+assert.ok(rects.every(r => Math.abs(r[1] + r[3] - 16) < 0.06 && r[1] >= 12 - 0.06), 'bars sit on the floor, 4 px at most: ' + JSON.stringify(rects));
+assert.ok(rects[0][0] < rects[1][0] && rects[1][0] < rects[2][0], 'newest on the right');
+assert.ok(Math.abs(rects[2][0] + rects[2][2] - 44) < 0.06, 'the newest bar ends at the right edge');
+assert.ok(rects[0][3] > rects[1][3], 'a taller bar for a higher percentile');
+const barPts = withBars.match(/points="([^"]+)"/)[1].split(' ').map(p => Number(p.split(',')[1]));
+assert.ok(barPts.every(y => y < 11), 'the line stays above the bars: ' + JSON.stringify(barPts));
+assert.ok(!/<text/.test(withBars), 'no visible text');
+assert.ok(withBars.includes('bars: 95th percentile per day, 39% 26% 35%'), 'the tooltip lists them');
+// No days, or junk, or a null: exactly the line that was there before.
+const plain = orchSparkSvg(quiet);
+for (const none of [undefined, null, [], [null, {}, { pct: 'x' }, { pct: NaN }]]) {
+  assert.strictEqual(orchSparkSvg(quiet, '', none), plain);
+}
+assert.ok(!plain.includes('<rect'));
+// More than seven days: only the newest seven. A quiet day still shows one pixel.
+const many = Array.from({ length: 9 }, (_, i) => ({ day: 'd' + i, pct: i === 8 ? 0 : 30 }));
+const seven = orchSparkSvg(quiet, '', many);
+assert.strictEqual((seven.match(/<rect/g) || []).length, 7);
+assert.ok(seven.match(/height="([\d.]+)" fill/g).pop().includes('"1.0"'), 'the empty day is one pixel');
+assert.strictEqual(orchSparkSvg([[T0, 1]], '', days), '', 'still nothing below two points');
+console.log('[ok] CPU bars: green, inside the 44x16 box, newest right, junk ignored, seven at most');
 """
 
 
