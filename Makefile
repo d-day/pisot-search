@@ -41,41 +41,42 @@ ANALYSIS_ARGS = --python "$(PYTHON)" --discover-dir analysis \
   --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
   --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
-ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py
+ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py test_walk_evidence.py
+# Expected seconds per analysis test file, so `--shard K/6` balances the six CI jobs by time instead of by position.
+# Refresh it from CI logs: `python3 checks/run_parallel.py --update-weights checks/shard_weights.json LOG...` (checks/README.md).
+ANALYSIS_WEIGHTS = checks/shard_weights.json
 ANALYSIS_FAST_ARGS = --python "$(PYTHON)" --discover-dir analysis \
   --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(ANALYSIS_SLOW_SKIP) $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
-  --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
+  --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY) --weights $(ANALYSIS_WEIGHTS)
 
 test-analysis:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS)
 
+# The slow modules that run as pieces. A piece is `module [k/n]`: the module's test ids dealt round-robin into n parts.
+# They go through the same balancer as the plain files, so a heavy piece can land in any job.
+ANALYSIS_PIECES = analysis.test_certsearch_sweep:4 analysis.test_certsearch_suite:4 analysis.test_fast_drain:3 \
+  analysis.test_share_long:3 analysis.test_certsearch_claims:3 analysis.test_walk_evidence:3
+ANALYSIS_SHARD_ARGS = $(ANALYSIS_FAST_ARGS) --shard-unittest $(ANALYSIS_PIECES)
+
+# One pool per job (CI passes TEST_JOBS=4, the runner's cores), not a pair of pools that together
+# start up to 6 test processes on 4 cores.
 test-analysis-1:
-	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 1/6 & p1=$$!; \
-	$(PYTHON) checks/run_parallel.py -j 4 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_sweep:4 & p2=$$!; \
-	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_SHARD_ARGS) --shard 1/6
 
 test-analysis-2:
-	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 2/6 & p1=$$!; \
-	$(PYTHON) checks/run_parallel.py -j 4 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_suite:4 & p2=$$!; \
-	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_SHARD_ARGS) --shard 2/6
 
 test-analysis-3:
-	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 3/6 & p1=$$!; \
-	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_fast_drain:3 & p2=$$!; \
-	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_SHARD_ARGS) --shard 3/6
 
 test-analysis-4:
-	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 4/6 & p1=$$!; \
-	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_share_long:3 & p2=$$!; \
-	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_SHARD_ARGS) --shard 4/6
 
 test-analysis-5:
-	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_FAST_ARGS) --shard 5/6
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_SHARD_ARGS) --shard 5/6
 
 test-analysis-6:
-	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 6/6 & p1=$$!; \
-	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_claims:3 & p2=$$!; \
-	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_SHARD_ARGS) --shard 6/6
 
 FLEET_SHARDS_1 = \
 	"$(PYTHON) analysis/test_test_runs.py --shard 1/12" \
