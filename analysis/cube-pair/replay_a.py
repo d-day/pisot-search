@@ -28,7 +28,9 @@ For every line this script, from the integers alone:
        - UNCONFIRMED KILL: a bit enum_q cleared at this call that no exact score clears;
        - WRONG MASK: a bit clear in enum_q's mask but set in the exact mask;
        - missed kill (harmless): a bit enum_q keeps that the exact bound clears;
-  4. reports how far the floating scores are from the exact ones.
+  4. reports how far the floating scores are from the exact ones;
+  5. recounts enum_q's cpa_hits_*, cpa_kill and cpa_dead_* (totals and _<n>) from the
+     masks in the trace, for comparison with its summary line ("counts"; nonzero only).
 
 Prints one JSON summary line and exits 1 on any unconfirmed kill, wrong mask, bad line,
 coefficient mismatch, full-check difference, or a score gap above 1e-6.
@@ -132,7 +134,12 @@ def main(paths):
               pick_sign_disagree=0, a_mismatch=0, f0_mismatch=0, bad=0,
               full_checks=0, full_check_fail=0, max_enclosure_width=0.0,
               max_value_gap=0.0, gap_by_depth={}, tightest_kill=None, loosest_keep=None,
-              kills_by_bit={n: 0 for n in NAMES}, examples=[])
+              kills_by_bit={n: 0 for n in NAMES}, counts={}, examples=[])
+    counts = st['counts']
+
+    def count(name, n):
+        for key in (name, f'{name}_{n}'):
+            counts[key] = counts.get(key, 0) + 1
 
     def example(**kw):
         if len(st['examples']) < 10:
@@ -187,6 +194,17 @@ def main(paths):
                 st['missed_kills'] += 1
             if m_out == 0:
                 st['prefix_kills'] += 1
+            # 5. enum_q's own counters, recounted from the trace's masks (one line per tested prefix)
+            for b in range(6):
+                if (m_in & ~m_out) >> b & 1:
+                    count('cpa_hits_' + NAMES[b], n)
+            if m_out == 0:
+                count('cpa_kill', n)
+            elif mode == MODE_A1B0:
+                if m_in & 0x3 and not m_out & 0x3:
+                    count('cpa_dead_a1', n)
+                if m_in & 0xC and not m_out & 0xC:
+                    count('cpa_dead_b0', n)
             for b in range(6):
                 if not m_in >> b & 1:
                     continue

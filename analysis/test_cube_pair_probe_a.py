@@ -217,7 +217,7 @@ class ProbeA(unittest.TestCase):
             for alive in ('', '1'):
                 with self.subTest(win=win, alive=alive):
                     trace = os.path.join(self.tmp.name, f'replay_{win[0]}_{alive}.trace')
-                    self.run_q(win, **{PROBE: '1', ALIVE: alive, 'ENUM_Q_CUBE_PAIR_PROBE_A_TRACE': trace})
+                    err = self.run_q(win, **{PROBE: '1', ALIVE: alive, 'ENUM_Q_CUBE_PAIR_PROBE_A_TRACE': trace})[1]
                     p = subprocess.run([sys.executable, os.path.join(CUBE, 'replay_a.py'), trace],
                                        capture_output=True, text=True, timeout=600)
                     self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -228,6 +228,10 @@ class ProbeA(unittest.TestCase):
                               'pick_sign_disagree', 'full_check_fail', 'bad'):
                         self.assertEqual(st[k], 0, k)
                     self.assertGreater(st['full_checks'], 20)
+                    # The summary's counters are the trace's masks counted again (zeros printed only as totals).
+                    c = {k: v for k, v in counters(err).items()
+                         if k.startswith('cpa_') and 'shadow' not in k and k != 'cpa_mode' and v}
+                    self.assertEqual(c, st['counts'])
 
     def test_counters_are_kept_and_the_switch_is_a_research_switch(self):
         for win in (WA5, W05):
