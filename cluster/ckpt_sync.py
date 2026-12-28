@@ -30,9 +30,12 @@ Safety rules:
     metadata lists such survivors, a push carries over the ones already listed there, and a pull adds them
     to the node's kept evidence (q_search.keep_evidence) even when it does not take the checkpoint.
     With no checkpoint to send, a push still sends them: metadata without a sha256 has no tarball.
+  * Pushes of one cell take turns, from reading the metadata to writing it, so an older one that ends later
+    still adds to what is there and never removes an answer. This holds within one process: the lease keeps
+    other nodes away, so the caller keeps it until its last push has returned.
   * Metadata that cannot be read is not missing metadata: push and pull raise, and nothing is replaced.
 """
-import hashlib, io, json, os, shutil, socket, sys, tarfile, time
+import hashlib, io, json, os, shutil, socket, sys, tarfile, threading, time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'muse-resume', 'pipeline'))
 import evidence  # noqa: E402
@@ -61,6 +64,7 @@ class CheckpointSync:
         self.qs = qs
         self.trace_k = trace_k
         self.host = host or socket.gethostname()
+        self._turn = {}         # key -> the lock that one push of that cell holds
 
     # ---- names ----------------------------------------------------------
     def _meta_name(self, key):
@@ -208,6 +212,10 @@ class CheckpointSync:
           'nothing'       no checkpoint and no such answer here
           'failed'        something was not sent.
         Raises, with nothing written, if the metadata there cannot be read."""
+        with self._turn.setdefault(key, threading.Lock()):
+            return self._push(key, snap)
+
+    def _push(self, key, snap):
         snap = snap or self.snapshot(key)
         if snap:
             blob, meta = snap

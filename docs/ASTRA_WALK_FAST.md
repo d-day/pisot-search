@@ -270,7 +270,7 @@ An example is an exact count of one root outside the unit circle, which means Pi
   If one of those files is there but cannot be read, the cell is neither stored nor cleaned up: the worker sets it aside, reports it, and goes on with the others.\
   `cluster/ckpt_sync.py` also sends them with the checkpoint, and does not resume a copy made with the other walk.\
   It takes evidence only from a copy that differs in nothing but the walk; a copy of another trace has the same name in the bucket.
-- **Known limit:** kept rows are also dropped from a bucket copy of the same trace made under another `ENUM_Q_VERSION` or research switch.\
+- **Known limit:** kept rows are also dropped with a bucket copy of the same trace made under another `ENUM_Q_VERSION`, mode or research switch.\
   This is not worse than before, when no such rows were kept.
 - **Conflicts that stop:** `cluster/ledger_archive.py`, `checks/check_results.py` and `cluster/generate_certificates.py` stop when an answer would be lost or two contradict each other.\
   `cluster/certify_rows.py` also blocks a row when a recheck names a survivor the ledger does not list.
@@ -293,7 +293,8 @@ The last ones are open, so results of fast runs still count for nothing.
    ASTRA confirmed those three at `bc0b980` and asked for two more: saved files that cannot be read, and archived cells without their summary.\
    Its review of `6128944` then asked for six: three about answers another node saved, one about reading the archive, two about the row certifier.\
    ASTRA confirmed those six at `d9a3639` and asked for one more: answers saved by a node that is behind the copy in the bucket.\
-   That is made, with the hand-over gaps listed under "Handing a cell over", and no reviewer has read it yet.
+   ASTRA confirmed that one at `7a1ab92`, for uploads that end in order, and asked for two more: uploads of one cell that overlap, and cells that are claimed but not started.\
+   Those are made, and no reviewer has read them yet.
 4. **Open:** the project owner approves under `PROOF-PATH`.
 5. **Open each time the walk is switched:** the rule "One walk per queue" below.
 6. **Open for each new size:** the gate under "First cells at a new size".
@@ -303,6 +304,12 @@ The last ones are open, so results of fast runs still count for nothing.
 All proof nodes of one queue run the same walk, on code that has this setting.\
 Change the walk only while the queue is drained: no cell claimed, and no unfinished checkpoint left in the bucket.\
 It is a rule for people; no code enforces it.
+
+For the first use of the fast walk on proof work:
+
+1. **Drain the queue,** as above.
+2. **Update every node** of the queue to code that has this setting and the hand-over below.
+3. **Set the same walk on every node,** then start them.
 
 Without it an unresolved decision, or a `FOUND`, can be missed:
 
@@ -319,13 +326,28 @@ Whoever takes it next must see every `FOUND` and unresolved row saved for it.
 - **What is sent:** `cluster/ckpt_sync.py` lists those rows in the checkpoint's metadata.\
   If the copy in the bucket is further along, it keeps its tarball, hash and progress, and only gets the missing rows.\
   If the local checkpoint cannot be sent, the rows go alone.
-- **When:** every `PISOT_CKPT_SYNC_SEC` seconds and before a claim is given back.\
-  Cells set aside after errors, or dropped because a certificate now covers them, are included.
-- **Not covered, no last upload:** a killed node, a lost connection or claim, a failed upload, or a saved file that cannot be read.\
-  Rows saved since the last upload that worked stay on that node.\
+- **When:** every `PISOT_CKPT_SYNC_SEC` seconds for active cells, and before a claim is given back for every claimed cell.\
+  That includes cells set aside after errors, dropped because a certificate now covers them, or claimed and not started.
+- **In what order:** uploads of one cell take turns, and each reads the metadata again before it writes.\
+  So an older upload that ends late cannot remove a row.
+- **How long:** a node that stops keeps a cell's claim until its uploads have ended, and says so in the log each minute.\
+  If the system kills it first, the claim runs out by itself after 30 minutes.
+
+Known limits:
+
+- **No last upload:** a killed node, a lost connection or claim, a failed upload, or a saved file that cannot be read.\
+  Rows saved since the last upload that worked stay on that node, and a failed upload does not keep the claim.\
   Compare its `kept_*.jsonl` and checkpoints by hand before the cell counts.
-- **Not covered, switched off:** with `PISOT_CKPT_SYNC=0` nothing is handed over, so use it only for isolated runs.
-- **Not covered, piece queue:** it carries no separate evidence between nodes, and is for test runs only.
+- **Two owners at once:** the turns hold within one node.\
+  If a node loses its claim during an upload, that upload can still overwrite the next owner's.
+- **Another search in the same queue:** a full upload replaces a copy made with another trace, `ENUM_Q_VERSION`, mode or research switch, even one that is further along, with its kept rows.\
+  Separate searches need separate queues.
+- **Switched off:** with `PISOT_CKPT_SYNC=0` nothing is handed over, so use it only for isolated runs.
+- **Piece queue:** it carries no separate evidence between nodes, and is for test runs only.
+- **Storage that does not say what is missing:** only the error code `NoSuchKey` counts as "no metadata yet".\
+  Amazon S3 gives it for a missing object if the node may list the bucket (`s3:ListBucket`), and `AccessDenied` if it may not.\
+  With `AccessDenied`, or a service that answers a bare 404, a fresh claim is retried and then set aside: no wrong row, but no progress either.\
+  The bare 404 was tested with a local server and `NoSuchKey` once against the real bucket; `AccessDenied` for a missing object is from Amazon's documentation.
 
 ## First cells at a new size
 

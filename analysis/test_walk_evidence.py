@@ -1062,8 +1062,8 @@ class Claims(Files):
                 self.assertEqual([json.loads(x) for x in f], [json.loads(done)] if done else [])
         return code, [evidence.decision(s) for s in json.loads(done)['survivors']] if done else None, out
 
-    def work(self, kept_error=0, args=(), **env):
-        """(exit code, output) of the real worker on this node's disk, with B0 its only cell."""
+    def work(self, kept_error=0, args=(), more=(), **env):
+        """(exit code, output) of the real worker on this node's disk, with B0 its only cell, or that and `more`."""
         import importlib.util
         import multiprocessing
         import reconcile
@@ -1079,7 +1079,7 @@ class Claims(Files):
         sys.modules[spec.name] = worker
         self.addCleanup(sys.modules.pop, spec.name, None)
         worker.PULL_RETRY_SEC = (0, 0)
-        skip = [[c, 10, d, L] for c in 'AB' for d in (0, 1) for L in range(2, 61) if (c, 10, d, L) != self.B0]
+        skip = [[c, 10, d, L] for c in 'AB' for d in (0, 1) for L in range(2, 61) if (c, 10, d, L) not in (self.B0, *more)]
         excl = self.file('exclusions.json', [{'version': 1, 'trace_k': 2, 'exclude': skip}])
         self.cap = lambda: self.file('exclusions.json', [{'version': 2, 'trace_k': 2, 'exclude': skip + [list(self.B0)]}])
         results = os.path.join(ckpt, 'r.jsonl')
@@ -1208,6 +1208,95 @@ class Claims(Files):
         self.assertEqual((code, len(late)), (0, 1), out)
         self.assertEqual(self.sent(), ['FOUND'], out)
 
+    @contextlib.contextmanager
+    def first_upload_held(self, limit):
+        """The first write of the metadata waits until another one is stored, or `limit` seconds. Gives the list of
+        finished writes: (object, the decisions in it or None)."""
+        import threading
+        real, held, passed, done = self.bucket.put_object, [], threading.Event(), []
+
+        def put(Key, Body, **kw):
+            first = Key == self.META and not held
+            if first:
+                held.append(Key)
+                passed.wait(limit)
+            real(Key=Key, Body=Body, **kw)
+            done.append((Key, [evidence.decision(s) for s in json.loads(Body).get('kept', [])] if Key == self.META else None))
+            if Key == self.META and not first:
+                passed.set()
+        with mock.patch.object(self.bucket, 'put_object', put):
+            yield done
+
+    def next_owner(self):
+        """What a node that has the cell finished as EMPTY stores for it."""
+        q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
+        self.state(2, surv('EMPTY', q=ROWS[0]), True)
+        code, out = self.work()
+        self.assertEqual(code, 0, out)
+        return [evidence.decision(s) for s in json.loads(self.bucket.objs['q/done/B_10_d0_L4.json'])['survivors']]
+
+    def after_the_last_answer(self, done, want):
+        """The metadata was last written with the answer in it, and only then was the lease given back."""
+        keys = [k for k, _ in done]
+        last = len(keys) - 1 - keys[::-1].index(self.META)
+        self.assertEqual(done[last][1], [want], done)
+        self.assertIn('q/claims/B_10_d0_L4.json', keys[last:])
+        self.assertNotIn('q/claims/B_10_d0_L4.json', keys[1:last])
+
+    def test_a_cell_dropped_while_an_upload_runs_keeps_its_answer(self):
+        """The seventh review: a certificate covers the cell while its periodic upload is under way."""
+        for engine, strong, want in (('', FOUND, 'FOUND'), ('fast', HELD, 'UNRESOLVED')):
+            with self.subTest(want):
+                self.select(engine)
+                self.bucket.objs.clear()
+                q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
+                self.cache(*ROWS[:3])
+                step, lines = self.one_line([], [strong], []), []
+
+                def capped_on_the_second(*a, **kw):
+                    lines.append(1)                     # in the worker's one child process
+                    if len(lines) == 2:
+                        self.cap()
+                    return step(*a, **kw)
+                with self.first_upload_held(2) as done, mock.patch.object(q_search, '_filter_from', capped_on_the_second):
+                    code, out = self.work(PISOT_CKPT_SYNC_SEC='0')
+                self.assertEqual(code, 0, out)
+                self.assertIn("'capped'", out)
+                self.after_the_last_answer(done, want)
+                self.assertEqual((self.sent(), self.next_owner()), ([want], [want]))
+
+    def test_a_stop_waits_for_an_upload_that_takes_longer_than_a_minute(self):
+        import concurrent.futures as cf
+        real = cf.wait
+
+        def fast_clock(fs, timeout=None, **kw):
+            return real(fs, timeout=0.2 if timeout == 60 else timeout, **kw)
+        q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
+        self.cache(*ROWS[:3])
+        with self.first_upload_held(3) as done, mock.patch.object(cf, 'wait', fast_clock), \
+                mock.patch.object(q_search, '_filter_from', self.one_line([], [FOUND])):
+            code, out = self.work(args=('--max-subtasks', '2'), PISOT_CKPT_SYNC_SEC='0')
+        self.assertEqual(code, 0, out)
+        self.assertIn('an upload of B_10_d0_L4 is still running; its lease is kept', out)
+        self.after_the_last_answer(done, 'FOUND')
+        self.assertEqual(self.next_owner(), ['FOUND'])
+
+    def test_a_reserved_cell_is_handed_over_with_its_answers(self):
+        """The seventh review: the lease of B0 is taken with that of its A1 twin, and given back before B0 ever ran."""
+        a1 = ('A', 10, 1, 4)
+        for strong, want in ((FOUND, 'FOUND'), (HELD, 'UNRESOLVED')):
+            with self.subTest(want):
+                self.first_owner(EMPTY, 900)
+                before = dict(self.bucket.objs)
+                self.paused_check(strong)               # by a worker that was killed before it could send it
+                with mock.patch.object(q_search, '_filter_from', self.one_line([])):
+                    code, out = self.work(args=('--window', '1', '--max-subtasks', '1'), more=(a1,))
+                self.assertEqual(code, 0, out)
+                self.assertEqual(json.loads(self.bucket.objs['q/claims/B_10_d0_L4.json'])['ts'], 0)
+                self.assertEqual(self.sent(), [want], out)
+                self.unchanged_but_for_the_answers(before)
+                self.assertEqual(self.next_owner(), [want])
+
 
 class PortableCheckpoints(Files):
     """Review item 7, cluster/ckpt_sync.py: another node's copy may replace the checkpoint, not the evidence."""
@@ -1293,6 +1382,30 @@ class PortableCheckpoints(Files):
                 self.assertEqual(sync.pull_if_further(CELL), 'pulled')
                 self.assertEqual(q_search.load_or_init_split(*CELL)['nodes_total'], 900)
                 self.assertEqual(self.result(), [strong['lll_method']])
+
+    def test_pushes_of_one_cell_take_turns(self):
+        """An older push that has read the metadata and is slow to write must not undo a newer one."""
+        import threading
+        sync = self.node('a')
+        self.write(1, self.empty)
+        old = sync.snapshot(CELL)
+        self.write(1, self.held)
+        new = sync.snapshot(CELL)
+        real, reading, second = sync.q.put_blob, threading.Event(), threading.Event()
+
+        def put(name, body, *a):
+            if name.endswith('.json') and not reading.is_set():
+                reading.set()
+                second.wait(1)
+            return real(name, body, *a)
+        sync.q.put_blob = put
+        with ThreadPoolExecutor(2) as pool:
+            first = pool.submit(sync.push, CELL, old)
+            self.assertTrue(reading.wait(10))
+            later = pool.submit(sync.push, CELL, new)
+            later.add_done_callback(lambda f: second.set())
+            self.assertEqual((first.result(), later.result()), ('pushed', 'pushed'))
+        self.assertEqual([evidence.decision(s) for s in sync.remote_meta(CELL)['kept']], ['UNRESOLVED'])
 
     def test_answers_are_sent_when_there_is_no_checkpoint_to_send(self):
         """The saved split is gone or shorter than its count, so the checkpoint itself is never sent."""
