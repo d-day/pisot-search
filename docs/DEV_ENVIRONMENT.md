@@ -157,21 +157,29 @@ Seen 2026-12-27 starting `oci-e3-ad2`, `oci-e5-ad1` and `oci-s3-ad1` together: t
 - A refused node stays cleanly `stopped` at Oracle; start it again alone. This was not tried on 2026-12-27, so whether an immediate retry succeeds is not confirmed.
 - A test that needs all its nodes up together should say so in its proposal, because a late or missing node changes what the run shows.
 
-**Symptom:** the orchestrator never sends a phone alert. Its log shows `ntfy failed: HTTP Error 404: Not Found`, or nothing at all.\
+**Symptom:** the orchestrator never sends a phone alert.\
+Its log shows `ntfy failed: HTTP Error 404: Not Found`, or nothing at all.
+
 **Cause:** `orchestrator.env` is read as plain `KEY=value` lines, with no shell (`load_conf` in `watchdog.py`).\
-A value like `NTFY_TOPIC=${NTFY_TOPIC:-<topic>}` is used as the literal topic name, so every send goes to a topic that does not exist.\
+A value like `NTFY_TOPIC=${NTFY_TOPIC:-<topic>}` becomes the literal topic name, which does not exist.
+
 **Do this:**
 
-- Write the plain topic name: `NTFY_TOPIC=<topic>`, then restart `pisot-orchestrator`.
-- Check it without printing it: compare `printf %s "$t" | sha256sum | cut -c1-8` with the same hash of the topic your phone uses.
+- Write the plain topic name, `NTFY_TOPIC=<topic>`, then restart `pisot-orchestrator`.
+- Check it without printing it: compare `printf %s "$t" | sha256sum | cut -c1-8` with the same hash of your phone's topic.
 
-**Symptom:** `job.py wake` or `job.py start --wake auto` says "no node can take it right now" for a node you know exists.\
-**Cause:** `stop.sh` parks a node, and the wake planner never starts a parked one.\
-**Do this:** `cluster/ops/start.sh <node>`, which removes the parked marker; the job then runs on it.
+**Symptom:** `job.py wake` or `--wake auto` says "no node can take it right now" for a node that exists.
 
-**Symptom:** SSH to one node times out, though the node is up and its firewall is open.\
-**Cause:** a shell script ran `load_cluster` for two clusters in a row, and `OCI_NODE_ID` or `AWS_NODE_ID` from the first file stayed set, so SSH went to the first node.\
-**Do this:** load each cluster file in its own subshell: `( load_cluster a; ... )`.
+**Cause:** `stop.sh` parks a node, and the wake planner never starts a parked one.
+
+**Do this:** `cluster/ops/start.sh <node>`. It removes the parked marker, and the job then runs on the node.
+
+**Symptom:** SSH to one node times out, though the node is up and its firewall is open.
+
+**Cause:** a script ran `load_cluster` for two clusters in a row, and `OCI_NODE_ID` or `AWS_NODE_ID` from the first file stayed set.\
+SSH then went to the first node.
+
+**Do this:** load each cluster file in its own subshell, `( load_cluster a; ... )`.
 
 ## Node lifecycle traps (from the operations history)
 
