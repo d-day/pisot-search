@@ -191,6 +191,9 @@ class FakeS3(http.server.BaseHTTPRequestHandler):
         self._send(200, ETag=tag)
 
     def do_GET(self):
+        if FakeS3.broken:
+            self.close_connection = True
+            return
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         if 'list-type' in q:
             return self._list(q)
