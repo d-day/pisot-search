@@ -72,6 +72,21 @@ class ExactCellTest(unittest.TestCase):
         self.assertEqual(self.run_enum(env).stdout,
                          self.run_enum(env).stdout)
 
+    def test_shadow_endpoint_dual(self):
+        # Baseline excludes endpoint-dual; shadow saving should imply
+        # the exact with-cut size (11,015) within sampling error.
+        p = self.run_enum({"ENUM_Q_SAMPLE_PATHS": "2000",
+                           "ENUM_Q_SAMPLE_SEED": "7",
+                           "ENUM_Q_SHADOW": "endpoint-dual"})
+        meta, paths = sampler.parse_paths(p.stdout)
+        est = sampler.aggregate(paths, ["endpoint-dual"])
+        sh = est["shadow"]["endpoint-dual"]
+        self.assertGreater(sh["saved_frac"], 0.2)
+        self.assertLess(sh["saved_frac"], 0.55)
+        implied = est["nodes"]["mean"] - sh["mean"]
+        self.assertLess(abs(implied - 11015), 0.15 * 11015)
+        self.assertIsNotNone(sh["eval_ns_per_call"])
+
     def test_needs_fixed_e1(self):
         env = dict(os.environ, ENUM_Q_MODE="B1", ENUM_Q_SAMPLE_PATHS="10")
         p = subprocess.run([self.bin, "8", "4", "13", "1"],
