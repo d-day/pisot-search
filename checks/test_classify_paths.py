@@ -127,7 +127,7 @@ class Tiers(unittest.TestCase):
         self.check(run('analysis/dashboard_page.js', 'analysis/foo.py'), analysis=True, fleet=True, cluster=False)
 
     def test_plumbing_runs_everything(self):
-        for p in ('.github/workflows/tests.yml', '.github/workflows/other.yml', 'Makefile', 'checks/run_parallel.py',
+        for p in ('.github/workflows/tests.yml', '.github/workflows/other.yml', '.github/actions/python-deps/action.yml', 'Makefile', 'checks/run_parallel.py',
                   'checks/classify_paths.py', 'cluster/requirements.txt', 'requirements.txt', 'analysis/requirements-dev.txt'):
             self.check(run(p), full=True, **ALL)
 

@@ -79,10 +79,15 @@ The `ci-run-time` workflow still warns when a whole run passes 2:00 or a suite p
 
 ## Caching
 
-- Pip downloads are cached by `setup-python` against `cluster/requirements.txt`.
-- Rust toolchains, cargo registry, and build targets are cached as before.
-- The built `enum_q` binary is cached, keyed on the hash of `enum_q.c` and this workflow.\\
+Each job that needs packages gets them from `.github/actions/python-deps`.
+
+- **Python packages:** the installed environment (`.venv`) is cached, keyed on `cluster/requirements.txt` and the exact Python version.\\
+  A cache hit skips `pip install`.
+- **Rust:** toolchains, cargo registry, and build targets are cached as before.
+- **`enum_q`:** the built binary is cached, keyed on the hash of `enum_q.c` and this workflow.\\
   A cache hit skips the compile; the solver self-test still runs.
+- **Classifier checkout:** it fetches every commit but no file contents, and checks out only `checks/`.\\
+  The three-dot diff needs the commit graph for the merge base, not the files.
 
 ## Flaky tests
 
