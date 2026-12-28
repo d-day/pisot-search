@@ -649,6 +649,30 @@ def run_piece_queue(
                 _release_quietly(lease)
                 raise
 
+    def _plan_fanout(k, kids, split_depth=None):
+        """Plan up to `fanout` halvings of the LAST plain range child purely in memory.
+
+        Returns [(spec, halves), ...] so commit_piece can write intermediate split
+        records directly after the parent wins and publish only the final leaves
+        to open/ (no self-steal race, no extra claim/seal WCU per split)."""
+        budget = cfg.get('fanout', 0)
+        if budget <= 0:
+            return []
+        _case, t, _delta, L = k
+        ceil = q_search.ceiling(_case, t, _delta, L, trace_k=trace_k)
+        depth = split_depth or q_search._split_depth(t) or 3
+        plain = [c for c in kids if not q_search._spec_resume(c)]
+        queue = plain[-1:]
+        planned = []
+        while queue and len(planned) < budget:
+            spec = queue.pop(0)
+            halves = q_search._split_spec(q_search._spec_ranges(spec), t, L, ceil, depth=depth)
+            if not halves:
+                continue
+            planned.append((spec, halves))
+            queue.extend(halves)
+        return planned
+
     def _fan_out(k, kids):
         """FANOUT (off by default): right after a piece that stopped early has committed its
         children, halve the LAST plain range child (the rest of the outermost level, E_1 above
@@ -1261,55 +1285,22 @@ def run_piece_queue(
     def _run_commit_bg(entry, do_fanout, ident, split_depth):
         t_in = time.time()
         lease = entry['lease']
+        kwargs = dict(entry['kwargs'])
+        planned = []
+        if do_fanout and cfg.get('fanout', 0) > 0 and kwargs.get('kind') == 'partial':
+            planned = _plan_fanout(entry['k'], kwargs.get('children') or (),
+                                   split_depth=split_depth)
+            if planned:
+                kwargs['fanout_splits'] = planned
         try:
-            pq.commit_piece(lease, **entry['kwargs'])
+            outcome, _winning = pq.commit_piece(lease, **kwargs)
         except (DynamoPermanent, ResultStoreError) as exc:
             return ('perm', exc, time.time() - t_in, 0)
         except (PieceRefused, ValueError) as exc:
             return ('refused', exc, time.time() - t_in, 0)
         except S3Transient as exc:
             return ('transient', exc, time.time() - t_in, 0)
-        fan_made = 0
-        budget = cfg.get('fanout', 0) if do_fanout else 0
-        if budget > 0 and stop_state.get('sig') is None:
-            k = entry['k']
-            case, t, delta, L = k
-            ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
-            plain = [c for c in (entry['kwargs'].get('children') or ())
-                     if not q_search._spec_resume(c)]
-            queue = plain[-1:]
-            while queue and fan_made < budget and stop_state.get('sig') is None:
-                spec = queue.pop(0)
-                halves = q_search._split_spec(q_search._spec_ranges(spec), t, L, ceil,
-                                              depth=split_depth or 3)
-                if not halves:
-                    continue
-                try:
-                    flease, _why = pq.try_claim_piece(lease.cell, ps.pid_of(spec), spec)
-                except (DynamoPermanent, ResultStoreError) as exc:
-                    return ('perm', exc, time.time() - t_in, fan_made)
-                except S3Transient:
-                    break
-                if flease is None:
-                    continue
-                keeper.add(flease)
-                try:
-                    pq.commit_piece(flease, kind='split', identity=ident,
-                                    split_depth=split_depth or 3, children=halves, nodes=0)
-                except (DynamoPermanent, ResultStoreError) as exc:
-                    keeper.drop(flease)
-                    return ('perm', exc, time.time() - t_in, fan_made)
-                except (PieceRefused, ValueError) as exc:
-                    log(f'piece queue: fan-out of {lease.cell}/{flease.pid} refused ({exc}); '
-                        'stopping the fan-out here', flush=True)
-                    _release_quietly(flease)
-                    break
-                except S3Transient:
-                    _release_quietly(flease)
-                    break
-                keeper.drop(flease)
-                fan_made += 1
-                queue.extend(halves)
+        fan_made = len(planned) if outcome == 'committed' else 0
         return ('ok', None, time.time() - t_in, fan_made)
 
     def _reap_commits(wait_any=False, wait_all=False):
