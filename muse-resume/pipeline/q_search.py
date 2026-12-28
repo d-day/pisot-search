@@ -23,6 +23,8 @@ from fractions import Fraction
 from math import comb, exp, gcd, log
 import mpmath as mp
 from sympy import Poly, symbols, ZZ
+import evidence
+import walk_selection
 
 z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -324,12 +326,14 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    walk = walk_selection.current()   # outside the try: never an ERROR row
+                    record, failed = walk_selection.new_record(walk), None
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
                             case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
-                            walk_engine=walk_engine(),
+                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk, record)
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.
@@ -340,8 +344,10 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
                             rec['pisot_solutions'] = lres['pisot_solutions']
                         if lres.get('search_complete') is False:
                             rec['lll_search_complete'] = False   # the list above may be short
-                    except Exception:
+                    except Exception as e:
                         rec['lll_status'] = 'ERROR'
+                        failed = e
+                    walk_selection.store(rec, record, failed)
                     t_lll += clock() - c2
                 survivors.append(rec)
         if after_line is not None:
@@ -388,25 +394,11 @@ def _code_id():
     return _CODE_ID
 
 
-def walk_engine(env=None):
-    """PISOT_WALK_ENGINE: Astra walk engine for test-only search runs ('python' or 'fast')."""
-    v = (os.environ if env is None else env).get('PISOT_WALK_ENGINE', '').strip()
-    if v in ('', 'python'):
-        return 'python'
-    if v == 'fast':
-        return 'fast'
-    raise ValueError(f"PISOT_WALK_ENGINE must be 'python' or 'fast', not {v!r}")
-
-
 def _check_settings(trace_k):
     """Everything besides the Q lines that decides a survivor check's result."""
-    out = {'code': _code_id(), 'trace_k': trace_k, 'research': research_settings(),
-           'inline_lll': os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
-           'lll_nodes': INLINE_LLL_NODES}
-    we = walk_engine()
-    if we != 'python':
-        out['walk_engine'] = we
-    return out
+    return {'code': _code_id(), 'trace_k': trace_k, 'research': research_settings(),
+            'inline_lll': os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
+            'lll_nodes': INLINE_LLL_NODES, **walk_selection.fingerprint()}
 
 
 def _stop_requested():
@@ -420,7 +412,7 @@ def _load_filter_progress(path, ident):
     try:
         with open(path) as f:
             raw = f.read().split('\n')
-    except OSError:
+    except FileNotFoundError:
         return None
     try:
         head = json.loads(raw[0])
@@ -444,6 +436,70 @@ def _load_filter_progress(path, ident):
     return nxt, stats, surv
 
 
+# ---------- evidence that outlives a restart ----------
+# Saved progress is dropped when anything it depends on changed (another walk, other code), and a
+# checkpoint is set aside for a further one. A solution or an unresolved direct test in what is dropped
+# must not vanish with it: a fresh check that says EMPTY would then stand alone. Such rows (none in any
+# run so far) go to one file per cell first, and the cell's result takes them back in.
+def _kept_path(case, t, delta, L):
+    return os.path.join(CKPT_DIR, f'kept_{case}_t{t}_d{delta}_L{L}.jsonl')
+
+
+def _strong_rows(path):
+    """The FOUND and unresolved survivor rows anywhere in a saved file: a sidecar, a check's progress, a
+    split state or a checkpoint. Lines that do not parse are skipped, so a torn file gives what it has.
+    No file means no rows. A file that is there and cannot be read raises: a solution may be in it."""
+    out = []
+    try:
+        with open(path) as f:
+            for ln in f:
+                if 'FOUND' not in ln and 'unresolved' not in ln and 'pisot_solutions' not in ln:
+                    continue
+                try:
+                    rec = json.loads(ln)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                rows = [rec] if 'Q' in rec else (rec.get('surv') or []) + (rec.get('survivors') or [])
+                out += [s for s in rows if evidence.strong(s)]
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def keep_evidence(case, t, delta, L, rows):
+    """Add the FOUND and unresolved rows among `rows` to the cell's kept file, unless it has them."""
+    path = _kept_path(case, t, delta, L)
+    have = evidence.by_q(_strong_rows(path))
+    new = [s for q, (d, s) in evidence.by_q(filter(evidence.strong, rows)).items()
+           if evidence.combine([d, have.get(q, (evidence.OPEN,))[0]]) != have.get(q, (None,))[0]]
+    if new:
+        os.makedirs(CKPT_DIR, exist_ok=True)
+        with open(path, 'a') as f:
+            f.write('\n' + ''.join(json.dumps(s) + '\n' for s in new))      # the \n ends a torn line
+            f.flush()
+            os.fsync(f.fileno())
+        print(f'kept {len(new)} FOUND or unresolved survivor(s) of {case}{t} d{delta} L{L}: {path}', flush=True)
+
+
+def saved_evidence(case, t, delta, L):
+    """Every FOUND or unresolved row this node has saved for the cell, once per survivor."""
+    cell, pdir = (case, t, delta, L), _parts_dir(case, t, delta, L)
+    paths = [_kept_path(*cell), _surv_path(*cell), _split_state_path(*cell), _ckpt_path(*cell)]
+    try:
+        paths += [os.path.join(pdir, n) for n in sorted(os.listdir(pdir)) if n.endswith('.filter.jsonl')]
+    except FileNotFoundError:
+        pass
+    return [s for _, s in evidence.by_q([s for p in paths for s in _strong_rows(p)]).values()]
+
+
+def _with_kept(case, t, delta, L, survivors, append=False):
+    """The survivors with the cell's kept evidence applied (evidence.reconcile)."""
+    kept = _strong_rows(_kept_path(case, t, delta, L))
+    return evidence.reconcile(survivors, kept, append) if kept else survivors
+
+
 def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
                            trace_k=2, timing=None):
     """filter_lines that continues from, and keeps up, a progress file.
@@ -452,7 +508,8 @@ def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
     worker asked it to stop (FILTER_STOP); the progress file then holds every
     line checked so far, and the next call with the same ident picks up at the
     next line.  ident must cover everything the result depends on, including
-    the exact Q lines; saved progress for any other ident is discarded.
+    the exact Q lines; saved progress for any other ident is discarded, except that a
+    solution or an unresolved direct test in it is kept and wins over a new EMPTY.
     """
     ident = dict(ident, n_lines=len(lines),
                  lines_sha=hashlib.sha256('\n'.join(lines).encode()).hexdigest()[:16])
@@ -460,6 +517,9 @@ def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
     start, stats, prior = got if got else (0, None, [])
     if start > len(lines):
         start, stats, prior = 0, None, []
+    resumed = evidence.by_q(prior)
+    keep_evidence(case, t, delta, L, [s for s in _strong_rows(progress_path)
+                                      if tuple(s['Q']) not in resumed])
     # Rewrite compactly (header + one record), so later appends never follow a
     # torn line and the file stays small however often the check is resumed.
     text = json.dumps({'v': FILTER_PROGRESS_VERSION, 'ident': ident}) + '\n'
@@ -488,7 +548,7 @@ def filter_lines_resumable(case, t, delta, L, lines, progress_path, ident,
             save(nxt, stats)
     finally:
         f.close()
-    return prior + surv, stats, nxt >= len(lines), start
+    return _with_kept(case, t, delta, L, prior + surv), stats, nxt >= len(lines), start
 
 
 def _enum_meta_path(pdir, tag):
@@ -523,8 +583,19 @@ def _saved_enum(pdir, tag, ident):
 def clear_saved_check(case, t, delta, L, spec):
     """Remove a merged piece's saved search results and check progress.  Its Q
     lines (<tag>.txt) stay: the A1 qcache is built from them."""
+    _clear_saved_tag(case, t, delta, L, _spec_tag(spec))
+
+
+def _clear_saved_tag(case, t, delta, L, tag):
+    """clear_saved_check by tag. The progress may be from before a restart that did not read it (the
+    chunked check never does), so its FOUND and unresolved rows are kept first. If that fails nothing is
+    removed: the merge is already saved, and split_result reads the file again before the cell is stored."""
     pdir = _parts_dir(case, t, delta, L)
-    tag = _spec_tag(spec)
+    try:
+        keep_evidence(case, t, delta, L, _strong_rows(_filter_progress_path(pdir, tag)))
+    except (OSError, UnicodeError) as e:
+        print(f'saved check of {case}{t} d{delta} L{L} left in place: {e!r}', flush=True)
+        return
     for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
         try:
             os.remove(p)
@@ -686,6 +757,9 @@ def cleanup_qcache(t, L, ceil, mode='A1B0', trace_k=2):
         pass
 
 def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_k=2, d_max=37, mode_override=None):
+    """Enumerate and check one cell in this process; None if its ceiling or degree rules it out.
+    With checkpoint=True the caller must store the result and then call cleanup_split. Until then the
+    cell's kept evidence stays, and as its file name has no trace, a later run in the folder would take it."""
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     d = degree_d(case, t, delta)
     if ceil <= 0 or d > d_max:
@@ -699,15 +773,18 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
     stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
     start = 0
     ckpt = _ckpt_path(case, t, delta, L) if checkpoint else None
+    walk_id = walk_selection.fingerprint()      # {} for the reference walk
     if checkpoint and os.path.exists(ckpt):
         try:
             state = json.load(open(ckpt))
-            if state.get('Q_count') == len(lines):
+            if state.get('Q_count') == len(lines) and state.get('walk', {}) == walk_id:
                 start = state['next_index']
                 survivors = state['survivors']
                 stats = state['stats']
         except (ValueError, KeyError, OSError):
             start = 0
+        if not start:
+            keep_evidence(case, t, delta, L, _strong_rows(ckpt))
     for idx in range(start, len(lines)):
         Qc = [int(x) for x in lines[idx].split()]
         # Exact mod-2 theorem: case B, d even (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
@@ -725,12 +802,14 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                        'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    walk = walk_selection.current()   # outside the try: never an ERROR row
+                    record, failed = walk_selection.new_record(walk), None
                     try:
                         import pisot_solver
                         c_l = time.perf_counter()
                         lres = pisot_solver.certify_Q_simplex(
                             case, delta, Qc, trace_k=trace_k, max_nodes=INLINE_LLL_NODES,
-                            walk_engine=walk_engine(),
+                            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk, record)
                         )
                         rec['lll_status'] = lres['status']
                         # How hard the check was, so budgets can be tuned from data.
@@ -741,16 +820,22 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                             rec['pisot_solutions'] = lres['pisot_solutions']
                         if lres.get('search_complete') is False:
                             rec['lll_search_complete'] = False   # the list above may be short
-                    except Exception:
+                    except Exception as e:
                         rec['lll_status'] = 'ERROR'
+                        failed = e
+                    walk_selection.store(rec, record, failed)
                 survivors.append(rec)
         if checkpoint and (idx + 1) % batch == 0 and idx + 1 < len(lines):
             _atomic_write(ckpt, json.dumps(
                 {'case': case, 't': t, 'delta': delta, 'L': L,
                  'Q_count': len(lines), 'next_index': idx + 1,
-                 'survivors': survivors, 'stats': stats}))
-    if checkpoint and os.path.exists(ckpt):
-        os.remove(ckpt)
+                 'survivors': survivors, 'stats': stats,
+                 **({'walk': walk_id} if walk_id else {})}))
+    if checkpoint:
+        survivors = _with_kept(case, t, delta, L, survivors, append=True)
+        # The caller has not stored the result yet, so the kept evidence stays: a rerun finds it again.
+        if os.path.exists(ckpt):
+            os.remove(ckpt)
     return {'case': case, 't': t, 'delta': delta, 'L': L, 'd': d,
             'ceiling': float(ceil), 'Q_count': len(lines),
             'survivors': survivors, 'stderr': stderr,
@@ -1049,6 +1134,7 @@ def _archive_split(case, t, delta, L, reason):
     CKPT_DIR/archived/<task>_<reason>_<utc>/.  Returns the archive dir, or
     None if there was nothing to move.  Raises if a move fails, so a fresh
     run never starts on top of state that could not be set aside."""
+    keep_evidence(case, t, delta, L, saved_evidence(case, t, delta, L))
     srcs = [p for p in (_split_state_path(case, t, delta, L),
                         _surv_path(case, t, delta, L),
                         _parts_dir(case, t, delta, L)) if os.path.exists(p)]
@@ -1496,12 +1582,7 @@ def apply_check_chunk_outcome(state, chunk, outcome, trace_k=2):
         _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)
     if not still_has_tag:
-        pdir = _parts_dir(case, t, delta, L)
-        for p in (_enum_meta_path(pdir, tag), _filter_progress_path(pdir, tag)):
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+        _clear_saved_tag(case, t, delta, L, tag)
     return ('complete' if state['complete'] else 'chunk_done'), state
 
 
@@ -1613,12 +1694,20 @@ def _assemble_qcache(case, t, delta, L, trace_k=2):
                   '\n'.join(lines) + ('\n' if lines else ''))
 
 def split_result(state, trace_k=2):
-    """Result row in the legacy run_case format + split diagnostics."""
+    """Result row in the legacy run_case format + split diagnostics.
+
+    Every FOUND or unresolved row saved for the cell is in it, also from the progress of a piece that
+    was split after a restart: its children never open the parent's file. Raises OSError if a saved file
+    cannot be read; the cell must then not be stored or cleaned up."""
     case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
+    survivors, saved = _load_all_survivors(state), saved_evidence(case, t, delta, L)
+    if saved:
+        survivors = evidence.reconcile(survivors, saved, append=True)
     return {'case': case, 't': t, 'delta': delta, 'L': L,
             'd': degree_d(case, t, delta),
             'ceiling': float(ceiling(case, t, delta, L, trace_k=trace_k)),
-            'Q_count': state['Q_count'], 'survivors': _load_all_survivors(state),
+            'Q_count': state['Q_count'],
+            'survivors': survivors,
             'stderr': (f"split subtasks_done={state['subtasks_done']} "
                        f"splits={state['splits']} "
                        f"timeouts={state['timeouts']} "
@@ -1632,7 +1721,8 @@ def split_result(state, trace_k=2):
                       'nodes_total': state['nodes_total']}}
 
 def cleanup_split(case, t, delta, L):
-    for p in [_split_state_path(case, t, delta, L), _surv_path(case, t, delta, L)]:
+    # Called once the cell's result is recorded, so all saved evidence is in it (split_result).
+    for p in [_split_state_path(case, t, delta, L), _surv_path(case, t, delta, L), _kept_path(case, t, delta, L)]:
         try: os.remove(p)
         except OSError: pass
     shutil.rmtree(_parts_dir(case, t, delta, L), ignore_errors=True)

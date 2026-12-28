@@ -37,6 +37,22 @@ def archive_files(archive_dir):
     return sorted(glob.glob(os.path.join(archive_dir, 't*', '*.json.gz')))
 
 
+def list_files(archive_dir, suffix='.json.gz'):
+    """archive_files (or the summaries) for a program that must not miss one: glob skips a folder it
+    cannot read, this raises. No archive folder at all means no files."""
+    out = []
+    try:
+        folders = os.listdir(archive_dir)
+    except FileNotFoundError:
+        return out
+    for d in (os.path.join(archive_dir, n) for n in folders if n.startswith('t')):
+        try:
+            out += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(suffix) and not n.startswith('.')]
+        except NotADirectoryError:
+            continue
+    return sorted(out)
+
+
 def key_of_name(name):
     """(case, t, delta, L) a cell file is named for, or None."""
     m = _NAME.match(os.path.basename(name))
@@ -56,6 +72,12 @@ def summary_path(key, archive_dir):
 def encode_compact(cr):
     """A compact row as plain JSON: tuples as lists, the status list run-length coded."""
     doc = {k: v for k, v in cr.items() if not k.startswith('_')}
+    held = doc.pop('held', None)
+    if held:                           # survivors whose direct test is unresolved (evidence.py)
+        doc['held'] = sorted(held)
+    found_q = doc.pop('found_q', None)
+    if found_q:                        # Q of each solution; a summary from before this has none
+        doc['found_q'] = found_q
     raw = cr.get('raw')
     if raw is None:
         doc['raw'] = None
@@ -81,12 +103,45 @@ def decode_compact(doc):
         cr['_fp'] = ((), fp)
     cr['und'] = [tuple(x) for x in cr.get('und', [])]
     cr['found'] = [tuple(x) for x in cr.get('found', [])]
+    cr['held'] = set(cr.get('held', ()))
+    cr.setdefault('found_q', None if cr['found'] else [])      # None: it has solutions and does not name them
     return cr
 
 
 def read_compact(path):
     with open(path, encoding='utf-8') as f:
         return decode_compact(json.load(f))
+
+
+def paired_rows(archive_dir):
+    """({cell: compact row}, {cell: path of its cell file}), or ValueError unless every cell file has a readable summary of its own cell and
+    every summary has its cell file. For a program that must not miss a cell (compact_rows skips)."""
+    cells, out, wrong = {}, {}, []
+    for p in list_files(archive_dir):
+        key = key_of_name(p)
+        if key is None or key in cells:
+            wrong.append(f'{os.path.basename(p)} is not named for one cell')
+        cells[key] = p
+    for p in list_files(archive_dir, COMPACT_SUFFIX):
+        name = os.path.basename(p)
+        try:
+            cr = read_compact(p)
+            key = cr['case'], cr['t'], cr['delta'], cr['L']
+            if not isinstance(cr['n_surv'], int):
+                raise ValueError('n_surv is not a number')
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            wrong.append(f'{name} cannot be read ({e!r})')
+            continue
+        if p != summary_path(key, archive_dir):
+            wrong.append(f'{name} is the summary of another cell, {key}')
+        elif key not in cells:
+            wrong.append(f'{name} has no cell file')
+        out[key] = cr
+    wrong += [f'{os.path.basename(p)} has no usable summary' for key, p in cells.items() if key not in out]
+    if wrong:
+        raise ValueError(f'the ledger archive has {len(wrong)} unpaired file(s): ' + '; '.join(wrong[:10])
+                         + '. See python3 cluster/ledger_archive.py summarize')
+    return out, cells
 
 
 def compact_rows(archive_dir):

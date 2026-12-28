@@ -514,6 +514,7 @@ PISOT_T_MAX=0
   * **Tests:** `analysis/test_astra_walk_fast.py` compares the two.
   * **Counters:** each survivor's line then has `walk`: calls, fallbacks to `verify.py`, prefixes and seconds.
   * **Not approved for proof work:** two independent reviews found it equal to `verify.py` for ordinary inputs, with conditions; see [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md) for the input contract, evidence and what must happen first.
+  * **Not the proof setting:** proof work has its own, `PISOT_ASTRA_WALK`, which a test run never gets.
 * `PISOT_TEST_WALK_TRACE=1` adds `walk_trace` to each survivor's line, with either walk.
   * **Entries:** one per walk call, short walk first.
   * **Contents:** the cap, the return values, `complete`, the number of candidates and `candidates_sha256`, or the exception.

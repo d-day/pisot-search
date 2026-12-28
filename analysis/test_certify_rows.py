@@ -163,12 +163,21 @@ def _random_case(rng):
 def test_same_answers_as_the_reference():
     rng = random.Random(20261227)
     seen = set()
+    odd = {'B|9|1|5|1,02', 'B|9|1|5|x', 'B|9|1|5|', 'no-bars'}
+    why = '3 recheck answers for survivors the ledger does not list (settle by hand)'
     for n in range(300):
         ledger, recert = _random_case(rng)
         for t_range in ([9], [10], [9, 10]):
-            got = cr.certify(ledger, recert, t_range=t_range)
             want = _reference_certify(ledger, recert, t_range=t_range)
+            # The four keys that match no survivor: ignored by the reference, but since then a recheck
+            # answer without its survivor blocks the row: t=9 moves to the blocked list, loses its digest
+            # and gains the reason. Nothing else may differ.
+            got = cr.certify(ledger, {k: v for k, v in recert.items() if k not in odd}, t_range=t_range)
             assert got == want, (n, t_range)
+            blocked = [dict({k: v for k, v in e.items() if k != 'cells_sha256'}, unmatched_recheck_cells=['B_9_d1_L5'],
+                            reason='; '.join(filter(None, (e.get('reason'), why)))) for e in sum(want, []) if e['t'] == 9]
+            strict = [e for e in want[0] if e['t'] != 9], blocked + [e for e in want[1] if e['t'] != 9]
+            assert cr.certify(ledger, recert, t_range=t_range) == strict, (n, t_range)
             for e in got[0]:
                 seen.add('certified')
                 seen.add('certified with recheck') if e['empty_recheck'] else None

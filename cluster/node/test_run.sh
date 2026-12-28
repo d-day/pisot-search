@@ -146,6 +146,12 @@ run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk2 PISOT_TEST_SURVIVO
   PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
 grep -q 'survivors from b.jsonl checked' "$STUB_ARGS_LOG.runs" || fail "a checker run's notice must not speak of lines"
 
+# 3f1. PISOT_ASTRA_WALK belongs to proof work: it reaches a proof worker and never a test run.
+run_node PISOT_ASTRA_WALK=fast | grep -q 'exit=0' || fail "proof run with PISOT_ASTRA_WALK did not exit 0"
+has_env PISOT_ASTRA_WALK=fast
+run_node PISOT_ASTRA_WALK=fast PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=aw | grep -q 'exit=0' || fail "test run with PISOT_ASTRA_WALK in node.env did not exit 0"
+grep -q '^PISOT_ASTRA_WALK=' "$STUB_ARGS_LOG.env" && fail "a test run got the proof path's walk setting"
+
 # 3f2. A recheck run: saved certificates go to the exact checker, no search, no queue, one node.
 # Off unless PISOT_TEST_RECHECK is set; a proof run ignores it; it cannot be mixed with other test kinds.
 run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck PISOT_TEST_RECHECK=t14cuts2/out/root |
@@ -458,6 +464,13 @@ grep -qx 'PISOT_WALK_ENGINE=fast' "$STUB_ARGS_LOG.env" || fail "missing PISOT_WA
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-badw PISOT_TEST_WALK=bogus | grep -q 'exit=2' || fail "bad PISOT_TEST_WALK must exit 2"
 fresh; run_node PISOT_POST=off PISOT_TEST_WALK=fast | grep -q 'exit=0' || fail "proof run with PISOT_TEST_WALK failed"
 grep -q '^PISOT_WALK_ENGINE=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_WALK must not change proof work"
+# The variable it sets is never taken from node.env or a parent process, in proof work or in a test run.
+for mode in PISOT_POST=off "PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-inh"; do
+  # shellcheck disable=SC2086  # the settings are split on purpose
+  fresh; run_node PISOT_POST=off $mode PISOT_WALK_ENGINE=fast | grep -q 'exit=0' || fail "run with an inherited PISOT_WALK_ENGINE failed"
+  grep -q '^PISOT_WALK_ENGINE=' "$STUB_ARGS_LOG.env" && fail "an inherited PISOT_WALK_ENGINE reached the worker ($mode)"
+  grep -q 'PISOT_WALK_ENGINE=fast was inherited and is dropped' "$TMP/run.log" || fail "dropping PISOT_WALK_ENGINE was not logged"
+done
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-bad PISOT_TEST_FLOWLINE_ENABLED=2 | grep -q 'exit=2' || fail "bad PISOT_TEST_FLOWLINE_ENABLED must exit 2"
 fresh; run_node PISOT_POST=off PISOT_TEST_FLOWLINE_ENABLED=1 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_FLOWLINE_ENABLED failed"
 grep -qE '^PISOT_(FLOWLINE_ENABLED|SHARE_FANOUT|SHARE_LOW_WATER|DECOUPLE_CHECK|INIT_E2_GEO)=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_FLOWLINE_ENABLED must not change proof work"

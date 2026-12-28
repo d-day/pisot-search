@@ -21,6 +21,11 @@ Runs at low priority (nice 19) so it can share a host with the search.
 import argparse, concurrent.futures, datetime, json, os, socket, sys, time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+import evidence  # noqa: E402
+import walk_selection  # noqa: E402
+
 UNDECIDED = ('BUDGET_EXCEEDED', 'ERROR')
 # One pass: a budget is only a ceiling, so survivors that settle stop early,
 # and a 2M step only added a wasted attempt for the hard ones (2026-12-22
@@ -46,8 +51,18 @@ def surv_key(case, t, delta, L, Q):
     return f'{case}|{t}|{delta}|{L}|' + ','.join(str(int(c)) for c in Q)
 
 
+def _add(e, rec):
+    """Count one more record of a survivor in its entry of load_recert."""
+    d = evidence.combine([evidence.decision(rec, recheck=True), e['resolved'] or evidence.OPEN,
+                          evidence.UNRESOLVED if e.get('unresolved') else evidence.OPEN])
+    if d == evidence.UNRESOLVED:
+        e['unresolved'] = True
+    e['resolved'] = d if d in (evidence.EMPTY, evidence.FOUND) else None
+
+
 def load_recert(path):
-    """key -> {'resolved': status or None, 'max_budget': int}"""
+    """key -> {'resolved': status or None, 'max_budget': int}, whatever order the records are in
+    (evidence.py: FOUND, then an unresolved direct test, then EMPTY)."""
     out = {}
     if not os.path.exists(path):
         return out
@@ -59,16 +74,16 @@ def load_recert(path):
         except ValueError:
             continue  # torn last line
         e = out.setdefault(r['key'], {'resolved': None, 'max_budget': 0})
-        if r['status'] in ('EMPTY', 'FOUND'):
-            e['resolved'] = r['status']
+        _add(e, r)
         if int(r.get('solver', 1)) >= SOLVER_VERSION:
             e['max_budget'] = max(e['max_budget'], int(r.get('max_nodes', 0)))
     return out
 
 
-def undecided_survivors(results_path, task=None):
+def undecided_survivors(results_path, task=None, unresolved=None):
     """[(case, t, delta, L, Q, inline_status)] from the results ledger, deduped.
-    The ledger is the results file plus the per-cell files in the ledger/ folder beside it."""
+    The ledger is the results file plus the per-cell files in the ledger/ folder beside it.
+    unresolved: a set that gets the keys whose direct test is on record as unresolved."""
     seen, out = set(), []
     if not os.path.exists(results_path):
         return out
@@ -84,9 +99,11 @@ def undecided_survivors(results_path, task=None):
             continue
         for s in r.get('survivors') or []:
             st = s.get('lll_status')
-            if st not in UNDECIDED:
+            if st not in UNDECIDED and evidence.decision(s) != evidence.UNRESOLVED:
                 continue
             k = surv_key(*key, s['Q'])
+            if unresolved is not None and evidence.decision(s) == evidence.UNRESOLVED:
+                unresolved.add(k)
             if k in seen:
                 continue
             seen.add(k)
@@ -101,9 +118,11 @@ def undecided_survivors(results_path, task=None):
             continue
         for i, skey in cr['und']:
             st = cr['raw'][i]
-            if st not in UNDECIDED or skey is None:
+            if (st not in UNDECIDED and i not in cr['held']) or skey is None:
                 continue
             k = surv_key(*key, [int(x) for x in skey.split('|')[-1].split(',')])
+            if unresolved is not None and i in cr['held']:
+                unresolved.add(k)
             if k in seen:
                 continue
             seen.add(k)
@@ -114,22 +133,27 @@ def undecided_survivors(results_path, task=None):
 def _work(args):
     case, t, delta, L, Q, max_nodes, trace_k, late_cap = args
     import pisot_solver
+    walk = walk_selection.current()    # outside the try: never an ERROR record
+    record = walk_selection.new_record(walk)
     t0 = time.time()
     try:
         res = pisot_solver.certify_Q_simplex(
             case, delta, Q, trace_k=trace_k, max_nodes=max_nodes,
-            astra_cap=ASTRA_CAP_A if case == 'A' else ASTRA_CAP_B, astra_late_cap=late_cap)
-        return {'status': res['status'], 'method': res.get('method'),
-                'astra_prefixes': res.get('astra_prefixes'),
-                'lll_nodes_spent': res.get('lll_nodes_spent'),
-                'bb_nodes': res.get('bb_nodes'), 'lll_box': res.get('lll_box'),
-                'leaves_checked': res.get('leaves_checked'),
-                'search_complete': res.get('search_complete'),
-                'pisot_solutions': res.get('pisot_solutions') or [],
-                'elapsed': round(time.time() - t0, 3)}
+            astra_cap=ASTRA_CAP_A if case == 'A' else ASTRA_CAP_B, astra_late_cap=late_cap,
+            **walk_selection.solver_kwargs(pisot_solver.certify_Q_simplex, walk, record))
+        out = {'status': res['status'], 'method': res.get('method'),
+               'astra_prefixes': res.get('astra_prefixes'),
+               'lll_nodes_spent': res.get('lll_nodes_spent'),
+               'bb_nodes': res.get('bb_nodes'), 'lll_box': res.get('lll_box'),
+               'leaves_checked': res.get('leaves_checked'),
+               'search_complete': res.get('search_complete'),
+               'pisot_solutions': res.get('pisot_solutions') or [],
+               'elapsed': round(time.time() - t0, 3)}
     except Exception as e:  # keep going; the survivor stays undecided
-        return {'status': 'ERROR', 'error': repr(e)[:300],
-                'elapsed': round(time.time() - t0, 3)}
+        out = {'status': 'ERROR', 'error': repr(e)[:300],
+               'elapsed': round(time.time() - t0, 3)}
+    walk_selection.store(out, record, method='method')       # nothing in python mode
+    return out
 
 
 def summarize(survs, recert):
@@ -165,6 +189,7 @@ def main(argv=None):
     ap.add_argument('--summary', action='store_true')
     ap.add_argument('--no-nice', action='store_true')
     a = ap.parse_args(argv)
+    walk_selection.start()
 
     out_path = a.out or os.path.join(os.path.dirname(os.path.abspath(a.results)),
                                      'recert_results.jsonl')
@@ -174,8 +199,11 @@ def main(argv=None):
         task = (c, int(t), int(d), int(L))
     budgets = [int(b) for b in a.budgets.split(',') if b]
 
-    survs = undecided_survivors(a.results, task)
+    unresolved_keys = set()
+    survs = undecided_survivors(a.results, task, unresolved_keys)
     recert = load_recert(out_path)
+    for k in unresolved_keys:
+        _add(recert.setdefault(k, {'resolved': None, 'max_budget': 0}), {'method': walk_selection.UNRESOLVED})
     unresolved, found, by_task = summarize(survs, recert)
     print(f'undecided inline: {len(survs)}  still unresolved: {unresolved}  '
           f'FOUND: {found}', flush=True)
@@ -209,6 +237,8 @@ def main(argv=None):
                 case, t, delta, L, Q = futs[fut][:5]
                 res = fut.result()
                 k = surv_key(case, t, delta, L, Q)
+                if recert.get(k, {}).get('unresolved'):
+                    res = walk_selection.withhold(res)
                 rec = {'key': k, 'case': case, 't': t, 'delta': delta, 'L': L, 'Q': Q,
                        'max_nodes': budget, 'solver': SOLVER_VERSION, 'host': host,
                        'ts': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
@@ -216,8 +246,7 @@ def main(argv=None):
                 out.write(json.dumps(rec) + '\n'); out.flush()
                 e = recert.setdefault(k, {'resolved': None, 'max_budget': 0})
                 e['max_budget'] = max(e['max_budget'], budget)
-                if res['status'] in ('EMPTY', 'FOUND'):
-                    e['resolved'] = res['status']
+                _add(e, res)
                 if res['status'] == 'FOUND':
                     msg = f'VALID PISOT {case}{t} d{delta} L{L} Q={Q} {res["pisot_solutions"]}'
                     print(msg, flush=True)

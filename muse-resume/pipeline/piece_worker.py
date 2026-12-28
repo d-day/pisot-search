@@ -46,6 +46,7 @@ import traceback
 import time
 import uuid
 
+import evidence
 import piece_mirror
 import q_search
 from reconcile import label
@@ -896,6 +897,11 @@ def run_piece_queue(
         and only then done/cell.json, the record every node believes."""
         case, t, delta, L = k
         cell_str = label(k)
+        # A solution or an unresolved test this node has saved for the cell wins over the pieces' EMPTY,
+        # whichever node or fanned-out piece that came from. Only this node's: the queue does not carry them.
+        saved = q_search.saved_evidence(*k)
+        if saved:
+            row['survivors'] = evidence.reconcile(row['survivors'], saved, append=True)
         if pq.get_cell_done(cell_str) is not None:
             # Another node finished it while this one worked (its lease ran out): its row stands.
             _release_quietly(asm_lease)

@@ -236,7 +236,8 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_WALK_CAP_B` | `--survivors` | the short walk's cap in case B |
 
 `docs/TEST_RUNS.md` says what each one does.\
-`PISOT_TEST_SURVIVORS_TIER` needs a `.csv.gz` survivor file.
+`PISOT_TEST_SURVIVORS_TIER` needs a `.csv.gz` survivor file.\
+The proof path's own walk setting, `PISOT_ASTRA_WALK`, is not a test setting, so no job can carry it.
 
 ## Budget of a job
 
@@ -600,7 +601,7 @@ This is the loop each machine follows while it is on.
 | every cell is done | marks the job done |
 | other nodes hold the remaining cells | does other jobs; comes back when a cell is finished or freed |
 | a copy of the run was started by hand on this machine (exit 77) | starts nothing for it; not a crash; offers the job again after a minute |
-| cells were dropped after 3 errors each (exit 79) | leaves it alone, not done, not a crash; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
+| cells were set aside after errors (exit 79) | leaves it alone, not done, not a crash; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | a program job's program exited 3 or 4 (not a pass) | leaves it alone at once, not done; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | it crashed 3 times in a row | leaves it alone; `list` shows `GIVEN UP`; `start <id> --retry` clears that |
 | its settings are refused | leaves it alone |

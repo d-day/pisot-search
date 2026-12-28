@@ -95,6 +95,17 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
 
+    def test_no_job_can_choose_the_proof_paths_walk(self):
+        for kw in (dict(proof=True, queue=PROOF_Q, settings={'PISOT_ASTRA_WALK': 'fast'}),
+                   dict(settings={'PISOT_ASTRA_WALK': 'fast'}), dict(enum_q={'PISOT_ASTRA_WALK': 'fast'}),
+                   dict(proof=True, queue=PROOF_Q, settings={'PISOT_TEST_WALK': 'fast'})):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+        self.assertNotIn('PISOT_ASTRA_WALK', J.job_env({}, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q))))
+        # What run.sh sets from PISOT_TEST_WALK is never handed on from the node's own environment.
+        for j in (job(proof=True, queue=PROOF_Q), job()):
+            self.assertNotIn('PISOT_WALK_ENGINE', J.job_env({'PISOT_WALK_ENGINE': 'fast'}, 'n1', URI, J.check(j)))
+
     def test_environment_comes_from_the_job_alone(self):
         left_over = {'PISOT_MODE': 'speculative', 'PISOT_SPECULATIVE_RUN_ID': 'old', 'PISOT_T_MIN': '3',
                      'PISOT_TEST_SEARCHER': 'old', 'PISOT_SHARD': '0/2', 'PISOT_HOLD': '1', 'PISOT_JOBS': URI,
