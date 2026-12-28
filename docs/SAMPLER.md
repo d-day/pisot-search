@@ -41,3 +41,21 @@ The exact run above still reports `nodes_total=11015`.
 Sampling measures tree size, never cut safety.\\
 A cut that prunes a real solution can look like a triumph here.\\
 Safety still needs mathematics and known-survivor checks.
+
+## Shadow cuts
+
+`ENUM_Q_SHADOW=cube-pair,endpoint-dual` evaluates a cut without pruning.\\
+The shadowed cut runs count-only, so the sampled tree excludes it.\\
+The path continues into subtrees the cut would have pruned.
+
+`analysis/sampler.py aggregate --shadow endpoint-dual` reports nodes saved.\\
+It also reports evaluation cost per call and leave-one-out attribution.\\
+Overlap between cuts is reported, not double counted.
+
+On the validation slice, endpoint-dual shadow saved `36.8%` of nodes.\\
+The implied with-cut size was `10,985`, against exact `11,015`.\\
+Evaluation cost measured `66 ns` per call on that slice.
+
+A shadow result is evidence about size only.\\
+Before trusting a cut, check it prunes no known survivor.\\
+Check the degree-38 witness path survives node by node too.

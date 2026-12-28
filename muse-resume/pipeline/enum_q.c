@@ -39,8 +39,8 @@
 // Output: one line per Q: integer coefficients L, -L e1, L e2, ... (descending)
 // Stderr: nodes by level, solutions, elapsed, prune counters.
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
-// Sampler (off by default; docs/SAMPLER.md): ENUM_Q_SAMPLE_PATHS=N ENUM_Q_SAMPLE_SEED=S.
-//   Needs a fixed E1 slice (e1lo==e1hi).
+// Sampler (off by default; docs/SAMPLER.md): ENUM_Q_SAMPLE_PATHS=N ENUM_Q_SAMPLE_SEED=S
+//   ENUM_Q_SHADOW=cube-pair,endpoint-dual. Needs a fixed E1 slice (e1lo==e1hi).
 //   Emits one PATH line per Knuth root-to-leaf path instead of solutions.
 // Build: gcc -O3 -march=native -o enum_q enum_q.c -lm   (needs __int128 and long double)
 #include <stdio.h>
@@ -1711,10 +1711,16 @@ static __attribute__((noinline, cold)) void heartbeat(int n, long long E){
 // ---- Knuth tree sampler (ENUM_Q_SAMPLE_PATHS; docs/SAMPLER.md) ----
 // A path records the surviving-child count b_n at each level. The product
 // b_1*...*b_d estimates the node count at depth d; analysis/sampler.py
-// aggregates paths into estimates with ranges.
-static int samp_on=0, samp_paths=0, samp_done=0;
+// aggregates paths into estimates with ranges. Shadow cuts are evaluated
+// count-only (mode 1) on surviving candidates and never prune the path,
+// so the sampled tree is the trusted tree WITHOUT the shadowed cut.
+enum { SH_CUBE=0, SH_ED=1, SH_N=2 };
+static int samp_on=0, samp_paths=0, samp_shadow_mask=0, samp_done=0;
 static unsigned long long samp_seed=1, samp_rng=1;
 static long long samp_b[64];
+static int samp_hit[SH_N];            // first would-prune depth, 0 = none
+static int samp_root_hits=0;          // shadow hits at depth 1 (main E1 slice)
+static long long samp_eval_ns[SH_N], samp_eval_calls[SH_N];
 static int samp_leaf=0;
 static unsigned long long samp_rand(void){ // splitmix64, deterministic per seed
   unsigned long long z = (samp_rng += 0x9E3779B97F4A7C15ULL);
@@ -1891,13 +1897,17 @@ void rec(int k,double *g,double *roots){
   // (moments, masks, tails) is exactly as in normal enumeration.
   int samp_passes = samp_on ? 2 : 1;
   long long samp_count = 0, samp_chosen = 0;
+  int samp_chosen_hits = 0;
   for(int samp_pass=0; samp_pass<samp_passes; samp_pass++){
    if(samp_on && samp_pass==1){
      samp_b[n] = samp_count;
      if(!samp_count) return;
+     for(int i=0;i<SH_N;i++)
+       if((samp_chosen_hits>>i & 1) && !samp_hit[i]) samp_hit[i] = n;
    }
   for(long long E=E_start;E<=Emax;E++){
     if(samp_on && samp_pass==1 && E != samp_chosen) continue;
+    int cand_hits = 0;
     if(timed_out) return;
     if(resuming && n <= resume_in_len){
       if(E > resume_in[n]) resuming = 0;
@@ -2055,8 +2065,27 @@ void rec(int k,double *g,double *roots){
           double ck0, ck1;
           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
-          if(cp_mode && cp_cut(n)) continue;
-          if(ed_mode && ed_cut(n)) continue;
+          if(cp_mode){
+            double sh_t0 = (samp_on && samp_pass==0 && (samp_shadow_mask>>SH_CUBE & 1)) ? mono_now() : 0.0;
+            int cp_dead = cp_cut(n);
+            if(sh_t0){
+              samp_eval_ns[SH_CUBE] += (long long)((mono_now()-sh_t0)*1e9);
+              samp_eval_calls[SH_CUBE]++;
+              if(n<t && cp_mask[n]==0) cand_hits |= 1<<SH_CUBE;
+            }
+            if(cp_dead) continue;
+          }
+          if(ed_mode){
+            double sh_t0 = (samp_on && samp_pass==0 && (samp_shadow_mask>>SH_ED & 1)) ? mono_now() : 0.0;
+            long long ed_before = ed_hits[n];
+            int ed_dead = ed_cut(n);
+            if(sh_t0){
+              samp_eval_ns[SH_ED] += (long long)((mono_now()-sh_t0)*1e9);
+              samp_eval_calls[SH_ED]++;
+              if(ed_hits[n] > ed_before) cand_hits |= 1<<SH_ED;
+            }
+            if(ed_dead) continue;
+          }
           if(tp_ready_[n]){
             int dead = 1;
             for(int v=0; v<tp_nv && dead; v++){
@@ -2178,7 +2207,7 @@ void rec(int k,double *g,double *roots){
         if(ok_leaf){
           if(samp_on && samp_pass==0){
             samp_count++;
-            if(samp_uniform() < 1.0/(double)samp_count){ samp_chosen = E; }
+            if(samp_uniform() < 1.0/(double)samp_count){ samp_chosen = E; samp_chosen_hits = cand_hits; }
           } else if(samp_on){
             samp_leaf = 1;
           } else {
@@ -2289,7 +2318,7 @@ void rec(int k,double *g,double *roots){
     if(ok){
       if(samp_on && samp_pass==0){
         samp_count++;
-        if(samp_uniform() < 1.0/(double)samp_count){ samp_chosen = E; }
+        if(samp_uniform() < 1.0/(double)samp_count){ samp_chosen = E; samp_chosen_hits = cand_hits; }
       } else {
         rec(n,gnew,rr);
       }
@@ -2400,6 +2429,14 @@ int main(int argc,char**argv){
       const char *ssd=getenv("ENUM_Q_SAMPLE_SEED");
       if(ssd && ssd[0]) samp_seed = strtoull(ssd, NULL, 10);
       samp_rng = samp_seed ? samp_seed : 1;
+      const char *sh=getenv("ENUM_Q_SHADOW");
+      if(sh && sh[0]){
+        if(strstr(sh,"cube-pair")) samp_shadow_mask |= 1<<SH_CUBE;
+        if(strstr(sh,"endpoint-dual")) samp_shadow_mask |= 1<<SH_ED;
+        // Shadow cuts run count-only: they must not prune the sampled tree.
+        if(samp_shadow_mask>>SH_CUBE & 1) setenv("ENUM_Q_CUBE_PAIR","1",1);
+        if(samp_shadow_mask>>SH_ED & 1) setenv("ENUM_Q_ENDPOINT_DUAL","1",1);
+      }
     }
     const char *hbe=getenv("ENUM_Q_HEARTBEAT_SEC");
     if(hbe && hbe[0]) hb_sec = atof(hbe);
@@ -2440,8 +2477,8 @@ int main(int argc,char**argv){
     if(!(elo[1] > 0 && elo[1] == ehi[1])){
       fprintf(stderr,"enum_q: sampler needs a fixed E1 slice (e1lo == e1hi); "
                      "sum slices with analysis/sampler.py\n"); return 2; }
-    printf("SAMPLE t=%d L=%d mode=%d e1=%lld paths=%d seed=%llu\n",
-           t, L, mode, elo[1], samp_paths, samp_seed);
+    printf("SAMPLE t=%d L=%d mode=%d e1=%lld paths=%d seed=%llu shadow_mask=%d\n",
+           t, L, mode, elo[1], samp_paths, samp_seed, samp_shadow_mask);
     fflush(stdout);
   }
   start_time=time(NULL);
@@ -2784,8 +2821,12 @@ int main(int argc,char**argv){
         if(ed_mode){
           ed_prepare(cur_F0);
           if(smode) cp_mode=0; else cp_prepare(cur_F0);
-          if(cp_mode && cp_cut(1)) continue;
-          if(ed_cut(1)) continue;
+          { long long ed_before = ed_hits[1];
+            if(cp_mode && cp_cut(1)) continue;
+            if(samp_on && cp_mode && cp_mask[1]==0) samp_root_hits |= 1<<SH_CUBE;
+            if(ed_cut(1)) continue;
+            if(samp_on && ed_hits[1] > ed_before) samp_root_hits |= 1<<SH_ED;
+          }
           if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
         }
         if(t >= 4) hz_extend(1);
@@ -2798,11 +2839,17 @@ int main(int argc,char**argv){
       for(int path=0; path<samp_paths; path++){
         for(int i=0;i<64;i++) samp_b[i]=0;
         samp_b[1]=1; samp_leaf=0;
+        for(int i=0;i<SH_N;i++){ samp_hit[i] = (samp_root_hits>>i & 1) ? 1 : 0;
+                                 samp_eval_ns[i]=0; samp_eval_calls[i]=0; }
         if(t==1){ samp_b[1]=1; samp_leaf=1; }
         else rec(1,g,roots);
         printf("PATH");
         for(int i=1;i<=t;i++) printf(" %lld", samp_b[i]);
-        printf(" leaf=%d\n", samp_leaf);
+        printf(" leaf=%d hit_cube=%d hit_ed=%d eval_ns_cube=%lld eval_ns_ed=%lld "
+               "eval_calls_cube=%lld eval_calls_ed=%lld\n",
+               samp_leaf, samp_hit[SH_CUBE], samp_hit[SH_ED],
+               samp_eval_ns[SH_CUBE], samp_eval_ns[SH_ED],
+               samp_eval_calls[SH_CUBE], samp_eval_calls[SH_ED]);
       }
       fflush(stdout);
     } else {
@@ -2814,7 +2861,10 @@ int main(int argc,char**argv){
     for(int path=0; path<samp_paths; path++){
       printf("PATH");
       for(int i=1;i<=t;i++) printf(" 0");
-      printf(" leaf=0\n");
+      printf(" leaf=0 hit_cube=%d hit_ed=%d eval_ns_cube=0 eval_ns_ed=0 "
+             "eval_calls_cube=0 eval_calls_ed=0\n",
+             (samp_root_hits>>SH_CUBE & 1) ? 1 : 0,
+             (samp_root_hits>>SH_ED & 1) ? 1 : 0);
     }
     fflush(stdout);
   }
