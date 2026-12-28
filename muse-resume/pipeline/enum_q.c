@@ -39,6 +39,9 @@
 // Output: one line per Q: integer coefficients L, -L e1, L e2, ... (descending)
 // Stderr: nodes by level, solutions, elapsed, prune counters.
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
+// Sampler (off by default; docs/SAMPLER.md): ENUM_Q_SAMPLE_PATHS=N ENUM_Q_SAMPLE_SEED=S.
+//   Needs a fixed E1 slice (e1lo==e1hi).
+//   Emits one PATH line per Knuth root-to-leaf path instead of solutions.
 // Build: gcc -O3 -march=native -o enum_q enum_q.c -lm   (needs __int128 and long double)
 #include <stdio.h>
 #include <stdlib.h>
@@ -1705,6 +1708,22 @@ static __attribute__((noinline, cold)) void heartbeat(int n, long long E){
   hb_last = now; hb_last_nodes = tot;
 }
 
+// ---- Knuth tree sampler (ENUM_Q_SAMPLE_PATHS; docs/SAMPLER.md) ----
+// A path records the surviving-child count b_n at each level. The product
+// b_1*...*b_d estimates the node count at depth d; analysis/sampler.py
+// aggregates paths into estimates with ranges.
+static int samp_on=0, samp_paths=0, samp_done=0;
+static unsigned long long samp_seed=1, samp_rng=1;
+static long long samp_b[64];
+static int samp_leaf=0;
+static unsigned long long samp_rand(void){ // splitmix64, deterministic per seed
+  unsigned long long z = (samp_rng += 0x9E3779B97F4A7C15ULL);
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+  return z ^ (z >> 31);
+}
+static double samp_uniform(void){ return (samp_rand() >> 11) * (1.0/9007199254740992.0); }
+
 void rec(int k,double *g,double *roots){
   if(timed_out) return;
   // While still `resuming`, this node is on the cursor path: the interrupted run
@@ -1867,7 +1886,18 @@ void rec(int k,double *g,double *roots){
 
   long long E_start = Emin;
   if(resuming && n <= resume_in_len && resume_in[n] > E_start) E_start = resume_in[n];
+  // Sampler: pass 0 counts surviving children and reservoir-picks one;
+  // pass 1 re-runs only the picked candidate so all per-candidate state
+  // (moments, masks, tails) is exactly as in normal enumeration.
+  int samp_passes = samp_on ? 2 : 1;
+  long long samp_count = 0, samp_chosen = 0;
+  for(int samp_pass=0; samp_pass<samp_passes; samp_pass++){
+   if(samp_on && samp_pass==1){
+     samp_b[n] = samp_count;
+     if(!samp_count) return;
+   }
   for(long long E=E_start;E<=Emax;E++){
+    if(samp_on && samp_pass==1 && E != samp_chosen) continue;
     if(timed_out) return;
     if(resuming && n <= resume_in_len){
       if(E > resume_in[n]) resuming = 0;
@@ -2146,8 +2176,15 @@ void rec(int k,double *g,double *roots){
           else if(leaf_cert > 0) leaf_cert_overturned++;
         }
         if(ok_leaf){
-          nodes[t]++; nodes_own[t]++;
-          emit_solution();
+          if(samp_on && samp_pass==0){
+            samp_count++;
+            if(samp_uniform() < 1.0/(double)samp_count){ samp_chosen = E; }
+          } else if(samp_on){
+            samp_leaf = 1;
+          } else {
+            nodes[t]++; nodes_own[t]++;
+            emit_solution();
+          }
         }
         continue;
       }
@@ -2249,8 +2286,16 @@ void rec(int k,double *g,double *roots){
       if(rr[n-1]>=4.0-1e-10) ok=0;
       for(int i=1;i<n;i++) if(rr[i]-rr[i-1]<1e-8) ok=0;
     }
-    if(ok) rec(n,gnew,rr);
+    if(ok){
+      if(samp_on && samp_pass==0){
+        samp_count++;
+        if(samp_uniform() < 1.0/(double)samp_count){ samp_chosen = E; }
+      } else {
+        rec(n,gnew,rr);
+      }
+    }
   }
+  } // samp_pass
 }
 
 #ifdef LEAF_DISC_SELFTEST
@@ -2350,6 +2395,12 @@ int main(int argc,char**argv){
       if(resume_in_len > 0) resuming = 1;
     }
     t_start_run = time(NULL);
+    { const char *sp=getenv("ENUM_Q_SAMPLE_PATHS");
+      if(sp && sp[0]){ samp_paths = atoi(sp); samp_on = samp_paths > 0; }
+      const char *ssd=getenv("ENUM_Q_SAMPLE_SEED");
+      if(ssd && ssd[0]) samp_seed = strtoull(ssd, NULL, 10);
+      samp_rng = samp_seed ? samp_seed : 1;
+    }
     const char *hbe=getenv("ENUM_Q_HEARTBEAT_SEC");
     if(hbe && hbe[0]) hb_sec = atof(hbe);
     if(hb_sec > 0){ hb_on = 1; hb_start = hb_last = mono_now(); }
@@ -2381,6 +2432,17 @@ int main(int argc,char**argv){
       sm_isA = (mode==MODE_A0 || mode==MODE_A1); sm_delta = (mode==MODE_A1 || mode==MODE_B1);
     }
     par_B0 = (mode==MODE_B0 && !(smode && sm_nS>0));
+  }
+  if(samp_on){
+    if(smode || max_nodes || max_sec > 0 || resume_in_len > 0){
+      fprintf(stderr,"enum_q: sampler does not combine with S-mode, max_nodes, "
+                     "ENUM_Q_MAX_SEC or ENUM_Q_RESUME\n"); return 2; }
+    if(!(elo[1] > 0 && elo[1] == ehi[1])){
+      fprintf(stderr,"enum_q: sampler needs a fixed E1 slice (e1lo == e1hi); "
+                     "sum slices with analysis/sampler.py\n"); return 2; }
+    printf("SAMPLE t=%d L=%d mode=%d e1=%lld paths=%d seed=%llu\n",
+           t, L, mode, elo[1], samp_paths, samp_seed);
+    fflush(stdout);
   }
   start_time=time(NULL);
   logL = log((double)L);
@@ -2731,7 +2793,30 @@ int main(int argc,char**argv){
     }
     double g[2]={(double)t,-S}; double roots[1]={S/t};
     if(roots[0]>=4.0) continue;
-    rec(1,g,roots);
+    if(samp_on){
+      samp_done = 1;
+      for(int path=0; path<samp_paths; path++){
+        for(int i=0;i<64;i++) samp_b[i]=0;
+        samp_b[1]=1; samp_leaf=0;
+        if(t==1){ samp_b[1]=1; samp_leaf=1; }
+        else rec(1,g,roots);
+        printf("PATH");
+        for(int i=1;i<=t;i++) printf(" %lld", samp_b[i]);
+        printf(" leaf=%d\n", samp_leaf);
+      }
+      fflush(stdout);
+    } else {
+      rec(1,g,roots);
+    }
+  }
+  if(samp_on && !samp_done){
+    // The E1 slice was pruned before level 1: every path is empty.
+    for(int path=0; path<samp_paths; path++){
+      printf("PATH");
+      for(int i=1;i<=t;i++) printf(" 0");
+      printf(" leaf=0\n");
+    }
+    fflush(stdout);
   }
   long long tot=0; for(int k=1;k<=t;k++) tot+=nodes[k];
   fprintf(stderr,"t=%d L=%d ceiling=%.6f mode=%d solutions=%lld nodes_total=%lld elapsed=%lld nodes:",t,L,ceiling,mode,solutions,tot,(long long)(time(NULL)-start_time));
