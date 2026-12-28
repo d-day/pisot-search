@@ -1135,12 +1135,16 @@ class Watchdog:
             return
         now_i = int(time.time() if now is None else now)
         reports = self.last_reports if isinstance(self.last_reports, dict) else {}
-        fresh = {n: rep for n, rep in reports.items()
-                 if isinstance(rep, dict) and now_i - float(rep.get('ts') or 0) < REPORT_SILENT_SEC}
-        awake = set(fresh)
-        for r in rows:              # a node that is being started counts as awake
+        asleep, starting = set(), set()
+        for r in rows:              # the cloud's own word for a node beats its last report, which stays fresh for 15 min
+            name = (self.last_fleet_meta.get(r['name']) or {}).get('node_name') or r['name']
             if r.get('state') == 'pending':
-                awake.add((self.last_fleet_meta.get(r['name']) or {}).get('node_name') or r['name'])
+                starting.add(name)
+            elif r.get('state') in ('stopped', 'stopping'):
+                asleep.add(name)
+        fresh = {n: rep for n, rep in reports.items() if n not in asleep
+                 and isinstance(rep, dict) and now_i - float(rep.get('ts') or 0) < REPORT_SILENT_SEC}
+        awake = set(fresh) | starting       # a node that is being started counts as awake
         items = jobs.values() if isinstance(jobs, dict) else jobs
         on = {str(j.get('id')): j for j in items if isinstance(j, dict) and j.get('state', 'on') == 'on'}
         for jid in [k for k in self.unstaffed if k not in on]:

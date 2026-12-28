@@ -1043,6 +1043,34 @@ class UnstaffedJobTest(unittest.TestCase):
         self.feed(w, 90600, reports={}, rows=[{'name': 'c1', 'state': 'pending'}])
         self.assertEqual(self.sent, [])
 
+    def test_a_node_the_cloud_says_is_stopped_is_asleep_at_once(self):
+        # Seen on a real node: it was stopped on purpose, but its last report stayed fresh for 15 minutes, so the
+        # alert came about 25 minutes after the stop instead of 10.
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='10')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        stopped = [{'name': 'n1', 'state': 'stopped'}]
+        last = {'n1': {'job': None, 'ts': 1100}}                                    # fresh for another 900 s
+        self.feed(w, 1100, reports=last, rows=stopped)                              # the clock starts here
+        self.feed(w, 1400, reports=last, rows=stopped)
+        self.assertEqual(self.sent, [])
+        self.feed(w, 1700, reports=last, rows=stopped)                              # 600 s later, not 1500 s
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_stopped_node_that_last_reported_the_job_does_not_count_as_working_on_it(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='10')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        stale = {'n1': {'job': 'a', 'ts': 1090}}                                    # the last report before it stopped
+        for t in (1100, 1400, 1700):
+            self.feed(w, t, reports=stale, rows=[{'name': 'n1', 'state': 'stopping'}])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_running_node_with_a_fresh_report_is_still_awake(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        for t in (1100, 5000):
+            self.feed(w, t, reports={'n1': {'job': None, 'ts': t}}, rows=[{'name': 'n1', 'state': 'running'}])
+        self.assertEqual(self.sent, [])
+
     def test_a_job_for_named_nodes_needs_one_of_them_awake(self):
         w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
         jobs = {'a': {'id': 'a', 'state': 'on', 'nodes': ['n1']}}

@@ -610,6 +610,43 @@ def test_event_key_lists_only_what_each_kind_of_run_can_emit():
           + '; '.join(f'{w} {sorted(a)}' for w, a in sorted(table.items())))
 
 
+def test_pieces_active_tasks_and_action_counts():
+    doc = {
+        'ts': int(time.time()),
+        'node': 'aws-west2',
+        'cells': {
+            'A_12_d1_L4': {'total': 450, 'open': 12, 'leased': 32, 'expired': 0, 'done': 406,
+                           'nodes': 123456, 'Q': 42, 'surv': 7},
+            'bad_key': {'total': 10, 'done': 1},
+        },
+        'counters': {
+            'pieces_claimed': 500, 'pieces_stolen': 3, 'pieces_committed_split': 40,
+            'leases_released': 2, 'cells_assembled': 1, 'pieces_refused': 1,
+            'seals_failed': 2, 'pieces_timeouts': 4, 'pieces_qcache': 1,
+            'pieces_waiting': 5, 'pieces_faults': 1,
+        },
+    }
+    tasks, tot_nodes, tot_surv = ws._pieces_active_tasks(doc, 'fw-test')
+    assert len(tasks) == 1, tasks
+    t = tasks[0]
+    assert (t['label'], t['case'], t['t'], t['delta'], t['L']) == ('A12 d1 L4', 'A', 12, 1, 4)
+    assert (t['done'], t['total'], t['nodes'], t['Q'], t['surv']) == (406, 450, 123456, 42, 7)
+    assert t['test_run'] == 'fw-test' and t['state'] == 'running'
+    assert (tot_nodes, tot_surv) == (123456, 7)
+
+    old_test_dir = ws.TEST_DIR
+    ws.TEST_DIR = '/tmp/fake-test-dir'
+    try:
+        merged = ws._merge_pieces_actions({'counts': {'claim': 10, 'steal': 9}, 'recent': []}, doc)
+    finally:
+        ws.TEST_DIR = old_test_dir
+    assert merged['counts'] == {
+        'claim': 500, 'steal': 9, 'split': 40, 'release': 2, 'complete': 1,
+        'fault': 4, 'timeout': 4, 'qcache': 1, 'waiting': 5,
+    }, merged['counts']
+    print('[ok] pieces.json feeds active_tasks and action_feed icons')
+
+
 if __name__ == '__main__':
     test_shadow_action_mapping_covers_emitted_states()
     test_emit_sites_contract()
@@ -620,4 +657,5 @@ if __name__ == '__main__':
     test_dashboard_contract()
     test_queued_dashboard_decisions()
     test_event_key_lists_only_what_each_kind_of_run_can_emit()
+    test_pieces_active_tasks_and_action_counts()
     print('all dashboard action/certificate checks passed')
