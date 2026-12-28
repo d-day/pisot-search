@@ -43,8 +43,8 @@ The halvings are ordinary `split` records, the same kind a timed-out piece commi
 
 ## Two tables (`PISOT_TEST_PIECE_QUEUE_TABLE2=1`, off by default)
 
-The free table gives 25 read and 25 write units a second, and one queue paces itself to 20 of each.
-A second free table in `us-east-2` (`pisot-pieces-2`) gives another 25, so the queue can use twice as many.
+The table is provisioned for 100 read and 100 write units a second (the free level is 25), and one queue paces itself to 80 of each.
+A second table in `us-east-2` (`pisot-pieces-2`) adds its own units, so the queue can use twice as many.
 Each record goes to one of the two tables by a fixed hash of its key, so a lease or an out record is always found in the table that holds it.
 
 - **Queries:** a query asks both tables and merges the answer; if either fails, the whole query fails.
@@ -77,8 +77,9 @@ These rules stop a crash, a slow table or a lost lease from losing, doubling or 
 
 ## The table budget
 
-The table is free only up to 25 read and 25 write units per second for the whole fleet.
-Every call a node makes is paced to its share of 80% of that, divided by the live nodes (`BudgetedClient`).
+The table is free only up to 25 read and 25 write units per second; `pisot-pieces` is provisioned for 100 of each, which costs money while it stays that high.
+Every call a node makes is paced to its share of 80% of `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` (default 100), divided by the live nodes (`BudgetedClient`).
+The setting and the table's real capacity must match: above the capacity, calls are throttled.
 A pacing wait shows as `paced_sec` in the summary line.
 
 - **Pieces are cheap.** A piece whose packed data is up to `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` (3,000) stays in its record; bigger files go to S3 behind a pointer.
@@ -105,7 +106,7 @@ The worker prints `piece queue summary: {...}` at the end, and the shadow ledger
   The names do not overlap, except that `assembly_try`, `assembly_data` and `assembly_finish` are parts of `assemble`.
   `wait` is the thread idle while every core is busy, so a large `wait` is healthy; `claim` includes any pacing wait.
 - `fanout_splits`, `fanout_partials`: halvings made and partial pieces that got them; present only with `PISOT_TEST_PIECE_QUEUE_FANOUT` on.
-- `table_units`: the `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` setting, present only when it is not `25`.
+- `table_units`: the `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` setting, present only when it is not `100`.
 - `io_workers`, `commits_pipelined`: concurrent I/O worker threads and pipelined piece commits; present only when `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` is above `1`.
 - `table2`, `units_read_t1`, `units_written_t1`, `units_read_t2`, `units_written_t2`, `paced_sec_t1`, `paced_sec_t2`: units and pacing waits of each table; present only with `PISOT_TEST_PIECE_QUEUE_TABLE2` on. `units_read` and `units_written` stay the sums.
 

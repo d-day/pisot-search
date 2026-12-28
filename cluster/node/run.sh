@@ -231,7 +231,7 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FLOWLINE_ENABLED:-}" ]; then
         [ -z "${PISOT_TEST_PIECE_QUEUE_SHARE_SEC:-}" ] && export PISOT_TEST_PIECE_QUEUE_SHARE_SEC=5
         [ -z "${PISOT_TEST_PIECE_QUEUE_FANOUT:-}" ] && export PISOT_TEST_PIECE_QUEUE_FANOUT=4
         [ -z "${PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH:-}" ] && export PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH=4
-        _fl_units="${PISOT_TEST_PIECE_QUEUE_TABLE_UNITS:-25}"
+        _fl_units="${PISOT_TEST_PIECE_QUEUE_TABLE_UNITS:-100}"
         if [ -z "${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-}" ]; then
           case "$_fl_units" in
             ''|*[!0-9]*) export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=1 ;;

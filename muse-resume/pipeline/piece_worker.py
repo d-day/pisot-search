@@ -61,6 +61,7 @@ PROACTIVE_ENV = ENV + '_PROACTIVE_SPLIT'
 FANOUT_ENV = ENV + '_FANOUT'
 TABLE2_ENV = ENV + '_TABLE2'
 TABLE_UNITS_ENV = ENV + '_TABLE_UNITS'
+DEFAULT_TABLE_UNITS = 100    # same as cluster/piece_queue_dynamo.TABLE_UNITS (a test keeps them equal)
 IO_WORKERS_ENV = ENV + '_IO_WORKERS'
 
 DEFAULT_LEASE_SEC = 300
@@ -121,7 +122,7 @@ def settings(env=None):
         'proactive_split': env.get(PROACTIVE_ENV, '1').strip() != '0',
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
         'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
-        'table_units': _parse_int(env, TABLE_UNITS_ENV, 25, 1, 1000),
+        'table_units': _parse_int(env, TABLE_UNITS_ENV, DEFAULT_TABLE_UNITS, 1, 1000),
         'io_workers': _parse_int(env, IO_WORKERS_ENV, DEFAULT_IO_WORKERS, 1, MAX_IO_WORKERS),
     }
 
@@ -1966,7 +1967,7 @@ def run_piece_queue(
             'are given back and they are searched again', flush=True)
     if cfg.get('fanout', 0):
         counters.update(fanout_splits=fan_stats['splits'], fanout_partials=fan_stats['partials'])
-    if cfg.get('table_units', 25) != 25:
+    if cfg.get('table_units', DEFAULT_TABLE_UNITS) != DEFAULT_TABLE_UNITS:
         counters.update(table_units=cfg['table_units'])
     if pq.budget is not None:
         counters.update(units_read=round(pq.budget.used['r'], 1),

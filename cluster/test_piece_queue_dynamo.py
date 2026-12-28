@@ -577,7 +577,7 @@ class Budget(unittest.TestCase):
 
     def test_a_queue_with_a_budget_divides_the_table_among_nodes(self):
         t = FakeTable()
-        q, _ = make_queue(t, units_per_s=5)
+        q, _ = make_queue(t, units_per_s=5, table_units=25)    # the arithmetic is for the free 25-unit table
         self.assertAlmostEqual(q.set_fleet_nodes(7), 25 * 0.8 / 7)
         self.assertAlmostEqual(q.budget.rate['w'], 25 * 0.8 / 7)
         self.assertAlmostEqual(q.set_fleet_nodes(4, local_cores=32, total_cores=56), 25 * 0.8 * 32 / 56)

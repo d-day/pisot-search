@@ -161,7 +161,7 @@ class Queue(unittest.TestCase):
 class Budgets(unittest.TestCase):
     def test_each_table_has_its_own_unit_budget_and_the_counts_add_up(self):
         t1, t2 = FakeTable(), FakeTable()
-        q, _ = split_queue(t1, t2, units_per_s=5)
+        q, _ = split_queue(t1, t2, units_per_s=5, table_units=25)    # the arithmetic is for the free 25-unit tables
         self.assertIsInstance(q.budget, MultiBudget)
         self.assertAlmostEqual(q.set_fleet_nodes(2), 25 * 0.8 / 2)       # per table
         for b in q.budget.tables:
@@ -202,13 +202,18 @@ class Worker(unittest.TestCase):
         import piece_worker
         self.pw = piece_worker
 
+    def test_the_worker_and_the_queue_agree_on_the_default_table_size(self):
+        import piece_queue_dynamo
+        self.assertEqual(self.pw.DEFAULT_TABLE_UNITS, piece_queue_dynamo.TABLE_UNITS)
+
     def test_it_is_off_unless_asked_for(self):
         self.assertFalse(self.pw.settings({})['table2'])
         self.assertFalse(self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE2': '0'})['table2'])
         self.assertTrue(self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE2': '1'})['table2'])
 
     def test_the_table_size_setting(self):
-        self.assertEqual(self.pw.settings({})['table_units'], 25)
+        self.assertEqual(self.pw.settings({})['table_units'], 100)
+        self.assertEqual(self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '25'})['table_units'], 25)
         self.assertEqual(self.pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '200'})['table_units'], 200)
         for bad in ('0', '1001', 'x', '-5'):
             with self.assertRaises(ValueError):
