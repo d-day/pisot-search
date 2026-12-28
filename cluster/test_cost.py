@@ -727,6 +727,15 @@ class BilledSyncScriptTest(unittest.TestCase):
         rc, calls, _ = self.run_script({'COST_PUBLISH_URI': 's3://b/status_cost.json'})   # one setting is not enough
         self.assertEqual([c.split()[0] for c in calls], ['sync'])
 
+    def test_off_is_said_not_silent(self):
+        # status_cost.json went stale for two days on the orchestrator because this step skipped without a word.
+        rc, calls, err = self.run_script()
+        self.assertEqual(rc, 0)                                # still a green run: the summary is optional
+        self.assertIn('cost summary NOT published', err)
+        self.assertIn('COST_PUBLISH_URI and COST_LEDGER_URI', err)
+        rc, calls, err = self.run_script(self.BOTH)
+        self.assertNotIn('NOT published', err)                 # nothing to say when it is on
+
     def test_publishes_the_summary_after_the_sync(self):
         rc, calls, _ = self.run_script(self.BOTH)
         self.assertEqual(rc, 0)

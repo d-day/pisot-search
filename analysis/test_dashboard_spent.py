@@ -100,6 +100,28 @@ def test_the_clouds_own_per_node_figure_is_billed_and_a_mix_says_how_much():
     print("[ok] spent: AWS's own tagged figure shows as billed; a mix says how much is AWS's own")
 
 
+def _stale(hours):
+    return dict(TAGGED, generated_ts=NOW / 1000 - hours * 3600)
+
+
+def test_an_old_cost_summary_is_flagged_on_the_row():
+    o = on._orch()
+    o['nodes'] = [{'name': 'aws-east2', 'provider': 'aws', 'state': 'stopped', 'spend_usd': 1.5}]
+    old = tr.render({'now': NOW, 'orch': o, 'orchNode': on._micro_feed(), 'orchClick': 'expand', 'costLedger': _stale(42)})
+    if old is None:
+        return
+    row = _row(on._own(old[0])[0], 'aws-east2')
+    assert '$5.50 ⚠ 42h old</span>' in row and 'orch-spent-stale' in row, ('an old summary says so on the figure', row)
+    assert 'STALE: this cost summary (status_cost.json) was built 42 h ago' in row, row
+    fresh = tr.render({'now': NOW, 'orch': o, 'orchNode': on._micro_feed(), 'orchClick': 'expand', 'costLedger': _stale(5)})
+    row = _row(on._own(fresh[0])[0], 'aws-east2')
+    assert '⚠' not in row and 'STALE' not in row and '$5.50</span>' in row, ('a summary built 5 h ago is current', row)
+    unknown = tr.render({'now': NOW, 'orch': o, 'orchNode': on._micro_feed(), 'orchClick': 'expand', 'costLedger': TAGGED})
+    row = _row(on._own(unknown[0])[0], 'aws-east2')
+    assert '⚠' not in row and '$5.50</span>' in row, ('no generated_ts: age unknown, no flag', row)
+    print('[ok] spent: a cost summary older than 36 h is flagged on the row; a recent or undated one is not')
+
+
 def test_free_and_empty_rows_are_unchanged():
     pages = tr.render({'now': NOW, 'orch': _orch([0, None]), 'orchNode': on._micro_feed(), 'orchClick': 'expand'})
     if pages is None:
@@ -114,5 +136,6 @@ if __name__ == '__main__':
     test_a_counted_spend_says_est()
     test_the_bill_beats_the_model()
     test_the_clouds_own_per_node_figure_is_billed_and_a_mix_says_how_much()
+    test_an_old_cost_summary_is_flagged_on_the_row()
     test_free_and_empty_rows_are_unchanged()
     print('all spent label checks passed')

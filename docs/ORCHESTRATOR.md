@@ -252,7 +252,13 @@ Before enabling it on the orchestrator, grant these extra read/publish permissio
   `cost.py sync` forwards `OCI_AUTH` (or `--oci-auth`) to `oci --auth`.
 * **Google:** ensure the orchestrator's GCP identity has `roles/bigquery.jobUser` on the project and `roles/bigquery.dataViewer` (or dataset `READER`) on the billing export dataset.\
   If the orchestrator authenticates via Workload Identity Federation (`gcp-wif.env`), add a drop-in `/etc/systemd/system/pisot-billed-sync.service.d/gcp-keyless.conf` with `EnvironmentFile=/home/ubuntu/.config/pisot/gcp-wif.env` (matching `pisot-orchestrator.service`).
-* **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.
+* **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.\
+  Disabling it without the next item leaves `status_cost.json` with no publisher (it went stale for two days on 2026-12-26).
+* **The cost summary (`status_cost.json`):** the dashboard's per-node money figures come from it, not from `status_billed.json`.\
+  `billed_sync.sh` publishes it only when `billed.env` has both `COST_PUBLISH_URI` (`s3://<status bucket>/status_cost.json`) and `COST_LEDGER_URI` (`s3://<status bucket>/cost`).\
+  Without them the script says `cost summary NOT published` in the journal and the run stays green.\
+  The AWS identity then also needs `s3:ListBucket` (prefix `cost/*`) and `s3:GetObject` on `cost/*`, and `s3:PutObject` on `status_cost.json`.\
+  The dashboard flags a summary older than 36 h on each row (`⚠ 42h old`).
 
 ## Fable observatory (optional, off)
 
