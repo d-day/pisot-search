@@ -52,6 +52,7 @@ import q_search
 from reconcile import label
 
 ENV = 'PISOT_TEST_PIECE_QUEUE'
+PROOF_ENV = 'PISOT_PIECE_QUEUE'
 ON = 'dynamo'
 LEASE_ENV = ENV + '_LEASE_SEC'
 SPILL_ENV = ENV + '_SPILL_BYTES'
@@ -68,7 +69,7 @@ DEFAULT_SPILL_BYTES = 3_000
 DEFAULT_SHARE_SEC = 10.0
 DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
 DEFAULT_TABLE_UNITS = 25
-MAX_TABLE_UNITS = 200
+MAX_TABLE_UNITS = 500
 TABLE_UNITS_REFRESH_SEC = 30.0 # how often live describe_table capacity is re-checked
 DEFAULT_IO_WORKERS = 1
 MAX_IO_WORKERS = 16
@@ -78,7 +79,7 @@ TRANSIENT_GIVE_UP_SEC = 900.0  # the table or S3 unreachable this long ends the 
 B0_QCACHE_TRIES = 3            # times filtering a cell from the qcache may fail before it is searched the usual way
 REFRESH_EVERY_SEC = 10.0       # how often the list of finished cells is read
 IDLE_POLL_SEC = 4.0
-PIECES_PROGRESS_SEC = 10.0     # how often pieces.json (the dashboard's piece counts) is rewritten
+PIECES_PROGRESS_SEC = 2.0     # how often pieces.json / ddb_telemetry.jsonl are updated (local only)
 MAX_PROACTIVE_ROUNDS = 8       # splits a new cell gets before its search starts; more come while it runs
 MAX_FANOUT = 16                # most splits one stopped piece's children get (setting FANOUT)
 MAX_SHARE_ASK = 8              # pieces one node asks to have split in one go
@@ -87,13 +88,25 @@ PAUSE_EVERY_SEC = 0.5
 B0_CHUNK_LINES = 256          # lines per worker process when filtering A1 qcache in parallel
 
 
+def _proof_name(name):
+    return name.replace('PISOT_TEST_PIECE_QUEUE', PROOF_ENV, 1)
+
+
+def _get(env, name, default=''):
+    """Read PISOT_TEST_PIECE_QUEUE* first when set, else PISOT_PIECE_QUEUE*."""
+    val = env.get(name, '')
+    if val.strip() != '':
+        return val
+    return env.get(_proof_name(name), default)
+
+
 def requested(env=None):
     env = os.environ if env is None else env
-    return env.get(ENV, '').strip() not in ('', '0')
+    return _get(env, ENV).strip() not in ('', '0')
 
 
 def _parse_int(env, name, default, lo, hi):
-    raw = env.get(name, '').strip()
+    raw = _get(env, name).strip()
     if raw == '':
         return default
     if not raw.isdigit() or not lo <= int(raw) <= hi:
@@ -102,7 +115,7 @@ def _parse_int(env, name, default, lo, hi):
 
 
 def _parse_float(env, name, default, lo, hi):
-    raw = env.get(name, '').strip()
+    raw = _get(env, name).strip()
     if raw == '':
         return default
     try:
@@ -121,7 +134,7 @@ def settings(env=None):
         'spill_bytes': _parse_int(env, SPILL_ENV, DEFAULT_SPILL_BYTES, 0, 350_000),
         'share_sec': _parse_float(env, SHARE_ENV, DEFAULT_SHARE_SEC, 0.0, 600.0),
         'split_depth': _parse_int(env, DEPTH_ENV, DEFAULT_SPLIT_DEPTH, 0, 99),
-        'proactive_split': env.get(PROACTIVE_ENV, '1').strip() != '0',
+        'proactive_split': _get(env, PROACTIVE_ENV, '1').strip() != '0',
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
         'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
         'table_units': _parse_int(env, TABLE_UNITS_ENV, DEFAULT_TABLE_UNITS, 1, MAX_TABLE_UNITS),
@@ -130,21 +143,28 @@ def settings(env=None):
 
 
 def check_args(test_run, s3_queue, env=None):
-    """Refusal message for PISOT_TEST_PIECE_QUEUE, or None when off/valid."""
+    """Refusal message for PISOT_TEST_PIECE_QUEUE / PISOT_PIECE_QUEUE, or None when off/valid."""
     env = os.environ if env is None else env
-    v = env.get(ENV, '').strip()
-    if v in ('', '0'):
+    test_v = env.get(ENV, '').strip()
+    proof_v = env.get(PROOF_ENV, '').strip()
+    if test_v not in ('', '0'):
+        if test_v != ON:
+            return f'{ENV}={test_v!r}: use {ON} (on) or 0 (off).'
+        if not test_run:
+            return (f'{ENV}={ON} is for test runs only until parity is verified and proof '
+                    f'rollout is approved. Pass --test-run, or use {PROOF_ENV}={ON} for proof work.')
+        active_env = ENV
+    elif proof_v not in ('', '0'):
+        if proof_v != ON:
+            return f'{PROOF_ENV}={proof_v!r}: use {ON} (on) or 0 (off).'
+        active_env = PROOF_ENV
+    else:
         return None
-    if v != ON:
-        return f'{ENV}={v!r}: use {ON} (on) or 0 (off).'
-    if not test_run:
-        return (f'{ENV}={ON} is for test runs only until parity is verified and proof '
-                'rollout is approved. Pass --test-run, or unset it for proof work.')
     if not s3_queue:
-        return (f'{ENV}={ON} needs the test run\'s shared S3 queue (--s3-queue) for '
+        return (f'{active_env}={ON} needs the shared S3 queue (--s3-queue) for '
                 'done markers, settings checks and S3 blob spill.')
     if piece_mirror.requested(env):
-        return (f'{ENV}={ON} already writes piece records to DynamoDB; unset '
+        return (f'{active_env}={ON} already writes piece records to DynamoDB; unset '
                 f'{piece_mirror.ENV} so the two do not double-write.')
     try:
         settings(env)
@@ -152,7 +172,7 @@ def check_args(test_run, s3_queue, env=None):
         return str(e)
     why = piece_mirror.botocore_problem()
     if why:
-        return (f'{ENV}={ON} needs botocore (in-process DynamoDB client), but it cannot '
+        return (f'{active_env}={ON} needs botocore (in-process DynamoDB client), but it cannot '
                 f'be imported here: {why}.')
     return None
 
@@ -640,6 +660,7 @@ def run_piece_queue(
     piece_errors = {}     # (cell, pid) -> consecutive errors
     atomic_round = {}     # (cell, pid) -> times it ran out of time and could not be split
     asm_next_at = {}      # cell -> mono time of the next assembly attempt
+    asm_defer_until = {}  # cell -> mono time until which a small node defers claiming __assemble__
     asm_fail = {}         # cell -> assembly attempts that failed a check
     blocked = {}          # cell -> why it cannot be assembled
     reconcile_checked = False   # the list of cells in the table has been read once since the start
@@ -1290,6 +1311,14 @@ def run_piece_queue(
                     _soft_fail(cell_str, exc)
                     _assembly_failed(cell_str, repr(exc), hard=False)
                 continue
+            if workers < 16 and keeper.demand.get('total_cores', workers) >= 32:
+                defer_until = asm_defer_until.get(cell_str)
+                now = mono()
+                if defer_until is None:
+                    asm_defer_until[cell_str] = now + 8.0 + 4.0 * rng.random()
+                    continue
+                if now < defer_until:
+                    continue
             in_flight_asm[cell_str] = asm_ex.submit(_run_assemble_bg, cell_str, k)
 
     def _release_quietly(lease):
@@ -1455,6 +1484,10 @@ def run_piece_queue(
             with open(tmp, 'w') as f:
                 json.dump(doc, f)
             os.replace(tmp, progress_path)
+            tel_path = os.path.join(os.path.dirname(progress_path), 'ddb_telemetry.jsonl')
+            tel_row = {'ts': doc['ts'], 'node': doc['node'], **doc['ddb']}
+            with open(tel_path, 'a') as f:
+                f.write(json.dumps(tel_row, separators=(',', ':')) + '\n')
         except Exception:
             pass
 
@@ -1596,6 +1629,14 @@ def run_piece_queue(
                       Q_count=meta['q_count'], survivors=meta['surv_len'], nodes=meta['nodes'],
                       attempt_wall_sec=round(time.time() - meta['sub_ts'], 4),
                       **_attempt_timing(meta['res'], meta['t_collect'], entry, entry['kwargs']))
+
+    def _commit_limit():
+        units = getattr(pq, 'table_units', DEFAULT_TABLE_UNITS)
+        return 1 if units < 100 else io_workers
+
+    def _wait_commit_slot():
+        while len(in_flight_commits) >= _commit_limit() and not _drain_over():
+            _reap_commits(wait_any=True)
 
     def _cells_ready(cells):
         busy_cells = {m['lease'].cell for m in in_flight_commits.values()} | set(in_flight_asm)
@@ -1854,6 +1895,8 @@ def run_piece_queue(
                                                         split_depth=split_depth or 3, children=kids,
                                                         nodes=0)}
                                 if commit_ex is not None and not _drain_over():
+                                    _wait_commit_slot()
+                                if commit_ex is not None and not _drain_over():
                                     cfut = commit_ex.submit(_run_commit_bg, entry, False, ident,
                                                             split_depth or 3)
                                     in_flight_commits[cfut] = {'entry': entry, 'lease': lease,
@@ -1912,6 +1955,8 @@ def run_piece_queue(
                                           research_counters=piece_counters)
                         entry = {'k': k, 'lease': lease, 'tries': 0, 'next_at': 0.0, 'kwargs': kwargs,
                                  'cleanup': (case, t, delta, L, lease.spec)}
+                        if commit_ex is not None and not _drain_over():
+                            _wait_commit_slot()
                         if commit_ex is not None and not _drain_over():
                             cfut = commit_ex.submit(
                                 _run_commit_bg, entry, kwargs['kind'] == 'partial',

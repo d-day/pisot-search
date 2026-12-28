@@ -94,6 +94,30 @@ python3 replay_c.py /tmp/cp.txt
    float margin as an explicit assumption in the proof notes.
 3. Then ship behind the env flag, off by default, with an `ENUM_Q_VERSION` bump.
 
+## The count-only probe
+
+The probe measures what a wider cube-pair cut would save, without cutting anything.
+It answers two questions before any change to what the search excludes: does the cut pay off at `L` of 8 and more, and do more charge pairs or a second kernel order add much.
+
+- **Switch:** `ENUM_Q_CUBE_PAIR_PROBE=1`, off by default. It is a research switch, so proof work refuses it.
+- **Scope:** `B1`, trace −2, `t` = 13–17, every `L` ≥ 4. The cut itself stays at `L` = 4–7.
+- **Never prunes:** answers and every other counter are the same with it on or off (`analysis/test_cube_pair_probe.py`).
+- **Cost:** it evaluates up to 416 bounds per tested node (2 factor cases × 208 picks); on small windows the search took 0–15% longer.
+
+It runs three nested tiers, each a cut that would sit where `cp_cut` sits:
+
+| Tier | Charge pairs | Kernel order |
+|---|---|---|
+| `0` | the shipped 2 × 4 | `M = 2t` |
+| `1` | adds the 10 × 10 grid | `M = 2t` |
+| `2` | tier 1's pairs, both orders | adds `M ≈ 4t` |
+
+- **Grid:** `λ, μ` in `{0, 4, 8, 12, 16, 20, 24, 28, 32, 40}`, the list in [astra/ASTRA-central.md](astra/ASTRA-central.md) stage 2.
+- **Order:** tier 2 uses the bank member nearest `4t`; `cp_probe_m2` prints its `M`.
+- **Counters:** `cp_probe_hits<T>` and `cp_probe_shadow<T>`, explained in [docs/PIECE_QUEUE.md](../../docs/PIECE_QUEUE.md) under "Research counters".
+- **Reading them:** `cp_probe_shadow<T>` is the nodes that tier would have saved. Where the cut prunes (`L` = 4–7), tier 0 repeats it, so `cp_probe_shadow0` is `0` and tiers 1 and 2 show only the extra saving.
+- **Any charges are sound:** every `λ, μ ≥ 0` and every kernel order gives a valid bound, so the wider tiers need no new mathematics; turning one into a cut still needs an exact replay and Drew's approval (`PROOF-PATH`).
+
 ## Measuring it in a test run
 
 Two test runs on the same cells, one with the cut and one without, give whole-task timings

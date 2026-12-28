@@ -1980,7 +1980,7 @@ class OneWay(unittest.TestCase):
                 ('PISOT_TEST_PIECE_QUEUE_SHARE_SEC', ('0', '10', '2.5', '599.999', '600'),
                  ('601', '999', '600.5')),
                 ('PISOT_TEST_PIECE_QUEUE_FANOUT', ('0', '1', '9', '10', '16'), ('17', '99', '-1')),
-                ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '199', '200'), ('0', '201', '1000', '-1', '2000')),
+                ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '200', '300', '400', '500'), ('0', '501', '1000', '-1', '2000')),
                 ('PISOT_TEST_PIECE_QUEUE_IO_WORKERS', ('1', '4', '8', '16'), ('0', '17', '-1', 'abc')),
                 ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1')),
                 ('PISOT_TEST_PIECE_QUEUE_BURST_SEC', ('1', '60', '300'), ('0', '301', '-1'))):

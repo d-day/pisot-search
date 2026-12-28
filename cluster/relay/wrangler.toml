@@ -18,3 +18,6 @@ new_sqlite_classes = ["Relay"]
 # clients send no Origin and are allowed; the data is public anyway).
 ALLOWED_ORIGINS = "https://d-day.github.io,http://localhost:8000,http://127.0.0.1:8000"
 MAX_VIEWERS = "100"
+# Allow one-tap escalation clicks from ALLOWED_ORIGINS without a browser token prompt
+# (the relay still authenticates to the Lambda with private DDB_UPDATE_TOKEN).
+DDB_PUBLIC_ORIGIN_OK = "1"

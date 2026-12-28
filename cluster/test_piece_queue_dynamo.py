@@ -591,6 +591,26 @@ class Budget(unittest.TestCase):
         plain, _ = make_queue(FakeTable())
         self.assertIsNone(plain.set_fleet_nodes(7))
 
+    def test_read_budget_is_core_weighted_above_floor_and_falls_back(self):
+        t = FakeTable()
+        q, _ = make_queue(t, units_per_s=5, table_units=100)
+        total_r = 100 * 0.8
+        rem_r = total_r - 6 * 5.0
+        self.assertAlmostEqual(q.set_fleet_nodes(6, local_cores=8, total_cores=120),
+                               total_r * 8 / 120)
+        small_r = q.budget.rate['r']
+        self.assertAlmostEqual(small_r, 5.0 + rem_r * 8 / 120)
+        self.assertAlmostEqual(q.set_fleet_nodes(6, local_cores=32, total_cores=120),
+                               total_r * 32 / 120)
+        large_r = q.budget.rate['r']
+        self.assertAlmostEqual(large_r, 5.0 + rem_r * 32 / 120)
+        self.assertAlmostEqual(3 * small_r + 3 * large_r, total_r)
+        self.assertGreater(large_r, small_r)
+        for bad_local, bad_total in ((None, 120), (8, None), (0, 120), (8, 0), (-4, 120)):
+            q.set_fleet_nodes(6, local_cores=bad_local, total_cores=bad_total)
+            self.assertAlmostEqual(q.budget.rate['r'], total_r / 6)
+            self.assertAlmostEqual(q.budget.rate['w'], total_r / 6)
+
     def test_every_call_asks_the_table_what_it_used(self):
         t = FakeTable()
         clock = Clock()
@@ -925,11 +945,11 @@ class ReviewedAgain(unittest.TestCase):
 
 
 class LiveCapacityAndTelemetry(unittest.TestCase):
-    def test_table_units_hard_max_200(self):
-        q, _ = make_queue(FakeTable(), table_units=200)
-        self.assertEqual(q.table_units, 200.0)
+    def test_table_units_hard_max_500(self):
+        q, _ = make_queue(FakeTable(), table_units=500)
+        self.assertEqual(q.table_units, 500.0)
         with self.assertRaises(ValueError):
-            make_queue(FakeTable(), table_units=201)
+            make_queue(FakeTable(), table_units=501)
         with self.assertRaises(ValueError):
             make_queue(FakeTable(), table_units=0)
 
@@ -966,16 +986,16 @@ class LiveCapacityAndTelemetry(unittest.TestCase):
         self.assertEqual(q.refresh_table_units(log=sink), 100.0)
         self.assertEqual(len(logs), 1)
 
-        # Above 200 -> capped at 200 and logged.
+        # Above 500 -> capped at 500 and logged.
         t.describe_table = lambda TableName: {
-            'Table': {'ProvisionedThroughput': {'ReadCapacityUnits': 300, 'WriteCapacityUnits': 300}}
+            'Table': {'ProvisionedThroughput': {'ReadCapacityUnits': 600, 'WriteCapacityUnits': 600}}
         }
-        self.assertEqual(q.read_table_units(), 300.0)
-        self.assertEqual(q.refresh_table_units(log=sink), 200.0)
-        self.assertEqual(q.table_units, 200.0)
-        self.assertAlmostEqual(q.budget.rate['w'], 160.0)
+        self.assertEqual(q.read_table_units(), 600.0)
+        self.assertEqual(q.refresh_table_units(log=sink), 500.0)
+        self.assertEqual(q.table_units, 500.0)
+        self.assertAlmostEqual(q.budget.rate['w'], 400.0)
         self.assertEqual(len(logs), 2)
-        self.assertIn('capped from 300 at 200', logs[1])
+        self.assertIn('capped from 600 at 500', logs[1])
 
         # Error -> returns None, keeps last live value.
         def boom(TableName):
@@ -983,7 +1003,7 @@ class LiveCapacityAndTelemetry(unittest.TestCase):
         t.describe_table = boom
         self.assertIsNone(q.read_table_units())
         self.assertIsNone(q.refresh_table_units(log=sink))
-        self.assertEqual(q.table_units, 200.0)
+        self.assertEqual(q.table_units, 500.0)
 
     def test_sample_ddb_telemetry_includes_pacing_pressure(self):
         t = FakeTable()
@@ -998,7 +1018,7 @@ class LiveCapacityAndTelemetry(unittest.TestCase):
         tel = q.sample_ddb_telemetry()
         self.assertEqual(tel, {
             'actual': 25,
-            'max': 200,
+            'max': 500,
             'wanted_s': 44.0,
             'paced_s': 12.0,
             'sdk_retried': 3,

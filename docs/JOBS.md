@@ -425,6 +425,7 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   At the cap the program is told
   to stop, and the node waits up to 5 minutes for the output to be copied before it powers off.
 * **Cost and dashboard:** its time is labelled `test:<id>` in the cost ledger.
+  * After the job ends its live box is gone; the "Recent jobs" strip ([DASHBOARD.md](DASHBOARD.md)) still shows what it was for.
   * The dashboard shows it as a test run.\
     By itself it has no cells, so its grid stays empty.
   * The `about` button shows the `--what`, `--learn` and `--series` text.\

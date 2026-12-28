@@ -65,27 +65,38 @@ def test_pill_sits_left_of_fable_in_heatmap_header():
     print('[ok] ddb pill: placed directly left of fableFuel in heatmap header')
 
 
-def test_hidden_without_ddb_and_defaults_safely():
+def test_visible_idle_without_ddb_and_defaults_safely():
     pages = tr.render(
         {'now': NOW, 'gcp': _feed()},
         {'now': NOW, 'gcp': _feed(ddb={})},
+        {'now': NOW, 'gcp': _feed(), 'ddbStatus': {'actual': 400, 'max': 500, 'reason': 'active', 'ts': TS - 30}},
+        {'now': NOW, 'gcp': _feed(), 'ddbStatus': {'actual': 25, 'max': 500, 'reason': 'already_base', 'ts': TS - 30}},
     )
     if pages is None:
         return
-    absent, empty = pages[0]['ddbCap'], pages[1]['ddbCap']
-    assert absent['hidden'], absent
+    absent, empty, idle_high, idle_base = (p['ddbCap'] for p in pages)
+    assert not absent['hidden'], absent
+    assert '— of ?' in absent['html'] and 'unknown' in absent['title'], absent
+    assert 'ddb-free' in absent['cls'] and 'throttled' not in absent['cls'], absent
+    assert absent['role'] == 'status', absent
+
     assert not empty['hidden'], empty
     assert '0 of 25' in empty['html'] and '/' not in empty['html'].split('</span>')[0].split('<span>')[-1], empty
     assert 'ddb-free' in empty['cls'] and 'throttled' not in empty['cls'], empty
-    assert empty['role'] == 'status', empty
-    print('[ok] ddb pill: hidden when absent, defaults safely to 0 of 25 calm blue')
+
+    assert '0 of 400' in idle_high['html'] and 'ddb-max' in idle_high['cls'] and 'ddb-flame' in idle_high['html'], idle_high
+    assert 'active' in idle_high['title'], idle_high
+
+    assert '0 of 25' in idle_base['html'] and 'ddb-free' in idle_base['cls'], idle_base
+    assert 'already_base' in idle_base['title'], idle_base
+    print('[ok] ddb pill: honest — of ? when unknown, real status_ddb.json cap when idle')
 
 
 def test_three_visual_tiers_and_of_wording():
     pages = tr.render(
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 14, 'paced_s': 0, 'sdk_retried': 0})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 55, 'paced_s': 0, 'sdk_retried': 0})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 200, 'max': 200, 'wanted_s': 165, 'paced_s': 5, 'sdk_retried': 2})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 14, 'paced_s': 0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 200, 'max': 500, 'wanted_s': 155, 'paced_s': 0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 500, 'max': 500, 'wanted_s': 420, 'paced_s': 5, 'sdk_retried': 2})},
     )
     if pages is None:
         return
@@ -93,21 +104,21 @@ def test_three_visual_tiers_and_of_wording():
     assert '14 of 25' in free['html'] and 'ddb-free' in free['cls'] and '<svg' in free['html'], free
     assert 'throttled' not in free['cls'] and 'ddb-flame' not in free['html'], free
 
-    assert '55 of 100' in mid['html'] and 'ddb-mid' in mid['cls'] and '<svg' in mid['html'], mid
+    assert '155 of 200' in mid['html'] and 'ddb-mid' in mid['cls'] and '<svg' in mid['html'], mid
     assert 'throttled' not in mid['cls'] and 'ddb-flame' not in mid['html'], mid
 
-    assert '165 of 200' in mx['html'] and 'ddb-max' in mx['cls'] and 'ddb-flame' in mx['html'], mx
+    assert '420 of 500' in mx['html'] and 'ddb-max' in mx['cls'] and 'ddb-flame' in mx['html'], mx
     assert 'throttled' not in mx['cls'] and 'ddb-alert' not in mx['html'], mx
     assert mx['role'] == 'status', mx
-    print('[ok] ddb pill: three tiers (25 blue, 100 amber, 200 fiery + flame) and hard ceiling')
+    print('[ok] ddb pill: three tiers (25 blue, 100-300 amber, 400-500 fiery + flame) and hard ceiling')
 
 
 def test_throttling_triggers_on_demand_paced_or_retried():
     pages = tr.render(
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 40, 'paced_s': 0, 'sdk_retried': 0})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 80, 'paced_s': 2.0, 'sdk_retried': 0})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 80, 'paced_s': 0, 'sdk_retried': 1})},
-        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 14, 'paced_s': 0.5, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 40, 'paced_s': 0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 80, 'paced_s': 5.0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 80, 'paced_s': 0, 'sdk_retried': 1})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 200, 'max': 500, 'wanted_s': 150, 'paced_s': 2.5, 'sdk_retried': 0})},
     )
     if pages is None:
         return
@@ -117,9 +128,9 @@ def test_throttling_triggers_on_demand_paced_or_retried():
         assert 'ddb-alert' in pill['html'] and 'ddb-up' in pill['html'], pill
         assert pill['role'] == 'button', pill
         assert expected in pill['title'], pill
-    assert 'throttled' not in mild['cls'] and 'ddb-free' in mild['cls'], mild
+    assert 'throttled' not in mild['cls'] and 'ddb-mid' in mild['cls'], mild
     assert mild['role'] == 'status', mild
-    print('[ok] ddb pill: throttled alert + step-up action for demand, paced_s>=2, and sdk_retried (ignores mild pacing)')
+    print('[ok] ddb pill: throttled alert scales paced threshold by node count (5*nodes)')
 
 
 def test_pulse_updates_ddb_pill():
@@ -131,6 +142,20 @@ def test_pulse_updates_ddb_pill():
     pill = pages[0]['ddbCap']
     assert '130 of 100' in pill['html'] and 'ddb-mid' in pill['cls'] and 'throttled' in pill['cls'], pill
     print('[ok] ddb pill: 1 s pulse overrides stale full feed ddb state')
+
+
+def test_sums_live_nodes_and_skips_stale():
+    a = dict(_feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 40.2, 'paced_s': 0.5, 'sdk_retried': 0}, ts=TS), host='aws-e1')
+    b = dict(_feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 34.4, 'paced_s': 0.4, 'sdk_retried': 0}, ts=TS), host='aws-e2')
+    c = dict(_feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 28.0, 'paced_s': 0.2, 'sdk_retried': 0}, ts=TS), host='gcs-c1')
+    stale = dict(_feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 50.0, 'paced_s': 9.0, 'sdk_retried': 1}, ts=TS - 120), host='oci-old')
+    pages = tr.render({'now': NOW, 'gcp': c, 'aws': {'AWS-E1': a, 'AWS-E2': b, 'OCI-OLD': stale}})
+    if pages is None:
+        return
+    pill = pages[0]['ddbCap']
+    assert '103 of 100' in pill['html'] and 'throttled' in pill['cls'], pill
+    assert '3 nodes' in pill['title'], pill
+    print('[ok] ddb pill: sums wanted_s/paced_s across live nodes and ignores stale feeds')
 
 
 if __name__ == '__main__':

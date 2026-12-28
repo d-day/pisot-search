@@ -25,6 +25,8 @@ Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
                        95th percentile and share of minutes at or over Oracle's idle line in the status file
                        (off by default; docs/ORCHESTRATOR.md, "CPU minute log")
   ORCH_CPU_MINUTES_FILE  where the minutes go (default ~/.cache/pisot/cpu_minutes.jsonl)
+  ORCH_CPU_WARN        1 = with the minute log on, send an alert when the last 24 h come close to Oracle's idle
+                       line, and again at each worse level (off by default; "CPU minute log" in docs/ORCHESTRATOR.md)
   ORCH_STOP_OFF_GUESTS 1 = send Oracle an API STOP for a node whose guest powered itself off (its own parked
                        marker, no feed update since) while Oracle still lists it RUNNING and bills it. The
                        guest is already off, so nothing is lost. Off by default; counted in the status file
@@ -72,7 +74,12 @@ CPU_KEEP = 120              # readings kept for the status file: the last two mi
 CPU_MINUTE_MIN_SAMPLES = 45  # a minute with fewer one-second readings (start-up, a stall) is not recorded
 CPU_LOG_SLACK_DAYS = 1      # the minutes file keeps this many days past the rule's window before it is rewritten
 CPU_LOG_DEFAULT = '~/.cache/pisot/cpu_minutes.jsonl'
-FLEET = os.path.join(REPO, 'docs', 'fleet.json')
+CPU_DAILY_DAYS = 7          # the dashboard's little bars: one per UTC day, newest last
+CPU_DAILY_MIN_MINUTES = 60  # a day with fewer recorded minutes is not drawn
+CPU_WATCH_FACTOR = 3.0      # "watch": the last 24 h have under this many times the share of busy minutes the rule needs
+CPU_RISK_MIN_COVERAGE = 0.9  # no warning level is worked out from a window that is less recorded than this
+CPU_RISK_LEVELS = ('watch', 'low', 'idle')
+FLEET =os.path.join(REPO, 'docs', 'fleet.json')
 IDLE_RULE_DEFAULT = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 7.0}    # used only if fleet.json cannot be read
 STATUS_STALE_SEC = 300
 REPORT_SILENT_SEC = 900
@@ -142,6 +149,54 @@ def nearest_rank(values, p):
     return v[max(0, math.ceil(p / 100.0 * len(v)) - 1)]
 
 
+def need_share(n, rule):
+    """The share of n minutes that must be at or over the line for the rule's percentile to reach it."""
+    return (n - math.ceil(rule['percentile'] / 100.0 * n) + 1) / n
+
+
+def daily_percentiles(pts, rule, days=CPU_DAILY_DAYS, min_minutes=CPU_DAILY_MIN_MINUTES):
+    """The rule's percentile of each UTC day in `pts` [(minute_start_ts, mean_cpu_pct)], newest last, at most `days`
+    days. A day with fewer than `min_minutes` recorded minutes is left out; today counts as a partial day."""
+    by = {}
+    for ts, p in pts:
+        by.setdefault(int(ts // 86400), []).append(p)
+    out = []
+    for d, v in sorted(by.items()):
+        if len(v) < min_minutes:
+            continue
+        share = sum(1 for p in v if p >= rule['cpu_pct']) / len(v)
+        out.append({'day': time.strftime('%Y-%m-%d', time.gmtime(d * 86400)), 'minutes': len(v),
+                    'pct': round(nearest_rank(v, rule['percentile']), 2), 'share_over': round(share, 4),
+                    'ratio': round(share / need_share(len(v), rule), 2)})    # 1 = just passes the rule; the bar's colour
+    return out[-days:]
+
+
+def last_day_risk(pts, now, rule, verdict, coverage):
+    """(risk, last24) for the idle-rule warning. last24 is the rule applied to the last 24 h alone; risk is
+    None while that day is less than CPU_RISK_MIN_COVERAGE recorded (start-up, a long stall), else
+      idle   the whole window already fails the rule (needs a window that is itself well recorded),
+      low    the last 24 h alone would fail it,
+      watch  the last 24 h pass, but with under CPU_WATCH_FACTOR times the share of busy minutes the rule needs,
+      ok     otherwise."""
+    vals = [p for ts, p in pts if ts >= now - 86400]
+    n = len(vals)
+    if not n:
+        return None, {}
+    over = sum(1 for p in vals if p >= rule['cpu_pct'])
+    pct = nearest_rank(vals, rule['percentile'])
+    need = need_share(n, rule)
+    last24 = {'minutes': n, 'pct': round(pct, 2), 'share_over': round(over / n, 4), 'need_share': round(need, 4)}
+    if n < CPU_RISK_MIN_COVERAGE * 1440:
+        return None, last24
+    if verdict == 'below' and coverage >= CPU_RISK_MIN_COVERAGE:
+        return 'idle', last24
+    if pct < rule['cpu_pct']:
+        return 'low', last24
+    if over / n < CPU_WATCH_FACTOR * need:
+        return 'watch', last24
+    return 'ok', last24
+
+
 def summarize_minutes(minutes, now, rule):
     """What Oracle's rule would see in the recorded minutes: [(minute_start_ts, mean_cpu_pct)], newest last.
     The rule calls a machine idle when the percentile-th value of the last `days` days is under cpu_pct,
@@ -160,6 +215,11 @@ def summarize_minutes(minutes, now, rule):
                minutes_over=over, share_over=round(over / n, 4),
                need_share=round((n - math.ceil(rule['percentile'] / 100.0 * n) + 1) / n, 4),
                verdict='above' if pct >= rule['cpu_pct'] else 'below')
+    out['daily'] = daily_percentiles(pts, rule)
+    risk, last24 = last_day_risk(pts, now, rule, out['verdict'], out['coverage'])
+    out['last24'] = last24
+    if risk is not None:
+        out['risk'] = risk
     return out
 
 
@@ -439,6 +499,7 @@ class Watchdog:
         self.cpu_log_written = 0                # minutes appended since this start
         self.cpu_log_errors = 0                 # file writes that failed since this start
         self.cpu_log_loaded = 0                 # minutes read back from the file at start
+        self.warn_cpu = is_truthy(conf.get('ORCH_CPU_WARN'))   # alert when the log nears Oracle's idle line (needs the log)
         self.rule = idle_rule()
         self.pulse = None           # a PulseSender (or any object with submit/close) while pulses are on
         self.pulse_feed = None
@@ -716,6 +777,40 @@ class Watchdog:
                 out['cpu_minutes'] = dict(self.cpu_summary, written=self.cpu_log_written,
                                           errors=self.cpu_log_errors, loaded=self.cpu_log_loaded)
             return out
+
+    def cpu_summary_now(self, now=None):
+        """The minute-log summary, worked out again only after a minute was added."""
+        with self.cpu_lock:
+            if self.cpu_summary is None:
+                self.cpu_summary = summarize_minutes(list(self.cpu_minutes), time.time() if now is None else now, self.rule)
+            return self.cpu_summary
+
+    def check_cpu_risk(self, now=None):
+        """ORCH_CPU_WARN: one alert per warning level (watch, low, idle) while the log says Oracle's idle rule is
+        getting close, cleared when the level changes or the day is fine again. Returns the level worked out, or
+        None when it is off or the last day is too little recorded to judge."""
+        if not (self.warn_cpu and self.cpu_log):
+            return None
+        s = self.cpu_summary_now(now)
+        risk = s.get('risk')
+        if risk is None:
+            return None
+        for level in CPU_RISK_LEVELS:
+            if level != risk:
+                self.alerted.discard(('cpu-risk', level))
+        if risk == 'ok':
+            return risk
+        l24, line = s['last24'], s['rule_cpu_pct']
+        why = {
+            'watch': f"The last 24 h are close to Oracle's idle line: {l24['share_over']:.1%} of minutes are at or over "
+                     f"{line:g}% and the rule needs more than {l24['need_share']:.1%}.",
+            'low': f"The last 24 h alone would count as idle: their {s['rule_percentile']:g}th percentile is "
+                   f"{l24['pct']:g}%, under {line:g}%.",
+            'idle': f"Over the last {s['rule_days']:g} days the {s['rule_percentile']:g}th percentile is {s['pct']:g}%, "
+                    f"under {line:g}%: Oracle may stop the free machine.",
+        }[risk]
+        self.notify(f'Orchestrator: free micro CPU {risk}', why, key=('cpu-risk', risk))
+        return risk
 
     # ---- CPU minute log: the evidence for Oracle's idle rule (docs/ORCHESTRATOR.md) -------------
     def open_cpu_log(self, now=None):
@@ -1221,6 +1316,10 @@ class Watchdog:
             self.check_unstaffed(rows)
         except Exception as exc:    # an alert that cannot be worked out must not stop the watchdog
             log(f'unstaffed-job check failed: {exc!r}')
+        try:
+            self.check_cpu_risk()
+        except Exception as exc:    # a warning that cannot be worked out must not stop the watchdog
+            log(f'cpu risk check failed: {exc!r}')
         self.last_rows = list(rows)
         self.last_check_ts = int(time.time())
         return rows

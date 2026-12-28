@@ -231,28 +231,30 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FLOWLINE_ENABLED:-}" ]; then
         [ -z "${PISOT_TEST_PIECE_QUEUE_SHARE_SEC:-}" ] && export PISOT_TEST_PIECE_QUEUE_SHARE_SEC=5
         [ -z "${PISOT_TEST_PIECE_QUEUE_FANOUT:-}" ] && export PISOT_TEST_PIECE_QUEUE_FANOUT=4
         [ -z "${PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH:-}" ] && export PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH=4
-        _fl_units="${PISOT_TEST_PIECE_QUEUE_TABLE_UNITS:-25}"
-        if [ -z "${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-}" ]; then
-          case "$_fl_units" in
-            ''|*[!0-9]*) export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=1 ;;
-            *) if [ "$_fl_units" -ge 100 ]; then
-                 export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=4
-               else
-                 export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=1
-               fi ;;
-          esac
-        fi
-        if [ -z "${PISOT_TEST_PIECE_QUEUE_BURST_SEC:-}" ]; then
-          case "$_fl_units" in
-            ''|*[!0-9]*) ;;
-            *) [ "$_fl_units" -ge 100 ] && export PISOT_TEST_PIECE_QUEUE_BURST_SEC=60 ;;
-          esac
-        fi
+        [ -z "${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-}" ] && export PISOT_TEST_PIECE_QUEUE_IO_WORKERS=4
+        [ -z "${PISOT_TEST_PIECE_QUEUE_BURST_SEC:-}" ] && export PISOT_TEST_PIECE_QUEUE_BURST_SEC=60
       fi
       log "flowline enabled: share_long_sec=${PISOT_SHARE_LONG_SEC:-override} fanout=${PISOT_SHARE_FANOUT:-override} low_water=${PISOT_SHARE_LOW_WATER:-override} decouple_check=${PISOT_DECOUPLE_CHECK:-override} init_e2_geo=${PISOT_INIT_E2_GEO:-override} pq_share_sec=${PISOT_TEST_PIECE_QUEUE_SHARE_SEC:-n/a} pq_fanout=${PISOT_TEST_PIECE_QUEUE_FANOUT:-n/a} pq_split_depth=${PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH:-n/a} pq_burst_sec=${PISOT_TEST_PIECE_QUEUE_BURST_SEC:-n/a} io_workers=${PISOT_TEST_PIECE_QUEUE_IO_WORKERS:-n/a}"
       ;;
     *) log "bad PISOT_TEST_FLOWLINE_ENABLED=$PISOT_TEST_FLOWLINE_ENABLED (expected 0 or 1)"; exit 2 ;;
   esac
+fi
+# Proof-mode Flowline + DynamoDB piece-queue defaults (never reads PISOT_TEST_*).
+# Opt out on a proof run with PISOT_FLOWLINE_ENABLED=0 and/or PISOT_PIECE_QUEUE=0.
+if [ "$MODE" = proof ] && [ "${PISOT_FLOWLINE_ENABLED:-0}" = 1 ]; then
+  [ -z "${PISOT_SHARE_LONG_SEC:-}" ] && export PISOT_SHARE_LONG_SEC=5
+  [ -z "${PISOT_SHARE_FANOUT:-}" ] && export PISOT_SHARE_FANOUT=4
+  [ -z "${PISOT_SHARE_LOW_WATER:-}" ] && export PISOT_SHARE_LOW_WATER=0
+  [ -z "${PISOT_DECOUPLE_CHECK:-}" ] && export PISOT_DECOUPLE_CHECK=1
+  [ -z "${PISOT_INIT_E2_GEO:-}" ] && export PISOT_INIT_E2_GEO=1
+  if [ "${PISOT_PIECE_QUEUE:-}" = dynamo ]; then
+    [ -z "${PISOT_PIECE_QUEUE_SHARE_SEC:-}" ] && export PISOT_PIECE_QUEUE_SHARE_SEC=5
+    [ -z "${PISOT_PIECE_QUEUE_FANOUT:-}" ] && export PISOT_PIECE_QUEUE_FANOUT=4
+    [ -z "${PISOT_PIECE_QUEUE_SPLIT_DEPTH:-}" ] && export PISOT_PIECE_QUEUE_SPLIT_DEPTH=4
+    [ -z "${PISOT_PIECE_QUEUE_IO_WORKERS:-}" ] && export PISOT_PIECE_QUEUE_IO_WORKERS=4
+    [ -z "${PISOT_PIECE_QUEUE_BURST_SEC:-}" ] && export PISOT_PIECE_QUEUE_BURST_SEC=60
+  fi
+  log "proof flowline enabled: share_long_sec=${PISOT_SHARE_LONG_SEC:-override} fanout=${PISOT_SHARE_FANOUT:-override} low_water=${PISOT_SHARE_LOW_WATER:-override} decouple_check=${PISOT_DECOUPLE_CHECK:-override} init_e2_geo=${PISOT_INIT_E2_GEO:-override} pq=${PISOT_PIECE_QUEUE:-off} pq_share_sec=${PISOT_PIECE_QUEUE_SHARE_SEC:-n/a} pq_fanout=${PISOT_PIECE_QUEUE_FANOUT:-n/a} pq_split_depth=${PISOT_PIECE_QUEUE_SPLIT_DEPTH:-n/a} pq_burst_sec=${PISOT_PIECE_QUEUE_BURST_SEC:-n/a} io_workers=${PISOT_PIECE_QUEUE_IO_WORKERS:-n/a}"
 fi
 # A test run can switch sharing of long pieces on or off for itself (0 = off, up to 600 s); it replaces the
 # node's own PISOT_SHARE_LONG_SEC. Proof work never reads it. worker.py prints "sharing pieces older than ..."

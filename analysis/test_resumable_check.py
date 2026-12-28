@@ -187,7 +187,7 @@ class ResumableCheckTest(unittest.TestCase):
         real = q_search._run_enum_q
         want = {'cube_pair_mode': 2, 'cube_pair_cuts': 5, 'cube_pair_4': 5, 'tail_nodes': 7, 'leaf_cert_calls': 1}
         try:
-            for switch in ('2', ''):
+            for switch in ('1', ''):
                 q_search.CKPT_DIR = os.path.join(self.tmp, 'on' + switch)
                 calls = []
                 q_search._run_enum_q = lambda *a, **k: (calls.append(1), (list(self.lines), text, 9, None))[1]
