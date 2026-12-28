@@ -1330,6 +1330,7 @@ function renderBilledPill(summary, billed) {
 }
 const FABLE_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable.json');
 const FABLE_DOSSIERS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable_dossiers.json');
+const DDB_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_ddb.json');
 const FABLE_STALE_MS = 6 * 3600 * 1000;
 let fableStatus = null, fableDossiers = null;
 function setFableData(status, dossiers) { fableStatus = status || null; fableDossiers = dossiers || null; renderFable(); }
@@ -1415,6 +1416,10 @@ function renderFable() {
 }
 const DDB_DB_SVG = '<svg class="ddb-ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2.2"/><path d="M2.5 3.5v9c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-9"/><path d="M2.5 8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/></svg>';
 let lastDdbState = null;
+let ddbStatus = null;
+function setDdbStatus(doc) {
+  ddbStatus = (doc && typeof doc === 'object' && !Array.isArray(doc)) ? doc : null;
+}
 let ddbPendingTarget = 0, ddbPendingUntil = 0;
 function sumDdbFeeds(feeds) {
   const byHost = new Map();
@@ -1448,11 +1453,25 @@ function sumDdbFeeds(feeds) {
 function ddbCapState(feeds) {
   const raw = sumDdbFeeds(feeds);
   if (!raw) {
+    const a = ddbStatus && Number.isFinite(ddbStatus.actual) && ddbStatus.actual > 0 ? Math.round(ddbStatus.actual) : 0;
+    if (a > 0) {
+      const maxCap = Number.isFinite(ddbStatus.max) && ddbStatus.max > 0 ? Math.round(ddbStatus.max) : 500;
+      const tier = a >= maxCap || a >= 400 ? 'ddb-max' : (a <= 25 ? 'ddb-free' : 'ddb-mid');
+      const ageSec = Number.isFinite(ddbStatus.ts) && ddbStatus.ts > 0 ? Math.max(0, Math.round(Date.now() / 1000 - ddbStatus.ts)) : null;
+      const ageTxt = ageSec === null ? '' : (ageSec < 120 ? ` · checked ${ageSec}s ago` : ` · checked ${Math.round(ageSec / 60)}m ago`);
+      const why = ddbStatus.reason ? ` (${ddbStatus.reason})` : '';
+      return {
+        cap: a, maxCap, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
+        pending: false, tier, throttled: false, nextTarget: null,
+        text: `0 of ${a}`, cls: 'ddb-cap ' + tier,
+        title: `DynamoDB capacity: idle at ${a} (symmetric, watchdog${why}${ageTxt})`,
+      };
+    }
     return {
-      cap: 25, maxCap: 400, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
+      cap: 0, maxCap: 500, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
       pending: false, tier: 'ddb-free', throttled: false, nextTarget: null,
-      text: '0 of 25', cls: 'ddb-cap ddb-free',
-      title: 'DynamoDB capacity: idle (no active piece-queue run) · free tier 25',
+      text: '— of ?', cls: 'ddb-cap ddb-free',
+      title: 'DynamoDB capacity: unknown (no active worker feed or status_ddb.json)',
     };
   }
   const { cap, maxCap, wanted, paced, retried, nodes } = raw;
@@ -3782,16 +3801,18 @@ async function pollFull() {
     tourButton();
   }
   const nAws = DEFAULT_AWS_LIST.length;
-  const [gcp, local, orch, orchNode, ...rest] = await Promise.all([
+  const [gcp, local, orch, orchNode, ddbDoc, ...rest] = await Promise.all([
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
     fetchOpt(DEFAULT_ORCH_NODE),
+    fetchOpt(DDB_STATUS),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
     ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
   ]);
+  setDdbStatus(ddbDoc);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   if (simOn()) { realFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes }; return; }
   lastFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes };

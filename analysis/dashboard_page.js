@@ -58,7 +58,7 @@ const winOn = {};  // what the page listens to on the window (scroll, touchstart
 const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setFableData };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setFableData, setDdbStatus };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
@@ -111,6 +111,7 @@ for (const step of steps) {
   for (const k of step.enable || []) page.setUserSwitch(k, true);
   if (step.fleet) page.applyConfiguredOracle(step.fleet);
   page.setFableData(step.fable && step.fable.status, step.fable && step.fable.dossiers);   // status_fable*.json, none unless a step brings them
+  page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));

@@ -84,6 +84,31 @@ class WatchdogTests(unittest.TestCase):
             'ProvisionedThroughput': {'ReadCapacityUnits': 25, 'WriteCapacityUnits': 25},
         }])
 
+    def test_publishes_status_ddb_json_when_s3_configured(self):
+        import json as _json
+        puts = []
+
+        class FakeS3:
+            def put_object(self, **kw):
+                puts.append(kw)
+
+        now = datetime.datetime(2026, 12, 28, 9, 0, tzinfo=datetime.timezone.utc)
+        last_dec = now - datetime.timedelta(hours=2)
+        ddb = FakeDdb(rcu=400, wcu=400, dec_today=5, last_dec=last_dec)
+        res = wd.check_and_lower(
+            ddb=ddb, cw=FakeCw(w_max=0.0, r_max=0.0),
+            s3=FakeS3(), status_bucket='example-status', status_key='status_ddb.json',
+            now=now,
+        )
+        self.assertEqual(res['action'], 'lowered')
+        self.assertEqual(len(puts), 1)
+        doc = _json.loads(puts[0]['Body'].decode('utf-8'))
+        self.assertEqual(puts[0]['Bucket'], 'example-status')
+        self.assertEqual(puts[0]['Key'], 'status_ddb.json')
+        self.assertEqual(doc['actual'], 25)
+        self.assertEqual(doc['max'], 500)
+        self.assertEqual(doc['action'], 'lowered')
+
 
 if __name__ == '__main__':
     unittest.main()
