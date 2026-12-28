@@ -84,32 +84,44 @@ class Judge(unittest.TestCase):
 
     def test_budget_rules(self):
         self.assertEqual(verdict(node('a', budget=0)), 'skip')
-        self.assertEqual(verdict(node('a', budget=40)), 'skip')                          # over the $30 cap
+        self.assertEqual(verdict(node('a', budget=40)), 'start')                         # nothing spent: far under the $30 cap
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 28.5})), 'skip')  # 95% of the $30 cap
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 28.0})), 'start')
         self.assertEqual(verdict(node('a', feed=None)), 'skip')
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.7})), 'skip')              # 95% of $8
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.5})), 'start')
 
-    def test_a_big_node_budget_passes_only_when_the_job_limits_what_one_node_may_spend(self):
+    def test_a_big_node_budget_is_judged_on_what_it_has_spent_against_the_30_dollar_cap(self):
         oracle = dict(budget=90.0, feed={'cum_usd': 0.7}, provider='oci', hourly=0.14)
-        self.assertEqual(verdict(node('o', **oracle)), 'skip')                           # no per-node limit: $90 at risk
-        self.assertIn('--budget', wake.judge(node('o', **oracle), JOB)[1])
+        self.assertEqual(verdict(node('o', **oracle)), 'start')                          # $0.70 spent of the $30 cap: go, no --budget needed
         self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=0.5)), 'start')
         self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=30)), 'start')
-        self.assertEqual(verdict(node('o', **dict(oracle, budget=0)), dict(JOB, budget_usd=0.5)), 'skip')    # budget unset
-        self.assertEqual(verdict(node('o', **dict(oracle, feed=None)), dict(JOB, budget_usd=0.5)), 'skip')   # feed unreadable
-        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 86.0})), dict(JOB, budget_usd=0.5)), 'skip')  # 95% of $90
+        self.assertEqual(verdict(node('o', **dict(oracle, budget=0))), 'skip')           # budget unset
+        self.assertEqual(verdict(node('o', **dict(oracle, feed=None))), 'skip')          # feed unreadable
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 28.5}))), 'skip')    # 95% of the $30 cap, though $61 of $90 is left
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 28.0}))), 'start')
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 86.0})), dict(JOB, budget_usd=0.5)), 'skip')  # a job limit does not lift the cap
 
     def test_a_job_limit_does_not_raise_what_an_ordinary_node_is_judged_on(self):
         self.assertEqual(verdict(node('a', budget=8.0, feed={'cum_usd': 7.7}), dict(JOB, budget_usd=0.5)), 'skip')
-        self.assertEqual(verdict(node('a', budget=40), JOB), 'skip')
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 29.0}), dict(JOB, budget_usd=0.5)), 'skip')
 
-    def test_the_fleet_total_counts_the_job_limit_for_a_big_budget_node(self):
+    def test_the_fleet_total_counts_what_is_left_under_the_cap_or_the_job_limit(self):
         oracle = [node(n, budget=90.0, feed={'cum_usd': 0.7}, hourly=h) for n, h in (('o1', 0.13), ('o2', 0.14))]
         job = dict(JOB, budget_usd=0.5, shared=True)
         got = wake.plan(job, oracle, 2, fleet_spent=190.0)
         self.assertEqual([a for _, a, _ in got], ['start', 'start'])                     # 190 + 0.5 + 0.5: under $200
         none = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=190.0)
-        self.assertEqual([a for _, a, _ in none], ['skip', 'skip'])                      # no job limit: over $30 each
+        self.assertEqual([a for _, a, _ in none], ['skip', 'skip'])                      # no job limit: $29.30 each is over $200
+        open_room = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=100.0)
+        self.assertEqual([a for _, a, _ in open_room], ['start', 'start'])               # 100 + 29.3 + 29.3
+
+    def test_at_risk_is_what_is_left_under_the_cap_not_under_the_budget(self):
+        c = node('o', budget=90.0)
+        self.assertAlmostEqual(wake.at_risk(c, JOB, spent=0.7), 29.3)
+        self.assertAlmostEqual(wake.at_risk(c, dict(JOB, budget_usd=0.5), spent=0.7), 0.5)
+        self.assertAlmostEqual(wake.at_risk(c, JOB, spent=40.0), 0.0)
+        self.assertAlmostEqual(wake.at_risk(node('a', budget=8.0), JOB, spent=2.0), 6.0)
 
     def test_disk_gb_skips_short_and_older_nodes_and_credits_resumed_growth(self):
         big = dict(JOB, disk_gb=200)            # needs 240 GB

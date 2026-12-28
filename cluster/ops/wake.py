@@ -19,8 +19,9 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
     is fine. Budget cap, crash loop, failed self-test and unreadable markers are not;
   * its last report to the job list says it powers itself off when idle (a held node does not);
-  * its status feed can be read and is under 95% of its budget, and the budget is set; a start puts at most
-    $30 at risk: the job's own per-node limit (`--budget`) when it sets one, else the node's whole budget.
+  * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its cap, the
+    smaller of its budget and $30 (an Oracle node at $90 is held to $30); a start puts at most what is left
+    under that cap at risk, or the job's own per-node limit (`--budget`) if that is smaller.
 Nodes already running or starting count toward the number asked for.
 """
 import argparse
@@ -81,13 +82,19 @@ def job_limit(job):
     return float(b) if isinstance(b, (int, float)) and not isinstance(b, bool) and b > 0 else 0.0
 
 
+def node_cap(c):
+    """The most a node may spend over its life: its own budget, but never more than the $30 cap (an Oracle node
+    carries $90 and is held to $30)."""
+    return min(c['budget'], NODE_BUDGET_MAX)
+
+
 def at_risk(c, job, spent=0.0):
-    """Dollars a start could put at risk on this node: the job's per-node limit when it sets one, but never
-    more than the node has left; otherwise the node's whole remaining budget.  The $30 cap and the fleet
-    total are checked against this, not against the node's lifetime budget (an Oracle node carries $90)."""
-    left = c['budget'] - spent
+    """Dollars a start could put at risk on this node: what it may still spend under its cap (`node_cap` minus
+    what it has SPENT), and no more than the job's per-node limit (`--budget`) when the job sets one.
+    The fleet total is checked against this."""
+    room = max(0.0, node_cap(c) - spent)
     limit = job_limit(job)
-    return min(limit, left) if limit else left
+    return min(limit, room) if limit else room
 
 
 def judge(c, job, owner=None, allowed_nodes=None):
@@ -134,13 +141,10 @@ def judge(c, job, owner=None, allowed_nodes=None):
     if not isinstance(feed, dict):
         return 'skip', 'its status feed cannot be read'
     spent = float(feed.get('cum_usd', feed.get('est_usd', 0)) or 0)
-    risk = at_risk(c, job, spent=0.0)
-    if risk > NODE_BUDGET_MAX:
-        return 'skip', (f'its budget is ${budget:.2f}, over ${NODE_BUDGET_MAX:.0f}, and the job sets no per-node limit '
-                        f'(add --budget N, at most ${NODE_BUDGET_MAX:.0f})')
-    if spent >= budget * BUDGET_FRACTION:
-        return 'skip', f'it has spent ${spent:.2f} of ${budget:.2f}'
-    return 'start', f'${c["hourly"]:.2f}/h, ${budget - spent:.2f} of budget left'
+    cap = node_cap(c)
+    if spent >= cap * BUDGET_FRACTION:
+        return 'skip', f'it has spent ${spent:.2f} of its ${cap:.2f} cap'
+    return 'start', f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left'
 
 
 def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None):

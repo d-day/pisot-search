@@ -297,9 +297,9 @@ Anything unreadable means no.
 * **Powers off when idle:** its last report to the job list says so.\
   A held node, or one that has never reported,
   is skipped: start it once with `start.sh` so it reports.
-* **Budget:** its feed can be read and is under 95% of its budget, and the budget is set.\
-  A start may put at most $30 at risk: the job's per-node limit (`--budget`) if it has one, else the node's whole budget.\
-  A node with a larger budget, such as an Oracle node at $90, is started only for a job that sets `--budget`.
+* **Budget:** its feed can be read, the budget is set, and what it has spent is under 95% of its cap.\
+  The cap is the smaller of its budget and $30, so an Oracle node at $90 is held to $30 of lifetime spend.\
+  A start puts at risk what is left under the cap, or the job's per-node limit (`--budget`) if that is smaller.
 
 Limits: at most 2 nodes per command, 1 for an `--alone` job.\
 Nodes already on or starting count toward the number.\
