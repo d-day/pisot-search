@@ -2788,8 +2788,10 @@ int main(int argc,char**argv){
       sm_isA = (mode==MODE_A0 || mode==MODE_A1); sm_delta = (mode==MODE_A1 || mode==MODE_B1);
     }
     par_B0 = (mode==MODE_B0 && !(smode && sm_nS>0));
-    const char *aae=getenv("ENUM_Q_A1B0_ALIVE");
-    if(aae && strcmp(aae, "1")==0 && mode==MODE_A1B0) a1b0_alive_on = 1;
+    if(mode==MODE_A1B0){
+      const char *aae=getenv("ENUM_Q_A1B0_ALIVE");
+      a1b0_alive_on = (aae && strcmp(aae, "0")==0) ? 0 : 1;
+    }
   }
   start_time=time(NULL);
   logL = log((double)L);

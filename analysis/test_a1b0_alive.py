@@ -1,7 +1,9 @@
-"""MODE_A1B0 alive-mask pruning (ENUM_Q_A1B0_ALIVE=1): python3 -m unittest analysis.test_a1b0_alive
+"""MODE_A1B0 alive-mask pruning (default on in ENUM_Q_VERSION=3; ENUM_Q_A1B0_ALIVE=0 rolls back):
+python3 -m unittest analysis.test_a1b0_alive
 
-Checks the off-by-default MODE_A1B0 alive-mask switch in enum_q.c:
-- off by default and inert outside MODE_A1B0 (including smode and malformed values like '2', ' 1 ');
+Checks the default-on MODE_A1B0 alive-mask pruning in enum_q.c:
+- on by default in MODE_A1B0, rolled back only on exact raw '0', and inert outside MODE_A1B0
+  (including smode and non-'0' values like '2', ' 0 ');
 - never drops any valid A1 or B0 Stage-2 AM-GM survivor across full trace -2 / trace -1
   cells AND real t=11..13 A1 and B0 survivor windows (including L=7 with astra_on=1),
   preserving exact search ordering with no duplicate lines;
@@ -111,15 +113,18 @@ class A1B0AliveMask(unittest.TestCase):
             self.cache[key] = (p.stdout, p.stderr)
         return self.cache[key]
 
-    def test_off_by_default_and_inert_on_other_modes(self):
+    def test_on_by_default_and_inert_on_other_modes(self):
         a1b0_args = ceil_args(8, 3)
         base_out, base_err = self.run_q(a1b0_args, 'A1B0')
-        self.assertNotIn('a1b0_', base_err)
-        for val in ('0', '', '2', ' 1 '):
+        self.assertIn('a1b0_alive_mode=1', base_err)
+        for val in ('1', '', '2', ' 0 '):
             out, err = self.run_q(a1b0_args, 'A1B0', **{SWITCH: val})
             self.assertEqual(out, base_out, repr(val))
             self.assertEqual(strip_elapsed(err), strip_elapsed(base_err), repr(val))
-            self.assertNotIn('a1b0_', err, repr(val))
+            self.assertIn('a1b0_alive_mode=1', err, repr(val))
+
+        off_out, off_err = self.run_q(a1b0_args, 'A1B0', **{SWITCH: '0'})
+        self.assertNotIn('a1b0_', off_err)
 
         for mode, args, extra in (
             ('RAW', ceil_args(6, 2), {}),
@@ -130,11 +135,11 @@ class A1B0AliveMask(unittest.TestCase):
             ('A1', ceil_args(7, 3), {'ENUM_Q_F': '3'}),
             ('B0', ceil_args(7, 3), {'ENUM_Q_F': '3'}),
         ):
-            off_out, off_err = self.run_q(args, mode, **extra)
-            on_out, on_err = self.run_q(args, mode, **{**extra, SWITCH: '1'})
-            self.assertEqual(on_out, off_out, (mode, extra))
-            self.assertEqual(strip_elapsed(on_err), strip_elapsed(off_err), (mode, extra))
-            self.assertNotIn('a1b0_', on_err, (mode, extra))
+            r_out, r_err = self.run_q(args, mode, **{**extra, SWITCH: '0'})
+            d_out, d_err = self.run_q(args, mode, **extra)
+            self.assertEqual(d_out, r_out, (mode, extra))
+            self.assertEqual(strip_elapsed(d_err), strip_elapsed(r_err), (mode, extra))
+            self.assertNotIn('a1b0_', d_err, (mode, extra))
 
     def test_trace2_full_cells_and_real_t11_t13_survivor_windows(self):
         cases = [
@@ -160,7 +165,7 @@ class A1B0AliveMask(unittest.TestCase):
         for t, L, prefix, want_a1, want_b0 in cases:
             args = ceil_args(t, L, trace_k=2, prefix=prefix)
             with self.subTest(t=t, L=L, prefix=prefix):
-                off_out, off_err = self.run_q(args, 'A1B0')
+                off_out, off_err = self.run_q(args, 'A1B0', **{SWITCH: '0'})
                 on_out, on_err = self.run_q(args, 'A1B0', **{SWITCH: '1'})
                 a1_out, _ = self.run_q(args, 'A1')
                 b0_out, _ = self.run_q(args, 'B0')
@@ -246,7 +251,7 @@ class A1B0AliveMask(unittest.TestCase):
         for t, L in ((5, 2), (6, 2), (6, 3), (7, 2), (7, 3)):
             args = ceil_args(t, L, trace_k=1)
             with self.subTest(t=t, L=L):
-                off_out, _ = self.run_q(args, 'A1B0', trace_k=1)
+                off_out, _ = self.run_q(args, 'A1B0', trace_k=1, **{SWITCH: '0'})
                 on_out, on_err = self.run_q(args, 'A1B0', trace_k=1, **{SWITCH: '1'})
                 a1_out, _ = self.run_q(args, 'A1', trace_k=1)
                 b0_out, _ = self.run_q(args, 'B0', trace_k=1)
@@ -324,34 +329,36 @@ class A1B0AliveMask(unittest.TestCase):
 
     def test_q_search_worker_and_c_exact_agreement(self):
         # C, q_search.research_settings, and worker.check_research_env must agree on every raw value.
+        # At ENUM_Q_VERSION = 3, ENUM_Q_A1B0_ALIVE defaults to '1'; only exact raw '0' rolls back.
         a1b0_args = ceil_args(8, 3)
         for raw, active in (
-            (None, False),
-            ('', False),
-            ('0', False),
+            (None, True),
+            ('', True),
             ('1', True),
-            ('2', False),
-            (' 1 ', False),
+            ('0', False),
+            ('2', True),
+            (' 0 ', True),
         ):
             env = {} if raw is None else {SWITCH: raw}
             _, err = self.run_q(a1b0_args, 'A1B0', **env)
             c_active = ('a1b0_alive_mode=1' in err)
             self.assertEqual(c_active, active, repr(raw))
-            self.assertEqual(q_search.research_settings(env), (f'{SWITCH}=1' if active else ''), repr(raw))
+            is_rollback = (not active)
+            self.assertEqual(q_search.research_settings(env), (f'{SWITCH}=0' if is_rollback else ''), repr(raw))
             refusal = worker.check_research_env('', env)
-            if active:
+            if is_rollback:
                 self.assertIsNotNone(refusal, repr(raw))
                 self.assertIn(SWITCH, refusal)
                 self.assertIsNone(worker.check_research_env('test-run-1', env))
             else:
                 self.assertIsNone(refusal, repr(raw))
 
-        err = self.run_q(a1b0_args, 'A1B0', **{SWITCH: '1'})[1]
+        err = self.run_q(a1b0_args, 'A1B0')[1]
         got = {k: v for k, v in counters(err).items() if k.startswith('a1b0_')}
         kept = q_search.parse_research_counters(err)
         self.assertEqual({k: v for k, v in kept.items() if k.startswith('a1b0_')}, got)
         self.assertIn(SWITCH, q_search.RESEARCH_ENV)
-        self.assertEqual(q_search.research_counter_fields(err, {SWITCH: '1'})['research_counters'], kept)
+        self.assertEqual(q_search.research_counter_fields(err, {SWITCH: '0'})['research_counters'], kept)
         self.assertNotIn('research_counters', q_search.research_counter_fields(err, {}))
         both = piece_store.sum_counters([kept, kept])
         self.assertEqual(both['a1b0_alive_mode'], 1)
