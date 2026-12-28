@@ -14,7 +14,12 @@ h1{font-size:16px;margin:0}.sub{font-size:12px;color:#8d9cbd;margin-top:3px}
 .seg{display:flex;background:#0e1528;border:1px solid #1f2b4d;border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap}
 .seg button{border:0;background:transparent;color:#8d9cbd;font:inherit;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;cursor:pointer}
 .seg button.on{background:#38bdf8;color:#082f49}.seg button:disabled{opacity:.45;cursor:default}
-.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:#8d9cbd;margin-bottom:10px}
+/* Fixed top slot: exactly the legend strip height. Any mode's
+   top content must fit this height; overflow goes below the grid.
+   This is what keeps the grid in the same place on every page. */
+.topslot{height:28px;min-height:28px;max-height:28px;overflow:hidden;margin-bottom:10px;display:flex;align-items:center}
+.legend{display:flex;flex-wrap:nowrap;gap:6px 16px;font-size:12px;color:#8d9cbd;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
+.legend::-webkit-scrollbar{display:none}
 .sw{width:13px;height:13px;border-radius:4px;display:inline-block;vertical-align:-2px;margin-right:5px}
 .heat-grid{display:grid;gap:4px}
 .heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch}
@@ -25,11 +30,31 @@ h1{font-size:16px;margin:0}.sub{font-size:12px;color:#8d9cbd;margin-top:3px}
 .hcell.peak{background:rgba(46,230,168,.07);border-color:rgba(46,230,168,.16)}
 .hcell:hover,.hcell.selected{border-color:#38bdf8;background:rgba(56,189,248,.10)}
 .q{border-radius:3px}.hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
-.detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:10px 13px;margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;line-height:1.65;color:#c4d2ee}
+/* Layout rule (Drew, 2026-12-28): the grid is anchored. It never
+   moves or resizes when panels collapse, modes switch or detail
+   text changes. Everything else moves around it. Verdict/progress
+   live below the grid in a minimizable panel. */
+.panel{margin-top:16px;border:1px solid #1f2b4d;border-radius:11px;background:#0e1528}
+.panel-head{display:flex;justify-content:space-between;align-items:center;padding:9px 13px;cursor:pointer;background:none;border:0;width:100%;color:#c4d2ee;font:inherit;font-size:12px;text-transform:uppercase;letter-spacing:.07em;text-align:left}
+.panel-head .chev{color:#8d9cbd;font-size:14px}
+.panel-body{padding:0 13px 13px}
+.panel.min .panel-body{display:none}
+.detail{min-height:52px;background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:10px 13px;margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;line-height:1.65;color:#c4d2ee}
 .label{font-size:11px;color:#8d9cbd;text-transform:uppercase;letter-spacing:.07em;margin:16px 0 8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
 svg{width:100%;height:auto;display:block;background:#0e1528;border:1px solid #1f2b4d;border-radius:11px}
 .cuts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px;align-items:stretch}
-.cutbox{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:10px 12px;min-height:104px;cursor:pointer}
+.cutbox{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:10px 12px;min-height:104px;cursor:pointer;position:relative;overflow:hidden}
+/* Rotation rule: settled cuts share one cell. Active and failed
+   each rotate in a single box; undecided cuts keep permanent
+   boxes. Layout space goes to things needing a decision. */
+.cutbox.rot-active{border-color:#14532d;background:#0b2018}
+.cutbox.rot-failed{border-color:#7f1d1d;background:#200b0e}
+.rot-body{transition:opacity .35s;min-height:86px}
+.dots{display:flex;gap:4px;margin-top:8px;flex-wrap:wrap}.dots i{width:14px;height:3px;border-radius:2px;background:#26335c}.dots i.on{background:#2ee6a8}
+.rot-failed .dots i.on{background:#f87171}
+.rot-toggle{background:#0e1528;border:1px solid #26335c;color:#c4d2ee;border-radius:999px;width:26px;height:22px;cursor:pointer;font-size:11px;line-height:1;padding:0}
+.rot-progress{position:absolute;left:0;bottom:0;height:2px;width:0;background:#2ee6a8}
+.rot-failed .rot-progress{background:#f87171}
 .cutbox.pinned{border-color:#38bdf8}
 .cutbox .name{font-size:11px;color:#8d9cbd;text-transform:uppercase;letter-spacing:.05em;display:flex;justify-content:space-between;gap:6px}
 .cutbox .rows{font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.8;margin-top:6px;color:#c4d2ee}
@@ -52,7 +77,7 @@ svg{width:100%;height:auto;display:block;background:#0e1528;border:1px solid #1f
 <button disabled title="Later mode">Frontier</button>
 <button disabled title="Exclusion explorer">Excluded why</button>
 </div></div>
-<div class="legend">
+<div class="topslot"><div class="legend">
 <span><i class="sw" style="background:#13233a"></i>measured</span>
 <span><i class="sw" style="background:#14532d"></i>ready to run</span>
 <span><i class="sw" style="background:#d97706"></i>waiting cut</span>
@@ -60,17 +85,24 @@ svg{width:100%;height:auto;display:block;background:#0e1528;border:1px solid #1f
 <span><i class="sw" style="background:#dc2626"></i>expensive</span>
 <span><i class="sw" style="background:repeating-linear-gradient(45deg,#991b1b 0 4px,#450a0a 4px 8px)"></i>wide uncertainty</span>
 <span><i class="sw" style="background:#2a3350"></i>excluded ✕</span>
-</div>
+</div></div>
 <div class="heat-grid" id="grid"></div>
-<div class="detail" id="detail"></div>
+<div class="label"><span>Progress attacking big rows</span><span id="progress-note">log10 sampled nodes, left to right</span></div>
+<div id="progress"></div>
 <div class="label"><span id="gtitle">Tree width by depth</span><span>log scale · tap a box to pin its line, max 4 extra</span></div>
 <svg viewBox="0 0 720 260" id="chart" role="img" aria-label="Tree width by depth chart"></svg>
+<div class="detail" id="detail"></div>
 <div class="cuts" id="boxes"></div>
+<div class="panel" id="verdict-panel">
+<button class="panel-head" id="verdict-toggle" aria-expanded="true"><span>t=14 verdict</span><span class="chev" id="verdict-chev">▾</span></button>
+<div class="panel-body">
+<div class="detail" id="verdict" style="margin-top:0"></div>
+</div></div>
 </div>
 <script>
 const DATA = {
- "generated": "2026-12-28",
- "honesty": "Cut names/statuses/owners from docs/CUTS_AND_EXCLUSIONS.md + CUTS_AUDIT.md at 2b13afd. Shrink % measured where rows say measured; grid heat and row log10 progress are illustrative until sampler fleet runs fill them. Validation cell is real sampled data.",
+ "generated": "2026-12-28 sounding-local",
+ "honesty": "Cut names/statuses/owners real from audit docs. t=14-17 L=2-8 sampled locally (892,200 paths, 200/E1 slice, all 4 cases); L>=9 from real caps, not sampled. Proposed shrink not-yet-measured unless rows say sampled/measured.",
  "validation": {
   "cell": "B1 t=8 L=4 E1=46",
   "paths": 2000,
@@ -101,14 +133,13 @@ const DATA = {
    "owner": "nobody",
    "rows": [
     "B1 t13-17 L4-7",
-    "-37% nodes measured",
-    "on since Dec 28"
+    "shadow median -74% sampled",
+    "range -44..-97% B1"
    ],
-   "note": "replay-reviewed Opus 5.5",
+   "note": "200 paths/slice, wide range",
    "cells": "B1 t=14 L=4-7",
    "proposer": "Astra",
-   "shrink_frac": 0.37,
-   "line_end_log10": 10.9
+   "shrink_frac": 0.741
   },
   {
    "name": "Double tail penalty",
@@ -131,14 +162,13 @@ const DATA = {
    "owner": "nobody",
    "rows": [
     "B1 only, reviewed A.3",
-    "shadow -36.8% sampled",
-    "eval 66 ns/call"
+    "shadow median -38% sampled",
+    "range -9..-71% B1"
    ],
-   "note": "exact checks 312,345",
+   "note": "200 paths/slice, wide range",
    "cells": "B1 t=14",
    "proposer": "Astra",
-   "shrink_frac": 0.368,
-   "line_end_log10": 10.8
+   "shrink_frac": 0.382
   },
   {
    "name": "Endpoint-first",
@@ -285,8 +315,7 @@ const DATA = {
    ],
    "note": "unreviewed; wire caps?",
    "cells": "t=14 L=7-8",
-   "proposer": "Astra",
-   "line_end_log10": 7.0
+   "proposer": "Astra"
   },
   {
    "name": "Prefix exclusion L2",
@@ -295,13 +324,11 @@ const DATA = {
    "rows": [
     "-93-95% (A1,A2) pairs",
     "t14 L5-6 level 2",
-    "not in enum path yet"
+    "shrink not-yet-measured"
    ],
    "note": "thin first, then enum",
    "cells": "t=14 L=5-6",
-   "proposer": "Astra",
-   "shrink_frac": 0.94,
-   "line_end_log10": 9.2
+   "proposer": "Astra"
   },
   {
    "name": "Root-coord level 3",
@@ -310,12 +337,11 @@ const DATA = {
    "rows": [
     "third power sum",
     "not started, #185",
-    "prototype t14 L6"
+    "shrink not-yet-measured"
    ],
    "note": "derive relaxation first",
    "cells": "t=14 L=5-6",
-   "proposer": "Astra",
-   "line_end_log10": 8.6
+   "proposer": "Astra"
   },
   {
    "name": "Congruence lattice",
@@ -324,12 +350,11 @@ const DATA = {
    "rows": [
     "152 patterns untouched",
     "full lattice untested",
-    "cheap offline check"
+    "shrink not-yet-measured"
    ],
    "note": "pair relations cut 0/25",
    "cells": "t=14 L=6",
-   "proposer": "Astra",
-   "line_end_log10": 9.8
+   "proposer": "Astra"
   },
   {
    "name": "Soft Phi charges",
@@ -338,12 +363,11 @@ const DATA = {
    "rows": [
     "Phi3/4/6 at depth",
     "est 0.5-0.7 log D",
-    "all cases"
+    "shrink not-yet-measured"
    ],
    "note": "prototype behind flag",
    "cells": "t=14-17",
-   "proposer": "Fable",
-   "line_end_log10": 10.5
+   "proposer": "Fable"
   },
   {
    "name": "Joint Q0-Q4 cap",
@@ -369,8 +393,7 @@ const DATA = {
    "note": "2^72 arithmetic limit",
    "cells": "t=14 L=2-6",
    "proposer": "Astra",
-   "shrink_frac": 0.5,
-   "line_end_log10": 10.2
+   "shrink_frac": 0.5
   },
   {
    "name": "Basis-change tree",
@@ -443,7 +466,7 @@ const DATA = {
    "rows": [
     "this PR, off by default",
     "validated vs exact cell",
-    "needs fleet data run"
+    "local sounding filled grid"
    ],
    "note": "turn on to fill grid",
    "cells": "all cells",
@@ -1006,377 +1029,1164 @@ const DATA = {
    "t": 14,
    "L": 2,
    "state": "ready",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 8.12,
+   "sampled_rel_se": 0.097,
+   "paths": 12200,
+   "width_log10": [
+    1.72,
+    2.88,
+    3.88,
+    4.79,
+    5.62,
+    6.38,
+    7.03,
+    7.42,
+    7.63,
+    7.62,
+    6.7,
+    6.2,
+    5.94,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.13,
+    "A1": 7.77,
+    "B0": 7.35,
+    "B1": 7.58
+   }
   },
   {
    "t": 14,
    "L": 3,
    "state": "ready",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 9.86,
+   "sampled_rel_se": 0.156,
+   "paths": 18400,
+   "width_log10": [
+    1.9,
+    3.27,
+    4.49,
+    5.61,
+    6.64,
+    7.59,
+    8.44,
+    9.0,
+    9.37,
+    9.52,
+    8.33,
+    6.93,
+    6.95,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.93,
+    "A1": 9.57,
+    "B0": 9.15,
+    "B1": 9.1
+   }
   },
   {
    "t": 14,
    "L": 4,
    "state": "ready",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 11.04,
+   "sampled_rel_se": 0.241,
+   "paths": 23200,
+   "width_log10": [
+    2.02,
+    3.53,
+    4.88,
+    6.13,
+    7.28,
+    8.33,
+    9.3,
+    9.95,
+    10.38,
+    10.52,
+    10.62,
+    8.97,
+    6.59,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.18,
+    "A1": 10.48,
+    "B0": 10.73,
+    "B1": 10.07
+   }
   },
   {
    "t": 14,
    "L": 5,
    "state": "waiting-cut",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 11.78,
+   "sampled_rel_se": 0.168,
+   "paths": 29000,
+   "width_log10": [
+    2.1,
+    3.7,
+    5.15,
+    6.5,
+    7.74,
+    8.89,
+    9.95,
+    10.72,
+    11.26,
+    11.46,
+    10.62,
+    10.46,
+    9.44,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.04,
+    "A1": 11.46,
+    "B0": 11.23,
+    "B1": 10.56
+   }
   },
   {
    "t": 14,
    "L": 6,
    "state": "waiting-cut",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 12.09,
+   "sampled_rel_se": 0.108,
+   "paths": 33600,
+   "width_log10": [
+    2.16,
+    3.83,
+    5.35,
+    6.77,
+    8.09,
+    9.3,
+    10.42,
+    11.22,
+    11.68,
+    11.69,
+    10.74,
+    10.04,
+    9.94,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.3,
+    "A1": 11.59,
+    "B0": 11.75,
+    "B1": 10.95
+   }
   },
   {
    "t": 14,
    "L": 7,
    "state": "waiting-verify",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 12.53,
+   "sampled_rel_se": 0.239,
+   "paths": 38400,
+   "width_log10": [
+    2.2,
+    3.92,
+    5.49,
+    6.97,
+    8.34,
+    9.6,
+    10.75,
+    11.58,
+    12.1,
+    12.2,
+    10.96,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.66,
+    "A1": 11.92,
+    "B0": 12.3,
+    "B1": 11.11
+   }
   },
   {
    "t": 14,
    "L": 8,
    "state": "waiting-verify",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 12.67,
+   "sampled_rel_se": 0.114,
+   "paths": 42600,
+   "width_log10": [
+    2.22,
+    3.99,
+    5.61,
+    7.12,
+    8.53,
+    9.83,
+    10.99,
+    11.8,
+    12.27,
+    12.29,
+    10.95,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.84,
+    "A1": 11.89,
+    "B0": 12.41,
+    "B1": 11.8
+   }
   },
   {
    "t": 14,
    "L": 9,
-   "state": "ready",
-   "provenance": "illustrative"
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 14,
    "L": 10,
-   "state": "ready",
-   "provenance": "illustrative"
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 14,
    "L": 11,
-   "state": "ready",
-   "provenance": "illustrative"
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 14,
    "L": 12,
-   "state": "ready",
-   "provenance": "illustrative"
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 14,
    "L": 13,
    "state": "excluded",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 14,
    "L": 14,
    "state": "excluded",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 14,
    "L": 15,
    "state": "excluded",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 15,
    "L": 2,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 8.86,
+   "sampled_rel_se": 0.199,
+   "paths": 13400,
+   "width_log10": [
+    1.74,
+    2.92,
+    3.96,
+    4.89,
+    5.73,
+    6.5,
+    7.2,
+    7.82,
+    8.01,
+    8.24,
+    8.32,
+    7.54,
+    7.64,
+    7.82,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.08,
+    "A1": 8.36,
+    "B0": 8.12,
+    "B1": 8.37
+   }
   },
   {
    "t": 15,
    "L": 3,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 10.52,
+   "sampled_rel_se": 0.171,
+   "paths": 20000,
+   "width_log10": [
+    1.93,
+    3.32,
+    4.57,
+    5.71,
+    6.76,
+    7.74,
+    8.63,
+    9.44,
+    9.8,
+    10.09,
+    9.98,
+    9.01,
+    8.16,
+    8.31,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.75,
+    "A1": 10.08,
+    "B0": 9.87,
+    "B1": 9.88
+   }
   },
   {
    "t": 15,
    "L": 4,
-   "state": "expensive",
-   "provenance": "illustrative"
+   "state": "probed",
+   "provenance": "sampled-local",
+   "sampled_log10": 11.72,
+   "sampled_rel_se": 0.163,
+   "paths": 25400,
+   "width_log10": [
+    2.05,
+    3.58,
+    4.95,
+    6.23,
+    7.41,
+    8.51,
+    9.53,
+    10.46,
+    10.91,
+    11.31,
+    11.29,
+    10.15,
+    8.6,
+    8.6,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.87,
+    "A1": 11.36,
+    "B0": 11.23,
+    "B1": 10.72
+   }
   },
   {
    "t": 15,
    "L": 5,
    "state": "expensive",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 12.84,
+   "sampled_rel_se": 0.255,
+   "paths": 31400,
+   "width_log10": [
+    2.13,
+    3.76,
+    5.23,
+    6.61,
+    7.88,
+    9.07,
+    10.18,
+    11.2,
+    11.78,
+    12.24,
+    12.53,
+    11.78,
+    11.35,
+    11.34,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.95,
+    "A1": 12.16,
+    "B0": 12.53,
+    "B1": 12.08
+   }
   },
   {
    "t": 15,
    "L": 6,
-   "state": "expensive",
-   "provenance": "illustrative"
+   "state": "wide",
+   "provenance": "sampled-local",
+   "sampled_log10": 13.62,
+   "sampled_rel_se": 0.52,
+   "paths": 36200,
+   "width_log10": [
+    2.19,
+    3.89,
+    5.44,
+    6.89,
+    8.24,
+    9.5,
+    10.68,
+    11.75,
+    12.38,
+    12.91,
+    13.0,
+    12.88,
+    12.8,
+    12.79,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.48,
+    "A1": 12.87,
+    "B0": 13.42,
+    "B1": 12.67
+   }
   },
   {
    "t": 15,
    "L": 7,
    "state": "expensive",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 13.79,
+   "sampled_rel_se": 0.283,
+   "paths": 41800,
+   "width_log10": [
+    2.23,
+    3.99,
+    5.59,
+    7.09,
+    8.5,
+    9.81,
+    11.03,
+    12.14,
+    12.78,
+    13.37,
+    13.48,
+    11.05,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.87,
+    "A1": 13.12,
+    "B0": 13.59,
+    "B1": 12.39
+   }
   },
   {
    "t": 15,
    "L": 8,
-   "state": "probed",
-   "provenance": "illustrative"
+   "state": "expensive",
+   "provenance": "sampled-local",
+   "sampled_log10": 13.85,
+   "sampled_rel_se": 0.117,
+   "paths": 46400,
+   "width_log10": [
+    2.26,
+    4.06,
+    5.72,
+    7.26,
+    8.71,
+    10.07,
+    11.33,
+    12.47,
+    13.15,
+    13.59,
+    13.15,
+    6.64,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 13.01,
+    "A1": 13.29,
+    "B0": 13.43,
+    "B1": 13.15
+   }
   },
   {
    "t": 15,
    "L": 9,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 2
   },
   {
    "t": 15,
    "L": 10,
-   "state": "probed",
-   "provenance": "illustrative"
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 15,
    "L": 11,
-   "state": "probed",
-   "provenance": "illustrative"
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 15,
    "L": 12,
-   "state": "probed",
-   "provenance": "illustrative"
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 15,
    "L": 13,
    "state": "excluded",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 15,
    "L": 14,
    "state": "excluded",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 15,
    "L": 15,
    "state": "excluded",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 16,
    "L": 2,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 9.34,
+   "sampled_rel_se": 0.291,
+   "paths": 14200,
+   "width_log10": [
+    1.76,
+    2.97,
+    4.02,
+    4.97,
+    5.85,
+    6.65,
+    7.39,
+    8.05,
+    8.45,
+    8.66,
+    8.72,
+    8.7,
+    8.41,
+    6.3,
+    6.3,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.88,
+    "A1": 8.84,
+    "B0": 8.55,
+    "B1": 8.55
+   }
   },
   {
    "t": 16,
    "L": 3,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 11.53,
+   "sampled_rel_se": 0.303,
+   "paths": 21600,
+   "width_log10": [
+    1.95,
+    3.37,
+    4.63,
+    5.79,
+    6.87,
+    7.87,
+    8.81,
+    9.66,
+    10.22,
+    10.63,
+    11.05,
+    10.99,
+    10.82,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.69,
+    "A1": 11.2,
+    "B0": 10.98,
+    "B1": 10.55
+   }
   },
   {
    "t": 16,
    "L": 4,
-   "state": "wide",
-   "provenance": "illustrative"
+   "state": "expensive",
+   "provenance": "sampled-local",
+   "sampled_log10": 12.82,
+   "sampled_rel_se": 0.357,
+   "paths": 27200,
+   "width_log10": [
+    2.08,
+    3.62,
+    5.02,
+    6.32,
+    7.52,
+    8.64,
+    9.69,
+    10.67,
+    11.38,
+    11.91,
+    12.21,
+    12.29,
+    12.14,
+    11.68,
+    6.22,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.23,
+    "A1": 12.53,
+    "B0": 12.0,
+    "B1": 11.61
+   }
   },
   {
    "t": 16,
    "L": 5,
    "state": "wide",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 13.7,
+   "sampled_rel_se": 0.446,
+   "paths": 33800,
+   "width_log10": [
+    2.16,
+    3.81,
+    5.3,
+    6.7,
+    8.0,
+    9.23,
+    10.38,
+    11.45,
+    12.24,
+    12.77,
+    13.05,
+    13.26,
+    13.12,
+    9.6,
+    9.6,
+    null
+   ],
+   "quadrants": {
+    "A0": 13.37,
+    "A1": 13.23,
+    "B0": 12.81,
+    "B1": 12.54
+   }
   },
   {
    "t": 16,
    "L": 6,
-   "state": "wide",
-   "provenance": "illustrative"
+   "state": "expensive",
+   "provenance": "sampled-local",
+   "sampled_log10": 14.31,
+   "sampled_rel_se": 0.321,
+   "paths": 39200,
+   "width_log10": [
+    2.22,
+    3.94,
+    5.51,
+    6.99,
+    8.37,
+    9.66,
+    10.89,
+    12.04,
+    12.9,
+    13.49,
+    13.84,
+    13.88,
+    13.27,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 13.39,
+    "A1": 13.94,
+    "B0": 13.64,
+    "B1": 13.68
+   }
   },
   {
    "t": 16,
    "L": 7,
-   "state": "wide",
-   "provenance": "illustrative"
+   "state": "expensive",
+   "provenance": "sampled-local",
+   "sampled_log10": 14.82,
+   "sampled_rel_se": 0.255,
+   "paths": 45600,
+   "width_log10": [
+    2.26,
+    4.04,
+    5.67,
+    7.2,
+    8.64,
+    9.99,
+    11.27,
+    12.46,
+    13.38,
+    14.02,
+    14.56,
+    14.22,
+    10.23,
+    10.23,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 14.31,
+    "A1": 14.09,
+    "B0": 14.45,
+    "B1": 13.78
+   }
   },
   {
    "t": 16,
    "L": 8,
-   "state": "probed",
-   "provenance": "illustrative"
+   "state": "expensive",
+   "provenance": "sampled-local",
+   "sampled_log10": 15.16,
+   "sampled_rel_se": 0.198,
+   "paths": 50200,
+   "width_log10": [
+    2.29,
+    4.12,
+    5.8,
+    7.38,
+    8.86,
+    10.25,
+    11.57,
+    12.78,
+    13.69,
+    14.3,
+    14.78,
+    14.77,
+    8.47,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 14.58,
+    "A1": 14.33,
+    "B0": 14.69,
+    "B1": 14.55
+   }
   },
   {
    "t": 16,
    "L": 9,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 0
   },
   {
    "t": 16,
    "L": 10,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 3
   },
   {
    "t": 16,
    "L": 11,
-   "state": "probed",
-   "provenance": "illustrative"
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 16,
    "L": 12,
-   "state": "probed",
-   "provenance": "illustrative"
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 16,
    "L": 13,
    "state": "excluded",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 16,
    "L": 14,
    "state": "excluded",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 16,
    "L": 15,
    "state": "excluded",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 4
   },
   {
    "t": 17,
    "L": 2,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 9.92,
+   "sampled_rel_se": 0.28,
+   "paths": 15200,
+   "width_log10": [
+    1.79,
+    3.01,
+    4.08,
+    5.06,
+    5.95,
+    6.77,
+    7.53,
+    8.23,
+    8.86,
+    9.13,
+    9.31,
+    9.44,
+    9.13,
+    null,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.42,
+    "A1": 9.44,
+    "B0": 9.1,
+    "B1": 9.24
+   }
   },
   {
    "t": 17,
    "L": 3,
-   "state": "probed",
-   "provenance": "illustrative"
+   "state": "wide",
+   "provenance": "sampled-local",
+   "sampled_log10": 12.65,
+   "sampled_rel_se": 0.493,
+   "paths": 22600,
+   "width_log10": [
+    1.97,
+    3.41,
+    4.69,
+    5.87,
+    6.97,
+    7.99,
+    8.95,
+    9.84,
+    10.66,
+    11.07,
+    11.52,
+    11.99,
+    12.32,
+    11.95,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.44,
+    "A1": 11.6,
+    "B0": 12.54,
+    "B1": 11.47
+   }
   },
   {
    "t": 17,
    "L": 4,
-   "state": "wide",
-   "provenance": "illustrative"
+   "state": "expensive",
+   "provenance": "sampled-local",
+   "sampled_log10": 13.95,
+   "sampled_rel_se": 0.364,
+   "paths": 29000,
+   "width_log10": [
+    2.1,
+    3.67,
+    5.08,
+    6.4,
+    7.63,
+    8.77,
+    9.87,
+    10.9,
+    11.85,
+    12.42,
+    12.98,
+    13.47,
+    13.66,
+    11.3,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.72,
+    "A1": 13.82,
+    "B0": 12.98,
+    "B1": 12.9
+   }
   },
   {
    "t": 17,
    "L": 5,
-   "state": "wide",
-   "provenance": "illustrative"
+   "state": "expensive",
+   "provenance": "sampled-local",
+   "sampled_log10": 14.51,
+   "sampled_rel_se": 0.187,
+   "paths": 36200,
+   "width_log10": [
+    2.18,
+    3.85,
+    5.37,
+    6.79,
+    8.11,
+    9.36,
+    10.55,
+    11.66,
+    12.69,
+    13.28,
+    13.75,
+    14.17,
+    13.99,
+    11.51,
+    10.57,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 13.74,
+    "A1": 13.82,
+    "B0": 14.05,
+    "B1": 13.97
+   }
   },
   {
    "t": 17,
    "L": 6,
-   "state": "wide",
-   "provenance": "illustrative"
+   "state": "expensive",
+   "provenance": "sampled-local",
+   "sampled_log10": 15.46,
+   "sampled_rel_se": 0.329,
+   "paths": 42400,
+   "width_log10": [
+    2.25,
+    3.99,
+    5.58,
+    7.08,
+    8.48,
+    9.81,
+    11.07,
+    12.25,
+    13.34,
+    13.98,
+    14.59,
+    15.04,
+    15.04,
+    14.08,
+    13.48,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 14.15,
+    "A1": 14.85,
+    "B0": 15.16,
+    "B1": 14.75
+   }
   },
   {
    "t": 17,
    "L": 7,
    "state": "wide",
-   "provenance": "illustrative"
+   "provenance": "sampled-local",
+   "sampled_log10": 16.55,
+   "sampled_rel_se": 0.65,
+   "paths": 48800,
+   "width_log10": [
+    2.29,
+    4.1,
+    5.74,
+    7.3,
+    8.76,
+    10.14,
+    11.46,
+    12.69,
+    13.85,
+    14.58,
+    15.23,
+    15.81,
+    16.09,
+    16.16,
+    10.26,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 15.74,
+    "A1": 15.35,
+    "B0": 16.42,
+    "B1": 15.13
+   }
   },
   {
    "t": 17,
    "L": 8,
-   "state": "probed",
-   "provenance": "illustrative"
+   "state": "wide",
+   "provenance": "sampled-local",
+   "sampled_log10": 16.67,
+   "sampled_rel_se": 0.418,
+   "paths": 54200,
+   "width_log10": [
+    2.33,
+    4.18,
+    5.89,
+    7.49,
+    9.0,
+    10.43,
+    11.8,
+    13.07,
+    14.26,
+    15.03,
+    15.71,
+    16.09,
+    16.44,
+    13.19,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 15.63,
+    "A1": 16.01,
+    "B0": 16.43,
+    "B1": 15.7
+   }
   },
   {
    "t": 17,
    "L": 9,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 0
   },
   {
    "t": 17,
    "L": 10,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 1
   },
   {
    "t": 17,
    "L": 11,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 3
   },
   {
    "t": 17,
    "L": 12,
    "state": "probed",
-   "provenance": "illustrative"
+   "provenance": "caps-real",
+   "capped_quadrants": 3
   },
   {
    "t": 17,
    "L": 13,
-   "state": "excluded",
-   "provenance": "illustrative"
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
   },
   {
    "t": 17,
    "L": 14,
-   "state": "excluded",
-   "provenance": "illustrative"
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
   },
   {
    "t": 17,
    "L": 15,
-   "state": "excluded",
-   "provenance": "illustrative"
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
   }
  ],
  "progress": [
   {
    "t": 14,
-   "baseline_log10": 12.4,
-   "current_log10": 11.2,
-   "verified_log10": 9.8,
-   "proposed_log10": 8.9,
-   "provenance": "illustrative",
-   "verdict": "not ready: L5-8 waiting"
+   "baseline_log10": 13.19,
+   "current_log10": 13.0,
+   "verified_log10": 13.0,
+   "proposed_log10": 13.0,
+   "provenance": "sampled-local L2-8",
+   "verdict": "not ready: L5-8 waiting",
+   "paths": 197400,
+   "rel_se": 0.098
   },
   {
    "t": 15,
-   "baseline_log10": 14.1,
-   "current_log10": 12.8,
-   "verified_log10": 11.9,
-   "proposed_log10": 10.7,
-   "provenance": "illustrative",
-   "verdict": "campaign open"
+   "baseline_log10": 14.31,
+   "current_log10": 14.26,
+   "verified_log10": 14.26,
+   "proposed_log10": 14.26,
+   "provenance": "sampled-local L2-8",
+   "verdict": "campaign open",
+   "paths": 214600,
+   "rel_se": 0.16
   },
   {
    "t": 16,
-   "baseline_log10": 15.9,
-   "current_log10": 14.6,
-   "verified_log10": 13.8,
-   "proposed_log10": 12.4,
-   "provenance": "illustrative",
-   "verdict": "campaign open"
+   "baseline_log10": 15.42,
+   "current_log10": 15.38,
+   "verified_log10": 15.38,
+   "proposed_log10": 15.38,
+   "provenance": "sampled-local L2-8",
+   "verdict": "campaign open",
+   "paths": 231800,
+   "rel_se": 0.143
   },
   {
    "t": 17,
-   "baseline_log10": 17.8,
-   "current_log10": 16.5,
-   "verified_log10": 15.7,
-   "proposed_log10": 14.1,
-   "provenance": "illustrative",
-   "verdict": "witness row, campaign open"
+   "baseline_log10": 16.96,
+   "current_log10": 16.93,
+   "verified_log10": 16.93,
+   "proposed_log10": 16.93,
+   "provenance": "sampled-local L2-8",
+   "verdict": "witness row, campaign open",
+   "paths": 248400,
+   "rel_se": 0.354
   }
- ]
+ ],
+ "sounding": {
+  "where": "local VM, not fleet",
+  "spent_dollars": 0,
+  "wall_sec": 511,
+  "cpu_sec": 1524,
+  "paths": 892200,
+  "paths_per_slice": 200,
+  "fleet_note": "fleet all stopped; AWS near shown budgets; modelled fleet cost cents, not run"
+ }
 };
 const LIMITS = {name:24, rows:3, row:28, note:32};
 const STATUSES = ["active","waiting-verify","waiting-astra","proposed","shadow-evaluated","verified","merged-off","failed"];
@@ -1392,8 +2202,22 @@ function validateBoxes(boxes){
 const COLORS = {measured:"#13233a",ready:"#14532d","waiting-cut":"#d97706",
   "waiting-verify":"#a78bfa",expensive:"#dc2626",probed:"#1d3a5f",excluded:"#2a3350"};
 const grid=document.getElementById("grid"), detail=document.getElementById("detail");
-document.getElementById("honesty").textContent =
-  "Validation cell real sampled data; grid heat illustrative until Sounding runs fill it.";
+const V=DATA.t14_verdict;
+document.getElementById("verdict").innerHTML="<b>"+V.headline+"</b><br>"+V.ready_cells+"<br>"+V.waiting
+  +"<br>blockers: "+V.blockers.join(" · ");
+document.getElementById("progress").innerHTML=DATA.progress.map(p=>{
+  const removed=(p.baseline_log10-p.current_log10).toFixed(1);
+  const bar=v=>Math.max(2,(v-6)/(17.5-6)*100);
+  return '<div style="display:grid;grid-template-columns:46px 1fr 190px;gap:8px;align-items:center;margin:5px 0;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#c4d2ee">'
+   +'<span>t='+p.t+'</span><span style="position:relative;height:14px;background:#0e1528;border:1px solid #1f2b4d;border-radius:4px">'
+   +'<i style="position:absolute;inset:0;width:'+bar(p.baseline_log10)+'%;background:#450a0a;border-radius:4px"></i>'
+   +'<i style="position:absolute;inset:0;width:'+bar(p.current_log10)+'%;background:#dc2626;border-radius:4px"></i>'
+   +'</span>'
+   +'<span>10^'+p.current_log10+' · '+p.paths.toLocaleString()+' paths · '+p.verdict+'</span></div>';
+}).join("");
+document.getElementById("honesty").textContent = DATA.honesty;
+document.getElementById("progress-note").textContent =
+  "log10 sampled nodes L=2-8 · dark red w/o cube+endpoint (B1) · red current · proposed shrink not-yet-measured";
 let html='<div class="heat-row"><div></div>';
 for(let L=2;L<=15;L++) html+='<div class="colhead">'+L+'</div>';
 html+='<div></div></div>';
@@ -1416,24 +2240,37 @@ function showCell(el){
   grid.querySelectorAll(".hcell").forEach(x=>x.classList.remove("selected"));
   el.classList.add("selected");
   const t=el.dataset.t, L=el.dataset.l, state=el.dataset.state;
+  selectedCell={t:+t,L:+L}; if(typeof drawChart==="function") drawChart();
   document.getElementById("gtitle").textContent="Tree width by depth — t="+t+" L="+L;
   const v=DATA.validation;
-  detail.innerHTML="<b>t="+t+" L="+L+"</b> · "+state
+  const cell=DATA.cells.find(x=>x.t==t&&x.L==L);
+  detail.innerHTML="<b>t="+t+" L="+L+"</b> · "+state+" · "+cell.provenance
     +(t==="14"&&L==="7"?" · B1 max cell: 11 active cuts + root-coord closure unreviewed":"")
-    +"<br>validation slice "+v.cell+": sampled "+v.sampled_nodes_mean+" ± "+v.sampled_nodes_se
-    +" nodes vs exact "+v.exact_nodes+" ("+v.paths+" paths, seed "+v.seed+")";
+    +(cell.sampled_log10!=null?"<br>sampled 10^"+cell.sampled_log10+" nodes ±"+Math.round(cell.sampled_rel_se*100)
+      +"% (1 SE) · "+cell.paths.toLocaleString()+" paths · quadrants "
+      +Object.entries(cell.quadrants).map(([k,val])=>k+" 10^"+val).join(" · "):"")
+    +(cell.capped_quadrants!=null?"<br>"+cell.capped_quadrants+"/4 quadrants cap-excluded (real caps, not sampled)":"");
 }
 grid.querySelectorAll(".hcell").forEach(c=>c.addEventListener("click",()=>showCell(c)));
+let selectedCell={t:14,L:7}; let pinned=new Set();
 showCell(grid.querySelector('[data-t="14"][data-l="7"]'));
 // Graph: current cuts always; default two biggest proposed; pin max 4 extra.
 const boxesEl=document.getElementById("boxes"), chart=document.getElementById("chart");
-let pinned=new Set();
 try{
   validateBoxes(DATA.boxes);
-  const proposed=DATA.boxes.filter(b=>b.line_end_log10!=null&&b.status!=="active")
-    .sort((a,b)=>a.line_end_log10-b.line_end_log10).slice(0,2);
+  const proposed=DATA.boxes.filter(b=>b.shrink_frac!=null&&b.status!=="active")
+    .sort((a,b)=>b.shrink_frac-a.shrink_frac).slice(0,2);
   proposed.forEach(b=>pinned.add(b.name));
-  boxesEl.innerHTML=DATA.boxes.map(b=>
+  const permanent=DATA.boxes.filter(b=>b.status!=="active"&&b.status!=="failed");
+  const rotBox=(status,label)=>
+    '<div class="cutbox rot rot-'+status+'" data-rot="'+status+'" title="rotating; use play/pause button">'
+    +'<div class="name"><span>'+label+' · <span class="rot-count"></span></span>'
+    +'<span><button class="rot-toggle" data-rot-toggle="'+status+'" aria-label="Pause '+label+' rotation" title="play / pause">⏸</button> '
+    +'<span class="badge st-'+status+'">'+status+'</span></span></div>'
+    +'<div class="rot-body"></div><div class="dots"></div>'
+    +'<div class="rot-progress"></div></div>';
+  boxesEl.innerHTML=rotBox("active","Active")+rotBox("failed","Failed")
+    +permanent.map(b=>
     '<div class="cutbox'+(pinned.has(b.name)?" pinned":"")+'" data-name="'+b.name+'">'
     +'<div class="name"><span>'+b.name+'</span><span class="badge st-'+b.status+'">'+b.status+'</span></div>'
     +'<div class="rows">'+b.rows.join("<br>")+'</div>'
@@ -1443,31 +2280,91 @@ try{
   boxesEl.innerHTML='<div class="err">Cut data invalid: '+e.message+'</div>';
 }
 function drawChart(){
-  const lines=[{label:"current cuts",color:"#f87171",end:11.2}];
+  const chart=document.getElementById("chart"); if(!chart) return;
+  const cell=DATA.cells.find(x=>x.t===selectedCell.t&&x.L===selectedCell.L);
+  const width=(cell&&cell.width_log10)||null;
+  const curEnd=width?Math.max(...width.filter(v=>v!=null)):11.2;
+  const lines=[{label:"current cuts (sampled width)",color:"#f87171",end:curEnd,width}];
   for(const b of DATA.boxes){
-    if(!pinned.has(b.name)||b.line_end_log10==null) continue;
-    lines.push({label:(b.status==="active"?"without ":"")+b.name,
-      color:b.status==="active"?"#38bdf8":"#2ee6a8",end:b.line_end_log10});
+    if(!pinned.has(b.name)) continue;
+    if(b.name==="Root-coord certs"&&selectedCell.t===14&&selectedCell.L>=7&&selectedCell.L<=8)
+      lines.push({label:b.name+" closes cell",color:"#a78bfa",end:0});
+    else if(b.shrink_frac!=null)
+      lines.push({label:(b.status==="active"?"without ":"")+b.name+" (shrink est.)",
+        color:b.status==="active"?"#38bdf8":"#2ee6a8",
+        end:curEnd+(b.status==="active"?-Math.log10(1-b.shrink_frac):Math.log10(1-b.shrink_frac)),
+        width:width?width.map(v=>v==null?null:v+(b.status==="active"?-Math.log10(1-b.shrink_frac):Math.log10(1-b.shrink_frac))):null});
   }
-  const y=v=>215-(v-6)*26;
+  const y=v=>215-(v-6)*13;
   let s='<g stroke="#1f2b4d">'+[35,95,155,215].map(yy=>'<line x1="50" y1="'+yy+'" x2="700" y2="'+yy+'"/>').join("")+'</g>'
-    +'<g fill="#5f6f94" font-size="11" font-family="monospace"><text x="8" y="63">10^12</text><text x="8" y="141">10^9</text><text x="8" y="219">10^6</text><text x="50" y="245">depth 0</text><text x="620" y="245">depth 14</text></g>';
+    +'<g fill="#5f6f94" font-size="11" font-family="monospace"><text x="8" y="40">10^20</text><text x="8" y="118">10^14</text><text x="8" y="196">10^8</text><text x="50" y="245">depth 0</text><text x="600" y="245">depth '+(selectedCell.t)+'</text></g>';
   for(const ln of lines){
-    s+='<path d="M50,215 L220,160 L400,120 L560,'+(y(ln.end)+18)+' L700,'+y(ln.end)+'" fill="none" stroke="'+ln.color+'" stroke-width="3"/>'
-      +'<text x="520" y="'+(y(ln.end)-6)+'" fill="'+ln.color+'" font-size="12" font-weight="600">'+ln.label+'</text>';
+    let d;
+    if(ln.width){
+      const pts=ln.width.map((v,i)=>v==null?null:[50+650*i/(ln.width.length-1),y(v)]).filter(Boolean);
+      d='M'+pts.map(p=>p[0].toFixed(0)+','+p[1].toFixed(0)).join(' L');
+    }else{
+      d='M50,215 L220,'+(215-(y(ln.end)-215)*0.3)+' L700,'+y(Math.max(ln.end,6));
+    }
+    s+='<path d="'+d+'" fill="none" stroke="'+ln.color+'" stroke-width="3"/>'
+      +'<text x="470" y="'+(y(Math.max(ln.end,6))-6)+'" fill="'+ln.color+'" font-size="12" font-weight="600">'+ln.label+'</text>';
   }
   chart.innerHTML=s;
 }
-boxesEl.querySelectorAll(".cutbox").forEach(el=>el.addEventListener("click",()=>{
+// Rotating settled cells: ~3s each, tap/hover pauses, dots +
+// progress bar show position. No chart lines from these boxes.
+function makeRotator(status,phaseMs){
+  const items=DATA.boxes.filter(b=>b.status===status);
+  const el=boxesEl.querySelector('[data-rot="'+status+'"]');
+  if(!el||!items.length) return;
+  const body=el.querySelector(".rot-body"),count=el.querySelector(".rot-count"),
+        dots=el.querySelector(".dots"),prog=el.querySelector(".rot-progress");
+  dots.innerHTML=items.map(()=>"<i></i>").join("");
+  let i=0,paused=false,hoverPaused=false,start=Date.now()-phaseMs;const DUR=3000;
+  function show(){
+    body.style.opacity=0;
+    setTimeout(()=>{
+      const b=items[i];
+      body.innerHTML='<div class="rows"><b>'+b.name+'</b><br>'+b.rows.join("<br>")+'</div>'
+        +(b.note?'<div class="note">'+b.note+'</div>':"")
+        +'<div class="note">next: '+b.owner+(b.cells?" · "+b.cells:"")+'</div>';
+      count.textContent=(i+1)+"/"+items.length;
+      [...dots.children].forEach((d,j)=>d.className=j===i?"on":"");
+      body.style.opacity=1;
+    },180);
+  }
+  show();
+  setInterval(()=>{
+    if(paused){prog.style.width="0";return;}
+    const elMs=Date.now()-start;
+    prog.style.width=Math.min(100,elMs/DUR*100)+"%";
+    if(elMs>=DUR){i=(i+1)%items.length;start=Date.now();show();}
+  },50);
+  const toggle=el.querySelector(".rot-toggle");
+  function setPaused(v){paused=v;start=Date.now();
+    toggle.textContent=paused?"▶":"⏸";
+    toggle.setAttribute("aria-label",(paused?"Play ":"Pause ")+status+" rotation");}
+  toggle.addEventListener("click",ev=>{ev.stopPropagation();setPaused(!paused);});
+  el.addEventListener("mouseenter",()=>{if(!paused){hoverPaused=true;paused=true;}});
+  el.addEventListener("mouseleave",()=>{if(hoverPaused){hoverPaused=false;paused=false;start=Date.now();}});
+}
+makeRotator("active",0);
+makeRotator("failed",1500);
+boxesEl.querySelectorAll(".cutbox[data-name]").forEach(el=>el.addEventListener("click",()=>{
   const name=el.dataset.name;
   if(pinned.has(name)) pinned.delete(name);
   else{
     if(pinned.size>=4) pinned.delete(pinned.values().next().value);
     pinned.add(name);
   }
-  boxesEl.querySelectorAll(".cutbox").forEach(x=>
+  boxesEl.querySelectorAll(".cutbox[data-name]").forEach(x=>
     x.classList.toggle("pinned",pinned.has(x.dataset.name)));
   drawChart();
 }));
 drawChart();
+
+const vPanel=document.getElementById("verdict-panel"),vToggle=document.getElementById("verdict-toggle"),vChev=document.getElementById("verdict-chev");
+function setVerdictMin(min){vPanel.classList.toggle("min",min);vToggle.setAttribute("aria-expanded",String(!min));vChev.textContent=min?"▸":"▾";try{localStorage.setItem("cutboard-verdict-min",min?"1":"0")}catch(e){}}
+try{setVerdictMin(localStorage.getItem("cutboard-verdict-min")==="1")}catch(e){}
+vToggle.addEventListener("click",()=>setVerdictMin(!vPanel.classList.contains("min")));
 </script></body></html>
