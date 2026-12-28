@@ -87,7 +87,8 @@ No mode gets a taller top, however good its reason.
 
 Active cuts are settled, so they share a single rotating box.\
 It cycles every `3` seconds, labelled `Active · i/N`.\
-Tap or hover pauses it; dots show the position.
+An explicit play/pause button controls it; hover also pauses.\
+Dots and a thin progress bar show the position.
 
 Failed cuts get the same trick in one `Failed · i/N` box.\
 Each dead end shows why it closed, then rotates away.\
