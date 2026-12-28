@@ -20,12 +20,63 @@ Estimators (per path, `P_d = b_1*...*b_d`):
 Sampling measures size saved. It never proves a cut safe: a cut that
 prunes a real solution looks like a triumph here. Safety still needs
 mathematics, a known-survivor check, and a witness-path check.
+
+Cut boxes for the dashboard are data, validated here and in the page:
+name <= 24 chars, at most 3 rows of <= 28 chars, one note <= 32 chars,
+a status from `STATUSES`, and a next-action owner. A box that breaks a
+limit fails loudly; the UI never clips text to fit.
 """
 import argparse
 import json
 import math
 import statistics
 import sys
+
+STATUSES = (
+    "active",            # in the production tree now
+    "waiting-verify",    # Drew's decision: verify / turn on
+    "waiting-astra",     # hand back to Astra to enable or finish
+    "proposed",          # proposed, not yet shadow-evaluated or verified
+    "shadow-evaluated",  # sampler shrink measured, safety unproven
+    "verified",          # checked, not yet active
+    "merged-off",        # in the codebase, switched off, sitting unused
+    "failed",            # dead end; do not retry without a new mechanism
+)
+OWNERS = ("Drew", "Astra", "Fable", "Opus", "nobody")
+NAME_MAX = 24
+ROW_MAX = 28
+ROWS_MAX = 3
+NOTE_MAX = 32
+
+
+def validate_cut_box(box):
+    """Raise ValueError if a dashboard cut box breaks the text/status rules."""
+    name = box.get("name", "")
+    if not name or len(name) > NAME_MAX:
+        raise ValueError(f"cut name {name!r}: must be 1..{NAME_MAX} chars")
+    if box.get("status") not in STATUSES:
+        raise ValueError(f"{name}: status {box.get('status')!r} not in {STATUSES}")
+    if box.get("owner") not in OWNERS:
+        raise ValueError(f"{name}: owner {box.get('owner')!r} not in {OWNERS}")
+    rows = box.get("rows", [])
+    if len(rows) > ROWS_MAX:
+        raise ValueError(f"{name}: {len(rows)} rows, max {ROWS_MAX}")
+    for row in rows:
+        if len(row) > ROW_MAX:
+            raise ValueError(f"{name}: row {row!r} is {len(row)} chars, max {ROW_MAX}")
+    note = box.get("note", "")
+    if len(note) > NOTE_MAX:
+        raise ValueError(f"{name}: note {note!r} is {len(note)} chars, max {NOTE_MAX}")
+    return box
+
+
+def validate_cut_boxes(boxes):
+    for box in boxes:
+        validate_cut_box(box)
+    names = [b["name"] for b in boxes]
+    if len(set(names)) != len(names):
+        raise ValueError(f"duplicate cut box names: {names}")
+    return boxes
 
 
 def parse_paths(text):
@@ -144,15 +195,24 @@ def aggregate(paths, shadow=()):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["aggregate"],
-                    help="aggregate PATH lines on stdin")
-    ap.add_argument("--shadow", default="",
-                    help="comma list: cube-pair,endpoint-dual")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    agg = sub.add_parser("aggregate", help="aggregate PATH lines on stdin")
+    agg.add_argument("--shadow", default="",
+                     help="comma list: cube-pair,endpoint-dual")
+    val = sub.add_parser("validate-boxes", help="validate cut boxes in a JSON file")
+    val.add_argument("file")
     args = ap.parse_args(argv)
-    meta, paths = parse_paths(sys.stdin.read())
-    shadow = [s for s in args.shadow.split(",") if s]
-    print(json.dumps({"meta": meta, "estimate": aggregate(paths, shadow)},
-                     indent=2))
+    if args.cmd == "aggregate":
+        meta, paths = parse_paths(sys.stdin.read())
+        shadow = [s for s in args.shadow.split(",") if s]
+        print(json.dumps({"meta": meta, "estimate": aggregate(paths, shadow)},
+                         indent=2))
+    else:
+        with open(args.file) as f:
+            data = json.load(f)
+        boxes = data["boxes"] if isinstance(data, dict) else data
+        validate_cut_boxes(boxes)
+        print(f"{len(boxes)} cut boxes valid")
     return 0
 
 
