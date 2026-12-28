@@ -25,6 +25,7 @@ jobs:
     outputs:
       full: ${{ steps.classify.outputs.full }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
+      pages: ${{ steps.classify.outputs.pages }}
       analysis: ${{ steps.classify.outputs.analysis }}
       fleet: ${{ steps.classify.outputs.fleet }}
       cluster: ${{ steps.classify.outputs.cluster }}
@@ -133,6 +134,26 @@ jobs:
         run: pip install -r cluster/requirements.txt
       - name: Run the ${{ matrix.suite }} tests
         run: make test-${{ matrix.suite }} TEST_JOBS=${{ matrix.jobs }}
+
+  # Pages tier: when a pull request changes only the dashboard page and the
+  # tests that read it (checks/classify_paths.py, PAGES_FILES), these tests
+  # stand in for the analysis, fleet and cluster tiers. A full run never
+  # needs it: the three tiers it stands in for run there.
+  pages:
+    needs: changes
+    if: needs.changes.outputs.pages == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: cluster/requirements.txt
+      - name: Install Python dependencies
+        run: pip install -r cluster/requirements.txt
+      - name: Run the page tests
+        run: make test-pages TEST_JOBS=4
 
   # Fleet tier: real workers on a throwaway queue. Runs when cluster
   # or fleet-test paths change (or on a full run).
@@ -268,7 +289,7 @@ jobs:
   # Single summary check to require in branch protection. Skipped tiers
   # count as passing; failed or cancelled tiers fail the gate.
   turnstile:
-    needs: [changes, checks, analysis, fleet, cluster, enum, rust]
+    needs: [changes, checks, pages, analysis, fleet, cluster, enum, rust]
     if: always()
     runs-on: ubuntu-latest
     steps:

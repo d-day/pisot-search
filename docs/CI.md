@@ -11,7 +11,8 @@ A pull request runs the union of the tiers its paths ask for.
 | Changed path | Adds | Why |
 |---|---|---|
 | Prose no test reads | none | `docs_only` |
-| `docs/*.html`, `docs/*.json`, `docs/*.js` | `analysis` `fleet` `cluster` | tests read them |
+| Dashboard page files, alone | `pages` | see below |
+| Other `docs/*.html`, `.json`, `.js` | `analysis` `fleet` `cluster` | tests read them |
 | `analysis/` | `analysis` | |
 | `analysis/dashboard_page.js` | `analysis` `fleet` | `test_test_runs.py` reads it |
 | `checks/` | `analysis` `cluster` | `checks/test_*.py` run in `cluster-rest-2` |
@@ -28,7 +29,8 @@ A path outside this table adds no tier, so only the `checks` fast gate covers it
 ## What counts as docs only
 
 A file is docs only when no test reads it.\\
-That is every `*.md` except the ones in `READ_BY_TESTS` in `checks/classify_paths.py`, plus pictures and archives under `docs/`.
+That is every `*.md` except those in `READ_BY_TESTS` (`checks/classify_paths.py`).\\
+Pictures and archives under `docs/` count too.
 
 - **Read by a test:** `AGENTS.md`, `docs/FABLE_REVIEW.md`, `docs/CUTS_AND_EXCLUSIONS.md`, `docs/COST_ACCOUNTING.md`, `docs/JOBS.md`, and a few more.
   These run `analysis`, `fleet` and `cluster`.
@@ -46,6 +48,24 @@ The results guard and survivor check join them when the pull request touches the
 - **Check code:** `checks/check_results.py`, `checks/check_survivors.py`, `checks/gitdiff.py`, the `Makefile` and `.github/workflows/tests.yml`.
 - **Always:** pushes to `main`, the nightly run and manual runs check the whole ledger.
 - **Skipped:** a pull request elsewhere does not re-check ledger data it did not change.
+
+## The pages tier
+
+A change to the dashboard page should not wait for the whole suite.\\
+The `pages` tier runs `make test-pages` instead of `analysis`, `fleet` and `cluster` when every changed path is one of these (docs-only prose may come along):
+
+- **Page files:** `docs/dashboard.html`, `docs/dashboard_sim.js`, `docs/dashboard_debug.js`, `docs/exclusion_library.html`, `docs/intro.html`, `analysis/dashboard_page.js`.
+- **Page tests:** `analysis/test_dashboard_*.py`, `analysis/test_exclusion_library.py`, `analysis/test_watch_speed.py`.
+
+`make test-pages` runs every test that reads those files:\\
+
+- **Page tests:** the ones above.
+- **Fleet list:** `checks/test_fleet.py`.
+- **Run pages:** the 20 page-drawing tests of `analysis/test_test_runs.py` (`PAGES_RUN_TESTS` in the `Makefile`).
+
+`checks/test_classify_paths.py` fails when another test starts reading a page file, or when a new page-drawing test is not in the list.\\
+`docs/fleet.json`, `docs/certified_rows.json` and `docs/exclusion_library.json` are not page files: cluster, frontier and observatory tests read them too.\\
+A full run never uses the `pages` tier; `analysis`, `fleet` and `cluster` cover it.
 
 ## What blocks a merge
 
