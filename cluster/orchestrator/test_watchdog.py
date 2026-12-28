@@ -777,6 +777,24 @@ class CpuTrendTest(unittest.TestCase):
         self.assertEqual([(d['day'], d['minutes'], d['pct']) for d in daily],
                          [(day(d3), 1440, 5.0), (day(d2), 1440, 50.0), (day(self.NOW), 100, 33.0)])
 
+    def test_each_day_carries_its_share_and_the_ratio_that_colours_its_bar(self):
+        # 1440 minutes with every 5th at 50%: 20% of the minutes are over, and the rule needs 5.0% (73 of 1440).
+        mins = [(self.NOW + 60 * i, 50.0 if i % 5 == 0 else 1.0) for i in range(1440)]
+        day, = self.wd.daily_percentiles(mins, self.rule)
+        self.assertEqual(day['share_over'], 0.2)
+        self.assertEqual(day['ratio'], round(0.2 / (73 / 1440), 2))
+        self.assertAlmostEqual(day['ratio'], 3.95, places=2)
+        quiet = self.wd.daily_percentiles([(self.NOW + 60 * i, 1.0) for i in range(1440)], self.rule)[0]
+        self.assertEqual((quiet['share_over'], quiet['ratio']), (0.0, 0.0), 'a day that is never busy is a 0, not an error')
+
+    def test_the_status_ratio_agrees_with_the_summary_need_share(self):
+        mins = self.week(lambda i: 50.0 if i % 3 == 0 else 1.0, lambda i: 50.0 if i % 3 == 0 else 1.0)
+        doc = self.summary(mins)
+        full = [d for d in doc['daily'] if d['minutes'] == 1440]
+        self.assertTrue(full)
+        for d in full:
+            self.assertAlmostEqual(d['ratio'], d['share_over'] / doc['last24']['need_share'], places=1)
+
     def test_at_most_seven_days(self):
         mins = [(self.NOW - 10 * 86400 + 60 * i, 25.0) for i in range(10 * 1440)]
         daily = self.wd.daily_percentiles(mins, self.rule)

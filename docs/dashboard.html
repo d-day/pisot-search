@@ -3701,7 +3701,23 @@ function noteOrchCpu(o) {
   const newest = orchCpuPts.length ? orchCpuPts[orchCpuPts.length - 1][0] : 0;
   while (orchCpuPts.length && orchCpuPts[0][0] < newest - ORCH_CPU_KEEP_MS) orchCpuPts.shift();
 }
-// `days` is the status file's cpu_minutes.daily: one {day, pct} per UTC day, newest last. Each becomes a tiny green
+// A bar's colour from its day's `ratio` (the share of busy minutes over what Oracle's rule needs): red at 1 or less
+// (that day alone would count as idle), amber at 3 (the watchdog's "watch" line), green at 8 or more, and a straight
+// blend in between. A day with no ratio (an older watchdog) is plain green.
+const ORCH_BAR_STOPS = [[1, [248, 113, 113]], [3, [251, 191, 36]], [8, [52, 211, 153]]];
+function orchBarColour(ratio) {
+  const S = ORCH_BAR_STOPS, last = S[S.length - 1];
+  let c = last[1];
+  if (Number.isFinite(ratio)) {
+    if (ratio <= S[0][0]) c = S[0][1];
+    else if (ratio < last[0]) {
+      const i = S.findIndex(s => ratio <= s[0]), [r0, c0] = S[i - 1], [r1, c1] = S[i], t = (ratio - r0) / (r1 - r0);
+      c = c0.map((x, k) => Math.round(x + (c1[k] - x) * t));
+    }
+  }
+  return '#' + c.map(x => x.toString(16).padStart(2, '0')).join('');
+}
+// `days` is the status file's cpu_minutes.daily: one {day, pct, ratio} per UTC day, newest last. Each becomes a tiny
 // bar in a strip under the line, inside the same 44x16 box (the line gets the rest), so the widget does not grow.
 function orchSparkSvg(pts, note = '', days = []) {
   if (!pts || pts.length < 2) return '';
@@ -3720,7 +3736,7 @@ function orchSparkSvg(pts, note = '', days = []) {
   const rects = bars.map((d, i) => {
     const h = Math.max(1, Math.min(BH, d.pct / BAR_TOP * BH));
     return `<rect x="${((BARS - bars.length + i) * (bw + gap)).toFixed(1)}" y="${(H - h).toFixed(1)}" ` +
-      `width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="#34d399"/>`;
+      `width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${orchBarColour(d.ratio)}"/>`;
   }).join('');
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Orchestrator CPU">` +
     `<title>${orchEsc(tip)}</title>` +

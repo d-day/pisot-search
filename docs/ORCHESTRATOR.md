@@ -134,12 +134,15 @@ It is off by default.
   * `median`, `pct`: the median and the 95th percentile of the minutes.
   * `minutes_over`, `share_over`, `need_share`: minutes at or over 20%, and the share the rule needs.
   * `verdict`: `above` if the 95th percentile reaches 20% (not idle by the rule), `below` if not.
-  * `daily`: the 95th percentile of each UTC day (at most 7, newest last, days under 60 recorded minutes left out), as `day`, `minutes`, `pct`.
+  * `daily`: each UTC day (at most 7, newest last, days under 60 recorded minutes left out), as `day`, `minutes`, `pct` (its 95th percentile), `share_over` and `ratio`.
+  * `ratio`: a day's `share_over` divided by the share the rule needs. `1` just passes; below `1` that day alone would count as idle.
   * `last24`: the rule applied to the last 24 hours alone (`minutes`, `pct`, `share_over`, `need_share`).
   * `risk`: how near the rule is, from `last24`; left out while under 90% of that day is recorded (see below).
   * `written`, `errors`, `loaded`: counters showing the log ran; `errors` counts failed file writes, and the minutes still reach the status file.
-* **On the dashboard:** `daily` is drawn as up to 7 tiny green bars under the CPU line, inside the line's own box so the bar does not grow.\
+* **On the dashboard:** `daily` is drawn as up to 7 tiny bars under the CPU line, inside the line's own box so the bar does not grow.\
   Each bar is one day's 95th percentile (full height is 40%), newest on the right. There is no text; the tooltip lists the values.
+* **Bar colour:** a smooth blend of the day's `ratio`: red at `1` or less, amber at `3` (the `watch` line), green at `8` or more.\
+  The stops are `ORCH_BAR_STOPS` in `docs/dashboard.html`. A day with no `ratio` (an older watchdog) is plain green.
 * **Risk levels** come from the last 24 hours, never from a window that is under 90% recorded:
   * `ok`: the day has at least 3 times the share of busy minutes the rule needs.
   * `watch`: it passes, but with under 3 times that share.

@@ -149,15 +149,25 @@ def nearest_rank(values, p):
     return v[max(0, math.ceil(p / 100.0 * len(v)) - 1)]
 
 
+def need_share(n, rule):
+    """The share of n minutes that must be at or over the line for the rule's percentile to reach it."""
+    return (n - math.ceil(rule['percentile'] / 100.0 * n) + 1) / n
+
+
 def daily_percentiles(pts, rule, days=CPU_DAILY_DAYS, min_minutes=CPU_DAILY_MIN_MINUTES):
     """The rule's percentile of each UTC day in `pts` [(minute_start_ts, mean_cpu_pct)], newest last, at most `days`
     days. A day with fewer than `min_minutes` recorded minutes is left out; today counts as a partial day."""
     by = {}
     for ts, p in pts:
         by.setdefault(int(ts // 86400), []).append(p)
-    out = [{'day': time.strftime('%Y-%m-%d', time.gmtime(d * 86400)), 'minutes': len(v),
-            'pct': round(nearest_rank(v, rule['percentile']), 2)}
-           for d, v in sorted(by.items()) if len(v) >= min_minutes]
+    out = []
+    for d, v in sorted(by.items()):
+        if len(v) < min_minutes:
+            continue
+        share = sum(1 for p in v if p >= rule['cpu_pct']) / len(v)
+        out.append({'day': time.strftime('%Y-%m-%d', time.gmtime(d * 86400)), 'minutes': len(v),
+                    'pct': round(nearest_rank(v, rule['percentile']), 2), 'share_over': round(share, 4),
+                    'ratio': round(share / need_share(len(v), rule), 2)})    # 1 = just passes the rule; the bar's colour
     return out[-days:]
 
 
@@ -174,7 +184,7 @@ def last_day_risk(pts, now, rule, verdict, coverage):
         return None, {}
     over = sum(1 for p in vals if p >= rule['cpu_pct'])
     pct = nearest_rank(vals, rule['percentile'])
-    need = (n - math.ceil(rule['percentile'] / 100.0 * n) + 1) / n
+    need = need_share(n, rule)
     last24 = {'minutes': n, 'pct': round(pct, 2), 'share_over': round(over / n, 4), 'need_share': round(need, 4)}
     if n < CPU_RISK_MIN_COVERAGE * 1440:
         return None, last24
