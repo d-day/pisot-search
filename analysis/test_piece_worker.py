@@ -229,6 +229,39 @@ class Loop(unittest.TestCase):
         fanned = [kw for name, kw in shadow.events if name == 'pieces_fanned']
         self.assertEqual([kw['splits'] for kw in fanned], [2])
 
+    def test_a_fanned_out_cell_keeps_solutions_and_holds(self):
+        """From the piece that stopped early, and saved on this node for a survivor that a fanned-out
+        piece then found EMPTY."""
+        found = {'lll_status': 'FOUND', 'pisot_solutions': [{'P_desc': [1, -1, -1]}]}
+        held = {'lll_status': 'BUDGET_EXCEEDED', 'lll_method': 'astra_unresolved'}
+        for strong in (found, held):
+            for io_workers in (1, 4):
+                with self.subTest(strong['lll_status'], io_workers=io_workers), tempfile.TemporaryDirectory() as ckpt, \
+                        mock.patch.object(q_search, 'CKPT_DIR', ckpt):
+                    stops, _kids = self.stopped_early()
+                    qs = {}
+
+                    def plan(case, t, delta, L, spec, eff, trace_k):
+                        res = stops(case, t, delta, L, spec, eff, trace_k)
+                        q = qs.setdefault(ps.pid_of(spec), [4, len(qs)])
+                        own = strong if res['status'] == 'resumed' else {'lll_status': 'EMPTY'}
+                        if res['status'] != 'resumed' and len(qs) == len(ROOTS) + 3:
+                            q_search.keep_evidence(*CELL_KEY, [dict(strong, Q=q)])      # known here, not to the piece
+                            saved.append(q)
+                        res['survivors'] = [dict(own, Q=q)]
+                        return res
+                    saved = []
+                    self.t, self.clock, self.s3q = FakeTable(), Clock(), FakeS3Q()
+                    res = self.run_one(plan, config=cfg(fanout=3, io_workers=io_workers), workers=1,
+                                       results_name=f'{strong["lll_status"]}{io_workers}.jsonl')
+                    self.assertEqual(res['exit_code'], 0, res['error'])
+                    self.assertGreater(res['counters']['fanout_splits'], 0)
+                    self.assertEqual(len(saved), 1)
+                    row, = rows(res['results'])
+                    self.assertEqual(len(row['survivors']), len(qs))
+                    kept = [s['Q'] for s in row['survivors'] if s['lll_status'] != 'EMPTY']
+                    self.assertEqual(sorted(kept), sorted([qs[ps.pid_of(ROOTS[0])], saved[0]]))
+
     def test_the_audit_accepts_a_cell_whose_stopped_piece_was_fanned_out(self):
         import audit_cell
         plan, _kids = self.stopped_early()
