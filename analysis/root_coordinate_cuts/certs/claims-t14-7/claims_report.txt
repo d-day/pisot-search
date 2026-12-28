@@ -1,0 +1,617 @@
+# Claims check (computed, unreviewed)
+
+Verdict: INCOMPLETE
+claims built from 12130 result files: 1296; 1296 claims checked, 0 uncovered; 12170024 certificates checked, 0 failed (engine rust); 20 files left out by --first-wins (their certificates: 83875 checked, 0 failed)
+
+Sources: certsearch-stage1a-1, certsearch-fin-1:fin/results, certsearch-stage1b-1, certsearch-stage1b-2, certsearch-stage1b-3, certsearch-stage1b-4
+Pins:
+  certify2_sha256: 74d4a1cb757cde11e7d938670eeb4e203b42043654377f269a8524d55c457d14
+  check_binary: {"crate": "certcheck-fast", "mode": "both", "path": "/var/lib/pisot/data/speculative/claims-t14-7/out/bin/certcheck-fast", "sha256": "b8e0e3a48f400eadaa33c9af440172b6294376ca19d9d713568428f0cf32184d"}
+  claims_sha256: 2ff01a2f0c9b5ee4563cecdbddf1550f480d91f6d1310baa12fcd349544894dc
+  clean_partial_sha256: 1b6cb85624934959da20940994e25acb029baddd9eded4ea6ad90224f58da207
+  collect_l2_sha256: 3e3a47e4bb39bf028f35ff41aeacc08b99114f49bd5b57736144da2b4a7ff491
+  collect_sha256: ccd7a61baaec6f3b25c6e43e056a5b0120212f8ebfdfe42ab1fc62b16d4651ec
+  commit: 03c85cf5eb50b90c7e3746fa855f8d87c2a946ae
+  recheck_sha256: 38441073ab3b7ea48cc30440ea22c47ebb7bfa10ac1422463ecc43a25a416194
+  windows_sha256: 632004750431036dd2d208f1127af9fc29bc6a88493af08937038d079cd7f7e7
+
+Problems (the run FAILED): 0
+
+Not finished or not checked (INCOMPLETE): 2
+  - CELL WITH UNDECIDED JOBS source certsearch-stage1a-1 cell 006-t14-A1-L6-root-m0: 1 jobs decided nothing (node limit or retry error), e.g. {"attempts": [["c5,c7,c14,c18", "error RuntimeError('empty cell without a certificate: [[[\"c14\",\"n\"],[\"c18\",\"n\"],[\"c5\",\"n\"],[\"c7\",\"w\"]],[\"c7.0\
+  - RETRY ERROR t=14: 4 retry files have an attempt that ended in an error, which the sweep counts as undecided (first: fb_t14_A1_L2_m0_c00_8.res.json, fb_t14_A1_L6_m0_c11_36_w.res.json, fb_t14_B1_L4_m0_c11_15.res.json)
+
+Named lines (look closer): 7
+  - RETRY SETTLED source certsearch-stage1a-1 cell 008-t14-B0-L6-root-m0: 1 of 1 undecided jobs had only retry errors that a --retry-source re-ran without error; their A_1 stay alive, and the retry results are not certified
+  - FIRST SOURCE WINS: 20 files of a later source were left out, because their name belongs to an earlier source and the copy differs there or is missing (first 5: l2_t14_A0_L4_m0_c10_23.jsonl: kept certsearch-stage1a-1, left out certsearch-fin-1_fin_results; l2_t14_A0_L4_m0_c10_23.res.json: kept certsearch-stage1a-1, left out certsearch-fin-1_fin_results; l2_t14_A1_L4_m0_c00_19.jsonl: kept certsearch-stage1a-1, left out certsearch-fin-1_fin_results; l2_t14_A1_L4_m0_c00_19.res.json: kept certsearch-stage1a-1, left out certsearch-fin-1_fin_results; l2_t14_A1_L4_m0_c00_20.jsonl: kept certsearch-stage1a-1, left out certsearch-fin-1_fin_results); the full list is merge.overridden in claims_report.json
+  - RETRY SETTLED t=14: 5 retry files had error attempts that a --retry-source re-ran without error (first: fb_t14_B0_L6_m0_c01_36_w.res.json, fb_t14_B1_L3_m0_c01_11.res.json, fb_t14_B1_L3_m2_c01_11.res.json); their A_1 stay alive, and the retry results are not certified
+  - THIN EXCLUSIONS t=14: 632 root jobs excluded A_1 values with at most one certificate per excluded A_1 (see thin_exclusions in claims_report.json); the checker decides whether they hold
+  - WATCH t=14 A0 L=7 A_1=46: stage 1a excluded it with 1 certificate per class in 0.0 s (root search, c5,c7); a closer look is asked for. 37 result files touch it: fb_t14_A0_L7_m0_c01_46.res.json excluded=True leaves=None sec=0.1; root_t14_A0_L7_m0_c00_46_46.res.json excluded=True leaves=1 sec=0.0; root_t14_A0_L7_m0_c00_46_47.res.json excluded=True leaves=1754 sec=91.9; root_t14_A0_L7_m0_c01_46_46.res.json excluded=True leaves=1 sec=0.0; root_t14_A0_L7_m0_c01_46_47.res.json excluded=False leaves=845 sec=112.3; root_t14_A0_L7_m0_c10_46_46.res.json excluded=True leaves=1 sec=0.0; root_t14_A0_L7_m0_c10_46_47.res.json excluded=True leaves=603 sec=31.1; root_t14_A0_L7_m0_c11_46_46.res.json excluded=True leaves=1 sec=0.0
+  - THIN EXCLUSIONS t=15: 4004 root jobs excluded A_1 values with at most one certificate per excluded A_1 (see thin_exclusions in claims_report.json); the checker decides whether they hold
+  - 5554 claimed (A_1, class) pairs of t=15 have no result file with a certificate file that excludes them (CLAIM WITHOUT ...; first: CLAIM WITHOUT CERTIFICATE FILE t=15 A0 L=2 mask=2 A_1=57 class 11: the result files that exclude it have no certificate file (or 0 leaves)). Such an A_1 is covered only if the checker finds its patterns empty without a certificate; the check below decides, the list is in cross_check of claims_report.json
+
+t=14: 10050791 certificates checked, 0 failed; 1040 claims checked, 0 uncovered
+  A_1 ranges of the root claims the checker accepted, per (t, case, L, mask):
+    14 A0 L=2 mask=0: 9..9, 12..55
+    14 A0 L=2 mask=1: 9..9, 14..55
+    14 A0 L=2 mask=2: 9..55
+    14 A0 L=2 mask=3: 9..55
+    14 A0 L=2 mask=4: 9..55
+    14 A0 L=2 mask=5: 9..55
+    14 A0 L=2 mask=6: 9..55
+    14 A0 L=2 mask=7: 9..55
+    14 A0 L=3 mask=0: 14..14, 20..83
+    14 A0 L=3 mask=1: 14..15, 22..83
+    14 A0 L=3 mask=2: 14..15, 17..83
+    14 A0 L=3 mask=3: 14..83
+    14 A0 L=3 mask=4: 14..83
+    14 A0 L=3 mask=5: 14..83
+    14 A0 L=3 mask=6: 14..83
+    14 A0 L=3 mask=7: 14..83
+    14 A0 L=4 mask=0: 21..21, 28..111
+    14 A0 L=4 mask=1: 21..22, 30..111
+    14 A0 L=4 mask=2: 21..111
+    14 A0 L=4 mask=3: 21..111
+    14 A0 L=4 mask=4: 21..111
+    14 A0 L=4 mask=5: 21..111
+    14 A0 L=4 mask=6: 21..111
+    14 A0 L=4 mask=7: 21..111
+    14 A0 L=5 mask=0: 28..29, 36..139
+    14 A0 L=5 mask=1: 28..30, 37..139
+    14 A0 L=5 mask=2: 28..139
+    14 A0 L=5 mask=3: 28..139
+    14 A0 L=5 mask=4: 28..139
+    14 A0 L=5 mask=5: 28..139
+    14 A0 L=5 mask=6: 28..139
+    14 A0 L=5 mask=7: 28..139
+    14 A0 L=6 mask=0: 37..38, 44..167
+    14 A0 L=6 mask=1: 37..167
+    14 A0 L=6 mask=2: 37..167
+    14 A0 L=6 mask=3: 37..167
+    14 A0 L=6 mask=4: 37..167
+    14 A0 L=6 mask=5: 37..167
+    14 A0 L=6 mask=6: 37..167
+    14 A0 L=6 mask=7: 37..167
+    14 A0 L=7 mask=0: 46..195
+    14 A0 L=7 mask=1: 46..195
+    14 A0 L=7 mask=2: 46..195
+    14 A0 L=7 mask=3: 46..195
+    14 A0 L=7 mask=4: 46..195
+    14 A0 L=7 mask=5: 46..195
+    14 A0 L=7 mask=6: 46..195
+    14 A0 L=7 mask=7: 46..195
+    14 A0 L=8 mask=0: 57..223
+    14 A0 L=8 mask=1: 57..223
+    14 A0 L=8 mask=2: 57..223
+    14 A0 L=8 mask=3: 57..223
+    14 A0 L=8 mask=4: 57..223
+    14 A0 L=8 mask=5: 57..223
+    14 A0 L=8 mask=6: 57..223
+    14 A0 L=8 mask=7: 57..223
+    14 A0 L=9 mask=0: 68..251
+    14 A0 L=9 mask=1: 68..251
+    14 A0 L=9 mask=2: 68..251
+    14 A0 L=9 mask=3: 68..251
+    14 A0 L=9 mask=4: 68..251
+    14 A0 L=9 mask=5: 68..251
+    14 A0 L=9 mask=6: 68..251
+    14 A0 L=9 mask=7: 68..251
+    14 A1 L=2 mask=0: 7..7, 12..55
+    14 A1 L=2 mask=1: 7..7, 14..55
+    14 A1 L=2 mask=2: 7..7, 12..55
+    14 A1 L=2 mask=3: 7..7, 13..55
+    14 A1 L=2 mask=4: 7..7, 9..55
+    14 A1 L=2 mask=5: 7..7, 11..55
+    14 A1 L=2 mask=6: 7..55
+    14 A1 L=2 mask=7: 7..7, 10..55
+    14 A1 L=3 mask=0: 11..11, 20..83
+    14 A1 L=3 mask=1: 11..12, 23..83
+    14 A1 L=3 mask=2: 11..11, 20..83
+    14 A1 L=3 mask=3: 11..12, 21..83
+    14 A1 L=3 mask=4: 11..12, 16..83
+    14 A1 L=3 mask=5: 11..12, 19..83
+    14 A1 L=3 mask=6: 11..83
+    14 A1 L=3 mask=7: 11..12, 17..83
+    14 A1 L=4 mask=0: 17..17, 28..111
+    14 A1 L=4 mask=1: 17..19, 30..111
+    14 A1 L=4 mask=2: 17..17, 27..111
+    14 A1 L=4 mask=3: 17..19, 29..111
+    14 A1 L=4 mask=4: 17..18, 24..111
+    14 A1 L=4 mask=5: 17..19, 27..111
+    14 A1 L=4 mask=6: 17..111
+    14 A1 L=4 mask=7: 17..111
+    14 A1 L=5 mask=0: 23..25, 36..139
+    14 A1 L=5 mask=1: 23..28, 36..139
+    14 A1 L=5 mask=2: 23..25, 34..139
+    14 A1 L=5 mask=3: 23..29, 35..139
+    14 A1 L=5 mask=4: 23..26, 30..139
+    14 A1 L=5 mask=5: 23..29, 33..139
+    14 A1 L=5 mask=6: 23..139
+    14 A1 L=5 mask=7: 23..139
+    14 A1 L=6 mask=0: 31..35, 40..167
+    14 A1 L=6 mask=1: 31..167
+    14 A1 L=6 mask=2: 31..36, 40..167
+    14 A1 L=6 mask=3: 31..167
+    14 A1 L=6 mask=4: 31..167
+    14 A1 L=6 mask=5: 31..167
+    14 A1 L=6 mask=6: 31..167
+    14 A1 L=6 mask=7: 31..167
+    14 A1 L=7 mask=0: 39..195
+    14 A1 L=7 mask=1: 39..195
+    14 A1 L=7 mask=2: 39..195
+    14 A1 L=7 mask=3: 39..195
+    14 A1 L=7 mask=4: 39..195
+    14 A1 L=7 mask=5: 39..195
+    14 A1 L=7 mask=6: 39..195
+    14 A1 L=7 mask=7: 39..195
+    14 A1 L=8 mask=0: 49..223
+    14 A1 L=8 mask=1: 49..223
+    14 A1 L=8 mask=2: 49..223
+    14 A1 L=8 mask=3: 49..223
+    14 A1 L=8 mask=4: 49..223
+    14 A1 L=8 mask=5: 49..223
+    14 A1 L=8 mask=6: 49..223
+    14 A1 L=8 mask=7: 49..223
+    14 A1 L=9 mask=0: 59..251
+    14 A1 L=9 mask=1: 59..251
+    14 A1 L=9 mask=2: 59..251
+    14 A1 L=9 mask=3: 59..251
+    14 A1 L=9 mask=4: 59..251
+    14 A1 L=9 mask=5: 59..251
+    14 A1 L=9 mask=6: 59..251
+    14 A1 L=9 mask=7: 59..251
+    14 B0 L=2 mask=0: 7..7, 10..55
+    14 B0 L=2 mask=1: 7..55
+    14 B0 L=2 mask=2: 7..7, 10..55
+    14 B0 L=2 mask=3: 7..55
+    14 B0 L=2 mask=4: 7..55
+    14 B0 L=2 mask=5: 7..55
+    14 B0 L=2 mask=6: 7..55
+    14 B0 L=2 mask=7: 7..55
+    14 B0 L=3 mask=0: 11..11, 17..83
+    14 B0 L=3 mask=1: 11..83
+    14 B0 L=3 mask=2: 11..11, 17..83
+    14 B0 L=3 mask=3: 11..83
+    14 B0 L=3 mask=4: 11..83
+    14 B0 L=3 mask=5: 11..83
+    14 B0 L=3 mask=6: 11..83
+    14 B0 L=3 mask=7: 11..83
+    14 B0 L=4 mask=0: 17..17, 24..111
+    14 B0 L=4 mask=1: 17..111
+    14 B0 L=4 mask=2: 17..17, 25..111
+    14 B0 L=4 mask=3: 17..111
+    14 B0 L=4 mask=4: 17..111
+    14 B0 L=4 mask=5: 17..111
+    14 B0 L=4 mask=6: 17..111
+    14 B0 L=4 mask=7: 17..111
+    14 B0 L=5 mask=0: 23..24, 32..139
+    14 B0 L=5 mask=1: 23..139
+    14 B0 L=5 mask=2: 23..25, 32..139
+    14 B0 L=5 mask=3: 23..139
+    14 B0 L=5 mask=4: 23..139
+    14 B0 L=5 mask=5: 23..139
+    14 B0 L=5 mask=6: 23..139
+    14 B0 L=5 mask=7: 23..139
+    14 B0 L=6 mask=0: 31..33, 38..167
+    14 B0 L=6 mask=1: 31..167
+    14 B0 L=6 mask=2: 31..167
+    14 B0 L=6 mask=3: 31..167
+    14 B0 L=6 mask=4: 31..167
+    14 B0 L=6 mask=5: 31..167
+    14 B0 L=6 mask=6: 31..167
+    14 B0 L=6 mask=7: 31..167
+    14 B0 L=7 mask=0: 39..195
+    14 B0 L=7 mask=1: 39..195
+    14 B0 L=7 mask=2: 39..195
+    14 B0 L=7 mask=3: 39..195
+    14 B0 L=7 mask=4: 39..195
+    14 B0 L=7 mask=5: 39..195
+    14 B0 L=7 mask=6: 39..195
+    14 B0 L=7 mask=7: 39..195
+    14 B0 L=8 mask=0: 49..223
+    14 B0 L=8 mask=1: 49..223
+    14 B0 L=8 mask=2: 49..223
+    14 B0 L=8 mask=3: 49..223
+    14 B0 L=8 mask=4: 49..223
+    14 B0 L=8 mask=5: 49..223
+    14 B0 L=8 mask=6: 49..223
+    14 B0 L=8 mask=7: 49..223
+    14 B0 L=9 mask=0: 59..251
+    14 B0 L=9 mask=1: 59..251
+    14 B0 L=9 mask=2: 59..251
+    14 B0 L=9 mask=3: 59..251
+    14 B0 L=9 mask=4: 59..251
+    14 B0 L=9 mask=5: 59..251
+    14 B0 L=9 mask=6: 59..251
+    14 B0 L=9 mask=7: 59..251
+    14 B1 L=2 mask=0: 5..5, 11..55
+    14 B1 L=2 mask=1: 5..5, 12..55
+    14 B1 L=2 mask=2: 5..5, 10..55
+    14 B1 L=2 mask=3: 5..6, 9..55
+    14 B1 L=2 mask=4: 5..5, 9..55
+    14 B1 L=2 mask=5: 5..5, 10..55
+    14 B1 L=2 mask=6: 5..55
+    14 B1 L=2 mask=7: 5..55
+    14 B1 L=3 mask=0: 8..9, 18..83
+    14 B1 L=3 mask=1: 8..10, 18..83
+    14 B1 L=3 mask=2: 8..10, 15..83
+    14 B1 L=3 mask=3: 8..83
+    14 B1 L=3 mask=4: 8..9, 16..83
+    14 B1 L=3 mask=5: 8..10, 16..83
+    14 B1 L=3 mask=6: 8..10, 13..83
+    14 B1 L=3 mask=7: 8..83
+    14 B1 L=4 mask=0: 13..14, 24..111
+    14 B1 L=4 mask=1: 13..16, 21..111
+    14 B1 L=4 mask=2: 13..16, 20..111
+    14 B1 L=4 mask=3: 13..111
+    14 B1 L=4 mask=4: 13..14, 22..111
+    14 B1 L=4 mask=5: 13..17, 21..111
+    14 B1 L=4 mask=6: 13..16, 18..111
+    14 B1 L=4 mask=7: 13..111
+    14 B1 L=5 mask=0: 18..21, 29..139
+    14 B1 L=5 mask=1: 18..139
+    14 B1 L=5 mask=2: 18..139
+    14 B1 L=5 mask=3: 18..139
+    14 B1 L=5 mask=4: 18..21, 28..139
+    14 B1 L=5 mask=5: 18..139
+    14 B1 L=5 mask=6: 18..139
+    14 B1 L=5 mask=7: 18..139
+    14 B1 L=6 mask=0: 25..30, 33..167
+    14 B1 L=6 mask=1: 25..167
+    14 B1 L=6 mask=2: 25..167
+    14 B1 L=6 mask=3: 25..167
+    14 B1 L=6 mask=4: 25..167
+    14 B1 L=6 mask=5: 25..167
+    14 B1 L=6 mask=6: 25..167
+    14 B1 L=6 mask=7: 25..167
+    14 B1 L=7 mask=0: 32..195
+    14 B1 L=7 mask=1: 32..195
+    14 B1 L=7 mask=2: 32..195
+    14 B1 L=7 mask=3: 32..195
+    14 B1 L=7 mask=4: 32..195
+    14 B1 L=7 mask=5: 32..195
+    14 B1 L=7 mask=6: 32..195
+    14 B1 L=7 mask=7: 32..195
+    14 B1 L=8 mask=0: 41..223
+    14 B1 L=8 mask=1: 41..223
+    14 B1 L=8 mask=2: 41..223
+    14 B1 L=8 mask=3: 41..223
+    14 B1 L=8 mask=4: 41..223
+    14 B1 L=8 mask=5: 41..223
+    14 B1 L=8 mask=6: 41..223
+    14 B1 L=8 mask=7: 41..223
+    14 B1 L=9 mask=0: 50..251
+    14 B1 L=9 mask=1: 50..251
+    14 B1 L=9 mask=2: 50..251
+    14 B1 L=9 mask=3: 50..251
+    14 B1 L=9 mask=4: 50..251
+    14 B1 L=9 mask=5: 50..251
+    14 B1 L=9 mask=6: 50..251
+    14 B1 L=9 mask=7: 50..251
+  level-2 (cell, mask, A_1) with accepted claims: 355; with open A_2: 355
+
+t=15: 2119233 certificates checked, 0 failed; 256 claims checked, 0 uncovered
+  A_1 ranges of the root claims the checker accepted, per (t, case, L, mask):
+    15 A0 L=2 mask=0: 9..9, 12..59
+    15 A0 L=2 mask=1: 9..9, 14..59
+    15 A0 L=2 mask=2: 9..59
+    15 A0 L=2 mask=3: 9..9, 13..59
+    15 A0 L=2 mask=4: 9..59
+    15 A0 L=2 mask=5: 9..59
+    15 A0 L=2 mask=6: 9..59
+    15 A0 L=2 mask=7: 9..59
+    15 A0 L=3 mask=0: 14..14, 21..89
+    15 A0 L=3 mask=1: 14..14, 23..89
+    15 A0 L=3 mask=2: 14..15, 19..89
+    15 A0 L=3 mask=3: 14..15, 21..89
+    15 A0 L=3 mask=4: 14..89
+    15 A0 L=3 mask=5: 14..89
+    15 A0 L=3 mask=6: 14..89
+    15 A0 L=3 mask=7: 14..89
+    15 A0 L=4 mask=0: 21..21, 30..119
+    15 A0 L=4 mask=1: 21..21, 32..119
+    15 A0 L=4 mask=2: 21..21, 27..119
+    15 A0 L=4 mask=3: 21..22, 27..119
+    15 A0 L=4 mask=4: 21..119
+    15 A0 L=4 mask=5: 21..119
+    15 A0 L=4 mask=6: 21..119
+    15 A0 L=4 mask=7: 21..119
+    15 A0 L=5 mask=0: 28..28, 39..149
+    15 A0 L=5 mask=1: 28..29, 39..149
+    15 A0 L=5 mask=2: 28..29, 35..149
+    15 A0 L=5 mask=3: 28..149
+    15 A0 L=5 mask=4: 28..149
+    15 A0 L=5 mask=5: 28..149
+    15 A0 L=5 mask=6: 28..149
+    15 A0 L=5 mask=7: 28..149
+    15 A0 L=6 mask=0: 37..37, 47..179
+    15 A0 L=6 mask=1: 37..41, 44..179
+    15 A0 L=6 mask=2: 37..179
+    15 A0 L=6 mask=3: 37..179
+    15 A0 L=6 mask=4: 37..179
+    15 A0 L=6 mask=5: 37..179
+    15 A0 L=6 mask=6: 37..179
+    15 A0 L=6 mask=7: 37..179
+    15 A1 L=2 mask=0: 7..7, 13..59
+    15 A1 L=2 mask=1: 7..7, 15..59
+    15 A1 L=2 mask=2: 7..7, 12..59
+    15 A1 L=2 mask=3: 7..7, 14..59
+    15 A1 L=2 mask=4: 7..7, 10..59
+    15 A1 L=2 mask=5: 7..7, 12..59
+    15 A1 L=2 mask=6: 7..59
+    15 A1 L=2 mask=7: 7..7, 11..59
+    15 A1 L=3 mask=0: 11..11, 22..89
+    15 A1 L=3 mask=1: 11..12, 23..89
+    15 A1 L=3 mask=2: 11..11, 21..89
+    15 A1 L=3 mask=3: 11..12, 23..89
+    15 A1 L=3 mask=4: 11..12, 18..89
+    15 A1 L=3 mask=5: 11..12, 20..89
+    15 A1 L=3 mask=6: 11..12, 16..89
+    15 A1 L=3 mask=7: 11..12, 19..89
+    15 A1 L=4 mask=0: 17..17, 30..119
+    15 A1 L=4 mask=1: 17..18, 32..119
+    15 A1 L=4 mask=2: 17..17, 29..119
+    15 A1 L=4 mask=3: 17..18, 31..119
+    15 A1 L=4 mask=4: 17..17, 25..119
+    15 A1 L=4 mask=5: 17..18, 29..119
+    15 A1 L=4 mask=6: 17..18, 22..119
+    15 A1 L=4 mask=7: 17..18, 27..119
+    15 A1 L=5 mask=0: 23..24, 38..149
+    15 A1 L=5 mask=1: 23..26, 38..149
+    15 A1 L=5 mask=2: 23..24, 37..149
+    15 A1 L=5 mask=3: 23..27, 37..149
+    15 A1 L=5 mask=4: 23..25, 32..149
+    15 A1 L=5 mask=5: 23..26, 36..149
+    15 A1 L=5 mask=6: 23..149
+    15 A1 L=5 mask=7: 23..27, 32..149
+    15 A1 L=6 mask=0: 31..33, 46..179
+    15 A1 L=6 mask=1: 31..37, 44..179
+    15 A1 L=6 mask=2: 31..34, 44..179
+    15 A1 L=6 mask=3: 31..38, 42..179
+    15 A1 L=6 mask=4: 31..36, 38..179
+    15 A1 L=6 mask=5: 31..39, 42..179
+    15 A1 L=6 mask=6: 31..179
+    15 A1 L=6 mask=7: 31..179
+    15 A1 L=7 mask=0: 46..46
+    15 B0 L=2 mask=0: 10..59
+    15 B0 L=2 mask=1: 7..7, 11..59
+    15 B0 L=2 mask=2: 7..7, 11..59
+    15 B0 L=2 mask=3: 7..8, 11..59
+    15 B0 L=2 mask=4: 7..59
+    15 B0 L=2 mask=5: 7..59
+    15 B0 L=2 mask=6: 7..59
+    15 B0 L=2 mask=7: 7..59
+    15 B0 L=3 mask=0: 11..11, 18..89
+    15 B0 L=3 mask=1: 11..12, 17..89
+    15 B0 L=3 mask=2: 11..11, 18..89
+    15 B0 L=3 mask=3: 11..12, 18..89
+    15 B0 L=3 mask=4: 11..89
+    15 B0 L=3 mask=5: 11..89
+    15 B0 L=3 mask=6: 11..89
+    15 B0 L=3 mask=7: 11..89
+    15 B0 L=4 mask=0: 17..17, 25..119
+    15 B0 L=4 mask=1: 17..19, 24..119
+    15 B0 L=4 mask=2: 17..17, 26..119
+    15 B0 L=4 mask=3: 17..19, 24..119
+    15 B0 L=4 mask=4: 17..119
+    15 B0 L=4 mask=5: 17..119
+    15 B0 L=4 mask=6: 17..119
+    15 B0 L=4 mask=7: 17..119
+    15 B0 L=5 mask=0: 23..24, 33..149
+    15 B0 L=5 mask=1: 23..149
+    15 B0 L=5 mask=2: 23..24, 33..149
+    15 B0 L=5 mask=3: 23..149
+    15 B0 L=5 mask=4: 23..149
+    15 B0 L=5 mask=5: 23..149
+    15 B0 L=5 mask=6: 23..149
+    15 B0 L=5 mask=7: 23..149
+    15 B0 L=6 mask=0: 31..32, 40..179
+    15 B0 L=6 mask=1: 31..179
+    15 B0 L=6 mask=2: 31..32, 40..179
+    15 B0 L=6 mask=3: 31..179
+    15 B0 L=6 mask=4: 31..179
+    15 B0 L=6 mask=5: 31..179
+    15 B0 L=6 mask=6: 31..179
+    15 B0 L=6 mask=7: 31..179
+    15 B1 L=2 mask=0: 5..5, 12..59
+    15 B1 L=2 mask=1: 5..5, 12..59
+    15 B1 L=2 mask=2: 5..5, 11..59
+    15 B1 L=2 mask=3: 5..6, 11..59
+    15 B1 L=2 mask=4: 5..5, 10..59
+    15 B1 L=2 mask=5: 5..5, 11..59
+    15 B1 L=2 mask=6: 5..5, 9..59
+    15 B1 L=2 mask=7: 5..6, 9..59
+    15 B1 L=3 mask=0: 8..8, 19..89
+    15 B1 L=3 mask=1: 8..10, 19..89
+    15 B1 L=3 mask=2: 8..9, 17..89
+    15 B1 L=3 mask=3: 8..11, 16..89
+    15 B1 L=3 mask=4: 8..9, 17..89
+    15 B1 L=3 mask=5: 8..10, 18..89
+    15 B1 L=3 mask=6: 8..9, 14..89
+    15 B1 L=3 mask=7: 8..12, 15..89
+    15 B1 L=4 mask=0: 13..13, 26..119
+    15 B1 L=4 mask=1: 13..16, 25..119
+    15 B1 L=4 mask=2: 13..15, 23..119
+    15 B1 L=4 mask=3: 13..119
+    15 B1 L=4 mask=4: 13..14, 23..119
+    15 B1 L=4 mask=5: 13..16, 24..119
+    15 B1 L=4 mask=6: 13..15, 20..119
+    15 B1 L=4 mask=7: 13..119
+    15 B1 L=5 mask=0: 18..20, 33..149
+    15 B1 L=5 mask=1: 18..24, 29..149
+    15 B1 L=5 mask=2: 18..149
+    15 B1 L=5 mask=3: 18..149
+    15 B1 L=5 mask=4: 18..20, 30..149
+    15 B1 L=5 mask=5: 18..24, 29..149
+    15 B1 L=5 mask=6: 18..149
+    15 B1 L=5 mask=7: 18..149
+    15 B1 L=6 mask=0: 25..28, 37..179
+    15 B1 L=6 mask=1: 25..179
+    15 B1 L=6 mask=2: 25..179
+    15 B1 L=6 mask=3: 25..179
+    15 B1 L=6 mask=4: 25..28, 36..179
+    15 B1 L=6 mask=5: 25..179
+    15 B1 L=6 mask=6: 25..179
+    15 B1 L=6 mask=7: 25..179
+
+t=14 cells left alive (collect.py table; A_1 alive before -> after):
+  L=9 B1: 202 -> 0, surviving A_1 -
+  L=9 B0: 193 -> 0, surviving A_1 -
+  L=9 A1: 193 -> 0, surviving A_1 -
+  L=9 A0: 184 -> 0, surviving A_1 -
+  L=8 B1: 183 -> 0, surviving A_1 -
+  L=8 B0: 175 -> 0, surviving A_1 -
+  L=8 A1: 175 -> 0, surviving A_1 -
+  L=8 A0: 167 -> 0, surviving A_1 -
+  L=7 B1: 164 -> 0, surviving A_1 -
+  L=7 B0: 157 -> 0, surviving A_1 -
+  L=7 A1: 157 -> 0, surviving A_1 -
+  L=7 A0: 150 -> 0, surviving A_1 -
+  L=6 B1: 143 -> 2, surviving A_1 31..32
+  L=6 B0: 137 -> 4, surviving A_1 34..37
+  L=6 A1: 137 -> 4, surviving A_1 36..39
+  L=6 A0: 131 -> 5, surviving A_1 39..43
+  L=5 B1: 122 -> 7, surviving A_1 22..28
+  L=5 B0: 117 -> 7, surviving A_1 25..31
+  L=5 A1: 117 -> 10, surviving A_1 26..35
+  L=5 A0: 112 -> 7, surviving A_1 30..36
+  L=4 B1: 99 -> 9, surviving A_1 15..23
+  L=4 B0: 95 -> 7, surviving A_1 18..24
+  L=4 A1: 95 -> 12, surviving A_1 18..29
+  L=4 A0: 91 -> 8, surviving A_1 22..29
+  L=3 B1: 76 -> 8, surviving A_1 10..17
+  L=3 B0: 73 -> 5, surviving A_1 12..16
+  L=3 A1: 73 -> 11, surviving A_1 12..22
+  L=3 A0: 70 -> 7, surviving A_1 15..21
+  L=2 B1: 51 -> 6, surviving A_1 6..11
+  L=2 B0: 49 -> 2, surviving A_1 8..9
+  L=2 A1: 49 -> 6, surviving A_1 8..13
+  L=2 A0: 47 -> 4, surviving A_1 10..13
+
+WATCH t=14 A0 L=7 A_1=46: stage 1a excluded it with 1 certificate per class in 0.0 s (root search, c5,c7); a closer look is asked for
+  {"cls": [0, 1], "err": null, "excluded": true, "file": "fb_t14_A0_L7_m0_c01_46.res.json", "groups": null, "hi": null, "kind": "fb", "leaves": null, "lo": null, "mask": 0, "sec": 0.1}
+  {"cls": [0, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m0_c00_46_46.res.json", "groups": ["c5", "c7"], "hi": 46, "kind": "root", "leaves": 1, "lo": 46, "mask": 0, "sec": 0.0}
+  {"cls": [0, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m0_c00_46_47.res.json", "groups": ["c5", "c7"], "hi": 47, "kind": "root", "leaves": 1754, "lo": 46, "mask": 0, "sec": 91.9}
+  {"cls": [0, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m0_c01_46_46.res.json", "groups": ["c5", "c7"], "hi": 46, "kind": "root", "leaves": 1, "lo": 46, "mask": 0, "sec": 0.0}
+  {"cls": [0, 1], "err": null, "excluded": false, "file": "root_t14_A0_L7_m0_c01_46_47.res.json", "groups": ["c5", "c7"], "hi": 47, "kind": "root", "leaves": 845, "lo": 46, "mask": 0, "sec": 112.3}
+  {"cls": [1, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m0_c10_46_46.res.json", "groups": ["c5", "c7"], "hi": 46, "kind": "root", "leaves": 1, "lo": 46, "mask": 0, "sec": 0.0}
+  {"cls": [1, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m0_c10_46_47.res.json", "groups": ["c5", "c7"], "hi": 47, "kind": "root", "leaves": 603, "lo": 46, "mask": 0, "sec": 31.1}
+  {"cls": [1, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m0_c11_46_46.res.json", "groups": ["c5", "c7"], "hi": 46, "kind": "root", "leaves": 1, "lo": 46, "mask": 0, "sec": 0.0}
+  {"cls": [1, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m0_c11_46_47.res.json", "groups": ["c5", "c7"], "hi": 47, "kind": "root", "leaves": 204, "lo": 46, "mask": 0, "sec": 14.6}
+  {"cls": [0, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m1_c00_46_51.res.json", "groups": ["c5", "c7"], "hi": 51, "kind": "root", "leaves": 11, "lo": 46, "mask": 1, "sec": 0.2}
+  {"cls": [0, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m1_c01_46_51.res.json", "groups": ["c5", "c7"], "hi": 51, "kind": "root", "leaves": 11, "lo": 46, "mask": 1, "sec": 0.2}
+  {"cls": [1, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m1_c10_46_51.res.json", "groups": ["c5", "c7"], "hi": 51, "kind": "root", "leaves": 11, "lo": 46, "mask": 1, "sec": 0.2}
+  {"cls": [1, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m1_c11_46_51.res.json", "groups": ["c5", "c7"], "hi": 51, "kind": "root", "leaves": 11, "lo": 46, "mask": 1, "sec": 0.2}
+  {"cls": [0, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m2_c00_46_50.res.json", "groups": ["c5", "c7"], "hi": 50, "kind": "root", "leaves": 19, "lo": 46, "mask": 2, "sec": 0.4}
+  {"cls": [0, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m2_c01_46_50.res.json", "groups": ["c5", "c7"], "hi": 50, "kind": "root", "leaves": 19, "lo": 46, "mask": 2, "sec": 0.4}
+  {"cls": [1, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m2_c10_46_50.res.json", "groups": ["c5", "c7"], "hi": 50, "kind": "root", "leaves": 19, "lo": 46, "mask": 2, "sec": 0.4}
+  {"cls": [1, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m2_c11_46_50.res.json", "groups": ["c5", "c7"], "hi": 50, "kind": "root", "leaves": 19, "lo": 46, "mask": 2, "sec": 0.4}
+  {"cls": [0, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m3_c00_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 79, "lo": 46, "mask": 3, "sec": 1.9}
+  {"cls": [0, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m3_c01_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 79, "lo": 46, "mask": 3, "sec": 2.0}
+  {"cls": [1, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m3_c10_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 79, "lo": 46, "mask": 3, "sec": 1.9}
+  {"cls": [1, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m3_c11_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 79, "lo": 46, "mask": 3, "sec": 1.9}
+  {"cls": [0, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m4_c00_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 7, "lo": 46, "mask": 4, "sec": 0.2}
+  {"cls": [0, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m4_c01_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 7, "lo": 46, "mask": 4, "sec": 0.3}
+  {"cls": [1, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m4_c10_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 33, "lo": 46, "mask": 4, "sec": 7.5}
+  {"cls": [1, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m4_c11_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 33, "lo": 46, "mask": 4, "sec": 7.3}
+  {"cls": [0, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m5_c00_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 76, "lo": 46, "mask": 5, "sec": 32.0}
+  {"cls": [0, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m5_c01_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 76, "lo": 46, "mask": 5, "sec": 31.9}
+  {"cls": [1, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m5_c10_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 76, "lo": 46, "mask": 5, "sec": 34.8}
+  {"cls": [1, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m5_c11_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 76, "lo": 46, "mask": 5, "sec": 35.5}
+  {"cls": [0, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m6_c00_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 30, "lo": 46, "mask": 6, "sec": 1.0}
+  {"cls": [0, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m6_c01_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 30, "lo": 46, "mask": 6, "sec": 1.0}
+  {"cls": [1, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m6_c10_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 30, "lo": 46, "mask": 6, "sec": 1.0}
+  {"cls": [1, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m6_c11_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 30, "lo": 46, "mask": 6, "sec": 1.0}
+  {"cls": [0, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m7_c00_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 161, "lo": 46, "mask": 7, "sec": 4.9}
+  {"cls": [0, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m7_c01_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 161, "lo": 46, "mask": 7, "sec": 5.1}
+  {"cls": [1, 0], "err": null, "excluded": true, "file": "root_t14_A0_L7_m7_c10_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 161, "lo": 46, "mask": 7, "sec": 5.1}
+  {"cls": [1, 1], "err": null, "excluded": true, "file": "root_t14_A0_L7_m7_c11_46_195.res.json", "groups": ["c5", "c7"], "hi": 195, "kind": "root", "leaves": 161, "lo": 46, "mask": 7, "sec": 4.9}
+
+t=14 thin exclusions (at most one certificate per excluded A_1): 632, first 30:
+  root_t14_A0_L2_m0_c00_13_55.res.json: A_1 13..55, 15 leaves, 0.3 s
+  root_t14_A0_L2_m0_c01_13_55.res.json: A_1 13..55, 15 leaves, 0.3 s
+  root_t14_A0_L2_m0_c10_13_55.res.json: A_1 13..55, 15 leaves, 0.3 s
+  root_t14_A0_L2_m0_c11_13_55.res.json: A_1 13..55, 15 leaves, 0.3 s
+  root_t14_A0_L2_m1_c00_14_55.res.json: A_1 14..55, 14 leaves, 0.3 s
+  root_t14_A0_L2_m1_c01_14_55.res.json: A_1 14..55, 14 leaves, 0.3 s
+  root_t14_A0_L2_m1_c10_14_55.res.json: A_1 14..55, 14 leaves, 0.3 s
+  root_t14_A0_L2_m1_c11_14_55.res.json: A_1 14..55, 14 leaves, 0.3 s
+  root_t14_A0_L2_m4_c10_9_55.res.json: A_1 9..55, 43 leaves, 6.1 s
+  root_t14_A0_L2_m4_c11_9_55.res.json: A_1 9..55, 43 leaves, 6.4 s
+  root_t14_A0_L2_m6_c00_9_55.res.json: A_1 9..55, 37 leaves, 0.9 s
+  root_t14_A0_L2_m6_c01_9_55.res.json: A_1 9..55, 37 leaves, 0.9 s
+  root_t14_A0_L3_m0_c00_22_83.res.json: A_1 22..83, 15 leaves, 0.3 s
+  root_t14_A0_L3_m0_c01_22_83.res.json: A_1 22..83, 15 leaves, 0.3 s
+  root_t14_A0_L3_m0_c10_22_83.res.json: A_1 22..83, 15 leaves, 0.3 s
+  root_t14_A0_L3_m0_c11_22_83.res.json: A_1 22..83, 15 leaves, 0.3 s
+  root_t14_A0_L3_m1_c00_24_83.res.json: A_1 24..83, 14 leaves, 0.3 s
+  root_t14_A0_L3_m1_c01_24_83.res.json: A_1 24..83, 14 leaves, 0.3 s
+  root_t14_A0_L3_m1_c10_24_83.res.json: A_1 24..83, 14 leaves, 0.3 s
+  root_t14_A0_L3_m1_c11_24_83.res.json: A_1 24..83, 14 leaves, 0.3 s
+  root_t14_A0_L3_m2_c00_20_83.res.json: A_1 20..83, 34 leaves, 14.1 s
+  root_t14_A0_L3_m2_c10_20_83.res.json: A_1 20..83, 44 leaves, 14.0 s
+  root_t14_A0_L3_m2_c11_20_83.res.json: A_1 20..83, 44 leaves, 15.8 s
+  root_t14_A0_L3_m4_c00_14_83.res.json: A_1 14..83, 43 leaves, 3.8 s
+  root_t14_A0_L3_m4_c10_14_83.res.json: A_1 14..83, 43 leaves, 4.2 s
+  root_t14_A0_L3_m4_c11_14_83.res.json: A_1 14..83, 43 leaves, 4.1 s
+  root_t14_A0_L4_m0_c00_31_111.res.json: A_1 31..111, 15 leaves, 0.3 s
+  root_t14_A0_L4_m1_c00_33_111.res.json: A_1 33..111, 14 leaves, 0.3 s
+  root_t14_A0_L4_m1_c01_33_111.res.json: A_1 33..111, 14 leaves, 0.3 s
+  root_t14_A0_L4_m1_c10_33_111.res.json: A_1 33..111, 14 leaves, 0.3 s
+
+t=15 cells left alive (collect.py table; A_1 alive before -> after):
+  L=7 B0: 2 -> 2, surviving A_1 44..45
+  L=7 A1: 1 -> 0, surviving A_1 -
+  L=7 A0: 7 -> 7, surviving A_1 49..55
+  L=6 B1: 155 -> 8, surviving A_1 29..36
+  L=6 B0: 149 -> 7, surviving A_1 33..39
+  L=6 A1: 149 -> 12, surviving A_1 34..45
+  L=6 A0: 143 -> 9, surviving A_1 38..46
+  L=5 B1: 132 -> 12, surviving A_1 21..32
+  L=5 B0: 127 -> 8, surviving A_1 25..32
+  L=5 A1: 127 -> 13, surviving A_1 25..37
+  L=5 A0: 122 -> 10, surviving A_1 29..38
+  L=4 B1: 107 -> 12, surviving A_1 14..25
+  L=4 B0: 103 -> 8, surviving A_1 18..25
+  L=4 A1: 103 -> 14, surviving A_1 18..31
+  L=4 A0: 99 -> 10, surviving A_1 22..31
+  L=3 B1: 82 -> 10, surviving A_1 9..18
+  L=3 B0: 79 -> 6, surviving A_1 12..17
+  L=3 A1: 79 -> 11, surviving A_1 12..22
+  L=3 A0: 76 -> 8, surviving A_1 15..22
+  L=2 B1: 55 -> 6, surviving A_1 6..11
+  L=2 B0: 53 -> 4, surviving A_1 7..10
+  L=2 A1: 53 -> 7, surviving A_1 8..14
+  L=2 A0: 51 -> 4, surviving A_1 10..13
+
+t=15 thin exclusions (at most one certificate per excluded A_1): 4004, first 30:
+  root_t15_A0_L2_m0_c00_17_24.res.json: A_1 17..24, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c00_25_32.res.json: A_1 25..32, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c00_33_40.res.json: A_1 33..40, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c00_41_48.res.json: A_1 41..48, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c00_49_56.res.json: A_1 49..56, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c00_57_59.res.json: A_1 57..59, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c01_17_24.res.json: A_1 17..24, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c01_25_32.res.json: A_1 25..32, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c01_33_40.res.json: A_1 33..40, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c01_41_48.res.json: A_1 41..48, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c01_49_56.res.json: A_1 49..56, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c01_57_59.res.json: A_1 57..59, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c10_17_24.res.json: A_1 17..24, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c10_25_32.res.json: A_1 25..32, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c10_33_40.res.json: A_1 33..40, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c10_41_48.res.json: A_1 41..48, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c10_49_56.res.json: A_1 49..56, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c10_57_59.res.json: A_1 57..59, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c11_17_24.res.json: A_1 17..24, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c11_25_32.res.json: A_1 25..32, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c11_33_40.res.json: A_1 33..40, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c11_41_48.res.json: A_1 41..48, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c11_49_56.res.json: A_1 49..56, 1 leaves, 0.0 s
+  root_t15_A0_L2_m0_c11_57_59.res.json: A_1 57..59, 1 leaves, 0.0 s
+  root_t15_A0_L2_m1_c00_49_56.res.json: A_1 49..56, 5 leaves, 0.0 s
+  root_t15_A0_L2_m1_c00_57_59.res.json: A_1 57..59, 1 leaves, 0.0 s
+  root_t15_A0_L2_m1_c01_49_56.res.json: A_1 49..56, 5 leaves, 0.0 s
+  root_t15_A0_L2_m1_c01_57_59.res.json: A_1 57..59, 1 leaves, 0.0 s
+  root_t15_A0_L2_m1_c10_49_56.res.json: A_1 49..56, 5 leaves, 0.0 s
+  root_t15_A0_L2_m1_c10_57_59.res.json: A_1 57..59, 1 leaves, 0.0 s
