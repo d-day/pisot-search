@@ -18,7 +18,7 @@ TIERS = ('analysis', 'fleet', 'cluster', 'rust', 'enum')
 OUTPUTS = ('full', 'docs_only', 'pages') + TIERS
 
 # CI plumbing: a change here can break every tier.
-PLUMBING_PREFIXES = ('.github/workflows/',)
+PLUMBING_PREFIXES = ('.github/workflows/', '.github/actions/')
 PLUMBING_FILES = ('Makefile', 'checks/run_parallel.py', 'checks/classify_paths.py')
 
 
