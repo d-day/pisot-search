@@ -32,7 +32,7 @@ ENUM_Q_VERSION = 1
 # Research switches in enum_q.c: unproven cuts, for test runs only. worker.py
 # refuses proof work while one is on, and ckpt_sync never resumes a checkpoint
 # made with other settings.
-RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR',)
+RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR', 'ENUM_Q_TP_FAST')
 
 
 def research_settings(env=None):

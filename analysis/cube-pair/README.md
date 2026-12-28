@@ -57,11 +57,27 @@ Output sets identical in all 8 windows (0 lost, 0 extra; one window has 76 outpu
 Cost per node is unchanged (~8–14 µs), so the saving is purely from the smaller tree, and
 it grows with L.
 
+**5. `enum_q`'s own decisions replay exactly.** The checks in item 1 test ASTRA's sampler, not the C code.
+`replay_c.py` reads every `cp_cut` call from `enum_q` and decides it again with ASTRA's exact rational bound.
+The details are in [docs/reviews/T1_tp_fast_and_cube_pair_replay.md](../../docs/reviews/T1_tp_fast_and_cube_pair_replay.md).
+
+- **Trace:** `ENUM_Q_CUBE_PAIR_TRACE=<file>`, read only while `ENUM_Q_CUBE_PAIR` is on, writes one line per call to that file. Output and counters stay the same.
+- **Result:** 374,730 calls on four small `t = 13` windows (`L = 4…7`), 228,664 prunes, 0 wrong prunes.
+- **Margin:** the kill closest to the boundary has exact value `-6.5e-5`; floating and exact values agree to `1.7e-7` after the code's `F` pad.
+- **Control:** a build that cuts at `value < 5` gets 6,544 flagged wrong prunes.
+
+```bash
+ENUM_Q_MODE=B1 ENUM_Q_TRACE=2 ENUM_Q_CUBE_PAIR=2 ENUM_Q_CUBE_PAIR_TRACE=/tmp/cp.txt \
+  ./enum_q 13 7 43 2 140 140 1204 1204 5840 5842 > /dev/null
+python3 replay_c.py /tmp/cp.txt
+```
+
 ## Caveats — why this is not switched on
 
 1. **Not certified.** The cut is floating point with a fixed −1e-5 margin (ASTRA says so
    too). The search is a completeness proof; an unsound cut would silently drop a
-   polynomial. Identical outputs on these windows are evidence, not proof.
+   polynomial. Identical outputs on these windows and the exact replay (item 5) are
+   evidence, not proof.
 2. **Narrow coverage.** Only t = 13, d = 1, B1, small windows near current resume
    cursors — no whole subtask or task, nothing at t = 14–17.
 3. **Checkpoint mixing.** Enabling it changes the tree; a task should run entirely with
