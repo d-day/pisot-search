@@ -291,6 +291,8 @@ class Queue(unittest.TestCase):
         blob = os.urandom(3 << 20)
         self.assertTrue(self.a.put_blob('ckpt/x.tar.gz', blob))
         self.assertEqual(self.b.get_blob('ckpt/x.tar.gz'), blob)
+        self.assertEqual(self.b.read_blob('ckpt/x.tar.gz'), blob)
+        self.assertIsNone(self.b.read_blob('ckpt/none.json'))
         self.assertTrue(self.a.put_blob_once('one.json', b'1'))
         self.assertFalse(self.b.put_blob_once('one.json', b'2'))
 
@@ -300,6 +302,8 @@ class Queue(unittest.TestCase):
         with self.assertRaises(S3Transient):
             self.a._put('q/x.json', b'1')
         self.assertFalse(self.a.put_blob_once('one.json', b'1'))
+        with self.assertRaises(S3Transient):
+            self.a.read_blob('one.json')
         self.assertFalse(self.b.try_claim('A_8_d0_L2'))
         self.a._renew_once()
         self.assertTrue(self.a.owns('A_8_d0_L3'))        # kept: nothing says it was taken

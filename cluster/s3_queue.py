@@ -19,7 +19,7 @@ ts is older than lease_ttl (owner preempted / crashed) may be stolen; the
 steal is conditional on the ETag observed, so two stealers cannot both win.
 """
 import uuid
-import argparse, atexit, functools, json, os, shutil, socket, subprocess, sys, threading, time
+import argparse, atexit, contextlib, functools, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 
 # The pinned library goes first on this program's own path. Not PYTHONPATH: the aws
 # command is a Python program too, and would load versions it does not support.
@@ -397,6 +397,36 @@ class S3WorkQueue:
                 os.remove(tmp)
             except OSError:
                 pass
+
+    @_timed
+    def read_blob(self, name):
+        """Bytes of <prefix>/<name>, or None only if S3 says there is no such object. Any other
+        failure raises S3Transient: get_blob answers None to that too."""
+        s3_key = self._blob_key(name)
+        if self.s3 is not None:
+            try:
+                return self.s3.get_object(Bucket=self.bucket, Key=s3_key)['Body'].read()
+            except Exception as e:
+                code = str(((getattr(e, 'response', None) or {}).get('Error') or {}).get('Code'))
+                if code in ('NoSuchKey', '404'):
+                    return None
+                raise S3Transient(f'get {s3_key}: {e!r}') from e
+        fd, tmp = tempfile.mkstemp(prefix='s3blob_read_')
+        os.close(fd)
+        try:
+            p = subprocess.run([self.aws, 's3api', 'get-object', '--bucket', self.bucket, '--key', s3_key, tmp],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
+            if p.returncode == 0:
+                with open(tmp, 'rb') as f:
+                    return f.read()
+            if '(NoSuchKey)' in (p.stderr or ''):
+                return None
+            raise S3Transient(f'get {s3_key}: {(p.stderr or "").strip()[:300]}')
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise S3Transient(f'get {s3_key}: {e!r}') from e
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
 
     # ---- heartbeat -------------------------------------------------------
     def _heartbeat(self):

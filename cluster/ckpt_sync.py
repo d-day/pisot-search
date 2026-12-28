@@ -28,6 +28,7 @@ Safety rules:
   * A solution or an unresolved direct test (docs/ASTRA_WALK_FAST.md) is never lost with a copy: the
     metadata lists such survivors, a push carries over the ones already listed there, and a pull adds them
     to the node's kept evidence (q_search.keep_evidence) even when it does not take the checkpoint.
+  * Metadata that cannot be read is not missing metadata: push and pull raise, and nothing is replaced.
 """
 import hashlib, io, json, os, shutil, socket, sys, tarfile, time
 
@@ -52,7 +53,7 @@ def progress(d):
 
 class CheckpointSync:
     def __init__(self, queue, qs, trace_k=2, host=None):
-        """queue: S3WorkQueue (put_blob/get_blob). qs: the q_search module
+        """queue: S3WorkQueue (put_blob/get_blob/read_blob). qs: the q_search module
         (path helpers, _archive_split, ENUM_Q_VERSION, _enum_q_mode)."""
         self.q = queue
         self.qs = qs
@@ -72,14 +73,15 @@ class CheckpointSync:
 
     # ---- reads ----------------------------------------------------------
     def remote_meta(self, key):
-        raw = self.q.get_blob(self._meta_name(key))
-        if not raw:
+        """The metadata of the remote copy, or None if there is none. Raises if it cannot be read or
+        is not such metadata: it may list a solution."""
+        raw = self.q.read_blob(self._meta_name(key))
+        if raw is None:
             return None
-        try:
-            m = json.loads(raw)
-        except ValueError:
-            return None
-        return m if isinstance(m, dict) else None
+        m = json.loads(raw)
+        if not isinstance(m, dict) or 'nodes_total' not in m:
+            raise ValueError(f'{self._meta_name(key)} is not checkpoint metadata')
+        return m
 
     def local_state(self, key):
         try:
@@ -196,7 +198,8 @@ class CheckpointSync:
 
     def push(self, key, snap=None):
         """Upload the local checkpoint. Returns 'pushed', 'nothing',
-        'remote_ahead' (a further copy is already there) or 'failed'."""
+        'remote_ahead' (a further copy is already there) or 'failed'.
+        Raises, with nothing written, if the metadata there cannot be read."""
         snap = snap or self.snapshot(key)
         if not snap:
             return 'nothing'
@@ -221,17 +224,23 @@ class CheckpointSync:
         return 'pushed'
 
     # ---- pull ------------------------------------------------------------
+    def import_evidence(self, key):
+        """Add the solutions and unresolved tests listed in the remote metadata to this node's kept
+        evidence. Returns that metadata, or None if there is none. Raises if either step fails: the
+        cell must then not be finished here."""
+        rm = self.remote_meta(key)
+        if rm and self._same_but_walk(self._compat_of(key, rm), self._expected_compat(key)):
+            self._keep(key, rm.get('kept'))
+        return rm
+
     def pull_if_further(self, key):
         """Replace the local checkpoint with the remote one iff the remote is
         compatible and strictly further along. Returns 'pulled', 'no_remote',
-        'kept_local', 'incompatible' or 'bad_blob'."""
-        rm = self.remote_meta(key)
+        'kept_local', 'incompatible' or 'bad_blob'. Raises like import_evidence."""
+        rm = self.import_evidence(key)
         if not rm:
             return 'no_remote'
-        theirs, ours = self._compat_of(key, rm), self._expected_compat(key)
-        if self._same_but_walk(theirs, ours):
-            self._keep(key, rm.get('kept'))
-        if theirs != ours:
+        if self._compat_of(key, rm) != self._expected_compat(key):
             return 'incompatible'
         local = self.local_state(key)
         if local is not None and progress(local) >= progress(rm):
