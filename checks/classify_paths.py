@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Turnstile classifier: which CI tiers a pull request's changed paths can break.
+
+Reads changed paths on standard input, one per line, and prints one `name=value` line per
+output of the `changes` job in `.github/workflows/tests.yml` (`full`, `docs_only`, `analysis`,
+`fleet`, `cluster`, `rust`, `enum`).  The workflow pipes `git diff --name-only --no-renames
+"$BASE...$HEAD"` into it, so a rename lists both the old and the new path.
+
+    python3 checks/classify_paths.py --event pull_request < paths.txt
+
+Any event other than a pull request runs every tier.  Standard library only.
+"""
+import argparse
+import sys
+
+TIERS = ('analysis', 'fleet', 'cluster', 'rust', 'enum')
+
+# CI plumbing: a change here can break every tier.
+PLUMBING_PREFIXES = ('.github/workflows/',)
+PLUMBING_FILES = ('Makefile', 'checks/run_parallel.py', 'checks/classify_paths.py')
+
+
+def is_plumbing(path):
+    name = path.rsplit('/', 1)[-1]
+    return (path.startswith(PLUMBING_PREFIXES) or path in PLUMBING_FILES
+            or (name.startswith('requirements') and name.endswith('.txt')))
+
+
+# Documentation-like files that a test reads.  A change to one of these is not docs-only:
+# the python tiers run.  `checks/test_classify_paths.py` scans the test sources and fails when
+# a test names a documentation file that is neither here nor in MENTIONED_ONLY.
+READ_BY_TESTS = frozenset((
+    '.gitignore',                               # analysis/test_certsearch_engine.py asks git to ignore a path
+    'AGENTS.md',                                # cluster/ops/test_wake.py
+    'docs/CONTROL_SUMMARY.md',                  # cluster/ops/test_wake.py
+    'docs/COST_ACCOUNTING.md',                  # analysis/test_dashboard_eta.py
+    'docs/CUTS_AND_EXCLUSIONS.md',              # analysis/test_exclusion_library.py
+    'docs/FABLE_REVIEW.md',                     # analysis/test_exclusion_library.py
+    'docs/FLEET.md',                            # checks/check_fleet.py, run by checks/test_fleet.py
+    'docs/JOBS.md',                             # cluster/ops/test_wake.py
+    'docs/NOTIFICATIONS.md',                    # cluster/node/test_notices.py
+    'docs/ORACLE.md',                           # cluster/orchestrator/test_keepalive.py
+    'docs/TEST_RUNS.md',                        # cluster/ops/test_wake.py
+    'analysis/root_coordinate_cuts/ops/README.md',   # checks/test_recipes_use_jobs.py
+    'analysis/root_coordinate_cuts/ops/jobs.md',     # checks/test_recipes_use_jobs.py, analysis/test_certsearch_engine.py
+    'rust/certsearch/README.md',                # checks/test_recipes_use_jobs.py
+    'rust/certcheck/README.md',                 # checks/test_recipes_use_jobs.py
+))
+
+# Documentation files that tests name only in a docstring, a comment or an expected message,
+# never open.  Each one was read by hand.
+MENTIONED_ONLY = frozenset((
+    'docs/ASTRA_WALK_FAST.md',        # docstrings in analysis/test_walk_*.py
+    'README.md',                      # cluster/node/test_update.py writes its own README.md in a temporary repository
+    'docs/BILLED_COST.md',            # cluster/test_cost.py expects its name in an error message
+    'docs/DASHBOARD_SPEED_PLAN.md',   # docstring in analysis/test_watch_speed.py
+    'docs/SHARED_WORK_LIST.md',       # docstring in cluster/test_work_list.py
+    'docs/SNAPSHOT_INSPECT.md',       # docstring in cluster/node/test_snapshot_mount.py
+    'docs/WORK_LIST_JOBS.md',         # docstring in cluster/node/test_jobs.py
+    'docs/reviews/A7_phi3_forced_q1.md',   # docstring in analysis/test_phi3_weight.py
+    'cluster/node/README.md',         # docstring in cluster/node/test_grace_commitment.py
+))
+
+NON_TEXT_DOCS = ('.svg', '.png', '.jpg', '.jpeg', '.gif', '.zip')
+
+
+def is_docs_only(path):
+    """True for a file no test reads: prose, pictures and archives under docs/, and `LICENSE`."""
+    if path in READ_BY_TESTS:
+        return False
+    if path == 'LICENSE':
+        return True
+    if path.endswith('.md'):
+        return True
+    if path.startswith('docs/'):
+        # A page, script or data file under docs/ (`.html`, `.js`, `.json`) is read by tests.
+        return path.endswith(NON_TEXT_DOCS)
+    return False
+
+
+def tiers_for(path):
+    """The tiers a non-docs path can break, as a set of names (`full` included)."""
+    t = set()
+    name = path.rsplit('/', 1)[-1]
+    if path in READ_BY_TESTS or path.startswith('docs/') or path.endswith('.md'):
+        # A page, script, data file or prose file that tests read: the python tiers, whatever tree it sits in.
+        return {'analysis', 'fleet', 'cluster'}
+    if is_plumbing(path):
+        t.add('full')
+    if path.startswith(('analysis/', 'checks/')):
+        t.add('analysis')
+    if path.startswith('checks/'):
+        t.add('cluster')                 # checks/test_*.py run in cluster-rest-2
+    if path.startswith('cluster/'):
+        t.update(('cluster', 'fleet', 'analysis'))   # about 30 analysis tests mention cluster
+    if path in ('analysis/test_test_runs.py', 'analysis/dashboard_page.js'):
+        t.add('fleet')                   # the fleet tier runs test_test_runs.py, which reads the page script
+    if path.startswith(('rust/', 'certificates/')) or path == 'checks/check_rust_certs.py':
+        t.add('rust')
+    if path.startswith('rust/'):
+        t.add('analysis')                # analysis/test_certsearch_suite.py imports rust/certsearch/suite.py
+    if path.startswith('muse-resume/') or name.endswith(('.c', '.h')):
+        t.update(('enum', 'analysis', 'fleet', 'cluster'))   # fleet tests run the real worker.py
+    if name.endswith('.py'):
+        t.add('analysis')                # a Python file outside the named trees still gets a tier
+    return t
+
+
+def classify(paths, event='pull_request'):
+    """Return the workflow outputs, as a dict of name -> bool."""
+    out = dict.fromkeys(('full', 'docs_only') + TIERS, False)
+    if event != 'pull_request':
+        out['full'] = True               # push to main, nightly, manual: everything runs
+    else:
+        out['docs_only'] = True
+        for p in (p.strip() for p in paths):
+            if not p:
+                continue
+            if is_docs_only(p):
+                continue
+            out['docs_only'] = False
+            t = tiers_for(p)
+            if 'full' in t:
+                out['full'] = True
+            for tier in TIERS:
+                if tier in t:
+                    out[tier] = True
+    if out['full']:
+        out.update(docs_only=False, **dict.fromkeys(TIERS, True))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--event', default='pull_request', help='GitHub event name; only pull_request is tiered')
+    args = ap.parse_args(argv)
+    paths = sys.stdin.read().splitlines()
+    print('Changed files:', file=sys.stderr)
+    for p in paths:
+        print('  ' + p, file=sys.stderr)
+    out = classify(paths, args.event)
+    for k, v in out.items():
+        print('%s=%s' % (k, 'true' if v else 'false'))
+    print('Tiers: ' + ' '.join('%s=%s' % (k, 'true' if v else 'false') for k, v in out.items()), file=sys.stderr)
+
+
+if __name__ == '__main__':
+    main()

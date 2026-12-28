@@ -42,67 +42,15 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
-          full=false; docs_only=false
-          analysis=false; fleet=false; cluster=false; rust=false; enum=false
-          if [ "$EVENT" != "pull_request" ]; then
-            # Push to main, nightly, manual: everything runs.
-            full=true
+          # Three dots: the pull request's own changes since it left `main`,
+          # not what `main` gained since. --no-renames lists a rename's old
+          # and new path, so code renamed into docs/ still counts as code.
+          if [ "$EVENT" = "pull_request" ]; then
+            git diff --name-only --no-renames "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
           else
-            files="$(git diff --name-only "$BASE" "$HEAD")"
-            echo "Changed files:"; echo "$files"
-            docs_only=true
-            while IFS= read -r f; do
-              [ -n "$f" ] || continue
-              case "$f" in
-                *.md|docs/*|LICENSE|.gitignore)
-                  ;;
-                *)
-                  docs_only=false
-                  ;;
-              esac
-              case "$f" in
-                .github/workflows/*|Makefile|checks/run_parallel.py|cluster/requirements.txt)
-                  # CI plumbing can break every tier: run them all.
-                  full=true ;;
-              esac
-              case "$f" in
-                analysis/*|checks/*) analysis=true ;;
-              esac
-              case "$f" in
-                cluster/*) cluster=true; fleet=true ;;
-                analysis/test_test_runs.py) fleet=true ;;
-              esac
-              case "$f" in
-                rust/*|checks/check_rust_certs.py|certificates/*) rust=true ;;
-              esac
-              case "$f" in
-                muse-resume/*|*.c|*.h) enum=true; analysis=true ;;
-              esac
-              case "$f" in
-                *.py)
-                  # A Python change outside the named trees still gets
-                  # the analysis tier rather than nothing.
-                  if [ "$analysis" = false ] && [ "$cluster" = false ]; then
-                    analysis=true
-                  fi ;;
-              esac
-            done <<EOF
-          $files
-          EOF
+            : > "$RUNNER_TEMP/changed.txt"
           fi
-          if [ "$full" = true ]; then
-            docs_only=false; analysis=true; fleet=true; cluster=true; rust=true; enum=true
-          fi
-          {
-            echo "full=$full"
-            echo "docs_only=$docs_only"
-            echo "analysis=$analysis"
-            echo "fleet=$fleet"
-            echo "cluster=$cluster"
-            echo "rust=$rust"
-            echo "enum=$enum"
-          } >> "$GITHUB_OUTPUT"
-          echo "Tiers: full=$full docs_only=$docs_only analysis=$analysis fleet=$fleet cluster=$cluster rust=$rust enum=$enum"
+          python3 checks/classify_paths.py --event "$EVENT" < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
 
   # Fast gate: every pull request, whatever it touches. Docs-only PRs
   # run only this job (plus `changes` and the `turnstile` summary).
