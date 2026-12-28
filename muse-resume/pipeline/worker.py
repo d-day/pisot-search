@@ -307,6 +307,7 @@ _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 # are recorded with every run, and a worker refuses proof work while one is on.
 RESEARCH_ENV = q_search.RESEARCH_ENV
 RESEARCH_DEFAULTS = q_search.RESEARCH_DEFAULTS
+RESEARCH_EXACT_ACTIVE = getattr(q_search, 'RESEARCH_EXACT_ACTIVE', {})
 RUN_SETTINGS = 'run_settings.json'   # in a shared test run's queue folder
 
 
@@ -319,8 +320,17 @@ def enum_q_env(env=None):
 def check_research_env(test_run, env=None):
     """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
-    on = [f'{k}={env[k].strip()}' for k in RESEARCH_ENV
-          if env.get(k, '').strip() and env[k].strip() != RESEARCH_DEFAULTS.get(k, '0')]
+    exact = RESEARCH_EXACT_ACTIVE if isinstance(RESEARCH_EXACT_ACTIVE, dict) else {}
+    on = []
+    for k in RESEARCH_ENV:
+        if k in exact:
+            raw = env.get(k, '')
+            if raw == exact[k]:
+                on.append(f'{k}={raw}')
+        else:
+            v = env.get(k, '').strip()
+            if v and v != RESEARCH_DEFAULTS.get(k, '0'):
+                on.append(f'{k}={v}')
     if on and not test_run:
         return (f'{", ".join(on)} is set: that overrides the approved search defaults, for '
                 'test runs only. Pass --test-run, or unset it for proof work.')

@@ -37,19 +37,33 @@ ENUM_Q_VERSION = 2
 # with one set and ckpt_sync keeps those checkpoints separate.
 # ENUM_Q_CUBE_PAIR_PROBE=1 (default off) only counts and leaves the tree as it is; it is
 # listed here so that proof work refuses it too and its cp_probe_* counters are kept.
-RESEARCH_ENV = ('ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE', 'ENUM_Q_TP_FAST')
+# ENUM_Q_A1B0_ALIVE=1 (default off) narrows MODE_A1B0 subtrees once A1 or B0 is proved dead.
+# enum_q.c activates it only on exact raw "1"; any other value (including '0', '2', ' 1 ') is
+# inert in C and therefore not a research setting.
+RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE', 'ENUM_Q_TP_FAST')
 RESEARCH_DEFAULTS = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '1'}
+
+
+def active_research_switches(env=None):
+    """List of 'NAME=value' strings for every non-default research switch active in env."""
+    env = os.environ if env is None else env
+    out = []
+    for k in RESEARCH_ENV:
+        if k in RESEARCH_EXACT_ACTIVE:
+            raw = env.get(k, '')
+            if raw == RESEARCH_EXACT_ACTIVE[k]:
+                out.append(f'{k}={raw}')
+        else:
+            v = env.get(k, '').strip()
+            if v and v != RESEARCH_DEFAULTS.get(k, '0'):
+                out.append(f'{k}={v}')
+    return out
 
 
 def research_settings(env=None):
     """Non-default search switches that are set, as 'NAME=value,...' ('' when none)."""
-    env = os.environ if env is None else env
-    out = []
-    for k in RESEARCH_ENV:
-        v = env.get(k, '').strip()
-        if v and v != RESEARCH_DEFAULTS.get(k, '0'):
-            out.append(f'{k}={v}')
-    return ','.join(out)
+    return ','.join(active_research_switches(env))
 
 
 # Counters in enum_q's summary line that a research run wants kept. enum_q leaves some out
@@ -58,7 +72,8 @@ def research_settings(env=None):
 # (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed does not say whether a research
 # switch was on.
 _RESEARCH_COUNTER_RE = re.compile(
-    r'(?<!\S)(cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
+    r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
+    r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 
