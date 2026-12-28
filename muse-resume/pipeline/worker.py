@@ -21,13 +21,18 @@ L caps modes (--caps-mode):
 import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
 import piece_mirror
+import piece_worker
+import walk_selection
+import fault_hooks
 from reconcile import Exclusions, Results, Poll, label, remote_done
 from stage1 import A_poly, write_progress
 from q_search import (run_case, amgm_filter, ceiling, degree_d,
                     cleanup_qcache, process_one_subtask, split_result,
                     cleanup_split, load_or_init_split, EnumTimeout,
-                    run_spec_isolated, apply_spec_outcome, _qcache_path,
-                    _enum_q_mode, _save_split, filter_lines)
+                    run_spec_isolated, apply_spec_outcome,
+                    run_enum_only, run_check_chunk_isolated,
+                    apply_enum_outcome, apply_check_chunk_outcome,
+                    _qcache_path, _enum_q_mode, _save_split, filter_lines)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
@@ -38,6 +43,10 @@ EXIT_STOPPED = 75
 # Exit status when this node is idle but the job is not finished: every remaining
 # cell is leased by another node. run.sh must not mark the job done for it.
 EXIT_HELD_ELSEWHERE = 76
+# Exit status when nothing is left to do but cells were dropped after three errors each
+# (quarantined): the job is NOT finished and must not be marked done or announced as done.
+EXIT_QUARANTINED = 79
+PULL_RETRY_SEC = (1, 5)        # waits between tries to take over a claimed cell's saved answers
 
 # Graceful stop. SIGTERM/SIGINT drain briefly (cloud preemption gives ~30s);
 # SIGUSR1 drains patiently so nearly every in-flight subtask finishes and is
@@ -89,6 +98,7 @@ def _pool_init(ckpt_dir, filter_stop=None):
     worker sets it when it drains, and the check saves its place and returns."""
     _child_paths(ckpt_dir)
     q_search.FILTER_STOP = filter_stop
+    walk_selection.current()       # a fast walk that must not run stops the pool here
     # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
     if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGUSR2, signal.SIG_IGN)
@@ -119,6 +129,73 @@ def share_long_sec(env=None):
         print(f'PISOT_SHARE_LONG_SEC={raw!r} ignored: use seconds, 0 = off', flush=True)
         return 0.0
     return sec
+
+
+def share_fanout(env=None):
+    """PISOT_SHARE_FANOUT: after a stopped piece returns its remainder, halve its
+    last plain range child up to this many times in memory (0 to 16; 0 = off)."""
+    raw = (os.environ if env is None else env).get('PISOT_SHARE_FANOUT', '').strip()
+    if raw == '':
+        return 0
+    try:
+        n = int(raw)
+    except ValueError:
+        n = -1
+    if not 0 <= n <= 16:
+        print(f'PISOT_SHARE_FANOUT={raw!r} ignored: use 0 to 16, 0 = off', flush=True)
+        return 0
+    return n
+
+
+def share_low_water(env=None):
+    """PISOT_SHARE_LOW_WATER: trigger PISOT_SHARE_LONG_SEC proactively when fewer
+    than this many open pieces remain queued across active cells (0 to 128; 0 = off)."""
+    raw = (os.environ if env is None else env).get('PISOT_SHARE_LOW_WATER', '').strip()
+    if raw == '':
+        return 0
+    try:
+        n = int(raw)
+    except ValueError:
+        n = -1
+    if not 0 <= n <= 128:
+        print(f'PISOT_SHARE_LOW_WATER={raw!r} ignored: use 0 to 128, 0 = off', flush=True)
+        return 0
+    return n
+
+
+def share_request_count(workers, in_flight_n, open_queued, low_water=0):
+    """How many running pieces to ask to stop now: idle cores, or enough to refill
+    the local queue up to low_water when low_water > 0."""
+    idle_now = max(0, workers - in_flight_n)
+    if low_water > 0:
+        return max(idle_now, max(0, low_water - open_queued))
+    return idle_now
+
+def decouple_check_enabled(env=None):
+    """PISOT_DECOUPLE_CHECK: run enum_q and filter_lines in separate pool tasks so
+    leftover ranges publish immediately and candidate lines check in parallel (0 = off)."""
+    return (os.environ if env is None else env).get('PISOT_DECOUPLE_CHECK', '').strip() == '1'
+
+
+def check_chunk_lines(env=None):
+    """PISOT_CHECK_CHUNK_LINES: candidate Q lines per parallel check task when
+    PISOT_DECOUPLE_CHECK=1 (1 to 100000, default 256)."""
+    raw = (os.environ if env is None else env).get('PISOT_CHECK_CHUNK_LINES', '').strip()
+    if raw == '':
+        return 256
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= 100000:
+        print(f'PISOT_CHECK_CHUNK_LINES={raw!r} ignored: use 1 to 100000 (default 256)',
+              flush=True)
+        return 256
+    return n
+
+
+def _check_chunk_key(ch):
+    return f"__chk__{ch['tag']}:{ch['start']}:{ch['end']}"
 
 
 def _running_enum_q():
@@ -229,6 +306,7 @@ _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 # Research switches in enum_q.c that change which branches are searched. They
 # are recorded with every run, and a worker refuses proof work while one is on.
 RESEARCH_ENV = q_search.RESEARCH_ENV
+RESEARCH_DEFAULTS = q_search.RESEARCH_DEFAULTS
 RUN_SETTINGS = 'run_settings.json'   # in a shared test run's queue folder
 
 
@@ -239,11 +317,12 @@ def enum_q_env(env=None):
 
 
 def check_research_env(test_run, env=None):
-    """Refusal message when a research switch is on outside a test run, or None."""
+    """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
-    on = [k for k in RESEARCH_ENV if env.get(k, '').strip() not in ('', '0')]
+    on = [f'{k}={env[k].strip()}' for k in RESEARCH_ENV
+          if env.get(k, '').strip() and env[k].strip() != RESEARCH_DEFAULTS.get(k, '0')]
     if on and not test_run:
-        return (f'{", ".join(on)} is set: that is an unproven search cut, for '
+        return (f'{", ".join(on)} is set: that overrides the approved search defaults, for '
                 'test runs only. Pass --test-run, or unset it for proof work.')
     return None
 
@@ -309,6 +388,24 @@ def pick_order(active, start, interleave_t=False):
     if interleave_t:                      # asked to probe several t at once
         return list(offsets)
     return sorted(offsets, key=lambda o: active[(start + o) % n][1])
+
+
+def pick_next_work(st, busy, spec_key_fn):
+    """Pick the next ready unit for one active cell: pending check chunks first,
+    then queued enum specs. Keeping checks inside the per-cell round-robin loop
+    prevents other cells' enum queues from starving check chunks and blocking
+    cell completion / A1B0 qcache publication."""
+    if '__qcache__' in busy:
+        return None   # being finished from the A1 qcache: its own work is redundant
+    for ch in st.get('pending_checks') or ():
+        chk_key = _check_chunk_key(ch)
+        if chk_key not in busy:
+            return 'check', (ch, chk_key)
+    for sp in st['queue']:
+        sp_key = spec_key_fn(sp)
+        if sp_key not in busy:
+            return 'spec', (sp, sp_key)
+    return None
 
 
 def claim_order_for(pending, name, interleave_t=False, env=None):
@@ -394,9 +491,22 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
     writes them to the run's queue folder (create-only, so two first nodes
     cannot both win); every later node, including one added partway, compares."""
     now = enum_q_env(env)
-    body = json.dumps({'run_id': run_id, 'enum_q_env': now,
-                       'host': socket.gethostname(), 'ts': int(time.time())},
-                      sort_keys=True).encode()
+    env_ = os.environ if env is None else env
+    # Nodes working pieces and nodes working whole cells must not share a run: both would
+    # search the same cell. A run recorded before this field counts as "off".
+    pq = piece_worker._get(env_, piece_worker.ENV).strip()
+    pq = '' if pq == '0' else pq
+    rec = {'run_id': run_id, 'enum_q_env': now, 'host': socket.gethostname(), 'ts': int(time.time())}
+    if pq:          # recorded only when on, so a run without it is recorded exactly as before
+        rec['piece_queue'] = pq
+        rec['piece_queue_depth'] = piece_worker._get(env_, piece_worker.DEPTH_ENV).strip()
+    bias = q_search.split_bias_pct(env_)
+    geo = q_search.init_e2_geo_enabled(env_)
+    if bias != 50:
+        rec['split_bias_pct'] = bias
+    if geo:
+        rec['init_e2_geo'] = True
+    body = json.dumps(rec, sort_keys=True).encode()
     for attempt in range(tries):
         if queue.put_blob_once(RUN_SETTINGS, body):
             return None
@@ -412,6 +522,18 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
                 return (f'test run {run_id} was started (on {old.get("host", "?")}) '
                         f'with ENUM_Q settings {old["enum_q_env"]}, not {now}. '
                         'Use the same settings on every node of a run, or a new run id.')
+            if str(old.get('piece_queue', '')) != pq or (
+                    pq and str(old.get('piece_queue_depth', '')) != rec['piece_queue_depth']):
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
+                        f'PISOT_TEST_PIECE_QUEUE={old.get("piece_queue", "") or "off"} (split depth '
+                        f'{old.get("piece_queue_depth", "") or "default"}), this node has '
+                        f'{pq or "off"} ({rec.get("piece_queue_depth", "") or "default"}). Use the same '
+                        'settings on every node of a run, or a new run id.')
+            if int(old.get('split_bias_pct', 50)) != bias or bool(old.get('init_e2_geo', False)) != geo:
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
+                        f'split_bias_pct={old.get("split_bias_pct", 50)}, '
+                        f'init_e2_geo={bool(old.get("init_e2_geo", False))}; this node has '
+                        f'{bias}, {geo}. Use the same settings on every node of a run, or a new run id.')
             return None
         time.sleep(wait * (attempt + 1))
     return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
@@ -626,9 +748,12 @@ def main():
     refusal = check_test_run_args(args.test_run, args.s3_queue,
                                   args.results_file, args.ckpt_dir) \
         or check_research_env(args.test_run) \
-        or piece_mirror.check_args(args.test_run, args.s3_queue)
+        or walk_selection.test_run_refusal(args.test_run) \
+        or piece_mirror.check_args(args.test_run, args.s3_queue) \
+        or piece_worker.check_args(args.test_run, args.s3_queue)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
+    walk_engine = walk_selection.start()
     if args.ckpt_dir:
         ckpt_dir = os.path.abspath(args.ckpt_dir)
         live_ckpt = os.path.abspath(os.path.join(BASE, 'q_search_checkpoint'))
@@ -668,7 +793,11 @@ def main():
         kill1 = amgm_filter('B', A1, 15, 1, trace_k=1)
         print('trace -1 d16A control (F0,LB,survivor):', ctrl1, flush=True)
         print('trace -1 d15B check   (F0,LB,survivor):', kill1, flush=True)
-    ledger = Results(results_path)
+    # Trace -2 only: the committed ledger/ folder beside the results file holds
+    # cells too big for the main file; they are done even with no S3 marker.
+    import committed_ledger
+    ledger = Results(results_path, committed_ledger.archive_dir_of(results_path)
+                     if trace_k == 2 else None)
     done = ledger.read()
     caps_mode = 'large' if args.assume_large_L_caps else args.caps_mode
     if trace_k != 2 and caps_mode != 'none':
@@ -741,6 +870,26 @@ def main():
         done.update(remote_done(s3q))
         init_phases['remote_done_sec'] = round(time.perf_counter() - _tp, 4)
         init_phases['s3_init_calls'] = _S3_STATS.n - _c0
+    # Test-only faults (fault_hooks.py): run.sh gives them to test runs only. A bad value ends the worker
+    # at once, because a test that asked for a fault and did not get one would look like a pass.
+    try:
+        fault_crash_sec = fault_hooks.crash_after_sec()
+        fault_cell = fault_hooks.fail_cell()
+    except fault_hooks.BadFault as exc:
+        print(f'FATAL: {exc}', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    if (fault_crash_sec is not None or fault_cell is not None) and not args.test_run:
+        print('FATAL: PISOT_CRASH_AFTER_SEC and PISOT_FAIL_CELL are for test runs only', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    if fault_cell is not None and piece_worker.requested():
+        print('FATAL: PISOT_FAIL_CELL does nothing with the piece queue; use it on a plain search job', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    fault_thread = None
+    if fault_crash_sec is not None:
+        fault_thread = fault_hooks.start_crash_timer(
+            fault_crash_sec, fault_hooks.marker_path(os.path.dirname(os.path.abspath(results_path))))
+    if fault_cell is not None:
+        print(f'fault hook: every sub-task of cell {fault_cell} will fail (PISOT_FAIL_CELL)', flush=True)
     _t_plan_start = time.perf_counter()
     # Portable checkpoints: the lease holder uploads its split state, and a new
     # claimant resumes from the furthest copy instead of starting over.
@@ -754,6 +903,9 @@ def main():
     live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
           f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
+    hb_note = q_search.heartbeat_note()
+    if hb_note:
+        print(hb_note, flush=True)
     tasks_done = len(done)
     total_candidates = 0
     # Task order (t, L, (case, delta)): B1 first (largest ceiling/F0, highest
@@ -812,6 +964,10 @@ def main():
                              '(see the lines above).')
         print('only_cells=' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in universe)
               + ': every other cell is left pending for other nodes', flush=True)
+    if fault_cell is not None and fault_cell not in universe:
+        print(f'FATAL: PISOT_FAIL_CELL={fault_cell} is not a cell this worker will search (outside the t range, '
+              'not a cell of this search, in another shard or capped); the fault could not happen', flush=True)
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
     order_name = os.environ.get('PISOT_CLAIM_ORDER', '').strip()
     if order_name and order_name != 'list':
         pending[:] = claim_order_for(pending, order_name, args.interleave_t)
@@ -884,6 +1040,7 @@ def main():
                 max_subtasks=args.max_subtasks or None,
                 inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
                 lazy_claim=lazy_claim,
+                **({'astra_walk': walk_engine} if walk_engine != 'python' else {}),
                 init_phases=init_phases)
     submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
     submit_since_start = {}  # Future -> perf_counter offset from worker start
@@ -920,7 +1077,7 @@ def main():
         if not in_flight_specs.get(key):
             states.pop(key, None)
             in_flight_specs.pop(key, None)
-        print(key, 'QUARANTINED (3 consecutive errors; other workers continue):',
+        print(key, 'QUARANTINED (other workers continue):',
               reason, flush=True)
         shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
         # Topic from PISOT_NTFY_TOPIC or NTFY_TOPIC; unset sends nothing. Never raises.
@@ -960,7 +1117,12 @@ def main():
             return
         case, t, delta, L = key
         c_fin = time.perf_counter()
-        r = split_result(state, trace_k=trace_k)
+        try:
+            r = split_result(state, trace_k=trace_k)
+        except (OSError, UnicodeError) as e:
+            # A saved file of the cell cannot be read, and a solution may be in it: store and delete nothing.
+            _quarantine_task(key, f'saved progress cannot be read: {e!r}')
+            return
         total_candidates += len(r['survivors'])
         with open(results_path, 'a') as f:
             f.write(json.dumps(r) + '\n'); f.flush()
@@ -1031,17 +1193,15 @@ def main():
             # resumable state and go through the normal claim gate again.
             pending.append(key)
         else:
-            _archive(key, reason)
+            try:
+                _archive(key, reason)
+            except (OSError, UnicodeError) as exc:          # left where it is
+                _report('archive_error', **_task_fields(key), error=str(exc))
         states.pop(key, None)
         in_flight_specs.pop(key, None)
         if s3q and s3q.owns(label(key)):
-            io.submit(_release, label(key))
-
-    def _release(name):
-        try:
-            s3q.release(name)
-        except Exception as exc:
-            print('lease release failed, falling back to expiry', name, exc, flush=True)
+            # Its checkpoint is set aside; a solution or hold in it is sent before the lease goes.
+            _upload_in_turn(key, None, release=True)
 
     def _abandon(key, reason):
         if key in active:
@@ -1126,39 +1286,88 @@ def main():
             time.sleep(min(1.0, max(0.0, end - time.time())))
 
     last_push = {}   # key -> wall time of the last checkpoint upload attempt
+    uploads = {}     # key -> its latest upload in the io pool, which runs after the one before it
+    claimed = set()  # every cell this process ever claimed; s3q.owns says which it still holds
 
-    def _ckpt_pull(key):
-        """Before (re)starting a claimed cell, resume from the furthest copy."""
-        try:
-            local = ckpt_sync.local_state(key)
-            r = ckpt_sync.pull_if_further(key)
-        except Exception as exc:
-            _report('checkpoint_pull_error', **_task_fields(key), error=repr(exc)[:300])
-            return
+    def _ckpt_pull(key, body=True):
+        """Before (re)starting a claimed cell, take over the answers saved by its last owner, and with
+        body resume from the furthest copy. Returns '' or, if that failed each time, why: the cell must
+        then not run here, because it could be stored without a solution that is on record."""
+        for wait in (*PULL_RETRY_SEC, None):
+            try:
+                local = ckpt_sync.local_state(key)
+                if body:
+                    r = ckpt_sync.pull_if_further(key)
+                else:
+                    r = 'answers_only' if ckpt_sync.import_evidence(key) else 'no_remote'
+                break
+            except Exception as exc:
+                error = repr(exc)[:300]
+                _report('checkpoint_pull_error', **_task_fields(key), error=error)
+            if wait is None:
+                return error
+            _sleep_unless_stopped(wait)
         if r != 'no_remote':
             _report('checkpoint_pull', **_task_fields(key), result=r,
                     local_nodes=(local or {}).get('nodes_total'))
+        return ''
 
     def _ckpt_upload(key, snap):
         try:
             r = ckpt_sync.push(key, snap)
         except Exception as exc:
             r = f'error {exc!r}'[:200]
+        if r == 'nothing':
+            return
+        size = {k: snap[1][k] for k in ('nodes_total', 'bytes')} if snap else {}
         if r != 'pushed':
             print('checkpoint push', label(key), r, flush=True)
-        shadow.emit('checkpoint_push', **_task_fields(key), result=r,
-                    nodes_total=snap[1]['nodes_total'], bytes=snap[1]['bytes'])
+        shadow.emit('checkpoint_push', **_task_fields(key), result=r, **size)
+
+    def _upload_in_turn(key, snap, release=False):
+        """Hand an upload to the io pool. Those of one cell run in the order they were handed over, and the
+        lease goes back, with release, only after the last. The pool starts jobs in order, so the one
+        waited for here is running or finished, and two threads cannot wait for each other."""
+        before = uploads.get(key)
+
+        def run():
+            if before is not None:
+                concurrent.futures.wait([before])
+            if not s3q.owns(label(key)):
+                return              # finished or lost since: the cell is no longer this node's to write to
+            if ckpt_sync is not None:
+                _ckpt_upload(key, snap)
+            if release:
+                try:
+                    s3q.release(label(key))
+                except Exception as exc:
+                    print('lease release failed, falling back to expiry', label(key), exc, flush=True)
+        uploads[key] = io.submit(run)
+
+    def _wait_for_uploads(key):
+        """Wait, however long it takes, until no upload of the cell is running: its lease is held till then."""
+        while key in uploads and not uploads[key].done():
+            concurrent.futures.wait([uploads[key]], timeout=60)
+            if not uploads[key].done():
+                print(f'WARNING: an upload of {label(key)} is still running; its lease is kept until it ends', flush=True)
 
     def _ckpt_push_due(force=False):
-        """Upload checkpoints of the cells this node holds leases on, every
-        PISOT_CKPT_SYNC_SEC (default 600 s), and synchronously when forced
-        (before leases are released). Snapshots are taken on this thread,
-        the only writer of split files; uploads go to the io pool."""
+        """Upload checkpoints of the active cells every PISOT_CKPT_SYNC_SEC (default 600 s).
+        Snapshots are taken on this thread, the only writer of split files; uploads go to the io pool.
+        When forced (before all leases are released), upload every cell this node holds a lease on, active
+        or not, on this thread and after its earlier uploads: whoever claims one next must see a solution
+        or hold this node saved for it. Cells with an upload still running come last."""
         if ckpt_sync is None:
             return
         now = time.time()
-        for key in list(active):
-            if key in draining or key in quarantined or not s3q.owns(label(key)):
+        keys = list(active)
+        if force:
+            keys = sorted((k for k in claimed if s3q.owns(label(k))),
+                          key=lambda k: (k in uploads and not uploads[k].done(), k))
+        for key in keys:
+            if force:
+                _wait_for_uploads(key)
+            if not s3q.owns(label(key)):
                 continue
             if not force and now - last_push.get(key, 0) < ckpt_sync_sec:
                 continue
@@ -1168,12 +1377,7 @@ def main():
             except Exception as exc:
                 print('checkpoint snapshot failed', label(key), repr(exc), flush=True)
                 continue
-            if snap is None:
-                continue
-            if force:
-                _ckpt_upload(key, snap)
-            else:
-                io.submit(_ckpt_upload, key, snap)
+            (_ckpt_upload if force else _upload_in_turn)(key, snap)
 
     def _b0_waits(k):
         """A1/B0 dedupe.  B-delta0 shares its Q enumeration with A-delta1 at
@@ -1202,11 +1406,17 @@ def main():
     def _claim(key):
         """Claim via S3 and remember fresh-claim vs steal for task_claim."""
         if not hasattr(s3q, 'try_claim_info'):  # queues without claim kinds
-            return bool(s3q.try_claim(label(key)))
+            if s3q.try_claim(label(key)):
+                claimed.add(key)
+                return True
+            return False
         info = s3q.try_claim_info(label(key))
         if info.get('claimed'):
+            claimed.add(key)
             claim_kinds[key] = info.get('kind') or 'claim'
             return True
+        if info.get('reason') == 'done':
+            done.add(key)
         return False
 
     def _report_waiting():
@@ -1221,7 +1431,8 @@ def main():
     def _b0_cache_ready(k):
         """True if this node has the finished A1 twin's qcache.  B0 then only
         filters it, but solely from a fresh state: pulling another node's partial
-        standalone B0 checkpoint would force the slow path."""
+        standalone B0 checkpoint would force the slow path. Its saved answers are
+        still taken over (_ckpt_pull without body)."""
         case, t, delta, L = k
         return (case, delta) == ('B', 0) and os.path.exists(_qcache_path(
             t, L, ceiling(case, t, delta, L, trace_k=trace_k), mode='A1B0', trace_k=trace_k))
@@ -1253,7 +1464,8 @@ def main():
                     claimed_ok = _claim(nxt)
                     claim_sec = round(time.perf_counter() - _tc, 4)
                     if not claimed_ok:
-                        held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
+                        if nxt not in done:
+                            held_elsewhere.add(nxt)   # leased elsewhere (or S3 slow): retry later
                         continue
                 held['idle_since'] = None
                 # Paired A1+B0 claim in S3-queue mode: reserve B0 twin on the
@@ -1263,13 +1475,19 @@ def main():
                     if b0_key in pending and not _reason(b0_key) and _claim(b0_key):
                         preclaimed.add(b0_key)
                 if ckpt_sync is not None:
-                    if not _b0_cache_ready(nxt):
-                        _tpull = time.perf_counter()
-                        _ckpt_pull(nxt)
-                        ckpt_pull_sec = round(time.perf_counter() - _tpull, 4)
+                    _tpull = time.perf_counter()
+                    failed = _ckpt_pull(nxt, body=not _b0_cache_ready(nxt))
+                    ckpt_pull_sec = round(time.perf_counter() - _tpull, 4)
+                    if failed:
+                        _quarantine_task(nxt, f'the answers saved by its last owner cannot be read: {failed}')
+                        continue
                     last_push[nxt] = time.time()
             c_load = time.perf_counter()
-            st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            try:
+                st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
+            except (OSError, UnicodeError) as e:
+                _quarantine_task(nxt, f'saved progress cannot be read: {e!r}')
+                continue
             if mirror is not None:
                 mirror.cell_loaded(nxt, st)
             shadow.emit('task_claim', **_task_fields(nxt),
@@ -1308,6 +1526,7 @@ def main():
                     return k, 'finish', None
                 if (case, delta) in (('A', 1), ('B', 0)) and \
                         st['subtasks_done'] == 0 and st['Q_count'] == 0 and \
+                        not st.get('pending_checks') and \
                         os.path.exists(qp) and not st.get('cache_checked'):
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'qcache', None
@@ -1316,7 +1535,7 @@ def main():
                     st['queue'] = st['pending_atomic']
                     st['pending_atomic'] = []
                     _save_split(st)
-                if not st['queue'] and not st.get('pending_atomic'):
+                if not st['queue'] and not st.get('pending_atomic') and not st.get('pending_checks'):
                     st['complete'] = True
                     if (case, delta) == ('A', 1):
                         # Publish the shared qcache for the B0 twin, as
@@ -1325,15 +1544,13 @@ def main():
                     _save_split(st)
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'finish', None
-            # Find first spec in st['queue'] not already in flight
-            busy = in_flight_specs[k]
-            if '__qcache__' in busy:
-                continue   # being finished from the A1 qcache: its own specs are redundant
-            for sp in st['queue']:
-                sp_key = _spec_key(sp)
-                if sp_key not in busy:
-                    rr_idx = (rr_idx + offset + 1) % n
-                    return k, 'spec', (sp, sp_key)
+            # Dispatch ready check chunks or enum specs within the same round-robin
+            # pass so other cells' enum queues cannot starve pending checks.
+            work = pick_next_work(st, in_flight_specs[k], _spec_key)
+            if work is not None:
+                kind, payload = work
+                rr_idx = (rr_idx + offset + 1) % n
+                return k, kind, payload
         return None
 
     def _release_leases():
@@ -1383,13 +1600,71 @@ def main():
             print('could not write last_drain.json', exc, flush=True)
         raise SystemExit(EXIT_STOPPED)
 
+    if piece_worker.requested():
+        try:
+            pq, pq_cfg = piece_worker.build_queue(s3q, args.test_run, socket.gethostname())
+        except piece_worker.PieceQueueFatal as exc:
+            raise SystemExit('ERROR: piece queue: ' + str(exc))
+        pq_res = piece_worker.run_piece_queue(
+            pq=pq, cfg=pq_cfg, pending=pending, done=done, s3q=s3q,
+            results_path=results_path,
+            caps={'mode': caps_mode, 'version': caps_version},
+            trace_k=trace_k, workers=workers, sub_timeout=args.sub_timeout,
+            max_subtasks=args.max_subtasks, shadow=shadow, live_caps=live_caps,
+            stop_state=_STOP, pool_init=_pool_init, pause_enum_q=_pause_enum_q,
+            share_long_pieces=_share_long_pieces,
+            kill_pool_children=_kill_pool_children,
+            start_recertify=_start_recertify, write_progress=write_progress, t0=t0,
+            notify=lambda k, why: __import__('pisot_ntfy').send_notice(
+                __import__('pisot_ntfy').task_quarantined(k, why)),
+            progress_path=os.path.join(os.path.dirname(os.path.abspath(results_path)), 'pieces.json'),
+        )
+        write_progress({0: 'pipeline_done', 75: 'pipeline_paused_signal'}.get(
+                           pq_res['exit_code'], 'pipeline_failed'),
+                       time.time() - t0, pq_res['tasks_done'], 0, total_candidates, '')
+        shadow.emit('run_end',
+                    reason={0: 'done', 75: 'signal'}.get(pq_res['exit_code'], 'error'),
+                    error=pq_res.get('error') or None,
+                    subtasks_run=pq_res['subtasks_run'],
+                    pieces_shared=pq_res['pieces_shared'],
+                    tasks_done=pq_res['tasks_done'],
+                    piece_queue=pq_res['counters'],
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        if s3q is not None:
+            s3q.close()
+        if pq_res['exit_code']:
+            raise SystemExit(pq_res['exit_code'])
+        return
+
     stop_requested = False
     abandoned = False
     paused_at = 0.0
     share_sec = share_long_sec()
+    fanout_n = share_fanout()
+    low_water = share_low_water()
     share_asked, share_at, pieces_shared = set(), 0.0, 0
-    if share_sec:
-        print(f'sharing pieces older than {share_sec:g}s when cores are idle', flush=True)
+    plain_fanout_splits, plain_fanout_partials = 0, 0
+    if share_sec or fanout_n:
+        bits = []
+        if share_sec:
+            bits.append(f'sharing pieces older than {share_sec:g}s when cores are idle')
+        if low_water:
+            bits.append(f'low-water {low_water}')
+        if fanout_n:
+            bits.append(f'in-memory fan-out {fanout_n}')
+        print(', '.join(bits), flush=True)
+    decouple_check = decouple_check_enabled() and mirror is None
+    chunk_lines = check_chunk_lines()
+    check_chunks_map = {}
+    check_chunks_done, check_chunk_sec, early_children_published = 0, 0.0, 0
+    if decouple_check:
+        print(f'decoupled search/check on (chunk_lines={chunk_lines})', flush=True)
+    bias_pct = q_search.split_bias_pct()
+    init_geo = q_search.init_e2_geo_enabled()
+    if bias_pct != 50 or init_geo:
+        print(f'biased splitting active (split_bias_pct={bias_pct}, init_e2_geo={int(init_geo)})',
+              flush=True)
     filter_stop = multiprocessing.Event()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as io, \
             concurrent.futures.ProcessPoolExecutor(
@@ -1450,26 +1725,49 @@ def main():
                         in_flight[fut_new] = (k, 'qcache', '__qcache__')
                         submit_info[fut_new] = (time.time(), args.sub_timeout, 0)
                         submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
+                    elif kind == 'check':
+                        ch, chk_key = payload
+                        in_flight_specs[k].add(chk_key)
+                        fut_new = ex.submit(
+                            run_check_chunk_isolated, case, t, delta, L,
+                            ch['tag'], ch['start'], ch['end'], trace_k
+                        )
+                        in_flight[fut_new] = (k, 'check', chk_key)
+                        check_chunks_map[fut_new] = ch
+                        submit_info[fut_new] = (time.time(), 0, 0)
+                        submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
                     else:
                         sp, sp_key = payload
                         eff_timeout = args.sub_timeout * (2 ** min(st.get('atomic_round', 0), 4))
                         in_flight_specs[k].add(sp_key)
+                        fn = run_enum_only if decouple_check else run_spec_isolated
                         fut_new = ex.submit(
-                            run_spec_isolated, case, t, delta, L, sp,
+                            fn, case, t, delta, L, sp,
                             eff_timeout, trace_k
                         )
-                        in_flight[fut_new] = (k, 'spec', sp_key)
+                        in_flight[fut_new] = (k, 'enum' if decouple_check else 'spec', sp_key)
                         submit_info[fut_new] = (time.time(), eff_timeout,
                                                 st.get('atomic_round', 0))
                         submit_since_start[fut_new] = round(time.perf_counter() - t_proc_start, 4)
-            if share_sec and not stop_requested and 0 < len(in_flight) < workers \
+            if share_sec and not stop_requested and in_flight \
                     and time.time() - share_at >= min(1.0, share_sec):
-                share_at = time.time()
-                n = _share_long_pieces(workers - len(in_flight), share_sec, share_asked)
-                if n:
-                    pieces_shared += n
-                    shadow.emit('pieces_shared', asked=n, idle=workers - len(in_flight),
-                                total=pieces_shared)
+                idle_now = max(0, workers - len(in_flight))
+                open_queued = sum(
+                    max(0, len(states[k]['queue']) - sum(
+                        1 for s in in_flight_specs[k] if not s.startswith('__chk__')))
+                    + max(0, len(states[k].get('pending_checks') or ()) - sum(
+                        1 for s in in_flight_specs[k] if s.startswith('__chk__')))
+                    for k in active if k in states)
+                want = share_request_count(workers, len(in_flight), open_queued, low_water)
+                if want > 0:
+                    share_at = time.time()
+                    n = _share_long_pieces(want, share_sec, share_asked)
+                    if n:
+                        pieces_shared += n
+                        extra_ev = ({'low_water': low_water, 'open_queued': open_queued}
+                                    if low_water > 0 else {})
+                        shadow.emit('pieces_shared', asked=n, idle=idle_now,
+                                    total=pieces_shared, **extra_ev)
             if not in_flight:
                 # B0 cells whose A1 twin is leased elsewhere cannot start either,
                 # so they count as held, not as work this node could do.
@@ -1503,6 +1801,7 @@ def main():
             for fut in done_futs:
                 _reconcile()
                 key, kind, sp_key = in_flight.pop(fut)
+                chk_obj = check_chunks_map.pop(fut, None)
                 sub_ts, sub_timeout_eff, sub_round = submit_info.pop(fut, (None, None, None))
                 sub_since_start = submit_since_start.pop(fut, None)
                 if _STOP['at'] is not None and stop_requested:
@@ -1521,6 +1820,7 @@ def main():
                         in_flight_specs.pop(key, None)
                     continue
                 try:
+                    fault_hooks.maybe_fail(key, fault_cell)
                     res = fut.result()
                 except Exception as e:
                     task_errors[key] = task_errors.get(key, 0) + 1
@@ -1531,15 +1831,15 @@ def main():
                                 attempt_wall_sec=(round(time.time() - sub_ts, 6)
                                                   if sub_ts else None))
                     if task_errors[key] >= 3:
-                        _quarantine_task(key, repr(e))
+                        _quarantine_task(key, f'3 errors in a row: {e!r}')
                     continue
-                if kind == 'spec' and isinstance(res, dict) and \
+                if kind in ('spec', 'enum') and isinstance(res, dict) and \
                         res.get('status') == 'error':
                     task_errors[key] = task_errors.get(key, 0) + 1
                     print(key, f'ENUM_ERROR {task_errors[key]}/3:',
                           res.get('error'), flush=True)
                     if task_errors[key] >= 3:
-                        _quarantine_task(key, str(res.get('error')))
+                        _quarantine_task(key, f"3 errors in a row: {res.get('error')}")
                         continue
                 else:
                     task_errors[key] = 0
@@ -1555,6 +1855,88 @@ def main():
                                 attempt_wall_sec=(round(t_done - sub_ts, 6)
                                                   if sub_ts else None),
                                 eff_timeout=sub_timeout_eff)
+                elif kind == 'check':
+                    st = states[key]
+                    c_apply = time.perf_counter()
+                    status, st = apply_check_chunk_outcome(st, chk_obj, res, trace_k=trace_k)
+                    ckpt_sec = time.perf_counter() - c_apply
+                    states[key] = st
+                    ph = dict(res.get('phases') or {})
+                    ph.pop('t_end', None)
+                    if status != 'paused':
+                        check_chunks_done += 1
+                        check_chunk_sec += ph.get('filter_sec', 0.0)
+                    shadow.emit(
+                        'check_chunk_done', **_task_fields(key),
+                        tag=chk_obj['tag'], start=chk_obj['start'], end=chk_obj['end'],
+                        status=status, Q_count=res.get('Q_count', 0),
+                        survivors=len(res.get('survivors') or []),
+                        stats=res.get('stats'),
+                        filter_sec=round(ph.get('filter_sec', 0.0), 6),
+                        checkpoint_sec=round(ckpt_sec, 6),
+                        attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None))
+                elif kind == 'enum':
+                    st = states[key]
+                    watch_split = shadow.f is not None and res.get('status') == 'resumed'
+                    if watch_split:
+                        try:
+                            len_before = len(st['queue'])
+                            parent_queued = res.get('spec') in st['queue']
+                        except Exception:
+                            watch_split = False
+                    chunks_before = len(st.get('pending_checks') or ())
+                    c_apply = time.perf_counter()
+                    status, st = apply_enum_outcome(st, res, trace_k=trace_k,
+                                                    chunk_lines=chunk_lines,
+                                                    fanout=fanout_n)
+                    ckpt_sec = time.perf_counter() - c_apply
+                    states[key] = st
+                    if res.get('fanout_splits'):
+                        plain_fanout_splits += res['fanout_splits']
+                        plain_fanout_partials += 1
+                        shadow.emit('plain_fanout', **_task_fields(key),
+                                    splits=res['fanout_splits'],
+                                    total=plain_fanout_splits)
+                    new_chunks_n = len(st.get('pending_checks') or ()) - chunks_before
+                    if new_chunks_n > 0:
+                        shadow.emit('check_chunks_queued', **_task_fields(key),
+                                    tag=res.get('tag'), chunks=new_chunks_n,
+                                    Q_count=res.get('Q_count', 0))
+                    if status == 'resumed':
+                        early_children_published += 1
+                    if watch_split and status == 'resumed':
+                        try:
+                            kids = queue_front_children(st['queue'], len_before,
+                                                        parent_queued)
+                            shadow.emit(
+                                'split_at_cursor', **_task_fields(key),
+                                **split_at_cursor_fields(
+                                    sp_key, res.get('resume_cursor'), kids,
+                                    q_search._split_depth(st['t'])))
+                        except Exception as e:
+                            print('shadow ledger: split_at_cursor skipped:', repr(e),
+                                  flush=True)
+                    if shadow.f is not None:
+                        ph = dict(res.get('phases') or {})
+                        t_end = ph.pop('t_end', None)
+                        shadow.emit(
+                            'subtask_attempt', **_task_fields(key), kind='spec',
+                            spec_hash=hashlib.sha256(sp_key.encode()).hexdigest()[:16],
+                            **q_search.spec_prefix_fields(sp_key),
+                            status=status, outcome=res.get('status'),
+                            nodes=res.get('nodes', 0), Q_count=res.get('Q_count', 0),
+                            survivors=0, elapsed=res.get('elapsed'),
+                            phases={k2: round(v2, 6) for k2, v2 in ph.items()},
+                            checkpoint_sec=round(ckpt_sec, 6),
+                            result_lag_sec=(round(t_done - t_end, 6) if t_end else None),
+                            attempt_wall_sec=(round(t_done - sub_ts, 6) if sub_ts else None),
+                            submit_since_start_sec=sub_since_start,
+                            eff_timeout=sub_timeout_eff, atomic_round=sub_round,
+                            decoupled_chunks=new_chunks_n,
+                            **({'cube_pair': res['cube_pair']}
+                               if res.get('cube_pair') else {}),
+                            **({'enum_reused': res['enum_reused']}
+                               if res.get('enum_reused') else {}))
                 else:
                     st = states[key]
                     # Only a resumed attempt fans out, and only then is the
@@ -1568,9 +1950,16 @@ def main():
                             watch_split = False
                     mirror_pre = mirror.before(st, res) if mirror is not None else None
                     c_apply = time.perf_counter()
-                    status, st = apply_spec_outcome(st, res, trace_k=trace_k)
+                    status, st = apply_spec_outcome(st, res, trace_k=trace_k,
+                                                    fanout=fanout_n)
                     ckpt_sec = time.perf_counter() - c_apply
                     states[key] = st
+                    if res.get('fanout_splits'):
+                        plain_fanout_splits += res['fanout_splits']
+                        plain_fanout_partials += 1
+                        shadow.emit('plain_fanout', **_task_fields(key),
+                                    splits=res['fanout_splits'],
+                                    total=plain_fanout_splits)
                     if mirror is not None:
                         # Before _finish_task below can clean up the parts folder.
                         mirror.after(key, st, res, status, mirror_pre)
@@ -1598,6 +1987,7 @@ def main():
                         shadow.emit(
                             'subtask_attempt', **_task_fields(key), kind='spec',
                             spec_hash=hashlib.sha256(sp_key.encode()).hexdigest()[:16],
+                            **q_search.spec_prefix_fields(sp_key),
                             status=status, outcome=res.get('status'),
                             nodes=res.get('nodes', 0), Q_count=res.get('Q_count', 0),
                             survivors=len(res.get('survivors') or []),
@@ -1661,10 +2051,43 @@ def main():
         shadow.close()
         _release_leases()
         raise SystemExit(EXIT_HELD_ELSEWHERE)
+    dropped = sorted(k for k in quarantined if k not in done)
+    if dropped:
+        # A quarantined cell has no result and no done marker, so the ledger stays right, but
+        # exiting 0 here would make the node mark the whole job done.
+        cells = [label(k) for k in dropped]
+        print(f'{len(cells)} cell(s) set aside after errors {cells}; job NOT finished', flush=True)
+        write_progress('pipeline_quarantined', time.time() - t0, tasks_done, 0,
+                       total_candidates, f'quarantined={cells}\n')
+        shadow.emit('run_end', reason='quarantined', cells=cells,
+                    subtasks_run=subtasks_run, tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _release_leases()
+        raise SystemExit(EXIT_QUARANTINED)
+    never = fault_hooks.unfired(fault_cell, fault_thread)
+    if never:
+        for line in never:
+            print(line, flush=True)
+        shadow.emit('run_end', reason='fault_not_fired', subtasks_run=subtasks_run, tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _release_leases()
+        raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
     write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
                    total_candidates, '')
     shadow.emit('run_end', reason='done', subtasks_run=subtasks_run,
                 pieces_shared=pieces_shared,
+                **({'plain_fanout_splits': plain_fanout_splits,
+                    'plain_fanout_partials': plain_fanout_partials}
+                   if fanout_n else {}),
+                **({'decouple_check': True,
+                    'check_chunks_done': check_chunks_done,
+                    'check_chunk_sec': round(check_chunk_sec, 3),
+                    'early_children_published': early_children_published}
+                   if decouple_check else {}),
+                **({'split_bias_pct': bias_pct} if bias_pct != 50 else {}),
+                **({'init_e2_geo': True} if init_geo else {}),
                 tasks_done=tasks_done, wall_sec=round(time.time() - t0, 3))
     shadow.close()
 

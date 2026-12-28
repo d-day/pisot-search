@@ -29,6 +29,7 @@ Each cloud reports its bill in its own way.
 
 1. **AWS:** Cost Explorer, daily, usage only.\
    About $0.01 per request, one request a day, so about $0.30 a month.\
+   The same request also groups by the `pisot-cluster` tag, so a day carries what AWS says each node cost (`by_node`); the tag counts only from the day it was switched on.\
    The code is `fetch_aws_billed` in `cluster/cost.py`, already merged (#175) and so far tested with stand-ins only.
 2. **Google:** the Cloud Billing export to BigQuery, `cost` summed per day for the Pisot project.\
    Setting the export up is a console step (see below).

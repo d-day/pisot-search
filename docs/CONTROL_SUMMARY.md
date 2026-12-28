@@ -1,5 +1,9 @@
 # CONTROL Handoff Summary — 128-vCPU Multi-Cloud Cluster Ops
 
+> **Historical snapshot (2026-12-20).**\
+> Machine states, `PISOT_AWS_LIB` defaults, and legacy launch commands below are from 2026-12-20.\
+> For live fleet state and current job commands, read [`FLEET.md`](FLEET.md), [`JOBS.md`](JOBS.md), [`cluster/node/README.md`](../cluster/node/README.md), and [`RESEARCH_QUICKSTART.md`](RESEARCH_QUICKSTART.md).
+
 > **Cleanup note.**\
 > Files this record names that no longer exist (for example `cluster/control/`, `docs/control-mockup.html`, `cluster/all_shards_watchdog.sh`, `muse-resume/old_racer/`, `docs/archive/`, `analysis/test_patches.py`) were removed in the dead-code cleanup.\
 > The last copy of each is in git tag `archive-2026-12`.\
@@ -28,13 +32,14 @@ This lists the machines as they were on 2026-12-20.
 
 - **Nothing is on a timer.**\
   The GCP node keeps billing until someone stops it.\
-  Per `AGENTS.md`, show the available resources and costs and let Drew choose before launching or restarting anything.
+  Per `AGENTS.md`, show the costs and ask before launching or restarting anything.\
+  For a job, the system picks the node (`job.py start ... --wake auto`); for a new machine or a resize, Drew chooses where.
 - **Retained on AWS:** 7 EBS snapshots on 2026-12-25 (2 in `us-east-1`, 3 in `us-east-2`, 2 in `us-west-2`), plus 1 Google snapshot. The list with what each is for is in `docs/FLEET.md`, "Frozen disks".
 - **Cloud CLIs (in WSL Ubuntu):** `gcloud` (`~/google-cloud-sdk/bin/gcloud`), `aws` (`~/.local/bin/aws`), and `gh` on Windows (`C:\Program Files\GitHub CLI\gh.exe`, signed in as `d-day`).\
   Exact IDs and bucket URIs stay in local `docs/operational_secrets.md` / `docs/CONTROL_HISTORY.md` (gitignored).
 - **Quotas:** AWS Paid Plan (free credits first), 32 Spot vCPUs in us-east-1/us-east-2/us-west-2/eu-north-1, 5 elsewhere; GCP stays at 32 vCPUs (96-vCPU request denied).
 - **S3 Work-Stealing Queue (`s3://<status-bucket>/queue/t12-13/{done,claims}/`):** conditional `IfNoneMatch` / `IfMatch` leases (`lease_ttl=1800s`, heartbeat); `cluster/s3_queue.py` falls back to `awscli` on Ubuntu 24.04.\
-  Nodes with `PISOT_AWS_LIB=1` use a pinned `boto3` of their own instead (off by default; `cluster/node/README.md`).\
+  Nodes use a pinned `boto3` of their own instead; this is on by default (`PISOT_AWS_LIB=0` in `node.env` turns it off; `cluster/node/README.md`, "AWS library").\
   Nodes now **release their leases when stopped** (`release_all()`), so another node can take the tasks immediately.
 - **Generic node agent (new, PR #36):** `cluster/node/` runs the same way on any machine, configured by one `node.env`.\
   `cluster/ops/` has local bash scripts `deploy / start / stop / update / teardown <cluster>` for `PROVIDER=aws|gcp|local` (see `cluster/ops/README.md`; real `clusters/*.env` are gitignored).\
@@ -73,24 +78,42 @@ These are the set ways of doing routine jobs, so that no work is lost.
 
 ### A. **`Warm-Resume + S3 Sync`** (Preferred Restart / Upgrade Strategy — 0% Lost Work)
 Never wipe `q_search_checkpoint/` unless explicitly asked (in-flight checkpoints routinely hold 40–120B nodes / $5–$15 of work):
-1. Sync any locally completed `t >= 12` tasks from `q_search_results.jsonl` into `s3://<status-bucket>/queue/t12-13/done/`.
-2. Sync S3 `done/` into GCP `q_search_results.jsonl` and delete duplicate `split_*.json` on GCP (because GCP runs `--shard 0/4` without S3 access).
-3. On each VM via **heredoc SSH** (`ssh ... <<'REMOTE'`):
-   - **CRITICAL:** Kill `run_job.sh` **FIRST** (`pkill -KILL -f '[r]un_job\.sh'`), BEFORE killing `worker.py` — otherwise `run_job.sh` falls through to `sudo poweroff`!
-   - Never run `pkill -f` inline inside `ssh "cmd"` (it kills the SSH shell itself); always use heredoc + `[r]` bracket trick.
-   - **NEVER run `git reset --hard origin/main` on a live worker instance** — `muse-resume/pipeline/q_search_results.jsonl` is tracked in git, so a hard reset silently reverts completed rows!\
-     Instead, `git fetch origin main` and checkout only the specific files you are updating (e.g., `git checkout origin/main -- muse-resume/pipeline/watch_status.py`).
-   - If `enum_q.c` changed: `bash cluster/build_linux.sh` (2-pass PGO + `-fno-math-errno`).
-   - Clear `s3://<status-bucket>/queue/t12-13/claims/` only if ALL S3-queue AWS nodes are stopped, then relaunch `setsid bash ~/run_job.sh </dev/null >>/tmp/run_job.out 2>&1 &`.
+1. Check which nodes write to the S3 queue.
+   - **On the queue:** a node writes each finished cell to `s3://<status-bucket>/queue/t12-13/done/` itself (`cluster/s3_queue.py`), so there is nothing to sync by hand before a restart.
+   - **Which nodes:** `docs/FLEET.md` notes which ones reach S3.\
+     `gcs-cent1` is listed as reaching it (its credentials were not tested); the old GCP shard (`--shard 0/4`) did not.
+2. Ask before restarting a node that is not on the queue.
+   - **Why:** it keeps its rows only in its own `data/` folder.
+   - **Saving them:** the old way was to copy `done/` records into its `q_search_results.jsonl`; `cluster/ledger_archive.py` and `muse-resume/pipeline/merge_results.py` now add rows to the ledger.
+3. Update each node with `cluster/ops/update.sh CLUSTER`, and do not log in to restart a worker by hand.
+   - **What it does:** a running node gets a patient drain and a restart, and its start-up step runs the safe updater (`cluster/node/update.sh`).\
+     A stopped node updates itself the next time it starts.
+   - **What the updater does:** it fetches the newest commit and checks it out detached, never uses `reset --hard` or `clean`, and rebuilds `enum_q` only if `enum_q.c` changed (`cluster/build_linux.sh`).\
+     It holds the update back if tasks are in flight and `ENUM_Q_VERSION` changed.
+   - **Check first:** `update.sh CLUSTER --check` only reports what an update would do.\
+     `--force` restarts in-flight tasks, so ask before using it.
+   - **Never `git reset --hard` on a live worker:** `muse-resume/pipeline/q_search_results.jsonl` is tracked in git, so a hard reset silently reverts completed rows.
+   - **Stop order, if a worker is ever stopped another way:** `run_job.sh` before `worker.py`, or the machine powers itself off (`AGENTS.md`, `STOP-ORDER`).
+   - **Claims:** clear `s3://<status-bucket>/queue/t12-13/claims/` only if ALL S3-queue AWS nodes are stopped.\
+     Then start the nodes with `cluster/ops/start.sh`; a start runs the node's own service, so there is no `run_job.sh` to launch by hand.
 
 ### B. Clean Shutdown + Merge Results
 
-This stops every machine and saves what they found.
+This stops the nodes and saves what they found.
 
-1. Kill local `all_shards_watchdog.sh` first so it doesn't restart stopped VMs.
-2. Sync S3 `done/` + `scp` `q_search_results.jsonl` from GCP and all running AWS nodes.
-3. Stop GCP VM (`--async`) and all 3 AWS instances (`aws ec2 stop-instances`).
-4. Deduplicate/merge by `(case, t, delta, L)` into `muse-resume/pipeline/q_search_results.jsonl` on `main`, verify `valid_pisots == 0`, commit & push.
+1. Stop the nodes with `cluster/ops/stop.sh CLUSTER` (several clusters, or `all` with `--yes`).
+   - **What it does:** a patient drain, then power off.\
+     A node still in its out-of-work wait is refused unless you add `--skip-grace`, so its data can be collected first.
+   - **No restart:** the orchestrator leaves a node stopped on purpose alone (`docs/ORCHESTRATOR.md`).
+2. Copy the finished-cell records from the S3 queue's `done/` folder to a local folder with `aws s3 sync`.\
+   Do not `scp` rows off a node.
+3. Archive the records that are new: `python3 cluster/ledger_archive.py add done/*.json`.
+   - **Summaries:** it also writes the small summary file beside each new cell that the dashboard reads.
+   - **Safe to repeat:** it skips cells already in `q_search_results.jsonl`.
+   - **Never changes a cell:** an archived record that differs is reported as a problem.
+4. Check that `valid_pisots == 0` in the new rows, run `make check`, then commit on a branch and open a pull request.
+   - **Rows from another `q_search_results.jsonl`:** merge them with `muse-resume/pipeline/merge_results.py`, never by hand.
+   - **Conflicts:** it refuses two rows for one cell with different survivors.
 
 ### C. Push Notifications (`ntfy`) — Strict 5-Event Policy
 User only wants alerts for: (1) startup benchmark, (2) valid Pisot found (`urgent`), (3) job done, (4) watchdog/budget failure, (5) shard imbalance.\

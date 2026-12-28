@@ -63,6 +63,14 @@ def main(argv):
                 return 254
             print(etag(p))
             return 0
+        if cmd == ['s3api', 'get-object']:
+            p = path_of(opt(args, '--bucket'), opt(args, '--key'))
+            if not os.path.exists(p):
+                print('aws: [ERROR]: An error occurred (NoSuchKey) when calling the GetObject operation: '
+                      'The specified key does not exist.', file=sys.stderr)
+                return 254
+            shutil.copyfile(p, args[-1])
+            return 0
         if cmd == ['s3api', 'delete-object']:
             p = path_of(opt(args, '--bucket'), opt(args, '--key'))
             if os.path.exists(p):

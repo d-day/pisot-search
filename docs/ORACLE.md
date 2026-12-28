@@ -48,6 +48,27 @@ They are **not verified**, because the price pages refused automated reads, so c
   Oracle **deletes** a preemptible node when it takes it back; it is never stopped.\
   `deploy.sh` allows `OCI_PREEMPTIBLE=1` only with `PISOT_S3_QUEUE`, so the node's work goes back to the shared queue.
 * **Stopped nodes:** a stopped x86 node pays only for its boot volume.
+* **A node that powers itself off stays `RUNNING`:** observed 2026-12-26 on `oci-s3-ad1`, `oci-e5-ad1` and `oci-e3-ad2`.\
+  After `sudo poweroff` from inside, Oracle kept the instance `RUNNING` for six hours (still billed), while AWS and Google moved theirs to stopped.\
+  `node_state` (`cluster/ops/lib.sh`) now reports `stopped` when the node's own parked marker exists and its status feed has not updated since (`guest_parked_off`).\
+  `start.sh` then stops the instance first and starts it; `stop.sh` stops it so billing ends.\
+  With `ORCH_STOP_OFF_GUESTS=1` the orchestrator sends that `STOP` itself within about four minutes ([ORCHESTRATOR.md](ORCHESTRATOR.md)); both scripts skip the `STOP` when Oracle already says `STOPPED`.\
+  Anything unreadable counts as running, so a working node is never reported stopped.\
+  The node also asks for the `STOP` itself just before it powers off (`PISOT_CLOUD_STOP`, [node README](../cluster/node/README.md), "Cloud stop").\
+  Oracle refuses that call unless a policy allows it, so only the nodes in the next bullet can do it; on every other node the orchestrator's `STOP` is the one that works.
+* **Node self-stop policy (since 2026-12-28, `oci-e3-ad2` only):** dynamic group `pisot-nodes` (rule `instance.id = '<the node's OCID>'`), tag `pisot-ops.node-stop = allowed` on the same instance, and policy `pisot-nodes` in the tenancy:
+
+  ```
+  Allow dynamic-group pisot-nodes to read instances in compartment pisot where target.resource.tag.pisot-ops.node-stop = 'allowed'
+  Allow dynamic-group pisot-nodes to use instances in compartment pisot where all {request.permission = 'INSTANCE_POWER_ACTIONS', target.resource.tag.pisot-ops.node-stop = 'allowed'}
+  ```
+
+  * **Not "only itself":** Oracle has no policy variable for the id of the instance being stopped, so that cannot be written.
+  * **The limit:** only nodes in the group can ask, and only tagged instances can be stopped.\
+    The orchestrator's machine is untagged, so it is out of reach.
+  * **To add a node:** add its `instance.id` to the group rule and tag it.\
+    Every tagged node can then stop every other tagged node.
+  * **To undo:** delete the policy, then the group, then the tag.
 * **Budget guard:** set `PISOT_HOURLY_USD` in the cluster file.\
   Without it the guard assumes $1.50/h for an Oracle shape name.
 * **`deploy.sh`:** prints the estimate from these rates and labels it unverified.
@@ -61,10 +82,11 @@ Oracle gives a small machine at no cost, with conditions.
 * **Idle reclamation:** on a free-tier account Oracle may stop an Always Free machine that stays idle for 7 days.\
   Idle means CPU, network and memory all under 20% at the 95th percentile.\
   Upgrading the account to pay-as-you-go keeps the free allowance and ends reclamation.
-* **The micro is not idle:** on 2026-12-25 the orchestrator alone kept `oci-free-micro` at or over 20% CPU in about 60% of minutes, with a 95th percentile near 99%.\
-  The machine is about 1/8 of a core, so the orchestrator's `gcloud`, `oci` and `aws` calls fill it.\
-  `cluster/orchestrator/keepalive.py` measures this and queues a small verification job only if it ever falls short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-for-the-free-micro)).\
-  Those keep-alive jobs are the only jobs the micro takes; nobody queues work there by hand.
+* **Whether the micro is idle is not measured yet:** nothing recorded its CPU over days.\
+  An earlier note here said the orchestrator kept `oci-free-micro` at or over 20% in about 60% of minutes; no data backed that, and the dashboard's CPU line looks low with short spikes.\
+  The orchestrator's CPU minute log now records it, off until turned on ([ORCHESTRATOR.md](ORCHESTRATOR.md#cpu-minute-log)).\
+  `cluster/orchestrator/keepalive.py` reports whether the numbers fall short ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-check-for-the-free-micro)).
+* **Jobs:** the micro takes none.
 * **Trial:** the $300 trial credit lasts 30 days.
 
 ## Arm and the proof
@@ -91,7 +113,7 @@ These steps get an Oracle machine ready.
 1. **CLI:** install the `oci` CLI on the machine that runs the ops scripts, then sign in with `oci setup config`.
 2. **Network:** make a VCN with a public subnet and an internet gateway.\
    Only SSH (port 22) needs to be open inbound.
-3. **Cluster file:** copy `cluster/ops/clusters/oci-prod.env.example` or `oci-free-a1.env.example` to a `.env` beside it and fill in the OCIDs and key paths.
+3. **Cluster file:** copy `cluster/ops/clusters/oci-prod.env.example` to a `.env` beside it and fill in the OCIDs and key paths.
 4. **Status key:** give the node a narrowly scoped AWS key for the status bucket (`OCI_AWS_CREDENTIALS_FILE`), so it can publish its status.\
    The dashboard reads only the three burst feeds below; a node from the example files shows once its feed is added to `DEFAULT_ORA_LIST`.
 5. **Deploy:** run `./deploy.sh oci-prod`.\

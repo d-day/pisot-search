@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 if [ ! -f /var/lib/pisot/.packages ]; then
   apt-get update -qq
-  apt-get install -y -qq gcc m4 git python3 python3-pip python3-mpmath python3-sympy curl ca-certificates >/dev/null
+  apt-get install -y -qq gcc m4 make git python3 python3-pip python3-mpmath python3-sympy curl ca-certificates >/dev/null
   command -v aws >/dev/null 2>&1 || pip3 install --break-system-packages -q awscli
   mkdir -p /var/lib/pisot && touch /var/lib/pisot/.packages
 fi
@@ -25,6 +25,9 @@ chmod 640 /etc/pisot/node.env; chgrp pisot /etc/pisot/node.env
 printf 'pisot ALL=(root) NOPASSWD: /usr/sbin/poweroff, /sbin/poweroff, /usr/bin/systemctl poweroff\n' > /etc/sudoers.d/pisot-node
 chmod 440 /etc/sudoers.d/pisot-node
 visudo -cf /etc/sudoers.d/pisot-node >/dev/null || { rm -f /etc/sudoers.d/pisot-node; echo "bad sudoers" >&2; exit 1; }
+
+# Automatic security updates must not restart pisot-node in the middle of a job.
+install -D -m 644 "$SRC/cluster/node/needrestart-pisot.conf" /etc/needrestart/conf.d/pisot.conf
 
 # Build the search binary once; later updates rebuild only when enum_q.c changes.
 if [ ! -x "$SRC/muse-resume/pipeline/enum_q" ]; then

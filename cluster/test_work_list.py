@@ -597,13 +597,19 @@ class AddItems(unittest.TestCase):
         w.items = real
         self.assertEqual(w.add_items({'a': {'v': 1}}), {'written': 0, 'same': 1})
 
+    def test_check_id_refuses_a_trailing_newline(self):
+        for bad in ('a\n', '\n', 'a\nb', ' a', ''):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                wl.check_id('item id', bad)
+        self.assertEqual(wl.check_id('item id', 'a-1.b_2'), 'a-1.b_2')
+
     def test_payload_cap_and_ids(self):
         w, f, _ = make()
         with self.assertRaises(PayloadTooLarge):
             w.add_items({'a': {'pad': 'x' * (wl.MAX_PAYLOAD_BYTES + 1)}})
         self.assertEqual(f.puts, [])
         w.add_items({'ok': {'pad': 'x' * (wl.MAX_PAYLOAD_BYTES - 20)}})
-        for bad in ('', 'a/b', 'a b', 'x' * 129):
+        for bad in ('', 'a/b', 'a b', 'x' * 129, 'a\n', '\n'):
             with self.assertRaises(ValueError):
                 w.add_items({bad: {}})
         with self.assertRaises(ValueError):
@@ -2378,6 +2384,263 @@ class SecondReview(unittest.TestCase):
         clock.t += 1
         self.assertEqual(w._fresh_state()['status'], 'skewed')  # asked again; the other thread's timeout armed nothing
         self.assertEqual(w.counters['skew_stale'], 2)
+
+
+def _expire(w, clock):
+    clock.t += w.lease_ms / 1000 + w.skew_ms / 1000 + 1
+
+
+class Splitting(unittest.TestCase):
+    """finish(split=...): an item's work handed on as child items (PR 3 of the piece-queue plan)."""
+
+    def test_splitting_is_off_by_default_and_a_split_is_refused_without_writing_anything(self):
+        w, f, clock = make(2)
+        a = w.claim('i000')
+        before = len(f.rows)
+        with self.assertRaises(wl.SplitRefused):
+            w.finish(a, {'n': 1}, complete=True, split=[('a', {'k': 1})])
+        self.assertEqual(len(f.rows), before)
+        self.assertEqual(w.counters['splits_written'], 0)
+
+    def test_a_list_with_splitting_off_makes_the_same_calls_as_before_and_none_for_children(self):
+        w, f, clock = make(2)
+        asked = []
+        real = w._query
+        w._query = lambda kind: (asked.append(kind), real(kind))[1]
+        w.status()
+        w.finish(w.claim('i000'), {}, complete=True)
+        w.audit(verify_pointers=False)
+        self.assertEqual(set(asked), {'lease'})                       # items are cached; nothing asks for children
+        row = [r for r in f.rows.values() if r.get('sk', {}).get('S') == 'lease/i000'][0]
+        self.assertNotIn('ks', row)                                   # the seal carries no list of children
+
+    def test_a_split_makes_children_that_are_claimed_and_finished_like_any_item(self):
+        w, f, clock = make(2, splits=2)
+        a = w.claim('i000')
+        out = w.finish(a, {'note': 'too big'}, complete=True,
+                       split=[('a', {'lo': 0}), {'id': 'b', 'payload': {'lo': 5}}])
+        self.assertEqual(out, 'written')
+        st = w.status()
+        self.assertEqual(sorted(st), ['i000', 'i000.a', 'i000.b', 'i001'])
+        self.assertEqual((st['i000'].state, st['i000.a'].state), ('done', 'open'))
+        self.assertEqual(w.items()['i000.b'], {'lo': 5})
+        self.assertEqual(w.depth_of('i000.a'), 1)
+        self.assertEqual(w.split_left('i000.a'), 1)
+        self.assertEqual(w.split_left('i001'), 2)
+        for iid in ('i001', 'i000.a', 'i000.b'):
+            w.finish(w.claim(iid), {'ok': iid}, complete=True)
+        self.assertEqual(w.counts()['done'], 4)
+        rep = w.audit(verify_pointers=True)
+        self.assertEqual(rep['gaps'], [])
+        rows = {r['item']: r for r in rep['rows']}
+        self.assertEqual(rows['i000']['split'], ['i000.a', 'i000.b'])
+        self.assertEqual(rows['i001']['split'], [])
+        self.assertEqual(w.counters['splits_written'], 1)
+        self.assertEqual(w.counters['children_written'], 2)
+
+    def test_the_list_is_not_settled_while_a_child_is_open(self):
+        w, f, clock = make(1, splits=1)
+        w.finish(w.claim('i000'), {}, complete=True, split=[('a', {})])
+        c = w.counts()
+        self.assertEqual((c['done'], c['open']), (1, 1))
+
+    def test_another_node_sees_the_children_without_being_told(self):
+        w, f, clock = make(1, splits=1)
+        v = other(w, 'n2/w1')
+        v.splits = 1
+        self.assertEqual(sorted(v.status()), ['i000'])
+        w.finish(w.claim('i000'), {}, complete=True, split=[('a', {})])
+        self.assertEqual(sorted(v.status()), ['i000', 'i000.a'])
+
+    def test_a_node_lost_between_the_result_and_the_children_leaves_a_split_the_next_claim_completes(self):
+        w, f, clock = make(1, splits=1)
+        a = w.claim('i000')
+        real = w._write_children
+        w._write_children = lambda *x: (_ for _ in ()).throw(S3Transient('gone'))
+        with self.assertRaises(S3Transient):
+            w.finish(a, {}, complete=True, split=[('a', {}), ('b', {})])
+        w._write_children = real
+        self.assertEqual(w.read_result('i000')['split'][0]['id'], 'i000.a')     # the record is there
+        self.assertEqual(sorted(w.status()), ['i000'])                          # the children are not
+        self.assertNotEqual(w.status()['i000'].state, 'done')                   # and the item is not sealed
+        self.assertEqual(w.audit(verify_pointers=False)['gaps'], ['i000'])      # a split without its children is no answer
+        _expire(w, clock)
+        v = other(w, 'n2/w1')
+        v.splits = 1
+        self.assertEqual(v.try_claim('i000'), (None, 'done'))                   # healed, not run again
+        self.assertEqual(sorted(v.status()), ['i000', 'i000.a', 'i000.b'])
+        self.assertEqual(v.status()['i000'].state, 'done')
+        self.assertEqual(v.counters['children_healed'], 2)
+
+    def test_a_result_that_was_there_first_stands_and_a_late_split_makes_no_children(self):
+        w, f, clock = make(1, splits=1)
+        a = w.claim('i000')
+        _expire(w, clock)
+        v = other(w, 'n2/w1')
+        v.splits = 1
+        b = v.claim('i000')
+        self.assertEqual(v.finish(b, {'whole': True}, complete=True), 'written')
+        out = w.finish(a, {}, complete=True, split=[('a', {})])                 # the stale owner, too late
+        self.assertEqual(out, 'exists')
+        self.assertEqual(sorted(w.status()), ['i000'])
+        self.assertEqual(w.counters['splits_written'], 0)
+
+    def test_a_split_that_was_there_first_stands_and_its_children_are_written_by_whoever_finishes_last(self):
+        w, f, clock = make(1, splits=1)
+        a = w.claim('i000')
+        real = w._write_children
+        w._write_children = lambda *x: (_ for _ in ()).throw(S3Transient('gone'))
+        with self.assertRaises(S3Transient):
+            w.finish(a, {}, complete=True, split=[('a', {'who': 'a'})])
+        w._write_children = real
+        _expire(w, clock)
+        v = other(w, 'n2/w1')
+        v.splits = 1
+        # B holds a lease on the item (made by hand, so the heal in try_claim cannot run first) and
+        # finishes with a split of its own, after A's split record is already there:
+        b = wl.Lease(LIST, 'i000', 'n2/w1', 2, 'x', int((clock.t + 100) * 1000), 0, 0)
+        self.assertEqual(v.finish(b, {}, complete=True, split=[('z', {'who': 'b'})]), 'exists')
+        self.assertEqual(sorted(v.status()), ['i000', 'i000.a'])                # A's split, not B's
+        self.assertEqual(v.items()['i000.a'], {'who': 'a'})
+
+    def test_limits_refuse_the_split_and_write_nothing(self):
+        w, f, clock = make(1, splits=1, max_items=3)
+        a = w.claim('i000')
+        before = len(f.rows)
+        bad = [
+            [],
+            [('a', {})] * 2,                                  # the same suffix twice
+            [('a b', {})],                                    # not a name
+            [('x' * 33, {})],
+            [(f's{k}', {}) for k in range(wl.MAX_SPLIT_CHILDREN + 1)],
+            [(f's{k}', {}) for k in range(3)],                # 1 + 3 > max_items 3
+            'ab',
+        ]
+        for split in bad:
+            with self.assertRaises(wl.SplitRefused, msg=repr(split)[:40]):
+                w.finish(a, {}, complete=True, split=split)
+        with self.assertRaises(PayloadTooLarge):
+            w.finish(a, {}, complete=True, split=[('a', {'x': 'y' * 5000})])
+        with self.assertRaises(ValueError):
+            w.finish(a, {}, complete=False, split=[('a', {})])
+        self.assertEqual(len(f.rows), before)
+
+    def test_the_bytes_of_one_split_are_capped_below_the_record_limit(self):
+        w, f, clock = make(1, splits=1)
+        a = w.claim('i000')
+        many = [(f's{k}', {'x': 'y' * 3000}) for k in range(50)]               # 50 x 3 KB, over MAX_SPLIT_BYTES
+        with self.assertRaises(wl.SplitRefused):
+            w.finish(a, {}, complete=True, split=many)
+
+    def test_a_child_may_split_again_until_the_depth_is_used_up(self):
+        w, f, clock = make(1, splits=2)
+        w.finish(w.claim('i000'), {}, complete=True, split=[('a', {})])
+        w.finish(w.claim('i000.a'), {}, complete=True, split=[('b', {})])
+        w.status()
+        self.assertEqual(w.depth_of('i000.a.b'), 2)
+        c = w.claim('i000.a.b')
+        with self.assertRaises(wl.SplitRefused):
+            w.finish(c, {}, complete=True, split=[('c', {})])
+        self.assertEqual(w.finish(c, {}, complete=True), 'written')
+        self.assertEqual(w.counts()['done'], 3)
+
+    def test_a_restarted_node_writes_the_same_list_again_after_splits_exist(self):
+        w, f, clock = make(2, splits=1)
+        w.finish(w.claim('i000'), {}, complete=True, split=[('a', {})])
+        v = other(w, 'n2/w1')
+        v.splits = 1
+        self.assertEqual(v.add_items({f'i{k:03d}': {'k': k} for k in range(2)}), {'written': 0, 'same': 2})
+        self.assertEqual(sorted(v.status()), ['i000', 'i000.a', 'i001'])
+
+    def test_a_split_is_the_same_record_when_a_finish_is_sent_twice(self):
+        w, f, clock = make(1, splits=1)
+        a = w.claim('i000')
+        split = [('a', {'k': 1}), ('b', {'k': 2})]
+        self.assertEqual(w.finish(a, {'n': 1}, complete=True, split=split), 'written')
+        clock.t += 5                                                           # the resend carries a later finish time
+        self.assertEqual(w.finish(a, {'n': 1}, complete=True, split=split), 'written')  # the same record: a resend
+        self.assertEqual(w.counters['finish_resent'], 1)
+        self.assertEqual(sorted(w.status()), ['i000', 'i000.a', 'i000.b'])
+
+
+class SplitReviewFixes(unittest.TestCase):
+    """What the independent review of the first version of splitting found."""
+
+    def test_a_split_that_lands_between_two_reads_never_shows_a_sealed_parent_without_its_children(self):
+        # The parent was sealed after the node had read the children but before it read the leases: the
+        # node saw "1 of 1 done" and the whole job ended with the children unrun.  Now the children are
+        # named on the seal, and the leases are read first.  The split is made at every point of a status
+        # call: before it, and after each of its reads.
+        for fire_at in (0, 1, 2, 3):
+            with self.subTest(fire_at=fire_at):
+                w, f, clock = make(1, splits=1)
+                v = other(w, 'n2/w1')
+                v.splits = 1
+                a = v.claim('i000')
+                calls, fired = [], []
+                real_q, real_g = w._query, w.store.get_bytes
+
+                def fire():
+                    if len(calls) == fire_at and not fired:
+                        fired.append(1)
+                        v.finish(a, {}, complete=True, split=[('a', {}), ('b', {})])
+
+                def q(kind):
+                    r = real_q(kind)
+                    calls.append(kind)
+                    fire()
+                    return r
+
+                def g(name):
+                    r = real_g(name)
+                    calls.append(name)
+                    fire()
+                    return r
+                fire()                                    # fire_at 0: before the first read
+                w._query, w.store.get_bytes = q, g
+                st = w.status()
+                w._query, w.store.get_bytes = real_q, real_g
+                sees_children = sorted(st) == ['i000', 'i000.a', 'i000.b']
+                self.assertEqual(st['i000'].state == 'done', sees_children)                # done only with its children
+                self.assertFalse(all(s.state == 'done' for s in st.values()))             # never "settled"
+                if not fired:                                                              # the split after the last read
+                    v.finish(a, {}, complete=True, split=[('a', {}), ('b', {})])
+                self.assertEqual(sorted(w.status()), ['i000', 'i000.a', 'i000.b'])        # and the next look sees them
+
+    def test_the_seal_names_the_children_and_each_child_is_read_once(self):
+        w, f, clock = make(1, splits=1)
+        w.finish(w.claim('i000'), {}, complete=True, split=[('a', {}), ('b', {})])
+        v = other(w, 'n2/w1')
+        v.splits = 1
+        reads = []
+        real = v.store.get_bytes
+        v.store.get_bytes = lambda name: (reads.append(name), real(name))[1]
+        v.status()
+        v.status()
+        v.status()
+        self.assertEqual(sorted(n for n in reads if '/child/' in n), [f'{PK}/child/i000.a', f'{PK}/child/i000.b'])
+
+    def test_a_resend_of_a_split_whose_record_landed_is_not_refused_by_limits_that_moved(self):
+        w, f, clock = make(1, splits=1, max_items=3)
+        a = w.claim('i000')
+        real = w._write_children
+        w._write_children = lambda *x: (_ for _ in ()).throw(S3Transient('throttled'))
+        split = [('a', {}), ('b', {})]
+        with self.assertRaises(S3Transient):
+            w.finish(a, {}, complete=True, split=split)                       # the record landed, the children did not
+        w._write_children = real
+        w.max_items = 2                                                       # the list is "full" now
+        clock.t += 5
+        self.assertEqual(w.finish(a, {}, complete=True, split=split), 'written')    # still the same split
+        self.assertEqual(sorted(w.status()), ['i000', 'i000.a', 'i000.b'])
+
+    def test_children_found_late_never_lower_the_depth_of_ones_seen_before(self):
+        w, f, clock = make(1, splits=1)
+        w.finish(w.claim('i000'), {}, complete=True, split=[('a', {})])
+        w.status()
+        self.assertEqual(w.split_left('i000.a'), 0)
+        w._scan()                                                              # a second look changes nothing
+        self.assertEqual(w.split_left('i000.a'), 0)
 
 
 if __name__ == '__main__':

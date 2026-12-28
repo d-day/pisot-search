@@ -144,6 +144,7 @@ do_deploy() {
     || die "a test run needs a plain-English description, PISOT_TEST_ABOUT: make the line with cluster/run_about.py (docs/TEST_RUNS.md)"
   node_exists && die "$CLUSTER: a node already exists (state: $(node_state)); use start.sh, or teardown.sh first"
   case "$PROVIDER" in aws) deploy_aws ;; gcp) deploy_gcp ;; oci) deploy_oci ;; local) deploy_local ;; esac
+  notify node_action action=deploy by="$(ops_by)"
   [ "$NO_WAIT" = 1 ] && return 0
   wait_state running 300 || die "$CLUSTER: did not reach running"
   wait_ssh || die "$CLUSTER: SSH did not come up in ${SSH_WAIT}s"

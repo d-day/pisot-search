@@ -172,14 +172,16 @@ def lll_reduce(B_cols, delta_lll=0.99):
 ASTRA_CAP = int(os.environ.get('PISOT_ASTRA_CAP', '2000'))
 
 
-def roots_outside_unit_circle(P):
+def roots_outside_unit_circle(P, bound=None):
     """Exact number of roots of P with |z| > 1, by the Schur-Cohn recursion in
     integer arithmetic. P: integer coefficients, leading first, with no root
-    on |z| = 1. Returns None when the recursion meets a tie it cannot break."""
+    on |z| = 1. Returns None when the recursion meets a tie it cannot break.
+    bound: the start-up-checked walk (walk_selection.Bound) in proof work with the fast walk."""
+    src = _astra_verify if bound is None else bound
     try:
         # (2z + 1) adds one root at -1/2, inside the circle, and breaks the
         # |leading| == |constant| tie that every unit polynomial has.
-        return _astra_verify.outside(_astra_verify.mul(list(P), [2, 1]))
+        return src.outside(src.mul(list(P), [2, 1]))
     except ArithmeticError:   # a tie, or a zero polynomial from one
         return None
 
@@ -194,34 +196,64 @@ def _mp_pisot(P_desc):
     return (mods[0] > 1 + eps and mods[1] < 1 - eps), clear, float(mods[0]), float(mods[1])
 
 
-def decide_astra_candidates(cands, dps=60):
+# method of a survivor whose direct test is not settled (walk engine fast only). Undecided: more budget
+# does not help, and a later EMPTY does not clear it (docs/ASTRA_WALK_FAST.md, "Unresolved decisions").
+ASTRA_UNRESOLVED = 'astra_unresolved'
+
+
+def decide_astra_candidates(cands, dps=60, undecided=None, bound=None):
     """Decide a complete list of Astra candidates: the only polynomials left in the simplex.
 
     Each P has no root on |z| = 1 (Astra keeps it only if resultant(P, P*) != 0),
     so P is Pisot exactly when it has one root outside the circle.
     Returns ('EMPTY', []) when no candidate is Pisot, ('FOUND', solutions) when
     one is, and (None, []) when any candidate could not be decided.
+    undecided: None, or a list that gets the first candidate that could not be decided and why.
     """
+    def note(P, n_out, **why):
+        if undecided is not None:
+            undecided.append({'P_desc': list(P), 'roots_outside': n_out, **why})
     sols = []
     for P in cands:
-        n_out = roots_outside_unit_circle(P)
+        n_out = roots_outside_unit_circle(P, **({} if bound is None else {'bound': bound}))
         if n_out is not None and n_out != 1:
             continue
         mp.mp.dps = dps
         try:
             is_pisot, clear, beta, nxt = _mp_pisot(P)
-        except Exception:
+        except Exception as e:
+            note(P, n_out, error=repr(e)[:300])
             return None, []
         if not clear or (n_out == 1) != is_pisot:
+            note(P, n_out, numeric_pisot=bool(is_pisot), numeric_clear=bool(clear), beta=beta, next_mod=nxt)
             return None, []
         if is_pisot:
             sols.append({'P_desc': list(P), 'beta': beta, 'next_mod': nxt})
     return ('FOUND' if sols else 'EMPTY'), sols
 
 
+WALK_ENGINES = ('python', 'fast')
+
+
+def walk_check(engine):
+    """The walk function for a walk engine: None for 'python' (verify.check, the default), or
+    verify_fast.check for 'fast' (the same answers, integer arithmetic). Two settings select fast:
+    PISOT_ASTRA_WALK for proof work, which passes its own checked copy as walk_bound instead
+    (walk_selection.py), and PISOT_TEST_WALK for test runs, which use the module returned here.
+    An ImportError is raised, not swallowed: the fast walk was asked for, so it is not silently
+    replaced."""
+    if engine not in WALK_ENGINES:
+        raise ValueError(f'walk engine must be one of {WALK_ENGINES}, not {engine!r}')
+    if engine == 'python':
+        return None
+    import verify_fast      # next to verify.py, on the path set above
+    return verify_fast.check
+
+
 def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None,
                       astra_cap=None, astra_late_cap=None, first_hit=False,
-                      bb_engine='python', bb_threads=1):
+                      bb_engine='python', bb_threads=1, walk_engine='python', walk_trace=None,
+                      walk_record=None, walk_bound=None):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
 
     When Astra's exact residue-moment verifier (analysis/astra/verify.py) is available and
@@ -251,10 +283,26 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     bb_walk.c, on bb_threads threads. With one thread it is the Python loop step for
     step; the exact leaf check and root test stay here. Only test runs set it.
 
+    walk_engine='fast' (default 'python'): Astra's walk runs in analysis/astra/verify_fast.py,
+    which must give exactly verify.check's answers with integers instead of Fractions. Proof
+    work selects it with PISOT_ASTRA_WALK (walk_selection.py), test runs with PISOT_TEST_WALK.
+
+    walk_bound (default None): the reviewed walk that walk_selection.py checked and loaded.
+    Proof work with the fast walk always passes it; the walk, its counters and the exact root
+    count then come from it and not from whatever modules the process has loaded.
+
+    walk_trace (research only, default None): a list; each walk call appends a small record
+    of what it returned (analysis/astra/walk_trace.py). Only test runs set it
+    (PISOT_TEST_WALK_TRACE), to compare two walk engines.
+
+    walk_record (default None): a dict that gets the provenance of a walk that is not the
+    reference, for the survivor's ledger row (docs/ASTRA_WALK_FAST.md, "Provenance"). It is
+    filled as the check goes, so it is complete up to an exception. Left alone in python mode.
+
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
-        'method': 'astra_exact' | 'astra_candidates' | 'lll',
+        'method': 'astra_exact' | 'astra_candidates' | 'lll' | 'astra_unresolved' (fast walk only),
         'd': int, 'L': int, 'F0': float, 'lat_vol': float,
         'lll_box': int, 'bb_nodes': int, 'leaves_checked': int,
         'pisot_solutions': list of {'P_desc': [...], 'beta': float, 'next_mod': float},
@@ -272,12 +320,24 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
 
     if use_astra is None:
         use_astra = (os.environ.get('STAGE1_ASTRA', '1') != '0')
+    walk = walk_check(walk_engine) if walk_bound is None else walk_bound.check
+    if walk_bound is not None and walk_engine != 'fast':
+        raise ValueError('walk_bound is the fast walk; walk_engine must be fast')
+    rec = None                  # provenance: only for a walk that is not the reference
+    if walk is not None:
+        rec = {} if walk_record is None else walk_record
+        used = use_astra and _astra_verify is not None
+        rec.update(engine=walk_engine, method=None, calls=0, fallbacks=0,
+                   caps={'walk': (ASTRA_CAP if astra_cap is None else astra_cap) if used else 0,
+                         'late': astra_late_cap or 0, 'lll': max_nodes})
+    more = {} if rec is None else {'rec': rec, 'bound': walk_bound}
     if use_astra and _astra_verify is not None:
         if astra_cap is None:
             astra_cap = ASTRA_CAP
-        early, walk_cut = _astra_attempt(case, delta, Qc, trace_k, astra_cap, dps, A_asc, d, t0)
+        early, walk_cut = _astra_attempt(case, delta, Qc, trace_k, astra_cap, dps, A_asc, d, t0,
+                                         walk=walk, trace=walk_trace, **more)
         if early is not None:
-            return early
+            return _with_provenance(early, rec)
     else:
         walk_cut = False
 
@@ -286,29 +346,64 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     if (res['status'] == 'BUDGET_EXCEEDED' and walk_cut and astra_late_cap
             and astra_late_cap > astra_cap):
         # LLL gave up and the first walk was cut short: let the walk run longer.
-        late, _ = _astra_attempt(case, delta, Qc, trace_k, astra_late_cap, dps, A_asc, d, t0)
+        late, _ = _astra_attempt(case, delta, Qc, trace_k, astra_late_cap, dps, A_asc, d, t0,
+                                 walk=walk, trace=walk_trace, **more)
         if late is not None:
             late['lll_nodes_spent'] = res['bb_nodes']
-            return late
+            return _with_provenance(late, rec)
         res['elapsed'] = time.time() - t0
-    return res
+    return _with_provenance(res, rec)
 
 
-def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0):
+def _with_provenance(res, rec):
+    """Note in rec which method gave the answer. rec is None in python mode: res as it is.
+
+    When the walk finished but the direct test of a polynomial it left did not, no EMPTY is
+    accepted, LLL's included: LLL's leaf check is the same numerical root test, and an exact count
+    of one root outside says the polynomial IS Pisot. The survivor stays undecided under the method
+    ASTRA_UNRESOLVED. FOUND stands. This only ever turns EMPTY into undecided. It applies in test
+    runs of the fast walk too, so there a disagreement shows as undecided and not as EMPTY."""
+    if rec is None:
+        return res
+    method = res.get('method') or 'lll'                 # LLL's early answers name no method
+    if rec.get('unresolved') and res['status'] != 'FOUND':
+        rec['withheld'] = {'status': res['status'], 'method': method}
+        method = ASTRA_UNRESOLVED
+        res = dict(res, status='BUDGET_EXCEEDED')
+    rec['method'] = method
+    return dict(res, method=method)                     # the row and its provenance name the same one
+
+
+def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0, walk=None, trace=None, rec=None,
+                   bound=None):
     """Astra's walk up to cap prefixes, then a direct test of whatever it leaves.
     Returns (result dict or None, walk_cut). None means not settled here;
-    walk_cut says the walk stopped at the cap, so a higher cap could still help."""
+    walk_cut says the walk stopped at the cap, so a higher cap could still help.
+    walk: the walk function (walk_check); None is verify.check.
+    trace: None, or a list that gets one record of this walk call (walk_trace.py).
+    rec: None in python mode, else the provenance dict of certify_Q_simplex. bound: its walk_bound."""
     L = Qc[0]
+    check = _astra_verify.check if walk is None else walk
+    if trace is not None:
+        import walk_trace   # next to verify.py; outside the try, so a missing module is not swallowed
+        check = walk_trace.traced(check, trace, cap)
+    if rec is not None:
+        if bound is None:
+            import verify_fast
+        stats = verify_fast.STATS if bound is None else bound.stats
+        rec['calls'] += 1
+        fallbacks = stats['fallbacks']
+    cands, undecided = [], []
     try:
         info = {}
-        unres, a_nodes, _ = _astra_verify.check(case, delta, Qc, k=trace_k, info=info,
-                                                max_prefixes=cap)
-        status, method, sols, cands = None, 'astra_exact', [], []
+        unres, a_nodes, _ = check(case, delta, Qc, k=trace_k, info=info, max_prefixes=cap)
+        status, method, sols = None, 'astra_exact', []
         if unres == 0:
             status = 'EMPTY'
         elif info.get('complete') and len(info['candidates']) == unres:
             cands = info['candidates']
-            status, sols = decide_astra_candidates(cands, dps)
+            status, sols = decide_astra_candidates(cands, dps, **({} if rec is None else {'undecided': undecided}),
+                                                   **({} if bound is None else {'bound': bound}))
             method = 'astra_candidates'
         if status is None:
             return None, a_nodes > cap
@@ -321,8 +416,17 @@ def _astra_attempt(case, delta, Qc, trace_k, cap, dps, A_asc, d, t0):
             'leaves_checked': len(cands), 'pisot_solutions': sols,
             'simplex_points': 0, 'elapsed': time.time() - t0,
         }, False
-    except Exception:
+    except Exception as e:
+        if rec is not None:
+            rec.setdefault('errors', []).append({'cap': cap, 'error': f'{type(e).__name__}: {e}'[:300]})
+            if cands and not undecided:     # the walk finished; its candidates were not decided
+                undecided.append({'error': repr(e)[:300], 'candidates': len(cands)})
         return None, False  # fall through cleanly to exact LLL
+    finally:
+        if rec is not None:
+            rec['fallbacks'] += stats['fallbacks'] - fallbacks
+            if undecided:
+                rec.setdefault('unresolved', []).extend({'cap': cap, **u} for u in undecided)
 
 
 def _lll_certify(case, delta, Qc, trace_k, dps, max_nodes, t0, t, L, d, A_asc, first_hit=False,
@@ -629,6 +733,11 @@ def check_results():
             r = json.loads(ln)
             for s in r.get('survivors', []):
                 survs.append(('done', r['case'], r['t'], r['delta'], r['L'], s))
+    # Cells kept as their own files under ledger/ are part of the ledger too.
+    import committed_ledger
+    for r in committed_ledger.archive().iter_rows('', committed_ledger.archive_dir_of(res_path)):
+        for s in r.get('survivors', []):
+            survs.append(('done', r['case'], r['t'], r['delta'], r['L'], s))
     for p in sorted(glob.glob(os.path.join(BASE, 'q_search_checkpoint', 'split_*.json'))):
         try: d = json.load(open(p))
         except Exception: continue

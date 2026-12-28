@@ -25,6 +25,10 @@ compares nothing.  --maxnodes N with --sets S runs the push driver (gen/push.py)
 tried with the polynomial sets S (`;` between sets, `,` inside a set) and a node limit of N instead of the retry's 60,000.
 The folder holds only the asked jobs, so nothing else is searched.  This is how to ask "does a larger node limit settle a job
 that ran out of nodes?" without a run over all survivors.
+--diag (with --diag-progress N, default 5000 solves) makes each Rust attempt also write what happened at the cell where it
+stopped: `certsearch one` is run with CERTSEARCH_DIAG=1 and the retry or push driver keeps its sidecar next to the result
+files, as diag_<job>_<set>.json (events, heartbeats, depth profile) and repro_<job>_<set>_<i>.json (the cell, replayable by
+`certsearch node FILE`).  The report then lists them under each job.  It changes nothing that is searched or excluded.
 Every step prints its own last line `FIN OK: ...` or `FIN FAILED: ...`; exit status 0 is OK."""
 import argparse
 import glob
@@ -120,7 +124,8 @@ def parse_engines(spec):
     return sorted(es, key=ENGINES.index)
 
 
-def prepare(out, results, search, jobs_spec, rs_dir, engines_spec='rust,python', maxnodes=None, sets=None):
+def prepare(out, results, search, jobs_spec, rs_dir, engines_spec='rust,python', maxnodes=None, sets=None, diag=None):
+    """diag: None, or the heartbeat interval in solves of the diagnostics of the Rust engine"""
     try:
         jobs = parse_jobs(jobs_spec)
         engines = parse_engines(engines_spec)
@@ -154,6 +159,8 @@ def prepare(out, results, search, jobs_spec, rs_dir, engines_spec='rust,python',
             return say(False, 'job %s: %d root result files list it as a survivor in %s, expected exactly one' % (label(job), n, results))
     want_jobs = [list(j[:3]) + [list(j[3]), j[4]] for j in jobs]
     push = None if maxnodes is None else dict(maxnodes=maxnodes, sets=sets)
+    if diag is not None and diag < 1:
+        return say(False, '--diag-progress must be at least 1')
     pending = os.path.join(base(out), 'compare.json')
     if os.path.exists(pending):
         old = fin.read_json(pending)
@@ -161,6 +168,8 @@ def prepare(out, results, search, jobs_spec, rs_dir, engines_spec='rust,python',
             return say(False, 'the folder %s was prepared for other jobs or another results folder: use a new output folder' % base(out))
         if old.get('engines') != engines or old.get('push') != push:
             return say(False, 'the folder %s was prepared with other engines or other push settings: use a new output folder' % base(out))
+        if old.get('diag') != diag:
+            return say(False, 'the folder %s was prepared with other diagnostics settings: use a new output folder' % base(out))
         if old.get('rs_dir') != os.path.abspath(rs_dir or fin.RS):
             return say(False, 'the folder %s was prepared with another driver folder: use a new output folder' % base(out))
         if old.get('search_sha256') != fin.sha256(search):
@@ -182,7 +191,7 @@ def prepare(out, results, search, jobs_spec, rs_dir, engines_spec='rust,python',
                 r2 = dict(r, survivors={str(a): r['survivors'][str(a)] for a in sorted(a1s)}, err=None)
                 fin.write_json(os.path.join(folder(out, e), os.path.basename(f)), r2)
         cfg = dict(search=os.path.abspath(search), search_sha256=fin.sha256(search), rs_dir=os.path.abspath(rs_dir or fin.RS),
-                   jobs=want_jobs, source=results, t=T, engines=engines, push=push)
+                   jobs=want_jobs, source=results, t=T, engines=engines, push=push, diag=diag)
         fin.write_json(pending, cfg)
     for e in engines:                         # fail closed: an engine that cannot be used stops here, before any search
         env = fin.engine_env(engine_cfg(cfg, e))
@@ -192,7 +201,18 @@ def prepare(out, results, search, jobs_spec, rs_dir, engines_spec='rust,python',
             print(p.stderr.strip(), flush=True)
             return say(False, 'the %s engine cannot be used; nothing was run' % e)
     return say(True, '%d jobs; a folder of their root result files for each of the engines %s%s' % (
-        len(jobs), ', '.join(engines), '' if push is None else '; push driver, node limit %d, sets %s' % (maxnodes, sets)))
+        len(jobs), ', '.join(engines), '' if push is None else '; push driver, node limit %d, sets %s' % (maxnodes, sets)) +
+        ('' if diag is None else '; diagnostics on (heartbeat every %d solves)' % diag))
+
+
+def keep_cutoff_diag(d):
+    """The sidecar of an attempt that was killed (time budget, stop) is still `fb_<job>.tmp.diag.json`: keep its last heartbeat as
+    `diag_fb_<job>_cutoff.json`, so the report can show where the search was when it was stopped."""
+    for f in glob.glob(os.path.join(d, 'fb_*.tmp.diag.json')):
+        try:
+            os.replace(f, os.path.join(d, 'diag_%s_cutoff.json' % os.path.basename(f)[:-len('.tmp.diag.json')]))
+        except OSError:
+            pass
 
 
 def run(out, engine, workers, budget):
@@ -203,6 +223,11 @@ def run(out, engine, workers, budget):
     if budget is not None and budget <= 0:
         return say(True, '%s skipped: the time budget is used up. PARTIAL: the comparison is incomplete' % engine)
     env = fin.engine_env(engine_cfg(cfg, engine))
+    if engine == 'rust':
+        env['T14CUTS_FBREFUSALS'] = '1'        # a run error then also says what the exact judge refused (the Python engine has no such call)
+    if engine == 'rust' and cfg.get('diag') is not None:
+        env['CERTSEARCH_DIAG'] = '1'           # output only: a sidecar per attempt that ends in an error or a survivor
+        env['CERTSEARCH_PROGRESS'] = str(cfg['diag'])
     print('engine %s; settings: %s' % (engine, fin.settings(env) or 'none set'), flush=True)
     if cfg.get('push'):
         cmd = [sys.executable, os.path.join(GEN, 'engine.py'), 'run', 'push.py', lib(out), d, str(workers), str(T), '0',
@@ -212,6 +237,7 @@ def run(out, engine, workers, budget):
     t0 = time.time()
     rc, _text, timed_out = fin.run_logged(cmd, env, budget)
     wall = time.time() - t0
+    keep_cutoff_diag(d)
     have = len(glob.glob(os.path.join(d, 'fb_t%d_*.res.json' % T)))      # the folder holds this run's jobs only
     if timed_out:
         crc, _ = fin.clean(d)
@@ -253,6 +279,47 @@ def outcome(path):
     return r.get('won'), [(x[0], kind_of(x[1]), x[1], x[2]) for x in r['log']], r.get('sec')
 
 
+def diag_lines(path):
+    """The diagnostics file of one attempt, as report lines: what stopped it, what the judge said, where the search was."""
+    try:
+        d = fin.read_json(path)
+    except (OSError, ValueError) as ex:
+        return ['  %s: unreadable (%r)' % (os.path.basename(path), ex)]
+    last = d.get('last') or {}
+    hist = d.get('depth_hist') or {}
+    deepest = sorted(hist.items(), key=lambda kv: -kv[1])[:3]
+    last = d.get('final') or last              # the end of the run, or the last heartbeat of a run that has none
+    out = ['           diagnostics %s: %s; %s solves in %.0f s, deepest %s, %d heartbeats%s' % (
+        os.path.basename(path)[len('diag_'):-len('.json')], 'finished' if d.get('done') else 'CUT OFF (no end record; the state is that of the last heartbeat)',
+        last.get('solves'), last.get('sec') or 0, last.get('maxdepth'), len(d.get('samples') or []),
+        '; busiest depths %s' % ', '.join('%s:%s' % kv for kv in deepest) if deepest else '')]
+    for ev in d.get('events') or []:
+        if ev.get('kind') == 'empty cell without a certificate':
+            vs = ev.get('verdicts') or []
+            out.append('           EVENT empty cell at solve %s, depth %s, A1 %s: Farkas certificate %s, %s candidates all refused, largest gap %s; %s chains, n %s' % (
+                ev.get('solve'), ev.get('depth'), ev.get('a1'), 'present' if ev.get('farkas') else 'ABSENT', ev.get('candidates'), ev.get('margin'),
+                ev.get('chains'), ev.get('n')))
+            for v in vs[:6]:
+                out.append('             denominator %s refused: %s' % (v.get('lden'), v.get('refused')))
+            if len(vs) > 6:
+                out.append('             ... and %d more' % (len(vs) - 6))
+        else:
+            out.append('           EVENT %s at solve %s, depth %s, A1 %s; solves by depth %s' % (
+                ev.get('kind'), ev.get('solve'), ev.get('depth'), ev.get('a1'), json.dumps(ev.get('depth_hist'), sort_keys=True)))
+    if d.get('dropped_events'):
+        out.append('           (%d more events not kept)' % d['dropped_events'])
+    return out
+
+
+def diag_report(out, cfg, engine, job, push):
+    """The diagnostics files of a job of the Rust engine, when the run asked for them."""
+    if engine != 'rust' or cfg.get('diag') is None:
+        return
+    for dp in sorted(glob.glob(os.path.join(folder(out, engine), 'diag_%s_*.json' % name_of(job, push)))):
+        for line in diag_lines(dp):
+            print(line, flush=True)
+
+
 def report(out):
     cfg = load_cfg(out)
     jobs = [(j[0], j[1], j[2], tuple(j[3]), j[4]) for j in cfg['jobs']]
@@ -268,13 +335,15 @@ def report(out):
             if o is None:
                 print('  %-6s no result' % e, flush=True)
                 missing.append((label(job), e))
+                diag_report(out, cfg, e, job, push)          # an attempt that was stopped still shows where it was
                 continue
             won, log, sec = o
             print('  %-6s %s in %s s' % (e, 'EXCLUDED with %s (NOT checked)' % won if won is not None else 'still survives', sec), flush=True)
             for gs, kind, full, nodes in log:
                 print('           set %-24s %-34s %7s nodes' % ('+'.join(gs) or '(none)', kind, nodes), flush=True)
                 if kind.startswith('error'):
-                    print('             %s' % full[:300], flush=True)
+                    print('             %s' % full[:900], flush=True)
+            diag_report(out, cfg, e, job, push)
         if all(res[e] is not None for e in engines):
             found += 1
             if len(engines) < 2:
@@ -304,6 +373,8 @@ def main(argv=None):
     ap.add_argument('--engines', default='rust,python', help='prepare: rust, python or rust,python (default both)')
     ap.add_argument('--maxnodes', type=int, help='prepare: use the push driver with this node limit (and --sets) instead of the retry driver')
     ap.add_argument('--sets', help='prepare: polynomial sets of the push driver, like c5,c7,c11;c5,c7,c14,c18')
+    ap.add_argument('--diag', action='store_true', help='prepare: the rust engine also writes diagnostics of the cell where an attempt stops (output only)')
+    ap.add_argument('--diag-progress', type=int, default=5000, help='prepare, with --diag: heartbeat every this many solves (default 5000)')
     ap.add_argument('--engine', choices=ENGINES, help='run: which engine')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--budget-min', type=float, help='run: stop after this many minutes')
@@ -317,7 +388,7 @@ def main(argv=None):
         if a.step == 'prepare':
             if not a.results:
                 ap.error('prepare needs --results')
-            return prepare(out, a.results, a.search, a.jobs, a.rs_dir, a.engines, a.maxnodes, a.sets)
+            return prepare(out, a.results, a.search, a.jobs, a.rs_dir, a.engines, a.maxnodes, a.sets, a.diag_progress if a.diag else None)
         if a.step == 'run':
             if not a.engine:
                 ap.error('run needs --engine')

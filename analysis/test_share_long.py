@@ -53,6 +53,45 @@ class PickTest(unittest.TestCase):
                 self.assertEqual(worker.share_long_sec({'PISOT_SHARE_LONG_SEC': raw}), want, raw)
         self.assertEqual(worker.share_long_sec({}), 0)            # off unless asked for
 
+    def test_fanout_and_low_water_settings(self):
+        for raw, want in (('', 0), ('0', 0), ('4', 4), ('16', 16), ('17', 0), ('-1', 0), ('x', 0)):
+            with mock.patch('builtins.print'):
+                self.assertEqual(worker.share_fanout({'PISOT_SHARE_FANOUT': raw}), want, raw)
+        for raw, want in (('', 0), ('0', 0), ('12', 12), ('128', 128), ('129', 0), ('-1', 0), ('x', 0)):
+            with mock.patch('builtins.print'):
+                self.assertEqual(worker.share_low_water({'PISOT_SHARE_LOW_WATER': raw}), want, raw)
+        self.assertEqual(worker.share_request_count(32, 32, 0, low_water=0), 0)
+        self.assertEqual(worker.share_request_count(32, 28, 0, low_water=0), 4)
+        self.assertEqual(worker.share_request_count(32, 32, 2, low_water=8), 6)
+        self.assertEqual(worker.share_request_count(32, 20, 6, low_water=8), 12)
+        self.assertEqual(worker.share_request_count(32, 32, 10, low_water=8), 0)
+
+    def test_fan_out_children_exact_partition(self):
+        import q_search as q
+        from fractions import Fraction
+        # Resume spec + near sibling + wide outermost plain child [1..16]
+        kids = [
+            {'ranges': [[1, 1], [1, 1], [1, 4]], 'resume': [1, 1, 2]},
+            [[1, 1], [2, 3], [1, 4]],
+            [[2, 17], [1, 4], [1, 4]],
+        ]
+        unchanged, made0 = q.fan_out_children(kids, 12, 2, Fraction(22), budget=0, depth=6)
+        self.assertEqual((unchanged, made0), (kids, 0))
+        out, made = q.fan_out_children(kids, 12, 2, Fraction(22), budget=4, depth=6)
+        self.assertEqual(made, 4)
+        # Resume and near sibling stay untouched at the front; last child becomes 5 disjoint pieces.
+        self.assertEqual(out[:2], kids[:2])
+        self.assertEqual(len(out), 2 + 5)
+        e1_pts = []
+        for sp in out[2:]:
+            lo, hi = sp[0]
+            e1_pts.extend(range(lo, hi + 1))
+        self.assertEqual(sorted(e1_pts), list(range(2, 18)))
+        # Resume-only list is untouched
+        only_res = [{'ranges': [[1, 1], [1, 1], [1, 4]], 'resume': [1, 1, 2]}]
+        self.assertEqual(q.fan_out_children(only_res, 12, 2, Fraction(22), budget=4, depth=6),
+                         (only_res, 0))
+
 
 @unittest.skipUnless(CC and hasattr(signal, 'SIGUSR2') and os.path.isdir('/proc'),
                      'needs a C compiler, SIGUSR2 and /proc')
@@ -74,11 +113,12 @@ class SameSearchTest(unittest.TestCase):
             with open(excl, 'w') as f:
                 json.dump({'version': 1, 'trace_k': 2, 'exclude': skip}, f)
             got = {}
-            for name, sec in (('off', ''), ('on', '0.3')):
+            def _run_case(name, sec, extra_env=None):
                 d = os.path.join(tmp, name)
                 os.makedirs(d)
                 env = dict(os.environ, PISOT_SHARE_LONG_SEC=sec, PISOT_RECERTIFY='0', PISOT_EXCLUSIONS=excl,
-                           PISOT_SHADOW_LEDGER_PATH=os.path.join(d, 'shadow.jsonl'))
+                           PISOT_SHADOW_LEDGER_PATH=os.path.join(d, 'shadow.jsonl'),
+                           **(extra_env or {}))
                 t0 = time.time()
                 p = subprocess.run([sys.executable, 'worker.py', '--t-min', '10', '--t-max', '10',
                                     '--caps-mode', 'certified', '--workers', '12',
@@ -90,23 +130,36 @@ class SameSearchTest(unittest.TestCase):
                     rows = [json.loads(x) for x in f]
                 with open(os.path.join(d, 'shadow.jsonl')) as f:
                     ev = [json.loads(x) for x in f]
-                got[name] = {(r['case'], r['t'], r['delta'], r['L']):
-                             (r['Q_count'], sorted(json.dumps(s['Q']) for s in r['survivors']))
-                             for r in rows}
+                res = {(r['case'], r['t'], r['delta'], r['L']):
+                       (r['Q_count'], sorted(json.dumps(s['Q']) for s in r['survivors']))
+                       for r in rows}
                 shared = [e for e in ev if e['event'] == 'pieces_shared']
                 resumed = sum(e.get('status') == 'resumed' for e in ev)
                 end = [e for e in ev if e['event'] == 'run_end'][-1]
                 self.assertEqual(end['pieces_shared'], sum(e['asked'] for e in shared))
                 if name == 'off':
                     self.assertEqual((len(shared), resumed), (0, 0))
-                else:
+                elif name == 'on':
                     self.assertGreater(resumed, 0)      # pieces really were cut short
                     for e in shared:
                         self.assertLessEqual(e['asked'], e['idle'])
-                print(f'[{name}: {len(rows)} cells, {end["pieces_shared"]} asked, {resumed} '
-                      f'resumed, {time.time() - t0:.0f}s]', end=' ')
+                else:
+                    self.assertGreater(resumed, 0)
+                    self.assertGreater(end.get('plain_fanout_splits', 0), 0)
+                return name, res, f'[{name}: {len(rows)} cells, {end["pieces_shared"]} asked, {resumed} resumed, {time.time() - t0:.0f}s]'
+            import concurrent.futures
+            cases = (('off', '', None),
+                     ('on', '0.3', None),
+                     ('fanout_lw', '0.3', {'PISOT_SHARE_FANOUT': '4', 'PISOT_SHARE_LOW_WATER': '16'}))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                futs = [pool.submit(_run_case, n, s, ex_e) for n, s, ex_e in cases]
+                for fut in futs:
+                    name, res, msg = fut.result()
+                    got[name] = res
+                    print(msg, end=' ')
             self.assertGreater(sum(v[0] for v in got['off'].values()), 0)
             self.assertEqual(got['on'], got['off'])
+            self.assertEqual(got['fanout_lw'], got['off'])
 
 
 if __name__ == '__main__':

@@ -58,6 +58,64 @@ class BenchHistory(unittest.TestCase):
         with open(h) as f:
             self.assertEqual(len(f.readlines()), 1)
 
+    def node_dir(self, name, start_at, events, finished, vcpus):
+        """One node of a shared piece-queue run: attempts carry attempt_wall_sec, not elapsed."""
+        d = os.path.join(self.tmp, name)
+        os.makedirs(d)
+        with open(os.path.join(d, 'run.json'), 'w') as f:
+            json.dump({'run_id': 'shared-1', 't_min': 8, 't_max': 8, 'caps_mode': 'none', 'workers': vcpus,
+                       'cells': [['B', 8, 1, 2]]}, f)
+        with open(os.path.join(d, 'results.jsonl'), 'w') as f:
+            for L in finished:
+                f.write(json.dumps({'case': 'B', 't': 8, 'delta': 1, 'L': L, 'survivors': []}) + '\n')
+        with open(os.path.join(d, 'shadow_ledger.jsonl'), 'w') as f:
+            f.write(json.dumps({'event': 'run_start', 'ts_wall': f'2026-12-27T01:00:{start_at:02d}Z',
+                                'host': 'secret-host', 'cpu_model': f'cpu{vcpus}', 'vcpus': vcpus}) + '\n')
+            f.writelines(json.dumps(e) + '\n' for e in events)
+        return d
+
+    @staticmethod
+    def piece(nodes, sec, at):
+        return {'event': 'subtask_attempt', 'ts_wall': f'2026-12-27T01:00:{at:02d}Z', 'case': 'B', 't': 8,
+                'delta': 1, 'L': 2, 'kind': 'piece', 'status': 'done', 'nodes': nodes,
+                'attempt_wall_sec': sec, 'Q_count': 1}
+
+    def test_a_shared_run_is_one_line_with_every_node(self):
+        a = self.node_dir('a', 0, [self.piece(100, 2.5, 10), self.piece(50, 1.5, 20)], [2], 10)
+        b = self.node_dir('b', 5, [self.piece(30, 4.0, 40)], [], 6)
+        row = bh.summarize([a, b])
+        self.assertEqual((row['pieces'], row['nodes'], row['search_sec']), (3, 180, 8.0))
+        self.assertEqual((row['wall_sec'], row['vcpus'], row['workers']), (40.0, 16, 16))
+        self.assertEqual((row['cells_done'], row['complete']), (1, True))
+        self.assertEqual([(m['vcpus'], m['pieces'], m['nodes']) for m in row['machines']],
+                         [(10, 2, 150), (6, 1, 30)])
+        self.assertEqual(row['cpu'], 'cpu10 + cpu6')
+        self.assertNotIn('secret-host', json.dumps(row))
+
+    def test_one_folder_still_gives_the_same_line_without_machines(self):
+        a = self.node_dir('a', 0, [self.piece(100, 2.5, 10)], [2], 10)
+        self.assertEqual(bh.summarize(a), bh.summarize([a]))
+        self.assertNotIn('machines', bh.summarize(a))
+
+    def test_check_chunk_done_counts_toward_search_sec_and_filter_sec(self):
+        chk = {'event': 'check_chunk_done', 'ts_wall': '2026-12-27T00:00:12Z',
+               'case': 'A', 't': 9, 'delta': 1, 'L': 2, 'filter_sec': 3.2}
+        a = self.node_dir('a', 0, [self.piece(100, 2.5, 10), chk], [2], 10)
+        row = bh.summarize(a)
+        self.assertAlmostEqual(row['search_sec'], 5.7)
+        self.assertAlmostEqual(row['filter_sec'], 3.2)
+        self.assertEqual(row['pieces'], 1)
+
+    def test_add_takes_a_folder_for_every_node(self):
+        a = self.node_dir('a', 0, [self.piece(100, 2.5, 10)], [2], 10)
+        b = self.node_dir('b', 5, [self.piece(30, 4.0, 40)], [], 6)
+        h = os.path.join(self.tmp, 'h.jsonl')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bh.main(['add', '--run-dir', a, '--run-dir', b, '--history', h]), 0)
+        with open(h) as f:
+            rows = [json.loads(line) for line in f]
+        self.assertEqual((len(rows), rows[0]['pieces'], len(rows[0]['machines'])), (1, 2, 2))
+
     def test_committed_history_reads(self):
         with open(bh.HISTORY) as f:
             rows = [json.loads(line) for line in f]

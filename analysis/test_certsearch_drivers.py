@@ -138,6 +138,137 @@ class CrashLeavesNothingCutOff(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(out, 'root_t14_A0_L5_m0_c00_28_28.jsonl')))
 
 
+@unittest.skipUnless(POSIX, 'needs a shell script as the binary')
+class RefusalsInTheRetryStatus(unittest.TestCase):
+    ERR = "error RuntimeError('empty cell without a certificate: [[1]] A1=8')"
+    OUT = {'result': ERR, 'solves': 9, 'stats': {'judged': 4, 'refused': 4, 'refusals': {'the cut is not valid': 4}, 'empty_margin': 3.5e-10}}
+
+    def status(self, d, **env):
+        out = os.path.join(d, 'out')
+        os.makedirs(out)
+        binary = fake_binary(d, "cat <<'EOF'\n%s\nEOF\n" % json.dumps(self.OUT))
+        code = ("import sys, json; sys.path.insert(0, %r); import rs_fallback as m; "
+                "print(json.dumps(m.job((14, 'A1', 2, 0, (0, 0), 8, %r, []))))" % (DRIVERS, out))
+        p = subprocess.run([sys.executable, '-c', code], env=dict(os.environ, CERTSEARCH=binary, T14CUTS_T='14', **env),
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout.strip().splitlines()[-1])['log'][0][1]
+
+    def test_without_the_switch_the_status_is_what_it_always_was(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.status(d), self.ERR)
+
+    def test_with_the_switch_a_run_error_also_says_what_the_judge_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = self.status(d, T14CUTS_FBREFUSALS='1')
+            self.assertTrue(st.startswith(self.ERR), st)
+            self.assertIn('judge: asked 4, refused 4', st)
+            self.assertIn('the cut is not valid', st)
+            self.assertIn('largest gap of the last empty cell 3.5e-10', st)
+
+
+# A stand-in `certsearch one` that behaves like the real binary with CERTSEARCH_DIAG: it writes <OUTFILE>.diag.json next to its
+# output file (only when CERTSEARCH_DIAG is set) and prints its result.  $8 is OUTFILE.
+DIAG_BINARY = """
+    : > "$8"
+    if [ -n "$CERTSEARCH_DIAG" ] && [ "$CERTSEARCH_DIAG" != 0 ]; then
+      echo '{"version":1,"done":true,"result":"x","events":[{"kind":"empty cell without a certificate","record":{"t":14,"range":[8,8]}},{"kind":"node budget exhausted"}]}' > "$8.diag.json"
+    fi
+    echo '%s'
+"""
+
+
+@unittest.skipUnless(POSIX, 'needs a shell script as the binary')
+class DiagnosticsSidecars(unittest.TestCase):
+    ERR = "error RuntimeError('empty cell without a certificate: [[1]] A1=8')"
+    ERROR_OUT = {'result': ERR, 'solves': 9, 'stats': {'judged': 4, 'refused': 4, 'refusals': {'the cut is not valid': 4}, 'empty_margin': 3.5e-10}}
+
+    def drive(self, d, driver, result, **env):
+        out = os.path.join(d, 'out')
+        os.makedirs(out, exist_ok=True)
+        out_json = dict(self.ERROR_OUT, result=result) if result != 'excluded' else {'result': 'excluded', 'solves': 3, 'stats': {}}
+        binary = fake_binary(d, DIAG_BINARY % json.dumps(out_json).replace("'", "'\\''"))
+        if driver == 'rs_fallback':
+            call = "m.job((14, 'A1', 2, 0, (0, 0), 8, %r, []))" % out
+        else:
+            call = "m.job((14, 'A1', 2, 0, (0, 0), 8, %r, [('c5', 'c7')], 500))" % out
+        code = "import sys, json; sys.path.insert(0, %r); import %s as m; print(json.dumps(%s))" % (DRIVERS, driver, call)
+        p = subprocess.run([sys.executable, '-c', code], env=dict(os.environ, CERTSEARCH=binary, T14CUTS_T='14', **env),
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout.strip().splitlines()[-1]), out
+
+    def files(self, out):
+        return sorted(os.listdir(out))
+
+    def kept(self, out):
+        return [f for f in self.files(out) if f.startswith(('diag_', 'repro_')) or 'diag' in f]
+
+    def test_off_by_default_no_sidecar_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            res, out = self.drive(d, 'rs_fallback', self.ERR)
+            self.assertEqual(self.kept(out), [])
+            self.assertEqual(self.files(out), ['fb_t14_A1_L2_m0_c00_8.res.json'])
+
+    def test_the_retry_driver_keeps_the_sidecar_and_writes_one_reproducer_per_event_that_has_a_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            res, out = self.drive(d, 'rs_fallback', self.ERR, CERTSEARCH_DIAG='1')
+            names = self.files(out)
+            self.assertIn('diag_fb_t14_A1_L2_m0_c00_8_c5.json', names)
+            self.assertIn('diag_fb_t14_A1_L2_m0_c00_8_c5-c7.json', names)           # one file per attempt of the job, named by its set
+            self.assertNotIn('diag_fb_t14_A1_L2_m0_c00_8_none.json', names)         # the first set is the one the root search already tried
+            self.assertIn('repro_fb_t14_A1_L2_m0_c00_8_c5_0.json', names)
+            self.assertNotIn('repro_fb_t14_A1_L2_m0_c00_8_c5_1.json', names)        # the event without a record has none
+            with open(os.path.join(out, 'repro_fb_t14_A1_L2_m0_c00_8_c5_0.json')) as f:
+                self.assertEqual(json.load(f), {'t': 14, 'range': [8, 8]})
+            self.assertFalse([n for n in names if n.endswith('.tmp.diag.json') or n.endswith('.tmp')])
+            self.assertTrue(all(len(x) == 3 for x in res['log']), res['log'])          # the log of the job has the shape it always had
+            self.assertEqual(res['log'][0][1], self.ERR)
+
+    def test_an_excluded_attempt_keeps_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            res, out = self.drive(d, 'rs_fallback', 'excluded', CERTSEARCH_DIAG='1')
+            self.assertEqual(res['won'], ['c5'])
+            self.assertEqual(self.kept(out), [])
+            self.assertTrue(os.path.exists(os.path.join(out, 'fb_t14_A1_L2_m0_c00_8.jsonl')))
+
+    def test_diag_zero_is_off(self):
+        with tempfile.TemporaryDirectory() as d:
+            res, out = self.drive(d, 'rs_fallback', self.ERR, CERTSEARCH_DIAG='0')
+            self.assertEqual(self.kept(out), [])
+
+    def test_a_stale_sidecar_is_not_taken_for_the_next_attempt(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            os.makedirs(out)
+            with open(os.path.join(out, 'fb_t14_A1_L2_m0_c00_8.tmp.diag.json'), 'w') as f:
+                f.write('{"events": [{"record": {"stale": true}}]}')
+            binary = fake_binary(d, "cat <<'EOF'\n%s\nEOF\n" % json.dumps(self.ERROR_OUT))        # writes no sidecar of its own
+            code = ("import sys, json; sys.path.insert(0, %r); import rs_fallback as m; "
+                    "print(json.dumps(m.job((14, 'A1', 2, 0, (0, 0), 8, %r, []))))" % (DRIVERS, out))
+            p = subprocess.run([sys.executable, '-c', code], env=dict(os.environ, CERTSEARCH=binary, T14CUTS_T='14', CERTSEARCH_DIAG='1'),
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(self.kept(out), [])
+
+    def test_the_push_driver_keeps_sidecars_and_says_what_the_judge_refused_when_asked(self):
+        with tempfile.TemporaryDirectory() as d:
+            res, out = self.drive(d, 'rs_push', self.ERR, CERTSEARCH_DIAG='1', T14CUTS_FBREFUSALS='1')
+            self.assertIn('diag_fb_t14_A1_L2_m0_c00_8_x_c5-c7.json', self.files(out))
+            self.assertIn('repro_fb_t14_A1_L2_m0_c00_8_x_c5-c7_0.json', self.files(out))
+            st = res['log'][0][1]
+            self.assertTrue(st.startswith(self.ERR), st)
+            self.assertIn('judge: asked 4, refused 4', st)
+            self.assertIn('largest gap of the last empty cell 3.5e-10', st)
+            self.assertEqual(len(res['log'][0]), 4)                 # [set, status, solves, seconds] as before
+
+    def test_the_push_driver_status_is_what_it_was_without_the_switches(self):
+        with tempfile.TemporaryDirectory() as d:
+            res, out = self.drive(d, 'rs_push', self.ERR)
+            self.assertEqual(res['log'][0][1], self.ERR)
+            self.assertEqual(self.kept(out), [])
+
+
 class LogLine(unittest.TestCase):
     def test_names_the_binary_its_hash_and_the_settings(self):
         with tempfile.TemporaryDirectory() as d:
@@ -179,7 +310,7 @@ class RedoErrorsFollowsTheEngine(unittest.TestCase):
                     g.write(text)
             if binary:
                 b = fake_binary(rs, 'echo "linear program: ok"\n')
-                with open(b, 'rb') as g:                      # the pin that deploy.sh writes next to the binary
+                with open(b, 'rb') as g:                      # the pin file next to the binary
                     pin = hashlib.sha256(g.read()).hexdigest()
                 with open(b + '.sha256', 'w') as g:
                     g.write(pin + '\n')

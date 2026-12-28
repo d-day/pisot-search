@@ -1,0 +1,13 @@
+[Unit]
+Description=Pisot Fable observatory (writes dashboard dossiers within a weekly budget)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# setup.sh replaces @USER@ and @REPO@.
+User=@USER@
+WorkingDirectory=@REPO@
+Nice=10
+MemoryMax=200M
+ExecStart=/usr/bin/python3 @REPO@/cluster/orchestrator/fable_observatory.py run

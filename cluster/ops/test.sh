@@ -10,13 +10,15 @@
 #                     --what TEXT --learn TEXT --series TEXT [--run-id ID] [--by NAME]
 #   test.sh <cluster> wait    print progress until the run is over; for a cloud node,
 #                             then copy its folder here and print its report
-#   test.sh <cluster> end     drain if still working, put the node back as it was;
-#                             a cloud node is then powered off
+#   test.sh <cluster> end [--skip-grace]
+#                             drain if still working, put the node back as it was;
+#                             a cloud node is then powered off, unless it is in its grace period
+#                             (it ran out of work and stays up so its data can be collected)
 # --what, --learn, --series: what is going on, what we will learn, and the larger set of
 #   tests this belongs to (or that it stands alone). Plain English, shown on the dashboard;
 #   cluster/run_about.py refuses code words and jargon.
 # KIND: smoke, benchmark, verification (default) or eta. Counts toward nothing: see
-# docs/TEST_RUNS.md. --survivors gives saved survivors (a JSONL file in the repository)
+# docs/TEST_RUNS.md. --survivors gives saved survivors (a .jsonl or .csv.gz file in the repository)
 # to the verifier instead of searching. --certs gives a folder of root-coordinate certificates
 # on the node to the Rust checker, built there from the run's commit (pick the checker's mode
 # with --set PISOT_TEST_CERTCHECK_MODE=fast|exact|both). --recheck FOLDER re-verifies saved
@@ -42,7 +44,7 @@
 #   (default ~/pisot-test-runs)/<run id>/.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,44p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 NODE="$HOME/.pisot"
 OVERLAY="$NODE/test.env"
@@ -51,6 +53,9 @@ overlay_id() { sed -n 's/^PISOT_SPECULATIVE_RUN_ID=//p' "$OVERLAY" 2>/dev/null; 
 # On a cloud node: the service user's folder, where run.sh can remove the overlay itself.
 C_DATA=/var/lib/pisot/data
 C_OVERLAY="$C_DATA/test.env"
+# The grace a node gives itself by default (cluster/node/run.sh); test_grace_commitment.py keeps the two equal.
+# A node whose own node.env says otherwise keeps that wait after every run, so start says so.
+DEFAULT_GRACE_MIN=5
 C_DROPIN=/etc/systemd/system/pisot-node.service.d/test-run.conf
 TEST_RUNS_DIR="${TEST_RUNS_DIR:-$HOME/pisot-test-runs}"
 SET_OK='^PISOT_(TEST_[A-Z0-9_]+|REF|POST|POST_T_MAX|CAPS_MODE|SUB_TIMEOUT)$'
@@ -104,8 +109,8 @@ prepare() {
     [ -n "$T_RANGE" ] || T_RANGE="1-0"
   fi
   if [ -n "$SURVIVORS" ]; then
-    [[ "$SURVIVORS" =~ ^[A-Za-z0-9._/-]+\.jsonl$ ]] && [[ "$SURVIVORS" != /* ]] && [[ "$SURVIVORS" != *..* ]] \
-      || die "--survivors: a .jsonl path inside the repository, like analysis/survivor_budgets/x.jsonl"
+    [[ "$SURVIVORS" =~ ^[A-Za-z0-9._/-]+\.(jsonl|csv\.gz)$ ]] && [[ "$SURVIVORS" != /* ]] && [[ "$SURVIVORS" != *..* ]] \
+      || die "--survivors: a .jsonl or .csv.gz path inside the repository, like analysis/survivor_budgets/x.jsonl"
     [ -n "$T_RANGE" ] || T_RANGE="1-0"
   fi
   if [ -n "$CELLS" ]; then
@@ -293,7 +298,8 @@ fi
 cum=\$(python3 -c "import json; print(json.load(open('\$D/cost_state.json')).get('cum_usd', 0))" 2>/dev/null || echo 0)
 jobs=\$(sed -n 's/^PISOT_JOBS=//p' /etc/pisot/node.env | tail -n 1)
 foreign=\$(sed -n 's/^PISOT_TEST_FOREIGN=//p' "\$O" 2>/dev/null | tail -n 1)
-echo "\${hold:-0}|\$id|\$over|\$cum|\$jobs|\$foreign"
+grace=\$(sed -n 's/^PISOT_IDLE_GRACE_MIN=//p' /etc/pisot/node.env | tail -n 1)
+echo "\${hold:-0}|\$id|\$over|\$cum|\$jobs|\$foreign|\$grace"
 EOF
 }
 
@@ -353,14 +359,20 @@ c_start() {
   fi
   if [ "$st" = stopped ]; then
     say "$CLUSTER: powering on"
-    node_start; wait_state running 300 || die "$CLUSTER: did not start"
+    node_start || die "$CLUSTER: not started"; wait_state running 300 || die "$CLUSTER: did not start"
     wait_ssh || die "$CLUSTER: no SSH"
     wait_service 900 || warn "$CLUSTER: the service is not active yet"
   else
     wait_ssh || die "$CLUSTER: no SSH"
   fi
   info="$(c_info)" || die "$CLUSTER: could not read the node's state"
-  IFS='|' read -r hold oid over cum jobs _ <<<"$info"
+  IFS='|' read -r hold oid over cum jobs _ grace <<<"$info"
+  # The test's own --keep wins while it runs (the overlay is removed at power-off); this value is what the
+  # node falls back to afterwards, so a leftover from an earlier run (readiness, chain) shows up here.
+  case "${grace:-$DEFAULT_GRACE_MIN}" in
+    "$DEFAULT_GRACE_MIN") ;;
+    *) warn "$CLUSTER: its node.env sets PISOT_IDLE_GRACE_MIN=$grace, not the default $DEFAULT_GRACE_MIN: after this test it will wait $grace min before powering off. Set it back in /etc/pisot/node.env." ;;
+  esac
   # A node on the job list (docs/JOBS.md) would ignore these settings.
   [ -z "$jobs" ] || die "$CLUSTER: the node takes jobs (PISOT_JOBS); start a test job with cluster/ops/job.py instead"
   if [ -n "$oid" ] && [ "$over" != 1 ]; then
@@ -406,6 +418,7 @@ printf '# Written by cluster/ops/test.sh.\n[Service]\nEnvironmentFile=-%s\n' $C_
 systemctl daemon-reload
 systemctl restart --no-block pisot-node
 EOF
+  notify node_action action=restart by="$(ops_by)" detail="test run $RUN started"
   local end=$(( SECONDS + 900 )) _rt0; _rt0="$(_trace_now_ms)"
   until node_ssh "sudo test -s $C_DATA/speculative/$RUN/run.json" 2>/dev/null; do
     [ "$SECONDS" -lt "$end" ] || die "$CLUSTER: the run did not begin in 15 minutes; see $C_DATA/worker.log on the node"
@@ -417,7 +430,7 @@ EOF
     say "Follow it: test.sh $CLUSTER wait     Stop watching, program untouched: test.sh $CLUSTER end (the node stays on, held)"
   else
     say "$CLUSTER: $RUN is running; it is on the dashboard as a test box. Budget cap \$$cap (spent so far \$${cum:-0})."
-    say "Follow it: test.sh $CLUSTER wait     Stop it and power off: test.sh $CLUSTER end"
+    say "Follow it: test.sh $CLUSTER wait     Stop it: test.sh $CLUSTER end (a node in its grace period is not powered off)"
   fi
 }
 
@@ -467,6 +480,7 @@ c_end() {
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] drain, copy the results, remove $C_OVERLAY, power off"; return 0; fi
   info="$(c_info)" || die "$CLUSTER: cannot reach the node; nothing changed"
   IFS='|' read -r hold id over cum jobs foreign <<<"$info"
+  [ -n "$foreign" ] || grace_guard "end the run and power it off"
   if [ -n "$id" ]; then
     say "$CLUSTER: draining $id"
     drain_node patient
@@ -477,6 +491,7 @@ c_end() {
     # settings (held) and stays on.
     node_ssh "sudo rm -f $C_OVERLAY $C_DROPIN; sudo systemctl daemon-reload; sudo systemctl restart --no-block pisot-node" \
       || die "$CLUSTER: could not remove the watch settings"
+    notify node_action action=restart by="$(ops_by)" detail="the watch ended"
     say "$CLUSTER: watch ended; the node is back on its own settings and still on; the watched program was not touched"
     return 0
   fi
@@ -511,6 +526,7 @@ while [ $# -gt 0 ]; do
     --budget) BUDGET="$2"; shift ;;
     --cells) CELLS="${CELLS:+$CELLS,}$2"; shift ;;
     --shared) SHARED=1 ;;             --dry-run) DRY_RUN=1 ;;
+    --skip-grace) SKIP_GRACE=1 ;;
     *) usage >&2; die "unknown option $1" ;;
   esac
   shift

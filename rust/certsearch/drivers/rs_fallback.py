@@ -7,13 +7,22 @@ from multiprocessing import Pool
 import rsbin
 GSETS = [(), ('c5',), ('c7',), ('c5', 'c7'), ('c5', 'c7', 'c9'), ('c5', 'c7', 'c8', 'c12'),
          ('c5', 'c7', 'c11'), ('c5', 'c7', 'c14', 'c18')]
+REFUSALS = bool(os.environ.get('T14CUTS_FBREFUSALS'))    # diagnosis only: a run error's status also says how many certificates the
+                                                           # exact judge was asked about and why it refused them (compare.py sets it)
 QUICK = int(os.environ.get('T14CUTS_FBQUICK', '0'))      # quick sweep: node limit per set, sets () and (c5,c7) only;
                                                            # a survivor of the quick sweep leaves no result file, so the full pass retries it
 def attempt(T, case, L, mask, cls, A1, tmp, mx, gs):
+    rsbin.clear_diag(tmp)
     out, err = rsbin.call(['one', T, case, L, mask, '%d%d' % tuple(cls), A1, tmp, mx, rsbin.gl(gs)])
     if err is not None or out is None:
-        return 'error %s' % (err,), (out or {}).get('solves', 0)
-    return out['result'], out['solves']
+        res, solves = 'error %s' % (err,), (out or {}).get('solves', 0)
+    elif REFUSALS and out['result'].startswith('error'):
+        res, solves = out['result'] + rsbin.refusal_suffix(out), out['solves']
+    else:
+        res, solves = out['result'], out['solves']
+    if rsbin.diag_on():
+        rsbin.keep_diag(tmp, os.path.dirname(tmp), os.path.basename(tmp)[:-len('.tmp')], rsbin.set_tag(gs), res)
+    return res, solves
 def job(a):
     T, case, L, mask, cls, A1, outdir, tried = a
     name = 'fb_t%d_%s_L%d_m%d_c%d%d_%d' % (T, case, L, mask, cls[0], cls[1], A1)

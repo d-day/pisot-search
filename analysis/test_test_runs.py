@@ -160,12 +160,12 @@ def test_worker_refuses_research_cut_outside_test_run():
     w = _worker()
     if w is None:
         return
-    for off in ({}, {'ENUM_Q_CUBE_PAIR': ''}, {'ENUM_Q_CUBE_PAIR': '0'}):
-        assert w.check_research_env('', off) is None, off
-    for on in ('1', '2', ' 2 '):
-        env = {'ENUM_Q_CUBE_PAIR': on}
-        assert 'ENUM_Q_CUBE_PAIR' in w.check_research_env('', env), on
-        assert w.check_research_env(RUN, env) is None, on
+    for ok in ({}, {'ENUM_Q_CUBE_PAIR': ''}, {'ENUM_Q_CUBE_PAIR': '2'}):
+        assert w.check_research_env('', ok) is None, ok
+    for override in ('0', '1', ' 1 '):
+        env = {'ENUM_Q_CUBE_PAIR': override}
+        assert 'ENUM_Q_CUBE_PAIR' in w.check_research_env('', env), override
+        assert w.check_research_env(RUN, env) is None, override
     env = {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y', 'PATH': '/bin'}
     assert w.enum_q_env(env) == {'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_X': 'y'}
     # A test run cannot be finished with other settings than it began with.
@@ -180,6 +180,27 @@ def test_worker_refuses_research_cut_outside_test_run():
     assert 'new run id' in w.check_resume_env(path, RUN, {})
     assert 'new run id' in w.check_resume_env(path, RUN, {'ENUM_Q_CUBE_PAIR': '1'})
     assert w.check_resume_env(path, 'other', {}) is None
+
+
+def test_tp_fast_is_a_research_switch():
+    # At ENUM_Q_VERSION = 2, ENUM_Q_TP_FAST=1 and ENUM_Q_CUBE_PAIR=2 are the
+    # approved defaults. Non-default overrides (such as =0 or =1) must still be
+    # refused on proof work and kept apart in checkpoints and run records.
+    w = _worker()
+    if w is None:
+        return
+    assert 'ENUM_Q_TP_FAST' in w.q_search.RESEARCH_ENV
+    assert w.RESEARCH_ENV is w.q_search.RESEARCH_ENV
+    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '1'}) == ''
+    assert w.q_search.research_settings({'ENUM_Q_CUBE_PAIR': '2'}) == ''
+    assert w.q_search.research_settings({'ENUM_Q_TP_FAST': '0'}) == 'ENUM_Q_TP_FAST=0'
+    both = {'ENUM_Q_CUBE_PAIR': '1', 'ENUM_Q_TP_FAST': '0'}
+    assert w.q_search.research_settings(both) == 'ENUM_Q_CUBE_PAIR=1,ENUM_Q_TP_FAST=0'
+    for ok in ({'ENUM_Q_TP_FAST': ''}, {'ENUM_Q_TP_FAST': '1'}):
+        assert w.check_research_env('', ok) is None, ok
+    msg = w.check_research_env('', {'ENUM_Q_TP_FAST': '0'})
+    assert msg and 'ENUM_Q_TP_FAST' in msg
+    assert w.check_research_env(RUN, {'ENUM_Q_TP_FAST': '0'}) is None
 
 
 class _OnceQueue:
@@ -213,6 +234,37 @@ def test_nodes_joining_a_shared_run_must_match_its_settings():
     # A queue it can neither write nor read: refuse rather than guess.
     msg = w.check_shared_run_env(_OnceQueue(broken=True), RUN, on, tries=2, wait=0)
     assert 'could not' in msg
+
+
+def test_piece_queue_nodes_and_whole_cell_nodes_cannot_share_a_run():
+    w = _worker()
+    if w is None:
+        return
+    store = {}
+    pq, plain = {'PISOT_TEST_PIECE_QUEUE': 'dynamo'}, {}
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, pq) is None
+    assert json.loads(store[w.RUN_SETTINGS])['piece_queue'] == 'dynamo'
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, pq) is None
+    for other in (plain, {'PISOT_TEST_PIECE_QUEUE': '0'}):                # both mean "off"
+        assert 'PISOT_TEST_PIECE_QUEUE' in w.check_shared_run_env(_OnceQueue(store), RUN, other)
+    store = {}
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, plain) is None
+    # With the setting off the run is recorded exactly as before this field existed.
+    assert set(json.loads(store[w.RUN_SETTINGS])) == {'run_id', 'enum_q_env', 'host', 'ts'}
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, {'PISOT_TEST_PIECE_QUEUE': '0'}) is None
+    assert 'PISOT_TEST_PIECE_QUEUE' in w.check_shared_run_env(_OnceQueue(store), RUN, pq)
+    # Nodes that split to different depths cannot share a run either.
+    store = {}
+    deep = dict(pq, PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH='6')
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, deep) is None
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, deep) is None
+    assert 'split depth' in w.check_shared_run_env(_OnceQueue(store), RUN, pq)
+    assert 'split depth' in w.check_shared_run_env(
+        _OnceQueue(store), RUN, dict(pq, PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH='5'))
+    # A run recorded before this field existed counts as off.
+    store[w.RUN_SETTINGS] = json.dumps({'run_id': RUN, 'enum_q_env': {}}).encode()
+    assert w.check_shared_run_env(_OnceQueue(store), RUN, plain) is None
+    assert 'PISOT_TEST_PIECE_QUEUE' in w.check_shared_run_env(_OnceQueue(store), RUN, pq)
 
 
 def test_only_cells_leaves_just_the_named_cells():
@@ -1473,8 +1525,117 @@ def test_event_key_shows_only_what_the_run_can_emit():
     print('[ok] a run\'s event counts name only the actions it can emit (search alone: no steal; checkers: 2-3; program: none)')
 
 
+def test_the_header_chips_come_from_nodes_still_running_the_run():
+    """Code, who started it, kind and timer describe the nodes working the run now. A node that has
+    ended (idle, failed, stopped) is no longer running it, so what it last said is left out."""
+    cells = _universe(10)
+    with ProofDir() as tmp:
+        a, b = Node(tmp, 'n1', cells), Node(tmp, 'n2', cells)
+        a.write_run(kind='smoke', by='Drew', git_sha='aaaaaaa11111', sub_timeout=120)
+        b.write_run(kind='benchmark', by='Other', git_sha='bbbbbbb22222', sub_timeout=30)
+        a.working(cells[0])
+        b.working(cells[1])
+        working = a.feed(NOW)
+        left = b.feed(NOW)
+        left = dict(left, test_run=dict(left['test_run'], ended='idle'), active_tasks=[])
+        both_working, one_left = render(
+            {'now': NOW, 'gcp': working, 'aws': {'AWS-E1': b.feed(NOW)}},
+            {'now': NOW, 'gcp': working, 'aws': {'AWS-E1': left}}) or [None, None]
+        if one_left is None:
+            return
+        # The control: while both work, the page shows the first node's facts and both nodes' code.
+        assert 'code aaaaaaa, bbbbbbb' in both_working['boxes'][0]['info'], both_working['boxes'][0]['info']
+        # The node that left: its code, kind, name and timer are not on the page.
+        assert one_left['boxes'][0]['info'][:3] == ['Smoke', 'started by Drew', '120 s split timer'], \
+            one_left['boxes'][0]['info']
+        assert 'code aaaaaaa' in one_left['boxes'][0]['info'], one_left['boxes'][0]['info']
+        assert not any('bbbbbbb' in x or 'Other' in x for x in one_left['boxes'][0]['info'])
+    print('[ok] the header chips leave out a node that has ended the run')
+
+
+def test_piece_counts_reach_the_feed_and_the_page_only_while_fresh():
+    """pieces.json (piece_worker.py) -> the feed's test_run.pieces -> a chip in the run's box."""
+    cells = _universe(10)
+    with ProofDir() as tmp:
+        node = Node(tmp, 'n1', cells)
+        node.working(cells[1])
+        t0 = NOW // 1000
+
+        def write(**over):
+            doc = {'ts': t0, 'node': 'n1', 'cells_done': 1,
+                   'cells': {'A_10_d1_L5': {'total': 30, 'open': 4, 'leased': 6, 'expired': 0, 'done': 20},
+                             'A_10_d1_L6': {'total': 10, 'open': 10, 'leased': 0, 'expired': 0, 'done': 0}},
+                   'fleet': {'nodes': 3, 'cores': 12, 'idle_cores': 2}}
+            doc.update(over)
+            with open(os.path.join(node.dir, 'pieces.json'), 'w') as f:
+                json.dump(doc, f)
+        assert node.state()['test_run']['pieces'] is None             # a run without the queue
+        without = node.feed(NOW)
+        write()
+        old_time = time.time
+        time.time = lambda: t0 + 30
+        try:
+            pieces = node.state()['test_run']['pieces']
+            assert pieces == {'total': 40, 'open': 14, 'leased': 6, 'expired': 0, 'done': 20, 'ts': t0,
+                              'cells': 2, 'cells_done': 1, 'nodes': 3, 'cores': 12, 'idle_cores': 2}, pieces
+            feed = node.feed(NOW)
+            time.time = lambda: t0 + 600                             # the node stopped writing
+            assert node.state()['test_run']['pieces'] is None
+            with open(os.path.join(node.dir, 'pieces.json'), 'w') as f:
+                f.write('{"ts": ')                                   # half a file is no counts, not a crash
+            assert node.state()['test_run']['pieces'] is None
+        finally:
+            time.time = old_time
+        pages = render({'now': NOW, 'gcp': feed}, {'now': NOW, 'gcp': without})
+        if pages is None:
+            return
+        page, plain = pages
+        assert len(plain['boxes']) == 1 and 'pieces' not in plain['boxes'][0]['info'], plain['boxes']
+        assert 'pieces 20/40 done in 2 open cells · 6 leased · 14 open · 2/12 cores idle on 3 nodes' \
+            in page['boxes'][0]['info'], page['boxes'][0]['info']
+    print('[ok] piece counts reach the feed and the run box while fresh, and vanish when stale or torn')
+
+def test_checker_compares_with_cells_kept_in_the_ledger_archive():
+    cells = _universe(10)[:6]
+    with ProofDir() as tmp:
+        node = Node(tmp, 'n1', cells)
+        node.finish(*cells)
+        ledger = os.path.join(tmp, 'ledger.jsonl')
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cluster'))
+        import ledger_archive
+        with open(ledger, 'w') as f:
+            for k in cells[:4]:
+                f.write(json.dumps(_row(k)) + '\n')
+        archive = os.path.join(tmp, 'ledger')          # the folder beside the results file
+        for k in cells[4:]:
+            path = ledger_archive.archive_path(k, archive)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'wb') as f:
+                f.write(ledger_archive.encode(_row(k)))
+        problems, s = ctr.check([node.dir], (), ledger)
+        assert problems == [], problems
+        assert s['compared_with_ledger'] == 6, s       # 4 from the main file and 2 archived
+        # An archived cell that disagrees is a difference, not silently skipped.
+        path = ledger_archive.archive_path(cells[5], archive)
+        with open(path, 'wb') as f:
+            f.write(ledger_archive.encode(_row(cells[5], statuses=('FOUND',))))
+        assert ctr.check([node.dir], (), ledger)[0], 'an archived cell that disagrees was not reported'
+    print('[ok] the checker compares with cells kept as their own files beside the results file')
+
+
 if __name__ == '__main__':
-    for name, fn in list(globals().items()):
-        if re.match(r'test_', name) and callable(fn):
-            fn()
+    fns = [(name, fn) for name, fn in list(globals().items())
+           if re.match(r'test_', name) and callable(fn)]
+    if len(sys.argv) == 3 and sys.argv[1] == '--only':
+        want = set(sys.argv[2].split(','))
+        fns = [pair for pair in fns if pair[0] in want]
+        assert fns, sys.argv[2]
+    elif len(sys.argv) == 3 and sys.argv[1] == '--shard':
+        k_s, n_s = sys.argv[2].split('/', 1)
+        k, n = int(k_s), int(n_s)
+        assert 1 <= k <= n, sys.argv[2]
+        skip = set(filter(None, os.environ.get('PISOT_SKIP_TEST_RUN', '').split(',')))
+        fns = [pair for i, pair in enumerate(fns) if i % n == k - 1 and pair[0] not in skip]
+    for name, fn in fns:
+        fn()
     print('all test-run checks passed')

@@ -5,8 +5,8 @@ It matters because today a multi-node sweep is dealt out by hand, and the stage 
 
 A prototype exists: `cluster/work_list.py`, tested offline by `cluster/test_work_list.py`.\
 Large results go to S3 through `cluster/work_list_s3.py`, tested by `cluster/test_work_list_s3.py`.\
-Nothing in the job runner, `cluster/node/job_loop.py`, `cluster/ops/job.py` or `cluster/jobs.py` uses it.\
-It has never touched the real table.
+Work-list jobs use it: `cluster/node/work_list_runner.py` is the runner (`docs/WORK_LIST_JOBS.md`).\
+Nothing else does yet, and it has never touched the real table.
 
 ## What it is for
 
@@ -771,8 +771,8 @@ New: `update_item` with a condition, the lease and seal records, `claim_next` wi
 This section lists what the list leaves out on purpose.\
 It matters because each omission is a place where the real job needs something else.
 
-* **No splitting inside an item.**\
-  An item runs whole; Plan B's split at the resume cursor is not here.
+* **No splitting at a resume cursor inside an item.**\
+  An item runs whole, or its program splits it into child items (`finish(split=...)`, `docs/WORK_LIST_JOBS.md`); Plan B's split at the resume cursor is not here.
 * **No `enum_q` coverage tree.**\
   The list is complete when the manifest matches and every id has a result; there is no proof about children.
 * **No multipart upload and no downloads to a file.**\

@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -34,6 +35,8 @@ if [ "$1 $2" = "s3 cp" ]; then
 fi
 case "$*" in
   *"State.Name"*) cat "$T/state_aws" ;;
+  *"describe-volumes"*) [ -f "$T/volumes_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the DescribeVolumes operation" >&2; exit 254; }
+     cat "$T/volumes" 2>/dev/null || echo 0 ;;
   *"start-instances"*) echo running > "$T/state_aws" ;;
 esac
 '''
@@ -49,6 +52,7 @@ echo "oci $*" >> "$T/calls.log"
 case "$*" in
   *"compute instance get"*) case "$(cat "$T/state_oci")" in running) echo RUNNING ;; stopped) echo STOPPED ;; *) exit 1 ;; esac ;;
   *"--action START"*) echo running > "$T/state_oci" ;;
+  *"--action STOP"*) [ -f "$T/stop_fail" ] && { echo "ServiceError: 403 NotAuthorizedOrNotFound" >&2; exit 1; }; echo stopped > "$T/state_oci" ;;
 esac
 '''
 
@@ -184,6 +188,46 @@ class WatchdogTest(unittest.TestCase):
         self.assertNotIn('instances start', calls)        # g1 is running
         self.assertEqual(status['spend_usd'], 3.25)
 
+    def test_a_node_with_a_snapshot_volume_attached_is_held_not_failed(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        with open(os.path.join(self.t, 'volumes'), 'w') as f:
+            f.write('1\n')
+        for _ in range(4):                          # more than FAILS_BEFORE_ALERT: it is a hold, not a failed start
+            calls, status, out = self.run_once('a1')
+        self.assertNotIn('start-instances', calls)
+        self.assertIn('describe-volumes', calls)
+        self.assertIn('Name=tag-key,Values=pisot-snapshot-inspect', calls)
+        self.assertIn('Name=attachment.instance-id,Values=i-x', calls)
+        row = self.row(status, 'a1')
+        self.assertEqual(row['note'], 'start refused: a snapshot-inspection volume is attached')
+        self.assertNotIn('start failed', json.dumps(status))
+        self.assertTrue([a for a in status['alerts'] if 'start refused (a1)' in a], status['alerts'])
+        self.assertNotIn('vol-', out + json.dumps(status))      # no volume id is printed or published
+
+    def test_the_hold_ends_when_the_volume_is_gone(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        vol = os.path.join(self.t, 'volumes')
+        with open(vol, 'w') as f:
+            f.write('1\n')
+        calls, status, _ = self.run_once('a1')
+        self.assertNotIn('start-instances', calls)
+        os.remove(vol)                              # a person deleted it
+        calls, status, _ = self.run_once('a1')
+        self.assertIn('start-instances --instance-ids i-x', calls)
+        self.assertEqual(self.row(status, 'a1')['note'], 'started by the watchdog')
+
+    def test_a_guard_that_cannot_ask_aws_starts_the_node_and_says_so(self):
+        self.state('aws', 'stopped')
+        self.put('status_a1.json', WORKING)
+        open(os.path.join(self.t, 'volumes_fail'), 'w').close()
+        calls, status, out = self.run_once('a1')
+        self.assertIn('start-instances --instance-ids i-x', calls)
+        self.assertIn('could not check for a snapshot-inspection volume', self.row(status, 'a1')['note'])
+        self.assertTrue([a for a in status['alerts'] if 'restart guard blind (a1)' in a], status['alerts'])
+        self.assertIn('warning: a1: could not check', out)
+
     def test_dry_run_starts_nothing_publishes_nothing(self):
         self.state('gcp', 'stopped')
         self.put('status_g1.json', WORKING)
@@ -210,7 +254,74 @@ class WatchdogTest(unittest.TestCase):
         for word in ('node_stop_cloud', 'node_terminate', 'deploy.sh', 'teardown.sh', 'stop.sh'):
             self.assertNotIn(f"'{word}'", src)
             self.assertNotIn(f'ops(name, "{word}', src)
-        self.assertNotIn("ops(name, 'node_stop", src)
+        # The one stop it has: an Oracle guest that is off but still billed (ORCH_STOP_OFF_GUESTS). Exactly one call
+        # of that name, and no other command that begins "node_stop".
+        self.assertEqual(src.count("ops(name, 'node_stop"), 0)
+        self.assertEqual(src.count("ops(name, 'OPS_ACTION_BY=orchestrator node_stop_off_guest'"), 1)
+        self.assertEqual(src.count('node_stop_'), src.count('node_stop_off_guest'))
+
+    # An Oracle guest that powered itself off is still RUNNING to Oracle, which bills it (docs/ORACLE.md).
+    def guest_off(self, parked_ago=3600, fed_ago=3600, by='node'):
+        self.state('oci', 'running')
+        now = int(time.time())
+        self.put('status_oci_prod.json', dict(WORKING, updated_ts=now - fed_ago))
+        self.put('parked/o1.json', {'cluster': 'o1', 'parked_ts': now - parked_ago, 'by': by,
+                                    'reason': 'powered itself off: out of work'})
+
+    def test_an_off_guest_oracle_still_bills_is_left_alone_unless_asked(self):
+        self.guest_off()
+        calls, status, _ = self.run_once('o1')
+        self.assertNotIn('--action STOP', calls)
+        self.assertEqual(self.row(status, 'o1')['state'], 'stopped')       # node_state reads it as stopped
+        self.assertNotIn('stop_off_guests', status)
+
+    def test_an_off_guest_oracle_still_bills_gets_an_api_stop(self):
+        self.guest_off()
+        calls, status, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertIn('--action STOP', calls)
+        self.assertNotIn('--action START', calls)                          # parked by the node: left off
+        self.assertEqual(calls.count('--action STOP'), 1)
+        self.assertEqual(self.row(status, 'o1')['note'], 'stopped an Oracle guest that was off but still billed')
+        self.assertEqual(status['stop_off_guests'], {'stopped': 1, 'failed': 0})
+        calls, status, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')   # Oracle now says STOPPED
+        self.assertNotIn('--action STOP', calls)
+        self.assertEqual(status['stop_off_guests'], {'stopped': 0, 'failed': 0})
+
+    def test_a_working_oracle_node_is_never_stopped(self):
+        for kw in (dict(fed_ago=30), dict(parked_ago=30, fed_ago=30), dict(by='alice')):
+            self.guest_off(**kw)
+            calls, status, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+            self.assertNotIn('--action STOP', calls, kw)
+        self.guest_off()
+        os.remove(os.path.join(self.t, 's3', 'bkt', 'status_oci_prod.json'))       # unreadable feed
+        calls, _, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertNotIn('--action STOP', calls)
+        self.state('oci', 'running')
+        self.put('status_oci_prod.json', WORKING)                                    # no marker at all
+        os.remove(os.path.join(self.t, 's3', 'bkt', 'parked', 'o1.json'))
+        calls, _, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertNotIn('--action STOP', calls)
+
+    def test_only_oracle_is_ever_sent_this_stop(self):
+        self.state('gcp', 'running')
+        self.put('status_g1.json', dict(WORKING, updated_ts=1))
+        self.put('parked/g1.json', {'cluster': 'g1', 'parked_ts': 1, 'by': 'node', 'reason': 'powered itself off'})
+        calls, _, _ = self.run_once('g1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertNotIn('stop', calls)
+
+    def test_a_dry_run_sends_no_stop(self):
+        self.guest_off()
+        calls, status, _ = self.run_once('o1', '--dry-run', ORCH_STOP_OFF_GUESTS='1')
+        self.assertNotIn('--action STOP', calls)
+        self.assertEqual(self.row(status, 'o1')['note'], 'stopped an Oracle guest that was off but still billed (dry run)')
+
+    def test_a_failed_stop_is_counted_and_alerted(self):
+        self.guest_off()
+        open(os.path.join(self.t, 'stop_fail'), 'w').close()
+        calls, status, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertIn('--action STOP', calls)
+        self.assertEqual(status['stop_off_guests'], {'stopped': 0, 'failed': 1})
+        self.assertTrue(any(a.startswith('Orchestrator: Oracle STOP failed (o1)') for a in status['alerts']), status['alerts'])
 
 
 class FakeSender:
@@ -334,6 +445,49 @@ class PulseTest(unittest.TestCase):
         self.assertTrue(re.match(r'^[A-Za-z0-9_.-]{1,64}$', w.pulse_feed), w.pulse_feed)
 
 
+class GuardAlertsTest(unittest.TestCase):
+    """One Watchdog object over several rounds: a hold is not a failed start, and its alert comes again for a second incident."""
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.state, self.rc, self.warn, self.sent = 'stopped', 3, [], []
+        info = dict(provider='aws', status_uri='s3://bkt/status_a1.json', budget=0.0, node_name='a1', wake='off',
+                    hourly_usd=None, workers=None, jobs_enabled=False, queue_enabled=False)
+
+        def fake_ops(cluster, script, dry_run=False, timeout=180):
+            fake_ops.warnings = list(self.warn) if 'node_start' in script else []
+            if script == 'node_state':
+                return 0, self.state
+            return (self.rc, '') if 'node_start' in script else (0, '')
+        fake_ops.warnings = []
+        feed = json.dumps(WORKING).encode()
+        patches = [mock.patch.object(self.wd, 'ops', fake_ops), mock.patch.object(self.wd, 'cluster_info', lambda c: dict(info)),
+                   mock.patch.object(self.wd, 's3_read', lambda uri: ('ok', feed) if 'parked' not in uri else ('missing', None))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.w = self.wd.Watchdog({})
+        self.w.notify = lambda title, body, key=None: self.sent.append(key) if key not in self.sent else None
+
+    def test_refusals_are_never_counted_as_failed_starts(self):
+        for _ in range(5):
+            row = self.w.check('a1', 'restart')
+        self.assertEqual(row['note'], 'start refused: a snapshot-inspection volume is attached')
+        self.assertEqual(self.w.fails.get('a1', 0), 0)
+
+    def test_the_alert_is_asked_for_every_round_and_the_key_clears_when_the_node_runs(self):
+        keys = []
+        self.w.notify = lambda title, body, key=None: keys.append(key)
+        self.w.check('a1', 'restart')
+        self.w.check('a1', 'restart')
+        self.assertEqual(keys, [('guard', 'a1'), ('guard', 'a1')])      # dedup is notify's job, on the key
+        self.w.alerted.add(('guard', 'a1'))
+        self.state = 'running'                                          # a person deleted the volume and started it
+        self.w.check('a1', 'restart')
+        self.assertNotIn(('guard', 'a1'), self.w.alerted, 'a second incident must be able to alert again')
+
+
 class CpuTest(unittest.TestCase):
     """This machine's CPU for the dashboard bar's sparkline: read from /proc/stat, sent in the pulse and the file."""
     def setUp(self):
@@ -430,6 +584,326 @@ class CpuTest(unittest.TestCase):
         self.assertIsNone(w.cpu_thread)
 
 
+class CpuMinutesTest(unittest.TestCase):
+    """The CPU minute log (ORCH_CPU_MINUTES): one mean a minute on disk, and Oracle's idle rule applied to it.
+    It exists because nothing recorded the micro's CPU over days, so the keep-alive claim had no data behind it."""
+    START = 6000                                   # a whole minute (6000 = 100 * 60)
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = os.path.join(self.dir, 'sub', 'cpu_minutes.jsonl')
+
+    def make(self, on=True, **conf):
+        c = dict(conf)
+        if on:
+            c.update(ORCH_CPU_MINUTES='1', ORCH_CPU_MINUTES_FILE=self.path)
+        w = self.wd.Watchdog(c)
+        w.cpu_reader = lambda: None
+        w.rule = dict(self.wd.IDLE_RULE_DEFAULT)
+        return w
+
+    def drive(self, w, start, busy_per_sec):
+        """Feed one reading a second from `start` (the first is only a baseline), 100 jiffies a second in all."""
+        readings, busy = [], 0
+        for i, b in enumerate([0] + list(busy_per_sec)):
+            busy += b
+            readings.append((busy, 100 * i))
+        it = iter(readings)
+        w.cpu_reader = lambda: next(it)
+        for i in range(len(readings)):
+            w.sample_cpu(now=float(start - 1 + i))
+
+    def lines(self):
+        with open(self.path, encoding='utf-8') as f:
+            return [json.loads(x) for x in f if x.strip()]
+
+    def test_off_by_default_writes_nothing_and_adds_no_field(self):
+        w = self.make(on=False)
+        self.assertFalse(w.open_cpu_log())
+        self.drive(w, self.START, [50] * 200)
+        self.assertFalse(os.path.exists(os.path.dirname(self.path)))
+        self.assertNotIn('cpu_minutes', w.status([]))
+        for v in ('', '0', 'off', 'no'):
+            self.assertFalse(self.make(on=False, ORCH_CPU_MINUTES=v).open_cpu_log(), v)
+
+    def test_a_finished_minute_is_the_mean_of_its_seconds_and_goes_to_the_file(self):
+        w = self.make()
+        self.assertTrue(w.open_cpu_log(now=self.START))
+        # minute 6000: 30 s at 10% then 30 s at 90% = 50%. Minute 6060: all at 20%. Minute 6120 is left open.
+        self.drive(w, self.START, [10] * 30 + [90] * 30 + [20] * 60 + [5] * 10)
+        self.assertEqual(self.lines(), [{'ts': 6000, 'pct': 50.0, 'n': 60}, {'ts': 6060, 'pct': 20.0, 'n': 60}])
+        doc = w.cpu_fields(full=True, now=self.START + 200)['cpu_minutes']
+        self.assertEqual((doc['minutes'], doc['written'], doc['errors'], doc['loaded']), (2, 2, 0, 0))
+        self.assertIn('cpu_minutes', w.status([]), 'the status file carries it')
+
+    def test_a_partial_minute_is_not_recorded(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        # Starts 20 s into the minute (a restart): only 40 readings that minute, under the 45 needed.
+        self.drive(w, self.START + 20, [90] * 40 + [10] * 70)
+        self.assertEqual([x['ts'] for x in self.lines()], [6060])
+
+    def test_the_summary_is_what_oracles_rule_sees(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        # Ten whole minutes at 1% and two at 60%: 2 of 12 minutes are at or over 20%.
+        busy = [1] * 600 + [60] * 120 + [1]
+        self.drive(w, self.START, busy)
+        doc = w.cpu_fields(full=True, now=self.START + 800)['cpu_minutes']
+        self.assertEqual((doc['minutes'], doc['minutes_over'], doc['since_ts'], doc['last_ts']), (12, 2, 6000, 6660))
+        self.assertEqual((doc['median'], doc['pct'], doc['verdict']), (1.0, 60.0, 'above'))
+        self.assertEqual(doc['rule_cpu_pct'], 20.0)
+        self.assertEqual(doc['minutes_expected'], 7 * 1440)
+        self.assertLess(doc['coverage'], 0.01)
+
+    def test_quiet_minutes_give_a_below_verdict(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        self.drive(w, self.START, [3] * 400)
+        doc = w.cpu_fields(full=True, now=self.START + 400)['cpu_minutes']
+        self.assertEqual((doc['pct'], doc['minutes_over'], doc['verdict']), (3.0, 0, 'below'))
+
+    def test_the_summary_agrees_with_the_keep_alive(self):
+        import keepalive
+        rule = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 1.0}
+        vals = [float((i * 7) % 41) for i in range(1440)]
+        mins = [(i * 60, v) for i, v in enumerate(vals)]
+        got = self.wd.summarize_minutes(mins, 1440 * 60, rule)
+        want = keepalive.judge(vals, 24, rule, 1)
+        self.assertEqual((got['pct'], got['median'], got['minutes_over'], got['need_share']),
+                         (want['pct'], want['median'], want['minutes_over'], want['need_share']))
+
+    def test_old_minutes_fall_out_of_the_window(self):
+        rule = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 1.0}
+        now = 10 * 86400
+        got = self.wd.summarize_minutes([(now - 2 * 86400, 99.0), (now - 100, 1.0)], now, rule)
+        self.assertEqual((got['minutes'], got['pct'], got['verdict']), (1, 1.0, 'below'))
+        self.assertEqual(self.wd.summarize_minutes([], now, rule)['minutes'], 0)
+
+    def test_a_restart_reads_the_file_back_and_drops_old_repeated_and_broken_lines(self):
+        os.makedirs(os.path.dirname(self.path))
+        now = 20 * 86400
+        with open(self.path, 'w') as f:
+            f.write(json.dumps({'ts': now - 30 * 86400, 'pct': 50.0}) + '\n')      # older than window + slack
+            f.write(json.dumps({'ts': now - 600, 'pct': 7.0}) + '\n')
+            f.write(json.dumps({'ts': now - 600, 'pct': 99.0}) + '\n')             # a repeated minute: first kept
+            f.write('not json\n{"ts": 1}\n{"ts": 5, "pct": 500}\n')
+            f.write(json.dumps({'ts': now - 540, 'pct': 9.0}) + '\n')
+        w = self.make()
+        self.assertTrue(w.open_cpu_log(now=now))
+        self.assertEqual(list(w.cpu_minutes), [(now - 600, 7.0), (now - 540, 9.0)])
+        self.assertEqual(w.cpu_log_loaded, 2)
+        self.assertEqual([(x['ts'], x['pct']) for x in self.lines()], [(now - 600, 7.0), (now - 540, 9.0)])
+
+    def test_a_minute_already_in_the_file_is_not_written_twice(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        self.drive(w, self.START, [10] * 70)
+        w2 = self.make()
+        w2.open_cpu_log(now=self.START + 100)
+        self.drive(w2, self.START, [10] * 70)                    # the same minute again, after a restart
+        self.assertEqual([x['ts'] for x in self.lines()], [6000])
+
+    def test_the_file_is_trimmed_once_it_is_a_day_longer_than_what_is_kept(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        w.cpu_log_lines = 1440 + 2                               # pretend a long run has filled it
+        self.drive(w, self.START, [10] * 70)
+        self.assertEqual(w.cpu_log_lines, 1)
+        self.assertEqual([x['ts'] for x in self.lines()], [6000])
+
+    def test_a_file_that_cannot_be_written_is_counted_and_never_stops_sampling(self):
+        w = self.make()
+        w.open_cpu_log(now=self.START)
+        w.cpu_log = os.path.join(self.dir, 'missing-dir', 'x.jsonl')
+        self.drive(w, self.START, [10] * 130)
+        self.assertEqual(w.cpu_log_errors, 2)
+        self.assertEqual(w.cpu_log_written, 0)
+        self.assertEqual(len(w.cpu_minutes), 2, 'the minutes are still kept in memory for the status file')
+
+    def test_a_file_that_cannot_be_opened_leaves_recording_off(self):
+        blocker = os.path.join(self.dir, 'sub')
+        with open(blocker, 'w') as f:
+            f.write('a file where the folder should be')
+        w = self.make()
+        self.assertFalse(w.open_cpu_log(now=self.START))
+        self.assertIsNone(w.cpu_log)
+
+    def test_the_rule_comes_from_the_fleet_list_with_a_fallback(self):
+        import keepalive
+        self.assertEqual(self.wd.idle_rule(), keepalive.load_rule())
+        self.assertEqual(self.wd.idle_rule(os.path.join(self.dir, 'none.json')), self.wd.IDLE_RULE_DEFAULT)
+        bad = os.path.join(self.dir, 'bad.json')
+        with open(bad, 'w') as f:
+            json.dump({'oracle': {'free_allowance': {'idle_rule': {'cpu_pct': 200, 'percentile': 95, 'days': 7}}}}, f)
+        self.assertEqual(self.wd.idle_rule(bad), self.wd.IDLE_RULE_DEFAULT)
+
+
+class CpuTrendTest(unittest.TestCase):
+    """The micro's idle margin: one 95th percentile per UTC day for the dashboard's bars, a risk level from the
+    last 24 h, and (ORCH_CPU_WARN) one alert per level."""
+    NOW = 20 * 86400                                  # a UTC midnight
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.rule = dict(watchdog.IDLE_RULE_DEFAULT)
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def minutes(self, count, value_of):
+        """`count` whole minutes ending just before NOW, oldest first; value_of(i) with i = minutes before NOW."""
+        return [(self.NOW - 60 * i, value_of(i)) for i in range(count, 0, -1)]
+
+    def week(self, last_day, older):
+        return self.minutes(7 * 1440, lambda i: last_day(i) if i <= 1440 else older(i))
+
+    def summary(self, mins):
+        return self.wd.summarize_minutes(mins, self.NOW, self.rule)
+
+    def test_one_percentile_per_utc_day_newest_last_and_short_days_left_out(self):
+        day = lambda ts: time.strftime('%Y-%m-%d', time.gmtime(ts))
+        d3, d2, d1 = self.NOW - 3 * 86400, self.NOW - 2 * 86400, self.NOW - 86400
+        mins = [(d3 + 60 * i, 5.0) for i in range(1440)]                              # a whole day at 5%
+        mins += [(d2 + 60 * i, 50.0 if i % 2 else 1.0) for i in range(1440)]          # half the minutes busy
+        mins += [(d1 + 60 * i, 9.0) for i in range(30)]                               # 30 minutes only: left out
+        mins += [(self.NOW + 60 * i, 33.0) for i in range(100)]                       # today, partial but over 60
+        daily = self.wd.daily_percentiles(mins, self.rule)
+        self.assertEqual([(d['day'], d['minutes'], d['pct']) for d in daily],
+                         [(day(d3), 1440, 5.0), (day(d2), 1440, 50.0), (day(self.NOW), 100, 33.0)])
+
+    def test_each_day_carries_its_share_and_the_ratio_that_colours_its_bar(self):
+        # 1440 minutes with every 5th at 50%: 20% of the minutes are over, and the rule needs 5.0% (73 of 1440).
+        mins = [(self.NOW + 60 * i, 50.0 if i % 5 == 0 else 1.0) for i in range(1440)]
+        day, = self.wd.daily_percentiles(mins, self.rule)
+        self.assertEqual(day['share_over'], 0.2)
+        self.assertEqual(day['ratio'], round(0.2 / (73 / 1440), 2))
+        self.assertAlmostEqual(day['ratio'], 3.95, places=2)
+        quiet = self.wd.daily_percentiles([(self.NOW + 60 * i, 1.0) for i in range(1440)], self.rule)[0]
+        self.assertEqual((quiet['share_over'], quiet['ratio']), (0.0, 0.0), 'a day that is never busy is a 0, not an error')
+
+    def test_the_status_ratio_agrees_with_the_summary_need_share(self):
+        mins = self.week(lambda i: 50.0 if i % 3 == 0 else 1.0, lambda i: 50.0 if i % 3 == 0 else 1.0)
+        doc = self.summary(mins)
+        full = [d for d in doc['daily'] if d['minutes'] == 1440]
+        self.assertTrue(full)
+        for d in full:
+            self.assertAlmostEqual(d['ratio'], d['share_over'] / doc['last24']['need_share'], places=1)
+
+    def test_at_most_seven_days(self):
+        mins = [(self.NOW - 10 * 86400 + 60 * i, 25.0) for i in range(10 * 1440)]
+        daily = self.wd.daily_percentiles(mins, self.rule)
+        self.assertEqual(len(daily), 7)
+        self.assertEqual(daily[-1]['minutes'], 1440)
+
+    def test_status_carries_daily_last24_and_risk_only_when_there_is_data(self):
+        self.assertNotIn('daily', self.summary([]))
+        doc = self.summary(self.week(lambda i: 50.0 if i % 3 == 0 else 1.0, lambda i: 50.0 if i % 3 == 0 else 1.0))
+        self.assertEqual(len(doc['daily']), 7)
+        self.assertEqual(doc['last24']['minutes'], 1440)
+        self.assertEqual(doc['risk'], 'ok')
+
+    def test_each_risk_level(self):
+        third = lambda i: 50.0 if i % 3 == 0 else 1.0                   # a third of the minutes over the line
+        twelfth = lambda i: 50.0 if i % 12 == 0 else 1.0                # 8%: passes, but under 3x the 5% needed
+        fiftieth = lambda i: 50.0 if i % 50 == 0 else 1.0               # 2%: the day alone would fail
+        quiet = lambda i: 1.0
+        self.assertEqual(self.summary(self.week(third, third))['risk'], 'ok')
+        self.assertEqual(self.summary(self.week(twelfth, third))['risk'], 'watch')
+        low = self.summary(self.week(fiftieth, third))
+        self.assertEqual((low['verdict'], low['risk']), ('above', 'low'))
+        idle = self.summary(self.week(quiet, quiet))
+        self.assertEqual((idle['verdict'], idle['risk']), ('below', 'idle'))
+
+    def test_no_level_is_given_for_a_day_that_is_too_little_recorded(self):
+        doc = self.summary(self.minutes(100, lambda i: 1.0))
+        self.assertNotIn('risk', doc)
+        self.assertEqual(doc['last24']['minutes'], 100)
+        thin = self.summary(self.minutes(1440 - 200, lambda i: 1.0))         # under 90% of the day
+        self.assertNotIn('risk', thin)
+
+    def test_a_young_log_cannot_say_idle_but_a_quiet_day_is_low(self):
+        doc = self.summary(self.minutes(2 * 1440, lambda i: 1.0))            # 2 of 7 days: coverage far under 0.9
+        self.assertEqual((doc['verdict'], doc['risk']), ('below', 'low'))
+
+    def watchdog(self, warn=True, topic='t'):
+        conf = {'ORCH_CPU_MINUTES': '1', 'ORCH_CPU_MINUTES_FILE': os.path.join(self.dir, 'm.jsonl')}
+        if warn:
+            conf['ORCH_CPU_WARN'] = '1'
+        if topic:
+            conf['NTFY_TOPIC'] = topic
+        w = self.wd.Watchdog(conf)
+        w.rule = dict(self.rule)
+        w.open_cpu_log(now=self.NOW)
+        return w
+
+    def set_minutes(self, w, mins):
+        with w.cpu_lock:
+            w.cpu_minutes = self.wd.collections.deque(mins)
+            w.cpu_summary = None
+
+    def test_warning_is_off_by_default(self):
+        w = self.watchdog(warn=False)
+        self.set_minutes(w, self.week(lambda i: 1.0, lambda i: 1.0))
+        with mock.patch.object(self.wd.urllib.request, 'urlopen') as sent:
+            self.assertIsNone(w.check_cpu_risk(now=self.NOW))
+        sent.assert_not_called()
+        self.assertEqual(w.alerts, [])
+        self.assertIn('risk', w.cpu_fields(full=True, now=self.NOW)['cpu_minutes'], 'the field still shows')
+
+    def test_one_alert_per_level_until_it_clears(self):
+        third = lambda i: 50.0 if i % 3 == 0 else 1.0
+        twelfth = lambda i: 50.0 if i % 12 == 0 else 1.0
+        fiftieth = lambda i: 50.0 if i % 50 == 0 else 1.0
+        w = self.watchdog()
+        with mock.patch.object(self.wd.urllib.request, 'urlopen') as sent:
+            self.set_minutes(w, self.week(third, third))
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'ok')
+            self.assertEqual(sent.call_count, 0)
+            self.set_minutes(w, self.week(twelfth, third))
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'watch')
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'watch')
+            self.assertEqual(sent.call_count, 1, 'sent once however many rounds it lasts')
+            self.assertEqual(len(w.alerts), 2, 'but it stays on the bar every round')
+            self.set_minutes(w, self.week(fiftieth, third))
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'low')
+            self.assertEqual(sent.call_count, 2)
+            self.set_minutes(w, self.week(third, third))                 # recovered
+            self.assertEqual(w.check_cpu_risk(now=self.NOW), 'ok')
+            self.assertFalse([k for k in w.alerted if k[0] == 'cpu-risk'])
+            self.set_minutes(w, self.week(twelfth, third))               # worse again: sent again
+            w.check_cpu_risk(now=self.NOW)
+            self.assertEqual(sent.call_count, 3)
+        body = sent.call_args[0][0].data.decode()
+        self.assertIn('close to Oracle', body)
+        self.assertNotRegex(body, r'ocid1|s3://|ntfy\.sh')
+
+    def test_too_little_recorded_sends_nothing(self):
+        w = self.watchdog()
+        self.set_minutes(w, self.minutes(100, lambda i: 1.0))
+        with mock.patch.object(self.wd.urllib.request, 'urlopen') as sent:
+            self.assertIsNone(w.check_cpu_risk(now=self.NOW))
+        sent.assert_not_called()
+
+    def test_idle_alert_names_the_window(self):
+        w = self.watchdog(topic='')
+        self.set_minutes(w, self.week(lambda i: 1.0, lambda i: 1.0))
+        self.assertEqual(w.check_cpu_risk(now=self.NOW), 'idle')
+        self.assertIn('Oracle may stop the free machine', w.alerts[-1])
+        self.assertTrue(w.alerts[-1].startswith('Orchestrator: free micro CPU idle'))
+
+    def test_a_failure_in_the_check_does_not_stop_the_round(self):
+        w = self.watchdog()
+        w.clusters = []
+        with mock.patch.object(w, 'check_cpu_risk', side_effect=RuntimeError('boom')):
+            self.assertEqual(w.round(), [])
+
+
 class PublishTest(unittest.TestCase):
     """The status file goes up again every ORCH_PUBLISH_SEC inside a round, so its time and CPU stay fresh."""
     def setUp(self):
@@ -497,6 +971,378 @@ class PublishTest(unittest.TestCase):
         w, slept, docs, rounds = self.drive({}, sleeps_allowed=2)
         self.assertEqual((docs[0]['publish_every_sec'], docs[0]['republished']), (30, 0))
         self.assertEqual(docs[2]['republished'], 1)      # uploads made before this one
+
+
+class FleetStatusTest(unittest.TestCase):
+    """PR 1 (FULL-ORCHESTRATION): secret-free status_fleet.json, off by default."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def make(self, **conf):
+        c = {
+            'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json',
+            'ORCH_FLEET_FILE': os.path.join(self.dir, 'status_fleet.json'),
+            'ORCH_HOST': 'oci-free-micro',
+        }
+        c.update(conf)
+        return self.wd.Watchdog(c, dry_run=True)
+
+    def test_off_by_default_writes_nothing(self):
+        w = self.make()
+        self.assertFalse(w.publish_fleet)
+        w.publish_extras([{'name': 'aws-east1', 'provider': 'aws', 'state': 'running'}])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'status_fleet.json')))
+
+    def test_schema_fallbacks_cpu_and_availability(self):
+        w = self.make(ORCH_PUBLISH_FLEET='1')
+        w.cpu_pct = 12.3
+        w.last_check_ts = 1000
+        w.last_fleet_meta = {
+            'oci-s3-ad1': {
+                'node_name': 'oci-s3-ad1', 'provider': 'oci', 'wake': 'auto',
+                'budget': 8.0, 'hourly_usd': 0.13, 'workers': 6,
+                'jobs_enabled': True, 'queue_enabled': True, 'hold_by': None,
+            },
+            'aws-east2': {
+                'node_name': 'aws-east2', 'provider': 'aws', 'wake': 'auto',
+                'budget': 8.0, 'hourly_usd': 0.39, 'workers': 32,
+                'jobs_enabled': True, 'queue_enabled': False, 'hold_by': 'person',
+            },
+            'aws-east1': {
+                'node_name': 'aws-east1', 'provider': 'aws', 'wake': 'off',
+                'budget': 8.0, 'hourly_usd': 0.39, 'workers': 16,
+                'jobs_enabled': True, 'queue_enabled': False, 'hold_by': None,
+            },
+        }
+        w.last_feeds = {
+            'oci-s3-ad1': {'vcpus': 6, 'cpu_pct': 0.0, 'updated_ts': 900, 'disk': {'free_gb': 40, 'total_gb': 50}},
+            'aws-east1': {'vcpus': 16, 'cpu_pct': 87.6, 'updated_ts': 1020},
+        }
+        w.last_reports = {
+            'aws-east1': {'ts': 1010, 'disk_free_gb': 65, 'disk_total_gb': 100, 'job': 'bench-1', 'idle_poweroff': True},
+        }
+        rows = [
+            {'name': 'oci-s3-ad1', 'mode': 'restart', 'provider': 'oci', 'state': 'stopped', 'spend_usd': 1.5},
+            {'name': 'aws-east2', 'mode': 'watch', 'provider': 'aws', 'state': 'stopped', 'spend_usd': 1.25, 'hold': 'stop.sh'},
+            {'name': 'aws-east1', 'mode': 'watch', 'provider': 'aws', 'state': 'running', 'spend_usd': 2.0},
+        ]
+        doc = w.fleet_status(rows, now=1030)
+        self.assertEqual(doc['v'], 1)
+        self.assertEqual(doc['age_sec'], 30)
+        self.assertEqual(doc['stale_after_sec'], 300)
+        self.assertEqual(doc['cpu_pct'], 12.3)
+        self.assertFalse(doc['includes_local'])
+        self.assertIn('notes', doc)
+        by_name = {n['name']: n for n in doc['nodes']}
+        self.assertEqual(by_name['oci-s3-ad1']['availability'], 'STOPPED_WAKEABLE')
+        self.assertEqual(by_name['oci-s3-ad1']['disk_source'], 'status_feed')
+        self.assertEqual(by_name['oci-s3-ad1']['remaining_usd'], 6.5)
+        self.assertEqual(by_name['aws-east2']['availability'], 'PARKED')
+        self.assertEqual(by_name['aws-east2']['hold_by'], 'person')
+        self.assertEqual(by_name['aws-east1']['availability'], 'RUNNING_BUSY')
+        self.assertEqual(by_name['aws-east1']['cpu_pct'], 87.6)
+        self.assertEqual(by_name['aws-east1']['disk_source'], 'job_report')
+        self.assertEqual(by_name['aws-east1']['disk_free_gb'], 65)
+        self.assertEqual(by_name['aws-east1']['job'], 'bench-1')
+        self.assertEqual(by_name['aws-east1']['report_age_sec'], 20)
+        self.assertIsNone(self.wd.has_private_leak(json.dumps(doc)))
+
+    def test_leak_guard_blocks_upload(self):
+        w = self.make(ORCH_PUBLISH_FLEET='1')
+        bad = {'nodes': [{'note': 's3://secret-bucket/queue/x'}]}
+        ok = w.publish_file(bad, 's3://bkt/status_fleet.json',
+                            os.path.join(self.dir, 'blocked.json'), label='status_fleet', check_leak=True)
+        self.assertFalse(ok)
+        self.assertEqual(w.leak_blocks, 1)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'blocked.json')))
+
+    def test_compute_availability_edge_cases(self):
+        ca = self.wd.compute_availability
+        self.assertEqual(ca('running', report_age_sec=901), 'RUNNING_SILENT')
+        self.assertEqual(ca('running', report_age_sec=60), 'RUNNING_IDLE')
+        self.assertEqual(ca('stopped', hold='powered itself off: out of work', hold_by='node', wake='auto'), 'STOPPED_WAKEABLE')
+        self.assertEqual(ca('stopped', hold='powered itself off: budget cap', hold_by='node', wake='auto'), 'PARKED')
+        self.assertEqual(ca('stopped', budget_usd=10.0, spend_usd=9.5, wake='auto'), 'BUDGET_CAP')
+        self.assertEqual(ca('stopped', wake='off'), 'STOPPED_MANUAL')
+        self.assertEqual(ca('pending'), 'PENDING')
+        self.assertEqual(ca('stopping'), 'STOPPING')
+
+
+class JobsStatusTest(unittest.TestCase):
+    """PR 2 (FULL-ORCHESTRATION): strict-allowlist status_jobs.json, off by default."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def make(self, **conf):
+        c = {
+            'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json',
+            'ORCH_JOBS_FILE': os.path.join(self.dir, 'status_jobs.json'),
+            'ORCH_FLEET_FILE': os.path.join(self.dir, 'status_fleet.json'),
+            'ORCH_HOST': 'oci-free-micro',
+        }
+        c.update(conf)
+        return self.wd.Watchdog(c, dry_run=True)
+
+    def test_off_by_default_writes_nothing(self):
+        w = self.make()
+        self.assertFalse(w.publish_jobs)
+        w.publish_extras([], include_jobs=True)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'status_jobs.json')))
+
+    def test_strict_allowlist_counts_and_done_limit(self):
+        w = self.make(ORCH_PUBLISH_JOBS='1', ORCH_JOBS_DONE_LIMIT='2')
+        good = [
+            {
+                'id': 'bench-1', 'state': 'on', 'proof': False, 'work': 'search',
+                't_min': 9, 't_max': 9, 'cells': ['B9.1.1', 'B9.1.2'],
+                'priority': 1, 'shared': False, 'nodes': ['aws-east2'],
+                'kind': 'benchmark', 'by': 'Drew', 'created_ts': 1000, 'started_ts': 1005,
+                'disk_gb': 10, 'budget_usd': 2.0,
+                'about': {'what': 'speed test', 'learn': 'throughput', 'series': 'bench', 'extra': 'drop-me'},
+                'queue': 's3://secret-bucket/queue/bench-1',
+                'program': '/opt/secret/run.sh',
+                'note': 'private note with s3://foo',
+                'settings': {'ENUM_Q': 'secret'},
+            },
+            {'id': 'done-1', 'state': 'done', 'started_ts': 100},
+            {'id': 'done-2', 'state': 'done', 'started_ts': 200},
+            {'id': 'done-3', 'state': 'done', 'started_ts': 300},
+        ]
+        bad = [{'id': 'bad-1', 'error': 'raw secret'}]
+        reports = {
+            'aws-east2': {'job': 'bench-1', 'ts': 1050, 'given_up': {}},
+            'oci-s3-ad1': {'job': 'other', 'ts': 100, 'given_up': {'bench-1': 'raw secret error'}},
+        }
+        doc = w.jobs_status(good, bad, reports, now=1100)
+        self.assertEqual(doc['counts'], {'on': 1, 'stopped': 0, 'done': 3, 'refused': 1})
+        self.assertEqual(doc['done_limit'], 2)
+        self.assertEqual([j['id'] for j in doc['jobs']], ['bench-1', 'done-3', 'done-2'])
+        j0 = doc['jobs'][0]
+        self.assertEqual(j0['cells_count'], 2)
+        self.assertEqual(j0['active_nodes'], ['aws-east2'])
+        self.assertEqual(j0['given_up_nodes'], ['oci-s3-ad1'])
+        self.assertEqual(j0['about'], {'what': 'speed test', 'learn': 'throughput', 'series': 'bench'})
+        for forbidden in ('queue', 'program', 'note', 'settings', 'cells'):
+            self.assertNotIn(forbidden, j0)
+        self.assertNotIn('raw secret error', json.dumps(doc))
+        self.assertNotIn('secret-bucket', json.dumps(doc))
+        self.assertIsNone(self.wd.has_private_leak(json.dumps(doc)))
+
+    def test_shared_nodes_read_once_per_round(self):
+        w = self.make(ORCH_PUBLISH_FLEET='1', ORCH_PUBLISH_JOBS='1', ORCH_JOBS_URI='s3://bkt/queue/jobs')
+        calls = {'nodes': 0, 'jobs': 0}
+
+        class FakeStore:
+            def nodes(self):
+                calls['nodes'] += 1
+                return {'aws-east2': {'ts': 1000, 'disk_free_gb': 50, 'disk_total_gb': 100, 'job': 'j1'}}
+
+            def jobs(self):
+                calls['jobs'] += 1
+                return ([{'id': 'j1', 'state': 'on'}], [])
+
+        w.job_store = FakeStore()
+        w._read_jobs_round(now=1020)
+        self.assertEqual(calls, {'nodes': 1, 'jobs': 1})
+        self.assertEqual(w.jobs_source, 'ok')
+        self.assertIsNotNone(w.last_jobs_doc)
+
+    def test_jobs_status_accepts_dict_from_job_store(self):
+        w = self.make(ORCH_PUBLISH_JOBS='1')
+        good = {'bench-1': {'id': 'bench-1', 'state': 'on', 'proof': False, 'work': 'search'}}
+        doc = w.jobs_status(good, [], {}, now=1100)
+        self.assertEqual(doc['counts'], {'on': 1, 'stopped': 0, 'done': 0, 'refused': 0})
+        self.assertEqual([j['id'] for j in doc['jobs']], ['bench-1'])
+
+
+class PulseNodesTest(unittest.TestCase):
+    """PR 6 (FULL-ORCHESTRATION): compact node status, cpu%, and job/hold on the existing 1 s pulse."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+
+    def test_off_by_default_keeps_pulse_small(self):
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json'})
+        w.pulse_feed = 'status_orchestrator'
+        w.last_rows = [{'name': 'aws-east1', 'state': 'running'}]
+        p = w.pulse_payload(now=2000.0)
+        self.assertNotIn('nodes', p)
+        self.assertLess(len(json.dumps(p)), 400)
+
+    def test_on_includes_compact_status_cpu_and_task(self):
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json', 'ORCH_PULSE_NODES': '1'})
+        w.pulse_feed = 'status_orchestrator'
+        w.last_rows = [
+            {'name': 'aws-east1', 'state': 'running'},
+            {'name': 'aws-east2', 'state': 'stopped', 'hold': 'stop.sh'},
+        ]
+        w.last_feeds = {'aws-east1': {'cpu_pct': 47.2}}
+        w.last_reports = {'aws-east1': {'job': 'bench-1'}}
+        p = w.pulse_payload(now=2000.0)
+        self.assertEqual(p['nodes'], [
+            {'n': 'aws-east1', 's': 'running', 'c': 47.2, 'j': 'bench-1'},
+            {'n': 'aws-east2', 's': 'stopped', 'c': None, 'j': None},
+        ])
+
+    def test_hold_is_not_sent_as_the_job(self):
+        """A parked node's hold reaches the page in the status file; as `j` too it showed twice on the dashboard."""
+        w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json', 'ORCH_PULSE_NODES': '1'})
+        w.pulse_feed = 'status_orchestrator'
+        w.last_rows = [
+            {'name': 'oci-e3-ad2', 'state': 'running', 'hold': 'powered itself off: out of work'},
+            {'name': 'aws-east1', 'state': 'running', 'hold': 'stop.sh'},
+        ]
+        w.last_reports = {'aws-east1': {'job': 'bench-1'}}
+        p = w.pulse_payload(now=2000.0)
+        self.assertEqual([x['j'] for x in p['nodes']], [None, 'bench-1'])
+        self.assertNotIn('powered itself off', json.dumps(p))
+
+
+class UnstaffedJobTest(unittest.TestCase):
+    """A job that is on while no node is awake to work on it (the lease trap), off by default."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.sent = []
+
+    def make(self, **conf):
+        w = self.wd.Watchdog(dict({'ORCH_JOBS_URI': 's3://bkt/queue/jobs'}, **conf), dry_run=True)
+        w.jobs_source = 'ok'
+        w.notify = lambda title, body, key=None: self.sent.append((title, body, key)) or w.alerts.append(title)
+        return w
+
+    def feed(self, w, now, jobs=None, reports=None, rows=()):
+        w.last_good_jobs = {'a': {'id': 'a', 'state': 'on'}} if jobs is None else jobs
+        w.last_reports = reports or {}
+        w.check_unstaffed(list(rows), now=now)
+
+    def test_off_by_default(self):
+        w = self.make()
+        self.assertEqual(w.alert_unstaffed_sec, 0)
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        self.feed(w, 99999)
+        self.assertEqual(self.sent, [])
+        self.assertFalse(w.unstaffed)
+
+    def test_an_alert_comes_when_the_nodes_that_ran_a_job_are_all_off_for_long_enough(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='10')
+        self.assertEqual(w.alert_unstaffed_sec, 600)
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})                # a node is working on it
+        self.feed(w, 1500, reports={'n1': {'job': None, 'ts': 1500}})               # idle, so awake: nothing to say
+        self.feed(w, 1500 + 900 + 1, reports={'n1': {'job': None, 'ts': 1500}})      # its report is silent: off
+        self.assertEqual(self.sent, [])                                             # the clock has only just started
+        self.feed(w, 1500 + 900 + 1 + 300, reports={'n1': {'job': None, 'ts': 1500}})
+        self.assertEqual(self.sent, [])
+        self.feed(w, 1500 + 900 + 1 + 600, reports={'n1': {'job': None, 'ts': 1500}})
+        self.assertEqual(len(self.sent), 1)
+        title, body, key = self.sent[0]
+        self.assertEqual(title, 'Orchestrator: job has no node awake')
+        self.assertIn('job.py wake a --wake auto', body)
+        self.assertEqual(key, ('unstaffed', 'a'))
+        self.assertNotRegex(body, r's3://|arn:')                                    # nothing private in a phone alert
+
+    def test_no_alert_for_a_job_no_node_was_seen_running(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        for t in (1000, 5000, 90000):                                               # queued, nobody woken yet
+            self.feed(w, t)
+        self.assertEqual(self.sent, [])
+
+    def test_a_node_that_is_awake_or_being_started_is_not_an_empty_fleet(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        self.feed(w, 90000, reports={'n2': {'job': None, 'ts': 90000}})             # another node, idle but up
+        self.feed(w, 90300, reports={'n2': {'job': None, 'ts': 90300}})
+        self.assertEqual(self.sent, [])
+        w.last_fleet_meta = {'c1': {'node_name': 'n9'}}
+        self.feed(w, 90400, reports={}, rows=[{'name': 'c1', 'state': 'pending'}])  # `job.py wake` has started one
+        self.feed(w, 90600, reports={}, rows=[{'name': 'c1', 'state': 'pending'}])
+        self.assertEqual(self.sent, [])
+
+    def test_a_node_the_cloud_says_is_stopped_is_asleep_at_once(self):
+        # Seen on a real node: it was stopped on purpose, but its last report stayed fresh for 15 minutes, so the
+        # alert came about 25 minutes after the stop instead of 10.
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='10')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        stopped = [{'name': 'n1', 'state': 'stopped'}]
+        last = {'n1': {'job': None, 'ts': 1100}}                                    # fresh for another 900 s
+        self.feed(w, 1100, reports=last, rows=stopped)                              # the clock starts here
+        self.feed(w, 1400, reports=last, rows=stopped)
+        self.assertEqual(self.sent, [])
+        self.feed(w, 1700, reports=last, rows=stopped)                              # 600 s later, not 1500 s
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_stopped_node_that_last_reported_the_job_does_not_count_as_working_on_it(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='10')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        stale = {'n1': {'job': 'a', 'ts': 1090}}                                    # the last report before it stopped
+        for t in (1100, 1400, 1700):
+            self.feed(w, t, reports=stale, rows=[{'name': 'n1', 'state': 'stopping'}])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_running_node_with_a_fresh_report_is_still_awake(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        for t in (1100, 5000):
+            self.feed(w, t, reports={'n1': {'job': None, 'ts': t}}, rows=[{'name': 'n1', 'state': 'running'}])
+        self.assertEqual(self.sent, [])
+
+    def test_a_job_for_named_nodes_needs_one_of_them_awake(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        jobs = {'a': {'id': 'a', 'state': 'on', 'nodes': ['n1']}}
+        self.feed(w, 1000, jobs=jobs, reports={'n1': {'job': 'a', 'ts': 1000}})
+        other = {'n2': {'job': None, 'ts': 5000}}                                   # awake, but not allowed to take it
+        self.feed(w, 5000, jobs=jobs, reports=other)
+        self.feed(w, 5100, jobs=jobs, reports=dict(other, n2={'job': None, 'ts': 5100}))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_the_alert_clears_when_the_job_ends_or_a_node_takes_it_again(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        self.feed(w, 5000)
+        self.feed(w, 5100)
+        self.assertEqual(len(self.sent), 1)
+        w.alerted.add(('unstaffed', 'a'))                                           # as notify does with a real key
+        self.feed(w, 5200, reports={'n3': {'job': 'a', 'ts': 5200}})                # a node took it up again
+        self.assertNotIn(('unstaffed', 'a'), w.alerted)
+        self.assertIsNone(w.unstaffed['a']['empty_since'])
+        w.alerted.add(('unstaffed', 'a'))
+        self.feed(w, 5300, jobs={'a': {'id': 'a', 'state': 'done'}})                # the job is over
+        self.assertNotIn(('unstaffed', 'a'), w.alerted)
+        self.assertNotIn('a', w.unstaffed)
+
+    def test_with_the_real_notify_it_is_sent_once_and_shown_every_round(self):
+        w = self.wd.Watchdog({'ORCH_JOBS_URI': 's3://bkt/queue/jobs', 'ORCH_ALERT_UNSTAFFED_MIN': '1'}, dry_run=True)
+        w.jobs_source = 'ok'
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        with mock.patch.object(self.wd, 'log') as log:
+            for t, on_bar in ((5000, 0), (5100, 1), (5200, 1)):                     # the first round only starts the clock
+                w.alerts = []                                                       # the bar starts each round empty
+                self.feed(w, t)
+                self.assertEqual(len(w.alerts), on_bar, t)
+        self.assertEqual(sum('no node awake' in str(c) for c in log.call_args_list), 1)   # logged and sent once
+        self.assertIn(('unstaffed', 'a'), w.alerted)
+        self.assertEqual(len(w.alerts), 1)                                          # still on the bar in the last round
+
+    def test_the_alert_is_asked_for_every_round_so_the_bar_keeps_showing_it(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        self.feed(w, 1000, reports={'n1': {'job': 'a', 'ts': 1000}})
+        for t in (5000, 5100, 5200, 5300):
+            self.feed(w, t)
+        self.assertEqual(len(self.sent), 3)                                         # `notify` itself sends once per key
 
 
 if __name__ == '__main__':

@@ -7,7 +7,7 @@ REPO_ROOT="$(cd "$OPS_DIR/../.." && pwd)"
 export PATH="$HOME/.local/bin:$HOME/google-cloud-sdk/bin:$HOME/bin:$PATH"
 export AWS_PAGER=""
 
-DRY_RUN="${DRY_RUN:-0}"; YES=0; NO_WAIT=0; NOW=0; FORCE=0; CHECK=0; NO_ARCHIVE=0
+DRY_RUN="${DRY_RUN:-0}"; YES=0; NO_WAIT=0; NOW=0; FORCE=0; CHECK=0; NO_ARCHIVE=0; SKIP_GRACE=0
 DRAIN_WAIT="${DRAIN_WAIT:-210}"        # seconds to let a planned stop finish in-flight work
 SSH_WAIT="${SSH_WAIT:-600}"            # seconds to wait for a node to accept SSH
 _POLL_EXPLICIT="${POLL+1}"
@@ -88,13 +88,16 @@ confirm_typed() {
 }
 
 # ---- cluster files ---------------------------------------------------------
-list_clusters() { local f; for f in "$OPS_DIR"/clusters/*.env; do [ -e "$f" ] && basename "$f" .env; done; }
+# PISOT_CLUSTERS_DIR points at the real cluster files when they are not beside this checkout
+# (they live in one ops clone, e.g. WSL ~/pisot-ops-main; the Windows checkout has only .example files).
+CLUSTERS_DIR="${PISOT_CLUSTERS_DIR:-$OPS_DIR/clusters}"
+list_clusters() { local f; for f in "$CLUSTERS_DIR"/*.env; do [ -e "$f" ] && basename "$f" .env; done; }
 
 load_cluster() {
   CLUSTER="$1"
   _CACHED_NODE_ID=""
   _CACHED_NODE_IP=""
-  local f="$OPS_DIR/clusters/$CLUSTER.env"
+  local f="$CLUSTERS_DIR/$CLUSTER.env"
   [ -r "$f" ] || die "no cluster file clusters/$CLUSTER.env (copy clusters/$CLUSTER.env.example and fill it in)"
   set -a; . "$f"; set +a
   : "${PISOT_NODE_NAME:=$CLUSTER}" "${PISOT_REPO_URL:=https://github.com/d-day/pisot-search.git}" "${PISOT_REF:=main}"
@@ -249,7 +252,90 @@ cache_node_ip() {
   return 0
 }
 
+# Oracle keeps an instance RUNNING (and bills it) after its guest powers itself off; AWS and Google move
+# it to stopped. A node that powers itself off writes a parked marker with by="node" (run.sh park_self) as
+# its last act, so "that marker, and no status-feed update since" means the guest is off. Anything unreadable
+# counts as not off, so a working node is never reported stopped. PISOT_GUEST_OFF_SEC (120) lets the
+# shutdown finish before the answer changes.
+guest_parked_off() {
+  local u f m; u="$(parked_uri 2>/dev/null)" || return 1; f="${PISOT_STATUS_S3_URI:-}"
+  m="$(aws s3 cp "$u" - --only-show-errors 2>/dev/null)" || return 1
+  [ -n "$m" ] || return 1
+  aws s3 cp "$f" - --only-show-errors 2>/dev/null | MARKER="$m" OFF_SEC="${PISOT_GUEST_OFF_SEC:-120}" python3 -c '
+import gzip, json, os, sys, time
+try:
+    m = json.loads(os.environ["MARKER"])
+    raw = sys.stdin.buffer.read()
+    raw = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+    parked, fed = int(m["parked_ts"]), int(json.loads(raw).get("updated_ts") or 0)
+    off = m.get("by") == "node" and time.time() - parked > float(os.environ["OFF_SEC"]) and fed <= parked + 30
+except Exception:
+    off = False
+sys.exit(0 if off else 1)'
+}
+# The other way an Oracle guest ends up RUNNING but off: it went quiet with no parked marker (the marker
+# write is best effort, or something removed it). Proof is then two things together: the node's own status
+# feed has not been updated for PISOT_GUEST_SILENT_SEC (900, three missed 5-minute reports), and SSH does
+# not answer for PISOT_SILENT_SSH_TRIES probes in a row (12, about a minute, so a node that is only just
+# booting has time to answer). Anything unreadable counts as not silent. On success it sets SILENT_AGE_SEC.
+guest_silent_off() {
+  [ "${PROVIDER:-}" = oci ] && [ "${DRY_RUN:-0}" != 1 ] || return 1
+  local f="${PISOT_STATUS_S3_URI:-}"; [ -n "$f" ] || return 1
+  local age
+  age="$(aws s3 cp "$f" - --only-show-errors 2>/dev/null | python3 -c '
+import gzip, json, sys, time
+try:
+    raw = sys.stdin.buffer.read()
+    raw = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+    print(int(time.time() - int(json.loads(raw)["updated_ts"])))
+except Exception:
+    pass' 2>/dev/null)"
+  case "$age" in ""|*[!0-9]*) return 1 ;; esac
+  [ "$age" -gt "${PISOT_GUEST_SILENT_SEC:-900}" ] || return 1
+  cache_node_ip; [ -n "$(oci_ip)" ] || return 1
+  local i
+  for ((i = 0; i < ${PISOT_SILENT_SSH_TRIES:-12}; i++)); do
+    SSH_CONNECT_TIMEOUT="$SSH_PROBE_TIMEOUT" node_ssh true >/dev/null 2>&1 && return 1
+    sleep "$START_POLL"
+  done
+  SILENT_AGE_SEC="$age"
+  return 0
+}
+# Waits for Oracle to report STOPPED (after a STOP), up to $1 seconds.
+oci_wait_stopped() {
+  local i
+  for ((i = 0; i < ${1:-180}; i += 3)); do
+    [ "$(oci_cli compute instance get --instance-id "$(oci_id)" --query 'data."lifecycle-state"' --raw-output 2>/dev/null)" = STOPPED ] && return 0
+    sleep 3
+  done
+  return 1
+}
+
+# What Oracle itself says about the instance (RUNNING, STOPPED, ...), empty if it cannot be read.
+oci_raw_state() {
+  oci_cli compute instance get --instance-id "$(oci_id)" --query 'data."lifecycle-state"' --raw-output 2>/dev/null
+}
+# True while Oracle still lists the instance RUNNING (and bills it) although its guest is proven off
+# (guest_parked_off). After a STOP, Oracle says STOPPED and this is false, though the proof still holds:
+# a STOP or START must not be sent on the strength of the proof alone.
+oci_running_but_guest_off() {
+  [ "${PROVIDER:-}" = oci ] || return 1
+  [ "$(oci_raw_state)" = RUNNING ] || return 1
+  guest_parked_off
+}
+# Ends the billing of an Oracle guest that powered itself off (Oracle keeps billing a RUNNING instance, docs/ORACLE.md)
+# with an API STOP. The guest is already off, so nothing is lost. Returns 0 if it sent the STOP, 1 if there was
+# nothing to do (anything unreadable counts as nothing to do), 2 if the STOP failed.
+node_stop_off_guest() {
+  cache_node_id
+  oci_running_but_guest_off || return 1
+  run oci_cli compute instance action --instance-id "$(oci_id)" --action STOP >/dev/null || return 2
+  notify node_action action=stop by="$(ops_by)"
+  return 0
+}
+
 # none | pending | running | stopping | stopped | terminated | (gcp: PROVISIONING STAGING SUSPENDING ...)
+# (oci: stopped also covers a RUNNING instance whose guest powered itself off; see guest_parked_off)
 node_state() {
   local id st
   case "$PROVIDER" in
@@ -277,7 +363,9 @@ node_state() {
                  --query 'data[?"lifecycle-state"!=`TERMINATED` && "lifecycle-state"!=`TERMINATING`]."lifecycle-state" | [0]' --raw-output 2>/dev/null)" || st=""
          fi
          [ "$st" = null ] && st=""
-         case "$st" in "") echo none ;; RUNNING) echo running ;; STOPPED) echo stopped ;;
+         case "$st" in "") echo none ;;
+                       RUNNING) if guest_parked_off; then echo stopped; else echo running; fi ;;
+                       STOPPED) echo stopped ;;
                        PROVISIONING|STARTING) echo pending ;; STOPPING) echo stopping ;;
                        TERMINATING|TERMINATED) echo terminated ;; *) echo "$st" ;; esac ;;
     gcp) st="$(gcloud compute instances describe "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" \
@@ -288,7 +376,51 @@ node_state() {
 }
 node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0 ;; esac; }
 
+# A phone notice from the catalog (muse-resume/pipeline/pisot_ntfy.py) for a change an ops script, or
+# the orchestrator, makes to a node, so that no change is silent (docs/NOTIFICATIONS.md). It needs the
+# cluster file's PISOT_NTFY_TOPIC and is skipped on --dry-run. OPS_NOTIFY=0 turns it off. A failed send
+# never fails the action. OPS_NTFY_PY is the sender (the tests replace it).
+notify() {  # notify KIND key=value ...
+  [ "$DRY_RUN" != 1 ] && [ "${OPS_NOTIFY:-1}" != 0 ] && [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
+  python3 "${OPS_NTFY_PY:-$REPO_ROOT/muse-resume/pipeline/pisot_ntfy.py}" "$@" </dev/null >/dev/null 2>&1 || true
+}
+# Who asked: OPS_ACTION_BY (the orchestrator sets it), else the script that is running.
+ops_by() {
+  local b="${OPS_ACTION_BY:-$(basename "${0:-ops}")}"
+  case "$b" in _|bash|sh|-*|'') b=ops ;; esac
+  echo "$b"
+}
+
+# An AWS node must not be started while a snapshot-inspection volume is attached to it (docs/SNAPSHOT_INSPECT.md):
+# the copy of a root disk has the same label as the node's own, and the node may boot from the copy. The volumes
+# are the ones snapshot_volume.py makes, found by its tag key (pisot-snapshot-inspect). The answer is a count; no
+# volume id is printed. Exit 0: none attached, or the check itself failed (it warns and starts anyway, because
+# the watchdog's restart after a preemption must not stop on a missing permission). Exit 3: refused.
+# GUARD_REFUSED_RC is the code the watchdog looks for. Other providers have no such volumes.
+GUARD_REFUSED_RC=3
+snapshot_volume_guard() {
+  [ "${PROVIDER:-}" = aws ] || return 0
+  local id n
+  id="$(aws_id 2>/dev/null)" || id=""
+  if [ -z "$id" ] || [ "$id" = None ]; then return 0; fi     # no instance yet: nothing can be attached
+  n="$(aws_cli ec2 describe-volumes --filters "Name=tag-key,Values=pisot-snapshot-inspect" \
+         "Name=attachment.instance-id,Values=$id" --query 'length(Volumes)' --output text 2>/dev/null)" || n=""
+  case "$n" in
+    ''|*[!0-9]*)
+      warn "$CLUSTER: could not check for an attached snapshot-inspection volume (needs ec2:DescribeVolumes); starting anyway"
+      return 0 ;;
+    0) return 0 ;;
+  esac
+  echo "error: $CLUSTER: not started: $n snapshot-inspection volume(s) still attached to it, and it could boot from the copy." >&2
+  echo "       Delete them first: python3 cluster/ops/snapshot_volume.py status, then detach <alias> (docs/SNAPSHOT_INSPECT.md)." >&2
+  return "$GUARD_REFUSED_RC"
+}
+
 node_start() {
+  _node_start_machine "$@" || return $?
+  notify node_action action=start by="$(ops_by)"
+}
+_node_start_machine() {
   ssh_close_master
   _CACHED_NODE_IP=""
   case "$PROVIDER" in
@@ -296,6 +428,7 @@ node_start() {
          # (IncorrectSpotRequestState); try again every SPOT_RETRY_SEC seconds (default 5) for up to
          # five minutes in all, so the node starts soon after the request settles.
          cache_node_id
+         snapshot_volume_guard || return $?
          local i out n gap="${SPOT_RETRY_SEC:-5}"
          case "$gap" in ''|*[!0-9]*|0) gap=5 ;; esac
          n=$(( (300 + gap - 1) / gap + 1 ))
@@ -311,21 +444,39 @@ node_start() {
          done
          echo "$out" >&2; return 1 ;;
     gcp) run gcloud compute instances start "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
-    oci) cache_node_id; run oci_cli compute instance action --instance-id "$(oci_id)" --action START >/dev/null ;;
+    oci) cache_node_id
+         # A guest that powered itself off is still RUNNING to Oracle, which refuses START for it: STOP it
+         # first (nothing is lost, the guest is already off), then start it.
+         # (GUEST_OFF=1 is start.sh's answer, taken before it removed the parked marker.)
+         # (Not when Oracle already says STOPPED, as after node_stop_off_guest: a STOP then fails.)
+         if { [ "${GUEST_OFF:-0}" = 1 ] || guest_parked_off; } && [ "$(oci_raw_state)" = RUNNING ]; then
+           run oci_cli compute instance action --instance-id "$(oci_id)" --action STOP >/dev/null
+           if [ "$DRY_RUN" != 1 ]; then oci_wait_stopped 180 || { echo "$CLUSTER: Oracle did not report STOPPED within 180 s" >&2; return 1; }; fi
+         fi
+         run oci_cli compute instance action --instance-id "$(oci_id)" --action START >/dev/null ;;
     local) run systemctl --user start --no-block pisot-node ;;
   esac
 }
 node_stop_cloud() {
+  _node_stop_machine "$@" || return $?
+  notify node_action action=stop by="$(ops_by)"
+}
+_node_stop_machine() {
   ssh_close_master
   _CACHED_NODE_IP=""
   case "$PROVIDER" in
     aws) cache_node_id; run aws_cli ec2 stop-instances --instance-ids "$(aws_id)" >/dev/null ;;
     gcp) run gcloud compute instances stop "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
-    oci) cache_node_id; run oci_cli compute instance action --instance-id "$(oci_id)" --action SOFTSTOP >/dev/null ;;  # ACPI: graceful
+    oci) cache_node_id; local act=SOFTSTOP; guest_parked_off && act=STOP   # ACPI (graceful) unless the guest is already off
+         run oci_cli compute instance action --instance-id "$(oci_id)" --action "$act" >/dev/null ;;
     local) run systemctl --user stop pisot-node ;;   # no machine to power off; the service is the node
   esac
 }
 node_terminate() {
+  _node_terminate_machine "$@" || return $?
+  notify node_action action=delete by="$(ops_by)"
+}
+_node_terminate_machine() {
   ssh_close_master
   case "$PROVIDER" in
     aws) cache_node_id; local id sir; id="$(aws_id)"
@@ -401,6 +552,25 @@ unpark_node() {
   local _t0; _t0="$(_trace_now_ms)"
   aws s3 rm "$u" --only-show-errors >/dev/null 2>&1 || true
   _trace_event unpark "$(( $(_trace_now_ms) - _t0 ))"
+}
+
+# ---- the grace period: a node that ran out of work stays up for its data -------------
+# A node with nothing left to do waits PISOT_IDLE_GRACE_MIN minutes before it powers itself
+# off (cluster/node/README.md, "Running out of work"), so its data can be collected. While
+# wind_down.py runs, the node is in that wait. grace_guard refuses to power such a node off
+# unless --skip-grace was given. A node that cannot be reached is not refused: the guard
+# cannot tell, and a stop must still work on a node whose SSH is down.
+grace_seconds() {   # prints how long the node has been in its grace period; nothing if it is not
+  [ "$PROVIDER" = local ] && return 0
+  node_ssh "p=\$(pgrep -f '[p]ython.*wind_down\\.py' | head -n 1); [ -n \"\$p\" ] && ps -o etimes= -p \"\$p\"" 2>/dev/null \
+    | tr -d ' \r\n' | grep -E '^[0-9]+$' || true
+}
+grace_guard() {   # grace_guard "what you were about to do"
+  [ "$SKIP_GRACE" = 1 ] && return 0
+  [ "$DRY_RUN" = 1 ] && return 0
+  local secs; secs="$(grace_seconds)"
+  [ -n "$secs" ] || return 0
+  die "$CLUSTER: the node is in its grace period (waiting for $((secs / 60)) min $((secs % 60)) s); it ran out of work and stays up so its data can be collected, then powers itself off (a stay_up file pauses the wait). Collect its data first. To $1 anyway, add --skip-grace"
 }
 
 # ---- waiting ---------------------------------------------------------------
@@ -490,10 +660,11 @@ node_up_uri() {
   u="${u#s3://}"; echo "s3://${u%%/*}/queue/up/${PISOT_NODE_NAME:-$CLUSTER}.json"
 }
 wait_node_signal() {  # wait_node_signal START_EPOCH [secs]
+  NODE_UP_COMMIT=""; NODE_UP_BOOT=""      # set before the dry-run return: start.sh prints them under `set -u`
   [ "$DRY_RUN" = 1 ] && return 0
   local t0="$1" secs="${2:-$START_NODE_WAIT}" u body ts end _t0 _polls=0 _stale=0
   u="$(node_up_uri)" || return 2
-  _t0="$(_trace_now_ms)"; end=$(( SECONDS + secs )); NODE_UP_COMMIT=""; NODE_UP_BOOT=""
+  _t0="$(_trace_now_ms)"; end=$(( SECONDS + secs ))
   while [ "$SECONDS" -lt "$end" ]; do
     _polls=$((_polls + 1))
     body="$(aws s3 cp "$u" - --only-show-errors 2>/dev/null)" || body=""
@@ -599,7 +770,7 @@ parse_args() {
     case "$a" in
       --yes|-y) YES=1 ;;         --dry-run) DRY_RUN=1 ;;     --no-wait) NO_WAIT=1 ;;
       --now) NOW=1 ;;            --force) FORCE=1 ;;         --check) CHECK=1 ;;
-      --no-archive) NO_ARCHIVE=1 ;;
+      --no-archive) NO_ARCHIVE=1 ;;  --skip-grace) SKIP_GRACE=1 ;;
       -h|--help) usage; exit 0 ;;
       -*) usage >&2; die "unknown option $a" ;;
       all) mapfile -t NAMES < <(list_clusters) ;;

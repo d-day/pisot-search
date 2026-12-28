@@ -14,10 +14,12 @@ Usage:
   python3 watch_status.py --s3-uri s3://<status-bucket>/status_aws.json --ntfy-topic <topic> --ntfy-alerts-only
 """
 import argparse
+from array import array
 import base64
 import glob
 import gzip
 import hashlib
+import evidence
 from reconcile import Exclusions
 from unmanaged_activity import Meter as UnmanagedMeter
 import json
@@ -30,15 +32,18 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from fractions import Fraction
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
+ARCHIVE_DIR = os.path.join(BASE, 'ledger')   # one gzip file per big cell, cluster/ledger_archive.py
 
 # A node in a test run (PISOT_MODE=speculative; run.sh sets these three) reports
 # the run's own results, checkpoints and queue in a separate 'test_run' block.
@@ -186,6 +191,46 @@ def _queue_done_keys(queue=None):
     return qd['keys']
 
 
+def archived_keys(archive=None):
+    """(case, t, delta, L) of every cell kept as its own gzip file under ledger/.
+
+    File names only, nothing is opened. An archived cell is not a row of
+    q_search_results.jsonl, so without this it counts as done only while its
+    queue done marker is in S3, and a cell that ran as a test run never has one.
+    """
+    import committed_ledger
+    return committed_ledger.archived_keys(ARCHIVE_DIR if archive is None else archive)
+
+
+_archived_rows = {}   # summary file -> ((mtime_ns, size), compact row)
+
+
+def archived_rows(archive=None):
+    """Compact rows of the archived cells, from the small summary file beside each one.
+
+    A cell file is too big to open here (the machine has 1 GB), so a cell without a
+    summary file counts as done by name but adds nothing to the totals.
+    """
+    import committed_ledger as la
+    root = ARCHIVE_DIR if archive is None else archive
+    out = []
+    for p in sorted(glob.glob(os.path.join(root, 't*', '*' + la.COMPACT_SUFFIX))):
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        sig = (st.st_mtime_ns, st.st_size)
+        hit = _archived_rows.get(p)
+        if not hit or hit[0] != sig:
+            try:
+                hit = (sig, la.read_compact(p))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            _archived_rows[p] = hit
+        out.append(hit[1])
+    return out
+
+
 # Dashboard action taxonomy. These names are the contract between the
 # shadow-ledger events workers actually emit, the status feed, and the
 # emoji key in docs/dashboard.html. CI checks every mapping below against
@@ -206,10 +251,10 @@ SHADOW_EVENTS = {
     'subtask_discarded': (('release',), 'in-flight result dropped while draining'),
     'task_finish': (('complete',), 'cell finished'),
     'recertify_start': (('recertify',), 'undecided survivors sent to recheck'),
-    'task_quarantined': (('fault',), 'cell failed 3 times'),
+    'task_quarantined': (('fault',), 'cell set aside'),
     'checkpoint_pull_error': (('fault',), 'checkpoint download raised'),
     'archive_error': (('fault',), 'a stale checkpoint could not be read at startup'),
-    'checkpoint_push': (('fault',), 'only result failed/error; pushed, nothing, '
+    'checkpoint_push': (('fault',), 'only result failed/error; pushed, answers_only, '
                                     'remote_ahead are routine'),
     'checkpoint_pull': (('fault',), 'only result bad_blob; pulled, kept_local, '
                                     'incompatible are routine'),
@@ -222,6 +267,9 @@ SHADOW_EVENTS = {
                             'progress, not a queue action (the attempt shows as resumed)'),
     'pieces_shared': ((), 'idle cores asked long pieces to stop and be shared; node-level, '
                           'the pieces themselves show up as resumed'),
+    'plain_fanout': ((), 'measurement: in-memory fan-out of a stopped piece remainder'),
+    'check_chunks_queued': ((), 'measurement: candidate lines queued for parallel survivor checks'),
+    'check_chunk_done': ((), 'measurement: one parallel survivor-check chunk finished'),
     'checkpoint_archived': ((), 'housekeeping after done/capped/mismatch'),
     'held_elsewhere_wait': ((), 'node-level idle: every remaining cell is leased '
                                    'elsewhere; no single cell to mark (not '
@@ -273,12 +321,12 @@ def normalize_shadow_action(rec):
     if event in ('task_quarantined', 'checkpoint_pull_error', 'archive_error'):
         return 'fault'
     if event == 'checkpoint_push':
-        # ckpt_sync.push -> pushed|nothing|remote_ahead|failed; the worker
+        # ckpt_sync.push -> pushed|answers_only|remote_ahead|failed; the worker
         # reports an exception as 'error ...'. Only failures are unusual.
         res = str(rec.get('result') or '')
         return 'fault' if res == 'failed' or res.startswith('error') else None
     if event == 'checkpoint_pull':
-        # pulled|kept_local|incompatible are routine; a corrupt blob is not.
+        # pulled|answers_only|kept_local|incompatible are routine; a corrupt blob is not.
         return 'fault' if rec.get('result') == 'bad_blob' else None
     if event == 'subtask_attempt':
         if rec.get('kind') == 'qcache':
@@ -321,7 +369,8 @@ _recert_cache = {}
 
 
 def recert_resolved(paths=None):
-    """{survivor key -> 'EMPTY'|'FOUND'} from recheck evidence files.
+    """{survivor key -> 'EMPTY'|'FOUND'|'UNRESOLVED'} from recheck evidence files, in any order: FOUND
+    wins, then an unresolved direct test, which stays undecided (evidence.py), then EMPTY.
     Keys match recertify.surv_key. Missing or torn files are skipped."""
     out = {}
     for path in (RECERT_PATHS if paths is None else paths):
@@ -339,18 +388,21 @@ def recert_resolved(paths=None):
                         r = json.loads(line)
                     except ValueError:
                         continue
-                    if r.get('status') in ('EMPTY', 'FOUND') and r.get('key'):
-                        if found.get(r['key']) != 'FOUND':
-                            found[r['key']] = r['status']
+                    d = evidence.decision(r, recheck=True)
+                    if r.get('key') and d != evidence.OPEN:
+                        found[r['key']] = evidence.combine([d, found.get(r['key'], evidence.OPEN)])
             cached = _recert_cache[path] = (sig, found)
         for k, v in cached[1].items():
-            if out.get(k) != 'FOUND':
-                out[k] = v
+            out[k] = evidence.combine([v, out.get(k, evidence.OPEN)])
     return out
 
 
+def _q_text(q):
+    return ','.join(str(int(c)) for c in q)
+
+
 def _surv_key(key, q):
-    return '%s|%d|%d|%d|' % key + ','.join(str(int(c)) for c in q)
+    return '%s|%d|%d|%d|' % key + _q_text(q)
 
 
 _STATUS_STR = {}
@@ -364,19 +416,36 @@ def _compact_row(r):
     tick cost seconds. Kept per row: the cell key, Q_count, node count, the
     survivors' raw lll_status values in order (the certificate fingerprint
     hashes that list), and the survivor key of each one not EMPTY/FOUND (so
-    recheck evidence can settle it). `split.nodes_total` is kept for callers
-    that read it.
+    recheck evidence can settle it), and which of those are held by an
+    unresolved direct test. `_qh` has a hash of every survivor's Q, so a FOUND
+    or unresolved recheck of an inline EMPTY is seen too, and `_qz` has the Qs
+    themselves, compressed, to settle a hash match (hash(-1) == hash(-2)).
+    The summary file of an archived cell has neither, only `found_q`, the Q
+    of each solution (see _overruled).
+    `split.nodes_total` is kept for callers that read it.
     """
     surv = r.get('survivors') or []
     raw = [s.get('lll_status') for s in surv]
     key = (r.get('case'), r.get('t'), r.get('delta'), r.get('L'))
     und = []
     und_beta = []
-    found = []
+    found, found_q = [], []
+    held = set()
+    qh, qs = array('q'), []
     for i, s in enumerate(surv):
-        if raw[i] == 'FOUND':
+        d = evidence.decision(s)
+        try:
+            h, q = hash(tuple(s['Q'])), _q_text(s['Q'])
+        except (KeyError, TypeError, ValueError):
+            h, q = 0, ''
+        qh.append(h)
+        qs.append(q)
+        if d == 'FOUND':
             found.append((i, s.get('beta')))
-        elif raw[i] != 'EMPTY':
+            found_q.append(q)
+        elif d != 'EMPTY':
+            if d == 'UNRESOLVED':
+                held.add(i)
             try:
                 und.append((i, _surv_key(key, s.get('Q') or ())))
             except (TypeError, ValueError):
@@ -386,8 +455,9 @@ def _compact_row(r):
            'Q_count': r.get('Q_count'), 'n_surv': len(surv),
            'nodes': _row_nodes(r), 'raw': raw, 'und': und,
            'und_beta': und_beta, 'found': found, 'd': r.get('d'),
-           'n_empty': sum(1 for x in raw if x == 'EMPTY'),
-           'n_found': sum(1 for x in raw if x == 'FOUND')}
+           'n_empty': len(surv) - len(und) - len(found),
+           'n_found': len(found), 'held': held, 'found_q': found_q, '_qh': qh,
+           '_qz': zlib.compress('\n'.join(qs).encode(), 1)}
     sp = r.get('split')
     if isinstance(sp, dict) and 'nodes_total' in sp:
         out['split'] = {'nodes_total': sp['nodes_total']}
@@ -402,14 +472,47 @@ def _compact_row(r):
     return out
 
 
+def _strong_rechecks(resolved):
+    """{cell: {Q as text: 'FOUND'|'UNRESOLVED'}} of the rechecks that outrank an inline EMPTY."""
+    out = {}
+    for k, v in resolved.items():
+        if v in ('FOUND', 'UNRESOLVED'):
+            case, t, delta, L, q = k.split('|')
+            out.setdefault((case, int(t), int(delta), int(L)), {})[q] = v
+    return out
+
+
+def _overruled(cr, strong):
+    """[(i, 'FOUND'|'UNRESOLVED')]: the row's inline EMPTY survivors that a recheck contradicts."""
+    here = strong.get((cr['case'], cr['t'], cr['delta'], cr['L']))
+    if not here:
+        return []
+    if '_qh' not in cr:
+        # An archived cell's summary names its undecided survivors and its solutions, so any other strong
+        # recheck is of an inline EMPTY. One from before solutions were named (found_q None) cannot tell a
+        # repeat of its solution from a new answer: it shows only the solution it has.
+        if cr['found_q'] is None:
+            return []
+        named = {k.split('|')[-1] for _, k in cr['und'] if k} | set(cr['found_q'])
+        return [(-1, v) for q, v in sorted(here.items()) if q not in named]
+    other = {i for i, _ in cr['und']} | {i for i, _ in cr['found']}
+    hashes = {hash(tuple(map(int, q.split(',')))) for q in here}
+    maybe = [i for i, h in enumerate(cr['_qh']) if h in hashes and i not in other]
+    if not maybe:
+        return []
+    qs = zlib.decompress(cr['_qz']).decode().split('\n')
+    return [(i, here[qs[i]]) for i in maybe if qs[i] in here]
+
+
 def _valid_cells(crows, resolved):
     """FOUND survivors (inline, or settled FOUND by recheck evidence) with
     their cell, degree and beta, in ledger and survivor order."""
-    out = []
+    out, strong = [], _strong_rechecks(resolved)
     for cr in crows:
         hits = list(cr['found'])
         hits += [(i, beta) for (i, k), beta in zip(cr['und'], cr['und_beta'])
                  if resolved.get(k) == 'FOUND']
+        hits += [(i, None) for i, v in _overruled(cr, strong) if v == 'FOUND']
         degree = cr['d'] or _degree_d(cr['case'], cr['t'], cr['delta'])
         for _, beta in sorted(hits, key=lambda h: h[0]):
             out.append({'case': cr['case'], 't': cr['t'],
@@ -420,8 +523,9 @@ def _valid_cells(crows, resolved):
 
 def _resolved_und(cr, resolved):
     """Final status of each not-EMPTY/FOUND survivor of a compact row."""
-    raw = cr['raw']
-    return tuple(resolved.get(k, str(raw[i] or 'MISSING')) for i, k in cr['und'])
+    raw, held = cr['raw'], cr['held']
+    return tuple('UNRESOLVED' if i in held and resolved.get(k) != 'FOUND'
+                 else resolved.get(k, str(raw[i] or 'MISSING')) for i, k in cr['und'])
 
 
 def _row_fingerprint(cr, fin):
@@ -443,6 +547,7 @@ def _row_fingerprint(cr, fin):
 def _certificate_from_compact(crows, done_keys, capped, resolved=None,
                               expected_for=None):
     resolved = resolved or {}
+    strong = _strong_rechecks(resolved)
     done_set = set(done_keys)
     by_t = {}
     for cr in crows:
@@ -458,8 +563,9 @@ def _certificate_from_compact(crows, done_keys, capped, resolved=None,
         for cr in by_t.get(t, ()):
             key = (cr['case'], t, cr['delta'], cr['L'])
             fin = _resolved_und(cr, resolved)
-            n_found = cr['n_found'] + sum(1 for x in fin if x == 'FOUND')
-            n_und = sum(1 for x in fin if x not in ('EMPTY', 'FOUND'))
+            over = _overruled(cr, strong)
+            n_found = cr['n_found'] + sum(1 for x in (*fin, *(v for _, v in over)) if x == 'FOUND')
+            n_und = sum(1 for x in (*fin, *(v for _, v in over)) if x not in ('EMPTY', 'FOUND'))
             if key not in expected:
                 # Extra rows beyond the certified universe do not block a
                 # certificate by existing; only unresolved/valid survivors
@@ -476,7 +582,8 @@ def _certificate_from_compact(crows, done_keys, capped, resolved=None,
                     'budget_exceeded': sum(1 for x in fin if x == 'BUDGET_EXCEEDED'),
                     'valid': n_found,
                     'rows': 1,
-                    'fingerprint': _row_fingerprint(cr, fin),
+                    'fingerprint': _row_fingerprint(cr, fin) if not over else hashlib.sha256(
+                        json.dumps([_row_fingerprint(cr, fin), over]).encode()).hexdigest()[:16],
                 }
             else:
                 rec['rows'] += 1
@@ -782,16 +889,21 @@ def collect_state():
     if index is None:
         index = _ledgers[path] = LedgerIndex(path)
     rows = index.refresh()
+    have = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
+    # The committed ledger is the main file plus the per-cell files (cluster/ledger_archive.py).
+    rows = rows + [r for r in archived_rows() if (r['case'], r['t'], r['delta'], r['L']) not in have]
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
     done_keys |= _queue_done_keys()
+    done_keys |= archived_keys()
 
     resolved = recert_resolved()
     # Identity of FOUND survivors, so the dashboard can tell the expected
     # degree-38 witness (A17 d1 L1) from an unexpected valid Pisot.
     valid_cells = _valid_cells(rows, resolved)
     tot_surv_done = sum(r['n_surv'] for r in rows)
-    dead_done = sum(r['n_empty'] for r in rows)
-    valid_done = sum(r['n_found'] for r in rows)
+    strong = _strong_rechecks(resolved)
+    dead_done = sum(r['n_empty'] - len(_overruled(r, strong)) for r in rows)
+    valid_done = len(valid_cells)
     pend_done = tot_surv_done - dead_done - valid_done
 
     # What this node is working on: the test run's cells if it is in one, else
@@ -962,6 +1074,148 @@ def _test_file(name):
         return ''
 
 
+PIECES_MAX_AGE_SEC = 120
+_PIECE_CELL_RE = re.compile(r'^([AB])_(\d+)_d([01])_L(\d+)$')
+
+
+def _pieces_doc():
+    """Fresh parsed pieces.json written by piece_worker.py, or None."""
+    try:
+        with open(os.path.join(TEST_DIR, 'pieces.json')) as f:
+            doc = json.load(f)
+        if not isinstance(doc, dict) or time.time() - float(doc['ts']) > PIECES_MAX_AGE_SEC:
+            return None
+        return doc
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _pieces_active_tasks(doc, test_run_id):
+    """Build active_tasks entries from pieces.json so DynamoDB piece-queue runs
+    highlight their active cells and progress bars on the dashboard grid."""
+    if not doc:
+        return [], 0, 0
+    age = round(max(0.0, time.time() - float(doc['ts'])), 1)
+    tasks, tot_nodes, tot_surv = [], 0, 0
+    for ckey, c in sorted((doc.get('cells') or {}).items()):
+        m = _PIECE_CELL_RE.match(str(ckey))
+        if not m or not isinstance(c, dict):
+            continue
+        case, t, delta, L = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        done, total = int(c.get('done', 0)), int(c.get('total', 0))
+        nodes = int(c.get('nodes', 0))
+        surv = int(c.get('surv', 0))
+        tot_nodes += nodes
+        tot_surv += surv
+        tasks.append({
+            'label': f'{case}{t} d{delta} L{L}',
+            'case': case, 't': t, 'delta': delta, 'L': L,
+            'done': done, 'total': total, 'pct': _pct_floor(done, total),
+            'nodes': nodes, 'Q': int(c.get('Q', 0)), 'surv': surv,
+            'dead_pisots': 0, 'valid_pisots': 0, 'pending_lll': 0,
+            'ckpt_age_sec': age, 'state': 'running', 'waiting_on': None,
+            'test_run': test_run_id,
+        })
+    return tasks, tot_nodes, tot_surv
+
+
+def _pieces_action_counts(doc):
+    """Map pieces.json counters onto dashboard ACTION_NAMES for the event icons."""
+    c = (doc or {}).get('counters') or {}
+    if not isinstance(c, dict) or not c:
+        return {}
+    return {
+        'claim': int(c.get('pieces_claimed', 0)),
+        'steal': int(c.get('pieces_stolen', 0)),
+        'split': int(c.get('pieces_committed_split', 0)),
+        'timeout': int(c.get('pieces_timeouts', 0)),
+        'qcache': int(c.get('pieces_qcache', 0)),
+        'waiting': int(c.get('pieces_waiting', 0)),
+        'release': int(c.get('leases_released', 0)),
+        'complete': int(c.get('cells_assembled', 0)),
+        'fault': int(c.get('pieces_refused', 0)) + int(c.get('seals_failed', 0))
+                 + int(c.get('pieces_faults', 0)),
+    }
+
+
+def _merge_pieces_actions(snap, doc=None):
+    """Overlay fresh pieces.json counts onto action_feed counts so DynamoDB
+    piece-queue runs populate the dashboard event icons live."""
+    if not TEST_DIR:
+        return snap
+    doc = _pieces_doc() if doc is None else doc
+    extra = _pieces_action_counts(doc)
+    if not extra:
+        return snap
+    counts = dict((snap or {}).get('counts') or {})
+    for k, v in extra.items():
+        counts[k] = max(int(counts.get(k, 0)), int(v))
+    out = dict(snap or {})
+    out['counts'] = counts
+    return out
+
+
+def _pieces_state(doc=None):
+    """The piece queue's counts (pieces.json, written by piece_worker.py), summed over the cells it is
+    working on, or None when this run does not use the queue or the file has gone quiet."""
+    doc = _pieces_doc() if doc is None else doc
+    if doc is None:
+        return None
+    try:
+        total = {k: 0 for k in ('total', 'open', 'leased', 'expired', 'done')}
+        for c in (doc.get('cells') or {}).values():
+            for k in total:
+                total[k] += int(c.get(k, 0))
+        fleet = doc.get('fleet') or {}
+        return dict(total, ts=int(doc['ts']), cells=len(doc.get('cells') or {}),
+                    cells_done=int(doc.get('cells_done', 0)),
+                    nodes=int(fleet.get('nodes', 0)), cores=int(fleet.get('cores', 0)),
+                    idle_cores=int(fleet.get('idle_cores', 0)))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _pieces_ddb(doc=None):
+    """Optional DynamoDB capacity/demand object from pieces.json, or None when absent."""
+    doc = _pieces_doc() if doc is None else doc
+    if doc is None:
+        return None
+    raw = doc.get('ddb')
+    if not isinstance(raw, dict):
+        return None
+    try:
+        actual = int(raw.get('actual', 25))
+        if actual <= 0:
+            actual = 25
+    except (ValueError, TypeError):
+        actual = 25
+    try:
+        cap_max = int(raw.get('max', 200))
+        if cap_max <= 0:
+            cap_max = 200
+    except (ValueError, TypeError):
+        cap_max = 200
+    try:
+        wanted_s = max(0.0, round(float(raw.get('wanted_s', 0) or 0), 1))
+    except (ValueError, TypeError):
+        wanted_s = 0.0
+    try:
+        paced_s = max(0.0, round(float(raw.get('paced_s', 0) or 0), 1))
+    except (ValueError, TypeError):
+        paced_s = 0.0
+    try:
+        sdk_retried = max(0, int(raw.get('sdk_retried', 0) or 0))
+    except (ValueError, TypeError):
+        sdk_retried = 0
+    return {
+        'actual': actual,
+        'max': cap_max,
+        'wanted_s': wanted_s,
+        'paced_s': paced_s,
+        'sdk_retried': sdk_retried,
+    }
+
+
 def _test_stages():
     """A checker run's totals (check_run.py writes stages.json), or None."""
     try:
@@ -1016,8 +1270,17 @@ def _test_run_state():
     # run.sh writes why this node stopped working on the run (failed, stopped,
     # idle). The dashboard drops a run once no node is working on it.
     ended = _test_file('ended')[:40] or None
+    pieces_doc = _pieces_doc()
     if ended:
         work.update(active_tasks=[], active_nodes=0)
+    elif not work['active_tasks'] and pieces_doc is not None:
+        # DynamoDB piece-queue runs do not write split_*.json checkpoints; build
+        # active cell entries from pieces.json so the grid lights up per node.
+        pq_tasks, pq_nodes, pq_surv = _pieces_active_tasks(pieces_doc, TEST_RUN_ID)
+        if pq_tasks:
+            work['active_tasks'] = pq_tasks
+            work['active_nodes'] += pq_nodes
+            work['surv'] += pq_surv
     for a in work['active_tasks']:
         a['test_run'] = TEST_RUN_ID
 
@@ -1069,6 +1332,8 @@ def _test_run_state():
             # (cluster/node/program_job.py) whose program writes its own cells and steps.
             'work': run.get('work'),
             'stages': _test_stages() if run.get('work') in ('survivors', 'certs', 'program', 'foreign', 'recheck') else None,
+            # The piece queue's counts (docs/PIECE_QUEUE.md); None unless the run uses it.
+            'pieces': _pieces_state(pieces_doc),
             'caps_mode': run.get('caps_mode'),
             'sub_timeout': run.get('sub_timeout'),
             'git_sha': (run.get('git_sha') or '')[:12] or None,
@@ -1077,7 +1342,7 @@ def _test_run_state():
             'ended': ended,
             'rows': grid,
             'surv': sum(r['n_surv'] for r in rows) + work['surv'],
-            'dead': sum(r['n_empty'] for r in rows) + work['dead'],
+            'dead': sum(r['n_empty'] - len(_overruled(r, _strong_rechecks(resolved))) for r in rows) + work['dead'],
             'valid': len(_valid_cells(rows, resolved)) + work['valid'],
             'valid_cells': _valid_cells(rows, resolved),
         },
@@ -1514,7 +1779,7 @@ PULSE_FIELDS = (
     'completed_tasks', 'session_completed', 'surv_done', 'surv_active',
     'dead_pisots', 'valid_pisots', 'valid_cells', 'budget_cap_usd',
     'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms',
-    'test_run')
+    'test_run', 'ddb')
 PULSE_RECENT = 8
 
 
@@ -1826,9 +2091,26 @@ class RateLimit:
         return False
 
 
+def read_disk(path):
+    """How full the disk holding `path` is, in the clouds' own GB (2**30 bytes), or None.
+
+    Measured, not planned: docs/fleet.json has the planned size. The feed carries
+    no path, only the three numbers (the feed is public)."""
+    try:
+        u = shutil.disk_usage(path)
+    except (OSError, ValueError):
+        return None
+    gb = float(1 << 30)
+    return {'total_gb': round(u.total / gb, 1), 'used_gb': round(u.used / gb, 1),
+            'free_gb': round(u.free / gb, 1)}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--once', action='store_true')
+    ap.add_argument('--powering-off', action='store_true',
+                    help='mark this upload as the last one before the machine powers itself off '
+                         '(payload field powering_off), so the dashboard need not wait for the cloud to say so')
     ap.add_argument('-i', '--interval', type=float,
                     default=float(os.environ.get('PISOT_STATUS_INTERVAL', '1')),
                     help='seconds between ticks, measured from tick start: the '
@@ -2027,6 +2309,10 @@ def main():
     print_gate = RateLimit(args.history_sec)
     last_tick = {'at': None}
     err_gate = RateLimit(60)
+    # How full this node's disk is: read once a minute (it moves slowly), published in every full upload.
+    disk_path = os.environ.get('PISOT_DISK_PATH', '').strip() or BASE
+    disk_gate = RateLimit(60)
+    disk_seen = {'v': None, 'logged': False}
 
     def tick(first=False):
         nonlocal prev_valid, prev_test_valid
@@ -2060,6 +2346,15 @@ def main():
                 if dtot > 0:
                     cpu_pct = round(100.0 * dbusy / dtot, 1)
 
+        if disk_gate.ready(force=first):
+            disk_seen['v'] = read_disk(disk_path)
+            if disk_seen['v'] is None:
+                if err_gate.ready():
+                    print(f'[disk] could not measure {disk_path}', flush=True)
+            elif not disk_seen['logged']:
+                disk_seen['logged'] = True
+                print(f'[disk] publishing use of the disk holding {disk_path}: '
+                      f'{disk_seen["v"]["used_gb"]} of {disk_seen["v"]["total_gb"]} GB', flush=True)
         try:
             unmanaged = unmanaged_meter.sample(now)
         except Exception as e:      # a display extra must never stop the feed
@@ -2115,6 +2410,11 @@ def main():
             'cpu_pct': cpu_pct,
             # CPU used outside the node's own service: busy, none or unknown, no names.
             'unmanaged': unmanaged,
+            # True only on the last upload before the node powers itself off (run.sh final_status powering-off);
+            # absent otherwise, so the next boot's first upload clears it. Display only.
+            'powering_off': True if args.powering_off else None,
+            # Measured use of the node's disk (used_gb, total_gb, free_gb), or None when it could not be read.
+            'disk': disk_seen['v'],
             'completed_tasks': st['completed_tasks'],
             'session_completed': max(0, st['completed_tasks'] - base_done),
             'surv_done': st['surv_done'],
@@ -2133,7 +2433,7 @@ def main():
             'coverage_cells': st.get('coverage_cells', []),
             'certificate_by_t': st.get('certificate_by_t', []),
             'run_mode': st.get('run_mode', 'proof'),
-            'action_feed': action_feed.snapshot(),
+            'action_feed': _merge_pieces_actions(action_feed.snapshot()),
             'active_tasks': st['active_tasks'],
             'inactive_checkpoints': st['inactive_checkpoints'],
             'history': history,
@@ -2152,6 +2452,9 @@ def main():
         if st['test_run']:
             payload['test_run'] = st['test_run']
             payload['test_certificate_by_t'] = st['test_certificate_by_t']
+        ddb_state = _pieces_ddb()
+        if ddb_state is not None:
+            payload['ddb'] = ddb_state
         if pulse_view_url:
             payload['pulse_url'] = pulse_view_url
         payload['publish_interval_sec'] = full_interval

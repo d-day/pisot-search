@@ -36,20 +36,73 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
 - **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
 - **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
+- **No description, no run:** a node refuses every test job that is on and lacks `--what`, `--learn` and `--series`, whatever it runs.\
+  That covers program jobs and watches, and a job that only calls itself `post-...`.\
+  The node's own power-on self-test is the one run without a description: a run named `post-...` with no program and no job.\
+  The rule reaches a node when it updates its code.
+- **Wrap it before you start it:** `--watch-unit PATTERN` follows a program that already runs as a systemd unit.\
+  A command typed into a shell is not one, so it cannot be wrapped that way, and no one-off wrapper exists yet.\
+  Propose one before running anything by hand: a hand-typed command shows only as `unmanaged activity`, with no words.\
+  `job.py start <id> --watch-unit PATTERN --node <node> --what ... --learn ... --series ...` gives a running unit its box.
+- **Side doors that are still open:** The scripts in `analysis/root_coordinate_cuts/ops/` run commands on a node over plain SSH.\
+  Do not use them for new work.\
+  `checks/test_node_work_is_visible.py` lists them.\
+  It fails for a new script that uses `ssh`, `scp`, `rsync`, `node_ssh`, `gcloud compute ssh` or `--user-data`.\
+  A person typing on a node is outside what it can stop.
+- **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not. `test.sh start` warns when a node's own `node.env` sets a different value, because a run's `--keep` applies only while it runs and the `node.env` value is what the node falls back to.\
+  This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
+  `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
+  Past readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes ("What was shown about stops and crashes").
+- **The tools enforce it:** `stop.sh`, `teardown.sh` and `test.sh <node> end` refuse a node in its grace period.\
+  `--skip-grace` overrides that, only at a budget cap or an abandon rule, and the report says so.
+- **Collect before off:** copy the node's data in that time: journal, `worker.log`, `post.log`, the run folder and its settings.\
+  A job with `--copy-results` copies the run folder with the node's journal and settings ([JOBS.md](JOBS.md)); any other run, and `post.log`, is collected by hand.\
+  Never reboot a node to read what a run left behind.
 - **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
 
 ### Before you start: propose, then wait
 
-Give Drew one proposal and wait for his choice. It has four parts:
+Give Drew one proposal and wait for his go.\
+The system picks the node, so he is never asked which one ([below](#the-system-picks-the-node)).\
+The proposal has four parts:
 
-1. **Available nodes.** List every node that could take the work now, including the PC's own node: its state (running, stopped, busy with what), cores and cost per hour. Read the current state; do not list from memory.
-2. **Time estimates.** For each option, the expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
-3. **Cost and what it shows.** For each option, the cost in dollars and what the result can and cannot show.
-4. **A recommendation.** Say which option you would pick and why, from the three parts above.
+1. **Where it will run.** Add `--pick-only` to the job's own command (`job.py start ... --pick-only`).\
+   It writes and starts nothing, and prints each node's verdict and one `placement:` line.\
+   Quote that line with the node's state, cores and cost per hour. Read it now; do not list from memory.\
+   Read node state with `python3 cluster/ops/job.py status` (the orchestrator's feed) and quote its source and age, for example "orchestrator feed, checked 87 s ago".\
+   Never take node state from memory, from `docs/FLEET.md`, or from `job.py fleet` in an old ops clone: `status` prints its source and age, and an old checkout may not have it.
+2. **Time estimates.** The expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
+3. **Cost and what it shows.** The cost in dollars, which includes powering a machine on if the pick needs it, and what the result can and cannot show.
+4. **A recommendation.** Say whether to go and why, from the three parts above. Offer another way to do the test only if it shows something different, not merely because it runs elsewhere.
 
-Drew's choice approves that one test, on the nodes and at the cost you showed. A larger or longer test needs a new proposal.
+Drew's go approves that one test, on the pick and at the cost you showed. A larger or longer test needs a new proposal.
 
+If the pick changes before you start, for example because a node went away, say so before running.\
 If a run grows past its estimate, say so when you notice. Do not let a five-minute check turn into hours unannounced.
+
+### The system picks the node
+
+Never ask Drew which node.\
+The job system already knows which nodes are up, which may be started, and what each costs.
+
+- **Run it with `--wake auto`:** `job.py start <id> ... --wake auto`.\
+  A node that is already up, has no other job on it and can take the job is used, and nothing is powered on.\
+  A node that is up but busy with another job is skipped.\
+  If none is, the cheapest node that fits is started, after one yes about the cost.
+- **With no one to ask,** the command prints `not started: no one to ask here` and the command that approves the pick.\
+  Run that after Drew's go: `job.py wake <id> --wake auto --yes`.
+- **Which nodes fit:** the rules in `docs/JOBS.md`, "Wake nodes": opted in with `WAKE=auto`, not parked, enough disk for `--disk-gb`, within budget.\
+  The PC's own node and the orchestrator's machine are never picked.
+- **More than one node:** `--wake 2` only when the proposal said so and Drew approved the cost.\
+  `auto` is one node.
+- **Work tied to one machine:** `--certs`, `--recheck` and `--watch-unit` run where their files or program are, and a follow-up runs where the earlier job ran.\
+  Find the machine with `job.py where <earlier job>`: it says which node holds that job's data and whether it is running.\
+  Then pass `--same-node-as <earlier job>`, or `--node` for files you staged yourself.\
+  That is not a question for Drew.
+- **`test.sh` takes a node by name:** it is for the PC's own node and held nodes, where the node is already settled.\
+  When no node is named, use `job.py`.
+- **`evaluate.py run ... --wake auto`** works the same way.
+- **A node Drew names** is used as named. Use `--node` for it.
 
 ### What runs locally without a proposal
 
@@ -77,11 +130,53 @@ Anything that may run longer than about 10 minutes (600 s) shows partial results
 **When running it:**
 
 - **State the abandon rule in the proposal.** For a run expected to take longer than 10 minutes, add to the proposal the checkpoint times (for example at 5% and 25% of the estimate), what you will read, and the condition that means stop.
-- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's choice approves the rule with the test.
+- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's go approves the rule with the test.
 - **Read the partials at each checkpoint.** Say in one line what you saw: units done, rate, new ETA against the estimate. Do not wait for the end.
 - **Stop when the condition is met.** End the run you started (`test.sh <node> end`), keep its partial results, and tell Drew what the rule saw. Do not stop runs you did not start.
 - **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.
 - **Partial is not proof.** Rows from an abandoned run count for nothing toward the proof. Do not count unfinished cells as ruled out.
+
+### See how far a running search has got
+
+A search piece normally says nothing until it ends.\
+With a progress line switched on, each running `enum_q` reports its speed and place while it works, so a rule such as "stop below 2M nodes per second" can be checked.
+
+It is off by default, and only a test job can ask for it:
+
+```
+python3 cluster/ops/job.py start <id> --cells B14.1.5 ... --enum-q ENUM_Q_HEARTBEAT_SEC=60
+```
+
+Each running piece then adds a line like this to `worker.log` about every 60 seconds:
+
+```
+HEARTBEAT B14.1.5 piece=3f0c9a1be27d4c55 t=14 L=5 elapsed=60.0 nodes=9120332 nps=152005 level=9 E=61,1502,20417,171210,935518,3410022
+```
+
+| Field | Meaning |
+|---|---|
+| `piece` | the piece's id |
+| `elapsed` | seconds since it started |
+| `nodes` | nodes visited so far |
+| `nps` | nodes/s since its last line |
+| `level` | the coefficient being tried now |
+| `E` | up to 6 first coefficients there |
+
+* **One line is one core.**\
+  For the speed of the whole node, add up the latest `nps` of the pieces now running.
+* **Pick an interval below the piece timer.**\
+  A piece stops about 10 seconds before `--sub-timeout` (120 by default), so with 60 it reports once, and with 200 never.
+* **Where to read it:** `worker_excerpt.log` in the job's results carries these lines ([JOBS.md](JOBS.md), "Follow a job and read its results").\
+  That copy keeps the last 4 MB, so use 60 or more on long runs.
+* **To read it while the job runs,** start the job with `--copy-results --snapshot-min 10` as well.\
+  Each snapshot brings a fresh `worker_excerpt.log`.
+* **Did it take?**\
+  The worker prints `enum_q heartbeat: ...` when it starts, or says that it ignored the value.
+* **It is part of the run's settings.**\
+  Every node of the run must have the same value, and a stopped run resumes only with the value it began with.
+* **An older `--searcher`** does not know the setting and stays silent.
+* **The search is the same.**\
+  The lines never reach the saved results; `analysis/test_enum_heartbeat.py` compares runs with and without them.
 
 ## Say what the test is for
 
@@ -156,7 +251,7 @@ The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
 ./test.sh gcs-cent1 start --t 9 --kind smoke --by Drew       # powers it on if it is off
 ./test.sh gcs-cent1 wait                                     # progress, then copies the results and prints the report
 ./test.sh gcs-cent1 start --survivors <file> --run-id next   # within --keep minutes: the same node, no boot
-./test.sh gcs-cent1 end                                      # drain if needed, power off
+./test.sh gcs-cent1 end                                      # drain if needed, power off (not in its grace period)
 ```
 
 * **Stays on:** after a run the node waits `--keep` minutes (default 20) for the next test.\
@@ -395,6 +490,10 @@ PISOT_T_MAX=0
 ```
 
 * That file has 1,167 survivors in 14 cells of t=11-13, with the answers known so far.
+* `analysis/survivor_budgets/easy_sample_2026-12-26.jsonl` has easy ones: 2,472 that the search's own
+  check settled as EMPTY, up to 100 random per cell, from 35 cells of t=12-13.\
+  Each line has `cell_total`, the easy survivors in its cell, so a time per cell can be scaled up.\
+  `make_easy_sample.py` in that folder rebuilds it, and `--check` says whether it still matches.
 * `PISOT_TEST_PER_CELL=4` takes only the first four of each cell.
 * `PISOT_TEST_WALK_CAP_A` and `PISOT_TEST_WALK_CAP_B` change the short walk's cap for that
   case; 0 skips the walk, so LLL goes first.\
@@ -411,8 +510,22 @@ PISOT_T_MAX=0
   One thread repeats the Python loop exactly, and a finished walk on
   several threads visits the same nodes.\
   The leaf checks stay in Python.
+* `PISOT_TEST_WALK=fast` runs Astra's walk in `analysis/astra/verify_fast.py` instead of `verify.py`.
+  * **Same answers:** it uses whole numbers instead of fractions, and each determinant reuses the parent prefix's work.
+  * **Tests:** `analysis/test_astra_walk_fast.py` compares the two.
+  * **Counters:** each survivor's line then has `walk`: calls, fallbacks to `verify.py`, prefixes and seconds.
+  * **Not approved for proof work:** two independent reviews found it equal to `verify.py` for ordinary inputs, with conditions; see [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md) for the input contract, evidence and what must happen first.
+  * **Not the proof setting:** proof work has its own, `PISOT_ASTRA_WALK`, which a test run never gets.
+* `PISOT_TEST_WALK_TRACE=1` adds `walk_trace` to each survivor's line, with either walk.
+  * **Entries:** one per walk call, short walk first.
+  * **Contents:** the cap, the return values, `complete`, the number of candidates and `candidates_sha256`, or the exception.
+  * **Order counts:** the hash is over the candidate list in order.
+  * **Compare:** `analysis/astra/compare_walk_runs.py <run> <run>` exits 0 only when nothing differs.
 * `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.\
   The answer is still FOUND or not; the list of solutions may be incomplete.
+* `PISOT_TEST_PROFILE=1` profiles the short and long walk with `cProfile` and writes `profile/`
+  (`report.txt`, `total.pstats`, one `.pstats` per cell).\
+  The seconds are inflated, so read the shares; the run is slower and its timings do not count as a benchmark.
 * The box shows how many survivors each stage settled: short walk, LLL, long walk. "Over budget"
   counts those that used up the LLL budget.\
   A verifier without these stages shows one, "Check".
@@ -430,6 +543,53 @@ To run it without a node:
 python3 muse-resume/pipeline/check_run.py --test-run check-1 --run-dir <folder>/check-1 \
     --survivors analysis/survivor_budgets/recert_results_2026-12-22.jsonl --per-cell 4
 ```
+
+### The whole population, in parts
+
+`analysis/survivor_stats/data/survivors.csv.gz` has every survivor of the certified lines: 510,855 rows.\
+A checker run can read it directly and take only some of its rows.\
+Without the settings below a run checks every row of its file, as before.
+
+* **File:** `--survivors analysis/survivor_stats/data/survivors.csv.gz`.\
+  The ending `.csv.gz` selects the reader; any other file is read as JSON lines.
+* **Easy or hard:** `--set PISOT_TEST_SURVIVORS_TIER=easy` takes the 509,688 rows the search's own check settled (tier 0).\
+  `hard` takes the other 1,167, which are the survivors of `recert_results_2026-12-22.jsonl`.\
+  A `.jsonl` file has no tiers, so the setting is refused with one.
+* **One part:** `--set PISOT_TEST_SURVIVORS_PART=1/4` takes rows 1, 5, 9 and so on, in file order.\
+  Rows are counted after the easy or hard choice, and before `--t` and `--per-cell`.\
+  The four easy parts have 127,422 rows each, share none, and together are all easy rows.
+
+### Known-answer controls
+
+A run over survivors only ever answers EMPTY, so it cannot show that a walk keeps a real Pisot polynomial.\
+`analysis/survivor_budgets/walk_controls_2026-12-27.jsonl` has 202 rows made from real ones.
+
+* **Rows:** 200 small planted polynomials, the degree-16 one of trace −1, and the degree-38 one of trace −2.
+* **Own trace:** a line's `k` means trace −`k`, in place of the search's −2.\
+  Any survivor file may use it, and `compare_walk_runs.py` counts it as part of the key.
+* **Expected answers:** FOUND for 201 of them.\
+  The degree-38 row has no expected answer: its walk stops at the cap, so it is only compared.
+* **Time:** the degree-38 row's long walk takes about a quarter of an hour with `verify.py`.\
+  `--set PISOT_TEST_LATE_CAP=30000` keeps a long walk in the comparison and cuts that to about 2 minutes.
+* **Checked by:** `compare_walk_runs.py` fails when a line contradicts its expected answer on either side.\
+  A control that should be FOUND but is not, or a known-EMPTY row that is FOUND, stops the comparison.\
+  A known-EMPTY row that stays undecided does not.
+* **Alarms:** the dashboard shows its "reported a valid Pisot" banner for this run, and phone alerts say "test run: valid Pisot".\
+  Both are expected here.
+* **Rebuild:** `make_walk_controls.py` in that folder makes the file, and `--check` says whether it still matches.
+
+### Check that nothing was left out
+
+`compare_walk_runs.py` compares two runs, and `--manifest` gives it the list of rows both must have.
+
+```
+python3 analysis/survivor_budgets/make_walk_manifests.py --out <folder>
+python3 analysis/astra/compare_walk_runs.py <reference run folder> <fast run folder> --manifest <folder>/easy_1of4.jsonl
+```
+
+* **Independent:** the script reads the `.csv.gz` itself, not through the reader the run uses.
+* **Checked first:** it writes nothing unless the parts are disjoint, are exactly the easy rows, and add up to the population with the hard ones.
+* **Not committed:** each easy list is about 15 MB and always comes out the same, so make them when needed.
 
 ### First checker run
 
@@ -504,7 +664,7 @@ on the node from the run's commit:
   Install them once as a user with `sudo`: `sudo apt-get install -y m4 gcc make curl`.\
   The service user has no `sudo` on the cloud nodes, so the build cannot add them.\
   A failed build names the missing programs in the run's log.\
-  `cluster/node/bootstrap.sh` installs `gcc`, `m4` and `curl`, not `make`.
+  `cluster/node/bootstrap.sh` installs `gcc`, `m4`, `make` and `curl` on newly deployed nodes; older nodes may still need `make` installed once.
 * **A refused run is tried again by the service.**\
   The run exits when it refuses a folder or fails to build, and systemd starts it again until it gives up ("start request repeated too quickly").\
   Fix the cause, then reset it: `sudo systemctl reset-failed pisot-node; sudo systemctl start pisot-node`.
@@ -728,6 +888,51 @@ A survivor the ledger left undecided counts as settled if a later
 recheck in `certificates/recert_results.jsonl` settled it.\
 To compare a changed enumerator with an earlier run, pass that
 run's results as `--ledger` with `--strict`.
+
+## What was shown about stops and crashes
+
+Five readiness runs (`ready-2` to `ready-6`) put three nodes on one shared t=12 test job and broke them on purpose.\
+The script that drove them is removed.\
+The reports are in `~/pisot-test-runs/ready-N/report.md` on the laptop (WSL).
+
+The plan: preempt one node at 10 minutes and bring it back 5 minutes later, and crash another at 20.\
+Then give the first node a clean stop at 30 and resume it 2 minutes later, with a 30-minute lease.
+
+| Run | Done | Takeover |
+|---|---|---|
+| `ready-2` | 17 of 26 | 5 of 5, 27.7 min |
+| `ready-3` | 17 of 26 | 4 of 4, 27.4 min |
+| `ready-4` | 18 of 26 | 4 of 4, 27.1 min |
+| `ready-5` | 11 of 26 | 5 of 5, 28.9 min |
+| `ready-6` | 12 of 26 | 5 of 5, 27.9 min |
+
+- **Done:** cells with a result, of the 26 in the job.
+- **Takeover:** the cells the crashed node held, claimed again by another node, and how long after the crash the last one was.
+
+- **Preemption:** each drained in 0.2 to 26.1 s with 0.0 core-seconds lost, and was working again after 6.5 to 8.1 minutes.
+- **Clean stop:** four runs recorded a drain of 0.3 to 1.9 s with 0.0 core-seconds lost, and the node worked again after 4.5 to 4.6 minutes.\
+  `ready-5` has no drain figures (it worked again after 3.6 minutes).
+- **Duplicates:** no cell was finished by more than one node.
+- **Why all five say FAILED:** 8 to 15 of the 26 cells had no result when each run ended.\
+  No report lists a wrong answer, or a cell lost after the crash.\
+  The reports do not record why the runs ended with cells unfinished.
+- **Answers:** only `ready-5` (11 cells) and `ready-6` (12 cells) compared their finished cells with the ledger; the first three say "0 compared".
+
+What to keep from the attempts:
+
+- **The lease trap:** a node out of work powers off after the grace (`PISOT_IDLE_GRACE_MIN`, default 5 minutes), but a crashed node's cells stay locked for the lease, up to 30 minutes.\
+  Survivors can be off before those cells are free, so the readiness runs set the grace to 30 to 40 minutes.
+- **The same trap for jobs from the job list:** `cluster/jobs.py` gives every search job, proof ones too, `PISOT_HELD_WAIT_SEC=60`, so the worker leaves after a minute.\
+  Found by reading the code on 2026-12-27, not run end to end.\
+  Stranded cells stay undone; none is counted as done.
+- **The fix, off by default:** `PISOT_JOBS_STAY_FOR_HELD_MIN` keeps such a node up while held cells may free up (`docs/JOBS.md`, "Held cells").
+- **A crash test must hold cells:** `t=10` finished in 2.5 minutes on three nodes, before the crash, so the takeover was never tested.
+- **A crash on purpose:** a job can now kill its worker once and fail one cell (`docs/JOBS.md`, "Fault settings"); a fault that never happens ends the run with status `2`.
+- **Size the work from a measurement,** not the ledger: ledger core-hours ran about four times too high on current code.
+- **AWS spot:** a cloud power-off takes about 6 minutes to confirm, and starting a node right after a stop fails with `IncorrectSpotRequestState`, so `node_start` retries (`SPOT_RETRY_SEC`).
+- **Not shown:** a crash that loses recent writes (the crash was a disk sync, then power off), that 30 minutes is a good lease, or any speed.
+- **The code:** the last `main` commit with the script is `13d4228`.\
+  A driver built on `job.py` is unmerged on the branch `origin/readiness-update`.
 
 ## Open decisions
 

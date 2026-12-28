@@ -2,15 +2,24 @@
 import json
 import os
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+os.environ['PISOT_NO_BEHIND_CHECK'] = '1'      # job.main() must not run git or fetch in these tests
 import wake  # noqa: E402
 
-JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on'}
+# These tests run job.main: it must never send a real phone notice from a laptop that has cluster files.
+os.environ['OPS_NOTIFY'] = '0'
+
+# A job as a node reads it: a test job that is on carries its description (jobs.require_description).
+JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on', 'proof': False,
+       'about': {'what': 'A short search is run on a woken node to try out the wake command.',
+                 'learn': 'Whether the wake command starts the node for a job that is described.',
+                 'series': 'This test stands alone, as part of the unit tests.'}}
 GOOD_REPORT = {'idle_poweroff': True, 'grace_min': 30}
 
 
@@ -19,6 +28,25 @@ def node(name, **kw):
          'report': dict(GOOD_REPORT), 'feed': {'cum_usd': 1.0}, 'budget': 8.0, 'hourly': 0.4}
     c.update(kw)
     return c
+
+
+def fleet_json(body):
+    """Point wake at a temporary docs/fleet.json: a dict or text, or None for no file at all."""
+    class Ctx:
+        def __enter__(self):
+            self.d = tempfile.TemporaryDirectory()
+            if body is not None:
+                os.makedirs(os.path.join(self.d.name, 'docs'))
+                with open(os.path.join(self.d.name, 'docs', 'fleet.json'), 'w', encoding='utf-8') as f:
+                    f.write(body if isinstance(body, str) else json.dumps(body))
+            self.p = mock.patch.object(wake, 'REPO', self.d.name)
+            self.p.start()
+            return self
+
+        def __exit__(self, *a):
+            self.p.stop()
+            self.d.cleanup()
+    return Ctx()
 
 
 def verdict(c, job=JOB):
@@ -31,6 +59,13 @@ class Judge(unittest.TestCase):
 
     def test_the_cluster_file_must_say_auto(self):
         self.assertEqual(verdict(node('a', wake='')), 'skip')
+
+    def test_the_orchestrators_machine_is_never_woken(self):
+        # the real docs/fleet.json: oci-free-micro has takes_jobs: false, even with WAKE=auto and a good report
+        self.assertEqual(verdict(node('oci-free-micro')), 'skip')
+        self.assertIn('takes no jobs', wake.judge(node('x', node='oci-free-micro'), JOB)[1])
+        self.assertEqual(verdict(node('oci-free-micro'), dict(JOB, nodes=['oci-free-micro'])), 'skip')
+        self.assertEqual(wake.nodes_that_take_no_jobs('/no/such/file.json'), set())     # cannot look: does not block
 
     def test_this_pcs_own_node_is_never_woken(self):
         self.assertEqual(verdict(node('a', provider='local')), 'skip')
@@ -69,10 +104,71 @@ class Judge(unittest.TestCase):
 
     def test_budget_rules(self):
         self.assertEqual(verdict(node('a', budget=0)), 'skip')
-        self.assertEqual(verdict(node('a', budget=40)), 'skip')                          # over the $30 cap
+        self.assertEqual(verdict(node('a', budget=40)), 'start')                         # nothing spent: far under the $30 cap
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 28.5})), 'skip')  # 95% of the $30 cap
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 28.0})), 'start')
         self.assertEqual(verdict(node('a', feed=None)), 'skip')
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.7})), 'skip')              # 95% of $8
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.5})), 'start')
+
+    def test_a_big_node_budget_is_judged_on_what_it_has_spent_against_the_30_dollar_cap(self):
+        oracle = dict(budget=90.0, feed={'cum_usd': 0.7}, provider='oci', hourly=0.14)
+        self.assertEqual(verdict(node('o', **oracle)), 'start')                          # $0.70 spent of the $30 cap: go, no --budget needed
+        self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=0.5)), 'start')
+        self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=30)), 'start')
+        self.assertEqual(verdict(node('o', **dict(oracle, budget=0))), 'skip')           # budget unset
+        self.assertEqual(verdict(node('o', **dict(oracle, feed=None))), 'skip')          # feed unreadable
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 28.5}))), 'skip')    # 95% of the $30 cap, though $61 of $90 is left
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 28.0}))), 'start')
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 86.0})), dict(JOB, budget_usd=0.5)), 'skip')  # a job limit does not lift the cap
+
+    def test_a_job_limit_does_not_raise_what_an_ordinary_node_is_judged_on(self):
+        self.assertEqual(verdict(node('a', budget=8.0, feed={'cum_usd': 7.7}), dict(JOB, budget_usd=0.5)), 'skip')
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 29.0}), dict(JOB, budget_usd=0.5)), 'skip')
+
+    def test_the_pacing_cap_is_read_per_node_from_fleet_json(self):
+        with fleet_json({'nodes': [{'name': 'o', 'pacing_cap_usd': 10}, {'name': 'a', 'pacing_cap_usd': 50}]}):
+            self.assertEqual(wake.pacing_cap(node('o')), 10.0)
+            self.assertEqual(wake.pacing_cap(node('a')), 50.0)
+            self.assertEqual(wake.pacing_cap({'name': 'cluster-x', 'node': 'a'}), 50.0)      # found by node name
+            self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 9.5})), 'skip')    # 95% of this node's $10
+            self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 9.4})), 'start')
+            self.assertEqual(verdict(node('a', budget=90.0, feed={'cum_usd': 40.0})), 'start')  # its own $50, not o's $10
+            self.assertEqual(wake.node_cap(node('a', budget=8.0)), 8.0)                      # the hard cap still binds
+
+    def test_a_missing_or_broken_pacing_cap_falls_back_to_the_default_not_to_no_limit(self):
+        bad = [None, '{not json', '{}', {'nodes': []}, {'nodes': [{'name': 'o'}]}, {'nodes': [{'name': 'x', 'pacing_cap_usd': 5}]}]
+        bad += [{'nodes': [{'name': 'o', 'pacing_cap_usd': v}]} for v in (0, -5, True, '30', None)]
+        for body in bad:
+            with fleet_json(body):
+                self.assertEqual(wake.pacing_cap(node('o')), wake.PACING_CAP_DEFAULT, body)
+                self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 29.0})), 'skip', body)   # still paced
+        self.assertEqual(wake.pacing_cap(node('o'), '/no/such/file.json'), 30.0)
+        self.assertEqual(wake.PACING_CAP_DEFAULT, 30.0)
+
+    def test_the_real_fleet_file_gives_every_node_that_takes_jobs_a_cap(self):
+        with open(os.path.join(wake.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+            nodes = json.load(f)['nodes']
+        for n in nodes:
+            if n.get('takes_jobs') is not False and n['provider'] != 'local':
+                self.assertEqual(wake.pacing_cap({'node': n['name']}), float(n['pacing_cap_usd']), n['name'])
+
+    def test_the_fleet_total_counts_what_is_left_under_the_cap_or_the_job_limit(self):
+        oracle = [node(n, budget=90.0, feed={'cum_usd': 0.7}, hourly=h) for n, h in (('o1', 0.13), ('o2', 0.14))]
+        job = dict(JOB, budget_usd=0.5, shared=True)
+        got = wake.plan(job, oracle, 2, fleet_spent=190.0)
+        self.assertEqual([a for _, a, _ in got], ['start', 'start'])                     # 190 + 0.5 + 0.5: under $200
+        none = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=190.0)
+        self.assertEqual([a for _, a, _ in none], ['skip', 'skip'])                      # no job limit: $29.30 each is over $200
+        open_room = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=100.0)
+        self.assertEqual([a for _, a, _ in open_room], ['start', 'start'])               # 100 + 29.3 + 29.3
+
+    def test_at_risk_is_what_is_left_under_the_cap_not_under_the_budget(self):
+        c = node('o', budget=90.0)
+        self.assertAlmostEqual(wake.at_risk(c, JOB, spent=0.7), 29.3)
+        self.assertAlmostEqual(wake.at_risk(c, dict(JOB, budget_usd=0.5), spent=0.7), 0.5)
+        self.assertAlmostEqual(wake.at_risk(c, JOB, spent=40.0), 0.0)
+        self.assertAlmostEqual(wake.at_risk(node('a', budget=8.0), JOB, spent=2.0), 6.0)
 
     def test_disk_gb_skips_short_and_older_nodes_and_credits_resumed_growth(self):
         big = dict(JOB, disk_gb=200)            # needs 240 GB
@@ -241,7 +337,103 @@ class Run(unittest.TestCase):
         self.assertEqual(started3, [])
 
 
+class Auto(unittest.TestCase):
+    """--wake auto: the system picks the node; no one is asked which."""
+
+    def go(self, texts, **kw):
+        f = Fakes(texts)
+        lines = []
+        started = wake.run(dict(JOB), Store(), wake.AUTO, say=lines.append, ops=f.ops, read=f.read,
+                           names=sorted(texts), **kw)
+        return started, f, lines
+
+    def texts(self, **states):
+        out = {}
+        for name, (price, state) in states.items():
+            out[name] = cluster_text(name).replace('0.40', price).replace('stopped', state)
+        return out
+
+    def test_picks_the_cheapest_node_that_fits_and_says_so(self):
+        started, f, lines = self.go(self.texts(a=('0.90', 'stopped'), b=('0.30', 'stopped')), yes=True)
+        self.assertEqual((started, f.started), (['b'], ['b']))          # one node, the cheaper
+        place = [l for l in lines if l.startswith('placement:')]
+        self.assertEqual(len(place), 1)
+        self.assertIn('picked b', place[0])
+        self.assertIn('$0.30/h', place[0])
+
+    def test_a_node_that_is_up_already_means_nothing_is_started(self):
+        started, f, lines = self.go(self.texts(a=('0.90', 'running'), b=('0.30', 'stopped')), yes=True)
+        self.assertEqual((started, f.started), ([], []))
+        self.assertIn('placement: a already up and can take it; nothing to power on', lines)
+
+    def test_a_node_that_is_busy_with_another_job_is_not_picked(self):
+        busy = {'a': dict(GOOD_REPORT, job='old-1')}
+        steps = wake.plan(JOB, [node('a', state='running', hourly=0.9, report=busy['a']), node('b', hourly=0.3)], 1)
+        got = {n: (a, why) for n, a, why in steps}
+        self.assertEqual(got['a'][0], 'skip')
+        self.assertIn('busy with old-1', got['a'][1])
+        self.assertEqual(got['b'][0], 'start')                     # the cheaper stopped node is woken instead
+
+    def test_a_running_node_with_no_job_or_with_this_job_is_still_up(self):
+        self.assertEqual(verdict(node('a', state='running', report=dict(GOOD_REPORT, job=None))), 'up')
+        self.assertEqual(verdict(node('a', state='running', report=dict(GOOD_REPORT, job=JOB['id']))), 'up')
+
+    def test_a_job_pinned_to_a_busy_node_still_counts_it_as_up(self):
+        rep = dict(GOOD_REPORT, job='old-1')
+        c = node('a', state='running', report=rep)
+        self.assertEqual(verdict(c, dict(JOB, nodes=['a'])), 'up')                       # --node a
+        self.assertEqual(wake.judge(c, dict(JOB, shared=False), owner='a')[0], 'up')    # an --alone job's owner
+        self.assertEqual(wake.judge(c, dict(JOB), allowed_nodes=['a'])[0], 'up')         # --same-node-as
+
+    def test_a_node_that_is_only_starting_is_not_called_busy_from_an_old_report(self):
+        self.assertEqual(verdict(node('a', state='pending', report=dict(GOOD_REPORT, job='old-1'))), 'up')
+
+    def test_no_node_that_fits_says_so(self):
+        started, _, lines = self.go({'a': cluster_text('a', wake_flag='')}, yes=True)
+        self.assertEqual(started, [])
+        self.assertTrue(any(l.startswith('placement: no node can take it') for l in lines))
+
+    def test_nobody_to_ask_holds_the_pick_and_gives_the_approving_command(self):
+        def no_stdin(prompt):
+            raise EOFError
+        started, f, lines = self.go(self.texts(a=('0.40', 'stopped')), ask=no_stdin)
+        self.assertEqual((started, f.started), ([], []))
+        held = [l for l in lines if l.startswith('not started: no one to ask here')]
+        self.assertEqual(len(held), 1)
+        self.assertIn('job.py wake cut-1 --wake auto --yes', held[0])
+
+    def test_the_only_question_is_about_money_not_about_the_node(self):
+        asked = []
+        self.go(self.texts(a=('0.40', 'stopped')), ask=lambda q: asked.append(q) or 'n')
+        self.assertEqual(len(asked), 1)
+        self.assertIn('costs money', asked[0])
+        self.assertNotIn('which', asked[0].lower())
+
+    def test_a_dry_run_asks_nothing_and_starts_nothing(self):
+        def boom(prompt):
+            raise AssertionError('asked')
+        started, f, lines = self.go(self.texts(a=('0.40', 'stopped')), dry_run=True, ask=boom)
+        self.assertEqual((started, f.started), ([], []))
+        self.assertTrue(any('would start a' in l for l in lines))
+
+
 class Commands(unittest.TestCase):
+    def test_wake_accepts_a_number_or_auto_and_nothing_else(self):
+        self.assertEqual(wake.count_arg('2'), 2)
+        self.assertEqual(wake.count_arg('auto'), 'auto')
+        import argparse
+        for bad in ('0', '-1', 'two', ''):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                wake.count_arg(bad)
+
+    def test_wake_auto_parses_on_start_wake_and_evaluate(self):
+        import job
+        a = job.parser().parse_args(['start', 'x', '--t', '9', '--wake', 'auto'])
+        self.assertEqual(a.wake, 'auto')
+        self.assertEqual(job.parser().parse_args(['wake', 'x', '--wake', 'auto']).wake, 'auto')
+        import evaluate
+        self.assertEqual(evaluate.wake_count('auto'), 'auto')
+
     def test_start_without_wake_never_touches_the_cloud(self):
         import job
         called = []
@@ -313,6 +505,114 @@ class Commands(unittest.TestCase):
             wake.run = real_run
         self.assertEqual(called, {'get': 0, 'nodes': 0})
         self.assertEqual(seen['reports'], {'a': dict(GOOD_REPORT)})
+
+
+class Rules(unittest.TestCase):
+    """The agent rules must not tell anyone to ask Drew which node; they must point at the system's pick."""
+    REPO = os.path.dirname(os.path.dirname(HERE))
+
+    def text(self, rel):
+        with open(os.path.join(self.REPO, rel), encoding='utf-8') as f:
+            return f.read()
+
+    def test_no_rule_asks_for_a_choice_of_node(self):
+        old_wordings = ('available nodes with live state', 'List every node that could take the work',
+                        '**Available nodes.**', 'wait for his choice', 'Drew\'s choice approves that one test',
+                        'let Drew choose before launching')
+        for rel in ('AGENTS.md', 'docs/TEST_RUNS.md', 'docs/CONTROL_SUMMARY.md'):
+            body = self.text(rel)
+            for words in old_wordings:
+                self.assertNotIn(words, body, f'{rel} again asks for a choice of node: "{words}"')
+
+    def test_the_rules_point_at_the_pick_and_the_flags_exist(self):
+        agents, runs, jobs = self.text('AGENTS.md'), self.text('docs/TEST_RUNS.md'), self.text('docs/JOBS.md')
+        self.assertIn('NODE-PLACEMENT', agents)
+        for name, body in (('AGENTS.md', agents), ('docs/TEST_RUNS.md', runs), ('docs/JOBS.md', jobs)):
+            self.assertIn('job.py where', body, f'{name} does not say how to find the node that holds a job\'s data')
+        for flag in ('--pick-only', '--wake auto'):
+            for name, body in (('AGENTS.md', agents), ('docs/TEST_RUNS.md', runs), ('docs/JOBS.md', jobs)):
+                self.assertIn(flag, body, f'{name} does not mention {flag}')
+        import job
+        self.assertTrue(job.parser().parse_args(['start', 'x', '--t', '9', '--pick-only']).pick_only)
+
+
+class PickOnly(unittest.TestCase):
+    """job.py start --pick-only: say which node the system would pick, without queueing the job."""
+
+    def run_main(self, extra):
+        import contextlib
+        import io
+        import job
+        added, started = [], []
+
+        class FakeStore:
+            def __init__(self, *a, **k):
+                pass
+
+            def get(self, jid):
+                return None
+
+            def jobs(self):
+                return {}, []
+
+            def nodes(self):
+                return {'a': dict(GOOD_REPORT, ts=time.time())}
+
+            def owner(self, jid):
+                return None
+
+            def add(self, j):
+                added.append(j)
+                return True
+
+        def ops(name, script, dry_run=False, timeout=180):
+            if 'start.sh' in script:
+                started.append(name)
+                return 0, ''
+            return 0, cluster_text(name)
+
+        def read(uri):
+            return ('missing', None) if '/parked/' in uri else ('ok', json.dumps({'cum_usd': 1.0}).encode())
+
+        real_prefetch = wake.Prefetch
+        self.told = []      # every phone notice job.py would send; the stub sends nothing
+        argv = ['--jobs', 's3://b/queue/jobs', 'start', 'pick-1', '--t', '9', '--kind', 'smoke', '--by', 'Drew',
+                '--what', 'A short search of one small line, to see which machine the system chooses for it.',
+                '--learn', 'Whether the system finds a machine on its own, so that no one has to be asked.',
+                '--series', 'This test stands alone, apart from any larger comparison.', *extra]
+        out = io.StringIO()
+        with mock.patch.object(job.J, 'JobStore', FakeStore), \
+                mock.patch.object(job, 'tell', lambda *a, **k: self.told.append(a)), \
+                mock.patch.object(wake, 'start_node', lambda name, ops=None: started.append(name) or True), \
+                mock.patch.object(wake, 'Prefetch', lambda: real_prefetch(['a'], ops, read)):
+            with contextlib.redirect_stdout(out):
+                code = job.main(argv)
+        return code, out.getvalue(), added, started
+
+    def test_pick_only_sends_no_phone_notice(self):
+        """A preview changes nothing, so it must not buzz a phone or use up the notice service's rate limit."""
+        self.run_main(['--pick-only'])
+        self.assertEqual(self.told, [])
+
+    def test_a_real_start_still_sends_its_notice(self):
+        self.run_main(['--wake', 'auto', '--yes'])
+        self.assertEqual([t[:2] for t in self.told], [('start', 'pick-1')])
+
+    def test_pick_only_names_the_pick_and_writes_and_starts_nothing(self):
+        code, out, added, started = self.run_main(['--pick-only'])
+        self.assertEqual(code, 0)
+        self.assertEqual((added, started), ([], []))
+        self.assertIn('dry run, nothing written', out)
+        self.assertIn('placement: no node is up that can take it; picked a', out)
+        self.assertIn('dry run: would start a', out)
+        self.assertNotIn('wake: job is in the list', out)
+
+    def test_the_same_job_with_wake_auto_and_yes_does_queue_and_start(self):
+        code, out, added, started = self.run_main(['--wake', 'auto', '--yes'])
+        self.assertEqual(code, 0)
+        self.assertEqual([j['id'] for j in added], ['pick-1'])
+        self.assertEqual(started, ['a'])
+        self.assertIn('placement:', out)
 
 
 class Parallel(unittest.TestCase):
@@ -423,6 +723,342 @@ class Parallel(unittest.TestCase):
         self.assertEqual(started, ['a', 'b'])
         self.assertLess(asked[1] - asked[0], 0.15)
         self.assertLess(time.time() - t, 0.55)
+
+
+class Fleet(unittest.TestCase):
+    def test_fleet_snapshot_and_format_cover_cloud_and_local_nodes(self):
+        def ops(name, script, dry_run=False, timeout=180):
+            if name == 'local-pc':
+                return 0, 'local\n\nlocal-pc\n\n0\n0\n2\nstopped\n'
+            return 0, f'aws\nauto\n{name}\ns3://b/status_{name}.json\n20\n0.50\n32\nrunning\n'
+
+        def read(uri):
+            return 'ok', json.dumps({'cum_usd': 4.25}).encode()
+
+        reports = {'aws-e2': {'job': 'cut-1', 'disk_free_gb': 65, 'disk_total_gb': 100}}
+        rows = wake.fleet_snapshot(reports=reports, ops=ops, read=read, names=['aws-e2', 'local-pc'])
+        self.assertEqual([r['node'] for r in rows], ['local-pc', 'aws-e2'])
+        self.assertEqual(rows[1]['remaining_usd'], 15.75)
+        self.assertEqual(rows[1]['job'], 'cut-1')
+        text = wake.format_fleet(rows)
+        self.assertIn('local-pc', text)
+        self.assertIn('aws-e2', text)
+        self.assertIn('$4.25 of $20', text)                  # what it SPENT against its budget, not what is left
+        self.assertNotIn('$15.75', text)
+        self.assertIn('65/100G', text)
+
+    def test_fleet_table_never_shows_remaining_budget_as_spend(self):
+        """An Oracle node ($90 budget) that spent $0.46 once printed as '$89.54/90' and read as $89.54 spent."""
+        row = dict(cluster='oci-s3-ad1', node='oci-s3-ad1', provider='oci', state='stopped', availability='STOPPED_MANUAL',
+                   workers=6, cpu_pct=None, hourly_usd=0.129, budget_usd=90.0, spent_usd=0.46, remaining_usd=89.54,
+                   wake='off', job=None, disk_free_gb=40, disk_total_gb=47, source='status_fleet')
+        text = wake.format_fleet([row])
+        self.assertIn('$0.46 of $90', text)
+        self.assertNotIn('89.54', text)
+
+
+class FleetSilence(unittest.TestCase):
+    def rows(self, ts_by_node):
+        def ops(name, script, dry_run=False, timeout=180):
+            prov = 'local' if name == 'pc' else 'oci'
+            return 0, f'{prov}\nauto\n{name}\ns3://b/s_{name}.json\n0\n0.1\n4\nrunning\n'
+        now = time.time()
+        reports = {n: {'ts': now - age} for n, age in ts_by_node.items()}
+        return wake.fleet_snapshot(reports=reports, ops=ops, read=lambda u: ('missing', None), names=list(ts_by_node))
+
+    def test_a_running_node_silent_for_hours_is_called_out(self):
+        text = wake.format_fleet(self.rows({'quiet': 6 * 3600}))
+        self.assertIn('quiet: the cloud says running, but it has not reported to the job list for 6.0 h', text)
+
+    def test_a_node_that_reported_lately_gets_no_note(self):
+        self.assertNotIn('has not reported', wake.format_fleet(self.rows({'fresh': 120})))
+
+    def test_a_node_that_never_reported_or_is_local_gets_no_note(self):
+        self.assertNotIn('has not reported', wake.format_fleet(self.rows({'pc': 6 * 3600})))
+        rows = self.rows({'new': 0})
+        rows[0]['report_age_sec'] = None
+        self.assertNotIn('has not reported', wake.format_fleet(rows))
+
+    def test_a_stopped_node_is_not_called_silent(self):
+        rows = self.rows({'quiet': 6 * 3600})
+        rows[0]['state'] = 'stopped'
+        self.assertNotIn('has not reported', wake.format_fleet(rows))
+
+
+class FleetFromOrchestrator(unittest.TestCase):
+    FEED = {'updated_ts': 1000, 'nodes': [
+        {'name': 'aws-e2', 'mode': 'watch', 'provider': 'aws', 'state': 'stopped', 'spend_usd': 18.371,
+         'hold': 'powered itself off: out of work'},
+        {'name': 'oci-x', 'mode': 'watch', 'provider': 'oci', 'state': 'running', 'spend_usd': 0.2, 'hold': None}]}
+
+    def rows(self, **kw):
+        import tempfile
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, 'fleet.json')
+        with open(p, 'w') as f:
+            json.dump({'nodes': [{'name': 'aws-e2', 'vcpus': 32, 'hourly_usd': 0.5}]}, f)
+        args = dict(read=lambda u: ('ok', json.dumps(self.FEED).encode()), fleet_path=p, now=1025)
+        args.update(kw)
+        return wake.orchestrator_fleet('s3://b/status_orchestrator.json', reports={'aws-e2': {'job': 'j1', 'disk_free_gb': 40, 'disk_total_gb': 50}}, **args)
+
+    def test_rows_carry_state_spend_cores_and_reports(self):
+        rows = {r['node']: r for r in self.rows()}
+        self.assertEqual(rows['aws-e2']['state'], 'stopped')
+        self.assertEqual(rows['aws-e2']['workers'], 32)
+        self.assertEqual(rows['aws-e2']['hourly_usd'], 0.5)
+        self.assertEqual(rows['aws-e2']['spent_usd'], 18.37)
+        self.assertEqual(rows['aws-e2']['job'], 'j1')
+        self.assertEqual(rows['aws-e2']['feed_age_sec'], 25)
+        self.assertIsNone(rows['oci-x']['workers'])
+
+    def test_format_says_where_the_state_came_from(self):
+        text = wake.format_fleet(self.rows())
+        self.assertIn("orchestrator's feed, 25 s old", text)
+        self.assertIn('$18.37 used', text)
+        self.assertIn('aws-e2: powered itself off: out of work', text)
+
+    def test_unreadable_feed_or_no_address_gives_no_rows(self):
+        self.assertEqual(self.rows(read=lambda u: ('error', 'denied')), [])
+        self.assertEqual(self.rows(read=lambda u: ('ok', b'not json')), [])
+        self.assertEqual(wake.orchestrator_fleet('', read=lambda u: self.fail('read with no address')), [])
+
+    def test_status_address_comes_from_the_job_list_bucket(self):
+        self.assertEqual(wake.orchestrator_status_uri('s3://bkt/queue/jobs', environ={}), 's3://bkt/status_orchestrator.json')
+        self.assertEqual(wake.orchestrator_status_uri('s3://bkt/queue/jobs', environ={'ORCH_STATUS_S3_URI': 's3://o/s.json'}), 's3://o/s.json')
+        self.assertEqual(wake.orchestrator_status_uri('/tmp/jobs', environ={}), '')
+
+
+class ClustersDir(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.t = tempfile.mkdtemp()
+
+    def mk(self, *parts, files=()):
+        d = os.path.join(self.t, *parts)
+        os.makedirs(d)
+        for f in files:
+            open(os.path.join(d, f), 'w').close()
+        return d
+
+    def test_checkout_without_real_files_falls_back_to_the_ops_clone(self):
+        ops = self.mk('repo', 'clusters', files=['a.env.example'])
+        clone = self.mk('home', 'pisot-ops-main', 'cluster', 'ops', 'clusters', files=['a.env', 'a.env.bak-1'])
+        self.assertEqual(wake.W.clusters_dir(home=os.path.join(self.t, 'home'), ops_dir=os.path.dirname(ops), environ={}), clone)
+
+    def test_the_checkouts_own_files_win_when_present(self):
+        ops = self.mk('repo', 'clusters', files=['a.env'])
+        self.mk('home', 'pisot-ops-main', 'cluster', 'ops', 'clusters', files=['b.env'])
+        self.assertEqual(wake.W.clusters_dir(home=os.path.join(self.t, 'home'), ops_dir=os.path.dirname(ops), environ={}), ops)
+
+    def test_env_var_and_config_file_come_before_the_clone(self):
+        ops = self.mk('repo', 'clusters', files=['a.env.example'])
+        mine = self.mk('mine', files=['m.env'])
+        self.mk('home', 'pisot-ops-main', 'cluster', 'ops', 'clusters', files=['b.env'])
+        home = os.path.join(self.t, 'home')
+        self.assertEqual(wake.W.clusters_dir(home=home, ops_dir=os.path.dirname(ops), environ={'PISOT_CLUSTERS_DIR': mine}), mine)
+        os.makedirs(os.path.join(home, '.config', 'pisot'))
+        with open(os.path.join(home, '.config', 'pisot', 'clusters_dir'), 'w') as f:
+            f.write(mine + '\n')
+        self.assertEqual(wake.W.clusters_dir(home=home, ops_dir=os.path.dirname(ops), environ={}), mine)
+
+    def test_nothing_anywhere_returns_the_checkouts_folder(self):
+        ops = self.mk('repo', 'clusters')
+        self.assertEqual(wake.W.clusters_dir(home=os.path.join(self.t, 'nohome'), ops_dir=os.path.dirname(ops), environ={}), ops)
+
+
+class FastFleetAndStatusTest(unittest.TestCase):
+    """PR 3 (FULL-ORCHESTRATION): fast-first status_fleet.json / status_jobs.json and job.py status."""
+
+    def _fleet_doc(self, updated_ts=1000, last_check_ts=990):
+        return json.dumps({
+            'v': 1, 'updated_ts': updated_ts, 'last_check_ts': last_check_ts,
+            'owner': 'oci-free-micro', 'includes_local': False, 'cpu_pct': 12.0,
+            'nodes': [{
+                'name': 'oci-s3-ad1', 'cluster': 'oci-s3-ad1', 'provider': 'oci',
+                'mode': 'restart', 'state': 'stopped', 'availability': 'STOPPED_WAKEABLE',
+                'vcpus': 6, 'cpu_pct': 0.0, 'hourly_usd': 0.13, 'budget_usd': 8.0,
+                'spend_usd': 1.5, 'remaining_usd': 6.5, 'wake': 'auto',
+                'disk_free_gb': 41, 'disk_total_gb': 50, 'job': None,
+            }],
+        }).encode()
+
+    def _jobs_doc(self, updated_ts=1000):
+        return json.dumps({
+            'v': 1, 'updated_ts': updated_ts, 'owner': 'oci-free-micro', 'done_limit': 20,
+            'counts': {'on': 1, 'stopped': 0, 'done': 5, 'refused': 0},
+            'jobs': [{
+                'id': 'bench-1', 'state': 'on', 'proof': False, 'work': 'search',
+                't_min': 9, 't_max': 9, 'priority': 0, 'nodes': ['aws-east2'],
+                'active_nodes': ['aws-east2'], 'given_up_nodes': [], 'budget_usd': 2.0, 'disk_gb': 0,
+            }],
+        }).encode()
+
+    def test_fresh_fleet_skips_live_cloud_calls(self):
+        import job, io, contextlib
+        buf = io.StringIO()
+        with mock.patch.object(wake, 'fleet_from_status', return_value=([
+            {'cluster': 'oci-s3-ad1', 'node': 'oci-s3-ad1', 'provider': 'oci', 'state': 'stopped',
+             'availability': 'STOPPED_WAKEABLE', 'workers': 6, 'cpu_pct': 0.0, 'hourly_usd': 0.13,
+             'budget_usd': 8.0, 'spent_usd': 1.5, 'remaining_usd': 6.5, 'wake': 'auto', 'job': None,
+             'disk_free_gb': 41, 'disk_total_gb': 50, 'source': 'status_fleet', 'check_age_sec': 10,
+             'feed_age_sec': 10, 'stale': False, 'owner': 'oci-free-micro', 'includes_local': False}
+        ], {'source': 'status_fleet', 'stale': False, 'age_sec': 10, 'check_age_sec': 10,
+            'owner': 'oci-free-micro', 'includes_local': False})), \
+                mock.patch.object(wake, 'fleet_snapshot', side_effect=AssertionError('must not call live cloud')), \
+                contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            rc = job.main(['fleet', '--json'])
+        self.assertEqual(rc, 0)
+        rows = json.loads(buf.getvalue())
+        self.assertEqual(rows[0]['node'], 'oci-s3-ad1')
+        self.assertEqual(rows[0]['source'], 'status_fleet')
+
+    def test_status_reads_both_feeds_and_returns_exit_codes(self):
+        import job, io, contextlib
+        def fake_http(url, timeout=10):
+            if url.endswith('status_fleet.json'):
+                return 'ok', self._fleet_doc(updated_ts=1000, last_check_ts=990)
+            if url.endswith('status_jobs.json'):
+                return 'ok', self._jobs_doc(updated_ts=1000)
+            return 'missing', None
+
+        buf = io.StringIO()
+        with mock.patch.object(wake, 'http_read', fake_http), \
+                mock.patch.object(job.time, 'time', return_value=1020), \
+                contextlib.redirect_stdout(buf):
+            rc = job.main(['status'])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn('STOPPED_WAKEABLE', out)
+        self.assertIn('bench-1', out)
+        self.assertIn('local-pc is not in this feed', out)
+
+    def test_status_partial_returns_2_and_stale_warns(self):
+        import job, io, contextlib
+        def fake_http(url, timeout=10):
+            if url.endswith('status_fleet.json'):
+                return 'ok', self._fleet_doc(updated_ts=100, last_check_ts=100)
+            return 'missing', None
+
+        buf = io.StringIO()
+        with mock.patch.object(wake, 'http_read', fake_http), \
+                mock.patch.object(wake, 'fleet_snapshot', return_value=[]), \
+                mock.patch.object(job.time, 'time', return_value=1000), \
+                contextlib.redirect_stdout(buf), \
+                contextlib.redirect_stderr(io.StringIO()):
+            rc = job.main(['status'])
+        self.assertEqual(rc, 2)
+        self.assertIn('WARNING: STALE DATA', buf.getvalue())
+
+
+class BehindMain(unittest.TestCase):
+    """job.py warns when its checkout is behind origin/main, and says where `fleet` got its node list."""
+
+    def setUp(self):
+        import job, tempfile, types
+        self.job = job
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__('shutil').rmtree, self.dir, True)
+        self.stamp = os.path.join(self.dir, 'pisot_behind_check')
+        self.calls = []
+        self.behind, self.fetch_rc = '0', 0
+        self.R = types.SimpleNamespace
+
+    def fake_git(self, args, **kw):
+        sub = args[3:]                                       # after: git -C <repo>
+        self.calls.append(sub)
+        if sub[0] == 'rev-parse':
+            return self.R(returncode=0, stdout=self.stamp + '\n')
+        if sub[0] == 'fetch':
+            return self.R(returncode=self.fetch_rc, stdout='')
+        if sub[0] == 'rev-list':
+            return self.R(returncode=0, stdout=self.behind + '\n')
+        raise AssertionError(sub)
+
+    def note(self, now=10_000, env=None):
+        return self.job.behind_main_note(repo=self.dir, now=now, env={} if env is None else env, run=self.fake_git)
+
+    def fetched(self):
+        return any(c[0] == 'fetch' for c in self.calls)
+
+    def test_it_can_be_turned_off(self):
+        self.behind = '9'
+        self.assertEqual(self.note(env={'PISOT_NO_BEHIND_CHECK': '1'}), '')
+        self.assertEqual(self.calls, [])                     # no git at all
+
+    def test_a_current_checkout_says_nothing(self):
+        self.assertEqual(self.note(), '')
+
+    def test_a_checkout_behind_main_warns_with_the_count_and_the_fix(self):
+        self.behind = '36'
+        text = self.note()
+        self.assertIn('36 commits behind origin/main', text)
+        self.assertIn("git fetch", text)
+        self.assertIn('git show origin/main:AGENTS.md', text)
+        self.behind = '1'
+        self.assertIn('1 commit behind', self.note())
+
+    def test_it_fetches_when_its_stamp_is_over_an_hour_old_and_not_before(self):
+        self.note(now=10_000)
+        self.assertTrue(self.fetched())                      # no stamp yet
+        self.assertTrue(os.path.exists(self.stamp))
+        self.calls.clear()
+        self.note(now=10_000 + 3000)
+        self.assertFalse(self.fetched())                     # 50 minutes later: uses the last fetch
+        os.utime(self.stamp, (10_000, 10_000))
+        self.note(now=10_000 + 3601)
+        self.assertTrue(self.fetched())                      # over an hour
+
+    def test_an_offline_fetch_does_not_fail_and_is_not_retried_at_once(self):
+        self.fetch_rc, self.behind = 128, '2'
+        self.assertIn('2 commits behind', self.note(now=10_000))
+        self.assertTrue(os.path.exists(self.stamp))          # stamped after the failure
+        self.calls.clear()
+        self.note(now=10_100)
+        self.assertFalse(self.fetched())
+
+    def test_it_says_nothing_when_it_cannot_tell(self):
+        def no_git(args, **kw):
+            raise OSError('git not found')
+        self.assertEqual(self.job.behind_main_note(repo=self.dir, now=1, env={}, run=no_git), '')
+
+        def not_a_repo(args, **kw):
+            return self.R(returncode=128, stdout='')
+        self.assertEqual(self.job.behind_main_note(repo=self.dir, now=1, env={}, run=not_a_repo), '')
+
+    def test_fleet_header_names_the_source_and_the_age(self):
+        h = self.job.fleet_header({'source': 'status_fleet', 'check_age_sec': 87, 'stale': False})
+        self.assertIn('orchestrator feed', h)
+        self.assertIn('checked 87 s ago', h)
+        self.assertIn('cluster files', self.job.fleet_header({'source': 'live', 'check_age_sec': 0}))
+        self.assertIn('STALE', self.job.fleet_header({'source': 'orchestrator', 'check_age_sec': 900, 'stale': True}))
+        self.assertIn('age unknown', self.job.fleet_header({'source': 'none', 'check_age_sec': None}))
+
+    def run_fleet(self, *args, note=''):
+        import io, contextlib
+        out, err = io.StringIO(), io.StringIO()
+        rows = [{'node': 'a', 'cluster': 'a', 'provider': 'aws', 'state': 'stopped', 'workers': 32, 'cpu_pct': None,
+                 'hourly_usd': 0.4, 'budget_usd': 30, 'spent_usd': 1, 'remaining_usd': 29, 'wake': 'off', 'job': None,
+                 'disk_free_gb': 40, 'disk_total_gb': 96}]
+        meta = {'source': 'status_fleet', 'stale': False, 'check_age_sec': 5}
+        with mock.patch.object(self.job, 'resolve_fleet', return_value=(rows, meta)), \
+                mock.patch.object(self.job, 'behind_main_note', return_value=note), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = self.job.main(['fleet', *args])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_fleet_text_starts_with_the_warning_then_the_header(self):
+        rc, out, err = self.run_fleet(note='WARNING: this checkout is 3 commits behind origin/main, x')
+        lines = out.splitlines()
+        self.assertEqual(rc, 0)
+        self.assertTrue(lines[0].startswith('WARNING: this checkout is 3 commits behind'))
+        self.assertTrue(lines[1].startswith('== Fleet (source: orchestrator feed'))
+        self.assertIn('node ', lines[2])
+
+    def test_fleet_json_keeps_stdout_valid_json(self):
+        rc, out, err = self.run_fleet('--json', note='WARNING: behind')
+        self.assertEqual(json.loads(out)[0]['node'], 'a')
+        self.assertIn('WARNING: behind', err)
+        self.assertIn('== Fleet (source: orchestrator feed', err)
 
 
 if __name__ == '__main__':

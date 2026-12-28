@@ -3,7 +3,7 @@
 //   node -e "$(cat dashboard_page.js)" < {"html": <the page>,
 //     "steps": [{"now": ms, "gcp": feed, "aws": {tag: feed}, "local": feed,
 //     "hover": run id, "notes": test_notes.json, "pulse": feed,
-//     "ora": {tag: feed}, "orch": status_orchestrator.json,
+//     "ora": {tag: feed}, "orch": status_orchestrator.json, "orchNode": the orchestrator machine's own feed,
 //     "disable": [provider keys the user switches off before this render],
 //     "enable": [provider keys the user switches on before this render],
 //     "fleet": docs/fleet.json (or part of it), read before this render, as the page does every few minutes,
@@ -12,7 +12,9 @@
 //     "orchClick": "expand" to press the orchestrator bar's Nodes button after this render,
 //     "sparkEvent": "pointerenter" or "pointerleave" (optional "pointerType") on the CPU line after this render,
 //     "beats": true to read back the heartbeat ring and the provider dots (the "beat" field, else null),
-//     "proposed": true to press the Proposed exclusions toggle before this render}, ...]}
+//     "counts": true to read back how many times the two big blocks were written or left alone (the "htmlWrites" field, else null),
+//     "proposed": true to press the Proposed exclusions toggle before this render,
+//     "hold": [ops] instead of a render: drive the page's own poll and redraw timing (see the loop below), print {hold: [...]}}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
 // prints one JSON line per step: rows of the grid with each cell's classes.
@@ -51,33 +53,72 @@ const document = { hidden: true, body: Object.assign(el('body'), { getBoundingCl
   querySelector: () => el('q'), querySelectorAll: () => [], addEventListener(type, fn) { docOn[type] = fn; },
   createElement: () => el('new') };
 const fetchLog = [];  // every URL the page fetched, per step
+const gate = { hold: false, waiting: [] };  // while hold is on, a fetch waits until a "release" op lets it answer
+const winOn = {};  // what the page listens to on the window (scroll, touchstart, ...), by type
+const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, withPulse, fmtShort, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setFableData, setDdbStatus, setJobsStatus };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
-  async url => { fetchLog.push(String(url)); return { ok: false }; },
-  () => 0, () => 0, () => {}, class {}, 1400, 900, {});
+  async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
+  () => 0, fn => { timeouts.push(fn); return 0; }, (type, fn) => { (winOn[type] ??= []).push(fn); }, class {}, 1400, 900, {});
 
+// A "hold" step plays ops against the page's own uiTick / scheduleRender, with the network held or let go, and says after
+// each op whether the page redrew (lastRender is the fake clock's time of the last redraw, so each op gets its own time).
+//   {op: "visible", now, v}  the tab goes to the background (v false) or comes back (v true: the page's own handler runs)
+//   {op: "net", v}           hold every fetch (true) or answer at once (false)
+//   {op: "tick", now}        one uiTick, as the interval fires it (not waited for)
+//   {op: "pulse", now}       a relay pulse asks for a redraw; its timer runs
+//   {op: "release", now}     let held fetches answer and wait for the ticks that were polling
+//   {op: "scroll"|"touchstart"|"touchend", now}  the window gets that event, as a swipe and its coasting would send
+async function playHold(ops) {
+  const out = [], pending = [];
+  for (const o of ops) {
+    if (o.now != null) NOW = o.now;
+    if (o.op === 'visible') { document.hidden = !o.v; if (o.v && docOn.visibilitychange) docOn.visibilitychange(); }
+    else if (o.op === 'net') { gate.hold = o.v; if (!o.v) for (const r of gate.waiting.splice(0)) r(); }
+    else if (['scroll', 'touchstart', 'touchend', 'touchcancel'].includes(o.op)) { for (const fn of winOn[o.op] || []) fn({}); }
+    else if (o.op === 'tick') pending.push(page.uiTick());
+    else if (o.op === 'pulse') { page.scheduleRender(); for (const fn of timeouts.splice(0)) fn(); }
+    else if (o.op === 'release') {
+      gate.hold = false;
+      for (let i = 0; i < 200; i++) {  // the poll fetches one file after another: answer each as it is asked
+        for (const r of gate.waiting.splice(0)) r();
+        await new Promise(r => setImmediate(r));
+      }
+      await Promise.all(pending.splice(0));
+    }
+    out.push({ op: o.op, now: NOW, redrew: page.lastRenderAt() === NOW, scrollHold: globalThis.pisotScrollHold ? { ...globalThis.pisotScrollHold } : null });
+  }
+  return out;
+}
+
+(async () => {
 for (const step of steps) {
   NOW = step.now;
+  if (step.hold) { console.log(JSON.stringify({ hold: await playHold(step.hold) })); continue; }
   fetchLog.length = 0;
   el('heartbeat').classList.remove('beat');  // the ring beats again only on a newer publish
   for (const k of ['Gcp', 'Aws', 'Ora', 'Orb', 'Local']) el('dot' + k).classList.remove('beat');  // a redraw clears it, as setting className does
   for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
   if ('billed' in step) page.setBilledData(step.billed);
+  page.setCostLedger(step.costLedger || null);   // the cost report (status_cost.json), none unless a step brings one
   page.setProposedExclusions(!!step.proposed, false);  // the toggle's state before this render, off unless asked
   for (const k of step.saved || []) page.disabledProviders.add(k);  // off from an earlier visit
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
   for (const k of step.enable || []) page.setUserSwitch(k, true);
   if (step.fleet) page.applyConfiguredOracle(step.fleet);
+  page.setFableData(step.fable && step.fable.status, step.fable && step.fable.dossiers);   // status_fable*.json, none unless a step brings them
+  page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it
+  page.setJobsStatus(step.jobsStatus);   // status_jobs.json (the recent jobs strip), none unless a step brings it
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
-                 page.mergeOraFeeds(ora), step.orch || null);
+                 page.mergeOraFeeds(ora), step.orch || null, step.orchNode || null);
   if (step.orchClick) {  // press an orchestrator-bar button, as a click would
     const btn = el('orchExpand');
     for (const fn of btn.__listeners.click || []) fn({ target: btn, currentTarget: btn });
@@ -114,6 +155,7 @@ for (const step of steps) {
     });
   }
   console.log(JSON.stringify({
+    htmlWrites: step.counts ? { ...globalThis.pisotHtmlWrites } : null,
     rows, events: Object.fromEntries([...el('heatEventKey').innerHTML
       .matchAll(EVENT_RE)].map(m => [m[1], Number(m[2])])),
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
@@ -125,6 +167,13 @@ for (const step of steps) {
       pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
+    fable: { fuel: { html: el('fableFuel').innerHTML, cls: el('fableFuel').className, hidden: el('fableFuel').classList.contains('hidden'), title: el('fableFuel').title },
+      dossier: { html: el('fableDossier').innerHTML, hidden: el('fableDossier').classList.contains('hidden') },
+      spotlight: { html: el('fableSpotlight').innerHTML, hidden: el('fableSpotlight').classList.contains('hidden') } },
+    recentJobs: { sum: el('recentJobsSum').innerHTML, sumTitle: el('recentJobsSum').title, html: el('recentJobsBody').innerHTML,
+      hidden: el('recentJobs').classList.contains('hidden') },
+    ddbCap: { html: el('ddbCap').innerHTML, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
+      title: el('ddbCap').title, role: el('ddbCap').getAttribute('role') },
     local: Object.fromEntries(['cardLocal', 'pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
     localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
@@ -171,3 +220,4 @@ for (const step of steps) {
       events: Object.fromEntries([...b.matchAll(EVENT_RE)]
         .map(m => [m[1], Number(m[2])])) })) }));
 }
+})();

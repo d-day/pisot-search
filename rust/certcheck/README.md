@@ -56,20 +56,24 @@ The table lines
 (`  t=...`) and the line `groups ...; certificates: ...` have the layout of `recheck.py`, so the
 two outputs can be compared with `diff` after sorting the table lines.
 
-Static binary for the nodes (they have no Rust) and the copy:
+**On a node, run it as a job.**\
+A node builds the checker itself from the commit, so nothing is copied to it, and the run gets a box on the dashboard:
 
 ```
-RUSTFLAGS='-C target-feature=+crt-static' cargo build --release --target x86_64-unknown-linux-gnu
-bash rust/certcheck/deploy.sh <cluster>     # copies only the binary, to ~/t14port/certcheck on the node
+git push origin HEAD:runs/certcheck-1         # the code for the run; never merged
+python3 cluster/ops/job.py start certcheck-1 --certs /var/lib/pisot/data/certs-t14 --node NODE \
+    --what "..." --learn "..." --series "..."   # plain English, see docs/JOBS.md
+python3 cluster/ops/job.py wait certcheck-1    # progress, then the report
 ```
 
-The brief names `x86_64-unknown-linux-musl` and `ops/put.sh`.\
-I used the gnu target with a
-static C runtime (no musl toolchain in WSL; GMP is built with `--enable-fat`, so the binary does
-not depend on the build machine's CPU) and a separate `deploy.sh`, because `put.sh` also
-overwrites the Python code on the node with the laptop's copy.
+- **Which crate:** the job builds `rust/certcheck-fast`, a copy of this crate with a fast path added (`rust/certcheck-fast/README.md`).
+- **This crate's verdicts:** add `--set PISOT_TEST_CERTCHECK_MODE=exact` for the exact function only, or `both` to compare the two.
+- **The folder** must be readable by the node's service user (`docs/TEST_RUNS.md`, "Check a folder of certificates"), so not under a home folder.
+- **No copy script:** this folder had a `deploy.sh`, removed because it could not run.\
+  It looked for the address file in a folder that does not exist, and nothing called it.\
+  It is in git history.
 
-**One-line re-check on a node:**
+**One-line re-check, as it was done on 2026-12-23** (before jobs could do it; kept as the record of the timing):
 
 ```
 cd ~/t14run/t14cuts2 && nice -n 19 ~/t14port/certcheck out/root 8
@@ -77,9 +81,10 @@ cd ~/t14run/t14cuts2 && nice -n 19 ~/t14port/certcheck out/root 8
 
 Runtime of that line on gcs-cent1 (all of t=14: 3,573,077 certificates, 530 claims): 1,368 s on
 8 threads, against 3,232 s on 30 processes for `python3 recheck.py out/root 30`.\
-The binary is
-on gcs-cent1 only in its final version (sha256 `3b6e116161f38d0fbe694ae360d165ef64a8699aa01229c2c1850488230706f8`);
-the AWS nodes hold the earlier one and need `deploy.sh` again.
+The binary on gcs-cent1 had the sha256 `3b6e116161f38d0fbe694ae360d165ef64a8699aa01229c2c1850488230706f8`.
+
+The brief names `x86_64-unknown-linux-musl` and `ops/put.sh`.\
+The run used the gnu target with a static C runtime, because there was no musl toolchain in WSL.
 
 ## Design
 
@@ -94,6 +99,15 @@ the AWS nodes hold the earlier one and need `deploy.sh` again.
 No floating point takes part in a decision.\
 Floats appear only in the printed "least negative
 proved bound".
+
+### Mirror images in the linear bound
+
+The table finds the polynomials whose roots are the others' roots under y -> 4 - y (`Table::refl`: `c7` and `c14`, `c5` and `c10`, `c9` and `c18`, `c11` and `c22`, `c13` and `c26`, `c15` and `c30`, `c21` and `c42`; `c8`, `c12`, `c16`, `c20`, `c24`, `c28` and `c36` are their own mirror images; `c17` and `c19` have none).\
+The pair is found by exact equality of integer polynomials, and at start the table asserts that the enclosures of the roots add up to 4 in the reversed order.\
+`LinForm::upper` is the least of `upper_plain` (the bound before) and `upper_mirrored` (the same number with one polynomial of each pair written in the other's roots).\
+Why: diagnostics run `diag-empty-cell-1` found five empty cells whose exact bound is 0, which the plain bound reported as a small positive number, so the checker refused a correct certificate ("the bound is not negative at A1 = N").\
+The coverage of A1 by empty sums (`empty_sums`, `empty_v`) keeps `upper_plain`.\
+Status: computer-assisted, not independently reviewed; see `docs/FABLE_REVIEW.md`, section B.
 
 ## Acceptance test
 
@@ -406,7 +420,7 @@ choosing the reading that proves less, and each is a place where a reviewer shou
 
 ## Where things are
 
-- This crate: source, `deploy.sh`, `corpus/mkcorpus.py`, `corpus/compare.py`.
+- This crate: source, `corpus/mkcorpus.py`, `corpus/compare.py`.
 - WSL Ubuntu, `~/t14port/`: build directories (`target`, `target-static`), the certificate sample
   (`portsample/`, 128 MB, copied from the nodes), the corpus (`corpus/`, `corpus_l2/`) with the
   comparison reports (`corpus/report.txt`, `corpus/report.json`, `corpus_l2/report.txt`; the

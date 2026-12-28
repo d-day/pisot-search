@@ -16,7 +16,10 @@
 //!   certsearch selftest
 //!
 //! CLS is two digits (11, 10, 01, 00); GROUPS a comma list or "-".  T14CUTS_M3=1 allows residue splits.
+//! CERTSEARCH_DIAG=1 makes `one` also write OUTFILE.diag.json (events at an empty cell or budget stop, a heartbeat every
+//! CERTSEARCH_PROGRESS solves, default 5000); it changes nothing the search decides or writes.  See README.md.
 mod cert;
+mod diag;
 mod leaf;
 mod lp;
 mod model;
@@ -62,9 +65,14 @@ fn err_text(e: &SErr) -> String {
 }
 fn stats(s: &Search, sec: f64) -> Value {
     use model::prof as p;
-    json!({"engine": "certsearch", "solve_sec": s.t_solve.as_secs_f64(), "judge_sec": s.t_judge.as_secs_f64(),
+    let mut v = json!({"engine": "certsearch", "solve_sec": s.t_solve.as_secs_f64(), "judge_sec": s.t_judge.as_secs_f64(),
            "newton": p::get(&p::NEWTON), "merit": p::get(&p::MERIT), "stages": p::get(&p::STAGES), "lp": p::get(&p::LP), "pivots": lp::PIVOTS.load(std::sync::atomic::Ordering::Relaxed), "seeded": p::get(&p::SEEDED), "skipped": p::get(&p::SKIPPED), "lp2same": p::get(&p::LP2SAME), "known": p::get(&p::KNOWN), "lp_sec": p::get(&p::LP_NS) as f64 * 1e-9,
-           "judged": s.njudge, "refused": s.nrefused, "refusals": s.refusals, "sec": sec})
+           "judged": s.njudge, "refused": s.nrefused, "refusals": s.refusals, "sec": sec});
+    // diagnosis only (T14CUTS_FBREFUSALS, set by the compare suite): other runs write the same stats as before
+    if std::env::var_os("T14CUTS_FBREFUSALS").is_some() {
+        v["empty_margin"] = json!(f64::from_bits(p::get(&p::EMPTY_MARGIN)));
+    }
+    v
 }
 fn survivors_json(surv: &[(i64, Value)]) -> Value {
     Value::Object(surv.iter().map(|(a, w)| (a.to_string(), w.clone())).collect())
@@ -130,6 +138,7 @@ fn cmd_one(a: &[String]) -> i32 {
     let fh = BufWriter::new(std::fs::File::create(&a[6]).expect("create output"));
     let cell = Cell::new(t, case, l, mask, 2).expect("bad cell");
     let mut s = Search::new(cell, cls, &groups, maxnodes, Some(Box::new(fh)));
+    s.diag = diag::Diag::from_env(&format!("{}.diag.json", a[6]));
     let r = match s.decide(a1, a1) {
         Ok((e, _)) => (if e.is_empty() { "survives" } else { "excluded" }).to_string(),
         Err(e) => format!("error {}", err_text(&e)),
@@ -137,6 +146,7 @@ fn cmd_one(a: &[String]) -> i32 {
     if let Some(o) = s.out.as_mut() {
         o.flush().expect("flush");
     }
+    s.diag_finish(&r, a1);
     let sec = t0.elapsed().as_secs_f64();
     println!("{}", json!({"result": r, "solves": s.nsolve, "leaves": s.nleaf, "records": s.nrec, "survivor": s.survivor, "stats": stats(&s, sec)}));
     0
@@ -249,12 +259,7 @@ fn cmd_node(a: &[String]) -> i32 {
     let r: Value = serde_json::from_str(&std::fs::read_to_string(&a[0]).expect("read")).expect("not JSON");
     let cell = Cell::new(r["t"].as_u64().unwrap() as usize, r["case"].as_str().unwrap(), r["L"].as_i64().unwrap(), r["mask"].as_u64().unwrap() as u32, 2).unwrap();
     let cls = (r["cls"][0].as_u64().unwrap() as u8, r["cls"][1].as_u64().unwrap() as u8);
-    let key = Key {
-        gst: r["gst"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect(),
-        cuts: r["cuts"].as_array().unwrap().iter().map(|p| pts::P::parse(p.as_str().unwrap()).expect("point")).collect(),
-        counts: r["counts"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap() as u32).collect(),
-        wpos: r["wpos"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_u64().unwrap() as u32)).collect(),
-    };
+    let key = diag::key_of_record(&r).expect("record");
     let (lo, hi) = (r["range"][0].as_i64().unwrap(), r["range"][1].as_i64().unwrap());
     let l2 = r.get("a2").map(|x| (x[0].as_i64().unwrap(), x[1].as_i64().unwrap()));
     let rl = match rules(&cell.case, cell.mask, &key.gst, cls) {

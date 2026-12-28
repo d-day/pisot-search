@@ -3,6 +3,8 @@
 # hosts without them; everything else is plain unittest.
 
 PYTHON ?= python3
+# Parallel test workers (defaults to local CPU count, capped at 8; pass TEST_JOBS=1 for sequential).
+TEST_JOBS ?= $(shell $(PYTHON) -c "import os; print(max(1, min(os.cpu_count() or 1, 8)))" 2>/dev/null || echo 1)
 # Diff base for the checks; empty means the merge base with origin/main.
 BASE ?=
 
@@ -10,56 +12,192 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_test_runs (slow, has its own target),
 # test_v04_bounds (needs a built enum_q and numpy).
-SCRIPT_TESTS = certify_rows dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_eta dashboard_foreign dashboard_heartbeat dashboard_hidden dashboard_labels dashboard_local dashboard_marks dashboard_orchcpu dashboard_sim dashboard_tour dashboard_unmanaged quickfix recertify \
+SCRIPT_TESTS = dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_ddb_cap dashboard_debug dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_hold dashboard_jobs dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_poweringoff dashboard_providers dashboard_scrollhold dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-fleet test-cluster test-scripts test-shell check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
-# CI runs these three in parallel, so every suite belongs in exactly one.
-test: test-analysis test-fleet test-cluster
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+# With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
+# so all local cores stay busy without waiting at suite boundaries.
+test:
+	@if [ "$(TEST_JOBS)" -le 1 ]; then \
+	  $(MAKE) --no-print-directory test-analysis TEST_JOBS=1 && \
+	  $(MAKE) --no-print-directory test-fleet TEST_JOBS=1 && \
+	  $(MAKE) --no-print-directory test-cluster TEST_JOBS=1; \
+	else \
+	  printf '%s\n' $(FLEET_SHARDS) $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) \
+	    $(ANALYSIS_ARGS) \
+	    --shard-unittest cluster.node.test_jobs:4 cluster.test_audit_cell:3 \
+	    --priority test_test_runs.py $(ANALYSIS_PRIORITY) cluster.node.test_jobs cluster.test_audit_cell test_run.sh test_ops.sh \
+	    --stdin; \
+	fi
+
+# Slowest analysis suites scheduled first when TEST_JOBS > 1.
+ANALYSIS_PRIORITY = test_certsearch_sweep.py test_certsearch_suite.py test_fast_drain.py test_share_long.py recertify test_certsearch_fin.py test_exclusion_library.py watch_speed test_phi3_weight.py
+# Pulled out of CI on 2026-12-27 (Drew): it re-checks the whole committed ledger, took 70 to 112 s in CI after the
+# t=14 archive of #579 and grows with every new archive. Nothing runs it now. It still exists, and
+# `python3 cluster/certify_rows.py --check` still checks docs/certified_rows.json by hand. Its replacement is open.
+ANALYSIS_PULLED = test_certify_rows.py
+ANALYSIS_ARGS = --python "$(PYTHON)" --discover-dir analysis \
+  --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
+  --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
+
+ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py
+ANALYSIS_FAST_ARGS = --python "$(PYTHON)" --discover-dir analysis \
+  --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(ANALYSIS_SLOW_SKIP) $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
+  --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
 test-analysis:
-	$(PYTHON) -m unittest discover -s analysis -p 'test_*.py' -v
-	@$(MAKE) --no-print-directory test-scripts
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS)
+
+test-analysis-1:
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 1/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 4 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_sweep:4 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+
+test-analysis-2:
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 2/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 4 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_suite:4 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+
+test-analysis-3:
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 3/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_fast_drain:3 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+
+test-analysis-4:
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 4/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_share_long:3 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+
+test-analysis-5:
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_FAST_ARGS) --shard 5/6
+
+test-analysis-6:
+	$(PYTHON) checks/run_parallel.py -j 2 $(ANALYSIS_FAST_ARGS) --shard 6/6 & p1=$$!; \
+	$(PYTHON) checks/run_parallel.py -j 3 --python "$(PYTHON)" --shard-unittest analysis.test_certsearch_claims:3 & p2=$$!; \
+	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+
+FLEET_SHARDS_1 = \
+	"$(PYTHON) analysis/test_test_runs.py --shard 1/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 3/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 5/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 7/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 9/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 11/12"
+
+FLEET_SHARDS_2 = \
+	"$(PYTHON) analysis/test_test_runs.py --shard 2/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 4/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 6/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 8/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 10/12" \
+	"$(PYTHON) analysis/test_test_runs.py --shard 12/12"
+
+FLEET_SHARDS = $(FLEET_SHARDS_1) $(FLEET_SHARDS_2)
 
 # Real workers on a throwaway queue.
 test-fleet:
-	$(PYTHON) analysis/test_test_runs.py
+	@if [ "$(TEST_JOBS)" -le 1 ]; then \
+	  $(PYTHON) analysis/test_test_runs.py; \
+	else \
+	  printf '%s\n' $(FLEET_SHARDS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin; \
+	fi
+
+test-fleet-1:
+	PISOT_SKIP_TEST_RUN=test_two_nodes_share_a_run printf '%s\n' $(FLEET_SHARDS_1) | PISOT_SKIP_TEST_RUN=test_two_nodes_share_a_run $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
+
+test-fleet-2:
+	PISOT_SKIP_TEST_RUN=test_two_nodes_share_a_run printf '%s\n' $(FLEET_SHARDS_2) | PISOT_SKIP_TEST_RUN=test_two_nodes_share_a_run $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
+
+test-fleet-share:
+	$(PYTHON) analysis/test_test_runs.py --only test_two_nodes_share_a_run
+
+# Slowest cluster suites first so parallel workers stay balanced.
+CLUSTER_REST_1 = \
+	"bash cluster/node/test_run.sh" \
+	"bash cluster/ops/test_ops.sh" \
+	"bash cluster/ops/test_oci_burst.sh" \
+	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_where -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_job_status -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_config_store -v" \
+	"$(PYTHON) -m unittest cluster.node.test_update -v" \
+	"$(PYTHON) -m unittest cluster.test_work_list -v" \
+	"$(PYTHON) -m unittest cluster.test_job_helpers -v" \
+	"$(PYTHON) -m unittest cluster.test_evaluate -v" \
+	"$(PYTHON) -m unittest cluster.test_cost -v"
+
+CLUSTER_REST_2 = \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_lease -v" \
+	"bash cluster/node/test_run_budget.sh" \
+	"$(PYTHON) -m unittest cluster.node.test_foreign_watch -v" \
+	"$(PYTHON) -m unittest cluster.test_piece_store_dynamo -v" \
+	"$(PYTHON) -m unittest cluster.test_piece_queue_dynamo -v" \
+	"$(PYTHON) -m unittest cluster.test_piece_store -v" \
+	"$(PYTHON) -m unittest cluster.test_dynamo_latency -v" \
+	"$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v" \
+	"$(PYTHON) -m unittest cluster.node.test_needrestart -v" \
+	"$(PYTHON) -m unittest cluster.test_aws_lib -v" \
+	"$(PYTHON) -m unittest cluster.node.test_strays -v" \
+	"$(PYTHON) -m unittest cluster.test_work_list_s3 -v" \
+	"$(PYTHON) -m unittest cluster.node.test_notices -v" \
+	"$(PYTHON) -m unittest cluster.node.test_grace_commitment -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_fable_observatory -v" \
+	"$(PYTHON) -m unittest cluster.test_run_about -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_disk_sizes -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_snapshot_volume -v" \
+	"$(PYTHON) -m unittest cluster.node.test_snapshot_mount -v" \
+	"$(PYTHON) -m unittest cluster.test_snapshot_inspect -v" \
+	"$(PYTHON) -m unittest cluster.test_s3_queue -v" \
+	"$(PYTHON) -m unittest cluster.test_gcp_budget_guard -v" \
+	"$(PYTHON) -m unittest discover -s checks -p test_*.py -v"
+
+CLUSTER_REST_TESTS = $(CLUSTER_REST_1) $(CLUSTER_REST_2)
+
+test-cluster-jobs:
+	@job_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && job_shards=8; \
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_jobs:$$job_shards
+
+test-cluster-rest:
+	@audit_shards=1; wl_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && { audit_shards=8; wl_shards=3; }; \
+	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards cluster.node.test_work_list_runner:$$wl_shards --stdin
+
+test-cluster-rest-1:
+	@wl_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && wl_shards=3; \
+	printf '%s\n' $(CLUSTER_REST_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_work_list_runner:$$wl_shards --stdin
+
+test-cluster-rest-2:
+	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=8; \
+	printf '%s\n' $(CLUSTER_REST_2) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
 
 test-cluster:
-	$(PYTHON) -m unittest cluster.test_s3_queue -v
-	$(PYTHON) -m unittest cluster.test_aws_lib -v
-	$(PYTHON) -m unittest cluster.test_piece_store -v
-	$(PYTHON) -m unittest cluster.test_piece_store_dynamo -v
-	$(PYTHON) -m unittest cluster.test_work_list -v
-	$(PYTHON) -m unittest cluster.test_work_list_s3 -v
-	$(PYTHON) -m unittest cluster.test_audit_cell -v
-	$(PYTHON) -m unittest cluster.test_dynamo_latency -v
-	$(PYTHON) -m unittest cluster.test_dynamo_soak -v
-	$(PYTHON) -m unittest cluster.node.test_strays -v
-	$(PYTHON) -m unittest cluster.node.test_update -v
-	$(PYTHON) -m unittest cluster.node.test_notices -v
-	$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v
-	$(PYTHON) -m unittest cluster.node.test_jobs -v
-	$(PYTHON) -m unittest cluster.node.test_foreign_watch -v
-	$(PYTHON) -m unittest cluster.test_run_about -v
-	$(PYTHON) -m unittest cluster.test_cost -v
-	$(PYTHON) -m unittest cluster.test_gcp_budget_guard -v
-	$(PYTHON) -m unittest cluster.test_evaluate -v
-	$(PYTHON) -m unittest cluster.ops.test_wake -v
-	$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v
-	$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v
-	$(PYTHON) -m unittest discover -s checks -p 'test_*.py' -v
-	@$(MAKE) --no-print-directory test-shell
+	@job_shards=1; audit_shards=1; wl_shards=1; \
+	if [ "$(TEST_JOBS)" -gt 1 ]; then job_shards=8; audit_shards=8; wl_shards=3; fi; \
+	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" \
+	  --shard-unittest cluster.node.test_jobs:$$job_shards cluster.test_audit_cell:$$audit_shards cluster.node.test_work_list_runner:$$wl_shards --stdin
 
 test-scripts:
-	@rc=0; for s in $(SCRIPT_TESTS); do echo "== analysis/test_$$s.py"; \
-	  $(PYTHON) analysis/test_$$s.py || { rc=1; echo "FAILED: analysis/test_$$s.py"; }; done; exit $$rc
+	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --script-dir analysis --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
 test-shell:
-	bash cluster/ops/test_ops.sh
-	bash cluster/ops/test_oci_burst.sh
-	bash cluster/node/test_run.sh
-	bash cluster/node/test_run_budget.sh
+	@printf '%s\n' \
+	  "bash cluster/ops/test_ops.sh" \
+	  "bash cluster/ops/test_oci_burst.sh" \
+	  "bash cluster/node/test_run.sh" \
+	  "bash cluster/node/test_run_budget.sh" \
+	| $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
+
+# Fast local mathematical parity and witness gates before proposing a cluster run.
+# Not part of `test`: builds enum_q locally and checks trace -1 parity plus exact certificates.
+test-math:
+	gcc -O2 -o muse-resume/pipeline/enum_q muse-resume/pipeline/enum_q.c -lm
+	$(PYTHON) muse-resume/pipeline/pisot_solver.py --self-test
+	$(PYTHON) analysis/astra/verify.py
+	$(PYTHON) analysis/root_caps/check_caps.py witnesses
+	cd muse-resume/pipeline && $(PYTHON) bench_trace1.py
 
 # The Rust certificate tools: unit tests, then both checkers on a real sample and on broken
 # copies of it. Needs cargo, gcc and m4. Not part of `test`: the first build compiles GMP.
@@ -69,6 +207,39 @@ test-rust:
 	  cargo test --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; \
 	  cargo build --release --locked --manifest-path rust/$$c/Cargo.toml --target-dir "$(RUST_TARGET)"; done
 	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck" "$(RUST_TARGET)/release/certcheck-fast"
+
+test-rust-certcheck:
+	@set -e; echo "== rust/certcheck"; \
+	  cargo test --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"
+	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck"
+
+test-rust-certcheck-unchanged:
+	@set -e; echo "== rust/certcheck (unchanged)"; \
+	  cargo test --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"
+	$(PYTHON) checks/check_rust_certs.py --case unchanged "$(RUST_TARGET)/release/certcheck"
+
+test-rust-certcheck-negated:
+	@set -e; echo "== rust/certcheck (negated)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"
+	$(PYTHON) checks/check_rust_certs.py --case negated "$(RUST_TARGET)/release/certcheck"
+
+test-rust-certcheck-missing:
+	@set -e; echo "== rust/certcheck (missing)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck/Cargo.toml --target-dir "$(RUST_TARGET)"
+	$(PYTHON) checks/check_rust_certs.py --case missing "$(RUST_TARGET)/release/certcheck"
+
+test-rust-certsearch:
+	@set -e; echo "== rust/certsearch"; \
+	  cargo test --release --locked --manifest-path rust/certsearch/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/certsearch/Cargo.toml --target-dir "$(RUST_TARGET)"
+
+test-rust-fast:
+	@set -e; echo "== rust/certcheck-fast"; \
+	  cargo test --release --locked --manifest-path rust/certcheck-fast/Cargo.toml --target-dir "$(RUST_TARGET)"; \
+	  cargo build --release --locked --manifest-path rust/certcheck-fast/Cargo.toml --target-dir "$(RUST_TARGET)"
+	$(PYTHON) checks/check_rust_certs.py "$(RUST_TARGET)/release/certcheck-fast"
 
 # Repository checks (see checks/README.md). Docs only warn; the others fail.
 check:

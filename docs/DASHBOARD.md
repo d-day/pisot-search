@@ -90,6 +90,19 @@ So the page does not let a running provider stay hidden.
 
 If you add anything per provider (a card, pill, marker or list), either leave it out of the switches or cover it in `unhideRunningProviders` and in `analysis/test_dashboard_hidden.py`.
 
+## Recent jobs
+
+A job's live test box is gone as soon as the job ends, because its node goes back to an idle feed.\
+The "Recent jobs" strip keeps what the job was for.
+
+* **Closed by default:** one faint line under the grid, `Recent jobs · N`, and nothing else until you open it.
+* **What it lists:** the six newest ended jobs (`done` or `stopped`) from `status_jobs.json`, each with the `what`, `learn` and `series` it was started with.\
+  Running and queued jobs keep their live box and are not listed.
+* **How far back:** only what `status_jobs.json` still holds (its `done_limit` newest `done` jobs, and the `stopped` ones).\
+  The file has no finish time, so a row shows the start time.
+* **Refresh and absence:** read every 60 s; hidden when the file is missing or lists no ended job.
+* **Where it lives:** `recentJobsState` and `renderRecentJobs` in `docs/dashboard.html`.
+
 ## The header and the orchestrator bar
 
 The header holds the page title, the view tabs, the heartbeat and, filling the rest of the row, the orchestrator bar.\
@@ -106,13 +119,57 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   That covers the corner dot on each provider pill, each node chip in a provider box and the orchestrator bar's dot.\
   A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.
-  * **Cells:** provider, state, spend and why it is parked.
+  * **Cells:** provider, state, spend, why it is parked and its frozen disks.
+  * **Spend:** the best figure there is, in this order.\
+    A cloud's own per-node figure (Google's one machine, AWS by the node tag) is shown as `$x` with no mark.\
+    Days the cloud does not name are shared out by each day's modelled machine time, so a figure with any such day says `$x (est.)`; the tooltip says how much of it is the cloud's own.
+  * **Spend, last resort:** the node's own modelled total (hours on x its hourly rate), frozen at its feed's last publish, also `$x (est.)`.\
+    The first two come from `billed_by_node` in `status_cost.json`; the tooltip says which days they cover and how much fell outside them.
   * **With a feed:** a node that has its own feed also shows its CPU, cost per hour and current task.
   * **Parked reason:** short (`stop.sh`, `self: budget cap`); hover it for the marker's full text.
+  * **Frozen disks:** the last cell, described in "Frozen disks in the Nodes list" below.
   * **Layout:** the rows share one grid, so each column is only as wide as its widest entry.
   * **Narrow card:** the cells wrap instead of lining up in columns.
   * **Buttons:** there are none in the rows.
+  * **ORCH:** the orchestrator's own machine (the always-free micro) is a list of its own below the compute rows, with the tag `ORCH`.\
+    It is no provider card, no provider switch and not a compute row, and it says `free` where the others show spend.\
+    It reads its own feed (`status_oci_free_micro.json`); while the orchestrator's file is fresh the row says `running`, because that file comes from the same machine.
+  * **Disk:** a live row ends in `disk used/total GB`, read by the node itself (`watch_status.py`, field `disk`, GB of 2^30 bytes) once a minute.\
+    It is a measurement, so a stopped node shows none, and it turns amber at 85% full.\
+    The planned sizes stay in `docs/fleet.json`; set `PISOT_DISK_PATH` to measure a disk other than the one holding the watcher.
 * **No refresh button:** the bar redraws with the rest of the page each time it polls. `Nodes` is its only button; `analysis/test_dashboard_orchbar.py` checks that.
+
+## Frozen disks in the Nodes list
+
+A frozen disk is a snapshot, or a similar copy, that keeps billing while nothing runs.\
+The last cell of each node's row shows the ones made from that node, so what it costs to keep them sits beside the node.
+
+* **What it shows:** `🧊 3`, `28.65/160 GB` and `≤$1.43/mo`.\
+  That is how many there are, the data they hold out of the size they were made at, and the monthly cost of holding that data.
+* **Where it comes from:** `docs/fleet.json` (`disks.frozen` and `disks.rates`), which the page already reads every few minutes.\
+  A disk counts under its `source_node`, wherever it is stored.
+* **`≤` before a cost:** the figure is at most the bill.\
+  AWS bills only the blocks a snapshot adds to its chain, and the size AWS reports is the whole snapshot.
+* **Not read yet:** a disk with no `stored_gb` shows `≤30 GB` and `held not read`, and no cost.
+* **No rate:** the data held still shows, and the cost does not.
+* **Hover:** one line per disk, with its data, its cost and a note when its keep-until is `undecided`.
+* **Size:** the cell is a fixed `15.5em`, the last column of the shared grid, so no other cell loses its place.
+* **Gigabytes:** the clouds' own, where 1 GB is `2^30` bytes. Disk sizes and prices use the same unit.
+
+### Keeping the figures current
+
+The sizes and rates are written into `docs/fleet.json`.\
+They are only as new as the day they were read, which the hover shows.
+
+* **Read them:** `python3 cluster/ops/disk_sizes.py`, in WSL where the cloud tools and the private id file are.\
+  It lists and describes snapshots, which is free, and matches each one to its alias by the id file.\
+  It prints no id and writes nothing.
+* **Record them:** add `--write`, then run `python3 checks/check_fleet.py --write` so `docs/FLEET.md` follows.
+* **Rates:** `disks.rates` in `docs/fleet.json`, each with its source and the day it was read.\
+  Change them by hand when a cloud changes its price.
+* **Checked:** `make check-fleet` fails on a missing rate, a stored size above the disk's size, or a stored size with no date.\
+  It only warns about a disk whose data has not been read.
+* **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_fleet.py`.
 
 ## Node activity sparkline
 
@@ -122,6 +179,13 @@ It shows CPU use by default; the `Throughput` button switches it to nodes search
 * **Legend:** every node of each provider switched on, by machine name, such as `aws-east1 96%`.\
   A node that is not live reads `off`; one that is live but neither searching nor busy reads `idle`.\
   A node busy with work the harness did not start reads `unmanaged`.
+* **Drawing:** at the card's real pixel width, redrawn when it resizes.\
+  Axes read `0`, half and full; the left edge says how long ago the oldest sample is.
+* **Idle lines:** a node that never leaves the idle floor is drawn thin and faint, and is named in the legend only.
+* **Busy lines:** two pixels wide, with a dot at the newest sample.\
+  Up to five are named at their right end; more are left to the legend and hover.
+* **Hover:** a crosshair and a tooltip list every busy node's value at that sample.\
+  Under a mouse the drawing is held still; leaving it catches up at once.
 * **Saved on this device:** the choice of CPU or throughput is kept in `localStorage`.
 * **Where the samples come from:** each feed's `history`, which `watch_status.py` writes with `ts`, `nps` and `cpu`.
 
@@ -200,6 +264,48 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 * **Reads and sends nothing:** it does no `fetch`, opens no socket and touches no browser storage.
 * **Same code as a real run:** the feeds go through `render()` like any other, so a change to a box shows up in the simulator too.
 
+## Layout-jump log (temporary)
+
+On an iPad in Safari the page was seen to scroll by about a screen with no touch.
+No desktop run reproduced it, so a small log records what the iPad sees.
+It is temporary and stays until Drew says to remove it.
+
+* **Where:** a pill at the bottom right (`🐞 N unprompted · M lines`).\
+  Tap it for the log, with `Copy`, `Clear` and `Close`.
+* **Always on:** so nobody has to type an address.\
+  It has no `Off` button, and `?debug=0` does nothing.\
+  An `Off` saved by an earlier version is cleared when the page opens.
+* **Scroll lines:** one per run of scrolling, with its events, its biggest step per frame and the redraws and slow frames inside it.\
+  Each says `touching`, `after touch` (momentum) or `UNPROMPTED` (nothing touched the page for 3 s).\
+  The pill counts the `UNPROMPTED` ones, and the `JERK` ones.
+* **Jerk lines:** a frame whose movement suddenly changed (a reversal, or three times the step before) while nothing touched the page.\
+  It shows the last steps and how long ago the page last redrew.\
+  The page's ends are left out, because the iPad's rubber band moves there on its own.
+* **Jank and render lines:** `JANK` is a frame over 60 ms during a scroll, and `RENDER` is a redraw of the page that took 30 ms or more.\
+  The log wraps the page's `render()` to time it.
+* **Block lines:** a section changed height, by how much, and whether it lies `above`, `across` or `below` the top of the screen.\
+  Safari does not keep your place when a block above the screen changes height.
+* **Page lines:** hidden, shown, frozen, restored, script errors, window and visual-viewport size changes, and `STALL` when timers stop for seconds.
+* **Reloads:** each start of the page is a `LOAD #n` line with how it was reached (`reload`, `navigate`, `back_forward`).\
+  The log is kept in `localStorage`, so a reload or a tab restored after memory pressure shows up in it.
+* **Reads and sends nothing:** it does no `fetch`, opens no socket and sends nothing off the device.\
+  The panel is `position: fixed`, so it adds nothing to the page's height.
+* **Code:** `docs/dashboard_debug.js`, loaded by `docs/dashboard.html`, which calls it once behind a `typeof` guard.
+
+## When the page redraws
+
+The page redraws about once a second, and polls the feeds less often.
+A redraw that ran while a poll was still on its way drew what the page had, and the layout jumped.
+
+* **First visit:** the page holds its redraws until the first poll has landed.\
+  Before, three redraws filled the page in steps (`1180`, `1660`, `1957`, `2324` px) and the content moved each time.
+* **Back from the background:** the page holds its redraws until a fresh poll has landed.\
+  Before, it drew the minutes-old feeds first (every feed reads as dead, so the test box and banners vanished and the page shrank by about a screen) and drew them back when the poll landed.
+* **The rest of the time:** a poll in flight changes nothing.\
+  Ages and pulses keep moving as before.
+* **A hung network:** the hold ends after `HOLD_MAX_MS` (8 s), so the page never freezes on a poll that does not return.
+* **Code:** `holdRender()` in `docs/dashboard.html`, read by `uiTick` and `scheduleRender`.
+
 ## Intro page
 
 The intro (`docs/intro.html`) is a seven-step visual tour for someone new to the project.\
@@ -263,8 +369,20 @@ The explorer has no header tab; the heat-map box links to it.
 * **Tutorial button:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
+* **Redraw hold:** `python3 analysis/test_dashboard_hold.py` (also run by `make test-scripts`).\
+  It plays the first visit, a return from the background, a poll in flight mid-visit and a hung poll through the page's own timing code.
+* **Scroll hold:** `python3 analysis/test_dashboard_scrollhold.py` (also run by `make test-scripts`).\
+  It plays a swipe, its coasting, a relay pulse and a finger that never lifts through the page's own timing code, and checks that `#heatGrid` and `#testBoxes` are rewritten only when their HTML changed.
+* **Layout-jump log:** `python3 analysis/test_dashboard_debug.py` (also run by `make test-scripts`).\
+  It runs the real script against a fake window and checks the runs, the jerk rules, the jank and render timing, the block placement, the reload, the cap and that it cannot be switched off.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
 * **Oracle default:** `python3 analysis/test_dashboard_oradefault.py`.
 * **Orchestrator bar and Nodes list:** `python3 analysis/test_dashboard_orchbar.py`.
+* **Fable pill, cell note and spotlight:** `python3 analysis/test_dashboard_fable.py` ([FABLE_OBSERVATORY.md](FABLE_OBSERVATORY.md)).
+* **Recent jobs strip:** `python3 analysis/test_dashboard_jobs.py`.
+* **ORCH list:** `python3 analysis/test_dashboard_orchnode.py` (also run by `make test-scripts`).
+* **Spend label:** `python3 analysis/test_dashboard_spent.py`.
+* **Disk figure:** `python3 analysis/test_dashboard_orchdisk.py`; the watcher side is in `analysis/test_watch_speed.py`.
+* **Powering off:** `python3 analysis/test_dashboard_poweringoff.py`. A node's last upload before it powers itself off carries `powering_off`; the Nodes list then reads `powering off` instead of the cloud's slower `running`.

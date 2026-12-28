@@ -26,12 +26,28 @@ where money is spent and what is deleted.
 | Script | Does | Notes |
 |---|---|---|
 | `deploy.sh` | Creates the machine; first boot installs the agent from the repo at `PISOT_REF`. | Refuses if the node exists. |
-| `stop.sh [--now]` | `SIGUSR1` patient drain (up to 210s), stop service, power off.<br>`--now` = 30s drain like a preemption. | If SSH is unreachable, the cloud stop still shuts down gracefully. |
+| `stop.sh [--now] [--skip-grace]` | `SIGUSR1` patient drain (up to 210s), stop service, power off.<br>`--now` = 30s drain like a preemption. | If SSH is unreachable, the cloud stop still shuts down gracefully.<br>Refuses a node in its grace period unless `--skip-grace` (below). |
 | `start.sh` | Powers on, waits until the service is active, shows the `[update]` result. | |
+| `set_env.sh KEY=VALUE` | Sets one `node.env` line on a running node, then restarts its service. | Any name of capitals, digits and underscores; a value of letters, digits and `. _ / : , @ % + = -` only.<br>`PISOT_JOBS_STAY_FOR_HELD_MIN` (0 to 120) and `PISOT_ASTRA_WALK` (`python` or `fast`) are also checked.<br>Drains first, like `update.sh`; refuses a node in its grace period unless `--skip-grace`.<br>A stopped node is refused: start it first.<br>Add the line to the cluster file too, or a redeploy drops it. |
 | `update.sh [--check\|--force]` | Running node: drain and restart so the safe updater runs.<br>Stopped node: updates at next start. | `--check` only reports.<br>`--force` restarts in-flight tasks. |
-| `test.sh <cluster> start\|wait\|end` | Test run on this machine's node or a held cloud node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). | Leaves `node.env` alone.<br>A cloud node stays on `--keep` minutes after a run. |
-| `job.py list\|start\|stop\|wait\|results` | Work for the nodes that take jobs, of every kind `test.sh` has and more ([docs/JOBS.md](../../docs/JOBS.md)). | Reads and writes the job list in S3, not the node.<br>Starts no machine unless you add `--wake`. |
+| `test.sh <cluster> start\|wait\|end` | Test run on this machine's node or a held cloud node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). | Leaves `node.env` alone.<br>A cloud node stays on `--keep` minutes after a run.<br>`end` refuses a node in its grace period unless `--skip-grace`. |
+| `job.py status\|fleet\|list\|start\|stop\|wait\|results` | Work for the nodes that take jobs, of every kind `test.sh` has and more ([docs/JOBS.md](../../docs/JOBS.md)). | `status` and `fleet` read public HTTPS feeds first; other commands use S3.<br>Starts no machine unless you add `--wake`.<br>`--wake auto` lets the system pick the node; `--pick-only` shows the pick and writes nothing.<br>`where <job>` says which node holds a job's data. |
+| `config_store.py verify-privacy\|push\|pull\|diff` | Back up and rebuild non-secret cluster settings and IDs in private S3 `config/<cluster>.json`. | Fail-closed on unknown keys/secrets; requires anonymous HTTP `403` before upload. |
+| `disk_sizes.py [--write]` | Reads how much data each frozen disk holds and records it in `docs/fleet.json` ([docs/DASHBOARD.md](../../docs/DASHBOARD.md), "Frozen disks"). | Lists and describes snapshots only, which is free.<br>Run it in WSL; it needs `docs/disk_ids.local.json` and prints no id. |
+| `snapshot_volume.py attach\|detach\|status` | Makes, attaches and removes a snapshot volume. | Asks first; costs cents.<br>[Details](../../docs/SNAPSHOT_INSPECT.md). |
+| `snapshot_mount_setup.sh <cluster>` | Lets one node mount it read-only. | Off by default.<br>`--remove` undoes it. |
 | `teardown.sh [--no-archive]` | Typed confirmation; drains; copies `data/` to `$ARCHIVE_DIR` (default `~/pisot-archives`) with a verified sha256; then deletes. | AWS also cancels the persistent Spot request. |
+
+## The grace period guard
+
+A node that ran out of work stays up for `PISOT_IDLE_GRACE_MIN` minutes so its data can be collected ([cluster/node/README.md](../node/README.md), "Running out of work").\
+`stop.sh`, `teardown.sh` and `test.sh <cluster> end` check for that wait over SSH and refuse to power the node off or delete it.
+
+- **How it tells:** `grace_guard` in `lib.sh` looks for the node's `wind_down.py` process, which runs only during the wait.\
+  It does not see the gap between the end of the work and the start of that wait (the report, the fleet check, a results copy).
+- **Override:** `--skip-grace`. Use it for a budget cap or an abandon rule, and say so in the report.
+- **Unreachable node:** not refused. A stop must still work when SSH is down.
+- **Dry run:** never refused.
 
 ## Providers
 

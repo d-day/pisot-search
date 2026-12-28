@@ -74,8 +74,8 @@ quota_free() {   # quota_free LIMIT AD
   echo "$out" >&2; return 1
 }
 # A generated node's group is its OCI_BURST_GROUP line; the original, ungrouped nodes have none.
-node_group() { sed -n 's/^OCI_BURST_GROUP=//p' "$OPS_DIR/clusters/$1.env" | head -1; }
-all_burst_files() { local f; for f in "$OPS_DIR"/clusters/oci-*.env; do [ -e "$f" ] && grep -q "^$MARK" "$f" && basename "$f" .env; done; }
+node_group() { sed -n 's/^OCI_BURST_GROUP=//p' "$CLUSTERS_DIR/$1.env" | head -1; }
+all_burst_files() { local f; for f in "$CLUSTERS_DIR"/oci-*.env; do [ -e "$f" ] && grep -q "^$MARK" "$f" && basename "$f" .env; done; }
 burst_files() { local n; for n in $(all_burst_files); do [ "$(node_group "$n")" = "$BURST_GROUP" ] && echo "$n"; done; }
 other_burst_files() { local n; for n in $(all_burst_files); do [ "$(node_group "$n")" = "$BURST_GROUP" ] || echo "$n"; done; }
 fnum() { awk -v x="$1" 'BEGIN { printf "%.2f", x }'; }
@@ -160,7 +160,7 @@ show_plan() {
 
 # ---- go --------------------------------------------------------------------
 template_lines() {   # the PISOT_* work settings of the template cluster, minus the per-node ones
-  ( set -a; . "$OPS_DIR/clusters/$BURST_TEMPLATE.env" >/dev/null 2>&1; set +a
+  ( set -a; . "$CLUSTERS_DIR/$BURST_TEMPLATE.env" >/dev/null 2>&1; set +a
     local v; for v in $(compgen -v PISOT_ | sort); do
       case "$v" in PISOT_NODE_NAME|PISOT_STATUS_S3_URI|PISOT_MACHINE_TYPE|PISOT_HOURLY_USD|PISOT_BUDGET_USD|PISOT_HOLD|PISOT_SHARD) continue ;; esac
       printf '%s=%s\n' "$v" "${!v}"
@@ -168,7 +168,7 @@ template_lines() {   # the PISOT_* work settings of the template cluster, minus 
     echo "STATUS_BASE=${PISOT_STATUS_S3_URI%/*}" )
 }
 write_node_file() {  # write_node_file INDEX TEMPLATE_LINES
-  local i="$1" f="$OPS_DIR/clusters/${P_NAME[$1]}.env"
+  local i="$1" f="$CLUSTERS_DIR/${P_NAME[$1]}.env"
   local base; base="$(echo "$2" | sed -n 's/^STATUS_BASE=//p')"
   ( umask 077
     { echo "$MARK $(date -u +%FT%TZ)"
@@ -197,10 +197,10 @@ write_node_file() {  # write_node_file INDEX TEMPLATE_LINES
 
 do_go() {
   local i made=0 skipped=0 failed=0 tl out f
-  [ -r "$OPS_DIR/clusters/$BURST_TEMPLATE.env" ] || die "template cluster file clusters/$BURST_TEMPLATE.env not found"
+  [ -r "$CLUSTERS_DIR/$BURST_TEMPLATE.env" ] || die "template cluster file clusters/$BURST_TEMPLATE.env not found"
   tl="$(template_lines)"; echo "$tl" | grep -q '^PISOT_S3_QUEUE=' || die "the template $BURST_TEMPLATE has no PISOT_S3_QUEUE: preemptible burst nodes need the shared queue"
   for i in $(seq 0 $((PLAN_N - 1))); do
-    f="$OPS_DIR/clusters/${P_NAME[$i]}.env"
+    f="$CLUSTERS_DIR/${P_NAME[$i]}.env"
     [ ! -e "$f" ] || grep -q "^$MARK" "$f" || die "$f exists and was not made by oci_burst.sh; move it away first"
   done
   local others; others="$(other_burst_files | tr '\n' ' ')"
@@ -220,7 +220,7 @@ do_go() {
   local s sizes planned ok reason lim_seen=0 ocpus_made=0 rate_made=0 fam node_lim famskip=0 prevocpu
   declare -A FAM_FULL=()
   for i in $(seq 0 $((PLAN_N - 1))); do
-    f="$OPS_DIR/clusters/${P_NAME[$i]}.env"; fam="$(family "${P_SHAPE[$i]}")"
+    f="$CLUSTERS_DIR/${P_NAME[$i]}.env"; fam="$(family "${P_SHAPE[$i]}")"
     if [ "$BURST_FAMILY_STOP" = 1 ] && [ -n "${FAM_FULL[$fam]:-}" ]; then
       famskip=$((famskip + 1)); say "skipped   ${P_NAME[$i]}: this account's $fam allowance is already used (${FAM_FULL[$fam]})"; continue
     fi
@@ -293,7 +293,7 @@ do_teardown() {
     local a; read -r -p "Type 'burst' to delete all of them: " a; [ "$a" = burst ] || die "aborted"
   fi
   for n in $files; do
-    if bash "$OPS_DIR/teardown.sh" "$n" --yes; then rm -f "$OPS_DIR/clusters/$n.env"; say "removed $n"
+    if bash "$OPS_DIR/teardown.sh" "$n" --yes; then rm -f "$CLUSTERS_DIR/$n.env"; say "removed $n"
     else warn "$n: teardown failed; its cluster file is kept so you can retry"; fi
   done
   publish_config

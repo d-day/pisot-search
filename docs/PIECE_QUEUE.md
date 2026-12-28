@@ -1,0 +1,170 @@
+# The piece queue
+
+Every node in a shared test run works on single pieces of a cell, not whole cells.
+Fast nodes can no longer hoard the grid while others sit idle.
+It is off by default, it runs in test runs only, and nothing here counts toward the proof.
+
+## What it does
+
+Each cell is cut into pieces (ranges of the first search levels).
+Pieces and leases live in the DynamoDB table `pisot-pieces`: one lease per piece, a few minutes long.
+A node that finishes early splits its long pieces so that idle cores, here or on another node, get work.
+
+When every piece of a cell is finished, one node checks that the pieces cover the cell exactly once.
+It then adds up the pieces' Q lines and survivors, writes the cell's result row, and marks the cell done.
+Only that last step makes the cell final.
+
+## Turning it on
+
+It needs a shared test run and a job that carries the setting:
+
+```
+cluster/ops/job.py start <id> --t 12 --set PISOT_TEST_PIECE_QUEUE=dynamo ...
+```
+
+`job.py start` refuses the setting in these cases:
+
+- **Proof job:** the queue is for test runs only.
+- **Job one node does alone:** nothing to share.
+- **With `PISOT_TEST_PIECE_MIRROR`:** both write the same records.
+- **Tuning settings alone:** `..._LEASE_SEC` and the others mean nothing without `PISOT_TEST_PIECE_QUEUE=dynamo`.
+
+Every node of the run must use the same setting.
+The worker refuses a node that differs from the run (the first node writes the setting into `run_settings.json`).
+A run cannot also use `PISOT_TEST_PIECE_MIRROR`, which writes the same records.
+
+Any test run needs a proposal first (`docs/TEST_RUNS.md`).
+Real runs have been done: the queue alone gave no useful wall-time gain, but with fan-out on one cell finished 1.6 times sooner (see [SHARING_DEAD_END.md](SHARING_DEAD_END.md)).
+
+A piece that stops early commits the rest of its range as children.
+The last child, the rest of the outermost level, is one piece that carries most of the work, so it can run alone for a long time (in the one-node run `pq-count-1` the longest chain of such pieces took 810 s of an 834 s run).
+With `PISOT_TEST_PIECE_QUEUE_FANOUT=n` (off by default) the node halves that child at once, then its halves, at most `n` times in all, so other cores can start on them.
+The halvings are ordinary `split` records, the same kind a timed-out piece commits.
+
+## Two tables (`PISOT_TEST_PIECE_QUEUE_TABLE2=1`, off by default)
+
+The free table gives 25 read and 25 write units a second, and one queue paces itself to 20 of each.
+A second free table in `us-east-2` (`pisot-pieces-2`) gives another 25, so the queue can use twice as many.
+Each record goes to one of the two tables by a fixed hash of its key, so a lease or an out record is always found in the table that holds it.
+
+- **Queries:** a query asks both tables and merges the answer; if either fails, the whole query fails.
+- **Budgets:** each table has its own unit budget, so a busy table cannot spend the other's.
+- **Counters:** `units_written_t1` and `units_written_t2` show how evenly the load split; the plain `units_*` counters stay the sums.
+- **Fresh run id only:** never switch it on or off for a run id that already has records; they sit in the table that wrote them.
+- **Not measured yet:** the gain depends on how evenly the hash splits the writes, and on what limits a run besides the table.
+
+## What the dashboard shows
+
+Each node writes `pieces.json` in its run folder every 10 s, from its local view of the table (no extra reads).
+The status feed carries the sums as `test_run.pieces`, and the run's box shows them as a chip.
+
+- **Example:** `pieces 20/40 done in 2 open cells · 6 leased · 14 open · 2/12 cores idle on 3 nodes`
+- **Which view:** the newest node's
+- **When it goes:** after 2 minutes without a write
+
+## What keeps it safe
+
+These rules stop a crash, a slow table or a lost lease from losing, doubling or hanging work.
+
+- **Write once.** A piece's result and a cell's summary are written once and never replaced.
+- **Counts are checked twice.** A piece is refused at commit if its Q or survivor lines do not number what it reported; the cell is refused at assembly if the pieces' files do not add up.
+- **Coverage is proved.** `piece_store.walk()` must find every piece reached exactly once, with no orphans, before a cell is assembled.
+- **Finish is repeatable.** The results row is written once per file, then the S3 marker, then `done/cell.json`; a crash between steps repeats the step, and a restarted node finishes any cell its results file calls done but the table still shows open.
+- **Nothing waits for ever.** A lease won but never started lapses from the local view after two lease lengths; a commit, an assembly or a table outage that lasts 15 minutes ends the run with exit code 1 (the clock stops only when the work moves on, never because failures were far apart); a quick restart keeps retrying the cell the dead run left unfinished, for at most 15 minutes.
+- **A B0 that cannot be filtered is searched.** After 3 failures of the filter itself, B0 is searched the usual way, piece by piece; a marker or table failure after the filter does not count.
+- **A torn last line is cut off.** A results file that ends in half a row loses that half row before the next row is added; a whole row missing only its line break gets the break.
+- **A cell's B0 qcache is tied to A1.** B0 is filtered from A1's saved Q lines only if the blob's hash and line count are the ones A1's summary recorded.
+
+## The table budget
+
+The table is free only up to 25 read and 25 write units per second for the whole fleet.
+Every call a node makes is paced to its share of 80% of that, divided by the live nodes (`BudgetedClient`).
+A pacing wait shows as `paced_sec` in the summary line.
+
+- **Pieces are cheap.** A piece whose packed data is up to `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` (3,000) stays in its record; bigger files go to S3 behind a pointer.
+- **Scans are cached.** A node reads a cell's pieces and leases about every 8 seconds, using the cheaper eventually consistent read, and learns its own changes at once.
+- **Idle demand is shared.** Each busy node answers its share of the idle cores, at most 8 splits at a time.
+- **Renewals and heartbeats never wait.** A second thread renews leases and sends the heartbeat, and its calls skip the pacing wait, so a long assembly cannot make a node look dead.
+
+## What it needs
+
+An S3 location for big pieces (the run's shared S3 queue) and the in-process AWS library.
+Without them the worker refuses to start, because pieces written whole into the table would not fit the free table.
+
+## What to look at in a run
+
+The worker prints `piece queue summary: {...}` at the end, and the shadow ledger carries the same counters in `run_end`.
+
+- `pieces_claimed`, `pieces_stolen`, `pieces_healed`: work taken, taken over from a dead owner, finished for a dead owner.
+- `pieces_refused`: pieces that failed a count or size check (should be 0).
+- `throttled`, `paced_sec`, `units_read`, `units_written`: how close the run came to the table's limit.
+- `quarantined`, `blocked_cells`: pieces given up after 3 errors, cells that could not be assembled (both end the run with exit code 1).
+- `commits_left_at_drain`: finished pieces a stopping node had not committed when it left; they are searched again (`0` when it did not stop).
+- `claims_cut_short`, `seals_failed`: bad moments the node rode out; a table or S3 outage of 15 minutes ends the run with exit code 1.
+- `dispatch_<name>_sec` and `dispatch_<name>_n`: seconds and calls of the single dispatch thread, for `claim`, `commit`, `assemble`, `refresh`, `seed`, `nap` and `wait`.
+  The names do not overlap, except that `assembly_try`, `assembly_data` and `assembly_finish` are parts of `assemble`.
+  `wait` is the thread idle while every core is busy, so a large `wait` is healthy; `claim` includes any pacing wait.
+- `fanout_splits`, `fanout_partials`: halvings made and partial pieces that got them; present only with `PISOT_TEST_PIECE_QUEUE_FANOUT` on.
+- `table_units`: the `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` setting, present only when it is not `25`.
+- `io_workers`, `commits_pipelined`: concurrent I/O worker threads and pipelined piece commits; present only when `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` is above `1`.
+- `table2`, `units_read_t1`, `units_written_t1`, `units_read_t2`, `units_written_t2`, `paced_sec_t1`, `paced_sec_t2`: units and pacing waits of each table; present only with `PISOT_TEST_PIECE_QUEUE_TABLE2` on. `units_read` and `units_written` stay the sums.
+
+The shadow ledger also carries notes with the same detail per piece and cell:
+
+- `subtask_attempt`, one per finished piece: `attempt_wall_sec`, `phases` (`enum_sec`, `qparts_sec`, `filter_sec`, with `lll_sec` and `amgm_sec` inside the filter), `collect_wait_sec` (the result waiting for the dispatch thread), `commit_sec`, and `children` (up to 12 piece ids; the first is the resume child, the last is the rest of the outermost level).
+- `cell_assembled`, one per cell: `try_sec`, `data_sec`, `finish_sec`, `leaves`, `splits`.
+- `pieces_fanned`, one per partial piece that was fanned out: `splits` made and the running `total`.
+
+To find what bounds a run:
+
+- **Follow the chain.** Follow `children` from each piece to the next and add `attempt_wall_sec` along the longest path.
+- **Compare with wall time.** A chain close to the run's wall time means the run is chain-bound, as `pq-count-1` was (810 s of 834 s).
+- **Mind the gaps.** A split piece writes no `subtask_attempt`, so a fanned-out chain has gaps; measure it per node, as `pq-fan-4` was.
+
+Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the `ERROR:` line).
+
+### Research counters
+
+`enum_q` counts how often its optional cuts (rules that skip parts of the search) fire, and these counts show whether a switch under test did anything.
+They are measurement only: they are in no piece id, identity or digest, and no result depends on them.
+
+They are kept only while a research switch is set to a non-default value: `ENUM_Q_CUBE_PAIR`, `ENUM_Q_CUBE_PAIR_PROBE` or `ENUM_Q_TP_FAST`.\
+Other runs' records and rows do not change.
+
+Each finished piece carries its counts in its record, and the cell's row in `results.jsonl` carries the sums as `research_counters`.
+The row's `stderr` text repeats them after `research:`.
+
+- `cube_pair_mode`: the `ENUM_Q_CUBE_PAIR` value the cut ran with (the largest over the pieces, not a sum).
+- `cube_pair_cuts`, `cube_pair_<n>`: cube-pair hits in all, and at depth `n`.
+- `cp_probe_mode`, `cp_probe_m2`: set by `ENUM_Q_CUBE_PAIR_PROBE=1`; the bank's `M` used by tier 2 (both the largest over the pieces).
+- `cp_probe_hits<T>`, `cp_probe_hits<T>_<n>`: prefixes tier `T` (`0`, `1` or `2`) of the probe would cut, in all and at depth `n`.
+- `cp_probe_shadow<T>`, `cp_probe_shadow<T>_<n>`: nodes searched below a prefix tier `T` would have cut, so the nodes that tier would save.
+- `ep_fast_accept`, `ep_fast_fallback`: endpoint projections set up by the short method, and those that needed the full one.
+- `tail_nodes`, `tail_prunes`, `ep_prunes`, `lat_prunes`, `lat_quad`: work and hits of the tail, endpoint and lattice cuts.
+- `leaf_cert_calls`, `leaf_cert_none`, `leaf_cert_overturned`: certified bounds asked for at the last level, those that gave no bound, and rejections the certified bound took back.
+- `pieces_counted`, `pieces_searched`: pieces that carried counts, and all searched pieces; if the first is smaller, the sums fall short.
+
+Three things to know when reading them:
+
+- **A missing name is not a zero.** `enum_q` leaves out `cube_pair_*` where the cut never applies (it needs a `B1` cell with `t` from `13` to `17` and `L` from `4` to `7`), `cp_probe_*` where the probe never applies (`B1`, `t` from `13` to `17`, `L` at least `4`), and `ep_fast_*` when both are `0`.
+- **No counter shows `ENUM_Q_TP_FAST` at work.** Despite the name, `ep_fast_*` belongs to the endpoint cut and counts the same with that switch off; compare `tail_prunes`, `nodes_total` and time with a run without it.
+- **Some work is not counted.** A piece that timed out leaves no counts, and a `B0` cell filtered from the `A1` qcache has none because nothing was searched.
+
+## Symmetric capacity & live pacing
+
+`pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated **`100`**, and hard system-wide maximum **`200`**.
+
+- **Workers follow the real table:** `DynamoPieceQueue.read_table_units()` calls read-only `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, pacing `BudgetedClient` to the table's actual provisioned capacity (capped at `200`; falls back to `TABLE_UNITS` if `describe_table` fails or the table is on-demand).
+- **Telemetry on the 10 s heartbeat & `pieces.json`:** nodes publish `ddb: {actual, max: 200, wanted_s, paced_s, sdk_retried}`, which `watch_status.py` forwards on the 1 s pulse feed.
+- **Dashboard pill (`#ddbCap`):** sits left of `#fableFuel` in `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s >= 2`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
+- **No dual queue:** `TABLE2=1` is retired; every run uses one symmetric capacity number (`25`, `100`, `200`).
+- **Key PRs merged:** `#585`, `#590`, `#595`, `#596`, `#603`, `#604`, `#608`, `#610`, `#612`, `#613`, `#617`, `#618`, `#619`, `#626`, `#627`.
+
+## Proof-path status
+
+`PISOT_PIECE_QUEUE=dynamo` and `PISOT_FLOWLINE_ENABLED=1` are now enabled by default for shared proof jobs (opt out with `PISOT_PIECE_QUEUE=0` / `PISOT_FLOWLINE_ENABLED=0`).
+
+- **`PISOT_TEST_*` stays test-only:** `PISOT_TEST_PIECE_QUEUE=dynamo` is still refused without `--test-run`.
+- **`astrawalk` stays test-only:** `PISOT_WALK_ENGINE` is unaffected by this change.
+- **Evidence:** Fable 5.2 soundness review cleared (`#617`, `#618`), `pq-crashover-1` passed, and 6-node `t13-flow-6n-2` passed `check_test_run.py` + `audit_cell.py` (`8/8` cells, `18,696` pieces, `0` failures with `--blob-uri s3://<bucket>`, `8.0 s` finish spread, `1` retry in `1,227` heartbeats).
+- **Rare duplicate-row note:** if a node dies permanently *after* writing a cell's final row before clearing its lease, another node may write a second row, which `checks/check_results.py` flags.

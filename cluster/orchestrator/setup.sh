@@ -14,6 +14,9 @@ ME="$(id -un)"; CONF="$HOME/.config/pisot/orchestrator.env"; UNIT=/etc/systemd/s
 BILLED_CONF="$HOME/.config/pisot/billed.env"
 BILLED_UNIT=/etc/systemd/system/pisot-billed-sync.service
 BILLED_TIMER=/etc/systemd/system/pisot-billed-sync.timer
+FABLE_CONF="$HOME/.config/pisot/fable.env"
+FABLE_UNIT=/etc/systemd/system/pisot-fable.service
+FABLE_TIMER=/etc/systemd/system/pisot-fable.timer
 case "$(uname -m)" in
   aarch64) AWS_ZIP=awscli-exe-linux-aarch64.zip ;;
   x86_64)  AWS_ZIP=awscli-exe-linux-x86_64.zip ;;
@@ -64,13 +67,16 @@ if [ -e "$CONF" ]; then echo "keeping $CONF"
 else run install -m 600 "$REPO/cluster/orchestrator/orchestrator.env.example" "$CONF"; fi
 
 echo "== service"
-if [ "$DRY" = 1 ]; then echo "[dry-run] write $UNIT, $BILLED_UNIT and $BILLED_TIMER for $ME, repo $REPO"
+if [ "$DRY" = 1 ]; then echo "[dry-run] write $UNIT, $BILLED_UNIT, $BILLED_TIMER, $FABLE_UNIT and $FABLE_TIMER for $ME, repo $REPO"
 else
   sed -e "s#@USER@#$ME#g" -e "s#@REPO@#$REPO#g" "$REPO/cluster/orchestrator/pisot-orchestrator.service" \
     | sudo tee "$UNIT" >/dev/null
   sed -e "s#@USER@#$ME#g" -e "s#@REPO@#$REPO#g" "$REPO/cluster/orchestrator/pisot-billed-sync.service" \
     | sudo tee "$BILLED_UNIT" >/dev/null
   sudo install -m 644 "$REPO/cluster/orchestrator/pisot-billed-sync.timer" "$BILLED_TIMER"
+  sed -e "s#@USER@#$ME#g" -e "s#@REPO@#$REPO#g" "$REPO/cluster/orchestrator/pisot-fable.service" \
+    | sudo tee "$FABLE_UNIT" >/dev/null
+  sudo install -m 644 "$REPO/cluster/orchestrator/pisot-fable.timer" "$FABLE_TIMER"
 fi
 run sudo systemctl daemon-reload
 run sudo systemctl enable pisot-orchestrator
@@ -81,6 +87,10 @@ if [ -f "$BILLED_CONF" ] && ! grep -q CHANGE-ME "$BILLED_CONF" 2>/dev/null; then
 else
   echo "pisot-billed-sync.timer installed but left disabled (no $BILLED_CONF yet; see docs/ORCHESTRATOR.md)"
 fi
+
+# Off by default, and it spends API money: the timer is enabled only by hand, after fable.env is filled in and
+# FABLE_ENABLED=1 is set (docs/FABLE_OBSERVATORY.md). setup.sh never enables it.
+echo "pisot-fable.timer installed but left disabled (docs/FABLE_OBSERVATORY.md; copy cluster/orchestrator/fable.env.example to $FABLE_CONF)"
 
 if [ "$DRY" = 0 ] && ! grep -q CHANGE-ME "$CONF" 2>/dev/null; then
   run sudo systemctl restart pisot-orchestrator

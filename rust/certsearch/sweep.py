@@ -38,7 +38,7 @@ values the drivers cannot take are refused, and so are two cells that would sear
       "sets": ["c5,c7", "c5,c7,c11"],    required, not empty; each a comma list of polynomial groups of certify2.GROUPS,
                                          or "-" for none
       "classes": ["11", "10"],           level2 only, optional (absent: every admissible class of the mask)
-      "maxnodes": 200000,                level2 only, optional (default 200000, as ops/fin2.sh)
+      "maxnodes": 200000,                level2 only, optional (default 200000, as the retired ops/fin2.sh)
       "note": "..."}]}                   optional
 
 Output (OUT/sweep): lib/ (one rootgen.py, certify2.py, recheck.py for the whole run), shard.json and windows.json (copies),
@@ -106,7 +106,7 @@ CELL_KEYS = {'t', 'case', 'L', 'level', 'mask', 'A1', 'sets', 'classes', 'maxnod
 REQUIRED = ('t', 'case', 'L', 'level', 'A1', 'sets')
 MAXNODES_ROOT = 400000          # fixed inside drive2.py and rs_drive2.py; recorded in pins.json, not settable
 MAXNODES_PUSH = fin.MAXNODES_PUSH
-MAXNODES_L2 = 200000            # as ops/fin2.sh
+MAXNODES_L2 = 200000            # the value the retired ops/fin2.sh used
 SUFFIX = 'w'                    # T14CUTS_SUFFIX of the push of a root cell (fin uses y, push.py's default is x)
 EXIT_PARTIAL = 10              # a cell the time budget stopped or skipped: not finished (the suite gives it no row)
 EXIT_UNDECIDED = 11            # a cell the drivers finished, with jobs that decided nothing (node limit, retry error)
@@ -1232,6 +1232,28 @@ def read_certcheck(rc, text, planned):
     return facts, problems
 
 
+def group_lines_wanted(name_counts):
+    """{group: certificate lines} from (certificate file name, its certificate lines); claims files belong to no group."""
+    want = {}
+    for name, n in name_counts:
+        g = group_of(name)
+        if g:
+            want[g] = want.get(g, 0) + n
+    return want
+
+
+def group_count_problems(facts, want, planned):
+    """The per-group rule of the rust check: for every planned group with a result line, the certificates certcheck counted
+    must EQUAL the certificate lines of the group's files (a missing result line is read_certcheck's problem)."""
+    out = []
+    for g in planned:
+        got = (facts.get('group_lines') or {}).get(g)
+        if got is not None and int(got.get('certs') or 0) != want.get(g, 0):
+            out.append('group %s: certcheck counted %d certificates, the files hold %d certificate lines' % (
+                g, int(got.get('certs') or 0), want.get(g, 0)))
+    return out
+
+
 def check_rust(out, cfg, folders, workers, finished, unfinished):
     binpath, pin = cfg.get('check'), cfg.get('check_sha256')
     if not binpath or not os.path.isfile(binpath):
@@ -1267,16 +1289,8 @@ def check_rust(out, cfg, folders, workers, finished, unfinished):
         if problems:
             bad.append('view set%d: %s' % (k, '; '.join(problems[:4])))
         # per group, exactly: the certificates certcheck counted are the certificate lines of the group's files
-        want = {}
-        for name, (f, _p) in files.items():
-            g = group_of(name)
-            if g:
-                want[g] = want.get(g, 0) + inv['folders'][f]['files'].get(name, 0)
-        for g in planned:
-            got = (facts.get('group_lines') or {}).get(g)
-            if got is not None and int(got.get('certs') or 0) != want.get(g, 0):
-                bad.append('view set%d, group %s: certcheck counted %d certificates, the files hold %d certificate lines' % (
-                    k, g, int(got.get('certs') or 0), want.get(g, 0)))
+        want = group_lines_wanted((name, inv['folders'][f]['files'].get(name, 0)) for name, (f, _p) in files.items())
+        bad += ['view set%d, %s' % (k, p) for p in group_count_problems(facts, want, planned)]
     # per folder: the counts of the groups that hold only its files (certcheck reports per group, and one group can
     # gather the files of several cells: then the folder has no counts of its own, and only the total is checked)
     owners = {}

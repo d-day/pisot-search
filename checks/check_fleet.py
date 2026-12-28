@@ -45,6 +45,9 @@ PROVIDERS = ('aws', 'gcp', 'oci', 'local')
 FROZEN_KINDS = {'snapshot', 'volume', 'image', 'backup'}
 FROZEN_REQUIRED = ('alias', 'kind', 'provider', 'place', 'size_gb', 'made_on', 'source_node', 'purpose', 'keep_until')
 ALIAS_RE = re.compile(r'[a-z0-9][a-z0-9-]{2,60}')
+# Optional per frozen disk: how much data it holds (stored_gb) and the day that was read (stored_on).
+# Per cloud with a frozen disk, disks.rates.<cloud> says what a stored GB costs a month.
+RATE_REQUIRED = ('usd_per_gb_month', 'basis', 'read_on')
 DISK_BILLS = EXISTS                              # a machine that exists has a disk that bills even while it is off
 
 
@@ -68,7 +71,7 @@ def parse_env(path):
 def dashboard_feeds(html):
     """tag -> feed for the lists in dashboard.html, plus the GCP and local feeds."""
     tags = dict(re.findall(r"tag:\s*'([A-Z0-9-]+)',\s*url:\s*'[^']*/(status_[a-z0-9_]+\.json)'", html))
-    for key, tag in (('GCP', 'GCP'), ('LOCAL', 'LOCAL')):
+    for key, tag in (('GCP', 'GCP'), ('LOCAL', 'LOCAL'), ('ORCH_NODE', 'ORCH')):
         m = re.search(r"const DEFAULT_%s\s*=\s*'[^']*/(status_[a-z0-9_]+\.json)'" % key, html)
         if m:
             tags[tag] = m.group(1)
@@ -109,6 +112,18 @@ def date_ok(text):
         return False
 
 
+def is_number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def month_usd(d, rates):
+    """What one frozen disk costs a month: the data it holds times its cloud's rate. None when either is unknown."""
+    rate = (rates or {}).get(d.get('provider'), {}).get('usd_per_gb_month')
+    if not is_number(d.get('stored_gb')) or not is_number(rate):
+        return None
+    return d['stored_gb'] * rate
+
+
 def disk_problems(fleet, ids, today=None):
     """Errors and warnings about disk sizes and the frozen-disk list."""
     err, warn = [], []
@@ -121,6 +136,8 @@ def disk_problems(fleet, ids, today=None):
             err.append(f"disk_limits.{prov} needs min_gb, max_gb and a basis saying where they come from")
     for n in nodes:
         lo, now, hi = node_disk(fleet, n)
+        if 'takes_jobs' in n and not isinstance(n['takes_jobs'], bool):
+            err.append(f"node {n['name']}: `takes_jobs` must be true or false")
         if n.get('disk_max_gb') is not None and not n.get('disk_max_note'):
             err.append(f"node {n['name']}: disk_max_gb needs a disk_max_note saying why it differs from the provider's")
         if now is not None and lo is not None and now < lo:
@@ -160,6 +177,31 @@ def disk_problems(fleet, ids, today=None):
             err.append(f"frozen disk {a}: made_on must be a date like 2026-12-20")
         if d.get('source_node') and d['source_node'] not in names:
             err.append(f"frozen disk {a}: source_node `{d['source_node']}` is not a node in fleet.json")
+        if d.get('stored_gb') is not None:
+            if not is_number(d['stored_gb']) or d['stored_gb'] <= 0:
+                err.append(f"frozen disk {a}: stored_gb must be a positive number")
+            elif is_number(d.get('size_gb')) and d['stored_gb'] > d['size_gb']:
+                err.append(f"frozen disk {a}: stored_gb {d['stored_gb']:g} is more than size_gb {d['size_gb']:g}")
+            if not date_ok(d.get('stored_on')):
+                err.append(f"frozen disk {a}: stored_gb needs a stored_on date like 2026-12-25 saying when it was read")
+        elif d.get('stored_on') is not None:
+            err.append(f"frozen disk {a}: stored_on without stored_gb")
+        else:
+            warn.append(f"frozen disk {a}: how much data it holds is not recorded, so the dashboard cannot show its cost "
+                        "(run cluster/ops/disk_sizes.py in WSL)")
+    rates = disks.get('rates', {})
+    for prov in sorted({d.get('provider') for d in disks.get('frozen', []) if is_number(d.get('stored_gb'))}):
+        r = rates.get(prov)
+        if not isinstance(r, dict):
+            err.append(f"disks.rates.{prov} is missing: a frozen {prov} disk has a stored size, so its cost needs a rate")
+            continue
+        for k in RATE_REQUIRED:
+            if r.get(k) in (None, ''):
+                err.append(f"disks.rates.{prov}: missing field `{k}`")
+        if 'usd_per_gb_month' in r and (not is_number(r['usd_per_gb_month']) or r['usd_per_gb_month'] <= 0):
+            err.append(f"disks.rates.{prov}: usd_per_gb_month must be a positive number")
+        if r.get('read_on') and not date_ok(r['read_on']):
+            err.append(f"disks.rates.{prov}: read_on must be a date like 2026-12-25")
     # The repository is public. Nothing in this file may look like a cloud's own id.
     for i, line in enumerate(json.dumps(fleet, indent=1).splitlines(), 1):
         for rule, _ in check_secrets.scan_line(line):
@@ -191,6 +233,12 @@ def problems(fleet, clusters_dir=CLUSTERS, html=None, today=None, ids=False):
             err.append(f"node {n.get('name')}: state `{n.get('state')}` is not one of {sorted(STATES)}")
         if n.get('name') in by_name:
             err.append(f"node name `{n.get('name')}` appears twice")
+        cap = n.get('pacing_cap_usd')
+        if cap is None:
+            if n.get('takes_jobs') is not False and n.get('provider') != 'local':
+                err.append(f"node {n.get('name')}: missing `pacing_cap_usd` (the most auto-wake lets it spend before a person looks)")
+        elif not (is_number(cap) and cap > 0):
+            err.append(f"node {n.get('name')}: `pacing_cap_usd` must be a number above 0, not {cap!r}")
         by_name[n.get('name')] = n
     feeds = [n.get('status_feed') for n in nodes]
     for f in {f for f in feeds if feeds.count(f) > 1}:
@@ -393,9 +441,23 @@ def disk_sections(fleet):
                               ('Cloud', lambda d: CLOUD[d['provider']]), ('Place', lambda d: d['place']),
                               ('Size (GB)', lambda d: gb(d['size_gb'])), ('Made', lambda d: d['made_on']),
                               ('From node', lambda d: f"`{d['source_node']}`")]))
+    rates = disks.get('rates', {})
     for d in frozen:
-        extra = f" It holds {d['stored_gb']:g} GB of data." if d.get('stored_gb') else ''
+        extra = ''
+        if d.get('stored_gb'):
+            extra = f" It holds {d['stored_gb']:g} GB of data (read {d['stored_on']})"
+            cost = month_usd(d, rates)
+            if cost is not None:
+                extra += f", {'at most' if rates[d['provider']].get('upper_bound') else 'about'} ${cost:.2f} a month"
+            extra += '.'
         out.append(f"* **`{d['alias']}`:** {d['purpose']}{extra} Keep until: {d['keep_until']}{'' if d['keep_until'].endswith('.') else '.'}")
+    if rates:
+        out += ['', 'What a stored GB costs a month, used for the figures above and on the dashboard.\n'
+                'Gigabytes here are the clouds\' own: 1 GB is 2^30 bytes.\n']
+        for prov in PROVIDERS:
+            if prov in rates:
+                r = rates[prov]
+                out.append(f"* **{CLOUD[prov]}:** ${r['usd_per_gb_month']:g} per GB-month (read {r['read_on']}). {r['basis']}")
     out += ['', 'Each alias stands for one cloud id.\n'
             f"The ids are in `{disks['ids_file']}` on the laptop, and git ignores that file.\n"
             f"{disks['ids_note']}\n",
@@ -435,7 +497,15 @@ def render(fleet):
                   ('Oracle, Always Free x86 micro', plan['oracle_free_micro'], '`oracle-free-micro`'),
                   ('Local', plan['local'], '`local`')],
                  [('Group', lambda r: r[0]), ('Nodes', lambda r: r[1]), ('Name in `fleet.json`', lambda r: r[2])]),
-           f"Active Oracle group: `{ora['active_group']}`.\n"]
+           f"Active Oracle group: `{ora['active_group']}`.\n",
+           '## Spending caps\n',
+           'Each node has two caps, and both are set per node.\n',
+           '* **Pacing cap:** `pacing_cap_usd` on the node in `docs/fleet.json`. The most it may have spent over its life before auto-wake stops starting it.',
+           '* **What it is for:** a pause for a person to look at the spend, not a hard stop. Raise it once the spend has been checked.',
+           '* **Hard cap:** the node\'s own budget, `PISOT_BUDGET_USD` in its private cluster file (for example $90 on an Oracle node). The node powers itself off there.',
+           '* **Auto-wake:** uses the smaller of the two.\n',
+           table([n for n in nodes if n.get('pacing_cap_usd') is not None],
+                 [('Node', lambda n: f"`{n['name']}`"), ('Pacing cap', lambda n: f"${n['pacing_cap_usd']:g}")])]
     sections = [('Google', 'gcp'), ('AWS', 'aws'), ('Oracle small group', 'oracle-small'),
                 ('Oracle big group', 'oracle-big'), ('Oracle Always Free Arm', 'oracle-free'),
                 ('Oracle Always Free x86 micro', 'oracle-free-micro'), ('Local', 'local')]

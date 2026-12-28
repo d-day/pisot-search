@@ -6,7 +6,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/ops/clusters" "$T/bin" "$T/home"
-cp "$HERE"/*.sh "$T/ops/"; cp "$HERE/../run_about.py" "$T/"; mkdir -p "$T/cluster"; ln -s "$T/ops" "$T/cluster/ops" 2>/dev/null
+cp "$HERE"/*.sh "$T/ops/"; cp "$HERE/../run_about.py" "$T/"; mkdir -p "$T/node"; cp "$HERE/../node/snapshot_mount.py" "$HERE/../node/install_snapshot_mount.sh" "$T/node/"; mkdir -p "$T/cluster"; ln -s "$T/ops" "$T/cluster/ops" 2>/dev/null
 LOG="$T/calls.log"; : > "$LOG"; echo none > "$T/state"
 DATA_SUM="$(printf data | sha256sum | awk '{print $1}')"
 
@@ -16,12 +16,17 @@ echo "aws \$*" >> "$LOG"
 st() { cat "$T/state"; }
 case "\$*" in
   *"s3 cp - "*) cat > "$T/parked_body" ;;
-  *"s3 rm "*"/parked/"*) [ -f "$T/rm_slow" ] && /bin/sleep 1; [ -f "$T/rm_fail" ] && exit 1; echo done > "$T/rm_done" ;;
+  *"s3 rm "*"/parked/"*) [ -f "$T/rm_slow" ] && /bin/sleep 1; [ -f "$T/rm_fail" ] && exit 1; echo done > "$T/rm_done"; rm -f "$T/marker_body" ;;
+  *"s3 cp s3://"*"/parked/"*) cat "$T/marker_body" 2>/dev/null || exit 1 ;;
+  *"s3 cp s3://"*"/status_t_ocig.json"*) cat "$T/feed_body" 2>/dev/null || exit 1 ;;
   *"s3 cp s3://"*"/queue/up/"*) cat "$T/up_body" 2>/dev/null || exit 1 ;;
   *"get-parameter"*) echo ami-test ;;
   *"describe-spot-price-history"*) echo "0.40 us-east-1a" ;;
+  *"describe-volumes"*) [ -f "$T/vol_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the DescribeVolumes operation" >&2; exit 254; }
+     cat "$T/vol_body" 2>/dev/null || echo 0 ;;
   *"run-instances"*) echo running > "$T/state"; echo i-test ;;
-  *"start-instances"*) [ -f "$T/rm_done" ] || echo overlap > "$T/start_before_rm_done"
+  *"start-instances"*) [ -f "$T/start_fail" ] && { echo "An error occurred (UnauthorizedOperation) when calling the StartInstances operation" >&2; exit 254; }
+     [ -f "$T/rm_done" ] || echo overlap > "$T/start_before_rm_done"
      n=\$(cat "$T/spot_fails" 2>/dev/null || echo 0)
      if [ "\$n" -gt 0 ]; then echo \$((n-1)) > "$T/spot_fails"
        echo "An error occurred (IncorrectSpotRequestState) when calling the StartInstances operation" >&2; exit 254; fi
@@ -60,6 +65,7 @@ case "\$*" in
   *"compute instance launch"*) echo running > "$T/state"; echo ocid1.instance.test ;;
   *"--action START"*) echo running > "$T/state" ;;
   *"--action SOFTSTOP"*) echo stopped > "$T/state" ;;
+  *"--action STOP"*) echo stopped > "$T/state" ;;
   *"compute instance terminate"*) echo none > "$T/state" ;;
   *"availability-domain list"*) echo AD-TEST-1 ;;
   *"compute image list"*) echo ocid1.image.test ;;
@@ -68,6 +74,7 @@ STUB
 cat > "$T/bin/ssh" <<STUB
 #!/bin/bash
 cmd="\${@: -1}"; echo "ssh \$*" >> "$LOG"
+[ -f "$T/ssh_down" ] && exit 255   # a guest that does not answer
 # Scripts sent on stdin (test.sh on a cloud node): keep them, answer from files.
 if [ "\$cmd" = "sudo bash -s" ]; then
   in="\$(cat)"; echo "\$in" >> "$T/remote.log"
@@ -79,6 +86,12 @@ if [ "\$cmd" = "sudo bash -s" ]; then
   exit 0
 fi
 case "\$cmd" in
+  *wind_down*) cat "$T/in_grace" 2>/dev/null ;;   # seconds in the grace period, if any
+  *job_loop.py*) [ -f "$T/old_code" ] && exit 1 ;;   # a node whose code lacks the setting
+  *"sed -n 's/^PISOT_JOBS_STAY_FOR_HELD_MIN=//p'"*) cat "$T/env_value" 2>/dev/null ;;
+  *mktemp*"PISOT_JOBS_STAY_FOR_HELD_MIN="*)    # set_env.sh's edit: keep the new value to read back
+    [ -f "$T/edit_fail" ] && exit 1
+    echo "\$cmd" | sed -n "s/.*echo 'PISOT_JOBS_STAY_FOR_HELD_MIN=\\([0-9]*\\)'.*/\\1/p" > "$T/env_value" ;;
   "sudo tar "*) cat "$T/run.tgz" 2>/dev/null ;;
   *"show -p ActiveState -p NRestarts pisot-node"*)
     [ -f "$T/inactive" ] && echo "ActiveState=inactive" || echo "ActiveState=active"
@@ -186,7 +199,7 @@ check() { # check "name" command...
 }
 # START_WAIT is node by default; the older checks below confirm starts over SSH, so ops() keeps
 # ssh unless a check sets START_WAIT itself (START_WAIT= , set but empty, means the real default).
-ops() { START_WAIT="${START_WAIT-ssh}" PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/$1" "${@:2}" 2>&1; }
+ops() { START_WAIT="${START_WAIT-ssh}" START_NODE_WAIT="${START_NODE_WAIT:-5}" PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/$1" "${@:2}" 2>&1; }
 logged() { grep -q -- "$1" "$LOG"; }
 not() { ! "$@"; }
 not_logged() { ! grep -q -- "$1" "$LOG"; }
@@ -227,6 +240,60 @@ check "update --force passes --force"           logged 'update.sh --force'
 reset; ops stop.sh t-aws --now >/dev/null
 check "stop --now skips the patient drain"      not_logged 'USR1'
 check "stop --now still stops the service"      logged 'systemctl stop pisot-node'
+
+# --- snapshot_mount_setup.sh: off by default; sends the helper from this checkout and runs it as root on a running node ---
+reset; out="$(ops snapshot_mount_setup.sh t-aws --yes)"
+check "mount setup refuses a stopped node"       grep -q 'must be running' <<<"$out"
+check "...and runs nothing on it"                not_logged 'sudo bash -s'
+ops start.sh t-aws >/dev/null
+: > "$T/remote.log"; reset; out="$(ops snapshot_mount_setup.sh t-aws --check)"
+check "mount setup --check only checks"          grep -q 'install_snapshot_mount.sh" --check' "$T/remote.log"
+check "...and sends the checkout's helper"       grep -q 'base64 -d > "$d/snapshot_mount.py"' "$T/remote.log"
+check "...never running anything from /opt/pisot" not grep -q '/opt/pisot' "$T/remote.log"
+: > "$T/remote.log"; reset; ops snapshot_mount_setup.sh t-aws --yes >/dev/null
+check "mount setup installs as root on the node" grep -q 'install_snapshot_mount.sh" $' "$T/remote.log"
+check "...from a root-owned temporary folder"    grep -q 'mktemp -d' "$T/remote.log"
+: > "$T/remote.log"; reset; ops snapshot_mount_setup.sh t-aws --remove >/dev/null
+check "mount setup --remove takes it away"       grep -q 'install_snapshot_mount.sh" --remove' "$T/remote.log"
+: > "$T/remote.log"; reset; out="$(ops snapshot_mount_setup.sh t-aws --dry-run)"
+check "mount setup --dry-run touches no node"    not_logged 'sudo bash -s'
+check "...and says what it would send"           grep -q 'dry-run.*sha256' <<<"$out"
+reset; out="$(ops snapshot_mount_setup.sh t-aws --check --remove)"
+check "mount setup refuses --check with --remove" grep -q 'not both' <<<"$out"
+check "...and runs nothing"                      not_logged 'sudo bash -s'
+reset; out="$(ops snapshot_mount_setup.sh t-aws)"
+check "mount setup asks before it installs"      grep -q 'confirmation needed' <<<"$out"
+check "...and installs nothing without it"       not_logged 'sudo bash -s'
+echo stopped > "$T/state"
+
+# --- the grace period: a node that ran out of work stays up so its data can be collected ---
+echo running > "$T/state"; echo 125 > "$T/in_grace"; reset; out="$(ops stop.sh t-aws)"
+check "stop refuses a node in its grace period"  grep -q 'in its grace period (waiting for 2 min 5 s)' <<<"$out"
+check "...and says how to override"              grep -q -- '--skip-grace' <<<"$out"
+check "...and does not drain it"                 not_logged 'USR1'
+check "...and does not power it off"             not_logged 'stop-instances'
+check "...and does not park it"                  not_logged '/parked/'
+reset; out="$(ops stop.sh t-aws --dry-run)"
+check "stop --dry-run does not refuse"           not grep -q 'grace period' <<<"$out"
+reset; out="$(ops stop.sh t-aws --skip-grace)"
+check "stop --skip-grace stops it anyway"        logged 'stop-instances'
+check "...after the usual drain"                 logged 'USR1'
+echo running > "$T/state"; : > "$T/in_grace"; reset; out="$(ops stop.sh t-aws)"
+check "stop does not refuse a node doing work"   logged 'stop-instances'
+echo running > "$T/state"; echo 125 > "$T/in_grace"; reset
+out="$(ops stop.sh t-aws --now --no-wait)"
+check "stop --now is refused in the grace period too" not_logged 'stop-instances'
+reset; out="$(ops teardown.sh t-aws --yes --no-archive)"
+check "teardown refuses a node in its grace period" grep -q 'in its grace period' <<<"$out"
+check "...and deletes nothing"                   not_logged 'terminate-instances'
+reset; out="$(ops teardown.sh t-aws --yes --no-archive --skip-grace)"
+check "teardown --skip-grace deletes it anyway"  logged 'terminate-instances'
+rm -f "$T/in_grace"
+# The probe must match the grace process, and nothing that only mentions the file or itself.
+pat="$(sed -n "s/.*pgrep -f '\([^']*\)'.*/\1/p" "$HERE/lib.sh" | head -1 | sed 's/\\\\/\\/g')"
+check "grace probe matches the wait itself"      bash -c "echo 'python3 -u /opt/pisot/src/cluster/node/wind_down.py --headline idle' | grep -Eq '$pat'"
+check "grace probe ignores a pager on the file"  bash -c "! echo 'less /opt/pisot/src/cluster/node/wind_down.py' | grep -Eq '$pat'"
+check "grace probe ignores its own command"      bash -c "! echo \"pgrep -f '$pat'\" | grep -Eq '$pat'"
 
 # --- several clusters at once ---
 echo none > "$T/state"; reset
@@ -363,6 +430,15 @@ check "cloud test: overlay owned by the service"   grep -q 'chown pisot:pisot' "
 check "cloud test: drop-in tolerates no overlay"   grep -q 'EnvironmentFile=-%s' "$RL"
 check "cloud test: restarts the service"           grep -q 'systemctl restart --no-block pisot-node' "$RL"
 check "cloud test reports the run"                 grep -q 'chk-1 is running' <<<"$out"
+check "a default grace gives no warning"           bash -c "! grep -q 'PISOT_IDLE_GRACE_MIN' <<<'$out'"
+# A node whose own node.env keeps a longer grace (a leftover from an earlier run) is named at start.
+echo stopped > "$T/state"; echo '1||0|0.5|||40' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id grace-1 --keep 15)"
+check "a node.env grace of 40 is warned about"     grep -q 'sets PISOT_IDLE_GRACE_MIN=40, not the default 5' <<<"$out"
+check "...and the test still starts"               bash -c "grep -q 'grace-1 is running' <<<'$out' && grep -qx PISOT_IDLE_GRACE_MIN=15 '$OS'"
+echo stopped > "$T/state"; echo '1||0|0.5' > "$T/cinfo"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --survivors analysis/x.csv.gz --run-id chk-2 --set PISOT_TEST_SURVIVORS_TIER=easy --set PISOT_TEST_SURVIVORS_PART=1/4)"
+check "cloud test: part of a .csv.gz survivor file" bash -c "grep -qx PISOT_TEST_SURVIVORS=analysis/x.csv.gz '$OS' && grep -qx PISOT_TEST_SURVIVORS_TIER=easy '$OS' && grep -qx PISOT_TEST_SURVIVORS_PART=1/4 '$OS'"
 echo running > "$T/state"; echo '1|chk-1|1|0.7' > "$T/cinfo"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-a)"
 check "a node still on after a test is reused"     bash -c "grep -q 'still on after chk-1' <<<'$out' && ! grep -q 'instances start' '$LOG' && grep -qx PISOT_SPECULATIVE_RUN_ID=t9-a '$OS'"
@@ -470,6 +546,13 @@ reset; out="$(ops test.sh t-gcp end)"
 check "end drains the run"                         logged 'USR1 pisot-node'
 check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'
 check "end powers the node off"                    logged 'instances stop'
+echo running > "$T/state"; echo 200 > "$T/in_grace"; reset; out="$(ops test.sh t-gcp end)"
+check "end refuses a node in its grace period"     grep -q 'in its grace period (waiting for 3 min 20 s)' <<<"$out"
+check "...changing nothing"                        bash -c "! grep -q -e USR1 -e 'rm -f' -e 'instances stop' '$LOG'"
+reset; out="$(ops test.sh t-gcp end --skip-grace)"
+check "end --skip-grace ends it anyway"            logged 'instances stop'
+rm -f "$T/in_grace"; echo running > "$T/state"; reset; out="$(ops test.sh t-gcp end)"
+check "end does not refuse a node doing work"      logged 'instances stop'
 reset; out="$(ops test.sh t-gcp end)"
 check "end on a stopped node does nothing"         bash -c "grep -q 'already stopped' <<<'$out' && ! grep -q ssh '$LOG'"
 
@@ -497,6 +580,49 @@ check "new nodes are written held by default"       bash -c "$(declare -f hold_u
 echo 'PISOT_HOLD=0' >> "$T/ops/clusters/t-hold.env"
 check "an explicit PISOT_HOLD=0 is respected"        bash -c "$(declare -f hold_ud); T='$T'; hold_ud | grep -q '^PISOT_HOLD=0$'"
 check "release.sh exists and parses"                 bash -n "$T/ops/release.sh"
+
+# --- set_env.sh: one allowed line of node.env, then a restart ---
+echo running > "$T/state"; echo 0 > "$T/env_value"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "set_env drains the node first"               logged 'kill --kill-whom=main -s USR1 pisot-node'
+check "set_env writes the line into node.env"       logged "echo 'PISOT_JOBS_STAY_FOR_HELD_MIN=35' >>"
+check "set_env restarts the service"                logged 'systemctl start pisot-node'
+check "set_env reads the value back and says so"    grep -q 'PISOT_JOBS_STAY_FOR_HELD_MIN=35 is set' <<<"$out"
+check "set_env reminds you of the cluster file"     grep -q 'clusters/t-aws.env' <<<"$out"
+reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "already set: nothing is drained or restarted" bash -c "grep -q 'already 35' <<<'$out' && ! grep -q -e USR1 -e 'systemctl start' '$LOG'"
+echo 0 > "$T/env_value"
+for bad in PISOT_JOBS_STAY_FOR_HELD_MIN=121 PISOT_JOBS_STAY_FOR_HELD_MIN=-1 \
+           PISOT_JOBS_STAY_FOR_HELD_MIN=soon PISOT_JOBS_STAY_FOR_HELD_MIN= PISOT_JOBS_STAY_FOR_HELD_MIN=99999 \
+           PISOT_ASTRA_WALK=fastest PISOT_ASTRA_WALK= PISOT_ASTRA_WALK=Fast \
+           "PISOT_X=a b" "PISOT_X=a'b" 'PISOT_X=a`b' 'PISOT_X=a$b' 'PISOT_X=a"b' 'PISOT_X=a;b' 'PISOT_X=a|b' 'PISOT_X=a\b' 'PISOT_X=a&b'; do
+  reset; out="$(ops set_env.sh t-aws "$bad" --yes)"
+  check "set_env refuses $bad"                      grep -q 'error: PISOT' <<<"$out"
+  check "set_env reaches no machine for $bad"       bash -c "! grep -q -e ssh -e 'describe-instances' '$LOG'"
+done
+reset; out="$(ops set_env.sh t-aws 'PISOT_X$Y=1' --yes)"
+check "set_env refuses a name that is not capitals, digits, underscores" bash -c "! grep -q -e ssh -e 'describe-instances' '$LOG'"
+reset; out="$(ops set_env.sh t-aws PISOT_HOLD=0 --dry-run)"
+check "set_env now accepts any other well-formed setting" bash -c "grep -q 'dry-run' <<<'$out' && grep -q 'set PISOT_HOLD=0' <<<'$out'"
+reset; out="$(ops set_env.sh t-aws PISOT_ASTRA_WALK=fast --dry-run)"
+check "set_env accepts PISOT_ASTRA_WALK=fast (dry run)" bash -c "grep -q 'dry-run' <<<'$out' && grep -q 'set PISOT_ASTRA_WALK=fast' <<<'$out'"
+reset; out="$(ops set_env.sh t-aws PISOT_ASTRA_WALK=python --dry-run)"
+check "set_env accepts PISOT_ASTRA_WALK=python (dry run)" bash -c "grep -q 'set PISOT_ASTRA_WALK=python' <<<'$out'"
+reset; out="$(ops set_env.sh t-aws --yes)"
+check "set_env needs a setting"                     grep -q 'give one setting' <<<"$out"
+reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 PISOT_HOLD=0 --yes)"
+check "set_env takes one setting at a time"         grep -q 'one setting at a time' <<<"$out"
+reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --dry-run)"
+check "set_env --dry-run changes nothing"           bash -c "grep -q 'dry-run' <<<'$out' && ! grep -q -e USR1 -e 'systemctl start' -e mktemp '$LOG'"
+echo stopped > "$T/state"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "set_env refuses a stopped node"              bash -c "grep -q 'start it first' <<<'$out' && ! grep -q -e USR1 -e 'start-instances' '$LOG'"
+echo running > "$T/state"; echo 200 > "$T/in_grace"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "set_env refuses a node in its grace period"  bash -c "grep -q 'in its grace period' <<<'$out' && ! grep -q -e USR1 -e mktemp '$LOG'"
+rm -f "$T/in_grace"
+: > "$T/old_code"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "set_env warns when the node's code is older"  grep -q 'does not read PISOT_JOBS_STAY_FOR_HELD_MIN yet' <<<"$out"
+rm -f "$T/old_code"; echo 0 > "$T/env_value"; : > "$T/edit_fail"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"
+check "a failed edit starts the service again"       bash -c "grep -q 'was not changed' <<<'$out' && grep -q 'systemctl start pisot-node' '$LOG'"
+rm -f "$T/edit_fail"
 
 # --- parked: stopped on purpose, so the orchestrator leaves it off ---
 sed -i '/PISOT_BAD/d' "$T/ops/clusters/t-aws.env"
@@ -558,6 +684,100 @@ check "oci teardown archives through scp"           bash -c "grep -q 'scp .*ubun
 check "oci teardown deletes the boot volume too"    logged 'instance terminate --instance-id ocid1.instance.test --preserve-boot-volume false --force'
 check "oci node with no instance reads none"        bash -c "PATH='$T/bin:$PATH' bash -c \". '$T/ops/lib.sh'; load_cluster t-oci; node_state\" | grep -qx none"
 echo none > "$T/state"
+
+# --- Oracle: the guest powered itself off, but Oracle still says RUNNING (and bills it) ---
+{ cat "$T/ops/clusters/t-oci.env"; echo "PISOT_STATUS_S3_URI=s3://bkt/status_t_ocig.json"; } > "$T/ops/clusters/t-ocig.env"
+NOW="$(date -u +%s)"
+marker() { printf '{"cluster":"t-ocig","parked_ts":%s,"reason":"powered itself off: out of work","by":"%s"}\n' "$1" "$2" > "$T/marker_body"; }
+feed() { printf '{"updated_ts": %s}\n' "$1" > "$T/feed_body"; }
+nstate() { PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-ocig; node_state" 2>/dev/null; }
+echo running > "$T/state"; rm -f "$T/marker_body" "$T/feed_body"
+check "oci RUNNING with no parked marker reads running"          bash -c "[ '$(nstate)' = running ]"
+marker $((NOW-3600)) node; feed $((NOW-3600))
+check "oci RUNNING, parked by the node, silent since: stopped"   bash -c "[ '$(nstate)' = stopped ]"
+feed $((NOW-100))
+check "oci RUNNING but the node reported after parking: running" bash -c "[ '$(nstate)' = running ]"
+feed $((NOW-3600)); marker $((NOW-3600)) alice
+check "oci RUNNING, parked by a person, not the node: running"   bash -c "[ '$(nstate)' = running ]"
+marker $((NOW-30)) node; feed $((NOW-30))
+check "oci RUNNING, parked 30 s ago, still shutting down: running" bash -c "[ '$(nstate)' = running ]"
+marker $((NOW-3600)) node; rm -f "$T/feed_body"
+check "oci RUNNING with an unreadable feed reads running"        bash -c "[ '$(nstate)' = running ]"
+printf 'not json\n' > "$T/marker_body"; feed $((NOW-3600))
+check "oci RUNNING with an unreadable marker reads running"      bash -c "[ '$(nstate)' = running ]"
+
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "oci start of a parked-off RUNNING guest stops it first"   logged 'action STOP'
+check "oci start then starts it"                                 logged 'action START'
+check "oci start does not call it already running"               not grep -q 'already running' <<<"$out"
+check "oci start stops before it starts"                         bash -c "[ \$(grep -n 'action STOP' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n 'action START' '$LOG' | head -1 | cut -d: -f1) ]"
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops stop.sh t-ocig)"
+check "oci stop of a parked-off RUNNING guest ends the billing"  logged 'action STOP'
+check "oci stop of it is not the ACPI soft stop"                 not_logged 'action SOFTSTOP'
+check "oci stop of it says why"                                  grep -q 'powered off but Oracle still lists it as running' <<<"$out"
+# node_stop_off_guest: the orchestrator's STOP for a guest that is off but still billed (ORCH_STOP_OFF_GUESTS)
+nsh() { PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-ocig; $1" >/dev/null 2>&1; }
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo running > "$T/state"; reset
+nsh node_stop_off_guest; rc=$?
+check "off-guest stop: sends an API STOP"                        logged 'action STOP'
+check "off-guest stop: never the soft stop"                      not_logged 'action SOFTSTOP'
+check "off-guest stop: returns 0"                                bash -c "[ $rc = 0 ]"
+check "off-guest stop: Oracle then says STOPPED"                 bash -c "[ \"\$(cat '$T/state')\" = stopped ]"
+reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: asked again, sends nothing"               not_logged 'action'
+check "off-guest stop: asked again, returns 1"                   bash -c "[ $rc = 1 ]"
+reset; out="$(ops start.sh t-ocig)"
+check "start after the off-guest stop: no second STOP"           not_logged 'action STOP'
+check "start after the off-guest stop: just START"               logged 'action START'
+check "start after the off-guest stop: no STOP failure"          not grep -qi 'did not report STOPPED' <<<"$out"
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo stopped > "$T/state"; reset
+out="$(ops stop.sh t-ocig)"
+check "stop.sh of an already STOPPED parked-off guest: no STOP"  not_logged 'action'
+check "stop.sh of it says already stopped"                       grep -q 'already stopped' <<<"$out"
+feed $((NOW-100)); echo running > "$T/state"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: node reported after parking: nothing"     not_logged 'action'
+check "off-guest stop: node reported after parking: returns 1"   bash -c "[ $rc = 1 ]"
+marker $((NOW-3600)) alice; feed $((NOW-3600)); reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: parked by a person: nothing"              not_logged 'action'
+marker $((NOW-3600)) node; rm -f "$T/feed_body"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: unreadable feed: nothing"                 not_logged 'action'
+marker $((NOW-3600)) node; feed $((NOW-3600)); echo running > "$T/state"; reset
+PATH="$T/bin:$PATH" HOME="$T/home" DRY_RUN=1 bash -c ". '$T/ops/lib.sh'; load_cluster t-ocig; DRY_RUN=1; node_stop_off_guest" >/dev/null 2>&1
+check "off-guest stop: dry run sends no STOP"                    not_logged 'action STOP'
+rm -f "$T/marker_body" "$T/feed_body"; echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "oci start of a really running node changes nothing"       not_logged 'action'
+
+# --- Oracle: RUNNING, no parked marker, but the node is silent and SSH is dead (guest_silent_off) ---
+rm -f "$T/marker_body"; feed $((NOW-3600)); touch "$T/ssh_down"; echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig --no-wait)"   # --no-wait: the stubbed ssh stays down, so there is no node to wait for
+check "silent: no marker, stale feed, no ssh: stops it first"    logged 'action STOP'
+check "silent: ...then starts it"                                logged 'action START'
+check "silent: ...and says why"                                  grep -q 'has not reported for 60 min and SSH does not answer' <<<"$out"
+check "silent: does not call it already running"                 not grep -q 'already running' <<<"$out"
+check "silent: stops before it starts"                           bash -c "[ \$(grep -n 'action STOP' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n 'action START' '$LOG' | head -1 | cut -d: -f1) ]"
+check "silent: probed ssh more than once before deciding"        bash -c "[ \$(grep -c '^ssh ' '$LOG') -ge 12 ]"
+rm -f "$T/ssh_down"; feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "silent feed but ssh answers: changes nothing"             not_logged 'action'
+check "silent feed but ssh answers: reads already running"       grep -q 'already running' <<<"$out"
+touch "$T/ssh_down"; feed $((NOW-100)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "fresh feed, ssh not answering: changes nothing"           not_logged 'action'
+check "fresh feed: does not even probe ssh"                      not_logged '^ssh '
+rm -f "$T/feed_body"; echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig)"
+check "unreadable feed, ssh dead: changes nothing"               not_logged 'action'
+feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(ops start.sh t-ocig --dry-run)"
+check "dry run never probes or stops"                            bash -c "! grep -q 'action' '$LOG' && ! grep -q '^ssh ' '$LOG'"
+feed $((NOW-3600)); echo running > "$T/state"; reset
+out="$(PISOT_GUEST_SILENT_SEC=7200 ops start.sh t-ocig)"
+check "feed younger than PISOT_GUEST_SILENT_SEC: changes nothing" not_logged 'action'
+rm -f "$T/ssh_down" "$T/feed_body"; echo none > "$T/state"
+echo none > "$T/state"
 { cat "$T/ops/clusters/t-oci.env"; echo OCI_PREEMPTIBLE=1; } > "$T/ops/clusters/t-ocip.env"
 out="$(ops deploy.sh t-ocip --yes --dry-run)"
 check "oci preemptible needs the shared queue"      grep -q 'needs PISOT_S3_QUEUE' <<<"$out"
@@ -617,6 +837,47 @@ spot_start '' >/dev/null; rc=$?
 check "spot retry gives up after 5 minutes"         bash -c "[ \$(grep -c '^sleep 5\$' '$LOG') -eq 60 ] && [ \$(grep -c 'start-instances' '$LOG') -eq 61 ]"
 rm -f "$T/spot_fails"
 
+# --- restart guard: no start while a snapshot-inspection volume is attached (lib.sh snapshot_volume_guard) ---
+echo stopped > "$T/state"; echo 2 > "$T/vol_body"; reset
+out="$(spot_start '')"; rc=$?
+check "guard: node_start is refused with code 3"    bash -c "[ $rc = 3 ]"
+check "guard: nothing is started"                   not_logged 'start-instances'
+check "guard: it says how many and what to do"      bash -c "echo '$out' | grep -q '2 snapshot-inspection volume(s) still attached' && echo '$out' | grep -q 'snapshot_volume.py status'"
+check "guard: asks AWS for the tag on this node"    bash -c "grep -q 'describe-volumes.*Name=tag-key,Values=pisot-snapshot-inspect' '$LOG' && grep -q 'Name=attachment.instance-id,Values=i-test' '$LOG'"
+check "guard: sends no start notice"                not_logged 'pisot_ntfy'
+check "guard: the tag is the one snapshot_volume.py writes" grep -q "^TAG = 'pisot-snapshot-inspect'" "$HERE/snapshot_volume.py"
+reset; out="$(ops start.sh t-aws)"; rc=$?
+check "guard: start.sh refuses with code 3"         bash -c "[ $rc = 3 ]"
+check "guard: start.sh does not start"              not_logged 'start-instances'
+check "guard: start.sh does not unpark either"      not_logged 'parked/t-aws'
+check "guard: start.sh says it was refused"         bash -c "echo '$out' | grep -q 'not started'"
+reset; out="$(ops start.sh t-aws --dry-run)"; rc=$?
+check "guard: --dry-run is refused too"             bash -c "[ $rc = 3 ]"
+echo 0 > "$T/vol_body"; reset
+out="$(spot_start '')"; rc=$?
+check "guard: none attached, the node starts"       bash -c "[ $rc = 0 ] && grep -q 'start-instances' '$LOG'"
+echo stopped > "$T/state"; : > "$T/vol_fail"; reset
+out="$(spot_start '')"; rc=$?
+check "guard: a failed check warns and starts"      bash -c "[ $rc = 0 ] && grep -q 'start-instances' '$LOG' && echo '$out' | grep -q 'could not check for an attached snapshot-inspection volume'"
+rm -f "$T/vol_fail"
+echo running > "$T/state"; echo 1 > "$T/vol_body"; reset
+out="$(ops start.sh t-aws)"
+check "guard: a running node is not checked"        bash -c "echo '$out' | grep -q 'already running' && ! grep -q describe-volumes '$LOG'"
+echo stopped > "$T/state"; reset
+out="$(PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster t-gcp; node_start" 2>&1)"; rc=$?
+check "guard: other providers are not asked"        bash -c "[ $rc = 0 ] && ! grep -q describe-volumes '$LOG'"
+echo stopped > "$T/state"; echo 1 > "$T/vol_body"; reset
+out="$(ops start.sh t-aws --no-wait --yes)"; rc=$?
+check "guard: start.sh --no-wait does not report success on a refusal" bash -c "[ $rc = 3 ]"
+echo 0 > "$T/vol_body"; : > "$T/start_fail"; reset
+out="$(ops start.sh t-aws --no-wait --yes)"; rc=$?
+check "start.sh stops with the failure when the cloud start fails" bash -c "[ $rc != 0 ] && echo '$out' | grep -q UnauthorizedOperation"
+rm -f "$T/start_fail"
+echo 1 > "$T/vol_body"; echo stopped > "$T/state"; reset
+out="$(ops teardown.sh t-aws --yes 2>&1)"; rc=$?
+check "guard: teardown of a stopped node does not start it, deletes nothing" bash -c "[ $rc != 0 ] && ! grep -q 'start-instances\\|terminate-instances' '$LOG' && echo '$out' | grep -q 'not started; nothing deleted'"
+rm -f "$T/vol_body"; echo stopped > "$T/state"
+
 # --- optional PISOT_START_TRACE JSONL ---
 TRACE="$T/start_trace.jsonl"; rm -f "$TRACE"
 echo stopped > "$T/state"; reset
@@ -637,6 +898,10 @@ check "node signal: start succeeds"                  grep -q 't-aws: working (no
 check "node signal: reads the up object"             logged 'aws s3 cp s3://bucket/queue/up/t-aws.json -'
 check "node signal: no ssh call at all"              not_logged '^ssh '
 check "node signal: no journalctl call"              not_logged 'journalctl'
+up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws --dry-run)"
+check "start --dry-run does not crash on the node signal" bash -c "! grep -q 'unbound variable' <<<'$out' && grep -q 't-aws: working' <<<'$out'"
+check "start --dry-run starts nothing"               not_logged 'start-instances'
 up_json bootold0000 "$(( $(now_s) - 3600 ))" old1234
 echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_NODE_WAIT=2 ops start.sh t-aws)"
 check "stale signal (older boot) is not accepted"    bash -c "! grep -q 'node signal:' <<<'$out'"
@@ -670,7 +935,7 @@ FAKE_TOPIC=sekrit   # a variable, so the secret scan sees no literal topic
 push_msg() {  # push_msg NODE TS BOOT COMMIT: one line of ntfy's JSON stream
   printf '{"id":"x%s","time":%s,"expires":1,"event":"message","topic":"sekrit-up","title":"%s","message":"up node=%s boot=%s ts=%s commit=%s"}\n' "$2" "$2" "$1" "$1" "$3" "$2" "$4" >> "$T/push_body"; }
 rm -f "$T/up_body" "$T/push_body" "$T/push_hang" "$T/curl.pid"
-echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-push)"
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_NODE_WAIT=1 ops start.sh t-push)"
 check "push off by default: no curl"                 not_logged '^curl '
 push_msg t-push "$(( $(now_s) + 3 ))" bootpush9999 push77
 echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_PUSH=1 START_PUSH_HEAD=5 ops start.sh t-push)"
@@ -747,5 +1012,72 @@ reset; lib "load_cluster t-aws; DRY_RUN=1; node_stop_cloud" >/dev/null
 check "dry-run closes nothing"                        not_logged '-O exit'
 check "a long HOME falls back to a short path in /tmp"   bash -c "LIBHOME=\"$T/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"; mkdir -p \"\$LIBHOME\"; PATH=\"$T/bin:\$PATH\" HOME=\"\$LIBHOME\" bash -c \". $T/ops/lib.sh; load_cluster t-aws; _ssh_mux_dir\" | grep -q \"^/tmp/pisot-ssh-\""
 rm -rf "$MUXDIR" "$SH"
+
+# --- phone notices for changes made from outside the node (docs/NOTIFICATIONS.md) ---
+# The sender is replaced by a stub that logs its arguments, so nothing is sent.
+NTFY_LOG="$T/ntfy.log"
+cat > "$T/ntfy_stub.py" <<'PYEOF'
+import os, sys
+with open(os.environ['NTFY_LOG'], 'a') as f:
+    f.write(' '.join(sys.argv[1:]) + '\n')
+PYEOF
+# NT= (empty) means no topic; OPS_NOTIFY=0 and DRY_RUN=1 are set per check.
+NT_DEFAULT=probe-topic
+nlib() { NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="${NPY:-$T/ntfy_stub.py}" OPS_ACTION_BY=probe PISOT_NTFY_TOPIC="${NT-$NT_DEFAULT}" lib "$1"; }
+sent() { grep -qx -- "$1" "$NTFY_LOG"; }
+silent() { [ ! -s "$NTFY_LOG" ]; }
+
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; node_start" >/dev/null
+check "node_start sends a start notice"            sent 'node_action action=start by=probe'
+echo running > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; node_stop_cloud" >/dev/null
+check "node_stop_cloud sends a stop notice"        sent 'node_action action=stop by=probe'
+echo running > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; node_terminate" >/dev/null
+check "node_terminate sends a delete notice"       sent 'node_action action=delete by=probe'
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; OPS_ACTION_BY=orchestrator node_start" >/dev/null
+check "the orchestrator is named as the one who asked" sent 'node_action action=start by=orchestrator'
+
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+NT= nlib "load_cluster t-aws; node_start" >/dev/null
+check "no topic: no notice, and the start still happens" silent
+check "...and the node did start"                  bash -c "[ \"\$(cat '$T/state')\" = running ]"
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+OPS_NOTIFY=0 nlib "load_cluster t-aws; node_start" >/dev/null
+check "OPS_NOTIFY=0: no notice"                    silent
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; DRY_RUN=1; node_start" >/dev/null
+check "dry run: no notice"                         silent
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+nlib "load_cluster t-aws; run() { return 1; }; node_start; echo rc=\$?" > "$T/rc.out"
+check "a failed start sends no notice"             silent
+check "...and still fails"                         grep -q 'rc=1' "$T/rc.out"
+echo stopped > "$T/state"; : > "$NTFY_LOG"
+NPY=/nonexistent/sender.py nlib "load_cluster t-aws; node_start; echo rc=\$?" > "$T/rc.out"
+check "a sender that fails never fails the action" grep -q 'rc=0' "$T/rc.out"
+
+# The scripts: each names itself as the one who asked.
+echo none > "$T/state"; : > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops deploy.sh t-aws --yes >/dev/null
+check "deploy.sh sends a created notice"           sent 'node_action action=deploy by=deploy.sh'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops update.sh t-aws >/dev/null
+check "update.sh sends a restart notice"           sent 'node_action action=restart by=update.sh detail=update to the latest code'
+echo 0 > "$T/env_value"; : > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes >/dev/null
+check "set_env.sh sends a restart notice"          sent 'node_action action=restart by=set_env.sh detail=set PISOT_JOBS_STAY_FOR_HELD_MIN=35 in node.env'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops stop.sh t-aws >/dev/null
+check "stop.sh sends a stop notice"                sent 'node_action action=stop by=stop.sh'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops start.sh t-aws >/dev/null
+check "start.sh sends a start notice"              sent 'node_action action=start by=start.sh'
+: > "$NTFY_LOG"
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops start.sh t-aws >/dev/null
+check "start.sh on a running node sends nothing"   silent
+NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops teardown.sh t-aws --yes --no-archive >/dev/null
+check "teardown.sh sends a delete notice"          sent 'node_action action=delete by=teardown.sh'
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

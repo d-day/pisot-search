@@ -188,6 +188,61 @@ class Archive(unittest.TestCase):
             self.assertIn(want, m)
 
 
+class SlimArchive(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, os.path.join(HERE, '..', 'cluster'))
+        import ledger_archive
+        self.la = ledger_archive
+        self.tmp = tempfile.mkdtemp()
+        self.rec = {'case': 'B', 't': 1, 'delta': 0, 'L': 2, 'd': 4, 'Q_count': 2, 'extra': 'kept',
+                    'survivors': [{'Q': [2, -3], 'A_coeffs_asc': [2, 1, 2], 'F0': 1.5, 'LB': 1.0, 'lll_status': 'EMPTY'},
+                                  {'Q': [2, -4], 'A_coeffs_asc': [2, 0, 2], 'F0': 1.5, 'LB': 1.0, 'lll_status': 'EMPTY'}]}
+
+    def test_slim_record_drops_only_the_named_field_and_marks_the_row(self):
+        out = self.la.slim_record(self.rec)
+        self.assertEqual(out['slim'], ['A_coeffs_asc'])
+        self.assertEqual([list(s) for s in out['survivors']], [['Q', 'F0', 'LB', 'lll_status']] * 2)
+        self.assertEqual({k: v for k, v in out.items() if k not in ('slim', 'survivors')},
+                         {k: v for k, v in self.rec.items() if k != 'survivors'})
+        self.assertIn('A_coeffs_asc', self.rec['survivors'][0])           # the input is not changed
+        self.assertEqual(self.la.slim_record(out)['slim'], ['A_coeffs_asc'])  # twice is the same
+
+    def test_add_slim_writes_one_marked_file_the_checks_accept(self):
+        src = os.path.join(self.tmp, 'done.json')
+        with open(src, 'w') as f:
+            json.dump(self.rec, f)
+        ledger, archive = os.path.join(self.tmp, 'q.jsonl'), os.path.join(self.tmp, 'ledger')
+        open(ledger, 'w').close()
+        self.assertEqual(self.la.add([src], ledger, archive, slim=True), 0)
+        path = self.la.archive_path(('B', 1, 0, 2), archive)
+        got = self.la.read_record(path)
+        self.assertEqual(got, self.la.slim_record(self.rec))
+        self.assertEqual(self.la.read_text(path), json.dumps(got))      # the one-line rule check_results enforces
+        self.assertEqual([p for p in check_survivors.check_row(got)[0] if 'ceiling' not in p], [])
+        self.assertEqual(self.la.add([src], ledger, archive, slim=True), 0)   # same record again: already archived
+        self.assertEqual(self.la.add([src], ledger, archive), 1)              # a full record differs: refused
+
+
+class ArchiveSummaries(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.join(tempfile.mkdtemp(), 'ledger')
+
+    def test_a_cell_file_without_a_summary_is_reported(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L5', self.root)
+        archive(row(L=6) + '\n', 'B_12_d1_L6', self.root)
+        open(f'{self.root}/t12/B_12_d1_L5.compact.json', 'w').write('{}')
+        got = check_results.check_summaries(self.root)
+        self.assertEqual(len(got), 1)
+        self.assertIn('B_12_d1_L6.json.gz', got[0][0])
+        self.assertIn('summary', got[0][1])
+
+    def test_summary_files_are_not_cell_files(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L5', self.root)
+        open(f'{self.root}/t12/B_12_d1_L5.compact.json', 'w').write('{}')
+        self.assertEqual(check_results.check_summaries(self.root), [])
+        self.assertEqual(len(check_results.archive_files(self.root)), 1)
+
+
 class Survivors(unittest.TestCase):
     # Worked by hand. t=1, Q = 2y - 3: A = 2(z+1)^2 - 3z = 2z^2 + z + 2; delta=1 times (z+1).
     GOOD = {0: [2, 1, 2], 1: [2, 3, 3, 2]}
@@ -218,6 +273,20 @@ class Survivors(unittest.TestCase):
         self.assertIn('A_coeffs_asc', self.problems(self.row(A_coeffs_asc=[2, 2, 2]))[0])
         self.assertIn('A_coeffs_asc', self.problems(self.row(A_coeffs_asc=None))[0])
 
+    def test_slim_row_may_leave_out_a_coeffs_asc_and_only_then(self):
+        def slim(r, marks=('A_coeffs_asc',)):
+            r = dict(r, slim=list(marks))
+            r['survivors'] = [{k: v for k, v in s.items() if k != 'A_coeffs_asc'} for s in r['survivors']]
+            return r
+        for delta in (0, 1):
+            self.assertEqual(self.problems(slim(self.row(delta))), [], delta)
+        self.assertIn('A_coeffs_asc', self.problems(slim(self.row(), marks=()))[0])      # left out, not marked
+        self.assertIn('A_coeffs_asc', self.problems(slim(self.row(), marks=('F0',)))[0])  # marked for another field
+        marked_but_present = dict(self.row(A_coeffs_asc=[2, 2, 2]), slim=['A_coeffs_asc'])
+        self.assertIn('A_coeffs_asc', self.problems(marked_but_present)[0])              # a stored copy is still checked
+        self.assertEqual(self.problems(dict(self.row(), slim=['A_coeffs_asc'])), [])     # a correct stored copy passes
+        self.assertTrue(any('leading' in p for p in self.problems(slim(self.row(Q=[3, -3])))))  # other checks still run
+
     def test_row_and_status_rules(self):
         for change, text in (({'LB': 2.0}, 'LB'), ({'LB': float('nan')}, 'LB'), ({'F0': None}, 'LB'),
                              ({'Q': [3, -3]}, 'leading'), ({'Q': [2, -3, 1]}, 'integers'),
@@ -230,6 +299,20 @@ class Survivors(unittest.TestCase):
         self.assertIn('ceiling', check_survivors.check_row(dict(self.row(1), L=2))[0][0])
         self.assertTrue(check_survivors.check_row([])[0] and check_survivors.check_row({})[0])
 
+    def test_the_provenance_of_another_walk_must_be_complete(self):
+        good = {'engine': 'fast', 'source': {'verify.py': '3526faee1f1d', 'verify_fast.py': 'f3d723c90b1c'}, 'calls': 1,
+                'fallbacks': 0, 'method': 'lll', 'caps': {'walk': 2000, 'late': 0, 'lll': 1000000}}
+        self.assertEqual(self.problems(self.row(astra_walk=good, lll_method='lll')), [])
+        for bad in (None, {}, dict(good, engine='python'), dict(good, source={}), dict(good, fallbacks=None),
+                    dict(good, source={'verify.py': '3526faee1f1d'}), dict(good, method='astra_exact'),
+                    {k: v for k, v in good.items() if k != 'calls'}):
+            self.assertIn('astra_walk', self.problems(self.row(astra_walk=bad, lll_method='lll'))[0])
+        held = dict(good, unresolved=[{'cap': 2000}], method='astra_unresolved')
+        self.assertEqual(self.problems(self.row(statuses=('BUDGET_EXCEEDED',), astra_walk=held,
+                                                lll_method='astra_unresolved')), [])
+        self.assertIn('unresolved', ' '.join(self.problems(self.row(astra_walk=held))))
+        self.assertIn('undecided', ' '.join(self.problems(self.row(lll_method='astra_unresolved'))))
+
     def test_repeats_are_notes_unless_they_disagree(self):
         r = self.row(statuses=('EMPTY', 'EMPTY', 'BUDGET_EXCEEDED', None))
         _, repeats, undecided = check_survivors.check_row(r)
@@ -241,7 +324,8 @@ class Survivors(unittest.TestCase):
     def test_exit_codes(self):
         d = tempfile.mkdtemp()
         p = os.path.join(d, 'ledger.jsonl')
-        self.assertEqual(check_survivors.main(['--ledger', p]), 1)      # nothing checked
+        arch = os.path.join(d, 'no-archive')
+        self.assertEqual(check_survivors.main(['--ledger', p, '--archive', arch]), 1)  # nothing checked
         good = {'case': 'B', 't': 2, 'delta': 0, 'L': 1, 'd': 6, 'survivors': [
             {'Q': [1, -5, 7], 'A_coeffs_asc': [1, -1, 3, -1, 1], 'F0': 1.5, 'LB': 1.0,
              'lll_status': 'EMPTY'}]}
@@ -249,7 +333,7 @@ class Survivors(unittest.TestCase):
                            (json.dumps(dict(good, d=7)) + '\n', 1)):
             with open(p, 'w', encoding='utf-8') as f:
                 f.write(text)
-            self.assertEqual(check_survivors.main(['--ledger', p]), code, text)
+            self.assertEqual(check_survivors.main(['--ledger', p, '--archive', arch]), code, text)
 
 
 class Docs(unittest.TestCase):
@@ -265,12 +349,30 @@ class Docs(unittest.TestCase):
 
     def test_lists_code_tables_maths_skipped(self):
         long = ' '.join(['word'] * 80)
-        text = f'- {long}\n\n| {long} |\n\n```\n{long}\n```\n\n$$\n{long}\n$$\n\n# {long}\n'
+        text = f'- {long}\n\n| A | B |\n|---|---|\n| x | y |\n\n```\n{long}\n```\n\n$$\n{long}\n$$\n\n# {long}\n'
         self.assertEqual(check_docs.check_file(self.write(text)), [])
 
     def test_abbreviations_and_decimals_not_sentences(self):
         s, _ = check_docs.measure('Use e.g. v0.8 and 1.5 s, i.e. fast. Then stop.')
         self.assertEqual(s, 2)
+
+    def test_table_shape_warns(self):
+        wide = '| A | B | C | D |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |\n'
+        self.assertEqual(len(check_docs.check_file(self.write(wide))), 1)
+        long_head = '| A very long header | B |\n|---|---|\n| 1 | 2 |\n'
+        self.assertEqual(len(check_docs.check_file(self.write(long_head))), 1)
+        long_cell = '| A | B |\n|---|---|\n| one two three four five six seven | 2 |\n'
+        self.assertEqual(len(check_docs.check_file(self.write(long_cell))), 1)
+        ok = '| A | B |\n|---|---|\n| short cell | 2 |\n'
+        self.assertEqual(check_docs.check_file(self.write(ok)), [])
+
+    def test_section_opening_and_plain_label_warn(self):
+        no_prose = '## Things\n\n| A | B |\n|---|---|\n| 1 | 2 |\n'
+        self.assertEqual(len(check_docs.check_file(self.write(no_prose))), 1)
+        prose = '## Things\n\nThese things matter here.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n'
+        self.assertEqual(check_docs.check_file(self.write(prose)), [])
+        labelled = 'Plain English: short version.\n'
+        self.assertEqual(len(check_docs.check_file(self.write(labelled))), 1)
 
     def test_opt_out_and_exempt_paths(self):
         long = ' '.join(['One sentence here.'] * 4)
@@ -358,6 +460,9 @@ class EndToEnd(unittest.TestCase):
     def test_archived_cell_may_be_added_never_changed(self):
         archive(row(L=5) + '\n', 'B_12_d1_L5')
         self.commit('archive a cell')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)   # no summary file beside it yet
+        open(f'{check_results.ARCHIVE}/t12/B_12_d1_L5.compact.json', 'w').write('{}')
+        self.commit('add its summary file')
         self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)
         self.assertEqual(check_survivors.main([]), 1)   # synthetic rows have no A, LB: checked
         archive(row(L=5, surv=((9, 9),)) + '\n', 'B_12_d1_L5')
@@ -373,6 +478,61 @@ class EndToEnd(unittest.TestCase):
         open('notes.md', 'a').write('\nUnrelated.\n')
         self.commit('new')
         self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 0)
+
+
+class RunParallel(unittest.TestCase):
+    def test_parallel_passes_and_propagates_failure(self):
+        import run_parallel
+        ok = [(f'ok-{i}', [sys.executable, '-c', f'print("hi {i}")']) for i in range(4)]
+        rc, res = run_parallel.run_all(ok, jobs=2)
+        self.assertEqual((rc, len(res)), (0, 4))
+        bad = ok + [('fail', [sys.executable, '-c', 'import sys; sys.exit(3)'])]
+        rc, res = run_parallel.run_all(bad, jobs=2)
+        self.assertEqual(rc, 1)
+        self.assertEqual([r[0] for r in res if r[1] != 0], ['fail'])
+
+    def test_priority_orders_slowest_first(self):
+        import run_parallel
+        d = tempfile.mkdtemp()
+        for name in ('test_a.py', 'test_b.py', 'test_slow.py', 'test_skip.py'):
+            with open(os.path.join(d, name), 'w') as f:
+                f.write('')
+        ap = type('A', (), dict(discover_dir=d, skip=['test_skip.py'], script_dir=d,
+                                scripts=['s1'], priority=['test_slow.py', 's1'],
+                                python=sys.executable, stdin=False, shard=None, shard_unittest=[]))()
+        cmds = run_parallel.build_commands(ap)
+        names = [os.path.basename(lbl) for lbl, _ in cmds]
+        self.assertEqual(names[:2], ['test_slow.py', 'test_s1.py'])
+        self.assertNotIn('test_skip.py', names)
+
+    def test_priority_ignores_the_directory_name(self):
+        # mkdtemp() picks a random name; one that contains a priority word ("s1") once made
+        # every command match it and broke the order about 1 run in 200.
+        import run_parallel
+        d = os.path.join(tempfile.mkdtemp(), 'tmps1dir')
+        os.mkdir(d)
+        for name in ('test_a.py', 'test_b.py', 'test_slow.py'):
+            with open(os.path.join(d, name), 'w') as f:
+                f.write('')
+        ap = type('A', (), dict(discover_dir=d, skip=[], script_dir=d,
+                                scripts=['s1'], priority=['test_slow.py', 's1'],
+                                python=sys.executable, stdin=False, shard=None, shard_unittest=[]))()
+        names = [os.path.basename(lbl) for lbl, _ in run_parallel.build_commands(ap)]
+        self.assertEqual(names[:2], ['test_slow.py', 'test_s1.py'])
+
+    def test_sharding_partitions_all_commands_without_overlap(self):
+        import run_parallel
+        d = tempfile.mkdtemp()
+        for name in ('test_a.py', 'test_b.py', 'test_c.py', 'test_d.py', 'test_e.py'):
+            with open(os.path.join(d, name), 'w') as f:
+                f.write('')
+        seen = []
+        for k in (1, 2):
+            ap = type('A', (), dict(discover_dir=d, skip=[], script_dir=d, scripts=[],
+                                    priority=[], python=sys.executable, stdin=False,
+                                    shard=f'{k}/2', shard_unittest=[]))()
+            seen += [os.path.basename(lbl) for lbl, _ in run_parallel.build_commands(ap)]
+        self.assertEqual(sorted(seen), ['test_a.py', 'test_b.py', 'test_c.py', 'test_d.py', 'test_e.py'])
 
 
 if __name__ == '__main__':

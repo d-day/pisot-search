@@ -15,14 +15,25 @@ do_start() {
   # It runs beside the cloud start, not before it, and is always waited for (finish_unpark) before
   # this script reports anything. unpark_node never fails (see lib.sh), so there is no error to lose.
   # The START_PUSH=1 curl stream never outlives this script either.
+  # An Oracle guest that powered itself off is still RUNNING to Oracle, so node_start must STOP it before it
+  # can START it. Its proof is the parked marker, which unpark_node removes, so ask first (lib.sh guest_parked_off).
+  # A node with a snapshot-inspection volume attached is not started or unparked (lib.sh snapshot_volume_guard).
+  case "$st" in stopped|stopping) snapshot_volume_guard || exit $? ;; esac
+  GUEST_OFF=0; [ "$st" = stopped ] && [ "$PROVIDER" = oci ] && guest_parked_off && GUEST_OFF=1
+  # No marker, but Oracle says running while the node has been silent and SSH is dead (lib.sh guest_silent_off):
+  # the guest is off or hung, and START does nothing to a RUNNING instance, so STOP it first like the case above.
+  if [ "$st" = running ] && [ "$PROVIDER" = oci ] && guest_silent_off; then
+    say "$CLUSTER: Oracle lists it running, but it has not reported for $((SILENT_AGE_SEC / 60)) min and SSH does not answer; stopping, then starting it"
+    st=stopped; GUEST_OFF=1
+  fi
   UNPARK_PID=""; trap 'push_listen_stop; finish_unpark' EXIT
   [ "$st" = none ] || { unpark_node & UNPARK_PID=$!; }
   case "$st" in
     none)    die "$CLUSTER: no node found (deploy it first: deploy.sh $CLUSTER)" ;;
     running) finish_unpark; say "$CLUSTER: already running"; return 0 ;;
     pending) say "$CLUSTER: already starting" ;;
-    stopping) say "$CLUSTER: still stopping; waiting"; wait_state stopped 300 || die "$CLUSTER: did not reach stopped"; t0="$(date -u +%s)"; push_listen_start "$t0"; node_start ;;
-    stopped) say "$CLUSTER: starting"; t0="$(date -u +%s)"; push_listen_start "$t0"; node_start ;;
+    stopping) say "$CLUSTER: still stopping; waiting"; wait_state stopped 300 || die "$CLUSTER: did not reach stopped"; t0="$(date -u +%s)"; push_listen_start "$t0"; node_start || exit $? ;;
+    stopped) say "$CLUSTER: starting"; t0="$(date -u +%s)"; push_listen_start "$t0"; node_start || exit $? ;;
     *) die "$CLUSTER: unexpected state '$st'" ;;
   esac
   finish_unpark

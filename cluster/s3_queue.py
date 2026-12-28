@@ -19,7 +19,7 @@ ts is older than lease_ttl (owner preempted / crashed) may be stolen; the
 steal is conditional on the ETag observed, so two stealers cannot both win.
 """
 import uuid
-import argparse, atexit, functools, json, os, shutil, socket, subprocess, sys, threading, time
+import argparse, atexit, contextlib, functools, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 
 # The pinned library goes first on this program's own path. Not PYTHONPATH: the aws
 # command is a Python program too, and would load versions it does not support.
@@ -30,12 +30,26 @@ if AWS_LIB_DIR and AWS_LIB_DIR not in sys.path:
 # (0 or 1), so a run with the library can be compared with one without it.
 REPORT = bool(os.environ.get('PISOT_AWS_LIB') or os.environ.get('PISOT_TEST_AWS_LIB'))
 
+BOTO3_IMPORT_ERROR = ''     # why boto3 could not be imported, kept so the log can say it
 try:
     import boto3
     from botocore.exceptions import ClientError
-except Exception:  # pragma: no cover - CLI fallback
+except Exception as _exc:  # pragma: no cover - CLI fallback
     boto3 = None
     ClientError = Exception
+    BOTO3_IMPORT_ERROR = f'{type(_exc).__name__}: {_exc}'
+
+
+def import_facts():
+    """One line on where this program looks for boto3: its Python, the pinned folder and
+    whether that folder is on the path. For the message that says boto3 is missing, which
+    on its own never says why."""
+    if not AWS_LIB_DIR:
+        folder = 'PISOT_AWS_LIB_DIR not set'
+    else:
+        folder = (f'PISOT_AWS_LIB_DIR={AWS_LIB_DIR} ({"exists" if os.path.isdir(AWS_LIB_DIR) else "missing"}, '
+                  f'{"on" if AWS_LIB_DIR in sys.path else "not on"} sys.path)')
+    return f'python {sys.version.split()[0]} at {sys.executable}; {folder}'
 
 
 class S3Transient(Exception):
@@ -142,11 +156,15 @@ class S3WorkQueue:
                 self.s3 = cand
                 self.aws = None
             else:
+                _say(f'boto3 {boto3.__version__} from {os.path.dirname(boto3.__file__)} cannot do '
+                     f'conditional writes (IfNoneMatch/IfMatch); using the aws command. {import_facts()}')
                 self.s3 = None
                 self.aws = _aws_bin()
                 if not (self.aws and os.path.exists(self.aws)):
                     raise RuntimeError('botocore lacks IfNoneMatch/IfMatch and aws CLI unavailable')
         else:
+            _say(f'boto3 could not be imported ({BOTO3_IMPORT_ERROR or "no error recorded"}); '
+                 f'using the aws command. {import_facts()}')
             self.s3 = None
             self.aws = _aws_bin()
             if not (self.aws and os.path.exists(self.aws)):
@@ -380,6 +398,36 @@ class S3WorkQueue:
             except OSError:
                 pass
 
+    @_timed
+    def read_blob(self, name):
+        """Bytes of <prefix>/<name>, or None only if S3 says there is no such object. Any other
+        failure raises S3Transient: get_blob answers None to that too."""
+        s3_key = self._blob_key(name)
+        if self.s3 is not None:
+            try:
+                return self.s3.get_object(Bucket=self.bucket, Key=s3_key)['Body'].read()
+            except Exception as e:
+                code = str(((getattr(e, 'response', None) or {}).get('Error') or {}).get('Code'))
+                if code == 'NoSuchKey':         # a bare 404 does not say what is missing
+                    return None
+                raise S3Transient(f'get {s3_key}: {e!r}') from e
+        fd, tmp = tempfile.mkstemp(prefix='s3blob_read_')
+        os.close(fd)
+        try:
+            p = subprocess.run([self.aws, 's3api', 'get-object', '--bucket', self.bucket, '--key', s3_key, tmp],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
+            if p.returncode == 0:
+                with open(tmp, 'rb') as f:
+                    return f.read()
+            if '(NoSuchKey)' in (p.stderr or ''):
+                return None
+            raise S3Transient(f'get {s3_key}: {(p.stderr or "").strip()[:300]}')
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise S3Transient(f'get {s3_key}: {e!r}') from e
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+
     # ---- heartbeat -------------------------------------------------------
     def _heartbeat(self):
         interval = max(1.0, min(300.0, self.lease_ttl / 3.0))
@@ -491,7 +539,7 @@ class S3WorkQueue:
         no = {'claimed': False, 'kind': None, 'previous_host': None}
         try:
             if self._head(self._k('done', task_key)) is not None:
-                return no
+                return dict(no, reason='done')
             claim_key = self._k('claims', task_key)
             if self._put(claim_key, self._payload(task_key), if_none_match=True):
                 self._own(task_key, claim_key)

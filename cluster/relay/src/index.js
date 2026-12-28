@@ -8,6 +8,7 @@
 //   GET /ws               WebSocket, read-only, for dashboards
 //   GET /latest           newest pulse per feed (JSON)
 //   GET /stats            usage counters per UTC day (JSON)
+//   POST /ddb/escalate    authenticated DynamoDB symmetric cap step-up (100 or 200; off by default)
 //   GET /health           "ok"
 //
 // Free plan budget (4 nodes at 1/s): incoming WebSocket messages bill at
@@ -20,11 +21,78 @@ const MAX_PULSE_BYTES = 16 * 1024;
 const MIN_GAP_MS = 250;           // per feed: drop pulses faster than 4/s
 const FLUSH_MS = 60 * 1000;       // persist counters at most once a minute
 
-const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
+const json = (obj, status = 200, extraHeaders = {}) => new Response(JSON.stringify(obj), {
   status,
   headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*',
-             'cache-control': 'no-store' },
+             'cache-control': 'no-store', ...extraHeaders },
 });
+
+const DDB_ALLOWED_TARGETS = new Set([100, 200, 300, 400, 500]);
+
+function validateDdbEscalate(body) {
+  if (!body || typeof body !== 'object') return { ok: false, status: 400, error: 'invalid JSON body' };
+  const target = body.target;
+  const current = body.current;
+  if (!Number.isInteger(target) || !DDB_ALLOWED_TARGETS.has(target)) {
+    return { ok: false, status: 400, error: 'target must be 100, 200, 300, 400, or 500' };
+  }
+  if (typeof current !== 'number' || !Number.isFinite(current) || current < 0) {
+    return { ok: false, status: 400, error: 'current must be a non-negative number' };
+  }
+  if (!(target > current && target <= 500)) {
+    return { ok: false, status: 400, error: 'target must be greater than current and at most 500' };
+  }
+  return { ok: true, target, current };
+}
+
+export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
+  if (!originOk(req, env)) return json({ ok: false, error: 'origin not allowed' }, 403);
+  if (req.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'POST, OPTIONS',
+        'access-control-allow-headers': 'authorization, content-type',
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  if (req.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405);
+  const publicOk = env.DDB_PUBLIC_ORIGIN_OK === '1' && Boolean(req.headers.get('Origin'));
+  if (!publicOk) {
+    if (!env.DDB_ESCALATE_TOKEN) return json({ ok: false, error: 'escalation disabled' }, 503);
+    if (!(await tokenOk(req.headers.get('Authorization'), env.DDB_ESCALATE_TOKEN))) {
+      return json({ ok: false, error: 'unauthorized' }, 401);
+    }
+  }
+  let body;
+  try { body = await req.json(); } catch (e) { return json({ ok: false, error: 'invalid JSON body' }, 400); }
+  const v = validateDdbEscalate(body);
+  if (!v.ok) return json({ ok: false, error: v.error }, v.status);
+  if (!env.DDB_UPDATE_URL) {
+    return json({ ok: false, error: 'dynamodb updater not configured' }, 501);
+  }
+  const res = await fetchImpl(env.DDB_UPDATE_URL, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${env.DDB_UPDATE_TOKEN || env.DDB_ESCALATE_TOKEN}`,
+    },
+    body: JSON.stringify({
+      target: v.target,
+      current: v.current,
+      read_capacity_units: v.target,
+      write_capacity_units: v.target,
+    }),
+  });
+  let upstream = {};
+  try { upstream = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    return json({ ok: false, error: upstream.error || `updater failed (${res.status})` }, res.status);
+  }
+  return json({ ok: true, actual: v.target, max: 500, read_capacity_units: v.target, write_capacity_units: v.target }, 200);
+}
 
 async function tokenOk(header, secret) {
   if (!secret || !header || !header.startsWith('Bearer ')) return false;
@@ -47,6 +115,7 @@ export default {
     const url = new URL(req.url);
     const upgrade = (req.headers.get('Upgrade') || '').toLowerCase() === 'websocket';
     if (url.pathname === '/health') return new Response('ok');
+    if (url.pathname === '/ddb/escalate') return handleDdbEscalate(req, env);
     if (url.pathname === '/node') {
       if (!upgrade) return new Response('WebSocket only', { status: 426 });
       if (!FEED_RE.test(url.searchParams.get('feed') || '')) return new Response('bad feed', { status: 400 });

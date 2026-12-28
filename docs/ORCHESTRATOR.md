@@ -7,8 +7,8 @@ It replaces the laptop watchdog (`cluster/all_shards_watchdog.sh`, disabled sinc
 * **Restarts preempted nodes:** a Spot or preemptible node that the cloud stopped is started again.
 * **Leaves parked nodes off:** a node stopped on purpose is "parked" and stays off until `start.sh`.
 * **Publishes its status:** `status_orchestrator.json`, shown as the bar above the provider columns on the dashboard.
-* **Never more:** it only reads state and starts nodes.\
-  It never stops, deploys or deletes anything; deploys and teardowns stay on the laptop.
+* **Never more:** it reads state and starts nodes, and deploys and deletes nothing; deploys and teardowns stay on the laptop.\
+  Its one stop is optional and off by default: an Oracle guest that powered itself off but is still `RUNNING` (billed) to Oracle, below.
 
 ## Parked nodes
 
@@ -42,6 +42,18 @@ A wrong start costs money; a skipped one waits two minutes.
   Use it for AWS, whose persistent Spot requests restart nodes themselves.
 * **Alerts (ntfy):** budget cap, three failed starts in a row, an unreadable marker or feed.\
   Each is sent once until it clears.
+* **Oracle guest off but still billed (off by default):** `ORCH_STOP_OFF_GUESTS=1` in the orchestrator's settings.\
+  Oracle keeps billing an instance whose guest ran `sudo poweroff` until it gets an API `STOP` ([ORACLE.md](ORACLE.md)).\
+  With the setting on, each round the watchdog asks, for every Oracle node it reads as stopped, whether Oracle itself still says `RUNNING` and the guest is proven off: the node's own parked marker, and no feed update since.\
+  Only then it sends `STOP`. The guest is already off, so nothing is lost. Billing ends within about four minutes of the power-off (120 s of proof, then the next round).\
+  The status file gets `stop_off_guests` (`stopped`, `failed` counts), the row says what it did, a failed `STOP` is an alert, and a phone notice goes out when `PISOT_NTFY_TOPIC` is set.\
+  Nothing else is stopped: not AWS, not Google, not a working Oracle node.
+* **A job with no node awake (off by default):** `ORCH_ALERT_UNSTAFFED_MIN=10` in the orchestrator's settings, with `ORCH_JOBS_URI` (rollout steps: [JOBS.md](JOBS.md#switching-on-the-held-cells-settings)).\
+  It alerts, once per job, when a job is `on`, a node was seen running it, and no node has been awake to take it for that many minutes.\
+  It never wakes a node, because that costs money; the alert names `job.py wake <id> --wake auto`.
+  * **Why:** a crashed node's cells stay locked up to 30 minutes, and the other nodes may be off by then (`docs/TEST_RUNS.md`, "the lease trap").
+  * **Asleep:** a node the cloud calls stopped counts at once; any other node counts as awake for 15 minutes after its last report.
+  * **Memory:** it only knows jobs it saw running since it started, so a job queued and never started does not alert.
 
 ## Status file
 
@@ -62,6 +74,35 @@ It goes to `ORCH_STATUS_S3_URI` and to `~/.cache/pisot/status_orchestrator.json`
 The dashboard bar turns amber when the file is more than 5 rounds old, and red when there are alerts.\
 Without the file it says "not set up".
 
+## Rich fleet feed (`status_fleet.json`, off by default)
+
+When `ORCH_PUBLISH_FLEET=1` is set, `watchdog.py` also publishes `status_fleet.json` beside `status_orchestrator.json` on every round (`120 s`) and republish tick (`30 s`).\
+It is public via the bucket's existing `status_*.json` policy, carries no secrets or URIs, and leaves `status_orchestrator.json` unchanged.
+
+* **Top-level fields:** `v` (`1`), `generated_at`, `updated_ts`, `last_check_ts`, `age_sec`, `stale_after_sec` (`300`), `check_interval_sec`, `publish_every_sec`, `host`, `owner`, `lease_expires_ts`, `cpu_pct`, `includes_local`, `jobs_source`, `notes`, `nodes[]`.
+* **Per-node fields:** `name`, `cluster`, `provider`, `mode`, `state`, `availability`, `hold`, `hold_by`, `vcpus`, `cpu_pct`, `hourly_usd`, `budget_usd`, `spend_usd`, `remaining_usd`, `wake`, `jobs_enabled`, `queue_enabled`, `disk_free_gb`, `disk_total_gb`, `disk_source`, `last_report_ts`, `report_age_sec`, `feed_updated_ts`, `job`, `idle_poweroff`, `note`.
+* **Leak guard:** before upload, the serialized JSON is scanned for `s3://`, `gs://`, `ntfy.sh/`, `ocid1.`, `arn:aws`, `i-<17hex>`, `AKIA`/`ASIA`, and `-----BEGIN`. Any match blocks the upload and raises an alert.
+* **IAM permission:** add `arn:aws:s3:::BUCKET/status_fleet.json` to `s3:PutObject` before enabling on a live host.
+
+## Job summary feed (`status_jobs.json`, off by default)
+
+When `ORCH_PUBLISH_JOBS=1` and `ORCH_JOBS_URI` are set, `watchdog.py` reads the job store once per round (`120 s`), shares `store.nodes()` with `status_fleet.json`, and publishes a strict-allowlist `status_jobs.json`.
+
+* **Memory safety:** defaults `PISOT_JOBS_READERS=1` on the orchestrator so the 1 GB swapless micro VM never spawns 8 concurrent `aws` CLIs.
+* **Bounded size:** includes all `on` and `stopped` jobs plus the newest `ORCH_JOBS_DONE_LIMIT` (`20`) `done` jobs; `counts` holds the full totals (`on`, `stopped`, `done`, `refused`).
+* **Excluded:** `queue`, `program`, `code`, `workdir`, `pip`, `items`, `certs`, `recheck`, `watch`, `settings`, `enum_q`, `note`, cell lists, claims, S3 URIs, and raw error text.
+* **IAM permissions:** add `s3:GetObject` on `queue/jobs/spec/*` and `queue/jobs/nodes/*`, `s3:ListBucket` prefixes for both, and `s3:PutObject` on `status_jobs.json`.
+
+## Active/standby multi-orchestrator (off by default)
+
+To run a standby orchestrator (for example, on your laptop) or copy this project without an Oracle VM, turn on `ORCH_LEASE_ENABLED=1` (or set `ORCH_MODE=standby` manually).
+
+* **Per-host feed:** each orchestrator writes only its own public `status_orch_<host_slug>.json` so heartbeats never collide.
+* **Atomic lease:** private `leases/orchestrator.json` (`owner`, `session`, `acquired_ts`, `renewed_ts`, `expires_ts`, `ttl_sec=420`) uses conditional S3 `PutObject` (`IfNoneMatch`/`IfMatch`). Only the active lease holder publishes shared `status_*.json`, sends alerts, and starts nodes.
+* **Graceful release:** on shutdown, conditional `PutObject` sets `expires_ts: 0` (no `s3:DeleteObject` needed).
+* **AWS CLI v1 guard:** `lease.py` probes conditional-write support at startup and stays `standby` if neither `boto3` (`cluster/node/aws_lib.py`) nor AWS CLI `>= 2.17.30` is present.
+* **Sleep/wake fencing:** checks both `time.monotonic()` and `time.time()` deltas against the last confirmed renewal before acting or uploading shared feeds.
+
 ## CPU line on the bar
 
 The bar shows a small line of the orchestrator machine's own CPU, after the "N/M up" count.\
@@ -73,6 +114,46 @@ On desktop the "N parked" words stay beside it; on a phone they are hidden so th
 * **Without the relay:** the line shows the last two minutes, and moves every `ORCH_PUBLISH_SEC` (30 s by default, [see below](#status-file-refresh)).
 * **Where there is no `/proc/stat`** (not Linux), or the watchdog is older than this change, the file has no CPU fields and the bar has no line.
 * **Scale:** 0 to at least 20%, so a quiet machine is a low line; the tooltip gives the number and the scale.
+
+## CPU minute log
+
+Oracle may stop a free machine whose CPU stays low for 7 days ([ORACLE.md](ORACLE.md#always-free)).\
+This log records the micro's CPU as one average per minute, so we can check that rule against real numbers instead of a guess.\
+It is off by default.
+
+* **Turn on:** set `ORCH_CPU_MINUTES=1` in `~/.config/pisot/orchestrator.env`, then restart the service.
+* **What is recorded:** the mean busy share of each whole minute, from the same `/proc/stat` readings as the CPU line, so it matches Oracle's one-minute mean.\
+  A minute with fewer than 45 readings (start-up, a stall) is skipped.
+* **Where:** `~/.cache/pisot/cpu_minutes.jsonl`, or `ORCH_CPU_MINUTES_FILE`.\
+  One line per minute, `{"ts":…,"pct":…,"n":…}`: the minute's start (Unix seconds), the mean, and the readings behind it.
+* **Size:** about 1,440 lines (roughly 50 KB) a day.\
+  It keeps the rule's 7 days plus 1, and drops older lines when it is about a day over.
+* **After a restart:** the file is read back, so the window carries on; a minute already in it is not written twice.
+* **In the status file:** `cpu_minutes` holds what Oracle's rule would see over the last 7 days.
+  * `minutes`, `minutes_expected`, `coverage`: how much of the window is recorded.
+  * `median`, `pct`: the median and the 95th percentile of the minutes.
+  * `minutes_over`, `share_over`, `need_share`: minutes at or over 20%, and the share the rule needs.
+  * `verdict`: `above` if the 95th percentile reaches 20% (not idle by the rule), `below` if not.
+  * `daily`: each UTC day (at most 7, newest last, days under 60 recorded minutes left out), as `day`, `minutes`, `pct` (its 95th percentile), `share_over` and `ratio`.
+  * `ratio`: a day's `share_over` divided by the share the rule needs. `1` just passes; below `1` that day alone would count as idle.
+  * `last24`: the rule applied to the last 24 hours alone (`minutes`, `pct`, `share_over`, `need_share`).
+  * `risk`: how near the rule is, from `last24`; left out while under 90% of that day is recorded (see below).
+  * `written`, `errors`, `loaded`: counters showing the log ran; `errors` counts failed file writes, and the minutes still reach the status file.
+* **On the dashboard:** `daily` is drawn as up to 7 tiny bars under the CPU line, inside the line's own box so the bar does not grow.\
+  Each bar is one day's 95th percentile (full height is 40%), newest on the right. There is no text; the tooltip lists the values.
+* **Bar colour:** a smooth blend of the day's `ratio`: red at `1` or less, amber at `3` (the `watch` line), green at `8` or more.\
+  The stops are `ORCH_BAR_STOPS` in `docs/dashboard.html`. A day with no `ratio` (an older watchdog) is plain green.
+* **Risk levels** come from the last 24 hours, never from a window that is under 90% recorded:
+  * `ok`: the day has at least 3 times the share of busy minutes the rule needs.
+  * `watch`: it passes, but with under 3 times that share.
+  * `low`: the last 24 hours alone would count as idle.
+  * `idle`: the whole 7-day window already does (this also needs 90% of the window recorded).
+* **Warning (`ORCH_CPU_WARN=1`, off by default):** with the log on, each round that finds `watch`, `low` or `idle` keeps an alert on the bar, and sends one `ntfy` message per level until the level changes or the day is `ok` again.\
+  It sends nothing while `risk` is missing, and a failure in the check is logged and never stops a round.
+* **The rule's numbers** come from `oracle.free_allowance.idle_rule` in `docs/fleet.json`, as in the [keep-alive](#keep-alive-for-the-free-micro).
+* **Reading it by hand:** `tail -n 60 ~/.cache/pisot/cpu_minutes.jsonl` on the micro shows the last hour.
+* **Not covered:** Oracle's rule also looks at network and memory, and this log records CPU only.\
+  Oracle's own metric (`keepalive.py measure`) stays the authority once its policy is approved.
 
 ## Status file refresh
 
@@ -123,11 +204,12 @@ Give the orchestrator only what it uses.\
 Each cloud gets its own identity, and none of the laptop's keys.
 
 * **AWS (IAM user with access keys):** reads the status bucket and the markers, writes its own status file, and describes instances.\
-  `StartInstances` is needed only for AWS nodes not marked `:watch`.
+  `StartInstances` is needed only for AWS nodes not marked `:watch`.\
+  `DescribeVolumes` lets the restart guard see an attached snapshot-inspection volume ([SNAPSHOT_INSPECT.md](SNAPSHOT_INSPECT.md)); without it the guard is blind, and the watchdog says so.
 
   ```json
   {"Version": "2012-10-17", "Statement": [
-    {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"},
+    {"Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:DescribeVolumes"], "Resource": "*"},
     {"Effect": "Allow", "Action": "ec2:StartInstances", "Resource": "arn:aws:ec2:*:*:instance/*",
      "Condition": {"StringLike": {"aws:ResourceTag/pisot-cluster": "*"}}},
     {"Effect": "Allow", "Action": "s3:GetObject",
@@ -150,46 +232,31 @@ Each cloud gets its own identity, and none of the laptop's keys.
   ```
 
   Oracle cannot allow start without stop.\
-  The watchdog code never stops a node, and `test_watchdog.py` checks that.
+  The watchdog sends `STOP` only for the Oracle guest above, and `test_watchdog.py` checks that it is the one call.
 * **Nodes:** each node's own S3 key needs `s3:PutObject` on `parked/*` as well as on its status file, so it can park itself.\
   Without it, the watchdog still reads "finished" or "budget" from the feed.
 
-## Keep-alive for the free micro
+## Keep-alive check for the free micro
 
 Oracle may stop a free machine that stays idle for 7 days ([ORACLE.md](ORACLE.md#always-free)).\
-`cluster/orchestrator/keepalive.py` checks that the micro is not idle, and queues a small verification job only if it is.\
-It is off by default, and queues nothing without `--submit`.
+`cluster/orchestrator/keepalive.py` checks that the micro is not idle.\
+It only measures: the micro takes no jobs, so it queues nothing.
 
 ```
 python3 cluster/orchestrator/keepalive.py measure         # read-only: the numbers
-python3 cluster/orchestrator/keepalive.py plan            # what it would queue, if anything
-python3 cluster/orchestrator/keepalive.py run --submit    # queue it
 ```
 
 * **The rule:** it comes from `oracle.free_allowance.idle_rule` in `docs/fleet.json` (20%, 95th percentile, 7 days), which `docs/ORACLE.md` repeats.\
   A test fails if the two disagree.
 * **The load it asks for:** the 95th percentile reaches 20% only if more than 5% of the minutes are at or over 20%.\
   It asks for twice that over the last 24 hours, read from Oracle's CPU metric for the machine.
-* **What it queues:** a checker run on known survivors ([TEST_RUNS.md](TEST_RUNS.md)), through the normal jobs queue ([JOBS.md](JOBS.md)).\
-  It goes to one node at the lowest priority and counts toward nothing.\
-  `KEEPALIVE_PER_CELL` sets how long it runs, and `KEEPALIVE_MIN_GAP_H` spaces the jobs.
-* **Who queues jobs on the micro:** only the keep-alive.\
-  Drew will never queue a job there by hand, so every job the micro takes is a `keepalive-*` job pinned with `--node oci-free-micro`.\
-  `pisot-node` stays enabled on it, because that service is what takes jobs; it is held, so it does no search work.
-* **Measured on 2026-12-25:** the orchestrator alone gave 60% of the minutes at or over 20%, so it queues nothing.\
-  How long the checker takes on the micro is not measured.\
-  My estimate is about 40 seconds per survivor, and up to 14 survivors with `KEEPALIVE_PER_CELL=1`.
+* **No jobs on the micro:** `docs/fleet.json` marks it `takes_jobs: false`.\
+  `job.py start` refuses `--node oci-free-micro`, `job.py wake` never starts it, and the keep-alive check queues nothing.\
+  If the load falls short, the fix is something the orchestrator itself does, not a job.
+* **Not measured yet:** an earlier note said the orchestrator alone gave 60% of the minutes at or over 20%, but no data backed it.\
+  Turn on the [CPU minute log](#cpu-minute-log) first, and decide from a week of it.
 * **Too little data:** a machine younger than the window has too few minutes to judge, so it decides nothing and exits 5.\
   That is normal on the first day.
-* **Memory:** the micro has 1 GB, and the orchestrator and node agent already peaked at 724 MB.\
-  The checker's memory use there is unmeasured and could hurt the watchdog.\
-  The first run needs a proposal and a look at the numbers ([AGENTS.md](../AGENTS.md), testing on the dashboard).
-* **Before it can run on the micro** each of these needs your approval:
-  1. A policy that lets the orchestrator's group read metrics in the node compartment.
-  2. Access to the jobs queue for whoever runs it; the orchestrator's AWS user has none.
-  3. The micro taking jobs (`PISOT_JOBS` in its `node.env`), changed only while the node is drained.\
-     Whether a job-taking node would also pick up jobs that name no node is not checked; look at `job_loop.py` first.
-  4. A timer that runs `run --submit` now and then.
 
 ## Daily billed cost sync (optional)
 
@@ -206,7 +273,18 @@ Before enabling it on the orchestrator, grant these extra read/publish permissio
   `cost.py sync` forwards `OCI_AUTH` (or `--oci-auth`) to `oci --auth`.
 * **Google:** ensure the orchestrator's GCP identity has `roles/bigquery.jobUser` on the project and `roles/bigquery.dataViewer` (or dataset `READER`) on the billing export dataset.\
   If the orchestrator authenticates via Workload Identity Federation (`gcp-wif.env`), add a drop-in `/etc/systemd/system/pisot-billed-sync.service.d/gcp-keyless.conf` with `EnvironmentFile=/home/ubuntu/.config/pisot/gcp-wif.env` (matching `pisot-orchestrator.service`).
-* **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.
+* **Cutover:** disable the laptop's scheduled task (`Pisot billed sync`) once the timer publishes cleanly so Cost Explorer is only called once a day.\
+  Disabling it without the next item leaves `status_cost.json` with no publisher (it went stale for two days on 2026-12-26).
+* **The cost summary (`status_cost.json`):** the dashboard's per-node money figures come from it, not from `status_billed.json`.\
+  `billed_sync.sh` publishes it only when `billed.env` has both `COST_PUBLISH_URI` (`s3://<status bucket>/status_cost.json`) and `COST_LEDGER_URI` (`s3://<status bucket>/cost`).\
+  Without them the script says `cost summary NOT published` in the journal and the run stays green.\
+  The AWS identity then also needs `s3:ListBucket` (prefix `cost/*`) and `s3:GetObject` on `cost/*`, and `s3:PutObject` on `status_cost.json`.\
+  The dashboard flags a summary older than 36 h on each row (`⚠ 42h old`).
+
+## Fable observatory (optional, off)
+
+`setup.sh` also installs `pisot-fable.service` and `pisot-fable.timer`, left disabled.\
+They write plain-English cell notes for the dashboard inside a weekly API budget ([FABLE_OBSERVATORY.md](FABLE_OBSERVATORY.md)).
 
 ## Tests
 

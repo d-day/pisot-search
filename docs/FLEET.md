@@ -40,11 +40,31 @@ These counts are what the fleet is meant to be.
 | AWS cluster | 3 | `aws` |
 | Oracle, small group | 3 | `oracle-small` |
 | Oracle, big group | 1 | `oracle-big` |
-| Oracle, Always Free Arm | 1 | `oracle-free` |
+| Oracle, Always Free Arm | 0 | `oracle-free` |
 | Oracle, Always Free x86 micro | 1 | `oracle-free-micro` |
 | Local | 1 | `local` |
 
 Active Oracle group: `small`.
+
+## Spending caps
+
+Each node has two caps, and both are set per node.
+
+* **Pacing cap:** `pacing_cap_usd` on the node in `docs/fleet.json`. The most it may have spent over its life before auto-wake stops starting it.
+* **What it is for:** a pause for a person to look at the spend, not a hard stop. Raise it once the spend has been checked.
+* **Hard cap:** the node's own budget, `PISOT_BUDGET_USD` in its private cluster file (for example $90 on an Oracle node). The node powers itself off there.
+* **Auto-wake:** uses the smaller of the two.
+
+| Node | Pacing cap |
+|---|---|
+| `gcs-cent1` | $30 |
+| `aws-east1` | $50 |
+| `aws-east2` | $30 |
+| `aws-west2` | $30 |
+| `oci-e5-ad1` | $30 |
+| `oci-e3-ad2` | $30 |
+| `oci-s3-ad1` | $30 |
+| `oci-big-1` | $30 |
 
 ## Google
 
@@ -107,9 +127,6 @@ Oracle's Always Free documentation (checked 2026-12-25): 2 OCPU and 12 GB of A1 
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `oci-free-a1` | `VM.Standard.A1.Flex` | us-ashburn-1 | 2 OCPU, 2 vCPU, 12 GB | none | $0.04/h | planned |
-
-* **`oci-free-a1`:** Not created. On 2026-12-25 Oracle rejected 2 OCPU/12 GB and 1 OCPU/6 GB with LimitExceeded in availability domain 1 (domains 2 and 3 not tried). The A1 quota shows 41 cores free and 0 used. The likely cause is the trial credit cap (about $0.412 to $0.43 an hour in all, an inference): a free machine seems to count at list price, about $0.019/h for 1 OCPU/6 GB, and the three stopped nodes leave less room than that. The free micro node was accepted because its list price is $0. Arm: test runs only until the parity test passes (docs/ORACLE.md). The orchestrator is meant to live on this allowance too (docs/ORCHESTRATOR.md), so the role of this node is not decided. Not on the dashboard yet. Its feed, status_oci_free_a1.json, is not in DEFAULT_ORA_LIST in docs/dashboard.html.
 
 
 ## Oracle Always Free x86 micro
@@ -118,9 +135,9 @@ Oracle lets a tenancy keep up to 2 free x86 micro machines (about 1/8 of a core 
 
 | Node | Shape | Place | Size | Dashboard | Cost | State |
 |---|---|---|---|---|---|---|
-| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | none | $0 | exists |
+| `oci-free-micro` | `VM.Standard.E2.1.Micro` | us-ashburn-1, availability domain 2 | 1 OCPU, 2 vCPU, 1 GB | `ORCH` | $0 | exists |
 
-* **`oci-free-micro`:** Created 2026-12-25. Held: no search runs on it. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is not watched: the project blocks service-account key creation, so gcs-cent1 cannot be read from here. CPU measured through Oracle on 2026-12-25 (steady state, 40 minutes): median 28%, 95th percentile 99%, 60% of minutes at or over 20%, so the orchestrator alone keeps it above Oracle's idle line. cluster/orchestrator/keepalive.py (off by default) measures this and would queue a small checker job only if it fell short. Not on the dashboard: status_oci_free_micro.json is published but is not listed in DEFAULT_ORA_LIST in docs/dashboard.html.
+* **`oci-free-micro`:** Created 2026-12-25. Held: no search runs on it. Its power-on self-test (fast, t=8..9) passed in 1082 s, about 18 minutes, and its status feed object exists. Oracle lists it as 1 OCPU and 1 GB, but it is about 1/8 of a core, too small to run the search. Made with cluster/ops/deploy.sh from a local cluster file (not in the repo). A second free micro machine is allowed. Orchestrator test, 2026-12-25: cluster/orchestrator/setup.sh installed the gcloud and oci CLIs (aws was already there, version 1), and watchdog.py --once --dry-run ran in 0.24 s using 21 MB. Memory peaked at 724 of 952 MB with the node agent running and no swap. No cloud credentials were given, so it never read real node states. The orchestrator service is installed but disabled. First-boot updates held the package lock for over 40 minutes, so installs on this machine are slow. Orchestrator live since 2026-12-25 07:27 UTC: the pisot-orchestrator service runs in watch-only mode every 120 s (a round takes about 65 s on this machine) and publishes status_orchestrator.json. It reads AWS (IAM user pisot-orchestrator) and Oracle (instance principal, dynamic group pisot-orchestrator) correctly. The start permissions exist but every node is listed as `:watch`, so it starts nothing. Google is watched without a key file: the project blocks service-account key creation, so the orchestrator signs in through workload identity federation (pool pisot-orchestrator, which trusts only its AWS user). The live feed listed gcs-cent1 as provider gcp, mode watch (read 2026-12-26). CPU measured through Oracle on 2026-12-25 (steady state, 40 minutes): median 28%, 95th percentile 99%, 60% of minutes at or over 20%, so the orchestrator alone keeps it above Oracle's idle line. cluster/orchestrator/keepalive.py (off by default) only measures this; it queues nothing, because this machine takes no jobs.
 
 
 ## Local
@@ -152,7 +169,6 @@ Largest is the most one disk of ours could be, given what the account allows tod
 | `oci-e3-ad2` | 50 | 50 | 30,720 | yes |
 | `oci-s3-ad1` | 50 | 50 | 30,720 | yes |
 | `oci-big-1` | 50 | 50 | 30,720 | no |
-| `oci-free-a1` | 50 | 50 | 200 | no |
 | `oci-free-micro` | 50 | 50 | 30,720 | yes |
 | `local-pc` | n/a | n/a | 60 | n/a |
 
@@ -163,7 +179,6 @@ A job that needs more room than a node has is the reason to make a disk bigger t
 * **Google:** Minimum: the Ubuntu 24.04 image is 10 GB (read). Maximum: the regional DISKS_TOTAL_GB quota in us-central1, 4096 GB (read). The node's Hyperdisk is not counted in that quota (usage reads 0), so the real Hyperdisk limit was not found; 4096 is a cautious cap.
 * **Oracle:** Minimum: Oracle's documented 50 GB boot-volume minimum, not read from the API. Maximum: the block-storage limit in availability domain 1, 30,620 GB free plus 100 GB used. Every disk in that domain shares it.
 * **Laptop:** No minimum is set. Maximum: free space on the laptop's C: drive, 60 GB. The WSL disk is a file that grows into it, so the laptop's own 1 TB virtual disk is not the limit.
-* **`oci-free-a1`:** Always Free block storage is 200 GB in total (limit total-free-storage-gb, read on 2026-12-25); more is billed.
 
 ## Frozen disks
 
@@ -177,29 +192,19 @@ Last listed from the clouds: `2026-12-25`.
 
 | Cloud | Frozen disks | Their size (GB) | Nodes that exist | Their disks (GB) |
 |---|---|---|---|---|
-| AWS | 7 | 350 | 3 | 300 |
-| Google | 1 | 30 | 1 | 100 |
+| AWS | 0 | 0 | 3 | 300 |
+| Google | 0 | 0 | 1 | 100 |
 | Oracle | 0 | 0 | 4 | 200 |
 
 | Alias | Kind | Cloud | Place | Size (GB) | Made | From node |
 |---|---|---|---|---|---|---|
-| `aws-e1-unwind` | snapshot | AWS | us-east-1 | 30 | 2026-12-20 | `aws-east1` |
-| `aws-e1-archive` | snapshot | AWS | us-east-1 | 100 | 2026-12-21 | `aws-east1` |
-| `aws-e2-copy-of-e1-unwind` | snapshot | AWS | us-east-2 | 30 | 2026-12-20 | `aws-east1` |
-| `aws-e2-copy-of-w2-unwind` | snapshot | AWS | us-east-2 | 30 | 2026-12-20 | `aws-west2` |
-| `aws-e2-old-final` | snapshot | AWS | us-east-2 | 30 | 2026-12-21 | `aws-east2` |
-| `aws-w2-unwind` | snapshot | AWS | us-west-2 | 30 | 2026-12-20 | `aws-west2` |
-| `aws-w2-archive` | snapshot | AWS | us-west-2 | 100 | 2026-12-21 | `aws-west2` |
-| `gcp-t12-final` | snapshot | Google | us-central1 | 30 | 2026-12-20 | `gcs-cent1` |
 
-* **`aws-e1-unwind`:** Copy of the E1 disk taken when the old E1 machine was unwound. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e1-archive`:** Copy of the E1 disk kept for a read-only check of its checkpoints. Keep until: undecided.
-* **`aws-e2-copy-of-e1-unwind`:** The E1 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. Keep until: The redeployed E1 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e2-copy-of-w2-unwind`:** The W2 unwind snapshot copied to us-east-2, so it can be read next to the E2 machine. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-e2-old-final`:** Final copy of the old E2 disk, taken just before that machine was retired. Keep until: undecided.
-* **`aws-w2-unwind`:** Copy of the W2 disk taken when the old W2 machine was unwound. Keep until: The redeployed W2 is verified (docs/CONTROL_SUMMARY.md).
-* **`aws-w2-archive`:** Copy of the W2 disk taken before its Spot request was cancelled. Keep until: undecided.
-* **`gcp-t12-final`:** Backup of the retired pisot-t12 machine's disk, taken before it was replaced by gcs-cent1. It holds 1.79 GB of data. Keep until: undecided.
+
+What a stored GB costs a month, used for the figures above and on the dashboard.
+Gigabytes here are the clouds' own: 1 GB is 2^30 bytes.
+
+* **AWS:** $0.05 per GB-month (read 2026-12-25). Standard-tier EBS snapshot storage, $0.05 per GB-month in us-east-1, us-east-2 and us-west-2, read from the AWS Pricing API. AWS bills only the blocks a snapshot adds to its chain, so a cost worked out from the size each snapshot reports is at most the bill.
+* **Google:** $0.083 per GB-month (read 2026-12-25). Multi-regional standard snapshot storage: Google's disk and image pricing page lists $0.000113699 per GB-hour, times 730 hours. The snapshot's storage location is `us` (multi-regional), so this rate applies and not the $0.05 regional one.
 
 Each alias stands for one cloud id.
 The ids are in `docs/disk_ids.local.json` on the laptop, and git ignores that file.

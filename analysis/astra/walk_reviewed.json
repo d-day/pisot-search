@@ -1,0 +1,20 @@
+{
+ "about": [
+  "The versions of the two Astra walks that proof work may run. math-fable and ASTRA found the two walks equal.",
+  "They first read verify_fast.py as blob 22eed3b. The blob below, f3d723c, differs from it only in the docstring and the check on which verify.py is imported; math-fable later confirmed that every function is unchanged.",
+  "The start-up check (muse-resume/pipeline/walk_selection.py) and analysis/test_astra_walk_reviewed.py both read this file.",
+  "Any change to either walk needs a new review by math-fable or ASTRA first. Only then update the ids here, in the same pull request.",
+  "New ids here stop every earlier fast row from counting until muse-resume/pipeline/evidence.py also accepts the old version, so make that change in the same pull request.",
+  "git_blob is `git hash-object <file>`, sha256 is of the bytes git stores (LF line endings). See docs/ASTRA_WALK_FAST.md."
+ ],
+ "files": {
+  "verify.py": {
+   "git_blob": "3526faee1f1dc4254536f49bb4f3a19ca0f9eb2b",
+   "sha256": "613a97e6233085c9658c139ab61c441307c8ac1c16fe811dc6374edbf070d5b3"
+  },
+  "verify_fast.py": {
+   "git_blob": "f3d723c90b1c5e77b1bb7e5fc6a8c83c7af25896",
+   "sha256": "7d066a691a69f76e48097d3feadde2cc646d420c3a0b2d874d36f57f74edd2a9"
+  }
+ }
+}

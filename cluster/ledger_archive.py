@@ -13,11 +13,17 @@ committed ledger is q_search_results.jsonl plus every file here. A cell is in
 one place only, and archived files are never changed or removed
 (checks/check_results.py enforces both).
 
-  python3 cluster/ledger_archive.py add done/*.json   # archive S3 done records
+Beside each cell file is a small summary, `<cell>.compact.json`, that the dashboard reads
+because it cannot open a cell file. A tool that needs the whole ledger uses iter_rows,
+committed_keys, archived_keys or compact_rows below (from the pipeline folder: the helper
+committed_ledger.py finds this module), never q_search_results.jsonl alone.
+
+  python3 cluster/ledger_archive.py add done/*.json   # archive S3 done records (and write each summary)
+  python3 cluster/ledger_archive.py add --slim big.json   # leave A_coeffs_asc out
+  python3 cluster/ledger_archive.py summarize [--check]   # write missing summaries, or verify all
   python3 cluster/ledger_archive.py list
 """
 import argparse
-import glob
 import gzip
 import json
 import os
@@ -26,7 +32,14 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEDGER = os.path.join(REPO, 'muse-resume', 'pipeline', 'q_search_results.jsonl')
 ARCHIVE = os.path.join(REPO, 'muse-resume', 'pipeline', 'ledger')
+sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
+import evidence  # noqa: E402
+
 REQUIRED = ('case', 't', 'delta', 'L', 'survivors')
+# Fields of each survivor that --slim leaves out because Q gives them again. A_coeffs_asc is
+# 30 numbers beside Q's 15 and is half of a large cell's compressed size. The row says which
+# fields it lacks (`"slim"`), and checks/check_survivors.py accepts that mark and nothing else.
+SLIM_FIELDS = ('A_coeffs_asc',)
 
 
 def cell_name(case, t, delta, L):
@@ -39,7 +52,8 @@ def archive_path(key, archive=ARCHIVE):
 
 
 def archive_files(archive=ARCHIVE):
-    return sorted(glob.glob(os.path.join(archive, 't*', '*.json.gz')))
+    """Every cell file. A folder that cannot be read raises; it is not an empty one."""
+    return _committed().list_files(archive)
 
 
 def read_text(path):
@@ -53,8 +67,143 @@ def read_record(path):
     return json.loads(read_text(path))
 
 
+# --- One reader for the whole committed ledger ---------------------------------------------
+# The committed ledger is q_search_results.jsonl plus the cell files above. Tools that need
+# "every cell" or "every row" use these, so none can read one store and miss the other.
+
+def _committed():
+    """muse-resume/pipeline/committed_ledger.py, which holds the summary format."""
+    pipe = os.path.join(REPO, 'muse-resume', 'pipeline')
+    if pipe not in sys.path:
+        sys.path.insert(0, pipe)
+    import committed_ledger
+    return committed_ledger
+
+
+def archived_keys(archive=ARCHIVE):
+    """(case, t, delta, L) of every archived cell, from file names only (nothing is opened).
+    A file is named for the one cell it holds; checks/check_results.py makes sure of that."""
+    return _committed().archived_keys(archive)
+
+
+def committed_keys(ledger=None, archive=ARCHIVE):
+    """Every cell in the committed ledger: the main file and the archive."""
+    return ledger_keys(LEDGER if ledger is None else ledger) | archived_keys(archive)
+
+
+def iter_rows(ledger=None, archive=ARCHIVE, only=None):
+    """Every committed row, one at a time: the main file in order, then the archive by name.
+    only: a set of cells. Archived files for other cells are not opened (main-file lines are
+    still read). A torn last line of the main file is skipped."""
+    path = LEDGER if ledger is None else ledger
+    if os.path.exists(path):
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if only is None or (r.get('case'), r.get('t'), r.get('delta'), r.get('L')) in only:
+                    yield r
+    for p in archive_files(archive):
+        if only is not None and _committed().key_of_name(p) not in only:
+            continue
+        yield read_record(p)
+
+
+# --- Compact summary beside each cell file ---------------------------------------------------
+# The dashboard runs on a machine with 1 GB of memory and cannot open a cell file (one is
+# hundreds of MB once read). `<cell>.compact.json` holds what it keeps of the row, in the shape
+# watch_status._compact_row makes: counts, nodes, the status of every candidate (run-length
+# coded) and the key of each undecided one.
+
+COMPACT_SUFFIX = '.compact.json'
+
+
+def compact_path(key, archive=ARCHIVE):
+    return _committed().summary_path(key, archive)
+
+
+def encode_compact(cr):
+    return _committed().encode_compact(cr)
+
+
+def decode_compact(doc):
+    return _committed().decode_compact(doc)
+
+
+def _pipeline():
+    pipe = os.path.join(REPO, 'muse-resume', 'pipeline')
+    if pipe not in sys.path:
+        sys.path.insert(0, pipe)
+    import watch_status
+    return watch_status
+
+
+def compact_doc(record):
+    """The summary document of one ledger record."""
+    return encode_compact(_pipeline()._compact_row(record))
+
+
+def read_compact(path):
+    return _committed().read_compact(path)
+
+
+def compact_rows(archive=ARCHIVE):
+    """The compact row of every archived cell that has a summary file."""
+    return _committed().compact_rows(archive)
+
+
+def write_compact(record, archive=ARCHIVE):
+    key = (record['case'], record['t'], record['delta'], record['L'])
+    out = compact_path(key, archive)
+    tmp = out + '.tmp'
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(compact_doc(record), f, separators=(',', ':'), sort_keys=True)
+        f.write('\n')
+    os.replace(tmp, out)
+    return out
+
+
+def summarize(archive=ARCHIVE, check=False):
+    """Write the summary file of each archived cell that lacks one. With check=True write
+    nothing, and also compare each summary with the cell file. Returns the number of problems."""
+    problems = 0
+    for p in archive_files(archive):
+        key = _committed().key_of_name(p)
+        if key is None:
+            continue
+        out = compact_path(key, archive)
+        have = os.path.exists(out)
+        if not have and not check:
+            write_compact(read_record(p), archive)
+            print(f'{cell_name(*key)}: summary written')
+            continue
+        if not have:
+            print(f'{cell_name(*key)}: no summary file'); problems += 1
+            continue
+        if check:
+            with open(out, encoding='utf-8') as f:
+                stored = json.load(f)
+            want = json.loads(json.dumps(compact_doc(read_record(p)), sort_keys=True))
+            if stored != want:
+                print(f'{cell_name(*key)}: summary differs from the cell file'); problems += 1
+    return problems
+
+
 def records(archive=ARCHIVE):
     return [read_record(p) for p in archive_files(archive)]
+
+
+def slim_record(record):
+    """A copy of a ledger record without SLIM_FIELDS in its survivors, marked `slim`."""
+    out = dict(record)
+    out['survivors'] = [{k: v for k, v in s.items() if k not in SLIM_FIELDS}
+                        for s in record['survivors']]
+    out['slim'] = sorted(set(record.get('slim') or ()) | set(SLIM_FIELDS))
+    return out
 
 
 def encode(record):
@@ -73,20 +222,55 @@ def ledger_keys(ledger=LEDGER):
     return keys
 
 
-def add(paths, ledger=LEDGER, archive=ARCHIVE):
-    """Archive done records not already committed. Returns the number of problems."""
-    in_ledger = ledger_keys(ledger)
-    problems = 0
+def ledger_rows(keys, ledger=LEDGER):
+    """{cell key: [its ledger records]} for the given cells."""
+    out = {}
+    if keys and os.path.exists(ledger):
+        with open(ledger, encoding='utf-8') as f:
+            for ln in f:
+                if ln.strip():
+                    r = json.loads(ln)
+                    key = (r['case'], r['t'], r['delta'], r['L'])
+                    if key in keys:
+                        out.setdefault(key, []).append(r)
+    return out
+
+
+def lost_evidence(have, new):
+    """What would be lost by keeping only the committed records `have` of a cell and not `new`:
+    another survivor list, or a solution or unresolved direct test they do not have."""
+    ours = evidence.by_q([s for r in have for s in r.get('survivors') or []])
+    theirs = evidence.by_q(new.get('survivors'))
+    out = [] if set(ours) == set(theirs) else ['the survivor lists differ']
+    out += [f'{d} for Q={list(q)}, committed as {ours[q][0]}' for q, (d, s) in sorted(theirs.items())
+            if q in ours and evidence.strong(s) and evidence.combine([d, ours[q][0]]) != ours[q][0]]
+    return out
+
+
+def add(paths, ledger=LEDGER, archive=ARCHIVE, slim=False):
+    """Archive done records not already committed. Returns the number of problems.
+    With slim=True each record is archived through slim_record."""
+    problems, incoming = 0, []
     for p in paths:
         with open(p, encoding='utf-8') as f:
-            r = json.load(f)
+            incoming.append((p, json.load(f)))
+    in_ledger = ledger_rows({tuple(r.get(k) for k in REQUIRED[:4]) for _, r in incoming if isinstance(r, dict)}, ledger)
+    for p, r in incoming:
         if not isinstance(r, dict) or any(k not in r for k in REQUIRED):
             print(f'{p}: not a ledger record'); problems += 1
             continue
+        if slim:
+            r = slim_record(r)
         key = (r['case'], r['t'], r['delta'], r['L'])
         name = cell_name(*key)
         if key in in_ledger:
-            print(f'{name}: already in {os.path.basename(ledger)}, skipped')
+            lost = lost_evidence(in_ledger[key], r)
+            if lost:
+                print(f'{name}: already in {os.path.basename(ledger)}, but {p} disagrees and must be settled '
+                      f'by hand: ' + '; '.join(lost[:5]))
+                problems += 1
+            else:
+                print(f'{name}: already in {os.path.basename(ledger)}, skipped')
             continue
         out = archive_path(key, archive)
         if os.path.exists(out):
@@ -103,6 +287,7 @@ def add(paths, ledger=LEDGER, archive=ARCHIVE):
         os.replace(tmp, out)
         print(f'{name}: archived, {len(r["survivors"])} survivors, '
               f'{os.path.getsize(out):,} bytes')
+        write_compact(r, archive)
     return problems
 
 
@@ -111,13 +296,20 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
     a_add = sub.add_parser('add', help='archive S3 done records (cell JSON files)')
     a_add.add_argument('files', nargs='+')
+    a_add.add_argument('--slim', action='store_true',
+                       help='leave out ' + ', '.join(SLIM_FIELDS) + ' of each survivor, and mark the row')
     sub.add_parser('list', help='list archived cells')
+    s = sub.add_parser('summarize', help='write the compact summary of cells that lack one')
+    s.add_argument('--check', action='store_true', help='write nothing; exit 1 if one is missing or stale')
+    s.add_argument('--archive', default=ARCHIVE)
     for p in (a_add,):
         p.add_argument('--ledger', default=LEDGER)
         p.add_argument('--archive', default=ARCHIVE)
     a = ap.parse_args(argv)
     if a.cmd == 'add':
-        return 1 if add(a.files, a.ledger, a.archive) else 0
+        return 1 if add(a.files, a.ledger, a.archive, a.slim) else 0
+    if a.cmd == 'summarize':
+        return 1 if summarize(a.archive, a.check) else 0
     for p in archive_files():
         r = read_record(p)
         print(f'{cell_name(r["case"], r["t"], r["delta"], r["L"])}  '

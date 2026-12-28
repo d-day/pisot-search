@@ -257,6 +257,13 @@ class Run:
             log(f'refused: {e}')
             return 2
         run_dir = os.path.abspath(a.run_dir)
+        # A watch puts a program on the dashboard, so it needs the plain-English description that
+        # says what the program is doing (cluster/run_about.py, refusal): no description, no box.
+        why = run_about.refusal(os.path.join(run_dir, 'run.json'),
+                                self.env.get('PISOT_TEST_RUN_ID') or os.path.basename(run_dir), self.env)
+        if why:
+            log(f'refused: {why}')
+            return 2
         os.makedirs(run_dir, exist_ok=True)
         self.write_run_file(run_dir, pattern, logpath)
         log(f'watching units {pattern}; the gap that ends it is {gap} s'

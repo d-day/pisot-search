@@ -52,7 +52,7 @@ key and leave no place for the attempt that does the work, so validate_out()
 rejects any record whose children include its own pid.  The caller commits
 nothing and the piece is retried, as after an atomic timeout or an error.
 """
-import base64, binascii, hashlib, json, os, re, subprocess, sys, tempfile, threading, time
+import base64, binascii, hashlib, json, math, os, re, subprocess, sys, tempfile, threading, time
 import uuid, zlib
 from dataclasses import asdict, dataclass, field
 
@@ -61,7 +61,8 @@ from s3_queue import S3Transient  # noqa: E402
 
 RECORD_VERSION = 1
 INLINE_VERSION = 2                       # out records whose data files sit inside them
-OUT_VERSIONS = (RECORD_VERSION, INLINE_VERSION)
+SPILL_VERSION = 3                        # out records whose data entries are inline b64 or S3 pointers
+OUT_VERSIONS = (RECORD_VERSION, INLINE_VERSION, SPILL_VERSION)
 # The most a reader unpacks of one data file.  Chosen from real files (700
 # Q parts, 10 cell Q files, 23 survivor files from t=8..12 runs, packed as
 # piece_mirror does): the largest unpacks to 1,567,150 bytes and the highest
@@ -71,8 +72,14 @@ MAX_UNPACKED = 8 * 1024 * 1024
 _UNPACK_CHUNK = 1 << 16
 KINDS = ('done', 'partial', 'split')
 DATA_NAMES = ('q.txt.gz', 'surv.jsonl.gz')
+STAT_KEYS = ('prefilter_rejected', 'mod2_rejected', 'exact_checked')
 IDENTITY_KEYS = ('enum_q_version', 'code_id', 'mode', 'trace_k', 'split_depth',
                  'research', 'caps')
+# Optional `research_counters` of an out record: enum_q's research counters for that attempt.
+# Measurement only: outside the identity, the pid and every hash. All are summed over a cell's
+# pieces except these, which name a setting and take the maximum.
+COUNTER_MAX_KEYS = ('cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2')
+_COUNTER_NAME = re.compile(r'^[a-z][a-z0-9_]{0,39}$')
 _HEX12 = re.compile(r'^[0-9a-f]{12}$')
 _HEX16 = re.compile(r'^[0-9a-f]{16}$')
 _HEX64 = re.compile(r'^[0-9a-f]{64}$')
@@ -302,6 +309,24 @@ def validate_out(rec):
         raise ValueError('host missing')
     if not isinstance(rec.get('ts'), (int, float)) or isinstance(rec.get('ts'), bool):
         raise ValueError('ts missing')
+    if 'elapsed' in rec:
+        el = rec['elapsed']
+        if isinstance(el, bool) or not isinstance(el, (int, float)) or not math.isfinite(el) or el < 0:
+            raise ValueError(f'elapsed {el!r} is not a finite number >= 0')
+    if 'stats' in rec:
+        st = rec['stats']
+        if not isinstance(st, dict):
+            raise ValueError(f'stats {st!r} is not an object')
+        for sk, sv in st.items():
+            if not _nonneg_int(sv):
+                raise ValueError(f'stats[{sk!r}] {sv!r} is not an int >= 0')
+    if 'research_counters' in rec:
+        rc = rec['research_counters']
+        if not isinstance(rc, dict):
+            raise ValueError(f'research_counters {rc!r} is not an object')
+        for ck, cv in rc.items():
+            if not _COUNTER_NAME.match(str(ck)) or not _nonneg_int(cv):
+                raise ValueError(f'research_counters[{ck!r}] {cv!r} is not a counter name with an int >= 0')
 
     cursor = rec.get('cursor', 'absent')
     if cursor == 'absent':
@@ -353,26 +378,51 @@ def validate_out(rec):
                 if 'b64' in d:
                     raise ValueError(f'data {d["name"]}: a version 1 entry names its object '
                                      f'and carries no inline bytes (b64)')
-            else:
-                for k in ('key', 'skipped'):
+                if 'pointer' in d:
+                    raise ValueError(f'data {d["name"]}: a version 1 entry carries no S3 pointer')
+            elif v == INLINE_VERSION:
+                for k in ('key', 'skipped', 'pointer'):
                     if k in d:
                         raise ValueError(f'data {d["name"]}: a version 2 entry has its bytes '
                                          f'inline and no {k!r}')
+            else:
+                for k in ('key', 'skipped'):
+                    if k in d:
+                        raise ValueError(f'data {d["name"]}: a version 3 entry carries no {k!r}')
+                if ('b64' in d) == ('pointer' in d):
+                    raise ValueError(f'data {d["name"]}: a version 3 entry needs exactly one of '
+                                     f'b64 or pointer')
             if not isinstance(d.get('sha256'), str) or not _HEX64.match(d['sha256']):
                 raise ValueError(f'data {d["name"]}: sha256 is not 64 lowercase hex')
             for k in ('bytes', 'lines'):
                 if not _nonneg_int(d.get(k)):
                     raise ValueError(f'data {d["name"]}: {k} is not an int >= 0')
-            if v == INLINE_VERSION:
+            if v == INLINE_VERSION or (v == SPILL_VERSION and 'b64' in d):
                 inline_bytes(d)
-    if v == INLINE_VERSION and 'data_skipped' in rec:
-        raise ValueError('a version 2 record keeps every data file inline, so it has no '
+            elif v == SPILL_VERSION:
+                validate_pointer(d, bind=(cell, pid))
+    if v == SPILL_VERSION and kind != 'split' and not any('pointer' in d for d in data):
+        raise ValueError('a version 3 record spills at least one data file to S3; '
+                         'all-inline data is version 2')
+    if v in (INLINE_VERSION, SPILL_VERSION) and 'data_skipped' in rec:
+        raise ValueError(f'a version {v} record keeps every data file stored, so it has no '
                          'data_skipped')
+
+
+def sum_counters(dicts):
+    """One {name: int} from many: sums, except COUNTER_MAX_KEYS (maximum). Names come out in
+    reading order, with cube_pair_4 before cube_pair_10."""
+    out = {}
+    for d in dicts:
+        for k, v in d.items():
+            out[k] = max(out.get(k, 0), v) if k in COUNTER_MAX_KEYS else out.get(k, 0) + v
+    return {k: out[k] for k in sorted(
+        out, key=lambda k: [int(p) if p.isdigit() else p for p in re.split(r'(\d+)', k)])}
 
 
 def make_out(kind, spec, cell, attempt, identity, *, split_depth, children=(), data=(),
              cursor=None, Q_count=0, survivors=0, nodes=0, host='', ts=None,
-             version=RECORD_VERSION):
+             version=RECORD_VERSION, elapsed=None, stats=None, research_counters=None):
     """Build (and validate) an out record.  children are specs; their pids
     are computed here.  version 1 takes data entries from put_data(),
     version 2 entries from inline_entry().
@@ -391,6 +441,12 @@ def make_out(kind, spec, cell, attempt, identity, *, split_depth, children=(), d
            'children': [{'pid': pid_of(c), 'spec': c} for c in _canon(list(children))],
            'data': _canon(list(data)), 'Q_count': Q_count, 'survivors': survivors,
            'nodes': nodes, 'host': host, 'ts': time.time() if ts is None else ts}
+    if elapsed is not None:
+        rec['elapsed'] = round(max(0.0, float(elapsed)), 3)
+    if stats is not None:
+        rec['stats'] = {k: int(stats.get(k, 0)) for k in STAT_KEYS}
+    if research_counters:
+        rec['research_counters'] = dict(research_counters)
     validate_out(rec)
     return rec
 
@@ -501,6 +557,68 @@ def inline_entry(name, data_bytes):
     return {'name': name, 'sha256': hashlib.sha256(data_bytes).hexdigest(),
             'bytes': len(data_bytes), 'lines': count_lines(data_bytes, name, cap=None),
             'b64': base64.b64encode(data_bytes).decode('ascii')}
+
+
+def pointer_entry(name, data_bytes, pointer):
+    """The version 3 `data` entry for one data file spilled to S3 via
+    work_list_s3.S3Results.  Checks that the pointer matches the bytes."""
+    if name not in DATA_NAMES:
+        raise ValueError(f'data name {name!r} is not one of {DATA_NAMES}')
+    data_bytes = bytes(data_bytes)
+    # The same 8 MiB unpack cap the readers apply: a piece that could never be read back is
+    # refused here, before anything is written (the out record is write-once).
+    entry = {'name': name, 'sha256': hashlib.sha256(data_bytes).hexdigest(),
+             'bytes': len(data_bytes), 'lines': count_lines(data_bytes, name),
+             'pointer': _canon(pointer)}
+    validate_pointer(entry)
+    return entry
+
+
+_S3_URI = re.compile(r's3://([A-Za-z0-9][A-Za-z0-9.-]{1,62})/(.+)')
+_SPILL_TAIL = re.compile(r'wl\.(?P<list>[^/]+)/(?P<item>[^/]+)/a(?P<attempt>[0-9]+)-(?P<sha>[0-9a-f]{16})')
+
+
+def validate_pointer(ref, bind=None):
+    """Validate a version 3 S3 pointer data entry.  Raises ValueError if malformed
+    or inconsistent with its entry's sha256 / bytes.
+
+    `bind` is (cell, pid): the pointer's object must then be the one this piece's own
+    data file is stored under, `wl.cell.<cell>/<pid>.<name>/a<attempt>-<sha256[:16]>`
+    (work_list_s3.S3Results.key_for), so a record cannot point at another cell's, another
+    piece's or another file's data.  validate_out always passes it."""
+    name = ref.get('name') if isinstance(ref, dict) else None
+    ptr = ref.get('pointer') if isinstance(ref, dict) else None
+    if not isinstance(ptr, dict):
+        raise ValueError(f'data {name}: pointer must be an object')
+    uri = ptr.get('s3_uri')
+    m = _S3_URI.fullmatch(uri) if isinstance(uri, str) else None
+    if m is None or '..' in uri.split('/') or '' in m.group(2).split('/'):
+        raise ValueError(f'data {name}: pointer s3_uri {uri!r} is invalid')
+    if ptr.get('sha256') != ref.get('sha256'):
+        raise ValueError(f'data {name}: pointer sha256 does not match entry sha256')
+    for k, v in (('pointer size', ptr.get('size')), ('entry bytes', ref.get('bytes'))):
+        if not _nonneg_int(v):
+            raise ValueError(f'data {name}: {k} {v!r} is not an exact int >= 0')
+    if ptr['size'] != ref['bytes']:
+        raise ValueError(f'data {name}: pointer size does not match entry bytes')
+    if bind is not None:
+        cell, pid = bind          # pid None (get_data knows the cell only): any piece's `name` file
+        tail = _SPILL_TAIL.search(m.group(2))
+        want = (f'cell.{cell}', f'{pid}.{name}' if pid else f'.{name}')
+        if tail is None or tail.group('list') != want[0] \
+                or not (tail.group('item') == want[1] if pid else tail.group('item').endswith(want[1])) \
+                or not m.group(2).endswith(tail.group(0)) \
+                or tail.group('sha') != str(ref.get('sha256'))[:16] \
+                or tail.group('attempt') != str(ptr.get('attempt')):
+            raise ValueError(f'data {name}: pointer {uri!r} is not this piece\'s own data '
+                             f'file ({want[0]}, {want[1]})')
+    att = ptr.get('attempt')
+    if not isinstance(att, int) or isinstance(att, bool) or att < 1:
+        raise ValueError(f'data {name}: pointer attempt must be a positive int')
+    for k in ('owner', 'content_type'):
+        if not isinstance(ptr.get(k), str) or not ptr[k]:
+            raise ValueError(f'data {name}: pointer {k} missing')
+    return ptr
 
 
 def inline_bytes(ref):
@@ -720,11 +838,12 @@ class PieceStore:
     """Pieces of cells under the prefix of an S3WorkQueue (reuses its client
     or aws CLI; sets up nothing of its own)."""
 
-    def __init__(self, queue, retries=3, backoff=1.0, host=None):
+    def __init__(self, queue, retries=3, backoff=1.0, host=None, blob_store=None):
         self.q = queue
         self.retries = max(1, int(retries))
         self.backoff = float(backoff)
         self.host = host or getattr(queue, 'host', '')
+        self.blob_store = blob_store
         # Diagnostics: how often each path ran.  One store may serve several
         # threads (the piece mirror's writers), so counters change only
         # through _bump, under a lock.
@@ -1004,19 +1123,50 @@ class PieceStore:
             raise ValueError(f'{key} already holds different bytes; attempt ids must be fresh')
         return entry
 
-    def get_data(self, cell, ref):
+    def get_data(self, cell, ref, blob_store=None):
         """Bytes of a data entry, checked against its sha256 and size.
         Raises ValueError on mismatch or if the object is missing.
 
-        A version 2 entry (it has `b64`) holds its bytes itself: they come
-        from the entry, never from the store, and inline_bytes() checks
-        them (size, sha256 and line count).  An entry with both `b64` and
-        `key` is refused: which bytes count would be a guess."""
+        A version 2/3 entry with `b64` holds its bytes inline (checked by
+        inline_bytes()).  A version 3 entry with `pointer` fetches from S3
+        through `blob_store` (work_list_s3.S3Results, checked for prefix,
+        size, sha256 and line count).  An entry mixing `b64`, `pointer` or
+        `key` is refused."""
         if isinstance(ref, dict) and 'b64' in ref:
             if 'key' in ref:
                 raise ValueError(f'data entry {ref.get("name")!r} has both inline bytes and '
-                                 f'a key {ref.get("key")!r}')
+                                 f'a key')
+            if 'pointer' in ref:
+                raise ValueError(f'data entry {ref.get("name")!r} has both inline bytes and '
+                                 f'a pointer')
             return inline_bytes(ref)
+        if isinstance(ref, dict) and 'pointer' in ref:
+            if 'key' in ref:
+                raise ValueError(f'data entry {ref.get("name")!r} has both pointer and key')
+            ptr = validate_pointer(ref, bind=(cell_key(cell), None))
+            bs = blob_store if blob_store is not None else self.blob_store
+            if bs is None:
+                raise ValueError(f'data entry {ref.get("name")!r} points to S3 but no blob_store '
+                                 f'was given')
+            try:
+                body = bs.fetch(ptr)
+            except Exception as e:
+                if isinstance(e, S3Transient):
+                    raise
+                raise ValueError(f'data entry {ref.get("name")!r}: {e}') from e
+            sha = hashlib.sha256(body).hexdigest()
+            if sha != ref.get('sha256'):
+                raise ValueError(f'data entry {ref.get("name")!r}: sha256 {sha} does not match '
+                                 f'({ref.get("sha256")})')
+            if 'bytes' in ref and len(body) != ref['bytes']:
+                raise ValueError(f'data entry {ref.get("name")!r}: {len(body)} bytes, record '
+                                 f'says {ref["bytes"]}')
+            if 'lines' in ref:
+                n = count_lines(body, str(ref.get('name')))
+                if n != ref['lines']:
+                    raise ValueError(f'data entry {ref.get("name")!r}: {n} lines, record says '
+                                     f'{ref["lines"]}')
+            return body
         key = ref.get('key') if isinstance(ref, dict) else None
         if not isinstance(key, str) or not key.startswith(f'pieces/{cell_key(cell)}/data/'):
             raise ValueError(f'data ref {key!r} is not a data file of cell {cell_key(cell)}')

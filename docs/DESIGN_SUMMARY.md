@@ -1,5 +1,9 @@
 # DESIGN Handoff Summary — Pisot Trace `-2` Search (`d-day/pisot-search`)
 
+> **Historical snapshot (2026-12-20).**\
+> Proof progress and next-step notes below are from 2026-12-20.\
+> For the current frontier, active cuts, and job commands, read [`README.md`](../README.md), [`RESEARCH_QUICKSTART.md`](RESEARCH_QUICKSTART.md), [`CUTS_AND_EXCLUSIONS.md`](CUTS_AND_EXCLUSIONS.md), and [`FABLE_REVIEW.md`](FABLE_REVIEW.md).
+
 *Prepared 2026-12-20 for incoming AI sessions.\
 Repository: `d-day/pisot-search` (`main` at `02c8a00`).*\
 *Note: Full timestamped conversation histories (`docs/DESIGN_HISTORY.md`, 106 turns from `1a429f4a`; and `docs/DESIGN_HISTORY_2.md`, 30 turns from original session `05b6c72d`) exist locally on Drew's machine (excluded from git via `.gitignore`) if deeper context or historical timing comparisons are ever needed.*

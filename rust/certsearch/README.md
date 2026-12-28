@@ -297,7 +297,8 @@ Tests: `python3 -m unittest analysis.test_certsearch_parity` (stand-in binary, n
 
 ### The fin run (`--suites fin`)
 
-This is what `ops/fin.sh` does for t=14 after a root search, as a program job with a time limit and dashboard cells.\
+The retired `ops/fin.sh` did this for t=14 after a root search; now it is a program job with a time limit and dashboard cells.
+
 It retries what the search could not close and then runs the exact check over everything.\
 It is not in the default suites, so start it on its own:
 
@@ -317,7 +318,7 @@ The steps, one after another:
 - `fin-prepare`: copies the results, copies one `rootgen.py`, `certify2.py` and `recheck.py`, and checks the engine.
 - `fin-redo`: re-runs the jobs whose result records a crash (`gen/redo_errors.py`).
 - `fin-fallback`: retries each survivor on its own with smaller and larger polynomial sets.
-- `fin-push`: retries the survivors of L at or above `--lmin` (default 7) with the three sets of `fin.sh` and a larger node limit; `--sets -` skips it.
+- `fin-push`: retries the survivors of L at or above `--lmin` (default 7) with the three sets the retired `fin.sh` used and a larger node limit; `--sets -` skips it.
 - `fin-claims`: removes cut-off files, then `gen/collect.py` writes the claim records.
 - `fin-check`: `recheck.py`, which is `certify2.py` (exact rationals, outward-rounded intervals, series tail bounds), on every certificate and claim of the copy, including the ones the original run made.
 
@@ -381,9 +382,18 @@ The steps, one after another:
 
 Two options change what is run.\
 `--compare-engines rust` (or `python`) runs one engine alone: the report lists its results and compares nothing.\
-`--maxnodes N` (with `--sets`, default the three sets of `fin.sh`) runs the push driver on the asked jobs instead of the retry driver, so each job gets a node limit of `N` instead of the retry's 60,000.\
+`--maxnodes N` (with `--sets`, default the three sets the retired `fin.sh` used) runs the push driver on the asked jobs instead of the retry driver, so each job gets a node limit of `N` instead of the retry's 60,000.\
 The folder holds only the asked jobs, so nothing else is searched.\
 For example, `--compare-engines rust --maxnodes 200000` asks whether a larger node limit settles the jobs that ran out of nodes.
+
+A run error of the Rust engine also says what the exact judge refused.\
+`compare-rust` sets `T14CUTS_FBREFUSALS=1` for the retry driver, so the status of an error reads `... [judge: asked N, refused M; reasons {...}; largest gap of the last empty cell X]`.\
+The push driver (`--maxnodes`) reads the same switch, so its errors carry the same suffix.\
+`N` and `M` count the whole attempt, so they are a hint, not a statement about the failing cell alone: `asked 0` means the float search offered no certificate at all, and `refused M` with M equal to N means the judge turned every offered certificate down.\
+The reasons are the judge's own words with the digits cut out, at most 70 characters each.\
+The gap is the largest minimal gap of the last start program that called a cell empty; it reads `None` when no such program ran since.\
+The Python engine has no such call and writes its status as before.\
+The switch is for diagnosis only: no other suite sets it, and the fin suite drops it from the environment.
 
 The two engine steps share `--limit-min` as the fin search steps do; a step the limit stops ends `PARTIAL` and the report says which jobs have no result.\
 The jobs are not cells of the grid, so the dashboard shows the step counter only, as the gate does.
@@ -398,6 +408,28 @@ What it does not show:
   It does not mean they agree: read the last line of `compare-report`.
 
 Tests: `python3 -m unittest analysis.test_certsearch_compare` (stand-in binary, drivers and gen/ folder; the engine choice, the time budget and the report are tested).
+
+#### Diagnostics for a run that stops (`--diag`)
+
+Off by default, and output only: with it on, the same solves run, the same certificates are asked about and the same files are written.\
+It exists to answer "why did this cell stop?" for a job like `B1:4:0:11:15`, where a larger step budget is not expected to help.
+
+- **Switch.** `--diag` (and `--diag-progress N`, default `5000` solves) on the compare suite makes the Rust engine run with `CERTSEARCH_DIAG=1` and `CERTSEARCH_PROGRESS=N`. `certsearch one` then writes `OUTFILE.diag.json`.
+- **Caller's environment.** A `CERTSEARCH_DIAG` in the caller's own environment is dropped, as every `CERTSEARCH_*` setting is; only `--diag` turns it on.
+- **Heartbeat.** Every N solves the sidecar is rewritten (atomically) with the solves, depth, deepest depth, current `A1`, seconds, leaves, certificates judged and refused, and the current pattern (`last`). A run that ends normally adds `final`, the state at its end. A killed run leaves the last heartbeat on disk, and `compare` keeps it as `diag_<job>_cutoff.json` and reports it as `CUT OFF`.
+- **Empty cell.** One event per failure: the pattern key, `A1`, the depth and solve number, whether the float solver produced a Farkas certificate, how many candidates the exact judge was offered, the **full** refusal text for each, and the largest gap (`empty_margin`) of that very cell.
+- **Budget stop.** One event with the depth the search was at and the number of solves spent at each depth, so a run that dug deep is told apart from one that spread wide.
+- **One cell only.** `certsearch one` decides a single `A1`, so there is no bisection of an interval; the depth is the depth of the recursion through splits and cuts.
+- **Reproducer.** Each event holds a `record` that `certsearch node FILE` reads. The driver also writes it as `repro_<job>_<set>_<i>.json`.
+- **Files.** The retry and push drivers keep the sidecar as `diag_<job>_<set>.json` next to the result files, except for an attempt that excluded the cell. Neither name matches a pattern the claims step collects.
+- **Report.** `compare-report` lists the events under each job of the Rust engine, and says `CUT OFF` for a sidecar that has no end record.
+
+The sidecar holds at most 20 events and 400 heartbeats, and says how many events it dropped.\
+The cost is one map update per solve and one small file write per heartbeat.\
+Only `certsearch one` reads the switch: `root`, `l2` and `leaf` do not.
+
+The tests: `cargo test` (a stop of `A1:2:0:00:8` with the set `c5,c7,c14,c18`, forced by a test-only judge that refuses every certificate of an empty cell, gives the same result, solve count, judge counts and certificate bytes with and without it; the real stop that this cell had before the checker knew the mirror images `y -> 4 - y` is a separate test, `the_historical_zero_bound_certificate_is_accepted`), and `analysis/test_certsearch_drivers.py` and `analysis/test_certsearch_compare.py` with stand-in binaries.\
+It has not yet been compared on a real run through the dashboard.
 
 ### The sweep run (`--suites sweep`)
 
@@ -426,7 +458,7 @@ The full format is at the top of `sweep.py`; in short:
 - `"v": 1` (the integer 1) and `"cells"`, a list searched in its order; optional `"note"` and `"windows"` (a windows file whose sha256 is pinned and in which every branch must be alive).
 - Each cell has `t`, `case`, `L`, `level` (`root` or `level2`), `A1` (a list, or `{"lo": a, "hi": b}`) and `sets` (polynomial sets such as `"c5,c7"`).
 - `mask` is optional for a root cell (absent means all 8 masks) and required for a level-2 cell.
-- A level-2 cell may give `classes` (default: every admissible class of the mask) and `maxnodes` (default 200000, as `ops/fin2.sh`).
+- A level-2 cell may give `classes` (default: every admissible class of the mask) and `maxnodes` (default 200000, as the retired `ops/fin2.sh`).
 
 The file is refused before anything runs if any of these holds:
 
@@ -642,6 +674,140 @@ They use a stand-in search binary, stand-in drivers and a stand-in certcheck-fas
 They cover the shard file, chunks, resume, re-pins, the time limit, stop, pins, both check engines, the per-file count, the checker pin, the watchdog and the dashboard files.
 64 of the 119 tests need POSIX (or `/proc`); the dashboard box is tested in `analysis/test_test_runs.py`.
 
+### The claims step after a sweep (`claims.py`)
+
+A sweep writes certificates and result files, and its re-check only says each certificate is valid.\
+This step turns the result files of finished sweep jobs into claim records and checks every claim against the certificates.\
+A claim record says "no Pisot unit of this (t, case, L, mask) has A_1 in this range"; it counts only once a checker has accepted it.
+
+It is a program job of its own, on one node in AWS (the node reads the sources from S3 with its own access):
+
+```
+git push origin HEAD:runs/claims-stage1b        # never merged
+python3 cluster/ops/job.py start claims-stage1b-1 --code runs/claims-stage1b --node aws-east1 \
+    --workdir rust/certsearch --kind verification \
+    --program "claims.py {out} --workers {workers} --t 15 --source certsearch-stage1b-1 \
+    --source certsearch-stage1b-2 --source certsearch-stage1b-3 --source certsearch-stage1b-4" \
+    --what "..." --learn "..." --series "..."
+```
+
+What it does, step by step (each prints `CLAIMS step NAME: ...`):
+
+- `pull`: each `--source` job's `out/sweep/cells` (result and certificate files only) and its `out/sweep/shard.json`, with `aws s3 sync`.\
+  The files go to `claims_data/` next to `{out}`, never into `{out}`, so the certificates are not copied back to S3.\
+  `--source ID:PATH` takes another folder of a job's output, for example `certsearch-fin-1:fin/results`.\
+  A local folder also works as a source (for tests).\
+  Before anything is copied, `CLAIMS preflight:` lists every `--source` once, adds the sizes up and stops with `not enough disk for the N S3 sources together` if the data folder cannot hold them with a 20% margin (an earlier copy that is about to be replaced does not count). The copy then reuses the listed sizes.\
+  The size is that of everything under each source, so it is an upper bound on what the sync copies; the small `--retry-source` files are not counted.\
+  Earlier copies are credited all at once but freed one source at a time, so a run can still stop at a later source with the per-source message, and then nothing more is copied.\
+  So a run that is too big for its disk fails in seconds, with the number to declare as `--disk-gb`, not after several sources are pulled.\
+  Each run starts with an empty copy of an S3 source, so a file removed from S3 cannot stay behind.\
+  A run also starts by deleting the last run's `claims_report.json`, `claims_report.txt` and `{out}/claims/`, so a stopped or failed run never leaves an old `PASSED` beside it.\
+  An input inside `{out}/claims/` (`--windows`, `--shard`, `--check`, a local `--source`) is refused before anything is deleted.
+- `inventory`: `sweep.certificate_inventory` on each source on its own, before anything is merged.\
+  A root result file must hold exactly the certificate lines it promises.\
+  A retry (`fb_`) result file that won must have at least one, because it does not say how many.\
+  A level-2 result file counts certificates and splits together, so it cannot tell a missing certificate from one replaced by a split.\
+  No certificate file may lack its result file; any problem in any source stops the run.\
+  In a source in a sweep's layout, the files counted and the files the merge takes must be the same files.\
+  The count looks only at `cells/<cell>/root`, `l2` and `l2_set<k>`, and it follows a linked folder; the merge walks everything under the source and follows no link.\
+  So a result or certificate file in any other place, a counted file whose name the merge does not know, and a linked cell folder all stop the run.\
+  S3 files outside the folder a source names (`sweep/cells`, or the `PATH`) are never looked at.\
+  A source's own shard file (`out/sweep/shard.json`, or one beside the folder) also lists its cells: each cell of a `--t` asked for must have its `cell.json`, which the sweep writes when a cell is done.\
+  The file must be the sweep's record of that cell, with its id and the lists `crashed` and `undecided`.\
+  No `cell.json` or undecided jobs in it make the run INCOMPLETE, and crashed jobs, or a file that is not that record, make it FAILED.\
+  A root job that the node limit stopped writes an `err` in its result file, which stops the run (FAILED); only a retry job's undecided status is INCOMPLETE.\
+  A shard whose cell folders cannot be found is INCOMPLETE (`SHARD CELLS NOT FOUND`).\
+  A shard file given with `--shard` belongs to no source, so its cells are not checked this way, and the report says so (`SHARD FILES WITHOUT A SOURCE`).\
+  A source that is an S3 folder other than `sweep/cells` (`ID:PATH`) has no shard file and no layout, so none of this applies to it.\
+  Two `--source` lines that would use one local folder (for example `j:fin/results` and `j:fin_results`) are refused.
+- `merge`: one flat folder per t of links to every `root_`, `fb_` and `l2_` file.\
+  Two different files with one name stop the run, and so do a `.jsonl` and a `.jsonl.gz` of one result in two sources; claims, tables and logs of the sources are not taken.\
+  `--first-wins` changes that: the first `--source` that holds a result file (or its certificate file) owns it, every file of that name in a later source is left out, and the report says which.\
+  Two runs of one cell give different certificates for the same result, as `certsearch-stage1a-1` and `certsearch-fin-1` do for 10 level-2 cells, so the order of the `--source` lines then decides which copy is checked.
+- `clean`: `clean_partial.py`, then every plain `.jsonl` certificate file must end with a full line (a `.jsonl.gz` file is not opened here).
+- `inspect`: a result file with an `err` stops the run, and so does a result file whose certificate file is missing.\
+  Every mask of the windows must have results of every admissible class for every A_1; if not, it is `NOT FINISHED`.\
+  A root result with an error survivor (status `error ...`), or an A_1 in neither its `excluded` nor its `survivors` list, is `UNDECIDED A_1`, also INCOMPLETE: the engines can write such a file with `err` null.\
+  A retry file of the same class that excluded that A_1 (`won`) decides it; a survivor with the status `undecided` is not looked at (it stays alive anyway).\
+  A root or retry result file that excludes an A_1 no window holds alive is `RESULTS WITHOUT A CLAIM`: no claim can cover that A_1.\
+  That makes the run INCOMPLETE; `--allow-unclaimed` turns it into a note.\
+  A retry file with an attempt that ended in an error is `RETRY ERROR`, also INCOMPLETE, because the sweep counts such a job as undecided.\
+  `--retry-source ID[:PATH]` (repeat it; PATH is `compare/rust` unless given; a local folder also works) names retry results that re-ran such an attempt.\
+  An error attempt of a set counts as settled when a retry source holds a retry file of the same job with that set and the status `survives`.\
+  A file or an undecided job of `cell.json` (only `why` `retry error`) whose every error attempt is settled is the note `RETRY SETTLED`, not INCOMPLETE.\
+  The retry adds no exclusion and its results are not certified: a retry source only settles an error attempt, it never excludes anything and builds no claim.\
+  A retry file that excludes an A_1 (`won`) or records an `err` stops the run (`RETRY SOURCE WITH AN EXCLUSION OR AN ERROR`).\
+  So does one that says another job (or another t) than its name, one with a status other than `survives` or an error, one where a set says both, and a retry source with no retry files at all.\
+  Two `--retry-source` lines that would use one folder are refused.\
+  A retry job that no error attempt asked about is the note `RETRY SOURCE FILES WITHOUT A MATCH`.
+- `collect`: `collect.py` per t, and with `--level2` also `collect_l2.py`.\
+  The windows come from the root cells of the shard files (`--windows FILE` overrides them).\
+  With `--level2`, each (case, L, mask, A_1) with a level-2 result file that excludes A_2 values needs a level-2 claim or a root claim that closes that A_1.\
+  If neither exists the run is INCOMPLETE (`LEVEL-2 RESULTS WITHOUT A CLAIM`); `collect_l2.py` builds no level-2 claim where the root results are missing.\
+  Without `--level2`, level-2 result files and shard cells are only named (`LEVEL 2 NOT REQUESTED`).
+- `check`: `rust/certcheck-fast` in mode `both` (built from this commit, or `--check BIN`), pinned to its sha256 at the start and hashed again before each call.\
+  The rules are the sweep check's, with its per-group rule (certcheck's count for each group equals the certificate lines of the group's files), plus: as many claims checked as written, 0 uncovered, and no claim without certificate files.\
+  `--engine python` runs `certify2.py` (the checker of record) instead, on a subset only (`--sample N`, `--only CASE[:L[:MASK]]`).
+- `report`: `{out}/claims_report.json` and `.txt`, and the claim files in `{out}/claims/`.
+
+How the end reads:
+
+| Verdict | When | Exit status |
+|---|---|---|
+| PASSED | every claim checked, nothing left over | 0 |
+| INCOMPLETE | nothing wrong, but something not done | 4 |
+| FAILED | anything wrong | 3 |
+| stopped | `job.py stop` (SIGTERM) | 75 |
+
+PASSED means all of these:
+
+- every claim was checked and covered, and no certificate failed;
+- every mask of the windows is finished, and every cell of a source's own shard has its `cell.json` with no undecided job;
+- no result file excludes an A_1 outside the windows (unless `--allow-unclaimed`);
+- every `--t` asked for had at least one claim checked.
+
+INCOMPLETE means one of these:
+
+- masks or cells not finished;
+- level-2 cells without the root results `collect_l2.py` needs;
+- results without a claim, or level-2 results that no claim covers;
+- a retry with an error attempt that no `--retry-source` re-ran without error;
+- only a subset checked, or a `t` asked for with no claim checked.
+
+FAILED covers anything wrong, including an unexpected error.
+
+The verdict line says how many claims were built from how many result files, and how many were checked and uncovered.\
+When `--first-wins` left files out, the verdict line says how many, and how many of their certificates were checked and failed.\
+`--engine python` with `--sample 0`, or with an `--only` that matches no claim, checks nothing and is INCOMPLETE.\
+It never says a window is closed.
+
+Named lines in the report, to look at whatever the verdict:
+
+- `WATCH`: t=14 A0 L=7 A_1=46, which stage 1a excluded with one certificate per class in 0.0 s; it appears only when `--t 14` is given.
+- `FIRST SOURCE WINS`: with `--first-wins`, files whose copy in a later source had other content and was left out.\
+  Only the clashing names take the first source's copy; files of other names from later sources are still merged, so a claim can rest on files of both sources (the checker checks each claim against all certificates of its cell).
+  The first source's copy may exclude less than the one left out.\
+  The certificates of the files left out are checked too, on their own and without claims, by the same checker (`left_out_check` in the report); a failed one fails the run.\
+  A left-out result file that records an `err` stops the run.\
+  A left-out retry (`fb_`) file with an error attempt is `RETRY ERROR (left-out copy)`, whichever source comes first.
+- `WINDOWS FROM SHARDS ONLY`: the windows were built from the shard files of the listed sources.\
+  A source that is not listed does not show as `NOT FINISHED`, and a listed source without a shard file adds no window either (an S3 source with `ID:PATH` has none).\
+  Its results then exclude A_1 outside the windows; those show as `RESULTS WITHOUT A CLAIM`, and the claims made stay true.\
+  Give `--windows FILE`, the file the shards were cut from (for stage 1b, `full_windows.py 15 W.json 6`), to see an unlisted source's A_1 as not finished.
+- `THIN EXCLUSIONS`: root jobs with at most one certificate per excluded A_1.
+- `CLAIM WITHOUT CERTIFICATE FILE`: a claimed A_1 whose excluding result files wrote no certificate.\
+  The report counts (A_1, class) pairs, not claims.\
+  The checker covers it only if its patterns are empty.
+- `LEVEL-2 CELL WITHOUT ROOT RESULTS`: `collect_l2.py` learns from root results which classes survive level 1.\
+  Without them it builds no level-2 claim.\
+  The stage 1a sources hold no root results for its level-2 cells (L=2 to 5), so those need the t=14 root search as another source.
+
+The job harness treats any exit other than 0 and 75 as a crash and tries the job again, up to 3 runs in a row (`docs/JOBS.md`).\
+After a FAILED or INCOMPLETE verdict, stop the job with `job.py stop` so the check is not run again.
+
+Tests: `python3 -m unittest analysis.test_certsearch_claims` (stand-in certcheck-fast and `aws`; the real `collect.py`, `collect_l2.py` and `clean_partial.py`; two tests read the stage 1a and 1b result files in `~/s1a_small` and `~/s1b_small` when they exist).
+
 Left from the earlier list:
 
 - [x] **Harness: a run type for an external tool.**\
@@ -704,12 +870,25 @@ Its
 These are the commands to build the program and start each kind of job.
 
 ```
-# in WSL
+# in WSL, to try it on the laptop
 cd rust/certsearch && cargo build --release
-# static binary for the nodes
-RUSTFLAGS='-C target-feature=+crt-static' cargo build --release --target x86_64-unknown-linux-gnu
-bash rust/certsearch/deploy.sh <cluster>    # binary and drivers to ~/t14port/drivers/ on the node
 ```
+
+**On a node, nothing is copied.**\
+`suite.py` builds the binary on the node from the run's commit with `rust/build.sh`, pins its sha256 and runs its selftest.
+
+Start it as a program job, as in "Running it under the harness" and "The sweep run", so the run has a box on the dashboard:
+
+```
+git push origin HEAD:runs/certsearch-1        # the code for the run; never merged
+python3 cluster/ops/job.py start certsearch-1 --code runs/certsearch-1 \
+    --workdir rust/certsearch --program "suite.py {out} --workers {workers}" \
+    --what "..." --learn "..." --series "..."   # plain English, see docs/JOBS.md
+python3 cluster/ops/job.py results certsearch-1 # what the node has sent so far
+```
+
+This folder had a `deploy.sh` that copied a binary built on the laptop to `~/t14port/drivers` over SSH, so nothing showed on the dashboard.\
+It was removed, and is in git history.
 
 ```
 certsearch root T CASE L MASK CLS LO HI OUTDIR [MAXNODES] [GROUPS]   one job of drive2.py
@@ -748,7 +927,7 @@ untouched.\
 
 What the drivers do when something goes wrong (reviewed 2026-12-24, tests in `analysis/test_certsearch_drivers.py`):
 - **The binary dies with its driver.**\
-  It runs in its own process group and is killed on SIGTERM or SIGINT of the driver (what `pkill -f drive2.py` sends in `close.sh`), and on Linux also when the driver is killed with SIGKILL.
+  It runs in its own process group and is killed on SIGTERM or SIGINT of the driver (what `pkill -f drive2.py` sent in the retired `close.sh`), and on Linux also when the driver is killed with SIGKILL.
 - **A crash leaves no cut-off file.**\
   If the binary dies before it writes its result, the driver deletes the job's certificate file and writes an error record that claims nothing.\
   Without that, `clean_partial.py` kept the file because a result record existed, and its last line could be cut off.
@@ -758,17 +937,16 @@ What the drivers do when something goes wrong (reviewed 2026-12-24, tests in `an
   - `rust` is the default (unset or empty counts as `rust`).\
     `python` runs the Python search.\
     Anything else is refused.
-  - `fin.sh`, `fin2.sh`, `close.sh` and `redo_errors.py` ask `engine.py`.\
+  - `redo_errors.py` asks `engine.py`, as the retired `fin.sh`, `fin2.sh` and `close.sh` did.\
     The commands in `ops/jobs.md` go through `engine.py run`.
   - **It fails closed.**\
     If the engine asked for cannot be used, nothing runs, and the other engine does not run instead.\
     For Rust that means: no driver folder or a driver missing, no binary, a binary that is not executable, a binary whose sha256 is not its pin, or a binary whose `selftest` fails.
   - **A pin is required:** `T14CUTS_RS_SHA256`, or a file `certsearch.sha256` next to the binary that is used.\
-    `deploy.sh` writes that file from the sha256 of the local binary.\
+    A suite run sets `T14CUTS_RS_SHA256` itself, from the binary it built.\
     A pin that is not 64 hex digits is refused.\
     `T14CUTS_RS_ALLOW_UNPINNED=1` runs a binary without a pin, for development, and the engine line says "NOT PINNED".\
     The pin is checked when a step starts.
-  - **`deploy.sh` copies to a temporary name, checks the sha256 and the selftest, and only then replaces the binary**, so a bad copy keeps the old one.
   - **The Rust files** are looked for in `T14CUTS_RS_DIR`, then `~/t14port/drivers`, then `rust/certsearch/drivers` of the checkout.
   - To redo jobs of a folder that the Python search made, set `T14CUTS_ENGINE=python`.
   - The switch does not judge exclusions: `certify2.py` (`recheck.py`) does that for either engine.

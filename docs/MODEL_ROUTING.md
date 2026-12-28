@@ -1,7 +1,59 @@
 # Model routing
 
-Drew keeps the main session on Sonnet to save credits.\
-Hard work goes to a subagent on a stronger model, and the main session does not switch model.
+Use a routine model for everyday work to save credits.\
+This page maps each role to its models across Claude, ChatGPT and Antigravity.
+
+Any vendor's model may ask any other vendor's model as a subagent.\
+For example, `gemini-helium` can ask `hard-opus`, `math-fable` or `gpt-6.3-astra`.\
+Use whichever model fits the role and is available.
+
+ChatGPT sets effort with `reasoningEffort`:
+
+| Role | Model | Effort |
+|---|---|---|
+| `Sonnet` | `gpt-6.1-terra` | `medium` |
+| `hard-opus` | `gpt-6.2-sol` | `high` |
+| `math-fable` | `gpt-6.3-astra` | `high` |
+
+Antigravity sets effort with `thought_level`:
+
+| Role | Model | Level |
+|---|---|---|
+| `Sonnet` | `gemini-helium` | `medium` |
+| `hard-opus` | `gemini-4-neon` | `high` |
+| `math-fable` | None | — |
+
+`gemini-helium` does not substitute for `math-fable` or `ASTRA`, even at `high` or `xhigh`.\
+For Antigravity math research, ask `claude-fable-5-2` or `gpt-6.3-astra` at `high`.
+
+Each row covers more than its short name suggests.
+
+- **`Sonnet` row, routine work:** implementation from a clear spec, dashboard, tests, documentation, operations checks, pull request preparation and mechanical edits.
+- **`hard-opus` row, difficult engineering, review and irreversible planning:** ambiguous debugging, design decisions, code review, and planning anything irreversible or fleet-affecting, outside mathematical research.
+- **`math-fable` row, research and exclusions:** new cuts, proof steps, judging a prune, survivor characterisation and the items in [`FABLE_REVIEW.md`](FABLE_REVIEW.md).
+  - **Anything that changes or judges what the search excludes** goes here, even when the file is code: caps and exclusions, cuts in `enum_q.c`, verifiers and certificates.
+  - **The full list** is under "Mathematical research and review" in `AGENTS.md`.
+
+Every substitute inherits the original role's cost guard, approval limits and review requirements.\
+If the main agent already matches the role and effort, it may work directly unless independent review is required.\
+Otherwise ask a matching subagent without switching the main session's model.
+
+`ASTRA` is a qualified research agent for every `math-fable` assignment.\
+It can take the assignment as a subagent or do the work directly when it is the main agent.\
+Neither agent may independently review its own work.
+
+## Limits on every row
+
+The table says which model does which work.\
+These limits apply to every row and the table cannot show them.
+
+- **Cost guard:** a simple task that would use the `hard-opus` or `math-fable` row gets an `AskUserQuestion` box first.
+  - **Skipped when** Drew names the model.
+  - **Not asked** for tasks on the `hard-opus` or `math-fable` lists.
+- **Independent review:** the author never reviews their own work.
+  - **The routine agent** never certifies a proof step or prune.
+- **Approvals:** subagents never do anything on the `APPROVAL-GATE` list, whatever their row.
+- **Safety stops:** retry once on the previous revision, as set out under "Rules for delegated work" below.
 
 `AGENTS.md` holds the short rules that apply to every session: who does what, the cost guard and the `math-fable` triggers.\
 This page holds the longer rules for delegating and for what a subagent must return.\
@@ -9,11 +61,12 @@ The subagents are in [`.claude/agents/`](../.claude/agents/).
 
 ## Rules for delegated work
 
-- **Say it in one line first:** "Delegating to math-fable: <task>, because <reason>." Then spawn it in the foreground.
+- **Say it in one line first:** name the chosen agent, task and reason.\
+  Then spawn it in the foreground.
 - **Give a full brief:** the subagent starts cold. Name the files, the claim or bug, what was already tried, and what to return.
 - **One subagent per question.** Send follow-ups to the same one instead of starting a fresh one.
-- **Mechanical work stays on Sonnet,** even inside a hard task: the subagent decides, Sonnet edits, tests and opens the pull request.
-- **Sonnet never certifies** a proof step or prune on its own; it relays the subagent's verdict and gaps unchanged.
+- **Mechanical work stays with the routine agent**, which edits, tests and opens the pull request.
+- **The routine agent never certifies** a proof step or prune on its own and relays the research agent's verdict and gaps unchanged.
 - **Spot-check before relaying.** Re-check at least one `verified` claim and the highest-stakes claim against the files yourself, using the evidence the subagent cited. A claim that fails goes back to the subagent. Tell Drew which claims were spot-checked and which were not.
   - **Mathematics:** the spot-check confirms that the cited evidence exists and says what the claim says. It is not a certification.
 - **Independence:** Fable wrote items 6, 9 and 10 in [`FABLE_REVIEW.md`](FABLE_REVIEW.md), so `math-fable` cannot be their independent reviewer. Use `hard-opus` or ASTRA.

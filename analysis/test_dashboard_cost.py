@@ -24,7 +24,7 @@ def test_static_wiring():
     assert 'Total Run Cost' not in HTML
     assert 'modelled, not billed' in HTML
     # Billed figures come only from the cost ledger's summary.
-    assert "fetchOpt(COST_SUMMARY)" in HTML and 'cost_summary.json' in HTML
+    assert "fetchOpt(COST_SUMMARY)" in HTML and 'status_cost.json' in HTML
     assert 'cost_reconciliation' not in HTML
     assert 'costSummary(' in HTML and 'feedHourlyUsd' in HTML
     # What the clouds billed comes from cost.py sync's summary, and falls back to the model.

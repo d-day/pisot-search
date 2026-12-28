@@ -703,8 +703,13 @@ class Setup(unittest.TestCase):
                 self.assertIs(w3.make_client(), client)
             mods = {'boto3': None}                                     # import fails
             with mock.patch.dict(sys.modules, mods):
-                with self.assertRaises(ResultStoreError):
+                with self.assertRaises(ResultStoreError) as cm:
                     w3.make_client()
+            # the message says why, and where Python looked (2026-12-26: a fleet failed with
+            # the bare text and no way to tell the cause)
+            self.assertIn('ModuleNotFoundError', str(cm.exception))
+            self.assertIn('PISOT_AWS_LIB_DIR', str(cm.exception))
+            self.assertIn('python ', str(cm.exception))
 
     def test_bad_constructor_values_are_refused(self):
         for kw in ({'threshold': -1}, {'max_put_bytes': 0}, {'retries': 0}, {'chunk': 0}):
