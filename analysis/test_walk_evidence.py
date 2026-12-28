@@ -1227,6 +1227,25 @@ class Claims(Files):
         with mock.patch.object(self.bucket, 'put_object', put):
             yield done
 
+    @contextlib.contextmanager
+    def first_upload_starts_late(self, limit):
+        """The first push begins only when another one has ended, or after `limit` seconds. Gives first_upload_held's list."""
+        import ckpt_sync
+        import threading
+        real, held, passed = ckpt_sync.CheckpointSync.push, [], threading.Event()
+
+        def push(sync, key, snap=None):
+            if held:
+                try:
+                    return real(sync, key, snap)
+                finally:
+                    passed.set()
+            held.append(key)
+            passed.wait(limit)
+            return real(sync, key, snap)
+        with mock.patch.object(ckpt_sync.CheckpointSync, 'push', push), self.first_upload_held(0) as done:
+            yield done
+
     def next_owner(self):
         """What a node that has the cell finished as EMPTY stores for it."""
         q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
@@ -1245,8 +1264,9 @@ class Claims(Files):
 
     def test_a_cell_dropped_while_an_upload_runs_keeps_its_answer(self):
         """The seventh review: a certificate covers the cell while its periodic upload is under way."""
-        for engine, strong, want in (('', FOUND, 'FOUND'), ('fast', HELD, 'UNRESOLVED')):
-            with self.subTest(want):
+        for (engine, strong, want), slow in itertools.product((('', FOUND, 'FOUND'), ('fast', HELD, 'UNRESOLVED')),
+                                                              (self.first_upload_held, self.first_upload_starts_late)):
+            with self.subTest(want, slow=slow.__name__):
                 self.select(engine)
                 self.bucket.objs.clear()
                 q_search.CKPT_DIR = tempfile.mkdtemp(dir=self.d)
@@ -1258,7 +1278,7 @@ class Claims(Files):
                     if len(lines) == 2:
                         self.cap()
                     return step(*a, **kw)
-                with self.first_upload_held(2) as done, mock.patch.object(q_search, '_filter_from', capped_on_the_second):
+                with slow(2) as done, mock.patch.object(q_search, '_filter_from', capped_on_the_second):
                     code, out = self.work(PISOT_CKPT_SYNC_SEC='0')
                 self.assertEqual(code, 0, out)
                 self.assertIn("'capped'", out)
@@ -1277,9 +1297,9 @@ class Claims(Files):
                 mock.patch.object(q_search, '_filter_from', self.one_line([], [FOUND])):
             code, out = self.work(args=('--max-subtasks', '2'), PISOT_CKPT_SYNC_SEC='0')
         self.assertEqual(code, 0, out)
-        self.assertIn('an upload of B_10_d0_L4 is still running; its lease is kept', out)
+        self.assertEqual((self.sent(), self.next_owner()), (['FOUND'], ['FOUND']))
         self.after_the_last_answer(done, 'FOUND')
-        self.assertEqual(self.next_owner(), ['FOUND'])
+        self.assertIn('an upload of B_10_d0_L4 is still running; its lease is kept', out)
 
     def test_a_reserved_cell_is_handed_over_with_its_answers(self):
         """The seventh review: the lease of B0 is taken with that of its A1 twin, and given back before B0 ever ran."""
