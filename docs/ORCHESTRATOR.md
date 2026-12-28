@@ -129,12 +129,27 @@ It is off by default.
 * **Size:** about 1,440 lines (roughly 50 KB) a day.\
   It keeps the rule's 7 days plus 1, and drops older lines when it is about a day over.
 * **After a restart:** the file is read back, so the window carries on; a minute already in it is not written twice.
-* **In the status file:** `cpu_minutes` holds what Oracle's rule would see over the last 7 days, and the dashboard ignores it.
+* **In the status file:** `cpu_minutes` holds what Oracle's rule would see over the last 7 days.
   * `minutes`, `minutes_expected`, `coverage`: how much of the window is recorded.
   * `median`, `pct`: the median and the 95th percentile of the minutes.
   * `minutes_over`, `share_over`, `need_share`: minutes at or over 20%, and the share the rule needs.
   * `verdict`: `above` if the 95th percentile reaches 20% (not idle by the rule), `below` if not.
+  * `daily`: each UTC day (at most 7, newest last, days under 60 recorded minutes left out), as `day`, `minutes`, `pct` (its 95th percentile), `share_over` and `ratio`.
+  * `ratio`: a day's `share_over` divided by the share the rule needs. `1` just passes; below `1` that day alone would count as idle.
+  * `last24`: the rule applied to the last 24 hours alone (`minutes`, `pct`, `share_over`, `need_share`).
+  * `risk`: how near the rule is, from `last24`; left out while under 90% of that day is recorded (see below).
   * `written`, `errors`, `loaded`: counters showing the log ran; `errors` counts failed file writes, and the minutes still reach the status file.
+* **On the dashboard:** `daily` is drawn as up to 7 tiny bars under the CPU line, inside the line's own box so the bar does not grow.\
+  Each bar is one day's 95th percentile (full height is 40%), newest on the right. There is no text; the tooltip lists the values.
+* **Bar colour:** a smooth blend of the day's `ratio`: red at `1` or less, amber at `3` (the `watch` line), green at `8` or more.\
+  The stops are `ORCH_BAR_STOPS` in `docs/dashboard.html`. A day with no `ratio` (an older watchdog) is plain green.
+* **Risk levels** come from the last 24 hours, never from a window that is under 90% recorded:
+  * `ok`: the day has at least 3 times the share of busy minutes the rule needs.
+  * `watch`: it passes, but with under 3 times that share.
+  * `low`: the last 24 hours alone would count as idle.
+  * `idle`: the whole 7-day window already does (this also needs 90% of the window recorded).
+* **Warning (`ORCH_CPU_WARN=1`, off by default):** with the log on, each round that finds `watch`, `low` or `idle` keeps an alert on the bar, and sends one `ntfy` message per level until the level changes or the day is `ok` again.\
+  It sends nothing while `risk` is missing, and a failure in the check is logged and never stops a round.
 * **The rule's numbers** come from `oracle.free_allowance.idle_rule` in `docs/fleet.json`, as in the [keep-alive](#keep-alive-for-the-free-micro).
 * **Reading it by hand:** `tail -n 60 ~/.cache/pisot/cpu_minutes.jsonl` on the micro shows the last hour.
 * **Not covered:** Oracle's rule also looks at network and memory, and this log records CPU only.\
