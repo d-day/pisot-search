@@ -365,6 +365,23 @@ class Format(unittest.TestCase):
         self.assertEqual(done['items_gen'][:4], ['recheck_item.py', 'make-items', '--stage', 'stage-1'])
         self.assertEqual(done['items_gen'][-1], sha)
 
+    def test_the_two_jobs_of_a_certificate_check_on_many_nodes_are_ordinary_jobs(self):
+        """docs/WORK_LIST_JOBS.md, "Certificates on many nodes": a staging job, then a work-list job, no new flag."""
+        common = ['--code', 'b2' * 20, '--workdir', 'muse-resume/pipeline', '--what', 'x', '--learn', 'y', '--series', 'z']
+        stage = cli.wanted(cli.parser().parse_args(
+            ['start', 'stage-2', '--program', 'certcheck_item.py stage /var/lib/pisot/data/certs-t15 {out}',
+             '--node', 'n1'] + common))
+        J.check(job(**dict(stage, t_min=None, t_max=None, about={})))
+        self.assertEqual((stage['shared'], stage['nodes']), (False, ['n1']))
+        sha = 'cd' * 32
+        check = cli.wanted(cli.parser().parse_args(
+            ['start', 'certs-1', '--program', 'certcheck_item.py {item} {item_out} {workers}', '--item-concurrency', '2',
+             '--items-from', f'certcheck_item.py make-items --stage stage-2 --expect-sha256 {sha} --mode both'] + common))
+        done = J.check(job(**dict(check, t_min=None, t_max=None, about={})))
+        self.assertEqual((J.work_of(done), done['shared'], done['proof'], done['settings']), ('program', True, False, {}))
+        self.assertEqual(done['items_gen'][:4], ['certcheck_item.py', 'make-items', '--stage', 'stage-2'])
+        self.assertEqual(done['items_gen'][-3:], [sha, '--mode', 'both'])
+
     def test_items_from_makes_a_work_list_job_from_a_script(self):
         args = ['start', 'x', '--code', 'b2' * 20, '--program', 'run.py {item} {item_out}',
                 '--items-from', 'mk.py 3 --flag', '--what', 'x', '--learn', 'y', '--series', 'z']
