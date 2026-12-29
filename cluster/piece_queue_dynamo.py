@@ -263,7 +263,7 @@ class DynamoPieceQueue:
                  skew_limit_s=DEFAULT_SKEW_LIMIT_S, blob_store=None,
                  spill_bytes=DEFAULT_SPILL_BYTES, heartbeat_ttl_s=DEFAULT_HEARTBEAT_TTL_S,
                  clock=None, mono=None, rng=None, date_parser=None,
-                 units_per_s=None, scan_s=DEFAULT_SCAN_S, sleep=None, second=None,
+                 units_per_s=None, scan_s=DEFAULT_SCAN_S, sleep=None,
                  table_units=TABLE_UNITS, io_workers=1, burst_s=2.0):
         if not isinstance(owner, str) or not _OWNER_OK.fullmatch(owner):
             raise ValueError(f'owner {owner!r} must be 1..128 safe characters')
@@ -300,18 +300,7 @@ class DynamoPieceQueue:
         self.burst_s = max(1.0, min(300.0, float(burst_s)))
         self._io_pool = (concurrent.futures.ThreadPoolExecutor(max_workers=self.io_workers)
                          if self.io_workers > 1 else None)
-        # second = (client, table name) of a second table (piece_table_split.py): every item lives
-        # in one of the two, each table with its own unit budget.  None: one table, as always.
-        if second is not None:
-            from piece_table_split import MultiBudget, SplitClient
-            ends = [store.ddb, second[0]]
-            if units_per_s is not None:
-                ends = [BudgetedClient(c, units_per_s, units_per_s, mono=self.mono,
-                                       sleep=sleep or time.sleep, burst_s=self.burst_s) for c in ends]
-                self.budget = MultiBudget(ends)
-            store.ddb = SplitClient(ends, [store.table, second[1]],
-                                    parallel_query=(self.io_workers > 1))
-        elif units_per_s is not None:
+        if units_per_s is not None:
             self.budget = BudgetedClient(store.ddb, units_per_s, units_per_s,
                                          mono=self.mono, sleep=sleep or time.sleep,
                                          burst_s=self.burst_s)

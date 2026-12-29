@@ -48,7 +48,7 @@ Raising `cap=100` cut wall time to `408 s` (`n7-13`, `ed765fa`, `43 s` paced) an
 ## Campaign plan
 
 Run these three short phases sequentially so each phase locks in one decision before the next starts.\
-Keep `--sub-timeout 120` and `TABLE2=0`.
+Keep `--sub-timeout 120`. (The two-table setting `TABLE2` was removed.)
 
 ### Phase A (run first): survivor check chunk size (`PISOT_TEST_CHECK_CHUNK_LINES`)
 

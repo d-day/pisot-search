@@ -60,7 +60,6 @@ SHARE_ENV = ENV + '_SHARE_SEC'
 DEPTH_ENV = ENV + '_SPLIT_DEPTH'
 PROACTIVE_ENV = ENV + '_PROACTIVE_SPLIT'
 FANOUT_ENV = ENV + '_FANOUT'
-TABLE2_ENV = ENV + '_TABLE2'
 TABLE_UNITS_ENV = ENV + '_TABLE_UNITS'
 TABLE_REFRESH_PACED_ENV = ENV + '_TABLE_REFRESH_PACED_SEC'
 IO_WORKERS_ENV = ENV + '_IO_WORKERS'
@@ -139,7 +138,6 @@ def settings(env=None):
         'split_depth': _parse_int(env, DEPTH_ENV, DEFAULT_SPLIT_DEPTH, 0, 99),
         'proactive_split': _get(env, PROACTIVE_ENV, '1').strip() != '0',
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
-        'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
         'table_units': _parse_int(env, TABLE_UNITS_ENV, DEFAULT_TABLE_UNITS, 1, MAX_TABLE_UNITS),
         'table_refresh_paced_sec': _parse_float(env, TABLE_REFRESH_PACED_ENV, DEFAULT_TABLE_REFRESH_PACED_SEC, 0.0, TABLE_UNITS_REFRESH_SEC),
         'io_workers': _parse_int(env, IO_WORKERS_ENV, DEFAULT_IO_WORKERS, 1, MAX_IO_WORKERS),
@@ -551,8 +549,7 @@ def _filter_b0_from_qcache(ex, key, lines, workers, trace_k, stop_state, on_tick
 
 
 def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
-                clock=None, mono=None, rng=None, skew_limit_s=30, units_per_s=DEFAULT_UNITS_PER_S,
-                client2=None):
+                clock=None, mono=None, rng=None, skew_limit_s=30, units_per_s=DEFAULT_UNITS_PER_S):
     """Construct DynamoPieceQueue for a shared test run."""
     _ensure_cluster_path()
     from piece_queue_dynamo import DynamoPieceQueue
@@ -579,16 +576,6 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
         max_pool_connections=pool_conn, blob_store=blob_store,
     )
     owner = f'{host}/{uuid.uuid4().hex[:8]}'
-    second = None
-    if cfg['table2']:
-        # A second always-free table in another region: twice the units (cluster/piece_table_split.py).
-        from piece_store_dynamo import make_client
-        from piece_table_split import SECOND_REGION, SECOND_TABLE
-        env_ = os.environ if env is None else env
-        table2 = env_.get('PISOT_PIECES_TABLE_2') or SECOND_TABLE
-        region2 = env_.get('PISOT_PIECES_REGION_2') or SECOND_REGION
-        second = (client2 if client2 is not None else make_client(region2, max_pool_connections=pool_conn),
-                  table2)
     raw_burst = (os.environ.get('PISOT_TEST_PIECE_QUEUE_BURST_SEC', '')
                  or os.environ.get('PISOT_PIECE_QUEUE_BURST_SEC', '')).strip()
     try:
@@ -599,7 +586,7 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
     pq = DynamoPieceQueue(
         store, owner, lease_s=cfg['lease_s'], spill_bytes=cfg['spill_bytes'],
         blob_store=blob_store, skew_limit_s=skew_limit_s,
-        clock=clock, mono=mono, rng=rng, units_per_s=units_per_s, second=second,
+        clock=clock, mono=mono, rng=rng, units_per_s=units_per_s,
         table_units=cfg['table_units'], io_workers=cfg['io_workers'],
         burst_s=burst_s,
     )
@@ -2085,12 +2072,6 @@ def run_piece_queue(
         counters.update(units_read=round(pq.budget.used['r'], 1),
                         units_written=round(pq.budget.used['w'], 1),
                         paced_sec=round(pq.budget.waited_s, 1))
-        if cfg.get('table2'):
-            t1, t2 = pq.budget.tables
-            counters.update(table2=1,
-                            units_read_t1=round(t1.used['r'], 1), units_written_t1=round(t1.used['w'], 1),
-                            units_read_t2=round(t2.used['r'], 1), units_written_t2=round(t2.used['w'], 1),
-                            paced_sec_t1=round(t1.waited_s, 1), paced_sec_t2=round(t2.waited_s, 1))
     store_counters = getattr(getattr(pq, 'store', None), 'counters', None)
     if isinstance(store_counters, dict):
         counters['sdk_retried'] = store_counters.get('sdk_retried', 0)

@@ -287,7 +287,7 @@ A background daemon thread renews owned leases every `min(300, lease_ttl / 3)` s
 ## 5. DynamoDB piece queue, piece worker, and mirror
 
 Granular multi-node sharing splits each cell into immutable write-once pieces stored in DynamoDB (`cluster/piece_store_dynamo.py`, `cluster/piece_queue_dynamo.py`) and driven by `muse-resume/pipeline/piece_worker.py`.\
-Optional dual-table sharding runs through `cluster/piece_table_split.py`, and shadow test runs mirror via `muse-resume/pipeline/piece_mirror.py`.
+Shadow test runs mirror via `muse-resume/pipeline/piece_mirror.py`.
 
 ### 5.1 Write-once piece store and piece lease lifecycle
 
@@ -335,8 +335,6 @@ Once all pieces of a cell are sealed, one worker claims `lease/__assemble__`, ve
 | `pending_finish` | `finish_assemble` ok | `run_cell_done` |
 | `running` | stop signal | `draining` |
 | `draining` | empty or deadline | `shutdown` |
-
-- **Split table (`cluster/piece_table_split.py`):** `SplitClient` routes keyed ops by `crc32(pk + \0 + sk) & 1` and fans `query()` across both tables.
 
 ---
 
@@ -495,7 +493,7 @@ Forked pool workers also ignore `SIGTERM`, quarantined cells keep renewing lease
 ### Issue 5 (P1 High): DynamoDB piece queue lease resurrection, thread races, and drain gaps
 
 `LeaseKeeper.tick()` can resurrect a released lease in DynamoDB, and `_first_queue_for()` races on global `q_search.CKPT_DIR`.\
-B0 qcache seeding, drain deadlines, `SplitClient.urgent()`, and `PieceMirror` unpack caps also have confirmed state bugs.
+B0 qcache seeding, drain deadlines, and `PieceMirror` unpack caps also have confirmed state bugs.
 
 | Bug | Severity | Status |
 | --- | --- | --- |
@@ -510,7 +508,7 @@ B0 qcache seeding, drain deadlines, `SplitClient.urgent()`, and `PieceMirror` un
 - **`SM-BUG-19` (`piece_worker.py`):** serialized `_first_queue_for()` under reentrant `_GEO_LOCK` so `asm_ex` and main thread never corrupt `q_search.CKPT_DIR` or `PISOT_INIT_E2_GEO`.
 - **`SM-BUG-20` (`piece_queue_dynamo.py`):** checked `get_cell_done(cell)` at the start of `seed_cell()` to return `'already_done'` without creating `roots.json`; tested in `test_piece_queue_dynamo.py`.
 - **`SM-BUG-21` (`piece_worker.py`, `piece_queue_dynamo.py`):** enforced `_drain_over()` on commit/assembly drain loops, reaped finished commits in `finally:`, guarded `max_subtasks` with `not pending_finish`, re-raised `DynamoPermanent` before `except S3Transient`, preserved `sealed=True` in `scan()` (`test_piece_queue_dynamo.py`), and preserved `elapsed`/`stats` on spill fallback.
-- **`SM-BUG-22` (`piece_table_split.py`):** propagated `BudgetedClient.urgent()` into `_qpool` worker threads in `SplitClient.query()`; tested in `test_piece_queue_dynamo.py`.
+- **`SM-BUG-22` (`piece_table_split.py`):** propagated `BudgetedClient.urgent()` into `_qpool` worker threads in `SplitClient.query()`. The file was removed later with the split-table mode, so nothing remains to test.
 - **`SM-BUG-23` (`piece_mirror.py`):** treated unpack-cap `ValueError` during `v2` inline commit as a `v1` fallback instead of disabling the mirror.
 
 ### Issue 6 (P1 High): Job runner signal traps, stale job markers, upload drops, and wake placement
