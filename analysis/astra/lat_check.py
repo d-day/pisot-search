@@ -488,8 +488,9 @@ def run_cells(exe, a, stat, track):
                 if num <= 0 or E1 < 1:
                     continue
                 t0 = time.time()
+                extra_env = {'ENUM_Q_LAT_U': a.lat_u} if a.lat_u is not None else {}
                 proc = search(exe, mode, t, L, num, [E1, E1], LATD_MAX_NODES=a.nodes, LATD_EVERY=a.every,
-                              LATD_MAX=a.max_lines, LATD_EXIT=1)
+                              LATD_MAX=a.max_lines, LATD_EXIT=1, **extra_env)
                 t1 = time.time()
                 before = stat['rejected nodes decided again']
                 calls = check_run(proc.stderr, t, L, stat, track)
@@ -510,8 +511,9 @@ def run_survivors(exe, a, stat, track):
         own = f'{case}{delta}'
         mode = 'A1B0' if own in ('A1', 'B0') else own        # as worker.py runs it
         t0 = time.time()
+        extra_env = {'ENUM_Q_LAT_U': a.lat_u} if a.lat_u is not None else {}
         proc = search(exe, mode, t, L, ceiling_num(case, delta, t, L), window_pins(E, t, a.free, a.window),
-                      LATD_EVERY=a.near_every, LATD_MAX=a.near_lines)
+                      LATD_EVERY=a.near_every, LATD_MAX=a.near_lines, **extra_env)
         t1 = time.time()
         before = stat['rejected nodes decided again']
         calls = check_run(proc.stderr, t, L, stat, track)
@@ -596,6 +598,8 @@ def cmd_planted(a):
             for kind in ('pinned', 'window'):
                 pins = window_pins(E, t, a.free if kind == 'window' else 0, a.window)
                 env = dict(LATD_EVERY=a.near_every, LATD_MAX=a.near_lines)
+                if a.lat_u is not None:
+                    env['ENUM_Q_LAT_U'] = a.lat_u
                 proc = search(exe, mode, t, L, num, pins, k, **env)
                 calls = check_run(proc.stderr, t, L, stat, track)
                 stat[f'runs, {kind}'] += 1
@@ -628,6 +632,7 @@ def main():
     ap.add_argument('--near-every', type=int, default=1, help='near a polynomial: print every this many')
     ap.add_argument('--near-lines', type=int, default=12, help='near a polynomial: printed nodes per run')
     ap.add_argument('--family-n', type=int, default=34)
+    ap.add_argument('--lat-u', type=int, default=None, help='override ENUM_Q_LAT_U when running enum_q')
     ap.add_argument('--verbose', action='store_true')
     a = ap.parse_args()
     t0 = time.time()
