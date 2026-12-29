@@ -674,13 +674,16 @@ It is off unless a job carries `pin`.\
   * **Not a watch:** a watch runs no code of its own, so it is refused a `pin` too.
 * **What a node does:** `cluster/node/job_code.sh` makes a git worktree (a second checkout of the same repository) of the commit in `$DATA/code/<commit>`.
   * **Fetch:** a node has a shallow clone, so it fetches the commit by its id first when it lacks it. The commit must be reachable from a branch on `origin`.
+    It tries three times, `PISOT_PIN_FETCH_WAIT` seconds apart (default `15`), and never writes `FETCH_HEAD`, which `update.sh` reads right after its own fetch.
+  * **Oldest code:** a commit with no `cluster/node/job_code.sh` is refused (exit `2`). Code from before test jobs ignores `PISOT_MODE` and would do the job as proof work.
   * **Build:** `enum_q` is copied from the node's own binary when `enum_q.c` and `cluster/build_linux.sh` are the same in both commits and the node marked its binary as built from its source (`.enum_q.sha`). Otherwise `build_linux.sh` of the pinned commit builds it, about `35 s`.
   * **Start:** it then runs that checkout's `cluster/node/run.sh` with `PISOT_SRC` set to it, so the worker, `enum_q`, the budget guard and the report all come from the pin.
   * **Reuse:** a checkout is reused by every later start of any job with the same pin. It counts as made only when `.pin_ready` exists, written last.
 * **What stays on the node's own code:** `job_loop.py`, `cluster/jobs.py` and `update.sh`, which keep the node taking jobs, and the idle `run.sh`.
-* **Disk:** a checkout is about `176 MB`. The newest `PISOT_PIN_KEEP` (default `3`) are kept; older ones are removed, with the run's link to `q_search_checkpoint` unlinked first so no checkpoint is touched.
+* **Disk:** a checkout is about `176 MB`. The newest `PISOT_PIN_KEEP` (default `3`) are kept, and the one about to run always is; older ones are removed, with the run's link to `q_search_checkpoint` unlinked first so no checkpoint is touched.
 * **A stop while preparing:** the fetch or build ends at once, the job loop gets exit `75`, and nothing is marked ready. A failed fetch or build exits `1`, so the job loop retries it like any crash.
 * **Log:** one line, `[pin] ready pin=... checkout=made|reused fetched=yes|no enum_q=copied|built|none sec=N keep=N`.
+* **Settings newer than the pin:** the node reads the job with its own newer code, so a test setting that the pinned `run.sh` does not know is ignored without a message. Pin to code that has it.
 * **Nodes on older code** refuse a job that carries `pin` as `unknown field(s)`, and `job.py list` shows it. Update them first. A job without a pin is stored as before and every node still reads it.
 
 ## Disk size

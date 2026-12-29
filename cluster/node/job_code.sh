@@ -6,12 +6,13 @@
 # The commit is a full 40-digit id. It is fetched when the node's shallow clone lacks it.
 # Checkouts live in <data>/code/<commit>; the newest PISOT_PIN_KEEP (default 3) are kept.
 # A checkout counts as made only when <data>/code/<commit>/.pin_ready exists, written last.
-# Exit: 75 stopped while preparing; 2 a bad commit id; 1 anything else (the job loop retries).
+# Exit: 75 stopped while preparing; 2 a bad commit id, or one too old to pin; 1 anything else (the job loop retries).
 set -u
 SRC="$1"; DATA="$2"; PIN="$3"
 P=muse-resume/pipeline
 ROOT="$DATA/code"; TREE="$ROOT/$PIN"
-KEEP="${PISOT_PIN_KEEP:-3}"; case "$KEEP" in ''|*[!0-9]*|0) KEEP=3 ;; esac
+KEEP="${PISOT_PIN_KEEP:-3}"; case "$KEEP" in ''|*[!0-9]*) KEEP=3 ;; esac
+KEEP=$((10#$KEEP)); [ "$KEEP" -ge 1 ] || KEEP=3
 log() { echo "[pin] $*"; }
 case "$PIN" in *[!0-9a-f]*) log "not a commit id: $PIN"; exit 2 ;; esac
 [ "${#PIN}" = 40 ] || { log "not a full 40-digit commit id: $PIN"; exit 2; }
@@ -33,7 +34,7 @@ drop_tree() {  # a checkout made here. The run's link to the shared checkpoint f
   local t="$1"
   if [ -e "$t" ] || [ -L "$t" ]; then
     [ -L "$t/$P/q_search_checkpoint" ] && rm -f "$t/$P/q_search_checkpoint"
-    g worktree remove --force "$t" >/dev/null 2>&1 || rm -rf "$t"
+    g worktree remove -f -f "$t" >/dev/null 2>&1 || rm -rf "$t"     # twice: git keeps a checkout it was killed making locked
   fi
   g worktree prune >/dev/null 2>&1
 }
@@ -53,6 +54,16 @@ build() {  # enum_q for this checkout: the node's own binary when it was built f
     log "the build failed (last lines of $DATA/pin_build.log):"; tail -n 8 "$DATA/pin_build.log" 2>/dev/null; return 1; }
 }
 
+fetch_pin() {  # three tries, so a short outage of origin does not cost the job its crash allowance. --no-write-fetch-head:
+  # update.sh reads FETCH_HEAD of this same repository right after its own fetch, and must never find this commit there.
+  local i
+  for i in 1 2 3; do
+    step timeout 90 git -C "$SRC" fetch --quiet --no-write-fetch-head --depth=1 origin "$PIN" && return 0
+    [ "$i" = 3 ] || step sleep "${PISOT_PIN_FETCH_WAIT:-15}"
+  done
+  return 1
+}
+
 T0=$(date +%s); MADE=reused; FETCHED=no; BUILD=none
 mkdir -p "$ROOT" || exit 1
 if [ ! -f "$TREE/.pin_ready" ]; then
@@ -60,10 +71,16 @@ if [ ! -f "$TREE/.pin_ready" ]; then
   drop_tree "$TREE"             # what a stopped or failed start left
   if ! g cat-file -e "$PIN^{commit}" 2>/dev/null; then
     FETCHED=yes
-    step timeout 90 git -C "$SRC" fetch --quiet --depth=1 origin "$PIN" || { log "cannot fetch ${PIN:0:7} from origin"; exit 1; }
+    fetch_pin || { log "cannot fetch ${PIN:0:7} from origin"; exit 1; }
   fi
-  step git -C "$SRC" worktree add --quiet --detach "$TREE" "$PIN" || { log "cannot check out ${PIN:0:7}"; exit 1; }
+  # Code from before test jobs ignores PISOT_MODE and would do this job as proof work (cluster/ops/test.sh checks the
+  # same for a test run). Every commit that has this very file knows test jobs.
+  g cat-file -e "$PIN:cluster/node/job_code.sh" 2>/dev/null || {
+    log "commit ${PIN:0:7} has no cluster/node/job_code.sh: it is older than the first code a job can be pinned to, and code that old does not know test jobs (it could do the job as proof work). Refused"
+    exit 2; }
+  step git -C "$SRC" worktree add --quiet -f -f --detach "$TREE" "$PIN" || { log "cannot check out ${PIN:0:7}"; exit 1; }
   build || exit 1
+  sync -f "$TREE" 2>/dev/null || sync     # the files first, then the mark that says they are whole
   : > "$TREE/.pin_ready"
 fi
 touch "$TREE/.pin_ready"        # when it was last used, for the clean-up below
@@ -73,7 +90,8 @@ for d in "$ROOT"/*/; do
   d="${d%/}"; [ "$d" = "$TREE" ] && continue
   [ -f "$d/.pin_ready" ] || drop_tree "$d"
 done
-ls -1t "$ROOT"/*/.pin_ready 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r f; do drop_tree "$(dirname "$f")"; done
+# This one stays, whatever the clock says; so KEEP-1 of the others do.
+ls -1t "$ROOT"/*/.pin_ready 2>/dev/null | grep -vxF "$TREE/.pin_ready" | tail -n +"$KEEP" | while read -r f; do drop_tree "$(dirname "$f")"; done
 
 [ -f "$TREE/cluster/node/run.sh" ] || { log "commit ${PIN:0:7} has no cluster/node/run.sh"; exit 1; }
 log "ready pin=${PIN:0:7} checkout=$MADE fetched=$FETCHED enum_q=$BUILD sec=$(( $(date +%s) - T0 )) keep=$KEEP"

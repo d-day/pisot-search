@@ -37,17 +37,23 @@ class Case(unittest.TestCase):
         for k, v in (("user.email", "t@t"), ("user.name", "t"), ("uploadpack.allowReachableSHA1InWant", "true")):
             sh(["git", "config", k, v], cwd=self.origin)
         self.c1 = self.commit("one", VERSION="one\n", c="int one;\n")
-        self.env = dict(os.environ, PISOT_DATA=self.data, PISOT_PIN_KEEP="3")
+        self.env = dict(os.environ, PISOT_DATA=self.data, PISOT_PIN_KEEP="3", PISOT_PIN_FETCH_WAIT="0")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def commit(self, msg, **files):
-        """A commit on origin; VERSION and enum_q.c (c) change, the stand-in scripts stay."""
+        """A commit on origin; VERSION and enum_q.c (c) change, the stand-in scripts stay. floor=False: one from before
+        job_code.sh existed, the oldest code a job may be pinned to."""
         put(os.path.join(self.origin, "VERSION"), files.get("VERSION", msg + "\n"))
         put(os.path.join(self.origin, P, "enum_q.c"), files.get("c", "int main(){}\n"))
         put(os.path.join(self.origin, "cluster/build_linux.sh"), files.get("build", FAKE_BUILD), 0o755)
         put(os.path.join(self.origin, "cluster/node/run.sh"), files.get("run", FAKE_RUN), 0o755)
+        floor = os.path.join(self.origin, "cluster/node/job_code.sh")
+        if files.get("floor", True):
+            put(floor, "#!/bin/bash\n", 0o755)
+        elif os.path.exists(floor):
+            os.remove(floor)
         sh(["git", "add", "-A"], cwd=self.origin)
         sh(["git", "commit", "-q", "-m", msg], cwd=self.origin)
         return sh(["git", "rev-parse", "HEAD"], cwd=self.origin).stdout.strip()
@@ -133,6 +139,35 @@ class Checkout(Case):
         self.assertFalse(os.path.exists(os.path.join(self.data, "code")))
 
 
+class Safety(Case):
+    def test_code_from_before_test_jobs_is_refused_because_it_would_do_the_job_as_proof_work(self):
+        old = self.commit("old", floor=False)                # no cluster/node/job_code.sh: older than the first pinnable code
+        self.commit("tip", c="int tip;\n")
+        self.clone()
+        p = self.run_pin(old)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("older than the first code a job can be pinned to", p.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "ran")))       # its run.sh was never started
+        self.assertEqual(os.listdir(os.path.join(self.data, "code")), [])      # and no checkout was made
+
+    def test_the_pin_fetch_never_leaves_its_commit_in_FETCH_HEAD_for_update_sh_to_read(self):
+        self.commit("tip", c="int tip;\n")
+        self.clone()
+        self.update_src()                                    # update.sh's own fetch: FETCH_HEAD is the node's tip
+        with open(os.path.join(self.src, ".git", "FETCH_HEAD")) as f:
+            before = f.read()
+        self.assertIn("fetched=yes", self.run_pin(self.c1).stdout)
+        with open(os.path.join(self.src, ".git", "FETCH_HEAD")) as f:
+            self.assertEqual(f.read(), before)
+
+    def test_a_bad_keep_setting_falls_back_to_a_safe_one(self):
+        self.clone()
+        for keep in ("08", "x", "0", ""):
+            p = self.run_pin(self.c1, PISOT_PIN_KEEP=keep)
+            self.assertEqual(p.returncode, 0, (keep, p.stderr))
+            self.assertNotIn("too great", p.stderr)
+
+
 class Failures(Case):
     def test_a_commit_the_origin_does_not_have_leaves_no_checkout(self):
         self.clone()
@@ -154,6 +189,34 @@ class Failures(Case):
         self.assertEqual(p.returncode, 1)
         self.assertIn("the build failed", p.stdout)
         self.assertFalse(os.path.exists(os.path.join(self.data, "ran")))        # run.sh was never started
+
+    def test_a_checkout_that_a_kill_left_locked_does_not_block_the_pin_for_good(self):
+        self.clone()
+        self.assertEqual(self.run_pin(self.c1).returncode, 0)
+        # What a power cut during `git worktree add` leaves: git's record, locked "initializing", and no folder.
+        sh(["git", "worktree", "lock", "--reason", "initializing", self.tree(self.c1)], cwd=self.src)
+        shutil.rmtree(self.tree(self.c1))
+        p = self.run_pin(self.c1)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("checkout=made", p.stdout)
+        self.assertEqual(self.ran()[1], "one")
+
+    def test_a_short_outage_of_origin_does_not_lose_the_job_a_crash(self):
+        self.commit("tip", c="int tip;\n")
+        self.clone()
+        real = shutil.which("git")
+        shim = os.path.join(self.tmp, "shim")
+        counter = os.path.join(self.tmp, "fetches")
+        put(os.path.join(shim, "git"),
+            '#!/bin/bash\ncase " $* " in *" fetch "*) n=$(cat "%s" 2>/dev/null || echo 0); echo $((n+1)) > "%s"; '
+            '[ "$n" -ge 2 ] || exit 1 ;; esac\nexec "%s" "$@"\n' % (counter, counter, real), 0o755)
+        p = self.run_pin(self.c1, PATH=shim + os.pathsep + os.environ["PATH"], PISOT_PIN_FETCH_WAIT="0")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)      # the third try got through
+        self.assertIn("fetched=yes", p.stdout)
+        with open(counter) as f:
+            self.assertEqual(f.read().strip(), "3")
+        p = self.run_pin("0" * 40, PATH=shim + os.pathsep + os.environ["PATH"], PISOT_PIN_FETCH_WAIT="0")
+        self.assertEqual(p.returncode, 1)                           # a commit that is not there is still given up on
 
     def test_a_stop_while_building_ends_the_build_and_leaves_nothing_ready(self):
         slow = self.commit("slow", c="int slow;\n",
@@ -200,6 +263,16 @@ class Cleanup(Case):
         self.assertTrue(os.path.exists(os.path.join(ckpt, "split_0.json")))   # unlinked, not followed
         worktrees = sh(["git", "worktree", "list", "--porcelain"], cwd=self.src).stdout
         self.assertNotIn(pins[0], worktrees)
+
+    def test_the_checkout_about_to_run_is_never_the_one_cleaned_up(self):
+        self.c2 = self.commit("two", c="int two;\n")
+        self.clone()
+        self.assertEqual(self.run_pin(self.c2).returncode, 0)
+        os.utime(os.path.join(self.tree(self.c2), ".pin_ready"), (time.time() + 3600, time.time() + 3600))   # a clock that jumped
+        p = self.run_pin(self.c1, PISOT_PIN_KEEP="1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(os.listdir(os.path.join(self.data, "code")), [self.c1])
+        self.assertEqual(self.ran()[1], "one")
 
     def test_a_half_made_checkout_of_another_commit_is_dropped(self):
         self.clone()
