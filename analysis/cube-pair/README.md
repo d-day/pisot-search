@@ -162,6 +162,7 @@ python3 analysis/cube-pair/replay_a.py /tmp/cpa.txt
 
 This test checks that the `A1B0` and `A0` bound never rules out a polynomial that really is a Pisot unit.
 A Pisot unit is a monic integer polynomial with constant term ±1 and exactly one root outside the unit circle.
+
 The bound is only a necessary condition, so every prefix of such a unit must keep a score `B_j ≥ 0` for its own bit.
 
 - **Test:** `analysis/test_cube_pair_real_units_a.py`, in `make test`, about 20 s, standard library only.
