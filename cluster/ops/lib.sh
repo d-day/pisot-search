@@ -8,6 +8,7 @@ export PATH="$HOME/.local/bin:$HOME/google-cloud-sdk/bin:$HOME/bin:$PATH"
 export AWS_PAGER=""
 
 DRY_RUN="${DRY_RUN:-0}"; YES=0; NO_WAIT=0; NOW=0; FORCE=0; CHECK=0; NO_ARCHIVE=0; SKIP_GRACE=0
+EXPECT_COMMIT="${START_EXPECT_COMMIT:-}"      # start.sh --expect-commit=SHA|main: the commit a started node must run
 DRAIN_WAIT="${DRAIN_WAIT:-210}"        # seconds to let a planned stop finish in-flight work
 SSH_WAIT="${SSH_WAIT:-600}"            # seconds to wait for a node to accept SSH
 _POLL_EXPLICIT="${POLL+1}"
@@ -771,6 +772,7 @@ parse_args() {
       --yes|-y) YES=1 ;;         --dry-run) DRY_RUN=1 ;;     --no-wait) NO_WAIT=1 ;;
       --now) NOW=1 ;;            --force) FORCE=1 ;;         --check) CHECK=1 ;;
       --no-archive) NO_ARCHIVE=1 ;;  --skip-grace) SKIP_GRACE=1 ;;
+      --expect-commit=*) EXPECT_COMMIT="${a#--expect-commit=}" ;;
       -h|--help) usage; exit 0 ;;
       -*) usage >&2; die "unknown option $a" ;;
       all) mapfile -t NAMES < <(list_clusters) ;;
