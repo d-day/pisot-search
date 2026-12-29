@@ -95,6 +95,42 @@ def merge(data, sampled, shadow, meta):
     return data
 
 
+def sample_unit(enum_q, t, L, paths, shadow, workers=4, on_begin=None, on_done=None):
+    """Sample one (t, L) cell: the four cases, plus the B1 shadow run at L=4-7.
+
+    Returns (sampled, shadow_row). sampled is the dict merge() takes; shadow_row
+    is None when no shadow run applies. on_begin(case, delta) and
+    on_done(case, delta, seconds) say which quadrant is being sampled, so a
+    caller can show it (analysis/sampler_feed.py); B1 is done after its shadow run.
+    """
+    shadowed = bool(shadow) and 4 <= L <= 7
+    quads, mean, var, total, width = {}, 0.0, 0.0, 0, [0.0] * t
+    for case, delta in CASES:
+        began = time.time()
+        if on_begin:
+            on_begin(case, delta)
+        r = sounding_run.cell(enum_q, case, delta, t, L, paths, workers=workers)
+        quads[f"{case}{delta}"] = r["mean"]
+        mean += r["mean"]; var += r["se"] ** 2; total += r["paths"]
+        width = [a + b for a, b in zip(width, r["width"])]
+        if on_done and not (shadowed and (case, delta) == CASES[-1]):
+            on_done(case, delta, time.time() - began)
+    sampled = {"mean": mean, "se": math.sqrt(var), "paths": total,
+               "width": width, "quadrants": quads}
+    row = None
+    if shadowed:
+        r = sounding_run.cell(enum_q, "B", 1, t, L, paths, shadow,
+                              workers=workers)
+        tot = r["mean"]
+        row = {"t": t, "L": L, "saved_frac": {
+            name: sum(x["mean"] * x["shadow"].get(name, 0)
+                      for x in r["slices"]) / tot
+            for name in shadow.split(",")}}
+        if on_done:
+            on_done(*CASES[-1], time.time() - began)
+    return sampled, row
+
+
 def run(args):
     p = plan(args.t_min, args.t_max, args.l_min, args.l_max,
              args.paths_per_slice, args.shadow)
@@ -105,26 +141,13 @@ def run(args):
     sampled, shadow, start = {}, [], time.time()
     for t in range(args.t_min, args.t_max + 1):
         for L in range(args.l_min, args.l_max + 1):
-            quads, mean, var, paths, width = {}, 0.0, 0.0, 0, [0.0] * t
-            for case, delta in CASES:
-                r = sounding_run.cell(args.enum_q, case, delta, t, L,
-                                      args.paths_per_slice)
-                quads[f"{case}{delta}"] = r["mean"]
-                mean += r["mean"]; var += r["se"] ** 2; paths += r["paths"]
-                width = [a + b for a, b in zip(width, r["width"])]
-            sampled[(t, L)] = {"mean": mean, "se": math.sqrt(var),
-                               "paths": paths, "width": width,
-                               "quadrants": quads}
-            print(t, L, f"10^{math.log10(mean):.2f}",
-                  f"+-{math.sqrt(var)/mean:.1%}", flush=True)
-            if args.shadow and 4 <= L <= 7:
-                r = sounding_run.cell(args.enum_q, "B", 1, t, L,
-                                      args.paths_per_slice, args.shadow)
-                tot = r["mean"]
-                shadow.append({"t": t, "L": L, "saved_frac": {
-                    name: sum(x["mean"] * x["shadow"].get(name, 0)
-                              for x in r["slices"]) / tot
-                    for name in args.shadow.split(",")}})
+            sampled[(t, L)], row = sample_unit(
+                args.enum_q, t, L, args.paths_per_slice, args.shadow)
+            agg = sampled[(t, L)]
+            print(t, L, f"10^{math.log10(agg['mean']):.2f}",
+                  f"+-{agg['se'] / agg['mean']:.1%}", flush=True)
+            if row:
+                shadow.append(row)
     with open(args.data) as f:
         data = json.load(f)
     meta = {"generated": datetime.datetime.now(datetime.timezone.utc)

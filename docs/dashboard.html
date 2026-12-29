@@ -446,6 +446,9 @@
   .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.long b{font-size:13px;overflow-wrap:anywhere}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
   .test-box .how{display:block;color:#8d9cbd;font-weight:400;font-size:.7rem}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
+  /* A sampled run (stages.sampled, analysis/sampler_feed.py): dots, never a searched cell's solid fill and never the excluded hatch. */
+  .hquad.sampled{background:radial-gradient(circle,#3df0b4 1.1px,transparent 1.5px) 0 0/5px 5px,#0f2b2a;box-shadow:inset 0 0 0 1px #1db982}
+  .hquad.sampled[class*="active-"]{background:radial-gradient(circle,var(--ac) 1.1px,transparent 1.5px) 0 0/5px 5px,color-mix(in srgb,var(--ac) 18%,#0b1120);box-shadow:inset 0 0 0 1px var(--ac),0 0 9px color-mix(in srgb,var(--ac) 65%,transparent)}
   .hquad.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
   .hquad.active-gcp,.hquad.active-aws1,.hquad.active-aws2,.hquad.active-aws3,.hquad.active-ora,.hquad.active-ora-e3,.hquad.active-ora-big,.hquad.active-ora-s3,.hquad.active-local{background:var(--ac);box-shadow:0 0 9px color-mix(in srgb,var(--ac) 65%,transparent);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-gcp{--ac:#38bdf8}.hquad.active-aws1{--ac:#fbbf24}.hquad.active-aws2{--ac:#f5a623}.hquad.active-aws3{--ac:#ea580c}.hquad.active-ora{--ac:#fb7185}.hquad.active-ora-e3{--ac:#e879f9}.hquad.active-ora-big{--ac:#fecdd3}.hquad.active-ora-s3{--ac:#e11d48}.hquad.active-local{--ac:#a78bfa}
@@ -2014,6 +2017,8 @@ function collapseShared(tasks, shared) {
     label: `${names.length} cells, one progress: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}` };
   return tasks.flatMap(a => a === group[0] ? [merged] : isShared(a) ? [] : [a]);
 }
+// A run whose program says it samples (stages.sampled): its cells are drawn as sampled, never as searched (AGENTS.md, CELL-VISIBLE-KIND).
+const isSampledRun = run => !!(run && run.stages && run.stages.sampled === true);
 const SEARCH_MARKS = { title: 'Testing Checkpoints', actionMarks: true, eventKey: true, frozenMark: true, peakBand: true,
   survivorMarks: true, countsSteps: false };
 const RUN_MARKS = {
@@ -2602,6 +2607,7 @@ function testBoxHtml(run, headHtml, linesHtml) {
       ` · ${stageNum(run.pieces.leased)} leased · ${stageNum(run.pieces.open)} open · ${stageNum(run.pieces.idle_cores)}/${stageNum(run.pieces.cores)} cores idle on ${stageNum(run.pieces.nodes)} node${stageNum(run.pieces.nodes) === 1 ? '' : 's'}`],
     [run.code.size && `code ${[...run.code].join(', ')}`],
     [run.work === 'recheck' && 'exact recheck, Python checker'],
+    [isSampledRun(run) && 'sampled, not searched: tree size, not coverage'],
     [run.work === 'recheck' && /^[0-9a-f]{64}$/.test((run.stages || {}).checker_sha256 || '')
       && `checker ${run.stages.checker_sha256.slice(0, 8)}`],
   ].filter(([text]) => text);
@@ -2883,6 +2889,8 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   const viewOf = mode => views.get(mode) || proofView;
   const statusHtml = (view, t, L, q) => {
     const s = view.stateOf(t, L, q);
+    if (s.st === 'done' && isSampledRun(view.run))
+      return `<span style="color:#2ee6a8">sampled</span> <span style="color:#8d9cbd">(tree size only, not searched)</span>`;
     if (s.st === 'done') {
       const { und, budget } = view.undecided(t, L, q);
       if (!und) return `<span style="color:#2ee6a8">done</span>`;
@@ -2940,6 +2948,10 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
         else if (rowState === 'certified' || rowState === 'undecided') {
           cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';
         }
+      }
+      if (isSampledRun(view.run)) {
+        if (s.st === 'done') cls = 'sampled';
+        else if (s.st === 'active') cls += ' sampled';
       }
       if (mode === 'proof' && t === 17 && L === 2 && qi === 1)
         cls = expectedFound ? 'cert' : 'expected';
