@@ -2,7 +2,7 @@
 """Exact replay of the A1B0/A0 count-only probe on slices of real cells, as a program job.
 
 usage: replay_job.py OUT WORKERS [--cells A13.1.4 ...] [--lines N] [--window-lines N]
-                     [--max-windows N] [--cflags FLAGS] [--max-sec S]
+                     [--max-windows N] [--max-sec S] [--max-minutes M] [--cflags=FLAGS]
 
 Run it with `job.py start ID --code runs/ID --workdir analysis/cube-pair
 --program "replay_job.py {out} {workers}" ...` (docs/JOBS.md, "Program jobs").
@@ -16,8 +16,9 @@ delta = 1 is the A1B0 tree, delta = 0 the A0 tree):
      the same windows;
   3. runs enum_q on each window with ENUM_Q_CUBE_PAIR_PROBE_A=1 and the trace sent through a
      named pipe, and stops it once --window-lines trace lines have arrived;
-  4. replays every window's trace in exact rational arithmetic with replay_a.py, workers at a
-     time, and adds the results up.
+  4. replays every window's trace in exact rational arithmetic with replay_a.py and adds the
+     results up. WORKERS windows run at a time, each worker doing one window's enum_q run and then
+     its replay, so cores stay busy and a cell stops as soon as it has enough lines.
 
 It writes to OUT: windows.jsonl (one record per window, so a restart skips finished windows),
 traces/ (one file per window), summary.json and report.txt. Exit status 0 only when every
@@ -96,6 +97,8 @@ def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec):
     """Run enum_q on one window; returns (trace lines kept, enum_q exit status, seconds)."""
     fifo = os.path.join(out, 'traces', name + '.fifo')
     trace = os.path.join(out, 'traces', name + '.trace')
+    if os.path.exists(fifo):                                     # left by a killed run
+        os.unlink(fifo)
     os.mkfifo(fifo)
     env = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
     env.update(q_search.RESEARCH_DEFAULTS)                      # the settings a node runs with
@@ -164,8 +167,10 @@ def main(argv=None):
     ap.add_argument('--cells', nargs='+', default=list(DEFAULT_CELLS))
     ap.add_argument('--lines', type=int, default=200000, help='trace lines wanted per cell')
     ap.add_argument('--window-lines', type=int, default=4000, help='stop a window after this many lines')
-    ap.add_argument('--max-windows', type=int, default=2000, help='most windows tried per cell')
+    ap.add_argument('--max-windows', type=int, default=4000, help='most windows tried per cell')
     ap.add_argument('--max-sec', type=float, default=30.0, help='longest one window may run')
+    ap.add_argument('--max-minutes', type=float, default=0.0,
+                    help='stop starting new windows after this long (0 = no limit)')
     ap.add_argument('--cflags', default=CFLAGS)
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out)
@@ -178,41 +183,66 @@ def main(argv=None):
                 r = json.loads(ln)
                 done[r['name']] = r
     exe = build(out, a.cflags)
-    jobs = []
     print(f'built enum_q with {a.cflags}', flush=True)
+    t_start, stopped = time.time(), {}
+    deadline = t_start + a.max_minutes * 60 if a.max_minutes else None
+    pool = concurrent.futures.ThreadPoolExecutor(max(1, a.workers))
+
+    def one_window(label, mode, t, L, ceil, e1, lo2, hi2, name):
+        """Generate one window's trace and replay it; one worker thread does both."""
+        kept, status, secs = run_window(exe, out, name, mode, t, L, ceil, [(e1, e1), (lo2, hi2)],
+                                        a.window_lines, a.max_sec)
+        rec = dict(name=name, cell=label, mode=mode, e1=e1, e2=[lo2, hi2], lines=kept, enum_status=status,
+                   seconds=round(secs, 2))
+        trace = os.path.join(out, 'traces', name + '.trace')
+        if kept == 0:
+            os.unlink(trace)
+        else:
+            rc, st, errtail = replay(trace)
+            rec['replay'] = dict(rc=rc, stats=st, err=errtail)
+        return rec
+
     for label in a.cells:
         t, delta, L, mode = parse_cell(label)
         ceil = q_search.ceiling('A', t, delta, L)
         have = sum(r['lines'] for r in done.values() if r['cell'] == label)
-        tried = 0
-        for e1, lo2, hi2 in candidates(t, L, ceil):
-            if have >= a.lines or tried >= a.max_windows:
+        tried, stopped[label] = 0, 'windows'
+        cands = candidates(t, L, ceil)
+        while True:
+            if have >= a.lines:
+                stopped[label] = 'lines'
                 break
-            tried += 1
-            name = f'{label}_{e1}_{lo2}-{hi2}'
-            if name in done:
-                continue
-            kept, status, secs = run_window(exe, out, name, mode, t, L, ceil, [(e1, e1), (lo2, hi2)],
-                                            a.window_lines, a.max_sec)
-            rec = dict(name=name, cell=label, mode=mode, e1=e1, e2=[lo2, hi2], lines=kept, enum_status=status,
-                       seconds=round(secs, 2))
-            if kept == 0:
-                os.unlink(os.path.join(out, 'traces', name + '.trace'))
-            else:
-                have += kept
-            with open(rec_path, 'a') as f:
-                f.write(json.dumps(rec) + '\n')
-            done[name] = rec
-            print(f'{label} window E1={e1} E2={lo2}-{hi2}: {kept} lines, {have}/{a.lines}', flush=True)
-
-    todo = [r for r in done.values() if r['lines'] > 0 and 'replay' not in r]
-    with concurrent.futures.ThreadPoolExecutor(max(1, a.workers)) as pool:
-        futs = {pool.submit(replay, os.path.join(out, 'traces', r['name'] + '.trace')): r for r in todo}
-        for fut in concurrent.futures.as_completed(futs):
-            r = futs[fut]
-            rc, st, errtail = fut.result()
+            if deadline and time.time() > deadline:
+                stopped[label] = 'time'
+                break
+            batch = []
+            while len(batch) < max(1, a.workers) and tried < a.max_windows:
+                try:
+                    e1, lo2, hi2 = next(cands)
+                except StopIteration:
+                    tried = a.max_windows
+                    break
+                tried += 1
+                name = f'{label}_{e1}_{lo2}-{hi2}'
+                if name not in done:
+                    batch.append((name, e1, lo2, hi2))
+            if not batch:
+                break
+            futs = [pool.submit(one_window, label, mode, t, L, ceil, e1, lo2, hi2, name)
+                    for name, e1, lo2, hi2 in batch]
+            for fut in concurrent.futures.as_completed(futs):
+                rec = fut.result()
+                have += rec['lines']
+                done[rec['name']] = rec
+                with open(rec_path, 'a') as f:
+                    f.write(json.dumps(rec) + '\n')
+            print(f'{label}: {tried} windows tried, {have}/{a.lines} lines, '
+                  f'{int(time.time() - t_start)} s', flush=True)
+        # a restart can leave a window with lines but no replay (it was killed in between)
+        for r in [r for r in done.values() if r['cell'] == label and r['lines'] > 0 and 'replay' not in r]:
+            rc, st, errtail = replay(os.path.join(out, 'traces', r['name'] + '.trace'))
             r['replay'] = dict(rc=rc, stats=st, err=errtail)
-            print(f'replayed {r["name"]}: rc={rc}', flush=True)
+    pool.shutdown()
     total, per_cell, bad = {}, {}, []
     for r in sorted(done.values(), key=lambda r: r['name']):
         if r['lines'] == 0:
@@ -228,13 +258,15 @@ def main(argv=None):
         for r in sorted(done.values(), key=lambda r: r['name']):
             f.write(json.dumps(r) + '\n')
     summary = dict(ok=not bad and total.get('lines', 0) > 0, windows=sum(1 for r in done.values() if r['lines']),
-                   failed_windows=bad, total=total, per_cell=per_cell, cflags=a.cflags)
+                   failed_windows=bad, total=total, per_cell=per_cell, stopped_by=stopped, cflags=a.cflags,
+                   minutes=round((time.time() - t_start) / 60, 1))
     with open(os.path.join(out, 'summary.json'), 'w') as f:
         json.dump(summary, f, indent=1, sort_keys=True)
     lines = [f'ok={summary["ok"]} windows={summary["windows"]} lines={total.get("lines", 0)} '
              f'bit_kills={total.get("bit_kills", 0)} failed={len(bad)}']
     for cell, st in sorted(per_cell.items()):
-        lines.append(f'{cell}: lines={st["lines"]} kills_by_bit={st.get("kills_by_bit", {})}')
+        lines.append(f'{cell}: lines={st["lines"]} stopped_by={stopped.get(cell)} '
+                     f'kills_by_bit={st.get("kills_by_bit", {})}')
     with open(os.path.join(out, 'report.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     print('\n'.join(lines), flush=True)
