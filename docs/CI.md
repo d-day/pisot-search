@@ -88,6 +88,7 @@ The daily `tollbooth` workflow (`checks/tollbooth.py`) writes the data to the `t
 It is its own workflow, so it adds no waiting to `tests`.
 
 - **Limits:** the two run lines are `WARN_SEC` (150 s, pull requests) and `WARN_SEC_FULL` (300 s, pushes, nightly and manual runs) in `checks/ci_run_time.py`. The page draws the numbers the file states; dragging a line changes nothing in CI.
+- **Stack by tier:** the header button recolours each bar by tier (`analysis`, `cluster`, `rust` and so on), plus waiting for a runner and idle gaps. The file's `tiers` field holds the seconds. Where tiers ran together, each second is shared equally. Rows without `tiers` are fetched again on the next write.
 - **Manual run:** `gh workflow run tollbooth.yml -f force=true` writes the file now.
 - **Rights:** `contents: write` is for the `tollbooth-data` branch only. It holds one file and no code.
 
