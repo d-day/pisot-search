@@ -2,8 +2,8 @@ name: tollbooth
 
 # CI-time report (checks/tollbooth.py). It reads the last 30 finished `tests` runs and writes
 # tollbooth.json to the orphan branch `tollbooth-data`; docs/tollbooth.html (the dashboard's 🚧 button) reads it.
-# It starts after every `tests` run on main, and writes only when at least 10 pull requests merged since the
-# last file (a manual run can ask for --force). The check takes seconds and runs after `tests` has finished,
+# It starts after every `tests` run on main and writes the file every time (--min-merges 0).
+# The check takes seconds and runs after `tests` has finished,
 # so it adds no waiting to `tests` and takes no runner while a pull request is waiting.
 on:
   workflow_run:
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: 'Write the file even if fewer than 10 pull requests merged since the last one'
+        description: 'Not needed: the workflow already writes on every run (--min-merges 0)'
         type: boolean
         default: false
 
@@ -49,4 +49,4 @@ jobs:
         run: |
           extra=""
           if [ "$FORCE" = "true" ]; then extra="--force"; fi
-          python3 checks/tollbooth.py --repo "$REPO" $extra
+          python3 checks/tollbooth.py --repo "$REPO" --min-merges 0 $extra
