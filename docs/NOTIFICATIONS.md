@@ -81,7 +81,9 @@ The icon replaces the emoji line, and the body is one line.
   The rest of the details are on ntfy, the detailed channel.
 - **Icon:** one per notice kind, from `docs/icons/`, served by GitHub Pages.\
   Colour is the category: green done, amber money, red warning, blue information, grey off, gold for a Pisot found.
-- **Group:** the node name, so one node's notices stack together.
+- **Group:** the event type, so the same event from many nodes stacks together.\\
+  Four nodes starting at once are one stack, not four.\\
+  The title still names the node each notice came from.
 - **Tap:** opens the dashboard.
 - **Level:** urgent becomes `critical` (rings through silent mode), high becomes `timeSensitive` (shows in Focus), default becomes `active`, and low or min becomes `passive` (no screen wake).
 

@@ -101,7 +101,7 @@ class TestPisotNtfy(unittest.TestCase):
         self.assertEqual(payload['title'], 'aws-east2')
         self.assertEqual(payload['subtitle'], 'VALID PISOT FOUND')
         self.assertEqual(payload['body'], '1 result')          # no emoji line
-        self.assertEqual(payload['group'], 'aws-east2')
+        self.assertEqual(payload['group'], 'rotating_light')   # event type, not node
         self.assertEqual(payload['level'], 'critical')
         self.assertEqual(payload['icon'],
                          'https://d-day.github.io/pisot-search/icons/rotating_light.png')
@@ -120,6 +120,22 @@ class TestPisotNtfy(unittest.TestCase):
         payload = json.loads(bark_req.data.decode('utf-8'))
         self.assertEqual(payload['subtitle'], '80% BUDGET ALERT')
         self.assertEqual(payload['body'], '$24.10 spent so far (est.)')
+
+    def test_bark_groups_by_event_type_not_node(self):
+        groups = set()
+        for node in ('aws-east1', 'aws-east2', 'aws-west2', 'gcp-cent1'):
+            op = FakeOpener()
+            env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': node}
+            self.assertTrue(pisot_ntfy.send('started', 'proof t=14..17', 'default',
+                                            'rocket', env=env, opener=op))
+            payload = json.loads(op.requests[0].data.decode('utf-8'))
+            self.assertEqual(payload['title'], node)       # title stays the node
+            groups.add(payload['group'])
+        self.assertEqual(groups, {'rocket'})               # four starts, one stack
+        # No tag: a slug of the headline names the event type.
+        self.assertEqual(pisot_ntfy.bark_group('80% budget alert'), '80-budget-alert')
+        self.assertEqual(pisot_ntfy.bark_group('started', 'rocket'), 'rocket')
+        self.assertEqual(pisot_ntfy.bark_group(''), 'notice')
 
     def test_bark_body_caps_a_long_first_line(self):
         long_line = 'x' * 200

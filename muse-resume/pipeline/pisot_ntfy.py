@@ -87,6 +87,16 @@ def bark_icon(tags):
 BARK_BODY_MAX = 80
 
 
+def bark_group(text, tags=''):
+    """Bark group: the event type, so the same event from many nodes stacks
+    together (four nodes starting are one group). The tag names the type;
+    without one, a slug of the headline does."""
+    for t in (tags or '').split(','):
+        if t.strip():
+            return t.strip()
+    return re.sub(r'[^a-z0-9]+', '-', (text or '').lower()).strip('-') or 'notice'
+
+
 def bark_body(body, text=''):
     """The simple Bark body: the first detail line only, capped. The full
     details stay on ntfy, the detailed channel."""
@@ -99,10 +109,11 @@ def bark_body(body, text=''):
 
 def build_bark_request(key, server, title, text, body, priority='default', tags=''):
     """Bark API v2: POST {server}/push with a JSON body. The headline becomes
-    the subtitle, the icon replaces the emoji line, and the body is the
-    first detail line only: Bark is the glanceable channel, ntfy the record."""
+    the subtitle, the icon replaces the emoji line, the body is the
+    first detail line only, and notices group by event type: Bark is the
+    glanceable channel, ntfy the record."""
     payload = {'device_key': key, 'title': title, 'subtitle': text.upper(),
-               'body': bark_body(body, text), 'group': title,
+               'body': bark_body(body, text), 'group': bark_group(text, tags),
                'level': BARK_LEVELS.get(priority, 'active'), 'url': DASHBOARD_URL}
     icon = bark_icon(tags)
     if icon:
