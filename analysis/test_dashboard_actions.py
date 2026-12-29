@@ -497,16 +497,16 @@ def test_queued_dashboard_decisions():
     assert "sharedMax('completed_tasks')" in html
     assert 'completed_tasks: Math.max(0,' in html
     assert 'valid.reduce((s, x) => s + (x.data.completed_tasks' not in html
-    # 2: stale card shows no live throughput/active claim.
-    assert "'offline'" in html and "live ? (nps / 1e6)" in html
+    # 2: provider cards removed entirely (stale-throughput claim went with them).
+    assert 'svc-card' not in html and 'svcGrid' not in html
     # 3: event counts carry the counting window.
     assert 'since watcher start' in html and 'since_ts' in html
     # 7+12: frontier default, deep link, copy ID.
     assert 'Frontier default' in html
     assert "searchParams.set('t', t)" in html
     assert 'copy-cell' in html and 'data-copy' in html
-    # 11: cap bar only from a real feed cap; none invented in the page.
-    assert 'budget_cap_usd' in html and 'No cap is invented' in html
+    # 11: cap bar went with the provider cards; no cap invented in the page.
+    assert 'CapBar' not in html
     # Expected-witness marker A+D: gold quadrant, row star, legend.
     assert '.hquad.expected{background:#3b2f0b' in html
     assert '★ witness A17δ1' in html
