@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T08:12:23Z",
+ "generated_at": "2026-12-29T08:15:19Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,45 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "hanna/bark-notifications",
-   "conclusion": "success",
-   "created": "2026-12-29T06:46:18Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52467091037,
-   "jobs": 18,
-   "longest_job": 107.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": null,
-   "slowest_checkout": 6.0,
-   "start_spread": 122.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     85.5,
-     60.0
-    ],
-    [
-     "analysis/test_walk_selection.py",
-     75.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 78.7,
-    "changes": 2.0,
-    "checks": 7.0,
-    "cluster": 15.7,
-    "enum": 3.5,
-    "fleet": 10.2,
-    "gap": 5.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 131.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/state-machines-audit",
    "conclusion": "success",
@@ -1141,6 +1102,38 @@
     "wait": 6.0
    },
    "wall": 53.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/cube-pair-second-eval",
+   "conclusion": "success",
+   "created": "2026-12-29T08:12:43Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52479428036,
+   "jobs": 16,
+   "longest_job": 111.0,
+   "longest_job_name": "analysis (analysis-5, 4)",
+   "pr": 735,
+   "slowest_checkout": 60.0,
+   "start_spread": 128.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     70.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 84.8,
+    "changes": 2.0,
+    "checks": 8.3,
+    "cluster": 25.8,
+    "gap": 7.0,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 137.0,
    "warn_sec": 150.0
   }
  ],
