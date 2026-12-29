@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import subprocess
 from unittest.mock import patch
 
 import cloud
@@ -12,6 +13,36 @@ from patterns import cell
 
 
 class Sources(unittest.TestCase):
+    def test_read_denied(self):
+        err = (b'An error occurred (AccessDenied) when calling the HeadObject operation: '
+               b's3://private-bucket/folder?token=private-value '
+               + b'AKIA'+b'Z'*16+b' '+b'7'*12+b' user@example.invalid')
+        fake = subprocess.CompletedProcess([],1,stderr=err)
+        with TemporaryDirectory() as tmp, patch.object(subprocess,'run',return_value=fake) as cli, \
+                patch.dict(os.environ,PISOT_TEST_UPLOAD='s3://fixture/queue/test-runs/demo/out'):
+            with self.assertRaises(RuntimeError) as caught:
+                cloud.run('small',Path(tmp),1)
+            cli.assert_called_once()
+            self.assertEqual(cli.call_args.args[0][:3],['aws','s3api','head-object'])
+            self.assertEqual(cli.call_args.args[0][-1],
+                             'queue/test-runs/claims-t14-8/out/claims_report.txt')
+            reason = str(caught.exception)
+            self.assertIn('cannot read claims-t14-8/out/claims_report.txt',reason)
+            self.assertIn('AccessDenied',reason)
+            for secret in ('fixture','private','AKIA','ZZZZ','7777','example.invalid'):
+                self.assertNotIn(secret,reason)
+
+    def test_copy_error(self):
+        err = b'fatal error: Unable to locate credentials'+b' '*300+b'Forbidden'
+        fake = subprocess.CompletedProcess([],1,stderr=err)
+        with patch.object(subprocess,'run',return_value=fake):
+            with self.assertRaises(RuntimeError) as caught:
+                cloud.aws('s3','cp','source','destination')
+        self.assertIn('Unable to locate credentials',str(caught.exception))
+        self.assertNotIn('Forbidden',str(caught.exception))
+        self.assertLessEqual(len(cloud.stderr_excerpt(b'403 unknown '*100)),300)
+        self.assertEqual(cloud.stderr_excerpt(b''),'[empty stderr]')
+
     def test_watch(self):
         objects = [('one/'+s+'.jsonl',17) for s in cloud.WATCH_NAMES]
         other = ('one/root_t14_A0_L7_m0_c00_46_47.jsonl',24)

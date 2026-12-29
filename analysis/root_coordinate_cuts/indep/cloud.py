@@ -26,13 +26,48 @@ WATCH_NAMES = {f'root_t14_A0_L7_m0_c{i}{j}_46_46' for i,j in CLASSES}
 MAX_BYTES = 128*1024**2
 
 
-def aws(*args):
-    # Never send the private URI or the CLI's diagnostic text to reports.
+# Only fixed diagnostic phrases may pass through. The CLI can echo a private URI,
+# signed URL, account, role, file path or credential even in an ordinary error.
+DIAGNOSTICS = re.compile(
+    r'\b(?:An error occurred|when calling the|operation|fatal error|download failed|'
+    r'HeadObject|GetObject|ListObjectsV2|AccessDenied(?:Exception)?|Forbidden|Not Found|'
+    r'NoSuch(?:Key|Bucket)|InvalidAccessKeyId|InvalidToken|ExpiredToken(?:Exception)?|'
+    r'SignatureDoesNotMatch|RequestTimeTooSkewed|PermanentRedirect|SlowDown|'
+    r'Unable to locate credentials|Partial credentials found|Invalid credentials|'
+    r'Could not connect to the endpoint URL|Failed to connect to proxy URL|'
+    r'Connect timeout on endpoint URL|Read timeout on endpoint URL|SSL validation failed|'
+    r'Could not resolve host|Name or service not known|Connection refused|'
+    r'Permission denied|No space left on device|No such file or directory|'
+    r'You must specify a region|is not authorized to perform|explicit deny|'
+    r'InternalError|ServiceUnavailable|400|401|403|404|429|500|503)\b', re.I | re.ASCII)
+
+
+def stderr_excerpt(data):
+    text = data.decode('utf-8','replace')[:300]
+    if not text.strip():
+        return '[empty stderr]'
+    parts = []
+    offset = 0
+    for match in DIAGNOSTICS.finditer(text):
+        if text[offset:match.start()].strip(' \t\n\r:().,'):
+            parts.append('[redacted]')
+        parts.append(match.group())
+        offset = match.end()
+    if text[offset:].strip(' \t\n\r:().,') or not parts:
+        parts.append('[redacted]')
+    return ' '.join(parts)[:300]
+
+
+def aws(*args,timeout=300):
     try:
-        run = subprocess.run(['aws',*args],capture_output=True,timeout=300)
+        run = subprocess.run(['aws',*args],capture_output=True,timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise RuntimeError('storage read timed out') from None
-    require(run.returncode==0,f'storage read failed ({args[1]}, status {run.returncode})')
+        raise RuntimeError(f'storage read timed out ({args[1]})') from None
+    except FileNotFoundError:
+        raise RuntimeError('AWS CLI unavailable') from None
+    if run.returncode:
+        detail = stderr_excerpt(run.stderr)
+        raise RuntimeError(f'storage read failed ({args[1]}, status {run.returncode}) {detail}')
     return run.stdout
 
 
@@ -42,6 +77,15 @@ def location():
     base = uri.path.strip('/').rsplit('/',2)[0]+'/'
     require(base.endswith('test-runs/'), 'wrong job prefix')
     return uri.netloc,base
+
+
+def probe():
+    bucket,base = location()
+    source = CLAIMS+'claims_report.txt'
+    try:
+        aws('s3api','head-object','--bucket',bucket,'--key',base+source,timeout=20)
+    except RuntimeError as exc:
+        raise RuntimeError(f'this node cannot read {source} ({exc})') from None
 
 
 def fetch(path,dest):
@@ -181,6 +225,7 @@ def run(source,out,workers):
         old = record(dest.read_bytes())
         if old.get('complete') and old.get('cloud_tag')==tag:
             return old
+    probe()
     with tempfile.TemporaryDirectory(prefix='indep-') as tmp:
         corpus = Path(tmp)
         folder = corpus/f't{t}'
