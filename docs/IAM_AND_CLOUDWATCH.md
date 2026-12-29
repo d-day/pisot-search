@@ -57,6 +57,7 @@ Browser clients never hold AWS credentials or the Lambda Function URL; those sta
 These files define or explain each piece, and the AWS CLI commands inspect the live state in `us-east-1`.
 
 - **Escalation helper:** [cluster/orchestrator/ddb_escalate.py](../cluster/orchestrator/ddb_escalate.py)
+- **Escalation Lambda entry point:** [cluster/orchestrator/ddb_escalate_lambda.py](../cluster/orchestrator/ddb_escalate_lambda.py) (deployed as `lambda_function.handler`) and [cluster/orchestrator/deploy_ddb_escalate.sh](../cluster/orchestrator/deploy_ddb_escalate.sh), which updates the code only and refuses a zip without a handler.
 - **Idle watchdog code:** [cluster/orchestrator/ddb_idle_watchdog.py](../cluster/orchestrator/ddb_idle_watchdog.py) and [cluster/orchestrator/deploy_ddb_watchdog.sh](../cluster/orchestrator/deploy_ddb_watchdog.sh)
 - **Relay route:** [cluster/relay/README.md](../cluster/relay/README.md)
 - **Live AWS state:** run `aws iam list-role-policies`, `aws logs filter-log-events`, and `aws events describe-rule` in WSL (`us-east-1`).
