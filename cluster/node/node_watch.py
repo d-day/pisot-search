@@ -137,8 +137,9 @@ def run(a, cloud=None, disk=None, notify=pisot_ntfy.send, sleep=time.sleep, now=
                 notify(n.text, n.body, priority=n.priority, tags=n.tags)
         if now() >= next_disk:
             next_disk = now() + a.disk_every
-            if live_settings:       # PISOT_DISK_WARN_PCT from the bucket, when one applies (1 to 50)
-                disk.warn = float(live_settings.effective('PISOT_DISK_WARN_PCT', a.disk_warn_pct)) / 100.0
+            if live_settings:           # PISOT_DISK_WARN_PCT from the bucket (1 to 50), over the flag and node.env
+                live_warn = live_settings.get('PISOT_DISK_WARN_PCT')
+                disk.warn = float(a.disk_warn_pct if live_warn is None else live_warn) / 100.0
             n = disk.check()
             if n:
                 print(f'{n.text}: {n.body!r}', flush=True)

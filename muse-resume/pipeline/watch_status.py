@@ -2481,8 +2481,9 @@ def main():
         # full upload's own interval and measured period here; the pulse
         # carries the 1s ones.
         full_interval = args.full_interval if sinks else args.interval
-        if sinks and live_settings:     # PISOT_STATUS_FULL_SEC from the bucket, when one applies (10 to 60)
-            full_interval = float(live_settings.effective('PISOT_STATUS_FULL_SEC', full_interval))
+        live_full = live_settings.get('PISOT_STATUS_FULL_SEC') if (sinks and live_settings) else None
+        if live_full is not None:       # PISOT_STATUS_FULL_SEC from the bucket (10 to 60), over the flag and node.env
+            full_interval = float(live_full)
         payload['feed_id'] = feed_id
         if st['test_run']:
             payload['test_run'] = st['test_run']

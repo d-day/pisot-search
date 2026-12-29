@@ -215,7 +215,9 @@ class Consumers(Tmp):
     def test_the_disk_warning_level_follows_the_live_value(self):
         class Disk:
             warn = 0.10
-            seen = []
+
+            def __init__(self):
+                self.seen = []
 
             def check(self):
                 self.seen.append(self.warn)
@@ -226,20 +228,25 @@ class Consumers(Tmp):
         disk = Disk()
         old = os.environ.get('PISOT_DATA')
         os.environ['PISOT_DATA'] = self.dir
+
+        def loop():
+            node_watch.run(a, cloud=Cloud(), disk=disk, notify=lambda *x, **k: None, sleep=lambda s: None, max_loops=1)
         try:
-            node_watch.run(a, cloud=Cloud(), disk=disk, notify=lambda *x, **k: None, sleep=lambda s: None, max_loops=1)
+            loop()
             self.put_local({'PISOT_DISK_WARN_PCT': 25})
-            node_watch.run(a, cloud=Cloud(), disk=disk, notify=lambda *x, **k: None, sleep=lambda s: None, max_loops=1)
+            loop()
+            os.remove(self.path)            # the live value is removed: back to the flag's 10
+            loop()
         finally:
             if old is None:
                 os.environ.pop('PISOT_DATA', None)
             else:
                 os.environ['PISOT_DATA'] = old
-        self.assertEqual(disk.seen, [0.10, 0.25])
+        self.assertEqual(disk.seen, [0.10, 0.25, 0.10])
 
     def test_the_status_feed_reads_its_interval_from_the_helper(self):
         text = open(os.path.join(REPO, 'muse-resume', 'pipeline', 'watch_status.py')).read()
-        self.assertIn("live_settings.effective('PISOT_STATUS_FULL_SEC', full_interval)", text)
+        self.assertIn("live_settings.get('PISOT_STATUS_FULL_SEC')", text)
 
 
 class FakeStore:
