@@ -54,8 +54,8 @@ This says what each check looks for, so you know why one failed.
 `checks/ci_run_time.py` times each finished `tests` run, so a slow merge wait is noticed without anyone opening the Actions page.\
 `.github/workflows/ci-run-time.yml` runs it after `tests` ends, as its own workflow, so it adds no waiting to `tests`.
 
-- **Whole-run line:** 120 s, from the run starting to its last job finishing (`WARN_SEC`).\
-  The median run is about 83 s.
+- **Whole-run lines:** 150 s for a pull request (`WARN_SEC`) and 300 s for a push to `main`, a nightly or a manual run (`WARN_SEC_FULL`), from the run starting to its last job finishing.\
+  A full run always takes longer: it runs every tier, and the runner cap on pushes queues jobs.
 - **Suite line:** a test suite over its own 60 s warning (`checks/run_parallel.py`) is listed in the note and the run's annotations.\
   Alone it posts no note, because each note is an email.
 - **Where the note goes:** a comment on the pull request, or on the commit for a push to `main`.\
