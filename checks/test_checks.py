@@ -1,5 +1,5 @@
 """Tests for the repository checks. Synthetic data only; no real identifiers."""
-import gzip, io, json, os, re, shlex, shutil, subprocess, sys, tempfile, unittest, zipfile
+import contextlib, gzip, io, json, os, re, shlex, shutil, subprocess, sys, tempfile, unittest, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check_docs, check_results, check_secrets, check_survivors
@@ -490,6 +490,15 @@ class RunParallel(unittest.TestCase):
         rc, res = run_parallel.run_all(bad, jobs=2)
         self.assertEqual(rc, 1)
         self.assertEqual([r[0] for r in res if r[1] != 0], ['fail'])
+
+    def test_a_slow_suite_only_warns_unless_a_fail_line_is_given(self):
+        import run_parallel
+        slow = [('slow', [sys.executable, '-c', 'import time; time.sleep(0.4)'])]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run_parallel.run_all(slow, jobs=2, warn_sec=0.1)[0], 0)           # warning only
+            self.assertEqual(run_parallel.run_all(slow, jobs=2, warn_sec=0.1, fail_sec=0.1)[0], 1)  # option still works
+        src = open(run_parallel.__file__, encoding='utf-8').read()
+        self.assertIn("'--fail-sec', type=float, default=0.0", src)      # the command line default is off
 
     def test_priority_orders_slowest_first(self):
         import run_parallel

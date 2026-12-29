@@ -75,7 +75,7 @@ It fails when any tier that ran failed or was cancelled.
 
 Before Turnstile, every pull request ran 18 jobs: 12 Python shards, 5 Rust shards, and `checks`.\\
 A docs-only pull request now runs `changes`, `checks`, and `turnstile`.\\
-The `ci-run-time` workflow still warns when a whole run passes 2:00 or a suite passes 60 s.
+The `ci-run-time` workflow still warns when a pull request run passes 2:30, a push to `main` or nightly run passes 5:00, or a suite passes 60 s.
 
 ## tollbooth
 
