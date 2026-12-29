@@ -1191,7 +1191,7 @@ static inline int smode_prune(int n, double Q0_max, double Q4_max){
 #define TPU 8
 int tp_on=1, tp_nm=0, tp_mem_[4], tp_min_w=1;
 double toep_gate=0.80;
-int lat_on=1, lat_max_u=3, lat_quad=1, lat_budget=64;
+int lat_on=1, lat_max_u=4, lat_quad=1, lat_budget=64;
 double lat_slack=15.0;
 long long lat_prunes=0, lat_quad_prunes=0;
 typedef struct {

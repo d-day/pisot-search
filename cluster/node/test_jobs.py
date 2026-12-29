@@ -1993,6 +1993,17 @@ class OneWay(unittest.TestCase):
                 with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
                     J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
 
+    def test_program_aws_key_is_a_setting_of_program_jobs_only(self):
+        prog = dict(program=['gen/drive.py', '{out}/root'], code='main', shared=False, t_min=None, t_max=None)
+        for v in ('0', '1'):
+            ok = J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': v}, **prog))
+            self.assertEqual(J.job_env({}, 'n1', URI, ok)['PISOT_TEST_PROGRAM_AWS_KEY'], v)
+        for v in ('2', 'yes', ''):
+            with self.subTest(bad=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': v}, **prog))
+        with self.assertRaises(J.BadJob):       # a search has no program to hand a key to
+            J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': '1'}))
+
     def test_settings_are_a_list_of_known_names(self):
         ttl = J.check(job(settings={'PISOT_TEST_LEASE_TTL': '60'}))
         self.assertEqual(J.job_env({}, 'n1', URI, ttl)['PISOT_TEST_LEASE_TTL'], '60')

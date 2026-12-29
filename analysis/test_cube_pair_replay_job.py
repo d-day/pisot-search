@@ -1,0 +1,118 @@
+"""The exact-replay job driver for the A1B0 and A0 probe:
+python3 -m unittest analysis.test_cube_pair_replay_job
+
+analysis/cube-pair/replay_job.py builds enum_q, runs it on windows of real cells with the probe's
+trace, and replays every window's trace in exact arithmetic. Checked here on one small cell:
+
+- it finishes, every window replays clean, and its totals equal the sum over the window files;
+- windows are the same on a second call (a fixed order, no randomness) and a restart skips them;
+- a cell label outside the A1B0 and A0 trees is refused;
+- a window whose replay fails makes the whole run fail, and the driver says which window;
+- the per-pick counters that replay_a.py now adds are consistent: no pick decides more kills than
+  its bit has, and every sole decider is also a decider.
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CUBE = os.path.join(ROOT, 'analysis', 'cube-pair')
+sys.path.insert(0, CUBE)
+sys.path.insert(0, os.path.join(ROOT, 'muse-resume', 'pipeline'))
+
+import replay_job  # noqa: E402
+
+CC = shutil.which('gcc')
+ARGS = ['--cells', 'A13.1.5', '--lines', '120', '--window-lines', '80', '--max-windows', '60',
+        '--max-sec', '2', '--cflags=-O2']
+
+
+@unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
+class ReplayJob(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.out = os.path.join(cls.tmp.name, 'out')
+        cls.rc = replay_job.main([cls.out, '2', *ARGS])
+        with open(os.path.join(cls.out, 'summary.json')) as f:
+            cls.summary = json.load(f)
+        with open(os.path.join(cls.out, 'windows.jsonl')) as f:
+            cls.windows = [json.loads(ln) for ln in f]
+
+    def test_finishes_clean(self):
+        self.assertEqual(self.rc, 0)
+        self.assertTrue(self.summary['ok'])
+        self.assertEqual(self.summary['failed_windows'], [])
+        total = self.summary['total']
+        self.assertGreaterEqual(total['lines'], 80)
+        self.assertGreater(total['bit_kills'], 0)
+        for key in replay_job.FAIL_KEYS:
+            self.assertEqual(total[key], 0, key)
+
+    def test_totals_are_the_sum_of_the_windows(self):
+        live = [w for w in self.windows if w['lines']]
+        self.assertEqual(self.summary['windows'], len(live))
+        self.assertEqual(self.summary['total']['lines'], sum(w['lines'] for w in live))
+        for w in live:
+            self.assertTrue(os.path.exists(os.path.join(self.out, 'traces', w['name'] + '.trace')))
+            self.assertEqual(w['replay']['rc'], 0)
+        self.assertEqual(sum(self.summary['total']['kills_by_bit'].values()), self.summary['total']['bit_kills'])
+
+    def test_per_pick_counters(self):
+        total = self.summary['total']
+        by_bit = total['kills_by_bit']
+        for bit, kills in by_bit.items():
+            picks = {k: v for k, v in total['kills_by_pick'].items() if k.startswith(bit + ':')}
+            if kills:
+                self.assertTrue(picks, bit)
+            for key, n in picks.items():
+                self.assertLessEqual(n, kills)                       # a pick decides at most the bit's kills
+                self.assertLessEqual(total['sole_by_pick'].get(key, 0), n)
+        for key in total['sole_by_pick']:
+            self.assertIn(key, total['kills_by_pick'])
+
+    def test_same_windows_every_time_and_restart_skips_them(self):
+        t, delta, L, mode = replay_job.parse_cell('A13.1.5')
+        ceil = replay_job.q_search.ceiling('A', t, delta, L)
+        first = [c for _, c in zip(range(50), replay_job.candidates(t, L, ceil))]
+        again = [c for _, c in zip(range(50), replay_job.candidates(t, L, ceil))]
+        self.assertEqual(first, again)
+        self.assertEqual(len(set(first)), 50)
+        names = [w['name'] for w in self.windows]
+        self.assertEqual(len(names), len(set(names)))
+        with mock.patch.object(replay_job, 'run_window', side_effect=AssertionError('reran a window')), \
+                mock.patch.object(replay_job, 'build', return_value='unused'):
+            self.assertEqual(replay_job.main([self.out, '2', *ARGS]), 0)
+
+    def test_cell_labels(self):
+        self.assertEqual(replay_job.parse_cell('A13.1.4'), (13, 1, 4, 'A1B0'))
+        self.assertEqual(replay_job.parse_cell('A13.0.5'), (13, 0, 5, 'A0'))
+        for bad in ('B13.1.4', 'A13.2.4', 'A13.1', 'a13.1.4', 'A13.1.4x'):
+            with self.assertRaises(SystemExit, msg=bad):
+                replay_job.parse_cell(bad)
+
+    def test_a_failing_window_fails_the_run(self):
+        out = os.path.join(self.tmp.name, 'bad')
+        os.makedirs(os.path.join(out, 'traces'))
+        name = 'A13.1.5_90_1-2'
+        with open(os.path.join(out, 'traces', name + '.trace'), 'w') as f:
+            f.write('CPA garbage\n')
+        with open(os.path.join(out, 'windows.jsonl'), 'w') as f:
+            f.write(json.dumps(dict(name=name, cell='A13.1.5', mode='A1B0', e1=90, e2=[1, 2], lines=1,
+                                    enum_status=0, seconds=0.0)) + '\n')
+        with mock.patch.object(replay_job, 'build', return_value='unused'):
+            rc = replay_job.main([out, '1', '--cells', 'A13.1.5', '--lines', '1', '--cflags=-O2'])
+        self.assertEqual(rc, 1)
+        with open(os.path.join(out, 'summary.json')) as f:
+            summary = json.load(f)
+        self.assertFalse(summary['ok'])
+        self.assertEqual(summary['failed_windows'], [name])
+
+
+if __name__ == '__main__':
+    unittest.main()

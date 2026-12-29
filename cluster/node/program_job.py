@@ -34,7 +34,8 @@ A work-list job is run by many nodes at once, so each node copies its output to 
 Otherwise the first start fixes the commit, and records it in S3 next to the output: a branch that
 moves later does not change a job that has begun, on this node or on one that takes it
 over (which first fetches the output so far). This script does the uploads. Cloud keys
-are left out of the program's environment, but that is not a wall: the program runs as
+are left out of the program's environment (a job can ask for the node's S3 key with
+PISOT_TEST_PROGRAM_AWS_KEY=1), but that is not a wall: the program runs as
 the node's own user, so it can reach whatever that user can. Only people who can push
 to the repository can make a node run a program; a bundle widens that to anyone who can write
 the job list and the test-runs folder in the bucket (docs/JOBS.md, "Bundles and Lean projects").
@@ -77,6 +78,10 @@ PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_
 # Never handed to the program: it gets the code and its folders, not the node's accounts.
 SECRET_PREFIXES = ('AWS_', 'GOOGLE_', 'CLOUDSDK_', 'OCI_')
 SECRET_NAMES = ('PISOT_PULSE_TOKEN', 'PISOT_NTFY_TOPIC', 'PISOT_BARK_KEY', 'PISOT_RELAY_TOKEN')
+# The one key a job can ask for (PISOT_TEST_PROGRAM_AWS_KEY=1): the node's own S3 key, which an Oracle or
+# Google node holds in node.env as these variables. An AWS node has none (its access is an instance role).
+# Oracle, Google and notice secrets stay out in every case.
+AWS_KEY_NAMES = ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_DEFAULT_REGION')
 EXIT_UNFINISHED = 78   # the program ran to its end but did not pass; the job loop does not retry it
 # Exit statuses of a program that ran to its end without a pass, as the checkers of this
 # repository use them (rust/certsearch/suite.py, claims.py). Running it again changes nothing.
@@ -424,8 +429,10 @@ class Uploader:
 
 
 def program_env(env, values):
+    keep_aws = env.get('PISOT_TEST_PROGRAM_AWS_KEY') == '1'
     out = {k: v for k, v in env.items()
-           if not k.startswith(SECRET_PREFIXES) and k not in SECRET_NAMES}
+           if (not k.startswith(SECRET_PREFIXES) or (keep_aws and k in AWS_KEY_NAMES))
+           and k not in SECRET_NAMES}
     out.update(values)
     if values.get('PISOT_PYLIB'):
         out['PYTHONPATH'] = values['PISOT_PYLIB'] + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')

@@ -125,6 +125,19 @@ class Build(unittest.TestCase):
         self.assertEqual(fetched, 1)
         self.assertIn('tiers', data['runs'][0])
 
+    def test_a_row_names_its_pull_request(self):
+        pr_run = dict(run_obj(5, 160), pull_requests=[{'number': 725}])
+        push = dict(run_obj(6, 160, 'push'), display_title='Merge pull request #725 from d-day/hanna/cutboard-live')
+        squash = dict(run_obj(7, 160, 'push'), display_title='Fix the thing (#731)')
+        other = dict(run_obj(8, 160, 'workflow_dispatch'), display_title='tests')
+        data, _ = T.build('o/r', None, 30, Fake([pr_run, push, squash, other]))
+        self.assertEqual({r['id']: r['pr'] for r in data['runs']}, {5: 725, 6: 725, 7: 731, 8: None})
+
+    def test_rows_without_pr_are_fetched_again(self):
+        old = {'id': 5, 'created': 'x', 'wall': 1.0, 'tiers': {}}
+        data, fetched = T.build('o/r', {'runs': [old]}, 30, Fake([dict(run_obj(5, 160), pull_requests=[{'number': 9}])]))
+        self.assertEqual((fetched, data['runs'][0]['pr']), (1, 9))
+
     def test_failed_jobs_are_named(self):
         class F(Fake):
             def __call__(self, args, stdin=None):

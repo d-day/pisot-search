@@ -69,3 +69,18 @@ A fleet rerun at more paths per slice is the way to narrow ranges.
 Reproduce with `analysis/sounding_run.py --enum-q ./enum_q`.\
 Aggregates live in `docs/sampler_data.json`, labelled sampled-local.\
 `L>=9` board states come from the real caps and were not sampled.
+
+## Refresh Cutboard data
+
+One command reruns the sounding and merges into `docs/sampler_data.json`.\\
+Hand-maintained boxes, validation and verdict are preserved.\\
+The page fetches that JSON; there is no embedded copy to drift.
+
+```bash
+python3 analysis/sounding_refresh.py --dry-run
+python3 analysis/sounding_refresh.py --enum-q ./enum_q --paths-per-slice 2000
+```
+
+`--dry-run` prints slices, paths and modelled core-hours, spending nothing.\\
+Scope flags: `--t-min/--t-max`, `--l-min/--l-max`, `--shadow` cuts.\\
+Output records generated time, paths per slice, scope and per-cell SE.

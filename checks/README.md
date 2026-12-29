@@ -52,7 +52,7 @@ This says what each check looks for, so you know why one failed.
 ## tollbooth
 
 `checks/tollbooth.py` turns the last 30 finished `tests` runs into `tollbooth.json` for `docs/tollbooth.html`, using the same numbers as the CI time warning below.\\
-`.github/workflows/tollbooth.yml` runs it after every `tests` run on `main` and publishes to the `tollbooth-data` branch once 10 more pull requests have merged; see `docs/CI.md`, "tollbooth".\\
+`.github/workflows/tollbooth.yml` runs it after every finished `tests` run (pull request or `main`) and publishes to the `tollbooth-data` branch every time (`--min-merges 0`); see `docs/CI.md`, "tollbooth".\\
 It also keeps `main-history.json` (every finished run on `main`, no logs read) up to date on every start.\\
 `python3 checks/tollbooth.py --repo OWNER/NAME --dry-run --out x.json` builds the file and publishes nothing.
 

@@ -158,6 +158,30 @@ python3 analysis/cube-pair/replay_a.py /tmp/cpa.txt
 
 - **Not a cut:** a cut needs the steps under "Before any cut" in `astra_a/REVIEW.md`, an independent review and Drew's approval (`PROOF-PATH`).
 
+### Exact replay on real cells
+
+`replay_job.py` runs that exact replay on slices of real cells, as a program job ([`docs/JOBS.md`](../../docs/JOBS.md), "Program jobs").
+It never prunes and proves nothing by itself; it produces the evidence for step 1 of "Before any cut".
+
+- **Start:** `job.py start ID --code runs/ID --workdir analysis/cube-pair --program "replay_job.py {out} {workers} --cells A13.1.4 A13.0.5 --lines 200000"`, with the usual `--what`, `--learn` and `--series`.
+- **Build:** `enum_q` is built once with the flags the nodes use, `-O3 -fno-math-errno -march=native`, and runs with the settings of `RESEARCH_DEFAULTS`.
+- **Windows:** each window fixes `E_1` and gives `E_2` one of 64 ranges, in a fixed order that spreads over the cell. The trace goes through a named pipe, and the window stops after `--window-lines` lines.
+- **Replay:** every window's trace goes through `replay_a.py`, `{workers}` at a time. Per-bit and per-pick kill counts are added up in `summary.json`.
+- **Restart:** `windows.jsonl` records finished windows, so a restarted job skips them.
+- **Result:** `ok` is true only when no window has an unconfirmed kill, a wrong mask, a bad line or a full-check difference.
+
+Measured on a laptop:
+
+- **Cost:** about 10 ms of CPU per replayed line, `enum_q` and replay together, so 200,000 lines take about 35 CPU-minutes.
+- **Yield:** a window gives about 60 lines on average, so a cell may stop on `--max-windows` before it reaches `--lines`. `summary.json` says which, under `stopped_by`.
+- **Limit:** `--max-minutes` stops new windows after that long.
+The test is `analysis/test_cube_pair_replay_job.py`, about 30 s.
+
+What it does not do:
+
+- **No second evaluator:** `replay_a.py` shares formulas with `check_a.py`, so the independent evaluator on every 1,000th line is still to be written.
+- **Order bias:** a window is the first lines of a depth-first walk below its prefix, so it favours small `E_2` values below each range start.
+
 ### Kernel constants against exact values
 
 The probe's score uses kernel constants that `enum_q.c` computes in floating point.

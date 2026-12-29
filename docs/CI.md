@@ -88,9 +88,9 @@ The 🚧 button on the dashboard opens `docs/tollbooth.html`.
 
 It shows the last 30 runs and the warning lines, and has two lines you can drag to see how many notes you would get.
 
-The `tollbooth` workflow (`checks/tollbooth.py`) starts after every `tests` run on `main`.
+The `tollbooth` workflow (`checks/tollbooth.py`) starts after every finished `tests` run, on a pull request or on `main`. A run that was cancelled by a newer push is skipped.
 
-It writes the data to the `tollbooth-data` branch, and only when 10 or more pull requests merged since the last file.
+It writes the data to the `tollbooth-data` branch, every time (`--min-merges 0`). The script default waits for 10 merged pull requests; the workflow turns that off.
 
 It is its own workflow, so it adds no waiting to `tests`.
 
@@ -98,8 +98,8 @@ It is its own workflow, so it adds no waiting to `tests`.
 - **Stack by tier:** the header button recolours each bar by tier (`analysis`, `cluster`, `rust` and so on), plus waiting for a runner and idle gaps. The file's `tiers` field holds the seconds. Where tiers ran together, each second is shared equally. Rows without `tiers` are fetched again on the next write.
 - **All of main:** the second tab plots every finished run on `main`, one dot per run, from `main-history.json` on the same branch.\\
   It costs one list call per update and reads no logs. It is about 33 bytes a run (17 KB for the first 541 runs), so roughly 1 MB a year.
-- **History updates:** every start of the workflow adds new runs to `main-history.json`, even when the 30-run file waits for 10 merges.
-- **Manual run:** `gh workflow run tollbooth.yml -f force=true` writes the file now.
+- **History updates:** every start of the workflow adds new runs to `main-history.json`, in the same commit as the 30-run file.
+- **Manual run:** `gh workflow run tollbooth.yml` writes the file now; `-f force=true` is no longer needed.
 - **Rights:** `contents: write` is for the `tollbooth-data` branch only. It holds one file and no code.
 
 ## Caching

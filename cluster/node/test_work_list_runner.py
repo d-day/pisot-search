@@ -1301,5 +1301,29 @@ class StateMachineRegressions(unittest.TestCase):
         self.assertEqual(st.failures, 1)
 
 
+class ProgramEnv(unittest.TestCase):
+    """Which of the node's settings a program may see (program_job.program_env)."""
+    NODE = {'PATH': '/bin', 'PISOT_NODE_NAME': 'n1', 'AWS_ACCESS_KEY_ID': 'AK', 'AWS_SECRET_ACCESS_KEY': 'SK',
+            'AWS_DEFAULT_REGION': 'us-east-2', 'AWS_SESSION_TOKEN': 'TOK', 'AWS_PROFILE': 'p',
+            'OCI_SSH_KEY': 'o', 'GOOGLE_APPLICATION_CREDENTIALS': 'g', 'CLOUDSDK_CORE_PROJECT': 'c',
+            'PISOT_PULSE_TOKEN': 'pt', 'PISOT_NTFY_TOPIC': 'nt', 'PISOT_BARK_KEY': 'bk', 'PISOT_RELAY_TOKEN': 'rt'}
+
+    def test_no_cloud_key_reaches_a_program_by_default(self):
+        out = PJ.program_env(self.NODE, {'PISOT_OUT': '/o'})
+        self.assertEqual(out, {'PATH': '/bin', 'PISOT_NODE_NAME': 'n1', 'PISOT_OUT': '/o'})
+
+    def test_a_job_can_ask_for_the_nodes_s3_key_and_nothing_else(self):
+        for v in ('0', '', 'true', '2'):
+            with self.subTest(v=v):
+                out = PJ.program_env(dict(self.NODE, PISOT_TEST_PROGRAM_AWS_KEY=v), {})
+                self.assertFalse([k for k in out if k.startswith('AWS_')])
+        out = PJ.program_env(dict(self.NODE, PISOT_TEST_PROGRAM_AWS_KEY='1'), {})
+        self.assertEqual({k: v for k, v in out.items() if k.startswith('AWS_')},
+                         {'AWS_ACCESS_KEY_ID': 'AK', 'AWS_SECRET_ACCESS_KEY': 'SK', 'AWS_DEFAULT_REGION': 'us-east-2'})
+        for secret in ('OCI_SSH_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'CLOUDSDK_CORE_PROJECT', 'AWS_SESSION_TOKEN',
+                       'AWS_PROFILE', 'PISOT_PULSE_TOKEN', 'PISOT_NTFY_TOPIC', 'PISOT_BARK_KEY', 'PISOT_RELAY_TOKEN'):
+            self.assertNotIn(secret, out)
+
+
 if __name__ == '__main__':
     unittest.main()

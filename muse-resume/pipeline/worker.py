@@ -322,6 +322,7 @@ _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 RESEARCH_ENV = q_search.RESEARCH_ENV
 RESEARCH_DEFAULTS = q_search.RESEARCH_DEFAULTS
 RESEARCH_EXACT_ACTIVE = getattr(q_search, 'RESEARCH_EXACT_ACTIVE', {})
+RESEARCH_STRICT_DEFAULT = getattr(q_search, 'RESEARCH_STRICT_DEFAULT', ())
 RUN_SETTINGS = 'run_settings.json'   # in a shared test run's queue folder
 
 
@@ -335,11 +336,16 @@ def check_research_env(test_run, env=None):
     """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
     exact = RESEARCH_EXACT_ACTIVE if isinstance(RESEARCH_EXACT_ACTIVE, dict) else {}
+    strict = RESEARCH_STRICT_DEFAULT if isinstance(RESEARCH_STRICT_DEFAULT, (tuple, list, set, frozenset)) else ()
     on = []
     for k in RESEARCH_ENV:
         if k in exact:
             raw = env.get(k, '')
             if raw == exact[k]:
+                on.append(f'{k}={raw}')
+        elif k in strict:
+            raw = env.get(k, '')
+            if raw != '' and raw != RESEARCH_DEFAULTS.get(k, ''):
                 on.append(f'{k}={raw}')
         else:
             v = env.get(k, '').strip()
