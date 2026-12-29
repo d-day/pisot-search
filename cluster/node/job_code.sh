@@ -13,7 +13,9 @@ P=muse-resume/pipeline
 ROOT="$DATA/code"; TREE="$ROOT/$PIN"
 KEEP="${PISOT_PIN_KEEP:-3}"; case "$KEEP" in ''|*[!0-9]*) KEEP=3 ;; esac
 KEEP=$((10#$KEEP)); [ "$KEEP" -ge 1 ] || KEEP=3
-log() { echo "[pin] $*"; }
+# Each line goes to stdout (the node journal) and to <data>/worker.log, which the result copy collects.
+# A failed write to worker.log never stops the job.
+log() { echo "[pin] $*"; echo "[pin] $*" >>"$DATA/worker.log" 2>/dev/null || true; }
 case "$PIN" in *[!0-9a-f]*) log "not a commit id: $PIN"; exit 2 ;; esac
 [ "${#PIN}" = 40 ] || { log "not a full 40-digit commit id: $PIN"; exit 2; }
 g() { git -C "$SRC" "$@"; }

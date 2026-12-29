@@ -687,7 +687,8 @@ Without a pin, a job runs on whatever code its node has when it starts.
 * **What stays on the node's own code:** `job_loop.py`, `cluster/jobs.py` and `update.sh`, which keep the node taking jobs, and the idle `run.sh`.
 * **Disk:** a checkout is about `176 MB`. The newest `PISOT_PIN_KEEP` (default `3`) are kept, and the one about to run always is; older ones are removed, with the run's link to `q_search_checkpoint` unlinked first so no checkpoint is touched.
 * **A stop while preparing:** the fetch or build ends at once, the job loop gets exit `75`, and nothing is marked ready. A failed fetch or build exits `1`, so the job loop retries it like any crash.
-* **Log:** one line, `[pin] ready pin=... checkout=made|reused fetched=yes|no enum_q=copied|built|none sec=N keep=N`.
+* **Log:** one line, `[pin] ready pin=... checkout=made|reused fetched=yes|no enum_q=copied|built|none sec=N keep=N`.\
+  Every `[pin]` line goes to the node journal and is appended to `worker.log`, so `worker_excerpt.log` in the result copy has it.
 * **Settings newer than the pin:** the node reads the job with its own newer code, so a test setting that the pinned `run.sh` does not know is ignored without a message. Pin to code that has it.
 * **Nodes on older code** refuse a job that carries `pin` as `unknown field(s)`, and `job.py list` shows it. Update them first. A job without a pin is stored as before and every node still reads it.
 
