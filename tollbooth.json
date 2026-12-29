@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T07:39:10Z",
+ "generated_at": "2026-12-29T07:40:16Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T05:27:32Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52456561986,
-   "jobs": 20,
-   "longest_job": 102.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 717,
-   "slowest_checkout": 5.0,
-   "start_spread": 201.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     82.3,
-     60.0
-    ],
-    [
-     "analysis/test_walk_selection.py",
-     68.6,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     63.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 90.9,
-    "changes": 3.0,
-    "checks": 29.2,
-    "cluster": 31.4,
-    "enum": 1.7,
-    "fleet": 17.9,
-    "gap": 8.0,
-    "rust": 19.0,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 211.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "fix/tollbooth-fresh-on-open",
    "conclusion": "success",
@@ -1112,6 +1067,45 @@
    },
    "wall": 207.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/enum-q-v4-lat-u4",
+   "conclusion": "success",
+   "created": "2026-12-29T07:37:49Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52474397431,
+   "jobs": 18,
+   "longest_job": 97.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 730,
+   "slowest_checkout": 5.0,
+   "start_spread": 115.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     84.6,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     84.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 61.5,
+    "changes": 3.0,
+    "checks": 8.1,
+    "cluster": 20.5,
+    "enum": 4.3,
+    "fleet": 10.5,
+    "gap": 7.0,
+    "turnstile": 2.0,
+    "wait": 5.0
+   },
+   "wall": 123.0,
+   "warn_sec": 150.0
   },
   {
    "branch": "hanna/cutboard-scissor-2",
