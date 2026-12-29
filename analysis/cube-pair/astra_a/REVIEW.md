@@ -57,11 +57,14 @@ The review changes no search code or setting.
 
 ## Before any cut
 
-1. Every kill is replayed in exact rational arithmetic, as `analysis/cube-pair/replay_c.py` does for `B1`.
+1. **Acceptance rule (updated 2026-12-29, approved by Drew):** replace exhaustive rational replay of every single kill (impractical: `A13.1.4` alone has `792,136,237` cuts in `cp-a-on-2`, which at `~10 ms`/line would take `~2,200` core-hours) with:
+   - A uniform numerical proof (the rounding budget `< 1.2e-6` inside the `-1e-5` threshold verified in ASTRA's review of `af036bc8`), plus
+   - An outward-rounded check of the deployed `-O3` binary's kernel bank, exact mass, offsets, and initial constants against exact rational intervals (`analysis/cube-pair/certify_consts_a.py`), plus
+   - One seeded deep-prefix replay run (`replay_job.py --seeds ...`) across target cells (`A13.1.4..8`, `A14.1.4..7`, `A15.1.4..7`, `A16.1.4..8`) as an empirical backstop of the C loop at depths `9..t-1`.
 2. The cut is gated to trace −2, `t` from 13 to 17, ordinary `Q` and the §5 picks.
-3. The pole identities get their own review.
-4. A real-Pisot-unit test like `review/sound.py` joins the test suite (it needs `numpy`).
-5. Drew approves under `PROOF-PATH`.
+3. The pole identities get their own review (completed in `review_poles/` and re-checked by ASTRA at `af036bc8`).
+4. A real-Pisot-unit test like `review/sound.py` joins the test suite (done: `analysis/test_cube_pair_real_units_a.py`, `208` units).
+5. Drew approves promotion under `PROOF-PATH` (with `ENUM_Q_VERSION` bump and strict proof-setting guards).
 
 ## Files in `review/`
 
