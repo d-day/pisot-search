@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Exact replay of the A1B0/A0 count-only probe on slices of real cells, as a program job.
+
+usage: replay_job.py OUT WORKERS [--cells A13.1.4 ...] [--lines N] [--window-lines N]
+                     [--max-windows N] [--cflags FLAGS] [--max-sec S]
+
+Run it with `job.py start ID --code runs/ID --workdir analysis/cube-pair
+--program "replay_job.py {out} {workers}" ...` (docs/JOBS.md, "Program jobs").
+
+What it does, per cell (a label such as A13.1.4: case A, t = 13, delta = 1, L = 4;
+delta = 1 is the A1B0 tree, delta = 0 the A0 tree):
+
+  1. builds enum_q once, with the flags the nodes use (-O3 -fno-math-errno -march=native);
+  2. picks windows spread over the cell: a window fixes E_1, gives E_2 a range and lets enum_q
+     enumerate everything below. Candidates come in a fixed low-discrepancy order, so a rerun asks for
+     the same windows;
+  3. runs enum_q on each window with ENUM_Q_CUBE_PAIR_PROBE_A=1 and the trace sent through a
+     named pipe, and stops it once --window-lines trace lines have arrived;
+  4. replays every window's trace in exact rational arithmetic with replay_a.py, workers at a
+     time, and adds the results up.
+
+It writes to OUT: windows.jsonl (one record per window, so a restart skips finished windows),
+traces/ (one file per window), summary.json and report.txt. Exit status 0 only when every
+window replayed with no unconfirmed kill, wrong mask, bad line or full-check difference.
+
+It never prunes and changes no answer: the probe only counts. Nothing here is a proof step.
+"""
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import select
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+PIPE = os.path.join(ROOT, 'muse-resume', 'pipeline')
+sys.path.insert(0, PIPE)
+
+import q_search  # noqa: E402
+
+DEFAULT_CELLS = ('A13.1.4', 'A13.1.5', 'A13.1.6', 'A13.1.7', 'A13.1.8',
+                 'A13.0.5', 'A13.0.6', 'A13.0.7', 'A13.0.8')
+CFLAGS = '-O3 -fno-math-errno -march=native'
+CELL = re.compile(r'^A(\d+)\.([01])\.(\d+)$')
+CHUNKS = 64
+GOLD1, GOLD2 = 0.6180339887498949, 0.7548776662466927      # low-discrepancy steps (plastic number)
+SUM_KEYS = ('lines', 'bit_kills', 'prefix_kills', 'unconfirmed_kills', 'wrong_masks', 'missed_kills',
+            'undecided', 'pick_sign_disagree', 'a_mismatch', 'f0_mismatch', 'bad', 'full_checks',
+            'full_check_fail')
+FAIL_KEYS = ('unconfirmed_kills', 'wrong_masks', 'bad', 'a_mismatch', 'f0_mismatch', 'full_check_fail')
+
+
+def parse_cell(label):
+    m = CELL.match(label)
+    if not m:
+        raise SystemExit(f'cell {label!r} is not of the form A<t>.<delta>.<L> (A1B0 and A0 trees only)')
+    t, delta, L = (int(x) for x in m.groups())
+    return t, delta, L, ('A1B0' if delta else 'A0')
+
+
+def candidates(t, L, ceil):
+    """Windows (E_1, E_2 low, E_2 high), spread over the cell, in a fixed order, without repeats.
+
+    E_1 is fixed. The E_2 range from 1 to its bound is cut into CHUNKS equal pieces and a window
+    takes one piece, because most single E_2 values are dead at once and the live ones are a
+    narrow band. A window that finds nothing alive ends in milliseconds."""
+    e1max = q_search._emax(t, L, ceil, 1) - 1
+    e1min = max(1, int(-(-t * L * ((1.0 / L) ** (1.0 / t)) // 1)))
+    seen = set()
+    j = 0
+    while j < 200000:
+        j += 1
+        e1 = e1min + int(((j * GOLD1) % 1.0) * (e1max - e1min + 1))
+        e2max = q_search._emax_prefix(t, L, ceil, 2, [(e1, e1)])
+        step = max(1, -(-e2max // CHUNKS))
+        k = int(((j * GOLD2) % 1.0) * CHUNKS)
+        lo = 1 + k * step
+        hi = min(e2max, lo + step - 1)
+        if lo <= hi and (e1, lo) not in seen:
+            seen.add((e1, lo))
+            yield e1, lo, hi
+
+
+def build(out, cflags):
+    exe = os.path.join(out, 'enum_q')
+    cmd = ['gcc', *cflags.split(), '-o', exe, os.path.join(PIPE, 'enum_q.c'), '-lm']
+    subprocess.run(cmd, check=True)
+    return exe
+
+
+def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec):
+    """Run enum_q on one window; returns (trace lines kept, enum_q exit status, seconds)."""
+    fifo = os.path.join(out, 'traces', name + '.fifo')
+    trace = os.path.join(out, 'traces', name + '.trace')
+    os.mkfifo(fifo)
+    env = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
+    env.update(q_search.RESEARCH_DEFAULTS)                      # the settings a node runs with
+    env.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_CUBE_PAIR_PROBE_A='1',
+               ENUM_Q_CUBE_PAIR_PROBE_A_TRACE=fifo)
+    args = [exe, str(t), str(L), str(ceil.numerator), str(ceil.denominator)]
+    for lo, hi in ranges:
+        args += [str(lo), str(hi)]
+    fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)               # we hold a writer, so open never blocks
+    t0 = time.time()
+    kept, buf, status = 0, b'', None
+    with open(os.path.join(out, 'traces', name + '.err'), 'wb') as err, open(trace, 'wb') as tf:
+        proc = subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=err)
+        try:
+            while True:
+                ready, _, _ = select.select([fd], [], [], 0.2)
+                if ready:
+                    chunk = os.read(fd, 1 << 20)
+                    buf += chunk
+                    *lines, buf = buf.split(b'\n')
+                    for ln in lines:
+                        if kept < cap and ln.startswith(b'CPA '):
+                            tf.write(ln + b'\n')
+                            kept += 1
+                elif proc.poll() is not None:
+                    break
+                if kept >= cap or time.time() - t0 > max_sec:
+                    proc.terminate()
+                    break
+            try:
+                status = proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                status = proc.wait()
+        finally:
+            os.close(fd)
+            os.unlink(fifo)
+    return kept, status, time.time() - t0
+
+
+def replay(trace):
+    p = subprocess.run([sys.executable, os.path.join(HERE, 'replay_a.py'), trace],
+                       capture_output=True, text=True)
+    try:
+        st = json.loads(p.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        st = None
+    return p.returncode, st, p.stderr[-300:]
+
+
+def merge(total, st):
+    for k in SUM_KEYS:
+        total[k] = total.get(k, 0) + st.get(k, 0)
+    for key in ('kills_by_bit', 'kills_by_pick', 'sole_by_pick', 'depths'):
+        d = total.setdefault(key, {})
+        for k, v in st.get(key, {}).items():
+            d[k] = d.get(k, 0) + v
+    total['max_value_gap'] = max(total.get('max_value_gap', 0.0), st.get('max_value_gap', 0.0))
+    total['max_enclosure_width'] = max(total.get('max_enclosure_width', 0.0), st.get('max_enclosure_width', 0.0))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('out')
+    ap.add_argument('workers', type=int)
+    ap.add_argument('--cells', nargs='+', default=list(DEFAULT_CELLS))
+    ap.add_argument('--lines', type=int, default=200000, help='trace lines wanted per cell')
+    ap.add_argument('--window-lines', type=int, default=4000, help='stop a window after this many lines')
+    ap.add_argument('--max-windows', type=int, default=2000, help='most windows tried per cell')
+    ap.add_argument('--max-sec', type=float, default=30.0, help='longest one window may run')
+    ap.add_argument('--cflags', default=CFLAGS)
+    a = ap.parse_args(argv)
+    out = os.path.abspath(a.out)
+    os.makedirs(os.path.join(out, 'traces'), exist_ok=True)
+    done = {}
+    rec_path = os.path.join(out, 'windows.jsonl')
+    if os.path.exists(rec_path):                                  # a restart keeps finished windows
+        with open(rec_path) as f:
+            for ln in f:
+                r = json.loads(ln)
+                done[r['name']] = r
+    exe = build(out, a.cflags)
+    jobs = []
+    print(f'built enum_q with {a.cflags}', flush=True)
+    for label in a.cells:
+        t, delta, L, mode = parse_cell(label)
+        ceil = q_search.ceiling('A', t, delta, L)
+        have = sum(r['lines'] for r in done.values() if r['cell'] == label)
+        tried = 0
+        for e1, lo2, hi2 in candidates(t, L, ceil):
+            if have >= a.lines or tried >= a.max_windows:
+                break
+            tried += 1
+            name = f'{label}_{e1}_{lo2}-{hi2}'
+            if name in done:
+                continue
+            kept, status, secs = run_window(exe, out, name, mode, t, L, ceil, [(e1, e1), (lo2, hi2)],
+                                            a.window_lines, a.max_sec)
+            rec = dict(name=name, cell=label, mode=mode, e1=e1, e2=[lo2, hi2], lines=kept, enum_status=status,
+                       seconds=round(secs, 2))
+            if kept == 0:
+                os.unlink(os.path.join(out, 'traces', name + '.trace'))
+            else:
+                have += kept
+            with open(rec_path, 'a') as f:
+                f.write(json.dumps(rec) + '\n')
+            done[name] = rec
+            print(f'{label} window E1={e1} E2={lo2}-{hi2}: {kept} lines, {have}/{a.lines}', flush=True)
+
+    todo = [r for r in done.values() if r['lines'] > 0 and 'replay' not in r]
+    with concurrent.futures.ThreadPoolExecutor(max(1, a.workers)) as pool:
+        futs = {pool.submit(replay, os.path.join(out, 'traces', r['name'] + '.trace')): r for r in todo}
+        for fut in concurrent.futures.as_completed(futs):
+            r = futs[fut]
+            rc, st, errtail = fut.result()
+            r['replay'] = dict(rc=rc, stats=st, err=errtail)
+            print(f'replayed {r["name"]}: rc={rc}', flush=True)
+    total, per_cell, bad = {}, {}, []
+    for r in sorted(done.values(), key=lambda r: r['name']):
+        if r['lines'] == 0:
+            continue
+        rep = r.get('replay')
+        st = rep and rep.get('stats')
+        if not st or rep['rc'] != 0 or any(st.get(k) for k in FAIL_KEYS):
+            bad.append(r['name'])
+        if st:
+            merge(total, st)
+            merge(per_cell.setdefault(r['cell'], {}), st)
+    with open(rec_path, 'w') as f:
+        for r in sorted(done.values(), key=lambda r: r['name']):
+            f.write(json.dumps(r) + '\n')
+    summary = dict(ok=not bad and total.get('lines', 0) > 0, windows=sum(1 for r in done.values() if r['lines']),
+                   failed_windows=bad, total=total, per_cell=per_cell, cflags=a.cflags)
+    with open(os.path.join(out, 'summary.json'), 'w') as f:
+        json.dump(summary, f, indent=1, sort_keys=True)
+    lines = [f'ok={summary["ok"]} windows={summary["windows"]} lines={total.get("lines", 0)} '
+             f'bit_kills={total.get("bit_kills", 0)} failed={len(bad)}']
+    for cell, st in sorted(per_cell.items()):
+        lines.append(f'{cell}: lines={st["lines"]} kills_by_bit={st.get("kills_by_bit", {})}')
+    with open(os.path.join(out, 'report.txt'), 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    print('\n'.join(lines), flush=True)
+    return 0 if summary['ok'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
