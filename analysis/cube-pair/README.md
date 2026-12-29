@@ -213,7 +213,7 @@ The probe's score uses kernel constants that `enum_q.c` computes in floating poi
 `analysis/test_cube_pair_consts_a.py` checks them against exact rational enclosures from `astra_a/check_a.py`, for every `t` from 13 to 17 in both trees.
 
 - **Read:** a test-only build (`-DCK_DUMP_A=1`) prints the constants as hex floats and exits. A default build is unchanged.
-- **Build:** the dump build is compiled at `-O2` only.
+- **Build:** the dump build is compiled at `-O2` and at the node flags `-O3 -fno-math-errno` with `-march=native` and `-march=x86-64-v3` (x86-64 only).
 - **Slices:** one `E_1` slice is dumped per `t` and tree, the first the probe reaches: `L = 5` for `A1B0`, `L = 6` for `A0`.
 - **Checked:** the weights `-ck_kap_T_[k][0]` for `k = 1…t-1` within `1e-11`, and the whole constant `cpa_acc[0]` within `1e-7`, at `M = ck_M_[0] = 2t`.
 - **Margin:** the printed figures (up to `6.5e-14` for weights, `5.4e-9` for constants) are mostly the width of the exact enclosures. The true agreement is far better: weights within about `5e-17`, `cpa_acc[0]` within about `1.2e-13`.
@@ -324,7 +324,7 @@ They are explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "
 - **`cpc_cuts`, `cpc_cuts_<n>`:** prefixes pruned, in all and at depth `n`. Each is also one node skipped at that depth.
 - **`cpc_cert_fail`:** slices where the start-up check failed, so the cut stayed off there. It should always be `0`.
 - **`cpc_ovf`:** slices where the overflow-checked moments found an overflow and switched the cut off. It should always be `0`.
-- **`cpc_ovf_nodes`:** nodes where the checked moments found an overflow, also after the cut went off. A diagnostic, not a fault.
+- **`cpc_ovf_nodes`:** nodes where the checked moments found an overflow, the first one included. A diagnostic, not a fault.
 - **Faults:** `cpc_cert_fail > 0` or `cpc_ovf > 0` is a failure to investigate in any parity check or proof review (`q_search.cube_pair_cut_faults`). Node counts then differ, and a resumed run can switch the cut back on.
 - **Per attempt:** each `enum_q` run counts the kills it meets. A piece that enters a killed prefix again, at or above the level where it was split, counts that kill again. So sums over pieces can exceed a whole run's count at those depths, and add up exactly below them.
 - **Below a cut:** a cut run cannot count the nodes it never visits. A run with only the probe on counts them as `cpa_shadow`.

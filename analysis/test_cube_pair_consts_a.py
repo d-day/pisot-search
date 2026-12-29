@@ -68,7 +68,34 @@ MODE_NUM = {'A1B0': 5, 'A0': 1}              # enum_q's MODE_A1B0 and MODE_A0
 RUNS = [(t, mode, L) for t in range(13, 18) for mode, L in (('A1B0', 5), ('A0', 6))]
 # The dump builds: -O2 and the two flag sets the nodes use (cluster/build_linux.sh, ARCH_FLAGS).
 NODE = ['-O3', '-fno-math-errno']
-BUILDS = {'dump': ['-O2'], 'dump_native': NODE + ['-march=native'], 'dump_v3': NODE + ['-march=x86-64-v3']}
+
+
+def cert_platform(cc=CC):
+    """(supported, why not): whether enum_q's start-up certification can pass here. CPC_FP_OK
+    in enum_q.c needs x86-64 and GCC 13 or later (not clang); elsewhere the cut must stay off."""
+    import platform
+    if not cc:
+        return False, 'no C compiler'
+    machine = platform.machine().lower()
+    if machine not in ('x86_64', 'amd64'):
+        return False, f'machine {machine}: the cut certifies only on x86-64 (CPC_FP_OK in enum_q.c)'
+    p = subprocess.run([cc, '-dM', '-E', '-x', 'c', os.devnull], capture_output=True, text=True)
+    macros = dict(re.findall(r'#define (\w+) (.*)', p.stdout))
+    if '__clang__' in macros:
+        return False, f'{cc} is clang: CPC_FP_OK needs GCC'
+    major = int(macros.get('__GNUC__', '0') or 0)
+    if major < 13:
+        return False, f'GCC {major}: CPC_FP_OK needs GCC 13 or later'
+    return True, ''
+
+
+CERT_OK, CERT_WHY = cert_platform()
+if not CERT_OK and CC:
+    print(f'NOTE: cube-pair certification is not supported here ({CERT_WHY}); positive certification '
+          'checks skip and the fallback checks (cut stays off) run instead', file=sys.stderr)
+X86 = (CERT_OK or 'machine' not in CERT_WHY) and bool(CC)       # the -march=x86-64-v3 build needs x86-64
+BUILDS = {'dump': ['-O2'], **({'dump_native': NODE + ['-march=native'], 'dump_v3': NODE + ['-march=x86-64-v3']}
+                             if X86 else {})}
 TOL_REF = Q(1, 10**13)                      # cpc_cert's reference values against the exact enclosures
 PAD = check_a.ln(Q(1000001, 1000000))
 
@@ -262,6 +289,9 @@ class ConstsA(unittest.TestCase):
                         self.assertNotIn('cert', d)
                         continue
                     c, M = d['cert'], 2 * t
+                    if not CERT_OK:                       # unsupported here: it must fail closed
+                        self.assertEqual(c['pass'], '0', (CERT_WHY, c))
+                        continue
                     self.assertEqual(c['pass'], c['reps'], c)
                     self.assertEqual(sorted(d['refw']), list(range(1, t)))
                     worst = max(dist(d['refw'][k], tight_weights(M, k)) for k in range(1, t))
@@ -336,11 +366,12 @@ class ConstsA(unittest.TestCase):
                         self.assertEqual([f[:3] for f in fails], [('constant', *key)] if fail else [], fails)
 
 
-@unittest.skipUnless(CC, 'needs a C compiler')
+@unittest.skipUnless(CC and CERT_OK, f'certification not supported here: {CERT_WHY}')
 class CertifyConstsScript(unittest.TestCase):
     """analysis/cube-pair/certify_consts_a.py, the -O3 constants checker that astra_a/REVIEW.md
-    asks for, builds and passes at this commit (one small slice), and refuses flags that the
-    node build refuses (cluster/enum_q_flags.py)."""
+    asks for: at this commit it passes over the whole production gate; it fails when a
+    certification fails, when enum_q fails, or when a production (t, L) is not checked; and it
+    refuses flags the node build refuses (cluster/enum_q_flags.py), split the way gcc gets them."""
 
     @classmethod
     def setUpClass(cls):
@@ -358,18 +389,78 @@ class CertifyConstsScript(unittest.TestCase):
             rc = self.mod.main(list(args))
         return rc, buf.getvalue()
 
-    def test_runs_and_passes(self):
-        rc, out = self.run_main('--t', '13', '--L', '5', '--modes', 'A1B0')
+    def test_production_gate_passes(self):
+        rows = self.mod.production_rows()
+        self.assertEqual(rows, [(13, 4, 8), (14, 4, 7), (15, 4, 7), (16, 4, 8)])
+        rc, out = self.run_main('--modes', 'A1B0')
         self.assertEqual(rc, 0, out)
         self.assertIn('-DENUM_Q_TEST_BUILD -DCK_DUMP_A=1', out)
-        self.assertRegex(out, r'SUMMARY: ok=True checked=[1-9]')
+        self.assertRegex(out, r'SUMMARY: ok=True checked=[1-9]\d* failed=0 errors=0')
+        self.assertNotIn('COVERAGE', out)
+        self.assertNotIn('SKIP_NO_SLICE', out)
+        self.assertRegex(out, r' 1000/1000 ')
+
+    def test_smaller_request_needs_partial(self):
+        # Since the review of PR 781 a request that leaves out production (t, L) fails unless
+        # --partial says so; with it, the production pairs it asks for must still be checked.
+        rc, out = self.run_main('--t', '13', '--L', '5', '--modes', 'A1B0')
+        self.assertEqual(rc, 1, out)
+        self.assertIn('COVERAGE: production (t, L) not requested', out)
+        rc, out = self.run_main('--t', '13', '--L', '5', '--modes', 'A1B0', '--partial')
+        self.assertEqual(rc, 0, out)
+        rc, out = self.run_main('--t', '16', '--L', '8', '--modes', 'A0', '--partial')
+        self.assertEqual(rc, 0, out)              # no A1B0 asked: nothing production to check
+        rc, out = self.run_main('--t', '16', '--L', '8', '--modes', 'A0')
+        self.assertEqual(rc, 1, out)
+        self.assertIn('A1B0 not requested', out)
+
+    def patched(self, fake, *args):
+        from unittest import mock
+        with mock.patch.object(self.mod, 'run_dump', fake):
+            return self.run_main(*args)
+
+    def test_failed_certification_fails(self):
+        real = self.mod.run_dump
+
+        def fake(exe, t, mode, L):
+            p = real(exe, t, mode, L)
+            if (t, mode, L) == (16, 'A1B0', 8):
+                self.assertIn('CERT pass=1000 reps=1000', p.stdout)
+                p.stdout = p.stdout.replace('CERT pass=1000 ', 'CERT pass=0 ')
+            return p
+        rc, out = self.patched(fake, '--t', '16', '--L', '8', '--modes', 'A1B0', '--partial')
+        self.assertEqual(rc, 1, out)
+        self.assertRegex(out, r'0/1000 +FAIL')
+        self.assertIn('SUMMARY: ok=False', out)
+        rc, out = self.patched(fake, '--t', '16', '--L', '7', '--modes', 'A1B0', '--partial')
+        self.assertEqual(rc, 0, out)              # the control: the same check on an untouched dump
+
+    def test_failed_enum_q_fails(self):
+        import subprocess as sp
+        for bad in (sp.CompletedProcess([], 139, '', 'Segmentation fault'),
+                    sp.CompletedProcess([], 0, 'CKDUMP t=16 L=8\nKAP0 0x1p+0\n', '')):   # cut off
+            with self.subTest(rc=bad.returncode):
+                rc, out = self.patched(lambda *a, b=bad: b, '--t', '16', '--L', '8', '--modes', 'A1B0',
+                                       '--partial')
+                self.assertEqual(rc, 1, out)
+                self.assertIn('ERROR: enum_q failed', out)
+                self.assertIn('errors=1', out)
+
+    def test_no_slice_is_a_skip_but_not_coverage(self):
+        import subprocess as sp
+        empty = sp.CompletedProcess([], 0, '', '')
+        self.assertEqual(self.mod.check_dump(17, 'A1B0', 4, empty)['status'], 'SKIP_NO_SLICE')
+        rc, out = self.patched(lambda *a: empty, '--t', '16', '--L', '8', '--modes', 'A1B0', '--partial')
+        self.assertEqual(rc, 1, out)
+        self.assertIn('not checked in A1B0: [(16, 8)]', out)
 
     def test_refuses_bad_cflags(self):
         for bad in ('-O3 -ffast-math', '-O3 @f.rsp', '-O3 -DCPA_TEST_CUT=1', '-O3 -include x.h',
-                    '-O3 -Wp,-DX', '-O3 -mpc64', '-O3 -UCPC_FP_OK'):
+                    '-O3 -Wp,-DX', '-O3 -mpc64', '-O3 -UCPC_FP_OK', '-O3 -frandom-seed=x',
+                    '-O3 -frandom-seed=x\\ @example.rsp', "-O3 '-march=native'"):
             with self.subTest(cflags=bad):
                 with self.assertRaises(SystemExit) as cm:
-                    self.run_main('--t', '13', '--L', '5', '--modes', 'A1B0', '--cflags', bad)
+                    self.run_main('--t', '13', '--L', '5', '--modes', 'A1B0', '--partial', '--cflags', bad)
                 self.assertIn('refusing --cflags', str(cm.exception.code))
 
 

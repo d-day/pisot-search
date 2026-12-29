@@ -13,10 +13,18 @@ the A1B0 cut prunes. So a production flag string may not:
 - name a cube-pair test macro in any form.
 
 ARCH_FLAGS is narrower still: only -march=NAME and -mtune=NAME (arch_refused). CC must be one word
-that names a program (cc_refused).
+that names a program (cc_refused). The Python builders (replay_job.py, certify_consts_a.py) go
+further: compiler_words() splits their --cflags once, checks every word against an allowlist of
+optimisation flags (ALLOWED) as well as FORBIDDEN, and returns the list they must pass to gcc as is.
+
+Words are split on whitespace only, never with shell quoting (shlex): that is how bash splits an
+unquoted $EXTRA_FLAGS and how the builders build their argument list, so the words checked are the
+words gcc gets. (With shlex, '-frandom-seed=x\ @f.rsp' was one harmless word here and two words,
+one of them a response file, for gcc.)
 
   refused('-O3 -march=native')        -> []
   refused('-O3 -ffast-math @x')       -> ['-ffast-math', '@x']
+  compiler_words('-O3 -march=native') -> ['-O3', '-march=native']
 
 cluster/enum_q_flags.sh holds the same lists for the shell build scripts;
 checks/test_enum_q_build_flags.py keeps the two equal and scans the build scripts. The unit tests
@@ -25,7 +33,6 @@ Only the Python standard library is used.
 """
 import fnmatch
 import re
-import shlex
 
 # Shell-style patterns, matched against each word of a flag string.
 FORBIDDEN = (
@@ -66,13 +73,16 @@ FORBIDDEN = (
 )
 ARCH_WORD = re.compile(r'-m(?:arch|tune)=[A-Za-z0-9._-]+')
 CC_WORD = re.compile(r'[A-Za-z0-9_./+][A-Za-z0-9_./+-]*')
+# The only words the Python builders accept in --cflags (each word must also pass FORBIDDEN).
+ALLOWED = re.compile(r'-O[0-3s]|-Og|-g[0-3]?|-pipe|-w|-Wall|-Wextra|-fno-math-errno'
+                     r'|-m(?:arch|tune)=[A-Za-z0-9._-]+')
 
 
 def refused(*flag_strings):
     """The words of the given flag strings that match a FORBIDDEN pattern, in order."""
     bad = []
     for s in flag_strings:
-        for word in shlex.split(s or ''):
+        for word in (s or '').split():
             if any(fnmatch.fnmatchcase(word, p) for p in FORBIDDEN):
                 bad.append(word)
     return bad
@@ -80,10 +90,20 @@ def refused(*flag_strings):
 
 def arch_refused(arch_flags):
     """The words of ARCH_FLAGS that are not -march=NAME or -mtune=NAME."""
-    return [w for w in shlex.split(arch_flags or '') if not ARCH_WORD.fullmatch(w)]
+    return [w for w in (arch_flags or '').split() if not ARCH_WORD.fullmatch(w)]
 
 
 def cc_refused(cc):
     """[cc] unless cc is one word naming a program (no options, no @file)."""
-    words = shlex.split(cc or '')
+    words = (cc or '').split()
     return [] if len(words) == 1 and CC_WORD.fullmatch(words[0]) else [cc]
+
+
+def compiler_words(cflags):
+    """The words of a Python builder's --cflags, split once on whitespace, to pass to gcc exactly
+    as returned. Raises ValueError naming every word that is not in ALLOWED or matches FORBIDDEN."""
+    words = (cflags or '').split()
+    bad = [w for w in words if not ALLOWED.fullmatch(w) or refused(w)]
+    if bad:
+        raise ValueError(' '.join(bad))
+    return words

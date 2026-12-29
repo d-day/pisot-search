@@ -318,11 +318,12 @@ def seed_windows(label, seeds):
 
 
 def build(out, cflags):
-    bad = enum_q_flags.refused(cflags)
-    if bad:          # fast-math flags, preprocessor options, @file or test macros (cluster/enum_q_flags.py)
-        raise SystemExit(f'refusing enum_q build flags: {" ".join(bad)}')
+    try:             # split once, allowlist and FORBIDDEN, then pass exactly these words (cluster/enum_q_flags.py)
+        words = enum_q_flags.compiler_words(cflags)
+    except ValueError as exc:
+        raise SystemExit(f'refusing enum_q build flags: {exc}')
     exe = os.path.join(out, 'enum_q')
-    cmd = ['gcc', *cflags.split(), '-o', exe, os.path.join(PIPE, 'enum_q.c'), '-lm']
+    cmd = ['gcc', *words, '-o', exe, os.path.join(PIPE, 'enum_q.c'), '-lm']
     subprocess.run(cmd, check=True)
     return exe
 

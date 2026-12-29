@@ -148,6 +148,45 @@ class BuildFlags(unittest.TestCase):
         for bad in ('gcc -ffast-math', 'gcc @f', '@f', '-gcc', '', 'ccache gcc'):
             self.assertTrue(enum_q_flags.cc_refused(bad), bad)
 
+    def test_one_tokenisation(self):
+        """The guard splits words as gcc gets them: on whitespace, with no shell quoting. With shlex
+        '-frandom-seed=x\\ @example.rsp' was one harmless word for the check and two for gcc."""
+        hidden = '-O3 -frandom-seed=x\\ @example.rsp'
+        self.assertIn('@example.rsp', hidden.split())               # what the builders hand gcc
+        self.assertIn('@example.rsp', enum_q_flags.refused(hidden))
+        self.assertTrue(enum_q_flags.arch_refused('-march=native\\ @f'))
+        self.assertTrue(enum_q_flags.cc_refused('gcc\\ @f'))
+        self.assertNotIn('shlex', read('cluster/enum_q_flags.py').split('import re', 1)[1].split('\n\n', 1)[0])
+        with self.assertRaises(ValueError) as cm:
+            enum_q_flags.compiler_words(hidden)
+        self.assertIn('@example.rsp', str(cm.exception))
+        self.assertIn('-frandom-seed=x\\', str(cm.exception))      # not on the allowlist either
+
+    def test_compiler_words_allowlist(self):
+        self.assertEqual(enum_q_flags.compiler_words(' -O3  -fno-math-errno -march=native '),
+                         ['-O3', '-fno-math-errno', '-march=native'])
+        for ok in ('-O2', '-Os', '-Og', '-g', '-g2', '-pipe', '-w', '-Wall', '-march=x86-64-v3 -mtune=znver4', ''):
+            self.assertEqual(enum_q_flags.compiler_words(ok), ok.split(), ok)
+        for bad in REJECTED + ('-frandom-seed=x', '-fno-strict-aliasing', "'-O3'", '"-O3"', '-O3\\',
+                               '-march=', '-march=a;b', '-flto', '-fprofile-use=x'):
+            with self.assertRaises(ValueError, msg=bad):
+                enum_q_flags.compiler_words('-O3 ' + bad)
+
+    @unittest.skipUnless(GCC and POSIX, 'needs a C compiler on a POSIX system')
+    def test_hidden_response_file_reaches_gcc_when_split_twice(self):
+        """The reproduction from the review: the word list a builder would have passed adds a
+        cpc_allow row; compiler_words refuses the same string."""
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'example.rsp'), 'w') as fh:
+                fh.write('-DENUM_Q_TEST_BUILD -DCPC_TEST_HOOKS=1 -DCPC_TEST_ALLOW_T=17 '
+                         '-DCPC_TEST_ALLOW_LMIN=8 -DCPC_TEST_ALLOW_LMAX=8\n')
+            hidden = '-O3 -frandom-seed=x\\ @example.rsp'
+            p = subprocess.run([GCC, '-E', *hidden.split(), SRC], cwd=d, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr[-500:])
+            self.assertIn('{17, 8, 8}', p.stdout)
+            with self.assertRaises(ValueError):
+                enum_q_flags.compiler_words(hidden)
+
     def test_scripts_that_build_enum_q_name_no_forbidden_flag(self):
         found = builders()
         for k in KNOWN_BUILDERS:
@@ -169,7 +208,7 @@ class BuildFlags(unittest.TestCase):
         self.assertEqual(set(SCAN_EXCEPTIONS), {'analysis/cube-pair/certify_consts_a.py'})
         text = read('analysis/cube-pair/certify_consts_a.py')
         self.assertIn("'-DENUM_Q_TEST_BUILD', '-DCK_DUMP_A=1'", text)
-        self.assertIn('enum_q_flags.refused(a.cflags)', text)
+        self.assertIn('enum_q_flags.compiler_words(a.cflags)', text)
         self.assertTrue(forbidden_regex(('*CK_DUMP_A*',)).search(text))     # it does need the exception
         rest = tuple(x for x in SCAN if x not in SCAN_EXCEPTIONS['analysis/cube-pair/certify_consts_a.py'])
         self.assertIsNone(forbidden_regex(rest).search(text))
@@ -202,8 +241,14 @@ class BuildFlags(unittest.TestCase):
             t = read(path)
             self.assertIn('build_linux.sh', t, path)
             self.assertFalse(any('enum_q.c' in ln and COMPILER.search(ln) for ln in t.splitlines()), path)
-        self.assertIn('enum_q_flags.refused(cflags)', read('analysis/cube-pair/replay_job.py'))
-        self.assertIn('enum_q_flags.refused(a.cflags)', read('analysis/cube-pair/certify_consts_a.py'))
+        # Since the review of PR 781 the Python builders split --cflags once (compiler_words) and
+        # pass that very list to gcc: no second split (.split() or shlex) of the flag string.
+        for path, call in (('analysis/cube-pair/replay_job.py', 'enum_q_flags.compiler_words(cflags)'),
+                           ('analysis/cube-pair/certify_consts_a.py', 'enum_q_flags.compiler_words(a.cflags)')):
+            text = read(path)
+            self.assertIn(call, text, path)
+            self.assertIn('*words,', text, path)
+            self.assertIsNone(re.search(r'cflags\.split\(|shlex', text), path)
 
     def test_enum_q_source_has_the_guards(self):
         with open(SRC, encoding='utf-8') as fh:

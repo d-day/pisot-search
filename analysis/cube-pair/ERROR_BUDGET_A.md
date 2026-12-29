@@ -41,7 +41,7 @@ These are the bounds and measurements behind the budget.
 | Moments, bound | < `7.15e35` |
 | `__int128` limit | ≈ `1.7e38` |
 
-- **Guard:** `1e-5 + 2t 1e-6`: `26e-6` at `t = 13` up to `32e-6` at `t = 16` (the gate's largest `t`), from the smallest `J` above.
+- **Guard:** `1e-5 + 2t log(1 + 1e-6)` at the smallest `J`: `3.5999987e-5` at `t = 13`, `3.7999986e-5` at `t = 14`, `3.9999985e-5` at `t = 15` and `4.1999984e-5` at `t = 16` (the gate's largest `t`). The padding part alone is about `26e-6` to `32e-6`.
 - **Review 1:** `1e-7 + 16 (55^2 1e-11 + 2 * 110 * 1e-12) + 48/(2^53 - 48) (1e6 + 16 * 3 * 55^2) < 5.94e-7`. It allows `1e-7` for the padded constant, `1e-11` for each weight and `1e-12` for each charged moment, over at most 16 steps with charged values under 55 in size.
 - **Review 2:** a separate estimate for genuine completions with `t <= 20` and `L <= 40`; it found the constants within `5.3e-17` (weights) and `1.7e-16` (`K_M(0)`) of 50-digit values.
 - **Measured:** the gap between the running build's values and `cpc_cert`'s reference values (below). These are far smaller than the reviews' allowances.
@@ -123,8 +123,10 @@ Any `cpc_ovf > 0` or `cpc_cert_fail > 0` in a run is a failure to investigate, n
 The answers stay right, but node counts then differ from a run where the cut stayed on.
 A resumed piece starts a new slice, in which the cut can be on again.
 
-- **Helper:** `q_search.cube_pair_cut_faults(counters)` returns the fault counters above zero; a parity check or proof review should stop when it is not empty.
-- **Diagnostic:** `cpc_ovf_nodes` counts nodes with an overflow found after the cut went off; it is not itself a fault.
+- **Recorded everywhere:** fault counters above zero are kept in every configuration, also the default proof one: in the piece's and the row's `research_counters`, as a `CUBE_PAIR_FAULT` note in the row's `stderr` and as a `CUBE_PAIR_FAULT` log line.
+- **Not thrown away:** the result is correct, so it is kept; re-running it would only search the same cell again.
+- **Never clean:** the answer check of test runs and `cluster/ops/evaluate.py` (`check_test_run.compare_answers`) reports such a row as a problem. `q_search.cube_pair_cut_faults(counters)` returns the fault counters above zero.
+- **Diagnostic:** `cpc_ovf_nodes` counts every node where the checked moments found an overflow, the first one (which switched the cut off) included; it is not itself a fault.
 
 ## Tests
 
@@ -134,6 +136,7 @@ These commands run every check named on this page.
 python3 -m unittest analysis.test_cube_pair_consts_a      # constants at -O2 and node flags, cpc_cert's reference, certify_consts_a
 python3 -m unittest analysis.test_cube_pair_cut_a         # gate, answers, resume, pieces, fail-closed controls
 python3 -m unittest checks.test_enum_q_build_flags        # build guards and script scan
+python3 -m unittest analysis.test_cube_pair_faults       # fault counters kept in proof work, answer check
 ```
 
 - **Fail-closed controls:** `test_cube_pair_cut_a` builds `enum_q` with `-DCPC_TEST_HOOKS=1`. Perturbing a weight, `kappa_0`, a constant, an offset or the mass must fail `cpc_cert` on every slice and leave the cut-off output; a perturbation of `1e-14` must not.

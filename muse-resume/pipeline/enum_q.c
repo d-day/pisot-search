@@ -633,10 +633,10 @@ static int cpc_fpenv_ok(void){
   __asm__ volatile("fnstcw %0" : "=m"(cw0));
   if(fe && *fe){
     unsigned int m=mx0; unsigned short c=cw0;
-    if(!strcmp(fe,"mxcsr_rc")) m|=0x4000u;               // round down
+    if(!strcmp(fe,"mxcsr_rc")) m|=0x4000u;               // RC 10: round up (from the usual RC 00)
     if(!strcmp(fe,"mxcsr_ftz")) m|=0x8000u;
     if(!strcmp(fe,"mxcsr_daz")) m|=0x0040u;
-    if(!strcmp(fe,"x87_rc")) c=(unsigned short)(c|0x0800u);   // round up
+    if(!strcmp(fe,"x87_rc")) c=(unsigned short)(c|0x0800u);   // RC 10: round up (from the usual RC 00)
     if(!strcmp(fe,"x87_pc")) c=(unsigned short)((c&~0x0300u)|0x0200u);   // 53-bit precision
     __asm__ volatile("ldmxcsr %0" : : "m"(m));
     __asm__ volatile("fldcw %0" : : "m"(c));
