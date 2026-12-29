@@ -30,6 +30,11 @@ window replayed with no unconfirmed kill, wrong mask, bad line or full-check dif
 (A1B0 cells) the second evaluator confirmed every kill, mask and score.
 
 It never prunes and changes no answer: the probe only counts. Nothing here is a proof step.
+
+The dashboard's cell feed (AGENTS.md, CELL-VISIBLE; cluster/job_helpers.py, DashboardFeed): each cell
+shows as active while its windows run and as done when its replay ends. A cell is only ever sampled
+here, a few windows of it and never the whole tree, so the feed says `sampled` and the page draws dots,
+never searched coverage. Outside a program job the feed does nothing.
 """
 import argparse
 import concurrent.futures
@@ -45,8 +50,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PIPE = os.path.join(ROOT, 'muse-resume', 'pipeline')
 sys.path.insert(0, PIPE)
+sys.path.insert(0, os.path.join(ROOT, 'cluster'))
 
 import q_search  # noqa: E402
+from job_helpers import DashboardFeed  # noqa: E402
 
 DEFAULT_CELLS = ('A13.1.4', 'A13.1.5', 'A13.1.6', 'A13.1.7', 'A13.1.8',
                  'A13.0.5', 'A13.0.6', 'A13.0.7', 'A13.0.8')
@@ -117,6 +124,20 @@ def load_seeds(path):
 def seed_windows(label, seeds):
     for E in seeds:
         yield f'{label}_s' + '-'.join(str(e) for e in E), [(e, e) for e in E]
+
+
+def window_bad(r, no_second):
+    """True when a window with trace lines did not replay clean (a missing replay counts as bad)."""
+    rep = r.get('replay')
+    st = rep and rep.get('stats')
+    if not st or rep['rc'] != 0 or any(st.get(k) for k in FAIL_KEYS):
+        return True
+    if r['mode'] == 'A1B0' and not no_second:
+        sec = r.get('second')
+        sst = sec and sec.get('stats')
+        if not sst or sec['rc'] != 0 or not sst.get('ok') or any(sst.get(k) for k in SECOND_FAIL):
+            return True
+    return False
 
 
 def build(out, cflags):
@@ -236,6 +257,10 @@ def main(argv=None):
     ap.add_argument('--cflags', default=CFLAGS)
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out)
+    parsed = [parse_cell(label) for label in a.cells]             # a bad label stops the run before the build
+    feed = DashboardFeed(out_dir=out, total_steps=len(a.cells), sampled=True,
+                         cells=[('A', t, delta, L) for t, delta, L, _ in parsed])
+    feed.update(result='building')
     os.makedirs(os.path.join(out, 'traces'), exist_ok=True)
     done = {}
     rec_path = os.path.join(out, 'windows.jsonl')
@@ -272,8 +297,10 @@ def main(argv=None):
                 rec['second'] = dict(rc=rc, stats=st, err=errtail)
         return rec
 
-    for label in a.cells:
-        t, delta, L, mode = parse_cell(label)
+    for label, (t, delta, L, mode) in zip(a.cells, parsed):
+        cell, cell_t0 = ('A', t, delta, L), time.time()
+        feed.start_cell(cell)
+        feed.update(now=label)
         ceil = q_search.ceiling('A', t, delta, L)
         have = sum(r['lines'] for r in done.values() if r['cell'] == label)
         tried, stopped[label] = 0, 'windows'
@@ -311,6 +338,8 @@ def main(argv=None):
                     f.write(json.dumps(rec) + '\n')
             print(f'{label}: {tried} windows tried, {have}/{a.lines} lines, '
                   f'{int(time.time() - t_start)} s', flush=True)
+            feed.start_cell(cell)                                 # rewrites the checkpoint: a long cell is not idle
+            feed.update(now=label, now_sec=time.time() - cell_t0)
         # a restart can leave a window with lines but no replay (it was killed in between)
         for r in [r for r in done.values() if r['cell'] == label and r['lines'] > 0 and 'replay' not in r]:
             rc, st, errtail = replay(os.path.join(out, 'traces', r['name'] + '.trace'))
@@ -320,6 +349,11 @@ def main(argv=None):
                   and 'second' not in r and second_wanted(r['mode'])]:
             rc, st, errtail = second_eval(os.path.join(out, 'traces', r['name'] + '.trace'))
             r['second'] = dict(rc=rc, stats=st, err=errtail)
+        cell_ok = not any(window_bad(r, a.no_second_eval) for r in done.values()
+                          if r['cell'] == label and r['lines'] > 0)
+        feed.finish_cell(cell, ok=cell_ok, extra={'lines': have, 'stopped_by': stopped[label]})
+        feed.record_step(time.time() - cell_t0, ok=cell_ok)
+        feed.update(now='')
     pool.shutdown()
     total, per_cell, bad = {}, {}, []
     second_total, second_cell = {}, {}
@@ -328,7 +362,7 @@ def main(argv=None):
             continue
         rep = r.get('replay')
         st = rep and rep.get('stats')
-        if not st or rep['rc'] != 0 or any(st.get(k) for k in FAIL_KEYS):
+        if window_bad(r, a.no_second_eval):
             bad.append(r['name'])
         if st:
             merge(total, st)
@@ -336,9 +370,6 @@ def main(argv=None):
         if r['mode'] == 'A1B0' and not a.no_second_eval:
             sec = r.get('second')
             sst = sec and sec.get('stats')
-            if not sst or sec['rc'] != 0 or not sst.get('ok') or any(sst.get(k) for k in SECOND_FAIL):
-                if r['name'] not in bad:
-                    bad.append(r['name'])
             if sst:
                 merge_second(second_total, sst)
                 merge_second(second_cell.setdefault(r['cell'], {}), sst)
@@ -366,6 +397,7 @@ def main(argv=None):
     with open(os.path.join(out, 'report.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     print('\n'.join(lines), flush=True)
+    feed.update(now='', result='passed' if summary['ok'] else 'FAILED')
     return 0 if summary['ok'] else 1
 
 

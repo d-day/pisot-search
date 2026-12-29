@@ -185,6 +185,74 @@ class ReplayJob(unittest.TestCase):
         self.assertEqual(summary['failed_windows'], [name])
 
 
+class CellFeed(unittest.TestCase):
+    """The job shows its cells on the dashboard (AGENTS.md, CELL-VISIBLE): active while a cell's windows run,
+    done when its replay ends, and drawn as sampled because only windows of a cell are ever replayed.
+    The enum_q run and the replays are faked here, so this needs no gcc."""
+
+    def run_job(self, replay_rc=0, cells=('A13.1.5', 'A13.0.5')):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.run_dir = os.path.join(tmp.name, 'job')
+        out = os.path.join(self.run_dir, 'out')
+        os.makedirs(out)
+        with open(os.path.join(self.run_dir, 'program.json'), 'w') as f:      # what makes it a program job
+            json.dump({}, f)
+        self.active = []
+
+        def window(exe, out_, name, mode, t, L, ceil, ranges, cap, max_sec, min_depth=0):
+            self.active.append(sorted(os.listdir(os.path.join(self.run_dir, 'ckpt'))))
+            return 5, 0, 0.1
+        with mock.patch.object(replay_job, 'build', return_value='unused'), \
+                mock.patch.object(replay_job, 'run_window', side_effect=window), \
+                mock.patch.object(replay_job, 'replay', return_value=(replay_rc, {'lines': 5}, '')):
+            return replay_job.main([out, '1', '--cells', *cells, '--lines', '5', '--no-second-eval'])
+
+    def read(self, name):
+        with open(os.path.join(self.run_dir, name)) as f:
+            return [json.loads(ln) for ln in f] if name.endswith('.jsonl') else json.load(f)
+
+    def test_each_cell_is_active_while_it_runs_and_done_after(self):
+        self.assertEqual(self.run_job(), 0)
+        self.assertEqual(self.active, [['split_A_13_1_5.json'], ['split_A_13_0_5.json']])
+        self.assertEqual(os.listdir(os.path.join(self.run_dir, 'ckpt')), [])
+        rows = self.read('results.jsonl')
+        self.assertEqual([(r['case'], r['t'], r['delta'], r['L']) for r in rows], [('A', 13, 1, 5), ('A', 13, 0, 5)])
+        self.assertEqual([r['lines'] for r in rows], [5, 5])
+        stages = self.read('stages.json')
+        self.assertEqual((stages['result'], stages['done'], stages['total'], stages['cells_done'], stages['failed']),
+                         ('passed', 2, 2, 2, 0))
+
+    def test_the_cells_are_drawn_as_sampled_never_as_searched(self):
+        self.run_job()
+        self.assertIs(self.read('run.json')['sampled'], True)
+        self.assertIs(self.read('stages.json')['sampled'], True)
+        self.assertTrue(all(r['sampled'] is True for r in self.read('results.jsonl')))
+        self.assertEqual(self.read('run.json')['cells'], [['A', 13, 1, 5], ['A', 13, 0, 5]])
+
+    def test_a_cell_that_fails_its_replay_is_not_shown_as_done(self):
+        self.assertEqual(self.run_job(replay_rc=1, cells=('A13.1.5',)), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.run_dir, 'results.jsonl')))
+        stages = self.read('stages.json')
+        self.assertEqual((stages['result'], stages['failed'], stages['cells_done'], stages['failed_cells']),
+                         ('FAILED', 1, 0, ['A|13|1|5']))
+
+    def test_outside_a_program_job_it_writes_no_feed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'job', 'out')
+            with mock.patch.object(replay_job, 'build', return_value='unused'), \
+                    mock.patch.object(replay_job, 'run_window', return_value=(5, 0, 0.1)), \
+                    mock.patch.object(replay_job, 'replay', return_value=(0, {'lines': 5}, '')):
+                self.assertEqual(replay_job.main([out, '1', '--cells', 'A13.1.5', '--lines', '5',
+                                                  '--no-second-eval']), 0)
+            self.assertEqual(sorted(os.listdir(os.path.join(tmp, 'job'))), ['out'])
+
+    def test_a_bad_cell_label_stops_before_anything_is_built(self):
+        with mock.patch.object(replay_job, 'build', side_effect=AssertionError('built')):
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+                replay_job.main([os.path.join(tmp, 'out'), '1', '--cells', 'A13.1.5', 'B13.1.4'])
+
+
 @unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
 class MinDepth(unittest.TestCase):
     """--min-depth keeps and replays only trace lines for prefixes of that depth or deeper."""
