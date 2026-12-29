@@ -135,7 +135,10 @@ GitHub Free allows 20 jobs at once, and one full run is 19 jobs.
 - **Why:** a push to `main` runs every tier, so it competes with open pull requests for runners.
 - **Cap:** on pushes, `max-parallel` limits `analysis` to 2 jobs and `fleet`, `cluster` and `rust` to 1 each.
 - **Not capped:** pull requests, the nightly run and manual runs; every test still runs.
-- **Hung fetch:** `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME` make a `git fetch` with no data for 30 s fail, so `actions/checkout` retries it.
+- **Hung fetch:** `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME` only act on a transfer that has started and then slows down.\\
+  They did not stop three `actions/checkout` hangs in `#693`, `#707` and `#708`: the log stopped after "Setting up auth" and the job waited until its timeout.
+- **Checkout retry:** every checkout in `.github/workflows/tests.yml` runs with `timeout-minutes: 1` (2 for the full-history `changes` and `checks` jobs) and `continue-on-error: true`.\\
+  If it did not succeed, `rm -rf .git` and a second checkout (2 minutes) run. A normal checkout takes a few seconds.
 - **Why that:** one hung fetch once held a job for 11 minutes.
 
 ## Full runs
