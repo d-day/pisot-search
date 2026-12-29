@@ -792,7 +792,8 @@ def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FL
 def grace_label(r, now=None):
     """`GRACE m:ss` for a running node with no job that waits to power itself off (its report carries
     grace_until, cluster/grace_state.py), `GRACE paused` while a stay_up file holds it, else None.
-    A feed is up to a minute old and a grace period is 45 s: a deadline already passed reads `GRACE over?`"""
+    The orchestrator reads node reports once a round (`ORCH_CHECK_SEC`, default 120 s), so this feed is up to
+    two minutes old and a 45 s grace period is often missed or shown over: a deadline already passed reads `GRACE over?`"""
     if r.get('state') != 'running' or r.get('job'):
         return None
     if r.get('grace_stay') is True:

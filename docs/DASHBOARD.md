@@ -380,4 +380,6 @@ The explorer has no header tab; the heat-map box links to it.
 * **Spend label:** `python3 analysis/test_dashboard_spent.py`.
 * **Disk figure:** `python3 analysis/test_dashboard_orchdisk.py`; the watcher side is in `analysis/test_watch_speed.py`.
 * **Powering off:** `python3 analysis/test_dashboard_poweringoff.py`. A node's last upload before it powers itself off carries `powering_off`; the Nodes list then reads `powering off` instead of the cloud's slower `running`.
-* **Grace:** `python3 analysis/test_dashboard_poweringoff.py` also covers it. A node waiting out its grace period carries `grace_until` (epoch seconds) in its feed, or `grace_stay` while a `stay_up` file pauses it. The Nodes list then reads `grace 0:32` and counts down by itself each second; a passed deadline, a silent feed or `powering off` hides it.
+* **Grace:** `python3 analysis/test_dashboard_poweringoff.py` also covers it. A node waiting out its grace period carries `grace_until` (epoch seconds) in its feed, or `grace_stay` while a `stay_up` file pauses it. The Nodes list then reads `grace 0:32` and counts down by itself each second; a passed deadline, a silent feed or `powering off` hides it.\
+  `job.py status` reads the orchestrator's feed, which sees node reports once a round (`ORCH_CHECK_SEC`, default `120 s`), so it misses many `45 s` grace periods or shows `GRACE over?`.\
+  The dashboard reads the node's own pulse and is the live countdown.
