@@ -49,6 +49,10 @@ try:
     import grace_state      # the grace period's countdown file, written by cluster/node/wind_down.py
 except ImportError:         # this file is also run away from a full checkout: then no node shows `grace`
     grace_state = None
+try:
+    import live_settings    # settings changed from the bucket (docs/LIVE_SETTINGS.md)
+except ImportError:
+    live_settings = None
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 ARCHIVE_DIR = os.path.join(BASE, 'ledger')   # one gzip file per big cell, cluster/ledger_archive.py
@@ -2477,6 +2481,8 @@ def main():
         # full upload's own interval and measured period here; the pulse
         # carries the 1s ones.
         full_interval = args.full_interval if sinks else args.interval
+        if sinks and live_settings:     # PISOT_STATUS_FULL_SEC from the bucket, when one applies (10 to 60)
+            full_interval = float(live_settings.effective('PISOT_STATUS_FULL_SEC', full_interval))
         payload['feed_id'] = feed_id
         if st['test_run']:
             payload['test_run'] = st['test_run']

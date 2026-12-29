@@ -56,6 +56,7 @@ MENTIONED_ONLY = frozenset((
     'README.md',                      # cluster/node/test_update.py writes its own README.md in a temporary repository
     'docs/BILLED_COST.md',            # cluster/test_cost.py expects its name in an error message
     'docs/DASHBOARD_SPEED_PLAN.md',   # docstring in analysis/test_watch_speed.py
+    'docs/LIVE_SETTINGS.md',          # docstring in cluster/test_live_settings.py
     'docs/SHARED_WORK_LIST.md',       # docstring in cluster/test_work_list.py
     'docs/SNAPSHOT_INSPECT.md',       # docstring in cluster/node/test_snapshot_mount.py
     'docs/WORK_LIST_JOBS.md',         # docstring in cluster/node/test_jobs.py

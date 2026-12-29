@@ -60,6 +60,12 @@ notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
 # What this machine is doing now, for the cost ledger (cluster/cost.py watch reads it). Does
 # nothing unless the ledger is on (PISOT_COST_LEDGER).
 act() { [ -n "${PISOT_COST_LEDGER:-}" ] || return 0; printf '%s\n' "$1" > "$DATA/activity.tmp" 2>/dev/null && mv -f "$DATA/activity.tmp" "$DATA/activity"; return 0; }
+# A setting changed from the bucket (cluster/live_settings.py, docs/LIVE_SETTINGS.md): the live value if one applies
+# on this node, else the default given. Nothing is printed when the helper is missing or fails.
+live_get() {  # NAME DEFAULT
+  local v=""; v="$(PISOT_DATA="$DATA" python3 "$SRC/cluster/live_settings.py" get "$1" 2>/dev/null)" || v=""
+  printf '%s' "${v:-$2}"
+}
 GRACE="${PISOT_IDLE_GRACE_SEC:-45}"     # seconds
 case "$GRACE" in ''|*[!0-9]*) GRACE=45 ;; esac
 # The old setting was in minutes. A node.env still carries it (the example file used to), so it is ignored on purpose.
@@ -687,6 +693,9 @@ grace_fallback_wait() {
 # off, if a stop request arrives during the grace period.
 power_off_after_grace() {  # headline detail [priority] [tags]
   act "grace:$(printf %s "$1" | tr 'A-Z ' 'a-z-')"
+  # The grace period can be changed from the bucket (30 to 480 s, so the guard's idle backstop below still waits it out).
+  GRACE="$(live_get PISOT_IDLE_GRACE_SEC "$GRACE")"
+  case "$GRACE" in ''|*[!0-9]*) GRACE=45 ;; esac
   if [ "$GRACE" -gt 0 ]; then
     python3 -u "$SRC/cluster/node/wind_down.py" --headline "$1" --detail "$2" --grace-sec "$GRACE" \
       --priority "${3:-default}" --tags "${4:-hourglass}" \
