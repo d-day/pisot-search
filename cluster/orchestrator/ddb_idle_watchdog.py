@@ -5,6 +5,11 @@ a developer laptop. When pisot-pieces sits above BASE_UNITS (25) with zero
 significant CloudWatch traffic for IDLE_MINUTES (20 min), lowers it straight
 back to BASE_UNITS in a single update_table call (respecting AWS's 4 decreases
 per UTC day + 1-hour post-4 cooldown).
+
+With PISOT_DDB_TABLES ("name:region,name:region") it looks after each table in turn, so a pool of
+two tables (docs/PIECE_QUEUE.md, "The table pool") is lowered the same way.  The first table keeps the
+status key STATUS_S3_KEY; every other table writes status_ddb_<name>.json.  Left out, it looks after
+the one table PISOT_DDB_TABLE, as before.
 """
 import datetime
 import json
@@ -19,6 +24,7 @@ STATUS_BUCKET = os.environ.get('STATUS_S3_BUCKET', '').strip()
 STATUS_KEY = os.environ.get('STATUS_S3_KEY', 'status_ddb.json').strip() or 'status_ddb.json'
 STATUS_REGION = os.environ.get('STATUS_S3_REGION', 'us-east-2').strip() or 'us-east-2'
 HARD_MAX_UNITS = int(os.environ.get('HARD_MAX_UNITS', '500'))
+TABLES = os.environ.get('PISOT_DDB_TABLES', '').strip()
 
 
 def _max_consumed(cw, table_name, metric_name, start, end):
@@ -144,6 +150,20 @@ def check_and_lower(*, ddb, cw, s3=None, status_bucket=STATUS_BUCKET, status_key
     }, final_rcu=base_units, final_wcu=base_units)
 
 
+def parse_tables(text, default_table=TABLE_NAME, default_region=REGION, default_key=STATUS_KEY):
+    """[(table, region, status key)] to look after.  Empty text: the one default table."""
+    if not text.strip():
+        return [(default_table, default_region, default_key)]
+    out = []
+    for i, part in enumerate(p for p in text.split(',') if p.strip()):
+        name, _, region = part.strip().partition(':')
+        if not name or not region:
+            raise ValueError(f'PISOT_DDB_TABLES: {part!r} is not name:region')
+        base = default_key[:-5] if default_key.endswith('.json') else default_key
+        out.append((name, region, default_key if i == 0 else f'{base}_{name}.json'))
+    return out
+
+
 def handler(event, _context):
     import boto3  # type: ignore
     event = event or {}
@@ -151,11 +171,22 @@ def handler(event, _context):
     if isinstance(idle_min, bool) or not isinstance(idle_min, int) or idle_min < 0:
         idle_min = IDLE_MINUTES
     s3 = boto3.client('s3', region_name=STATUS_REGION) if STATUS_BUCKET else None
-    out = check_and_lower(
-        ddb=boto3.client('dynamodb', region_name=REGION),
-        cw=boto3.client('cloudwatch', region_name=REGION),
-        s3=s3,
-        idle_minutes=idle_min,
-    )
-    print(json.dumps(out, sort_keys=True))
-    return out
+    tables = parse_tables(TABLES)
+    results, errors = {}, []
+    for name, region, key in tables:
+        try:
+            results[name] = check_and_lower(
+                ddb=boto3.client('dynamodb', region_name=region),
+                cw=boto3.client('cloudwatch', region_name=region),
+                s3=s3,
+                status_key=key,
+                table_name=name,
+                idle_minutes=idle_min,
+            )
+        except Exception as exc:          # one table's failure must not leave the other raised
+            errors.append((name, exc))
+            results[name] = {'action': 'error', 'reason': str(exc)[:200]}
+        print(json.dumps({'table': name, **results[name]}, sort_keys=True))
+    if errors:
+        raise errors[0][1]
+    return results[tables[0][0]] if not TABLES.strip() else {'tables': results}

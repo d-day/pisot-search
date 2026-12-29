@@ -35,6 +35,17 @@ def validate_target(target, current):
     return target
 
 
+def serves(tables_text):
+    """{table: region} of the pool tables this updater serves, from PISOT_DDB_TABLES ("name:region,...")."""
+    out = {}
+    for part in (tables_text or '').split(','):
+        if part.strip():
+            name, _, region = part.strip().partition(':')
+            if name and region:
+                out[name] = region
+    return out
+
+
 def verify_bearer(auth_header, secret):
     """Timing-safe Bearer token verification. Empty secret means disabled."""
     if not secret:
@@ -47,8 +58,11 @@ def verify_bearer(auth_header, secret):
 
 
 def escalate_table(target, current, *, auth_header=None, secret=None,
-                   table_name=None, client=None):
+                   table_name=None, client=None, table=None, tables=None):
     """Validate auth & bounds, then call DynamoDB update_table symmetrically.
+
+    `table` (from the request) names one of the pool tables in PISOT_DDB_TABLES; left out, the
+    default table PISOT_DDB_TABLE is raised, as before.  Any other name is refused.
 
     Returns a JSON-serializable dict describing the updated capacity.
     """
@@ -61,13 +75,21 @@ def escalate_table(target, current, *, auth_header=None, secret=None,
         table_name = os.environ.get('PISOT_DDB_TABLE', '')
     if not table_name:
         raise EscalationError('dynamodb table not configured', status=501)
+    table_region = None
+    if table:
+        if not isinstance(table, str):
+            raise EscalationError('table must be a table name', status=400)
+        pool = serves(tables if tables is not None else os.environ.get('PISOT_DDB_TABLES', ''))
+        if table != table_name and table not in pool:
+            raise EscalationError(f'table {table} is not served here', status=400)
+        table_name, table_region = table, pool.get(table)
 
     if client is None:
         try:
             import boto3  # type: ignore
         except ImportError as exc:
             raise EscalationError('boto3 not installed', status=501) from exc
-        region = os.environ.get('AWS_REGION') or os.environ.get('AWS_DEFAULT_REGION')
+        region = table_region or os.environ.get('AWS_REGION') or os.environ.get('AWS_DEFAULT_REGION')
         client = boto3.client('dynamodb', region_name=region) if region else boto3.client('dynamodb')
 
     if hasattr(client, 'describe_table'):

@@ -63,7 +63,19 @@ It applies only to a job with a `table` (`job.py start --table auto`, [JOBS.md](
 - **Same inputs, same answer:** the node reads both tables (`describe_table`) and the hold file `tables/pool.json` beside the job list, calls `choose_table`, and records the answer with a conditional write.\
   For `auto` it then writes the table name into the job, so every later node of the job uses the same table.
 - **Waiting:** a job that must wait stays `on`; the node says why in its report (`table_wait`) and looks again after 20 s.
-- **Not built yet:** a higher-priority job does not take a table from a lower-priority test, the watchdog and the relay still serve one table, and the worker does not compare tables between nodes (they get the table from the job).
+- **Not built yet:** a higher-priority job does not take a table from a lower-priority test, the dashboard adds the figures of all tables together, and the worker does not compare tables between nodes (they get the table from the job).
+- **Lowering and raising, in code:** the watchdog looks after every table in `PISOT_DDB_TABLES` (`name:region,...`); the escalate Lambda raises a table named in the request if it is in its own `PISOT_DDB_TABLES`; a node on a table other than `pisot-pieces` adds `table` to its `ddb` figures, and the relay then makes one raise decision per table.
+  Nothing changes while nobody sets `PISOT_DDB_TABLES` and no job uses another table.
+
+### Switching the pool on
+
+These steps are outside the repository and each needs Drew's go (`CLOUD-DEPLOY`).
+
+1. **Watchdog:** `PISOT_POOL_TABLES=pisot-pieces:us-east-1,pisot-pieces-2:us-east-2 cluster/orchestrator/deploy_ddb_watchdog.sh` (adds the second table to its role and settings).
+2. **Escalate Lambda:** deploy the code (`deploy_ddb_escalate.sh`), set `PISOT_DDB_TABLES` to the same list, and let its role `DescribeTable` and `UpdateTable` the second table.
+3. **Relay:** `wrangler deploy` in `cluster/relay/`; its tests are `cd cluster/relay && node --test` (CI does not run them).
+4. **Nodes:** update them to this code, then check each can `DescribeTable` both tables.
+5. **First job:** a small test with `--table auto`, proposed first (`docs/TEST_RUNS.md`).
 - **Node access:** a node needs `dynamodb:DescribeTable` on both tables. If it cannot read them, an `auto` job waits and says so; a job named for a table does not need it.
 
 ## What the dashboard shows

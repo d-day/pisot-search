@@ -1216,13 +1216,17 @@ def _pieces_ddb(doc=None):
         sdk_retried = max(0, int(raw.get('sdk_retried', 0) or 0))
     except (ValueError, TypeError):
         sdk_retried = 0
-    return {
+    out = {
         'actual': actual,
         'max': cap_max,
         'wanted_s': wanted_s,
         'paced_s': paced_s,
         'sdk_retried': sdk_retried,
     }
+    table = raw.get('table')
+    if isinstance(table, str) and re.fullmatch(r'[A-Za-z0-9._-]{3,255}', table):
+        out['table'] = table       # only for a table other than the default one (cluster/piece_queue_dynamo.py)
+    return out
 
 
 def _test_stages():
