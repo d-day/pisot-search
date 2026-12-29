@@ -676,9 +676,27 @@ def passed(folder):
     return None
 
 
+def missing_nodes(store, job, folders):
+    """The nodes that ran the job but have no run folder in the copy. A node uploads its run folder a few
+    seconds after the job is marked done, so a copy made at once can miss it. [] for a program job (one folder,
+    not one per node) and when the list of nodes cannot be read: not knowing is not a warning."""
+    if job['program']:
+        return []
+    finder = getattr(store, 'job_nodes', None)          # a stand-in store in a test may not have it
+    if finder is None:
+        return []
+    try:
+        ran = finder(job['id'])
+    except J.S3Transient:
+        return []
+    have = {os.path.basename(d) for d in folders}
+    return [n for n in ran if n not in have]
+
+
 def show_results(store, job):
     """Copy the results and print the reports. Returns False if a check did not pass, or if
-    the job is a check and its verdict is not here: no answer is never a pass."""
+    the job is a check and its verdict is not here: no answer is never a pass. Also False when a node
+    that ran the job has no folder in the copy yet (it may still be uploading: copy again)."""
     folders = collect(store, job)
     check = J.work_of(job) in ('certs', 'recheck')
     if not folders:
@@ -691,6 +709,10 @@ def show_results(store, job):
         except OSError:
             pass
     print(f'{job["id"]}: results copied to {", ".join(folders)}')
+    missing = missing_nodes(store, job, folders)
+    for n in missing:
+        print(f'{job["id"]}: {n} ran this job but nothing from it is here yet; it may still be uploading, '
+              f'so run "results {job["id"]}" again in 30 s')
     if J.work_of(job) == 'search':
         print('Check them: python3 analysis/check_test_run.py ' + ' '.join(f'--run-dir {d}' for d in folders))
     verdicts = {d: passed(d) for d in folders}
@@ -699,7 +721,7 @@ def show_results(store, job):
             print(f'{job["id"]}: the check DID NOT PASS or did not finish; see {os.path.join(d, "report.md")}')
         elif v is None and check:
             print(f'{job["id"]}: there is NO VERDICT in {d}: the check was stopped, or its files are not all here')
-    return all(v is True or (v is None and not check) for v in verdicts.values())
+    return not missing and all(v is True or (v is None and not check) for v in verdicts.values())
 
 
 def who_gave_up(store, job, nodes, now):

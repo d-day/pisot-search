@@ -109,6 +109,8 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
   It ends when the job is done, stopped or given up by every node that could take it.
 * **Its exit status** is 0 only if the job finished and no check failed.\
   A recheck or certificate check gives 0 only with a verdict that says it passed: a missing verdict gives 1.
+* **A node that ran the job but has no folder yet:** a node uploads its run folder a few seconds after the job is marked done, so a copy made at once can miss it.\
+  `results` and `wait` then print `<node> ran this job but nothing from it is here yet` for each such node and give 1; run `results` again after about 30 s.
 * **Where results go:** each node copies its run folder to `<bucket>/queue/test-runs/<id>/results/<node>/`.\
   The commands copy that to `~/pisot-test-runs/<id>/<node>/` (or `$TEST_RUNS_DIR`) and print `report.md`.
 * **What is copied:** everything but code, builds, checkpoints and packages.
