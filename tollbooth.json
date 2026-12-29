@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T08:41:05Z",
+ "generated_at": "2026-12-29T08:47:46Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,54 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "failure",
-   "created": "2026-12-29T07:25:16Z",
-   "event": "push",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 52472607734,
-   "jobs": 20,
-   "longest_job": 98.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 728,
-   "slowest_checkout": 6.0,
-   "start_spread": 202.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     77.8,
-     60.0
-    ],
-    [
-     "analysis/test_walk_selection.py",
-     72.9,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     62.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 93.8,
-    "changes": 3.0,
-    "checks": 19.6,
-    "cluster": 32.1,
-    "enum": 1.8,
-    "fleet": 19.6,
-    "gap": 6.0,
-    "rust": 26.0,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 213.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "chore/tollbooth-pr-number",
    "conclusion": "success",
@@ -1100,6 +1052,41 @@
     "wait": 7.0
    },
    "wall": 31.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/replay-job-second-eval",
+   "conclusion": "failure",
+   "created": "2026-12-29T08:45:13Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52484416758,
+   "jobs": 16,
+   "longest_job": 91.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 740,
+   "slowest_checkout": 7.0,
+   "start_spread": 121.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     83.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 66.5,
+    "changes": 5.0,
+    "checks": 11.0,
+    "cluster": 25.5,
+    "gap": 13.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 131.0,
    "warn_sec": 150.0
   }
  ],
