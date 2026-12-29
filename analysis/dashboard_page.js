@@ -195,7 +195,7 @@ for (const step of steps) {
     short: (step.short || []).map(page.fmtShort),
     leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
     legTags: [...el('sparkLeg').innerHTML.matchAll(/class="svc-tag [^"]*">([^<]*)</g)].map(m => m[1]),
-    spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
+    spark: el('spark').innerHTML, sparkQuiet: el('sparkCard').classList.contains('spark-quiet'), bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
       .map(i => el(i).textContent + el(i).innerHTML),
     tip: el('heatTooltip').style.opacity ? el('heatTooltip').innerHTML : '',
     tipBox: [el('heatTooltip').style.left, el('heatTooltip').style.maxWidth],

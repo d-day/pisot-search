@@ -63,8 +63,23 @@ def test_many_busy_lines_lose_end_names():
     print('[ok] chart: more than five busy lines are not named at the end')
 
 
+def test_quiet_hides_the_cpu_chart():
+    # No node has CPU activity: the CPU chart is hidden (the page keeps buttons and legend); any busy node brings it back.
+    quiet = tr.render({'now': NOW, 'gcp': _feed(0.0, active_nodes=0), 'aws': {'AWS-E2': _feed(0.5)}})
+    if quiet is None:
+        return
+    assert quiet[0]['sparkQuiet'] is True, 'all idle: the CPU chart is hidden'
+    assert quiet[0]['spark'] == '', 'and nothing is drawn in it'
+    busy = tr.render({'now': NOW, 'gcp': _feed(0.0, active_nodes=0), 'aws': {'AWS-E2': _feed(49.0)}})
+    assert busy[0]['sparkQuiet'] is False and '<polyline' in busy[0]['spark'], 'one busy node: the chart is back'
+    nps = tr.render({'now': NOW, 'gcp': _feed(0.0, active_nodes=0), 'aws': {'AWS-E2': _feed(0.5)}, 'spark': 'nps'})
+    assert nps[0]['sparkQuiet'] is False, 'only the CPU chart hides; Throughput is always drawn'
+    print('[ok] chart: hidden when no node has CPU activity, back when one does, Throughput never hidden')
+
+
 if __name__ == '__main__':
     test_markup_is_not_stretched()
     test_axes_idle_and_names()
     test_many_busy_lines_lose_end_names()
+    test_quiet_hides_the_cpu_chart()
     print('all node activity chart checks passed')
