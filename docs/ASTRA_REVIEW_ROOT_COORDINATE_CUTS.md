@@ -4,7 +4,8 @@
 *Refreshed 2026-12-28 on `main` at `288150b`.*\
 *Principal investigator: Drew (`d-day`). Author of the claim under review: Fable (with Claude agents).*\
 *Updated 2026-12-28: the claims check was run again as `claims-t14-8`, after the checker changed ([PR #625](https://github.com/d-day/pisot-search/pull/625)). The earlier run, `claims-t14-7`, is kept below as history.*\
-*Also updated 2026-12-28: "Where this review sits" is new, and the status of the other reviews under "Background" is current.*
+*Also updated 2026-12-28: "Where this review sits" is new, and the status of the other reviews under "Background" is current.*\
+*Drew asked on 2026-12-28 for an independent re-implementation: see "The re-implementation we ask for" and "The cluster is there to use".*
 
 ## What we are asking
 
@@ -22,6 +23,43 @@ Work from the statements and the code.
 These exclusions do not feed the production caps ([PR #184](https://github.com/d-day/pisot-search/pull/184) is additive).\
 A gap you find changes no live search today.\
 It would stop anyone from using these exclusions later.
+
+## The re-implementation we ask for
+
+The most useful review is a second implementation, written without reading the first.\
+If two programs written independently agree on every certificate, one program's bug is unlikely to be in the other.\
+Nobody has done this yet.
+
+Please work in this order:
+
+1. **Derive first.**
+   From the statements in `DERIVATION2.md` §1 to §10, derive the inequality yourself before you read the proofs.\
+   Note each place where you disagree or cannot follow.
+2. **Write your own checker.**
+   It takes one certificate and decides, in exact arithmetic, whether it is valid.\
+   Do not copy or import `certify2.py`, `rust/certcheck`, `rust/certcheck-fast` or anything under `gen/`, including `Pat.constraint`.\
+   Take only the file format of a certificate from them.
+3. **Write your own coverage step (§8 to §10).**
+   Decide yourself which patterns exist for each `(A_1, class)`, and when a set of certificates covers them.\
+   This includes the 5,554 `t = 15` pairs that count as covered by empty patterns.
+4. **Compare.**
+   Run your checker on real certificates and compare its answers with the claims check.\
+   Every difference is a finding until it is explained.
+5. **Try to break both.**
+   Change accepted certificates (a coefficient, a class, a dropped pattern) and see which program still accepts them.\
+   Report each case where one program accepts and the other does not.
+
+Where to start small:
+
+- **A sample in the repository:** [certs/sample_t14_L8.tgz](../analysis/root_coordinate_cuts/certs/sample_t14_L8.tgz), the cell `t = 14`, `L = 8`: 148 certificate files and 32 claims, 2.7 MB packed.
+- **The watch item:** `t = 14`, `A0`, `L = 7`, `A_1 = 46` (item 6 below).
+- **The full set:** about 5.8 GB of JSON lines in S3; the README says where ([analysis/root_coordinate_cuts/README.md](../analysis/root_coordinate_cuts/README.md)).
+
+What to send back:
+
+- **Your program,** on a branch, with its tests.
+- **The differences** between your answers and the claims check, with the certificates they concern.
+- **The run record:** which jobs ran, on which cells, and how long they took.
 
 ## Where this review sits
 
@@ -288,9 +326,27 @@ Results stay in the cloud, and small reports can be copied.
   The claims checks were program jobs, described under "Program jobs" there.
   The short entry page for a new researcher is [docs/RESEARCH_QUICKSTART.md](RESEARCH_QUICKSTART.md), and the proposal rule is in [docs/TEST_RUNS.md](TEST_RUNS.md).
 
-The cheapest independent check is a `certify2.py` run over a sample of the claims.\
+### The cluster is there to use
+
+Drew has a cluster of cloud nodes, and he wants you to use it, for development as well as for the final run.\
+Anything that takes more than a few minutes on one machine belongs on the cluster, not on the laptop.
+
+- **Many nodes at once:** a work-list job (`job.py start ... --items`) splits a sweep into items, and every active node takes items from the list.
+  See [docs/WORK_LIST_JOBS.md](WORK_LIST_JOBS.md) and section 3 of [docs/RESEARCH_QUICKSTART.md](RESEARCH_QUICKSTART.md).
+- **One node:** a program job (`--program`), which is what the claims checks used.
+- **Splitting the work:** by `CASE`, `L` and mask.\
+  The Rust checker took 36 minutes on one node for all 1,296 claims.\
+  A new program in Python will be slower, so split it.
+- **Start small, then scale:** one cell on one node first, then the sweep.
+- **Each start needs Drew's yes.**
+  Send a proposal that says what runs, why, on how many nodes, for how long and at what cost.\
+  Do not start nodes yourself, and say so when a proposal waits for an answer.
+- **Results stay in the cloud.**
+  Small reports can be copied.
+
+A cheaper but weaker check is a `certify2.py` run over a sample of the claims.\
 `rust/certsearch/claims.py` has `--engine python` with `--sample N` and `--only CASE[:L[:MASK]]` for that.\
-It would have to be queued as a program job, so ask Drew.
+It uses the same checker as before, so it does not replace the re-implementation.
 
 ## Background
 
