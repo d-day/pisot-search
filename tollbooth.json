@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T18:19:13Z",
+ "generated_at": "2026-12-29T18:20:13Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,59 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "failure",
-   "created": "2026-12-29T09:53:00Z",
-   "event": "push",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 52495290343,
-   "jobs": 20,
-   "longest_job": 109.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 750,
-   "slowest_checkout": 9.0,
-   "start_spread": 168.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     91.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     69.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     61.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     61.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 74.3,
-    "changes": 2.5,
-    "checks": 15.4,
-    "cluster": 27.6,
-    "enum": 1.7,
-    "fleet": 14.2,
-    "gap": 14.0,
-    "rust": 18.3,
-    "turnstile": 5.0,
-    "wait": 6.0
-   },
-   "wall": 180.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1271,6 +1218,56 @@
     "wait": 7.0
    },
    "wall": 186.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-29T18:16:33Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52583747962,
+   "jobs": 20,
+   "longest_job": 103.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 759,
+   "slowest_checkout": 5.0,
+   "start_spread": 175.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     95.5,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     63.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     62.8,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     61.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 83.5,
+    "changes": 2.5,
+    "checks": 16.8,
+    "cluster": 33.8,
+    "enum": 3.1,
+    "fleet": 12.8,
+    "gap": 7.0,
+    "rust": 15.5,
+    "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 185.0,
    "warn_sec": 300.0
   }
  ],
