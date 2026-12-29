@@ -132,10 +132,10 @@ def test_idle_and_off():
     # One tag per provider, then its nodes without the provider prefix; a node that is not live shows only its name (dimmed).
     assert idle['leg'] == ['cent1 idle', 'east1', 'east2', 'west2', 'pc'], idle['leg']
     assert idle['legTags'] == ['GCP', 'AWS', 'LOCAL'], idle['legTags']
-    assert busy_cpu['leg'][0] == 'cent1 72% · unmanaged', busy_cpu['leg']
+    assert busy_cpu['leg'][0] == 'cent1 72%', busy_cpu['leg']   # no word about "unmanaged" in the chart legend
     assert busy_nodes['leg'][0] == 'cent1 90%', busy_nodes['leg']
     assert off['leg'][0] == 'cent1' and off['leg'][1] == 'east1', off['leg']
-    print('[ok] legend says idle/unmanaged/off by cluster state')
+    print('[ok] legend says idle/off by cluster state, and never "unmanaged"')
 
 
 def test_oracle_burst_nodes_have_pills():

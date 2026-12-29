@@ -279,14 +279,19 @@
   .legend { display: flex; gap: 12px; font-size: 0.74rem; align-items: center; flex-wrap: wrap; }
   .leg-item { display: inline-flex; align-items: center; gap: 5px; }
   .spark-mode { display: inline-flex; gap: 4px; }
-  .spark-leg { gap: 8px 18px; margin-top: 10px; font-size: 0.70rem; }
-  .spark-leg .leg-group { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+  .spark-leg { gap: 4px 14px; margin-top: 6px; font-size: 0.70rem; flex-wrap: nowrap; overflow: hidden; }
+  .spark-leg .leg-group { display: inline-flex; align-items: center; flex: none; flex-wrap: nowrap; gap: 4px 10px; }
+  @media(max-width:640px){ .spark-leg { flex-wrap: wrap; } .spark-leg .leg-group { flex-wrap: wrap; } }
   .spark-leg .svc-tag { font-size: 0.60rem; letter-spacing: 0.03em; padding: 1px 6px; }
   .spark-leg .leg-item { gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .spark-leg .leg-txt { color: var(--text); }
   .spark-leg .leg-item.off { opacity: .45; }
   .spark-leg .leg-line { width: 16px; height: 0; border-top: 2px solid; display: inline-block; }
-  #sparkCard { display: flex; flex-direction: column; overflow: hidden; }
+  #sparkCard { position: relative; display: flex; flex-direction: column; overflow: hidden; }
+  #sparkCard .sec-title { position: absolute; top: 8px; left: 56px; right: 18px; z-index: 6; margin: 0;
+    align-items: center; pointer-events: none; }
+  #sparkCard .sec-title > * { pointer-events: auto; background: rgba(18,26,47,.8); border-radius: 8px; padding: 1px 6px; }
+  #sparkCard .spark-mode { padding: 2px; }
   .spark-wrap { position: relative; flex: 1 1 153px; min-height: 0; }
   #spark { height: 100%; min-height: 0; touch-action: pan-y; cursor: crosshair; font-size: 10px; font-variant-numeric: tabular-nums; }
   .spark-tip { position: absolute; top: 4px; left: 0; z-index: 5; pointer-events: none; min-width: 150px; max-width: 250px;
@@ -1608,9 +1613,9 @@ function sparkLegendText(n, pts) {
     const cpu = Number.isFinite(d.cpu_pct) ? d.cpu_pct : null;
     if (cpu == null) return `${n.short} CPU ?`;
     if (cpu < IDLE_BELOW_CPU_PCT && !searching) return `${n.short} idle`;
-    return `${n.short} ${cpu.toFixed(0)}%${!searching && um ? ' · unmanaged' : ''}`;
+    return `${n.short} ${cpu.toFixed(0)}%`;
   }
-  const none = um && !searching ? `${n.short} unmanaged · ${coresText(um)}` : `${n.short} idle`;
+  const none = um && !searching ? `${n.short} 0.00M` : `${n.short} idle`;
   if (!pts.length || pts.every(p => p.v === 0)) return none;
   const cur = pts[pts.length - 1].v;
   const avg = pts.reduce((t, p) => t + p.v, 0) / pts.length;
@@ -1624,6 +1629,12 @@ let sparkNodesLast = null;
 let sparkShown = null;
 let sparkHeld = false;
 let sparkWidth = 0;
+let sparkHeight = 0;
+const SPARK_MIN_H = 90;
+const sparkBox = svg => {
+  const r = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
+  return { w: Math.max(320, Math.round(r.width) || 800), h: Math.max(SPARK_MIN_H, Math.round(r.height) || SPARK_H) };
+};
 const sparkAge = s => s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`;
 function sparkNiceMax(v) {
   const p = Math.pow(10, Math.floor(Math.log10(v)));
@@ -1660,8 +1671,8 @@ function drawSpark(nodes) {
   if (sparkHeld) return;
   hideSparkTip();
   const drawn = series.filter(x => x.pts.length >= 2);
-  if (!sparkWidth) sparkWidth = Math.max(320, Math.round((svg.getBoundingClientRect && svg.getBoundingClientRect().width) || 800));
-  const W = sparkWidth, H = SPARK_H;
+  if (!sparkWidth || !sparkHeight) ({ w: sparkWidth, h: sparkHeight } = sparkBox(svg));
+  const W = sparkWidth, H = sparkHeight;
   const vb = `0 0 ${W} ${H}`;
   if (svg.__vb !== vb) { svg.setAttribute('viewBox', vb); svg.__vb = vb; }
   if (!drawn.length) {
@@ -1777,8 +1788,11 @@ function sparkHoverEnd() {
     sv.addEventListener('pointercancel', sparkHoverEnd);
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver(() => {
-        const w = Math.max(320, Math.round(sv.getBoundingClientRect().width));
-        if (Math.abs(w - sparkWidth) > 2) { sparkWidth = w; if (sparkNodesLast) drawSpark(sparkNodesLast); }
+        const { w, h } = sparkBox(sv);
+        if (Math.abs(w - sparkWidth) > 2 || Math.abs(h - sparkHeight) > 2) {
+          sparkWidth = w; sparkHeight = h;
+          if (sparkNodesLast) drawSpark(sparkNodesLast);
+        }
       }).observe(sv);
     }
   }
