@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T19:55:11Z",
+ "generated_at": "2026-12-29T19:55:51Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,41 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/grace-state",
-   "conclusion": "success",
-   "created": "2026-12-29T18:11:24Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52582809751,
-   "jobs": 20,
-   "longest_job": 78.0,
-   "longest_job_name": "analysis (analysis-4, 4)",
-   "pr": null,
-   "slowest_checkout": 5.0,
-   "start_spread": 105.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     69.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 33.8,
-    "changes": 3.0,
-    "checks": 18.3,
-    "cluster": 9.3,
-    "enum": 2.0,
-    "fleet": 6.4,
-    "gap": 15.0,
-    "rust": 17.2,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 116.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/grace-counts-as-off",
    "conclusion": "success",
@@ -1229,6 +1194,39 @@
     "wait": 6.0
    },
    "wall": 139.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "hanna/sounding-scope",
+   "conclusion": "success",
+   "created": "2026-12-29T19:52:58Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52600933904,
+   "jobs": 18,
+   "longest_job": 101.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 776,
+   "slowest_checkout": 9.0,
+   "start_spread": 143.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     94.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 81.3,
+    "changes": 4.0,
+    "checks": 8.5,
+    "cluster": 25.3,
+    "fleet": 15.8,
+    "gap": 8.0,
+    "turnstile": 3.0,
+    "wait": 5.0
+   },
+   "wall": 152.0,
    "warn_sec": 150.0
   }
  ],
