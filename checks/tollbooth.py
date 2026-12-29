@@ -10,7 +10,7 @@ The file goes to the orphan branch `tollbooth-data` (git data API: no checkout, 
 carries nothing else).  The page reads it from raw.githubusercontent.com.  It writes only when at least
 --min-merges pull requests have merged since the previous file (10 by default).
 
-Standard library only; `gh` does the GitHub calls.  Run by .github/workflows/tollbooth.yml after every `tests` run on main.
+Standard library only; `gh` does the GitHub calls.  Run by .github/workflows/tollbooth.yml after every finished `tests` run.
 """
 import argparse
 import base64

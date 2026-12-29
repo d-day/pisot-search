@@ -88,7 +88,7 @@ The 🚧 button on the dashboard opens `docs/tollbooth.html`.
 
 It shows the last 30 runs and the warning lines, and has two lines you can drag to see how many notes you would get.
 
-The `tollbooth` workflow (`checks/tollbooth.py`) starts after every `tests` run on `main`.
+The `tollbooth` workflow (`checks/tollbooth.py`) starts after every finished `tests` run, on a pull request or on `main`. A run that was cancelled by a newer push is skipped.
 
 It writes the data to the `tollbooth-data` branch, every time (`--min-merges 0`). The script default waits for 10 merged pull requests; the workflow turns that off.
 
