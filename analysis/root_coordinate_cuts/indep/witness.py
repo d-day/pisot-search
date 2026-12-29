@@ -171,8 +171,13 @@ class Tangent:
         for i,c in enumerate(self.g):
             endpoint = self.layout.box[i][c>0]
             if endpoint is None:
-                # All free W roots are positive and sum to sv.
+                # The last W root has no pole above it. The other free
+                # W roots must still contribute their lower bounds to sv.
+                # Fixed roots have already been removed from that sum.
                 self.base += c*sv
+                for j in range(self.n,self.size):
+                    if j != i:
+                        self.linear(self.layout.box[j][0],-c)
             else:
                 self.linear(endpoint,c)
         return self.base+upper(self.form), strict

@@ -106,6 +106,19 @@ def edits(group):
         yield name,rows
 
 
+def reference(binary,path,mode):
+    run = subprocess.run([str(binary),'--files',str(path)],capture_output=True,
+                         text=True,timeout=90,env=dict(os.environ,CERTCHECK_MODE=mode))
+    text = run.stdout+'\n'+run.stderr
+    # Keep crashes or unexpected output undecided.
+    rust = None
+    if run.returncode==0 and 'passed' in text.lower():
+        rust = True
+    elif run.returncode>0 and re.search(r'\b[1-9]\d* (failed|uncovered)\b',text):
+        rust = False
+    return dict(reference=rust,code=run.returncode,detail=text[-1600:])
+
+
 def differential(group,out):
     # The existing checker is an external black box, only for the comparison.
     results = {}
@@ -120,19 +133,22 @@ def differential(group,out):
             for i,r in enumerate(rows,1):
                 p.add(r,f'{name}:{i}')
             own = p.report()
-            run = subprocess.run([str(binary),'--files',str(path)],capture_output=True,
-                                 text=True,timeout=90,env=dict(os.environ,CERTCHECK_MODE='both'))
-            text = run.stdout+'\n'+run.stderr
-            # Keep crashes or unexpected output undecided.
-            rust = None
-            if run.returncode==0 and 'passed' in text.lower():
-                rust = True
-            elif run.returncode>0 and re.search(r'\b[1-9]\d* (failed|uncovered)\b',text):
-                rust = False
-            results[name] = dict(independent=not own['errors'],reference=rust,
-                                 code=run.returncode,detail=text[-1600:],errors=own['errors'])
+            results[name] = dict(independent=not own['errors'],errors=own['errors'],
+                                 **reference(binary,path,'both'))
             save(out/'mutations.json',results)
-    return results
+        # Recheck the six original pilot disagreements separately in exact mode.
+        from test_b0 import examples
+        exact = {}
+        for cls,line,r in examples():
+            key = f'c{cls}-{line}'
+            path = Path(tmp)/f'{key}.jsonl'
+            path.write_text(json.dumps(r)+'\n',encoding='utf-8')
+            p = Proof(cell(r))
+            p.add(r,key)
+            exact[key] = dict(independent=p.checked==1 and not p.errors,
+                              **reference(binary,path,'exact'))
+            save(out/'b0-exact.json',exact)
+    return results,exact
 
 
 def pilot(out,workers):
@@ -160,9 +176,11 @@ def pilot(out,workers):
     save(out/'counts.json',counts)
     require(len(done)==32 and counts['claims']==32 and counts['checked']==10272,
             "sample counts differ")
-    diffs = differential(groups[14,'A0',8,0],out)
+    diffs,exact = differential(groups[14,'A0',8,0],out)
     agrees = all(d['reference']==d['independent']==(name=='control') for name,d in diffs.items())
-    return dict(**counts,complete=agrees and not any(r['errors'] for r in done),
+    agrees &= len(exact)==6 and all(d['reference'] and d['independent'] for d in exact.values())
+    return dict(**counts,b0_exact={n:d['reference'] for n,d in exact.items()},
+                complete=agrees and not any(r['errors'] for r in done),
                 mutations={n:[d['independent'],d['reference']] for n,d in diffs.items()})
 
 
