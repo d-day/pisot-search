@@ -53,8 +53,7 @@ Hence W̃(4)=8−9=−1. The root-mode guards in Python and both Rust crates use
 
 ## Development record
 
-The first pilot is awaiting approval.\
-No jobs have run.
+These are the steps before the first pilot.
 
 - `1be4b223` added independent polynomial construction and patterns.
 - `8604218d` added tangent evaluation and coverage.
@@ -62,3 +61,14 @@ No jobs have run.
 - `c57e1281` added a job entry point and tests. All eight tests passed after correcting that input.
 - The sample inventory had 148 files and 32 claim ranges matching the text report. Two real witnesses and two invalid edits were checked locally.
 - The staged item path expects merged certificate and claim files under `t14/` and `t15/` and the original `claims_report.json` alongside those folders. No corpus was staged.
+
+## Pilot diagnosis on 2026-12-28
+
+The parent reported 26 seconds on `aws-east2` for `astra-indep-1`, exit status 3.\
+Six `B0` certificates failed and one sample claim was left open.\
+Both programs accepted the control and rejected all five edits.
+
+- In `d27f0332` the last root could take the entire sum of 22.
+- In `ddf840e1` the other free roots contribute their lower bounds first. Fixed roots were already removed.
+- The [review](../../../docs/reviews/B_root_coordinates_astra.md#why-six-bounds-were-too-high) records the six calculations. All nine unit tests passed.
+- A fresh sample replay with six separate Rust comparisons in `exact` mode is pending approval.

@@ -64,7 +64,7 @@ In §9 the reversed index in the mirror identity generalizes to degree minus one
 
 ## Run record
 
-Only small local checks have run.\
+Local checks preceded the cluster pilot.\
 The first sample witness in `root_t14_A0_L8_m0_c00_57_59.jsonl` gave a negative upper bound.
 
 - Eight unit tests passed, including the four factors with even evaluations.
@@ -73,6 +73,83 @@ The first sample witness in `root_t14_A0_L8_m0_c00_57_59.jsonl` gave a negative 
 - The 32 sample claim ranges matched the [text report](../../analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt).
 - The first named empty pair follows from the sum alone. With `t = 15`, `A0`, `L = 2`, `mask = 2`, `A₁ = 57`, the total 1.5 cannot include the fixed root 2.
 
-The proposed sample pilot will compare a control and five altered inputs with `certcheck-fast` in `both` mode.\
-No cluster run, watch-item comparison, full empty-pair check or full claim replay has taken place.\
+## Sample pilot
+
+The parent reported that `astra-indep-1` ran `d27f0332` on `aws-east2` in 26 seconds.\
+The program exited with status 3.\
+It read 148 files and checked 10,272 certificates and 32 claims.
+
+- Both programs accepted the control.
+- Both rejected `negative`, `positive`, `coordinate`, `class` and `drop`.
+- My checker rejected six original records and left the claim at `claims_t14_L8.jsonl:17` open for first coefficients 49 through 51 in classes `00` and `01`.
+- The other 31 claims were covered.
+
+## Why six bounds were too high
+
+My first checker allowed the last companion root to use the entire sum of 22.\
+That is a valid upper bound, but it ignores the contributions required from the other 13 roots.\
+The reported Rust acceptance is mathematically justified for all six witnesses.
+
+The affected records are in two files.
+
+- `00` refers to `root_t14_B0_L8_m0_c00_49_51.jsonl`.
+- `01` refers to `root_t14_B0_L8_m0_c01_49_51.jsonl`.
+
+Every record uses only the logarithm `n`, with weight 1 and no strict slack. The only declared polynomial is `c7` in state `n`. No mirrored partner, fixed root or integer site weight occurs, so neither mirror cancellation nor the `B0` rule for `W2` explains these differences.
+
+Write the two equality weights after division by `lden` as u and w. The 196 distances each contribute one to the gradient dotted with the point, by homogeneity. For the largest first coefficient A in the record the constant term of the tangent is
+
+$$
+C=\log\left(2\cdot 8^{14}\prod_{i,j}|y_i^*-v_j^*|\right)-196-u(28-A/8)-22w .
+$$
+
+All six have positive u, so smaller first coefficients only lower the bound. The maximum uses 51 at `00:32` and `01:25`, and 50 elsewhere. The last coordinate has positive coefficient
+
+$$
+g=w+\sum_{i=1}^{14}\frac{1}{v_{14}^*-y_i^*}.
+$$
+
+Let the lower cut for each free root be the left endpoint of its interval. Since each companion root exceeds the corresponding free root, the first 13 companion roots must consume at least the sum of the first 13 lower cuts. Thus the replacement cap and bound are
+
+$$
+H=22-\sum_{i=1}^{13}\ell_i,\qquad B_{\rm new}=B_{\rm old}-g(22-H).
+$$
+
+The table gives rounded values for reproducing the correction.
+
+| Class:line | g | H |
+|---|---:|---:|
+| `00:32` | 16.785337823 | 4.499336019 |
+| `00:348` | 7.734912736 | 9.048917340 |
+| `00:365` | 17.018340775 | 4.609252283 |
+| `00:366` | 26.559000783 | 4.054294151 |
+| `00:534` | 3.686649822 | 8.185980679 |
+| `01:25` | 16.785337823 | 4.499336019 |
+
+These are the resulting upper bounds with the common multiplier denominator divided out.
+
+| Class:line | Original | Corrected |
+|---|---:|---:|
+| `00:32` | 205.116295 | −88.638262 |
+| `00:348` | 88.746734 | −11.428760 |
+| `00:365` | 269.732725 | −26.228946 |
+| `00:366` | 460.278599 | −16.341417 |
+| `00:534` | 29.543625 | −21.383827 |
+| `01:25` | 205.116295 | −88.638262 |
+
+The [second calculation](../../analysis/root_coordinate_cuts/indep/test_b0.py) rebuilds the boxes directly from counts and brackets the two cubic roots by bisection.\
+It computes the gradients by differentiating products, and bounds the logarithm with a rational series and a geometric remainder.
+
+Every corrected result lies inside the separate interval, each narrower than 5 × 10⁻²³.\
+The signs are strict by more than 11, so the zero rule and rounding cannot explain the discrepancy.
+
+## What remains open
+
+The six local checks establish the individual witnesses.\
+The new version still needs a complete sample replay to confirm coverage and compare each disputed record directly in `exact` mode.
+
+- The watch item has not run.
+- The full list of 5,554 empty pairs has not been checked.
+- The full claims have not been replayed.
+
 No search exclusion is approved by this review.
