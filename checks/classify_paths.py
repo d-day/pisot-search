@@ -61,7 +61,7 @@ MENTIONED_ONLY = frozenset((
     'docs/WORK_LIST_JOBS.md',         # docstring in cluster/node/test_jobs.py
     'docs/reviews/A7_phi3_forced_q1.md',   # docstring in analysis/test_phi3_weight.py
     'cluster/node/README.md',         # docstring in cluster/node/test_grace_commitment.py
-    'analysis/cube-pair/astra_a/kernel_a.md',   # docstring in analysis/test_cube_pair_probe_a.py
+    'analysis/cube-pair/astra_a/kernel_a.md',   # docstrings in analysis/test_cube_pair_probe_a.py, test_cube_pair_real_units_a.py
 ))
 
 NON_TEXT_DOCS = ('.svg', '.png', '.jpg', '.jpeg', '.gif', '.zip')

@@ -74,8 +74,13 @@ It passes when every tier that ran passed, and skipped tiers count as passing.\\
 It fails when any tier that ran failed or was cancelled.
 
 Before Turnstile, every pull request ran 18 jobs: 12 Python shards, 5 Rust shards, and `checks`.\\
-A docs-only pull request now runs `changes`, `checks`, and `turnstile`.\\
-The `ci-run-time` workflow still warns when a pull request run passes 2:30, a push to `main` or nightly run passes 5:00, or a suite passes 60 s.
+A docs-only pull request now runs `changes`, `checks`, and `turnstile`.
+
+The `ci-run-time` workflow still warns in three cases:
+
+- **Pull request run:** over 2:30.
+- **Push to `main` or nightly run:** over 5:00.
+- **Test suite:** over 60 s.
 
 ## tollbooth
 
@@ -83,11 +88,17 @@ The 🚧 button on the dashboard opens `docs/tollbooth.html`.
 
 It shows the last 30 runs and the warning lines, and has two lines you can drag to see how many notes you would get.
 
-The daily `tollbooth` workflow (`checks/tollbooth.py`) writes the data to the `tollbooth-data` branch, and only when 10 or more pull requests merged since the last file.
+The `tollbooth` workflow (`checks/tollbooth.py`) starts after every `tests` run on `main`.
+
+It writes the data to the `tollbooth-data` branch, and only when 10 or more pull requests merged since the last file.
 
 It is its own workflow, so it adds no waiting to `tests`.
 
 - **Limits:** the two run lines are `WARN_SEC` (150 s, pull requests) and `WARN_SEC_FULL` (300 s, pushes, nightly and manual runs) in `checks/ci_run_time.py`. The page draws the numbers the file states; dragging a line changes nothing in CI.
+- **Stack by tier:** the header button recolours each bar by tier (`analysis`, `cluster`, `rust` and so on), plus waiting for a runner and idle gaps. The file's `tiers` field holds the seconds. Where tiers ran together, each second is shared equally. Rows without `tiers` are fetched again on the next write.
+- **All of main:** the second tab plots every finished run on `main`, one dot per run, from `main-history.json` on the same branch.\\
+  It costs one list call per update and reads no logs. It is about 33 bytes a run (17 KB for the first 541 runs), so roughly 1 MB a year.
+- **History updates:** every start of the workflow adds new runs to `main-history.json`, even when the 30-run file waits for 10 merges.
 - **Manual run:** `gh workflow run tollbooth.yml -f force=true` writes the file now.
 - **Rights:** `contents: write` is for the `tollbooth-data` branch only. It holds one file and no code.
 
@@ -127,7 +138,10 @@ GitHub Free allows 20 jobs at once, and one full run is 19 jobs.
 - **Why:** a push to `main` runs every tier, so it competes with open pull requests for runners.
 - **Cap:** on pushes, `max-parallel` limits `analysis` to 2 jobs and `fleet`, `cluster` and `rust` to 1 each.
 - **Not capped:** pull requests, the nightly run and manual runs; every test still runs.
-- **Hung fetch:** `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME` make a `git fetch` with no data for 30 s fail, so `actions/checkout` retries it.
+- **Hung fetch:** `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME` only act on a transfer that has started and then slows down.\\
+  They did not stop three `actions/checkout` hangs in `#693`, `#707` and `#708`: the log stopped after "Setting up auth" and the job waited until its timeout.
+- **Checkout retry:** every checkout in `.github/workflows/tests.yml` runs with `timeout-minutes: 1` (2 for the full-history `changes` and `checks` jobs) and `continue-on-error: true`.\\
+  If it did not succeed, `rm -rf .git` and a second checkout (2 minutes) run. A normal checkout takes a few seconds.
 - **Why that:** one hung fetch once held a job for 11 minutes.
 
 ## Full runs

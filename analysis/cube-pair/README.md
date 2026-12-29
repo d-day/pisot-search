@@ -171,6 +171,55 @@ The probe's score uses kernel constants that `enum_q.c` computes in floating poi
 - **Controls:** a `1e-9` change to one weight or to `kappa_0`, the wrong `t`, the wrong `M` and two swapped weights each fail.
 - **Resolution:** moving any one weight by `2e-11` fails and by `5e-12` passes. Moving any one `cpa_acc[0]` by `2e-7` fails and by `5e-8` passes.
 
+## Real Pisot units against the `A1B0` and `A0` bound
+
+This test checks that the `A1B0` and `A0` bound never rules out a polynomial that really is a Pisot unit.
+A Pisot unit is a monic integer polynomial with constant term ±1 and exactly one root outside the unit circle.
+
+The bound is only a necessary condition, so every prefix of such a unit must keep a score `B_j ≥ 0` for its own bit.
+
+- **Test:** `analysis/test_cube_pair_real_units_a.py`, in `make test`, about 20 s, standard library only.
+- **Units:** 208 fixed units in `astra_a/real_units_a.txt`, 157 of them with `t ≥ 13` and `L ≥ 4`.
+- **Helpers:** `astra_a/real_units.py`, which imports the pinned `check_a.py` read-only.
+
+What it checks for each unit:
+
+- **Pisot unit:** an exact Schur–Cohn count of the roots inside and outside the circle.
+- **Poles:** an exact Sturm count puts all of them on the unit circle.
+- **Mass:** the residues are positive and sum to `W` within `1e-6`, the tolerance `review/sound.py` uses.
+- **Table:** `kernel_a.md`'s `N` and `D` equal the unit's own pole count and degree.
+- **Score:** every exact lower bound is `≥ 0`, at the §5 picks, `M = 2t` and depths 1 to `t − 1`.
+- **Same formula:** at trace −2 the score equals `check_a.scores`, bound for bound.
+
+Mutation controls break one part on purpose, and the test fails if one goes unnoticed.
+
+| Control | Caught by |
+|---|---|
+| Wrong mass | identities |
+| `N` off by one | identity |
+| Odd `M` | guard |
+| Flipped residue | positivity |
+| Not Pisot | Schur–Cohn |
+| Not a unit | refused |
+
+The score alone catches only a mass cut to half or less, and only on a few units.
+It never catches `N` off by one or an odd `M`.
+The test pins these counts.
+
+What it does not cover:
+
+- **No exact match:** no known Pisot unit has trace −2 with `t ≥ 13` and `L ≥ 4`, so it uses traces 3 to 10 whose `t` and `L` fall in that range.
+- **Weak on constants:** the lowest score in that range is about 63, so small errors in the constants would pass.
+- **Not the C code:** it checks the formulas, not `enum_q`'s floating-point path.
+- **Reviewer's caveats:** the open items in `astra_a/REVIEW.md` stay open.
+
+To rebuild the data file, which has no randomness and takes about 2 s:
+
+```sh
+python3 analysis/cube-pair/astra_a/real_units_gen.py            # rewrite
+python3 analysis/cube-pair/astra_a/real_units_gen.py --check    # fail if it would change
+```
+
 ## Measuring it in a test run
 
 Two test runs on the same cells, one with the cut and one without, give whole-task timings

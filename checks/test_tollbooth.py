@@ -31,7 +31,8 @@ def job(name, start, end, conclusion='success'):
 
 
 class Fake:
-    def __init__(self, runs, merged_at=(), prev=None, branch_head=None, logs=None):
+    def __init__(self, runs, merged_at=(), prev=None, branch_head=None, logs=None, main_runs=(), hist_prev=None):
+        self.main_runs, self.hist_prev = list(main_runs), hist_prev      # the history of main: empty unless a test sets it
         self.runs = {r['id']: r for r in runs}
         self.order = [r['id'] for r in runs]
         self.merged_at, self.prev, self.branch_head = list(merged_at), prev, branch_head
@@ -40,6 +41,13 @@ class Fake:
 
     def __call__(self, args, stdin=None):
         a = ' '.join(args)
+        if 'branch=main' in a:
+            page = int(a.rsplit('&page=', 1)[1])
+            return json.dumps({'workflow_runs': self.main_runs[(page - 1) * 100:page * 100]})
+        if 'contents/main-history.json' in a:
+            if self.hist_prev is None:
+                raise RuntimeError('404')
+            return json.dumps(self.hist_prev)
         if '/actions/workflows/tests.yml/runs' in a:
             return json.dumps({'workflow_runs': [self.runs[i] for i in self.order]})
         if args[:2] == ['api', '--paginate']:
@@ -104,6 +112,19 @@ class Build(unittest.TestCase):
         self.assertEqual(by[5]['longest_job_name'], 'analysis (a)')
         self.assertEqual(by[5]['failed_jobs'], [])
 
+    def test_tiers_add_up_and_share_time_while_tiers_overlap(self):
+        jobs = [job('changes', 4, 14), job('analysis (a, 4)', 14, 54), job('rust (x)', 14, 34),
+                job('turnstile', 64, 69)]
+        tiers = T.tier_seconds(run_obj(1, 69), jobs)
+        self.assertEqual(tiers, {'wait': 4.0, 'changes': 10.0, 'analysis': 30.0, 'rust': 10.0, 'gap': 10.0, 'turnstile': 5.0})
+        self.assertEqual(sum(tiers.values()), 69.0)
+
+    def test_rows_without_tiers_are_fetched_again(self):
+        old = {'id': 5, 'created': 'x', 'wall': 1.0}
+        data, fetched = T.build('o/r', {'runs': [old]}, 30, Fake([run_obj(5, 160)]))
+        self.assertEqual(fetched, 1)
+        self.assertIn('tiers', data['runs'][0])
+
     def test_failed_jobs_are_named(self):
         class F(Fake):
             def __call__(self, args, stdin=None):
@@ -125,6 +146,56 @@ class Merges(unittest.TestCase):
     def test_counts_only_merges_after_the_cut(self):
         f = Fake([], merged_at=['2026-12-28T09:00:00Z', '2026-12-28T11:00:00Z', '2026-12-28T12:00:00Z', None])
         self.assertEqual(T.merges_since('o/r', '2026-12-28T10:00:00Z', f), 2)
+
+
+class History(unittest.TestCase):
+    def main_run(self, rid, start=0, end=100, conclusion='success', attempt=1):
+        r = run_obj(rid, end, 'push', conclusion)
+        r.update(run_started_at=t(start), created_at=t(start), run_attempt=attempt)
+        return r
+
+    def test_rows_hold_id_time_wall_result_and_attempt(self):
+        rows = T.history_rows('o/r', set(), Fake([], main_runs=[self.main_run(7, 0, 130, 'failure', 2)]))
+        self.assertEqual(rows, [[7, 1798452000, 130, 0, 2]])
+
+    def test_cancelled_runs_and_known_runs_are_left_out(self):
+        runs = [self.main_run(3), self.main_run(2, conclusion='cancelled'), self.main_run(1)]
+        rows = T.history_rows('o/r', {1}, Fake([], main_runs=runs))
+        self.assertEqual([r[0] for r in rows], [3])
+
+    def test_it_stops_after_a_page_where_everything_is_known(self):
+        runs = [self.main_run(i) for i in range(250, 0, -1)]          # 3 pages
+        known = {r['id'] for r in runs[100:]}
+        calls = []
+        f = Fake([], main_runs=runs)
+        orig = f.__call__
+        f2 = lambda args, stdin=None: (calls.append(args[1]), orig(args, stdin))[1]
+        rows = T.history_rows('o/r', known, f2)
+        self.assertEqual(len(rows), 100)
+        self.assertEqual(len(calls), 2)            # page 1 had new runs; page 2 was all known
+
+    def test_a_late_finishing_older_run_is_found(self):
+        hist = T.build_history(None, [[5, 1798452500, 90, 1, 1], [6, 1798452600, 90, 1, 1]])
+        late = [self.main_run(6, 600), self.main_run(4, 400), self.main_run(5, 500)]
+        rows = T.history_rows('o/r', {r[0] for r in hist['rows']}, Fake([], main_runs=late))
+        self.assertEqual([r[0] for r in rows], [4])
+        self.assertEqual([r[0] for r in T.build_history(hist, rows)['rows']], [4, 5, 6])
+
+    def test_main_publishes_both_files_in_one_commit(self):
+        f = Fake([run_obj(1, 100)], main_runs=[self.main_run(9)])
+        main_with(f)
+        tree = [w for w in f.writes if w[1] == 'trees'][0][2]['tree']
+        self.assertEqual([x['path'] for x in tree], ['tollbooth.json', 'main-history.json'])
+        self.assertEqual(len([w for w in f.writes if w[1] == 'commits']), 1)
+
+    def test_new_runs_on_main_are_published_even_when_the_30_run_file_waits(self):
+        prev = {'v': 1, 'generated_at': '2026-12-28T10:00:00Z', 'limits': {}, 'runs': [{'id': 1}]}
+        f = Fake([run_obj(1, 100)], merged_at=[], prev=prev, branch_head='h', main_runs=[self.main_run(9)])
+        rc, out = main_with(f)
+        self.assertIn('the 30-run file stays', out)
+        self.assertEqual(f.fetched, [])                      # no logs were read
+        tree = [w for w in f.writes if w[1] == 'trees'][0][2]['tree']
+        self.assertEqual([x['path'] for x in tree], ['tollbooth.json', 'main-history.json'])
 
 
 def main_with(fake, *extra):
