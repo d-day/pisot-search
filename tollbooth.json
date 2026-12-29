@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T16:31:01Z",
+ "generated_at": "2026-12-29T16:37:49Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,38 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "failure",
-   "created": "2026-12-29T09:02:23Z",
-   "event": "push",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 52487067510,
-   "jobs": 20,
-   "longest_job": 72.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 740,
-   "slowest_checkout": 6.0,
-   "start_spread": 147.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 49.0,
-    "changes": 3.0,
-    "checks": 16.4,
-    "cluster": 32.0,
-    "enum": 1.8,
-    "fleet": 13.6,
-    "gap": 6.0,
-    "rust": 25.2,
-    "turnstile": 4.0,
-    "wait": 7.0
-   },
-   "wall": 159.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/cube-pair-cut-a",
    "conclusion": "failure",
@@ -1156,6 +1124,54 @@
     "wait": 6.0
    },
    "wall": 134.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "fix/test-run-sh-flaky",
+   "conclusion": "success",
+   "created": "2026-12-29T16:35:13Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52565171458,
+   "jobs": 18,
+   "longest_job": 103.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 755,
+   "slowest_checkout": 5.0,
+   "start_spread": 124.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     87.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     82.2,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     69.6,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     69.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 69.7,
+    "changes": 2.0,
+    "checks": 8.0,
+    "cluster": 17.2,
+    "fleet": 17.2,
+    "gap": 10.0,
+    "turnstile": 3.0,
+    "wait": 8.0
+   },
+   "wall": 135.0,
    "warn_sec": 150.0
   }
  ],
