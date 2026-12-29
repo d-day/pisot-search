@@ -288,11 +288,10 @@
   .spark-leg .leg-item.off { opacity: .45; }
   .spark-leg .leg-line { width: 16px; height: 0; border-top: 2px solid; display: inline-block; }
   #sparkCard { position: relative; display: flex; flex-direction: column; overflow: hidden; }
-  #sparkCard .sec-title { position: absolute; top: 8px; left: 56px; right: 18px; z-index: 6; margin: 0;
-    align-items: center; pointer-events: none; }
-  #sparkCard .sec-title > * { pointer-events: auto; background: rgba(18,26,47,.8); border-radius: 8px; padding: 1px 6px; }
-  #sparkCard .spark-mode { padding: 2px; }
-  .spark-wrap { position: relative; flex: 1 1 153px; min-height: 0; }
+  #sparkCard .sec-title { position: absolute; top: 32px; left: 60px; z-index: 6; margin: 0; pointer-events: none; }
+  #sparkCard .sec-title > * { pointer-events: auto; }
+  #sparkCard .spark-mode { padding: 2px; border-radius: 999px; background: rgba(18,26,47,.8); }
+  .spark-wrap { position: relative; flex: 1 1 153px; min-height: 0; margin: 0 -14px; }
   #spark { height: 100%; min-height: 0; touch-action: pan-y; cursor: crosshair; font-size: 10px; font-variant-numeric: tabular-nums; }
   .spark-tip { position: absolute; top: 4px; left: 0; z-index: 5; pointer-events: none; min-width: 150px; max-width: 250px;
     padding: 7px 10px; border-radius: 8px; background: #0b1020; border: 1px solid var(--border);
@@ -549,8 +548,7 @@
   <div id="orchNodes" class="card orch-nodes hidden"></div>
   <section class="card" id="sparkCard">
     <div class="sec-title">
-      <span id="sparkTitle" title="One line per node over the last 60 samples; flat at 0 = offline">Node activity · CPU %</span>
-      <div class="spark-mode" role="group" aria-label="What the lines show">
+      <div class="spark-mode" role="group" aria-label="What the lines show" title="One line per node over the last 60 samples; flat at 0 = offline">
         <button type="button" id="sparkCpu" class="orch-btn on" aria-pressed="true" title="CPU use of each node, 0 to 100%">CPU %</button>
         <button type="button" id="sparkNps" class="orch-btn" aria-pressed="false" title="Nodes searched per second by each node, in millions">Throughput</button>
       </div>
@@ -1593,8 +1591,6 @@ function setSparkMode(mode, save = true) {
     b.classList.toggle('on', sparkMode === m);
     b.setAttribute('aria-pressed', String(sparkMode === m));
   }
-  const t = $('sparkTitle');
-  if (t) t.textContent = sparkMode === 'cpu' ? 'Node activity · CPU %' : 'Node activity · throughput (M nodes/s)';
 }
 const SVC_COLOR = { gcp: '#38bdf8', aws: '#f59e0b', ora: '#fb7185', orb: '#fecdd3', local: '#a78bfa' };
 const SPARK_DASH = ['', '6,3', '2,3', '8,2,2,2'];
@@ -1622,7 +1618,7 @@ function sparkLegendText(n, pts) {
   return `${n.short} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
 }
 const SPARK_H = 153;  // 180 shrunk ~15%; the slot below pins chart and Nodes list to one height
-const SPARK_M = { l: 40, r: 12, t: 12, b: 22 };
+const SPARK_M = { l: 38, r: 10, t: 12, b: 22 };
 const SPARK_LABEL_W = 88;
 const SPARK_MAX_LABELS = 5;
 let sparkNodesLast = null;
