@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T08:47:46Z",
+ "generated_at": "2026-12-29T08:48:38Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,39 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "chore/tollbooth-pr-number",
-   "conclusion": "success",
-   "created": "2026-12-29T07:25:34Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52472650679,
-   "jobs": 18,
-   "longest_job": 81.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": null,
-   "slowest_checkout": 7.0,
-   "start_spread": 107.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     70.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 47.7,
-    "changes": 3.5,
-    "checks": 9.8,
-    "cluster": 17.3,
-    "fleet": 22.7,
-    "gap": 6.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 116.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "chore/tollbooth-after-every-run",
    "conclusion": "success",
@@ -1087,6 +1054,37 @@
     "wait": 7.0
    },
    "wall": 131.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/cube-pair-cut-a",
+   "conclusion": "failure",
+   "created": "2026-12-29T08:46:12Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "analysis (analysis-3, 4)",
+    "turnstile"
+   ],
+   "id": 52484572035,
+   "jobs": 18,
+   "longest_job": 74.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 741,
+   "slowest_checkout": 5.0,
+   "start_spread": 104.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 56.5,
+    "changes": 4.0,
+    "checks": 3.0,
+    "cluster": 16.5,
+    "enum": 4.5,
+    "fleet": 8.5,
+    "gap": 11.0,
+    "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 114.0,
    "warn_sec": 150.0
   }
  ],
