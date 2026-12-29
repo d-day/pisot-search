@@ -148,10 +148,12 @@ Nothing new is needed on the nodes or in AWS: it uses the same updater Lambda an
 - **Sum:** the `wanted_s` of every node that pulsed in the last 60 s, one entry per host.
 - **Trigger:** the sum is at least `DDB_AUTO_UTIL` (default `0.7`) of the cap the nodes report, or the nodes spent 2 s or more waiting for the table in one sample.
 - **Size:** one jump to the smallest rung `R` above the cap with `R ≥ sum / 0.7`, never above `DDB_AUTO_MAX` (default `200`). The rungs are `100`, `200`, `300`, `400`, `500`.
-- **After a raise:** no new decision for 45 s, then none until every node reports the raised cap (they re-read every 30 s), for at most 2 minutes. Waiting time counts only from nodes already on the current cap.
+- **After a raise:** no new decision for 45 s, then none until every node reports the raised cap (a node re-reads the table every 30 s, or every 5 s while it waits for it), for at most 2 minutes. Waiting time counts only from nodes already on the current cap.
 - **After a failed call:** it waits 30 s.
 - **Lowering:** not here. `ddb_idle_watchdog.py` still lowers the table.
-- **Decisions:** `GET /stats` has `ddb_auto` with the counters, the last decision and its numbers, the last raise and the last error.
+- **Decisions:** `GET /stats` has `ddb_auto` with the counters, the last decision and its numbers, the last raise and the last error. It does not show `DDB_AUTO_MAX`.
+- **Live setting:** since 2026-12-29 the deployed relay has `DDB_AUTO_RAISE=1` and `DDB_AUTO_MAX=500`, because a full cluster run goes above 400.\
+  Both are set only at deploy time: `npx wrangler deploy --var DDB_AUTO_RAISE:1 --var DDB_AUTO_MAX:500` turns it on, a plain `wrangler deploy` turns it off.
 - **Code and tests:** `src/autoraise.js` holds the rules; `npm test` runs them (`test/`).
 
 Workers poll `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, so running nodes pick up an escalation automatically with no restart.
