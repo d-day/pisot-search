@@ -22,14 +22,14 @@ A node can be busy with a program somebody started by hand, such as a Lean build
 The harness has no task for it, so the page used to call the node idle.\
 Now it says the node is working on something it does not know about.
 
-* **What the page shows:** `unmanaged · 15 cores` in the sparkline legend and the Nodes list.\
+* **What the page shows:** `unmanaged · 15 cores` in the Nodes list. The sparkline legend shows no such word; it keeps the CPU figure.\
   The cost figure does not call that node idle.\
   The Bench & ETA projection leaves those cores out of its vCPUs.
 * **Where the number comes from:** `unmanaged_activity.py` compares the whole machine's CPU time with the CPU time of the node's own service (`pisot-node.service`).\
   The difference, per second, is the number of cores used by anything else.\
   Steal time is left out, so a busy neighbour on a shared cloud host does not count.
 * **Idle needs a still CPU:** the page says "idle" only when the node's CPU is under 2% of the whole machine.\
-  At 2% or more, with no task of the harness and no measured unmanaged number, the legend says `unmanaged · ~N cores`.\
+  At 2% or more, with no task of the harness and no measured unmanaged number, the Nodes list says `unmanaged · ~N cores`.\
   The `~` marks a guess: the CPU share times the vCPUs.\
   A measured number from the node always wins over the guess.
 * **When it turns on and off:** on after the last 2 minutes average at least 1 core, or 5% of the machine if that is more.\
@@ -164,8 +164,10 @@ It shows CPU use by default; the `Throughput` button switches it to nodes search
 
 * **Legend:** every node of each provider switched on, by machine name, such as `aws-east1 96%`.\
   A node that is not live reads `off`; one that is live but neither searching nor busy reads `idle`.\
-  A node busy with work the harness did not start reads `unmanaged`.
-* **Drawing:** at the card's real pixel width, redrawn when it resizes.\
+  The legend never says `unmanaged`; a node busy outside the harness shows its CPU figure like any other.
+  All providers sit on one line (wrapping only on a phone).
+* **Drawing:** at the real pixel width and height of the chart box, redrawn when either changes, so nothing is scaled.\
+  The title and the `CPU %` / `Throughput` buttons float over the top of the chart.\
   Axes read `0`, half and full; the left edge says how long ago the oldest sample is.
 * **Idle lines:** a node that never leaves the idle floor is drawn thin and faint, and is named in the legend only.
 * **Busy lines:** two pixels wide, with a dot at the newest sample.\
