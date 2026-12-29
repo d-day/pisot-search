@@ -104,3 +104,17 @@ A restart skips the cells it finds.\\
 At the end `sampler_data.json` holds this commit's `docs/sampler_data.json` with the cells merged in.\\
 The job never edits the repository; merging is a separate step, after the numbers are read.\\
 Exit codes: `0` done, `4` incomplete, `75` stopped on request, `1` build failed.
+
+## What the dashboard shows
+
+The job writes the dashboard's cell files, as every job that touches cells must (`CELL-VISIBLE` in `AGENTS.md`).\\
+Each quadrant is `active` while it is sampled and `done` when it ends.\\
+The run's box counts cells and names the one being sampled.
+
+A sampled cell is drawn as dots, never as a solid searched cell.\\
+Selected, it reads "sampled (tree size only, not searched)".\\
+The look shows only while the run is on and leaves about 30 seconds after it ends.
+
+The lasting record is the Cutboard page, from `docs/sampler_data.json`.\\
+Nothing sampled is ever drawn on the proof's rows.\\
+The files come from `analysis/sampler_feed.py`; `--feed DIR` names the folder outside a program job.

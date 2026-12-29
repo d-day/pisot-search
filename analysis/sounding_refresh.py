@@ -95,22 +95,30 @@ def merge(data, sampled, shadow, meta):
     return data
 
 
-def sample_unit(enum_q, t, L, paths, shadow, workers=4):
+def sample_unit(enum_q, t, L, paths, shadow, workers=4, on_begin=None, on_done=None):
     """Sample one (t, L) cell: the four cases, plus the B1 shadow run at L=4-7.
 
     Returns (sampled, shadow_row). sampled is the dict merge() takes; shadow_row
-    is None when no shadow run applies.
+    is None when no shadow run applies. on_begin(case, delta) and
+    on_done(case, delta, seconds) say which quadrant is being sampled, so a
+    caller can show it (analysis/sampler_feed.py); B1 is done after its shadow run.
     """
+    shadowed = bool(shadow) and 4 <= L <= 7
     quads, mean, var, total, width = {}, 0.0, 0.0, 0, [0.0] * t
     for case, delta in CASES:
+        began = time.time()
+        if on_begin:
+            on_begin(case, delta)
         r = sounding_run.cell(enum_q, case, delta, t, L, paths, workers=workers)
         quads[f"{case}{delta}"] = r["mean"]
         mean += r["mean"]; var += r["se"] ** 2; total += r["paths"]
         width = [a + b for a, b in zip(width, r["width"])]
+        if on_done and not (shadowed and (case, delta) == CASES[-1]):
+            on_done(case, delta, time.time() - began)
     sampled = {"mean": mean, "se": math.sqrt(var), "paths": total,
                "width": width, "quadrants": quads}
     row = None
-    if shadow and 4 <= L <= 7:
+    if shadowed:
         r = sounding_run.cell(enum_q, "B", 1, t, L, paths, shadow,
                               workers=workers)
         tot = r["mean"]
@@ -118,6 +126,8 @@ def sample_unit(enum_q, t, L, paths, shadow, workers=4):
             name: sum(x["mean"] * x["shadow"].get(name, 0)
                       for x in r["slices"]) / tot
             for name in shadow.split(",")}}
+        if on_done:
+            on_done(*CASES[-1], time.time() - began)
     return sampled, row
 
 

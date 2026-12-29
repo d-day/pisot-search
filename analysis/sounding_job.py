@@ -16,6 +16,11 @@ no finished cell:
   sampler_data.json   at the end: docs/sampler_data.json of this commit with the cells merged in
   summary.json        at the end: verdict, counts, commit, enum_q sha256, wall time
 
+Dashboard: inside a program job (the runner leaves program.json in the folder above OUT, or give --feed DIR)
+it writes the cell files the dashboard reads, with `sampled: true`: each quadrant (case, t, delta, L) is
+active while it is sampled and done when it ends, drawn as dots, never as a searched cell
+(analysis/sampler_feed.py). A failure to write them never fails the run.
+
 Merging into the repository's docs/sampler_data.json is a separate step, by hand, after the
 numbers are read: this program never edits the checkout.
 
@@ -43,6 +48,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import sounding_refresh as sr  # noqa: E402
+from sampler_feed import SamplerFeed  # noqa: E402
 
 REPO = os.path.dirname(HERE)
 ENUM_Q_C = os.path.join(REPO, "muse-resume", "pipeline", "enum_q.c")
@@ -144,6 +150,8 @@ def main(argv=None):
                     help="start no new cell after this many minutes (abandon rule)")
     ap.add_argument("--enum-q", help="a built enum_q; default: build it from this checkout")
     ap.add_argument("--where", default="fleet")
+    ap.add_argument("--feed", help="the run folder for the dashboard's cell files (default: the folder "
+                    "above OUT, when the program runner left program.json there)")
     ap.add_argument("--dry-run", action="store_true", help="print the plan, run nothing")
     try:
         args = ap.parse_args(argv)
@@ -168,26 +176,40 @@ def main(argv=None):
 
     out = args.out
     os.makedirs(os.path.join(out, "cells"), exist_ok=True)
+    units = [(t, L) for t in range(args.t_min, args.t_max + 1)
+             for L in range(args.l_min, args.l_max + 1)]
+    # The dashboard's cell files (AGENTS.md, CELL-VISIBLE), as rust/certsearch/suite.py writes them.
+    folder = os.path.abspath(args.feed) if args.feed else os.path.dirname(os.path.abspath(out))
+    feed = None
+    if args.feed or os.path.exists(os.path.join(folder, "program.json")):
+        feed = SamplerFeed(folder, units)
+        feed.start("building")
+        feed.heartbeat()
     scratch = tempfile.mkdtemp(prefix="sounding-")
     try:
         exe = args.enum_q or build_enum_q(scratch)
         if not exe:
+            if feed:
+                feed.finish("FAILED")
             return 1
         exe_sha = sha256(exe)
         commit = git_commit()
         log("enum_q", exe_sha[:12], "commit", commit[:12], "workers", args.workers)
 
-        units = [(t, L) for t in range(args.t_min, args.t_max + 1)
-                 for L in range(args.l_min, args.l_max + 1)]
         done = load_done(out, units)
         if done:
             log(f"resume: {len(done)} of {len(units)} cells already finished")
+            if feed:
+                for t, L in done:
+                    feed.restore(t, L)
         start = time.time()
         fresh = 0
         for t, L in units:
             if (t, L) in done:
                 continue
             if stop_requested:
+                if feed:
+                    feed.finish("stopped")
                 return EXIT_STOPPED
             if (time.time() - start) / 60 >= args.limit_min:
                 log(f"limit {args.limit_min:g} min reached with {len(units) - len(done)} "
@@ -195,13 +217,21 @@ def main(argv=None):
                 write_json(os.path.join(out, "summary.json"), {
                     "verdict": "INCOMPLETE", "cells": len(done), "of": len(units),
                     "limit_min": args.limit_min, "commit": commit})
+                if feed:
+                    feed.finish("INCOMPLETE")
                 return EXIT_INCOMPLETE
             began = time.time()
+            hooks = {}
+            if feed:
+                hooks = {"on_begin": lambda c, d, t=t, L=L: feed.begin(t, L, c, d),
+                         "on_done": lambda c, d, sec, t=t, L=L: feed.done(t, L, c, d, sec)}
             sampled, row = sr.sample_unit(exe, t, L, args.paths_per_slice,
-                                          args.shadow, args.workers)
+                                          args.shadow, args.workers, **hooks)
             done[(t, L)] = {"t": t, "L": L, "sampled": sampled, "shadow": row,
                             "sec": time.time() - began}
             write_json(cell_path(out, t, L), done[(t, L)])
+            if feed:
+                feed.unit_done(t, L, done[(t, L)]["sec"])
             fresh += 1
             left = len(units) - len(done)
             eta = (time.time() - start) / fresh * left
@@ -211,6 +241,8 @@ def main(argv=None):
                 f"{done[(t, L)]['sec']:.0f}s, about {eta / 60:.1f} min left")
         finish(out, args, done, time.time() - start, commit, exe_sha)
         log("DONE:", len(done), "cells merged into", os.path.join(out, "sampler_data.json"))
+        if feed:
+            feed.finish("passed")
         return 0
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

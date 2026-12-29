@@ -187,6 +187,8 @@ The proof's rows and each test run's rows are drawn by the same function, so a c
   The tick box "only working nodes' marks" draws only the lit ones (kept in `localStorage`).\
   The rule for test runs is in [TEST_RUNS.md](TEST_RUNS.md), "The shared visuals".
 * **A new kind of row:** add a view and call `heatRowHtml`; do not copy the row markup.
+* **Sampled cells:** a run whose `stages.json` says `sampled: true` (`analysis/sampler_feed.py`) draws its cells as dots, active or done, never solid.\\
+  The page reads the flag in `isSampledRun`; a sampled cell is evidence about tree size, not coverage, and `analysis/test_dashboard_sampled.py` checks it.
 
 ## Simulator
 
