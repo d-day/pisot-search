@@ -208,11 +208,34 @@ def in_grace(c, now=None):
     return until > (time.time() if now is None else now)
 
 
+POWERING_OFF_SEC = 90   # after a grace deadline: the last upload, the parked marker, the cloud stop and a short sleep
+
+
+def powering_off(c, now=None):
+    """True for a running node with no job that is past its grace deadline, or says it is powering off.
+    It has begun to shut down, so a job placed on it would be stranded: it cannot be started (`start.sh` only says
+    "already running") and it is no longer a grace period that a job could cut short. A report older than
+    POWERING_OFF_SEC past its deadline is treated as an old report, as before."""
+    rep = c.get('report') or {}
+    if c.get('state') != 'running' or rep.get('job'):
+        return False
+    feed = c.get('feed')
+    if isinstance(feed, dict) and feed.get('powering_off') is True:
+        return True
+    until = rep.get('grace_until')
+    if isinstance(until, bool) or not isinstance(until, (int, float)):
+        return False
+    late = (time.time() if now is None else now) - until
+    return 0 <= late < POWERING_OFF_SEC
+
+
 def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
     """('start' | 'up' | 'skip', why) for one cluster. c is a dict from gather().
     queued: {node: [job ids]} from queued_for_nodes(): a starting or idle node with jobs waiting for it is not free.
-    A node in its grace period counts as off: it is judged by the rules for a stopped node (budget, cost, order),
-    never as `up`, and never skipped for the work it is "about to start" (docs/JOBS.md, "Grace counts as off")."""
+    A node in its grace period counts as off: it is judged by the rules for a stopped node (budget, cost, order)
+    and never as `up` (docs/JOBS.md, "Grace counts as off"). Two differences from a stopped node: it is still
+    skipped for queued work it is about to start (a stopped node is protected by `pending` once started; a node
+    in grace is not), and a node past its deadline is skipped as powering off."""
     if c['provider'] == 'local':
         return 'skip', 'this PC runs its own node: use test.sh'
     if c['name'] in nodes_that_take_no_jobs() or c['node'] in nodes_that_take_no_jobs():
@@ -239,7 +262,14 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
         fits, need = J.disk_ok(job, free, grew)
         if not fits:
             return 'skip', f'only {free:g} GB free (needs {need} GB)'
+    if powering_off(c, now):
+        return 'skip', 'it is powering off (its grace period ended): start the job again once it is off'
     grace = in_grace(c, now)
+    if grace and not (job['nodes'] or owner or allowed_nodes):
+        waiting = (queued or {}).get(c['node'])
+        if waiting:     # a job is already queued for it and it takes the job within 5 s: do not give it a second one
+            return 'skip', (f'in its grace period, about to start work for {len(waiting)} queued job(s) '
+                            f'({", ".join(waiting[:3])}{", ..." if len(waiting) > 3 else ""}): new work would disturb it')
     if c['state'] in ('running', 'pending') and not grace:
         why = marker_verdict(c['marker'])
         if why:
