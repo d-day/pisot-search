@@ -8,6 +8,8 @@ trace, and replays every window's trace in exact arithmetic. Checked here on one
 - windows are the same on a second call (a fixed order, no randomness) and a restart skips them;
 - a cell label outside the A1B0 and A0 trees is refused;
 - a window whose replay fails makes the whole run fail, and the driver says which window;
+- the independent second evaluator (second_eval.py) runs on every A1B0 window, agrees with the
+  exact replay, can be turned off, and a window it rejects fails the run;
 - the per-pick counters that replay_a.py now adds are consistent: no pick decides more kills than
   its bit has, and every sole decider is also a decider.
 """
@@ -63,6 +65,75 @@ class ReplayJob(unittest.TestCase):
             self.assertEqual(w['replay']['rc'], 0)
         self.assertEqual(sum(self.summary['total']['kills_by_bit'].values()), self.summary['total']['bit_kills'])
 
+    def test_second_evaluator_ran_and_agrees(self):
+        sec = self.summary['second_eval']
+        self.assertTrue(sec['enabled'])
+        tot = sec['total']
+        self.assertEqual(tot['lines'], self.summary['total']['lines'])
+        self.assertEqual(tot['bit_kills'], self.summary['total']['bit_kills'])
+        self.assertEqual(tot['confirmed_kills'], tot['bit_kills'])
+        for key in replay_job.SECOND_FAIL:
+            self.assertEqual(tot[key], 0, key)
+        self.assertLess(tot['max_gap'], 1e-6)
+        for w in [w for w in self.windows if w['lines']]:
+            self.assertEqual(w['second']['rc'], 0)
+        with open(os.path.join(self.out, 'report.txt')) as f:
+            self.assertIn('A13.1.5 second evaluator:', f.read())
+
+    def test_second_evaluator_rejection_fails_the_run(self):
+        out = os.path.join(self.tmp.name, 'sec')
+        shutil.copytree(self.out, out)
+        with open(os.path.join(out, 'windows.jsonl')) as f:
+            recs = [json.loads(ln) for ln in f]
+        victim = next(r for r in recs if r['lines'])['name']
+        for r in recs:
+            r.pop('second', None)
+        with open(os.path.join(out, 'windows.jsonl'), 'w') as f:
+            f.writelines(json.dumps(r) + '\n' for r in recs)
+        real = replay_job.second_eval
+
+        def broken(trace):
+            rc, st, err = real(trace)
+            if os.path.basename(trace) == victim + '.trace':
+                st = dict(st, unconfirmed_kills=1, ok=False)
+                rc = 1
+            return rc, st, err
+
+        with mock.patch.object(replay_job, 'run_window', side_effect=AssertionError('reran a window')), \
+                mock.patch.object(replay_job, 'build', return_value='unused'), \
+                mock.patch.object(replay_job, 'second_eval', side_effect=broken):
+            self.assertEqual(replay_job.main([out, '2', *ARGS]), 1)
+        with open(os.path.join(out, 'summary.json')) as f:
+            summary = json.load(f)
+        self.assertFalse(summary['ok'])
+        self.assertEqual(summary['failed_windows'], [victim])
+
+    def test_second_evaluator_can_be_turned_off(self):
+        out = os.path.join(self.tmp.name, 'nosec')
+        shutil.copytree(self.out, out)
+        with mock.patch.object(replay_job, 'run_window', side_effect=AssertionError('reran a window')), \
+                mock.patch.object(replay_job, 'build', return_value='unused'), \
+                mock.patch.object(replay_job, 'second_eval', side_effect=AssertionError('ran second_eval')):
+            self.assertEqual(replay_job.main([out, '2', *ARGS, '--no-second-eval']), 0)
+        with open(os.path.join(out, 'summary.json')) as f:
+            self.assertFalse(json.load(f)['second_eval']['enabled'])
+
+    def test_a0_cells_skip_the_second_evaluator(self):
+        # second_eval.py refuses A0 records, so the driver must not hand it any
+        out = os.path.join(self.tmp.name, 'a0')
+        os.makedirs(os.path.join(out, 'traces'))
+        name = 'A13.0.5_90_1-2'
+        with open(os.path.join(out, 'traces', name + '.trace'), 'w') as f:
+            f.write('x\n')
+        with open(os.path.join(out, 'windows.jsonl'), 'w') as f:
+            f.write(json.dumps(dict(name=name, cell='A13.0.5', mode='A0', e1=90, e2=[1, 2], lines=1,
+                                    enum_status=0, seconds=0.0,
+                                    replay=dict(rc=0, stats=dict(lines=1), err=''))) + '\n')
+        with mock.patch.object(replay_job, 'build', return_value='unused'), \
+                mock.patch.object(replay_job, 'second_eval', side_effect=AssertionError('ran second_eval')):
+            rc = replay_job.main([out, '1', '--cells', 'A13.0.5', '--lines', '1', '--cflags=-O2'])
+        self.assertEqual(rc, 0)
+
     def test_per_pick_counters(self):
         total = self.summary['total']
         by_bit = total['kills_by_bit']
@@ -112,6 +183,24 @@ class ReplayJob(unittest.TestCase):
             summary = json.load(f)
         self.assertFalse(summary['ok'])
         self.assertEqual(summary['failed_windows'], [name])
+
+
+@unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
+class MinDepth(unittest.TestCase):
+    """--min-depth keeps and replays only trace lines for prefixes of that depth or deeper."""
+
+    def test_only_deep_lines_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'out')
+            rc = replay_job.main([out, '2', '--cells', 'A13.1.5', '--min-depth', '5', '--lines', '40',
+                                  '--window-lines', '40', '--max-windows', '40', '--max-sec', '3', '--cflags=-O2'])
+            with open(os.path.join(out, 'summary.json')) as f:
+                summary = json.load(f)
+        self.assertEqual(rc, 0)
+        depths = {int(k): v for k, v in summary['total']['depths'].items()}
+        self.assertTrue(depths)
+        self.assertGreaterEqual(min(depths), 5)
+        self.assertEqual(sum(depths.values()), summary['total']['lines'])
 
 
 if __name__ == '__main__':
