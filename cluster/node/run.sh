@@ -46,9 +46,16 @@ startup_log() {  # startup_log phase start_ms note
   local _dt=$(( $(_now_ms) - $2 ))
   echo "[startup] phase=$1 sec=$(printf '%d.%03d' $((_dt / 1000)) $((_dt % 1000))) note=$3"
 }
+# Bark notices from this node are deleted by the orchestrator after it verifies
+# them, never by a local child: that child dies with this service's cgroup or
+# the poweroff (docs/NOTIFICATIONS.md). Every sidecar below inherits this.
+export PISOT_BARK_SENDER=node
+export PISOT_BARK_LOG="${PISOT_BARK_LOG:-$DATA/bark.log}"
 notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
   [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ] || return 0
-  python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >/dev/null 2>&1 || true
+  # Failures go to a file, never /dev/null: a delete that silently did not
+  # happen is the failure the orchestrator-verified design exists to show.
+  python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >>"$PISOT_BARK_LOG" 2>&1 || true
 }
 # What this machine is doing now, for the cost ledger (cluster/cost.py watch reads it). Does
 # nothing unless the ledger is on (PISOT_COST_LEDGER).
@@ -557,8 +564,10 @@ SIDECARS=()
 [ -n "${PISOT_JOB_ID:-}" ] && trap 'kill $(jobs -p) 2>/dev/null; wait; exit 75' TERM INT USR1
 if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ]; then
   FEED=(--s3-uri "${PISOT_STATUS_S3_URI:-}"); [ -n "${PISOT_STATUS_GCS_URI:-}" ] && FEED=(--gcs-uri "$PISOT_STATUS_GCS_URI")
+  # --ntfy-alerts-only unconditionally: periodic status snapshots are off
+  # entirely, and an old watch_status sidecar must not bring them back.
   python3 -u watch_status.py -i "${PISOT_STATUS_INTERVAL:-1}" "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
-    --grace-file "$GRACE_FILE" --hourly-usd "${PISOT_HOURLY_USD:-0}" --ntfy-topic "${PISOT_NTFY_TOPIC:-}" ${PISOT_NTFY_TOPIC:+--ntfy-alerts-only} ${PISOT_BARK_KEY:+--ntfy-alerts-only} \
+    --grace-file "$GRACE_FILE" --hourly-usd "${PISOT_HOURLY_USD:-0}" --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --ntfy-alerts-only \
     </dev/null >>"$DATA/status.log" 2>&1 &
   SIDECARS+=($!)
 fi

@@ -10,9 +10,17 @@ secret is set, and with neither set, nothing is sent. Bark is the simple
 channel: headline plus the first detail line, with an icon instead of the
 emoji line. ntfy is the detailed channel: the full notice, unchanged.
 Both can be on together, and either works alone (docs/NOTIFICATIONS.md,
-"Bark"). Bark notices below high priority delete themselves after
+"Bark"). Bark notices below high priority are deleted after
 PISOT_BARK_TTL_SEC seconds (default 10, 0 keeps everything); errors and
 critical notices (high and urgent) stay. ntfy keeps everything.
+A node sender (PISOT_BARK_SENDER=node, set by run.sh and update.sh) never
+deletes its own notice: a detached child would die with the service cgroup
+or the poweroff, before the TTL. Instead it registers the notice id in the
+status bucket under queue/bark/ and the orchestrator deletes it, but only
+after verifying what the notice claimed (the node is down, the node checked
+in healthy, or the TTL passed). A notice that lingers is therefore an
+unverified claim, which is the point. A laptop or orchestrator sender keeps
+the old local detached delete child, which survives there.
 
 Layout. The title is just <node>. The body starts with the emoji on its own
 line, then the headline in capitals on its own line, then the details. In the
@@ -30,6 +38,7 @@ price and is labelled "(est.)"; projections from old estimates are left out.
 
   python3 pisot_ntfy.py KIND key=value ...   send one notice (used by run.sh)
   python3 pisot_ntfy.py --examples           print every notice with sample values
+  python3 pisot_ntfy.py --truth-table        print the docs/NOTIFICATIONS.md truth table
   python3 pisot_ntfy.py --bark-delete ID [SEC]  delete one Bark notice (internal)
 docs/NOTIFICATIONS.md shows the examples.
 """
@@ -85,7 +94,7 @@ BARK_KEPT_PRIORITIES = ('high', 'urgent')   # errors and critical: never auto-de
 
 
 def bark_ttl(env=None):
-    """Seconds before a non-error Bark notice deletes itself.
+    """Seconds before a non-error Bark notice is deleted.
     PISOT_BARK_TTL_SEC overrides; 0 (or negative) disables auto-delete."""
     env = os.environ if env is None else env
     try:
@@ -94,24 +103,136 @@ def bark_ttl(env=None):
         return 10.0
 
 
+def bark_log_path(env=None):
+    """Where delete and registration failures are logged: PISOT_BARK_LOG, else
+    bark.log in the node's data folder (PISOT_DATA). '' means stderr only,
+    which on a node is the journal or the caller's log file."""
+    env = os.environ if env is None else env
+    path = (env.get('PISOT_BARK_LOG') or '').strip()
+    if path:
+        return path
+    data = (env.get('PISOT_DATA') or '').strip()
+    return os.path.join(data, 'bark.log') if data else ''
+
+
+def bark_log(msg, env=None):
+    """One failure line, to stderr and to the log file when there is one.
+    Never to DEVNULL: a delete that silently did not happen is exactly the
+    failure this design exists to make visible."""
+    print(f'[bark] {msg}', file=sys.stderr, flush=True)
+    path = bark_log_path(env)
+    if path:
+        try:
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(f'{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())} [bark] {msg}\n')
+        except OSError:
+            pass
+
+
+def bark_verify_rule(text, body, priority='default'):
+    """What must be true before this Bark notice may be deleted:
+    'kept' (high/urgent: never), 'off' (the node is confirmed down),
+    'healthy' (the node checked in fresh after starting), else 'ttl'
+    (the TTL simply passed)."""
+    if priority in BARK_KEPT_PRIORITIES:
+        return 'kept'
+    headline = (text or '').strip().lower()
+    first = next((ln.strip().lower() for ln in (body or '').split('\n') if ln.strip()), '')
+    if headline == 'powered off' or first == 'powering off now':
+        return 'off'
+    if headline == 'started':
+        return 'healthy'
+    return 'ttl'
+
+
+def _s3_bucket(uri):
+    uri = (uri or '').strip()
+    if uri.startswith('s3://'):
+        return uri[len('s3://'):].split('/', 1)[0]
+    return ''
+
+
+def bark_registry_uri(env, node, bark_id):
+    """Where a node registers one Bark notice for the orchestrator to delete:
+    queue/bark/<node>/<id>.json in the status bucket. queue/ is the prefix
+    node identities may already write (run.sh's up marker lives there for the
+    same reason). PISOT_BARK_REGISTRY_URI overrides the base. '' when no
+    bucket is known from the node's own settings."""
+    env = os.environ if env is None else env
+    base = (env.get('PISOT_BARK_REGISTRY_URI') or '').strip().rstrip('/')
+    if not base:
+        bucket = ''
+        for name in ('PISOT_STATUS_S3_URI', 'PISOT_JOBS', 'PISOT_S3_QUEUE', 'PISOT_TEST_QUEUE'):
+            bucket = _s3_bucket(env.get(name))
+            if bucket:
+                break
+        if not bucket:
+            return ''
+        base = f's3://{bucket}/queue/bark'
+    safe_node = re.sub(r'[^A-Za-z0-9._-]', '-', node or 'node')
+    safe_id = re.sub(r'[^A-Za-z0-9._-]', '-', bark_id or '')
+    return f'{base}/{safe_node}/{safe_id}.json' if safe_id else ''
+
+
+def register_bark_delete(record, env=None, runner=None):
+    """Write one registration record to the status bucket, synchronously:
+    the node may power off seconds later, so this cannot be a detached
+    child either. The aws CLI is how run.sh already writes its markers.
+    True when the orchestrator can find it; failures are logged, and the
+    notice then lingers on the phone as an unverified claim."""
+    env = os.environ if env is None else env
+    uri = bark_registry_uri(env, record.get('node', ''), record.get('bark_id', ''))
+    if not uri:
+        bark_log(f"cannot register delete for {record.get('event')!r}: no status bucket "
+                 'in PISOT_STATUS_S3_URI/PISOT_JOBS/PISOT_S3_QUEUE; the notice will linger', env)
+        return False
+    payload = json.dumps(record, sort_keys=True).encode('utf-8')
+    try:
+        run = runner or subprocess.run
+        r = run(['aws', 's3', 'cp', '-', uri, '--content-type', 'application/json',
+                 '--only-show-errors'], input=payload, capture_output=True, timeout=10)
+        if r.returncode:
+            err = (r.stderr or b'').decode('utf-8', 'replace').strip().splitlines()
+            bark_log(f"registering delete at {uri} failed: {err[-1] if err else r.returncode}; "
+                     'the notice will linger', env)
+            return False
+        return True
+    except Exception as e:
+        bark_log(f'registering delete at {uri} failed: {e}; the notice will linger', env)
+        return False
+
+
 def schedule_bark_delete(notice_id, ttl, env=None):
     """Delete one Bark notice after ttl seconds, from a detached child
     process running this file's --bark-delete mode, so the deletion
-    survives the sending process exiting. Best-effort: never raises,
-    never blocks the caller. The key travels in the child's environment,
-    never on its command line."""
+    survives the sending process exiting. Laptop and orchestrator senders
+    only: on a node this child dies with the service cgroup or the
+    poweroff, so node senders register with the orchestrator instead
+    (register_bark_delete). Best-effort: never raises, never blocks the
+    caller. The key travels in the child's environment, never on its
+    command line. The child's stderr is the log file or this process's
+    stderr (the journal), never DEVNULL."""
     try:
         child_env = dict(os.environ)
         if env:
             child_env.update({k: str(v) for k, v in env.items()})
+        log_file = None
+        path = bark_log_path(child_env)
+        if path:
+            try:
+                log_file = open(path, 'a', encoding='utf-8')
+            except OSError:
+                log_file = None
         subprocess.Popen(
             [sys.executable, os.path.abspath(__file__), '--bark-delete',
              notice_id, str(ttl)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, start_new_session=True, env=child_env)
+            stderr=log_file or sys.stderr, start_new_session=True, env=child_env)
+        if log_file:
+            log_file.close()
         return True
     except Exception as e:
-        print(f'[bark] could not schedule delete: {e}', file=sys.stderr, flush=True)
+        bark_log(f'could not schedule delete: {e}', env)
         return False
 
 
@@ -130,7 +251,7 @@ def bark_delete(notice_id, ttl=0, env=None, opener=None):
         (opener or urllib.request.urlopen)(req, timeout=15).read()
         return True
     except Exception as e:
-        print(f'[bark] delete failed: {e}', file=sys.stderr, flush=True)
+        bark_log(f'delete failed for notice {notice_id}: {e}', env)
         return False
 
 
@@ -145,14 +266,21 @@ def bark_icon(tags):
 BARK_BODY_MAX = 80
 
 
-def bark_group(text, tags=''):
-    """Bark group: the event type, so the same event from many nodes stacks
-    together (four nodes starting are one group). The tag names the type;
-    without one, a slug of the headline does."""
-    for t in (tags or '').split(','):
-        if t.strip():
-            return t.strip()
-    return re.sub(r'[^a-z0-9]+', '-', (text or '').lower()).strip('-') or 'notice'
+def bark_group(text, tags='', node='', priority='default'):
+    """Bark group, two kinds of stack. State and lifecycle notices (below
+    high: starting, started, job started, budget, job done, powered off)
+    group by node lifecycle, 'node:<node>', so one node's whole story is
+    one stack. Faults and findings (high and urgent) group by event,
+    'event:<event>', so the same fault from many nodes is one stack and a
+    fault never hides inside a lifecycle stack. The event is a slug of the
+    headline, not the icon tag: several faults share the warning icon and
+    must not stack together."""
+    if priority in BARK_KEPT_PRIORITIES:
+        event = re.sub(r'[^a-z0-9]+', '-', (text or '').lower()).strip('-')
+        if not event:
+            event = next((t.strip() for t in (tags or '').split(',') if t.strip()), 'notice')
+        return f'event:{event}'
+    return f'node:{node or "unknown"}'
 
 
 def bark_body(body, text=''):
@@ -168,10 +296,12 @@ def bark_body(body, text=''):
 def build_bark_request(key, server, title, text, body, priority='default', tags='', notice_id=None):
     """Bark API v2: POST {server}/push with a JSON body. The headline becomes
     the subtitle, the icon replaces the emoji line, the body is the
-    first detail line only, and notices group by event type: Bark is the
-    glanceable channel, ntfy the record."""
+    first detail line only, and notices group by node lifecycle or by
+    event (bark_group): Bark is the glanceable channel, ntfy the record.
+    The title is the node name, which is also the lifecycle group."""
     payload = {'device_key': key, 'title': title, 'subtitle': text.upper(),
-               'body': bark_body(body, text), 'group': bark_group(text, tags),
+               'body': bark_body(body, text),
+               'group': bark_group(text, tags, node=title, priority=priority),
                'level': BARK_LEVELS.get(priority, 'active'), 'url': DASHBOARD_URL,
                'id': notice_id or uuid.uuid4().hex}
     icon = bark_icon(tags)
@@ -253,12 +383,16 @@ def build_request(topic_, title, body, priority='default'):
 
 
 def send(text, body, priority='default', tags='', env=None, opener=None, to=None,
-         bark_scheduler=None):
+         bark_scheduler=None, bark_registrar=None):
     """Send a notice titled '<node>' to every configured channel: ntfy when a
     topic is set, Bark when PISOT_BARK_KEY is set. True if any channel sent.
     Never raises, and one channel failing never blocks the other.
     `to` overrides the ntfy topic from the environment (an empty string turns
-    ntfy off for this notice; Bark still follows the environment)."""
+    ntfy off for this notice; Bark still follows the environment).
+    Below high priority, the Bark notice is deleted after the TTL: a node
+    sender (PISOT_BARK_SENDER=node) registers it for the orchestrator to
+    delete after verification, and never relies on a local child; any other
+    sender schedules the local detached delete child."""
     t = topic(env) if to is None else to.strip()
     key = bark_key(env)
     if not t and not key:
@@ -278,14 +412,25 @@ def send(text, body, priority='default', tags='', env=None, opener=None, to=None
             (opener or urllib.request.urlopen)(req, timeout=15).read()
             sent = True
             if channel == 'bark':
-                # Errors and critical notices stay; everything else
-                # deletes itself after the TTL. Scheduling is skipped
-                # when a test opener is injected, unless a scheduler
-                # is injected too.
+                # Errors and critical notices stay; everything else is
+                # deleted after the TTL, by the orchestrator for a node
+                # sender (registered, verified first) and by a local
+                # detached child for anyone else. Both are skipped when a
+                # test opener is injected, unless the matching hook is
+                # injected too.
                 ttl = bark_ttl(env)
-                if priority not in BARK_KEPT_PRIORITIES and ttl > 0 and \
-                        (opener is None or bark_scheduler is not None):
-                    (bark_scheduler or schedule_bark_delete)(bark_id, ttl, env)
+                if priority not in BARK_KEPT_PRIORITIES and ttl > 0:
+                    sender = ((os.environ if env is None else env).get('PISOT_BARK_SENDER') or '').strip()
+                    if sender == 'node':
+                        if opener is None or bark_registrar is not None:
+                            record = {'v': 1, 'bark_id': bark_id, 'node': title,
+                                      'event': text,
+                                      'group': bark_group(text, tags, node=title, priority=priority),
+                                      'priority': priority, 'sent_at': int(time.time()),
+                                      'ttl': ttl, 'verify': bark_verify_rule(text, body, priority)}
+                            (bark_registrar or register_bark_delete)(record, env)
+                    elif opener is None or bark_scheduler is not None:
+                        (bark_scheduler or schedule_bark_delete)(bark_id, ttl, env)
         except Exception as e:  # a failed notice must never stop the caller
             print(f'[{channel}] send failed: {e}', file=sys.stderr, flush=True)
     return sent
@@ -658,11 +803,155 @@ EXAMPLES = [
     ('node service restarted', node_action('restart', 'release.sh', 'the hold was lifted')),
     ('job started', job_action('start', 'bench-1', 'test job, t=9', 'job.py')),
     ('job stopped', job_action('stop', 'bench-1', by='job.py')),
+    ('job released', job_action('release', 'bench-1', by='job.py')),
 ]
 
 
 def render(n, node='aws-east2'):
     return f'{node}   [{n.priority}]\n{layout(n.text, n.body, n.tags)}'
+
+
+# ---- the truth table --------------------------------------------------------------
+# One row per notice kind, for docs/NOTIFICATIONS.md. Priority, level, group,
+# icon and the Bark body come from the example Notice itself, so they cannot
+# drift from the code; the test checks the docs hold this exact table and
+# that every example has a row. `where` is who sends it: a node sender's
+# notices are deleted by the orchestrator after verification, a laptop
+# sender's by its own detached child. `lingering` is what it means when the
+# notice is still on the phone long after it should have gone: for a
+# verified delete, the claim was never confirmed.
+CATALOG_INFO = {
+    '1. started': ('node', 'booted, once per configuration',
+                   'no healthy check-in'),
+    '2. valid Pisot in a result': ('node', 'watch_status saw a new valid Pisot',
+                                   'kept on purpose: dismiss by hand'),
+    '2. valid Pisot on recheck': ('node', 'recertify.py verified a Pisot',
+                                  'kept on purpose: dismiss by hand'),
+    '2. valid Pisot in a test run': ('node', 'valid Pisot in test run',
+                                     'kept on purpose: dismiss by hand'),
+    '3. job done, powering off': ('node', 'out of work, grace countdown started',
+                                  'orchestrator or registry unreachable'),
+    '3. whole fleet finished': ('node', 'first node claims fleet finished',
+                                'kept on purpose: dismiss by hand'),
+    '3. job done, power-off turned off': ('node', 'job finished, node stays up',
+                                          'orchestrator or registry unreachable'),
+    '3. test run done, power-off turned off': ('node', 'test run finished, node stays up',
+                                               'orchestrator or registry unreachable'),
+    '4. budget 50% / 80%': ('node', 'spend crossed 50%/80%, once each',
+                            'orchestrator or registry unreachable'),
+    '4. budget cap': ('node', 'spend reached 95%, powering off',
+                      'kept on purpose: dismiss by hand'),
+    '4. worker crashed': ('node', 'worker crashed, max every 30 min',
+                          'kept on purpose: dismiss by hand'),
+    '4. crash loop': ('node', '9 crashes in 15 min',
+                      'kept on purpose: dismiss by hand'),
+    '4. self-test failed': ('node', 'power-on self-test failed',
+                            'kept on purpose: dismiss by hand'),
+    '4. self-test failed on a held node': ('node', 'power-on self-test failed, node held up',
+                                           'kept on purpose: dismiss by hand'),
+    '4. task quarantined': ('node', 'task errored thrice, set aside',
+                            'kept on purpose: dismiss by hand'),
+    '4. idle backstop': ('node', 'no worker past grace + 10 min',
+                         'kept on purpose: dismiss by hand'),
+    '4. spot interruption (AWS)': ('node', 'AWS metadata warned of a spot stop',
+                                   'kept on purpose: dismiss by hand'),
+    '4. spot interruption (GCP)': ('node', 'GCP metadata warned of preemption',
+                                   'kept on purpose: dismiss by hand'),
+    '4. disk nearly full': ('node', 'free disk under warn percentage',
+                            'kept on purpose: dismiss by hand'),
+    '5. idle, others still working': ('node', 'others hold remaining cells',
+                                      'orchestrator or registry unreachable'),
+    'grace: cut short by the cap': ('node', 'countdown shortened by cap',
+                                    'orchestrator or registry unreachable'),
+    'grace: staying up': ('node', 'stay_up file paused the countdown',
+                          'orchestrator or registry unreachable'),
+    'powered off': ('node', 'grace period over, powering off now',
+                    'not confirmed down, maybe billing'),
+    'powered off (machine shut down)': ('node', 'the machine itself is shutting down',
+                                        'not confirmed down, maybe billing'),
+    'code updated': ('node', 'update.sh applied new code at start',
+                     'orchestrator or registry unreachable'),
+    'update held': ('node', 'update held, once per commit',
+                    'orchestrator or registry unreachable'),
+    'update failed': ('node', 'update.sh build failed and rolled back',
+                      'kept on purpose: dismiss by hand'),
+    'node started from outside': ('laptop', 'powered on from outside',
+                                  'sender/delete child died'),
+    'node stopped from outside': ('laptop', 'ops script powered a node off',
+                                  'sender/delete child died'),
+    'node created': ('laptop', 'deploy.sh launched a machine',
+                     'sender/delete child died'),
+    'node deleted': ('laptop', 'machine and disk deleted',
+                     'kept on purpose: dismiss by hand'),
+    'node service restarted': ('laptop', 'node service restarted from outside',
+                                'sender/delete child died'),
+    'job started': ('laptop', 'job.py started or restarted a job',
+                    'sender/delete child died'),
+    'job stopped': ('laptop', 'job.py stopped a job',
+                    'sender/delete child died'),
+    'job released': ('laptop', 'job.py released a job',
+                     'sender/delete child died'),
+}
+
+# Notices that are not in the catalog above: the orchestrator's own alerts,
+# the periodic status snapshot (off), and the boot signal (not a phone notice).
+EXTRA_TRUTH_ROWS = [
+    ('orchestrator alert', 'orchestrator fault or warning',
+     'high/timeSensitive', 'event:orchestrator-alert', 'warning', 'the alert detail',
+     'kept', 'none', 'kept on purpose: dismiss by hand'),
+    ('status snapshot', 'never sent: periodic snapshots are off',
+     '-', '-', '-', '-', 'never sent', 'none', 'old sidecar running, restart service'),
+    ('boot up signal', 'booted, for start.sh, ntfy only',
+     'min/passive', '-', '-', 'up node, boot id, time, commit',
+     'never sent to Bark', 'none', 'not a phone notice'),
+]
+
+
+def _truth_cell(s):
+    return str(s).replace('|', '\\|').replace('\n', ' ')
+
+
+def truth_table_rows():
+    """(notice, trigger, priority/level, group, icon, Bark body, delete rule,
+    verifier, lingering meaning) for every notice kind."""
+    rows = []
+    for label, n in EXAMPLES:
+        where, trigger, lingering = CATALOG_INFO[label]
+        rule = bark_verify_rule(n.text, n.body, n.priority)
+        if rule == 'kept':
+            delete, verifier = 'kept', 'none'
+        elif where == 'node' and rule == 'off':
+            delete = 'orchestrator-verified'
+            verifier = 'orchestrator: provider/feed silence'
+        elif where == 'node' and rule == 'healthy':
+            delete = 'orchestrator-verified'
+            verifier = 'orchestrator: fresh status feed'
+        elif label == '3. job done, powering off':
+            # The grace-0 variant says "powering off now" instead of counting
+            # down, and that claim is verified like powered off.
+            delete = 'orchestrator 10 s / verified'
+            verifier = 'orchestrator: clock/provider/feed'
+        elif where == 'node':
+            delete, verifier = 'orchestrator after 10 s', 'orchestrator: the clock'
+        else:
+            delete, verifier = 'sender after 10 s', 'sender: the clock'
+        rows.append((label, trigger, f'{n.priority}/{BARK_LEVELS.get(n.priority, "active")}',
+                     bark_group(n.text, n.tags,
+                                node='jobs' if label.startswith('job ') else 'aws-east2',
+                                priority=n.priority),
+                     n.tags.split(',')[0],
+                     bark_body(n.body, n.text), delete, verifier, lingering))
+    return rows + EXTRA_TRUTH_ROWS
+
+
+def render_truth_table():
+    head = ('Notice', 'Trigger', 'Priority/level', 'Group', 'Icon', 'Bark body',
+            'Delete', 'Verifier', 'Lingering')
+    lines = ['| ' + ' | '.join(head) + ' |',
+             '|' + '|'.join('---' for _ in head) + '|']
+    for row in truth_table_rows():
+        lines.append('| ' + ' | '.join(_truth_cell(c) for c in row) + ' |')
+    return '\n'.join(lines)
 
 
 def _old_form(argv):
@@ -694,6 +983,9 @@ def main(argv=None):
     if argv[:1] == ['--examples']:
         for label, n in EXAMPLES:
             print(f'--- {label}\n{render(n)}\n')
+        return 0
+    if argv[:1] == ['--truth-table']:
+        print(render_truth_table())
         return 0
     if not argv or argv[0] not in KINDS:
         print(f'usage: pisot_ntfy.py KIND key=value ... | --examples\nkinds: {", ".join(KINDS)}',

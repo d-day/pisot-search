@@ -1,7 +1,7 @@
 # Phone notifications (ntfy and Bark)
 
 Nodes send push notices through [ntfy.sh](https://ntfy.sh), through [Bark](https://bark.day.app) on the iPhone, or through both at once.\
-This page lists every notice, shows an example of each, records what changed in the review of 2026-12-21, and lists ideas for more.
+This page lists every notice, shows an example of each, gives the truth table of how each is supposed to work, records what changed in the review of 2026-12-21, and lists ideas for more.
 
 ## The policy
 
@@ -62,9 +62,12 @@ After that every sender finds the key where it already finds the topic.
    - Nodes: `/etc/pisot/node.env` (see `cluster/node/node.env.example`).
    - Ops scripts and `job.py`: the cluster file `cluster/ops/clusters/<name>.env`, or the environment.\
      `job.py` reads the first cluster file that sets one, like the topic.
-   - Orchestrator: `~/.config/pisot/orchestrator.env` (see `cluster/orchestrator/orchestrator.env.example`).
+   - Orchestrator: `~/.config/pisot/orchestrator.env` (see `cluster/orchestrator/orchestrator.env.example`).\
+     The orchestrator needs the key even if its own alerts are unwanted: it is what deletes node notices after verifying them (below).\
+     Its AWS identity also needs `s3:GetObject`, `s3:DeleteObject` and `s3:ListBucket` on `queue/bark/*` in the status bucket (`docs/ORCHESTRATOR.md`, "Restricted permissions").
 4. **Restart** the node service or the orchestrator so the new variable is read.\
-   A node picks it up on its next start or update.
+   A node picks it up on its next start or update.\
+   Until a node restarts, its old sidecars keep their old behaviour, including a periodic status snapshot if one was running: restart the service, do not just update the code under it.
 
 That is all.\
 No Bark server runs on any node: each sender posts one HTTPS request to `https://api.day.app/push`.\
@@ -81,16 +84,39 @@ The icon replaces the emoji line, and the body is one line.
   The rest of the details are on ntfy, the detailed channel.
 - **Icon:** one per notice kind, from `docs/icons/`, served by GitHub Pages.\
   Colour is the category: green done, amber money, red warning, blue information, grey off, gold for a Pisot found.
-- **Group:** the event type, so the same event from many nodes stacks together.\\
-  Four nodes starting at once are one stack, not four.\\
-  The title still names the node each notice came from.
+- **Group:** state and lifecycle notices group by node, faults and findings group by event.\\
+  Below high priority the group is `node:<node>`: starting, started, job started, budget, job done and powered off from one node are one stack, its whole story.\\
+  High and urgent the group is `event:<event>`: the same fault from many nodes is one stack, and a fault never hides inside a lifecycle stack.\\
+  Job notices are titled `jobs`, so they stack as `node:jobs`.
 - **Tap:** opens the dashboard.
 - **Level:** urgent becomes `critical` (rings through silent mode), high becomes `timeSensitive` (shows in Focus), default becomes `active`, and low or min becomes `passive` (no screen wake).
-- **Auto-delete:** every Bark notice below high priority deletes itself after 10 seconds.\\
+- **Auto-delete:** every Bark notice below high priority is deleted after 10 seconds, once what it claimed is verified.\\
   Errors and critical notices (high and urgent) stay until dismissed.\\
   `PISOT_BARK_TTL_SEC` changes the delay; `0` keeps everything.\\
-  Deletion is by notice id from a detached helper, so it happens even when the sender has exited.\\
   ntfy notices are never deleted: ntfy is the record.
+
+### Who deletes a Bark notice
+
+A node cannot delete its own notice.\
+The old detached helper died with the `pisot-node.service` cgroup, and a poweroff 5 seconds after the notice beat the 10 second delay anyway.\
+So the orchestrator deletes, after verification:
+
+- **Register:** a node sender (`PISOT_BARK_SENDER=node`, set by `run.sh` and `update.sh`, inherited by every sidecar) writes one small record per below-high notice to `queue/bark/<node>/<id>.json` in the status bucket, synchronously, before it can power off.\
+  The record holds the Bark id, the node, the event, the time sent, the TTL and what must be verified.\
+  `queue/` is the prefix node identities may already write, the same reason the boot up marker lives there.
+- **Verify, then delete:** the orchestrator checks the registry every `ORCH_BARK_POLL_SEC` seconds (default 5, and once per round) and deletes a notice only when its claim holds:
+  - `powered off` (and any "powering off now"): the provider says the node is stopped, terminated or gone, or its status feed has been silent for 180 seconds since the notice.
+  - `started`: the node's status feed is fresh and newer than the notice, a healthy check-in.
+  - Everything else below high: the 10 second TTL has passed.
+- **Lingering means unverified:** a notice still on the phone is a claim nobody confirmed.\
+  A lingering `powered off` may still be up and billing.\
+  A lingering `started` never checked in healthy.\
+  That dead-man's switch is the point: do not "fix" it by deleting on a timer.
+- **Laptop senders keep the local helper:** ops scripts, `job.py` and the orchestrator's own notices are sent from machines that stay up, so their below-high notices delete themselves from a detached child after the TTL, as before.
+- **Failures are logged, never swallowed:** registration and delete failures go to `bark.log` in the node's data folder, to `~/.cache/pisot/notify.log` for ops scripts, and to the orchestrator's journal.\
+  The orchestrator's status file carries `bark_deletes` counters (seen, deleted, waiting, failed) while a Bark key is set.
+- **Activation:** this needs `PISOT_BARK_KEY` on the orchestrator, the `queue/bark/*` permissions above, and a restart of the orchestrator and of each node service.\
+  Without the orchestrator key or permissions, node notices linger instead of deleting, which is visible on the phone and in the journal.
 
 ### What stays ntfy-only
 
@@ -99,9 +125,16 @@ Everything else works with Bark alone.
 
 - **The boot "up" push** (`PISOT_UP_PUSH`, topic `<topic>-up`) is a machine-to-machine signal for `start.sh`, not a phone notice.\
   It stays on ntfy.
-- **Telegram** in `watch_status.py` is untouched.
+- **Telegram** in `watch_status.py` sends the same valid-Pisot alert as the other channels, and nothing else.
 
 Everything else, including spot interruption, disk nearly full, budget warnings and the valid-Pisot alert, works with Bark alone.
+
+### No periodic status snapshot
+
+`watch_status.py` never sends a periodic status snapshot, on Bark, ntfy or Telegram.\
+Its only phone notice is a newly found valid Pisot.\
+`run.sh` passes `--ntfy-alerts-only` unconditionally, and `watch_status.py` ignores `--notify-sec` and `--ntfy-alerts-only` either way, so no launcher flag brings snapshots back.\
+A snapshot still arriving means an old `watch_status.py` sidecar is still running under updated code: restart the node service.
 
 ## What a node sends now
 
@@ -222,6 +255,53 @@ These messages are about the machines themselves, not the mathematics.
 - **Update held back:** because in-flight tasks would restart, tracked files were edited, a checkout was refused, or a search the service did not start is running (`cluster/node/README.md`, "Stray guard").
 - **Disk nearly full:** below `PISOT_DISK_WARN_PCT` (default 10%) free on the data disk.\
   It is sent again only after the disk recovers above 1.5 times that.
+
+## Truth table
+
+How every notice is supposed to work, for a node named `aws-east2`.\
+This table is generated from the catalog in `muse-resume/pipeline/pisot_ntfy.py` (`--truth-table`), and the tests check this page holds it verbatim, so it cannot drift from the code.\
+State and lifecycle rows group as `node:aws-east2`; fault and finding rows group as `event:<event>`.
+
+| Notice | Trigger | Priority/level | Group | Icon | Bark body | Delete | Verifier | Lingering |
+|---|---|---|---|---|---|---|---|---|
+| 1. started | booted, once per configuration | default/active | node:aws-east2 | rocket | a09135f code version | orchestrator-verified | orchestrator: fresh status feed | no healthy check-in |
+| 2. valid Pisot in a result | watch_status saw a new valid Pisot | urgent/critical | event:valid-pisot-found | rotating_light | 1 valid Pisot result on this node | kept | none | kept on purpose: dismiss by hand |
+| 2. valid Pisot on recheck | recertify.py verified a Pisot | urgent/critical | event:pisot-found | rotating_light | B13 d1 L4 task | kept | none | kept on purpose: dismiss by hand |
+| 2. valid Pisot in a test run | valid Pisot in test run | high/timeSensitive | event:test-run-valid-pisot | warning | 1 valid Pisot result in test run smoke-1 | kept | none | kept on purpose: dismiss by hand |
+| 3. job done, powering off | out of work, grace countdown started | default/active | node:aws-east2 | hourglass | t=12..13 finished | orchestrator 10 s / verified | orchestrator: clock/provider/feed | orchestrator or registry unreachable |
+| 3. whole fleet finished | first node claims fleet finished | high/timeSensitive | event:fleet-done | tada | 263 cells finished (t=12..13) | kept | none | kept on purpose: dismiss by hand |
+| 3. job done, power-off turned off | job finished, node stays up | default/active | node:aws-east2 | white_check_mark | t=12..13 finished | orchestrator after 10 s | orchestrator: the clock | orchestrator or registry unreachable |
+| 3. test run done, power-off turned off | test run finished, node stays up | default/active | node:aws-east2 | white_check_mark | smoke-1: t=9..9 finished | orchestrator after 10 s | orchestrator: the clock | orchestrator or registry unreachable |
+| 4. budget 50% / 80% | spend crossed 50%/80%, once each | default/active | node:aws-east2 | heavy_dollar_sign | $09.81 spent so far (est.) | orchestrator after 10 s | orchestrator: the clock | orchestrator or registry unreachable |
+| 4. budget cap | spend reached 95%, powering off | high/timeSensitive | event:budget-cap | money_with_wings | powering off now | kept | none | kept on purpose: dismiss by hand |
+| 4. worker crashed | worker crashed, max every 30 min | high/timeSensitive | event:worker-crashed | warning | 9 exit status | kept | none | kept on purpose: dismiss by hand |
+| 4. crash loop | 9 crashes in 15 min | high/timeSensitive | event:crash-loop | warning | 9 crashes in the last 15 min | kept | none | kept on purpose: dismiss by hand |
+| 4. self-test failed | power-on self-test failed | high/timeSensitive | event:self-test-failed | warning | the search exited with status 1 | kept | none | kept on purpose: dismiss by hand |
+| 4. self-test failed on a held node | power-on self-test failed, node held up | high/timeSensitive | event:self-test-failed | warning | fast self-test at power-on | kept | none | kept on purpose: dismiss by hand |
+| 4. task quarantined | task errored thrice, set aside | high/timeSensitive | event:task-quarantined | warning | A13 d1 L8 task | kept | none | kept on purpose: dismiss by hand |
+| 4. idle backstop | no worker past grace + 10 min | high/timeSensitive | event:idle-backstop | warning | 40 min with no worker | kept | none | kept on purpose: dismiss by hand |
+| 4. spot interruption (AWS) | AWS metadata warned of a spot stop | high/timeSensitive | event:spot-interruption | warning | 14:35 UTC AWS stops it | kept | none | kept on purpose: dismiss by hand |
+| 4. spot interruption (GCP) | GCP metadata warned of preemption | high/timeSensitive | event:spot-interruption | warning | now GCP preempts it | kept | none | kept on purpose: dismiss by hand |
+| 4. disk nearly full | free disk under warn percentage | high/timeSensitive | event:disk-nearly-full | floppy_disk | 5.0 GB free (5%) | kept | none | kept on purpose: dismiss by hand |
+| 5. idle, others still working | others hold remaining cells | default/active | node:aws-east2 | zzz | 3 cells still held by other nodes | orchestrator after 10 s | orchestrator: the clock | orchestrator or registry unreachable |
+| grace: cut short by the cap | countdown shortened by cap | default/active | node:aws-east2 | hourglass | t=12..13 finished | orchestrator after 10 s | orchestrator: the clock | orchestrator or registry unreachable |
+| grace: staying up | stay_up file paused the countdown | low/passive | node:aws-east2 | pause_button | stay_up file found | orchestrator after 10 s | orchestrator: the clock | orchestrator or registry unreachable |
+| powered off | grace period over, powering off now | default/active | node:aws-east2 | zzz | grace period over | orchestrator-verified | orchestrator: provider/feed silence | not confirmed down, maybe billing |
+| powered off (machine shut down) | the machine itself is shutting down | default/active | node:aws-east2 | zzz | machine shut down | orchestrator-verified | orchestrator: provider/feed silence | not confirmed down, maybe billing |
+| code updated | update.sh applied new code at start | default/active | node:aws-east2 | arrows_counterclockwise | a09135f new version | orchestrator after 10 s | orchestrator: the clock | orchestrator or registry unreachable |
+| update held | update held, once per commit | default/active | node:aws-east2 | pause_button | a09135f not applied | orchestrator after 10 s | orchestrator: the clock | orchestrator or registry unreachable |
+| update failed | update.sh build failed and rolled back | high/timeSensitive | event:update-failed | x | a09135f failed to build | kept | none | kept on purpose: dismiss by hand |
+| node started from outside | powered on from outside | default/active | node:aws-east2 | arrow_forward | the machine is being powered on | sender after 10 s | sender: the clock | sender/delete child died |
+| node stopped from outside | ops script powered a node off | default/active | node:aws-east2 | stop_button | the machine is being powered off | sender after 10 s | sender: the clock | sender/delete child died |
+| node created | deploy.sh launched a machine | default/active | node:aws-east2 | package | a new machine was launched | sender after 10 s | sender: the clock | sender/delete child died |
+| node deleted | machine and disk deleted | high/timeSensitive | event:node-deleted | wastebasket | the machine and its disk are gone | kept | none | kept on purpose: dismiss by hand |
+| node service restarted | node service restarted from outside | default/active | node:aws-east2 | repeat | the machine stays on | sender after 10 s | sender: the clock | sender/delete child died |
+| job started | job.py started or restarted a job | default/active | node:jobs | clipboard | bench-1 job | sender after 10 s | sender: the clock | sender/delete child died |
+| job stopped | job.py stopped a job | default/active | node:jobs | stop_button | bench-1 job | sender after 10 s | sender: the clock | sender/delete child died |
+| job released | job.py released a job | default/active | node:jobs | clipboard | bench-1 job | sender after 10 s | sender: the clock | sender/delete child died |
+| orchestrator alert | orchestrator fault or warning | high/timeSensitive | event:orchestrator-alert | warning | the alert detail | kept | none | kept on purpose: dismiss by hand |
+| status snapshot | never sent: periodic snapshots are off | - | - | - | - | never sent | none | old sidecar running, restart service |
+| boot up signal | booted, for start.sh, ntfy only | min/passive | - | - | up node, boot id, time, commit | never sent to Bark | none | not a phone notice |
 
 ## Examples
 
@@ -581,6 +661,13 @@ job.py asked for it
 aws-east2   [default]
 ⏹️
 JOB STOPPED
+bench-1 job
+job.py asked for it
+
+--- job released
+aws-east2   [default]
+📋
+JOB RELEASED
 bench-1 job
 job.py asked for it
 ```

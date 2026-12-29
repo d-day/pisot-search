@@ -383,7 +383,13 @@ node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0
 # never fails the action. OPS_NTFY_PY is the sender (the tests replace it).
 notify() {  # notify KIND key=value ...
   [ "$DRY_RUN" != 1 ] && [ "${OPS_NOTIFY:-1}" != 0 ] && [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ] || return 0
-  python3 "${OPS_NTFY_PY:-$REPO_ROOT/muse-resume/pipeline/pisot_ntfy.py}" "$@" </dev/null >/dev/null 2>&1 || true
+  # A laptop/orchestrator sender, not a node: its Bark notices delete
+  # themselves from a local detached child, which survives here. Failures
+  # go to a log file, never /dev/null (docs/NOTIFICATIONS.md).
+  local log="${OPS_NOTIFY_LOG:-$HOME/.cache/pisot/notify.log}"
+  mkdir -p "$(dirname "$log")" 2>/dev/null || log=/dev/stderr
+  PISOT_BARK_SENDER=laptop PISOT_BARK_LOG="$log" \
+    python3 "${OPS_NTFY_PY:-$REPO_ROOT/muse-resume/pipeline/pisot_ntfy.py}" "$@" </dev/null >>"$log" 2>&1 || true
 }
 # Who asked: OPS_ACTION_BY (the orchestrator sets it), else the script that is running.
 ops_by() {

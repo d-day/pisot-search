@@ -42,6 +42,9 @@ A wrong start costs money; a skipped one waits two minutes.
   Use it for AWS, whose persistent Spot requests restart nodes themselves.
 * **Alerts (ntfy):** budget cap, three failed starts in a row, an unreadable marker or feed.\
   Each is sent once until it clears.
+* **Bark deletes:** with `PISOT_BARK_KEY` set, the watchdog also deletes nodes' below-high Bark notices, but only after verifying what each claimed: the node is down, the node checked in healthy, or the TTL passed.\
+  Nodes register notices under `queue/bark/` in the status bucket; the registry is checked every `ORCH_BARK_POLL_SEC` seconds (default 5, `0` means once per round) and the status file carries `bark_deletes` counters.\
+  A notice that lingers is an unverified claim, on purpose ([NOTIFICATIONS.md](NOTIFICATIONS.md), "Who deletes a Bark notice").
 * **Oracle guest off but still billed (off by default):** `ORCH_STOP_OFF_GUESTS=1` in the orchestrator's settings.\
   Oracle keeps billing an instance whose guest ran `sudo poweroff` until it gets an API `STOP` ([ORACLE.md](ORACLE.md)).\
   With the setting on, each round the watchdog asks, for every Oracle node it reads as stopped, whether Oracle itself still says `RUNNING` and the guest is proven off: the node's own parked marker, and no feed update since.\
@@ -213,14 +216,18 @@ Each cloud gets its own identity, and none of the laptop's keys.
     {"Effect": "Allow", "Action": "ec2:StartInstances", "Resource": "arn:aws:ec2:*:*:instance/*",
      "Condition": {"StringLike": {"aws:ResourceTag/pisot-cluster": "*"}}},
     {"Effect": "Allow", "Action": "s3:GetObject",
-     "Resource": ["arn:aws:s3:::BUCKET/status_*.json", "arn:aws:s3:::BUCKET/parked/*"]},
+     "Resource": ["arn:aws:s3:::BUCKET/status_*.json", "arn:aws:s3:::BUCKET/parked/*",
+                  "arn:aws:s3:::BUCKET/queue/bark/*"]},
+    {"Effect": "Allow", "Action": "s3:DeleteObject",
+     "Resource": "arn:aws:s3:::BUCKET/queue/bark/*"},
     {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKET",
-     "Condition": {"StringLike": {"s3:prefix": ["parked/*", "status_*"]}}},
+     "Condition": {"StringLike": {"s3:prefix": ["parked/*", "status_*", "queue/bark/*"]}}},
     {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::BUCKET/status_orchestrator.json"}]}
   ```
 
   `ListBucket` makes a missing marker read as "not found" instead of "forbidden".\
-  The watchdog treats "forbidden" as unreadable and does not start the node.
+  The watchdog treats "forbidden" as unreadable and does not start the node.\
+  The `queue/bark/*` lines are for the Bark delete reaper: without them, registered notices cannot be read or cleared and linger on the phone, and the journal says why.
 * **GCP (service account with a key file):** a custom role with `compute.instances.get`, `compute.instances.start` and `compute.zoneOperations.get`.\
   Sign in with `gcloud auth activate-service-account --key-file`.
 * **Oracle (no key file):** add the orchestrator instance to a dynamic group (`instance.id = '<its OCID>'`).\

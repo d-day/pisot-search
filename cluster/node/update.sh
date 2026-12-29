@@ -28,9 +28,14 @@ DATA="${PISOT_DATA:-/var/lib/pisot/data}"
 PIPE="$SRC/muse-resume/pipeline"
 CKPT="${PISOT_CKPT:-$PIPE/q_search_checkpoint}"
 log() { echo "[update] $*"; }
+# A node sender: the orchestrator deletes its Bark notices after verification
+# (docs/NOTIFICATIONS.md), never a local child that dies with the service.
+export PISOT_BARK_SENDER=node
+export PISOT_BARK_LOG="${PISOT_BARK_LOG:-$DATA/bark.log}"
 notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
   [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ] && [ "$MODE" != check ] || return 0
-  python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >/dev/null 2>&1 || true
+  mkdir -p "$DATA" 2>/dev/null || true
+  python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >>"$PISOT_BARK_LOG" 2>&1 || true
 }
 held_notice() {  # version|edited|checkout: once per held commit, not at every restart
   [ "$(cat "$DATA/update_held_notified" 2>/dev/null)" = "$NEW" ] && return 0

@@ -101,7 +101,7 @@ class TestPisotNtfy(unittest.TestCase):
         self.assertEqual(payload['title'], 'aws-east2')
         self.assertEqual(payload['subtitle'], 'VALID PISOT FOUND')
         self.assertEqual(payload['body'], '1 result')          # no emoji line
-        self.assertEqual(payload['group'], 'rotating_light')   # event type, not node
+        self.assertEqual(payload['group'], 'event:valid-pisot-found')   # a finding groups by event
         self.assertEqual(payload['level'], 'critical')
         self.assertEqual(payload['icon'],
                          'https://d-day.github.io/pisot-search/icons/rotating_light.png')
@@ -122,21 +122,45 @@ class TestPisotNtfy(unittest.TestCase):
         self.assertEqual(payload['subtitle'], '80% BUDGET ALERT')
         self.assertEqual(payload['body'], '$24.10 spent so far (est.)')
 
-    def test_bark_groups_by_event_type_not_node(self):
-        groups = set()
-        for node in ('aws-east1', 'aws-east2', 'aws-west2', 'gcp-cent1'):
-            op = FakeOpener()
-            env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': node}
-            self.assertTrue(pisot_ntfy.send('started', 'proof t=14..17', 'default',
-                                            'rocket', env=env, opener=op))
-            payload = json.loads(op.requests[0].data.decode('utf-8'))
-            self.assertEqual(payload['title'], node)       # title stays the node
-            groups.add(payload['group'])
-        self.assertEqual(groups, {'rocket'})               # four starts, one stack
-        # No tag: a slug of the headline names the event type.
-        self.assertEqual(pisot_ntfy.bark_group('80% budget alert'), '80-budget-alert')
-        self.assertEqual(pisot_ntfy.bark_group('started', 'rocket'), 'rocket')
-        self.assertEqual(pisot_ntfy.bark_group(''), 'notice')
+    def test_bark_groups_lifecycle_by_node_and_faults_by_event(self):
+        # State/lifecycle (below high): one stack per node, whatever the event.
+        lifecycle = [('node starting', 'arrow_forward'), ('started', 'rocket'),
+                     ('job started', 'clipboard'), ('80% budget alert', 'heavy_dollar_sign'),
+                     ('job done', 'hourglass'), ('powered off', 'zzz'),
+                     ('staying up', 'pause_button'), ('code updated', 'arrows_counterclockwise')]
+        for node in ('aws-east2', 'gcp-cent1'):
+            groups = set()
+            for text, tag in lifecycle:
+                op = FakeOpener()
+                env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': node}
+                self.assertTrue(pisot_ntfy.send(text, 'detail', 'default', tag,
+                                                env=env, opener=op))
+                payload = json.loads(op.requests[0].data.decode('utf-8'))
+                self.assertEqual(payload['title'], node)   # title stays the node
+                groups.add(payload['group'])
+            self.assertEqual(groups, {f'node:{node}'})     # one lifecycle stack per node
+        # Faults/findings (high/urgent): one stack per event, across nodes,
+        # and distinct faults sharing the warning icon do not stack together.
+        faults = [('worker crashed', 'high'), ('crash loop', 'high'),
+                  ('spot interruption', 'high'), ('budget cap', 'high'),
+                  ('FLEET DONE', 'high'), ('node deleted', 'high'),
+                  ('valid Pisot found', 'urgent')]
+        groups = {}
+        for text, priority in faults:
+            for node in ('aws-east2', 'gcp-cent1'):
+                op = FakeOpener()
+                env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': node}
+                pisot_ntfy.send(text, 'detail', priority, 'warning', env=env, opener=op)
+                groups.setdefault(text, set()).add(
+                    json.loads(op.requests[0].data.decode('utf-8'))['group'])
+        for text, _ in faults:
+            self.assertEqual(len(groups[text]), 1, text)    # same event, one stack
+            self.assertTrue(next(iter(groups[text])).startswith('event:'), text)
+        self.assertEqual(len({next(iter(g)) for g in groups.values()}), len(faults))
+        self.assertEqual(pisot_ntfy.bark_group('80% budget alert', node='n1'), 'node:n1')
+        self.assertEqual(pisot_ntfy.bark_group('started', 'rocket', node='n1'), 'node:n1')
+        self.assertEqual(pisot_ntfy.bark_group('', priority='high'), 'event:notice')
+        self.assertEqual(pisot_ntfy.bark_group('started'), 'node:unknown')
 
     def test_bark_body_caps_a_long_first_line(self):
         long_line = 'x' * 200
@@ -212,6 +236,98 @@ class TestPisotNtfy(unittest.TestCase):
         self.assertEqual(json.loads(op.requests[0].data),
                          {'device_key': 'k', 'id': 'abc123', 'delete': 1})
         self.assertFalse(pisot_ntfy.bark_delete('abc123', 0, env={}, opener=op))
+
+    def test_node_sender_registers_for_orchestrator_delete_never_local_child(self):
+        registered, scheduled = [], []
+        env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': 'aws-east2',
+               'PISOT_BARK_SENDER': 'node', 'PISOT_STATUS_S3_URI': 's3://bkt/status_aws.json'}
+        cases = [('started', 'a09135f code version', 'default', 'rocket', 'healthy'),
+                 ('powered off', 'grace period over', 'default', 'zzz', 'off'),
+                 ('job done', 'powering off now', 'default', 'zzz', 'off'),
+                 ('80% budget alert', '$09.81 spent', 'default', 'heavy_dollar_sign', 'ttl'),
+                 ('job done', 't=12..13 finished', 'default', 'hourglass', 'ttl'),
+                 ('staying up', 'stay_up file found', 'low', 'pause_button', 'ttl')]
+        for text, body, priority, tag, verify in cases:
+            op = FakeOpener()
+            self.assertTrue(pisot_ntfy.send(
+                text, body, priority, tag, env=env, opener=op,
+                bark_scheduler=lambda *a: scheduled.append(a),
+                bark_registrar=lambda record, e: registered.append(record) or True))
+            payload = json.loads(op.requests[0].data.decode('utf-8'))
+            record = registered[-1]
+            self.assertEqual(record['bark_id'], payload['id'])
+            self.assertEqual((record['node'], record['event'], record['verify']),
+                             ('aws-east2', text, verify))
+            self.assertEqual(record['group'], payload['group'])
+            self.assertEqual(record['ttl'], 10.0)
+            self.assertGreater(record['sent_at'], 0)
+        self.assertEqual(scheduled, [])                    # no local delete child on a node
+        # Kept priorities register nothing.
+        for priority in ('high', 'urgent'):
+            before = len(registered)
+            pisot_ntfy.send('worker crashed', 'rc=1', priority, 'warning', env=env,
+                            opener=FakeOpener(),
+                            bark_registrar=lambda record, e: registered.append(record) or True)
+            self.assertEqual(len(registered), before)
+
+    def test_laptop_sender_keeps_the_local_delete_child(self):
+        registered, scheduled = [], []
+        env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': 'aws-east2',
+               'PISOT_BARK_SENDER': 'laptop'}
+        pisot_ntfy.send('node starting', 'the machine is being powered on', 'default',
+                        'arrow_forward', env=env, opener=FakeOpener(),
+                        bark_scheduler=lambda nid, ttl, e: scheduled.append((nid, ttl)),
+                        bark_registrar=lambda record, e: registered.append(record) or True)
+        self.assertEqual(len(scheduled), 1)
+        self.assertEqual(registered, [])
+
+    def test_register_bark_delete_writes_the_registry_object(self):
+        calls = []
+
+        def runner(cmd, input=None, capture_output=None, timeout=None):
+            calls.append((cmd, json.loads(input.decode('utf-8'))))
+            return SimpleNamespace(returncode=0, stderr=b'')
+        record = {'bark_id': 'abc123', 'node': 'aws-east2', 'event': 'powered off',
+                  'sent_at': 123, 'ttl': 10.0, 'verify': 'off'}
+        env = {'PISOT_STATUS_S3_URI': 's3://bkt/status_aws.json'}
+        self.assertTrue(pisot_ntfy.register_bark_delete(record, env=env, runner=runner))
+        cmd, payload = calls[0]
+        self.assertEqual(cmd[:4], ['aws', 's3', 'cp', '-'])
+        self.assertEqual(cmd[4], 's3://bkt/queue/bark/aws-east2/abc123.json')
+        self.assertEqual(payload, record)
+        # The bucket can also come from the jobs or queue address.
+        self.assertEqual(pisot_ntfy.bark_registry_uri(
+            {'PISOT_JOBS': 's3://jb/queue/jobs'}, 'n1', 'x'),
+            's3://jb/queue/bark/n1/x.json')
+        self.assertEqual(pisot_ntfy.bark_registry_uri(
+            {'PISOT_BARK_REGISTRY_URI': 's3://rb/custom/'}, 'n1', 'x'),
+            's3://rb/custom/n1/x.json')
+        # No bucket, or a failed write: logged, False, and no local fallback.
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertFalse(pisot_ntfy.register_bark_delete(record, env={}, runner=runner))
+        self.assertIn('will linger', err.getvalue())
+        fail = lambda *a, **k: SimpleNamespace(returncode=1, stderr=b'AccessDenied\n')
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertFalse(pisot_ntfy.register_bark_delete(record, env=env, runner=fail))
+        self.assertIn('AccessDenied', err.getvalue())
+
+    def test_delete_failures_are_logged_to_a_file_not_devnull(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        log = os.path.join(d, 'bark.log')
+        env = {'PISOT_BARK_KEY': 'k', 'PISOT_BARK_LOG': log}
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(pisot_ntfy.bark_delete(
+                'abc123', 0, env=env, opener=FakeOpener(fail=True)))
+        with open(log) as f:
+            self.assertIn('delete failed for notice abc123', f.read())
+        # The detached child's stderr is that file, never DEVNULL.
+        seen = {}
+        with mock.patch.object(pisot_ntfy.subprocess, 'Popen',
+                               lambda cmd, **kw: seen.update(kw)):
+            self.assertTrue(pisot_ntfy.schedule_bark_delete('abc123', 10, env=env))
+        self.assertNotEqual(seen['stderr'], pisot_ntfy.subprocess.DEVNULL)
+        self.assertEqual(seen['stderr'].name, log)
 
     def test_channels_alone_together_and_isolated(self):
         both = {'PISOT_NTFY_TOPIC': 't', 'PISOT_BARK_KEY': 'k'}
@@ -345,6 +461,48 @@ class TestCatalog(unittest.TestCase):
         for label, n in pisot_ntfy.EXAMPLES:
             with self.subTest(label):
                 self.assertIn(pisot_ntfy.render(n), docs)
+
+    def test_truth_table_covers_every_kind_and_matches_the_docs(self):
+        # Every catalog example has exactly one truth-table row, and the docs
+        # hold the generated table verbatim, so neither can drift.
+        self.assertEqual({label for label, _ in pisot_ntfy.EXAMPLES},
+                         set(pisot_ntfy.CATALOG_INFO))
+        rows = pisot_ntfy.truth_table_rows()
+        self.assertEqual(len(rows), len(pisot_ntfy.EXAMPLES) + len(pisot_ntfy.EXTRA_TRUTH_ROWS))
+        by_label = {row[0]: row for row in rows}
+        for label, n in pisot_ntfy.EXAMPLES:
+            row = by_label[label]
+            with self.subTest(label):
+                self.assertEqual(row[2], f'{n.priority}/{pisot_ntfy.BARK_LEVELS[n.priority]}')
+                self.assertEqual(row[4], n.tags.split(',')[0])          # icon
+                self.assertEqual(row[5], pisot_ntfy.bark_body(n.body, n.text))
+                if n.priority in pisot_ntfy.BARK_KEPT_PRIORITIES:
+                    self.assertEqual(row[6], 'kept')
+                    self.assertTrue(row[3].startswith('event:'), row)   # faults by event
+                else:
+                    self.assertTrue(row[3].startswith('node:'), row)    # lifecycle by node
+                    self.assertNotEqual(row[6], 'kept')
+        self.assertEqual(by_label['powered off'][6], 'orchestrator-verified')
+        self.assertEqual(by_label['1. started'][6], 'orchestrator-verified')
+        self.assertEqual(by_label['status snapshot'][6], 'never sent')
+        with open(os.path.join(ROOT, 'docs', 'NOTIFICATIONS.md'), encoding='utf-8') as f:
+            docs = f.read()
+        self.assertIn(pisot_ntfy.render_truth_table(), docs)
+
+    def test_status_snapshots_are_off_and_launchers_force_alerts_only(self):
+        import watch_status
+        self.assertFalse(watch_status.should_send_notice(False, False))
+        self.assertTrue(watch_status.should_send_notice(True, False))
+        self.assertTrue(watch_status.should_send_notice(False, True))
+        with open(os.path.join(ROOT, 'muse-resume', 'pipeline', 'watch_status.py')) as f:
+            src = f.read()
+        self.assertNotIn('status {time', src)              # no snapshot headline
+        self.assertNotIn('notify_gate', src)               # no periodic gate
+        with open(os.path.join(ROOT, 'cluster', 'node', 'run.sh')) as f:
+            run = f.read()
+        self.assertIn('--ntfy-alerts-only', run)
+        self.assertNotIn('${PISOT_BARK_KEY:+--ntfy-alerts-only}', run)   # unconditional
+        self.assertIn('PISOT_BARK_SENDER=node', run)
 
 
 KEY = 'PISOT_NTFY_' + 'TOPIC'     # the name of the setting; the scan for literal topics must not see a value here
