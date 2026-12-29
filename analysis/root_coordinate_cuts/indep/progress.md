@@ -1,23 +1,64 @@
 # Independent check in progress
 
 Starting point `2623fc5f`, 2026-12-28.\
-Read the brief and statements first, withholding the proof blocks in §§2, 3, 5 and 6.
+I read the brief and statements before opening the proof blocks in §§2, 3, 5 and 6.\
+The original derivation is in `3a0c6d51`.
 
 ## Derivation before reading proofs
 
-The circle map g has degree d−2 by counting its zeros minus poles in the disk. Each of the d−2 positive turns needs a distinct preimage of 1. Since D/z has degree at most d−2, all these roots are simple and positive crossings. No other root is possible. The product of the d−1 inner moduli is 1/θ, strictly below any single one. Thus at 1/θ, P still has sign s, so D is negative there and H(0)<0.
+The circle map g has degree d−2 by counting zeros minus poles in the disk. Each positive turn needs a distinct preimage of 1. Since D/z has degree at most d−2, these are all its roots, simple and positive crossings.
 
-Match the principal parts of Φ at the circle poles by the kernels with weight 1/c. At zero the residue is −2/L. Inversion negates the difference, leaving just the stated Laurent term. Divide by z−1/z. Each paired kernel contributes 2/c times 1/(yᵢ−y), each endpoint half as much. Strict increase between poles, the positive limit at infinity and the one-sided limits give the asserted ordering. Reading the two subleading coefficients gives the two sums.
+The product of the d−1 inner moduli is 1/θ, strictly below any single one. Thus at 1/θ, P still has sign s, so D is negative there and H(0)<0.
 
-Modulo two the endpoint factors coincide and their square is zy. Cancelling gives Q̃=yW̃. Cancel y for the three cases with endpoints. In the Sylvester map (a,b)↦aQ+bW̃ with degrees below m,t, respectively, the image modulo two is multiples of Q in those cases and of W̃ in B0. Equivalently, in B0 the t−1 shifts of Q can be cancelled by shifts of yW̃. Hence the determinant contains at least the claimed powers of two even if a leading coefficient vanishes modulo two.
+Match the principal parts of Φ at the circle poles by the kernels with weight 1/c. At zero the residue is −2/L. Inversion negates the difference, leaving just the stated Laurent term.
 
-The stripped integer polynomial gives the site lower bounds. The W bounds need both a parity and a reason the value cannot vanish. Coprimality supplies the latter at poles and mask sites. Auxiliary products are absolute resultants. On each fixed ordering, the tangent to log of a positive affine distance majorizes it globally. Add weighted tangents, strict order slacks and the two zero residuals, choose adverse box ends for each variable and A₁, and group algebraic constants before bounding. Equality excludes only with a strict term.
+Divide by z−1/z. Each paired kernel contributes 2/c times 1/(yᵢ−y), each endpoint half as much. Strict increase between poles, the positive limit at infinity and the one-sided limits give the asserted ordering.
 
-Enumerate weak compositions at mask sites. At each cut enumerate all possible ranks, including both extremes. At an auxiliary declaration remove the fixed roots and check the inverse image of the parent parity under multiplication modulo two. Test coverage by union of alternatives and intersection over children. Empty intervals are open at strict endpoints.
+Reading the two subleading coefficients gives the sums. Modulo two the endpoint factors coincide and their square is zy. Cancelling gives Q̃=yW̃, then cancel y for the three cases with endpoints.
+
+In the Sylvester map (a,b)↦aQ+bW̃ with degrees below m,t, the t shifts of W̃ in those cases can be cancelled by shifts of Q modulo two. In B0, t−1 shifts of Q can be cancelled by shifts of yW̃.
+
+Each cancelled column supplies a factor of two to the determinant even if a leading coefficient vanishes modulo two. The stripped polynomial gives the integer site bounds. At poles and mask sites coprimality supplies nonvanishing for W̃.
+
+Auxiliary products are absolute resultants. On each fixed ordering the tangent to log of a positive affine distance majorizes it globally. Add weighted tangents, strict order slacks and the two zero residuals.
+
+Choose adverse box ends for each variable and A₁, then group algebraic constants before bounding. Equality excludes only with a strict term.
+
+Enumerate weak compositions at mask sites. At each cut enumerate all possible ranks, including both extremes. At a factor declaration remove fixed roots and take the inverse image of the parent parity under multiplication modulo two.
+
+Combine alternative proofs by union, children by intersection. Use open endpoints for sums of nonempty sets of strictly bounded variables.
 
 ## Questions from the statements
 
-- §8 says all products run over all roots. At a masked site that would give zero in X. Use U for X and XG as required by §§7–8, and all Q roots for n.
-- §9 uses free sums in the residuals, unlike the full sums in §4. Fixed traces must be removed exactly once.
-- §9 writes the reversed index as 2−j. That works for the cubic example only. Use degree minus one minus j.
-- No certificate job has run yet.
+Three conventions matter for the calculation.
+
+- §8 says all products run over all roots. At a masked site that gives zero for `X`. Use U for `X` and `XG`, all Q roots for `n`.
+- §9 uses free sums in the residuals, unlike the full sums in §4. Subtract fixed traces exactly once.
+- §9 gives the reversed index as 2−j in a cubic example. In general use degree minus one minus j.
+
+## After reading the proofs
+
+The statement after Theorem 3 in §5(ii) overstates what follows at the endpoints.\
+The example below has degree three and trace −2, with no rational root and one root in each interval (−1,0), (0,1), (2,3).
+
+$$P(z)=z^3-2z^2-z+1,\qquad P^*(z)=z^3-z^2-2z+1.$$
+
+The difference is z(z−1), so s=1, e=1, δ=0, t=0 and Q=1. Thus 4 is a pole in A0. At z=1, S(1)=2P(1)=−2, so (2) gives W̃(4)=−1.
+
+Independently, polynomial division gives
+
+$$S=(z+1)(2z^2-5z+2)=(z+1)z(2y-9).$$
+
+Hence W̃(4)=8−9=−1. The root-mode guards in Python and both Rust crates use 1 here when Q(4) is odd. See the [review](../../../docs/reviews/B_root_coordinates_astra.md) for scope.
+
+## Development record
+
+The first pilot is awaiting approval.\
+No jobs have run.
+
+- `1be4b223` added independent polynomial construction and patterns.
+- `8604218d` added tangent evaluation and coverage.
+- The new test input `moment(2,1,1,1)` became `moment(2,1,1,2)` with the parent’s approval. For Q=y²−3y+c the square sum is 9−2c, hence 7 then 5. The expectation stayed 5.
+- `c57e1281` added a job entry point and tests. All eight tests passed after correcting that input.
+- The sample inventory had 148 files and 32 claim ranges matching the text report. Two real witnesses and two invalid edits were checked locally.
+- The staged item path expects merged certificate and claim files under `t14/` and `t15/` and the original `claims_report.json` alongside those folders. No corpus was staged.
