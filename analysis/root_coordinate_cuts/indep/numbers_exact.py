@@ -166,6 +166,6 @@ def log_upper(x):
     if x == 1:
         return F(0)
     ctx = Context(prec=72)
-    hi = ctx.next_plus(ctx.ln(Decimal(x.numerator)))
-    lo = ctx.next_minus(ctx.ln(Decimal(x.denominator)))
+    hi = 0 if x.numerator == 1 else ctx.next_plus(ctx.ln(Decimal(x.numerator)))
+    lo = 0 if x.denominator == 1 else ctx.next_minus(ctx.ln(Decimal(x.denominator)))
     return F(hi)-F(lo)
