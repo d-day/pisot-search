@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T09:56:20Z",
+ "generated_at": "2026-12-29T10:58:38Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/iam-describe-table",
-   "conclusion": "success",
-   "created": "2026-12-29T08:33:53Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52482669615,
-   "jobs": 9,
-   "longest_job": 10.0,
-   "longest_job_name": "checks",
-   "pr": 737,
-   "slowest_checkout": 5.0,
-   "start_spread": 19.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.5,
-    "checks": 8.5,
-    "gap": 7.0,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 29.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "hanna/remove-provider-cards",
    "conclusion": "failure",
@@ -1105,6 +1081,56 @@
     "wait": 6.0
    },
    "wall": 180.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-29T10:56:01Z",
+   "event": "schedule",
+   "failed_jobs": [],
+   "id": 52505564334,
+   "jobs": 20,
+   "longest_job": 101.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
+   "slowest_checkout": 6.0,
+   "start_spread": 122.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     87.3,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.3,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     83.3,
+     60.0
+    ],
+    [
+     "analysis.test_walk_evidence [3/3]",
+     61.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 55.4,
+    "changes": 3.0,
+    "checks": 21.4,
+    "cluster": 10.6,
+    "enum": 3.2,
+    "fleet": 5.8,
+    "gap": 7.0,
+    "rust": 15.6,
+    "turnstile": 3.0,
+    "wait": 8.0
+   },
+   "wall": 134.0,
    "warn_sec": 300.0
   }
  ],
