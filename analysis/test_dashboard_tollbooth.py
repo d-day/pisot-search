@@ -32,7 +32,7 @@ def test_header_buttons():
 
 def test_panel_wiring():
     assert re.search(r'<iframe id="tollFrame" title="tollbooth" data-src="tollbooth.html"></iframe>', HTML)
-    assert 'src="tollbooth.html"' not in HTML, 'the page must load only when first opened'
+    assert not re.search(r'(?<!data-)src="tollbooth.html"', HTML), 'the page must load only when first opened'
     assert re.search(r'<a href="tollbooth.html" target="_blank" rel="noopener">Open in new tab', HTML)
     js = HTML[HTML.index('// tollbooth button'):]
     for needle in ("ev.key === 'Escape'", "window.innerWidth < 640", 'ev.metaKey || ev.ctrlKey || ev.shiftKey', "aria-expanded"):
