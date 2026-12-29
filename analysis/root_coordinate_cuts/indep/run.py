@@ -51,7 +51,7 @@ def sample():
     return groups,claims
 
 
-def check_group(key,files,claims,out,pairs=(),expected=None):
+def check_group(key,files,claims,out,pairs=(),expected=None,certificates_only=False):
     started = time.monotonic()
     proof = Proof(key)
     progress = out/('progress-%s-%s-%s-%s.json'%key)
@@ -76,7 +76,10 @@ def check_group(key,files,claims,out,pairs=(),expected=None):
         proof.add(r,source)
     actual = sorted(ab for a,ab,_ in proof.claims if a is None)
     expected = sorted(root_claims()[key]) if expected is None else expected
-    require(actual==expected and claims, "claim ranges differ from report")
+    if certificates_only:
+        require(not claims and not pairs and proof.checked>0, "bad certificate-only group")
+    else:
+        require(actual==expected and claims, "claim ranges differ from report")
     result = proof.report(pairs)
     result.update(files=len(files),seconds=round(time.monotonic()-started,3))
     return result
@@ -213,7 +216,8 @@ def item(payload,out,corpus):
         files = {n:files[n] for n in names}
         claims = [(dict(type='claim',t=t,case=c,L=l,mask=m,range=[46,46]),'watch')]
         expected = [(46,46)]
-    summary = check_group(key,files,claims,out,pairs,expected)
+    certificates_only = payload.get('mode') in ('overridden','unclaimed')
+    summary = check_group(key,files,claims,out,pairs,expected,certificates_only)
     save(out/'detail.json',summary)
     return dict(tag=tag,complete=not summary['errors'],
                 **{k:v for k,v in summary.items() if k!='errors'})

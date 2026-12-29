@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from coverage_check import REPORT, Proof, missing_pairs, record, root_claims
+from corpus import EXTRA, manifest_objects
 from numbers_exact import require
 from patterns import CLASSES, cell
 from run import item, save
@@ -23,7 +24,7 @@ SOURCES = ('certsearch-stage1a-1/out/sweep/cells/', 'certsearch-fin-1/out/fin/re
            *(f'certsearch-stage1b-{i}/out/sweep/cells/' for i in range(1,5)))
 WATCH = (14,'A0',7,0)
 WATCH_NAMES = {f'root_t14_A0_L7_m0_c{i}{j}_46_46' for i,j in CLASSES}
-MAX_BYTES = 128*1024**2
+MAX_BYTES = 600*1024**2
 
 
 # Only fixed diagnostic phrases may pass through. The CLI can echo a private URI,
@@ -130,8 +131,11 @@ def select(key,watch,listing):
     return selected
 
 
-def stage(key,watch,folder,out):
-    selected = select(key,watch,((src,inventory(src)) for src in SOURCES))
+def stage(key,watch,folder,out,payload=None):
+    if payload and 'sources' in payload:
+        selected = manifest_objects(payload,SOURCES)
+    else:
+        selected = select(key,watch,((src,inventory(src)) for src in SOURCES))
     total = sum(size for _,_,size in selected.values())
     save(out/'inventory.json',dict(files=len(selected),bytes=total))
     require(total<=(1024**2 if watch else MAX_BYTES),'input limit exceeded')
@@ -157,7 +161,11 @@ def stage(key,watch,folder,out):
         for path,size in objects:
             p = scratch/path
             require(p.stat().st_size==size,'object size changed')
-            manifest[p.name] = [src.split('/')[0],size,sha256(p.read_bytes()).hexdigest()]
+            digest = sha256()
+            with p.open('rb') as f:
+                for piece in iter(lambda:f.read(1024*1024),b''):
+                    digest.update(piece)
+            manifest[p.name] = [src.split('/')[0],size,digest.hexdigest()]
             p.replace(folder/p.name)
     save(out/'inputs.json',manifest)
     return total
@@ -217,7 +225,12 @@ def run(source,out,workers):
     payload = (dict(t=14,case='A0',L=7,mask=0,watch=True) if small
                else record(Path(source).read_bytes()))
     key = cell(payload)
-    require(key in root_claims() and (small or not payload.get('watch')),'unexpected item')
+    mode = payload.get('mode','claims')
+    require((small or not payload.get('watch')) and (
+        (mode=='claims' and key in root_claims()) or
+        (mode=='unclaimed' and key in EXTRA and key not in root_claims()) or
+        (mode=='overridden' and key in ((14,'A0',4,0),(14,'A1',4,0)))),
+        'unexpected item')
     t = key[0]
     tag = sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
     dest = out/'result.json'
@@ -242,7 +255,8 @@ def run(source,out,workers):
         if small:
             result.update(empties(report,out,workers))
             save(out/'empty-summary.json',result)
-        for kind in (['root','l2'] if t==14 and not small else ['root']):
+        kinds = ['root','l2'] if t==14 and not small else ['root']
+        for kind in kinds if mode!='overridden' else ():
             name = f'claims_{kind}_t{t}.jsonl'
             fetch(CLAIMS+'claims/'+name,folder/name)
             raw = (folder/name).read_bytes()
@@ -259,7 +273,7 @@ def run(source,out,workers):
                                               for r in rows),'level-two claim inventory')
             result[kind+'_sha256'] = sha256(raw).hexdigest()
         print('staging group',key,flush=True)
-        result['bytes'] = stage(key,small,folder,out)
+        result['bytes'] = stage(key,small,folder,out,payload)
         if small:
             result['bounds'] = watch_bounds(folder)
         result.update(item(payload,out,corpus))
