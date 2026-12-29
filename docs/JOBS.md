@@ -219,6 +219,7 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_PIECE_QUEUE_BURST_SEC` | searches | DynamoDB client burst token bank in seconds, 1 to 300 (default 2) |
 | `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | searches | `1`: split a new cell before searching it; `0`: off |
 | `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | after a piece stops early, halve its range children this many times in all, 0 to 16; `0`: off (default) |
+| `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC` | searches | seconds between table re-reads on a node that is waiting for the table budget, 0 to 30; `0`: off (default), every node re-reads every 30 s. Running nodes need an update to know it |
 | `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | searches | read and write units a second each table is provisioned for, 1 to 200; the queue paces itself to 80% of it, shared by the nodes. Default `25`, the free table. Raise the tables' capacity first: above it, calls are throttled |
 | `PISOT_TEST_PIECE_QUEUE_TABLE2` | searches | `1`: keep the queue's records in two free tables, one per region, for twice the units ([PIECE_QUEUE.md](PIECE_QUEUE.md)); `0`: one table (default) |
 | `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | searches | queue I/O threads, 1 to 16 |
