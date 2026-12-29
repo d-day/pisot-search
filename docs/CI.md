@@ -54,7 +54,7 @@ The results guard and survivor check join them when the pull request touches the
 A change to the dashboard page should not wait for the whole suite.\\
 The `pages` tier runs `make test-pages` instead of `analysis`, `fleet` and `cluster` when every changed path is one of these (docs-only prose may come along):
 
-- **Page files:** `docs/dashboard.html`, `docs/dashboard_sim.js`, `docs/dashboard_debug.js`, `docs/exclusion_library.html`, `docs/intro.html`, `analysis/dashboard_page.js`.
+- **Page files:** `docs/dashboard.html`, `docs/dashboard_sim.js`, `docs/dashboard_debug.js`, `docs/exclusion_library.html`, `docs/intro.html`, `docs/tollbooth.html`, `analysis/dashboard_page.js`.
 - **Page tests:** `analysis/test_dashboard_*.py`, `analysis/test_exclusion_library.py`, `analysis/test_watch_speed.py`.
 
 `make test-pages` runs every test that reads those files:\\
@@ -76,6 +76,20 @@ It fails when any tier that ran failed or was cancelled.
 Before Turnstile, every pull request ran 18 jobs: 12 Python shards, 5 Rust shards, and `checks`.\\
 A docs-only pull request now runs `changes`, `checks`, and `turnstile`.\\
 The `ci-run-time` workflow still warns when a whole run passes 2:00 or a suite passes 60 s.
+
+## tollbooth
+
+The 🚧 button on the dashboard opens `docs/tollbooth.html`.
+
+It shows the last 30 runs and the warning lines, and has two lines you can drag to see how many notes you would get.
+
+The daily `tollbooth` workflow (`checks/tollbooth.py`) writes the data to the `tollbooth-data` branch, and only when 10 or more pull requests merged since the last file.
+
+It is its own workflow, so it adds no waiting to `tests`.
+
+- **Limits:** the two run lines are `WARN_SEC` (150 s, pull requests) and `WARN_SEC_FULL` (300 s, pushes, nightly and manual runs) in `checks/ci_run_time.py`. The page draws the numbers the file states; dragging a line changes nothing in CI.
+- **Manual run:** `gh workflow run tollbooth.yml -f force=true` writes the file now.
+- **Rights:** `contents: write` is for the `tollbooth-data` branch only. It holds one file and no code.
 
 ## Caching
 

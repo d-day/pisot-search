@@ -1,0 +1,101 @@
+"""Checks for the dashboard's GitHub logo and tollbooth button, and the tollbooth page they open.
+
+The header holds a GitHub logo link and, beside it, a 🚧 link to docs/tollbooth.html. A click opens the page in a panel
+(an iframe) over the dashboard; a narrow screen, a modified click or no script opens it in a new tab. The page reads its
+numbers from the tollbooth-data branch, which .github/workflows/tollbooth.yml writes.
+
+Run: python3 analysis/test_dashboard_tollbooth.py
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+
+REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HTML = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read().replace('\r\n', '\n')
+PAGE = open(os.path.join(REPO, 'docs', 'tollbooth.html'), encoding='utf-8').read().replace('\r\n', '\n')
+
+
+def test_header_buttons():
+    header = HTML[HTML.index('<header>'):HTML.index('</header>')]
+    gh = re.search(r'<a class="tab-btn icon-tab" href="https://github.com/d-day/pisot-search"[^>]*aria-label="GitHub">(.*?)</a>', header, re.S)
+    assert gh, 'the GitHub link is missing from the header'
+    assert '<svg' in gh.group(1) and 'GitHub ↗' not in header, 'the GitHub link should be the logo, not the word'
+    assert 'target="_blank"' in gh.group(0) and 'noopener' in gh.group(0)
+    toll = re.search(r'<a id="tollBtn"[^>]*>🚧</a>', header)
+    assert toll, 'the tollbooth button is missing from the header'
+    assert 'href="tollbooth.html"' in toll.group(0) and 'target="_blank"' in toll.group(0), 'without script it must open a new tab'
+    # the two buttons share one pill, like the Live / Bench tabs
+    assert header.index('aria-label="GitHub"') < header.index('id="tollBtn"') < header.index('id="btnLive"')
+
+
+def test_panel_wiring():
+    assert re.search(r'<iframe id="tollFrame" title="tollbooth" data-src="tollbooth.html"></iframe>', HTML)
+    assert 'src="tollbooth.html"' not in HTML, 'the page must load only when first opened'
+    assert re.search(r'<a href="tollbooth.html" target="_blank" rel="noopener">Open in new tab', HTML)
+    js = HTML[HTML.index('// tollbooth button'):]
+    for needle in ("ev.key === 'Escape'", "window.innerWidth < 640", 'ev.metaKey || ev.ctrlKey || ev.shiftKey', "aria-expanded"):
+        assert needle in js, needle
+    assert re.search(r'\.toll-panel\.open \{ display: flex; \}', HTML)
+
+
+def test_page_reads_the_data_branch():
+    m = re.search(r"const DATA_URL = '([^']+)'", PAGE)
+    assert m, 'DATA_URL not found'
+    assert m.group(1) == 'https://raw.githubusercontent.com/d-day/pisot-search/tollbooth-data/tollbooth.json'
+    wf = open(os.path.join(REPO, '.github', 'workflows', 'tollbooth.yml'), encoding='utf-8').read()
+    tb = open(os.path.join(REPO, 'checks', 'tollbooth.py'), encoding='utf-8').read()
+    assert "BRANCH = 'tollbooth-data'" in tb and "FILE = 'tollbooth.json'" in tb, 'the page and the writer disagree'
+    assert 'checks/tollbooth.py' in wf
+
+
+JS_TEST = r"""
+const sample = __SAMPLE__;
+global.window = {TOLLBOOTH_DATA: sample, addEventListener(){}, removeEventListener(){}, innerWidth: 728};
+const els = {};
+const mk = id => els[id] || (els[id] = {id, innerHTML:'', textContent:'', style:{}, children:[], checked:true,
+  classList:{add(){}, remove(){}}, setAttribute(){}, appendChild(c){ this.children.push(c); }, addEventListener(){}, getBoundingClientRect(){ return {left:0,width:720}; }});
+global.document = {getElementById: mk, createElementNS: (ns, n) => ({tag:n, attrs:{}, children:[], style:{}, classList:{add(){}}, setAttribute(k,v){ this.attrs[k]=v; },
+  appendChild(c){ this.children.push(c); }, addEventListener(){}, set textContent(v){ this._t=v; }, get textContent(){ return this._t; }, setPointerCapture(){}})};
+global.fetch = () => { throw new Error('no fetch: the data is inline'); };
+__SCRIPT__
+// the page drew its readout from the sample: two lines, one per kind of run
+const read = els.read.innerHTML;
+if (!/Notes you'd get/.test(read)) throw new Error('no readout: ' + read);
+if (state.pr !== 150 || state.main !== 300) throw new Error('lines should start at the limits in the file: ' + state.pr + ' ' + state.main);
+const n = () => RUNS.filter(r => r.wall > state[grp(r)]).length;
+if (n() !== 2) throw new Error('expected 2 runs over the lines, got ' + n());
+state.pr = state.main = 400; if (n() !== 0) throw new Error('lines above every run must silence them');
+if (maxOf('pr') !== 160 || maxOf('main') !== 320) throw new Error('silence-everything values: ' + maxOf('pr') + ' ' + maxOf('main'));
+console.log('[ok] tollbooth page logic');
+"""
+
+
+def test_page_logic():
+    if not shutil.which('node'):
+        print('[skip] node unavailable')
+        return
+    m = re.search(r'<script>\n// The data is written daily.*?</script>', PAGE, re.S)
+    assert m, 'page script not found'
+    script = m.group(0)[len('<script>'):-len('</script>')]
+    # three runs: a pull request over its line, a push over its line, a quick pull request
+    sample = {'v': 1, 'generated_at': '2026-12-29T04:47:00Z', 'limits': {'pr': 150, 'full': 300}, 'runs': [
+        {'id': 1, 'branch': 'a', 'event': 'pull_request', 'conclusion': 'success', 'created': '1', 'wall': 160, 'longest_job_name': 'analysis (a)',
+         'longest_job': 80, 'start_spread': 10, 'slowest_checkout': 4, 'suites': [], 'failed_jobs': []},
+        {'id': 2, 'branch': 'main', 'event': 'push', 'conclusion': 'success', 'created': '2', 'wall': 320, 'longest_job_name': 'analysis (a)',
+         'longest_job': 95, 'start_spread': 200, 'slowest_checkout': 4, 'suites': [['x.py', 70, 60]], 'failed_jobs': []},
+        {'id': 3, 'branch': 'b', 'event': 'pull_request', 'conclusion': 'success', 'created': '3', 'wall': 90, 'longest_job_name': 'checks',
+         'longest_job': 20, 'start_spread': 5, 'slowest_checkout': 4, 'suites': [], 'failed_jobs': []}]}
+    code = JS_TEST.replace('__SAMPLE__', json.dumps(sample)).replace('__SCRIPT__', script)
+    r = subprocess.run(['node', '-e', code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-1500:]
+    print(r.stdout.strip())
+
+
+if __name__ == '__main__':
+    test_header_buttons()
+    test_panel_wiring()
+    test_page_reads_the_data_branch()
+    test_page_logic()
+    print('all tollbooth button and page checks passed')

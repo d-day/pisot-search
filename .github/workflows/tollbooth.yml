@@ -1,0 +1,47 @@
+name: tollbooth
+
+# Daily CI-time report (checks/tollbooth.py). It reads the last 30 finished `tests` runs and writes
+# tollbooth.json to the orphan branch `tollbooth-data`; docs/tollbooth.html (the dashboard's 🚧 button) reads it.
+# It does nothing unless at least 10 pull requests merged since the last file (or a manual run asks for --force).
+# It is its own workflow, off the `tests` path: it adds no waiting to `tests`, and runs when no pull request is waiting.
+on:
+  schedule:
+    - cron: '47 4 * * *'      # after the nightly run (03:17 UTC)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Write the file even if fewer than 10 pull requests merged since the last one'
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: tollbooth
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read          # run, job and log data
+      pull-requests: read    # merged pull requests since the last file
+      contents: write        # the tollbooth-data branch only: one file, committed through the git data API
+    steps:
+      # The default branch's copy of the script, nothing else. Nothing here runs code from a pull request.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            checks/ci_run_time.py
+            checks/tollbooth.py
+          sparse-checkout-cone-mode: false
+      - name: Build tollbooth.json and publish it to the tollbooth-data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          extra=""
+          if [ "$FORCE" = "true" ]; then extra="--force"; fi
+          python3 checks/tollbooth.py --repo "$REPO" $extra
