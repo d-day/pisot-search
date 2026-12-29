@@ -1115,6 +1115,12 @@ const POWERING_OFF_TRUST_SEC = 900;
 // A node out of work waits out its grace period before it powers itself off (cluster/grace_state.py). Its feed then
 // carries grace_until (epoch seconds), or grace_stay while a stay_up file pauses the countdown. A silent feed says
 // nothing about now, so it counts as no grace.
+function poweringOffOf(d, n) {
+  if (!d || d.powering_off !== true || !n || (n.state !== 'running' && n.state !== 'pending')) return false;
+  const age = feedAgeSec(d);
+  return age != null && age < POWERING_OFF_TRUST_SEC;
+}
+const coresText = u => { if (!Number.isFinite(u.cores)) return 'busy'; const c = Math.round(u.cores * 10) / 10; return `${u.estimated ? '~' : ''}${c >= 10 ? Math.round(c) : c.toFixed(1)} cores`; };
 const GRACE_TRUST_SEC = 120;
 function graceOf(d, n) {
   if (!d || !n || n.state !== 'running') return null;
@@ -1138,12 +1144,6 @@ setInterval(() => {
     el.textContent = until * 1000 > Date.now() ? `grace ${graceClock(until)}` : 'powering off';
   });
 }, 1000);
-function poweringOffOf(d, n) {
-  if (!d || d.powering_off !== true || !n || (n.state !== 'running' && n.state !== 'pending')) return false;
-  const age = feedAgeSec(d);
-  return age != null && age < POWERING_OFF_TRUST_SEC;
-}
-const coresText = u => { if (!Number.isFinite(u.cores)) return 'busy'; const c = Math.round(u.cores * 10) / 10; return `${u.estimated ? '~' : ''}${c >= 10 ? Math.round(c) : c.toFixed(1)} cores`; };
 const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length,
   orb: DEFAULT_ORA_LIST.filter(oraIsBig).length, local: 1 };
 function runningText(svc, d) {
