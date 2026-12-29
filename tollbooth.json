@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T16:19:19Z",
+ "generated_at": "2026-12-29T16:20:15Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,39 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "hanna/remove-provider-cards-2",
-   "conclusion": "success",
-   "created": "2026-12-29T08:51:16Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52485350287,
-   "jobs": 18,
-   "longest_job": 85.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 742,
-   "slowest_checkout": 5.0,
-   "start_spread": 103.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     76.8,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 49.0,
-    "changes": 2.0,
-    "checks": 8.0,
-    "cluster": 23.0,
-    "fleet": 15.0,
-    "gap": 6.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 113.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "docs/update-rollout-20261229",
    "conclusion": "success",
@@ -1096,6 +1063,43 @@
    },
    "wall": 173.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/sampler-run-picker",
+   "conclusion": "success",
+   "created": "2026-12-29T16:09:44Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52560371521,
+   "jobs": 18,
+   "longest_job": 89.0,
+   "longest_job_name": "analysis (analysis-4, 4)",
+   "pr": 753,
+   "slowest_checkout": 7.0,
+   "start_spread": 595.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     72.6,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     71.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 57.4,
+    "changes": 6.0,
+    "checks": 4.2,
+    "cluster": 80.4,
+    "fleet": 9.9,
+    "gap": 437.0,
+    "turnstile": 3.0
+   },
+   "wall": 79.0,
+   "warn_sec": 150.0
   },
   {
    "branch": "fix/ddb-escalate-lambda-handler",
