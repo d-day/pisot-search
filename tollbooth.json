@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T20:49:40Z",
+ "generated_at": "2026-12-29T20:50:42Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,40 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "fix/proof-piece-queue-namespace",
-   "conclusion": "success",
-   "created": "2026-12-29T18:52:25Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52590227725,
-   "jobs": 18,
-   "longest_job": 85.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 763,
-   "slowest_checkout": 4.0,
-   "start_spread": 123.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     72.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 55.4,
-    "changes": 8.0,
-    "checks": 11.0,
-    "cluster": 21.4,
-    "enum": 2.2,
-    "fleet": 7.9,
-    "gap": 17.0,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 133.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "docs/dev-env-lambda-and-results-traps",
    "conclusion": "success",
@@ -1218,6 +1184,49 @@
     "wait": 6.0
    },
    "wall": 123.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "fleet/pacing-cap-aws-50",
+   "conclusion": "success",
+   "created": "2026-12-29T20:48:14Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52610683801,
+   "jobs": 18,
+   "longest_job": 98.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 779,
+   "slowest_checkout": 5.0,
+   "start_spread": 118.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     85.0,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     83.0,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     72.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 66.3,
+    "changes": 3.0,
+    "checks": 10.0,
+    "cluster": 18.8,
+    "fleet": 13.8,
+    "gap": 6.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 129.0,
    "warn_sec": 150.0
   }
  ],
