@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T07:35:12Z",
+ "generated_at": "2026-12-29T07:39:10Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,35 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T05:27:25Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52456546865,
-   "jobs": 20,
-   "longest_job": 75.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 718,
-   "slowest_checkout": 7.0,
-   "start_spread": 126.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 33.2,
-    "changes": 5.0,
-    "checks": 12.2,
-    "cluster": 26.7,
-    "enum": 2.1,
-    "fleet": 12.5,
-    "gap": 11.0,
-    "rust": 23.2,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 134.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1141,6 +1112,31 @@
    },
    "wall": 207.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "hanna/cutboard-scissor-2",
+   "conclusion": "success",
+   "created": "2026-12-29T07:37:53Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52474407475,
+   "jobs": 9,
+   "longest_job": 25.0,
+   "longest_job_name": "pages",
+   "pr": null,
+   "slowest_checkout": 6.0,
+   "start_spread": 48.0,
+   "suites": [],
+   "tiers": {
+    "changes": 4.0,
+    "checks": 8.0,
+    "gap": 11.0,
+    "pages": 25.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 58.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
