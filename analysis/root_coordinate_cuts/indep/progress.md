@@ -235,3 +235,20 @@ One invalid witness per group made each result incomplete.
 All 28 local tests passed.\
 I changed no checker or reconciliation logic.\
 The real certificate-only groups and the full result remain undecided.
+
+## Per-item claim counts for the full list
+
+I reproduced the aggregate-count gap with one shifted claim at `t = 14` and another at `t = 15`.\
+Both donors still had positive counts.\
+The previous comparison accepted both changes.
+
+Commit `7e019996` checks the required count for every item.\
+I checked the 580 published root ranges and the 716 records in [the saved level-two input](claims_l2_t14.jsonl) against all three original claim files.\
+The four certificate-only items require zero claims.
+
+All 33 tests passed, including the synthetic full summary, both transfers and an incorrect explicit split.\
+The revised comparison printed byte-identical output for the saved two-item and eight-item runs.\
+I did not start a job.
+
+The [review](../../../docs/reviews/B_root_coordinates_astra.md#limits-of-the-full-comparison) describes what a matching total cannot establish about the underlying ranges.\
+The full corpus remains deferred.

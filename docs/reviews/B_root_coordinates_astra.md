@@ -413,8 +413,8 @@ For each result it checks the following.
 - The program reported completion, zero failed certificates and zero uncovered claims.
 - The payload hash `cloud_tag` matches the item, including its source names and expected sizes.
 - The group key, number of files and combined bytes match the manifest.
-- The 417 ordinary groups have positive claim counts.\
-  The other four groups check certificates only and should have zero claims.
+- Each of the 417 ordinary groups has its published number of claims.\
+  The other four groups check certificates only and must have zero claims.
 
 The [runner](../../analysis/root_coordinate_cuts/indep/cloud.py) checks individual input sizes, records the certificate hashes and checks the pinned claim inputs.\
 [Group checking](../../analysis/root_coordinate_cuts/indep/run.py) compares the exact ordinary root ranges to the published report.\
@@ -429,16 +429,47 @@ The certificate counts have three separate targets.
 | Primary `t = 15` | 2,119,233 |
 | Later copies | 83,875 |
 
-The saved inputs contain 580 root and 716 level-two claims.\
-Full reconciliation checks their combined count, without repeating the eight-group check of how those counts and empty pairs are distributed.\
-It also does not check per-group certificate counts, individual file hashes or a shared run identifier.
+## Evidence for the claim counts
 
-In a synthetic full summary I moved one claim from `t14-A0-L4-m0` to `t14-A1-L6-m0`.\
-The full comparison accepted the unchanged total.\
-The eight-group comparison rejected the same change.
+Before `7e019996`, moving one claim between groups could preserve the global total and pass full reconciliation.\
+The revised comparison checks an exact count for each of the 421 identifiers.\
+It requires each primary group in the published report to appear exactly once.
 
-This is a limitation of the summary comparison.\
-The test altered reported counts after checking, without changing a certificate or demonstrating an invalid exclusion.\
+The [text report](../../analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt) gives 580 root ranges across 417 primary groups.\
+At level two it counts 355 distinct combinations of cell, mask and first coefficient.\
+Those combinations can have different numbers of accepted second-coefficient ranges.
+
+The certificate filenames alone cannot supply those counts.\
+Six ordinary groups have level-two files but no level-two claims.\
+For example, `t14-A0-L2-m2` has such files and contributes only root claims.
+
+I used the [saved level-two claims](../../analysis/root_coordinate_cuts/indep/claims_l2_t14.jsonl) from `claims-t14-8/out/claims/`.\
+The comparison verifies the same SHA-256 digest as the runner.\
+Of the 355 combinations, 349 have two ranges and six have three, giving 716 claims across 68 groups.
+
+I compared the expected counts for all 421 items with the three saved claim files.\
+All matched, including zero for the two groups without claims and both later copies.\
+Only primary items can contribute to the 1,296 claims.
+
+The [regression tests](../../analysis/root_coordinate_cuts/indep/test_corpus.py) accept a valid synthetic full summary and reject both of these transfers with unchanged totals.
+
+- `t14-A0-L4-m0` to `t14-A1-L6-m0`.
+- `t15-A0-L2-m0` to `t15-A0-L2-m1`.
+
+I replayed the saved `astra-indep-3c` and `astra-indep-4` results through the original and revised comparisons.\
+Each printed the same bytes as `36e2ce5d`.
+
+## Limits of the full comparison
+
+Current winners report only `claims`.\
+The runner verifies the root ranges, so the comparison can infer the level-two count by subtraction.\
+It also checks `root_claims` and `level2_claims` individually if supplied.
+
+The summary alone cannot detect a substituted range or a changed split between levels that preserves the item total when separate counts are absent.\
+It checks no per-item target for certificate or empty-pair counts.\
+Shifts that preserve the corresponding aggregate totals can therefore escape detection.
+
+The comparison does not verify individual certificate hashes, enforce one shared run identifier or repeat the witness calculations.\
 The full run remains undecided.
 
 ## Groups that check certificates only
