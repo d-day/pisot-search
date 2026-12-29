@@ -146,7 +146,8 @@ jobs:
     timeout-minutes: 8   # longest 144 s
     strategy:
       # Pushes to main run every tier; keep them from taking all 20 runner slots from open PRs.
-      max-parallel: ${{ github.event_name == 'push' && 2 || 6 }}
+      # 4 / 2 / 2 / 2 leaves about 8 slots; 2 / 1 / 1 / 1 doubled the push time (see docs/CI.md, Runner pressure).
+      max-parallel: ${{ github.event_name == 'push' && 4 || 6 }}
       fail-fast: false
       matrix:
         include:
@@ -210,7 +211,8 @@ jobs:
     timeout-minutes: 5   # longest 43 s (one run lost 22 min to a hung checkout)
     strategy:
       # Pushes to main run every tier; keep them from taking all 20 runner slots from open PRs.
-      max-parallel: ${{ github.event_name == 'push' && 1 || 3 }}
+      # 4 / 2 / 2 / 2 leaves about 8 slots; 2 / 1 / 1 / 1 doubled the push time (see docs/CI.md, Runner pressure).
+      max-parallel: ${{ github.event_name == 'push' && 2 || 3 }}
       fail-fast: false
       matrix:
         include:
@@ -249,7 +251,8 @@ jobs:
     timeout-minutes: 5   # longest 71 s
     strategy:
       # Pushes to main run every tier; keep them from taking all 20 runner slots from open PRs.
-      max-parallel: ${{ github.event_name == 'push' && 1 || 3 }}
+      # 4 / 2 / 2 / 2 leaves about 8 slots; 2 / 1 / 1 / 1 doubled the push time (see docs/CI.md, Runner pressure).
+      max-parallel: ${{ github.event_name == 'push' && 2 || 3 }}
       fail-fast: false
       matrix:
         include:
@@ -313,7 +316,8 @@ jobs:
     timeout-minutes: 8   # longest cold build, no caches at all, 133 s
     strategy:
       # Pushes to main run every tier; keep them from taking all 20 runner slots from open PRs.
-      max-parallel: ${{ github.event_name == 'push' && 1 || 3 }}
+      # 4 / 2 / 2 / 2 leaves about 8 slots; 2 / 1 / 1 / 1 doubled the push time (see docs/CI.md, Runner pressure).
+      max-parallel: ${{ github.event_name == 'push' && 2 || 3 }}
       fail-fast: false
       matrix:
         # `certcheck` is the unit tests, then the checker on the sample and on both
