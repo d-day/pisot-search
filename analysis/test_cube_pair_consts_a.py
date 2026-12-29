@@ -48,7 +48,7 @@ R, UNIT = 4096, 10**22                       # the terms and scale inside check_
 BITS = {0: ('A1', 0), 1: ('A1', 1), 2: ('B0', 0), 3: ('B0', 1), 4: ('A0', 0), 5: ('A0', 1)}
 EPS_DELTA = {'A1': (1, 1), 'B0': (0, 0), 'A0': (1, 0)}
 TREE_BITS = {'A1B0': {0, 1, 2, 3}, 'A0': {4, 5}}
-MODE_NUM = {'A1B0': 6, 'A0': 1}              # enum_q's MODE_A1B0 and MODE_A0
+MODE_NUM = {'A1B0': 5, 'A0': 1}              # enum_q's MODE_A1B0 and MODE_A0
 # (t, mode, L): every t of the probe's scope, both trees; the first E_1 slice that passes the
 # level-1 prune is dumped
 RUNS = [(t, mode, L) for t in range(13, 18) for mode, L in (('A1B0', 5), ('A0', 6))]
@@ -133,7 +133,7 @@ def compare(d, t=None, M=None, swap=None):
     # the per-pick constants and offsets
     st['kernel'] = st['const'] = Q(0)
     bits = {b for b, _ in d['acc']}
-    want = TREE_BITS['A1B0' if d['mode'] == MODE_NUM['A1B0'] else 'A0']
+    want = {MODE_NUM[m]: TREE_BITS[m] for m in TREE_BITS}.get(d['mode'], set())
     if bits != want:
         fails.append(('bits', sorted(bits), sorted(want)))
     L, E1, F0 = d['L'], d['E1'], Q(d['F0'])
