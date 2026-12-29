@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T15:56:15Z",
+ "generated_at": "2026-12-29T16:05:45Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,46 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T08:37:01Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52483157823,
-   "jobs": 20,
-   "longest_job": 85.0,
-   "longest_job_name": "analysis (analysis-5, 4)",
-   "pr": 734,
-   "slowest_checkout": 6.0,
-   "start_spread": 175.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_probe.py",
-     63.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     62.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 91.2,
-    "changes": 2.5,
-    "checks": 16.5,
-    "cluster": 25.7,
-    "enum": 1.8,
-    "fleet": 15.0,
-    "gap": 7.0,
-    "rust": 15.3,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 185.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "docs/fleet-refresh-traps",
    "conclusion": "success",
@@ -1129,6 +1089,31 @@
    },
    "wall": 165.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "fix/spark-hide-whole-widget",
+   "conclusion": "success",
+   "created": "2026-12-29T16:04:28Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52559372323,
+   "jobs": 9,
+   "longest_job": 25.0,
+   "longest_job_name": "pages",
+   "pr": 751,
+   "slowest_checkout": 5.0,
+   "start_spread": 45.0,
+   "suites": [],
+   "tiers": {
+    "changes": 2.0,
+    "checks": 7.0,
+    "gap": 11.0,
+    "pages": 25.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 56.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
