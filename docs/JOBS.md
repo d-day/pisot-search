@@ -350,7 +350,8 @@ A job names two kinds of code: the commits it runs, and the commit its nodes' ow
   * **Not proven:** that the branch is still on the server. The check reads the last fetch or push.
 * **Needed node code:** a new job records `needs_code`, the tip of `origin/main` at launch.
   * **`--needs-code COMMIT`** names another commit.
-  * **`--needs-code none`** is for a job that runs the same on any node code.
+  * **`--needs-code none`** is for a job that runs the same on any node code.\
+    It is the default for `--watch-unit`: a watch runs nothing, and the program it follows can be what holds the node's update.
   * **A job started again** keeps what it needed, unless you give the flag.
 
 The pick table (`--pick-only`, `--wake`, `job.py wake`) compares that commit with each node's last report:

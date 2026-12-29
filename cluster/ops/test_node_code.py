@@ -169,6 +169,11 @@ class NeedsCode(RepoCase):
         self.assertNotIn('needs_code', J.stored(job))               # nodes on older code still read this job
         self.assertIn('no origin branch', self.new('--needs-code', 'mine')[2])
 
+    def test_a_watch_needs_no_code_unless_told(self):
+        watch = ['--watch-unit', 'u@*.service', '--node', 'n1', *ABOUT]
+        self.assertEqual(self.start(*watch)[0]['needs_code'], '')
+        self.assertEqual(self.start(*watch, '--needs-code', 'main')[0]['needs_code'], self.tip)
+
     def test_a_job_started_again_keeps_its_need_unless_told(self):
         st = Store()
         self.new('--needs-code', self.old, store=st)

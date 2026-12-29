@@ -483,7 +483,9 @@ def start(store, a, now):
         for name in PINS:
             if job[name]:
                 node_code.require_on_origin(f'--{name}', job[name], REPO_ROOT)
-        job = J.check(dict(job, **node_code.needed(a.needs_code, REPO_ROOT)))
+        # A watch runs nothing, and the program it follows may be what holds the node's update back.
+        need = node_code.NO_NEED if a.needs_code is None and job['watch'] else a.needs_code
+        job = J.check(dict(job, **node_code.needed(need, REPO_ROOT)))
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
             job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))
@@ -931,7 +933,7 @@ def parser():
     p.add_argument('--verifier', help='pisot_solver.py of this commit (or branch; stored as the full commit id)')
     p.add_argument('--needs-code', metavar='COMMIT|none',
                    help="the nodes' own code must be at this commit or later (default for a new job: the tip of "
-                        'origin/main). A running node on older code is not picked. none: any code will do')
+                        'origin/main). A running node on older code is not picked. none: any code will do (the default for --watch-unit)')
     p.add_argument('--survivors', help='checker run: give the survivors in this file (path in the repository) '
                    'to the verifier, no search; implies --alone. A .csv.gz is read as survivors.csv.gz (docs/TEST_RUNS.md)')
     p.add_argument('--per-cell', type=int, help='checker run: at most this many survivors per cell')
