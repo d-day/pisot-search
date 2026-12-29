@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a local Sounding: sample t=14-17, L=2-8, all four cases.
+"""Run a local Sounding: sample t=8-17, L=2-8, all four cases.
 
 Each (case, t, L) cell is summed over fixed-E1 slices in the feasible
 band E1 in [0.70, 1.00) * ceiling * L, 200 paths per slice by default.
@@ -74,10 +74,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--enum-q", default="./enum_q")
     ap.add_argument("--paths-per-slice", type=int, default=200)
+    ap.add_argument("--t-min", type=int, default=8)
+    ap.add_argument("--t-max", type=int, default=17)
+    ap.add_argument("--l-min", type=int, default=2)
+    ap.add_argument("--l-max", type=int, default=8)
     args = ap.parse_args(argv)
     out = {"cells": [], "shadow_b1": [], "started": time.time()}
-    for t in range(14, 18):
-        for L in range(2, 9):
+    for t in range(args.t_min, args.t_max + 1):
+        for L in range(args.l_min, args.l_max + 1):
             for case, delta in [("A", 0), ("A", 1), ("B", 0), ("B", 1)]:
                 r = cell(args.enum_q, case, delta, t, L,
                          args.paths_per_slice)
