@@ -283,7 +283,9 @@ I did not reconstruct the list of missing files from the raw search results.
 
 ## What remains open
 
-The [two proposed runs](../../analysis/root_coordinate_cuts/indep/proposals.md) cover eight groups first and then the six sources together.\
+The [proposals](../../analysis/root_coordinate_cuts/indep/proposals.md) start with two items on one node, followed by eight groups on two nodes.\
+The full run remains deferred.
+
 I matched all 580 root ranges to the report and counted 716 saved level-two claims.\
 Those counts alone cannot show coverage.
 

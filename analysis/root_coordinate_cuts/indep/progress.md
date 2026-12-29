@@ -139,3 +139,24 @@ The 580 root ranges match the report and the 716 level-two claims lie in groups 
 All 24 local tests passed, including wrong-size and missing-result cases.\
 I did not start either job, operate nodes, write to cloud storage or download the corpus.\
 The parent must preview placement and request approval for each run.
+
+## One-node work-list proposal
+
+The earlier `astra-indep-3b` was a program run without a work list.\
+The parent requested the first-use test in [the work-list notes](../../../docs/WORK_LIST_JOBS.md#checks-before-the-first-real-use).\
+The [revised proposals](proposals.md) put `astra-indep-3c` first.
+
+I checked both lines of [the two-item file](test2.jsonl) byte for byte against the committed `selected.jsonl`.\
+They cover 40 files and 1,531,349 bytes.\
+All 26 local tests passed, including rejection of missing, repeated and mixed-node results.
+
+The code is `0d4fcbce` on `runs/astra-indep-5`.\
+The picker can consider both AWS nodes, but the start must restrict participation to the one it selects.\
+`--wake auto` alone does not prevent another running node from taking a shared item.
+
+- `astra-indep-3c` has a $0.50 limit on one node.
+- `astra-indep-4` needs a pass first and has a $3 limit on each of two nodes.
+- `astra-indep-5` stays deferred with a proposed $6.50 limit on `aws-west2` alone.
+
+The parent supplied the remaining balances.\
+I did not query live node states, run `job.py` or start a job.
