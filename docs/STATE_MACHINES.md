@@ -552,3 +552,17 @@ B0 qcache seeding, drain deadlines, `SplitClient.urgent()`, and `PieceMirror` un
 - **`SM-BUG-32` (`fable_observatory.py`):** saved `fable_dossiers.json` after each cell with PID-unique temp files and bounded `worst_case_usd()` with `cache_write`; tested in `cluster/orchestrator/test_fable_observatory.py`.
 - **`SM-BUG-33` (`gcp_budget_guard.py`):** switched spend and idle timers to `time.monotonic()` and kept retrying if `sudo poweroff` returns non-zero; tested in `cluster/test_gcp_budget_guard.py`.
 - **`SM-BUG-34` (`snapshot_volume.py`, `snapshot_mount.py`, `cloud_init_once.sh`):** re-checked EC2 `running` state before `attach-volume` (deleting volume on race) and waited for `attaching` before `detach-volume` (`cluster/ops/test_snapshot_volume.py`); added `flock` around `snapshot_mount.py`; fixed `cloud_init_once.sh` `--undo` exit status and `node.env` parsing.
+
+---
+
+## Rollout status (2026-12-29)
+
+All fixes from PR `#703` (`6e560f4c`) are merged and deployed to the live control plane.\
+No secrets, account IDs, or private hostnames are recorded here.
+
+- **IAM (`pisot-ddb-escalate-role`):** inline policy `pisot-ddb-update-only` updated to allow `dynamodb:DescribeTable` and `dynamodb:UpdateTable` on `pisot-pieces` (documented in PR `#737`).
+- **`pisot-ddb-escalate` Lambda (`us-east-1`):** redeployed from `main` (`6e560f4c`), `Active` / `Successful` (`Version=1`, `2026-12-29T08:32:25Z`).
+- **`pisot-ddb-idle-watchdog` Lambda (`us-east-1`):** redeployed from `main` (`6e560f4c`), `Active` / `Successful` (`Version=1`, `2026-12-29T08:32:31Z`).
+- **Cloudflare relay (`pisot-relay`):** deployed with `wrangler 4.177.0` (`Version ID: 70c109ea-bdb6-4860-b330-8c16ae136054`, `16.91 KiB`).
+- **Orchestrator (`oci-free-micro`):** restarted `active` at `2026-12-29T08:33:53Z` on `bfcc8de`, which includes `#703`.
+- **Remaining follow-ups:** `SM-BUG-10` (content-addressed checkpoint tarball keys) and `SM-BUG-25` (program-job failed upload tracking in `not_copied` / `program.json`).

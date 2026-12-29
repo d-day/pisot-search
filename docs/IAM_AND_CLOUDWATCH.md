@@ -20,7 +20,7 @@ Only two small AWS Lambda roles can change `pisot-pieces` capacity; compute work
 | `pisot-ddb-watchdog-role` | `pisot-ddb-idle-watchdog` Lambda | `Describe`/`UpdateTable`, metrics, logs |
 | Worker profile | Compute nodes | Queue items, `DescribeTable` |
 
-- **Escalation role (`us-east-1`):** allows `dynamodb:DescribeTable` and `dynamodb:UpdateTable` on `pisot-pieces` only, so the relay checks live capacity and `ACTIVE` status before raising symmetric RCU/WCU to `100`, `200`, `300`, `400`, or `500`.
+- **Escalation role (`us-east-1`):** allows `dynamodb:DescribeTable` and `dynamodb:UpdateTable` on `pisot-pieces` only, so the relay checks live capacity and `ACTIVE` status before raising symmetric RCU/WCU to `100`, `200`, `300`, `400`, or `500` (updated live `2026-12-29`).
 - **Watchdog role (`us-east-1`):** allows `dynamodb:DescribeTable` and `dynamodb:UpdateTable` on `pisot-pieces`, `cloudwatch:GetMetricStatistics` (`AWS/DynamoDB`), `logs:CreateLogStream` / `logs:PutLogEvents` on its own log group, and `s3:PutObject` strictly on `status_ddb.json`.
 - **Compute workers:** read and write queue items and read live capacity via `dynamodb:DescribeTable`, with no `dynamodb:UpdateTable` permission.
 - **Human operator:** uses local AWS credentials in WSL (`~/.aws/`) to deploy and inspect these resources; nothing is committed to git.

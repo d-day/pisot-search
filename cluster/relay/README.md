@@ -64,6 +64,8 @@ These steps put the relay online for the first time.
    npx wrangler@4 deploy     # prints the https://pisot-relay.<subdomain>.workers.dev URL
    ```
 
+   For non-interactive deploys using `CLOUDFLARE_API_TOKEN`, use the *Edit Cloudflare Workers* template or grant only **Account → Workers Scripts → Edit** and **Account → Account Settings → Read** (plus optional **User → User Details → Read**). No KV, R2, D1, or Zone permissions are needed.
+
 3. **Node token.**\
    Nodes need it to publish; dashboards don't.\
    It never goes
