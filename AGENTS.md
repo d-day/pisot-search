@@ -39,7 +39,6 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - CHECKS: `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
 - CERTIFICATES: [certificates/README.md](certificates/README.md). Certified rows shown on the dashboard are in [docs/certified_rows.json](docs/certified_rows.json).
 - FABLE-QUEUE: [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.
-- DATED-CHECKS: [docs/DATED_CHECKS.md](docs/DATED_CHECKS.md) lists checks that wait for data, each with a time. At the start of a session, look for any that are due, and tell Drew.
 - CLUSTER-DOCS: [docs/ORACLE.md](docs/ORACLE.md), [docs/ORCHESTRATOR.md](docs/ORCHESTRATOR.md), [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md), [docs/SURVIVOR_BUDGETS.md](docs/SURVIVOR_BUDGETS.md), [docs/RUNTIME_RECONCILIATION.md](docs/RUNTIME_RECONCILIATION.md), and READMEs in `cluster/node/`, `cluster/ops/` and `cluster/relay/`.
 
 ## How to work
