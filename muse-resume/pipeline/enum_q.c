@@ -1430,9 +1430,8 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
               ez += fabsl(dot - (long double)rzi) * tp_B_[n+1+i];
             }
             lc->err[z] = (double)ez + 1e-7;
-            if(!isfinite(lc->y0[z]) || !isfinite(lc->y1[z]) || !isfinite(lc->err[z])) lc->ok = 0;
           }
-          if(!isfinite(lc->y0[z])) lc->ok = 0;
+          if(!isfinite(lc->y0[z]) || !isfinite(lc->y1[z]) || !isfinite(lc->err[z])) lc->ok = 0;
         }
         if(lc->ok) lat_ready_[n] = 1;
       }

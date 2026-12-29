@@ -96,7 +96,7 @@ OLD_PRUNE = '''static inline int lat_prune(int n, int tp_nv, const int *tp_vars,
 # The same function, which also records what it did. Sampling is set by the environment:
 # LATD_EVERY (print every this many rejected nodes), LATD_MAX (at most this many), LATD_EXIT=1
 # (stop the run once LATD_MAX are printed).
-NEW_PRUNE = '''static long long latd_calls=0, latd_count=0, latd_printed=0, latd_every_=0, latd_max_=0;
+NEW_PRUNE = '''static long long latd_calls=0, latd_count=0, latd_partial=0, latd_printed=0, latd_every_=0, latd_max_=0;
 static int latd_hdr=0, latd_exit_=0;
 static void latd_p128(__int128 v){
   char b[48]; int i=0;
@@ -106,7 +106,7 @@ static void latd_p128(__int128 v){
   while(i>0) fputc(b[--i],stderr);
 }
 static void latd_summary(void){
-  fprintf(stderr,"LATR %.3e %.3e %lld %lld %.3e\\n",latd_ry,latd_rs,latd_calls,latd_count,latd_oq);
+  fprintf(stderr,"LATR %.3e %.3e %lld %lld %.3e %lld\\n",latd_ry,latd_rs,latd_calls,latd_count,latd_oq,latd_partial);
 }
 static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *tp_req,
                             double tp_p[4][2], long double X, double cn, long double cn_ld,
@@ -114,10 +114,11 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
   if(tp_nv <= 0) return 0;
   int dead = 1, any_quad = 0, checked = 0;
   int cm = mask_io ? *mask_io : 0;
+  int cm_in = cm;
   long double an_ld = (lat_x0_[n] + X) / (long double)L;
   int ctx_inited = 0;
   lat_ctx_t ctx;
-  double d_bn[2]={0,0}, d_S[2]={0,0}; int d_st[2]={-1,-1}, d_m=0;
+  double d_bn[2]={0,0}, d_S[2]={0,0}, d_p[2]={0,0}; int d_st[2]={-1,-1}, d_m=0;
   latd_calls++;
   for(int v=0; v<tp_nv; v++){
     if(mask_io && !(cm & tp_bit[v])) continue;
@@ -130,7 +131,7 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     double bnd = bnd_no_tp - tp_p[0][v];
     double S = bnd - tp_req[v] + 1e-5*(1.0 + fabs(bnd)) + 1e-4;
     if(!isfinite(bnd_no_tp) || !isfinite(bnd) || !isfinite(S)){ dead = 0; break; }
-    d_bn[v]=bnd_no_tp; d_S[v]=S; d_m=m;
+    d_bn[v]=bnd_no_tp; d_S[v]=S; d_p[v]=tp_p[0][v]; d_m=m;
     if(S >= lat_slack){ dead = 0; break; }
     if(S < 0.0){ d_st[v]=0; if(mask_io) cm &= ~tp_bit[v]; continue; }  // already dead
     if(!ctx_inited){
@@ -160,47 +161,47 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
   }
   if(!checked) return 0;
   if(mask_io) *mask_io = cm;
-  if(dead){
-    lat_prunes++;
-    if(any_quad) lat_quad_prunes++;
-    latd_count++;
+  int lost_mask = mask_io ? (cm_in & ~cm) : 0;
+  int d_nrec = 0;
+  for(int v=0; v<tp_nv; v++) if(d_st[v] >= 0) d_nrec++;
+  if(dead){ lat_prunes++; if(any_quad) lat_quad_prunes++; latd_count++; }
+  else if(mask_io && lost_mask && d_nrec > 0){ latd_partial++; }
+  if(d_nrec > 0 && (dead || (mask_io && lost_mask))){
     if(!latd_every_){
       const char *e_=getenv("LATD_EVERY"); latd_every_ = (e_ && e_[0]) ? atoll(e_) : 1;
       if(latd_every_ < 1) latd_every_ = 1;
       e_=getenv("LATD_MAX"); latd_max_ = (e_ && e_[0]) ? atoll(e_) : 0;
       e_=getenv("LATD_EXIT"); latd_exit_ = (e_ && e_[0]=='1');
     }
-    if(latd_printed < latd_max_ && latd_count % latd_every_ == 0){
+    long long seq = dead ? latd_count : latd_partial;
+    if(latd_printed < latd_max_ && seq % latd_every_ == 0){
       if(!latd_hdr){
         latd_hdr=1;
         fprintf(stderr,"LATW %d %d\\n",d_m,ck_M_[d_m]);
         for(int k=1;k<64;k++) fprintf(stderr,"LATK %d %.17g %.17g %.17g\\n",k,ck_kap_T_[k][d_m],ck_offt_[0][k],ck_offt_[1][k]);
       }
-      fprintf(stderr,"LAT %d %d |",n,tp_nv);
+      fprintf(stderr,"LAT %d %d |",n,d_nrec);
       for(int k=1;k<=n;k++){ fputc(' ',stderr); latd_p128(AZ_[k]); }
-      for(int v=0;v<tp_nv;v++)
-        fprintf(stderr," | %d %d %.17g %.17g %.17g %.17g",tp_vars[v],d_st[v],d_bn[v],tp_req[v],tp_p[0][v],d_S[v]);
+      for(int v=0;v<tp_nv;v++) if(d_st[v] >= 0)
+        fprintf(stderr," | %d %d %.17g %.17g %.17g %.17g",tp_vars[v],d_st[v],d_bn[v],tp_req[v],d_p[v],d_S[v]);
       fprintf(stderr,"\\n");
       if(++latd_printed >= latd_max_ && latd_exit_){ latd_summary(); fflush(stdout); exit(0); }
     }
-    return 1;
   }
-  return 0;
+  return dead ? 1 : 0;
 }'''
 
 OLD_TPU = '#define TPU 8\n'
 NEW_TPU = OLD_TPU + 'static double latd_rs=0.0, latd_ry=0.0, latd_oq=0.0;\n'
 # how far the stored basis is from orthonormal, and the size of the terms each coordinate sums
 OLD_CAP = '''            lc->err[z] = (double)ez + 1e-7;
-            if(!isfinite(lc->y0[z]) || !isfinite(lc->y1[z]) || !isfinite(lc->err[z])) lc->ok = 0;
           }
-          if(!isfinite(lc->y0[z])) lc->ok = 0;
+          if(!isfinite(lc->y0[z]) || !isfinite(lc->y1[z]) || !isfinite(lc->err[z])) lc->ok = 0;
         }
         if(lc->ok) lat_ready_[n] = 1;'''
 NEW_CAP = '''            lc->err[z] = (double)ez + 1e-7;
-            if(!isfinite(lc->y0[z]) || !isfinite(lc->y1[z]) || !isfinite(lc->err[z])) lc->ok = 0;
           }
-          if(!isfinite(lc->y0[z])) lc->ok = 0;
+          if(!isfinite(lc->y0[z]) || !isfinite(lc->y1[z]) || !isfinite(lc->err[z])) lc->ok = 0;
         }
         { for(int z=0;z<u;z++){
             for(int y=0;y<=z;y++){
@@ -222,6 +223,8 @@ OLD_STRUCT = '''  double R[TPU][TPU], y0[TPU], y1[TPU], err[TPU];
 NEW_STRUCT = '''  double R[TPU][TPU], y0[TPU], y1[TPU], err[TPU];
   double a0[TPU], a1[TPU], a2[TPU];
 } lat_coef_t;'''
+OLD_COPY = '          memcpy(lc->y1, l0->y1, sizeof(lc->y1));'
+NEW_COPY = OLD_COPY + '\n          memcpy(lc->a1, l0->a1, sizeof(lc->a1));'
 OLD_DOT = '''          long double s0=0.0L;
           for(int a=0;a<nr;a++){
             s0 += (long double)Qd[z][a] * sw_bb[a];
@@ -267,7 +270,7 @@ BROKEN = {
         '    if(nc == 0) break;\n    for(int ci=0;ci<nc;ci++){\n      long long xv = cands[ci];',
         '    if(nc == 0 || step > 0) break;\n    for(int ci=0;ci<nc;ci++){\n      long long xv = cands[ci];'),
     'quadratic rows allowed a quarter of the right total': (
-        'double max_pen = ctx->bnd_no_tp - ctx->req + 1e-5 * (1.0 + fabs(ctx->bnd_no_tp));',
+        'double max_pen = ctx->max_pen;',
         'double max_pen = 0.25*(ctx->bnd_no_tp - ctx->req);'),
 }
 
@@ -275,7 +278,7 @@ BROKEN = {
 def build(tmp, name, extra=None):
     src = open(ENUM_Q).read()
     for old, new in ((OLD_PRUNE, NEW_PRUNE), (OLD_TPU, NEW_TPU), (OLD_CAP, NEW_CAP), (OLD_DFS_EZ, NEW_DFS_EZ),
-                     (OLD_STRUCT, NEW_STRUCT), (OLD_DOT, NEW_DOT), (OLD_ARGS, NEW_ARGS), (OLD_END, NEW_END)):
+                     (OLD_STRUCT, NEW_STRUCT), (OLD_COPY, NEW_COPY), (OLD_DOT, NEW_DOT), (OLD_ARGS, NEW_ARGS), (OLD_END, NEW_END)):
         assert src.count(old) == 1, 'enum_q.c is not the text this test was written for:\n' + old[:80]
         src = src.replace(old, new)
     if extra:
