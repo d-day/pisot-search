@@ -90,7 +90,7 @@ class ProbeA(unittest.TestCase):
         key = (mode, args, build, tuple(sorted(env.items())))
         if key not in self.cache:
             full = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
-            full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2')
+            full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_CUBE_PAIR_A='0')
             full.update(env)
             p = subprocess.run([self.exe[build], *args.split()], env=full, capture_output=True, text=True,
                                timeout=600)

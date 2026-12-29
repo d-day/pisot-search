@@ -352,6 +352,9 @@ def check_research_env(test_run, env=None):
             v = env.get(k, '').strip()
             if v and v != RESEARCH_DEFAULTS.get(k, '0'):
                 on.append(f'{k}={v}')
+    sample_raw = env.get('ENUM_Q_SAMPLE_PATHS', '')
+    if sample_raw != '':
+        on.append(f'ENUM_Q_SAMPLE_PATHS={sample_raw}')
     if on and not test_run:
         return (f'{", ".join(on)} is set: that overrides the approved search defaults, for '
                 'test runs only. Pass --test-run, or unset it for proof work.')

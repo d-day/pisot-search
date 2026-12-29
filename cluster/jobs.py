@@ -37,6 +37,7 @@ ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 LABEL_RE = re.compile(r'[A-Za-z0-9._-]{1,24}')
 TABLE_RE = re.compile(r'[A-Za-z0-9._-]{3,255}')     # a DynamoDB table name
 COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
+PIN_RE = re.compile(r'[0-9a-f]{40}')       # a pinned job names its code by the full commit id, never a branch
 QUEUE_RE = re.compile(r's3://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+')
 LEASE_MIN_S = 600     # a work-list lease must outlast the longest wait with no renewal (a stop drains for up to 180 s)
 PATH_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*')
@@ -148,6 +149,10 @@ DEFAULTS = {
     # A program job: the program (a path in the commit) and its arguments, the commit
     # or branch it comes from, the folder to run it in and pinned packages.
     'program': [], 'code': '', 'workdir': '', 'pip': [],
+    # The commit the job's own code (run.sh, the worker, enum_q) comes from: a node makes a checkout of it
+    # (cluster/node/job_code.sh) and runs the job there, so a later update of the node's own code cannot
+    # reach a job that stops and starts again. Empty: the node's own code, as before. Test jobs only.
+    'pin': '',
     # A program job's private input: the SHA-256 of a tar.gz kept in S3 under the job's own test-runs folder.
     # The node's runner fetches it with the node's own access, checks the hash and hands the program the
     # unpacked folder as {bundle}. For code that must not be in this public repository.
@@ -251,6 +256,10 @@ def check(raw):
                 raise BadJob(f'{name} belongs to a work-list job')
     if job['watch_log'] and work != 'watch':
         raise BadJob('watch_log goes with watch')
+    if not isinstance(job['pin'], str) or (job['pin'] and not PIN_RE.fullmatch(job['pin'])):
+        raise BadJob(f'pin must be a full 40-digit commit id, not {job["pin"]!r}')
+    if job['pin'] and work == 'watch':
+        raise BadJob('a watch runs no code of its own: leave out pin')
     if work == 'program':
         _check_program(job)
     elif work in ON_ONE_MACHINE:
@@ -333,7 +342,8 @@ def check(raw):
                          'make the proof skip cells')
         for name, want in (('caps_mode', 'certified'), ('searcher', ''), ('verifier', ''),
                            ('enum_q', {}), ('survivors', ''), ('shared', True), ('workers', 0),
-                           ('settings', {}), ('budget_usd', 0), ('copy', False), ('snapshot_min', 0)):
+                           ('settings', {}), ('budget_usd', 0), ('copy', False), ('snapshot_min', 0),
+                           ('pin', '')):
             if job[name] != want:
                 raise BadJob(f'a proof job cannot change {name}; use a test job')
     elif job['queue']:
@@ -507,7 +517,7 @@ def _check_program(job):
 # node that has not updated yet still reads every other job, and then updates.
 NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
                 'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min',
-                'expedite', 'table')
+                'expedite', 'table', 'pin')
 
 
 def stored(job):

@@ -815,7 +815,8 @@ class Loop:
                     else f'{kind} {job[kind]}' if kind != 'search'
                     else f't={job["t_min"]}..{job["t_max"]}')
             log(f'starting {job["id"]}: {what}, '
-                f'{"proof" if job["proof"] else "test"}, priority {job["priority"]}')
+                f'{"proof" if job["proof"] else "test"}, priority {job["priority"]}'
+                + (f', pinned to code {job["pin"][:7]}' if job['pin'] else ''))
             if job['budget_usd']:
                 log(f'{job["id"]}: at most ${job["budget_usd"]:g} on this node, at ${self.rate:.2f} an hour'
                     if self.rate else f'{job["id"]}: this machine has no price in its settings, so '
@@ -837,8 +838,12 @@ class Loop:
         self._owner_checked_at = self.spent_at
         self.disk_base = None
         self.look_at_disk(force=True)           # the disk as the job finds it
-        self.child = subprocess.Popen(['bash', os.path.join(HERE, 'run.sh')], env=env,
-                                      stdin=subprocess.DEVNULL)
+        # A pinned job runs from its own checkout of its commit (job_code.sh makes it, then starts that run.sh);
+        # any other job, and the idle run.sh, from this node's own code.
+        argv = ['bash', os.path.join(HERE, 'run.sh')]
+        if job is not None and job['pin']:
+            argv = ['bash', os.path.join(HERE, 'job_code.sh'), self.src, self.data, job['pin']]
+        self.child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL)
         self.pass_on()              # a stop may have arrived while it was starting
         self.report()
 

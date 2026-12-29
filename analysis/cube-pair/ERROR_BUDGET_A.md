@@ -13,13 +13,13 @@ This page adds nothing to the mathematics; it covers only the arithmetic of the 
 ## The budget in plain English
 
 A branch is skipped only when a score falls clearly below zero.
-The required gap, called the guard, is about `3.6e-5` at `t = 13` and about `3.8e-5` at `t = 14`.
+The required gap, the guard, is about `3.6e-5` at `t = 13` and grows with `t`.
 Two independent reviews bounded the rounding error at under `6e-7` and `1e-10`, so the guard is about 60 times the larger.
 
 - **Premise:** the cut's mathematics covers units whose one outside root `theta` is greater than `1`. Non-units are a separate branch of the search, not covered here.
 - **Score:** each of the four bits keeps four running scores, `cpa_acc` in `muse-resume/pipeline/enum_q.c`. A bit is cleared when one of its scores drops below the guard, and a branch is skipped when all four bits are clear.
 - **Guard:** `1e-5 + J log(1 + 1e-6)`. The `1e-5` is written in the code (`CPA_KILL_BELOW`); the `J log(1 + 1e-6)` comes from padding the mass by `1e-6` inside the constant.
-- **Smallest `J`:** over all `A1B0` bits and picks `J >= M = 2t`, reached by the `B0` bit with `f = 0`. So `J >= 26` at `t = 13` and `J >= 28` at `t = 14`.
+- **Smallest `J`:** over all `A1B0` bits and picks `J >= M = 2t`, reached by the `B0` bit with `f = 0`. So `J >= 26` at `t = 13`, up to `J >= 32` at `t = 16`.
 - **Fail closed:** where the program cannot vouch for its own constants, its floating-point setup or its integers, it switches the cut off for that slice. The search then goes on without the cut, so the answers do not change.
 
 ## The numbers
@@ -31,6 +31,8 @@ These are the bounds and measurements behind the budget.
 |---|---|
 | Guard, `t = 13` | ≈ `3.6e-5` |
 | Guard, `t = 14` | ≈ `3.8e-5` |
+| Guard, `t = 15` | ≈ `4.0e-5` |
+| Guard, `t = 16` | ≈ `4.2e-5` |
 | Error, review 1 | < `5.94e-7` |
 | Error, review 2 | < `1e-10` |
 | Weights, measured | ≤ `6e-17` |
@@ -39,7 +41,7 @@ These are the bounds and measurements behind the budget.
 | Moments, bound | < `7.15e35` |
 | `__int128` limit | ≈ `1.7e38` |
 
-- **Guard:** `1e-5 + 26e-6` at `t = 13` and `1e-5 + 28e-6` at `t = 14`, from the smallest `J` above. It grows with `t`.
+- **Guard:** `1e-5 + 2t 1e-6`: `26e-6` at `t = 13` up to `32e-6` at `t = 16` (the gate's largest `t`), from the smallest `J` above.
 - **Review 1:** `1e-7 + 16 (55^2 1e-11 + 2 * 110 * 1e-12) + 48/(2^53 - 48) (1e6 + 16 * 3 * 55^2) < 5.94e-7`. It allows `1e-7` for the padded constant, `1e-11` for each weight and `1e-12` for each charged moment, over at most 16 steps with charged values under 55 in size.
 - **Review 2:** a separate estimate for genuine completions with `t <= 20` and `L <= 40`; it found the constants within `5.3e-17` (weights) and `1.7e-16` (`K_M(0)`) of 50-digit values.
 - **Measured:** the gap between the running build's values and `cpc_cert`'s reference values (below). These are far smaller than the reviews' allowances.

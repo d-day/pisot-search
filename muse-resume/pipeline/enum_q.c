@@ -42,9 +42,9 @@
 //   what wider cube-pair tests would cut, counted only (see cpp_prepare).
 // With ENUM_Q_CUBE_PAIR_PROBE_A=1 (off by default; A1B0 and A0, trace -2, t = 13..17) also cpa_* counters:
 //   what a cube-pair cut in those trees would skip, counted only (see cpa_prepare).
-// With ENUM_Q_CUBE_PAIR_A=1 (off by default; research switch; A1B0 only, trace -2, t = 13 with L = 4..8 and
-//   t = 14 with L = 4..7, see cpc_allow) the probe's test becomes a real cut in the A1B0 tree, and stderr
-//   adds cpc_* counters.
+// With ENUM_Q_CUBE_PAIR_A=1 (default ON at ENUM_Q_VERSION = 6; A1B0 only, trace -2, see cpc_allow:
+//   t=13 L=4..8, t=14 L=4..7, t=15 L=4..7, t=16 L=4..8) the probe's test is a real cut in the
+//   A1B0 tree, and stderr adds cpc_* counters. Explicit ENUM_Q_CUBE_PAIR_A=0 rolls back.
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
 // Sampler (off by default; docs/SAMPLER.md): ENUM_Q_SAMPLE_PATHS=N ENUM_Q_SAMPLE_SEED=S
 //   ENUM_Q_SHADOW=cube-pair,endpoint-dual. Needs a fixed E1 slice (e1lo==e1hi).
@@ -466,15 +466,15 @@ static inline void cpp_carry(int n){
 // counting). ENUM_Q_CUBE_PAIR_PROBE_A_TRACE=<file> (read only while the switch applies) writes
 // one line per cpa_step call on a live prefix, for analysis/cube-pair/replay_a.py.
 //
-// ENUM_Q_CUBE_PAIR_A=1 (research switch, off by default; only the exact value "1"): the REAL cut.
+// ENUM_Q_CUBE_PAIR_A (default ON since ENUM_Q_VERSION = 5; unset, empty or exactly "1"): the REAL cut.
 // It runs the probe's own test (cpa_prepare, cpa_step) and prunes a prefix where the mask becomes
 // empty, i.e. where all four A1B0 bits are clear. Gate (cpc_gate; every row must hold):
-//   switch    ENUM_Q_CUBE_PAIR_A is exactly "1"   (0, 01, " 1", "1 ", yes: off)
+//   switch    ENUM_Q_CUBE_PAIR_A unset, "" or "1" (0, 01, " 1", "1 ", yes: off)
 //   trace     -2                                  (trace_k == 2)
 //   tree      MODE_A1B0                           (never MODE_A0 or any other mode)
 //   search    ordinary Q                          (never S-mode: the caller skips cpa_prepare)
 //   tier      0: the four kernel_a.md section 5 picks at bank member 0, M = 2t (ck_M_[0] == 2*t)
-//   (t, L)    an entry of cpc_allow               (t = 13 with L = 4..8, t = 14 with L = 4..7)
+//   (t, L)    an entry of cpc_allow               (t = 13, 16: L = 4..8; t = 14, 15: L = 4..7)
 //   build     x86-64, binary64 doubles evaluated in double, 64-bit long double, GCC >= 13 (CPC_FP_OK)
 //   fp env    round to nearest in fegetround, MXCSR and x87; no FTZ/DAZ; x87 64-bit precision
 //   check     the start-up certification of this E_1 slice passed (cpc_cert)
@@ -535,6 +535,8 @@ static double cpa_w[64];                           // w_k = -kappa_k of bank mem
 static const int cpc_allow[][3]={
   {13, 4, 8},
   {14, 4, 7},
+  {15, 4, 7},
+  {16, 4, 8},
 #ifdef CPC_TEST_ALLOW_T
   {CPC_TEST_ALLOW_T, CPC_TEST_ALLOW_LMIN, CPC_TEST_ALLOW_LMAX},     // test builds only
 #endif
@@ -702,7 +704,7 @@ static void cpa_prepare(double F){
       if(tr && *tr && !(cpa_trace_f=fopen(tr,"w"))){ perror("ENUM_Q_CUBE_PAIR_PROBE_A_TRACE"); exit(2); }
     }
     const char *copt=getenv("ENUM_Q_CUBE_PAIR_A");
-    cenv=(copt && strcmp(copt,"1")==0);
+    cenv=(!copt || !*copt || strcmp(copt,"1")==0);
   }
   if(!(F>0) || !isfinite(F)) return;
   int probe = env && t>=13 && t<=17 && trace_k==2 && (mode==MODE_A1B0 || mode==MODE_A0) &&

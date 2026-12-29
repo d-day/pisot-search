@@ -30,17 +30,19 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 4
-# Defaults built into enum_q.c at ENUM_Q_VERSION = 4 (pending PROOF-PATH approval).
-# Passing a non-default value (for example ENUM_Q_LAT_U=3, ENUM_Q_A1B0_ALIVE=0,
-# ENUM_Q_CUBE_PAIR=0/1, or ENUM_Q_TP_FAST=0) changes the search tree, so worker.py
-# refuses proof work with one set and ckpt_sync keeps those checkpoints separate.
+ENUM_Q_VERSION = 6
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 6.
+# Passing a non-default value (for example ENUM_Q_CUBE_PAIR_A=0, ENUM_Q_LAT_U=3,
+# ENUM_Q_A1B0_ALIVE=0, ENUM_Q_CUBE_PAIR=0/1, or ENUM_Q_TP_FAST=0) changes the search tree,
+# so worker.py refuses proof work with one set and ckpt_sync keeps those checkpoints separate.
 # ENUM_Q_CUBE_PAIR_PROBE=1 (default off) only counts and leaves the tree as it is; it is
 # listed here so that proof work refuses it too and its cp_probe_* counters are kept.
 # ENUM_Q_CUBE_PAIR_PROBE_A=1 (default off) is the same for the A1B0 and A0 trees (cpa_*
 # counters); enum_q.c activates it only on exact raw "1", unlike ENUM_Q_A1B0_ALIVE below.
-# ENUM_Q_CUBE_PAIR_A=1 (default off, exact raw "1" only) is the real cube-pair cut in the
-# A1B0 tree (cpc_* counters, gate in enum_q.c cpc_allow): it prunes, so proof work refuses it.
+# ENUM_Q_CUBE_PAIR_A=1 (default on in v5, PROOF-PATH approved 2026-12-29) is the real
+# cube-pair cut in the A1B0 tree (cpc_* counters, gate in enum_q.c cpc_allow: t=13, L=4..7).
+# Any nonempty raw value other than exact "1" (including "0" rollback or whitespace) is
+# refused on proof work and isolated in checkpoints.
 # ENUM_Q_A1B0_ALIVE=1 (default on since v3) narrows MODE_A1B0 subtrees once A1 or B0 is
 # proved dead; enum_q.c disables it only on exact raw "0" (rollback).
 # ENUM_Q_LAT_U=4 (default on in v4) runs the integer-lattice tail at up to four unknown
@@ -49,10 +51,9 @@ ENUM_Q_VERSION = 4
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
-                     'ENUM_Q_LAT_U': '4'}
-RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1',
-                         'ENUM_Q_CUBE_PAIR_A': '1'}
-RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U',)
+                     'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1'}
+RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A')
 
 
 def active_research_switches(env=None):
@@ -1226,6 +1227,7 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2, name=None)
     env['ENUM_Q_TRACE'] = str(trace_k)
     if timeout and timeout >= 20:
         env['ENUM_Q_MAX_SEC'] = str(max(10, int(timeout) - 10))
+    env.pop('ENUM_Q_RESUME', None)
     if resume:
         env['ENUM_Q_RESUME'] = ','.join(str(x) for x in resume)
     try:

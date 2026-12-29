@@ -65,10 +65,10 @@ T14 = ('A1B0', '14 5 47 2 105 105 951 951 4876 4876 15644 15644')               
 T14_4 = ('A1B0', '14 4 48 2 95 95 996 996 6078 6078 23976 23976')                       # t = 14, L = 4
 T14_6 = ('A1B0', '14 6 46 2 136 136 1348 1348 7688 7688 27956 27956 67948 67948')       # t = 14, L = 6
 T14_7 = ('A1B0', '14 7 45 2 155 155 1500 1500 8351 8351 29651 29651 70424 70424 114337 114337')  # t = 14, L = 7
-IN_GATE_NEW = (T14_4, T14, T14_6, T14_7, L8)       # the entries this change added (fewer settings each)
+T15 = ('A1B0', '15 5 51 2 126 126 1405 1405 9142 9142 38562 38562 110875 110875')       # t = 15, L = 5: in the gate (v6)
+IN_GATE_NEW = (T14_4, T14, T14_6, T14_7, L8, T15)  # entries added after t = 13, L = 4..7 (fewer settings each)
 T14_8 = ('A1B0', '14 8 44 2 172 172 1611 1611 8650 8650 29511 29511 67112 67112 104043 104043')  # t = 14, L = 8: outside
 T13_9 = ('A1B0', '13 9 39 2 169 169 1365 1365 6231 6231 17796 17796 33333 33333')       # t = 13, L = 9: outside
-T15 = ('A1B0', '15 5 51 2 126 126 1405 1405 9142 9142 38562 38562 110875 110875')       # t = 15: outside
 T12 = ('A1B0', '12 5 39 2 74 74 465 465 1638 1638')                                     # t = 12
 B1 = ('B1', '13 7 43 2 140 140 1204 1204 5840 5842')
 B0 = ('B0', '13 4 46 2 69 69 513 513 2158 2158')
@@ -115,8 +115,8 @@ MUTANTS = (
      '    if(t==cpc_allow[i][0] && L>=cpc_allow[i][1] && L<=cpc_allow[i][2]) return 1;\n  return MUT(5);'),
     ('a0_too', 'if(trace_k!=2 || mode!=MODE_A1B0 ||',
      'if(trace_k!=2 || (mode!=MODE_A1B0 && !(MUT(6) && mode==MODE_A0)) ||'),
-    ('switch_loose', 'cenv=(copt && strcmp(copt,"1")==0);',
-     'cenv=(copt && (MUT(7) ? atoi(copt)==1 : strcmp(copt,"1")==0));'),
+    ('switch_loose', 'cenv=(!copt || !*copt || strcmp(copt,"1")==0);',
+     'cenv=(!copt || !*copt || (MUT(7) ? atoi(copt)==1 : strcmp(copt,"1")==0));'),
     ('cert_skip', 'if(cut){ cpc_used=1; if(cpc_cert(F))', 'if(cut){ cpc_used=1; if(MUT(8) || cpc_cert(F))'),
     ('ovf_ignored', 'if(cpc_on){ cpc_on=0; cpc_ovf++; }', 'if(cpc_on && !MUT(9)){ cpc_on=0; cpc_ovf++; }'),
     # the overflow test after the az estimate's early return, as before the review of PR 781
@@ -157,7 +157,7 @@ class CutA(unittest.TestCase):
         with open(sources['mut'], 'w') as fh:
             fh.write(mut)
         flags = {'plain': [], 'testcut': [TEST, '-DCPA_TEST_CUT=1'], 'mut': HOOKS, 'hooks': HOOKS,
-                 't15': [TEST, '-DCPC_TEST_ALLOW_T=15', '-DCPC_TEST_ALLOW_LMIN=5', '-DCPC_TEST_ALLOW_LMAX=5'],
+                 't13l9': [TEST, '-DCPC_TEST_ALLOW_T=13', '-DCPC_TEST_ALLOW_LMIN=9', '-DCPC_TEST_ALLOW_LMAX=9'],
                  't14l8': [TEST, '-DCPC_TEST_ALLOW_T=14', '-DCPC_TEST_ALLOW_LMIN=8', '-DCPC_TEST_ALLOW_LMAX=8']}
         # BASE's enum_q.c for (f), when it can be read (CPC_BASE_SRC=<file> where git cannot).
         cls.base_src = os.environ.get('CPC_BASE_SRC')
@@ -211,9 +211,9 @@ class CutA(unittest.TestCase):
         bad = []
         for win in wins:
             for alive in alives:
-                off_out, off_err = self.run_q(win, **{ALIVE: alive})
+                off_out, off_err = self.run_q(win, **{CUT: '0', ALIVE: alive})
                 on_out, on_err = self.run_q(win, build, **{CUT: '1', ALIVE: alive})
-                tc_out, tc_err = self.run_q(win, 'testcut', **{PROBE: '1', ALIVE: alive})
+                tc_out, tc_err = self.run_q(win, 'testcut', **{CUT: '0', PROBE: '1', ALIVE: alive})
                 if on_out != off_out:
                     bad.append(('answers', win, alive))
                 if strip(on_err) != strip(tc_err, re.compile(r' cpa_[a-z0-9_]+=\d+')):
@@ -229,7 +229,7 @@ class CutA(unittest.TestCase):
         for win in wins:
             t = int(win[1].split()[0])
             for alive in alives:
-                p_err = self.run_q(win, **{PROBE: '1', ALIVE: alive})[1]
+                p_err = self.run_q(win, **{CUT: '0', PROBE: '1', ALIVE: alive})[1]
                 on_err = self.run_q(win, build, **{CUT: '1', ALIVE: alive})[1]
                 both_err = self.run_q(win, build, **{CUT: '1', PROBE: '1', ALIVE: alive})[1]
                 p, on, both = counters(p_err), counters(on_err), counters(both_err)
@@ -251,10 +251,10 @@ class CutA(unittest.TestCase):
     def outside_cases(self):
         """(window, env) pairs where the switch is on but the cut must not act, and pairs where
         the switch is not exactly "1"."""
-        cases = [(win, {CUT: '1', ALIVE: a}) for win in (W05, W06, T12, T15, T14_8, T13_9) for a in ('0', '1')]
+        cases = [(win, {CUT: '1', ALIVE: a}) for win in (W05, W06, T12, T14_8, T13_9) for a in ('0', '1')]
         cases += [(B1, {CUT: '1'}), (B0, {CUT: '1'}), (SMODE, {CUT: '1', **SMODE_ENV}),
                   (WA4, {CUT: '1', 'ENUM_Q_TRACE': '1'})]
-        cases += [(WA4, {CUT: v}) for v in ('', '0', '01', ' 1', '1 ', 'yes', '2', '+1', '1\t')]
+        cases += [(WA4, {CUT: v}) for v in ('0', '01', ' 1', '1 ', 'yes', '2', '+1', '1\t')]
         cases += [(WA4, {CUT: v, PROBE: '1'}) for v in ('0', ' 1', 'yes')]
         return cases
 
@@ -262,7 +262,7 @@ class CutA(unittest.TestCase):
         """(c): byte-identical output and no cpc_* name outside the gate."""
         bad = []
         for win, env in self.outside_cases():
-            off_env = {k: v for k, v in env.items() if k != CUT}
+            off_env = dict(env, **{CUT: '0'})
             on_out, on_err = self.run_q(win, build, **env)
             off_out, off_err = self.run_q(win, **off_env)
             if (on_out, strip(on_err, NOTHING)) != (off_out, strip(off_err, NOTHING)):
@@ -433,7 +433,7 @@ class CutA(unittest.TestCase):
         cut-off output plus cpc_* names; a perturbation far below the tolerance changes nothing."""
         bad = []
         for win in wins:
-            off_out, off_err = self.run_q(win)
+            off_out, off_err = self.run_q(win, **{CUT: '0'})
             on_out, on_err = self.run_q(win, **{CUT: '1'})
             for bump in BUMPS:
                 out, err = self.run_q(win, build, **{CUT: '1', 'CPC_TEST_BUMP': bump})
@@ -455,7 +455,7 @@ class CutA(unittest.TestCase):
         (cpc_ovf_nodes > cpc_ovf); answers stay the cut-off answers."""
         bad = []
         for win in wins:
-            off_out = self.run_q(win)[0]
+            off_out = self.run_q(win, **{CUT: '0'})[0]
             on = counters(self.run_q(win, **{CUT: '1'})[1])
             for kind, var in (('ovf', 'CPC_TEST_OVF_DEPTH'), ('ovf_est', 'CPC_TEST_OVF_EST')):
                 out, err = self.run_q(win, build, **{CUT: '1', var: OVF_DEPTHS.get(win[1], OVF_DEPTH)})
@@ -473,7 +473,7 @@ class CutA(unittest.TestCase):
         so the output is the cut-off output plus cpc_* names."""
         bad = []
         for win in wins:
-            off_out, off_err = self.run_q(win)
+            off_out, off_err = self.run_q(win, **{CUT: '0'})
             for fe in FPENVS:
                 out, err = self.run_q(win, build, **{CUT: '1', 'CPC_TEST_FPENV': fe})
                 c = counters(err)
@@ -499,22 +499,22 @@ class CutA(unittest.TestCase):
     def test_c_nothing_outside_the_gate(self):
         self.assertEqual(self.problems_outside(), [])
         # The probe does kill in these windows, so only the gate keeps the cut out ...
-        for win in (W05, W06, T15, T14_8, T13_9):
-            self.assertGreater(counters(self.run_q(win, **{PROBE: '1'})[1])['cpa_kill'], 0, win)
-        # ... and test-only builds that add (15, 5..5) or (14, 8..8) to cpc_allow cut them,
+        for win in (W05, W06, T14_8, T13_9):
+            self.assertGreater(counters(self.run_q(win, **{CUT: '0', PROBE: '1'})[1])['cpa_kill'], 0, win)
+        # ... and test-only builds that add (13, 9..9) or (14, 8..8) to cpc_allow cut them,
         # with the same answers, while the windows of the default entries are cut as before.
-        for build, win in (('t15', T15), ('t14l8', T14_8)):
+        for build, win in (('t13l9', T13_9), ('t14l8', T14_8)):
             for alive in ('', '1'):
                 with self.subTest(build=build, alive=alive):
                     on_out, on_err = self.run_q(win, build, **{CUT: '1', ALIVE: alive})
-                    p = counters(self.run_q(win, **{PROBE: '1', ALIVE: alive})[1])
-                    self.assertEqual(on_out, self.run_q(win, **{ALIVE: alive})[0])
+                    p = counters(self.run_q(win, **{CUT: '0', PROBE: '1', ALIVE: alive})[1])
+                    self.assertEqual(on_out, self.run_q(win, **{CUT: '0', ALIVE: alive})[0])
                     self.assertEqual(counters(on_err)['cpc_cuts'], p['cpa_kill'])
                     a_out, a_err = self.run_q(WA5, build, **{CUT: '1', ALIVE: alive})
                     b_out, b_err = self.run_q(WA5, **{CUT: '1', ALIVE: alive})
                     self.assertEqual((a_out, strip(a_err, NOTHING)), (b_out, strip(b_err, NOTHING)))
-            self.assertNotIn('cpc_', self.run_q(T15 if build == 't14l8' else T14_8, build, **{CUT: '1'})[1])
-            self.assertNotIn('cpc_', self.run_q(T13_9, build, **{CUT: '1'})[1])
+            self.assertNotIn('cpc_', self.run_q(T13_9 if build == 't14l8' else T14_8, build, **{CUT: '1'})[1])
+            self.assertNotIn('cpc_', self.run_q(T12, build, **{CUT: '1'})[1])
 
     def test_c_alive_mask_untouched(self):
         # The cut never reads or writes the ALIVE_* masks. In the source: no cpa_*/cpc_* function
@@ -531,7 +531,7 @@ class CutA(unittest.TestCase):
             for alive in ALIVES:
                 out, err = self.run_q(win, **{CUT: '1', ALIVE: alive})
                 c = counters(err)
-                tc = counters(self.run_q(win, 'testcut', **{PROBE: '1', ALIVE: alive})[1])
+                tc = counters(self.run_q(win, 'testcut', **{CUT: '0', PROBE: '1', ALIVE: alive})[1])
                 self.assertEqual({k: v for k, v in c.items() if k.startswith('a1b0_')},
                                  {k: v for k, v in tc.items() if k.startswith('a1b0_')})
                 self.assertEqual(c.get('a1b0_alive_mode', 0), 0 if alive == '0' else 1)
@@ -556,7 +556,7 @@ class CutA(unittest.TestCase):
         for win, env in [(w, e) for w in (WA4, WA7, W05, B1, L8) for e in ({}, {ALIVE: '0'}, {PROBE: '1'})] + \
                 [(WA5, {}), (WA6, {})]:
             with self.subTest(win=win, env=env):
-                new_out, new_err = self.run_q(win, **env)
+                new_out, new_err = self.run_q(win, **{CUT: '0', **env})
                 old_out, old_err = self.run_q(win, 'base', **env)
                 self.assertEqual((new_out, strip(new_err, NOTHING)), (old_out, strip(old_err, NOTHING)))
 
@@ -609,25 +609,27 @@ class CutA(unittest.TestCase):
         self.assertGreater(cut['cpc_cuts'], 0)
         kept = q_search.parse_research_counters(err)
         self.assertEqual({k: v for k, v in kept.items() if k.startswith('cpc_')}, cut)
-        self.assertEqual(q_search.research_counter_fields(err, {CUT: '1'})['research_counters'], kept)
+        self.assertEqual(q_search.research_counter_fields(err, {CUT: '0'})['research_counters'], kept)
         self.assertNotIn('research_counters', q_search.research_counter_fields(err, {}))
         both = piece_store.sum_counters([kept, kept])
         self.assertEqual(both['cpc_mode'], 1)
         self.assertEqual(both['cpc_cuts'], 2 * kept['cpc_cuts'])
         self.assertTrue(all(piece_store._COUNTER_NAME.fullmatch(k) for k in kept))
         self.assertIn(CUT, q_search.RESEARCH_ENV)
-        self.assertNotIn(CUT, q_search.RESEARCH_DEFAULTS)
+        self.assertEqual(q_search.RESEARCH_DEFAULTS[CUT], '1')
+        self.assertIn(CUT, q_search.RESEARCH_STRICT_DEFAULT)
         self.assertIn('cpc_mode', q_search.RESEARCH_MAX_COUNTERS)
         self.assertIn('cpc_mode', piece_store.COUNTER_MAX_KEYS)
-        self.assertEqual(q_search.research_settings({CUT: '1'}), CUT + '=1')
-        for off in ({}, {CUT: ''}, {CUT: '0'}, {CUT: ' 1'}, {CUT: '1 '}, {CUT: '01'}, {CUT: 'yes'}, {CUT: '2'}):
-            self.assertEqual(q_search.research_settings(off), '', off)
+        for default_ok in ({}, {CUT: ''}, {CUT: '1'}):
+            self.assertEqual(q_search.research_settings(default_ok), '', default_ok)
         import worker
-        self.assertIsNotNone(worker.check_research_env(False, {CUT: '1'}))
-        self.assertIn(CUT, worker.check_research_env('', {CUT: '1'}))
-        self.assertIsNone(worker.check_research_env(True, {CUT: '1'}))
-        for off in ('0', '01', ' 1', 'yes'):
-            self.assertIsNone(worker.check_research_env(False, {CUT: off}))
+        for default_ok in ({}, {CUT: ''}, {CUT: '1'}):
+            self.assertIsNone(worker.check_research_env(False, default_ok), default_ok)
+        for bad in ('0', ' 1', '1 ', '01', 'yes', '2'):
+            self.assertEqual(q_search.research_settings({CUT: bad}), f'{CUT}={bad}', bad)
+            self.assertIsNotNone(worker.check_research_env(False, {CUT: bad}), bad)
+            self.assertIn(CUT, worker.check_research_env('', {CUT: bad}))
+            self.assertIsNone(worker.check_research_env(True, {CUT: bad}), bad)
         self.assertEqual((cut['cpc_cert_fail'], cut['cpc_ovf']), (0, 0))
         self.assertEqual(cut['cpc_ovf_nodes'], 0)
         self.assertEqual(q_search.cube_pair_cut_faults(cut), {})
