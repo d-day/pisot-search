@@ -181,6 +181,10 @@ SSH then went to the first node.
 
 **Do this:** load each cluster file in its own subshell, `( load_cluster a; ... )`.
 
+**Symptom:** relay `ddb_auto.errors` rises with `updater failed (502)`; the table never rises.\
+**Cause:** the `pisot-ddb-escalate` Lambda had no `handler` (2026-12-29).\
+**Do this:** deploy with `deploy_ddb_escalate.sh`, then check `errors` stays `0` in the first minute.
+
 ## Node lifecycle traps (from the operations history)
 
 Each of these has cost a powered-off node, a duplicate run or an idle bill at least once.
@@ -298,6 +302,14 @@ Each of these cost a test run or a wrong comparison on 2026-12-27.
   Symptom: the run reports fewer cells than you listed (4 of 6 on 2026-12-27).\
   Cause: `--caps-mode certified` skips cells the proof has excluded, here `A12.0.9` and `B12.1.9`.\
   Do this: compare `cells` in `run.json` with your list before reading a wall time.
+- **`results` can miss a node still uploading** (2026-12-29).\
+  Symptom: `results copied to a, b, c` for a four-node job.\
+  Cause: nodes upload a few seconds after the job is done.\
+  Do this: run `results` again after `30 s`; scripts should first wait for each node's `worker_excerpt.log` in S3.
+- **`PARKED` in `job.py status` means the node is stopped.**\
+  Symptom: a script that waits for `STOPPED*` never finishes (the node shows `PARKED (stopped by stop.sh)`).\
+  Cause: `stop.sh` leaves that label instead of `STOPPED_WAKEABLE`.\
+  Do this: treat both as stopped.
 
 ## Pipeline and research lessons
 
