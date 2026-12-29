@@ -537,6 +537,7 @@ def main(argv=None):
     profiles = check_profile.Profiles(a.run_dir) if profile else None
     ex = concurrent.futures.ProcessPoolExecutor(a.workers, mp_context=ctx,
                                                 initializer=_init_child, initargs=(queue, profile))
+    pool_broken = False
     while todo or live:
         stopping = worker._STOP['sig'] is not None
         if stopping and (not live or time.time() >= worker._STOP['deadline']):
@@ -544,14 +545,26 @@ def main(argv=None):
         while todo and len(live) < a.workers and not stopping:
             i = todo.popleft()
             run.open_cell(cell_of(items[i]))
-            live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap, walk_caps, first_hit, bb, walk, trace)] = i
+            try:
+                live[ex.submit(_check, i, items[i], a.max_nodes, a.late_cap, walk_caps, first_hit, bb, walk, trace)] = i
+            except concurrent.futures.BrokenExecutor as exc:
+                print(f'ERROR: checker pool broke while submitting: {exc!r}', flush=True)
+                pool_broken = True
+                break
+        if pool_broken:
+            break
         done, _ = concurrent.futures.wait(live, timeout=0.5,
                                           return_when=concurrent.futures.FIRST_COMPLETED)
         while not queue.empty():
             run.enter(*queue.get())
         for fut in done:
             i = live.pop(fut)
-            res = fut.result()
+            try:
+                res = fut.result()
+            except concurrent.futures.BrokenExecutor as exc:
+                print(f'ERROR: checker pool broke: {exc!r}', flush=True)
+                pool_broken = True
+                break
             it = items[i]
             if profiles:                    # before finish(): the stats do not go into survivors.jsonl
                 profiles.add(cell_of(it), res.pop('profile', None))
@@ -560,6 +573,8 @@ def main(argv=None):
                                             and res['status'] != it['known']):
                 print(f"LOOK: {it['case']}{it['t']} d{it['delta']} L{it['L']} Q={it['Q']} is "
                       f"{res['status']}, known {it['known']}", flush=True)
+        if pool_broken:
+            break
         if time.time() - last >= 1:
             # Long checks report nothing for minutes: keep their cells fresh.
             run.dirty.update(cell_of(items[i]) for i in live.values())
@@ -567,10 +582,19 @@ def main(argv=None):
             if profiles:
                 profiles.maybe_write()
             last = time.time()
+    stopped = bool(todo or live)
+    if stopped or pool_broken:
+        run.stage.clear()
+        run.dirty.update(run.opened - run.finished)
     run.write()
     if profiles:
         profiles.write()
-    stopped = bool(todo or live)
+    if pool_broken:
+        shadow.emit('run_end', reason='pool broke', wall_sec=round(time.time() - t0, 3), stages=run.totals())
+        shadow.close()
+        worker._kill_pool_children()
+        ex.shutdown(wait=False, cancel_futures=True)
+        return 1
     totals = run.totals()
     shadow.emit('run_end', reason='stopped' if stopped else 'done', wall_sec=round(time.time() - t0, 3),
                 stages=totals)

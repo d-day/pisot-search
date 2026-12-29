@@ -109,6 +109,29 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(doc['max'], 500)
         self.assertEqual(doc['action'], 'lowered')
 
+    def test_skip_when_recently_raised_during_cloudwatch_lag(self):
+        """Regression (SM-BUG-16): must not undo a fresh raise before idle_minutes have elapsed."""
+        now = datetime.datetime(2026, 12, 28, 9, 0, tzinfo=datetime.timezone.utc)
+        ddb = FakeDdb(rcu=200, wcu=200)
+        ddb.table['ProvisionedThroughput']['LastIncreaseDateTime'] = now - datetime.timedelta(seconds=45)
+        res = wd.check_and_lower(ddb=ddb, cw=FakeCw(w_max=0.0, r_max=0.0), idle_minutes=20, now=now)
+        self.assertEqual(res['action'], 'skip')
+        self.assertEqual(res['reason'], 'recently_raised')
+        self.assertEqual(ddb.updates, [])
+
+    def test_update_table_resource_in_use_skips_cleanly(self):
+        class BusyError(Exception):
+            response = {'Error': {'Code': 'ResourceInUseException'}}
+
+        class BusyDdb(FakeDdb):
+            def update_table(self, **kw):
+                raise BusyError('in use')
+
+        now = datetime.datetime(2026, 12, 28, 9, 0, tzinfo=datetime.timezone.utc)
+        res = wd.check_and_lower(ddb=BusyDdb(rcu=200, wcu=200), cw=FakeCw(0.0, 0.0), now=now)
+        self.assertEqual(res['action'], 'skip')
+        self.assertEqual(res['reason'], 'updating')
+
 
 if __name__ == '__main__':
     unittest.main()

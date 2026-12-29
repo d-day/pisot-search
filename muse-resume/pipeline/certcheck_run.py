@@ -325,8 +325,19 @@ def main(argv=None):
     if run and run.worst() is not None:
         env['CERTCHECK_WORST_START'] = run.worst()
     if run and not run.pending():
-        log('every group is already done')
-        child = None
+        for c in run.cells:
+            run.close_if_done(c)
+        prev_stages = {}
+        try:
+            prev_stages = json.load(open(os.path.join(a.run_dir, 'stages.json')))
+        except (OSError, ValueError):
+            pass
+        if prev_stages.get('result') == 'passed' and not prev_stages.get('orphans'):
+            log('every group is already done')
+            child = None
+        else:
+            child = subprocess.Popen([binary, certs, str(a.workers)], env=env, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True, bufsize=1)
     else:
         child = subprocess.Popen([binary, certs, str(a.workers)], env=env, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, bufsize=1)
@@ -417,11 +428,13 @@ def main(argv=None):
     out.close()
     rc = child.wait() if child else 0
     if run is None:
+        if stop['sig'] is not None:
+            return worker.EXIT_STOPPED
         log(f'the checker ended (exit {rc}) before it listed the folder; see certcheck.out')
         return 2
     run.write(running=False)
     totals = run.totals()
-    stopped = stop['sig'] is not None and bool(run.pending())
+    stopped = stop['sig'] is not None and (bool(run.pending()) or rc < 0)
     if not stopped and run.pending():
         log(f'the checker ended (exit {rc}) with {len(run.pending())} groups unfinished; see certcheck.out')
         shadow.emit('run_end', reason='failed', wall_sec=round(time.time() - t0, 3), stages=totals)

@@ -142,6 +142,7 @@ def run_progress(folder):
 
 
 DEFAULT_POLL_SEC = 5.0
+OWNER_CHECK_SEC = 30.0
 
 
 class Loop:
@@ -162,6 +163,7 @@ class Loop:
         self.crashes = {}           # job id -> crashes in a row
         self.not_before = {}        # job id -> clock time of the next try
         self.updated_at = clock()   # run.sh's service updated the code at this start
+        self._owner_checked_at = 0.0
         self.reported = (None, 0.0)
         self.disk_total = self.disk_used = None     # GB of the data disk, last looked at
         self.disk_seen = None                       # clock time of that look
@@ -385,11 +387,23 @@ class Loop:
 
     def reason_to_leave(self):
         now = self.jobs.get(self.job['id'])
-        if now is not None:
+        if now is None:
+            if self.readable and self.job['id'] not in self.bad:
+                return 'its spec is gone'
+        else:
             if now['state'] != 'on':
                 return f'it is {now["state"]}'
             if now['nodes'] and self.node not in now['nodes']:
                 return 'it is no longer for this node'
+            if not now['shared'] and self.readable:
+                now_t = self.clock()
+                if self.child is None or now_t - self._owner_checked_at >= OWNER_CHECK_SEC:
+                    self._owner_checked_at = now_t
+                    owner = self.store.owner(now['id'])
+                    if owner is not None and owner != self.node:
+                        return f'owned by {owner}'
+            if J.copies_results(now) and not J.copies_results(self.job):
+                self.mark_uncopied(now['id'], True)
             self.job = now          # a new priority, budget or restart counts at once
         if self.over_budget(self.job):
             why = f'its budget of ${self.job["budget_usd"]:g} is spent on this node'
@@ -735,6 +749,7 @@ class Loop:
             if not job['proof'] and J.copies_results(job):
                 self.mark_uncopied(jid, True)
         self.spent_at = self.clock()
+        self._owner_checked_at = self.spent_at
         self.disk_base = None
         self.look_at_disk(force=True)           # the disk as the job finds it
         self.child = subprocess.Popen(['bash', os.path.join(HERE, 'run.sh')], env=env,
@@ -817,6 +832,7 @@ class Loop:
         if self.stop is not None:
             if job is not None and rc == 0:     # it was finished before the stop: say so now
                 self.mark_done(job)
+            self.report()
             log('stopped on request')
             return EXIT_STOPPED
         if job is None:
@@ -829,6 +845,9 @@ class Loop:
             return None
         jid = job['id']
         log(f'{jid} ended with status {rc}')
+        if asked and rc < 0:
+            # Killed by our own preemption signal before run.sh installed/kept its trap: not a crash.
+            return None
         if rc not in (0, 2, 75, 76, EXIT_STRAY, EXIT_UNFINISHED, EXIT_QUARANTINED):
             n = self.crashes[jid] = self.crashes.get(jid, 0) + 1
             if n >= MAX_CRASHES:
@@ -851,6 +870,7 @@ class Loop:
             self.give_up(job, 'cells were dropped after three errors each (see worker.log); the job is not finished; '
                               'start it again with --retry once the cause is fixed')
         elif rc == 75 and not asked:
+            self.report()
             log('stopped by the node itself, as at the budget cap')
             return EXIT_STOPPED
         elif rc == EXIT_STRAY:

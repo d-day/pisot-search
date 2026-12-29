@@ -606,7 +606,9 @@ def report(stat, track):
 
 
 def failures(stat):
-    return sum(v for k, v in stat.items() if k.startswith(('UNSOUND', 'NOT DECIDED', 'TAIL PENALTY', 'LOST')))
+    return sum(v for k, v in stat.items()
+               if k.startswith(('UNSOUND', 'NOT DECIDED', 'TAIL PENALTY', 'LOST'))
+               or 'MISSING_WITH_LAT_ONLY' in k)
 
 
 def cmd_prunes(a):

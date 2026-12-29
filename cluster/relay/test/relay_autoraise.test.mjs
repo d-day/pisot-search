@@ -80,3 +80,31 @@ test('postUpdater falls back to the escalate token', async () => {
   finally { f.restore(); }
   assert.equal(f.calls[0].init.headers.authorization, 'Bearer e');
 });
+
+test('maybeRaise registers promise with ctx.waitUntil and persists auto.state across hibernation', async () => {
+  const store = new Map();
+  const waited = [];
+  const ctx = {
+    getWebSockets: () => [],
+    waitUntil: p => waited.push(p),
+    storage: {
+      get: async k => store.get(k),
+      put: async (k, v) => store.set(k, v),
+    },
+  };
+  const r1 = new Relay(ctx, { DDB_UPDATE_URL: URL_, DDB_UPDATE_TOKEN: 't', DDB_AUTO_RAISE: '1' });
+  const f = stubFetch(ok);
+  try {
+    feed(r1, 'a', 90);
+    r1.maybeRaise(Date.now());
+    assert.ok(waited.length >= 1, 'postUpdater must be tracked by ctx.waitUntil');
+    await Promise.all(waited);
+  } finally { f.restore(); }
+  assert.equal(store.get('auto:state').lastTarget, 200);
+
+  // Fresh Relay instance simulates Durable Object wake after hibernation.
+  const r2 = new Relay(ctx, { DDB_UPDATE_URL: URL_, DDB_UPDATE_TOKEN: 't', DDB_AUTO_RAISE: '1' });
+  await r2._loadAutoState();
+  assert.equal(r2.auto.state.lastTarget, 200);
+  assert.ok(r2.auto.state.lastRaiseAt > 0);
+});

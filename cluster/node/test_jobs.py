@@ -1993,6 +1993,17 @@ class OneWay(unittest.TestCase):
                 with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
                     J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
 
+    def test_program_aws_key_is_a_setting_of_program_jobs_only(self):
+        prog = dict(program=['gen/drive.py', '{out}/root'], code='main', shared=False, t_min=None, t_max=None)
+        for v in ('0', '1'):
+            ok = J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': v}, **prog))
+            self.assertEqual(J.job_env({}, 'n1', URI, ok)['PISOT_TEST_PROGRAM_AWS_KEY'], v)
+        for v in ('2', 'yes', ''):
+            with self.subTest(bad=v), self.assertRaises(J.BadJob):
+                J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': v}, **prog))
+        with self.assertRaises(J.BadJob):       # a search has no program to hand a key to
+            J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': '1'}))
+
     def test_settings_are_a_list_of_known_names(self):
         ttl = J.check(job(settings={'PISOT_TEST_LEASE_TTL': '60'}))
         self.assertEqual(J.job_env({}, 'n1', URI, ttl)['PISOT_TEST_LEASE_TTL'], '60')
@@ -2996,6 +3007,87 @@ class DefaultPollIntervalTest(unittest.TestCase):
         self.assertEqual(L.DEFAULT_POLL_SEC, 5.0)
         loop = L.Loop(None, 'node', {}, '/tmp/data', '/tmp/src')
         self.assertEqual(loop.poll, 5.0)
+
+
+class StateMachineRegressions(unittest.TestCase):
+    """Regressions for Issue 6 (SM-BUG-24, SM-BUG-29) in job_loop.py."""
+
+    def _fake_store(self):
+        class MiniStore:
+            uri = URI
+
+            def __init__(self):
+                self.specs = {}
+                self.owners = {}
+                self.reports = {}
+
+            def jobs(self):
+                return dict(self.specs), {}
+
+            def owner(self, jid):
+                return self.owners.get(jid)
+
+            def claim(self, jid, node):
+                if jid in self.owners:
+                    return False
+                self.owners[jid] = node
+                return True
+
+            def release(self, jid):
+                self.owners.pop(jid, None)
+
+            def report(self, node, what):
+                self.reports[node] = dict(what)
+                return True
+
+            def nodes(self):
+                return dict(self.reports)
+
+        return MiniStore()
+
+    def test_reason_to_leave_when_spec_disappears_or_exclusive_owner_changes(self):
+        import job_loop as L
+        store = self._fake_store()
+        j = J.check(job('ex1', shared=False, about=ABOUT))
+        store.specs['ex1'] = j
+        store.claim('ex1', 'n1')
+        with tempfile.TemporaryDirectory() as td:
+            loop = L.Loop(store, 'n1', {}, td, td)
+            loop.refresh()
+            loop.job = j
+            self.assertIsNone(loop.reason_to_leave())
+            # Another node now owns the exclusive job -> must leave.
+            store.release('ex1')
+            store.claim('ex1', 'n2')
+            self.assertIn('owned by n2', loop.reason_to_leave() or '')
+            # Refused spec (e.g. newer field on older node) must NOT kick off a running job.
+            store.specs.pop('ex1', None)
+            loop.refresh()
+            loop.bad['ex1'] = 'unknown field'
+            self.assertIsNone(loop.reason_to_leave())
+            # Spec removed while S3 is readable -> must leave.
+            loop.bad.pop('ex1', None)
+            self.assertIn('gone', loop.reason_to_leave() or '')
+
+    def test_preempted_signal_kill_is_not_counted_as_crash_and_stop_reports(self):
+        import job_loop as L
+        store = self._fake_store()
+        j = J.check(job('j1', about=ABOUT))
+        store.specs['j1'] = j
+        with tempfile.TemporaryDirectory() as td:
+            loop = L.Loop(store, 'n1', {}, td, td)
+            loop.refresh()
+            loop.job = j
+            loop.asked = True
+            # Signal kill (-10) after asked=True must NOT count as a crash.
+            self.assertIsNone(loop.ended(-10))
+            self.assertEqual(loop.crashes, {})
+            # Stop exit reports job=None to S3 before returning EXIT_STOPPED.
+            loop.job = j
+            loop.asked = False
+            loop.stop = 15
+            self.assertEqual(loop.ended(75), L.EXIT_STOPPED)
+            self.assertIsNone(store.nodes()['n1']['job'])
 
 
 if __name__ == '__main__':

@@ -108,6 +108,13 @@ class Finding(unittest.TestCase):
         self.assertEqual(S.find(S.processes(self.fp.dir), me, 'a'), [])
         self.assertEqual(S.find(S.processes(self.fp.dir), self.me, 'a')[0]['pid'], 40)
 
+    def test_program_job_run_dir_matches_run_id(self):
+        """Regression (SM-BUG-29): strays.py --run-id must detect stray program_job.py via --run-dir."""
+        pid = self.fp.add(['python3', '-u', 'program_job.py', '--run-dir', '/var/lib/pisot/data/speculative/prog-1'])
+        found = self.find('prog-1')
+        self.assertEqual([s['pid'] for s in found], [pid])
+        self.assertEqual(self.find('other-run'), [])
+
 
 class Command(unittest.TestCase):
     def setUp(self):

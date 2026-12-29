@@ -215,6 +215,30 @@ class CheckpointSync:
         with self._turn.setdefault(key, threading.Lock()):
             return self._push(key, snap)
 
+    def _remote_meta_with_etag(self, key):
+        """(metadata_dict_or_None, etag_or_None, cas_ok) for CAS metadata updates."""
+        fn = getattr(self.q, 'read_blob_with_etag', None)
+        if fn is not None:
+            res = fn(self._meta_name(key))
+            if isinstance(res, tuple) and len(res) == 2:
+                raw, etag = res
+                if raw is None:
+                    return None, None, True
+                rm = json.loads(raw)
+                if not isinstance(rm, dict) or 'nodes_total' not in rm:
+                    raise ValueError(f'checkpoint metadata for {task_name(key)} is not a metadata object')
+                return rm, etag, True
+        return self.remote_meta(key), None, False
+
+    def _put_meta(self, key, meta, etag, had_remote, cas_ok=False):
+        body = json.dumps(meta).encode()
+        if cas_ok:
+            if etag is not None:
+                return self.q.put_blob(self._meta_name(key), body, 'application/json', if_match=etag)
+            if not had_remote:
+                return self.q.put_blob(self._meta_name(key), body, 'application/json', if_none_match=True)
+        return self.q.put_blob(self._meta_name(key), body, 'application/json')
+
     def _push(self, key, snap):
         snap = snap or self.snapshot(key)
         if snap:
@@ -224,7 +248,8 @@ class CheckpointSync:
             blob, meta = None, self._metadata(key, compat)
             if not meta.get('kept'):
                 return 'nothing'
-        rm = self.remote_meta(key)
+        rm, etag, cas_ok = self._remote_meta_with_etag(key)
+        had_remote = rm is not None
         if rm and self._same_but_walk(self._compat_of(key, rm), self._compat_of(key, meta)):
             theirs = rm.get('kept') or []
             self._keep(key, theirs)
@@ -233,8 +258,8 @@ class CheckpointSync:
             # A further copy made with another walk is not resumed here, but it is not overwritten either.
             if blob is None or progress(rm) > progress(meta):
                 old = evidence.by_q(theirs)
-                if any(q not in old or old[q][0] != d for q, (d, _) in best.items()) and not self.q.put_blob(
-                        self._meta_name(key), json.dumps(dict(rm, kept=kept)).encode(), 'application/json'):
+                if any(q not in old or old[q][0] != d for q, (d, _) in best.items()) and not self._put_meta(
+                        key, dict(rm, kept=kept), etag, had_remote, cas_ok):
                     return 'failed'
                 return 'answers_only' if blob is None else 'remote_ahead'
             if kept:
@@ -242,14 +267,13 @@ class CheckpointSync:
         elif rm and blob is None:
             return 'failed'         # the copy there is of another search: nothing to add the answers to
         if blob is None:
-            ok = self.q.put_blob(self._meta_name(key), json.dumps(meta).encode(), 'application/json')
+            ok = self._put_meta(key, meta, etag, had_remote, cas_ok)
             return 'answers_only' if ok else 'failed'
-        # Tarball first, metadata second: a reader that sees new metadata finds
-        # the matching tarball; one that races sees a sha mismatch and skips.
+        # Tarball first, conditional metadata second (CAS against observed ETag prevents stale
+        # owners from overwriting a further checkpoint or wiping kept evidence).
         if not self.q.put_blob(self._tar_name(key), blob, 'application/gzip'):
             return 'failed'
-        if not self.q.put_blob(self._meta_name(key), json.dumps(meta).encode(),
-                               'application/json'):
+        if not self._put_meta(key, meta, etag, had_remote, cas_ok):
             return 'failed'
         return 'pushed'
 

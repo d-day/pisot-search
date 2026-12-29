@@ -782,8 +782,11 @@ class WorkList:
             if (man['n'], man['sha256']) != (want['n'], want['sha256']):
                 raise ListComplete(f'list {self.list_id}: another manifest was written first '
                                    f'and differs from this one')
-        self._base_items(refresh=True)
-        self._verified = True          # we just wrote the items and the manifest that describes them
+        have = self._base_items(refresh=True)
+        if len(have) != want['n'] or digest_of(have) != want['sha256']:
+            raise ListIncomplete(f'list {self.list_id}: concurrent write changed items while '
+                                 f'writing manifest ({len(have)} present vs {want["n"]} expected)')
+        self._verified = True          # we just wrote and verified the items and manifest
         return {'written': written, 'same': same}
 
     # ---- claim -------------------------------------------------------------
@@ -874,18 +877,23 @@ class WorkList:
         return self.try_claim(item_id)[0]
 
     # ---- renew / release ---------------------------------------------------
-    def _lease_update(self, lease, set_expr, expr_values, extra_names=None):
+    def _lease_update(self, lease, set_expr, expr_values, extra_names=None, require_live=False):
         """update_item on our own lease: only while still the owner with the
-        same attempt and not sealed.  True if it applied."""
+        same attempt and not sealed.  When require_live is True, also require
+        #x > 0 so a late renew cannot resurrect an explicitly released lease."""
         pk, sk = self._key('lease', lease.item_id)
         vals = {':o': {'S': lease.owner}, ':a': {'N': str(lease.attempt)}}
         vals.update(expr_values)
         names = {'#o': 'o', '#a': 'a', '#x': 'x', '#f': 'f'}
         names.update(extra_names or {})
+        cond = '#o = :o AND #a = :a AND attribute_not_exists(#f)'
+        if require_live:
+            cond += ' AND #x > :zero'
+            vals[':zero'] = {'N': '0'}
         st, _ = self._ddb('update_item', True,
                           Key={'pk': {'S': pk}, 'sk': {'S': sk}},
                           UpdateExpression=set_expr,
-                          ConditionExpression='#o = :o AND #a = :a AND attribute_not_exists(#f)',
+                          ConditionExpression=cond,
                           ExpressionAttributeNames=names,
                           ExpressionAttributeValues=vals)
         return st == 'ok'
@@ -912,7 +920,7 @@ class WorkList:
                 self._bump('skew_unknown')
         now, mono = self.now_ms(), self.mono()
         exp = now + self.lease_ms
-        if self._lease_update(lease, 'SET #x = :x', {':x': {'N': str(exp)}}):
+        if self._lease_update(lease, 'SET #x = :x', {':x': {'N': str(exp)}}, require_live=True):
             lease.expires_ms, lease.confirmed_ms, lease.confirmed_mono = exp, now, mono
             self._bump('renewals')
             return True

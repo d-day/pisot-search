@@ -298,6 +298,7 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_SURVIVORS_PART` | `--survivors` | one part, such as `1/4` |
 | `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors` | threads per survivor |
+| `PISOT_TEST_PROGRAM_AWS_KEY` | `--program` | `1`: hand the program the node's own S3 key (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`); `0` (default): keys stay out. Only an Oracle or Google node has such a key in its settings; an AWS node reaches S3 through its instance role and needs nothing. Oracle, Google and notice secrets stay out either way. Use it when the program runs `aws s3` itself |
 | `PISOT_TEST_WALK` | `--survivors` | `python` or `fast` ([ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md)) |
 | `PISOT_TEST_WALK_TRACE` | `--survivors` | `0` or `1` |
 | `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |
@@ -509,6 +510,8 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   A program that uses 3 or 4 for something a retry could fix should use another status.
 * **Trust, not a wall:** cloud keys and notice tokens are left out of the program's environment,
   but the program runs as the node's own user.\
+  A program that reads S3 itself on an Oracle or Google node needs `--set PISOT_TEST_PROGRAM_AWS_KEY=1`,
+  which hands it the node's S3 key and nothing else; the job's own output upload never needs it.\
   It can read that user's files, including the
   node's settings, and on AWS it can use the machine's own access to S3.\
   What keeps nodes safe is

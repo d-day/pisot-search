@@ -1345,5 +1345,91 @@ class UnstaffedJobTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 3)                                         # `notify` itself sends once per key
 
 
+class StateMachineRegressionTest(unittest.TestCase):
+    """Regressions for Issue 1 (SM-BUG-02 and SM-BUG-03) in watchdog.py."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+
+    def test_idle_stops_republishing_when_fencing_fails(self):
+        w = self.wd.Watchdog({'ORCH_CHECK_SEC': '120', 'ORCH_PUBLISH_SEC': '30'}, dry_run=True)
+        published = []
+        w.publish = lambda doc: published.append(doc)
+        w.publish_extras = lambda rows, **kw: published.append(('extras', rows))
+        w._can_act = lambda: False
+        with mock.patch.object(self.wd.time, 'sleep', lambda s: None):
+            w.idle([{'name': 'n1', 'state': 'running'}])
+        self.assertEqual(published, [])
+
+    def test_round_aborts_remaining_clusters_when_lease_fence_expires(self):
+        w = self.wd.Watchdog({'ORCH_CLUSTERS': 'c1 c2 c3'}, dry_run=True)
+        w.lease = mock.Mock()
+        checked = []
+
+        def fake_check(n, m):
+            checked.append(n)
+            return {'name': n, 'state': 'running'}
+
+        checks_allowed = iter([True, False, False])
+        w._can_act = lambda: next(checks_allowed)
+        w.check = fake_check
+        w._read_jobs_round = lambda: None
+        w.check_unstaffed = lambda rows: None
+        w.check_cpu_risk = lambda: None
+        rows = w.round()
+        self.assertEqual(checked, ['c1'])
+        self.assertEqual(len(rows), 1)
+
+    def test_stop_off_guest_failure_does_not_trigger_unreadable_marker_guard(self):
+        w = self.wd.Watchdog({'ORCH_STOP_OFF_GUESTS': '1'}, dry_run=True)
+        calls = []
+
+        def fake_ops(name, cmd, **kw):
+            calls.append(cmd)
+            if cmd == 'node_state':
+                return 0, 'stopped'
+            if 'node_stop_off_guest' in cmd:
+                return 2, 'api error'
+            if 'node_start' in cmd:
+                return 0, ''
+            return 0, ''
+
+        fake_ops.warnings = []
+        info = {'provider': 'oci', 'status_uri': 's3://bkt/status_oci.json', 'budget': 50.0,
+                'node_name': 'oci-1', 'wake': 'auto', 'hourly_usd': 0.5, 'workers': 8,
+                'jobs_enabled': True, 'queue_enabled': True}
+
+        def fake_s3_read(uri):
+            if 'parked/' in uri:
+                return 'missing', ''
+            return 'ok', json.dumps({'cum_usd': 1.0, 'mode': 'proof'}).encode()
+
+        with mock.patch.object(self.wd, 'cluster_info', return_value=info), \
+                mock.patch.object(self.wd, 'ops', fake_ops), \
+                mock.patch.object(self.wd, 's3_read', fake_s3_read):
+            row = w.check('oci-1', 'restart')
+        self.assertEqual(row['state'], 'pending')
+        self.assertNotIn(('marker', 'oci-1'), w.alerted)
+        self.assertTrue(any('node_start' in c for c in calls))
+
+    def test_running_silent_beats_stale_running_busy(self):
+        label = self.wd.compute_availability(
+            'running', job='stuck-job', report_age_sec=self.wd.REPORT_SILENT_SEC + 60,
+        )
+        self.assertEqual(label, 'RUNNING_SILENT')
+        fresh = self.wd.compute_availability('running', job='active-job', report_age_sec=10)
+        self.assertEqual(fresh, 'RUNNING_BUSY')
+
+    def test_standby_host_status_does_not_claim_self_as_lease_owner(self):
+        w = self.wd.Watchdog({'ORCH_MODE': 'standby', 'ORCH_HOST': 'standby-box'}, dry_run=True)
+        w._init_lease()
+        w._refresh_role()
+        st = w.host_status(now=1000)
+        self.assertEqual(st['role'], 'standby')
+        self.assertIsNone(st['lease_owner'])
+
+
 if __name__ == '__main__':
     unittest.main()

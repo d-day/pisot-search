@@ -100,8 +100,16 @@ def _pool_init(ckpt_dir, filter_stop=None):
     q_search.FILTER_STOP = filter_stop
     walk_selection.current()       # a fast walk that must not run stops the pool here
     # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
-    if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
-        signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+    if threading.current_thread() is threading.main_thread():
+        if hasattr(signal, 'SIGUSR2'):
+            signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+        # Forked pool children reset stop signals to SIG_DFL so an OOM-killed
+        # sibling triggers BrokenProcessPool immediately instead of hanging
+        # forever inside submit(). gcp_budget_guard.py signals only the main
+        # worker PID (not pool children) so budget-cap stops drain cleanly.
+        for sig_name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
+            if hasattr(signal, sig_name):
+                signal.signal(getattr(signal, sig_name), signal.SIG_DFL)
 
 
 def _pause_enum_q():
@@ -258,13 +266,19 @@ def _kill_pool_children():
         except OSError:
             pass
     time.sleep(0.5)
-    # Only enum_q (a leaf C program) is force-killed; the Python helpers have
-    # already exited on SIGTERM and killing them hard litters the log.
+    sigkill = getattr(signal, 'SIGKILL', signal.SIGTERM)
+    # Re-scan descendants before SIGKILL so any enum_q started during the 0.5 s wait is caught.
+    victims = set(victims) | set(_descendants(os.getpid()))
+    for p in multiprocessing.active_children():
+        try:
+            os.kill(p.pid, sigkill)
+        except OSError:
+            pass
     for pid in victims:
         try:
             with open(f'/proc/{pid}/comm') as f:
                 if f.read().strip() == 'enum_q':
-                    os.kill(pid, getattr(signal, 'SIGKILL', signal.SIGTERM))
+                    os.kill(pid, sigkill)
         except OSError:
             pass
 
@@ -308,6 +322,7 @@ _RUN_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 RESEARCH_ENV = q_search.RESEARCH_ENV
 RESEARCH_DEFAULTS = q_search.RESEARCH_DEFAULTS
 RESEARCH_EXACT_ACTIVE = getattr(q_search, 'RESEARCH_EXACT_ACTIVE', {})
+RESEARCH_STRICT_DEFAULT = getattr(q_search, 'RESEARCH_STRICT_DEFAULT', ())
 RUN_SETTINGS = 'run_settings.json'   # in a shared test run's queue folder
 
 
@@ -321,11 +336,16 @@ def check_research_env(test_run, env=None):
     """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
     exact = RESEARCH_EXACT_ACTIVE if isinstance(RESEARCH_EXACT_ACTIVE, dict) else {}
+    strict = RESEARCH_STRICT_DEFAULT if isinstance(RESEARCH_STRICT_DEFAULT, (tuple, list, set, frozenset)) else ()
     on = []
     for k in RESEARCH_ENV:
         if k in exact:
             raw = env.get(k, '')
             if raw == exact[k]:
+                on.append(f'{k}={raw}')
+        elif k in strict:
+            raw = env.get(k, '')
+            if raw != '' and raw != RESEARCH_DEFAULTS.get(k, ''):
                 on.append(f'{k}={raw}')
         else:
             v = env.get(k, '').strip()
@@ -1058,6 +1078,7 @@ def main():
     active = []        # keys currently admitted into the active window
     states = {}        # key -> loaded split state dict
     in_flight_specs = {}  # key -> set of json-encoded specs currently running
+    mark_done_retry = {}  # key -> (first_fail_mono, next_retry_mono, attempts)
     in_flight = {}     # Future -> (key, kind, spec_json)
     # Keys this node already holds the S3 claim for before they are activated:
     # B0 twins claimed together with their A1.
@@ -1087,6 +1108,8 @@ def main():
         if not in_flight_specs.get(key):
             states.pop(key, None)
             in_flight_specs.pop(key, None)
+            if s3q and s3q.owns(label(key)):
+                _upload_in_turn(key, None, release=True)
         print(key, 'QUARANTINED (other workers continue):',
               reason, flush=True)
         shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
@@ -1133,12 +1156,37 @@ def main():
             # A saved file of the cell cannot be read, and a solution may be in it: store and delete nothing.
             _quarantine_task(key, f'saved progress cannot be read: {e!r}')
             return
+        if s3q is not None:
+            _wait_for_uploads(key)
+            tname = f'{case}_{t}_d{delta}_L{L}'
+            try:
+                s3q.mark_done(tname, r)
+                mark_done_retry.pop(key, None)
+            except Exception as exc:
+                _report('mark_done_error', **_task_fields(key), error=repr(exc)[:300])
+                if stop_requested or _STOP['sig']:
+                    return
+                if hasattr(s3q, 'holds') and not s3q.holds(tname):
+                    # Lease expired or stolen while S3 was unreachable; do not quarantine.
+                    mark_done_retry.pop(key, None)
+                    return
+                now_m = time.monotonic()
+                first_at, _next_at, attempts = mark_done_retry.get(key, (now_m, 0.0, 0))
+                attempts += 1
+                max_retry = min(600.0, float(getattr(s3q, 'lease_ttl', 1200) or 1200) / 2.0)
+                if now_m - first_at >= max_retry:
+                    mark_done_retry.pop(key, None)
+                    _quarantine_task(key, f's3 mark_done failed for {now_m - first_at:.0f}s: {exc!r}')
+                    return
+                backoff = min(30.0, 2.0 ** min(attempts, 5))
+                mark_done_retry[key] = (first_at, now_m + backoff, attempts)
+                print(f'  [warn] s3 mark_done failed for {tname} (try {attempts}): {exc!r}; '
+                      f'retrying in {backoff:.0f}s', flush=True)
+                return
         total_candidates += len(r['survivors'])
         with open(results_path, 'a') as f:
             f.write(json.dumps(r) + '\n'); f.flush()
             os.fsync(f.fileno())
-        if s3q is not None:
-            s3q.mark_done(f'{case}_{t}_d{delta}_L{L}', r)
         preclaimed.discard(key)
         tasks_done += 1
         done.add(key)
@@ -1525,6 +1573,9 @@ def main():
         n = len(active)
         for offset in pick_order(active, rr_idx, args.interleave_t):
             k = active[(rr_idx + offset) % n]
+            retry_info = mark_done_retry.get(k)
+            if retry_info is not None and time.monotonic() < retry_info[1]:
+                continue
             st = states[k]
             case, t, delta, L = k
             # Check for A1/B0 qcache hit or already-complete state
@@ -1710,9 +1761,9 @@ def main():
                 if in_flight and time.time() - paused_at >= PAUSE_EVERY_SEC:
                     _pause_enum_q()
                     paused_at = time.time()
-            if not stop_requested:
+            if not stop_requested and not _STOP['sig']:
                 _refill_active(max_add=1 if lazy_claim else None)
-                while len(in_flight) < workers:
+                while len(in_flight) < workers and not stop_requested and not _STOP['sig']:
                     _reconcile()
                     picked = _pick_next_spec()
                     if picked is None:
@@ -1828,6 +1879,8 @@ def main():
                     if not in_flight_specs.get(key):
                         states.pop(key, None)
                         in_flight_specs.pop(key, None)
+                        if s3q and s3q.owns(label(key)):
+                            _upload_in_turn(key, None, release=True)
                     continue
                 try:
                     fault_hooks.maybe_fail(key, fault_cell)
