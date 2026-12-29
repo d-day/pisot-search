@@ -1,0 +1,9 @@
+review_a breadcrumbs
+1. kern.py/kern.out: kernel.md s5 formulas (p, v, w_k) checked numerically M=4..40,52,68: interpolation+derivative match,
+   K-log >= 0 on 4000-pt grid, all w_k>0, max w<1. (measured)
+2. Hand re-derivation of kernel_a s1,s2,s3 tables: all entries agree (proof reading).
+3. sound.py/sound_big.out: 8,976 real Pisot units (traces various, degrees 6-38, cases A0/A1/B0/B1 x f0/f1): residues positive,
+   mass formula matches, 0 violations of B_j>=0 for s2 and s3 (eta 0,1/64,.5,1,3), j up to M-2; controls (wrong constants) do go negative.
+   Equality case B=0 found (B0 f0, L=1, lam=mu=0). Thin in production regime (t>=13 only L<=3).
+4. masks.py/masks.out: masks for all four fixtures + s3/s4 example intervals reproduced with independent mpmath code.
+5. check_a.py runs, exit 0. Ledger fixtures are lll_status EMPTY survivors (not Pisot), all Q(1) = -1.
