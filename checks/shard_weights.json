@@ -43,7 +43,7 @@
  "analysis/test_cube_pair_cut_a.py": 90.0,
  "analysis/test_cube_pair_probe.py": 17.6,
  "analysis/test_cube_pair_real_units_a.py": 30.0,
- "analysis/test_cube_pair_replay_job.py": 85.0,
+ "analysis/test_cube_pair_replay_job.py": 100.0,
  "analysis/test_cube_pair_second_eval.py": 3.5,
  "analysis/test_dashboard_actions.py": 0.3,
  "analysis/test_dashboard_beats.py": 2.5,

@@ -203,5 +203,69 @@ class MinDepth(unittest.TestCase):
         self.assertEqual(sum(depths.values()), summary['total']['lines'])
 
 
+class SeedLoading(unittest.TestCase):
+    """--seeds FILE: one JSON object per line; malformed seeds are refused, duplicates dropped."""
+
+    def write(self, tmp, lines):
+        p = os.path.join(tmp, 'seeds.jsonl')
+        with open(p, 'w') as f:
+            f.write('\n'.join(lines) + '\n')
+        return p
+
+    def test_loads_in_order_and_drops_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = self.write(tmp, ['{"cell": "A14.1.5", "E": [90, 886]}', '',
+                                 '{"cell": "A14.1.5", "E": [91, 900]}', '{"cell": "A14.1.5", "E": [90, 886]}',
+                                 '{"cell": "A14.1.6", "E": [95]}'])
+            self.assertEqual(replay_job.load_seeds(p),
+                             {'A14.1.5': [[90, 886], [91, 900]], 'A14.1.6': [[95]]})
+
+    def test_refuses_bad_seeds(self):
+        for bad in ('{"cell": "A14.1.5", "E": []}', '{"cell": "A14.1.5", "E": [0, 5]}',
+                    '{"cell": "A14.1.5", "E": [1.5]}', '{"cell": 5, "E": [3]}', '{"cell": "A14.1.5", "E": ["7"]}'):
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit, msg=bad):
+                replay_job.load_seeds(self.write(tmp, [bad]))
+
+    def test_window_names_and_ranges(self):
+        got = list(replay_job.seed_windows('A14.1.5', [[90, 886, 5012]]))
+        self.assertEqual(got, [('A14.1.5_s90-886-5012', [(90, 90), (886, 886), (5012, 5012)])])
+
+
+@unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
+class SeededRun(unittest.TestCase):
+    """A seeded window fixes E_1..E_K, runs below it, and replays like any other window."""
+
+    def test_seeded_window_replays_clean(self):
+        trace = os.path.join(CUBE, 'testdata', 'second_eval_a13_1_5.trace')
+        seed = None
+        with open(trace) as f:
+            for ln in f:
+                p = ln.split()
+                if int(p[4]) == 3 and int(p[6]) != 0:            # an alive depth-3 prefix of A13.1.5
+                    i = p.index('E')
+                    seed = [int(x) for x in p[i + 2:i + 5]]
+                    break
+        self.assertIsNotNone(seed)
+        with tempfile.TemporaryDirectory() as tmp:
+            sp = os.path.join(tmp, 'seeds.jsonl')
+            with open(sp, 'w') as f:
+                f.write(json.dumps(dict(cell='A13.1.5', E=seed)) + '\n')
+            out = os.path.join(tmp, 'out')
+            rc = replay_job.main([out, '1', '--cells', 'A13.1.5', '--seeds', sp, '--min-depth', str(len(seed) + 1), '--lines', '20',
+                                  '--window-lines', '200', '--max-sec', '20', '--cflags=-O2'])
+            with open(os.path.join(out, 'summary.json')) as f:
+                summary = json.load(f)
+            with open(os.path.join(out, 'windows.jsonl')) as f:
+                windows = [json.loads(ln) for ln in f]
+        self.assertEqual(rc, 0)
+        self.assertEqual([w['name'] for w in windows], ['A13.1.5_s' + '-'.join(map(str, seed))])
+        self.assertEqual(windows[0]['ranges'], [[e, e] for e in seed])
+        self.assertGreater(summary['total']['lines'], 0)
+        self.assertEqual(summary['second_eval']['total']['lines'], summary['total']['lines'])
+        depths = {int(k) for k in summary['total']['depths']}
+        # enum_q also traces the fixed ancestors (depths 1..K); --min-depth K+1 keeps only what lies below
+        self.assertGreaterEqual(min(depths), len(seed) + 1)
+
+
 if __name__ == '__main__':
     unittest.main()

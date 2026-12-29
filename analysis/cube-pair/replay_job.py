@@ -2,7 +2,8 @@
 """Exact replay of the A1B0/A0 count-only probe on slices of real cells, as a program job.
 
 usage: replay_job.py OUT WORKERS [--cells A13.1.4 ...] [--lines N] [--window-lines N]
-                     [--max-windows N] [--max-sec S] [--max-minutes M] [--min-depth N] [--no-second-eval] [--cflags=FLAGS]
+                     [--max-windows N] [--max-sec S] [--max-minutes M] [--min-depth N]
+                     [--seeds FILE] [--no-second-eval] [--cflags=FLAGS]
 
 Run it with `job.py start ID --code runs/ID --workdir analysis/cube-pair
 --program "replay_job.py {out} {workers}" ...` (docs/JOBS.md, "Program jobs").
@@ -13,7 +14,9 @@ delta = 1 is the A1B0 tree, delta = 0 the A0 tree):
   1. builds enum_q once, with the flags the nodes use (-O3 -fno-math-errno -march=native);
   2. picks windows spread over the cell: a window fixes E_1, gives E_2 a range and lets enum_q
      enumerate everything below. Candidates come in a fixed low-discrepancy order, so a rerun asks for
-     the same windows;
+     the same windows. With --seeds FILE a cell that has seeds instead fixes E_1..E_K to a seed's
+     values (one JSON object per line: {"cell": "A14.1.5", "E": [e1, ..., eK]}), which reaches deep
+     prefixes the plain windows rarely get to; any prefix is a valid window, so the file needs no trust;
   3. runs enum_q on each window with ENUM_Q_CUBE_PAIR_PROBE_A=1 and the trace sent through a
      named pipe, and stops it once --window-lines trace lines have arrived;
   4. replays every window's trace in exact rational arithmetic with replay_a.py and, for A1B0
@@ -92,6 +95,28 @@ def candidates(t, L, ceil):
         if lo <= hi and (e1, lo) not in seen:
             seen.add((e1, lo))
             yield e1, lo, hi
+
+
+def load_seeds(path):
+    """Seed prefixes per cell from a JSON-lines file; order kept, duplicates dropped."""
+    seeds = {}
+    with open(path) as f:
+        for n, ln in enumerate(f, 1):
+            if not ln.strip():
+                continue
+            r = json.loads(ln)
+            E = r['E']
+            if not (isinstance(r['cell'], str) and E and all(isinstance(e, int) and e >= 1 for e in E)):
+                raise SystemExit(f'{path}:{n}: a seed needs a cell and positive integers E_1..E_K')
+            lst = seeds.setdefault(r['cell'], [])
+            if E not in lst:
+                lst.append(E)
+    return seeds
+
+
+def seed_windows(label, seeds):
+    for E in seeds:
+        yield f'{label}_s' + '-'.join(str(e) for e in E), [(e, e) for e in E]
 
 
 def build(out, cflags):
@@ -204,6 +229,8 @@ def main(argv=None):
                     help='stop starting new windows after this long (0 = no limit)')
     ap.add_argument('--min-depth', type=int, default=0,
                     help='keep only trace lines for prefixes of this depth or deeper (0 = all)')
+    ap.add_argument('--seeds', default=None,
+                    help='JSON-lines file of prefixes E_1..E_K to use as windows for the cells it names')
     ap.add_argument('--no-second-eval', action='store_true',
                     help='skip the independent second evaluator (A1B0 cells only run it by default)')
     ap.add_argument('--cflags', default=CFLAGS)
@@ -226,12 +253,14 @@ def main(argv=None):
     def second_wanted(mode):
         return mode == 'A1B0' and not a.no_second_eval
 
-    def one_window(label, mode, t, L, ceil, e1, lo2, hi2, name):
+    seeds = load_seeds(a.seeds) if a.seeds else {}
+
+    def one_window(label, mode, t, L, ceil, ranges, name):
         """Generate one window's trace and replay it; one worker thread does both."""
-        kept, status, secs = run_window(exe, out, name, mode, t, L, ceil, [(e1, e1), (lo2, hi2)],
+        kept, status, secs = run_window(exe, out, name, mode, t, L, ceil, ranges,
                                         a.window_lines, a.max_sec, a.min_depth)
-        rec = dict(name=name, cell=label, mode=mode, e1=e1, e2=[lo2, hi2], lines=kept, enum_status=status,
-                   seconds=round(secs, 2))
+        rec = dict(name=name, cell=label, mode=mode, e1=ranges[0][0], ranges=[list(r) for r in ranges],
+                   lines=kept, enum_status=status, seconds=round(secs, 2))
         trace = os.path.join(out, 'traces', name + '.trace')
         if kept == 0:
             os.unlink(trace)
@@ -248,7 +277,11 @@ def main(argv=None):
         ceil = q_search.ceiling('A', t, delta, L)
         have = sum(r['lines'] for r in done.values() if r['cell'] == label)
         tried, stopped[label] = 0, 'windows'
-        cands = candidates(t, L, ceil)
+        if label in seeds:
+            cands = seed_windows(label, seeds[label])
+        else:
+            cands = ((f'{label}_{e1}_{lo2}-{hi2}', [(e1, e1), (lo2, hi2)])
+                     for e1, lo2, hi2 in candidates(t, L, ceil))
         while True:
             if have >= a.lines:
                 stopped[label] = 'lines'
@@ -259,18 +292,17 @@ def main(argv=None):
             batch = []
             while len(batch) < max(1, a.workers) and tried < a.max_windows:
                 try:
-                    e1, lo2, hi2 = next(cands)
+                    name, ranges = next(cands)
                 except StopIteration:
                     tried = a.max_windows
                     break
                 tried += 1
-                name = f'{label}_{e1}_{lo2}-{hi2}'
                 if name not in done:
-                    batch.append((name, e1, lo2, hi2))
+                    batch.append((name, ranges))
             if not batch:
                 break
-            futs = [pool.submit(one_window, label, mode, t, L, ceil, e1, lo2, hi2, name)
-                    for name, e1, lo2, hi2 in batch]
+            futs = [pool.submit(one_window, label, mode, t, L, ceil, ranges, name)
+                    for name, ranges in batch]
             for fut in concurrent.futures.as_completed(futs):
                 rec = fut.result()
                 have += rec['lines']
