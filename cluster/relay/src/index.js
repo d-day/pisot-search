@@ -8,13 +8,16 @@
 //   GET /ws               WebSocket, read-only, for dashboards
 //   GET /latest           newest pulse per feed (JSON)
 //   GET /stats            usage counters per UTC day (JSON)
-//   POST /ddb/escalate    authenticated DynamoDB symmetric cap step-up (100 or 200; off by default)
+//   POST /ddb/escalate    authenticated DynamoDB symmetric cap step-up (100..500; off by default)
+//   (also, off unless DDB_AUTO_RAISE=1: the relay sums the nodes' ddb demand and raises the table itself)
 //   GET /health           "ok"
 //
 // Free plan budget (4 nodes at 1/s): incoming WebSocket messages bill at
 // 20:1, so ~17k of 100k requests/day; one always-awake object uses ~10.8k
 // of 13k GB-s/day. Outgoing messages and bandwidth are free. Over a free
 // limit, calls fail until 00:00 UTC; nothing is billed.
+
+import { settings as autoSettings, decide as autoDecide, BACKOFF_MS } from './autoraise.js';
 
 const FEED_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const MAX_PULSE_BYTES = 16 * 1024;
@@ -45,6 +48,23 @@ function validateDdbEscalate(body) {
   return { ok: true, target, current };
 }
 
+// One call to the updater Lambda (also used by the automatic raise).
+export function postUpdater(env, target, current, fetchImpl = fetch) {
+  return fetchImpl(env.DDB_UPDATE_URL, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${env.DDB_UPDATE_TOKEN || env.DDB_ESCALATE_TOKEN}`,
+    },
+    body: JSON.stringify({
+      target,
+      current,
+      read_capacity_units: target,
+      write_capacity_units: target,
+    }),
+  });
+}
+
 export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
   if (!originOk(req, env)) return json({ ok: false, error: 'origin not allowed' }, 403);
   if (req.method === 'OPTIONS') {
@@ -73,19 +93,7 @@ export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
   if (!env.DDB_UPDATE_URL) {
     return json({ ok: false, error: 'dynamodb updater not configured' }, 501);
   }
-  const res = await fetchImpl(env.DDB_UPDATE_URL, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${env.DDB_UPDATE_TOKEN || env.DDB_ESCALATE_TOKEN}`,
-    },
-    body: JSON.stringify({
-      target: v.target,
-      current: v.current,
-      read_capacity_units: v.target,
-      write_capacity_units: v.target,
-    }),
-  });
+  const res = await postUpdater(env, v.target, v.current, fetchImpl);
   let upstream = {};
   try { upstream = await res.json(); } catch (e) {}
   if (!res.ok) {
@@ -141,6 +149,10 @@ export class Relay {
     this.lastAt = new Map();   // feed -> ms of last accepted pulse
     this.flushedAt = Date.now();
     this.counts = Relay.zero();
+    this.ddbByHost = new Map(); // host -> {ddb, ms}: newest ddb telemetry per node (memory only)
+    this.auto = { decisions: 0, raises: 0, errors: 0, unconfigured: 0, skipped: {}, last: null,
+                  last_raise: null, last_error: null, inflight: false,
+                  state: { lastTarget: 0, lastRaiseAt: 0, backoffUntil: 0 } };
   }
 
   static zero() {
@@ -164,7 +176,8 @@ export class Relay {
       const out = {};
       for (const [k, v] of days) out[k.slice(6)] = v;
       return json({ days: out, viewers_now: this.viewers().length,
-                    nodes_now: this.ctx.getWebSockets('node').length });
+                    nodes_now: this.ctx.getWebSockets('node').length,
+                    ddb_auto: { on: autoSettings(this.env).on, ...this.auto, inflight: undefined } });
     }
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -211,10 +224,50 @@ export class Relay {
     this.latest.set(att.feed, out);
     this.counts.pulses_in++;
     this.counts.pulse_bytes_in += text.length;
+    if (pulse.ddb && typeof pulse.ddb === 'object' && !Array.isArray(pulse.ddb)) {
+      this.ddbByHost.set(String(pulse.host || att.feed), { ddb: pulse.ddb, ms: now });
+      this.maybeRaise(now);
+    }
     for (const v of this.viewers()) {
       try { v.send(out); this.counts.delivered++; this.counts.delivered_bytes += out.length; } catch (e) {}
     }
     await this.flush(false);
+  }
+
+  // Off unless DDB_AUTO_RAISE=1. Decides from the pulses already held (see autoraise.js) and, when the
+  // table is too small for the demand, asks the updater for the rung. Never blocks the pulse path.
+  maybeRaise(now) {
+    const cfg = autoSettings(this.env);
+    if (!cfg.on || this.auto.inflight) return;
+    for (const [k, v] of this.ddbByHost) if (now - v.ms > 600000) this.ddbByHost.delete(k);
+    const d = autoDecide(this.ddbByHost, now, cfg, this.auto.state);
+    this.auto.decisions++;
+    this.auto.last = { ...d, at: now };
+    if (d.action !== 'raise') {
+      this.auto.skipped[d.reason] = (this.auto.skipped[d.reason] || 0) + 1;
+      return;
+    }
+    if (!this.env.DDB_UPDATE_URL) {
+      this.auto.unconfigured++;
+      this.auto.state.backoffUntil = now + BACKOFF_MS;
+      return;
+    }
+    this.auto.inflight = true;
+    postUpdater(this.env, d.target, d.cap)
+      .then(res => {
+        if (!res.ok) throw new Error(`updater failed (${res.status})`);
+        this.auto.raises++;
+        this.auto.state.lastTarget = d.target;
+        this.auto.state.lastRaiseAt = Date.now();
+        this.auto.last_raise = { from: d.cap, to: d.target, demand: d.demand, paced: d.paced,
+                                 nodes: d.nodes, reason: d.reason, at: Date.now() };
+      })
+      .catch(e => {
+        this.auto.errors++;
+        this.auto.last_error = { error: String(e && e.message || e), at: Date.now() };
+        this.auto.state.backoffUntil = Date.now() + BACKOFF_MS;
+      })
+      .finally(() => { this.auto.inflight = false; });
   }
 
   async webSocketClose(ws, code, reason) {

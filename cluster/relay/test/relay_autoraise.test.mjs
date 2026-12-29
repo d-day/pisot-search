@@ -1,0 +1,82 @@
+// The Durable Object's use of autoraise.js, with a stubbed fetch: no network, no Worker runtime.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Relay, postUpdater } from '../src/index.js';
+
+const URL_ = 'https://updater.invalid/x';
+const mk = (env = {}) => new Relay({ getWebSockets: () => [] }, { DDB_UPDATE_URL: URL_, DDB_UPDATE_TOKEN: 't', ...env });
+const feed = (r, host, wanted, actual = 25, paced = 0, ms = Date.now()) =>
+  r.ddbByHost.set(host, { ddb: { actual, wanted_s: wanted, paced_s: paced }, ms });
+const tick = () => new Promise(res => setTimeout(res, 5));
+
+function stubFetch(fn) {
+  const calls = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { calls.push({ url, init, body: JSON.parse(init.body) }); return fn(); };
+  return { calls, restore: () => { globalThis.fetch = orig; } };
+}
+const ok = () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
+const bad = () => ({ ok: false, status: 502, json: async () => ({}) });
+
+test('off by default: no call, nothing counted', async () => {
+  const r = mk(); const f = stubFetch(ok);
+  try { feed(r, 'a', 900); r.maybeRaise(Date.now()); await tick(); }
+  finally { f.restore(); }
+  assert.equal(f.calls.length, 0);
+  assert.equal(r.auto.decisions, 0);
+});
+
+test('on: sums the nodes, makes one call with the sized rung and the bearer token', async () => {
+  const r = mk({ DDB_AUTO_RAISE: '1' }); const f = stubFetch(ok);
+  try { for (const h of 'abcde') feed(r, h, 6); r.maybeRaise(Date.now()); await tick(); }
+  finally { f.restore(); }
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].url, URL_);
+  assert.equal(f.calls[0].init.headers.authorization, 'Bearer t');
+  assert.deepEqual(f.calls[0].body, { target: 100, current: 25, read_capacity_units: 100, write_capacity_units: 100 });
+  assert.equal(r.auto.raises, 1);
+  assert.equal(r.auto.last_raise.to, 100);
+  assert.equal(r.auto.state.lastTarget, 100);
+});
+
+test('a second pulse right after does not call again (in flight, then settling)', async () => {
+  const r = mk({ DDB_AUTO_RAISE: '1' }); const f = stubFetch(ok);
+  try {
+    feed(r, 'a', 90); r.maybeRaise(Date.now()); r.maybeRaise(Date.now());
+    await tick(); r.maybeRaise(Date.now()); await tick();
+  } finally { f.restore(); }
+  assert.equal(f.calls.length, 1);
+  assert.equal(r.auto.skipped.settling >= 1, true);
+});
+
+test('a failed call is counted, remembered, and backed off', async () => {
+  const r = mk({ DDB_AUTO_RAISE: '1' }); const f = stubFetch(bad);
+  try { feed(r, 'a', 90); r.maybeRaise(Date.now()); await tick(); r.maybeRaise(Date.now()); await tick(); }
+  finally { f.restore(); }
+  assert.equal(f.calls.length, 1);
+  assert.equal(r.auto.errors, 1);
+  assert.match(r.auto.last_error.error, /502/);
+  assert.equal(r.auto.state.lastRaiseAt, 0);
+});
+
+test('no updater URL: counted, no call', async () => {
+  const r = mk({ DDB_AUTO_RAISE: '1', DDB_UPDATE_URL: '' }); const f = stubFetch(ok);
+  try { feed(r, 'a', 90); r.maybeRaise(Date.now()); await tick(); }
+  finally { f.restore(); }
+  assert.equal(f.calls.length, 0);
+  assert.equal(r.auto.unconfigured, 1);
+});
+
+test('the maximum is respected', async () => {
+  const r = mk({ DDB_AUTO_RAISE: '1', DDB_AUTO_MAX: '100' }); const f = stubFetch(ok);
+  try { feed(r, 'a', 900); r.maybeRaise(Date.now()); await tick(); }
+  finally { f.restore(); }
+  assert.equal(f.calls[0].body.target, 100);
+});
+
+test('postUpdater falls back to the escalate token', async () => {
+  const f = stubFetch(ok);
+  try { await postUpdater({ DDB_UPDATE_URL: URL_, DDB_ESCALATE_TOKEN: 'e' }, 200, 100); }
+  finally { f.restore(); }
+  assert.equal(f.calls[0].init.headers.authorization, 'Bearer e');
+});
