@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T07:02:14Z",
+ "generated_at": "2026-12-29T07:11:58Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,127 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T04:48:07Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52451458972,
-   "jobs": 20,
-   "longest_job": 85.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "slowest_checkout": 5.0,
-   "start_spread": 225.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     75.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 96.5,
-    "changes": 5.0,
-    "checks": 10.4,
-    "cluster": 37.4,
-    "enum": 1.5,
-    "fleet": 20.1,
-    "gap": 13.0,
-    "rust": 41.0,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 234.0,
-   "warn_sec": 300.0
-  },
-  {
-   "branch": "main",
-   "conclusion": "failure",
-   "created": "2026-12-29T04:51:35Z",
-   "event": "push",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 52451893425,
-   "jobs": 20,
-   "longest_job": 68.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "slowest_checkout": 6.0,
-   "start_spread": 212.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 89.0,
-    "changes": 3.5,
-    "checks": 18.5,
-    "cluster": 28.7,
-    "enum": 2.5,
-    "fleet": 20.0,
-    "gap": 7.0,
-    "rust": 42.9,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 220.0,
-   "warn_sec": 300.0
-  },
-  {
-   "branch": "research/astra-a-pole-proof",
-   "conclusion": "success",
-   "created": "2026-12-29T04:53:30Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52452148020,
-   "jobs": 14,
-   "longest_job": 85.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "slowest_checkout": 7.0,
-   "start_spread": 102.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     75.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 84.5,
-    "changes": 3.0,
-    "checks": 9.5,
-    "gap": 5.0,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 112.0,
-   "warn_sec": 150.0
-  },
-  {
-   "branch": "ci/tollbooth-history",
-   "conclusion": "success",
-   "created": "2026-12-29T04:54:12Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52452236691,
-   "jobs": 18,
-   "longest_job": 69.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "slowest_checkout": 5.0,
-   "start_spread": 86.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 39.6,
-    "changes": 1.5,
-    "checks": 8.1,
-    "cluster": 13.9,
-    "fleet": 16.9,
-    "gap": 6.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 95.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "docs/queue-is-responsive",
    "conclusion": "success",
@@ -1033,6 +912,181 @@
    },
    "wall": 173.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/astra-indep-certcheck",
+   "conclusion": "success",
+   "created": "2026-12-29T06:59:39Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52468905310,
+   "jobs": 18,
+   "longest_job": 111.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "slowest_checkout": 5.0,
+   "start_spread": 137.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     85.9,
+     60.0
+    ],
+    [
+     "analysis/test_walk_selection.py",
+     76.3,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     74.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 82.3,
+    "changes": 3.5,
+    "checks": 10.5,
+    "cluster": 19.3,
+    "fleet": 11.3,
+    "gap": 10.0,
+    "turnstile": 3.0,
+    "wait": 8.0
+   },
+   "wall": 149.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "hanna/cutboard-live",
+   "conclusion": "failure",
+   "created": "2026-12-29T07:02:44Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "cluster (cluster-rest-1, 8)",
+    "turnstile"
+   ],
+   "id": 52469360320,
+   "jobs": 18,
+   "longest_job": 118.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "slowest_checkout": 6.0,
+   "start_spread": 151.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     93.6,
+     60.0
+    ],
+    [
+     "analysis/test_walk_selection.py",
+     89.9,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [1/3]",
+     63.0,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe_a.py",
+     60.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 85.5,
+    "changes": 8.0,
+    "checks": 10.0,
+    "cluster": 19.5,
+    "fleet": 15.0,
+    "gap": 13.0,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 160.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "failure",
+   "created": "2026-12-29T07:08:30Z",
+   "event": "push",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52470186336,
+   "jobs": 20,
+   "longest_job": 92.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "slowest_checkout": 6.0,
+   "start_spread": 157.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     70.4,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     64.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 70.5,
+    "changes": 3.5,
+    "checks": 17.6,
+    "cluster": 31.5,
+    "enum": 1.8,
+    "fleet": 11.8,
+    "gap": 5.0,
+    "rust": 15.2,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 168.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/astra-indep-certcheck",
+   "conclusion": "failure",
+   "created": "2026-12-29T07:09:35Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52470333479,
+   "jobs": 18,
+   "longest_job": 85.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "slowest_checkout": 5.0,
+   "start_spread": 105.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     69.6,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     61.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 50.3,
+    "changes": 3.5,
+    "checks": 6.5,
+    "cluster": 18.3,
+    "fleet": 17.3,
+    "gap": 9.0,
+    "turnstile": 2.0,
+    "wait": 5.0
+   },
+   "wall": 113.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
