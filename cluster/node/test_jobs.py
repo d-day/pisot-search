@@ -76,6 +76,25 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
 
+    SHA = 'a' * 40
+
+    def test_pin_is_stored_only_when_used_so_nodes_on_older_code_still_read_other_jobs(self):
+        self.assertNotIn('pin', J.stored(J.check(job())))
+        self.assertEqual(J.check(job())['pin'], '')
+        self.assertEqual(J.stored(J.check(job(pin=self.SHA)))['pin'], self.SHA)
+        prog = dict(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)
+        self.assertEqual(J.check(job(pin=self.SHA, **prog))['pin'], self.SHA)       # every kind of test job
+        self.assertEqual(J.check(job(pin=self.SHA, survivors='s.jsonl', shared=False))['pin'], self.SHA)
+
+    def test_pin_is_a_full_commit_id_never_a_branch_and_never_for_a_watch_or_the_proof(self):
+        for bad in ('main', 'a' * 7, 'a' * 39, 'a' * 41, 'A' * 40, 'g' * 40, ' ' + 'a' * 39, 3, None, True, ['a' * 40]):
+            with self.subTest(bad), self.assertRaises(J.BadJob):
+                J.check(job(pin=bad))
+        with self.assertRaises(J.BadJob):                                           # a watch runs no code of its own
+            J.check(job('w', watch='x@*.service', nodes=['n1'], shared=False, t_min=None, t_max=None, pin=self.SHA))
+        with self.assertRaises(J.BadJob):                                           # an old pin could bring back old caps
+            J.check(job(proof=True, queue=PROOF_Q, pin=self.SHA))
+
     def test_a_proof_job_cannot_carry_test_settings(self):
         good = dict(proof=True, queue=PROOF_Q)
         J.check(job(**good))
@@ -1827,6 +1846,23 @@ class Rules(unittest.TestCase):
 
     def idle_start(self, x):
         return self.begin(x)
+
+    def started_with(self, x, job=None):
+        """The command the node runs for a job, or for the idle run.sh (nothing is really started)."""
+        with mock.patch.object(job_loop.subprocess, 'Popen') as popen, mock.patch.object(x, 'report'):
+            x.start(job)
+        return popen.call_args.args[0]
+
+    def test_a_pinned_job_starts_from_its_own_checkout_and_every_other_start_is_as_before(self):
+        sha = 'b' * 40
+        x = self.loop(job('p', pin=sha), job('u'))
+        run_sh = ['bash', os.path.join(job_loop.HERE, 'run.sh')]
+        pinned, plain = x.store.jobs()[0]['p'], x.store.jobs()[0]['u']
+        self.assertEqual(self.started_with(x, pinned),
+                         ['bash', os.path.join(job_loop.HERE, 'job_code.sh'), x.src, x.data, sha])
+        self.assertEqual(self.started_with(x, plain), run_sh)        # no pin: today's command
+        self.assertEqual(self.started_with(x), run_sh)               # idle: the node's own run.sh
+        self.assertNotIn('PISOT_SRC', self.begin(x, pinned))          # job_code.sh sets it for the checkout, not the loop
 
     def test_a_node_stays_up_for_cells_held_by_others_only_when_asked(self):
         x = self.held_loop()
