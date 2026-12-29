@@ -1,4 +1,4 @@
-"""checks/tollbooth.py: the CI time data behind docs/tollbooth.html.
+"""checks/tollbooth.py: the CI time data behind the tollbooth page.
 
 `gh` is replaced by a fake that serves canned answers and records the writes.
 """
