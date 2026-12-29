@@ -74,6 +74,83 @@ class Inventory(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'size changed'):
                 cloud.stage(cell(p),False,other,out,p)
 
+    def test_certificate_only_groups(self):
+        # Use the four real payloads and file names, with one small witness per
+        # object. Only object sizes and the simulated storage contents change.
+        roots = root_claims()
+        claims = b''.join((json.dumps(dict(type='claim',t=t,case=c,L=l,mask=m,range=ab))
+                           +'\n').encode() for (t,c,l,m),ranges in roots.items() if t==15
+                          for ab in ranges)
+        # Unrelated pairs exercise the parser's required count. Neither extra
+        # group should receive a pair or a claim.
+        pairs = [f'CLAIM WITHOUT CERTIFICATE FILE t=15 A0 L=2 mask=2 A_1={a} class 11:'
+                 for a in range(57,57+5554)]
+        report = json.dumps({'per_t':{'15':{'cross_check':pairs}}}).encode()
+        pinned = {'claims_report.json':report,'claims_root_t15.jsonl':claims}
+        hashes = {n:sha256(data).hexdigest() for n,data in pinned.items()}
+        expected = {'t15-A0-L7-m0':4,'t15-B0-L7-m0':2,
+                    't14-A0-L4-m0-overridden':1,'t14-A1-L4-m0-overridden':9}
+
+        for row in items('full.jsonl'):
+            p = row['payload']
+            if p['mode']=='claims':
+                continue
+            later = p['mode']=='overridden'
+            source = 'certsearch-fin-1' if later else 'certsearch-stage1a-1'
+            files = {}
+            for i,d,kind,entries in p['sources']:
+                for suffix in entries:
+                    cls,a,*end = suffix.split('_')
+                    # All t free roots lie below 1. Their required sum
+                    # 2t-A1/L exceeds t for every range in these 16 names.
+                    r = dict(t=p['t'],case=p['case'],L=p['L'],mask=0,cls=list(map(int,cls[1:])),
+                             gst={},cuts=['s1'],counts=[p['t'],0],wpos={},type='leaf',
+                             range=[int(a),int(end[0] if end else a)],den=1,lden=1,
+                             lam={},nu=[1,0],x=[])
+                    if later:
+                        r.update(type='leaf2',a2=[0,1])
+                    name = f"{kind}_t{p['t']}_{p['case']}_L{p['L']}_m0_{suffix}.jsonl"
+                    files[name] = (json.dumps(r)+'\n').encode()
+                    entries[suffix] = len(files[name])
+
+            def fake(*args,**kwargs):
+                if args[:2]==('s3api','head-object'):
+                    return b''
+                self.assertEqual(args[:2],('s3','cp'))
+                if '--recursive' in args:
+                    self.assertIn('/'+source+'/',args[2])
+                    self.assertEqual({args[k+1] for k,v in enumerate(args) if v=='--include'},
+                                     set(files))
+                    for name,data in files.items():
+                        (Path(args[3])/name).write_bytes(data)
+                else:
+                    dest = Path(args[3])
+                    if dest.name=='claims_report.txt':
+                        dest.write_bytes(cloud.REPORT.read_bytes())
+                    else:
+                        self.assertFalse(later,'later copies must not load claims')
+                        dest.write_bytes(pinned[dest.name])
+
+            with self.subTest(item=row['id']), TemporaryDirectory() as tmp, \
+                    patch.object(cloud,'aws',fake), patch.dict(cloud.INPUT_HASHES,hashes), \
+                    patch.dict(os.environ,PISOT_TEST_UPLOAD='s3://fixture/queue/test-runs/demo/out'):
+                out = Path(tmp)
+                payload = out/'payload.json'
+                payload.write_text(json.dumps(p))
+                count = expected.pop(row['id'])
+                for bad in (False,True):
+                    if bad:
+                        first = next(iter(files))
+                        # Same length, but zero multipliers cannot prove a strict bound.
+                        files[first] = files[first].replace(b'"nu": [1, 0]',b'"nu": [0, 0]')
+                    result = cloud.run(payload,out,1)
+                    self.assertEqual(result['complete'],not bad)
+                    self.assertEqual((result['files'],result['checked'],result['failed']),
+                                     (count,count,int(bad)))
+                    self.assertEqual((result['claims'],result['empty_pairs'],result['uncovered']),
+                                     (0,0,0))
+        self.assertFalse(expected)
+
     def test_two_item_list(self):
         lines = (HERE/'selected.jsonl').read_bytes().splitlines(keepends=True)
         def size(line):
