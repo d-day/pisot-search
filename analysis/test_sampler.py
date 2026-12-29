@@ -1,4 +1,5 @@
 """Sampler core: aggregation math and validation against an exact cell."""
+import json
 import os
 import shutil
 import subprocess
@@ -207,3 +208,98 @@ class SoundingPlanTest(unittest.TestCase):
         check = sounding_plan.check_caps({"aws": plan}, {"aws": 1.0})
         self.assertFalse(check["aws"]["ok"])
         self.assertGreater(check["aws"]["modelled_dollars"], 1.0)
+
+class SoundingJobTest(unittest.TestCase):
+    """analysis/sounding_job.py: the Sounding as a program job."""
+
+    def setUp(self):
+        import sounding_job
+        import sounding_refresh
+        self.sj, self.sr = sounding_job, sounding_refresh
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.exe = os.path.join(self.tmp, "fake_enum_q")
+        with open(self.exe, "wb") as f:
+            f.write(b"x")
+        self.calls = []
+        self._real = self.sr.sample_unit
+        self.sr.sample_unit = self.fake
+        self.addCleanup(setattr, self.sr, "sample_unit", self._real)
+        self.sj.stop_requested = False
+        self.addCleanup(setattr, self.sj, "stop_requested", False)
+
+    def fake(self, enum_q, t, L, paths, shadow, workers=4):
+        self.calls.append((t, L, workers))
+        s = {"mean": 1e6, "se": 1e4, "paths": paths, "width": [1.0] * t,
+             "quadrants": {"A0": 1e6}}
+        row = ({"t": t, "L": L, "saved_frac": {"cube-pair": 0.5}}
+               if shadow and 4 <= L <= 7 else None)
+        return s, row
+
+    def run_job(self, *extra):
+        out = os.path.join(self.tmp, "out")
+        args = [out, "--enum-q", self.exe, "--t-min", "14", "--t-max", "14",
+                "--l-min", "3", "--l-max", "5", "--workers", "7", *extra]
+        return self.sj.main(args), out
+
+    def test_done_merges_and_passes_workers(self):
+        rc, out = self.run_job()
+        self.assertEqual(rc, 0)
+        self.assertEqual([c[:2] for c in self.calls], [(14, 3), (14, 4), (14, 5)])
+        self.assertTrue(all(c[2] == 7 for c in self.calls))
+        with open(os.path.join(out, "summary.json")) as f:
+            self.assertEqual(json.load(f)["verdict"], "DONE")
+        with open(os.path.join(out, "sampler_data.json")) as f:
+            data = json.load(f)
+        got = {(c["t"], c["L"]): c for c in data["cells"]}
+        self.assertEqual(got[(14, 4)]["sampled_log10"], 6.0)
+        self.assertEqual(data["sounding"]["where"], "fleet")
+        self.assertIn("cube-pair", data["sounding"]["shadow_median_saved_frac"])
+
+    def test_restart_skips_finished_cells(self):
+        self.run_job()
+        self.calls.clear()
+        rc, out = self.run_job()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.calls, [])
+        self.assertTrue(os.path.exists(os.path.join(out, "sampler_data.json")))
+
+    def test_stop_request_keeps_finished_cell_and_exits_75(self):
+        def stopping(enum_q, t, L, paths, shadow, workers=4):
+            self.sj.stop_requested = True
+            return self.fake(enum_q, t, L, paths, shadow, workers)
+        self.sr.sample_unit = stopping
+        rc, out = self.run_job()
+        self.assertEqual(rc, 75)
+        self.assertEqual(os.listdir(os.path.join(out, "cells")), ["t14_L03.json"])
+        self.assertFalse(os.path.exists(os.path.join(out, "sampler_data.json")))
+
+    def test_limit_ends_incomplete_and_merges_nothing(self):
+        rc, out = self.run_job("--limit-min", "0")
+        self.assertEqual(rc, 4)
+        self.assertEqual(self.calls, [])
+        with open(os.path.join(out, "summary.json")) as f:
+            self.assertEqual(json.load(f)["verdict"], "INCOMPLETE")
+        self.assertFalse(os.path.exists(os.path.join(out, "sampler_data.json")))
+
+    def test_bad_arguments_exit_2(self):
+        self.assertEqual(self.sj.main([self.tmp, "--workers", "0"]), 2)
+        self.assertEqual(self.sj.main([self.tmp, "--l-min", "9", "--l-max", "2"]), 2)
+
+    def test_dry_run_writes_nothing(self):
+        out = os.path.join(self.tmp, "dry")
+        self.assertEqual(self.sj.main([out, "--dry-run"]), 0)
+        self.assertFalse(os.path.exists(out))
+
+    @unittest.skipUnless(shutil.which("gcc"), "needs gcc to build enum_q")
+    def test_real_binary_one_small_cell(self):
+        self.sr.sample_unit = self._real
+        out = os.path.join(self.tmp, "real")
+        rc = self.sj.main([out, "--t-min", "8", "--t-max", "8", "--l-min", "4",
+                           "--l-max", "4", "--paths-per-slice", "20",
+                           "--workers", "2", "--shadow", ""])
+        self.assertEqual(rc, 0)
+        with open(os.path.join(out, "cells", "t08_L04.json")) as f:
+            cell = json.load(f)
+        self.assertGreater(cell["sampled"]["mean"], 0)
+

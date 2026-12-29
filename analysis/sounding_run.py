@@ -55,12 +55,12 @@ def run_slice(job):
             "shadow_all": est.get("shadow_all_saved_frac")}
 
 
-def cell(enum_q, case, delta, t, L, paths, shadow=""):
+def cell(enum_q, case, delta, t, L, paths, shadow="", workers=4):
     hi = float(ceiling(case, t, delta, L) * L)
     e1s = [e for e in range(max(1, int(hi * 0.70)), int(math.ceil(hi)))
            if e < hi]
     jobs = [(enum_q, case, delta, t, L, e, paths, shadow) for e in e1s]
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(workers) as pool:
         res = list(pool.map(run_slice, jobs))
     return {"case": case, "delta": delta, "t": t, "L": L,
             "mean": sum(r["mean"] for r in res),

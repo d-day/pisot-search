@@ -84,3 +84,23 @@ python3 analysis/sounding_refresh.py --enum-q ./enum_q --paths-per-slice 2000
 `--dry-run` prints slices, paths and modelled core-hours, spending nothing.\\
 Scope flags: `--t-min/--t-max`, `--l-min/--l-max`, `--shadow` cuts.\\
 Output records generated time, paths per slice, scope and per-cell SE.
+
+## Run it as a job
+
+`analysis/sounding_job.py` is the Sounding as a program job.\\
+It builds `enum_q` on the node and samples one `(t, L)` cell at a time.\\
+`{workers}` slices run at once, so a 32-core node is used whole.
+
+```bash
+python3 cluster/ops/job.py start sampler-1 --code runs/sampler-1 --workdir analysis \
+    --program "sounding_job.py {out} --workers {workers} --paths-per-slice 2000" \
+    --what ... --learn ... --series ...
+```
+
+Each finished cell lands in `cells/` at once, so a stop loses no finished cell.\\
+A restart skips the cells it finds.\\
+`--limit-min 60` is the abandon rule: past it no new cell starts and nothing is merged.
+
+At the end `sampler_data.json` holds this commit's `docs/sampler_data.json` with the cells merged in.\\
+The job never edits the repository; merging is a separate step, after the numbers are read.\\
+Exit codes: `0` done, `4` incomplete, `75` stopped on request, `1` build failed.
