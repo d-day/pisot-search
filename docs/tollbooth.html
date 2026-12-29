@@ -310,7 +310,7 @@ function loadHist() {
   if (HIST) { drawHist(); return; }
   const go = d => { HIST = d; drawHist(); };
   if (window.TOLLBOOTH_HISTORY) { go(window.TOLLBOOTH_HISTORY); return; }
-  fetch(HISTORY_URL, {cache: 'no-cache'}).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(go)
+  fetch(HISTORY_URL, {cache: 'no-store'}).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(go)
     .catch(e => { document.getElementById('hmsg').textContent = 'No history yet (' + String(e.message || e) + '). It is written by the tollbooth workflow.'; });
 }
 
@@ -360,6 +360,6 @@ document.getElementById('bAll').onclick = () => both(maxOf);
 document.getElementById('b90').onclick = () => both(pct90);
 
 if (window.TOLLBOOTH_DATA) start(window.TOLLBOOTH_DATA);
-else fetch(DATA_URL, {cache: 'no-cache'}).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(start)
+else fetch(DATA_URL, {cache: 'no-store'}).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(start)
   .catch(e => { document.getElementById('msg').innerHTML = 'No data yet (' + String(e.message || e) + '). The first report is written by the <code>tollbooth</code> workflow.'; });
 </script></body></html>

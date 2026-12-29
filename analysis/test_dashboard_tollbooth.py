@@ -40,6 +40,13 @@ def test_panel_wiring():
     assert re.search(r'\.toll-panel\.open \{ display: flex; \}', HTML)
 
 
+def test_every_open_reloads_and_fetches_skip_the_browser_cache():
+    assert "frame.setAttribute('src', frame.dataset.src + '?t=' + Date.now())" in HTML, 'each open must reload the panel'
+    assert "if (!frame.getAttribute('src'))" not in HTML, 'the panel must not load only once'
+    for u in ('DATA_URL', 'HISTORY_URL'):
+        assert "fetch(%s, {cache: 'no-store'})" % u in PAGE, u + ' must skip the browser cache'
+
+
 def test_layout():
     assert 'id="split"' not in PAGE, 'the separate-line checkbox was removed'
     head = PAGE[PAGE.index('<div class="head">'):PAGE.index('<div id="msg">')]
@@ -127,6 +134,7 @@ def test_page_logic():
 if __name__ == '__main__':
     test_header_buttons()
     test_panel_wiring()
+    test_every_open_reloads_and_fetches_skip_the_browser_cache()
     test_layout()
     test_tabs_and_history_file()
     test_page_reads_the_data_branch()

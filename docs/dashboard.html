@@ -4079,13 +4079,14 @@ if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => l
 </div>
 <script>
 // tollbooth button: opens docs/tollbooth.html in a panel over the dashboard. On a narrow screen, or with ctrl/shift/middle
-// click, the plain link opens it in a new tab instead. The page loads only the first time it is opened.
+// click, the plain link opens it in a new tab instead. Every open reloads the page with a new ?t= value, so the
+// browser cannot serve an old copy of the page. (GitHub's raw host may still serve data up to 5 minutes old.)
 (function () {
   const btn = document.getElementById('tollBtn'), veil = document.getElementById('tollVeil'),
         panel = document.getElementById('tollPanel'), frame = document.getElementById('tollFrame');
   const isOpen = () => panel.classList.contains('open');
   function open() {
-    if (!frame.getAttribute('src')) frame.setAttribute('src', frame.dataset.src);
+    frame.setAttribute('src', frame.dataset.src + '?t=' + Date.now());
     veil.classList.add('open'); panel.classList.add('open');
     btn.classList.add('active'); btn.setAttribute('aria-expanded', 'true');
   }
