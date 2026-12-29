@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T21:37:45Z",
+ "generated_at": "2026-12-29T21:40:07Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,50 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/ledger-origin-check",
-   "conclusion": "success",
-   "created": "2026-12-29T19:11:54Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52593684046,
-   "jobs": 18,
-   "longest_job": 83.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 767,
-   "slowest_checkout": 5.0,
-   "start_spread": 135.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     75.0,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     62.9,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     62.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 74.6,
-    "changes": 2.5,
-    "checks": 16.6,
-    "cluster": 23.8,
-    "enum": 2.5,
-    "fleet": 8.1,
-    "gap": 7.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 144.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/table-pool-rule",
    "conclusion": "success",
@@ -1264,6 +1220,54 @@
     "wait": 7.0
    },
    "wall": 163.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/job-pin-node",
+   "conclusion": "failure",
+   "created": "2026-12-29T21:36:57Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52619078802,
+   "jobs": 20,
+   "longest_job": 122.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 784,
+   "slowest_checkout": 11.0,
+   "start_spread": 141.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     109.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     65.4,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe_a.py",
+     61.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 79.9,
+    "changes": 5.0,
+    "checks": 10.8,
+    "cluster": 12.7,
+    "enum": 1.8,
+    "fleet": 6.0,
+    "gap": 12.0,
+    "rust": 12.9,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 152.0,
    "warn_sec": 150.0
   }
  ],
