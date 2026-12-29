@@ -485,6 +485,60 @@ class Auto(unittest.TestCase):
         steps = {n: a for n, a, _ in wake.plan(JOB, [c, node('b', hourly=0.9)], 1, queued={'a': ['old-1']})}
         self.assertEqual(steps, {'a': 'skip', 'b': 'start'})
 
+    def in_grace(self, **kw):
+        """A running node with no job whose report says its grace period ends 30 s from now."""
+        return node('a', state='running', report=dict(GOOD_REPORT, grace_until=int(time.time()) + 30, **kw))
+
+    def test_a_node_in_its_grace_period_is_judged_like_a_stopped_node(self):
+        c = self.in_grace()
+        action, why = wake.judge(c, JOB)
+        self.assertEqual(action, 'start')                          # not `up`: it counts as off
+        self.assertIn('in its grace period, counted as off', why)
+        self.assertIn('$0.40/h', why)
+
+    def test_a_node_in_grace_is_never_skipped_for_work_it_is_about_to_start(self):
+        c = self.in_grace()
+        self.assertEqual(wake.judge(c, JOB, queued={'a': ['old-1']})[0], 'start')           # an idle node is skipped for this
+        self.assertEqual(wake.judge(node('a', state='running'), JOB, queued={'a': ['old-1']})[0], 'skip')   # control
+        outside = dict(c, feed={'updated_ts': time.time() - 30, 'unmanaged': {'cores': 2.0}})
+        self.assertEqual(wake.judge(outside, JOB)[0], 'start')                              # nor for outside activity
+
+    def test_a_node_in_grace_keeps_the_rules_for_a_stopped_node(self):
+        capped = dict(self.in_grace(), feed={'cum_usd': 7.9})                # at 95% of its $8 budget
+        self.assertEqual(wake.judge(capped, JOB)[0], 'skip')
+        held = self.in_grace()
+        held['report'] = dict(held['report'], idle_poweroff=False)
+        self.assertEqual(wake.judge(held, JOB)[0], 'skip')                   # a node that stays up is not "off"
+        parked = dict(self.in_grace(), marker={'reason': 'stopped by stop.sh', 'by': 'person'})
+        self.assertEqual(wake.judge(parked, JOB)[0], 'skip')
+        self.assertEqual(wake.judge(dict(self.in_grace(), wake='off'), JOB)[0], 'skip')
+        self.assertEqual(wake.judge(self.in_grace(), dict(JOB, nodes=['b']))[0], 'skip')
+
+    def test_a_deadline_that_has_passed_or_a_job_is_not_grace(self):
+        late = node('a', state='running', report=dict(GOOD_REPORT, grace_until=int(time.time()) - 1))
+        self.assertEqual(wake.judge(late, JOB)[0], 'up')                     # the report is old: as before
+        busy = self.in_grace(job='old-1')
+        self.assertEqual(wake.judge(busy, JOB)[0], 'skip')
+        self.assertIn('busy with old-1', wake.judge(busy, JOB)[1])
+        paused = node('a', state='running', report=dict(GOOD_REPORT, grace_stay=True))
+        self.assertEqual(wake.judge(paused, JOB)[0], 'up')                   # a stay_up file: it stays up, it is not going off
+        self.assertFalse(wake.in_grace(node('a', state='stopped', report=dict(GOOD_REPORT, grace_until=time.time() + 30))))
+
+    def test_a_node_in_grace_is_ordered_by_price_with_the_stopped_ones(self):
+        cheap_off = node('b', hourly=0.2)
+        steps = wake.plan(JOB, [dict(self.in_grace(), hourly=0.9), cheap_off], 1)
+        self.assertEqual([(n, a) for n, a, _ in steps], [('b', 'start'), ('a', 'skip')])
+        steps = wake.plan(JOB, [dict(self.in_grace(), hourly=0.1), node('b', hourly=0.2)], 1)
+        self.assertEqual([(n, a) for n, a, _ in steps], [('a', 'start'), ('b', 'skip')])    # cheapest wins, grace or not
+
+    def test_the_placement_line_says_a_pick_is_in_grace(self):
+        c = dict(self.in_grace(), hourly=0.1)
+        steps = wake.plan(JOB, [c], 1)
+        self.assertIn('picked a (cheapest eligible, $0.10/h, in its grace period, counted as off)',
+                      wake.placement_line(steps, [c], ['a']))
+        off = node('a')
+        self.assertNotIn('grace', wake.placement_line(wake.plan(JOB, [off], 1), [off], ['a']))
+
     def test_which_queued_jobs_wait_for_a_starting_node(self):
         def j(i, **kw):
             return dict({'id': i, 'state': 'on', 'nodes': [], 'shared': True, 'watch': None, 'priority': 0,
