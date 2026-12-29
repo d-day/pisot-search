@@ -62,6 +62,20 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
 
+    def test_expedite_and_table_are_stored_only_when_used(self):
+        plain = J.stored(J.check(job()))
+        self.assertNotIn('expedite', plain)
+        self.assertNotIn('table', plain)
+        got = J.stored(J.check(job(expedite=True, table='auto')))
+        self.assertEqual((got['expedite'], got['table']), (True, 'auto'))
+        self.assertEqual(J.check(job(table='pisot-pieces-2'))['table'], 'pisot-pieces-2')
+
+    def test_expedite_and_table_are_checked(self):
+        for kw in (dict(expedite='yes'), dict(expedite=1), dict(table=3), dict(table='a b'),
+                   dict(table='x'), dict(table='../x'), dict(table=None)):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+
     def test_a_proof_job_cannot_carry_test_settings(self):
         good = dict(proof=True, queue=PROOF_Q)
         J.check(job(**good))
@@ -2160,7 +2174,7 @@ class OneWay(unittest.TestCase):
 
     def test_jobs_that_use_none_of_it_are_stored_as_before(self):
         self.assertEqual(set(J.stored(J.check(job()))) & {'certs', 'recheck', 'watch', 'watch_log', 'workers',
-                                                          'settings', 'budget_usd', 'copy'}, set())
+                                                          'settings', 'budget_usd', 'copy', 'expedite', 'table'}, set())
         for bad in (-1, True, '2', 31, None, float('nan')):
             with self.subTest(bad), self.assertRaises(J.BadJob):
                 J.check(job(budget_usd=bad))
