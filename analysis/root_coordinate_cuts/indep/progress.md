@@ -86,3 +86,12 @@ I changed my checker after seeing the first disagreement, so this is a corrected
 A separate synthetic witness exposed another loose case after the replay.\
 The last companion root could already have a cut, which prevented the sum bound from being used.\
 The revised code compares the two complete affine upper bounds and retains the smaller one.
+
+## Staging for unseen groups
+
+I pushed `ad3bb5d7` to `runs/astra-indep-3` for the [two proposals](proposals.md).\
+I did not run the queue or contact storage.
+
+- The 16 local tests passed, including the upper-cut example, the eight-way split and simulated object selection.
+- The dashboard descriptions passed the wording check.
+- The parent still needs to preview each placement before requesting approval. The time and cost estimates depend on the machines and input sizes.

@@ -180,9 +180,27 @@ This change came after `astra-indep-2`.\
 The synthetic test passes locally.\
 The effect on real claims is undecided.
 
+## Different ways to split a pattern
+
+There is a second distinction when a split record is missing.\
+The independent walk follows explicit cuts.\
+The Rust notes describe inserting every root of a factor at once in state `q` or `w`.
+
+I checked line 133 of `root_t14_A0_L8_m0_c11_60_66.jsonl` in the sample.\
+It cuts at the second root of `c5` in state `w`.\
+The seven free roots in the affected interval have eight possible distributions.
+
+Two distributions are empty by the interval check.\
+The other six require further evidence.\
+Both constructions reach the same distribution list if the intermediate split is present.
+
+With that record removed, my walk cannot use its descendants through that path.\
+The direct partition can still reach them because strict interlacing forbids a free root at that cut.\
+I have not run the two programs on the altered file.
+
 ## What remains open
 
-The next checks test different parts of the argument.
+The [proposed jobs](../../analysis/root_coordinate_cuts/indep/proposals.md) test different parts of the argument.
 
 - The four watch witnesses for `t = 14`, `A0`, `L = 7`, `A₁ = 46`.
 - The full list of 5,554 empty pairs at `t = 15`.
