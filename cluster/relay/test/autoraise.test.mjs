@@ -115,3 +115,31 @@ test('bad numbers in a pulse are ignored, not summed', () => {
   assert.equal(f.demand, 10);
   assert.equal(f.cap, 25);
 });
+
+test('late-join-6: no new raise while a node still runs the old cap', () => {
+  // raised to 200 forty-six seconds ago; two nodes run 200, one still 100 and reports waiting
+  const st = { lastTarget: 200, lastRaiseAt: NOW - (SETTLE_MS + 1_000) };
+  const d = decide(fleet(node(10, 200), node(10, 200), node(13.5, 100, 5)), NOW, ON, st);
+  assert.equal(d.reason, 'adopting');
+  assert.equal(d.action, 'none');
+});
+
+test('late-join-6: once every node runs the new cap, old waiting does not count', () => {
+  const st = { lastTarget: 200, lastRaiseAt: NOW - (SETTLE_MS + 1_000) };
+  // all four at 200; demand 33.5 is far below 0.7 * 200; the node's waiting is from the sample that straddled the raise
+  const d = decide(fleet(node(10, 200, 0), node(10, 200, 0), node(13.5, 200, 0)), NOW, ON, st);
+  assert.equal(d.action, 'none');
+  assert.equal(d.reason, 'below');
+});
+
+test('waiting counts only from nodes at the current cap', () => {
+  const f = fleetDdb(fleet(node(10, 200, 3), node(10, 100, 4)), NOW, 200);
+  assert.equal(f.paced, 3);
+  assert.equal(f.lowest, 100);
+});
+
+test('after the remembered cap expires, nodes still on the old cap are decided on again', () => {
+  const st = { lastTarget: 200, lastRaiseAt: NOW - REMEMBER_MS - 1_000 };
+  const d = decide(fleet(node(40, 100, 3)), NOW, ON, st);
+  assert.equal(d.action, 'raise');
+});

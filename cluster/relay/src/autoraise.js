@@ -21,17 +21,21 @@ export function settings(env) {
 }
 
 // One entry per host, the newest pulse of each, like sumDdbFeeds in docs/dashboard.html.
-export function fleetDdb(byHost, now) {
-  let cap = 0, demand = 0, paced = 0, nodes = 0;
+// atCap: when given, waiting time counts only for nodes that already run that cap (a node still on the old
+// cap reports waiting that the raise has not had time to remove).
+export function fleetDdb(byHost, now, atCap = 0) {
+  let cap = 0, demand = 0, paced = 0, nodes = 0, lowest = Infinity;
   for (const { ddb, ms } of byHost.values()) {
     if (!ddb || typeof ddb !== 'object' || now - ms > STALE_MS) continue;
     const a = Number.isFinite(ddb.actual) && ddb.actual > 0 ? Math.round(ddb.actual) : 25;
     if (a > cap) cap = a;
     if (Number.isFinite(ddb.wanted_s) && ddb.wanted_s >= 0) demand += ddb.wanted_s;
-    if (Number.isFinite(ddb.paced_s) && ddb.paced_s >= 0) paced += ddb.paced_s;
+    if (Number.isFinite(ddb.paced_s) && ddb.paced_s >= 0 && a >= atCap) paced += ddb.paced_s;
+    if (a < lowest) lowest = a;
     nodes += 1;
   }
-  return { cap: cap || 25, demand: Math.round(demand * 10) / 10, paced: Math.round(paced * 10) / 10, nodes };
+  return { cap: cap || 25, demand: Math.round(demand * 10) / 10, paced: Math.round(paced * 10) / 10, nodes,
+           lowest: nodes ? lowest : 0 };
 }
 
 // Smallest rung with rung >= demand / util that is above cap, or null. Never above max.
@@ -44,15 +48,21 @@ export function pickRung(demand, cap, util, max) {
 
 // state: {lastTarget, lastRaiseAt, backoffUntil}. Returns {action, reason, ...numbers}.
 export function decide(byHost, now, cfg, state) {
-  const f = fleetDdb(byHost, now);
+  let f = fleetDdb(byHost, now);
   const out = { action: 'none', reason: '', cap: f.cap, demand: f.demand, paced: f.paced, nodes: f.nodes, target: null };
   if (!cfg.on) { out.reason = 'off'; return out; }
   if (!f.nodes) { out.reason = 'no_nodes'; return out; }
   if (state.backoffUntil && now < state.backoffUntil) { out.reason = 'backoff'; return out; }
   if (state.lastRaiseAt && now - state.lastRaiseAt < SETTLE_MS) { out.reason = 'settling'; return out; }
   let cap = f.cap;
-  if (state.lastTarget && state.lastRaiseAt && now - state.lastRaiseAt < REMEMBER_MS) cap = Math.max(cap, state.lastTarget);
+  const remembered = state.lastTarget && state.lastRaiseAt && now - state.lastRaiseAt < REMEMBER_MS;
+  if (remembered) cap = Math.max(cap, state.lastTarget);
   out.cap = cap;
+  // Every node must run the raised cap before the next decision: until then the nodes' own waiting time and
+  // demand describe the old cap (late-join-6: a third raise came from waiting that predated the second).
+  if (remembered && f.lowest < state.lastTarget) { out.reason = 'adopting'; return out; }
+  f = fleetDdb(byHost, now, cap);
+  out.paced = f.paced;
   const busy = f.demand >= cfg.util * cap;
   const stalled = f.paced >= PACED_TRIGGER_S;
   if (!busy && !stalled) { out.reason = 'below'; return out; }
