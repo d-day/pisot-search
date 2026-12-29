@@ -5,7 +5,7 @@ import unittest
 
 from coverage_check import Proof, record, root_claims
 from numbers_exact import BOUND, POLY, evaluate, log_upper, resultant, upper
-from patterns import CLASSES, children, initial
+from patterns import CLASSES, Layout, Pattern, children, initial
 from run import SAMPLE
 from witness import moment, verify
 
@@ -98,6 +98,20 @@ class Independent(unittest.TestCase):
         self.assertEqual(verify(r)[1],0)
         with self.assertRaisesRegex(ValueError,'nonnegative'):
             verify(dict(r,range=[3,4]))
+
+    def test_intermediate_split(self):
+        with tarfile.open(SAMPLE) as f:
+            rows = f.extractfile('root_t14_A0_L8_m0_c11_60_66.jsonl')
+            for _ in range(133):
+                line = rows.readline()
+        r = record(line)
+        self.assertEqual(r['by'],['cut','c5.1'])
+        parent = Pattern.read(r)
+        self.assertFalse(Layout(parent).ready)
+        parts = list(children(parent,r['by']))
+        self.assertEqual([p.counts for p in parts],[(1,6,i,7-i) for i in range(8)])
+        self.assertTrue(all(Layout(p).ready for p in parts))
+        self.assertEqual(sum(Layout(p).possible() is None for p in parts),2)
 
     def test_report(self):
         self.assertEqual(root_claims()[14,'A0',8,0],[(57,223)])
