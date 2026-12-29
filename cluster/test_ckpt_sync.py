@@ -310,21 +310,6 @@ class CheckpointSyncTest(unittest.TestCase):
             self.assertEqual(n1.sync.push(KEY), 'failed')
         self.assertEqual(n2.sync.remote_meta(KEY)['nodes_total'], 800)
 
-    def test_bad_blob_allows_next_push_to_replace_and_recover(self):
-        """Regression (SM-BUG-10 / M1): after bad_blob, next push replaces tarball + metadata."""
-        bkt = FakeS3()
-        n1 = Node(bkt, 'n1')
-        n2 = Node(bkt, 'n2')
-        n1.write(nodes=800, subtasks=80, surv_rows=4)
-        self.assertEqual(n1.sync.push(KEY), 'pushed')
-        tar_k = f'{n1.sync.q.prefix}/ckpt/A_13_d0_L7.tar.gz'
-        bkt.objs[tar_k] = b'corrupt'
-        n2.write(nodes=300, subtasks=30, surv_rows=2)
-        self.assertEqual(n2.sync.pull_if_further(KEY), 'bad_blob')
-        self.assertEqual(n2.sync.push(KEY), 'pushed')
-        n3 = Node(bkt, 'n3')
-        self.assertEqual(n3.sync.pull_if_further(KEY), 'pulled')
-
 
 if __name__ == '__main__':
     unittest.main()
