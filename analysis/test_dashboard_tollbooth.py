@@ -90,6 +90,11 @@ if (!/Notes you'd get/.test(read)) throw new Error('no readout: ' + read);
 if (state.pr !== 150 || state.main !== 300) throw new Error('lines should start at the limits in the file: ' + state.pr + ' ' + state.main);
 const n = () => RUNS.filter(r => r.wall > state[grp(r)]).length;
 if (n() !== 2) throw new Error('expected 2 runs over the lines, got ' + n());
+const texts = n => ((n.tag === 'text' ? [n._t] : []).concat(...(n.children || []).map(texts)));
+state.pr = 150; state.main = 300; draw();
+const labels = [...new Set(texts(svg))];   // the fake svg keeps what earlier draws added
+if (!labels.includes('(#725)') || !labels.includes('(#724)')) throw new Error('PR numbers not drawn: ' + labels.join('|'));
+if (labels.filter(x => /^\(#/.test(x)).length !== 2) throw new Error('a run without a number must draw none');
 state.pr = state.main = 400; if (n() !== 0) throw new Error('lines above every run must silence them');
 if (maxOf('pr') !== 160 || maxOf('main') !== 320) throw new Error('silence-everything values: ' + maxOf('pr') + ' ' + maxOf('main'));
 state.pr = 150; state.main = 300; state.stack = true; setLegend(); draw();
@@ -117,10 +122,10 @@ def test_page_logic():
     script = m.group(0)[len('<script>'):-len('</script>')]
     # three runs: a pull request over its line, a push over its line, a quick pull request
     sample = {'v': 1, 'generated_at': '2026-12-29T04:47:00Z', 'limits': {'pr': 150, 'full': 300}, 'runs': [
-        {'id': 1, 'branch': 'a', 'event': 'pull_request', 'conclusion': 'success', 'created': '1', 'wall': 160, 'longest_job_name': 'analysis (a)',
+        {'id': 1, 'pr': 725, 'branch': 'a', 'event': 'pull_request', 'conclusion': 'success', 'created': '1', 'wall': 160, 'longest_job_name': 'analysis (a)',
          'longest_job': 80, 'start_spread': 10, 'slowest_checkout': 4, 'suites': [], 'failed_jobs': [],
          'tiers': {'wait': 10, 'changes': 5, 'analysis': 80, 'rust': 40, 'gap': 5}},
-        {'id': 2, 'branch': 'main', 'event': 'push', 'conclusion': 'success', 'created': '2', 'wall': 320, 'longest_job_name': 'analysis (a)',
+        {'id': 2, 'pr': 724, 'branch': 'main', 'event': 'push', 'conclusion': 'success', 'created': '2', 'wall': 320, 'longest_job_name': 'analysis (a)',
          'longest_job': 95, 'start_spread': 200, 'slowest_checkout': 4, 'suites': [['x.py', 70, 60]], 'failed_jobs': []},
         {'id': 3, 'branch': 'b', 'event': 'pull_request', 'conclusion': 'success', 'created': '3', 'wall': 90, 'longest_job_name': 'checks',
          'longest_job': 20, 'start_spread': 5, 'slowest_checkout': 4, 'suites': [], 'failed_jobs': []}]}
