@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T09:05:23Z",
+ "generated_at": "2026-12-29T09:05:49Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,45 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/enum-q-v4-lat-u4",
-   "conclusion": "success",
-   "created": "2026-12-29T07:37:49Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52474397431,
-   "jobs": 18,
-   "longest_job": 97.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 730,
-   "slowest_checkout": 5.0,
-   "start_spread": 115.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     84.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     84.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 61.5,
-    "changes": 3.0,
-    "checks": 8.1,
-    "cluster": 20.5,
-    "enum": 4.3,
-    "fleet": 10.5,
-    "gap": 7.0,
-    "turnstile": 2.0,
-    "wait": 5.0
-   },
-   "wall": 123.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "hanna/cutboard-scissor-2",
    "conclusion": "success",
@@ -1084,6 +1045,43 @@
    },
    "wall": 159.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/cube-pair-cut-a",
+   "conclusion": "failure",
+   "created": "2026-12-29T09:03:06Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "analysis (analysis-3, 4)",
+    "turnstile"
+   ],
+   "id": 52487179823,
+   "jobs": 18,
+   "longest_job": 101.0,
+   "longest_job_name": "analysis (analysis-4, 4)",
+   "pr": 741,
+   "slowest_checkout": 6.0,
+   "start_spread": 121.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_replay_job.py",
+     61.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 69.3,
+    "changes": 6.0,
+    "checks": 6.5,
+    "cluster": 16.4,
+    "enum": 1.6,
+    "fleet": 14.2,
+    "gap": 7.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 132.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
