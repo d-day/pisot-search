@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T18:20:13Z",
+ "generated_at": "2026-12-29T18:38:13Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,56 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T10:56:01Z",
-   "event": "schedule",
-   "failed_jobs": [],
-   "id": 52505564334,
-   "jobs": 20,
-   "longest_job": 101.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": null,
-   "slowest_checkout": 6.0,
-   "start_spread": 122.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     87.3,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     85.3,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     83.3,
-     60.0
-    ],
-    [
-     "analysis.test_walk_evidence [3/3]",
-     61.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 55.4,
-    "changes": 3.0,
-    "checks": 21.4,
-    "cluster": 10.6,
-    "enum": 3.2,
-    "fleet": 5.8,
-    "gap": 7.0,
-    "rust": 15.6,
-    "turnstile": 3.0,
-    "wait": 8.0
-   },
-   "wall": 134.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "failure",
@@ -1265,6 +1215,41 @@
     "gap": 7.0,
     "rust": 15.5,
     "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 185.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-29T18:34:45Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52587055477,
+   "jobs": 20,
+   "longest_job": 102.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 754,
+   "slowest_checkout": 5.0,
+   "start_spread": 174.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     93.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 81.9,
+    "changes": 3.5,
+    "checks": 17.8,
+    "cluster": 24.6,
+    "enum": 1.8,
+    "fleet": 17.4,
+    "gap": 7.0,
+    "rust": 19.9,
+    "turnstile": 4.0,
     "wait": 7.0
    },
    "wall": 185.0,
