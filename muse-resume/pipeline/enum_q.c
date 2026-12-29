@@ -487,6 +487,7 @@ static long long cpc_cuts[64];
 // Where the real cut may act: {t, L_min, L_max}. One line per entry; add one only after review.
 static const int cpc_allow[][3]={
   {13, 4, 7},
+  {14, 4, 7},
 #ifdef CPC_TEST_ALLOW_T
   {CPC_TEST_ALLOW_T, CPC_TEST_ALLOW_LMIN, CPC_TEST_ALLOW_LMAX},     // test builds only
 #endif
