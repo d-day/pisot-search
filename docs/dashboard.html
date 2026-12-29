@@ -288,9 +288,12 @@
   .spark-leg .leg-item.off { opacity: .45; }
   .spark-leg .leg-line { width: 16px; height: 0; border-top: 2px solid; display: inline-block; }
   #sparkCard { position: relative; display: flex; flex-direction: column; overflow: hidden; }
-  #sparkCard .sec-title { position: absolute; top: 32px; left: 60px; z-index: 6; margin: 0; pointer-events: none; }
+  #sparkCard .sec-title { position: absolute; top: 8px; left: 38px; z-index: 6; margin: 0; pointer-events: none; }
   #sparkCard .sec-title > * { pointer-events: auto; }
   #sparkCard .spark-mode { padding: 2px; border-radius: 999px; background: rgba(18,26,47,.8); }
+  #sparkCard.spark-quiet { height: auto; }
+  #sparkCard.spark-quiet .spark-wrap { display: none; }
+  #sparkCard.spark-quiet .sec-title { position: static; margin: 0 0 8px; }
   .spark-wrap { position: relative; flex: 1 1 153px; min-height: 0; margin: 0 -14px; }
   #spark { height: 100%; min-height: 0; touch-action: pan-y; cursor: crosshair; font-size: 10px; font-variant-numeric: tabular-nums; }
   .spark-tip { position: absolute; top: 4px; left: 0; z-index: 5; pointer-events: none; min-width: 150px; max-width: 250px;
@@ -1670,6 +1673,16 @@ function drawSpark(nodes) {
   if (sparkHeld) return;
   hideSparkTip();
   const drawn = series.filter(x => x.pts.length >= 2);
+  const floor = cpu ? IDLE_BELOW_CPU_PCT : 1e-6;
+  // No CPU activity anywhere: the CPU chart is hidden (buttons and legend stay) until some node works.
+  const quiet = cpu && !series.some(x => x.pts.some(p => p.v >= floor));
+  const card = $('sparkCard');
+  if (card && card.classList.contains('spark-quiet') !== quiet) {
+    card.classList.toggle('spark-quiet', quiet);
+    if (typeof syncNodesSlot === 'function') syncNodesSlot();
+    if (!quiet) sparkWidth = sparkHeight = 0;   // the chart box is back: measure it afresh
+  }
+  if (quiet) { sparkShown = null; patchHtml(svg, ''); return; }
   if (!sparkWidth || !sparkHeight) ({ w: sparkWidth, h: sparkHeight } = sparkBox(svg));
   const W = sparkWidth, H = sparkHeight;
   const vb = `0 0 ${W} ${H}`;
@@ -1679,7 +1692,6 @@ function drawSpark(nodes) {
     patchHtml(svg, `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#64748b" font-size="12">Collecting ${cpu ? 'CPU' : 'throughput'} samples…</text>`);
     return;
   }
-  const floor = cpu ? IDLE_BELOW_CPU_PCT : 1e-6;
   for (const x of drawn) x.busy = x.pts.some(p => p.v >= floor);
   const busy = drawn.filter(x => x.busy), idle = drawn.filter(x => !x.busy);
   const named = busy.length > 0 && busy.length <= SPARK_MAX_LABELS;
@@ -3617,7 +3629,9 @@ function syncNodesSlot() {
     }
     if (h > 0) nodesSlotH = h;
   }
-  if (nodesSlotH > 0) slot.style.height = nodesSlotH + 'px';
+  const quiet = chart.classList.contains('spark-quiet');
+  if (nodesSlotH > 0 && (open || !quiet)) slot.style.height = nodesSlotH + 'px';
+  else if (quiet && !open) slot.style.height = '';   // a chart with nothing to draw is only as tall as its buttons and legend
 }
 function renderOrch(o, nodeFeeds, orchNodeFeed) {
   const bar = $('orchBar'), st = $('orchState');
