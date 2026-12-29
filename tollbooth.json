@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T08:16:14Z",
+ "generated_at": "2026-12-29T08:22:27Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,69 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T06:49:04Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52467464857,
-   "jobs": 20,
-   "longest_job": 76.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 723,
-   "slowest_checkout": 5.0,
-   "start_spread": 162.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 74.6,
-    "changes": 1.5,
-    "checks": 16.6,
-    "cluster": 30.3,
-    "enum": 1.7,
-    "fleet": 11.2,
-    "gap": 7.0,
-    "rust": 19.1,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 171.0,
-   "warn_sec": 300.0
-  },
-  {
-   "branch": "feat/state-machines-audit",
-   "conclusion": "success",
-   "created": "2026-12-29T06:51:39Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52467830816,
-   "jobs": 18,
-   "longest_job": 80.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 703,
-   "slowest_checkout": 5.0,
-   "start_spread": 100.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     70.1,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 52.5,
-    "changes": 3.0,
-    "checks": 8.0,
-    "cluster": 17.5,
-    "enum": 2.5,
-    "fleet": 9.5,
-    "gap": 7.0,
-    "turnstile": 4.0,
-    "wait": 7.0
-   },
-   "wall": 112.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "chore/tollbooth-every-run",
    "conclusion": "success",
@@ -1136,6 +1073,71 @@
    },
    "wall": 183.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/cube-pair-second-eval",
+   "conclusion": "success",
+   "created": "2026-12-29T08:19:49Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52480503246,
+   "jobs": 16,
+   "longest_job": 87.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 735,
+   "slowest_checkout": 6.0,
+   "start_spread": 104.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     78.8,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     68.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 67.5,
+    "changes": 3.5,
+    "checks": 8.5,
+    "cluster": 18.5,
+    "gap": 6.0,
+    "turnstile": 3.0,
+    "wait": 5.0
+   },
+   "wall": 112.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/state-machines-audit",
+   "conclusion": "success",
+   "created": "2026-12-29T08:19:50Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52480506432,
+   "jobs": 18,
+   "longest_job": 78.0,
+   "longest_job_name": "analysis (analysis-5, 4)",
+   "pr": 703,
+   "slowest_checkout": 6.0,
+   "start_spread": 128.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 67.4,
+    "changes": 2.0,
+    "checks": 8.0,
+    "cluster": 21.4,
+    "enum": 2.2,
+    "fleet": 17.9,
+    "gap": 9.0,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 137.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
