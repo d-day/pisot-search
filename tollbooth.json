@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T07:54:23Z",
+ "generated_at": "2026-12-29T08:02:09Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,47 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/lat-check-report-missing",
-   "conclusion": "success",
-   "created": "2026-12-29T06:35:49Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52465640775,
-   "jobs": 14,
-   "longest_job": 98.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": null,
-   "slowest_checkout": 5.0,
-   "start_spread": 119.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     76.8,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     71.8,
-     60.0
-    ],
-    [
-     "analysis/test_walk_selection.py",
-     64.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 97.5,
-    "changes": 4.5,
-    "checks": 9.0,
-    "gap": 8.0,
-    "turnstile": 4.0,
-    "wait": 7.0
-   },
-   "wall": 130.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1162,6 +1121,36 @@
     "wait": 6.0
    },
    "wall": 94.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "fix/program-job-aws-keys",
+   "conclusion": "failure",
+   "created": "2026-12-29T07:59:54Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-1, 8)",
+    "turnstile"
+   ],
+   "id": 52477492503,
+   "jobs": 18,
+   "longest_job": 84.0,
+   "longest_job_name": "analysis (analysis-5, 4)",
+   "pr": 732,
+   "slowest_checkout": 5.0,
+   "start_spread": 102.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 49.2,
+    "changes": 3.0,
+    "checks": 7.9,
+    "cluster": 24.2,
+    "fleet": 11.6,
+    "gap": 6.0,
+    "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 111.0,
    "warn_sec": 150.0
   }
  ],
