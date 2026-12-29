@@ -96,6 +96,9 @@ It is its own workflow, so it adds no waiting to `tests`.
 
 - **Limits:** the two run lines are `WARN_SEC` (150 s, pull requests) and `WARN_SEC_FULL` (300 s, pushes, nightly and manual runs) in `checks/ci_run_time.py`. The page draws the numbers the file states; dragging a line changes nothing in CI.
 - **Stack by tier:** the header button recolours each bar by tier (`analysis`, `cluster`, `rust` and so on), plus waiting for a runner and idle gaps. The file's `tiers` field holds the seconds. Where tiers ran together, each second is shared equally. Rows without `tiers` are fetched again on the next write.
+- **All of main:** the second tab plots every finished run on `main`, one dot per run, from `main-history.json` on the same branch.\\
+  It costs one list call per update and reads no logs. It is about 33 bytes a run (17 KB for the first 541 runs), so roughly 1 MB a year.
+- **History updates:** every start of the workflow adds new runs to `main-history.json`, even when the 30-run file waits for 10 merges.
 - **Manual run:** `gh workflow run tollbooth.yml -f force=true` writes the file now.
 - **Rights:** `contents: write` is for the `tollbooth-data` branch only. It holds one file and no code.
 

@@ -48,6 +48,15 @@ def test_layout():
     assert PAGE.index('id="chart"') < PAGE.index('id="legend"') < PAGE.index('class="sub"'), 'legend and intro sit below the graph'
 
 
+def test_tabs_and_history_file():
+    for i in ('tabRuns', 'tabHist', 'hist', 'hchart'):
+        assert 'id="%s"' % i in PAGE, i
+    m = re.search(r"const HISTORY_URL = '([^']+)'", PAGE)
+    tb = open(os.path.join(REPO, 'checks', 'tollbooth.py'), encoding='utf-8').read()
+    name = re.search(r"HISTORY_FILE = '([^']+)'", tb).group(1)
+    assert m and m.group(1).endswith('/tollbooth-data/' + name), 'the page and the writer disagree on the history file'
+
+
 def test_page_reads_the_data_branch():
     m = re.search(r"const DATA_URL = '([^']+)'", PAGE)
     assert m, 'DATA_URL not found'
@@ -83,6 +92,11 @@ const rects = count(svg);
 if (rects < 3) throw new Error('stacked bars were not drawn: ' + rects);
 const sr = stackOf(RUNS[0]).reduce((a, p) => a + p[1], 0);
 if (Math.abs(sr - RUNS[0].wall) > 0.01) throw new Error('stack must add up to the run time: ' + sr);
+HIST = __HIST__; drawHist();
+const circles = n => (n.tag === 'circle' ? 1 : 0) + (n.children || []).reduce((a, c) => a + circles(c), 0);
+if (circles(els.hchart) !== 3) throw new Error('one dot per run expected, got ' + circles(els.hchart));
+if (!/Median, last 7 days/.test(els.hread.innerHTML) || !/Failed/.test(els.hread.innerHTML)) throw new Error('history readout: ' + els.hread.innerHTML);
+if (!/<b>\d+ s<\/b>/.test(els.hdays.innerHTML)) throw new Error('day chips: ' + els.hdays.innerHTML);
 console.log('[ok] tollbooth page logic');
 """
 
@@ -103,7 +117,8 @@ def test_page_logic():
          'longest_job': 95, 'start_spread': 200, 'slowest_checkout': 4, 'suites': [['x.py', 70, 60]], 'failed_jobs': []},
         {'id': 3, 'branch': 'b', 'event': 'pull_request', 'conclusion': 'success', 'created': '3', 'wall': 90, 'longest_job_name': 'checks',
          'longest_job': 20, 'start_spread': 5, 'slowest_checkout': 4, 'suites': [], 'failed_jobs': []}]}
-    code = JS_TEST.replace('__SAMPLE__', json.dumps(sample)).replace('__SCRIPT__', script)
+    hist = {'v': 1, 'generated_at': '2026-12-29T04:47:00Z', 'cols': [], 'rows': [[1, 1798452000, 120, 1, 1], [2, 1798538400, 300, 0, 1], [3, 1798624800, 90, 1, 2]]}
+    code = JS_TEST.replace('__HIST__', json.dumps(hist)).replace('__SAMPLE__', json.dumps(sample)).replace('__SCRIPT__', script)
     r = subprocess.run(['node', '-e', code], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[-1500:]
     print(r.stdout.strip())
@@ -113,6 +128,7 @@ if __name__ == '__main__':
     test_header_buttons()
     test_panel_wiring()
     test_layout()
+    test_tabs_and_history_file()
     test_page_reads_the_data_branch()
     test_page_logic()
     print('all tollbooth button and page checks passed')
