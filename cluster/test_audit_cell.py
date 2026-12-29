@@ -698,16 +698,27 @@ class AuditCatches(Base):
         self.assertFails(rep, 'could not all be read')
 
 
+def wait_until(cond, what, timeout=30.0):
+    """Poll `cond()` until it is true; fail with `what` after `timeout` s.  An event, not a clock, decides
+    the test: the timeout only bounds a hang."""
+    end = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > end:
+            raise AssertionError('timed out waiting for ' + what)
+        time.sleep(0.005)
+
+
 class SlowStore:
     """A piece store whose writes take `delay` seconds each (a slow or
     throttled table), optionally held at a gate, and that logs every write
-    in order."""
+    in order.  With `free` > 0 the first `free` writes pass and the gate holds
+    the rest."""
 
-    def __init__(self, store, delay=0.0, gate=None):
-        self.s, self.delay, self.gate, self.calls = store, delay, gate, []
+    def __init__(self, store, delay=0.0, gate=None, free=0):
+        self.s, self.delay, self.gate, self.free, self.calls = store, delay, gate, free, []
 
     def _slow(self, op, *ids):
-        if self.gate is not None:
+        if self.gate is not None and len(self.calls) >= self.free:
             self.gate.wait()
         time.sleep(self.delay)
         self.calls.append((op,) + ids)
@@ -750,8 +761,8 @@ class WriterThread(Base):
         writes = len(slow.calls)
         self.assertEqual(writes, 1 + 3 * 11 + 1)           # roots; 10 done + 1 partial x 3; 1 split
         self.assertGreaterEqual(m.n['mirror_sec'], writes * self.DELAY * 0.9)
-        self.assertLess(max(hooks), self.DELAY / 2)        # no hook waited on one write
-        self.assertLess(m.n['hook_sec'], m.n['mirror_sec'] / 20)
+        # "No hook waited on a write" is proved without a clock by test_hooks_return_while_every_write_is_blocked;
+        # the wall-clock ceilings that stood here failed on loaded runners.
         self.assertGreater(m.n['hook_sec'], 0)
         self.assertEqual(m.n['committed'], 12)
         self.assertEqual((m.n['queued'], m.n['dropped'], m.n['skipped']), (12, 0, 0))
@@ -857,6 +868,39 @@ class WriterThread(Base):
                          + n['skipped'])
 
     @hang_limit(60)
+    def test_hooks_return_while_every_write_is_blocked(self):
+        # The dispatch loop must never wait on a write.  Hold every write: if any hook waited for one,
+        # the simulated run could not finish.  No clock: it finishes, or the join below times out.
+        store, _, _ = make_store()
+        gate = threading.Event()
+        slow = SlowStore(store, 0, gate)
+        m = make_mirror(slow, Log())
+        ckpt = self.tmp()
+        box = {}
+
+        def run():
+            box['res'] = simulate(ckpt, clean_script, m, close=False)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        try:
+            t.join(30)
+            self.assertFalse(t.is_alive(), 'a hook waited on a write that was blocked')
+            self.assertEqual(slow.calls, [])                   # not one write had finished
+            self.assertEqual(m.n['queued'], 12)
+            self.assertGreater(m.n['max_queue_depth'], 1)      # the search ran ahead of the store
+            self.assertGreater(m.n['hook_sec'], 0)
+            time.sleep(0.5)                                    # the writes stay blocked this long ...
+            self.assertLess(m.n['hook_sec'], 0.5)              # ... and none of it counted as hook time
+        finally:
+            gate.set()
+        t.join(30)
+        m.close()
+        self.assertEqual(m.n['committed'], 12)
+        local_q, _ = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        rep = audit_cell.audit(store, KEY, box['res'][1], local_q)
+        self.assertEqual(rep.status, audit_cell.PASS, rep.text(CELL))
+
+    @hang_limit(60)
     def test_close_returns_by_its_deadline_with_a_stuck_store(self):
         store, _, _ = make_store()
         gate = threading.Event()                           # never opened: the store hangs
@@ -880,11 +924,19 @@ class WriterThread(Base):
 
     @hang_limit(60)
     def test_late_close_estimate_uses_the_rate_so_far(self):
+        # Six writes pass, then the store holds the rest: the writers have finished at least one job when
+        # close() runs, and cannot finish the rest, so the wait is cut off with a rate to report.  (Before,
+        # the first job had to beat a 0.4 s timer, which a loaded runner lost.)
         store, _, _ = make_store()
         log = Log()
-        m = make_mirror(SlowStore(store, 0.05), log)
-        simulate(self.tmp(), clean_script, m, close=False)
-        m.close(timeout=0.4)
+        gate = threading.Event()
+        m = make_mirror(SlowStore(store, 0.01, gate, free=6), log)
+        try:
+            simulate(self.tmp(), clean_script, m, close=False)
+            wait_until(lambda: m.n['jobs_done'] >= 1, 'a first job to be written')
+            m.close(timeout=0.4)
+        finally:
+            gate.set()
         self.assertTrue(log.has('per job so far they need about'))
         self.assertTrue(log.has('Raise PISOT_TEST_PIECE_MIRROR_DRAIN_SEC'))
 
@@ -1418,13 +1470,16 @@ def big_q_script(big_pid_box, n_lines=8000):
 
 
 class SlowDynamo(TableFake if _SKIP is None else object):
-    """A table whose every put_item takes `delay` seconds (slow or throttled)."""
+    """A table whose every put_item takes `delay` seconds (slow or throttled),
+    and waits for `gate` first when one is given."""
 
-    def __init__(self, delay):
+    def __init__(self, delay, gate=None):
         super().__init__()
-        self.delay = delay
+        self.delay, self.gate = delay, gate
 
     def put_item(self, *a, **kw):
+        if self.gate is not None:
+            self.gate.wait()
         time.sleep(self.delay)
         return super().put_item(*a, **kw)
 
@@ -1664,11 +1719,37 @@ class Throttling(Base):
         st, row = simulate(ckpt, clean_script, m, after_hook=hooks.append)
         self.assertEqual(len(table.puts), 1 + 3 * 11 + 1)
         self.assertGreaterEqual(m.n['mirror_sec'], len(table.puts) * delay * 0.9)
-        self.assertLess(max(hooks), delay / 2)
-        self.assertLess(m.n['hook_sec'], m.n['mirror_sec'] / 20)
+        # (the wall-clock ceilings on max(hooks) and hook_sec failed on loaded runners; the hooks never
+        # waiting on the table is proved without a clock by test_hooks_return_while_the_table_is_blocked)
         self.assertGreater(m.n['max_queue_depth'], 1)
         local_q, _ = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
         self.assertEqual(audit_cell.audit(store, KEY, row, local_q).status, audit_cell.PASS)
+
+    @hang_limit(60)
+    def test_hooks_return_while_the_table_is_blocked(self):
+        # As test_hooks_return_while_every_write_is_blocked, through the DynamoDB client: every put_item
+        # waits on a gate, and the simulated run must still finish with not one write done.
+        gate = threading.Event()
+        store, table, _ = make_store(SlowDynamo(0.03, gate))
+        m = make_mirror(store, Log())
+        ckpt = self.tmp()
+        box = {}
+
+        def run():
+            box['res'] = simulate(ckpt, clean_script, m, close=False)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        try:
+            t.join(30)
+            self.assertFalse(t.is_alive(), 'a hook waited on a table put that was blocked')
+            self.assertEqual(table.puts, [])
+            self.assertGreater(m.n['max_queue_depth'], 1)
+        finally:
+            gate.set()
+        t.join(30)
+        m.close()
+        local_q, _ = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
+        self.assertEqual(audit_cell.audit(store, KEY, box['res'][1], local_q).status, audit_cell.PASS)
 
     @hang_limit(60)
     def test_queue_full_drop_is_reported_and_the_audit_does_not_pass(self):
@@ -1917,17 +1998,8 @@ class WriterThreadWriters4(_Writers4, WriterThread):
         self.assertEqual(sum('disabled' in ln for ln in log.lines), 1)
         self.assertTrue(log.has('writer failed'))
 
-    @hang_limit(60)
-    def test_late_close_estimate_uses_the_rate_so_far(self):
-        # Four writers finish 12 jobs of 0.05 s writes inside 0.4 s; slower
-        # writes keep the wait cut off, as in the one-writer test.
-        store, _, _ = make_store()
-        log = Log()
-        m = make_mirror(SlowStore(store, 0.2), log)
-        simulate(self.tmp(), clean_script, m, close=False)
-        m.close(timeout=0.5)
-        self.assertTrue(log.has('per job so far they need about'))
-        self.assertTrue(log.has('Raise PISOT_TEST_PIECE_MIRROR_DRAIN_SEC'))
+    # test_late_close_estimate_uses_the_rate_so_far: the base test above is event-driven
+    # (a gate, not a timer), so it holds for any number of writers and needs no override here.
 
 
 class ExitWaitWriters4(_Writers4, ExitWait):
@@ -2637,9 +2709,7 @@ class WriterThreadInline(_Inline, WriterThread):
         self.assertEqual(writes, 1 + 11 + 1)               # roots; 10 done + 1 partial; 1 split
         self.assertEqual([c for c in slow.calls if c[0] == 'data'], [])
         self.assertGreaterEqual(m.n['mirror_sec'], writes * self.DELAY * 0.9)
-        self.assertLess(max(hooks), self.DELAY / 2)
-        self.assertLess(m.n['hook_sec'], m.n['mirror_sec'] / 20)
-        self.assertGreater(m.n['hook_sec'], 0)
+        self.assertGreater(m.n['hook_sec'], 0)             # (no clock ceiling: see the blocked-writes test)
         self.assertEqual(m.n['committed'], 12)
         self.assertEqual((m.n['queued'], m.n['dropped'], m.n['skipped']), (12, 0, 0))
         self.assertGreater(m.n['max_queue_depth'], 1)
@@ -2745,8 +2815,8 @@ class ThrottlingInline(_Inline, Throttling):
         st, row = simulate(ckpt, clean_script, m, after_hook=hooks.append)
         self.assertEqual(len(table.puts), 1 + 11 + 1)      # one write per piece
         self.assertGreaterEqual(m.n['mirror_sec'], len(table.puts) * delay * 0.9)
-        self.assertLess(max(hooks), delay / 2)
-        self.assertLess(m.n['hook_sec'], m.n['mirror_sec'] / 20)
+        # (the wall-clock ceilings on max(hooks) and hook_sec failed on loaded runners; the hooks never
+        # waiting on the table is proved without a clock by test_hooks_return_while_the_table_is_blocked)
         self.assertGreater(m.n['max_queue_depth'], 1)
         local_q, _ = audit_cell.read_local_q(KEY, ckpt_dir=ckpt)
         self.assertEqual(audit_cell.audit(store, KEY, row, local_q).status, audit_cell.PASS)
