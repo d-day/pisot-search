@@ -55,9 +55,11 @@ The item claims that when the walk of item 2 runs to full depth, the polynomials
 - **Task:** decide ties exactly, or show that the numerical decision is always right.
 - **Why ASTRA:** the walk of item 2 is ASTRA's own, so ASTRA can say whether the leftover set is what the walk was meant to leave. Fable wrote item 9 and is not an independent reviewer of it.
 
-## Other open reviews, not yet assigned
+## Other open reviews
 
-These two are not queued for ASTRA yet.
+`A.14` is not queued for ASTRA yet.\
+The root-coordinate review has been requested, and is listed here until it lands.
 
 - **`A.14` guard band:** the double-precision root, interval and sign guards need a proved error bound or an exact re-decision. It needs approval first because it touches the proof path.
-- **Root-coordinate certificates (`#215`):** a non-Anthropic review is still outstanding.
+- **Root-coordinate certificates (`#215`):** an independent re-implementation of the checker and of §8 to §10 was requested from ASTRA on 2026-12-28.\
+  The brief is [ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md](ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md); no review has landed yet.
