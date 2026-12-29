@@ -76,7 +76,7 @@ def test_page_logic():
     if not shutil.which('node'):
         print('[skip] node unavailable')
         return
-    m = re.search(r'<script>\n// The data is written daily.*?</script>', PAGE, re.S)
+    m = re.search(r'<script>\n// The data is written.*?</script>', PAGE, re.S)
     assert m, 'page script not found'
     script = m.group(0)[len('<script>'):-len('</script>')]
     # three runs: a pull request over its line, a push over its line, a quick pull request

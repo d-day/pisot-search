@@ -74,8 +74,13 @@ It passes when every tier that ran passed, and skipped tiers count as passing.\\
 It fails when any tier that ran failed or was cancelled.
 
 Before Turnstile, every pull request ran 18 jobs: 12 Python shards, 5 Rust shards, and `checks`.\\
-A docs-only pull request now runs `changes`, `checks`, and `turnstile`.\\
-The `ci-run-time` workflow still warns when a pull request run passes 2:30, a push to `main` or nightly run passes 5:00, or a suite passes 60 s.
+A docs-only pull request now runs `changes`, `checks`, and `turnstile`.
+
+The `ci-run-time` workflow still warns in three cases:
+
+- **Pull request run:** over 2:30.
+- **Push to `main` or nightly run:** over 5:00.
+- **Test suite:** over 60 s.
 
 ## tollbooth
 
@@ -83,7 +88,9 @@ The 🚧 button on the dashboard opens `docs/tollbooth.html`.
 
 It shows the last 30 runs and the warning lines, and has two lines you can drag to see how many notes you would get.
 
-The daily `tollbooth` workflow (`checks/tollbooth.py`) writes the data to the `tollbooth-data` branch, and only when 10 or more pull requests merged since the last file.
+The `tollbooth` workflow (`checks/tollbooth.py`) starts after every `tests` run on `main`.
+
+It writes the data to the `tollbooth-data` branch, and only when 10 or more pull requests merged since the last file.
 
 It is its own workflow, so it adds no waiting to `tests`.
 
