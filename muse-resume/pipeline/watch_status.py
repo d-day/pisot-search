@@ -2537,12 +2537,16 @@ def main():
                 send_telegram(tg_token, tg_chat, msg)
             except Exception as e:
                 print(f'  [warn] telegram send failed: {e}', flush=True)
-        if args.ntfy_topic:
+        if args.ntfy_topic or os.environ.get('PISOT_BARK_KEY'):
             try:
-                send_ntfy(args.ntfy_topic, alert_body or msg, title=alert_title,
-                          priority=alert_prio, tags=alert_tags)
+                import pisot_ntfy
+                # One sender for both channels: ntfy topic from the flag, Bark
+                # key from the environment. Either alone works.
+                pisot_ntfy.send(alert_title or f"status {time.strftime('%H:%M')}",
+                                alert_body or msg, alert_prio, alert_tags,
+                                to=args.ntfy_topic)
             except Exception as e:
-                print(f'  [warn] ntfy send failed: {e}', flush=True)
+                print(f'  [warn] notice send failed: {e}', flush=True)
 
     def on_error(exc):
         if err_gate.ready():

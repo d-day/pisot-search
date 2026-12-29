@@ -34,11 +34,11 @@ from test_s3_queue import Bucket  # noqa: E402
 
 
 class FakeOpener:
-    def __init__(self, fail=False):
-        self.requests, self.fail = [], fail
+    def __init__(self, fail=False, fail_hosts=()):
+        self.requests, self.fail, self.fail_hosts = [], fail, fail_hosts
 
     def __call__(self, req, timeout=None):
-        if self.fail:
+        if self.fail or any(h in req.full_url for h in self.fail_hosts):
             raise OSError('network down')
         self.requests.append(req)
         return SimpleNamespace(read=lambda: b'')
@@ -88,6 +88,144 @@ class TestPisotNtfy(unittest.TestCase):
     def test_failure_is_swallowed(self):
         self.assertFalse(pisot_ntfy.send('x', 'y', env={'PISOT_NTFY_TOPIC': 't'},
                                          opener=FakeOpener(fail=True)))
+
+    def test_bark_request_shape(self):
+        op = FakeOpener()
+        env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': 'aws-east2'}
+        self.assertTrue(pisot_ntfy.send('valid Pisot found', '1 result', 'urgent',
+                                        'rotating_light', env=env, opener=op))
+        req = op.requests[0]
+        self.assertEqual(req.full_url, 'https://api.day.app/push')
+        payload = json.loads(req.data.decode('utf-8'))
+        self.assertEqual(payload['device_key'], 'k')
+        self.assertEqual(payload['title'], 'aws-east2')
+        self.assertEqual(payload['subtitle'], 'VALID PISOT FOUND')
+        self.assertEqual(payload['body'], '1 result')          # no emoji line
+        self.assertEqual(payload['group'], 'rotating_light')   # event type, not node
+        self.assertEqual(payload['level'], 'critical')
+        self.assertEqual(payload['icon'],
+                         'https://d-day.github.io/pisot-search/icons/rotating_light.png')
+        # Split so checks/test_classify_paths.py does not take this test for one that reads the page file.
+        self.assertTrue(payload['url'].endswith('/dashboard' + '.html'))
+
+    def test_bark_body_is_simple_ntfy_body_is_detailed(self):
+        body = '$24.10 spent so far (est.)\n$30.00 will stop here\n\n~1.4h until it stops'
+        op = FakeOpener()
+        env = {'PISOT_NTFY_TOPIC': 't', 'PISOT_BARK_KEY': 'k',
+               'PISOT_NODE_NAME': 'gcp-cent1'}
+        self.assertTrue(pisot_ntfy.send('80% budget alert', body, 'default',
+                                        'heavy_dollar_sign', env=env, opener=op))
+        ntfy_req, bark_req = op.requests
+        self.assertEqual(ntfy_req.data.decode('utf-8'),
+                         '\U0001F4B2\n80% BUDGET ALERT\n' + pisot_ntfy.space_out(body))
+        payload = json.loads(bark_req.data.decode('utf-8'))
+        self.assertEqual(payload['subtitle'], '80% BUDGET ALERT')
+        self.assertEqual(payload['body'], '$24.10 spent so far (est.)')
+
+    def test_bark_groups_by_event_type_not_node(self):
+        groups = set()
+        for node in ('aws-east1', 'aws-east2', 'aws-west2', 'gcp-cent1'):
+            op = FakeOpener()
+            env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': node}
+            self.assertTrue(pisot_ntfy.send('started', 'proof t=14..17', 'default',
+                                            'rocket', env=env, opener=op))
+            payload = json.loads(op.requests[0].data.decode('utf-8'))
+            self.assertEqual(payload['title'], node)       # title stays the node
+            groups.add(payload['group'])
+        self.assertEqual(groups, {'rocket'})               # four starts, one stack
+        # No tag: a slug of the headline names the event type.
+        self.assertEqual(pisot_ntfy.bark_group('80% budget alert'), '80-budget-alert')
+        self.assertEqual(pisot_ntfy.bark_group('started', 'rocket'), 'rocket')
+        self.assertEqual(pisot_ntfy.bark_group(''), 'notice')
+
+    def test_bark_body_caps_a_long_first_line(self):
+        long_line = 'x' * 200
+        self.assertEqual(pisot_ntfy.bark_body(long_line + '\nsecond line'),
+                         'x' * (pisot_ntfy.BARK_BODY_MAX - 1) + '…')
+        self.assertEqual(pisot_ntfy.bark_body('\n\n  first real line  \nsecond'),
+                         'first real line')
+        self.assertEqual(pisot_ntfy.bark_body('', 'headline'), 'headline')
+        self.assertEqual(pisot_ntfy.bark_body('\n\n', 'headline'), 'headline')
+
+    def test_bark_levels_and_server(self):
+        for priority, level in [('urgent', 'critical'), ('high', 'timeSensitive'),
+                                ('default', 'active'), ('low', 'passive'),
+                                ('min', 'passive'), ('bogus', 'active')]:
+            op = FakeOpener()
+            env = {'PISOT_BARK_KEY': 'k', 'PISOT_BARK_SERVER': 'https://bark.example/'}
+            pisot_ntfy.send('x', 'y', priority, env=env, opener=op)
+            self.assertEqual(op.requests[0].full_url, 'https://bark.example/push')
+            self.assertEqual(json.loads(op.requests[0].data)['level'], level)
+
+    def test_bark_icon_per_tag(self):
+        for tag in pisot_ntfy.EMOJI:
+            self.assertTrue(pisot_ntfy.bark_icon(tag).endswith(f'/icons/{tag}.png'))
+            self.assertTrue(os.path.exists(os.path.join(ROOT, 'docs', 'icons', f'{tag}.png')),
+                            tag)
+        self.assertEqual(pisot_ntfy.bark_icon('nope'), '')
+        self.assertEqual(pisot_ntfy.bark_icon(''), '')
+
+    def test_bark_auto_delete_non_errors_only(self):
+        scheduled = []
+        scheduler = lambda nid, ttl, env: scheduled.append((nid, ttl))
+        env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': 'aws-east2'}
+        for priority in ('min', 'low', 'default', 'bogus'):
+            op = FakeOpener()
+            self.assertTrue(pisot_ntfy.send('started', 'proof', priority, 'rocket',
+                                            env=env, opener=op,
+                                            bark_scheduler=scheduler))
+            payload = json.loads(op.requests[0].data.decode('utf-8'))
+            self.assertTrue(payload['id'])                    # unique id on the push
+            self.assertEqual(scheduled[-1], (payload['id'], 10.0))  # delete in 10s
+        self.assertEqual(len({nid for nid, _ in scheduled}), 4)     # ids are unique
+        for priority in ('high', 'urgent'):                  # errors/critical stay
+            op = FakeOpener()
+            before = len(scheduled)
+            self.assertTrue(pisot_ntfy.send('worker crashed', 'rc=1', priority,
+                                            'warning', env=env, opener=op,
+                                            bark_scheduler=scheduler))
+            self.assertTrue(json.loads(op.requests[0].data)['id'])
+            self.assertEqual(len(scheduled), before)          # no delete scheduled
+
+    def test_bark_ttl_env_and_zero_disables(self):
+        scheduled = []
+        scheduler = lambda nid, ttl, env: scheduled.append((nid, ttl))
+        for ttl_env, expected in [('30', 30.0), ('0', None), ('-5', None),
+                                  ('junk', 10.0)]:
+            op = FakeOpener()
+            env = {'PISOT_BARK_KEY': 'k', 'PISOT_BARK_TTL_SEC': ttl_env}
+            self.assertTrue(pisot_ntfy.send('started', 'proof', 'default', 'rocket',
+                                            env=env, opener=op,
+                                            bark_scheduler=scheduler))
+            if expected is None:
+                self.assertEqual(scheduled, [])
+            else:
+                self.assertEqual(scheduled[-1][1], expected)
+                scheduled.clear()
+        self.assertEqual(pisot_ntfy.bark_ttl({}), 10.0)       # default 10s
+
+    def test_bark_delete_payload(self):
+        op = FakeOpener()
+        self.assertTrue(pisot_ntfy.bark_delete(
+            'abc123', 0, env={'PISOT_BARK_KEY': 'k'}, opener=op))
+        self.assertEqual(op.requests[0].full_url, 'https://api.day.app/push')
+        self.assertEqual(json.loads(op.requests[0].data),
+                         {'device_key': 'k', 'id': 'abc123', 'delete': 1})
+        self.assertFalse(pisot_ntfy.bark_delete('abc123', 0, env={}, opener=op))
+
+    def test_channels_alone_together_and_isolated(self):
+        both = {'PISOT_NTFY_TOPIC': 't', 'PISOT_BARK_KEY': 'k'}
+        op = FakeOpener()
+        self.assertTrue(pisot_ntfy.send('x', 'y', env=both, opener=op))
+        self.assertEqual(len(op.requests), 2)
+        for fail_hosts in [('ntfy.sh',), ('api.day.app',)]:   # one down, other still sends
+            op = FakeOpener(fail_hosts=fail_hosts)
+            self.assertTrue(pisot_ntfy.send('x', 'y', env=both, opener=op))
+            self.assertEqual(len(op.requests), 1)
+        op = FakeOpener()                                     # to='' turns ntfy off only
+        self.assertTrue(pisot_ntfy.send('x', 'y', env=both, opener=op, to=''))
+        self.assertEqual([r.full_url for r in op.requests], ['https://api.day.app/push'])
+        self.assertFalse(pisot_ntfy.send('x', 'y', env={}, opener=FakeOpener()))
 
 
 class TestCatalog(unittest.TestCase):

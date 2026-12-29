@@ -34,6 +34,8 @@ Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
                        out every second, so the dashboard's orchestrator dot beats like a node's
   ORCH_PULSE_TOKEN     the relay's node token; keep it in the env file (chmod 600), never in git
   NTFY_TOPIC           alerts: budget cap, repeated failed starts, unreadable markers
+  PISOT_BARK_KEY       the same alerts through Bark (docs/NOTIFICATIONS.md); either or both
+  PISOT_BARK_SERVER    self-hosted Bark server (default https://api.day.app)
 
 A stopped node is started again only when all of these hold:
   * it is not parked (stop.sh or test.sh end wrote s3://<bucket>/parked/<cluster>.json);
@@ -104,7 +106,7 @@ def load_conf(path=CONF):
                     k, v = line.split('=', 1)
                     conf[k.strip()] = v.strip().strip('"').strip("'")
     for k, v in os.environ.items():
-        if k.startswith('ORCH_') or k in ('NTFY_TOPIC', 'OCI_AUTH'):
+        if k.startswith('ORCH_') or k in ('NTFY_TOPIC', 'PISOT_BARK_KEY', 'PISOT_BARK_SERVER', 'OCI_AUTH'):
             conf[k] = v
     return conf
 
@@ -550,15 +552,30 @@ class Watchdog:
                 return
             self.alerted.add(key)
         topic = self.conf.get('NTFY_TOPIC', '')
+        bark_key = self.conf.get('PISOT_BARK_KEY', '')
         log(f'ALERT {title}: {body}')
-        if not topic or self.dry_run:
+        if self.dry_run or not (topic or bark_key):
             return
-        try:
-            req = urllib.request.Request('https://ntfy.sh/' + urllib.parse.quote(topic), data=body.encode(),
-                                         headers={'Title': title}, method='POST')
-            urllib.request.urlopen(req, timeout=15).read()
-        except Exception as exc:  # an alert that cannot be sent must not stop the watchdog
-            log(f'ntfy failed: {exc}')
+        requests = []
+        if topic:
+            requests.append(('ntfy', urllib.request.Request(
+                'https://ntfy.sh/' + urllib.parse.quote(topic), data=body.encode(),
+                headers={'Title': title}, method='POST')))
+        if bark_key:
+            server = (self.conf.get('PISOT_BARK_SERVER') or 'https://api.day.app').rstrip('/')
+            payload = {'device_key': bark_key, 'title': 'orchestrator',
+                       'subtitle': title.upper(), 'body': body, 'group': 'orchestrator',
+                       'level': 'timeSensitive',
+                       'icon': 'https://d-day.github.io/pisot-search/icons/warning.png',
+                       'url': 'https://d-day.github.io/pisot-search/dashboard.html'}
+            requests.append(('bark', urllib.request.Request(
+                server + '/push', data=json.dumps(payload).encode(),
+                headers={'Content-Type': 'application/json; charset=utf-8'}, method='POST')))
+        for channel, req in requests:
+            try:
+                urllib.request.urlopen(req, timeout=15).read()
+            except Exception as exc:  # an alert that cannot be sent must not stop the watchdog
+                log(f'{channel} failed: {exc}')
 
     def check(self, name, mode):
         """One cluster: returns its row for the status file."""

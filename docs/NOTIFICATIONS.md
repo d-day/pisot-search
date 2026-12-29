@@ -1,6 +1,6 @@
-# Phone notifications (ntfy)
+# Phone notifications (ntfy and Bark)
 
-Nodes send push notices through [ntfy.sh](https://ntfy.sh).\
+Nodes send push notices through [ntfy.sh](https://ntfy.sh), through [Bark](https://bark.day.app) on the iPhone, or through both at once.\
 This page lists every notice, shows an example of each, records what changed in the review of 2026-12-21, and lists ideas for more.
 
 ## The policy
@@ -34,8 +34,74 @@ Every phone message is laid out the same way.
   `python3 muse-resume/pipeline/pisot_ntfy.py --examples` prints them all, and the tests check that this page shows the same examples.
 - **Topic:** `PISOT_NTFY_TOPIC` in `/etc/pisot/node.env`.\
   `NTFY_TOPIC` is accepted for older scripts.
-- **No default topic.**\
-  With neither variable set, nothing is sent.
+- **Bark key:** `PISOT_BARK_KEY` in the same file.\
+  See "Bark" below.
+- **No defaults.**\
+  Each channel sends only when its secret is set.\
+  With neither set, nothing is sent.
+
+## Bark
+
+Bark is the simple channel and ntfy is the detailed channel.\
+Bark is glanceable: headline, icon, and the first detail line only.\
+ntfy is the record: the emoji, the headline, and every detail line.\
+They run beside each other, not instead of each other: set one secret for one channel, both secrets for both.\
+Either works alone, and every notice in the catalog goes to every configured channel.
+
+### Setup
+
+Four steps, once.\
+After that every sender finds the key where it already finds the topic.
+
+1. **Install Bark** from the App Store and allow notifications.\
+   Allow critical alerts too, or the urgent notices arrive as ordinary ones.
+2. **Copy the device key** the app shows.\
+   The key is a secret: anyone who knows it can push to the phone.\
+   It never goes in git; `make check` scans for literal keys.
+3. **Set `PISOT_BARK_KEY`** wherever `PISOT_NTFY_TOPIC` is set today:
+   - Nodes: `/etc/pisot/node.env` (see `cluster/node/node.env.example`).
+   - Ops scripts and `job.py`: the cluster file `cluster/ops/clusters/<name>.env`, or the environment.\
+     `job.py` reads the first cluster file that sets one, like the topic.
+   - Orchestrator: `~/.config/pisot/orchestrator.env` (see `cluster/orchestrator/orchestrator.env.example`).
+4. **Restart** the node service or the orchestrator so the new variable is read.\
+   A node picks it up on its next start or update.
+
+That is all.\
+No Bark server runs on any node: each sender posts one HTTPS request to `https://api.day.app/push`.\
+`PISOT_BARK_SERVER` points at a self-hosted server instead, for anyone who wants one.
+
+### How a Bark notice looks
+
+The simple version of the same notice.\
+The icon replaces the emoji line, and the body is one line.
+
+- **Title:** `<node>`, the same as ntfy.
+- **Subtitle:** the headline in capitals.
+- **Body:** the first detail line only, capped at 80 characters.\
+  The rest of the details are on ntfy, the detailed channel.
+- **Icon:** one per notice kind, from `docs/icons/`, served by GitHub Pages.\
+  Colour is the category: green done, amber money, red warning, blue information, grey off, gold for a Pisot found.
+- **Group:** the event type, so the same event from many nodes stacks together.\\
+  Four nodes starting at once are one stack, not four.\\
+  The title still names the node each notice came from.
+- **Tap:** opens the dashboard.
+- **Level:** urgent becomes `critical` (rings through silent mode), high becomes `timeSensitive` (shows in Focus), default becomes `active`, and low or min becomes `passive` (no screen wake).
+- **Auto-delete:** every Bark notice below high priority deletes itself after 10 seconds.\\
+  Errors and critical notices (high and urgent) stay until dismissed.\\
+  `PISOT_BARK_TTL_SEC` changes the delay; `0` keeps everything.\\
+  Deletion is by notice id from a detached helper, so it happens even when the sender has exited.\\
+  ntfy notices are never deleted: ntfy is the record.
+
+### What stays ntfy-only
+
+Two things are not phone notices, so they do not move.\
+Everything else works with Bark alone.
+
+- **The boot "up" push** (`PISOT_UP_PUSH`, topic `<topic>-up`) is a machine-to-machine signal for `start.sh`, not a phone notice.\
+  It stays on ntfy.
+- **Telegram** in `watch_status.py` is untouched.
+
+Everything else, including spot interruption, disk nearly full, budget warnings and the valid-Pisot alert, works with Bark alone.
 
 ## What a node sends now
 

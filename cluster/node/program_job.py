@@ -76,7 +76,7 @@ SHA_RE = re.compile(r'[0-9a-f]{40}')
 PIP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,60}==[A-Za-z0-9][A-Za-z0-9.+!_-]{0,30}')
 # Never handed to the program: it gets the code and its folders, not the node's accounts.
 SECRET_PREFIXES = ('AWS_', 'GOOGLE_', 'CLOUDSDK_', 'OCI_')
-SECRET_NAMES = ('PISOT_PULSE_TOKEN', 'PISOT_NTFY_TOPIC', 'PISOT_RELAY_TOKEN')
+SECRET_NAMES = ('PISOT_PULSE_TOKEN', 'PISOT_NTFY_TOPIC', 'PISOT_BARK_KEY', 'PISOT_RELAY_TOKEN')
 EXIT_UNFINISHED = 78   # the program ran to its end but did not pass; the job loop does not retry it
 # Exit statuses of a program that ran to its end without a pass, as the checkers of this
 # repository use them (rust/certsearch/suite.py, claims.py). Running it again changes nothing.

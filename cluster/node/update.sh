@@ -29,7 +29,7 @@ PIPE="$SRC/muse-resume/pipeline"
 CKPT="${PISOT_CKPT:-$PIPE/q_search_checkpoint}"
 log() { echo "[update] $*"; }
 notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
-  [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" != check ] || return 0
+  [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ] && [ "$MODE" != check ] || return 0
   python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >/dev/null 2>&1 || true
 }
 held_notice() {  # version|edited|checkout: once per held commit, not at every restart
