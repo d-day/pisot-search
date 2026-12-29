@@ -35,7 +35,7 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
 - **A tool the harness cannot run yet:** wiring it into the test run comes first, as its own small pull request. Stop, tell Drew what is missing and propose the wiring; do not fall back to a script.
 - **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
 - **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
-- **Follow a job at once and quickly.** A node that is already on starts a job in a median `13 s`, so run `job.py wait <id> --poll 5` straight after `start` and do not sleep for minutes between looks. A wait of more than 2 minutes has a cause that `job.py show <id>` names. After a failed run, start the fixed job again within the node's `5 min` grace period. The figures and a chart are in [JOBS.md](JOBS.md) ("How fast a job starts").
+- **Follow a job at once and quickly.** A node that is already on starts a job in a median `13 s`, so run `job.py wait <id> --poll 5` straight after `start` and do not sleep for minutes between looks. A wait of more than 2 minutes has a cause that `job.py show <id>` names. The node's grace period is `45 s`, so a fixed job usually starts on a node that has powered off (a median `84 s`). The figures and a chart are in [JOBS.md](JOBS.md) ("How fast a job starts").
 - **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
 - **No description, no run:** a node refuses every test job that is on and lacks `--what`, `--learn` and `--series`, whatever it runs.\
   That covers program jobs and watches, and a job that only calls itself `post-...`.\
@@ -50,9 +50,9 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
   `checks/test_node_work_is_visible.py` lists them.\
   It fails for a new script that uses `ssh`, `scp`, `rsync`, `node_ssh`, `gcloud compute ssh` or `--user-data`.\
   A person typing on a node is outside what it can stop.
-- **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not. `test.sh start` warns when a node's own `node.env` sets a different value, because a run's `--keep` applies only while it runs and the `node.env` value is what the node falls back to.\
+- **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_SEC` seconds (default 45) after it runs out of work, test or not. `test.sh start` warns when a node's own `node.env` sets a different value, because a run's `--keep` applies only while it runs and the `node.env` value is what the node falls back to.\
   This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
-  `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
+  `--keep` (minutes) and `PISOT_IDLE_GRACE_SEC` already do this; a run that needs a longer wait sets one of them.\
   Past readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes ("What was shown about stops and crashes").
 - **The tools enforce it:** `stop.sh`, `teardown.sh` and `test.sh <node> end` refuse a node in its grace period.\
   `--skip-grace` overrides that, only at a budget cap or an abandon rule, and the report says so.
@@ -924,7 +924,7 @@ Then give the first node a clean stop at 30 and resume it 2 minutes later, with 
 
 What to keep from the attempts:
 
-- **The lease trap:** a node out of work powers off after the grace (`PISOT_IDLE_GRACE_MIN`, default 5 minutes), but a crashed node's cells stay locked for the lease, up to 30 minutes.\
+- **The lease trap:** a node out of work powers off after the grace (`PISOT_IDLE_GRACE_SEC`, default 45 seconds), but a crashed node's cells stay locked for the lease, up to 30 minutes.\
   Survivors can be off before those cells are free, so the readiness runs set the grace to 30 to 40 minutes.
 - **The same trap for jobs from the job list:** `cluster/jobs.py` gives every search job, proof ones too, `PISOT_HELD_WAIT_SEC=60`, so the worker leaves after a minute.\
   Found by reading the code on 2026-12-27, not run end to end.\

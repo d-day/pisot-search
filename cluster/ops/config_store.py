@@ -89,7 +89,8 @@ PUBLIC_SAFE_KEYS = frozenset({
     'PISOT_HARNESS_CGROUP',
     'PISOT_HOLD',
     'PISOT_HOURLY_USD',
-    'PISOT_IDLE_GRACE_MIN',
+    'PISOT_IDLE_GRACE_MIN',     # no longer read (minutes); live node.env files still carry it, so it is still backed up
+    'PISOT_IDLE_GRACE_SEC',
     'PISOT_MACHINE_TYPE',
     'PISOT_MODE',
     'PISOT_NODE_NAME',

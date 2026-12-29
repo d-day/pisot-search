@@ -20,7 +20,7 @@ JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on', 'proof': False
        'about': {'what': 'A short search is run on a woken node to try out the wake command.',
                  'learn': 'Whether the wake command starts the node for a job that is described.',
                  'series': 'This test stands alone, as part of the unit tests.'}}
-GOOD_REPORT = {'idle_poweroff': True, 'grace_min': 30}
+GOOD_REPORT = {'idle_poweroff': True, 'grace_sec': 45}
 
 
 def node(name, **kw):

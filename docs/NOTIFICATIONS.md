@@ -148,7 +148,7 @@ The `idle` notice reports that, with the count of cells held.
 ## Out of work: the grace period
 
 A node with no work left no longer powers off 5 seconds later.\
-It stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5), so data can be collected from it, and sends one notice:
+It stays up for `PISOT_IDLE_GRACE_SEC` seconds (default 45), so a job started again right after a failed run lands on it, and sends one notice:
 
 ```
 aws-east2   [default]
@@ -167,17 +167,17 @@ touch /var/lib/pisot/data/stay_up keeps it up
 sudo poweroff powers off now
 ```
 
-- **Cost:** the buffer costs `minutes / 60 × PISOT_HOURLY_USD`.\
-  At $0.40/h, 5 minutes is $0.03.
+- **Cost:** the buffer costs `seconds / 3600 × PISOT_HOURLY_USD`.\
+  At $0.40/h, 45 seconds is $0.005.
 - **When it applies:** job finished (exit 0), idle while others hold the remaining cells (exit 76), a crash loop, or a node restarted after its job was already done.
-- **Keeping the node:** `touch $DATA/stay_up` pauses the countdown and sends a low-priority `staying up` notice. Removing the file starts a new countdown of the full `PISOT_IDLE_GRACE_MIN` with a new notice.
+- **Keeping the node:** `touch $DATA/stay_up` pauses the countdown and sends a low-priority `staying up` notice. Removing the file starts a new countdown of the full `PISOT_IDLE_GRACE_SEC` with a new notice.
 - **The budget cap still applies.**\
   The budget guard keeps running during the grace period and while `stay_up` exists.\
   If the cap is nearer than the grace period, the countdown ends at the cap and the notice says so.
 - **No grace at the cap.**\
   A budget-cap stop still powers off at once.
 - **Stopping the service** (`systemctl stop pisot-node`) during the grace period ends it without powering off, like any other stop.
-- **Turning it off:** `PISOT_IDLE_GRACE_MIN=0` restores the immediate poweroff.\
+- **Turning it off:** `PISOT_IDLE_GRACE_SEC=0` restores the immediate poweroff.\
   `PISOT_POWEROFF_WHEN_DONE=0` or `PISOT_POWEROFF_WHEN_IDLE=0` keeps the node up with no countdown at all.
 
 A node without `PISOT_BUDGET_USD` has no budget guard.\

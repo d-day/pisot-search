@@ -421,7 +421,7 @@ reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --survivors analysis/x.jsonl
 check "cloud test powers on a stopped node"        logged 'instances start'
 check "cloud test: a checker run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=chk-1 '$OS' && grep -qx PISOT_TEST_SURVIVORS=analysis/x.jsonl '$OS' && grep -qx PISOT_TEST_PER_CELL=3 '$OS'"
 check "cloud test: speculative, not held"          bash -c "grep -qx PISOT_MODE=speculative '$OS' && grep -qx PISOT_HOLD=0 '$OS' && grep -qx PISOT_TEST_BY=Drew '$OS'"
-check "cloud test: on --keep minutes, then off"    bash -c "grep -qx PISOT_IDLE_GRACE_MIN=15 '$OS' && grep -qx PISOT_POWEROFF_WHEN_DONE=1 '$OS'"
+check "cloud test: on --keep minutes, then off"    bash -c "grep -qx PISOT_IDLE_GRACE_SEC=900 '$OS' && grep -qx PISOT_POWEROFF_WHEN_DONE=1 '$OS'"
 check "cloud test: budget = spent so far + \$2"     has PISOT_BUDGET_USD=2.50
 check "cloud test: the overlay names itself"       has PISOT_TEST_OVERLAY=/var/lib/pisot/data/test.env
 check "cloud test: --set settings"                 bash -c "grep -qx PISOT_TEST_WALK_CAP_B=0 '$OS' && grep -qx PISOT_REF=feat/x '$OS'"
@@ -430,12 +430,12 @@ check "cloud test: overlay owned by the service"   grep -q 'chown pisot:pisot' "
 check "cloud test: drop-in tolerates no overlay"   grep -q 'EnvironmentFile=-%s' "$RL"
 check "cloud test: restarts the service"           grep -q 'systemctl restart --no-block pisot-node' "$RL"
 check "cloud test reports the run"                 grep -q 'chk-1 is running' <<<"$out"
-check "a default grace gives no warning"           bash -c "! grep -q 'PISOT_IDLE_GRACE_MIN' <<<'$out'"
+check "a default grace gives no warning"           bash -c "! grep -q 'PISOT_IDLE_GRACE_SEC' <<<'$out'"
 # A node whose own node.env keeps a longer grace (a leftover from an earlier run) is named at start.
-echo stopped > "$T/state"; echo '1||0|0.5|||40' > "$T/cinfo"
+echo stopped > "$T/state"; echo '1||0|0.5|||300' > "$T/cinfo"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id grace-1 --keep 15)"
-check "a node.env grace of 40 is warned about"     grep -q 'sets PISOT_IDLE_GRACE_MIN=40, not the default 5' <<<"$out"
-check "...and the test still starts"               bash -c "grep -q 'grace-1 is running' <<<'$out' && grep -qx PISOT_IDLE_GRACE_MIN=15 '$OS'"
+check "a node.env grace of 300 is warned about"    grep -q 'sets PISOT_IDLE_GRACE_SEC=300, not the default 45' <<<"$out"
+check "...and the test still starts"               bash -c "grep -q 'grace-1 is running' <<<'$out' && grep -qx PISOT_IDLE_GRACE_SEC=900 '$OS'"
 echo stopped > "$T/state"; echo '1||0|0.5' > "$T/cinfo"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --survivors analysis/x.csv.gz --run-id chk-2 --set PISOT_TEST_SURVIVORS_TIER=easy --set PISOT_TEST_SURVIVORS_PART=1/4)"
 check "cloud test: part of a .csv.gz survivor file" bash -c "grep -qx PISOT_TEST_SURVIVORS=analysis/x.csv.gz '$OS' && grep -qx PISOT_TEST_SURVIVORS_TIER=easy '$OS' && grep -qx PISOT_TEST_SURVIVORS_PART=1/4 '$OS'"

@@ -40,7 +40,7 @@ where money is spent and what is deleted.
 
 ## The grace period guard
 
-A node that ran out of work stays up for `PISOT_IDLE_GRACE_MIN` minutes so its data can be collected ([cluster/node/README.md](../node/README.md), "Running out of work").\
+A node that ran out of work stays up for `PISOT_IDLE_GRACE_SEC` seconds (default 45) so a job started again right after a failed run lands on it ([cluster/node/README.md](../node/README.md), "Running out of work").\
 `stop.sh`, `teardown.sh` and `test.sh <cluster> end` check for that wait over SSH and refuse to power the node off or delete it.
 
 - **How it tells:** `grace_guard` in `lib.sh` looks for the node's `wind_down.py` process, which runs only during the wait.\

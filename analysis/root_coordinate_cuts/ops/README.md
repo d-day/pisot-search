@@ -42,7 +42,7 @@ Every step of the old route (all of its scripts are removed) has a job form, and
 - **Which section:** the sweep is "The sweep run", the t=14 fin run is "The fin run" and the claims step is "The claims step after a sweep", all in `rust/certsearch/README.md`.
 - **`close.sh`:** it has no exact copy.\
   A sweep takes a time limit (`--limit-min`) and can be cut into small A_1 ranges, which is what the time-boxed ending was written for.
-- **The node stays on while the job runs,** then for the 5-minute grace, and powers itself off.\
+- **The node stays on while the job runs,** then for the 45-second grace, and powers itself off.\
   So there is no stay-up marker to set or remove.
 
 ```
@@ -82,7 +82,7 @@ Some are about SSH, stay-up markers and the old scripts, and no longer apply to 
 The ones about long tails, cut-off files, crashes and re-checks still do.
 
 - **Idle power-off.** A held node with no fleet work powers itself off after
-  `PISOT_IDLE_GRACE_MIN` (5 minutes by default), whatever else is running on it.
+  `PISOT_IDLE_GRACE_SEC` (45 seconds by default), whatever else is running on it.
   aws-east1 went down this way 10 minutes into a leaf run. The documented switch is
   `touch /var/lib/pisot/data/stay_up` (`cluster/node/README.md`, "Running out of work");
   the old `setup_node.sh` set it and `node_do.sh <cluster> unstay` removed it. A job needs no marker.

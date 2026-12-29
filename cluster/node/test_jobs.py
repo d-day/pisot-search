@@ -669,7 +669,7 @@ class Nodes(unittest.TestCase):
                              start_new_session=True, env=dict(
                                  self.env, PISOT_NODE_NAME=name, PISOT_SRC=os.path.join(self.t, 'src'),
                                  PISOT_DATA=os.path.join(self.t, 'data', name), PISOT_JOBS=URI,
-                                 PISOT_POST='off', PISOT_WORKERS='1', PISOT_IDLE_GRACE_MIN='1',
+                                 PISOT_POST='off', PISOT_WORKERS='1', PISOT_IDLE_GRACE_SEC='60',
                                  PISOT_JOBS_POLL_SEC='0.3', PISOT_JOBS_CRASH_WAIT_SEC='0.1', **env))
         self.procs.append(p)
         return p
@@ -1735,14 +1735,14 @@ class Rules(unittest.TestCase):
     def test_the_report_says_whether_the_node_powers_off_when_idle(self):
         sent = []
         for env, want in (({}, True), ({'PISOT_POWEROFF_WHEN_IDLE': '0'}, False),
-                          ({'PISOT_HOLD': '1'}, False), ({'PISOT_IDLE_GRACE_MIN': '10'}, True)):
+                          ({'PISOT_HOLD': '1'}, False), ({'PISOT_IDLE_GRACE_SEC': '600'}, True)):
             x = self.loop()
             x.env = env
             x.store.report = lambda node, what: sent.append(what) or True
             x.reported = (None, 0)
             x.report()
             self.assertEqual(sent[-1]['idle_poweroff'], want, env)
-        self.assertEqual(sent[-1]['grace_min'], 10)
+        self.assertEqual(sent[-1]['grace_sec'], 600)
 
     def test_the_report_says_when_the_grace_period_ends(self):
         import grace_state
@@ -1771,7 +1771,7 @@ class Rules(unittest.TestCase):
         x.reported = (None, 0)
         x.report()
         self.assertNotIn('grace_until', sent[-1])
-        self.assertEqual(sent[0]['grace_min'], 5)   # the default
+        self.assertEqual(sent[0]['grace_sec'], 45)   # the default
 
     def test_order(self):
         x = self.loop(job('new', created_ts=9), job('old', created_ts=2), job('top', created_ts=10, priority=1),
@@ -1898,10 +1898,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(x.crashes, {})
         self.assertNotIn('a', x.given_up)
         self.assertIsNone(x.best())                       # left alone for now ...
-        self.now[0] += 59
+        self.now[0] += job_loop.RETRY_WAIT_SEC - 1
         self.assertIsNone(x.best())
         self.now[0] += 2
-        self.assertEqual(x.best()['id'], 'a')             # ... and offered again after a minute
+        self.assertEqual(x.best()['id'], 'a')             # ... and offered again after RETRY_WAIT_SEC (under the 45 s grace)
 
     def test_no_interruption_for_a_job_another_node_owns(self):
         x = self.loop(job('a'), job('b', shared=False, priority=5))

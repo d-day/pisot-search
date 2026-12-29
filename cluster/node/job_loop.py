@@ -50,6 +50,9 @@ EXIT_UNFINISHED = 78        # a program job's program ended with a failed or inc
 EXIT_QUARANTINED = 79       # the worker dropped cells after repeated errors: the job is not finished
 EXIT_STRAY = 77             # run.sh found a copy of the run started by hand (stray guard)
 MAX_CRASHES = 3
+# A retry that waits longer than the idle grace period (PISOT_IDLE_GRACE_SEC, 45 s) lets the node
+# power off before it tries again, so every wait below stays well under it (test_grace_commitment).
+RETRY_WAIT_SEC = 20.0       # a job that gave way (exit 76 or 77), a lost claim, a failed mark_done: try again after this
 STAY_MAX_MIN = 120          # the most PISOT_JOBS_STAY_FOR_HELD_MIN may ask for
 REPORT_SEC = 300
 PROGRESS_SEC = 60           # a report for new progress alone, at most this often
@@ -72,7 +75,7 @@ SETTINGS_FILE = 'node_settings.txt'
 # setting added later (a topic, a token, a bucket) stays private until someone decides otherwise.
 SHOWN_SETTINGS = frozenset((
     'ALLOW_ARM_PROOF ASTRA_WALK AUTO_UPDATE AWS_LIB BUDGET_USD CAPS_MODE DISK_WARN_PCT DRAIN_SECONDS '
-    'HARNESS_CGROUP HOLD HOURLY_USD IDLE_GRACE_MIN MACHINE_TYPE MODE NODE_NAME ONLY_CELLS '
+    'HARNESS_CGROUP HOLD HOURLY_USD IDLE_GRACE_SEC MACHINE_TYPE MODE NODE_NAME ONLY_CELLS '
     'PATIENT_DRAIN_SECONDS POST POST_T_MAX POWEROFF_WHEN_DONE POWEROFF_WHEN_IDLE REF SHARD SHARE_LONG_SEC '
     'SPECULATIVE_RUN_ID STARTUP_BENCH STATUS_FULL_SEC SUB_TIMEOUT T_MAX T_MIN WINDOW WORKERS').split())
 # A value that names a bucket or a queue is private whatever the setting is called.
@@ -373,7 +376,7 @@ class Loop:
                 log(f'queue of {jid} cannot be read: {e!r}'[:200])
                 return False
             if not free and done == self.held[jid]:
-                self.not_before[jid] = self.clock() + max(self.poll, 60.0)
+                self.not_before[jid] = self.clock() + max(self.poll, RETRY_WAIT_SEC)
                 return False
         return True
 
@@ -877,7 +880,7 @@ class Loop:
         elif rc == EXIT_STRAY:
             log(f'{jid}: another copy of this run is already running on this machine, '
                 f'started outside the harness; not starting a second one, trying again later')
-            self.not_before[jid] = self.clock() + max(self.poll, 60.0)
+            self.not_before[jid] = self.clock() + max(self.poll, RETRY_WAIT_SEC)
         elif rc == 76:
             log(f'{jid}: other nodes hold the remaining cells')
             if self.stay_sec() and jid not in self.stay_until:
@@ -886,7 +889,7 @@ class Loop:
                 self.held[jid] = J.queue_state(J.queue_of(self.store.uri, job), **J.lease_args(job))[0]
             except Exception:
                 self.held[jid] = -1
-            self.not_before[jid] = self.clock() + max(self.poll, 60.0)
+            self.not_before[jid] = self.clock() + max(self.poll, RETRY_WAIT_SEC)
         elif rc == 0:
             self.held.pop(jid, None)
             self.stay_until.pop(jid, None)
@@ -900,7 +903,7 @@ class Loop:
             log(f'{jid} is done')
         except (J.S3Transient, J.BadJob) as e:   # tried again: the next run ends at once
             log(f'could not mark {jid} done: {e}')
-            self.not_before[jid] = self.clock() + max(self.poll, 60.0)
+            self.not_before[jid] = self.clock() + max(self.poll, RETRY_WAIT_SEC)
 
     # ---- housekeeping ----------------------------------------------------
     def head(self):
@@ -926,7 +929,7 @@ class Loop:
                 'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
                                  and self.env.get('PISOT_HOLD', '0') != '1'
                                  and not (self.job is None and (self.idle_up or self.idle_stay)),
-                'grace_min': _int_or(self.env.get('PISOT_IDLE_GRACE_MIN'), 5),
+                'grace_sec': _int_or(self.env.get('PISOT_IDLE_GRACE_SEC'), 45),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
                              if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}
@@ -984,7 +987,7 @@ class Loop:
             if self.stop is not None:       # it arrived during the update
                 return EXIT_STOPPED
             if job is not None and not job['shared'] and not self.store.claim(job['id'], self.node):
-                self.not_before[job['id']] = self.clock() + max(self.poll, 60.0)
+                self.not_before[job['id']] = self.clock() + max(self.poll, RETRY_WAIT_SEC)
                 job = None
             self.start(job)
         elif self.stop is None and not self.asked:

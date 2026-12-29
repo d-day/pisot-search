@@ -16,8 +16,8 @@
 #                   starts nothing, and the job loop tries again later (stray guard)
 #   anything else   crash -> exit non-zero so systemd restarts it; a crash loop
 #                   systemd would give up on powers off after the grace period
-# The grace period (PISOT_IDLE_GRACE_MIN, default 5) keeps an out-of-work node up
-# so data can be collected from it, test or not. wind_down.py sends one notice with the poweroff time
+# The grace period (PISOT_IDLE_GRACE_SEC, default 45) keeps an out-of-work node up for
+# a moment, test or not, so a restarted job lands on it. wind_down.py sends one notice with the poweroff time
 # and the cost of the wait; `touch $DATA/stay_up` keeps the node up. Notices:
 # docs/NOTIFICATIONS.md.
 set -u
@@ -53,8 +53,10 @@ notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
 # What this machine is doing now, for the cost ledger (cluster/cost.py watch reads it). Does
 # nothing unless the ledger is on (PISOT_COST_LEDGER).
 act() { [ -n "${PISOT_COST_LEDGER:-}" ] || return 0; printf '%s\n' "$1" > "$DATA/activity.tmp" 2>/dev/null && mv -f "$DATA/activity.tmp" "$DATA/activity"; return 0; }
-GRACE="${PISOT_IDLE_GRACE_MIN:-5}"
-case "$GRACE" in ''|*[!0-9]*) GRACE=5 ;; esac
+GRACE="${PISOT_IDLE_GRACE_SEC:-45}"     # seconds
+case "$GRACE" in ''|*[!0-9]*) GRACE=45 ;; esac
+# The old setting was in minutes. A node.env still carries it (the example file used to), so it is ignored on purpose.
+[ -z "${PISOT_IDLE_GRACE_MIN:-}" ] || log "PISOT_IDLE_GRACE_MIN=$PISOT_IDLE_GRACE_MIN is no longer read; the grace period is PISOT_IDLE_GRACE_SEC (default 45, now $GRACE)"
 STAY="$DATA/stay_up"
 # While the node waits out its grace period, wind_down.py keeps $GRACE_FILE up to date (cluster/grace_state.py),
 # so the status feed, the job report and the dashboard can show `grace` and its countdown. A file left by a
@@ -565,7 +567,7 @@ if [ -n "${PISOT_BUDGET_USD:-}" ] && [ -n "${PISOT_MACHINE_TYPE:-}" ]; then
   # A held node has no worker on purpose: keep the budget cap, drop the idle poweroff.
   # Otherwise the idle poweroff is only a backstop: it fires after the grace period
   # in case run.sh itself fails to power an idle node off.
-  IDLE=$((GRACE + 10)); [ "${PISOT_HOLD:-0}" = 1 ] && IDLE=0
+  IDLE=$((GRACE / 60 + 10)); [ "${PISOT_HOLD:-0}" = 1 ] && IDLE=0
   python3 -u "$SRC/cluster/gcp_budget_guard.py" --watch --machine-type "$PISOT_MACHINE_TYPE" --idle-kill-min "$IDLE" \
     --hourly-usd "${PISOT_HOURLY_USD:-0}" --budget-usd "$PISOT_BUDGET_USD" \
     --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --cost-state "$DATA/cost_state.json" --hit-file "$BUDGET_HIT" \
@@ -656,7 +658,7 @@ park_self() {  # park_self "why"
 # it is waited out here, in 5-second steps. A stay_up file starts the count again, a budget
 # cap ends it (GRC=3: the guard powers off itself), and a stop request ends it too.
 grace_fallback_wait() {
-  local n=0 total=$((GRACE * 12))
+  local n=0 total=$(( (GRACE + 4) / 5 ))      # steps of 5 s
   trap 'STOP_ASKED=1' TERM INT USR1
   while [ "$n" -lt "$total" ] && [ "$STOP_ASKED" = 0 ]; do
     if [ -f "$BUDGET_HIT" ]; then GRC=3; break; fi
@@ -677,7 +679,7 @@ grace_fallback_wait() {
 power_off_after_grace() {  # headline detail [priority] [tags]
   act "grace:$(printf %s "$1" | tr 'A-Z ' 'a-z-')"
   if [ "$GRACE" -gt 0 ]; then
-    python3 -u "$SRC/cluster/node/wind_down.py" --headline "$1" --detail "$2" --grace-min "$GRACE" \
+    python3 -u "$SRC/cluster/node/wind_down.py" --headline "$1" --detail "$2" --grace-sec "$GRACE" \
       --priority "${3:-default}" --tags "${4:-hourglass}" \
       --hourly-usd "${PISOT_HOURLY_USD:-0}" --budget-usd "${PISOT_BUDGET_USD:-0}" \
       --budget-est "$DATA/budget_est.json" --cost-state "$DATA/cost_state.json" \

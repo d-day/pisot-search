@@ -46,7 +46,7 @@ Why the node must be running, and why this is a real risk:
 
 * A copy of a root disk carries the same label as the disk the node boots from.
 * A node that stops and starts with the copy attached may boot from the old copy.
-* A job node powers itself off about 5 minutes after it runs out of work, so the copy can easily be attached when that happens.
+* A job node powers itself off about 45 seconds after it runs out of work (`PISOT_IDLE_GRACE_SEC`), so the copy can easily be attached when that happens.
 * So `attach` refuses a node that is not running, and you detach right after the job ends, before reading the report.
 
 **A restart guard covers our own start paths.**

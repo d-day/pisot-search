@@ -517,7 +517,7 @@ class TestWindDown(unittest.TestCase):
 
     def args(self, **kw):
         a = wind_down.parse(['--headline', 'job done', '--detail', 't=12..13 finished',
-                             '--grace-min', '30', '--hourly-usd', '0.40', '--budget-usd', '15',
+                             '--grace-sec', '1800', '--hourly-usd', '0.40', '--budget-usd', '15',
                              '--budget-est', self.est, '--cost-state', self.cost,
                              '--stay-file', self.stay, '--hit-file', self.hit])
         for k, v in kw.items():
@@ -547,6 +547,30 @@ class TestWindDown(unittest.TestCase):
             self.assertIn(want, body)
         self.assertEqual(body.splitlines()[0], 't=12..13 finished')
 
+    def test_the_default_grace_is_45_seconds_and_says_so_in_seconds(self):
+        with open(self.cost, 'w') as f:
+            json.dump({'cum_usd': 9.29}, f)
+        c = Clock()
+        self.assertEqual(self.run_wd(self.args(grace_sec=45), c), wind_down.EXIT_GRACE_OVER)
+        self.assertAlmostEqual(c.elapsed_min() * 60, 45, places=1)
+        self.assertEqual(len(self.sent), 1)
+        body = self.sent[0][1]
+        self.assertIn('45s until power-off', body)
+        self.assertRegex(body, r'\d\d:\d\d:\d\d UTC power-off time')     # to the second: it is under a minute away
+        self.assertIn('for the 45-second wait at $0.40/h', body)
+        self.assertEqual(wind_down.parse(['--stay-file', 'x']).grace_sec, 45)
+
+    def test_odd_lengths_are_written_out(self):
+        self.assertEqual([pisot_ntfy._span(n) for n in (0, 45, 60, 90, 1800)], ['0s', '45s', '1m', '1m 30s', '30m'])
+        self.assertEqual([pisot_ntfy._wait_name(n) for n in (45, 60, 90, 1800)], ['45-second', '1-minute', '1m 30s', '30-minute'])
+        self.assertIn('starts a 45-second countdown', pisot_ntfy.staying_up(None, '/x/stay_up', 45).body)
+
+    def test_a_cap_under_a_minute_away_is_kept_to_the_second(self):
+        est = {'ts': 1000, 'est_usd': 14.2425, 'cap_usd': 14.25, 'rate_usd_h': 0.72}   # 0.0075 USD left = 37.5 s
+        self.assertEqual(wind_down.plan(45, 0.4, est, 1000)[::2], (37, True))
+        est = {'ts': 1000, 'est_usd': 14.0, 'cap_usd': 14.25, 'rate_usd_h': 0.54}      # 27.7 min: whole minutes
+        self.assertEqual(wind_down.plan(1800, 0.4, est, 1000)[::2], (27 * 60, True))
+
     def test_budget_cap_shortens_the_grace(self):
         c = Clock()
         with open(self.est, 'w') as f:   # 0.25 USD left at 0.54/h -> 27.7 min
@@ -566,9 +590,9 @@ class TestWindDown(unittest.TestCase):
         with open(self.est, 'w') as f:
             json.dump({'ts': c.now() - 3600, 'est_usd': 14.2, 'cap_usd': 14.25,
                        'rate_usd_h': 0.54}, f)
-        self.assertEqual(wind_down.plan(30, 0.4, wind_down.read_json(self.est), c.now())[0], 30)
-        self.assertEqual(wind_down.plan(30, 0.4, None, c.now())[0], 30)
-        self.assertEqual(wind_down.plan(30, 0.4, {'ts': 'x'}, c.now())[0], 30)
+        self.assertEqual(wind_down.plan(1800, 0.4, wind_down.read_json(self.est), c.now())[0], 1800)
+        self.assertEqual(wind_down.plan(1800, 0.4, None, c.now())[0], 1800)
+        self.assertEqual(wind_down.plan(1800, 0.4, {'ts': 'x'}, c.now())[0], 1800)
 
     def test_no_budget_left_means_off_now(self):
         c = Clock()

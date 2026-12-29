@@ -4,8 +4,8 @@
 # Default: ask the worker for a patient drain (up to DRAIN_WAIT, 210s) so running
 #   subtasks finish and their progress is checkpointed; fall back to a normal stop.
 # --now: short drain only (30s), like a cloud preemption.
-# A node in its grace period (it ran out of work and waits PISOT_IDLE_GRACE_MIN minutes so its data
-#   can be collected) is not stopped, unless --skip-grace. A node that cannot be reached is stopped.
+# A node in its grace period (it ran out of work and waits PISOT_IDLE_GRACE_SEC seconds before it powers off)
+#   is not stopped, unless --skip-grace. A node that cannot be reached is stopped.
 # If the node cannot be reached over SSH, the cloud stop (ACPI shutdown) still lets
 # systemd stop the service gracefully. The node is then parked: the orchestrator's
 # watchdog leaves it off until start.sh.

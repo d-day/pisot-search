@@ -386,30 +386,46 @@ def budget_cap(spent, cap, budget):
         '', 'progress is saved', 'no 30-minute wait at the cap'), 'high', 'money_with_wings')
 
 
-def countdown(headline, mins, off_at, stay_file, detail='', cost=None, rate=None, spent=None,
+def _span(secs):
+    """A wait in the notices: `30m`, `45s`, `1m 30s`."""
+    secs = int(secs)
+    if secs >= 60 and secs % 60 == 0:
+        return f'{secs // 60}m'
+    return f'{secs}s' if secs < 60 else f'{secs // 60}m {secs % 60}s'
+
+
+def _wait_name(secs):
+    """The same wait in a sentence: `30-minute`, `45-second`, `1m 30s`."""
+    secs = int(secs)
+    if secs >= 60 and secs % 60 == 0:
+        return f'{secs // 60}-minute'
+    return f'{secs}-second' if secs < 60 else _span(secs)
+
+
+def countdown(headline, secs, off_at, stay_file, detail='', cost=None, rate=None, spent=None,
               budget=None, capped=False, priority='default', tags='hourglass'):
-    """Out of work: the node powers off after `mins` minutes unless kept up."""
-    mins = int(mins)
+    """Out of work: the node powers off after `secs` seconds unless kept up."""
+    secs = int(secs)
     cost_line = None
-    if cost is None and mins > 0:
-        cost_line = f'{mins}-minute wait: cost unknown'
-    wait = f'for the {mins}-minute wait' + (f' at ${float(rate):.2f}/h' if rate else '')
+    if cost is None and secs > 0:
+        cost_line = f'{_wait_name(secs)} wait: cost unknown'
+    wait = f'for the {_wait_name(secs)} wait' + (f' at ${float(rate):.2f}/h' if rate else '')
     return Notice(headline or 'powering off', body(
         detail or None,
-        [f'{mins}m until power-off', f'{off_at} power-off time'] if mins > 0 else 'powering off now',
+        [f'{_span(secs)} until power-off', f'{off_at} power-off time'] if secs > 0 else 'powering off now',
         'cut short by the budget cap' if capped else None,
-        '', usd([(cost if mins > 0 else None, wait), (spent, 'spent so far (est.)'),
+        '', usd([(cost if secs > 0 else None, wait), (spent, 'spent so far (est.)'),
                  (budget, 'total budget')]), cost_line,
         '', f'touch {stay_file} keeps it up', 'sudo poweroff powers off now'),
         priority, tags)
 
 
-def staying_up(headline, stay_file, grace_min, detail='', cap=None, priority='low',
+def staying_up(headline, stay_file, grace_sec, detail='', cap=None, priority='low',
                tags='pause_button'):
     return Notice('staying up', body(
         headline or None, detail or None, 'stay_up file found',
         usd([(cap, 'the budget guard still stops it here')]) or 'no budget guard: power off by hand',
-        '', f'rm {stay_file} starts a {grace_min}-minute countdown'), priority, tags)
+        '', f'rm {stay_file} starts a {_wait_name(grace_sec)} countdown'), priority, tags)
 
 
 def powered_off(reason, spent=None, budget=None, headline='powered off', priority='default',
@@ -602,9 +618,9 @@ EXAMPLES = [
     ('2. valid Pisot on recheck', pisot_found_recheck(
         ('B', 13, 1, 4), 17, [{'P_desc': [1, 2, -1, 0, 3, 1], 'beta': 2.618033988}])),
     ('2. valid Pisot in a test run', pisot_found_test(1, 'smoke-1')),
-    ('3. job done, powering off', countdown('job done', 30, '14:35 UTC', STAY, 't=12..13 finished',
+    ('3. job done, powering off', countdown('job done', 1800, '14:35 UTC', STAY, 't=12..13 finished',
                                             0.20, 0.40, 9.29, 15)),
-    ('3. whole fleet finished', countdown('FLEET DONE', 30, '14:35 UTC', STAY,
+    ('3. whole fleet finished', countdown('FLEET DONE', 1800, '14:35 UTC', STAY,
                                           '263 cells finished (t=12..13)', 0.20, 0.40, 9.29, 15,
                                           priority='high', tags='tada')),
     ('3. job done, power-off turned off', job_done('t=12..13 finished')),
@@ -612,9 +628,9 @@ EXAMPLES = [
     ('4. budget 50% / 80%', budget_warning(0.5, 9.81, 14.25, 15, 0.54)),
     ('4. budget cap', budget_cap(14.26, 14.25, 15)),
     ('4. worker crashed', worker_crashed(9, 2, '/var/lib/pisot/data/worker.log')),
-    ('4. crash loop', countdown('crash loop', 30, '14:35 UTC', STAY, '9 crashes in the last 15 min',
+    ('4. crash loop', countdown('crash loop', 1800, '14:35 UTC', STAY, '9 crashes in the last 15 min',
                                 0.20, 0.40, 9.29, 15, priority='high', tags='warning')),
-    ('4. self-test failed', countdown('self-test failed', 30, '14:35 UTC', STAY,
+    ('4. self-test failed', countdown('self-test failed', 1800, '14:35 UTC', STAY,
                                       'the search exited with status 1', 0.20, 0.40, 9.29, 15,
                                       priority='high', tags='warning')),
     ('4. self-test failed on a held node', self_test_failed('fast', 'the search exited with status 1')),
@@ -624,12 +640,12 @@ EXAMPLES = [
     ('4. spot interruption (AWS)', spot_interruption('aws', 'stop', '2026-12-22T14:35:00Z')),
     ('4. spot interruption (GCP)', spot_interruption('gcp')),
     ('4. disk nearly full', disk_nearly_full(5 * 2**30, 100 * 2**30, '/var/lib/pisot/data')),
-    ('5. idle, others still working', countdown('idle', 30, '14:35 UTC', STAY,
+    ('5. idle, others still working', countdown('idle', 1800, '14:35 UTC', STAY,
                                                 '3 cells still held by other nodes', 0.20, 0.40,
                                                 9.29, 15, tags='zzz')),
-    ('grace: cut short by the cap', countdown('job done', 12, '14:17 UTC', STAY, 't=12..13 finished',
+    ('grace: cut short by the cap', countdown('job done', 720, '14:17 UTC', STAY, 't=12..13 finished',
                                               0.08, 0.40, 13.95, 15, capped=True)),
-    ('grace: staying up', staying_up(None, STAY, 30, cap=14.25)),
+    ('grace: staying up', staying_up(None, STAY, 1800, cap=14.25)),
     ('powered off', powered_off('grace period over', 9.49, 15)),
     ('powered off (machine shut down)', powered_off('machine shut down', 9.49, 15)),
     ('code updated', code_updated('14c0979', 'a09135f', 'Merge pull request #85 from d-day/feat/dashboard-speed')),
