@@ -666,10 +666,12 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
 
 A pinned job runs on one fixed commit of the code, even when the node's own code is updated while the job is stopped, waiting or running on another node.\
 Without a pin, a job runs on whatever code its node has when it starts, so a job that stops and starts again can resume on newer code.\
-It is off unless a job carries `pin`.\
-`job.py start` cannot set it yet; the field is read by nodes first so they can be updated before it is used.
+It is off unless a job carries `pin`: `job.py start --pin COMMIT` sets it, and leaving `--pin` out, or `--pin none`, keeps today's behaviour.
 
 * **The field:** `pin` is a full 40-digit commit id, never a branch or a short id.
+  * **The flag:** `--pin` takes a commit, a short id or a branch, and the job stores the full id. A branch name means the copy on `origin`, not a local branch of the same name.
+  * **Refused at launch:** a commit this clone does not know, and one that no known `origin` branch contains, because a node could not fetch it. This reads the last fetch or push; it does not prove the branch is still on the server.
+  * **Fixed:** a job keeps its pin. Starting it again with the same commit (spelled any way) is fine, and a different one needs a new job id. A job made without a pin cannot gain one.
   * **Test jobs only:** a proof job with a `pin` is refused, because an old commit could bring back old caps or a withdrawn cut. Allowing it needs approval (`PROOF-PATH` in `AGENTS.md`).
   * **Not a watch:** a watch runs no code of its own, so it is refused a `pin` too.
 * **What a node does:** `cluster/node/job_code.sh` makes a git worktree (a second checkout of the same repository) of the commit in `$DATA/code/<commit>`.

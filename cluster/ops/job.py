@@ -46,6 +46,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'node'))
 sys.path.append(os.path.join(REPO, 'muse-resume', 'pipeline'))
 import jobs as J  # noqa: E402
+import pin_code  # noqa: E402  (--pin: the commit a job's own code comes from)
 import live_settings as LS  # noqa: E402  (settings changed from the bucket: docs/LIVE_SETTINGS.md)
 import pisot_ntfy  # noqa: E402
 import wake  # noqa: E402
@@ -61,7 +62,7 @@ FRESH_SEC = 900     # nodes report every 5 minutes
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
          'program', 'code', 'workdir', 'pip', 'bundle', 'items', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'items_gen', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
-         'workers', 'settings', 'table')
+         'workers', 'settings', 'table', 'pin')
 
 
 def tell(action, job_id, detail='', by=None):
@@ -423,8 +424,22 @@ def check_same_code(store, nodes, now):
         print('note: --same-code: no node has reported a commit in the last 15 minutes, so none was compared.')
 
 
+def wanted_pin(a):
+    """The full commit id for --pin, or '' for none (docs/JOBS.md, "Pinned code")."""
+    if a.pin is None or a.pin == pin_code.NONE:
+        return ''
+    return pin_code.pin_for(a.pin, REPO_ROOT)
+
+
+def pinned_note(job):
+    return f', pinned to code {job["pin"][:12]}' if job['pin'] else ''
+
+
 def start(store, a, now):
     want = wanted(a)
+    pin = wanted_pin(a)
+    if pin:
+        want['pin'] = pin
     if a.expedite:                  # a job that may heat the second table is also a one-off: start the fastest node
         a.prefer = wake.FASTEST
     bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
@@ -472,14 +487,14 @@ def start(store, a, now):
             job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))
         kind = 'PROOF' if job['proof'] else 'test'
         if dry:
-            print(f'{a.id}: dry run, nothing written; it would be added as a {kind} job')
+            print(f'{a.id}: dry run, nothing written; it would be added as a {kind} job' + pinned_note(job))
         else:
             if job['bundle']:
                 upload_bundle(store, job, a.bundle)
             if not store.add(job):
                 sys.exit(f'error: could not add {a.id}: S3 refused the write, or the id was just taken'
                          + (f'. The bundle stays at {J.program_bundle(store.uri, a.id, job["bundle"])}' if job['bundle'] else ''))
-            print(f'{a.id}: added as a {kind} job')
+            print(f'{a.id}: added as a {kind} job' + pinned_note(job))
     else:
         clash = [k for k in FIXED if k in want and want[k] != old[k]]
         if clash:
@@ -1038,6 +1053,10 @@ def parser():
     p.add_argument('--what', help='a new test: what is going on and why, in plain English')
     p.add_argument('--learn', help='a new test: what we will know afterwards')
     p.add_argument('--series', help='a new test: the larger set of tests it belongs to, or that it stands alone')
+    p.add_argument('--pin', metavar='COMMIT|none',
+                   help='a new test job: run it from its own checkout of this commit (a commit, short id or branch '
+                        'of origin; stored in full), so an update of the nodes cannot change its code. Test jobs only. '
+                        'none, or leaving it out: the node\'s own code (docs/JOBS.md, "Pinned code")')
     p.add_argument('--searcher', help='enum_q.c of this commit')
     p.add_argument('--verifier', help='pisot_solver.py of this commit')
     p.add_argument('--survivors', help='checker run: give the survivors in this file (path in the repository) '
