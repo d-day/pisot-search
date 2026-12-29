@@ -1,12 +1,15 @@
 name: tollbooth
 
-# Daily CI-time report (checks/tollbooth.py). It reads the last 30 finished `tests` runs and writes
+# CI-time report (checks/tollbooth.py). It reads the last 30 finished `tests` runs and writes
 # tollbooth.json to the orphan branch `tollbooth-data`; docs/tollbooth.html (the dashboard's 🚧 button) reads it.
-# It does nothing unless at least 10 pull requests merged since the last file (or a manual run asks for --force).
-# It is its own workflow, off the `tests` path: it adds no waiting to `tests`, and runs when no pull request is waiting.
+# It starts after every `tests` run on main, and writes only when at least 10 pull requests merged since the
+# last file (a manual run can ask for --force). The check takes seconds and runs after `tests` has finished,
+# so it adds no waiting to `tests` and takes no runner while a pull request is waiting.
 on:
-  schedule:
-    - cron: '47 4 * * *'      # after the nightly run (03:17 UTC)
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       force:
@@ -22,6 +25,8 @@ concurrency:
 
 jobs:
   report:
+    # A run replaced by a newer one was cancelled: nothing to report.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
