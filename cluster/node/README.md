@@ -144,13 +144,12 @@ Only three things end it early:
 * **Keep it up:** `touch /var/lib/pisot/data/stay_up`.\
   Removing the file starts a new countdown.
 * **Power off now:** `sudo poweroff`.
-* **Budget:** the cost guard keeps running, so the 95% cap still applies.
+* **Budget:** the cost guard keeps running, so the 95% cap still applies.\
+  A budget-cap stop powers off at once, with no grace period.
 * **Shown as `grace`:** while it waits, `wind_down.py` writes `$DATA/grace_until` (`cluster/grace_state.py`: the poweroff time in epoch seconds, or `stay` while `stay_up` pauses it).\
   The status feed and the job report carry it as `grace_until`, and the orchestrator turns it into the `RUNNING_GRACE` label.\
   `job.py status` prints `GRACE 0:32 left` and the dashboard Nodes list `grace 0:32`.\
-  `run.sh` removes the file at every start, and a deadline in the past is never read as a grace period.\
-  A budget-cap stop
-  powers off at once, with no grace period.
+  `run.sh` removes the file at every start, and a deadline in the past is never read as a grace period.
 
 See `docs/NOTIFICATIONS.md`.
 
@@ -233,7 +232,7 @@ It only reads the process list: it never signals or stops anything.
 * **A test run does not start a second worker.**\
   Before `run.sh` starts a test run's worker, it looks for another `worker.py`, `check_run.py`, `certcheck_run.py` or `recheck_run.py` with the same `--test-run` id.
 * **On a job node,** `run.sh` then exits **77** and starts nothing.\
-  The job loop does not count it as a crash, and offers the job again after a minute.
+  The job loop does not count it as a crash, and offers the job again after 20 s (`RETRY_WAIT_SEC`; it must stay under the 45 s grace period, or the node powers off first).
 * **On a node without jobs,** `run.sh` waits for the other copy to end, checking every 30 s.\
   It logs the wait every 5 minutes, and a stop request ends it (exit 75).
 * **An update waits.**\

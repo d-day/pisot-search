@@ -145,6 +145,28 @@ class GraceCommitment(unittest.TestCase):
                                 f'{os.path.basename(path)}: missing {pattern}')
 
 
+class RetriesFitInTheGrace(unittest.TestCase):
+    """The job loop's own waits before it offers a job again must end before the grace period does.
+
+    A node with an `on` job that is only waiting out a back-off still looks idle to run.sh, which starts
+    the countdown at once. A wait of 60 s used to fit in 5 minutes and does not fit in 45 s.
+    """
+
+    def test_every_retry_wait_is_shorter_than_the_grace(self):
+        with open(os.path.join(HERE, 'job_loop.py'), encoding='utf-8') as f:
+            text = f.read()
+        grace = int(re.search(r"PISOT_IDLE_GRACE_SEC'\), (\d+)\)", text).group(1))
+        retry = float(re.search(r'^RETRY_WAIT_SEC = ([\d.]+)', text, re.M).group(1))
+        crash = float(re.search(r'crash_wait=([\d.]+)', text).group(1))
+        self.assertLess(retry, grace * 0.75)
+        self.assertLess(crash, grace)
+
+    def test_no_wait_in_the_loop_is_a_bare_sixty(self):
+        with open(os.path.join(HERE, 'job_loop.py'), encoding='utf-8') as f:
+            text = f.read()
+        self.assertNotRegex(text, r'not_before\[[^\]]+\] = [^\n]*60\.0')
+
+
 class OldMinutesSetting(unittest.TestCase):
     """PISOT_IDLE_GRACE_MIN was the setting until the grace period became 45 seconds. Live node.env files still
     carry it (the example file used to), so it must be ignored: read, it would keep those nodes at 5 minutes."""

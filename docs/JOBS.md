@@ -718,7 +718,7 @@ This is the loop each machine follows while it is on.
 |---|---|
 | every cell is done | marks the job done |
 | other nodes hold the remaining cells | does other jobs; comes back when a cell is finished or freed |
-| a copy of the run was started by hand on this machine (exit 77) | starts nothing for it; not a crash; offers the job again after a minute |
+| a copy of the run was started by hand on this machine (exit 77) | starts nothing for it; not a crash; offers the job again after 20 s (`RETRY_WAIT_SEC`, kept under the 45 s grace period) |
 | cells were set aside after errors (exit 79) | leaves it alone, not done, not a crash; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | a program job's program exited 3 or 4 (not a pass) | leaves it alone at once, not done; `list` shows `GIVEN UP`; `start <id> --retry` runs it again |
 | it crashed 3 times in a row | leaves it alone; `list` shows `GIVEN UP`; `start <id> --retry` clears that |

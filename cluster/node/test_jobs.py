@@ -1898,10 +1898,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(x.crashes, {})
         self.assertNotIn('a', x.given_up)
         self.assertIsNone(x.best())                       # left alone for now ...
-        self.now[0] += 59
+        self.now[0] += job_loop.RETRY_WAIT_SEC - 1
         self.assertIsNone(x.best())
         self.now[0] += 2
-        self.assertEqual(x.best()['id'], 'a')             # ... and offered again after a minute
+        self.assertEqual(x.best()['id'], 'a')             # ... and offered again after RETRY_WAIT_SEC (under the 45 s grace)
 
     def test_no_interruption_for_a_job_another_node_owns(self):
         x = self.loop(job('a'), job('b', shared=False, priority=5))

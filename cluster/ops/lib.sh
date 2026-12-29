@@ -557,7 +557,8 @@ unpark_node() {
 
 # ---- the grace period: a node that ran out of work stays up for its data -------------
 # A node with nothing left to do waits PISOT_IDLE_GRACE_SEC seconds before it powers itself
-# off (cluster/node/README.md, "Running out of work"), so its data can be collected. While
+# off (cluster/node/README.md, "Running out of work"). It is short: copy results with the job
+# (`--copy-results`) rather than counting on this wait to read them by hand. While
 # wind_down.py runs, the node is in that wait. grace_guard refuses to power such a node off
 # unless --skip-grace was given. A node that cannot be reached is not refused: the guard
 # cannot tell, and a stop must still work on a node whose SSH is down.
@@ -571,7 +572,7 @@ grace_guard() {   # grace_guard "what you were about to do"
   [ "$DRY_RUN" = 1 ] && return 0
   local secs; secs="$(grace_seconds)"
   [ -n "$secs" ] || return 0
-  die "$CLUSTER: the node is in its grace period (waiting for $((secs / 60)) min $((secs % 60)) s); it ran out of work and stays up so its data can be collected, then powers itself off (a stay_up file pauses the wait). Collect its data first. To $1 anyway, add --skip-grace"
+  die "$CLUSTER: the node is in its grace period (waiting for $((secs / 60)) min $((secs % 60)) s); it ran out of work and powers itself off when the wait ends (a stay_up file pauses it). If you need its data, touch stay_up first. To $1 anyway, add --skip-grace"
 }
 
 # ---- waiting ---------------------------------------------------------------

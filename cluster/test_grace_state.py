@@ -113,6 +113,25 @@ class WindDownWritesIt(unittest.TestCase):
         self.assertTrue(all(s[0] is not None for s in seen[2:]), seen)
         self.assertFalse(os.path.exists(a.until_file))
 
+    def test_a_stay_file_made_during_the_last_sleep_still_holds_the_node(self):
+        a = self.args(grace_sec=45)
+        t, now, sleep = self.clock()
+        calls = []
+
+        def late_sleep(s):
+            calls.append(t[0])
+            sleep(s)
+            if t[0] >= 1045 and not os.path.exists(a.stay_file) and len(calls) < 40:
+                open(a.stay_file, 'w').close()          # made in the last moments of the wait
+            elif len(calls) > 12 and os.path.exists(a.stay_file):
+                os.remove(a.stay_file)
+        rc = wind_down.run(a, now=now, sleep=late_sleep, notify=lambda *x, **k: None, log=lambda *x: None)
+        self.assertEqual(rc, wind_down.EXIT_GRACE_OVER)
+        self.assertGreater(t[0], 1045 + 5, 'it powered off at the first deadline instead of pausing')
+
+    def test_it_looks_at_the_stay_file_every_few_seconds(self):
+        self.assertLessEqual(wind_down.POLL_SEC, 5)
+
     def test_the_budget_cap_ends_it_and_the_file_goes(self):
         a = self.args()
         t, now, sleep = self.clock()

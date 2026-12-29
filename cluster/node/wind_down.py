@@ -29,7 +29,7 @@ import pisot_ntfy  # noqa: E402
 EXIT_GRACE_OVER = 0
 EXIT_BUDGET_CAP = 3
 EST_MAX_AGE_SEC = 300   # the guard rewrites its estimate every minute
-POLL_SEC = 15
+POLL_SEC = 5            # short, so a stay_up file made late in a 45 s wait still counts
 
 
 def read_json(path):
@@ -143,6 +143,12 @@ def _wait(a, now, sleep, notify, log):
                 break
             sleep(min(POLL_SEC, max(0.0, deadline - now())))
         else:
+            # The last sleep ran into the deadline: look once more, so a stay_up file made
+            # during it is not missed.
+            if hit():
+                return EXIT_BUDGET_CAP
+            if staying():
+                continue
             return EXIT_GRACE_OVER
 
 
