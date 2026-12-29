@@ -127,13 +127,16 @@ class Page(unittest.TestCase):
         with open(PAGE, encoding='utf-8') as f:
             self.page = f.read()
 
-    def test_the_page_has_two_pickers_and_fetches_the_runs(self):
-        for token in ('id="cmp-a"', 'id="cmp-b"', 'fetch("sampler_runs.json"', 'RUN-COMPARE-BEGIN', 'RUN-COMPARE-END'):
+    def test_the_page_picks_a_and_b_from_the_sample_library(self):
+        # The A/B picker over docs/samples/ superseded the sampler_runs
+        # compare panel; the compare functions below are still the page's.
+        for token in ('id="samples"', 'fetchJson("samples/index.json")',
+                      'RUN-COMPARE-BEGIN', 'RUN-COMPARE-END'):
             self.assertIn(token, self.page)
 
-    def test_a_failed_load_of_the_runs_does_not_stop_the_page(self):
-        self.assertIn('The list of sampler runs failed to load', self.page)
-        self.assertIn('fetch("sampler_data.json"', self.page)
+    def test_a_failed_load_does_not_stop_the_page_silently(self):
+        self.assertIn('data failed to load', self.page)
+        self.assertIn('fetchJson("sampler_data.json")', self.page)
 
     def test_the_runs_are_fetched_not_embedded(self):
         self.assertNotIn('"sampler-2"', self.page)

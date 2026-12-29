@@ -148,7 +148,7 @@ class CutboardUiTest(unittest.TestCase):
         with open(os.path.join(REPO, "docs/sampler_data.json")) as f:
             data = json.load(f)
         # One source of truth: fetched JSON, no embedded copy to drift.
-        self.assertIn('fetch("sampler_data.json"', page)
+        self.assertIn('fetchJson("sampler_data.json")', page)
         self.assertIn("data failed to load", page)
         self.assertNotIn("const DATA = {", page)
         self.assertNotIn(json.dumps(data["validation"]["cell"]), page)
