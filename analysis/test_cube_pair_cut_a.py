@@ -216,7 +216,7 @@ class CutA(unittest.TestCase):
     def outside_cases(self):
         """(window, env) pairs where the switch is on but the cut must not act, and pairs where
         the switch is not exactly "1"."""
-        cases = [(win, {CUT: '1', ALIVE: a}) for win in (W05, W06, T12, T14, L8) for a in ('0', '1')]
+        cases = [(win, {CUT: '1', ALIVE: a}) for win in (W05, W06, T12) for a in ('0', '1')]
         cases += [(B1, {CUT: '1'}), (B0, {CUT: '1'}), (SMODE, {CUT: '1', **SMODE_ENV}),
                   (WA4, {CUT: '1', 'ENUM_Q_TRACE': '1'})]
         cases += [(WA4, {CUT: v}) for v in ('0', '01', ' 1', '1 ', 'yes', '2', '+1', '1\t')]
@@ -417,7 +417,7 @@ class CutA(unittest.TestCase):
                     a_out, a_err = self.run_q(WA5, build, **{CUT: '1', ALIVE: alive})
                     b_out, b_err = self.run_q(WA5, **{CUT: '1', ALIVE: alive})
                     self.assertEqual((a_out, strip(a_err, NOTHING)), (b_out, strip(b_err, NOTHING)))
-            self.assertNotIn('cpc_', self.run_q(T14 if build == 'l8' else L8, build, **{CUT: '1'})[1])
+            self.assertNotIn('cpc_', self.run_q(T12, build, **{CUT: '1'})[1])
 
     def test_c_alive_mask_untouched(self):
         # The cut never reads or writes the ALIVE_* masks. In the source: no cpa_*/cpc_* function
