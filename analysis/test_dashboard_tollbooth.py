@@ -20,6 +20,8 @@ PAGE = open(os.path.join(REPO, 'docs', 'tollbooth.html'), encoding='utf-8').read
 def test_cutboard_tab_links_to_the_sampler_page():
     # Moved here from test_sampler.py: a test that reads docs/dashboard.html must run in `make test-pages`.
     assert 'href="sampler.html"' in HTML, 'the dashboard header lost its Cutboard link'
+    # Scissor-only label: the word pushed the top bar onto a second row.
+    assert 'aria-label="Cutboard">✂️</a>' in HTML, 'the Cutboard tab lost its scissor label'
 
 
 def test_header_buttons():
