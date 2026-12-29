@@ -118,6 +118,46 @@ It runs three nested tiers, each a cut that would sit where `cp_cut` sits:
 - **Reading them:** `cp_probe_shadow<T>` is the nodes that tier would have saved. Where the cut prunes (`L` = 4–7), tier 0 repeats it, so `cp_probe_shadow0` is `0` and tiers 1 and 2 show only the extra saving.
 - **Any charges are sound:** every `λ, μ ≥ 0` and every kernel order gives a valid bound, so the wider tiers need no new mathematics; turning one into a cut still needs an exact replay and Drew's approval (`PROOF-PATH`).
 
+## The count-only probe for `A1B0` and `A0`
+
+This second probe measures what a cube-pair cut in the shared `A1B0` tree and in the `A0` tree would save, without cutting anything.
+Those two trees hold most of the `t = 13` search nodes ([`A1B0_PLAN.md`](A1B0_PLAN.md)).
+The bound is ASTRA's [`astra_a/kernel_a.md`](astra_a/kernel_a.md) §2, reviewed in [`astra_a/REVIEW.md`](astra_a/REVIEW.md).
+
+- **Switch:** `ENUM_Q_CUBE_PAIR_PROBE_A=1`, off by default. Only the exact value `1` turns it on. It is a research switch, so proof work refuses it.
+- **Scope:** `MODE_A1B0` and `MODE_A0`, trace −2, `t` = 13–17, every `L`, ordinary `Q` only (never in S-mode).
+- **Never prunes:** answers and every other counter are the same with it on or off, with `ENUM_Q_A1B0_ALIVE` off or on (`analysis/test_cube_pair_probe_a.py`).
+- **Cost:** on four small `t = 13` windows the search took 1–6% longer.
+
+A bit stands for one polynomial with one factor case: `f1` means `Q(1) = 0`, `f0` means `Q(1) ≠ 0`.
+A prefix is killed when every bit of its tree is clear.
+
+| Tree | Bits |
+|---|---|
+| `A1B0` | `a1f0`, `a1f1`, `b0f0`, `b0f1` |
+| `A0` | `a0f0`, `a0f1` |
+
+- **Test:** each bit has the four charge pairs of `kernel_a.md` §5 at kernel order `M = 2t`. A bit is cleared when one pair's score is below `−1e-5`, the rule `cp_cut` uses in `B1`.
+- **One tier:** only those pairs; there is no wider grid or second kernel order yet.
+- **Score:** `kernel_a.md`'s `B_j` as a direct sum of squares, the form its §7 rounding budget covers. It uses the Newton sums `vb_c_` of `G` and `W = cur_F0`.
+- **Inherited:** cleared bits stay clear below a prefix, so every node below a killed prefix is one the cut would save.
+- **Alive mask:** the probe starts with all bits set even when `ENUM_Q_A1B0_ALIVE=1`, and never reads or changes that mask.
+- **Counters:** `cpa_*`, explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "Research counters".
+
+These checks tie the counts to the mathematics:
+
+- **Cut equivalence:** a test-only build (`-DCPA_TEST_CUT=1`) prunes where the probe kills. Its node counts are the probe run's minus `cpa_shadow`, depth by depth.
+- **Fixtures:** along the four archived paths in `astra_a/check_a.py`, the probe's masks equal `EXPECTED` at every depth.
+- **Exact replay:** `ENUM_Q_CUBE_PAIR_PROBE_A_TRACE=<file>` writes one line per tested prefix. `replay_a.py` re-decides every line in exact rational arithmetic with `check_a.py`, and fails on any kill it cannot confirm.
+
+```bash
+ENUM_Q_MODE=A1B0 ENUM_Q_TRACE=2 ENUM_Q_CUBE_PAIR_PROBE_A=1 ENUM_Q_CUBE_PAIR_PROBE_A_TRACE=/tmp/cpa.txt \
+  ./enum_q 13 5 43 2 102 102 908 908 4640 4640 15073 15073 32590 32590 47790 47790 47625 47625
+python3 analysis/cube-pair/replay_a.py /tmp/cpa.txt
+```
+
+- **Not a cut:** a cut needs the steps under "Before any cut" in `astra_a/REVIEW.md`, an independent review and Drew's approval (`PROOF-PATH`).
+
 ## Measuring it in a test run
 
 Two test runs on the same cells, one with the cut and one without, give whole-task timings

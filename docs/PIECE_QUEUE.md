@@ -128,7 +128,7 @@ Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the
 `enum_q` counts how often its optional cuts (rules that skip parts of the search) fire, and these counts show whether a switch under test did anything.
 They are measurement only: they are in no piece id, identity or digest, and no result depends on them.
 
-They are kept only while a research switch is set to a non-default value: `ENUM_Q_CUBE_PAIR`, `ENUM_Q_CUBE_PAIR_PROBE` or `ENUM_Q_TP_FAST`.\
+They are kept only while a research switch is set to a non-default value: `ENUM_Q_CUBE_PAIR`, `ENUM_Q_CUBE_PAIR_PROBE`, `ENUM_Q_CUBE_PAIR_PROBE_A` or `ENUM_Q_TP_FAST`.\
 Other runs' records and rows do not change.
 
 Each finished piece carries its counts in its record, and the cell's row in `results.jsonl` carries the sums as `research_counters`.
@@ -145,6 +145,11 @@ Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
 - `cp_probe_mode`, `cp_probe_m2`: set by `ENUM_Q_CUBE_PAIR_PROBE=1`; the bank's `M` used by tier 2 (both the largest over the pieces).
 - `cp_probe_hits<T>`, `cp_probe_hits<T>_<n>`: prefixes tier `T` (`0`, `1` or `2`) of the probe would cut, in all and at depth `n`.
 - `cp_probe_shadow<T>`, `cp_probe_shadow<T>_<n>`: nodes searched below a prefix tier `T` would have cut, so the nodes that tier would save.
+- `cpa_mode`: set by `ENUM_Q_CUBE_PAIR_PROBE_A=1`, the probe for the `A1B0` and `A0` trees (the largest over the pieces).
+- `cpa_hits_<bit>`, `cpa_hits_<bit>_<n>`: prefixes where that bit is first cleared, in all and at depth `n`. The bits are `a1f0`, `a1f1`, `b0f0`, `b0f1` in `A1B0` and `a0f0`, `a0f1` in `A0`.
+- `cpa_kill`, `cpa_kill_<n>`: prefixes where every bit of the tree is first clear, so the prefixes that cut would skip.
+- `cpa_shadow`, `cpa_shadow_<n>`: nodes searched below such a prefix (the prefix's own node included), so the nodes that cut would save.
+- `cpa_dead_a1`, `cpa_dead_b0`, and `_<n>`: `A1B0` prefixes where both bits of one polynomial are first clear while the other polynomial keeps a bit.
 - `ep_fast_accept`, `ep_fast_fallback`: endpoint projections set up by the short method, and those that needed the full one.
 - `tail_nodes`, `tail_prunes`, `ep_prunes`, `lat_prunes`, `lat_quad`: work and hits of the tail, endpoint and lattice cuts.
 - `leaf_cert_calls`, `leaf_cert_none`, `leaf_cert_overturned`: certified bounds asked for at the last level, those that gave no bound, and rejections the certified bound took back.
@@ -152,7 +157,8 @@ Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
 
 Three things to know when reading them:
 
-- **A missing name is not a zero.** `enum_q` leaves out `cube_pair_*` where the cut never applies (it needs a `B1` cell with `t` from `13` to `17` and `L` from `4` to `7`), `cp_probe_*` where the probe never applies (`B1`, `t` from `13` to `17`, `L` at least `4`), and `ep_fast_*` when both are `0`.
+- **A missing name is not a zero.** `enum_q` leaves out `cube_pair_*` where the cut never applies (it needs a `B1` cell with `t` from `13` to `17` and `L` from `4` to `7`), `cp_probe_*` where the probe never applies (`B1`, `t` from `13` to `17`, `L` at least `4`), `cpa_*` where its probe never applies (`A1B0` or `A0`, `t` from `13` to `17`, no S-mode), and `ep_fast_*` when both are `0`.
+  An `A0` cell prints no `a1`, `b0` or `cpa_dead_*` names, and per-depth names appear only where nonzero.
 - **No counter shows `ENUM_Q_TP_FAST` at work.** Despite the name, `ep_fast_*` belongs to the endpoint cut and counts the same with that switch off; compare `tail_prunes`, `nodes_total` and time with a run without it.
 - **Some work is not counted.** A piece that timed out leaves no counts, and a `B0` cell filtered from the `A1` qcache has none because nothing was searched.
 

@@ -40,6 +40,8 @@
 // Stderr: nodes by level, solutions, elapsed, prune counters.
 // With ENUM_Q_CUBE_PAIR_PROBE=1 (off by default; B1, trace -2, t = 13..17, L >= 4) also cp_probe_* counters:
 //   what wider cube-pair tests would cut, counted only (see cpp_prepare).
+// With ENUM_Q_CUBE_PAIR_PROBE_A=1 (off by default; A1B0 and A0, trace -2, t = 13..17) also cpa_* counters:
+//   what a cube-pair cut in those trees would skip, counted only (see cpa_prepare).
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
 // Sampler (off by default; docs/SAMPLER.md): ENUM_Q_SAMPLE_PATHS=N ENUM_Q_SAMPLE_SEED=S
 //   ENUM_Q_SHADOW=cube-pair,endpoint-dual. Needs a fixed E1 slice (e1lo==e1hi).
@@ -419,6 +421,131 @@ static inline void cpp_node(int k){
 static inline void cpp_carry(int n){
   if(n>=t) return;
   for(int T=0;T<3;T++) cpp_mask[T][n]=cpp_mask[T][n-1];
+}
+// ENUM_Q_CUBE_PAIR_PROBE_A=1 (research switch, off by default; only the exact value "1"): count
+// what a cube-pair cut in the A1B0 and A0 trees would skip. It never prunes: the search, its
+// output and every other counter stay the same. Scope: MODE_A1B0 and MODE_A0, ordinary Q (no
+// S-mode), trace -2, t = 13..17. Bound: analysis/cube-pair/astra_a/kernel_a.md section 2 (the
+// "keep +1" test, no charge at +1), its six bits and the four section-5 charge pairs per bit at
+// bank member 0 (M = 2t), as a direct sum of squares:
+//   B_j = p T^2 - v (N+S) - I + U log L + J log(L W (1+1e-6) / J) + E - sum_{k<=j} w_k y_k^2,
+//   y_k = (-1)^k c_k + eps (-1)^k + a/2 + (mu/2 - f) cos(k pi/3),  w_k = -kappa_k,
+// with c_k the Newton sums of G = z^t Q(2+z+1/z) (vb_c_) and W = cur_F0. A bit is cleared when
+// one of its pairs scores below -1e-5 (cp_cut's rule); bits pass down the tree; a prefix is
+// "killed" when every bit of its tree is clear (A1B0: a1f0 a1f1 b0f0 b0f1; A0: a0f0 a0f1). The
+// probe starts with all bits set even when ENUM_Q_A1B0_ALIVE=1 and never reads or changes
+// that mask. Stderr (only when the switch applied): cpa_mode, cpa_hits_<bit> (prefixes where the
+// bit is first cleared), cpa_kill (prefixes first killed), cpa_shadow (nodes entered below a
+// killed prefix: the nodes a cut placed where cpa_step is would not visit), cpa_dead_a1 and
+// cpa_dead_b0 (A1B0: prefixes where both bits of one polynomial are first clear while the other
+// keeps a bit), each also by depth (_<n>, nonzero only). Test builds only: -DCPA_TEST_CUT=1 makes
+// the kill a real prune, -DCPA_KILL_BELOW=1e300 clears every bit at depth 1 (to check the node
+// counting). ENUM_Q_CUBE_PAIR_PROBE_A_TRACE=<file> (read only while the switch applies) writes
+// one line per cpa_step call on a live prefix, for analysis/cube-pair/replay_a.py.
+#ifndef CPA_TEST_CUT
+#define CPA_TEST_CUT 0
+#endif
+#ifndef CPA_KILL_BELOW
+#define CPA_KILL_BELOW (-1e-5)
+#endif
+#define CPA_NB 6
+#define CPA_NP 4
+static const char *const cpa_name[CPA_NB]={"a1f0","a1f1","b0f0","b0f1","a0f0","a0f1"};
+static const int cpa_pick[CPA_NB][CPA_NP][2]={      // (lambda, mu): kernel_a.md section 5
+  {{6,0},{10,28},{20,0},{16,16}}, {{12,20},{16,10},{6,24},{24,4}},     // A1 f0, f1
+  {{4,2},{10,28},{20,0},{16,16}}, {{4,4},{12,20},{16,10},{6,24}},      // B0 f0, f1
+  {{4,2},{10,28},{20,0},{16,16}}, {{4,4},{12,20},{16,10},{6,24}}};     // A0 f0, f1
+static int cpa_on, cpa_used, cpa_all, cpa_mask[64];
+static long long cpa_hits[CPA_NB][64], cpa_kill[64], cpa_shadow[64], cpa_dead[2][64];
+static double cpa_acc[64][CPA_NB][CPA_NP], cpa_off[CPA_NB][CPA_NP][64];
+static FILE *cpa_trace_f;
+
+// Per E_1 slice, after the level-1 prune (W = F = cur_F0). The caller keeps S-mode out.
+static void cpa_prepare(double F){
+  static int env=-1;
+  cpa_on=0;
+  if(env<0){
+    const char *opt=getenv("ENUM_Q_CUBE_PAIR_PROBE_A");
+    env=(opt && strcmp(opt,"1")==0);
+    if(env){
+      const char *tr=getenv("ENUM_Q_CUBE_PAIR_PROBE_A_TRACE");
+      if(tr && *tr && !(cpa_trace_f=fopen(tr,"w"))){ perror("ENUM_Q_CUBE_PAIR_PROBE_A_TRACE"); exit(2); }
+    }
+  }
+  if(!env || !(F>0) || !isfinite(F) || t<13 || t>17 || trace_k!=2 ||
+     (mode!=MODE_A1B0 && mode!=MODE_A0) || ck_nb<1 || ck_M_[0]!=2*t) return;
+  cpa_all = (mode==MODE_A1B0) ? 0x0F : 0x30;
+  const double M=2.0*t, p=ck_kap0_[0], v=ck_v0_[0], lL=log((double)L);
+  for(int b=0;b<CPA_NB;b++){
+    if(!(cpa_all & (1<<b))) continue;
+    int c=b>>1, f=b&1, eps=(c!=1), delta=(c==0);   // c: 0 = A1 (1,1), 1 = B0 (0,0), 2 = A0 (1,0)
+    double N=M+eps-2*f, D=M+eps+delta+2;
+    for(int i=0;i<CPA_NP;i++){
+      double l=cpa_pick[b][i][0], u=cpa_pick[b][i][1];
+      double a=delta+l, bb=2*f+u;
+      double T=N+(a+bb)/2, S=a*a/4+bb*bb/8, I=bb*bb*log(3.)/16;
+      double J=N+delta*l+f*u, U=D+N+l+u-J;
+      double Em = delta ? (l>0 ? l*log(l) : 0.0) : -l*log(2.);                    // 0 log 0 = 0
+      double E3 = f ? (u>0 ? u*log(u*sqrt(3.)/2) : 0.0) : (eps ? -(u/2)*log(3.) : 0.0);
+      cpa_acc[0][b][i]=p*T*T-v*(N+S)-I+U*lL+J*log(L*F*(1+1e-6)/J)+Em+E3;
+      for(int k=1;k<t;k++)
+        cpa_off[b][i][k]=((k&1) ? -eps : eps)+a/2+(u/2-f)*cp_cos[k%6];
+    }
+  }
+  cpa_mask[0]=cpa_all;
+  cpa_on=1; cpa_used=1;
+}
+static void __attribute__((noinline,cold)) cpa_trace(int n, int in, int out){
+  fprintf(cpa_trace_f,"CPA %d %d %d %d %d %d %a E",t,L,mode,n,in,out,cur_F0);
+  for(int i=0;i<=n;i++) fprintf(cpa_trace_f," %lld",E_[i]);
+  fprintf(cpa_trace_f," A");
+  for(int i=0;i<=n;i++){
+    char d[48]; int j=47, neg=AZ_[i]<0;
+    unsigned __int128 a=neg?-(unsigned __int128)AZ_[i]:(unsigned __int128)AZ_[i];
+    d[j]=0; do{ d[--j]=(char)('0'+(int)(a%10)); a/=10; }while(a);
+    if(neg) d[--j]='-';
+    fprintf(cpa_trace_f," %s",d+j);
+  }
+  fprintf(cpa_trace_f," V");
+  for(int b=0;b<CPA_NB;b++) for(int i=0;i<CPA_NP;i++){
+    if(in & (1<<b)) fprintf(cpa_trace_f," %a",cpa_acc[n][b][i]); else fprintf(cpa_trace_f," -");
+  }
+  fprintf(cpa_trace_f,"\n");
+}
+// Depth n (1 <= n < t) has exact moments c_1..c_n: update the scores of the live bits, clear a
+// bit when one of its pairs is below -1e-5, count. Returns 1 when the prefix is killed (all of
+// its tree's bits clear); only a -DCPA_TEST_CUT=1 build acts on that.
+static int cpa_step(int n){
+  if(n>=t) return 0;
+  int in=cpa_mask[n-1], out=in;
+  double x=(n&1)?-(double)vb_c_[n]:(double)vb_c_[n], w=-ck_kap_T_[n][0];
+  for(int b=0;b<CPA_NB;b++) if(in & (1<<b)){
+    int dead=0;
+    for(int i=0;i<CPA_NP;i++){
+      double y=x+cpa_off[b][i][n], s=cpa_acc[n-1][b][i]-w*y*y;
+      cpa_acc[n][b][i]=s;
+      if(isfinite(s) && s < CPA_KILL_BELOW) dead=1;
+    }
+    if(dead){ out&=~(1<<b); if(!resuming) cpa_hits[b][n]++; }
+  }
+  cpa_mask[n]=out;
+  if(!resuming && in){
+    if(!out) cpa_kill[n]++;
+    else if(mode==MODE_A1B0){
+      if((in & 0x3) && !(out & 0x3)) cpa_dead[0][n]++;      // A1 now clear, B0 keeps a bit
+      if((in & 0xC) && !(out & 0xC)) cpa_dead[1][n]++;      // B0 now clear, A1 keeps a bit
+    }
+  }
+  if(cpa_trace_f && in) cpa_trace(n,in,out);
+  return !out;
+}
+// A node at depth k was entered: count it when its prefix was killed.
+static inline void cpa_node(int k){
+  if(cpa_mask[(k<t)?k:t-1]==0) cpa_shadow[k]++;
+}
+// Depth n had no exact moments, so no test: the mask passes down unchanged.
+static inline void cpa_carry(int n){
+  if(n<t) cpa_mask[n]=cpa_mask[n-1];
 }
 static inline int ed_cut(int n){
   if(!ed_ready || n>=t) return 0;
@@ -1965,7 +2092,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
   // While still `resuming`, this node is on the cursor path: the interrupted run
   // already entered (and counted) it, so do not count it twice.
   if(!resuming){
-    nodes[k]++; if(own_lvl[k]) nodes_own[k]++; if(cpp_on) cpp_node(k);
+    nodes[k]++; if(own_lvl[k]) nodes_own[k]++; if(cpp_on) cpp_node(k); if(cpa_on) cpa_node(k);
     if(a1b0_alive_on){
       if(alive_mask == ALIVE_BOTH) a1b0_nodes_both++;
       else if(alive_mask == ALIVE_A1) a1b0_nodes_a1++;
@@ -2396,6 +2523,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(cm & ALIVE_A1){ cur_logQ0 = log(Q0_max); have_logQ0 = 1; cur_logQ4 = log(Q4_max); have_logQ4 = 1; }
           double ck0, ck1, lbA_ck, lbB_ck;
           if(vb_ck_a1b0_alive(n, Q0_max, Q4_max, &cm, &ck0, &ck1, &lbA_ck, &lbB_ck)){ vb_prunes++; continue; }
+          if(cpa_on && cpa_step(n) && CPA_TEST_CUT) continue;
           if(tp_ready_[n]){
             int dead = 1;
             for(int v=0; v<tp_nv; v++){
@@ -2430,6 +2558,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
           if(cpp_on) cpp_step(n);
+          if(cpa_on && cpa_step(n) && CPA_TEST_CUT) continue;
           if(cp_mode){
             double sh_t0 = (samp_on && samp_pass==0 && (samp_shadow_mask>>SH_CUBE & 1)) ? mono_now() : 0.0;
             int cp_dead = cp_cut(n);
@@ -2480,7 +2609,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           }
           if(n <= t - 3) hz_extend(n); else hz_ok_[n] = 0;
         }
-      } else { vb_ok_[n] = 0; tz_ok_[n] = 0; hz_ok_[n] = 0; if(cpp_on) cpp_carry(n); }
+      } else { vb_ok_[n] = 0; tz_ok_[n] = 0; hz_ok_[n] = 0; if(cpp_on) cpp_carry(n); if(cpa_on) cpa_carry(n); }
 
       // 4s. S-mode exact leaf test: factored AM-GM with exact disc(f_rem), f0, f4 and R_g
       if(smode && n == t){
@@ -2603,7 +2732,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           } else if(samp_on){
             samp_leaf = 1;
           } else {
-            nodes[t]++; nodes_own[t]++; if(cpp_on) cpp_node(t);
+            nodes[t]++; nodes_own[t]++; if(cpp_on) cpp_node(t); if(cpa_on) cpa_node(t);
             if(a1b0_alive_on){
               if(node_mask == ALIVE_BOTH && cm != ALIVE_BOTH && !resuming){
                 if(cm == ALIVE_B0) a1b0_drop_a1++;
@@ -3246,6 +3375,8 @@ int main(int argc,char**argv){
         }
         if(dead){ vb_prunes++; continue; }
         force_q1_zero = 0;
+        if(smode) cpa_on=0; else cpa_prepare(cur_F0);
+        if(cpa_on && cpa_step(1) && CPA_TEST_CUT) continue;
         if(ed_mode){
           ed_prepare(cur_F0);
           if(smode){ cp_mode=0; cpp_on=0; } else { cp_prepare(cur_F0); cpp_prepare(cur_F0); }
@@ -3259,7 +3390,7 @@ int main(int argc,char**argv){
           if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
         }
         if(t >= 4) hz_extend(1);
-      } else { vb_ok_[1] = 0; tz_ok_[1] = 0; cpp_on = 0; }
+      } else { vb_ok_[1] = 0; tz_ok_[1] = 0; cpp_on = 0; cpa_on = 0; }
     }
     double g[2]={(double)t,-S}; double roots[1]={S/t};
     if(roots[0]>=4.0) continue;
@@ -3321,6 +3452,24 @@ int main(int argc,char**argv){
     for(int T=0;T<3;T++) for(int n=1;n<=t;n++){
       if(cpp_hits[T][n]) fprintf(stderr," cp_probe_hits%d_%d=%lld",T,n,cpp_hits[T][n]);
       if(cpp_shadow[T][n]) fprintf(stderr," cp_probe_shadow%d_%d=%lld",T,n,cpp_shadow[T][n]);
+    }
+  }
+  if(cpa_used){
+    long long h[CPA_NB]={0}, kl=0, sh=0, d0=0, d1=0;
+    for(int n=1;n<=t;n++){
+      for(int b=0;b<CPA_NB;b++) h[b]+=cpa_hits[b][n];
+      kl+=cpa_kill[n]; sh+=cpa_shadow[n]; d0+=cpa_dead[0][n]; d1+=cpa_dead[1][n];
+    }
+    fprintf(stderr," cpa_mode=1");
+    for(int b=0;b<CPA_NB;b++) if(cpa_all & (1<<b)) fprintf(stderr," cpa_hits_%s=%lld",cpa_name[b],h[b]);
+    fprintf(stderr," cpa_kill=%lld cpa_shadow=%lld",kl,sh);
+    if(mode==MODE_A1B0) fprintf(stderr," cpa_dead_a1=%lld cpa_dead_b0=%lld",d0,d1);
+    for(int n=1;n<=t;n++){
+      for(int b=0;b<CPA_NB;b++) if(cpa_hits[b][n]) fprintf(stderr," cpa_hits_%s_%d=%lld",cpa_name[b],n,cpa_hits[b][n]);
+      if(cpa_kill[n]) fprintf(stderr," cpa_kill_%d=%lld",n,cpa_kill[n]);
+      if(cpa_shadow[n]) fprintf(stderr," cpa_shadow_%d=%lld",n,cpa_shadow[n]);
+      if(cpa_dead[0][n]) fprintf(stderr," cpa_dead_a1_%d=%lld",n,cpa_dead[0][n]);
+      if(cpa_dead[1][n]) fprintf(stderr," cpa_dead_b0_%d=%lld",n,cpa_dead[1][n]);
     }
   }
   if(a1b0_alive_on) fprintf(stderr," a1b0_alive_mode=1 a1b0_drop_a1=%lld a1b0_drop_b0=%lld a1b0_nodes_both=%lld a1b0_nodes_a1=%lld a1b0_nodes_b0=%lld a1b0_par_b0_cuts=%lld",a1b0_drop_a1,a1b0_drop_b0,a1b0_nodes_both,a1b0_nodes_a1,a1b0_nodes_b0,a1b0_par_b0_cuts);
