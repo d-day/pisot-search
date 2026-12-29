@@ -120,6 +120,15 @@ class Inventory(unittest.TestCase):
                           empty_pairs=12 if entry['id']=='t15-A0-L2-m2' else 0)
             rows.append(dict(id=entry['id'],result=result))
         self.assertEqual(reconcile(rows,'selected.jsonl')['files'],214)
+        counts = reconcile(rows,'selected.jsonl')
+        self.assertEqual((counts['root_claims'],counts['level2_claims']),(13,34))
+        # Preserve the grand totals but move one claim or the empty pairs.
+        for field,i,j in [('claims',0,1),('empty_pairs',4,5)]:
+            changed = json.loads(json.dumps(rows))
+            changed[i]['result'][field] -= 1
+            changed[j]['result'][field] += 1
+            with self.assertRaisesRegex(ValueError,'wrong claim or empty-pair counts'):
+                reconcile(changed,'selected.jsonl')
         with self.assertRaisesRegex(ValueError,'missing winners'):
             reconcile(rows[1:],'selected.jsonl')
         with self.assertRaisesRegex(ValueError,'duplicate'):

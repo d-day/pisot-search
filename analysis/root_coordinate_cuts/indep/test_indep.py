@@ -113,6 +113,29 @@ class Independent(unittest.TestCase):
         self.assertTrue(all(Layout(p).ready for p in parts))
         self.assertEqual(sum(Layout(p).possible() is None for p in parts),2)
 
+    def test_deleted_c5_split(self):
+        key = (14,'A0',8,0)
+        proof = Proof(key)
+        target = 'root_t14_A0_L8_m0_c11_60_66.jsonl'
+        removed = []
+        with tarfile.open(SAMPLE) as archive:
+            for entry in archive:
+                if not entry.name.startswith('root_t14_A0_L8_m0_c11_'):
+                    continue
+                for i,line in enumerate(archive.extractfile(entry),1):
+                    r = record(line)
+                    source = f'{entry.name}:{i}'
+                    if entry.name==target and i==133:
+                        removed.append((r,source))
+                    else:
+                        proof.add(r,source)
+        (cut,source), = removed
+        self.assertEqual((cut['type'],cut['by']),('split',['cut','c5.1']))
+        self.assertEqual((proof.checked,proof.failed),(197,0))
+        self.assertEqual(proof.open_values((1,1),None,(57,223)),list(range(60,67)))
+        proof.add(cut,source)
+        self.assertEqual(proof.open_values((1,1),None,(57,223)),[])
+
     def test_report(self):
         self.assertEqual(root_claims()[14,'A0',8,0],[(57,223)])
         p = Proof((15,'A0',2,2))

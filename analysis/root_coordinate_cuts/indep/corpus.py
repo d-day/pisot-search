@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 
-from coverage_check import record
+from coverage_check import record, root_claims
 from numbers_exact import require
 from patterns import cell
 
@@ -64,6 +64,9 @@ def reconcile(lines,manifest="full.jsonl"):
     wanted = {r['id']:r['payload'] for r in map(record,(HERE/manifest).read_bytes().splitlines())}
     totals = Counter()
     pilot_run = None
+    if manifest=='selected.jsonl':
+        roots = root_claims()
+        second = {'t14-A0-L4-m0':12,'t14-A1-L6-m0':8,'t14-B0-L5-m0':14}
     for row in lines:
         require(row['id'] in wanted,'duplicate or unexpected winner')
         p = wanted.pop(row['id'])
@@ -76,6 +79,15 @@ def reconcile(lines,manifest="full.jsonl"):
         require(r['files']==len(sizes) and r['bytes']==sum(sizes) and
                 tuple(r['key'])==cell(p),'wrong group or file inventory')
         require((r['claims']>0)==(p['mode']=='claims'),'wrong coverage mode')
+        if manifest=='selected.jsonl':
+            # check_group verifies the exact root ranges before completing.
+            n = len(roots[cell(p)])
+            level2 = r['claims']-n
+            require(n>0 and level2==second.get(row['id'],0) and
+                    r['empty_pairs']==(12 if row['id']=='t15-A0-L2-m2' else 0),
+                    'wrong claim or empty-pair counts for '+row['id'])
+            totals['root_claims'] += n
+            totals['level2_claims'] += level2
         if manifest=='test2.jsonl':
             # The runner stores the worker as "<node>/<slot>" on the outer record.
             node,_,slot = row.get('owner','').partition('/')
@@ -100,6 +112,7 @@ def reconcile(lines,manifest="full.jsonl"):
     else:
         require(manifest=='selected.jsonl' and totals['files']==214 and
                 totals['bytes']==663239121 and totals['claims']==47 and
+                totals['root_claims']==13 and totals['level2_claims']==34 and
                 totals['empty_pairs']==12,'wrong pilot inventory')
     return dict(totals)
 
