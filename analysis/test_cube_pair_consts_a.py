@@ -26,6 +26,9 @@ rational enclosures built from analysis/cube-pair/astra_a/check_a.py (imported, 
 The largest differences per t are printed (python3 -m unittest -v shows them). Mutation
 controls, kept here so that they keep running: a 1e-9 change to one weight or to kappa_0
 (-DCK_DUMP_A_BUMP=k), the wrong t, the wrong M and two swapped weights must each fail.
+Bracketing controls show the resolution: on the parsed dump, moving any one weight by 2e-11
+(either sign) must fail and by 5e-12 must pass; moving any one cpa_acc[0] by 2e-7 must fail
+and by 5e-8 must pass.
 """
 import os
 import re
@@ -34,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from functools import cache
 from fractions import Fraction as Q
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -64,6 +68,7 @@ def tight_series(M, j):
     return lo + Q(j * j, 2 * M * M * (R + 1) ** 2), lo + Q(R, UNIT) + Q(j * j, 2 * (M * M * R * R - j * j))
 
 
+@cache
 def tight_weights(M, k):
     """check_a.weights(M, k) with tight_series in place of check_a.series."""
     base = Q(1, k) - Q(2, M)
@@ -94,6 +99,12 @@ def parse(stdout):
         elif f[0] == 'OFF':
             d['off'][int(f[1]), int(f[2]), int(f[3])] = float.fromhex(f[4])
     return d
+
+
+@cache
+def depth0(t, A1, L, case, f, lam, mu):
+    """check_a.scores' first yield, cached for the bracketing controls."""
+    return next(check_a.scores(t, [L, A1], case, f, lam, mu))
 
 
 def dist(c, iv):
@@ -156,7 +167,7 @@ def compare(d, t=None, M=None, swap=None):
             if err > TOL_C:
                 fails.append(('kernel', b, i, float(err)))
             if M == 2 * t:                        # check_a.scores is written for M = 2t only
-                lo1, hi1, J = next(check_a.scores(t, A, case, f, lam, mu))
+                lo1, hi1, J = depth0(t, A[1], L, case, f, lam, mu)
                 w1 = Q(1) - Q(2, M)
                 y1 = 2 - delta - f + Q(a, 2) + Q(bb, 4) + L * (1 + W) / 2
                 rnd = check_a.ln((1 + Q(1, 10**6)) * F0 / W)
@@ -245,6 +256,28 @@ class ConstsA(unittest.TestCase):
             for pair in ((1, 2), (t - 2, t - 1)):
                 st, fails = compare(d, swap=pair)
                 self.assertEqual({f[1] for f in fails if f[0] == 'weight'}, set(pair), fails)
+
+    def test_control_weight_resolution(self):
+        for t, mode, L in RUNS:
+            d = self.dump(t, mode, L)
+            for k in range(1, t):
+                for step, fail in ((2e-11, True), (-2e-11, True), (5e-12, False), (-5e-12, False)):
+                    with self.subTest(t=t, mode=mode, k=k, step=step):
+                        e = dict(d, kap=dict(d['kap']))
+                        e['kap'][k] += step
+                        fails = compare(e)[1]
+                        self.assertEqual([f[:2] for f in fails], [('weight', k)] if fail else [], fails)
+
+    def test_control_constant_resolution(self):
+        for t, mode, L in RUNS:
+            d = self.dump(t, mode, L)
+            for key in d['acc']:
+                for step, fail in ((2e-7, True), (-2e-7, True), (5e-8, False), (-5e-8, False)):
+                    with self.subTest(t=t, mode=mode, bit=key, step=step):
+                        e = dict(d, acc=dict(d['acc']))
+                        e['acc'][key] += step
+                        fails = compare(e)[1]
+                        self.assertEqual([f[:3] for f in fails], [('constant', *key)] if fail else [], fails)
 
 
 if __name__ == '__main__':

@@ -164,9 +164,12 @@ The probe's score uses kernel constants that `enum_q.c` computes in floating poi
 `analysis/test_cube_pair_consts_a.py` checks them against exact rational enclosures from `astra_a/check_a.py`, for every `t` from 13 to 17 in both trees.
 
 - **Read:** a test-only build (`-DCK_DUMP_A=1`) prints the constants as hex floats and exits. A default build is unchanged.
+- **Build:** the dump build is compiled at `-O2` only.
+- **Slices:** one `E_1` slice is dumped per `t` and tree, the first the probe reaches: `L = 5` for `A1B0`, `L = 6` for `A0`.
 - **Checked:** the weights `-ck_kap_T_[k][0]` for `k = 1…t-1` within `1e-11`, and the whole constant `cpa_acc[0]` within `1e-7`, at `M = ck_M_[0] = 2t`.
-- **Margin:** weights agree to `6.5e-14`, constants to `5.4e-9`, at every `t`.
+- **Margin:** the printed figures (up to `6.5e-14` for weights, `5.4e-9` for constants) are mostly the width of the exact enclosures. The true agreement is far better: weights within about `5e-17`, `cpa_acc[0]` within about `1.2e-13`.
 - **Controls:** a `1e-9` change to one weight or to `kappa_0`, the wrong `t`, the wrong `M` and two swapped weights each fail.
+- **Resolution:** moving any one weight by `2e-11` fails and by `5e-12` passes. Moving any one `cpa_acc[0]` by `2e-7` fails and by `5e-8` passes.
 
 ## Measuring it in a test run
 
