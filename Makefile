@@ -148,6 +148,7 @@ CLUSTER_REST_2 = \
 	"$(PYTHON) -m unittest cluster.node.test_foreign_watch -v" \
 	"$(PYTHON) -m unittest cluster.test_piece_store_dynamo -v" \
 	"$(PYTHON) -m unittest cluster.test_piece_queue_dynamo -v" \
+	"$(PYTHON) -m unittest cluster.test_table_pool -v" \
 	"$(PYTHON) -m unittest cluster.test_piece_store -v" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_latency -v" \
 	"$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v" \
