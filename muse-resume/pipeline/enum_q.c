@@ -42,8 +42,9 @@
 //   what wider cube-pair tests would cut, counted only (see cpp_prepare).
 // With ENUM_Q_CUBE_PAIR_PROBE_A=1 (off by default; A1B0 and A0, trace -2, t = 13..17) also cpa_* counters:
 //   what a cube-pair cut in those trees would skip, counted only (see cpa_prepare).
-// With ENUM_Q_CUBE_PAIR_A=1 (off by default; research switch; A1B0 only, trace -2, t = 13, L = 4..7, see
-//   cpc_allow) the probe's test becomes a real cut in the A1B0 tree, and stderr adds cpc_* counters.
+// With ENUM_Q_CUBE_PAIR_A=1 (default ON at ENUM_Q_VERSION = 5; A1B0 only, trace -2, t = 13, L = 4..7, see
+//   cpc_allow) the probe's test is a real cut in the A1B0 tree, and stderr adds cpc_* counters.
+//   Explicit ENUM_Q_CUBE_PAIR_A=0 rolls back.
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
 // Sampler (off by default; docs/SAMPLER.md): ENUM_Q_SAMPLE_PATHS=N ENUM_Q_SAMPLE_SEED=S
 //   ENUM_Q_SHADOW=cube-pair,endpoint-dual. Needs a fixed E1 slice (e1lo==e1hi).
@@ -511,7 +512,7 @@ static void cpa_prepare(double F){
       if(tr && *tr && !(cpa_trace_f=fopen(tr,"w"))){ perror("ENUM_Q_CUBE_PAIR_PROBE_A_TRACE"); exit(2); }
     }
     const char *copt=getenv("ENUM_Q_CUBE_PAIR_A");
-    cenv=(copt && strcmp(copt,"1")==0);
+    cenv=(!copt || !*copt || strcmp(copt,"1")==0);
   }
   if(!(F>0) || !isfinite(F)) return;
   int probe = env && t>=13 && t<=17 && trace_k==2 && (mode==MODE_A1B0 || mode==MODE_A0) &&

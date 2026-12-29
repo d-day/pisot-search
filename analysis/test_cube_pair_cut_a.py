@@ -95,8 +95,8 @@ MUTANTS = (
      '    if(t==cpc_allow[i][0] && L>=cpc_allow[i][1] && L<=cpc_allow[i][2]) return 1;\n  return MUT(5);'),
     ('a0_too', 'if(trace_k!=2 || mode!=MODE_A1B0 ||',
      'if(trace_k!=2 || (mode!=MODE_A1B0 && !(MUT(6) && mode==MODE_A0)) ||'),
-    ('switch_loose', 'cenv=(copt && strcmp(copt,"1")==0);',
-     'cenv=(copt && (MUT(7) ? atoi(copt)==1 : strcmp(copt,"1")==0));'),
+    ('switch_loose', 'cenv=(!copt || !*copt || strcmp(copt,"1")==0);',
+     'cenv=(!copt || !*copt || (MUT(7) ? atoi(copt)==1 : strcmp(copt,"1")==0));'),
 )
 MUT_ID = {m[0]: i + 1 for i, m in enumerate(MUTANTS)}
 
@@ -176,9 +176,9 @@ class CutA(unittest.TestCase):
         bad = []
         for win in wins:
             for alive in alives:
-                off_out, off_err = self.run_q(win, **{ALIVE: alive})
+                off_out, off_err = self.run_q(win, **{CUT: '0', ALIVE: alive})
                 on_out, on_err = self.run_q(win, build, **{CUT: '1', ALIVE: alive})
-                tc_out, tc_err = self.run_q(win, 'testcut', **{PROBE: '1', ALIVE: alive})
+                tc_out, tc_err = self.run_q(win, 'testcut', **{CUT: '0', PROBE: '1', ALIVE: alive})
                 if on_out != off_out:
                     bad.append(('answers', win, alive))
                 if strip(on_err) != strip(tc_err, re.compile(r' cpa_[a-z0-9_]+=\d+')):
@@ -194,7 +194,7 @@ class CutA(unittest.TestCase):
         for win in wins:
             t = int(win[1].split()[0])
             for alive in alives:
-                p_err = self.run_q(win, **{PROBE: '1', ALIVE: alive})[1]
+                p_err = self.run_q(win, **{CUT: '0', PROBE: '1', ALIVE: alive})[1]
                 on_err = self.run_q(win, build, **{CUT: '1', ALIVE: alive})[1]
                 both_err = self.run_q(win, build, **{CUT: '1', PROBE: '1', ALIVE: alive})[1]
                 p, on, both = counters(p_err), counters(on_err), counters(both_err)
@@ -219,7 +219,7 @@ class CutA(unittest.TestCase):
         cases = [(win, {CUT: '1', ALIVE: a}) for win in (W05, W06, T12, T14, L8) for a in ('0', '1')]
         cases += [(B1, {CUT: '1'}), (B0, {CUT: '1'}), (SMODE, {CUT: '1', **SMODE_ENV}),
                   (WA4, {CUT: '1', 'ENUM_Q_TRACE': '1'})]
-        cases += [(WA4, {CUT: v}) for v in ('', '0', '01', ' 1', '1 ', 'yes', '2', '+1', '1\t')]
+        cases += [(WA4, {CUT: v}) for v in ('0', '01', ' 1', '1 ', 'yes', '2', '+1', '1\t')]
         cases += [(WA4, {CUT: v, PROBE: '1'}) for v in ('0', ' 1', 'yes')]
         return cases
 
@@ -227,7 +227,7 @@ class CutA(unittest.TestCase):
         """(c): byte-identical output and no cpc_* name outside the gate."""
         bad = []
         for win, env in self.outside_cases():
-            off_env = {k: v for k, v in env.items() if k != CUT}
+            off_env = dict(env, **{CUT: '0'})
             on_out, on_err = self.run_q(win, build, **env)
             off_out, off_err = self.run_q(win, **off_env)
             if (on_out, strip(on_err, NOTHING)) != (off_out, strip(off_err, NOTHING)):
@@ -456,7 +456,7 @@ class CutA(unittest.TestCase):
         for win, env in [(w, e) for w in (WA4, WA7, W05, B1, L8) for e in ({}, {ALIVE: '0'}, {PROBE: '1'})] + \
                 [(WA5, {}), (WA6, {})]:
             with self.subTest(win=win, env=env):
-                new_out, new_err = self.run_q(win, **env)
+                new_out, new_err = self.run_q(win, **{CUT: '0', **env})
                 old_out, old_err = self.run_q(win, 'base', **env)
                 self.assertEqual((new_out, strip(new_err, NOTHING)), (old_out, strip(old_err, NOTHING)))
 
@@ -491,25 +491,27 @@ class CutA(unittest.TestCase):
         self.assertGreater(cut['cpc_cuts'], 0)
         kept = q_search.parse_research_counters(err)
         self.assertEqual({k: v for k, v in kept.items() if k.startswith('cpc_')}, cut)
-        self.assertEqual(q_search.research_counter_fields(err, {CUT: '1'})['research_counters'], kept)
+        self.assertEqual(q_search.research_counter_fields(err, {CUT: '0'})['research_counters'], kept)
         self.assertNotIn('research_counters', q_search.research_counter_fields(err, {}))
         both = piece_store.sum_counters([kept, kept])
         self.assertEqual(both['cpc_mode'], 1)
         self.assertEqual(both['cpc_cuts'], 2 * kept['cpc_cuts'])
         self.assertTrue(all(piece_store._COUNTER_NAME.fullmatch(k) for k in kept))
         self.assertIn(CUT, q_search.RESEARCH_ENV)
-        self.assertNotIn(CUT, q_search.RESEARCH_DEFAULTS)
+        self.assertEqual(q_search.RESEARCH_DEFAULTS[CUT], '1')
+        self.assertIn(CUT, q_search.RESEARCH_STRICT_DEFAULT)
         self.assertIn('cpc_mode', q_search.RESEARCH_MAX_COUNTERS)
         self.assertIn('cpc_mode', piece_store.COUNTER_MAX_KEYS)
-        self.assertEqual(q_search.research_settings({CUT: '1'}), CUT + '=1')
-        for off in ({}, {CUT: ''}, {CUT: '0'}, {CUT: ' 1'}, {CUT: '1 '}, {CUT: '01'}, {CUT: 'yes'}, {CUT: '2'}):
-            self.assertEqual(q_search.research_settings(off), '', off)
+        for default_ok in ({}, {CUT: ''}, {CUT: '1'}):
+            self.assertEqual(q_search.research_settings(default_ok), '', default_ok)
         import worker
-        self.assertIsNotNone(worker.check_research_env(False, {CUT: '1'}))
-        self.assertIn(CUT, worker.check_research_env('', {CUT: '1'}))
-        self.assertIsNone(worker.check_research_env(True, {CUT: '1'}))
-        for off in ('0', '01', ' 1', 'yes'):
-            self.assertIsNone(worker.check_research_env(False, {CUT: off}))
+        for default_ok in ({}, {CUT: ''}, {CUT: '1'}):
+            self.assertIsNone(worker.check_research_env(False, default_ok), default_ok)
+        for bad in ('0', ' 1', '1 ', '01', 'yes', '2'):
+            self.assertEqual(q_search.research_settings({CUT: bad}), f'{CUT}={bad}', bad)
+            self.assertIsNotNone(worker.check_research_env(False, {CUT: bad}), bad)
+            self.assertIn(CUT, worker.check_research_env('', {CUT: bad}))
+            self.assertIsNone(worker.check_research_env(True, {CUT: bad}), bad)
         text = 'cpc_mode=1 cpc_cuts=5 cpc_cuts_3=5 cpc_cuts_=1 cpc_mode_2=1 xcpc_cuts=2 cpc_kill=3'
         self.assertEqual(q_search.parse_research_counters(text), {'cpc_mode': 1, 'cpc_cuts': 5, 'cpc_cuts_3': 5})
 
