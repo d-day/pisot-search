@@ -254,6 +254,7 @@ SHADOW_EVENTS = {
     'task_quarantined': (('fault',), 'cell set aside'),
     'checkpoint_pull_error': (('fault',), 'checkpoint download raised'),
     'archive_error': (('fault',), 'a stale checkpoint could not be read at startup'),
+    'mark_done_error': (('fault',), 's3 mark_done failed after retries; cell quarantined'),
     'checkpoint_push': (('fault',), 'only result failed/error; pushed, answers_only, '
                                     'remote_ahead are routine'),
     'checkpoint_pull': (('fault',), 'only result bad_blob; pulled, kept_local, '
@@ -318,7 +319,7 @@ def normalize_shadow_action(rec):
         return 'complete'
     if event == 'recertify_start':
         return 'recertify'
-    if event in ('task_quarantined', 'checkpoint_pull_error', 'archive_error'):
+    if event in ('task_quarantined', 'checkpoint_pull_error', 'archive_error', 'mark_done_error'):
         return 'fault'
     if event == 'checkpoint_push':
         # ckpt_sync.push -> pushed|answers_only|remote_ahead|failed; the worker

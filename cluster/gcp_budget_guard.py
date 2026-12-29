@@ -188,9 +188,9 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                 time.sleep(1)
             _cloud_stop()
             r = subprocess.run(['sudo', 'poweroff'], check=False)
-            if r.returncode == 0:
+            if r is None or r.returncode == 0:
                 return
-            print(f'sudo poweroff failed (rc={r.returncode}); keeping guard alive to retry', flush=True)
+            print(f'stop command failed (rc={r.returncode}); keeping guard alive to retry', flush=True)
             continue
 
         due = warnings_due(frac, budget_usd, sent)
@@ -209,9 +209,9 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                 _ntfy(ntfy_topic, pisot_ntfy.idle_backstop(idle_kill_min))
                 _cloud_stop()
                 r = subprocess.run(['sudo', 'poweroff'], check=False)
-                if r.returncode == 0:
+                if r is None or r.returncode == 0:
                     return
-                print(f'sudo poweroff failed (rc={r.returncode}); keeping guard alive to retry', flush=True)
+                print(f'stop command failed (rc={r.returncode}); keeping guard alive to retry', flush=True)
 
 
 def main():

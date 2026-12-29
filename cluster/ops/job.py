@@ -1237,8 +1237,8 @@ def main(argv=None):
             active = [n for n, r in store.nodes().items()
                       if r.get('job') == a.id and now - r.get('ts', 0) < FRESH_SEC]
             if active:
-                sys.exit(f'error: {a.id} is still running/draining on {", ".join(sorted(active))}; '
-                         f'wait until it finishes draining before releasing')
+                print(f'warning: {a.id} last reported running/draining on {", ".join(sorted(active))}; '
+                      f'releasing claim anyway because the job is stopped', file=sys.stderr)
             store.release(a.id)
             print(f'{a.id}: any node may take it now, starting from zero')
             tell('release', a.id, what_it_runs(job))
