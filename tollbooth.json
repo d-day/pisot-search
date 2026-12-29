@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T18:09:40Z",
+ "generated_at": "2026-12-29T18:11:03Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T09:34:08Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52492227279,
-   "jobs": 20,
-   "longest_job": 89.0,
-   "longest_job_name": "analysis (analysis-4, 4)",
-   "pr": 741,
-   "slowest_checkout": 6.0,
-   "start_spread": 152.0,
-   "suites": [
-    [
-     "analysis.test_fast_drain [3/3]",
-     67.0,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     61.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     61.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 51.2,
-    "changes": 2.5,
-    "checks": 17.2,
-    "cluster": 30.8,
-    "enum": 3.0,
-    "fleet": 11.3,
-    "gap": 15.0,
-    "rust": 20.9,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 162.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/sampler-job",
    "conclusion": "failure",
@@ -1238,6 +1193,47 @@
    },
    "wall": 188.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/grace-counts-as-off",
+   "conclusion": "failure",
+   "created": "2026-12-29T18:08:14Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "analysis (analysis-1, 4)",
+    "turnstile"
+   ],
+   "id": 52582232749,
+   "jobs": 18,
+   "longest_job": 100.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 758,
+   "slowest_checkout": 5.0,
+   "start_spread": 134.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_probe.py",
+     85.5,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 73.0,
+    "changes": 2.5,
+    "checks": 7.5,
+    "cluster": 19.0,
+    "fleet": 10.0,
+    "gap": 22.0,
+    "turnstile": 5.0,
+    "wait": 6.0
+   },
+   "wall": 146.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
