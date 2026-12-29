@@ -86,6 +86,11 @@ The icon replaces the emoji line, and the body is one line.
   The title still names the node each notice came from.
 - **Tap:** opens the dashboard.
 - **Level:** urgent becomes `critical` (rings through silent mode), high becomes `timeSensitive` (shows in Focus), default becomes `active`, and low or min becomes `passive` (no screen wake).
+- **Auto-delete:** every Bark notice below high priority deletes itself after 10 seconds.\\
+  Errors and critical notices (high and urgent) stay until dismissed.\\
+  `PISOT_BARK_TTL_SEC` changes the delay; `0` keeps everything.\\
+  Deletion is by notice id from a detached helper, so it happens even when the sender has exited.\\
+  ntfy notices are never deleted: ntfy is the record.
 
 ### What stays ntfy-only
 

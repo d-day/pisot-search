@@ -10,7 +10,9 @@ secret is set, and with neither set, nothing is sent. Bark is the simple
 channel: headline plus the first detail line, with an icon instead of the
 emoji line. ntfy is the detailed channel: the full notice, unchanged.
 Both can be on together, and either works alone (docs/NOTIFICATIONS.md,
-"Bark").
+"Bark"). Bark notices below high priority delete themselves after
+PISOT_BARK_TTL_SEC seconds (default 10, 0 keeps everything); errors and
+critical notices (high and urgent) stay. ntfy keeps everything.
 
 Layout. The title is just <node>. The body starts with the emoji on its own
 line, then the headline in capitals on its own line, then the details. In the
@@ -28,16 +30,19 @@ price and is labelled "(est.)"; projections from old estimates are left out.
 
   python3 pisot_ntfy.py KIND key=value ...   send one notice (used by run.sh)
   python3 pisot_ntfy.py --examples           print every notice with sample values
+  python3 pisot_ntfy.py --bark-delete ID [SEC]  delete one Bark notice (internal)
 docs/NOTIFICATIONS.md shows the examples.
 """
 import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from collections import namedtuple
 
 PRIORITIES = ('min', 'low', 'default', 'high', 'urgent')
@@ -76,6 +81,59 @@ def bark_server(env=None):
     return (env.get('PISOT_BARK_SERVER') or 'https://api.day.app').strip().rstrip('/')
 
 
+BARK_KEPT_PRIORITIES = ('high', 'urgent')   # errors and critical: never auto-delete
+
+
+def bark_ttl(env=None):
+    """Seconds before a non-error Bark notice deletes itself.
+    PISOT_BARK_TTL_SEC overrides; 0 (or negative) disables auto-delete."""
+    env = os.environ if env is None else env
+    try:
+        return max(0.0, float(env.get('PISOT_BARK_TTL_SEC', 10)))
+    except (TypeError, ValueError):
+        return 10.0
+
+
+def schedule_bark_delete(notice_id, ttl, env=None):
+    """Delete one Bark notice after ttl seconds, from a detached child
+    process running this file's --bark-delete mode, so the deletion
+    survives the sending process exiting. Best-effort: never raises,
+    never blocks the caller. The key travels in the child's environment,
+    never on its command line."""
+    try:
+        child_env = dict(os.environ)
+        if env:
+            child_env.update({k: str(v) for k, v in env.items()})
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), '--bark-delete',
+             notice_id, str(ttl)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True, env=child_env)
+        return True
+    except Exception as e:
+        print(f'[bark] could not schedule delete: {e}', file=sys.stderr, flush=True)
+        return False
+
+
+def bark_delete(notice_id, ttl=0, env=None, opener=None):
+    """Sleep ttl, then POST {device_key, id, delete: 1}. Best-effort."""
+    if ttl > 0:
+        time.sleep(ttl)
+    key = bark_key(env)
+    if not key or not notice_id:
+        return False
+    payload = {'device_key': key, 'id': notice_id, 'delete': 1}
+    req = urllib.request.Request(
+        bark_server(env) + '/push', data=json.dumps(payload).encode('utf-8'),
+        headers={'Content-Type': 'application/json; charset=utf-8'}, method='POST')
+    try:
+        (opener or urllib.request.urlopen)(req, timeout=15).read()
+        return True
+    except Exception as e:
+        print(f'[bark] delete failed: {e}', file=sys.stderr, flush=True)
+        return False
+
+
 def bark_icon(tags):
     """Icon URL for the first known tag, or '' (Bark then shows its own icon)."""
     for t in (tags or '').split(','):
@@ -107,14 +165,15 @@ def bark_body(body, text=''):
     return text
 
 
-def build_bark_request(key, server, title, text, body, priority='default', tags=''):
+def build_bark_request(key, server, title, text, body, priority='default', tags='', notice_id=None):
     """Bark API v2: POST {server}/push with a JSON body. The headline becomes
     the subtitle, the icon replaces the emoji line, the body is the
     first detail line only, and notices group by event type: Bark is the
     glanceable channel, ntfy the record."""
     payload = {'device_key': key, 'title': title, 'subtitle': text.upper(),
                'body': bark_body(body, text), 'group': bark_group(text, tags),
-               'level': BARK_LEVELS.get(priority, 'active'), 'url': DASHBOARD_URL}
+               'level': BARK_LEVELS.get(priority, 'active'), 'url': DASHBOARD_URL,
+               'id': notice_id or uuid.uuid4().hex}
     icon = bark_icon(tags)
     if icon:
         payload['icon'] = icon
@@ -193,7 +252,8 @@ def build_request(topic_, title, body, priority='default'):
         data=body.encode('utf-8'), headers=headers, method='POST')
 
 
-def send(text, body, priority='default', tags='', env=None, opener=None, to=None):
+def send(text, body, priority='default', tags='', env=None, opener=None, to=None,
+         bark_scheduler=None):
     """Send a notice titled '<node>' to every configured channel: ntfy when a
     topic is set, Bark when PISOT_BARK_KEY is set. True if any channel sent.
     Never raises, and one channel failing never blocks the other.
@@ -207,14 +267,25 @@ def send(text, body, priority='default', tags='', env=None, opener=None, to=None
     requests = []
     if t:
         requests.append(('ntfy', build_request(t, title, layout(text, body, tags), priority)))
+    bark_id = uuid.uuid4().hex if key else None
     if key:
         requests.append(('bark', build_bark_request(
-            key, bark_server(env), title, text, body, priority, tags)))
+            key, bark_server(env), title, text, body, priority, tags,
+            notice_id=bark_id)))
     sent = False
     for channel, req in requests:
         try:
             (opener or urllib.request.urlopen)(req, timeout=15).read()
             sent = True
+            if channel == 'bark':
+                # Errors and critical notices stay; everything else
+                # deletes itself after the TTL. Scheduling is skipped
+                # when a test opener is injected, unless a scheduler
+                # is injected too.
+                ttl = bark_ttl(env)
+                if priority not in BARK_KEPT_PRIORITIES and ttl > 0 and \
+                        (opener is None or bark_scheduler is not None):
+                    (bark_scheduler or schedule_bark_delete)(bark_id, ttl, env)
         except Exception as e:  # a failed notice must never stop the caller
             print(f'[{channel}] send failed: {e}', file=sys.stderr, flush=True)
     return sent
@@ -597,6 +668,13 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['--title']:
         return _old_form(argv)
+    if argv[:1] == ['--bark-delete'] and len(argv) >= 2:
+        try:
+            ttl = float(argv[2]) if len(argv) > 2 else 0
+        except ValueError:
+            ttl = 0
+        bark_delete(argv[1], ttl)
+        return 0
     if argv[:1] == ['--examples']:
         for label, n in EXAMPLES:
             print(f'--- {label}\n{render(n)}\n')

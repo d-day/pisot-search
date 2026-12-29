@@ -164,6 +164,54 @@ class TestPisotNtfy(unittest.TestCase):
         self.assertEqual(pisot_ntfy.bark_icon('nope'), '')
         self.assertEqual(pisot_ntfy.bark_icon(''), '')
 
+    def test_bark_auto_delete_non_errors_only(self):
+        scheduled = []
+        scheduler = lambda nid, ttl, env: scheduled.append((nid, ttl))
+        env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': 'aws-east2'}
+        for priority in ('min', 'low', 'default', 'bogus'):
+            op = FakeOpener()
+            self.assertTrue(pisot_ntfy.send('started', 'proof', priority, 'rocket',
+                                            env=env, opener=op,
+                                            bark_scheduler=scheduler))
+            payload = json.loads(op.requests[0].data.decode('utf-8'))
+            self.assertTrue(payload['id'])                    # unique id on the push
+            self.assertEqual(scheduled[-1], (payload['id'], 10.0))  # delete in 10s
+        self.assertEqual(len({nid for nid, _ in scheduled}), 4)     # ids are unique
+        for priority in ('high', 'urgent'):                  # errors/critical stay
+            op = FakeOpener()
+            before = len(scheduled)
+            self.assertTrue(pisot_ntfy.send('worker crashed', 'rc=1', priority,
+                                            'warning', env=env, opener=op,
+                                            bark_scheduler=scheduler))
+            self.assertTrue(json.loads(op.requests[0].data)['id'])
+            self.assertEqual(len(scheduled), before)          # no delete scheduled
+
+    def test_bark_ttl_env_and_zero_disables(self):
+        scheduled = []
+        scheduler = lambda nid, ttl, env: scheduled.append((nid, ttl))
+        for ttl_env, expected in [('30', 30.0), ('0', None), ('-5', None),
+                                  ('junk', 10.0)]:
+            op = FakeOpener()
+            env = {'PISOT_BARK_KEY': 'k', 'PISOT_BARK_TTL_SEC': ttl_env}
+            self.assertTrue(pisot_ntfy.send('started', 'proof', 'default', 'rocket',
+                                            env=env, opener=op,
+                                            bark_scheduler=scheduler))
+            if expected is None:
+                self.assertEqual(scheduled, [])
+            else:
+                self.assertEqual(scheduled[-1][1], expected)
+                scheduled.clear()
+        self.assertEqual(pisot_ntfy.bark_ttl({}), 10.0)       # default 10s
+
+    def test_bark_delete_payload(self):
+        op = FakeOpener()
+        self.assertTrue(pisot_ntfy.bark_delete(
+            'abc123', 0, env={'PISOT_BARK_KEY': 'k'}, opener=op))
+        self.assertEqual(op.requests[0].full_url, 'https://api.day.app/push')
+        self.assertEqual(json.loads(op.requests[0].data),
+                         {'device_key': 'k', 'id': 'abc123', 'delete': 1})
+        self.assertFalse(pisot_ntfy.bark_delete('abc123', 0, env={}, opener=op))
+
     def test_channels_alone_together_and_isolated(self):
         both = {'PISOT_NTFY_TOPIC': 't', 'PISOT_BARK_KEY': 'k'}
         op = FakeOpener()
