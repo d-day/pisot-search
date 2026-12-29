@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T08:57:24Z",
+ "generated_at": "2026-12-29T08:58:10Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,41 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T07:29:31Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52473202007,
-   "jobs": 20,
-   "longest_job": 78.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 727,
-   "slowest_checkout": 9.0,
-   "start_spread": 173.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     69.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 59.5,
-    "changes": 3.0,
-    "checks": 30.4,
-    "cluster": 30.5,
-    "enum": 3.2,
-    "fleet": 13.7,
-    "gap": 9.0,
-    "rust": 23.6,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 182.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1075,6 +1040,59 @@
     "wait": 6.0
    },
    "wall": 171.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "failure",
+   "created": "2026-12-29T08:54:21Z",
+   "event": "push",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52485816814,
+   "jobs": 20,
+   "longest_job": 89.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 742,
+   "slowest_checkout": 6.0,
+   "start_spread": 193.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     75.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     72.8,
+     60.0
+    ],
+    [
+     "analysis/test_walk_selection.py",
+     64.5,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     63.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 85.0,
+    "changes": 4.0,
+    "checks": 30.2,
+    "cluster": 29.8,
+    "enum": 2.2,
+    "fleet": 13.8,
+    "gap": 6.0,
+    "rust": 22.0,
+    "turnstile": 4.0,
+    "wait": 7.0
+   },
+   "wall": 204.0,
    "warn_sec": 300.0
   }
  ],
