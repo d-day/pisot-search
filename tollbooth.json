@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T19:37:47Z",
+ "generated_at": "2026-12-29T19:38:13Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T18:05:31Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52581734122,
-   "jobs": 20,
-   "longest_job": 104.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 760,
-   "slowest_checkout": 5.0,
-   "start_spread": 180.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     86.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     85.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     70.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 98.9,
-    "changes": 2.0,
-    "checks": 16.1,
-    "cluster": 27.7,
-    "enum": 1.9,
-    "fleet": 11.4,
-    "gap": 6.0,
-    "rust": 16.1,
-    "turnstile": 3.0,
-    "wait": 5.0
-   },
-   "wall": 188.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/grace-counts-as-off",
    "conclusion": "failure",
@@ -1254,6 +1209,35 @@
     "wait": 7.0
    },
    "wall": 47.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/live-settings",
+   "conclusion": "success",
+   "created": "2026-12-29T19:36:09Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52598005022,
+   "jobs": 20,
+   "longest_job": 68.0,
+   "longest_job_name": "analysis (analysis-5, 4)",
+   "pr": 773,
+   "slowest_checkout": 5.0,
+   "start_spread": 92.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 21.3,
+    "changes": 3.0,
+    "checks": 16.4,
+    "cluster": 11.7,
+    "enum": 2.2,
+    "fleet": 18.1,
+    "gap": 5.0,
+    "rust": 14.3,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 101.0,
    "warn_sec": 150.0
   }
  ],
