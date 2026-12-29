@@ -30,8 +30,8 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 5
-# Defaults built into enum_q.c at ENUM_Q_VERSION = 5.
+ENUM_Q_VERSION = 6
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 6.
 # Passing a non-default value (for example ENUM_Q_CUBE_PAIR_A=0, ENUM_Q_LAT_U=3,
 # ENUM_Q_A1B0_ALIVE=0, ENUM_Q_CUBE_PAIR=0/1, or ENUM_Q_TP_FAST=0) changes the search tree,
 # so worker.py refuses proof work with one set and ckpt_sync keeps those checkpoints separate.
