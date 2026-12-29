@@ -324,7 +324,7 @@ def preflight_program(want, repo=REPO, say=print):
                 )
 
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REPO_ROOT = node_code.REPO
 
 
 nodes_that_take_no_jobs = wake.nodes_that_take_no_jobs      # one list, read by start here and by wake

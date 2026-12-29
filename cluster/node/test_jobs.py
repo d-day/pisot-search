@@ -633,7 +633,9 @@ class Nodes(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', os.path.join(t, 'src')], check=True)
         self.env = dict({k: v for k, v in os.environ.items() if not k.startswith(('PISOT_', 'ENUM_Q_'))},
                         T=t, HOME=os.path.join(t, 'home'), PATH=f'{t}/home/.local/bin:{os.environ["PATH"]}',
-                        FAKE_AWS_ROOT=os.path.join(t, 's3'))
+                        FAKE_AWS_ROOT=os.path.join(t, 's3'),
+                        # job.py reads commits from the node's throw-away clone, and fetches nothing.
+                        PISOT_CODE_REPO=os.path.join(t, 'src'), PISOT_NO_BEHIND_CHECK='1')
         # The CLI transport everywhere, as on nodes whose boto3 is too old.
         real_boto, J.s3_queue.boto3 = J.s3_queue.boto3, None
         self.addCleanup(setattr, J.s3_queue, 'boto3', real_boto)
@@ -992,6 +994,8 @@ class Nodes(unittest.TestCase):
         git = ['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t']
         subprocess.run(git + ['add', 'tools'], check=True)
         subprocess.run(git + ['commit', '-q', '-m', 'program'], check=True)
+        # As after a push: job.py refuses a commit that no origin branch contains.
+        subprocess.run(git + ['update-ref', 'refs/remotes/origin/program', 'HEAD'], check=True)
         return subprocess.run(['git', '-C', src, 'rev-parse', 'HEAD'], capture_output=True, text=True,
                               check=True).stdout.strip()
 
@@ -1086,7 +1090,12 @@ class Nodes(unittest.TestCase):
 
     def test_a_program_job_that_fails_or_cannot_run(self):
         sha = self.commit_program()
-        self.assertEqual(self.program_job('no-such', sha, 'gen/missing.py').returncode, 0)
+        p = self.program_job('no-such', sha, 'gen/missing.py')
+        self.assertNotEqual(p.returncode, 0)                    # job.py sees it in the commit and adds nothing
+        self.assertIn('has no tools/gen/missing.py', p.stderr)
+        # A job written some other way still reaches the node, which must refuse it itself.
+        self.assertTrue(self.store.add(J.check(job('no-such', program=['gen/missing.py'], code=sha, workdir='tools',
+                                                   shared=False, t_min=None, t_max=None, about=ABOUT))))
         self.node(PISOT_PROGRAM_SYNC_SEC='0.2')
         end = time.time() + 30
         while time.time() < end and 'no-such' not in (self.store.nodes().get('n1', {}).get('given_up') or {}):

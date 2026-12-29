@@ -10,8 +10,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(REPO, 'cluster'))
+sys.path.insert(0, os.path.dirname(HERE))
+# The clone whose commits and origin/* branches are read: this one, or PISOT_CODE_REPO (the tests' throw-away one).
+REPO = os.environ.get('PISOT_CODE_REPO') or os.path.dirname(os.path.dirname(HERE))
 import jobs as J  # noqa: E402
 
 NO_NEED = 'none'            # --needs-code none: any node code will do
