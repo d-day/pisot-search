@@ -65,6 +65,7 @@ class RateTest(unittest.TestCase):
         with mock.patch.object(bg.time, 'monotonic', side_effect=lambda: next(mono_cap)), \
                 mock.patch.object(bg.time, 'sleep', lambda _s: None), \
                 mock.patch.object(bg, '_worker_alive', return_value=False), \
+                mock.patch.object(bg, '_signal_main_workers'), \
                 mock.patch.object(bg, '_cloud_stop', lambda: None), \
                 mock.patch.object(bg, '_ntfy', return_value=True), \
                 mock.patch.object(bg.subprocess, 'run', side_effect=fake_sub):
