@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T21:40:33Z",
+ "generated_at": "2026-12-29T21:41:47Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -1173,54 +1173,6 @@
    "warn_sec": 150.0
   },
   {
-   "branch": "feat/job-pin-node",
-   "conclusion": "failure",
-   "created": "2026-12-29T21:36:57Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 52619078802,
-   "jobs": 20,
-   "longest_job": 122.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 784,
-   "slowest_checkout": 11.0,
-   "start_spread": 141.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     109.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     65.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe_a.py",
-     61.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 79.9,
-    "changes": 5.0,
-    "checks": 10.8,
-    "cluster": 12.7,
-    "enum": 1.8,
-    "fleet": 6.0,
-    "gap": 12.0,
-    "rust": 12.9,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 152.0,
-   "warn_sec": 150.0
-  },
-  {
    "branch": "feat/job-pin-launch",
    "conclusion": "success",
    "created": "2026-12-29T21:37:16Z",
@@ -1248,6 +1200,46 @@
    },
    "wall": 171.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-29T21:38:47Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52619382178,
+   "jobs": 20,
+   "longest_job": 81.0,
+   "longest_job_name": "analysis (analysis-4, 4)",
+   "pr": null,
+   "slowest_checkout": 6.0,
+   "start_spread": 143.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     72.7,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     64.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 54.3,
+    "changes": 3.5,
+    "checks": 16.8,
+    "cluster": 27.1,
+    "enum": 2.5,
+    "fleet": 11.3,
+    "gap": 7.0,
+    "rust": 20.3,
+    "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 153.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
