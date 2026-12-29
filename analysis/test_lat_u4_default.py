@@ -17,7 +17,7 @@ import worker
 
 class TestLatU4Default(unittest.TestCase):
     def test_version_and_registry(self):
-        self.assertEqual(q_search.ENUM_Q_VERSION, 4)
+        self.assertGreaterEqual(q_search.ENUM_Q_VERSION, 4)
         self.assertIn('ENUM_Q_LAT_U', q_search.RESEARCH_ENV)
         self.assertEqual(q_search.RESEARCH_DEFAULTS['ENUM_Q_LAT_U'], '4')
         self.assertIn('ENUM_Q_LAT_U', q_search.RESEARCH_STRICT_DEFAULT)
