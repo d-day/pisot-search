@@ -2,7 +2,7 @@
 """Exact replay of the A1B0/A0 count-only probe on slices of real cells, as a program job.
 
 usage: replay_job.py OUT WORKERS [--cells A13.1.4 ...] [--lines N] [--window-lines N]
-                     [--max-windows N] [--max-sec S] [--max-minutes M] [--min-depth N] [--cflags=FLAGS]
+                     [--max-windows N] [--max-sec S] [--max-minutes M] [--min-depth N] [--no-second-eval] [--cflags=FLAGS]
 
 Run it with `job.py start ID --code runs/ID --workdir analysis/cube-pair
 --program "replay_job.py {out} {workers}" ...` (docs/JOBS.md, "Program jobs").
@@ -16,13 +16,15 @@ delta = 1 is the A1B0 tree, delta = 0 the A0 tree):
      the same windows;
   3. runs enum_q on each window with ENUM_Q_CUBE_PAIR_PROBE_A=1 and the trace sent through a
      named pipe, and stops it once --window-lines trace lines have arrived;
-  4. replays every window's trace in exact rational arithmetic with replay_a.py and adds the
-     results up. WORKERS windows run at a time, each worker doing one window's enum_q run and then
+  4. replays every window's trace in exact rational arithmetic with replay_a.py and, for A1B0
+     cells, re-scores it a second time with second_eval.py (independent 50-digit evaluator,
+     --no-second-eval turns it off), then adds the results up. WORKERS windows run at a time, each worker doing one window's enum_q run and then
      its replay, so cores stay busy and a cell stops as soon as it has enough lines.
 
 It writes to OUT: windows.jsonl (one record per window, so a restart skips finished windows),
 traces/ (one file per window), summary.json and report.txt. Exit status 0 only when every
-window replayed with no unconfirmed kill, wrong mask, bad line or full-check difference.
+window replayed with no unconfirmed kill, wrong mask, bad line or full-check difference, and
+(A1B0 cells) the second evaluator confirmed every kill, mask and score.
 
 It never prunes and changes no answer: the probe only counts. Nothing here is a proof step.
 """
@@ -53,6 +55,12 @@ SUM_KEYS = ('lines', 'bit_kills', 'prefix_kills', 'unconfirmed_kills', 'wrong_ma
             'undecided', 'pick_sign_disagree', 'a_mismatch', 'f0_mismatch', 'bad', 'full_checks',
             'full_check_fail')
 FAIL_KEYS = ('unconfirmed_kills', 'wrong_masks', 'bad', 'a_mismatch', 'f0_mismatch', 'full_check_fail')
+# second_eval.py (independent evaluator): counters that add up, and the ones that must stay 0
+SECOND_SUM = ('lines', 'bad', 'a_mismatch', 'f0_mismatch', 'bit_kills', 'confirmed_kills', 'unconfirmed_kills',
+              'mask_in_wrong', 'mask_out_wrong', 'c_rule_mismatch', 'pick_disagree', 'gap_failures',
+              'ambiguous', 'picks')
+SECOND_FAIL = ('bad', 'a_mismatch', 'f0_mismatch', 'unconfirmed_kills', 'mask_in_wrong', 'mask_out_wrong',
+               'c_rule_mismatch', 'pick_disagree', 'gap_failures')
 
 
 def parse_cell(label):
@@ -152,6 +160,26 @@ def replay(trace):
     return p.returncode, st, p.stderr[-300:]
 
 
+def second_eval(trace):
+    """Run the independent evaluator on one trace; returns (returncode, stats or None, stderr tail)."""
+    p = subprocess.run([sys.executable, os.path.join(HERE, 'second_eval.py'), trace],
+                       capture_output=True, text=True)
+    try:
+        st = json.loads(p.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        st = None
+    return p.returncode, st, p.stderr[-300:]
+
+
+def merge_second(total, st):
+    for k in SECOND_SUM:
+        total[k] = total.get(k, 0) + st.get(k, 0)
+    total['max_gap'] = max(total.get('max_gap', 0.0), st.get('max_gap', 0.0))
+    d = total.setdefault('depths', {})
+    for k, v in st.get('depths', {}).items():
+        d[k] = d.get(k, 0) + v
+
+
 def merge(total, st):
     for k in SUM_KEYS:
         total[k] = total.get(k, 0) + st.get(k, 0)
@@ -176,6 +204,8 @@ def main(argv=None):
                     help='stop starting new windows after this long (0 = no limit)')
     ap.add_argument('--min-depth', type=int, default=0,
                     help='keep only trace lines for prefixes of this depth or deeper (0 = all)')
+    ap.add_argument('--no-second-eval', action='store_true',
+                    help='skip the independent second evaluator (A1B0 cells only run it by default)')
     ap.add_argument('--cflags', default=CFLAGS)
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out)
@@ -193,6 +223,9 @@ def main(argv=None):
     deadline = t_start + a.max_minutes * 60 if a.max_minutes else None
     pool = concurrent.futures.ThreadPoolExecutor(max(1, a.workers))
 
+    def second_wanted(mode):
+        return mode == 'A1B0' and not a.no_second_eval
+
     def one_window(label, mode, t, L, ceil, e1, lo2, hi2, name):
         """Generate one window's trace and replay it; one worker thread does both."""
         kept, status, secs = run_window(exe, out, name, mode, t, L, ceil, [(e1, e1), (lo2, hi2)],
@@ -205,6 +238,9 @@ def main(argv=None):
         else:
             rc, st, errtail = replay(trace)
             rec['replay'] = dict(rc=rc, stats=st, err=errtail)
+            if second_wanted(mode):
+                rc, st, errtail = second_eval(trace)
+                rec['second'] = dict(rc=rc, stats=st, err=errtail)
         return rec
 
     for label in a.cells:
@@ -247,8 +283,14 @@ def main(argv=None):
         for r in [r for r in done.values() if r['cell'] == label and r['lines'] > 0 and 'replay' not in r]:
             rc, st, errtail = replay(os.path.join(out, 'traces', r['name'] + '.trace'))
             r['replay'] = dict(rc=rc, stats=st, err=errtail)
+        # likewise a window that has a replay but no second evaluation
+        for r in [r for r in done.values() if r['cell'] == label and r['lines'] > 0 and 'replay' in r
+                  and 'second' not in r and second_wanted(r['mode'])]:
+            rc, st, errtail = second_eval(os.path.join(out, 'traces', r['name'] + '.trace'))
+            r['second'] = dict(rc=rc, stats=st, err=errtail)
     pool.shutdown()
     total, per_cell, bad = {}, {}, []
+    second_total, second_cell = {}, {}
     for r in sorted(done.values(), key=lambda r: r['name']):
         if r['lines'] == 0:
             continue
@@ -259,11 +301,21 @@ def main(argv=None):
         if st:
             merge(total, st)
             merge(per_cell.setdefault(r['cell'], {}), st)
+        if r['mode'] == 'A1B0' and not a.no_second_eval:
+            sec = r.get('second')
+            sst = sec and sec.get('stats')
+            if not sst or sec['rc'] != 0 or not sst.get('ok') or any(sst.get(k) for k in SECOND_FAIL):
+                if r['name'] not in bad:
+                    bad.append(r['name'])
+            if sst:
+                merge_second(second_total, sst)
+                merge_second(second_cell.setdefault(r['cell'], {}), sst)
     with open(rec_path, 'w') as f:
         for r in sorted(done.values(), key=lambda r: r['name']):
             f.write(json.dumps(r) + '\n')
     summary = dict(ok=not bad and total.get('lines', 0) > 0, windows=sum(1 for r in done.values() if r['lines']),
                    failed_windows=bad, total=total, per_cell=per_cell, stopped_by=stopped, cflags=a.cflags,
+                   second_eval=dict(enabled=not a.no_second_eval, total=second_total, per_cell=second_cell),
                    minutes=round((time.time() - t_start) / 60, 1))
     with open(os.path.join(out, 'summary.json'), 'w') as f:
         json.dump(summary, f, indent=1, sort_keys=True)
@@ -273,6 +325,12 @@ def main(argv=None):
         depths = {int(k): v for k, v in st.get('depths', {}).items()}
         lines.append(f'{cell}: lines={st["lines"]} stopped_by={stopped.get(cell)} '
                      f'kills_by_bit={st.get("kills_by_bit", {})} depths={dict(sorted(depths.items()))}')
+        sc = second_cell.get(cell)
+        if sc:
+            lines.append(f'{cell} second evaluator: lines={sc["lines"]} confirmed={sc["confirmed_kills"]}/'
+                         f'{sc["bit_kills"]} unconfirmed={sc["unconfirmed_kills"]} '
+                         f'masks_wrong={sc["mask_in_wrong"] + sc["mask_out_wrong"]} '
+                         f'pick_disagree={sc["pick_disagree"]} max_gap={sc["max_gap"]:.2e}')
     with open(os.path.join(out, 'report.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     print('\n'.join(lines), flush=True)
