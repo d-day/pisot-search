@@ -41,6 +41,7 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import foreign_watch  # noqa: E402
+import grace_state  # noqa: E402  (the countdown file wind_down.py writes while this node waits to power off)
 import gcp_budget_guard  # noqa: E402  (what an hour of this machine costs)
 import jobs as J  # noqa: E402
 
@@ -929,6 +930,11 @@ class Loop:
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
                              if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}
+        until, stay = grace_state.read(os.path.join(self.data, grace_state.NAME)) if self.job is None else (None, False)
+        if until is not None:
+            what['grace_until'] = until      # in its grace period: `job.py status`, the picker and the dashboard read this
+        elif stay:
+            what['grace_stay'] = True        # ... paused by a stay_up file
         if self.bad:
             what['refused'] = {k: str(v)[:200] for k, v in sorted(self.bad.items())[:20]}
         if self.not_copied:

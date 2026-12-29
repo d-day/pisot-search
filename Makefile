@@ -155,6 +155,7 @@ CLUSTER_REST_2 = \
 	"$(PYTHON) -m unittest cluster.test_work_list_s3 -v" \
 	"$(PYTHON) -m unittest cluster.node.test_notices -v" \
 	"$(PYTHON) -m unittest cluster.node.test_grace_commitment -v" \
+	"$(PYTHON) -m unittest cluster.test_grace_state -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_fable_observatory -v" \
 	"$(PYTHON) -m unittest cluster.test_run_about -v" \

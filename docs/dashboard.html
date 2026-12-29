@@ -169,6 +169,7 @@
   .orch-bar .dot{display:inline-block;vertical-align:middle}
   .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
   .orch-bar b{color:var(--text);font-weight:600}.orch-bar .orch-tag{font-weight:700;letter-spacing:.05em;color:var(--text);font-size:0.68rem}
+  .orch-grace{color:var(--amber);font-variant-numeric:tabular-nums}
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
   .orch-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
   .orch-spark{display:inline-flex;align-items:center}
@@ -1111,12 +1112,38 @@ function mergeUnmanaged(feeds) {
            cores: null, since_ts: null };
 }
 const POWERING_OFF_TRUST_SEC = 900;
+// A node out of work waits out its grace period before it powers itself off (cluster/grace_state.py). Its feed then
+// carries grace_until (epoch seconds), or grace_stay while a stay_up file pauses the countdown. A silent feed says
+// nothing about now, so it counts as no grace.
 function poweringOffOf(d, n) {
   if (!d || d.powering_off !== true || !n || (n.state !== 'running' && n.state !== 'pending')) return false;
   const age = feedAgeSec(d);
   return age != null && age < POWERING_OFF_TRUST_SEC;
 }
 const coresText = u => { if (!Number.isFinite(u.cores)) return 'busy'; const c = Math.round(u.cores * 10) / 10; return `${u.estimated ? '~' : ''}${c >= 10 ? Math.round(c) : c.toFixed(1)} cores`; };
+const GRACE_TRUST_SEC = 120;
+function graceOf(d, n) {
+  if (!d || !n || n.state !== 'running') return null;
+  const age = feedAgeSec(d);
+  if (age == null || age > GRACE_TRUST_SEC) return null;
+  if (d.grace_stay === true) return { stay: true };
+  const until = Number(d.grace_until);
+  return Number.isFinite(until) && until * 1000 > Date.now() ? { until } : null;
+}
+function graceClock(untilSec) {
+  const left = Math.max(0, Math.ceil(untilSec - Date.now() / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+}
+function graceSpan(g) {
+  if (g.stay) return `<span class="orch-grace" title="Out of work, but a stay_up file on the node pauses its countdown: it will not power off until the file is removed">grace · paused</span>`;
+  return `<span class="orch-grace" data-until="${g.until}" title="Out of work. The node powers itself off when this reaches 0:00, unless a job arrives first (a stay_up file pauses it)">grace ${graceClock(g.until)}</span>`;
+}
+setInterval(() => {
+  document.querySelectorAll('.orch-grace[data-until]').forEach(el => {
+    const until = Number(el.dataset.until);
+    el.textContent = until * 1000 > Date.now() ? `grace ${graceClock(until)}` : 'powering off';
+  });
+}, 1000);
 const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length,
   orb: DEFAULT_ORA_LIST.filter(oraIsBig).length, local: 1 };
 function runningText(svc, d) {
@@ -3484,6 +3511,7 @@ function orchNodeRow(n, d) {
   const known = PROVIDERS.some(p => p.key === key);
   const tag = known ? providerName(key) : n.tagText || String(n.provider || '?').toUpperCase();
   const off = poweringOffOf(d, n);
+  const grace = off ? null : graceOf(d, n);
   const live = !off && isLive(d) && n.state !== 'stopped';
   const stateCls = off ? '' : n.state === 'running' ? (d && !live ? 'stale' : 'live') : n.state === 'pending' ? 'stale' : '';
   let slotCpu = '', slotHourly = '', slotTask = '';
@@ -3524,7 +3552,7 @@ function orchNodeRow(n, d) {
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : n.tagClass || ''}">${orchEsc(tag)}</span>` +
-    `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
+    `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : grace ? graceSpan(grace) : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
     diskOrFrozen +

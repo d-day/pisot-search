@@ -544,6 +544,7 @@ def _fleet_one(name, reports, ops, read):
         'disk_free_gb': (rep or {}).get('disk_free_gb'),
         'disk_total_gb': (rep or {}).get('disk_total_gb'),
         'report_age_sec': _report_age(rep, time.time()),
+        'grace_until': (rep or {}).get('grace_until'), 'grace_stay': (rep or {}).get('grace_stay'),
     }
 
 
@@ -660,6 +661,7 @@ def fleet_from_status(url, read_http=http_read, now=None, max_age=STATUS_STALE_S
             'hold': n.get('hold'),
             'hold_by': n.get('hold_by'),
             'report_age_sec': n.get('report_age_sec'),
+            'grace_until': n.get('grace_until'), 'grace_stay': n.get('grace_stay'),
             'source': 'status_fleet',
             'feed_age_sec': pub_age,
             'check_age_sec': check_age,
@@ -728,8 +730,26 @@ def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FL
             'disk_free_gb': rep.get('disk_free_gb'), 'disk_total_gb': rep.get('disk_total_gb'),
             'hold': n.get('hold'), 'source': 'orchestrator', 'feed_age_sec': age,
             'report_age_sec': _report_age(rep, now if now is not None else time.time()),
+            'grace_until': rep.get('grace_until'), 'grace_stay': rep.get('grace_stay'),
         })
     return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
+
+
+def grace_label(r, now=None):
+    """`GRACE m:ss` for a running node with no job that waits to power itself off (its report carries
+    grace_until, cluster/grace_state.py), `GRACE paused` while a stay_up file holds it, else None.
+    A feed is up to a minute old and a grace period is 45 s: a deadline already passed reads `GRACE over?`"""
+    if r.get('state') != 'running' or r.get('job'):
+        return None
+    if r.get('grace_stay') is True:
+        return 'GRACE paused'
+    until = r.get('grace_until')
+    if isinstance(until, bool) or not isinstance(until, (int, float)):
+        return None
+    left = int(until - (time.time() if now is None else now))
+    if left <= 0:
+        return 'GRACE over?' if r.get('availability') == 'RUNNING_GRACE' else None
+    return f'GRACE {left // 60}:{left % 60:02d} left'
 
 
 def format_fleet(rows):
@@ -740,6 +760,7 @@ def format_fleet(rows):
     out = ['node             prov   status             cores  cpu%   $/hr   spent of budget disk free   wake   job']
     for r in rows:
         status = r.get('availability') or r['state']
+        status = grace_label(r) or status
         if status == 'PARKED' and r.get('hold'):
             status = f"PARKED ({str(r['hold'])[:18]})"
         cores = str(r['workers']) if r['workers'] is not None else '-'

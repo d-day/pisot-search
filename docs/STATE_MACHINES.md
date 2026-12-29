@@ -51,7 +51,7 @@ Each round checks every cluster's cloud state, status feed, and parked marker be
 In-memory counters live in `Watchdog.fails`, `Watchdog.alerted`, and `Watchdog.unstaffed` (`cluster/orchestrator/watchdog.py`).
 
 - **Node recovery states:** `CONFIG_ERROR`, `ACTIVE_RUNNING`, `STOPPED_WATCH`, `STOPPED_PARKED`, `STOPPED_UNREADABLE`, `STOPPED_TERMINAL`, `STOPPED_GUARD`, `STOPPED_FAILING`, `STARTED_PENDING`.
-- **Availability projection:** `PENDING`, `STOPPING`, `RUNNING_BUSY`, `RUNNING_IDLE`, `RUNNING_SILENT`, `BUDGET_CAP`, `PARKED`, `STOPPED_WAKEABLE`, `STOPPED_MANUAL`, `UNKNOWN`.
+- **Availability projection:** `PENDING`, `STOPPING`, `RUNNING_BUSY`, `RUNNING_GRACE`, `RUNNING_IDLE`, `RUNNING_SILENT`, `BUDGET_CAP`, `PARKED`, `STOPPED_WAKEABLE`, `STOPPED_MANUAL`, `UNKNOWN`.
 - **Unstaffed tracker states:** `ABSENT`, `UNSEEN`, `STAFFED`, `WAITING`, `ALERTED`.
 - **Invariant 1:** never start a node that is parked, unreadable, at `>= 95%` budget, finished, or holding a snapshot volume (`rc == 3`).
 - **Invariant 2:** each alert key fires once until the condition clears, then re-arms.

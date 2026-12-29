@@ -317,8 +317,9 @@ def load_fleet_meta(path=FLEET):
 
 
 def compute_availability(state, hold=None, hold_by=None, wake='off', budget_usd=None, spend_usd=None,
-                         job=None, report_age_sec=None):
-    """Unambiguous availability label shared with job.py status and cold research AIs."""
+                         job=None, report_age_sec=None, grace_until=None, grace_stay=False, now=None):
+    """Unambiguous availability label shared with job.py status and cold research AIs.
+    RUNNING_GRACE: out of work and waiting to power itself off (grace_until in the future, or paused by stay_up)."""
     st = (state or 'unknown').lower()
     if st in ('pending', 'starting'):
         return 'PENDING'
@@ -329,6 +330,8 @@ def compute_availability(state, hold=None, hold_by=None, wake='off', budget_usd=
             return 'RUNNING_SILENT'
         if job:
             return 'RUNNING_BUSY'
+        if grace_stay or (grace_until is not None and now is not None and grace_until > now):
+            return 'RUNNING_GRACE'
         return 'RUNNING_IDLE'
     if st == 'stopped':
         if budget_usd and budget_usd > 0 and spend_usd is not None and spend_usd >= budget_usd * BUDGET_FRACTION:
@@ -1056,6 +1059,9 @@ class Watchdog:
             hold_by = meta.get('hold_by') if hold else None
             wake = meta.get('wake') or 'off'
             job_id = rep.get('job') if isinstance(rep.get('job'), str) and rep.get('job') else None
+            gu = rep.get('grace_until')       # the node's own report: when its grace period ends (cluster/grace_state.py)
+            grace_until = int(gu) if isinstance(gu, (int, float)) and not isinstance(gu, bool) and gu > 0 else None
+            grace_stay = rep.get('grace_stay') is True
             state = r.get('state') or 'unknown'
             note = r.get('note')
             if note and has_private_leak(str(note)):
@@ -1070,6 +1076,7 @@ class Watchdog:
                     state, hold=hold, hold_by=hold_by, wake=wake,
                     budget_usd=budget_usd, spend_usd=spend_usd,
                     job=job_id, report_age_sec=report_age_sec,
+                    grace_until=grace_until, grace_stay=grace_stay, now=now_i,
                 ),
                 'hold': hold,
                 'hold_by': hold_by,
@@ -1090,6 +1097,8 @@ class Watchdog:
                 'feed_updated_ts': feed_updated_ts,
                 'job': job_id,
                 'idle_poweroff': rep.get('idle_poweroff') if isinstance(rep.get('idle_poweroff'), bool) else None,
+                'grace_until': grace_until,
+                'grace_stay': grace_stay or None,
                 'note': note,
             })
         nodes.sort(key=lambda n: (n['hourly_usd'] or 0.0, n['name']))
@@ -1112,7 +1121,7 @@ class Watchdog:
             'jobs_source': self.jobs_source,
             'notes': {
                 'scope': 'Cloud compute nodes watched by the orchestrator. Excludes local-pc (check locally) and the orchestrator host itself (never compute).',
-                'availability': 'RUNNING_BUSY | RUNNING_IDLE | RUNNING_SILENT | STOPPED_WAKEABLE | STOPPED_MANUAL | PARKED | BUDGET_CAP | PENDING | STOPPING | UNKNOWN.',
+                'availability': 'RUNNING_BUSY | RUNNING_GRACE | RUNNING_IDLE | RUNNING_SILENT | STOPPED_WAKEABLE | STOPPED_MANUAL | PARKED | BUDGET_CAP | PENDING | STOPPING | UNKNOWN.',
                 'commands': 'Fast: python3 cluster/ops/job.py status | Fresh cloud check: job.py fleet --live',
             },
             'nodes': nodes,

@@ -142,7 +142,10 @@ Only three things end it early:
 * **Keep it up:** `touch /var/lib/pisot/data/stay_up`.\
   Removing the file starts a new countdown.
 * **Power off now:** `sudo poweroff`.
-* **Budget:** the cost guard keeps running, so the 95% cap still applies.\
+* **Budget:** the cost guard keeps running, so the 95% cap still applies.
+* **Shown as `grace`:** while it waits, `wind_down.py` writes `$DATA/grace_until` (`cluster/grace_state.py`: the poweroff time in epoch seconds, or `stay` while `stay_up` pauses it).\
+  The status feed carries it as `grace_until`, the job report too, and the orchestrator turns it into the `RUNNING_GRACE` label. `job.py status` prints `GRACE 0:32 left` and the dashboard Nodes list `grace 0:32`.\
+  `run.sh` removes the file at every start, and a deadline in the past is never read as a grace period.\
   A budget-cap stop
   powers off at once, with no grace period.
 
