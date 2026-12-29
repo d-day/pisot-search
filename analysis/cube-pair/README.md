@@ -311,7 +311,7 @@ They are explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "
 - **Gate:** no change at all for `A0`, `t = 12`, `t = 14`, `L = 8`, `B1`, `B0`, S-mode, trace −1 or any other switch value. Test builds that add `t = 14` or `L = 8` do cut those windows.
 - **Resume:** a run stopped again and again (`SIGUSR2`) and resumed from `RESUME_CURSOR` gives the uninterrupted answers, nodes and counters.
 - **Pieces:** splitting a window by `E_2` ranges, as `q_search._split_spec` does, gives the same answers and counts.
-- **Default:** with the switch unset, the output equals that of the commit before the cut (`b37e147c`). CI checks out one commit, so it skips this part.
+- **Default:** with the switch unset, the output equals that of the commit before the cut (`0c96ebf9`). CI checks out one commit, so it skips this part.
 - **Controls:** seven broken copies of the cut each fail a check, for example one that kills every prefix or ignores `cpc_allow`.
 
 ```bash

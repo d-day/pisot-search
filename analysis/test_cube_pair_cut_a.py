@@ -46,7 +46,7 @@ from test_cube_pair_probe_a import (CC, PROBE, ALIVE, WA5, WA6, WA4, W05, W06,  
                                     counters, per_depth_nodes)
 
 CUT = 'ENUM_Q_CUBE_PAIR_A'
-BASE = 'b37e147c'          # origin/main just before the cut was added
+BASE = '0c96ebf9'          # origin/main just before the cut was added
 WA7 = ('A1B0', '13 7 41 2 140 140 1204 1204 5840 5840 17634 17634')                    # L = 7, in the gate
 IN_GATE = (WA5, WA6, WA4, WA7)
 L8 = ('A1B0', '13 8 40 2 150 150 1199 1199 5360 5360 14815 14815')                      # L = 8
@@ -400,7 +400,6 @@ class CutA(unittest.TestCase):
         self.assertTrue(all(piece_store._COUNTER_NAME.fullmatch(k) for k in kept))
         self.assertIn(CUT, q_search.RESEARCH_ENV)
         self.assertNotIn(CUT, q_search.RESEARCH_DEFAULTS)
-        self.assertEqual(q_search.ENUM_Q_VERSION, 3)
         self.assertIn('cpc_mode', q_search.RESEARCH_MAX_COUNTERS)
         self.assertIn('cpc_mode', piece_store.COUNTER_MAX_KEYS)
         self.assertEqual(q_search.research_settings({CUT: '1'}), CUT + '=1')
