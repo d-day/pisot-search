@@ -89,6 +89,16 @@ class Independent(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'interlacing'):
             verify(r)
 
+    def test_last_root_with_cut(self):
+        # v5 < 4 by the cut, but sum v = 6 and the first four exceed
+        # 0 + 1 + 1 + 1. With v5 <= 3 the strict witness closes at zero.
+        r=dict(type='leaf',t=4,case='B1',L=2,mask=0,cls=[1,0],gst={},cuts=['s1','s2'],
+               counts=[0,3,1],wpos={'s4':5},den=1,lden=2,lam={},nu=[2,-2],range=[3,3],
+               kap={'10':2,'12':2,'14':2,'16':3},x=[])
+        self.assertEqual(verify(r)[1],0)
+        with self.assertRaisesRegex(ValueError,'nonnegative'):
+            verify(dict(r,range=[3,4]))
+
     def test_report(self):
         self.assertEqual(root_claims()[14,'A0',8,0],[(57,223)])
         p = Proof((15,'A0',2,2))

@@ -168,19 +168,26 @@ class Tangent:
                 self.g[i] += sg*(lo+hi)-2*mu*x
         else:
             require(r['type']=='leaf' and not (mu or sg or 'a2' in r), "leaf type")
+        last = self.layout.v[-1]
         for i,c in enumerate(self.g):
-            endpoint = self.layout.box[i][c>0]
-            if endpoint is None:
-                # The last W root has no pole above it. The other free
-                # W roots must still contribute their lower bounds to sv.
-                # Fixed roots have already been removed from that sum.
-                self.base += c*sv
-                for j in range(self.n,self.size):
-                    if j != i:
-                        self.linear(self.layout.box[j][0],-c)
-            else:
-                self.linear(endpoint,c)
-        return self.base+upper(self.form), strict
+            if i == last and c > 0:
+                continue
+            self.linear(self.layout.box[i][c>0],c)
+        if isinstance(last,str) or self.g[last] <= 0:
+            return self.base+upper(self.form), strict
+
+        # Keep both candidate forms intact so exact cancellations are possible
+        # even when a declared cut also bounds the last companion root.
+        c = self.g[last]
+        cap = self.form.copy()
+        for j in range(self.n,last):
+            cap[self.layout.box[j][0]] -= c
+        best = c*sv+upper(cap)
+        edge = self.layout.box[last][1]
+        if edge is not None:
+            self.linear(edge,c)
+            best = min(best,upper(self.form))
+        return self.base+best, strict
 
 
 def verify(r):
