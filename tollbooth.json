@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T09:25:43Z",
+ "generated_at": "2026-12-29T09:26:35Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,36 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "fix/program-job-aws-keys",
-   "conclusion": "failure",
-   "created": "2026-12-29T07:59:54Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "cluster (cluster-rest-1, 8)",
-    "turnstile"
-   ],
-   "id": 52477492503,
-   "jobs": 18,
-   "longest_job": 84.0,
-   "longest_job_name": "analysis (analysis-5, 4)",
-   "pr": 732,
-   "slowest_checkout": 5.0,
-   "start_spread": 102.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 49.2,
-    "changes": 3.0,
-    "checks": 7.9,
-    "cluster": 24.2,
-    "fleet": 11.6,
-    "gap": 6.0,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 111.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/replay-job-deep",
    "conclusion": "success",
@@ -1076,6 +1046,41 @@
    },
    "wall": 115.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-29T09:23:29Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52490482855,
+   "jobs": 20,
+   "longest_job": 92.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 746,
+   "slowest_checkout": 14.0,
+   "start_spread": 140.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     84.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 46.6,
+    "changes": 2.5,
+    "checks": 20.0,
+    "cluster": 24.1,
+    "enum": 2.2,
+    "fleet": 22.1,
+    "gap": 5.0,
+    "rust": 17.4,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 151.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
