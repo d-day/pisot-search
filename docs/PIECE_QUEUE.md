@@ -37,13 +37,16 @@ Any test run needs a proposal first (`docs/TEST_RUNS.md`).
 Real runs have been done: the queue alone gave no useful wall-time gain, but with fan-out on one cell finished 1.6 times sooner (see [SHARING_DEAD_END.md](SHARING_DEAD_END.md)).
 
 A piece that stops early commits the rest of its range as children.
+
 The last child, the rest of the outermost level, is one piece that carries most of the work, so it can run alone for a long time (in the one-node run `pq-count-1` the longest chain of such pieces took 810 s of an 834 s run).
+
 With `PISOT_TEST_PIECE_QUEUE_FANOUT=n` (off by default) the node halves that child at once, then its halves, at most `n` times in all, so other cores can start on them.
 The halvings are ordinary `split` records, the same kind a timed-out piece commits.
 
 ## Two tables (`PISOT_TEST_PIECE_QUEUE_TABLE2=1`, off by default)
 
 The free table gives 25 read and 25 write units a second, and one queue paces itself to 20 of each.
+
 A second free table in `us-east-2` (`pisot-pieces-2`) gives another 25, so the queue can use twice as many.
 Each record goes to one of the two tables by a fixed hash of its key, so a lease or an out record is always found in the table that holds it.
 
@@ -129,13 +132,14 @@ Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the
 `enum_q` counts how often its optional cuts (rules that skip parts of the search) fire, and these counts show whether a switch under test did anything.
 They are measurement only: they are in no piece id, identity or digest, and no result depends on them.
 
-They are kept only while a research switch is set to a non-default value: `ENUM_Q_CUBE_PAIR`, `ENUM_Q_CUBE_PAIR_PROBE`, `ENUM_Q_CUBE_PAIR_PROBE_A` or `ENUM_Q_TP_FAST`.\
+They are kept only while a research switch is set to a non-default value: `ENUM_Q_CUBE_PAIR`, `ENUM_Q_CUBE_PAIR_PROBE`, `ENUM_Q_CUBE_PAIR_PROBE_A`, `ENUM_Q_CUBE_PAIR_A` or `ENUM_Q_TP_FAST`.\
 Other runs' records and rows do not change.
 
 Each finished piece carries its counts in its record, and the cell's row in `results.jsonl` carries the sums as `research_counters`.
 The row's `stderr` text repeats them after `research:`.
 
-The classic worker (no piece queue) keeps them too: each `subtask_attempt` in its shadow ledger carries that attempt's counts.\
+The classic worker (no piece queue) keeps them too: each `subtask_attempt` in its shadow ledger carries that attempt's counts.
+
 The cell's split state and checkpoint carry the sums, so a stopped run's counts can still be read, and the row carries them as above.\
 Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
 
@@ -151,6 +155,8 @@ Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
 - `cpa_kill`, `cpa_kill_<n>`: prefixes where every bit of the tree is first clear, so the prefixes that cut would skip.
 - `cpa_shadow`, `cpa_shadow_<n>`: nodes searched below such a prefix (the prefix's own node included), so the nodes that cut would save.
 - `cpa_dead_a1`, `cpa_dead_b0`, and `_<n>`: `A1B0` prefixes where both bits of one polynomial are first clear while the other polynomial keeps a bit.
+- `cpc_mode`: set by `ENUM_Q_CUBE_PAIR_A=1`, the real cut in the `A1B0` tree (the largest over the pieces).
+- `cpc_cuts`, `cpc_cuts_<n>`: prefixes that cut pruned, in all and at depth `n`, per attempt; nodes below them are not counted. Pieces that enter the same killed prefix again each count it.
 - `ep_fast_accept`, `ep_fast_fallback`: endpoint projections set up by the short method, and those that needed the full one.
 - `tail_nodes`, `tail_prunes`, `ep_prunes`, `lat_prunes`, `lat_quad`: work and hits of the tail, endpoint and lattice cuts.
 - `leaf_cert_calls`, `leaf_cert_none`, `leaf_cert_overturned`: certified bounds asked for at the last level, those that gave no bound, and rejections the certified bound took back.
@@ -158,7 +164,7 @@ Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
 
 Three things to know when reading them:
 
-- **A missing name is not a zero.** `enum_q` leaves out `cube_pair_*` where the cut never applies (it needs a `B1` cell with `t` from `13` to `17` and `L` from `4` to `7`), `cp_probe_*` where the probe never applies (`B1`, `t` from `13` to `17`, `L` at least `4`), `cpa_*` where its probe never applies (`A1B0` or `A0`, `t` from `13` to `17`, no S-mode), and `ep_fast_*` when both are `0`.
+- **A missing name is not a zero.** `enum_q` leaves out `cube_pair_*` where the cut never applies (it needs a `B1` cell with `t` from `13` to `17` and `L` from `4` to `7`), `cp_probe_*` where the probe never applies (`B1`, `t` from `13` to `17`, `L` at least `4`), `cpa_*` where its probe never applies (`A1B0` or `A0`, `t` from `13` to `17`, no S-mode), `cpc_*` where the `A1B0` cut never applies (`A1B0`, `t = 13`, `L` from `4` to `7`), and `ep_fast_*` when both are `0`.
   An `A0` cell prints no `a1`, `b0` or `cpa_dead_*` names, and per-depth names appear only where nonzero.
 - **No counter shows `ENUM_Q_TP_FAST` at work.** Despite the name, `ep_fast_*` belongs to the endpoint cut and counts the same with that switch off; compare `tail_prunes`, `nodes_total` and time with a run without it.
 - **Some work is not counted.** A piece that timed out leaves no counts, and a `B0` cell filtered from the `A1` qcache has none because nothing was searched.
