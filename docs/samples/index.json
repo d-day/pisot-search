@@ -1,0 +1,18 @@
+[
+ {
+  "id": "2026-12-29-fleet-2000",
+  "date": "2026-12-29",
+  "label": "fleet-2000",
+  "paths_per_slice": 2000,
+  "enum_q_version": 4,
+  "settings": {},
+  "scope": {
+   "t_min": 14,
+   "t_max": 17,
+   "l_min": 2,
+   "l_max": 8
+  },
+  "file": "2026-12-29-fleet-2000.json",
+  "pinned_baseline": true
+ }
+]
