@@ -72,6 +72,7 @@ DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
 DEFAULT_TABLE_UNITS = 25
 MAX_TABLE_UNITS = 500
 TABLE_UNITS_REFRESH_SEC = 30.0 # how often live describe_table capacity is re-checked
+DEFAULT_TABLE_REFRESH_PACED_SEC = 5.0   # while the node waits for the table budget; 0 = off (always 30 s)
 PACED_RECENT_SEC = 10.0        # a node counts as paced this long after it last waited for the table budget
 DEFAULT_IO_WORKERS = 1
 MAX_IO_WORKERS = 16
@@ -140,7 +141,7 @@ def settings(env=None):
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
         'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
         'table_units': _parse_int(env, TABLE_UNITS_ENV, DEFAULT_TABLE_UNITS, 1, MAX_TABLE_UNITS),
-        'table_refresh_paced_sec': _parse_float(env, TABLE_REFRESH_PACED_ENV, 0.0, 0.0, TABLE_UNITS_REFRESH_SEC),
+        'table_refresh_paced_sec': _parse_float(env, TABLE_REFRESH_PACED_ENV, DEFAULT_TABLE_REFRESH_PACED_SEC, 0.0, TABLE_UNITS_REFRESH_SEC),
         'io_workers': _parse_int(env, IO_WORKERS_ENV, DEFAULT_IO_WORKERS, 1, MAX_IO_WORKERS),
     }
 

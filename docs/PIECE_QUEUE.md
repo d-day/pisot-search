@@ -109,7 +109,7 @@ The worker prints `piece queue summary: {...}` at the end, and the shadow ledger
   `wait` is the thread idle while every core is busy, so a large `wait` is healthy; `claim` includes any pacing wait.
 - `fanout_splits`, `fanout_partials`: halvings made and partial pieces that got them; present only with `PISOT_TEST_PIECE_QUEUE_FANOUT` on.
 - `table_units`: the `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` setting, present only when it is not `25`.
-- `table_refresh_paced_sec`, `table_fast_checks`: the `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC` setting and how many table re-reads it made on the short interval; present only when it is above `0`.
+- `table_refresh_paced_sec`, `table_fast_checks`: the `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC` setting (default `5`) and how many table re-reads it made on the short interval; present only when it is above `0`.
 - `io_workers`, `commits_pipelined`: concurrent I/O worker threads and pipelined piece commits; present only when `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` is above `1`.
 - `table2`, `units_read_t1`, `units_written_t1`, `units_read_t2`, `units_written_t2`, `paced_sec_t1`, `paced_sec_t2`: units and pacing waits of each table; present only with `PISOT_TEST_PIECE_QUEUE_TABLE2` on. `units_read` and `units_written` stay the sums.
 
@@ -174,7 +174,7 @@ Three things to know when reading them:
 `pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated **`100`**, and hard system-wide maximum **`200`**.
 
 - **Workers follow the real table:** `DynamoPieceQueue.read_table_units()` calls read-only `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, pacing `BudgetedClient` to the table's actual provisioned capacity (capped at `500`; falls back to `TABLE_UNITS` if `describe_table` fails or the table is on-demand).
-- **Faster re-read while paced (off by default):** `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC=5` makes a node that is waiting for the table budget re-read the table every `5 s` (and for `10 s` after it last waited) instead of every `30 s`.\
+- **Faster re-read while paced (on by default):** a node that is waiting for the table budget re-reads the table every `5 s` (and for `10 s` after it last waited) instead of every `30 s`. `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC=0` turns it off.\
   It was added after `late-join-7`: 76% of the waiting came in the 27–30 s between the relay raising the table and the first node noticing.
   The range is `0` (off) to `30`; running nodes need an update before they know the setting.
 - **Telemetry on the 10 s heartbeat & `pieces.json`:** nodes publish `ddb: {actual, max: 200, wanted_s, paced_s, sdk_retried}`, which `watch_status.py` forwards on the 1 s pulse feed.
