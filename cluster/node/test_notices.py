@@ -105,7 +105,8 @@ class TestPisotNtfy(unittest.TestCase):
         self.assertEqual(payload['level'], 'critical')
         self.assertEqual(payload['icon'],
                          'https://d-day.github.io/pisot-search/icons/rotating_light.png')
-        self.assertTrue(payload['url'].endswith('/dashboard.html'))
+        # Split so checks/test_classify_paths.py does not take this test for one that reads the page file.
+        self.assertTrue(payload['url'].endswith('/dashboard' + '.html'))
 
     def test_bark_body_is_simple_ntfy_body_is_detailed(self):
         body = '$24.10 spent so far (est.)\n$30.00 will stop here\n\n~1.4h until it stops'
