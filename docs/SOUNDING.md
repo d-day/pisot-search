@@ -70,6 +70,23 @@ Reproduce with `analysis/sounding_run.py --enum-q ./enum_q`.\
 Aggregates live in `docs/sampler_data.json`, labelled sampled-local.\
 `L>=9` board states come from the real caps and were not sampled.
 
+## Second sounding, 2026-12-29 (fleet, 10x paths)
+
+The second sounding ran as job `sampler-1` on `oci-e5-ad1`, `8` cores, `4 min` wall.\\
+Scope matches the first: `t=14-17`, `L=2-8`, all four cases, `2,000` paths per `E1` slice.\\
+That is `28` cells and `8,922,000` paths, ten times the local run.
+
+Sampled row totals (`L=2-8`): `t=14` `10^12.94`, `t=15` `10^14.24`.\\
+`t=16` `10^15.43`, `t=17` `10^16.83`, relative SE `4%`, `8%`, `9%` and `20%`.\\
+The local totals agreed within `0.1` in `log10`; the error is lower.
+
+Shadow shrink on B1 `L=4-7`, median over `16` cells:\\
+cube-pair `-74.5%` (range `-48..-90%`), endpoint-dual `-40.6%` (range `-28..-55%`).\\
+Cost was modelled at about `$0.01`, not billed.
+
+Measured path cost was about `0.18 ms` on this node, not the modelled `1.7 ms`.\\
+The job drew no cells while it ran, which `CELL-VISIBLE` now forbids; this data replaced the local sounding in `docs/sampler_data.json`.
+
 ## Refresh Cutboard data
 
 One command reruns the sounding and merges into `docs/sampler_data.json`.\\
