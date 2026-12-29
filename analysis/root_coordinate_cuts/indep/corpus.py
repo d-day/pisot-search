@@ -63,6 +63,7 @@ def manifest_objects(payload,sources):
 def reconcile(lines,manifest="full.jsonl"):
     wanted = {r['id']:r['payload'] for r in map(record,(HERE/manifest).read_bytes().splitlines())}
     totals = Counter()
+    pilot_run = None
     for row in lines:
         require(row['id'] in wanted,'duplicate or unexpected winner')
         p = wanted.pop(row['id'])
@@ -76,6 +77,12 @@ def reconcile(lines,manifest="full.jsonl"):
                 tuple(r['key'])==cell(p),'wrong group or file inventory')
         require((r['claims']>0)==(p['mode']=='claims'),'wrong coverage mode')
         if manifest=='test2.jsonl':
+            # The runner stores the worker as "<node>/<slot>" on the outer record.
+            node,_,slot = row.get('owner','').partition('/')
+            run = (row.get('list'),node)
+            require(row.get('complete') is True and run[0] and node and slot and
+                    (pilot_run is None or run==pilot_run),'need one completed run on one node')
+            pilot_run = run
             require(r['claims']==1 and r['empty_pairs']==(12 if p['t']==15 else 0)
                     and r['checked']>0,'wrong two-item inventory')
         totals[group] += r['checked']

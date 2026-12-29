@@ -92,7 +92,7 @@ class Inventory(unittest.TestCase):
             tag = sha256(json.dumps(p,sort_keys=True).encode()).hexdigest()
             result = dict(complete=True,cloud_tag=tag,key=cell(p),checked=1,failed=0,uncovered=0,
                           claims=1,files=n,bytes=size,empty_pairs=pairs)
-            rows.append(dict(id=entry['id'],result=result))
+            rows.append(dict(id=entry['id'],result=result,owner='first/1',list='pilot',complete=True))
         self.assertEqual(reconcile(reversed(rows),'test2.jsonl'),
                          {'14':1,'15':1,'files':40,'bytes':1531349,'claims':2,'empty_pairs':12})
         with self.assertRaisesRegex(ValueError,'missing winners'):
@@ -101,6 +101,9 @@ class Inventory(unittest.TestCase):
             reconcile(rows+rows,'test2.jsonl')
         with self.assertRaisesRegex(ValueError,'missing winners'):
             reconcile(rows,'selected.jsonl')
+        for change in (dict(owner='second/1'),dict(list='other'),dict(complete=False)):
+            with self.assertRaisesRegex(ValueError,'one completed run'):
+                reconcile([rows[0],dict(rows[1],**change)],'test2.jsonl')
         rows[1]['result']['empty_pairs'] -= 1
         with self.assertRaisesRegex(ValueError,'wrong two-item inventory'):
             reconcile(rows,'test2.jsonl')
