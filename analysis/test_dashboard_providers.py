@@ -1,7 +1,7 @@
 """Checks for dashboard provider on/off switches.
 
 A switched-off provider (e.g. Oracle never set up, credits exhausted) loses
-its card and status pill and the remaining boxes widen to fill the width.
+its status pill.
 Its work still counts in the totals. The off set persists in localStorage;
 ?disable=ora,aws overrides for one visit.
 
@@ -18,17 +18,15 @@ HTML = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
 
 
 def test_static_wiring():
-    # One switch per provider: GCP, AWS and LOCAL default on, the two Oracle boxes off.
+    # One switch per provider: GCP, AWS and LOCAL default on, the two Oracle groups off.
     for sw in ('swGcp', 'swAws', 'swLocal'):
         assert f'id="{sw}" checked' in HTML, sw
     for sw in ('swOra', 'swOrb'):
         assert f'id="{sw}">' in HTML, sw
     assert "const DEFAULT_OFF = ['ora', 'orb'];" in HTML
-    # Grid width follows the enabled count (boxes widen, no empty track).
-    assert 'repeat(var(--svc-cols, 4), minmax(0, 1fr))' in HTML
-    assert "setProperty('--svc-cols', Math.max(1, on.length))" in HTML
-    # Card + pill both hidden when off.
-    assert "['card' + p.prefix, 'pill' + p.prefix]" in HTML
+    # No provider cards: the switches hide only the status pill.
+    assert 'svc-card' not in HTML and 'svcGrid' not in HTML
+    assert "['pill' + p.prefix]" in HTML
     # A switch hides, it does not subtract: no feed is skipped or dropped.
     assert not re.search(r"providerOn\('\w+'\)\s*\?\s*(await\s+)?(fetchOpt|merge|gcp\b|local\b)", HTML)
     for merged in ('renderAll(gcp,', 'mergeAwsFeeds(awsRes),', 'mergeOraFeeds(oraRes),'):
@@ -36,7 +34,7 @@ def test_static_wiring():
     # Persistence + URL override.
     assert 'pisotDisabledProviders' in HTML
     assert "params.get('disable')" in HTML
-    print('[ok] provider switch wiring (cards, pills, grid; totals keep every provider)')
+    print('[ok] provider switch wiring (pills only; totals keep every provider)')
 
 
 JS_TEST = r"""
