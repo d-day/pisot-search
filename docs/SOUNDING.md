@@ -111,6 +111,7 @@ It builds `enum_q` on the node and samples one `(t, L)` cell at a time.\\
 ```bash
 python3 cluster/ops/job.py start sampler-1 --code runs/sampler-1 --workdir analysis \
     --program "sounding_job.py {out} --workers {workers} --paths-per-slice 2000" \
+    --cell-feed yes \
     --what ... --learn ... --series ...
 ```
 

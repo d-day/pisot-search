@@ -996,6 +996,7 @@ class Nodes(unittest.TestCase):
 
     def program_job(self, jid, sha, program='gen/prog.py {out}/roots {workers}', *extra):
         return self.job('start', jid, '--code', sha, '--workdir', 'tools', '--program', program, *extra,
+                        '--cell-feed', 'no', '--cell-feed-reason', 'A small test program that visits no cells at all.',
                         '--what', f'A small program is run as the job called {jid}, to try out program jobs.',
                         '--learn', 'Whether a program job runs, stops, starts again and uploads what it wrote.',
                         '--series', 'This test stands alone and has no follow-up.')
@@ -2714,7 +2715,8 @@ class LocalDataAffinity(unittest.TestCase):
             def jobs(self): return {}, {}
             def nodes(self): return {}
         a = cli.parser().parse_args(['start', 'new-1', '--program', 'run_item.py {item}', '--code', sha, '--workdir',
-                                     'smoke', '--items', 'smoke/items1.jsonl', '--lease-min', '10', '--dry-run'])
+                                     'smoke', '--items', 'smoke/items1.jsonl', '--lease-min', '10', '--dry-run',
+                                     '--cell-feed', 'no', '--cell-feed-reason', 'A test program that visits no cells.'])
         with mock.patch.object(cli, 'REPO_ROOT', repo), self.assertRaises(SystemExit) as cm:
             cli.start(MemStore(), a, 9100)
         self.assertIn('no smoke/smoke/items1.jsonl', str(cm.exception))

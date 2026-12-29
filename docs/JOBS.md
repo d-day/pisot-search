@@ -437,6 +437,7 @@ survivors with a new script, sweeps over a list of cases.
 ```
 python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/t14 \
     --program "gen/drive.py data/windows.json {out}/root {workers}" \
+    --cell-feed no --cell-feed-reason "It builds certificates from a list and visits no cells." \
     --pip numpy==2.5.5 scipy==1.18.1 --what ... --learn ... --series ...
 aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the results
 ```
@@ -465,6 +466,12 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
   one quoted string.\
   On the node `{out}` becomes the output folder, `{workers}` the number of
   cores, `{pylib}` the package folder and `{code}` the top of the commit.
+* **`--cell-feed yes` or `--cell-feed no`** is required on a new program job (`CELL-VISIBLE` in `AGENTS.md`).\
+  `yes` says the program writes the dashboard cell feed: `job.py start` refuses it unless the program, or a module it imports, writes `stages.json` and the per-cell `split_` checkpoints.\
+  `no` says it visits no cells, and `--cell-feed-reason` gives the reason in one plain sentence of 20 to 160 characters. The reason goes into the job's note.
+* **A `no` that looks like cell work gets a warning,** when the program, its arguments or the job's `--t` or `--cells` mention `enum_q`, a range of `t`, the Sounding or a per-cell results file.\
+  It does not block: a person reads the reason. Nothing is declared for you, including a `--survivors --batch` job.
+* **The check runs when the job starts, not when it ends.** The feed is written on the node and is not copied back with the program's output, so a finished run cannot be checked for it.
 * **`--pip`** installs packages for this job only.\
   Pin every one as `name==version`, dependencies
   too: nothing else is pulled in.\

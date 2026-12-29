@@ -52,6 +52,7 @@ import run_about  # noqa: E402
 import work_list as WL  # noqa: E402
 import work_list_runner as WLR  # noqa: E402
 import program_job  # noqa: E402  (the node's rules for a bundle)
+import cell_feed  # noqa: E402  (CELL-VISIBLE: a program job says whether it visits cells)
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
@@ -435,6 +436,10 @@ def start(store, a, now):
                      'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
                      'or what to watch: --watch-unit')
         preflight_program(want)
+        try:
+            cell_feed.apply(a, want, REPO_ROOT)
+        except J.BadJob as e:
+            sys.exit(f'error: {e}. Nothing was added.')
         with_copy_default(a, want)
         if want.get('same_node_as'):
             ref_id = want['same_node_as']
@@ -896,6 +901,13 @@ def parser():
     p.add_argument('--program', help='a program job: the program (a .py or .sh path in the commit, from '
                    '--workdir) and its arguments, in one quoted string. {out}, {workers}, {pylib} and '
                    '{code} are filled in on the node')
+    p.add_argument('--cell-feed', choices=cell_feed.CHOICES,
+                   help='a program job must say whether it visits cells (CELL-VISIBLE in AGENTS.md): yes if the '
+                   'program writes the dashboard cell feed (stages.json); no if it visits no cells, with '
+                   '--cell-feed-reason')
+    p.add_argument('--cell-feed-reason', metavar='SENTENCE',
+                   help='with --cell-feed no: why the program visits no cells, in one plain sentence; '
+                   'it is shown with the job')
     p.add_argument('--items', metavar='FILE.jsonl',
                    help='a work-list job: a JSON-lines file in the commit (from --workdir), one '
                    '{"id": ..., "payload": {...}} per line. Every node that takes the job runs the '
