@@ -143,6 +143,77 @@ python3 cluster/ops/job.py results recheck-1     # copy what the nodes have sent
 * **What a snapshot holds:** the same files as the final copy.\
   A search that writes its rows only when a piece ends shows nothing new until then, so a snapshot is as fresh as the job's own output.
 
+## How fast a job starts
+
+The job system answers quickly when a node is free.\
+Follow a job with `job.py wait <id> --poll 5`, and never sleep for minutes between looks.
+
+Nodes read the job list every `5 s`, so a look more often than that finds nothing new.\
+A slow start has a cause that `job.py show` names, so look there instead of waiting.
+
+![Share of jobs a node had started, by wait, for three classes of start](assets/job_start_latency.svg)
+
+The wait is the time from `job.py start` to the node's own note that it started the job (`status.ran_on`).\
+It is measured on `289` jobs created `2026-12-27` to `2026-12-29`, mostly benchmark and sweep tests.\
+Each job is in the class that explains its wait.
+
+This is the system since commit `1f0c0970`, where a node reads the list every `5 s` instead of every `30 s`.\
+The chart's dashed line is the older system.
+
+| Class | Median | 90% by |
+|---|---|---|
+| `already on` (105 jobs) | `13 s` | `18 s` |
+| `powered off` (62 jobs) | `84 s` | `5.9 min` |
+| `behind another job` (122 jobs) | `15 min` | `49 min` |
+
+* **`already on`:** a node in its grace period or idle takes the job within seconds.\
+  `100` of `105` jobs started within `60 s`, and the slowest took `5.1 min`.
+* **`powered off`:** the wait is mostly the time until someone powers the node on.
+  * **Once it is on:** the node starts the job in a median `11 s`, 90% within `28 s`, the slowest `86 s`.
+  * **Before power-on:** from the job being written the median is `61 s`, 90% within `5.7 min`, the longest `14 min`.
+  * **Why so long:** `--wake` was asked late, or an approval question was waiting.
+* **`behind another job`:** the node spent more than `60 s` on other jobs first.\
+  None of these started within `60 s`, and the median was `15 min`.\
+  Most were a batch of jobs written together for the same node.
+* **The older system** (`51` jobs created `2026-12-23` to `2026-12-26`, start read from the cost ledger):
+  * `already on` had a median `2.9 min` (`17` jobs), against `13 s` now.
+  * `powered off` had a median `3.5 min` (`33` jobs), against `84 s` now.
+  * **Cause not isolated:** the old poll interval alone would add at most `30 s`, not minutes, so other changes in that time count too.
+  * **Small sample:** a rough comparison, not a measured effect.
+  * **Left out:** `11` jobs created from `2026-12-26` to the start of the first `where` note, because the code their node ran is unknown.
+* **After a failed run the node stays on** for the grace period (`PISOT_IDLE_GRACE_MIN`, default `5` minutes).\
+  Fix the job and start it again inside that time, and it lands in `already on`, with a median start of `13 s`.
+* **What the requester sees, from the code and not measured here:** a node reads the job list every `5 s`.\
+  It reports at once when it refuses a job or gives it up, and `job.py list` and `wait` show that.\
+  Progress shows at most once a minute.
+
+What to do:
+
+1. **Check the job before it starts:** `job.py start ... --dry-run` finds a wrong setting at once and writes nothing.
+2. **Follow it from the start:** run `job.py wait <id> --poll 5` straight after `start`; its first line is the earliest sign.
+   * **Cost of a look:** it reads `9` objects (the job, the node list and `7` node reports), `0.63 s` with the pinned `boto3` Python.
+   * **Cost of polling:** at `5 s` that is about `6,500` requests an hour, under a cent.
+   * **Use a Python with `boto3`:** without it, each object is one `aws` command, and a look takes far longer than `5 s`.
+3. **No sign after 2 minutes:** run `job.py show <id>`; `status.waiting` says what each node is busy with and which jobs come first.\
+   If the answer is "another job", the wait is the length of that job, so do not poll harder.
+4. **Retry inside the grace period:** when a run fails on a node, fix it and start again within `5 min`.
+
+Reproduce the figures with read access to the bucket:
+
+```
+python3 analysis/job_start_latency.py pull latency.json        # about 15 s; needs boto3
+python3 analysis/job_start_latency.py report latency.json --svg docs/assets/job_start_latency.svg
+```
+
+* **How a job is classed:** from the cost ledger of the node that started it ([COST_LEDGER.md](COST_LEDGER.md)).\
+  More than `60 s` on other jobs during the wait is `behind another job`; otherwise no ledger record on the creation second means `powered off`.
+* **Where the start time comes from:** the node's `where` note, which begins on `2026-12-27`.\
+  Older jobs use the first ledger record that names the job; on the jobs that have both it is a median `0 s` and a 90th percentile `1 s` later.
+* **Which system a job belongs to:** a job with a `where` note ran on code with the `5 s` poll, so it is the new system.\
+  A ledger-dated job created before `1f0c0970` is the old one, and the rest are left out.
+* **What it cannot see:** a node with no ledger records, a job started again after a stop (left out), and why a power-on was late.
+* **Rerun it** when the job loop, the grace period or the wake rules change.
+
 ## What `job.py show` and `job.py list` say about timing and code
 
 These fields tell you when a job really started, what it waits behind and which code a node runs.
@@ -613,7 +684,7 @@ This is the loop each machine follows while it is on.
 
 1. **Start:** it updates its code (`PISOT_POST` defaults to `off`).
 2. **Choose:** highest priority first, then oldest.\
-   It looks at the list every 30 s.
+   It looks at the list every 5 s (`PISOT_JOBS_POLL_SEC`).
 3. **Switch:** if its job is stopped, or a job of higher priority appears, running searches save
    their place and the node moves on.\
    Equal priority waits its turn.
