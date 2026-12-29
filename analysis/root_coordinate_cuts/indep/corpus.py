@@ -10,6 +10,7 @@ from coverage_check import record, root_claims
 from numbers_exact import require
 from patterns import cell
 
+LEVEL2_SHA256 = '3996f7f82fc8ab408461606f2b01e34ad46520414d9b18dbabf75087ee999142'
 EXTRA = {(15,'A0',7,0),(15,'B0',7,0)}
 HERE = Path(__file__).resolve().parent
 
@@ -60,10 +61,39 @@ def manifest_objects(payload,sources):
     return selected
 
 
+def full_claim_counts(payloads):
+    # Each published (cell,A1) can have multiple accepted A2 ranges.
+    # Count the exact claim2 input pinned by the runner.
+    roots = root_claims()
+    raw = (HERE/'claims_l2_t14.jsonl').read_bytes()
+    require(sha256(raw).hexdigest()==LEVEL2_SHA256,'changed level-two claims')
+    second = Counter(cell(record(line)) for line in raw.splitlines())
+    primary = [cell(p) for p in payloads.values() if p['mode']=='claims']
+    require(Counter(primary)==Counter(roots.keys()) and second.keys()<=roots.keys(),
+            'published claim groups differ from full list')
+    require(sum(map(len,roots.values()))==580 and sum(second.values())==716,
+            'published claim inventory')
+    counts = {}
+    for name,p in payloads.items():
+        key = cell(p)
+        if p['mode']=='claims':
+            counts[name] = (len(roots[key]),second[key])
+        else:
+            # Later copies share a cell with a primary item. Its claims
+            # belong to that primary item alone.
+            require((p['mode']=='overridden' and key in roots) or
+                    (p['mode']=='unclaimed' and key in EXTRA and key not in roots),
+                    'unexpected certificate-only group')
+            counts[name] = (0,0)
+    return counts
+
+
 def reconcile(lines,manifest="full.jsonl"):
     wanted = {r['id']:r['payload'] for r in map(record,(HERE/manifest).read_bytes().splitlines())}
     totals = Counter()
     pilot_run = None
+    if manifest=='full.jsonl':
+        counts = full_claim_counts(wanted)
     if manifest=='selected.jsonl':
         roots = root_claims()
         second = {'t14-A0-L4-m0':12,'t14-A1-L6-m0':8,'t14-B0-L5-m0':14}
@@ -79,6 +109,15 @@ def reconcile(lines,manifest="full.jsonl"):
         require(r['files']==len(sizes) and r['bytes']==sum(sizes) and
                 tuple(r['key'])==cell(p),'wrong group or file inventory')
         require((r['claims']>0)==(p['mode']=='claims'),'wrong coverage mode')
+        if manifest=='full.jsonl':
+            root_count,level2_count = counts[row['id']]
+            # Current winners report only the sum. check_group verifies the
+            # root ranges before completion. Check explicit splits if supplied.
+            for field,count in (('claims',root_count+level2_count),
+                                ('root_claims',root_count),('level2_claims',level2_count)):
+                actual = r.get(field,count)
+                require(type(actual) is int and actual==count,
+                        f"wrong claim count for {row['id']}: expected {count} {field}, got {actual}")
         if manifest=='selected.jsonl':
             # check_group verifies the exact root ranges before completing.
             n = len(roots[cell(p)])

@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from coverage_check import REPORT, Proof, missing_pairs, record, root_claims
-from corpus import EXTRA, manifest_objects
+from corpus import EXTRA, LEVEL2_SHA256, manifest_objects
 from numbers_exact import require
 from patterns import CLASSES, cell
 from run import item, save
@@ -24,7 +24,7 @@ SOURCES = ('certsearch-stage1a-1/out/sweep/cells/', 'certsearch-fin-1/out/fin/re
            *(f'certsearch-stage1b-{i}/out/sweep/cells/' for i in range(1,5)))
 INPUT_HASHES = {
     'claims_root_t14.jsonl': 'ea7ba3957556c77be609f94a0209c958a3cbddd9f76dc34401056a3fb600c2e6',
-    'claims_l2_t14.jsonl': '3996f7f82fc8ab408461606f2b01e34ad46520414d9b18dbabf75087ee999142',
+    'claims_l2_t14.jsonl': LEVEL2_SHA256,
     'claims_root_t15.jsonl': 'c4680aa54624a7aca0ac53aa5024fb6977aaec7b78d18df6765a41685adb46c7',
     'claims_report.json': '16ec558b0d972a3e86f81a4c71eb58b850cd705c0a3e5fe36e5b271fcb48d335',
 }

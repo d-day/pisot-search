@@ -1,5 +1,6 @@
 """Local metadata checks and a one-leaf staging rehearsal. No network."""
 from collections import Counter
+import csv
 from hashlib import sha256
 import json
 import os
@@ -17,6 +18,80 @@ from run import check_group
 
 def items(name):
     return list(map(record,(HERE/name).read_bytes().splitlines()))
+
+
+class FullComparison(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The real claim counts and file sizes, with stand-in certificate counts.
+        roots = root_claims()
+        second = Counter(cell(r) for r in items('claims_l2_t14.jsonl'))
+        with (HERE/'empty121.csv').open() as f:
+            pairs = {(15,r['case'],int(r['L']),int(r['mask'])):int(r['pairs'])
+                     for r in csv.DictReader(f)}
+        cls.expected = {'14':10050791,'15':2119233,'overridden':83875,'empty_pairs':5554,
+                        'claims':1296,'files':11260,'bytes':11206742735}
+        cls.rows = {}
+        by_group = {}
+        for entry in items('full.jsonl'):
+            p = entry['payload']
+            key = cell(p)
+            files = manifest_objects(p,cloud.SOURCES)
+            count = len(roots.get(key,()))+second[key] if p['mode']=='claims' else 0
+            result = dict(complete=True,key=key,claims=count,empty_pairs=pairs.get(key,0),
+                          cloud_tag=sha256(json.dumps(p,sort_keys=True).encode()).hexdigest(),
+                          failed=0,uncovered=0,files=len(files),bytes=sum(f[2] for f in files.values()))
+            cls.rows[entry['id']] = dict(id=entry['id'],result=result)
+            group = 'overridden' if p['mode']=='overridden' else str(p['t'])
+            by_group.setdefault(group,[]).append(result)
+        for group,results in by_group.items():
+            quotient,remainder = divmod(cls.expected[group],len(results))
+            for i,r in enumerate(results):
+                r['checked'] = quotient+int(i<remainder)
+
+    def test_full_summary(self):
+        data = (HERE/'claims_l2_t14.jsonl').read_bytes()
+        self.assertEqual(sha256(data).hexdigest(),cloud.INPUT_HASHES['claims_l2_t14.jsonl'])
+        self.assertEqual(len(self.rows),421)
+        self.assertEqual(reconcile(self.rows.values()),self.expected)
+
+    def test_explicit_split(self):
+        rows = json.loads(json.dumps(self.rows))
+        r = rows['t14-A0-L4-m0']['result']
+        r.update(root_claims=2,level2_claims=12)
+        self.assertEqual(reconcile(rows.values()),self.expected)
+        r.update(root_claims=3,level2_claims=11)
+        with self.assertRaisesRegex(ValueError,'claim count'):
+            reconcile(rows.values())
+
+    def test_changed_level_two_source(self):
+        with patch('corpus.LEVEL2_SHA256','0'*64):
+            with self.assertRaisesRegex(ValueError,'changed level-two claims'):
+                reconcile(self.rows.values())
+
+    def test_moved_claim(self):
+        for donor,recipient in [('t14-A0-L4-m0','t14-A1-L6-m0'),
+                                ('t15-A0-L2-m0','t15-A0-L2-m1')]:
+            with self.subTest(donor=donor):
+                rows = json.loads(json.dumps(self.rows))
+                rows[donor]['result']['claims'] -= 1
+                rows[recipient]['result']['claims'] += 1
+                self.assertGreater(rows[donor]['result']['claims'],0)
+                with self.assertRaisesRegex(ValueError,'claim count'):
+                    reconcile(rows.values())
+
+    def test_certificate_only(self):
+        self.assertTrue(EXTRA.isdisjoint(root_claims()))
+        zero = {name for name,row in self.rows.items() if not row['result']['claims']}
+        self.assertEqual(zero,{'t14-A0-L4-m0-overridden','t14-A1-L4-m0-overridden',
+                               't15-A0-L7-m0','t15-B0-L7-m0'})
+        for name in zero:
+            with self.subTest(item=name):
+                rows = json.loads(json.dumps(self.rows))
+                rows[name]['result']['claims'] = 1
+                rows['t15-B1-L5-m0']['result']['claims'] -= 1
+                with self.assertRaises(ValueError):
+                    reconcile([rows.pop(name),*rows.values()])
 
 
 class Inventory(unittest.TestCase):
