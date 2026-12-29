@@ -114,6 +114,20 @@ class TestDdbEscalate(unittest.TestCase):
                               table_name='pisot-pieces', client=BusyDdb())
         self.assertEqual(ctx.exception.status, 409)
 
+    def test_describe_table_access_denied_falls_back_to_current(self):
+        class DeniedError(Exception):
+            response = {'Error': {'Code': 'AccessDeniedException'}}
+
+        class UpdateOnlyDdb(FakeDdb):
+            def describe_table(self, TableName):
+                raise DeniedError('not authorized to perform dynamodb:DescribeTable')
+
+        ddb = UpdateOnlyDdb()
+        res = de.escalate_table(100, 25, auth_header='Bearer tok', secret='tok',
+                                table_name='pisot-pieces', client=ddb)
+        self.assertEqual(res['actual'], 100)
+        self.assertEqual(len(ddb.calls), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

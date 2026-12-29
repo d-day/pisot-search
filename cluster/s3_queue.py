@@ -269,23 +269,26 @@ class S3WorkQueue:
     def _get_json_with_etag(self, s3_key):
         """(json_or_None, etag_or_None) read as one observation, so a
         conditional write can be made against exactly what was read.
-        Raises S3Transient on transient errors so absent vs outage stays distinct."""
+        Returns (None, None) only when S3 confirms the key is absent (404 / NoSuchKey).
+        Raises S3Transient on transient, auth, decode, or read errors."""
         if self.s3 is not None:
             try:
                 r = self.s3.get_object(Bucket=self.bucket, Key=s3_key)
                 return json.loads(r['Body'].read()), r.get('ETag')
             except ClientError as e:
-                if _is_transient_client_error(e):
-                    raise S3Transient(f'get {s3_key}: {e!r}') from e
-                return None, None
-            except ValueError:
-                return None, None
+                code, status = _client_error_info(e)
+                if code in ('NoSuchKey', 'NotFound', '404') or status == 404:
+                    return None, None
+                raise S3Transient(f'get {s3_key}: {e!r}') from e
             except Exception as e:
                 raise S3Transient(f'get {s3_key}: {e!r}') from e
         etag = self._head(s3_key)
         if etag is None:
             return None, None
-        return self._get_json(s3_key), etag
+        data = self._get_json(s3_key)
+        if data is None:
+            raise S3Transient(f'get {s3_key}: head returned etag but body read failed')
+        return data, etag
 
     @_timed
     def _get_json(self, s3_key):
@@ -622,6 +625,11 @@ class S3WorkQueue:
         return self.try_claim_info(task_key)['claimed']
 
     def owns(self, task_key):
+        with self._lock:
+            return task_key in self._owned
+
+    def holds(self, task_key):
+        """True if this session still owns the claim for task_key."""
         with self._lock:
             return task_key in self._owned
 

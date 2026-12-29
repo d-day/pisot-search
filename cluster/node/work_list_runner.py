@@ -268,8 +268,9 @@ class ListRunner:
                             for iid in unsealed:
                                 try:
                                     self._retry('claim', lambda i=iid: self.wl.try_claim(i))
-                                except (S3Transient, wl.ClockSkew):
+                                except S3Transient:
                                     pass
+                            self.sleep(self.idle_poll)
                             continue
                 with self._lock:
                     if settled:

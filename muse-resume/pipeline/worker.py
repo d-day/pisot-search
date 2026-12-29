@@ -103,11 +103,12 @@ def _pool_init(ckpt_dir, filter_stop=None):
     if threading.current_thread() is threading.main_thread():
         if hasattr(signal, 'SIGUSR2'):
             signal.signal(signal.SIGUSR2, signal.SIG_IGN)
-        # Forked pool children must not inherit the parent's stop-signal handler,
-        # otherwise _kill_pool_children()'s SIGTERM is ignored and atexit hangs.
+        # Pool children ignore stop signals so gcp_budget_guard.py's
+        # `pkill -TERM -f worker.py` lets the main worker drain them cleanly;
+        # _kill_pool_children() escalates to SIGKILL after its short wait.
         for sig_name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
             if hasattr(signal, sig_name):
-                signal.signal(getattr(signal, sig_name), signal.SIG_DFL)
+                signal.signal(getattr(signal, sig_name), signal.SIG_IGN)
 
 
 def _pause_enum_q():
@@ -264,13 +265,17 @@ def _kill_pool_children():
         except OSError:
             pass
     time.sleep(0.5)
-    # Only enum_q (a leaf C program) is force-killed; the Python helpers have
-    # already exited on SIGTERM and killing them hard litters the log.
+    sigkill = getattr(signal, 'SIGKILL', signal.SIGTERM)
+    for p in multiprocessing.active_children():
+        try:
+            os.kill(p.pid, sigkill)
+        except OSError:
+            pass
     for pid in victims:
         try:
             with open(f'/proc/{pid}/comm') as f:
                 if f.read().strip() == 'enum_q':
-                    os.kill(pid, getattr(signal, 'SIGKILL', signal.SIGTERM))
+                    os.kill(pid, sigkill)
         except OSError:
             pass
 
@@ -1143,19 +1148,29 @@ def main():
             return
         if s3q is not None:
             _wait_for_uploads(key)
+            tname = f'{case}_{t}_d{delta}_L{L}'
             done_err = None
-            for wait in (*PULL_RETRY_SEC, None):
+            waits = (*PULL_RETRY_SEC, 15, 30)
+            for wait in (*waits, None):
                 try:
-                    s3q.mark_done(f'{case}_{t}_d{delta}_L{L}', r)
+                    s3q.mark_done(tname, r)
                     done_err = None
                     break
                 except Exception as exc:
                     done_err = exc
                     _report('mark_done_error', **_task_fields(key), error=repr(exc)[:300])
+                if stop_requested:
+                    return
+                if hasattr(s3q, 'holds') and not s3q.holds(tname):
+                    # Lease expired or stolen while S3 was unreachable; do not quarantine.
+                    return
                 if wait is not None:
                     _sleep_unless_stopped(wait)
             if done_err is not None:
-                _quarantine_task(key, f's3 mark_done failed after retries: {done_err!r}')
+                # Outage outlasted retries: push checkpoint and leave cell unquarantined
+                # so the next worker finishes it cleanly instead of exiting 79.
+                print(f'  [warn] s3 mark_done still failing for {tname}: {done_err!r}; '
+                      f'leaving cell pending (not quarantined)', flush=True)
                 return
         total_candidates += len(r['survivors'])
         with open(results_path, 'a') as f:

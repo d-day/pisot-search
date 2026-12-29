@@ -3049,10 +3049,14 @@ class StateMachineRegressions(unittest.TestCase):
             store.release('ex1')
             store.claim('ex1', 'n2')
             self.assertIn('owned by n2', loop.reason_to_leave() or '')
-            # Spec removed while S3 is readable -> must leave.
+            # Refused spec (e.g. newer field on older node) must NOT kick off a running job.
             store.specs.pop('ex1', None)
             loop.refresh()
-            self.assertIn('gone or refused', loop.reason_to_leave() or '')
+            loop.bad['ex1'] = 'unknown field'
+            self.assertIsNone(loop.reason_to_leave())
+            # Spec removed while S3 is readable -> must leave.
+            loop.bad.pop('ex1', None)
+            self.assertIn('gone', loop.reason_to_leave() or '')
 
     def test_preempted_signal_kill_is_not_counted_as_crash_and_stop_reports(self):
         import job_loop as L

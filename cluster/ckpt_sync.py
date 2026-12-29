@@ -65,6 +65,7 @@ class CheckpointSync:
         self.trace_k = trace_k
         self.host = host or socket.gethostname()
         self._turn = {}         # key -> the lock that one push of that cell holds
+        self._bad_remote = set()  # keys whose remote tarball failed hash/tar verification
 
     # ---- names ----------------------------------------------------------
     def _meta_name(self, key):
@@ -256,7 +257,7 @@ class CheckpointSync:
             best = evidence.by_q(theirs + (meta.get('kept') or []))
             kept = [s for _, s in best.values()]
             # A further copy made with another walk is not resumed here, but it is not overwritten either.
-            if blob is None or progress(rm) > progress(meta):
+            if blob is None or (key not in self._bad_remote and progress(rm) > progress(meta)):
                 old = evidence.by_q(theirs)
                 if any(q not in old or old[q][0] != d for q, (d, _) in best.items()) and not self._put_meta(
                         key, dict(rm, kept=kept), etag, had_remote, cas_ok):
@@ -275,6 +276,7 @@ class CheckpointSync:
             return 'failed'
         if not self._put_meta(key, meta, etag, had_remote, cas_ok):
             return 'failed'
+        self._bad_remote.discard(key)
         return 'pushed'
 
     # ---- pull ------------------------------------------------------------
@@ -303,6 +305,7 @@ class CheckpointSync:
             return 'kept_local'
         blob = self.q.get_blob(self._tar_name(key))
         if not blob or hashlib.sha256(blob).hexdigest() != rm.get('sha256'):
+            self._bad_remote.add(key)
             return 'bad_blob'
         split_p, surv_p, parts_d = self._paths(key)
         ckpt_dir = os.path.dirname(split_p)

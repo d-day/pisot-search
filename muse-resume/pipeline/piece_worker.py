@@ -2038,7 +2038,12 @@ def run_piece_queue(
     finally:
         if commit_ex is not None:
             commit_ex.shutdown(wait=True)
-            _reap_commits()
+            try:
+                _reap_commits()
+            except Exception as exc:
+                log(f'ERROR: piece queue commit cleanup failed: {exc!r}', flush=True)
+                if error is None:
+                    error = f'commit cleanup error: {exc!r}'
         asm_ex.shutdown(wait=not stop_requested, cancel_futures=stop_requested)
         keeper.stop()
         # Release any remaining leases on exit and restore PISOT_SPLIT_DEPTH.

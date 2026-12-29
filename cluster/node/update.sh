@@ -62,7 +62,7 @@ fi
 OLD=$(git rev-parse HEAD); NEW=$(git rev-parse FETCH_HEAD)
 SRC_SHA=$(git rev-parse "HEAD:muse-resume/pipeline/enum_q.c" 2>/dev/null || true)
 REPAIR_BUILD=0
-if [ ! -x "$PIPE/enum_q" ] || [ -f "$PIPE/enum_q.prev" ]; then
+if [ ! -x "$PIPE/enum_q" ] || [ -f "$PIPE/enum_q.prev" ] || [ -f "$PIPE/.enum_q.needs_build" ]; then
   REPAIR_BUILD=1
 elif [ -n "$SRC_SHA" ] && [ -f "$PIPE/.enum_q.sha" ] && [ "$(cat "$PIPE/.enum_q.sha" 2>/dev/null)" != "$SRC_SHA" ]; then
   REPAIR_BUILD=1
@@ -118,6 +118,7 @@ NEED_BUILD="$REPAIR_BUILD"
 git diff --name-only "$OLD" "$NEW" 2>/dev/null | grep -q '^muse-resume/pipeline/enum_q\.c$' && NEED_BUILD=1
 if [ "$NEED_BUILD" = 1 ]; then
   log "enum_q.c changed or binary missing/incomplete; rebuilding"
+  echo "$NEW" > "$PIPE/.enum_q.needs_build" 2>/dev/null || true
   [ -x "$PIPE/enum_q" ] && [ ! -f "$PIPE/enum_q.prev" ] && cp -p "$PIPE/enum_q" "$PIPE/enum_q.prev"
   if ! bash "$SRC/cluster/build_linux.sh" >/tmp/pisot-build.log 2>&1; then
     log "BUILD FAILED; rolling back to ${OLD:0:7} (see /tmp/pisot-build.log)"
@@ -126,7 +127,7 @@ if [ "$NEED_BUILD" = 1 ]; then
     notify update_failed old="${OLD:0:7}" new="${NEW:0:7}" log=/tmp/pisot-build.log
     exit 0
   fi
-  rm -f "$PIPE/enum_q.prev"
+  rm -f "$PIPE/enum_q.prev" "$PIPE/.enum_q.needs_build"
   NEW_SRC_SHA=$(git rev-parse "HEAD:muse-resume/pipeline/enum_q.c" 2>/dev/null || true)
   [ -n "$NEW_SRC_SHA" ] && echo "$NEW_SRC_SHA" > "$PIPE/.enum_q.sha" 2>/dev/null || true
 fi

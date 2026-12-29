@@ -471,11 +471,11 @@ Forked pool workers also ignore `SIGTERM`, quarantined cells keep renewing lease
 | `SM-BUG-14` | Medium | Fixed |
 
 - **`SM-BUG-09` (`worker.py`):** moved `s3q.mark_done()` (with `_wait_for_uploads` and bounded retries) before local `results_path` append, quarantining cleanly if S3 remains unreachable.
-- **`SM-BUG-10` (`ckpt_sync.py`, `s3_queue.py`):** added conditional `IfMatch`/`IfNoneMatch` CAS on `ckpt/<task>.json` via `read_blob_with_etag()` (`cluster/test_ckpt_sync.py`); content-addressed tarball keys remain deferred for rolling-deploy compatibility with older nodes.
+- **`SM-BUG-10` (`ckpt_sync.py`, `s3_queue.py`):** added conditional `IfMatch`/`IfNoneMatch` CAS on `ckpt/<task>.json` via `read_blob_with_etag()` (`cluster/test_ckpt_sync.py`) and allowed a cell's next push after `bad_blob` to replace tarball and metadata with `IfMatch` while merging `kept`; content-addressed tarball keys (`ckpt/<task>/<sha256>.tar.gz` with dual-write) remain deferred for the next PR.
 - **`SM-BUG-11` (`worker.py`):** released S3 leases in `_quarantine_task()` and when a quarantined cell's last in-flight subtask finishes.
 - **`SM-BUG-12` (`worker.py`):** reset `SIGTERM`, `SIGINT`, and `SIGUSR1` to `SIG_DFL` in `_pool_init()` so forked Linux workers exit on `_kill_pool_children()`.
-- **`SM-BUG-13` (`s3_queue.py`):** separated transient `5xx`/`SlowDown` errors from absent keys in `_head`, `_put`, and `_get_json_with_etag`; raised `S3Transient` on CLI `_list_keys` errors; hardened `release_all()`; checked session before deleting `claims/` in `mark_done()`; tested in `cluster/test_s3_queue.py`.
-- **`SM-BUG-14` (`watch_status.py`):** fixed `PulseSender` backoff with a monotonic deadline loop, kept `ShadowEgress._sync_once` state atomic until save, caught `TimeoutExpired` in `upload_s3`/`upload_gcs`, and deferred `prev_valid` update until alert delivery succeeds.
+- **`SM-BUG-13` (`s3_queue.py`):** separated transient, auth, decode, and read errors from confirmed absent (`404`/`NoSuchKey`) in `_head`, `_put`, and `_get_json_with_etag` (including CLI ETag with no body); raised `S3Transient` on CLI `_list_keys` errors; hardened `release_all()`; checked session before deleting `claims/` in `mark_done()`; tested in `cluster/test_s3_queue.py`.
+- **`SM-BUG-14` (`watch_status.py`):** fixed `PulseSender` backoff with a monotonic deadline loop, kept `ShadowEgress._sync_once` state atomic until save, caught `TimeoutExpired` in `upload_s3`/`upload_gcs`, and deferred `prev_valid` update until alert delivery returns truthy (`pisot_ntfy.send`).
 
 ### Issue 4 (P1 High): DynamoDB capacity downgrade, premature idle lowering, and relay state loss
 
@@ -532,7 +532,7 @@ B0 qcache seeding, drain deadlines, `SplitClient.urgent()`, and `PieceMirror` un
 - **`SM-BUG-26` (`run.sh`):** included `PISOT_JOB_ID` and `PISOT_JOB_STARTED` in `SIG` so stale `job_done` markers never skip new or restarted jobs.
 - **`SM-BUG-27` (`update.sh`):** checked missing `enum_q`, leftover `enum_q.prev`, and `.enum_q.sha` before exiting early on `OLD == NEW`.
 - **`SM-BUG-28` (`wake.py`):** checked `given_up`/`refused` on all nodes and parked/`idle_poweroff` on running nodes before returning `'up'`; tested in `cluster/ops/test_wake.py`.
-- **`SM-BUG-29` (`job_loop.py`, `strays.py`, `job.py`):** left jobs whose spec disappeared or whose exclusive owner changed, called `report()` before `EXIT_STOPPED` (`test_jobs.py`), matched `--run-dir` in `strays.py` (`cluster/node/test_strays.py`), and blocked `job.py release` while a node is still running the job.
+- **`SM-BUG-29` (`job_loop.py`, `strays.py`, `job.py`):** left jobs whose spec disappeared (not merely refused by an older node), called `report()` before `EXIT_STOPPED` (`test_jobs.py`), matched `--run-dir` in `strays.py` (`cluster/node/test_strays.py`), and warned on `job.py release` when a fresh node report still shows the job running.
 
 ### Issue 7 (P1/P2 High & Medium): Verification runners, Fable observatory, budget guard, and snapshots
 

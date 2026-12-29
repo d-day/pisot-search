@@ -71,21 +71,28 @@ def escalate_table(target, current, *, auth_header=None, secret=None,
         client = boto3.client('dynamodb', region_name=region) if region else boto3.client('dynamodb')
 
     if hasattr(client, 'describe_table'):
+        desc = None
         try:
             desc = client.describe_table(TableName=table_name)
         except Exception as exc:
             code = getattr(exc, 'response', {}).get('Error', {}).get('Code', '')
             if code == 'ResourceNotFoundException':
                 raise EscalationError(f'table not found: {table_name}', status=404) from exc
-            raise EscalationError(f'describe_table failed: {exc}', status=502) from exc
-        table = (desc or {}).get('Table') or {}
-        status = table.get('TableStatus')
-        if status and status != 'ACTIVE':
-            raise EscalationError(f'table is {status}; wait until ACTIVE', status=409)
-        pt = table.get('ProvisionedThroughput') or {}
-        live_cap = max(int(pt.get('ReadCapacityUnits', 0) or 0),
-                       int(pt.get('WriteCapacityUnits', 0) or 0))
-        cap = validate_target(cap, max(current, live_cap))
+            if code in ('AccessDenied', 'AccessDeniedException', 'UnauthorizedOperation'):
+                # Live pisot-ddb-escalate-role may only grant dynamodb:UpdateTable.
+                # Fall back to caller-supplied current until DescribeTable is added.
+                print(f'warning: describe_table denied ({code}); using caller current={current}', flush=True)
+            else:
+                raise EscalationError(f'describe_table failed: {exc}', status=502) from exc
+        if desc is not None:
+            table = (desc or {}).get('Table') or {}
+            status = table.get('TableStatus')
+            if status and status != 'ACTIVE':
+                raise EscalationError(f'table is {status}; wait until ACTIVE', status=409)
+            pt = table.get('ProvisionedThroughput') or {}
+            live_cap = max(int(pt.get('ReadCapacityUnits', 0) or 0),
+                           int(pt.get('WriteCapacityUnits', 0) or 0))
+            cap = validate_target(cap, max(current, live_cap))
 
     try:
         client.update_table(

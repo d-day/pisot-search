@@ -223,8 +223,6 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None):
         why = marker_verdict(c['marker'])
         if why:
             return 'skip', why
-        if c['state'] == 'running' and rep and rep.get('idle_poweroff') is False and not rep.get('job'):
-            return 'skip', 'it is held and not taking jobs'
         busy = (rep or {}).get('job') if c['state'] == 'running' else None
         pinned = bool(job['nodes'] or owner or allowed_nodes)   # the job can run nowhere else: leave it to queue
         if busy and busy != job['id'] and not pinned:

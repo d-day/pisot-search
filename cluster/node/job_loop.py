@@ -388,8 +388,8 @@ class Loop:
     def reason_to_leave(self):
         now = self.jobs.get(self.job['id'])
         if now is None:
-            if self.readable:
-                return 'its spec is gone or refused'
+            if self.readable and self.job['id'] not in self.bad:
+                return 'its spec is gone'
         else:
             if now['state'] != 'on':
                 return f'it is {now["state"]}'

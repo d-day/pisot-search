@@ -74,7 +74,9 @@ class Bucket:
     def get_object(self, Bucket, Key):
         self._chk()
         if Key not in self.objs:
-            raise PreconditionFailed()
+            err = PreconditionFailed()
+            err.response = {'Error': {'Code': 'NoSuchKey'}, 'ResponseMetadata': {'HTTPStatusCode': 404}}
+            raise err
         body, etag = self.objs[Key]
         return {'Body': io.BytesIO(body), 'ETag': etag}
 
@@ -289,6 +291,37 @@ class CliHeadClassification(unittest.TestCase):
                                return_value=mock.Mock(returncode=254, stdout='', stderr='An error occurred (503) SlowDown')):
             with self.assertRaises(s3_queue.S3Transient):
                 q._head('q/k')
+
+    def test_get_json_with_etag_raises_transient_on_auth_decode_or_cli_body_timeout(self):
+        q = self._cli_queue()
+        with mock.patch.object(q, '_head', return_value='"e1"'), \
+                mock.patch.object(q, '_get_json', return_value=None):
+            with self.assertRaises(s3_queue.S3Transient):
+                q._get_json_with_etag('q/k')
+
+        class FakeErr(Exception):
+            def __init__(self, code, status):
+                self.response = {'Error': {'Code': code}, 'ResponseMetadata': {'HTTPStatusCode': status}}
+
+        class BotoStub:
+            def __init__(self, exc=None, body=b''):
+                self._exc, self._body = exc, body
+
+            def get_object(self, **kw):
+                if self._exc is not None:
+                    raise self._exc
+                return {'Body': io.BytesIO(self._body), 'ETag': '"e1"'}
+
+        with mock.patch.object(s3_queue, 'ClientError', FakeErr):
+            for err in (FakeErr('AccessDenied', 403), FakeErr('ExpiredToken', 400)):
+                q.s3 = BotoStub(exc=err)
+                with self.assertRaises(s3_queue.S3Transient):
+                    q._get_json_with_etag('q/k')
+            q.s3 = BotoStub(body=b'{not json')
+            with self.assertRaises(s3_queue.S3Transient):
+                q._get_json_with_etag('q/k')
+            q.s3 = BotoStub(exc=FakeErr('NoSuchKey', 404))
+            self.assertEqual(q._get_json_with_etag('q/k'), (None, None))
 
 
 if __name__ == '__main__':

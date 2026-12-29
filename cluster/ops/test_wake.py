@@ -1220,11 +1220,11 @@ class BehindMain(unittest.TestCase):
 class StateMachineRegressions(unittest.TestCase):
     """Regressions for SM-BUG-28 in wake.py."""
 
-    def test_running_parked_or_held_node_is_skipped_not_up(self):
+    def test_running_parked_node_is_skipped_and_idle_poweroff_false_is_up(self):
         parked_running = node('o1', state='running', marker={'by': 'person', 'reason': 'maintenance'})
         self.assertEqual(verdict(parked_running), 'skip')
-        held_running = node('o2', state='running', report={'idle_poweroff': False, 'job': None})
-        self.assertEqual(verdict(held_running), 'skip')
+        idle_off_running = node('o2', state='running', report={'idle_poweroff': False, 'job': None})
+        self.assertEqual(verdict(idle_off_running), 'up')
 
     def test_given_up_node_is_skipped_whether_running_or_stopped(self):
         rep = dict(GOOD_REPORT, given_up={'cut-1': '3 crashes'})

@@ -2567,10 +2567,10 @@ def main():
                 import pisot_ntfy
                 # One sender for both channels: ntfy topic from the flag, Bark
                 # key from the environment. Either alone works.
-                pisot_ntfy.send(alert_title or f"status {time.strftime('%H:%M')}",
-                                alert_body or msg, alert_prio, alert_tags,
-                                to=args.ntfy_topic)
-                delivered = True
+                ok = pisot_ntfy.send(alert_title or f"status {time.strftime('%H:%M')}",
+                                     alert_body or msg, alert_prio, alert_tags,
+                                     to=args.ntfy_topic)
+                delivered = bool(ok) or delivered
             except Exception as e:
                 print(f'  [warn] notice send failed: {e}', flush=True)
         if not any_channel or delivered:
