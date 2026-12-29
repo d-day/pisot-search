@@ -2,7 +2,8 @@
 
 Each possible Pisot unit contributes positive weights at distinct points on the unit circle.\
 Their sum is exactly the mass in [`kernel_a.md`](kernel_a.md) §1, including the point at $+1$ in case A.\
-The same proof covers `B1` and leaves non-units open.
+The same proof covers `B1` and leaves non-units open.\
+An independent check by `math-fable` is in [`review_poles/NOTES.txt`](review_poles/NOTES.txt).
 
 ## 1. Setting and claims
 
@@ -88,7 +89,9 @@ No root of $P$ or $P^*$ lies on the circle. On it $P^*(z)=z^D\overline{P(z)}$, s
 
 Indeed, each inside root $\alpha$ contributes $2\pi$ because $z-\alpha=z(1-\alpha/z)$ and the parenthesis stays in the right half-plane. The outside factor $-\theta(1-z/\theta)$ contributes zero by the same half-plane argument.
 
-Thus a continuous angle $\psi$ of $P^*/P$ decreases **in total** by $2\pi(D-2)$. Begin away from the value $s$, possible since this change is nonzero. By continuity the angle hits at least $D-2$ distinct levels congruent to $\arg s$ modulo $2\pi$.
+Thus a continuous angle $\psi$ of $P^*/P$ decreases **in total** by $2\pi(D-2)$. Begin away from the value $s$, possible since this change is nonzero, which needs $D>2$. By continuity the angle hits at least $D-2$ distinct levels congruent to $\arg s$ modulo $2\pi$.
+
+The nonzero angle change also shows that $\mathcal D$ is not the zero polynomial.
 
 These are distinct points of the circle. But the constant and degree-$D$ terms of $\mathcal D$ vanish, leaving at most $D-2$ nonzero roots counted with multiplicity. Thus $\mathcal D$ has degree $D-1$, a simple zero at zero and exactly those simple nonzero roots.
 
@@ -238,13 +241,16 @@ It need not first prove that a prefix represents a Pisot number.
 | $\theta>1$ | `README.md` | Target definition |
 | Other moduli $<1$ | `README.md` | Target definition |
 | No circle root | `README.md` | Target definition |
-| Unit | `check`, `_lll_certify` | Both reconstructions |
+| $D>2$ | `cpa_prepare`, `cp_prepare` | Follows from $t\ge13$ |
+| Unit | `check`, `_lll_certify` | Trees claim only units |
 | Trace $-2$ | `cpa_prepare`, `cp_prepare` | `trace_k!=2` returns |
 | $13\le t\le17$ | `cpa_prepare`, `cp_prepare` | Explicit range |
 | $4\le L\le7$ | `cp_prepare` | `B1` only |
 | Even $M$ | `cpa_prepare`, `ed_init` | $M=2t$ |
 | Ordinary $Q$ | `main` | `smode` bypass |
 | Positive outside root | `_mp_pisot` alone | not guaranteed |
+
+The unit row is a scope statement. In `check` and `_lll_certify` the constant term is fixed to $\pm1$, so the four trees only ever claim results about units.
 
 The [project definition](../../../README.md) requires “an algebraic integer above 1 whose other conjugates all lie inside the unit circle.” Minimal polynomials over the rationals are separable, so the distinguished root is simple. The reconstruction evidence is in §5.
 

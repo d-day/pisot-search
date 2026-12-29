@@ -1,0 +1,114 @@
+progress: 100 units, 0 failures, 1 s
+progress: 200 units, 0 failures, 4 s
+progress: 300 units, 0 failures, 9 s
+progress: 400 units, 0 failures, 13 s
+progress: 500 units, 0 failures, 15 s
+progress: 600 units, 0 failures, 17 s
+progress: 700 units, 0 failures, 20 s
+progress: 800 units, 0 failures, 81 s
+progress: 900 units, 0 failures, 86 s
+UNITS checked: 938 failures: 0 Schur-Cohn unsettled (skipped): 8745 of which coprime to P* (really undecided): 1
+  by source: {'named': 2, 'family': 328, 'random': 428, 'dominant': 180}
+   L 1 117
+   L 2 263
+   L 3 147
+   L 4 125
+   L 5 101
+   L 6 78
+   L 7 48
+   L >=8 59
+   bit A0f0 141
+   bit A0f1 23
+   bit A1f0 201
+   bit A1f1 38
+   bit B0f0 288
+   bit B0f1 14
+   bit B1f0 219
+   bit B1f1 14
+   deg 05 12
+   deg 06 248
+   deg 07 121
+   deg 08 59
+   deg 09 33
+   deg 10 26
+   deg 11 21
+   deg 12 18
+   deg 13 17
+   deg 14 16
+   deg 15 17
+   deg 16 17
+   deg 17 17
+   deg 18 16
+   deg 19 17
+   deg 20 16
+   deg 21 17
+   deg 22 16
+   deg 23 17
+   deg 24 16
+   deg 25 17
+   deg 26 16
+   deg 27 17
+   deg 28 16
+   deg 29 17
+   deg 30 16
+   deg 31 17
+   deg 32 16
+   deg 33 17
+   deg 34 16
+   deg 35 17
+   deg 36 6
+   deg 37 6
+   deg 38 7
+   t 01 127
+   t 02 279
+   t 03 80
+   t 04 40
+   t 05 36
+   t 06 33
+   t 07 35
+   t 08 31
+   t 09 35
+   t 10 32
+   t 11 33
+   t 12 33
+   t 13 31
+   t 14 33
+   t 15 36
+   t 16 26
+   t 17 15
+   t 18 3
+   trace +1 85
+   trace +2 192
+   trace +3 246
+   trace +4 264
+   trace +5 29
+   trace +6 38
+   trace +7 28
+   trace +8 28
+   trace +9 26
+   trace -1 1
+   trace -2 1
+   x0_fourth 98
+   x1_sixth 73
+NON-UNITS checked: 213
+   ('tau=-sigma', 'multiple', 'circle roots D-2', 'neg weights on circle 0') 5
+   ('tau=-sigma', 'simple', 'circle roots D-0', 'neg weights on circle 1') 113
+   ('tau=-sigma', 'simple', 'circle roots D-2', 'neg weights on circle 0') 95
+   ('tau=sigma', 'multiple', 'circle roots D-2', 'neg weights on circle 0') 21
+   ('tau=sigma', 'simple', 'circle roots D-0', 'neg weights on circle 1') 35
+   ('tau=sigma', 'simple', 'circle roots D-2', 'neg weights on circle 0') 157
+  degrees: [(2, 2), (3, 47), (4, 55), (5, 39), (6, 13), (7, 16), (8, 7), (9, 2), (10, 4), (12, 4), (14, 4), (16, 4), (18, 4), (20, 4), (22, 4), (24, 4)]
+  |P(0)|: [(2, 131), (3, 67), (4, 6), (7, 9)]
+   [1, -4, 0, -2] [('-3', 1, 1, 0), ('-1/3', 3, 2, 1)]
+   [1, -2, -2] [('-3', 0, 0, 0), ('-1/3', 2, 1, 1)]
+   [1, -3, -2] [('-3', 0, 0, 0), ('-1/3', 2, 1, 1)]
+   [1, -3, 0, -3] [('-2', 3, 2, 1), ('-1/2', 3, 2, 1)]
+   [1, -4, 1, -3] [('-2', 3, 2, 1), ('-1/2', 3, 2, 1)]
+   [1, -4, -2, 2] [('-3', 1, 1, 0), ('-1/3', 1, 1, 0)]
+   [1, -4, 3, -3] [('-2', 3, 2, 1), ('-1/2', 3, 2, 1)]
+   [1, -3, 1, -2] [('-3', 3, 2, 1), ('-1/3', 3, 2, 1)]
+   [1, -1, -3, -2] [('-3', 1, 1, 0), ('-1/3', 3, 2, 1)]
+   [1, -2, 0, -2] [('-3', 3, 2, 1), ('-1/3', 3, 2, 1)]
+   [1, -4, -2, -3] [('None', 1, 0, 0), ('-1/2', 3, 2, 1)]
+   [1, -1, -2, -2] [('None', 1, 0, 0), ('-1/3', 3, 2, 1)]
+elapsed 94 s

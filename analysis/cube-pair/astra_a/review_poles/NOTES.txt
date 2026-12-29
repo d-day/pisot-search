@@ -1,0 +1,21 @@
+review_poles breadcrumbs (math-fable, reviewing PR #709 commit 9d9298f3; not the author)
+
+1. Read proof_a.md, kernel_a.md, REVIEW.md, kernel.md, proof_checks_poles.py, cube-pair README.
+2. Hand re-derivation of proof_a.md sections 1-3 and 5 (crossing count, sign of L, residue
+   normalization, partial fractions at 0 and infinity, W table, site floors, moments, C,
+   B1 constants, cp_cut square expansion, non-unit sums): all agree. No error found.
+3. Code read: enum_q.c cp_prepare/cp_cut/ck_level/ed_init/cpa_prepare/main (bank, cur_F0,
+   smode bypass); pisot_solver.py _mp_pisot, roots_outside_unit_circle, _lll_certify;
+   analysis/astra/verify.py check; q_search.py RESEARCH_DEFAULTS, ENUM_Q_VERSION.
+4. Own exact checker: poles.py (stdlib only, Fractions; Schur-Cohn + Sturm + Sturm-Tarski).
+   Results in poles.out (see below, appended when run).
+5. First run showed 80 "failures": my bug (exact_div rescaled the quotient, so lead != L). Fixed; not a proof problem.
+6. poles.py 4000 -> poles.out: 938 distinct Pisot units (degree 5-38, t 1-18, all 8 bits), 0 failures.
+   8,745 candidates skipped by Schur-Cohn guard; 8,744 share a factor with P* (not Pisot anyway), 1 truly undecided.
+   213 Pisot non-units (|P(0)| 2,3,4,7; degree 2-24): formal weight sum equals -(m+1)/(m-1) or -(m-1)/(m+1)
+   in every simple case; either two roots leave the circle or one circle weight is negative.
+7. Author's proof_checks_poles.py: runs, 246 + 2 examples pass.
+8. B1 square expansion (cp_prepare/cp_cut bookkeeping) emulated in exact rationals: 27,899 comparisons, 0 mismatches.
+9. Docs: cube-pair README lines 3-4, 22, 77-95, 180 and FABLE_REVIEW.md line 334 say "off by default";
+   cp_prepare defaults to 2 and RESEARCH_DEFAULTS has '2'. Stale docs confirmed.
+Not read: docs/ASTRA-Round-2.md section 2, docs/reviews/A2_astra_exact_verifier.md, branch_b.py beyond its labels.
