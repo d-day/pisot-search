@@ -146,7 +146,7 @@ Nothing new is needed on the nodes or in AWS: it uses the same updater Lambda an
 - **Sum:** the `wanted_s` of every node that pulsed in the last 60 s, one entry per host.
 - **Trigger:** the sum is at least `DDB_AUTO_UTIL` (default `0.7`) of the cap the nodes report, or the nodes spent 2 s or more waiting for the table in one sample.
 - **Size:** one jump to the smallest rung `R` above the cap with `R ≥ sum / 0.7`, never above `DDB_AUTO_MAX` (default `200`). The rungs are `100`, `200`, `300`, `400`, `500`.
-- **After a raise:** no new decision for 45 s, and the raised cap counts for 2 minutes until the nodes report it (they re-read every 30 s).
+- **After a raise:** no new decision for 45 s, then none until every node reports the raised cap (they re-read every 30 s), for at most 2 minutes. Waiting time counts only from nodes already on the current cap.
 - **After a failed call:** it waits 30 s.
 - **Lowering:** not here. `ddb_idle_watchdog.py` still lowers the table.
 - **Decisions:** `GET /stats` has `ddb_auto` with the counters, the last decision and its numbers, the last raise and the last error.
