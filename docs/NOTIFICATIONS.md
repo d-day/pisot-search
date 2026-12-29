@@ -42,9 +42,11 @@ Every phone message is laid out the same way.
 
 ## Bark
 
-Bark is the prettier iPhone channel.\
-It runs beside ntfy, not instead of it: set one secret for one channel, both secrets for both.\
-Every notice in the catalog goes to every configured channel.
+Bark is the simple channel and ntfy is the detailed channel.\
+Bark is glanceable: headline, icon, and the first detail line only.\
+ntfy is the record: the emoji, the headline, and every detail line.\
+They run beside each other, not instead of each other: set one secret for one channel, both secrets for both.\
+Either works alone, and every notice in the catalog goes to every configured channel.
 
 ### Setup
 
@@ -70,13 +72,13 @@ No Bark server runs on any node: each sender posts one HTTPS request to `https:/
 
 ### How a Bark notice looks
 
-Same words as ntfy, dressed differently.\
-The icon replaces the emoji line.
+The simple version of the same notice.\
+The icon replaces the emoji line, and the body is one line.
 
 - **Title:** `<node>`, the same as ntfy.
 - **Subtitle:** the headline in capitals.
-- **Body:** the details only.\
-  There is no emoji line, because the icon carries it.
+- **Body:** the first detail line only, capped at 80 characters.\
+  The rest of the details are on ntfy, the detailed channel.
 - **Icon:** one per notice kind, from `docs/icons/`, served by GitHub Pages.\
   Colour is the category: green done, amber money, red warning, blue information, grey off, gold for a Pisot found.
 - **Group:** the node name, so one node's notices stack together.

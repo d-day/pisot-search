@@ -107,6 +107,29 @@ class TestPisotNtfy(unittest.TestCase):
                          'https://d-day.github.io/pisot-search/icons/rotating_light.png')
         self.assertTrue(payload['url'].endswith('/dashboard.html'))
 
+    def test_bark_body_is_simple_ntfy_body_is_detailed(self):
+        body = '$24.10 spent so far (est.)\n$30.00 will stop here\n\n~1.4h until it stops'
+        op = FakeOpener()
+        env = {'PISOT_NTFY_TOPIC': 't', 'PISOT_BARK_KEY': 'k',
+               'PISOT_NODE_NAME': 'gcp-cent1'}
+        self.assertTrue(pisot_ntfy.send('80% budget alert', body, 'default',
+                                        'heavy_dollar_sign', env=env, opener=op))
+        ntfy_req, bark_req = op.requests
+        self.assertEqual(ntfy_req.data.decode('utf-8'),
+                         '\U0001F4B2\n80% BUDGET ALERT\n' + pisot_ntfy.space_out(body))
+        payload = json.loads(bark_req.data.decode('utf-8'))
+        self.assertEqual(payload['subtitle'], '80% BUDGET ALERT')
+        self.assertEqual(payload['body'], '$24.10 spent so far (est.)')
+
+    def test_bark_body_caps_a_long_first_line(self):
+        long_line = 'x' * 200
+        self.assertEqual(pisot_ntfy.bark_body(long_line + '\nsecond line'),
+                         'x' * (pisot_ntfy.BARK_BODY_MAX - 1) + '…')
+        self.assertEqual(pisot_ntfy.bark_body('\n\n  first real line  \nsecond'),
+                         'first real line')
+        self.assertEqual(pisot_ntfy.bark_body('', 'headline'), 'headline')
+        self.assertEqual(pisot_ntfy.bark_body('\n\n', 'headline'), 'headline')
+
     def test_bark_levels_and_server(self):
         for priority, level in [('urgent', 'critical'), ('high', 'timeSensitive'),
                                 ('default', 'active'), ('low', 'passive'),

@@ -6,8 +6,11 @@ the layout. The ntfy topic comes from PISOT_NTFY_TOPIC (NTFY_TOPIC is accepted
 for older scripts); the Bark device key comes from PISOT_BARK_KEY, with
 PISOT_BARK_SERVER for a self-hosted server (default https://api.day.app).
 There are no defaults for either secret: each channel sends only when its
-secret is set, and with neither set, nothing is sent. Bark carries the same
-notice with an icon instead of the emoji line (docs/NOTIFICATIONS.md, "Bark").
+secret is set, and with neither set, nothing is sent. Bark is the simple
+channel: headline plus the first detail line, with an icon instead of the
+emoji line. ntfy is the detailed channel: the full notice, unchanged.
+Both can be on together, and either works alone (docs/NOTIFICATIONS.md,
+"Bark").
 
 Layout. The title is just <node>. The body starts with the emoji on its own
 line, then the headline in capitals on its own line, then the details. In the
@@ -81,12 +84,25 @@ def bark_icon(tags):
     return ''
 
 
+BARK_BODY_MAX = 80
+
+
+def bark_body(body, text=''):
+    """The simple Bark body: the first detail line only, capped. The full
+    details stay on ntfy, the detailed channel."""
+    for line in (body or '').split('\n'):
+        line = line.strip()
+        if line:
+            return line if len(line) <= BARK_BODY_MAX else line[:BARK_BODY_MAX - 1] + '…'
+    return text
+
+
 def build_bark_request(key, server, title, text, body, priority='default', tags=''):
     """Bark API v2: POST {server}/push with a JSON body. The headline becomes
-    the subtitle and the icon replaces the emoji line, so the body is just
-    the details."""
+    the subtitle, the icon replaces the emoji line, and the body is the
+    first detail line only: Bark is the glanceable channel, ntfy the record."""
     payload = {'device_key': key, 'title': title, 'subtitle': text.upper(),
-               'body': space_out(body) or text, 'group': title,
+               'body': bark_body(body, text), 'group': title,
                'level': BARK_LEVELS.get(priority, 'active'), 'url': DASHBOARD_URL}
     icon = bark_icon(tags)
     if icon:
