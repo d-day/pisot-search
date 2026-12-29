@@ -74,6 +74,37 @@ class Inventory(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'size changed'):
                 cloud.stage(cell(p),False,other,out,p)
 
+    def test_two_item_list(self):
+        lines = (HERE/'selected.jsonl').read_bytes().splitlines(keepends=True)
+        def size(line):
+            files = manifest_objects(record(line)['payload'],cloud.SOURCES)
+            return sum(v[2] for v in files.values())
+        smallest = sorted(lines,key=size)[:2]
+        self.assertEqual((HERE/'test2.jsonl').read_bytes(),b''.join(smallest))
+        self.assertEqual([size(line) for line in smallest],[656952,874397])
+        self.assertEqual([record(line)['id'] for line in smallest],
+                         ['t14-B1-L4-m3','t15-A0-L2-m2'])
+
+    def test_two_item_winners(self):
+        rows = []
+        for entry,n,size,pairs in zip(items('test2.jsonl'),(12,28),(656952,874397),(0,12)):
+            p = entry['payload']
+            tag = sha256(json.dumps(p,sort_keys=True).encode()).hexdigest()
+            result = dict(complete=True,cloud_tag=tag,key=cell(p),checked=1,failed=0,uncovered=0,
+                          claims=1,files=n,bytes=size,empty_pairs=pairs)
+            rows.append(dict(id=entry['id'],result=result))
+        self.assertEqual(reconcile(reversed(rows),'test2.jsonl'),
+                         {'14':1,'15':1,'files':40,'bytes':1531349,'claims':2,'empty_pairs':12})
+        with self.assertRaisesRegex(ValueError,'missing winners'):
+            reconcile(rows[:1],'test2.jsonl')
+        with self.assertRaisesRegex(ValueError,'duplicate'):
+            reconcile(rows+rows,'test2.jsonl')
+        with self.assertRaisesRegex(ValueError,'missing winners'):
+            reconcile(rows,'selected.jsonl')
+        rows[1]['result']['empty_pairs'] -= 1
+        with self.assertRaisesRegex(ValueError,'wrong two-item inventory'):
+            reconcile(rows,'test2.jsonl')
+
     def test_missing_winner(self):
         rows = []
         for entry in items('selected.jsonl'):

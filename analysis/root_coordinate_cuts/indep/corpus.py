@@ -75,6 +75,9 @@ def reconcile(lines,manifest="full.jsonl"):
         require(r['files']==len(sizes) and r['bytes']==sum(sizes) and
                 tuple(r['key'])==cell(p),'wrong group or file inventory')
         require((r['claims']>0)==(p['mode']=='claims'),'wrong coverage mode')
+        if manifest=='test2.jsonl':
+            require(r['claims']==1 and r['empty_pairs']==(12 if p['t']==15 else 0)
+                    and r['checked']>0,'wrong two-item inventory')
         totals[group] += r['checked']
         for k in ('empty_pairs','claims','files','bytes'):
             totals[k] += r[k]
@@ -83,6 +86,10 @@ def reconcile(lines,manifest="full.jsonl"):
                 'claims':1296,'files':11260,'bytes':11206742735}
     if manifest=='full.jsonl':
         require(dict(totals)==expected,f'totals differ {dict(totals)}')
+    elif manifest=='test2.jsonl':
+        require(totals['files']==40 and totals['bytes']==1531349 and totals['claims']==2
+                and totals['empty_pairs']==12,
+                'wrong two-item inventory')
     else:
         require(manifest=='selected.jsonl' and totals['files']==214 and
                 totals['bytes']==663239121 and totals['claims']==47 and
