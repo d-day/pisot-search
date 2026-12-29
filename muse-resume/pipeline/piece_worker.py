@@ -49,6 +49,7 @@ import uuid
 import evidence
 import piece_mirror
 import q_search
+import row_origin
 from reconcile import label
 
 ENV = 'PISOT_TEST_PIECE_QUEUE'
@@ -644,8 +645,12 @@ def run_piece_queue(
     rng=None,
     notify=None,
     progress_path=None,
+    origin=None,
 ):
     """Main dispatch loop for DynamoDB piece-shared search.
+
+    `origin` (row_origin.build) is written into every row this loop assembles; None leaves
+    rows without one, which checks/check_results.py refuses for new ledger rows.
 
     Returns {'exit_code': 0|1|75, 'tasks_done': int, 'subtasks_run': int,
              'pieces_shared': int, 'counters': dict, 'error': str}.  Exit 1 means the run cannot
@@ -1095,6 +1100,7 @@ def run_piece_queue(
                 'qcache_sha256': qcache_sha,
                 'split': {'subtasks_done': 1, 'splits': 0, 'timeouts': 0, 'nodes_total': 0},
             }
+            row_origin.stamp(row, origin)
             row['coverage'] = result_binding(row, ident=_ensure_identity(k),
                                              qcache_sha256=qcache_sha)
             _record_finished_cell(k, row, asm_lease)
@@ -1198,6 +1204,7 @@ def run_piece_queue(
                              'leaves': data['leaves'], 'splits': data['splits'],
                              'nodes_total': data['nodes_total']},
             }
+            row_origin.stamp(row, origin)
             counters = data.get('research_counters')
             if counters:            # only in a run with a research switch on; measurement only
                 row['research_counters'] = counters

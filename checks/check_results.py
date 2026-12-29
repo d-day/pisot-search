@@ -18,6 +18,12 @@ pipeline guarantee when they write the file:
 
 Other fields of an existing row may change (merge order); those are reported, not failed.
 
+Every row added since REV (to the main file, or as a new cell file) must carry an `origin`
+that says which run wrote it: a proof origin names its commit; a test origin names a run that
+checks/approved_test_origins.json lists, with a reason. A new row without an origin is let in only
+if checks/origin_exceptions.json lists its cell with a reason, and never for an unapproved test
+run. Rows already in the ledger are not asked (muse-resume/pipeline/row_origin.py).
+
 Cells too large for that file live beside it, one gzip file per cell
 (muse-resume/pipeline/ledger/t<t>/<cell>.json.gz, see cluster/ledger_archive.py).
 Each must hold one json.dumps line for the cell its name says, a cell may not be in
@@ -32,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitdiff import annotate, changed_files, resolve_base, show
 sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'muse-resume', 'pipeline'))
 import evidence
+import row_origin
 
 PATH = 'muse-resume/pipeline/q_search_results.jsonl'
 ARCHIVE = 'muse-resume/pipeline/ledger'
@@ -101,6 +108,21 @@ def compare(base_rows, head_rows):
     return errors, notes
 
 
+def cell_of(key):
+    case, t, delta, L = key
+    return f'{case}_{t}_d{delta}_L{L}'
+
+
+def origin_problems(rows, approved, exceptions, where):
+    """[(where, line, message)] for each of `rows` ({key: (line, row)}) that the origin rule
+    (muse-resume/pipeline/row_origin.py) refuses as a new row."""
+    out = []
+    for key, (line, r) in sorted(rows.items(), key=lambda kv: kv[1][0]):
+        for msg in row_origin.verdict(r, cell_of(key), approved, exceptions):
+            out.append((where, line, f'new task {key}: {msg}'))
+    return out
+
+
 def archive_files(archive=ARCHIVE):
     return sorted(glob.glob(os.path.join(archive, 't*', '*.json.gz')))
 
@@ -138,6 +160,17 @@ def check_archive(head_rows, archive=ARCHIVE):
     return problems, len(files)
 
 
+def parse_archive_file(path):
+    """(rows_by_key, problems) of one archived cell file; ({}, ...) when it cannot be read
+    (check_archive reports that)."""
+    try:
+        with gzip.open(path, 'rt', encoding='utf-8', newline='') as f:
+            text = f.read()
+    except (OSError, EOFError, UnicodeDecodeError):
+        return {}, []
+    return parse(text[:-1] if text.endswith('\n') else text)
+
+
 def check_summaries(archive=ARCHIVE):
     """[(path, message)] for each archived cell file with no summary file beside it."""
     out = []
@@ -170,6 +203,7 @@ def main(argv=None):
         if path.startswith(ARCHIVE + '/') and path.endswith('.json.gz'):
             fails += 1
             annotate('error', path, 0, 'archived ledger files are never changed, moved or removed')
+    new_rows = {}                       # rows added since the base: {key: (line, row)}, by where they are
     if base and PATH in changed_files(base, 'MD'):
         old = show(base, PATH)
         if old is not None:
@@ -181,6 +215,24 @@ def main(argv=None):
             for line, msg in notes[:20]:
                 annotate('notice', PATH, line, msg)
             print(f'results guard: {len(head_rows) - len(base_rows):+d} task(s) since {base}')
+            new_rows[PATH] = {k: v for k, v in head_rows.items() if k not in base_rows}
+    if base:
+        for path in changed_files(base, 'A'):
+            if path.startswith(ARCHIVE + '/') and path.endswith('.json.gz'):
+                rows, _ = parse_archive_file(path)
+                if rows:
+                    new_rows[path] = rows
+    if any(new_rows.values()):
+        try:
+            approved, exceptions = row_origin.load_approved(), row_origin.load_exceptions()
+        except ValueError as e:
+            fails += 1
+            annotate('error', row_origin.APPROVED, 0, str(e))
+        else:
+            for where, rows in new_rows.items():
+                for path, line, msg in origin_problems(rows, approved, exceptions, where):
+                    fails += 1
+                    annotate('error', path, line, msg)
     print(f'results guard: {len(head_rows)} task(s) + {n_archived} archived, {fails} problem(s)')
     return 1 if fails else 0
 

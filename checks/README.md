@@ -28,7 +28,12 @@ This says what each check looks for, so you know why one failed.
   Every line must be exactly as `json.dumps` writes it, with no repeated task.\
   Against the base, no task may disappear and no existing survivor set may change.\
   Cells archived in `muse-resume/pipeline/ledger/` (one gzip file per cell, `cluster/ledger_archive.py`) must hold one such line for the cell their name says, may not also be in the main file, and are never changed or removed.\
-  Each also needs its summary file `<cell>.compact.json` beside it (`ledger_archive.py summarize`), which the dashboard reads; `analysis/test_ledger_compact.py` checks that every summary matches its cell file.
+  Each also needs its summary file `<cell>.compact.json` beside it (`ledger_archive.py summarize`), which the dashboard reads; `analysis/test_ledger_compact.py` checks that every summary matches its cell file.\
+  **Origin:** every task added since the base (to the main file, or as a new cell file) must carry an `origin` field that a worker writes: `mode` `proof` or `test`, the run, the commit and the piece table.\
+  A proof origin names its commit.\
+  A test origin passes only when its run is listed, with a reason, in `checks/approved_test_origins.json`, so importing a test run's cell into the ledger is a reviewed decision.\
+  A new task with no origin (an older worker wrote it) passes only when `checks/origin_exceptions.json` lists its cell with a reason, and never for an unapproved test run.\
+  Tasks already in the ledger are not asked; `cluster/ledger_archive.py add` applies the same rule (`--allow-no-origin` for an older record).
 - **Survivor check:** every survivor in the ledger.\
   The saved polynomial must be exactly the one its $Q$ gives, tested without the pipeline's code.\
   A row marked `"slim": ["A_coeffs_asc"]` (`ledger_archive.py add --slim`) may leave the saved polynomial out, to keep a very large cell under GitHub's 100 MB limit.\

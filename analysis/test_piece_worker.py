@@ -169,6 +169,20 @@ class Loop(unittest.TestCase):
         blob = self.s3q.blobs[pw._qcache_blob_name(6, 4, 2)]
         self.assertTrue(pw.qcache_matches_a1(summary, blob))
 
+    def test_the_row_carries_the_origin_it_was_given_and_the_digests_do_not_change(self):
+        import row_origin
+        plain = self.run_one()
+        self.assertEqual(plain['exit_code'], 0, plain['error'])
+        self.assertNotIn('origin', rows(plain['results'])[0])
+        self.t, self.clock, self.s3q = FakeTable(), Clock(), FakeS3Q()
+        o = row_origin.build('', 'abc123', table='tab', region='reg', namespace='proof/x')
+        res = self.run_one(origin=o, results_name='with-origin.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        got = rows(res['results'])[0]
+        self.assertEqual(got['origin'], o)
+        self.assertEqual(row_origin.problems(got), [])
+        self.assertEqual(got['coverage'], rows(plain['results'])[0]['coverage'])
+
     # ---- FANOUT: the children of a piece that stopped early are halved at once ----
 
     CURSOR = [3, 2, 1]
@@ -1851,7 +1865,7 @@ class ResearchCounters(unittest.TestCase):
             rec, arch = os.path.join(self.tmp, name + '.json'), os.path.join(self.tmp, name)
             with open(rec, 'w') as f:
                 json.dump(r, f)
-            self.assertEqual(ledger_archive.add([rec], os.path.join(self.tmp, 'none.jsonl'), arch), 0)
+            self.assertEqual(ledger_archive.add([rec], os.path.join(self.tmp, 'none.jsonl'), arch, allow_no_origin=True), 0)
             self.assertEqual(list(ledger_archive.iter_rows(os.path.join(self.tmp, 'none.jsonl'), arch)), [r])
             archives.append(list(ledger_archive.compact_rows(arch)))
         self.assertEqual(*archives)                     # the committed summary leaves them out
