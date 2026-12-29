@@ -45,10 +45,17 @@ SURVIVORS = os.path.join(ROOT, 'analysis', 'survivor_budgets', 'recert_results_2
 # ---------------------------------------------------------------- the patch
 
 OLD_PRUNE = '''static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *tp_req,
-                            double tp_p[4][2], long double X, double cn, long double cn_ld){
-  int dead = 1, any_quad = 0;
+                            double tp_p[4][2], long double X, double cn, long double cn_ld,
+                            int *mask_io, const int *tp_bit){
+  if(tp_nv <= 0) return 0;
+  int dead = 1, any_quad = 0, checked = 0;
+  int cm = mask_io ? *mask_io : 0;
   long double an_ld = (lat_x0_[n] + X) / (long double)L;
+  int ctx_inited = 0;
+  lat_ctx_t ctx;
   for(int v=0; v<tp_nv; v++){
+    if(mask_io && !(cm & tp_bit[v])) continue;
+    checked = 1;
     const lat_coef_t *lc = &lat_cf_[n][v];
     if(!lc->ok){ dead = 0; break; }
     int vv = tp_vars[v], m = lc->m;
@@ -56,18 +63,29 @@ OLD_PRUNE = '''static inline int lat_prune(int n, int tp_nv, const int *tp_vars,
     double bnd_no_tp = ck_const_[vv][m] + ck_s_[vv][n-1][m] + ck_kap_T_[n][m]*x*x;
     double bnd = bnd_no_tp - tp_p[0][v];
     double S = bnd - tp_req[v] + 1e-5*(1.0 + fabs(bnd)) + 1e-4;
+    if(!isfinite(bnd_no_tp) || !isfinite(bnd) || !isfinite(S)){ dead = 0; break; }
     if(S >= lat_slack){ dead = 0; break; }
-    if(S < 0.0) continue;  // already dead
-    lat_ctx_t ctx;
+    if(S < 0.0){ if(mask_io) cm &= ~tp_bit[v]; continue; }  // already dead
+    if(!ctx_inited){
+      ctx.invL = 1.0 / (double)L;
+      ctx.klim = (2*t - 1 > 63) ? 63 : (2*t - 1);
+      ctx.arrays_ready = 0;
+      for(int i=0;i<lc->u;i++) ctx.B_lim[i] = (double)tp_B_[n+1+i] + 1.0;
+      ctx_inited = 1;
+    }
     ctx.lc = lc; ctx.n = n; ctx.u = lc->u; ctx.m = m; ctx.vv = vv;
     ctx.budget = lat_budget;
     ctx.bnd_no_tp = bnd_no_tp; ctx.req = tp_req[v];
+    ctx.max_pen = bnd_no_tp - tp_req[v] + 1e-5 * (1.0 + fabs(bnd_no_tp));
     ctx.cn = cn; ctx.an_ld = an_ld; ctx.cn_ld = cn_ld;
     ctx.quad_killed = 0;
     for(int z=0;z<lc->u;z++) ctx.y[z] = lc->y0[z] + lc->y1[z] * (double)X;
     if(lat_dfs(&ctx, lc->u - 1, S)){ dead = 0; break; }
+    if(mask_io) cm &= ~tp_bit[v];
     if(ctx.quad_killed) any_quad = 1;
   }
+  if(!checked) return 0;
+  if(mask_io) *mask_io = cm;
   if(dead){
     lat_prunes++;
     if(any_quad) lat_quad_prunes++;
@@ -91,12 +109,19 @@ static void latd_summary(void){
   fprintf(stderr,"LATR %.3e %.3e %lld %lld %.3e\\n",latd_ry,latd_rs,latd_calls,latd_count,latd_oq);
 }
 static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *tp_req,
-                            double tp_p[4][2], long double X, double cn, long double cn_ld){
-  int dead = 1, any_quad = 0;
+                            double tp_p[4][2], long double X, double cn, long double cn_ld,
+                            int *mask_io, const int *tp_bit){
+  if(tp_nv <= 0) return 0;
+  int dead = 1, any_quad = 0, checked = 0;
+  int cm = mask_io ? *mask_io : 0;
   long double an_ld = (lat_x0_[n] + X) / (long double)L;
+  int ctx_inited = 0;
+  lat_ctx_t ctx;
   double d_bn[2]={0,0}, d_S[2]={0,0}; int d_st[2]={-1,-1}, d_m=0;
   latd_calls++;
   for(int v=0; v<tp_nv; v++){
+    if(mask_io && !(cm & tp_bit[v])) continue;
+    checked = 1;
     const lat_coef_t *lc = &lat_cf_[n][v];
     if(!lc->ok){ dead = 0; break; }
     int vv = tp_vars[v], m = lc->m;
@@ -104,29 +129,37 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     double bnd_no_tp = ck_const_[vv][m] + ck_s_[vv][n-1][m] + ck_kap_T_[n][m]*x*x;
     double bnd = bnd_no_tp - tp_p[0][v];
     double S = bnd - tp_req[v] + 1e-5*(1.0 + fabs(bnd)) + 1e-4;
+    if(!isfinite(bnd_no_tp) || !isfinite(bnd) || !isfinite(S)){ dead = 0; break; }
     d_bn[v]=bnd_no_tp; d_S[v]=S; d_m=m;
     if(S >= lat_slack){ dead = 0; break; }
-    if(S < 0.0){ d_st[v]=0; continue; }  // already dead
-    lat_ctx_t ctx;
+    if(S < 0.0){ d_st[v]=0; if(mask_io) cm &= ~tp_bit[v]; continue; }  // already dead
+    if(!ctx_inited){
+      ctx.invL = 1.0 / (double)L;
+      ctx.klim = (2*t - 1 > 63) ? 63 : (2*t - 1);
+      ctx.arrays_ready = 0;
+      for(int i=0;i<lc->u;i++) ctx.B_lim[i] = (double)tp_B_[n+1+i] + 1.0;
+      ctx_inited = 1;
+    }
     ctx.lc = lc; ctx.n = n; ctx.u = lc->u; ctx.m = m; ctx.vv = vv;
     ctx.budget = lat_budget;
     ctx.bnd_no_tp = bnd_no_tp; ctx.req = tp_req[v];
+    ctx.max_pen = bnd_no_tp - tp_req[v] + 1e-5 * (1.0 + fabs(bnd_no_tp));
     ctx.cn = cn; ctx.an_ld = an_ld; ctx.cn_ld = cn_ld;
     ctx.quad_killed = 0;
     for(int z=0;z<lc->u;z++){
       ctx.y[z] = lc->y0[z] + lc->y1[z] * (double)X;
-      /* rounding of y, and of the rows it is built from: the long double entries of the rows
-         and the dot products (64 terms' worth of 2^-64 on the sums of absolute values, with
-         every unknown at the edge of its box), the rounding to double, and the double sum */
       double mg = fabs(lc->y0[z]) + fabs(lc->y1[z] * (double)X);
       double ab = lc->a0[z] + lc->a1[z] * fabs((double)X) + lc->a2[z];
       double rr = (4.5e-16*mg + 3.5e-18*ab) / (lc->err[z] + 1e-7*(fabs(ctx.y[z]) + 1.0));
       if(rr > latd_ry) latd_ry = rr;
     }
     if(lat_dfs(&ctx, lc->u - 1, S)){ dead = 0; break; }
+    if(mask_io) cm &= ~tp_bit[v];
     d_st[v] = ctx.quad_killed ? 2 : 1;
     if(ctx.quad_killed) any_quad = 1;
   }
+  if(!checked) return 0;
+  if(mask_io) *mask_io = cm;
   if(dead){
     lat_prunes++;
     if(any_quad) lat_quad_prunes++;
@@ -158,10 +191,16 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
 OLD_TPU = '#define TPU 8\n'
 NEW_TPU = OLD_TPU + 'static double latd_rs=0.0, latd_ry=0.0, latd_oq=0.0;\n'
 # how far the stored basis is from orthonormal, and the size of the terms each coordinate sums
-OLD_CAP = '''          lc->err[z] = (double)ez + 1e-7;
+OLD_CAP = '''            lc->err[z] = (double)ez + 1e-7;
+            if(!isfinite(lc->y0[z]) || !isfinite(lc->y1[z]) || !isfinite(lc->err[z])) lc->ok = 0;
+          }
+          if(!isfinite(lc->y0[z])) lc->ok = 0;
         }
-        lat_ready_[n] = 1;'''
-NEW_CAP = '''          lc->err[z] = (double)ez + 1e-7;
+        if(lc->ok) lat_ready_[n] = 1;'''
+NEW_CAP = '''            lc->err[z] = (double)ez + 1e-7;
+            if(!isfinite(lc->y0[z]) || !isfinite(lc->y1[z]) || !isfinite(lc->err[z])) lc->ok = 0;
+          }
+          if(!isfinite(lc->y0[z])) lc->ok = 0;
         }
         { for(int z=0;z<u;z++){
             for(int y=0;y<=z;y++){
@@ -177,27 +216,33 @@ NEW_CAP = '''          lc->err[z] = (double)ez + 1e-7;
             }
             lc->a2[z] = (double)ag_;
           } }
-        lat_ready_[n] = 1;'''
+        if(lc->ok) lat_ready_[n] = 1;'''
 OLD_STRUCT = '''  double R[TPU][TPU], y0[TPU], y1[TPU], err[TPU];
 } lat_coef_t;'''
 NEW_STRUCT = '''  double R[TPU][TPU], y0[TPU], y1[TPU], err[TPU];
   double a0[TPU], a1[TPU], a2[TPU];
 } lat_coef_t;'''
-OLD_DOT = '''          long double s0=0.0L, s1=0.0L, ez=0.0L;
+OLD_DOT = '''          long double s0=0.0L;
           for(int a=0;a<nr;a++){
-            long double qza = (long double)Qd[z][a];
-            s0 += qza * sw[a] * bb[a];
-            s1 += qza * sw[a] * gx[rows[a]];
-          }'''
-NEW_DOT = '''          long double s0=0.0L, s1=0.0L, ez=0.0L, as0_=0.0L, as1_=0.0L;
-          for(int a=0;a<nr;a++){
-            long double qza = (long double)Qd[z][a];
-            s0 += qza * sw[a] * bb[a];
-            s1 += qza * sw[a] * gx[rows[a]];
-            as0_ += fabsl(qza * sw[a] * bb[a]);
-            as1_ += fabsl(qza * sw[a] * gx[rows[a]]);
+            s0 += (long double)Qd[z][a] * sw_bb[a];
           }
-          lc->a0[z] = (double)as0_; lc->a1[z] = (double)as1_;'''
+          lc->y0[z] = (double)s0;
+          if(v == 0){
+            for(int i=0;i<u;i++) lc->R[z][i] = (i >= z) ? Rd[z][i] : 0.0;
+            long double s1=0.0L, ez=0.0L;
+            for(int a=0;a<nr;a++) s1 += (long double)Qd[z][a] * sw_gx[a];'''
+NEW_DOT = '''          long double s0=0.0L, as0_=0.0L;
+          for(int a=0;a<nr;a++){
+            s0 += (long double)Qd[z][a] * sw_bb[a];
+            as0_ += fabsl((long double)Qd[z][a] * sw_bb[a]);
+          }
+          lc->a0[z] = (double)as0_;
+          lc->y0[z] = (double)s0;
+          if(v == 0){
+            for(int i=0;i<u;i++) lc->R[z][i] = (i >= z) ? Rd[z][i] : 0.0;
+            long double s1=0.0L, ez=0.0L, as1_=0.0L;
+            for(int a=0;a<nr;a++){ s1 += (long double)Qd[z][a] * sw_gx[a]; as1_ += fabsl((long double)Qd[z][a] * sw_gx[a]); }
+            lc->a1[z] = (double)as1_;'''
 OLD_DFS_EZ = '''  double ez = lc->err[z] + 1e-7 * (fabs(ctx->y[z]) + 1.0);
   double rzz = lc->R[z][z];'''
 # rounding of the search coordinate: the sum s and the later s + rzz*x, where |rzz*x| is about |s|
