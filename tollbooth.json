@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T07:11:58Z",
+ "generated_at": "2026-12-29T07:29:37Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,218 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/queue-is-responsive",
-   "conclusion": "success",
-   "created": "2026-12-29T04:56:28Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52452530782,
-   "jobs": 9,
-   "longest_job": 10.0,
-   "longest_job_name": "checks",
-   "slowest_checkout": 5.0,
-   "start_spread": 16.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.0,
-    "checks": 7.0,
-    "gap": 6.0,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 25.0,
-   "warn_sec": 150.0
-  },
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T04:59:00Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52452851716,
-   "jobs": 20,
-   "longest_job": 88.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "slowest_checkout": 6.0,
-   "start_spread": 253.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     78.8,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     68.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 134.5,
-    "changes": 3.0,
-    "checks": 16.8,
-    "cluster": 38.9,
-    "enum": 1.7,
-    "fleet": 16.6,
-    "gap": 6.0,
-    "rust": 35.5,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 263.0,
-   "warn_sec": 300.0
-  },
-  {
-   "branch": "ci/push-caps-4222",
-   "conclusion": "success",
-   "created": "2026-12-29T05:02:45Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52453348936,
-   "jobs": 20,
-   "longest_job": 98.0,
-   "longest_job_name": "cluster (cluster-rest-1, 8)",
-   "slowest_checkout": 60.0,
-   "start_spread": 115.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     77.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 25.4,
-    "changes": 6.0,
-    "checks": 13.7,
-    "cluster": 37.9,
-    "enum": 2.2,
-    "fleet": 6.5,
-    "gap": 7.0,
-    "rust": 16.2,
-    "turnstile": 4.0,
-    "wait": 7.0
-   },
-   "wall": 126.0,
-   "warn_sec": 150.0
-  },
-  {
-   "branch": "test/cube-pair-a-constants-b",
-   "conclusion": "success",
-   "created": "2026-12-29T05:05:21Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52453677774,
-   "jobs": 18,
-   "longest_job": 91.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "slowest_checkout": 5.0,
-   "start_spread": 114.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     74.1,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     63.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 56.0,
-    "changes": 2.5,
-    "checks": 8.0,
-    "cluster": 24.0,
-    "enum": 4.0,
-    "fleet": 8.5,
-    "gap": 11.0,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 124.0,
-   "warn_sec": 150.0
-  },
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T05:07:24Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52453940311,
-   "jobs": 20,
-   "longest_job": 79.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "slowest_checkout": 7.0,
-   "start_spread": 155.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     70.8,
-     60.0
-    ],
-    [
-     "analysis/test_claim_order.py",
-     67.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 76.8,
-    "changes": 4.0,
-    "checks": 16.4,
-    "cluster": 19.8,
-    "enum": 2.0,
-    "fleet": 11.6,
-    "gap": 6.0,
-    "rust": 18.3,
-    "turnstile": 2.0,
-    "wait": 5.0
-   },
-   "wall": 163.0,
-   "warn_sec": 300.0
-  },
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T05:09:38Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52454224198,
-   "jobs": 20,
-   "longest_job": 122.0,
-   "longest_job_name": "rust (certcheck)",
-   "slowest_checkout": 60.0,
-   "start_spread": 160.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     75.3,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     73.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 57.3,
-    "changes": 3.5,
-    "checks": 17.1,
-    "cluster": 20.3,
-    "enum": 2.3,
-    "fleet": 14.6,
-    "gap": 7.0,
-    "rust": 37.8,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 170.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "docs/job-start-latency",
    "conclusion": "success",
@@ -1086,6 +874,230 @@
     "wait": 5.0
    },
    "wall": 113.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "chore/tollbooth-pr-number",
+   "conclusion": "failure",
+   "created": "2026-12-29T07:13:05Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52470839552,
+   "jobs": 18,
+   "longest_job": 87.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "slowest_checkout": 6.0,
+   "start_spread": 103.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     61.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 58.5,
+    "changes": 2.0,
+    "checks": 7.0,
+    "cluster": 21.0,
+    "fleet": 9.5,
+    "gap": 5.0,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 112.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "chore/tollbooth-after-every-run",
+   "conclusion": "failure",
+   "created": "2026-12-29T07:17:42Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52471509725,
+   "jobs": 20,
+   "longest_job": 87.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "slowest_checkout": 5.0,
+   "start_spread": 118.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     67.1,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     60.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 51.0,
+    "changes": 7.5,
+    "checks": 10.5,
+    "cluster": 14.1,
+    "enum": 1.8,
+    "fleet": 8.1,
+    "gap": 12.0,
+    "rust": 13.1,
+    "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 127.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "fix/pages-guard-test-sampler",
+   "conclusion": "success",
+   "created": "2026-12-29T07:22:29Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52472200887,
+   "jobs": 14,
+   "longest_job": 110.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "slowest_checkout": 6.0,
+   "start_spread": 129.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     83.2,
+     60.0
+    ],
+    [
+     "analysis/test_walk_selection.py",
+     73.3,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     61.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 112.0,
+    "changes": 2.0,
+    "checks": 8.0,
+    "gap": 7.0,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 138.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "failure",
+   "created": "2026-12-29T07:25:16Z",
+   "event": "push",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52472607734,
+   "jobs": 20,
+   "longest_job": 98.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "slowest_checkout": 6.0,
+   "start_spread": 202.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     77.8,
+     60.0
+    ],
+    [
+     "analysis/test_walk_selection.py",
+     72.9,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     62.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 93.8,
+    "changes": 3.0,
+    "checks": 19.6,
+    "cluster": 32.1,
+    "enum": 1.8,
+    "fleet": 19.6,
+    "gap": 6.0,
+    "rust": 26.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 213.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "chore/tollbooth-pr-number",
+   "conclusion": "success",
+   "created": "2026-12-29T07:25:34Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52472650679,
+   "jobs": 18,
+   "longest_job": 81.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "slowest_checkout": 7.0,
+   "start_spread": 107.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     70.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 47.7,
+    "changes": 3.5,
+    "checks": 9.8,
+    "cluster": 17.3,
+    "fleet": 22.7,
+    "gap": 6.0,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 116.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "chore/tollbooth-after-every-run",
+   "conclusion": "success",
+   "created": "2026-12-29T07:25:39Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52472661814,
+   "jobs": 20,
+   "longest_job": 75.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "slowest_checkout": 5.0,
+   "start_spread": 179.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 77.2,
+    "changes": 2.0,
+    "checks": 11.0,
+    "cluster": 17.3,
+    "enum": 6.5,
+    "fleet": 14.3,
+    "gap": 38.0,
+    "rust": 12.7,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 189.0,
    "warn_sec": 150.0
   }
  ],
