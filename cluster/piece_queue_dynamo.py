@@ -628,8 +628,12 @@ class DynamoPieceQueue:
     def seed_cell(self, cell, identity, root_specs):
         """Create pieces/<cell>/roots.json and register the cell in _run.
         Idempotent across nodes: first writer creates roots.json, others get
-        'exists_same'.  Raises ValueError on identity/roots mismatch."""
+        'exists_same', and an already-finished cell returns 'already_done'.
+        Raises ValueError on identity/roots mismatch."""
         cell = ps.cell_key(cell)
+        if self.get_cell_done(cell) is not None:
+            self._mark_run_cell_done(cell)
+            return 'already_done'
         res = self.store.put_roots(cell, identity, root_specs)
         if res == 'exists_different':
             raise ValueError(f'cell {cell}: roots.json already exists with a different '
@@ -751,7 +755,7 @@ class DynamoPieceQueue:
             for (c, pid) in self._mine:
                 if c == cell and pid in specs:
                     row = leases.get(pid)
-                    if row is None or row['owner'] != self.owner:
+                    if row is None or (not row.get('sealed') and row['owner'] != self.owner):
                         leases[pid] = {'owner': self.owner, 'attempt': 0,
                                        'expires_ms': self.now_ms() + self.lease_ms,
                                        'nonce': None, 'sealed': False}
@@ -1068,16 +1072,20 @@ class DynamoPieceQueue:
                          'unsealed': unsealed_all, 'ready_to_assemble': ready_to_assemble}
 
     # ---- lease renew / release / trust ------------------------------------
-    def _lease_update(self, lease, set_expr, expr_values):
+    def _lease_update(self, lease, set_expr, expr_values, require_live=False):
         pk = self._pk_cell(lease.cell)
         vals = {':o': {'S': lease.owner}, ':a': {'N': str(lease.attempt)}}
         vals.update(expr_values)
+        cond = '#o = :o AND #a = :a AND attribute_not_exists(#f)'
+        if require_live:
+            cond += ' AND #x > :zero'
+            vals[':zero'] = {'N': '0'}
         with self._urgent():
             st, _ = self._ddb(
                 'update_item', True,
                 Key={'pk': {'S': pk}, 'sk': {'S': f'lease/{lease.pid}'}},
                 UpdateExpression=set_expr,
-                ConditionExpression='#o = :o AND #a = :a AND attribute_not_exists(#f)',
+                ConditionExpression=cond,
                 ExpressionAttributeNames={'#o': 'o', '#a': 'a', '#x': 'x', '#f': 'f'},
                 ExpressionAttributeValues=vals,
             )
@@ -1122,11 +1130,13 @@ class DynamoPieceQueue:
                 self._sync_skew_counters()
         now, mono = self.now_ms(), self.mono()
         exp = now + self.lease_ms
-        if self._lease_update(lease, 'SET #x = :x', {':x': {'N': str(exp)}}):
+        if self._lease_update(lease, 'SET #x = :x', {':x': {'N': str(exp)}}, require_live=True):
             lease.expires_ms, lease.confirmed_ms, lease.confirmed_mono = exp, now, mono
             self._bump('leases_renewed')
             return True
         lease.lost = True
+        with self._lock:
+            self._mine.discard((lease.cell, lease.pid))
         self._bump('leases_lost')
         return False
 
@@ -1321,7 +1331,7 @@ class DynamoPieceQueue:
                     data=data, cursor=cursor, Q_count=int(Q_count),
                     survivors=int(survivors), nodes=int(nodes),
                     host=self.owner, version=ver,
-                    research_counters=research_counters,
+                    elapsed=elapsed, stats=stats, research_counters=research_counters,
                 )
                 outcome, winning = self.store.commit_out(cell, rec)
         if outcome == 'committed':
@@ -1554,5 +1564,7 @@ class DynamoPieceQueue:
                 ExpressionAttributeNames={'#s': 's', '#f': 'f', '#u': 'u'},
                 ExpressionAttributeValues={':s': {'S': 'done'}, ':t': {'N': str(now)}},
             )
+        except DynamoPermanent:
+            raise
         except S3Transient:
             pass

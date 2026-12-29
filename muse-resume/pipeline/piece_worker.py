@@ -228,7 +228,7 @@ def result_binding(row, ident=None, qcache_sha256=None):
     return out
 
 
-_GEO_LOCK = threading.Lock()
+_GEO_LOCK = threading.RLock()
 
 
 @contextlib.contextmanager
@@ -304,13 +304,14 @@ def _verify_assembled_tree(k, trace_k, roots, outs):
 
 def _first_queue_for(key, trace_k):
     """Exact initial queue from q_search.load_or_init_split without touching CKPT_DIR."""
-    old = q_search.CKPT_DIR
-    with tempfile.TemporaryDirectory() as d:
-        q_search.CKPT_DIR = d
-        try:
-            return q_search.load_or_init_split(*key, trace_k=trace_k)['queue']
-        finally:
-            q_search.CKPT_DIR = old
+    with _GEO_LOCK:
+        old = q_search.CKPT_DIR
+        with tempfile.TemporaryDirectory() as d:
+            q_search.CKPT_DIR = d
+            try:
+                return q_search.load_or_init_split(*key, trace_k=trace_k)['queue']
+            finally:
+                q_search.CKPT_DIR = old
 
 
 class PieceQueueFatal(RuntimeError):
@@ -717,6 +718,8 @@ def run_piece_queue(
         refresh_at[0] = mono() + REFRESH_EVERY_SEC * (0.75 + 0.5 * rng.random())
         try:
             cells_map = pq.list_cells()
+        except DynamoPermanent:
+            raise
         except S3Transient:
             cells_map = {}
         for cell_str, st in cells_map.items():
@@ -1701,7 +1704,7 @@ def run_piece_queue(
                         break
                     if max_subtasks and subtasks_run >= max_subtasks \
                             and not in_flight and not in_flight_commits and not in_flight_asm \
-                            and not to_commit:
+                            and not to_commit and not pending_finish:
                         break
 
                     # Stop signal handling
@@ -1807,10 +1810,10 @@ def run_piece_queue(
                                       remote_idle=remote_idle, total=pieces_shared)
 
                     if not in_flight:
-                        if in_flight_commits:
+                        if in_flight_commits and not _drain_over():
                             _reap_commits(wait_any=True)
                             continue
-                        if in_flight_asm:
+                        if in_flight_asm and not _drain_over():
                             _reap_assemblies(wait_any=True)
                             continue
                         if stop_requested:
@@ -2015,6 +2018,7 @@ def run_piece_queue(
     finally:
         if commit_ex is not None:
             commit_ex.shutdown(wait=True)
+            _reap_commits()
         asm_ex.shutdown(wait=not stop_requested, cancel_futures=stop_requested)
         keeper.stop()
         # Release any remaining leases on exit and restore PISOT_SPLIT_DEPTH.

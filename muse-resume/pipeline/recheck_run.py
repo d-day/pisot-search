@@ -149,6 +149,13 @@ class Run:
                     if i is not None and r.get('checker') == self.checker and r.get('recheck') == self.recheck \
                             and r.get('files') == self._stamp(self.planned[i][1]):
                         self.result[i] = r['result']
+        # A cell from results.jsonl counts as finished only if every one of its groups
+        # still passed under the current checker, recheck, and input file hashes.
+        self.finished = {
+            c for c in self.finished
+            if c in self.by_cell
+            and all(i in self.result and not self.result[i]['rc'] for i in self.by_cell[c])
+        }
 
     def _take_cell(self, r):
         self.finished.add((r['case'], r['t'], r['delta'], r['L']))
@@ -319,9 +326,15 @@ def main(argv=None):
         if c is None:
             raise SystemExit(f'ERROR: cannot tell which cell {os.path.basename(files[0])} belongs to; not guessing')
         cells.append(c)
+    for name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), worker._on_stop_signal)
+    worker._STOP['short'] = worker._STOP['patient'] = 5.0   # an unfinished group is just redone
     os.makedirs(os.path.join(a.run_dir, 'ckpt'), exist_ok=True)
     t0 = time.time()
     hashes = input_hashes(a.dir)
+    if worker._STOP['sig'] is not None:
+        return worker.EXIT_STOPPED
     inputs_sha, lines = inputs_digest(hashes)
     with open(os.path.join(a.run_dir, 'inputs.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
@@ -330,10 +343,6 @@ def main(argv=None):
     if a.expect_sha256 and a.expect_sha256 != inputs_sha:
         raise SystemExit(f'ERROR: the folder hashes to {inputs_sha}, not the expected {a.expect_sha256}')
 
-    for name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), worker._on_stop_signal)
-    worker._STOP['short'] = worker._STOP['patient'] = 5.0   # an unfinished group is just redone
     shadow = worker.ShadowLedger(os.environ.get('PISOT_SHADOW_LEDGER_PATH') or
                                  os.path.join(a.run_dir, 'shadow_ledger.jsonl'), test_run=a.test_run)
     git_sha = worker._git_state(BASE)[0] or os.environ.get('PISOT_TEST_GIT_SHA') or None

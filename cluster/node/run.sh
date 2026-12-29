@@ -185,11 +185,13 @@ case "$MODE" in
 esac
 
 SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${PISOT_CAPS_MODE:-certified}|mode=$MODE"
+[ -n "${PISOT_JOB_ID:-}" ] && SIG="$SIG|job=${PISOT_JOB_ID}"
+[ -n "${PISOT_JOB_STARTED:-}" ] && SIG="$SIG|started=${PISOT_JOB_STARTED}"
 [ "$MODE" = speculative ] && SIG="$SIG|run=${PISOT_SPECULATIVE_RUN_ID}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CELLS:-}" ] && SIG="$SIG|cells=${PISOT_TEST_CELLS}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_RECHECK:-}" ] && SIG="$SIG|recheck=${PISOT_TEST_RECHECK}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_PROGRAM:-}" ] && SIG="$SIG|program=${PISOT_TEST_CODE:-}"
-[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ] && SIG="$SIG|foreign=${PISOT_TEST_FOREIGN}${PISOT_JOB_STARTED:+|started=$PISOT_JOB_STARTED}"
+[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ] && SIG="$SIG|foreign=${PISOT_TEST_FOREIGN}"
 # Proof work on some cells only is not the whole range done: it gets its own mark.
 [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && SIG="$SIG|only=${PISOT_ONLY_CELLS}"
 ALREADY_DONE=0
@@ -688,16 +690,21 @@ power_off_after_grace() {  # headline detail [priority] [tags]
       shutting_down && off_notice "machine shut down"
       return 1
     fi
+    # Point of no return: ignore late preemption signals while parking and powering off.
+    trap '' TERM INT USR1
     stop_sidecars; final_status powering-off
     # wind_down exit 3: the budget guard hit its cap, said so, and powers off itself.
     [ "$GRC" = 3 ] || off_notice "grace period over"
   else
+    trap '' TERM INT USR1
     stop_sidecars; final_status powering-off
     off_notice "$2" "$1, off now" "${3:-default}" "${4:-zzz}"
   fi
-  log "powering off ($1)"
+  local park_reason="$1"
+  [ "${GRC:-0}" = 3 ] && park_reason="budget cap"
+  log "powering off ($park_reason)"
   drop_test_overlay
-  park_self "$1"
+  park_self "$park_reason"
   cloud_stop
   sleep 5; sudo poweroff
   return 0
@@ -855,7 +862,8 @@ while :; do
   wait "$WPID"; rc=$?
   kill -0 "$WPID" 2>/dev/null || break   # interrupted by a trapped signal: keep waiting
 done
-trap - TERM INT USR1
+# Keep sidecars cleaned up if a preemption signal lands during post-worker reporting.
+trap 'STOP_ASKED=1; stop_sidecars; exit 75' TERM INT USR1
 # A stop that lands before the worker has installed its signal handlers kills it with
 # the default action (130/143/138). Nothing was lost; treat it as a stop on request.
 if [ "$STOP_ASKED" = 1 ] && { [ "$rc" = 143 ] || [ "$rc" = 130 ] || [ "$rc" = 138 ]; }; then rc=75; fi

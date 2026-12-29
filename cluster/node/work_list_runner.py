@@ -256,6 +256,22 @@ class ListRunner:
                     skipped = sorted(s.item_id for s in states.values()
                                      if s.state != 'done' and self._capped_unlocked(s))
                     settled = done_n + len(skipped) == total
+                if settled and skipped:
+                    try:
+                        deep_states = self._retry('status', lambda: self.wl.status(deep=True))
+                    except TypeError:
+                        deep_states = None
+                    if deep_states is not None:
+                        unsealed = [iid for iid in skipped
+                                    if iid in deep_states and deep_states[iid].state == 'done']
+                        if unsealed:
+                            for iid in unsealed:
+                                try:
+                                    self._retry('claim', lambda i=iid: self.wl.try_claim(i))
+                                except (S3Transient, wl.ClockSkew):
+                                    pass
+                            continue
+                with self._lock:
                     if settled:
                         self.skipped = skipped
                 if settled:
@@ -309,18 +325,23 @@ class ListRunner:
         outcomes = [None] * self.concurrency
 
         def worker(idx):
-            outcomes[idx] = self._run_slot()
+            try:
+                outcomes[idx] = self._run_slot()
+            except Exception as e:
+                self._set_fatal(f'worker slot crashed ({type(e).__name__}: {clean(e)})')
+                self._write_stages(*self._stage_counts, result='FAILED')
+                outcomes[idx] = 'failed'
 
         threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(self.concurrency)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
-        if self.fatal or 'failed' in outcomes:
+        if self.fatal or 'failed' in outcomes or any(o is None for o in outcomes):
             return 'failed'
         if self.stop() or 'stopped' in outcomes:
             return 'stopped'
-        if self.skipped or 'incomplete' in outcomes:
+        if self.skipped:
             return 'incomplete'
         return 'done'
 
@@ -578,7 +599,7 @@ class ListRunner:
                 if why is not None:
                     self.log(f'item {item_id}: the lease is no longer ours ({why}); the result is dropped')
                     if why in ('skewed', 'untrusted'):
-                        self._give_back(lease, failed=False)
+                        self._give_back(lease, failed=not complete)
                     return
                 self.sleep(self.pause)
         if complete:

@@ -151,7 +151,7 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
     rate = conservative_rate(machine_type, override_hourly)
     prior_usd = _read_cost_state_usd(cost_state_path)
     cap_usd = CAP_FRACTION * budget_usd
-    t0 = time.time()
+    t0 = time.monotonic()
     idle_since = None
     sent = _load_json(alert_state, {}) if alert_state else {}
 
@@ -163,7 +163,7 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
     write_est(prior_usd)
     while True:
         time.sleep(60)
-        elapsed_hr = (time.time() - t0) / 3600.0
+        elapsed_hr = max(0.0, (time.monotonic() - t0) / 3600.0)
         est_usd = max(prior_usd + elapsed_hr * rate,
                       _read_cost_state_usd(cost_state_path))
         frac = est_usd / budget_usd if budget_usd > 0 else 1.0
@@ -187,8 +187,11 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                     break
                 time.sleep(1)
             _cloud_stop()
-            subprocess.run(['sudo', 'poweroff'], check=False)
-            return
+            r = subprocess.run(['sudo', 'poweroff'], check=False)
+            if r.returncode == 0:
+                return
+            print(f'sudo poweroff failed (rc={r.returncode}); keeping guard alive to retry', flush=True)
+            continue
 
         due = warnings_due(frac, budget_usd, sent)
         if due:
@@ -201,12 +204,14 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
             idle_since = None
         else:
             if idle_since is None:
-                idle_since = time.time()
-            elif (time.time() - idle_since) >= idle_kill_min * 60:
+                idle_since = time.monotonic()
+            elif (time.monotonic() - idle_since) >= idle_kill_min * 60:
                 _ntfy(ntfy_topic, pisot_ntfy.idle_backstop(idle_kill_min))
                 _cloud_stop()
-                subprocess.run(['sudo', 'poweroff'], check=False)
-                return
+                r = subprocess.run(['sudo', 'poweroff'], check=False)
+                if r.returncode == 0:
+                    return
+                print(f'sudo poweroff failed (rc={r.returncode}); keeping guard alive to retry', flush=True)
 
 
 def main():

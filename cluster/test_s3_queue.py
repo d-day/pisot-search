@@ -177,6 +177,64 @@ class LeaseRobustness(unittest.TestCase):
         self.assertEqual((body['session'], body['ts']), (None, 0))
         self.assertTrue(self.c.try_claim('A_13_d1_L8'))
 
+    def test_deleted_claim_is_dropped_immediately_on_renew(self):
+        """Regression (SM-BUG-13): deleted claim (absent) must not be treated as transient for 2/3 TTL."""
+        self.assertTrue(self.a.try_claim('A_13_d0_L9'))
+        del self.b.objs['q/claims/A_13_d0_L9.json']
+        self.a._renew_once()
+        self.assertFalse(self.a.owns('A_13_d0_L9'))
+
+    def test_transient_503_put_keeps_lease_inside_window(self):
+        """Regression (SM-BUG-13): 503 SlowDown on renew PUT is transient, not immediate lease_lost."""
+        self.assertTrue(self.a.try_claim('A_13_d0_L10'))
+
+        class SlowDown(s3_queue.ClientError):
+            def __init__(self):
+                super().__init__({'Error': {'Code': 'SlowDown'}, 'ResponseMetadata': {'HTTPStatusCode': 503}}, 'PutObject')
+                self.response = {'Error': {'Code': 'SlowDown'}, 'ResponseMetadata': {'HTTPStatusCode': 503}}
+
+        orig_put = self.b.put_object
+        self.b.put_object = lambda **kw: (_ for _ in ()).throw(SlowDown())
+        try:
+            self.a._renew_once()
+        finally:
+            self.b.put_object = orig_put
+        self.assertTrue(self.a.owns('A_13_d0_L10'))
+
+    def test_mark_done_does_not_delete_successor_claim(self):
+        """Regression (SM-BUG-13): stale mark_done must not delete another session's claim."""
+        self.assertTrue(self.a.try_claim('A_13_d0_L11'))
+        key = 'q/claims/A_13_d0_L11.json'
+        body = json.loads(self.b.objs[key][0])
+        body['ts'] = 0
+        self.b.objs[key] = (json.dumps(body).encode(), '"stale"')
+        self.assertTrue(self.c.try_claim('A_13_d0_L11'))
+        # Node a still thinks it owns the task locally and calls mark_done.
+        self.a.mark_done('A_13_d0_L11', {'case': 'A', 't': 13, 'delta': 0, 'L': 11})
+        self.assertIn(key, self.b.objs)
+        self.assertEqual(json.loads(self.b.objs[key][0])['session'], self.c._session)
+
+    def test_release_all_continues_after_transient_error(self):
+        """Regression (SM-BUG-13): transient error releasing one cell must not strand remaining leases."""
+        self.assertTrue(self.a.try_claim('A_13_d0_L1'))
+        self.assertTrue(self.a.try_claim('A_13_d0_L2'))
+        orig_get = self.a._get_json_with_etag
+        calls = {'n': 0}
+
+        def flaky(k):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise s3_queue.S3Transient('timeout')
+            return orig_get(k)
+
+        with mock.patch.object(self.a, '_get_json_with_etag', side_effect=flaky):
+            self.a.release_all()
+        self.assertFalse(self.a.owns('A_13_d0_L1'))
+        self.assertFalse(self.a.owns('A_13_d0_L2'))
+        # Second claim was cleanly expired despite first failing.
+        b2 = json.loads(self.b.objs['q/claims/A_13_d0_L2.json'][0])
+        self.assertEqual(b2['ts'], 0)
+
 
 class WhyTheLibraryIsNotUsed(unittest.TestCase):
     """2026-12-26: six nodes logged 'S3 calls go through the aws command' and the piece queue
@@ -204,6 +262,33 @@ class WhyTheLibraryIsNotUsed(unittest.TestCase):
             self.assertIn(f'PISOT_AWS_LIB_DIR={d} (exists, on sys.path)', s3_queue.import_facts())
         with mock.patch.object(s3_queue, 'AWS_LIB_DIR', ''):
             self.assertIn('PISOT_AWS_LIB_DIR not set', s3_queue.import_facts())
+
+
+class CliHeadClassification(unittest.TestCase):
+    """CLI _head must treat 404/254-empty as absent and network/5xx errors as S3Transient."""
+
+    def _cli_queue(self):
+        with mock.patch.object(s3_queue, 'boto3', None), \
+                mock.patch.object(s3_queue, '_aws_bin', return_value=sys.executable), \
+                contextlib.redirect_stderr(io.StringIO()):
+            return S3WorkQueue('s3://b/q')
+
+    def test_cli_head_absent_vs_transient(self):
+        q = self._cli_queue()
+        with mock.patch.object(s3_queue.subprocess, 'run',
+                               return_value=mock.Mock(returncode=254, stdout='', stderr='')):
+            self.assertIsNone(q._head('q/k'))
+        with mock.patch.object(s3_queue.subprocess, 'run',
+                               return_value=mock.Mock(returncode=254, stdout='', stderr='An error occurred (404) Not Found')):
+            self.assertIsNone(q._head('q/k'))
+        with mock.patch.object(s3_queue.subprocess, 'run',
+                               return_value=mock.Mock(returncode=255, stdout='', stderr='Could not connect')):
+            with self.assertRaises(s3_queue.S3Transient):
+                q._head('q/k')
+        with mock.patch.object(s3_queue.subprocess, 'run',
+                               return_value=mock.Mock(returncode=254, stdout='', stderr='An error occurred (503) SlowDown')):
+            with self.assertRaises(s3_queue.S3Transient):
+                q._head('q/k')
 
 
 if __name__ == '__main__':

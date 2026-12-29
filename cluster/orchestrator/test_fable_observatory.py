@@ -292,5 +292,33 @@ class Off(unittest.TestCase):
                 del os.environ['PISOT_FABLE_ENV']
 
 
+class StateMachineRegressions(unittest.TestCase):
+    """Regressions for SM-BUG-32 in fable_observatory.py."""
+
+    def test_state_is_saved_after_each_cell_before_next_api_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = settings(tmp)
+            calls = {'n': 0}
+
+            def crash_on_second(url, headers, body):
+                calls['n'] += 1
+                if calls['n'] == 1:
+                    return {'content': [{'text': 'Cell one note.'}],
+                            'usage': {'input_tokens': 100, 'output_tokens': 50}}
+                raise RuntimeError('simulated crash on cell 2')
+
+            with self.assertRaises(RuntimeError):
+                fo.run(s, NOW, crash_on_second, RESULTS, {}, log=lambda *_: None)
+            # Cell 1 must already be persisted in state.json alongside ledger.jsonl.
+            saved = fo.load_state(s.state_path())
+            self.assertEqual(len(saved.get('cells') or {}), 1)
+
+    def test_worst_case_usd_accounts_for_cache_write_rate(self):
+        prices = {'in': 10.0, 'out': 50.0, 'cache_read': 1.0, 'cache_write': 12.5}
+        bound = fo.worst_case_usd(3000, 100, prices)
+        expected = (1000 * 12.5 + 100 * 50.0) / 1e6
+        self.assertAlmostEqual(bound, expected, places=9)
+
+
 if __name__ == '__main__':
     unittest.main()

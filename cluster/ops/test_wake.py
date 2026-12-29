@@ -1217,5 +1217,20 @@ class BehindMain(unittest.TestCase):
         self.assertIn('== Fleet (source: orchestrator feed', err)
 
 
+class StateMachineRegressions(unittest.TestCase):
+    """Regressions for SM-BUG-28 in wake.py."""
+
+    def test_running_parked_or_held_node_is_skipped_not_up(self):
+        parked_running = node('o1', state='running', marker={'by': 'person', 'reason': 'maintenance'})
+        self.assertEqual(verdict(parked_running), 'skip')
+        held_running = node('o2', state='running', report={'idle_poweroff': False, 'job': None})
+        self.assertEqual(verdict(held_running), 'skip')
+
+    def test_given_up_node_is_skipped_whether_running_or_stopped(self):
+        rep = dict(GOOD_REPORT, given_up={'cut-1': '3 crashes'})
+        self.assertEqual(verdict(node('a', state='stopped', report=rep)), 'skip')
+        self.assertEqual(verdict(node('b', state='running', report=rep)), 'skip')
+
+
 if __name__ == '__main__':
     unittest.main()

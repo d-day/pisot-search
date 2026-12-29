@@ -192,7 +192,9 @@ def read_ledger(path):
 
 
 def append_ledger(path, row):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     with open(path, 'a', encoding='utf-8') as f:
         f.write(json.dumps(row, sort_keys=True) + '\n')
         f.flush()
@@ -209,8 +211,9 @@ def cost_usd(usage, prices):
 
 
 def worst_case_usd(prompt_chars, max_tokens, prices):
-    """Upper bound before the call: the prompt at one token per 3 characters, all uncached, plus a full reply."""
-    return (prompt_chars / 3.0 * prices['in'] + max_tokens * prices['out']) / 1e6
+    """Upper bound before the call: one token per 3 characters at worst input rate (including cold cache write), plus full reply."""
+    in_rate = max(prices['in'], prices.get('cache_write', prices['in']))
+    return (prompt_chars / 3.0 * in_rate + max_tokens * prices['out']) / 1e6
 
 
 def budget(settings, now, rows):
@@ -360,8 +363,10 @@ def load_state(path):
 
 
 def save_state(path, state):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + '.tmp'
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = f'{path}.{os.getpid()}.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(state, f, sort_keys=True)
     os.replace(tmp, path)
@@ -408,6 +413,7 @@ def run(settings, now=None, transport=http_transport, results=None, certified=No
         b = budget(settings, now, rows)
         cells[f'{key[0]}-{key[1]}'] = {'facts_hash': h, 'narrative': clean_note(text), 'written_ts': int(now.timestamp()),
                                        'model': settings.model, 'prompt': PROMPT_VERSION}
+        save_state(settings.state_path(), {'cells': cells})
         counters['written'] += 1
         log(f'fable: t={key[0]} L={key[1]} written, ${usd:.4f}; week ${b["spent_usd"]:.2f}')
     if not dry_run:

@@ -100,8 +100,14 @@ def _pool_init(ckpt_dir, filter_stop=None):
     q_search.FILTER_STOP = filter_stop
     walk_selection.current()       # a fast walk that must not run stops the pool here
     # test_reconcile.py swaps in a thread pool; only a main thread may set signals.
-    if hasattr(signal, 'SIGUSR2') and threading.current_thread() is threading.main_thread():
-        signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+    if threading.current_thread() is threading.main_thread():
+        if hasattr(signal, 'SIGUSR2'):
+            signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+        # Forked pool children must not inherit the parent's stop-signal handler,
+        # otherwise _kill_pool_children()'s SIGTERM is ignored and atexit hangs.
+        for sig_name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
+            if hasattr(signal, sig_name):
+                signal.signal(getattr(signal, sig_name), signal.SIG_DFL)
 
 
 def _pause_enum_q():
@@ -1087,6 +1093,8 @@ def main():
         if not in_flight_specs.get(key):
             states.pop(key, None)
             in_flight_specs.pop(key, None)
+            if s3q and s3q.owns(label(key)):
+                _upload_in_turn(key, None, release=True)
         print(key, 'QUARANTINED (other workers continue):',
               reason, flush=True)
         shadow.emit('task_quarantined', **_task_fields(key), reason=str(reason)[:500])
@@ -1133,12 +1141,26 @@ def main():
             # A saved file of the cell cannot be read, and a solution may be in it: store and delete nothing.
             _quarantine_task(key, f'saved progress cannot be read: {e!r}')
             return
+        if s3q is not None:
+            _wait_for_uploads(key)
+            done_err = None
+            for wait in (*PULL_RETRY_SEC, None):
+                try:
+                    s3q.mark_done(f'{case}_{t}_d{delta}_L{L}', r)
+                    done_err = None
+                    break
+                except Exception as exc:
+                    done_err = exc
+                    _report('mark_done_error', **_task_fields(key), error=repr(exc)[:300])
+                if wait is not None:
+                    _sleep_unless_stopped(wait)
+            if done_err is not None:
+                _quarantine_task(key, f's3 mark_done failed after retries: {done_err!r}')
+                return
         total_candidates += len(r['survivors'])
         with open(results_path, 'a') as f:
             f.write(json.dumps(r) + '\n'); f.flush()
             os.fsync(f.fileno())
-        if s3q is not None:
-            s3q.mark_done(f'{case}_{t}_d{delta}_L{L}', r)
         preclaimed.discard(key)
         tasks_done += 1
         done.add(key)
@@ -1828,6 +1850,8 @@ def main():
                     if not in_flight_specs.get(key):
                         states.pop(key, None)
                         in_flight_specs.pop(key, None)
+                        if s3q and s3q.owns(label(key)):
+                            _upload_in_turn(key, None, release=True)
                     continue
                 try:
                     fault_hooks.maybe_fail(key, fault_cell)

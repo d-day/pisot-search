@@ -98,12 +98,19 @@ def script_of(argv):
 
 
 def test_run_of(argv):
-    """The id after --test-run (or --test-run=ID), or None."""
+    """The id after --test-run (or --test-run=ID), or the basename of --run-dir (program_job.py), or None."""
+    run_dir = None
     for i, arg in enumerate(argv):
         if arg == '--test-run' and i + 1 < len(argv):
             return argv[i + 1]
         if arg.startswith('--test-run='):
             return arg.split('=', 1)[1]
+        if arg == '--run-dir' and i + 1 < len(argv):
+            run_dir = argv[i + 1]
+        elif arg.startswith('--run-dir='):
+            run_dir = arg.split('=', 1)[1]
+    if run_dir:
+        return os.path.basename(run_dir.rstrip('/\\')) or None
     return None
 
 

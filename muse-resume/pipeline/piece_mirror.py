@@ -908,7 +908,7 @@ class PieceMirror:
                     self._count('bytes', sum(len(b) for _, b, _ in blobs))
                 return
             except ValueError as exc:
-                if not _too_big(exc):
+                if not (_too_big(exc) or 'uncompressed' in str(exc).lower() or 'unpack' in str(exc).lower()):
                     raise
             # Nothing was written (no write happens before the size check;
             # commit_out may have read roots.json, once per cell): the

@@ -266,6 +266,50 @@ class CheckpointSyncTest(unittest.TestCase):
     def test_no_remote(self):
         self.assertEqual(self.e2.sync.pull_if_further(KEY), 'no_remote')
 
+    def test_stale_push_metadata_fails_cas_when_remote_advanced_mid_push(self):
+        """Regression (SM-BUG-10): stale writer cannot overwrite newer metadata after ETag changes."""
+        class ETagS3(FakeS3):
+            def __init__(self):
+                super().__init__()
+                self.etags = {}
+                self.seq = 0
+
+            def put_object(self, Bucket, Key, Body, IfMatch=None, IfNoneMatch=None, **kw):
+                cur = self.etags.get(Key)
+                if IfNoneMatch == '*' and Key in self.objs:
+                    raise s3_queue.ClientError({'Error': {'Code': 'PreconditionFailed'}}, 'PutObject')
+                if IfMatch is not None and cur != IfMatch:
+                    raise s3_queue.ClientError({'Error': {'Code': 'PreconditionFailed'}}, 'PutObject')
+                self.seq += 1
+                self.objs[Key] = bytes(Body)
+                self.etags[Key] = f'"e{self.seq}"'
+
+            def get_object(self, Bucket, Key):
+                if Key not in self.objs:
+                    raise NoSuchKey(Key)
+                return {'Body': io.BytesIO(self.objs[Key]), 'ETag': self.etags[Key]}
+
+        bkt = ETagS3()
+        n1 = Node(bkt, 'n1')
+        n2 = Node(bkt, 'n2')
+        n1.write(nodes=100, subtasks=10, surv_rows=1)
+        self.assertEqual(n1.sync.push(KEY), 'pushed')
+        n1.write(nodes=200, subtasks=20, surv_rows=2)
+        n2.write(nodes=800, subtasks=80, surv_rows=4)
+        # Simulate n2 pushing between n1's remote_meta read and n1's metadata put.
+        orig_tar = n1.sync._tar_name
+        raced = {'done': False}
+
+        def interleave(k):
+            if not raced['done']:
+                raced['done'] = True
+                self.assertEqual(n2.sync.push(k), 'pushed')
+            return orig_tar(k)
+
+        with mock.patch.object(n1.sync, '_tar_name', side_effect=interleave):
+            self.assertEqual(n1.sync.push(KEY), 'failed')
+        self.assertEqual(n2.sync.remote_meta(KEY)['nodes_total'], 800)
+
 
 if __name__ == '__main__':
     unittest.main()

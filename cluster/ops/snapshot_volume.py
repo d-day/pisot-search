@@ -142,6 +142,18 @@ def attach(fleet, ids, alias, node, run, yes, dry, say=print, ask=input):
                   '--tag-specifications',
                   f'ResourceType=volume,Tags=[{{Key={TAG},Value={alias}}},{{Key=Name,Value={TAG}-{alias}}}]')['VolumeId']
         aws(run, region, 'ec2', 'wait', 'volume-available', '--volume-ids', vol)
+        # Re-check instance state right before attach so a node that stopped during prompt/create
+        # never gets a root-disk copy attached while stopped.
+        recheck = aws(run, region, 'ec2', 'describe-instances', '--instance-ids', inst['id'],
+                      '--query', 'Reservations[].Instances[].{id:InstanceId,az:Placement.AvailabilityZone,st:State.Name}',
+                      timeout=120) or []
+        cur_st = (recheck[0].get('st') if recheck else None) or 'unknown'
+        if cur_st != 'running':
+            try:
+                aws(run, region, 'ec2', 'delete-volume', '--volume-id', vol)
+            except Exception:
+                pass
+            raise Stop(f'`{node}` changed to {cur_st} before attach; deleted {vol} without attaching (unsafe to attach to a non-running node)')
         aws(run, region, 'ec2', 'attach-volume', '--volume-id', vol, '--instance-id', inst['id'], '--device', DEVICE)
         aws(run, region, 'ec2', 'wait', 'volume-in-use', '--volume-ids', vol)
     except (Stop, KeyError, TypeError, KeyboardInterrupt) as e:
@@ -177,6 +189,8 @@ def detach(fleet, ids, alias, run, yes, dry, say=print, ask=input):
         if v['state'] in ('deleting', 'deleted'):
             continue
         # In EC2 "detaching" is the state of the attachment; the volume itself stays in-use until it is done.
+        if v.get('att') and v.get('attstate') == 'attaching':
+            aws(run, region, 'ec2', 'wait', 'volume-in-use', '--volume-ids', v['id'])
         if v.get('att') and v.get('attstate') != 'detaching':
             aws(run, region, 'ec2', 'detach-volume', '--volume-id', v['id'])
         aws(run, region, 'ec2', 'wait', 'volume-available', '--volume-ids', v['id'])

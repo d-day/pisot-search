@@ -209,6 +209,8 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None):
         if c['node'] not in allowed_nodes:
             return 'skip', f'needs the node that ran {job["same_node_as"]} ({", ".join(allowed_nodes)})'
     rep = c['report']
+    if rep and any(job['id'] in (rep.get(k) or {}) for k in ('given_up', 'refused')):
+        return 'skip', 'it already gave up on or refused this job'
     if job.get('disk_gb') and rep:
         free = rep.get('disk_free_gb')
         if free is None:
@@ -218,6 +220,11 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None):
         if not fits:
             return 'skip', f'only {free:g} GB free (needs {need} GB)'
     if c['state'] in ('running', 'pending'):
+        why = marker_verdict(c['marker'])
+        if why:
+            return 'skip', why
+        if c['state'] == 'running' and rep and rep.get('idle_poweroff') is False and not rep.get('job'):
+            return 'skip', 'it is held and not taking jobs'
         busy = (rep or {}).get('job') if c['state'] == 'running' else None
         pinned = bool(job['nodes'] or owner or allowed_nodes)   # the job can run nowhere else: leave it to queue
         if busy and busy != job['id'] and not pinned:

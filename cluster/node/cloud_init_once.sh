@@ -25,7 +25,12 @@ MARKER="$CLOUD_DIR/cloud-init.disabled"
 log() { echo "[cloud-init-once] $*"; }
 
 case "${1:-}" in
-  --undo)   rm -f "$MARKER" && log "removed $MARKER: cloud-init runs on the next boot"; exit 0 ;;
+  --undo)
+    if [ ! -e "$MARKER" ]; then exit 0; fi
+    if rm -f "$MARKER"; then
+      log "removed $MARKER: cloud-init runs on the next boot"; exit 0
+    fi
+    log "could not remove $MARKER (not root?)"; exit 1 ;;
   --status) [ -e "$MARKER" ] && log "disabled (marker present)" || log "enabled (no marker)"; exit 0 ;;
   "") ;;
   *) echo "usage: $0 [--undo|--status]" >&2; exit 2 ;;
@@ -33,7 +38,7 @@ esac
 
 want="${PISOT_CLOUD_INIT_ONCE:-}"
 if [ -z "$want" ] && [ -r "$NODE_ENV" ]; then
-  want=$(sed -n 's/^PISOT_CLOUD_INIT_ONCE=//p' "$NODE_ENV" | tail -1)
+  want=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?PISOT_CLOUD_INIT_ONCE=//p' "$NODE_ENV" | tail -1 | sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]"'"'"']+|[[:space:]"'"'"']+$//g')
 fi
 if [ "${want:-1}" = 0 ]; then log "off (PISOT_CLOUD_INIT_ONCE=0); not touching cloud-init"; exit 0; fi
 

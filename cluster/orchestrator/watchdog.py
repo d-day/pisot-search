@@ -49,6 +49,7 @@ import json
 import math
 import os
 import re
+import signal
 import threading
 import socket
 import subprocess
@@ -322,10 +323,10 @@ def compute_availability(state, hold=None, hold_by=None, wake='off', budget_usd=
     if st in ('stopping', 'shutting-down'):
         return 'STOPPING'
     if st == 'running':
-        if job:
-            return 'RUNNING_BUSY'
         if report_age_sec is not None and report_age_sec > REPORT_SILENT_SEC:
             return 'RUNNING_SILENT'
+        if job:
+            return 'RUNNING_BUSY'
         return 'RUNNING_IDLE'
     if st == 'stopped':
         if budget_usd and budget_usd > 0 and spend_usd is not None and spend_usd >= budget_usd * BUDGET_FRACTION:
@@ -572,22 +573,26 @@ class Watchdog:
             self.last_feeds.pop(name, None)
             self.notify('Orchestrator: bad cluster file', f'{name}: cannot load clusters/{name}.env', key=('conf', name))
             return row
+        self.alerted.discard(('conf', name))
         row['provider'] = info['provider']
         rc, out = ops(name, 'node_state')
         state = out.strip() if rc == 0 else 'unknown'
         row['state'] = state
         feed = None
         hold_by = None
+        marker_error = False
         if info['status_uri']:
             kind, raw = s3_read(info['status_uri'])
             if kind == 'ok':
                 try:
                     feed = parse_json(raw)
                     row['spend_usd'] = round(float(feed.get('cum_usd', feed.get('est_usd', 0)) or 0), 4)
+                    self.alerted.discard(('feed', name))
                 except (ValueError, OSError):
                     feed = None
             kind, raw = s3_read(parked_uri(info['status_uri'], name))
             if kind == 'ok':
+                self.alerted.discard(('marker', name))
                 try:
                     marker = parse_json(raw)
                     row['hold'] = marker.get('reason') or 'parked'
@@ -596,9 +601,12 @@ class Watchdog:
                 except (ValueError, OSError):
                     row['hold'] = 'parked'
                     hold_by = 'unknown'
+            elif kind == 'missing':
+                self.alerted.discard(('marker', name))
             elif kind == 'error':
                 row['hold'] = None
                 row['note'] = f'parked marker unreadable: {raw}'
+                marker_error = True
         self.last_fleet_meta[name] = dict(info, hold_by=hold_by)
         if feed is not None:
             self.last_feeds[name] = feed
@@ -612,6 +620,7 @@ class Watchdog:
                 self.alerted.discard(('start', name))
                 self.alerted.discard(('guard', name))
                 self.alerted.discard(('guard-check', name))
+                self.alerted.discard(('budget', name))
             return row
         # A stopped node: start it only when nothing says to leave it off.
         if not info['status_uri']:
@@ -619,7 +628,7 @@ class Watchdog:
             return row
         if row.get('hold'):
             return row
-        if 'note' in row:
+        if marker_error:
             self.notify('Orchestrator: cannot read markers', f"{name}: {row['note']}; not starting it",
                         key=('marker', name))
             return row
@@ -633,6 +642,7 @@ class Watchdog:
             if why.startswith('budget'):
                 self.notify(f'Orchestrator: budget cap ({name})', f'{name} stays off: {why}', key=('budget', name))
             return row
+        self.alerted.discard(('budget', name))
         log(f'{name}: stopped, not parked, work left: starting it')
         rc, _ = ops(name, 'OPS_ACTION_BY=orchestrator node_start', dry_run=self.dry_run, timeout=300)
         if rc == GUARD_REFUSED_RC:
@@ -957,6 +967,8 @@ class Watchdog:
     def _pulse_loop(self):
         last_log = time.monotonic()
         while not self.pulse_stop.wait(PULSE_EVERY_SEC):
+            if self.role != 'active':
+                continue
             try:
                 self.pulse.submit(json.dumps(self.pulse_payload(), separators=(',', ':')))
             except Exception as exc:                     # this thread must not die
@@ -1310,7 +1322,11 @@ class Watchdog:
 
     def round(self):
         self.alerts = [a for a in self.alerts if not a.startswith('Orchestrator: ')][-10:]
-        rows = [self.check(n, m) for n, m in self.clusters]
+        rows = []
+        for n, m in self.clusters:
+            if self.lease is not None and not self._can_act():
+                break
+            rows.append(self.check(n, m))
         self._read_jobs_round()
         try:
             self.check_unstaffed(rows)
@@ -1334,6 +1350,8 @@ class Watchdog:
             time.sleep(step)
             slept += step
             if slept < self.every:      # the round's own upload follows the next check
+                if not self._can_act():
+                    return
                 try:
                     self.publish(self.status(rows))
                     self.publish_extras(rows)
@@ -1346,12 +1364,13 @@ class Watchdog:
         now_i = int(time.time() if now is None else now)
         with self.cpu_lock:
             orch_cpu = self.cpu_pct
+        lease_owner = self.lease.lease_owner if self.lease else (self.owner if self.role == 'active' else None)
         return {
             'v': 1,
             'host': self.conf.get('ORCH_HOST') or socket.gethostname(),
             'role': self.role,
             'lease_enabled': self.lease_enabled,
-            'lease_owner': self.lease.lease_owner if self.lease else self.owner,
+            'lease_owner': lease_owner,
             'lease_expires_ts': self.lease.expires_ts if self.lease else self.lease_expires_ts,
             'updated_ts': now_i,
             'started_ts': self.started_ts,
@@ -1424,6 +1443,11 @@ class Watchdog:
             self.open_cpu_log()
             self.start_cpu()
             self.start_pulse()
+        prev_sigterm = None
+        if not once and hasattr(signal, 'SIGTERM') and threading.current_thread() is threading.main_thread():
+            def _on_term(_signum, _frame):
+                raise KeyboardInterrupt
+            prev_sigterm = signal.signal(signal.SIGTERM, _on_term)
         try:
             while True:
                 if self._refresh_role():
@@ -1441,13 +1465,16 @@ class Watchdog:
         except KeyboardInterrupt:
             pass
         finally:
+            if prev_sigterm is not None:
+                signal.signal(signal.SIGTERM, prev_sigterm)
             if not once:
                 self.state = 'stopped'
-                if self.role == 'active' and self._can_act():
+                fenced = self.role == 'active' and (self.lease is None or self.lease.is_fenced_ok())
+                if fenced:
                     self.publish(self.status(rows, state='stopped'))
-                self.publish_host_feed()
                 if self.lease is not None and self.lease.is_active:
                     self.lease.release()
+                self.publish_host_feed()
             self.stop_pulse()
             self.stop_cpu()
         return 0

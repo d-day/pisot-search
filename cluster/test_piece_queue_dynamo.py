@@ -74,7 +74,7 @@ class FakeTable:
     # ---- expressions ------------------------------------------------------
     @staticmethod
     def _cond(expr, names, vals, item):
-        toks = re.findall(r'\(|\)|attribute_not_exists|attribute_exists|[#:]\w+|<|=|AND|OR', expr)
+        toks = re.findall(r'\(|\)|attribute_not_exists|attribute_exists|[#:]\w+|<|>|=|AND|OR', expr)
         pos = [0]
 
         def peek():
@@ -112,7 +112,11 @@ class FakeTable:
                 a, v = int(a['N']), int(v['N'])
             else:
                 a, v = a['S'], v['S']
-            return a == v if op == '=' else a < v
+            if op == '=':
+                return a == v
+            if op == '<':
+                return a < v
+            return a > v
 
         def and_():
             r = atom()
@@ -1031,6 +1035,66 @@ class LiveCapacityAndTelemetry(unittest.TestCase):
         self.assertEqual(tel2['wanted_s'], 0.0)
         self.assertEqual(tel2['paced_s'], 0.0)
         self.assertEqual(tel2['sdk_retried'], 0)
+
+
+class StateMachineRegressions(unittest.TestCase):
+    """Regressions for Issue 5 (SM-BUG-18, SM-BUG-20, SM-BUG-21, SM-BUG-22)."""
+
+    def test_renew_cannot_resurrect_released_lease(self):
+        import copy
+        t = FakeTable()
+        q, clock = make_queue(t)
+        q.seed_cell(CELL, ident(), [ROOT_A])
+        lease, why = q.try_claim_piece(CELL, ps.pid_of(ROOT_A), ROOT_A)
+        self.assertEqual(why, 'won')
+        # Simulate LeaseKeeper holding a stale snapshot of lease (lost=False) while main releases it.
+        stale = copy.copy(lease)
+        self.assertTrue(q.release(lease))
+        self.assertFalse(q.renew(stale))
+        # Expiry in DynamoDB stays 0 (never resurrected).
+        item = t.items[(q._pk_cell(CELL), f'lease/{lease.pid}')]
+        self.assertEqual(int(item['x']['N']), 0)
+
+    def test_seed_cell_returns_already_done_when_done_json_exists(self):
+        t = FakeTable()
+        q, clock = make_queue(t)
+        q.finish_assemble('B_13_d0_L7', None, {'qcache_hit': True, 'Q_count': 0})
+        self.assertEqual(q.seed_cell('B_13_d0_L7', ident(), [ROOT_A]), 'already_done')
+        self.assertIsNone(q.get_roots('B_13_d0_L7'))
+
+    def test_scan_does_not_hide_sealed_lease_via_mine(self):
+        t = FakeTable()
+        q, clock = make_queue(t, owner='n1')
+        q2, _ = make_queue(t, owner='n2', clock=clock)
+        q.seed_cell(CELL, ident(), [ROOT_A])
+        pid = ps.pid_of(ROOT_A)
+        lease, _ = q.try_claim_piece(CELL, pid, ROOT_A)
+        # Lease expires; n2 takes over, commits, and seals it.
+        clock.sleep(q.lease_ms / 1000.0 + q.skew_ms / 1000.0 + 5)
+        l2, _ = q2.try_claim_piece(CELL, pid, ROOT_A)
+        q2.commit_piece(l2, kind='done', identity=ident(), split_depth=3, Q_count=0, survivors=0)
+        # Even if (cell, pid) lingered in n1._mine, scan() must preserve sealed=True.
+        v = q.scan(CELL, force=True)
+        self.assertTrue(v['leases'][pid]['sealed'])
+
+    def test_split_client_parallel_query_preserves_urgent_bypass(self):
+        import piece_table_split as pts
+        t0, t1 = FakeTable(), FakeTable()
+        _, clock = make_queue(t0)
+        b0 = BudgetedClient(t0, 1.0, 1.0, mono=clock, sleep=clock.sleep)
+        b1 = BudgetedClient(t1, 1.0, 1.0, mono=clock, sleep=clock.sleep)
+        # Put both budgets deeply in read debt.
+        b0._tokens['r'] = -100.0
+        b1._tokens['r'] = -100.0
+        sc = pts.SplitClient([b0, b1], ['t0', 't1'], parallel_query=True)
+        mb = pts.MultiBudget([b0, b1])
+        try:
+            with mb.urgent():
+                sc.query(KeyConditionExpression='pk = :p',
+                         ExpressionAttributeValues={':p': {'S': 'pieces/x'}})
+            self.assertEqual(mb.waited_s, 0.0)
+        finally:
+            sc.close()
 
 
 if __name__ == '__main__':
