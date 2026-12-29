@@ -167,7 +167,7 @@ It shows CPU use by default; the `Throughput` button switches it to nodes search
   The legend never says `unmanaged`; a node busy outside the harness shows its CPU figure like any other.
   All providers sit on one line (wrapping only on a phone).
 * **Drawing:** at the real pixel width and height of the chart box, redrawn when either changes, so nothing is scaled.\
-  The title and the `CPU %` / `Throughput` buttons float over the top of the chart.\
+  The chart runs edge to edge of its card and has no title; the `CPU %` / `Throughput` buttons float at its top left.\
   Axes read `0`, half and full; the left edge says how long ago the oldest sample is.
 * **Idle lines:** a node that never leaves the idle floor is drawn thin and faint, and is named in the legend only.
 * **Busy lines:** two pixels wide, with a dot at the newest sample.\
