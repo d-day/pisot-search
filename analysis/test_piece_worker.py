@@ -796,8 +796,9 @@ class TableRereadWhilePaced(unittest.TestCase):
         self.assertLessEqual(pq.refreshes, 8)
         self.assertGreaterEqual(pq.refreshes, 4)
 
-    def test_the_setting_has_a_range_and_is_off_by_default(self):
-        self.assertEqual(pw.settings({})['table_refresh_paced_sec'], 0.0)
+    def test_the_setting_has_a_range_and_is_5_s_by_default(self):
+        self.assertEqual(pw.settings({})['table_refresh_paced_sec'], 5.0)
+        self.assertEqual(pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': '0'})['table_refresh_paced_sec'], 0.0)
         self.assertEqual(pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': '5'})['table_refresh_paced_sec'], 5.0)
         for bad in ('31', '-1', 'x'):
             with self.assertRaises(ValueError):
