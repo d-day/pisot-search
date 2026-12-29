@@ -27,6 +27,12 @@ import time
 SLACK_SEC = 90          # a ledger record covers its stretch plus this much (records are per minute)
 BEHIND_SEC = 60         # more than this on another job in the wait: the job queued behind it
 CLASSES = ('already on', 'powered off', 'behind another job')
+# Commit 1f0c0970 made a node read the job list every 5 s instead of every 30 s (2026-12-26 13:31 -0500).
+# A node runs it from its next update, so the new system is read off the jobs whose start a node wrote
+# as a `where` note: that code (dcba2d3c, 2026-12-27) is built on the 5 s default. Jobs from before the
+# change, whose start comes from the ledger, are the old system. Jobs in between have unknown code.
+POLL_CHANGE_TS = 1798309880      # 2026-12-26T18:31:20Z
+ERAS = ('new', 'old')
 
 
 def pull(out):
@@ -78,15 +84,21 @@ def classify(data):
         by_node[r['node']].append(r)
     for recs in by_node.values():
         recs.sort(key=lambda r: r['ts'])
-    first = {}
+    first = {}      # job id -> (first start, node, where the time came from)
     for w in data['where']:
         if w.get('first_ts') and (w['job'] not in first or w['first_ts'] < first[w['job']][0]):
-            first[w['job']] = (w['first_ts'], w['node'])
+            first[w['job']] = (w['first_ts'], w['node'], 'note')
+    # Jobs from before the nodes wrote `where` notes: the first ledger record that names the job.
+    # Against jobs that have both, it is a median 0 s and a 90th percentile 1 s later than the note.
+    for r in data['ledger']:
+        if r['kind'] in ('test', 'proof') and r.get('id') in data['specs'] and \
+                (r['id'] not in first or (first[r['id']][2] == 'ledger' and r['ts'] < first[r['id']][0])):
+            first[r['id']] = (r['ts'], r['node'], 'ledger')
     out = []
     for jid, s in data['specs'].items():
         if jid not in first or s['started_ts'] != s['created_ts']:
             continue
-        f, node = first[jid]
+        f, node, src = first[jid]
         c = s['created_ts']
         if f < c:
             continue
@@ -105,7 +117,8 @@ def classify(data):
             cls = 'powered off'
         else:
             cls = 'already on'
-        out.append({'id': jid, 'node': node, 'wait': f - c, 'cls': cls, 'created': c})
+        out.append({'id': jid, 'node': node, 'wait': f - c, 'cls': cls, 'created': c, 'src': src,
+                    'era': 'new' if src == 'note' else 'old' if c < POLL_CHANGE_TS else 'transition'})
     return out
 
 
@@ -131,10 +144,11 @@ def stats(rows):
 COLORS = {'already on': '#2a9d8f', 'powered off': '#e9a23b', 'behind another job': '#c8553d'}
 
 
-def svg(rows, table):
-    """Cumulative share of jobs started within a wait, one line per class, log time axis."""
+def svg(rows, table, old=()):
+    """Cumulative share of jobs started within a wait, one line per class, log time axis.
+    old: waits of the earlier system's `already on` jobs, drawn dashed for comparison."""
     import math
-    w, h, left, right, top, bottom = 760, 450, 64, 24, 96, 56
+    w, h, left, right, top, bottom = 760, 468, 64, 24, 114, 56
     lo, hi = math.log10(5), math.log10(4 * 3600)
     X = lambda s: left + (math.log10(max(s, 5)) - lo) / (hi - lo) * (w - left - right)
     Y = lambda share: top + (1 - share) * (h - top - bottom)
@@ -160,6 +174,14 @@ def svg(rows, table):
         ly = 46 + k * 18
         o.append(f'<line x1="{left + 12}" x2="{left + 36}" y1="{ly - 4}" y2="{ly - 4}" stroke="{COLORS[cls]}" stroke-width="2.5"/>')
         o.append(f'<text x="{left + 42}" y="{ly}" fill="#222">{cls}: {t["n"]} jobs, median {fmt(t["p50"])}, 90% by {fmt(t["p90"])}</text>')
+    if old:
+        v = sorted(r['wait'] for r in old)
+        pts = [(X(v[0]), Y(0))] + [(X(x), Y((i + 1) / len(v))) for i, x in enumerate(v)]
+        d = ' '.join(f'{px:.1f},{py:.1f}' for px, py in pts)
+        o.append(f'<polyline points="{d}" fill="none" stroke="{COLORS["already on"]}" stroke-width="2" stroke-dasharray="6 4"/>')
+        ly = 46 + len(CLASSES) * 18
+        o.append(f'<line x1="{left + 12}" x2="{left + 36}" y1="{ly - 4}" y2="{ly - 4}" stroke="{COLORS["already on"]}" stroke-width="2" stroke-dasharray="6 4"/>')
+        o.append(f'<text x="{left + 42}" y="{ly}" fill="#222">already on, before the 5 s poll: {len(v)} jobs, median {fmt(pct(v, .5))}</text>')
     o.append('</svg>')
     return '\n'.join(o)
 
@@ -169,19 +191,26 @@ def report(path, svg_path):
     rows = classify(data)
     if not rows:
         sys.exit('no countable jobs in the file')
-    lo, hi = min(r['created'] for r in rows), max(r['created'] for r in rows)
     iso = lambda t: time.strftime('%Y-%m-%d', time.gmtime(t))
-    table = stats(rows)
-    print(f'{len(rows)} jobs created {iso(lo)} to {iso(hi)} (UTC)')
-    print(f'{"class":20s} {"n":>4s} {"min":>8s} {"median":>8s} {"p90":>8s} {"max":>8s}  <=60s  <=5min')
-    for cls, t in table.items():
-        print(f'{cls:20s} {t["n"]:4d} {fmt(t["min"]):>8s} {fmt(t["p50"]):>8s} {fmt(t["p90"]):>8s} {fmt(t["max"]):>8s}'
-              f'  {t["within_60s"]:4d}  {t["within_300s"]:4d}')
+    tables = {}
+    for era in ERAS + ('transition',):
+        part = [r for r in rows if r['era'] == era]
+        if not part:
+            continue
+        tables[era] = stats(part)
+        lo, hi = min(r['created'] for r in part), max(r['created'] for r in part)
+        print(f'\n{era}: {len(part)} jobs created {iso(lo)} to {iso(hi)} (UTC)')
+        print(f'{"class":20s} {"n":>4s} {"min":>8s} {"median":>8s} {"p90":>8s} {"max":>8s}  <=60s  <=5min')
+        for cls, t in tables[era].items():
+            print(f'{cls:20s} {t["n"]:4d} {fmt(t["min"]):>8s} {fmt(t["p50"]):>8s} {fmt(t["p90"]):>8s} {fmt(t["max"]):>8s}'
+                  f'  {t["within_60s"]:4d}  {t["within_300s"]:4d}')
     if svg_path:
+        new = [r for r in rows if r['era'] == 'new']
+        old = [r for r in rows if r['era'] == 'old' and r['cls'] == 'already on']
         with open(svg_path, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(svg(rows, table) + '\n')
+            f.write(svg(new, tables['new'], old) + '\n')
         print(f'chart -> {svg_path}')
-    return table
+    return tables
 
 
 def main(argv=None):

@@ -54,6 +54,28 @@ class Classify(unittest.TestCase):
         self.assertEqual(m.classify(d)[0]['node'], 'n1')
 
 
+class Era(unittest.TestCase):
+    LEDGER = [('n1', 100, 400, 'grace', 'out-of-work'), ('n1', 500, 60, 'test', 'job')]
+
+    def era(self, created, with_note):
+        d = data({'job': (created, created)}, [('job', 'n1', created + 10)] if with_note else [], self.LEDGER)
+        if not with_note:
+            d['ledger'] = [r for r in d['ledger'] if r['kind'] != 'test'] + [
+                {'ts': created + 10, 'secs': 60, 'node': 'n1', 'kind': 'test', 'id': 'job'}]
+        return m.classify(d)[0]
+
+    def test_job_with_a_note_is_the_new_system(self):
+        r = self.era(m.POLL_CHANGE_TS + 5 * 86400, True)
+        self.assertEqual((r['src'], r['era']), ('note', 'new'))
+
+    def test_ledger_dated_job_before_the_change_is_old(self):
+        r = self.era(m.POLL_CHANGE_TS - 86400, False)
+        self.assertEqual((r['src'], r['era']), ('ledger', 'old'))
+
+    def test_ledger_dated_job_after_the_change_is_left_in_between(self):
+        self.assertEqual(self.era(m.POLL_CHANGE_TS + 3600, False)['era'], 'transition')
+
+
 class Report(unittest.TestCase):
     def test_stats_and_chart(self):
         rows = [{'id': str(i), 'node': 'n', 'wait': 10 + i, 'cls': 'already on', 'created': 0} for i in range(10)]
