@@ -116,6 +116,10 @@ SETTINGS = {
     'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', 'survivors'),
     'PISOT_TEST_SURVIVORS_PART': ('[1-9][0-9]?/[1-9][0-9]?', 'survivors'),
     'PISOT_TEST_BB': ('python|c', 'survivors'),
+    # A program job on an Oracle or Google node: pass the node's own S3 key (the AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+    # and AWS_DEFAULT_REGION it uses itself) to the program, so a program that runs `aws s3` can read its job's files.
+    # AWS nodes need nothing: their access is an instance role. cluster/node/program_job.py, program_env.
+    'PISOT_TEST_PROGRAM_AWS_KEY': ('[01]', 'program'),
     'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
     # Astra's walk in analysis/astra/verify_fast.py (integers, the same answers) instead of verify.py; check_run.py.
     'PISOT_TEST_WALK': ('python|fast', 'survivors'),
