@@ -62,6 +62,7 @@ PROACTIVE_ENV = ENV + '_PROACTIVE_SPLIT'
 FANOUT_ENV = ENV + '_FANOUT'
 TABLE2_ENV = ENV + '_TABLE2'
 TABLE_UNITS_ENV = ENV + '_TABLE_UNITS'
+TABLE_REFRESH_PACED_ENV = ENV + '_TABLE_REFRESH_PACED_SEC'
 IO_WORKERS_ENV = ENV + '_IO_WORKERS'
 
 DEFAULT_LEASE_SEC = 300
@@ -71,6 +72,7 @@ DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
 DEFAULT_TABLE_UNITS = 25
 MAX_TABLE_UNITS = 500
 TABLE_UNITS_REFRESH_SEC = 30.0 # how often live describe_table capacity is re-checked
+PACED_RECENT_SEC = 10.0        # a node counts as paced this long after it last waited for the table budget
 DEFAULT_IO_WORKERS = 1
 MAX_IO_WORKERS = 16
 HEARTBEAT_EVERY_SEC = 10.0
@@ -138,6 +140,7 @@ def settings(env=None):
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
         'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
         'table_units': _parse_int(env, TABLE_UNITS_ENV, DEFAULT_TABLE_UNITS, 1, MAX_TABLE_UNITS),
+        'table_refresh_paced_sec': _parse_float(env, TABLE_REFRESH_PACED_ENV, 0.0, 0.0, TABLE_UNITS_REFRESH_SEC),
         'io_workers': _parse_int(env, IO_WORKERS_ENV, DEFAULT_IO_WORKERS, 1, MAX_IO_WORKERS),
     }
 
@@ -328,9 +331,13 @@ class LeaseKeeper(threading.Thread):
     make the node look dead.  A lost lease is left alone: asking again only costs a refused
     write.  Its calls are never delayed by the unit budget (BudgetedClient.urgent)."""
 
-    def __init__(self, pq, workers, every=1.0, log=print, mono=time.monotonic):
+    def __init__(self, pq, workers, every=1.0, log=print, mono=time.monotonic, paced_refresh_sec=0.0):
         super().__init__(name='piece-lease-keeper', daemon=True)
         self.pq, self.workers, self.every, self.log, self.mono = pq, workers, every, log, mono
+        self.paced_refresh_sec = paced_refresh_sec    # 0 = off: always the usual 30 s
+        self._last_waited = 0.0                       # total seconds waited for the budget at the last look
+        self._paced_at = None                         # mono time the node last waited for the budget
+        self.fast_checks = 0                          # table re-reads made on the short interval
         self._leases = {}
         self._mutex = threading.Lock()
         self._halt = threading.Event()
@@ -390,7 +397,19 @@ class LeaseKeeper(threading.Thread):
                 self._last_beat = now          # try again in one interval, not every second
                 self.failed += 1
                 self.log(f'piece queue: heartbeat: {exc!r}', flush=True)
-        if self._last_units_check is None or now - self._last_units_check >= TABLE_UNITS_REFRESH_SEC:
+        interval = TABLE_UNITS_REFRESH_SEC
+        if self.paced_refresh_sec > 0:
+            # A node that waits for the table budget wants to know at once when the table is raised.
+            waited = getattr(self.pq, 'waited_total', None)
+            total = waited() if callable(waited) else 0.0
+            if total > self._last_waited:
+                self._paced_at = now
+            self._last_waited = total
+            if self._paced_at is not None and now - self._paced_at < PACED_RECENT_SEC:
+                interval = self.paced_refresh_sec
+        if self._last_units_check is None or now - self._last_units_check >= interval:
+            if interval < TABLE_UNITS_REFRESH_SEC and self._last_units_check is not None:
+                self.fast_checks += 1
             self._last_units_check = now
             refresh = getattr(self.pq, 'refresh_table_units', None)
             if callable(refresh):
@@ -668,7 +687,8 @@ def run_piece_queue(
     to_commit = []        # finished pieces whose commit hit a transient error: dicts
     fatal = []
 
-    keeper = LeaseKeeper(pq, workers, every=1.0, log=log, mono=mono)
+    keeper = LeaseKeeper(pq, workers, every=1.0, log=log, mono=mono,
+                         paced_refresh_sec=cfg['table_refresh_paced_sec'])
     fan_stats = {'splits': 0, 'partials': 0}
 
     def _note(event, **fields):
@@ -2048,6 +2068,9 @@ def run_piece_queue(
         counters.update(fanout_splits=fan_stats['splits'], fanout_partials=fan_stats['partials'])
     if cfg.get('table_units', 25) != 25:
         counters.update(table_units=cfg['table_units'])
+    if cfg.get('table_refresh_paced_sec'):
+        counters.update(table_refresh_paced_sec=cfg['table_refresh_paced_sec'],
+                        table_fast_checks=keeper.fast_checks)
     if pq.budget is not None:
         counters.update(units_read=round(pq.budget.used['r'], 1),
                         units_written=round(pq.budget.used['w'], 1),
