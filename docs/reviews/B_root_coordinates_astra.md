@@ -309,12 +309,56 @@ Neither group had level-two claims.
 
 The parent’s comparison returned 40 files, 1,531,349 bytes, two claims and 12 empty pairs.\
 I verified the expected counts locally from the [two-item list](../../analysis/root_coordinate_cuts/indep/test2.jsonl) and saved claims.\
-I did not retrieve the winning records myself.
+I subsequently read and reconciled the saved winning records myself.
+
+## Eight groups agree with the saved claims
+
+`astra-indep-4` ran the independent checker at `0d4fcbce` on [eight groups](../../analysis/root_coordinate_cuts/indep/selected.jsonl).\
+It agreed with `claims-t14-8` on all 47 claims.\
+All eight items completed with zero failed certificates and zero uncovered claims.
+
+I read both copies of `winning_results.jsonl` and compared their 7,204 bytes.\
+They matched exactly.\
+I reconciled one copy with `corpus.py` at `b6b94d82` and checked the recorded claim and pair hashes.
+
+- `t = 14` contributed 611,835 certificates.
+- `t = 15` contributed 105,772 certificates.
+- The total was 717,607 certificates in 214 files, or 663,239,121 bytes.
+
+The table rounds `seconds_total` to whole seconds, including input staging.\
+These times overlap because the nodes worked concurrently.
+
+| Group | Certificates | Seconds |
+|---|---:|---:|
+| `t14-A0-L4-m0` | 182,771 | 1,543 |
+| `t14-A1-L6-m0` | 176,944 | 2,254 |
+| `t14-B0-L5-m0` | 251,252 | 1,997 |
+| `t14-B1-L4-m3` | 868 | 10 |
+| `t15-A0-L2-m2` | 1,060 | 20 |
+| `t15-A1-L7-m0` | 12,646 | 119 |
+| `t15-B0-L3-m0` | 10,532 | 93 |
+| `t15-B1-L5-m0` | 81,534 | 807 |
+
+Four accepted witnesses in `t14-A0-L4-m0` had an upper bound of zero.\
+The [sign test](../../analysis/root_coordinate_cuts/indep/witness.py) permits equality only when a strictly positive gap carries positive weight.\
+The summary gives a count, so I cannot identify those four lines from it.
+
+The parent reported about 62 minutes elapsed with `--item-concurrency 2` and no work-list splitting.\
+`aws-west2` finished six groups and `aws-east2` finished two.\
+The latter started about 40 minutes later for an unknown reason.
+
+Every winning record shows the first attempt.\
+The parent reported no expired lease, so this run did not test takeover.\
+The matching exports describe the same eight results.
+
+Neither Rust checker was rerun on these eight groups.\
+Agreement here compares the independent results with the saved claims.\
+It does not establish agreement on every intermediate decision or on untested groups.
 
 ## Expected counts for eight groups
 
 These are expected counts for [the eight items](../../analysis/root_coordinate_cuts/indep/selected.jsonl), including the two above.\
-The six other groups remain undecided.\
+The completed run matched these counts.\
 The first table counts certificate files only.
 
 | Item | Files | Bytes |
@@ -356,10 +400,79 @@ The [comparison](../../analysis/root_coordinate_cuts/indep/corpus.py) subtracts 
 The updated comparison rejects counts shifted between groups even when the totals still match.\
 The revision used for `astra-indep-3c` checked only aggregate claim counts for the eight-item list.
 
+## What the full comparison checks
+
+All eight selected lines occur byte for byte in [the full list](../../analysis/root_coordinate_cuts/indep/full.jsonl).\
+A fresh run checks them again within 421 items.\
+The eight-group totals must never be added to the full totals.
+
+The [comparison](../../analysis/root_coordinate_cuts/indep/corpus.py) requires one winning record for every listed identifier.\
+It rejects missing, repeated or unexpected identifiers.\
+For each result it checks the following.
+
+- The program reported completion, zero failed certificates and zero uncovered claims.
+- The payload hash `cloud_tag` matches the item, including its source names and expected sizes.
+- The group key, number of files and combined bytes match the manifest.
+- The 417 ordinary groups have positive claim counts.\
+  The other four groups check certificates only and should have zero claims.
+
+The [runner](../../analysis/root_coordinate_cuts/indep/cloud.py) checks individual input sizes, records the certificate hashes and checks the pinned claim inputs.\
+[Group checking](../../analysis/root_coordinate_cuts/indep/run.py) compares the exact ordinary root ranges to the published report.\
+It rejects any claim, missing-file pair or absence of witnesses in a certificate-only group.
+
+The comparison requires 11,260 files, 11,206,742,735 bytes, 1,296 claims and 5,554 empty pairs.\
+The certificate counts have three separate targets.
+
+| Category | Certificates |
+|---|---:|
+| Primary `t = 14` | 10,050,791 |
+| Primary `t = 15` | 2,119,233 |
+| Later copies | 83,875 |
+
+The saved inputs contain 580 root and 716 level-two claims.\
+Full reconciliation checks their combined count, without repeating the eight-group check of how those counts and empty pairs are distributed.\
+It also does not check per-group certificate counts, individual file hashes or a shared run identifier.
+
+In a synthetic full summary I moved one claim from `t14-A0-L4-m0` to `t14-A1-L6-m0`.\
+The full comparison accepted the unchanged total.\
+The eight-group comparison rejected the same change.
+
+This is a limitation of the summary comparison.\
+The test altered reported counts after checking, without changing a certificate or demonstrating an invalid exclusion.\
+The full run remains undecided.
+
+## Groups that check certificates only
+
+These four groups use paths absent from the eight-group test.\
+The two `t = 15` groups have no published root claims and their witnesses count toward the primary total.
+
+| Group | Files | Bytes |
+|---|---:|---:|
+| `t15-A0-L7-m0` | 4 | 4,733,119 |
+| `t15-B0-L7-m0` | 2 | 7,836,444 |
+| `t14-A0-L4-m0-overridden` | 1 | 11,844,119 |
+| `t14-A1-L4-m0-overridden` | 9 | 64,109,271 |
+
+I am least certain about the later copies.\
+Each level-two file from `certsearch-fin-1` has a same-named primary file from `certsearch-stage1a-1`.\
+The runner must read the later source separately, skip loading claims and never use these witnesses for primary coverage.
+
+Among ordinary groups, 43 combine `root` and `l2` files without `fb`, and four combine `root` and `fb` without `l2`.\
+The eight groups had either `root` alone or all three kinds.\
+These new combinations use the same ordinary checking path.
+
+The [local test](../../analysis/root_coordinate_cuts/indep/test_corpus.py) used the four real group keys and all 16 filenames, simulated storage and one synthetic witness per file.\
+I checked which source was requested and that later copies loaded no claims.\
+The fixture used synthetic sizes, claims and pair data.
+
+All free roots in the example lie between zero and one. Their sum is below the number of roots, while the required sum exceeds that number for the range on each file. Thus the multiplier on the root sum alone gives a strict contradiction.
+
+All 16 witnesses passed and the four groups each produced zero claims and zero empty pairs.\
+Setting one multiplier per group to zero preserved file sizes and caused one rejection per group.\
+The real files remain unchecked.
+
 ## What remains open
 
-The two-item result cannot establish coverage for larger groups, validity of level-two claims or takeover by a second node.\
-The full corpus remains undecided.
-
-The sample was a corrected replay after six disagreements.\
+The full corpus, takeover after an expired lease and the Rust verdict on the deleted split remain undecided.\
+The earlier sample was a corrected replay after six disagreements.\
 No search exclusion is approved by this review.

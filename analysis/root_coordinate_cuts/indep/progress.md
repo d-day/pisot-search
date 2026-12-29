@@ -185,3 +185,53 @@ The supplied file has the split.
 Commit `fa4ee708` adds the regression test and checks per-item counts for [the eight groups](../../../docs/reviews/B_root_coordinates_astra.md#expected-counts-for-eight-groups).\
 The expected 214 files total 663,239,121 bytes, with 13 root claims, 34 level-two claims and 12 empty pairs.\
 All 27 local tests passed, including rejection of swapped counts with unchanged totals.
+
+## Eight groups complete
+
+I read the two `astra-indep-4` exports from `aws-east2` and `aws-west2`.\
+Both `winning_results.jsonl` files contained the same 7,204 bytes.\
+I reconciled one with `corpus.py` at `b6b94d82` against [the eight items](selected.jsonl).
+
+All eight items at `0d4fcbce` completed on their first attempt.\
+There were no failed certificates or uncovered claims.\
+The independent checker agreed with `claims-t14-8` on these groups.
+
+- 611,835 certificates at `t = 14` and 105,772 at `t = 15` give 717,607 in all.
+- 214 files held 663,239,121 bytes.
+- 13 root claims and 34 level-two claims give 47 in all.
+- All 12 empty pairs belonged to `t15-A0-L2-m2`.
+
+These item times include staging and round `seconds_total` to whole seconds.
+
+| Group | Certificates | Seconds |
+|---|---:|---:|
+| `t14-A0-L4-m0` | 182,771 | 1,543 |
+| `t14-A1-L6-m0` | 176,944 | 2,254 |
+| `t14-B0-L5-m0` | 251,252 | 1,997 |
+| `t14-B1-L4-m3` | 868 | 10 |
+| `t15-A0-L2-m2` | 1,060 | 20 |
+| `t15-A1-L7-m0` | 12,646 | 119 |
+| `t15-B0-L3-m0` | 10,532 | 93 |
+| `t15-B1-L5-m0` | 81,534 | 807 |
+
+The parent reported about 62 minutes elapsed, `--item-concurrency 2` and no work-list splitting.\
+`aws-west2` finished six items and `aws-east2` finished two.\
+The latter started about 40 minutes later for an unknown reason.
+
+No lease expired, so takeover was untested.\
+Neither Rust program was rerun on these groups.\
+I also checked the earlier `astra-indep-3c` winning records against `test2.jsonl`.
+
+## Full-list audit
+
+All eight entries match [the full list](full.jsonl) byte for byte.\
+A new full run would recheck them.\
+I recorded the [comparison limits](../../../docs/reviews/B_root_coordinates_astra.md#what-the-full-comparison-checks) after a synthetic swap of one claim passed full reconciliation but failed the selected comparison.
+
+Commit `64b23b68` tests the two unclaimed groups and the two later copies with simulated storage.\
+All 16 synthetic witnesses passed with no claims.\
+One invalid witness per group made each result incomplete.
+
+All 28 local tests passed.\
+I changed no checker or reconciliation logic.\
+The real certificate-only groups and the full result remain undecided.
