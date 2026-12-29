@@ -26,8 +26,29 @@ Same inputs, same answer; the caller writes the choice into the hold file with a
 
 BASE_UNITS = 25
 HOLD_GRACE_SEC = 15 * 60
+# The tables of the pool, as (name, region).  PISOT_POOL_TABLES ("name:region,name:region") replaces this list.
+DEFAULT_TABLES = (('pisot-pieces', 'us-east-1'), ('pisot-pieces-2', 'us-east-2'))
 
 HOT, WARM, COLD = 'hot', 'warm', 'cold'
+
+
+def known_tables(env=None):
+    """[(name, region)] of the pool: PISOT_POOL_TABLES, else DEFAULT_TABLES.  ValueError on a bad setting."""
+    text = ((env if env is not None else {}).get('PISOT_POOL_TABLES') or '').strip()
+    if not text:
+        return list(DEFAULT_TABLES)
+    out = []
+    for part in text.split(','):
+        name, _, region = part.strip().partition(':')
+        if not name or not region:
+            raise ValueError(f'PISOT_POOL_TABLES: {part!r} is not name:region')
+        out.append((name, region))
+    return out
+
+
+def region_of(name, env=None):
+    """The region of a pool table, or None when `name` is not in the pool."""
+    return dict(known_tables(env)).get(name)
 
 
 def _key(name, t):

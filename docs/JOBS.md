@@ -380,9 +380,10 @@ A job pinned to a node (`--node`, an `--alone` job's owner, `--same-node-as`) st
   The default stays `cheapest`; `start`, `wake` and `evaluate.py run` take the flag, and the printed approve command repeats it.
 * **`--expedite`** is stored in the job (`expedite`) and also means `--prefer fastest`.\
   It is for a job that uses the DynamoDB piece queue and may not wait for the hot table: it may heat the second table (docs/PIECE_QUEUE.md, "The table pool").\
-  Nothing reads it yet, so today it only chooses the faster node.
+  The pool reads it when it picks a table for an `auto` job.
 * **`--table auto|NAME`** is stored in the job (`table`) and cannot change once the job exists.\
-  Nothing reads it yet either; left out, the node's own `PISOT_PIECES_TABLE` applies, as before.\
+  Left out, the node's own `PISOT_PIECES_TABLE` applies, as before.\
+  With a name, nodes use that table and write the hold; with `auto`, the first node to take the job picks one by the rule in docs/PIECE_QUEUE.md ("The table pool") and writes the name into the job.\
   Both fields are written only when used, so an older node refuses a job that has them (unknown field): update nodes before using them.
 
 `job.py start --wake` does the slow cloud reads in the background while it reads the job list and writes the job.\
