@@ -30,8 +30,9 @@ import job as cli  # noqa: E402
 import job_loop  # noqa: E402
 import jobs as J  # noqa: E402
 
-# Same reason as in cluster/ops/test_wake.py: no real phone notice from a test.
+# Same reason as in cluster/ops/test_wake.py: no real phone notice from a test, and no `git fetch`.
 os.environ['OPS_NOTIFY'] = '0'
+os.environ['PISOT_NO_BEHIND_CHECK'] = '1'
 
 URI = 's3://bucket/queue/jobs'
 # What a node needs before it reads a test job as one it may run (J.require_description).
@@ -1711,6 +1712,60 @@ class Rules(unittest.TestCase):
         x = job_loop.Loop(self.Store(jobs), 'n1', {}, d, d, clock=lambda: self.now[0], **kw)
         x.refresh()
         return x
+
+    def old_code_loop(self, *jobs):
+        """A loop whose checkout is one commit made at time 1000; self.looks counts its looks for new code."""
+        x = self.loop(*jobs)
+        subprocess.run(['git', 'init', '-q', x.src], check=True)
+        subprocess.run(['git', '-C', x.src, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q',
+                        '--allow-empty', '-m', 'old'], check=True, env=dict(os.environ, GIT_COMMITTER_DATE='@1000 +0000'))
+        self.looks = []
+        x.update = lambda force=False: self.looks.append(force) and False
+        return x
+
+    def test_a_job_that_needs_newer_code_is_left_alone_and_the_next_one_taken(self):
+        need = dict(needs_code='b' * 40, needs_code_ts=2000, priority=5)
+        x = self.old_code_loop(job('new', **need), job('new2', **need), job('any'))
+        got, new_code = x.code_or_skip(x.best())
+        self.assertEqual((got['id'], new_code, self.looks), ('any', False, [True]))    # one look for new code, not two
+        self.assertEqual(sorted(x.skipped_code), ['new', 'new2'])
+        self.assertIn('older than the needed bbbbbbb', x.skipped_code['new'][1])
+        self.assertEqual(x.given_up, {})                            # after an update and a restart it takes the job
+        sent = []
+        x.store.report = lambda node, what: sent.append(what) or True
+        x.report()
+        self.assertIn('older than the needed', sent[-1]['skipped_code']['new'])
+        x.store.now['new'] = J.check(job('new', priority=5))        # started again with --needs-code none
+        x.refresh()
+        self.assertEqual(x.best()['id'], 'new')
+
+    def test_new_code_that_comes_in_restarts_the_node_instead_of_skipping(self):
+        x = self.old_code_loop(job('new', needs_code='b' * 40, needs_code_ts=2000))
+        x.update = lambda force=False: force
+        self.assertEqual(x.code_or_skip(x.best()), (None, True))
+        self.assertEqual(x.skipped_code, {})
+
+    def test_code_of_the_same_time_or_later_or_of_unknown_time_is_not_refused(self):
+        x = self.old_code_loop(job())
+        for kw in (dict(needs_code='b' * 40, needs_code_ts=1000), dict(needs_code='b' * 40, needs_code_ts=0),
+                   dict(needs_code=x.head(), needs_code_ts=9999), {}):
+            self.assertIsNone(x.old_code_reason(J.check(job(**kw))), kw)
+        x.src = os.path.join(x.data, 'gone')
+        self.assertIsNone(x.old_code_reason(J.check(job(needs_code='b' * 40, needs_code_ts=2000))))
+
+    def test_a_held_update_is_in_the_report(self):
+        x = self.loop(job())
+        self.assertIsNone(x.held_update())
+        path = os.path.join(x.data, 'update_held')
+        with open(path, 'w') as f:
+            f.write('c' * 40 + '\nENUM_Q_VERSION 1 -> 3, 2 split files\n')
+        sent = []
+        x.store.report = lambda node, what: sent.append(what) or True
+        x.report()
+        self.assertEqual(sent[-1]['update_held'], 'ENUM_Q_VERSION 1 -> 3, 2 split files')
+        with open(path, 'w') as f:
+            f.write('c' * 40 + '\n')                                # written by an older update.sh
+        self.assertEqual(x.held_update(), 'ccccccc is not applied')
 
     def test_the_reason_a_program_refused_a_job_is_read_from_worker_log(self):
         x = self.loop(job())

@@ -181,6 +181,7 @@ class Loop:
             self.ran_jobs = []                      # job ids this node has started (newest last)
         self.data_note_failed = set()               # job ids whose data note could not be written (said once)
         self.skipped_disk = {}
+        self.skipped_code = {}      # job id -> (the commit it needs, why this node's code is too old for it)
         self.skipped_post = set()                      # active job id -> why it did not fit on this disk
         self.rate = hourly_usd(env)
         self.spent_at = None                        # clock time up to which the job is paid for
@@ -280,6 +281,10 @@ class Loop:
         for jid in list(self.skipped_disk):
             if self.jobs.get(jid, {}).get('state') != 'on':
                 del self.skipped_disk[jid]
+        for jid, (needs, _) in list(self.skipped_code.items()):
+            job = self.jobs.get(jid, {})
+            if job.get('state') != 'on' or job.get('needs_code') != needs:
+                del self.skipped_code[jid]
 
     def disk_short_reason(self, job):
         """Plain-English reason this node does not have enough free disk for `job`, or None."""
@@ -294,6 +299,49 @@ class Loop:
         if fits:
             return None
         return f'{int(free)} GB free, needs {need} GB ({job["disk_gb"]} GB + room)'
+
+    def old_code_reason(self, job):
+        """Why this node's code is too old for `job`, or None. A node has only the newest commits, without their
+        history, so it cannot ask git whether one contains the other. It compares when they were made: code made
+        before the needed commit cannot contain it. Newer code of another branch is not caught here. A time that
+        cannot be read stops nothing."""
+        needs, made = job.get('needs_code'), job.get('needs_code_ts')
+        if not needs or not made:
+            return None
+        head = self.head()
+        if not head or head == needs:
+            return None
+        p = subprocess.run(['git', '-C', self.src, 'show', '-s', '--format=%ct', head], capture_output=True,
+                           text=True, check=False)
+        if p.returncode or not p.stdout.strip().isdigit() or int(p.stdout) >= made:
+            return None
+        return f'runs {head[:7]}, older than the needed {needs[:7]}'
+
+    def code_or_skip(self, job):
+        """(job to run or None, True if new code came in). A job that needs newer code than this node has makes the
+        node look for new code once, at once; if it is still too old it leaves the job alone until it starts again
+        (every start updates the code first) and takes the next one."""
+        looked = False
+        while job is not None:
+            why = self.old_code_reason(job)
+            if why is None:
+                break
+            if not looked and self.update(force=True):
+                return None, True
+            looked = True
+            log(f'{job["id"]}: skipping; this node {why}')
+            self.skipped_code[job['id']] = (job['needs_code'], why)
+            job = self.best()
+        return job, False
+
+    def held_update(self):
+        """Why update.sh holds back an update on this node, from the note it leaves, or None."""
+        try:
+            with open(os.path.join(self.data, 'update_held')) as f:
+                new, _, why = f.read().partition('\n')
+        except OSError:
+            return None
+        return (why.strip() or f'{new.strip()[:7]} is not applied')[:200]
 
     def proof_selftest_ok(self):
         """True if this node already passed a self-test (post_passed marker) or a done
@@ -344,7 +392,7 @@ class Loop:
         self.skipped_post.discard(jid)
         if self.given_up.get(jid, {}).get('started_ts') == job['started_ts']:
             return False
-        if self.clock() < self.not_before.get(jid, 0.0):
+        if self.clock() < self.not_before.get(jid, 0.0) or jid in self.skipped_code:
             return False
         ref = job.get('same_node_as')
         if ref:
@@ -887,10 +935,11 @@ class Loop:
                            text=True, check=False)
         return p.stdout.strip()
 
-    def update(self):
+    def update(self, force=False):
         """A node may stay up for days, so it looks for new code between jobs as well
-        as at each start, by the same rules (update.sh). True: the code changed."""
-        if self.clock() - self.updated_at < self.update_sec:
+        as at each start, by the same rules (update.sh). True: the code changed.
+        force: look now, however short ago the last look was."""
+        if not force and self.clock() - self.updated_at < self.update_sec:
             return False
         self.updated_at = self.clock()
         old = self.head()
@@ -918,6 +967,11 @@ class Loop:
                                     if self.jobs.get(k, {}).get('state') == 'on'}
             if not what['skipped_disk']:
                 del what['skipped_disk']
+        if self.skipped_code:
+            what['skipped_code'] = {k: why for k, (_, why) in sorted(self.skipped_code.items())}
+        held = self.held_update()
+        if held:
+            what['update_held'] = held
         if self.ran_jobs:
             what['ran_jobs'] = list(self.ran_jobs)
         if self.job and not self.job['proof']:
@@ -954,6 +1008,9 @@ class Loop:
             self.copy_left_behind()
             job = self.best()
             if job is not None and self.update():
+                return 'restart'
+            job, new_code = self.code_or_skip(job)
+            if new_code:
                 return 'restart'
             if self.stop is not None:       # it arrived during the update
                 return EXIT_STOPPED

@@ -20,6 +20,8 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * if the job sets --disk-gb, its last report shows enough free disk (+ 20% room, crediting prior growth);
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
     is fine. Budget cap, crash loop, failed self-test and unreadable markers are not;
+  * it does not run code older than the job needs (`needs_code`); a node that is off is only warned about, because
+    it normally updates itself at boot;
   * its last report to the job list says it powers itself off when idle (a held node does not);
   * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its cap: the smaller
     of its hard cap (its budget) and its pacing cap (`pacing_cap_usd` for that node in docs/fleet.json); a start
@@ -48,6 +50,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'cluster'))
 sys.path.insert(0, os.path.join(REPO, 'cluster', 'orchestrator'))
 import jobs as J  # noqa: E402
+import node_code  # noqa: E402
 import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and the markers)
 
 WAKE_MAX = 2            # nodes one command may start
@@ -184,7 +187,7 @@ def queued_for_nodes(job, jobs, reports, names, store=None, now=None):
             if same is not None and n not in same:
                 continue
             rep = (reports or {}).get(n) or {}
-            if any(j['id'] in (rep.get(k) or {}) for k in ('given_up', 'skipped_disk', 'refused')):
+            if any(j['id'] in (rep.get(k) or {}) for k in ('given_up', 'skipped_disk', 'skipped_code', 'refused')):
                 continue            # the node has said it will not run it
             out[n].append(j['id'])
     return {n: ids for n, ids in out.items() if ids}
@@ -230,7 +233,11 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None):
         outside = unmanaged_busy(c)
         if outside is not None and not pinned:
             return 'skip', f'busy with unmanaged activity ({outside:.1f} cores outside its service): new work would disturb it'
-        return 'up', f'already {c["state"]}'
+        on_code, words = node_code.verdict(job, rep, c['state'] == 'running', c['name'],
+                                           age=_report_age(rep, time.time()))
+        if on_code == 'skip' and busy != job['id']:
+            return 'skip', words
+        return 'up', f'already {c["state"]}' + (f'; {words}' if words else '')
     if c['state'] != 'stopped':
         return 'skip', f'its state is {c["state"] or "unknown"}, not stopped'
     why = marker_verdict(c['marker'])
@@ -250,7 +257,8 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None):
     cap = node_cap(c)
     if spent >= cap * BUDGET_FRACTION:
         return 'skip', f'it has spent ${spent:.2f} of its ${cap:.2f} cap'
-    return 'start', f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left'
+    words = node_code.verdict(job, rep, False, c['name'])[1]
+    return 'start', f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left' + (f'; {words}' if words else '')
 
 
 def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None, prefer=CHEAPEST,
@@ -539,6 +547,7 @@ def _fleet_one(name, reports, ops, read):
         'disk_free_gb': (rep or {}).get('disk_free_gb'),
         'disk_total_gb': (rep or {}).get('disk_total_gb'),
         'report_age_sec': _report_age(rep, time.time()),
+        'update_held': (rep or {}).get('update_held'),
     }
 
 
@@ -655,6 +664,7 @@ def fleet_from_status(url, read_http=http_read, now=None, max_age=STATUS_STALE_S
             'hold': n.get('hold'),
             'hold_by': n.get('hold_by'),
             'report_age_sec': n.get('report_age_sec'),
+            'update_held': n.get('update_held'),
             'source': 'status_fleet',
             'feed_age_sec': pub_age,
             'check_age_sec': check_age,
@@ -723,6 +733,7 @@ def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FL
             'disk_free_gb': rep.get('disk_free_gb'), 'disk_total_gb': rep.get('disk_total_gb'),
             'hold': n.get('hold'), 'source': 'orchestrator', 'feed_age_sec': age,
             'report_age_sec': _report_age(rep, now if now is not None else time.time()),
+            'update_held': rep.get('update_held'),
         })
     return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
 
@@ -759,6 +770,7 @@ def format_fleet(rows):
         if r['state'] == 'running' and r['provider'] != 'local' and age is not None and age > SILENT_SEC:
             out.append(f"  {r['node']}: the cloud says running, but it has not reported to the job list for "
                        f"{age / 3600:.1f} h (its guest may be off or its job agent stuck); check before queueing work for it")
+    out += [f"  {r['node']}: update held: {r['update_held']}" for r in rows if r.get('update_held')]
     src = rows[0].get('source')
     if src == 'status_fleet':
         check_age = rows[0].get('check_age_sec', rows[0].get('feed_age_sec', '?'))

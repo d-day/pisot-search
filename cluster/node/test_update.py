@@ -99,6 +99,26 @@ class UpdateTest(RepoCase):
         self.assertIn("HOLD", out); self.assertIn("3 task(s)", out)
         self.assertEqual(self.head(), old)
         self.assertTrue(os.path.exists(os.path.join(self.data, "update_held")))
+        self.assertEqual(self.held(), [self.origin_head(), "ENUM_Q_VERSION 1 -> 2, 3 split files"])
+
+    def held(self):
+        with open(os.path.join(self.data, "update_held")) as f:
+            return f.read().splitlines()
+
+    def test_the_held_note_goes_away_with_the_hold(self):
+        marker = os.path.join(self.data, "update_held")
+        put(os.path.join(self.src, QS), "# local edit\n", "a")
+        self.write_origin("README.md", "hi\n"); self.commit("docs")
+        self.run_update("--check")
+        self.assertFalse(os.path.exists(marker))            # --check changes nothing
+        self.run_update()
+        self.assertEqual(self.held()[1], "tracked files were edited on the node")
+        sh(["git", "checkout", "-q", "--", QS], cwd=self.src)
+        self.run_update()
+        self.assertFalse(os.path.exists(marker))
+        put(marker, "x\nstale\n")
+        self.run_update()                                   # up to date: nothing is held
+        self.assertFalse(os.path.exists(marker))
 
     def test_updates_when_version_same_even_with_work_in_flight(self):
         self.inflight(2)

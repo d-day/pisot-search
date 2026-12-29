@@ -32,6 +32,9 @@ notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
   [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" != check ] || return 0
   python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >/dev/null 2>&1 || true
 }
+held_mark() {  # why the update is held, for the node's report (job_loop.py held_update): the commit, then the words
+  [ "$MODE" = check ] || printf '%s\n%s\n' "$NEW" "$1" > "$DATA/update_held" 2>/dev/null
+}
 held_notice() {  # version|edited|checkout: once per held commit, not at every restart
   [ "$(cat "$DATA/update_held_notified" 2>/dev/null)" = "$NEW" ] && return 0
   [ "$MODE" = check ] && return 0
@@ -60,7 +63,10 @@ if ! timeout 90 git fetch --quiet --depth=1 origin "$REF" 2>/dev/null; then
   log "cannot reach origin; staying on $(git rev-parse --short HEAD)"; exit 0
 fi
 OLD=$(git rev-parse HEAD); NEW=$(git rev-parse FETCH_HEAD)
-if [ "$OLD" = "$NEW" ]; then log "up to date at ${OLD:0:7}"; exit 0; fi
+if [ "$OLD" = "$NEW" ]; then
+  [ "$MODE" = check ] || rm -f "$DATA/update_held" 2>/dev/null
+  log "up to date at ${OLD:0:7}"; exit 0
+fi
 
 # The worker rewrites a few tracked files while it runs (a progress report). They are
 # regenerated output, not edits worth protecting, and they must not block updates.
@@ -69,6 +75,7 @@ for f in muse-resume/pipeline/progress_pipeline.txt; do
 done
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   log "HOLD: tracked files were modified on this node; not touching them"
+  held_mark "tracked files were edited on the node"
   held_notice edited; exit 0
 fi
 
@@ -79,7 +86,7 @@ INFLIGHT=$(find -L "$CKPT" -maxdepth 1 -name 'split_*.json' 2>/dev/null | wc -l)
 
 if [ "$INFLIGHT" -gt 0 ] && [ "$OLDV" != "$NEWV" ] && [ "$MODE" != force ]; then
   log "HOLD: ${NEW:0:7} changes ENUM_Q_VERSION ($OLDV -> $NEWV) and $INFLIGHT task(s) are in flight; they would restart from scratch. Staying on ${OLD:0:7}. Update after draining, or use --force."
-  [ "$MODE" = check ] || echo "${NEW}" > "$DATA/update_held" 2>/dev/null
+  held_mark "ENUM_Q_VERSION $OLDV -> $NEWV, $INFLIGHT split files"
   held_notice version
   exit 0
 fi
@@ -93,6 +100,7 @@ if [ "$MODE" != force ] && [ "${PISOT_STRAY_GUARD:-1}" != 0 ] && [ -f "$HERE/str
   STRAYS=$(python3 "$HERE/strays.py" --any-search --where update ${LOGARG[@]+"${LOGARG[@]}"} </dev/null 2>/dev/null); STRAY_RC=$?
   if [ "$STRAY_RC" = 1 ]; then
     log "HOLD: a search is running on this machine that the service did not start (${STRAYS//$'\n'/; }). Staying on ${OLD:0:7}. Update after it ends, or use --force."
+    held_mark "a search the service did not start is running"
     held_notice stray
     exit 0
   fi
@@ -102,6 +110,7 @@ if [ "$MODE" = check ]; then log "WOULD UPDATE ${OLD:0:7} -> ${NEW:0:7} ($INFLIG
 
 if ! git checkout --quiet --detach "$NEW" 2>/tmp/pisot-update.err; then
   log "HOLD: checkout refused ($(head -c 200 /tmp/pisot-update.err | tr '\n' ' ')); staying on ${OLD:0:7}"
+  held_mark "git refused the checkout"
   held_notice checkout; exit 0
 fi
 rm -f "$DATA/update_held" 2>/dev/null

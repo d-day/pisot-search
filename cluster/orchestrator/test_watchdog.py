@@ -1024,7 +1024,8 @@ class FleetStatusTest(unittest.TestCase):
             'aws-east1': {'vcpus': 16, 'cpu_pct': 87.6, 'updated_ts': 1020},
         }
         w.last_reports = {
-            'aws-east1': {'ts': 1010, 'disk_free_gb': 65, 'disk_total_gb': 100, 'job': 'bench-1', 'idle_poweroff': True},
+            'aws-east1': {'ts': 1010, 'disk_free_gb': 65, 'disk_total_gb': 100, 'job': 'bench-1', 'idle_poweroff': True,
+                          'update_held': 'ENUM_Q_VERSION 1 -> 3, 2 split files'},
         }
         rows = [
             {'name': 'oci-s3-ad1', 'mode': 'restart', 'provider': 'oci', 'state': 'stopped', 'spend_usd': 1.5},
@@ -1050,6 +1051,8 @@ class FleetStatusTest(unittest.TestCase):
         self.assertEqual(by_name['aws-east1']['disk_free_gb'], 65)
         self.assertEqual(by_name['aws-east1']['job'], 'bench-1')
         self.assertEqual(by_name['aws-east1']['report_age_sec'], 20)
+        self.assertEqual(by_name['aws-east1']['update_held'], 'ENUM_Q_VERSION 1 -> 3, 2 split files')
+        self.assertIsNone(by_name['aws-east2']['update_held'])
         self.assertIsNone(self.wd.has_private_leak(json.dumps(doc)))
 
     def test_leak_guard_blocks_upload(self):

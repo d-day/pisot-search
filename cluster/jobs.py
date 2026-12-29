@@ -159,6 +159,9 @@ DEFAULTS = {
     # Rough GB of disk the job adds on a node (its output, checkpoints and scratch files),
     # not counting the system and the code. 0 means nobody said.
     'disk_gb': 0,
+    # The commit a node's own code must be at or after, and when that commit was made (its committer time). job.py
+    # sets both; a node has too little git history to compare commits, so it compares the times.
+    'needs_code': '', 'needs_code_ts': 0,
     # Run on the node that ran this earlier job, so large local data stays on that machine.
     'same_node_as': '',
     # Work on one machine's own files or programs (docs/JOBS.md, "Certificates and watches").
@@ -267,6 +270,9 @@ def check(raw):
         raise BadJob('snapshot_min needs the run folder to be copied: add copy')
     _check_settings(job, work)
     _int(job, 'created_ts', 0, 2 ** 40)
+    _int(job, 'needs_code_ts', 0, 2 ** 40)
+    if not isinstance(job['needs_code'], str) or not re.fullmatch(r'([0-9a-f]{40})?', job['needs_code']):
+        raise BadJob(f'needs_code must be a full commit id (40 hex digits) or empty, not {job["needs_code"]!r}')
     _int(job, 'started_ts', 0, 2 ** 40)
     if job['caps_mode'] not in CAPS:
         raise BadJob(f'caps_mode must be one of {", ".join(CAPS)}')
@@ -491,7 +497,8 @@ def _check_program(job):
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
 NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
-                'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min')
+                'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min',
+                'needs_code', 'needs_code_ts')
 
 
 def stored(job):

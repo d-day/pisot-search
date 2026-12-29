@@ -46,6 +46,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'node'))
 sys.path.append(os.path.join(REPO, 'muse-resume', 'pipeline'))
 import jobs as J  # noqa: E402
+import node_code  # noqa: E402
 import pisot_ntfy  # noqa: E402
 import wake  # noqa: E402
 import run_about  # noqa: E402
@@ -53,6 +54,7 @@ import work_list as WL  # noqa: E402
 import work_list_runner as WLR  # noqa: E402
 import program_job  # noqa: E402  (the node's rules for a bundle)
 
+PINS = ('searcher', 'verifier', 'code')      # commits a node fetches: stored as full ids
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
@@ -414,6 +416,31 @@ def check_same_code(store, nodes, now):
         print('note: --same-code: no node has reported a commit in the last 15 minutes, so none was compared.')
 
 
+def expand_pins(want, old=None):
+    """Replace the commits in `want` by their full ids. For a job that exists, a short id or name that means the
+    stored commit counts as the same setting."""
+    for name in PINS:
+        if not want.get(name) or (old and want[name] == old[name]):
+            continue
+        want[name] = node_code.expand(f'--{name}', want[name], REPO_ROOT)
+        if old and old[name] and want[name].startswith(old[name]):
+            want[name] = old[name]
+
+
+def code_notes(job, reports, now):
+    """Lines about nodes that report now and whose code is older than the job needs, or cannot be checked."""
+    out = []
+    for n, r in sorted(reports.items()):
+        if now - r.get('ts', 0) >= FRESH_SEC or (job['nodes'] and n not in job['nodes']):
+            continue
+        what, why = node_code.verdict(job, r, True, n)
+        if what == 'skip':
+            out.append((n, f'warning: {n} {why}. It should leave this job alone until it has updated'))
+        elif what == 'warn':
+            out.append((None, f'{n}: {why}'))
+    return out
+
+
 def start(store, a, now):
     want = wanted(a)
     bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
@@ -432,6 +459,7 @@ def start(store, a, now):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
                      'or what to watch: --watch-unit')
+        expand_pins(want)
         preflight_program(want)
         with_copy_default(a, want)
         if want.get('same_node_as'):
@@ -452,6 +480,10 @@ def start(store, a, now):
                 sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
         check_files_in_commit(job)
+        for name in PINS:
+            if job[name]:
+                node_code.require_on_origin(f'--{name}', job[name], REPO_ROOT)
+        job = J.check(dict(job, **node_code.needed(a.needs_code, REPO_ROOT)))
         if not job['proof']:
             others = [(k, j['about']) for k, j in store.jobs()[0].items() if j['about']]
             job['about'] = run_about.check(want.get('about', {}), others + run_about.noted(a.id))
@@ -466,6 +498,9 @@ def start(store, a, now):
                          + (f'. The bundle stays at {J.program_bundle(store.uri, a.id, job["bundle"])}' if job['bundle'] else ''))
             print(f'{a.id}: added as a {kind} job')
     else:
+        expand_pins(want, old)
+        if a.needs_code is not None:        # a job started again keeps what it needed, unless told otherwise
+            want.update(node_code.needed(a.needs_code, REPO_ROOT))
         clash = [k for k in FIXED if k in want and want[k] != old[k]]
         if clash:
             sys.exit(f'error: {a.id} exists with other settings ({", ".join(clash)}). '
@@ -511,12 +546,14 @@ def start(store, a, now):
     except J.S3Transient:
         return job, None
     short_nodes = {n for n, _, _ in J.disk_fit(job, reports, now, FRESH_SEC)[0]}
+    old_code = code_notes(job, reports, now)
+    short_nodes |= {n for n, _ in old_code if n}
     up = [n for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC
           and (not job['nodes'] or n in job['nodes']) and n not in short_nodes]
     print(f'nodes that can take it: {", ".join(sorted(up))}' if up else
           'no node that can take it has reported in the last 15 minutes; add --wake auto and the system picks and '
           'starts one (job.py wake ' + job['id'] + ' --wake auto does the same for this job)')
-    for line in disk_notes(job, reports, now):
+    for line in [text for _, text in old_code] + disk_notes(job, reports, now):
         print(line)
     return job, reports
 
@@ -734,13 +771,16 @@ def wait(store, a, sleep=time.sleep, clock=time.time):
             gave_up, nobody_left = who_gave_up(store, job, nodes, now)
             on = []
             short = []
+            old_code = [f'{n} {r["skipped_code"][a.id]}' for n, r in sorted(fresh.items())
+                        if (r.get('skipped_code') or {}).get(a.id)]
             for n, r in sorted(fresh.items()):
                 if r.get('job') == a.id:
                     p = r.get('progress')
                     on.append(n + (f' {p[0]}/{p[1]}' if p and p[1] else ''))
                 elif (r.get('skipped_disk') or {}).get(a.id):
                     short.append(f'{n}: {r["skipped_disk"][a.id]}')
-            idle_msg = 'no node is working on it' + (f' (too little disk on {"; ".join(short)})' if short else '')
+            idle_msg = 'no node is working on it' + (f' (too little disk on {"; ".join(short)})' if short else '') \
+                + (f' (code too old: {"; ".join(old_code)})' if old_code else '')
             line = f'{job["state"]}: ' + (', '.join(on) or idle_msg)
             # A node reports its next step only after it has copied its results.
             over = (job['state'] != 'on' and not on) or (nobody_left and not on)
@@ -845,6 +885,9 @@ def listing(jobs, bad, nodes, now, everything=False):
         out += [f'    gave up {j}: {why}' for j, why in sorted((r.get('given_up') or {}).items())]
         out += [f'    skipped {j}: too little disk ({why})'
                 for j, why in sorted((r.get('skipped_disk') or {}).items())]
+        out += [f'    skipped {j}: code too old ({why})'
+                for j, why in sorted((r.get('skipped_code') or {}).items())]
+        out += [f'    update held: {r["update_held"]}'] if r.get('update_held') else []
         out += [f'    cannot read job {j}: {why}' for j, why in sorted((r.get('refused') or {}).items()) if j not in bad]
         out += [f'    could not copy the results of {j} to S3; they are on the node'
                 for j in sorted(r.get('not_copied') or [])]
@@ -884,8 +927,11 @@ def parser():
     p.add_argument('--what', help='a new test: what is going on and why, in plain English')
     p.add_argument('--learn', help='a new test: what we will know afterwards')
     p.add_argument('--series', help='a new test: the larger set of tests it belongs to, or that it stands alone')
-    p.add_argument('--searcher', help='enum_q.c of this commit')
-    p.add_argument('--verifier', help='pisot_solver.py of this commit')
+    p.add_argument('--searcher', help='enum_q.c of this commit (or branch; stored as the full commit id)')
+    p.add_argument('--verifier', help='pisot_solver.py of this commit (or branch; stored as the full commit id)')
+    p.add_argument('--needs-code', metavar='COMMIT|none',
+                   help="the nodes' own code must be at this commit or later (default for a new job: the tip of "
+                        'origin/main). A running node on older code is not picked. none: any code will do')
     p.add_argument('--survivors', help='checker run: give the survivors in this file (path in the repository) '
                    'to the verifier, no search; implies --alone. A .csv.gz is read as survivors.csv.gz (docs/TEST_RUNS.md)')
     p.add_argument('--per-cell', type=int, help='checker run: at most this many survivors per cell')
@@ -1026,6 +1072,41 @@ def resolve_fleet(a, now, pre_fleet=None):
 BEHIND_REFRESH_SEC = 3600   # `git fetch` for the behind-main check at most this often
 
 
+def refresh_origin_main(repo=REPO, now=None, env=None, run=subprocess.run, max_age=BEHIND_REFRESH_SEC):
+    """`git fetch origin main` when this checkout's own stamp is older than max_age seconds. The one place where
+    job.py learns of a new origin/main. True: fetched. False: tried and failed. None: not tried (recent enough,
+    turned off with PISOT_NO_BEHIND_CHECK=1, or not a git checkout)."""
+    env = os.environ if env is None else env
+    if env.get('PISOT_NO_BEHIND_CHECK'):
+        return None
+    now = time.time() if now is None else now
+
+    def git(*args, timeout=5):
+        try:
+            r = run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    stamp = git('rev-parse', '--git-path', 'pisot_behind_check')
+    if stamp is None:
+        return None
+    stamp = stamp if os.path.isabs(stamp) else os.path.join(repo, stamp)
+    try:
+        last = os.path.getmtime(stamp)
+    except OSError:
+        last = 0
+    if now - last <= max_age:
+        return None
+    ok = git('fetch', '--quiet', 'origin', 'main', timeout=20) is not None
+    try:                                   # stamped after a failure too, so offline runs do not wait every time
+        with open(stamp, 'w') as f:
+            f.write(str(int(now)))
+    except OSError:
+        pass
+    return ok
+
+
 def behind_main_note(repo=REPO, now=None, env=None, run=subprocess.run):
     """One warning line when this checkout is behind origin/main, else ''.
 
@@ -1038,31 +1119,13 @@ def behind_main_note(repo=REPO, now=None, env=None, run=subprocess.run):
     env = os.environ if env is None else env
     if env.get('PISOT_NO_BEHIND_CHECK'):
         return ''
-    now = time.time() if now is None else now
-
-    def git(*args, timeout=5):
-        try:
-            r = run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=timeout)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        return r.stdout.strip() if r.returncode == 0 else None
-
-    stamp = git('rev-parse', '--git-path', 'pisot_behind_check')
-    if stamp is None:
-        return ''
-    stamp = stamp if os.path.isabs(stamp) else os.path.join(repo, stamp)
+    refresh_origin_main(repo, now, env, run)
     try:
-        last = os.path.getmtime(stamp)
-    except OSError:
-        last = 0
-    if now - last > BEHIND_REFRESH_SEC:
-        git('fetch', '--quiet', 'origin', 'main', timeout=20)
-        try:                                   # stamped after a failure too, so offline runs do not wait every time
-            with open(stamp, 'w') as f:
-                f.write(str(int(now)))
-        except OSError:
-            pass
-    behind = git('rev-list', '--count', 'HEAD..origin/main')
+        r = run(['git', '-C', repo, 'rev-list', '--count', 'HEAD..origin/main'], capture_output=True, text=True,
+                timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    behind = r.stdout.strip() if r.returncode == 0 else ''
     if not behind or not behind.isdigit() or int(behind) == 0:
         return ''
     n = int(behind)
@@ -1136,6 +1199,9 @@ def main(argv=None):
     if (a.cmd == 'start' and a.wake and not a.watch
             and os.environ.get('PISOT_WAKE_PARALLEL', '1') != '0'):
         prefetch = wake.Prefetch()
+    # A launch compares nodes with origin/main as it is now, not as it was up to an hour ago.
+    if a.cmd in ('start', 'wake') and refresh_origin_main(max_age=0) is False:
+        print('WARNING: origin/main could not be fetched, so code is compared with the last copy this clone has')
     try:
         if a.cmd == 'fleet':
             rows, meta = resolve_fleet(a, now)

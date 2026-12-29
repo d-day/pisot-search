@@ -40,6 +40,9 @@ Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's o
   That covers program jobs and watches, and a job that only calls itself `post-...`.\
   The node's own power-on self-test is the one run without a description: a run named `post-...` with no program and no job.\
   The rule reaches a node when it updates its code.
+- **Name the code:** a test launch must say which code it runs.\
+  `job.py start` turns `--searcher`, `--verifier` and `--code` into full commit ids, and does not pick a running node whose own code is older than the job needs ([JOBS.md](JOBS.md#the-code-a-job-runs-on)).\
+  Read the warnings in the `--pick-only` table before you propose the run.
 - **Wrap it before you start it:** `--watch-unit PATTERN` follows a program that already runs as a systemd unit.\
   A command typed into a shell is not one, so it cannot be wrapped that way, and no one-off wrapper exists yet.\
   Propose one before running anything by hand: a hand-typed command shows only as `unmanaged activity`, with no words.\

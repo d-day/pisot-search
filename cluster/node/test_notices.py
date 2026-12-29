@@ -20,6 +20,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
+os.environ['PISOT_NO_BEHIND_CHECK'] = '1'      # job.main() must not run `git fetch` in these tests
 for p in (os.path.join(ROOT, 'muse-resume', 'pipeline'), HERE, os.path.join(ROOT, 'cluster')):
     if p not in sys.path:
         sys.path.insert(0, p)

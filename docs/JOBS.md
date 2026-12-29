@@ -339,6 +339,40 @@ budgets would pass $200, and warns past $160 ($200 is Amazon's total, the smalle
   Whether AWS restarts a persistent Spot request
   after a stop from inside the node or from the API is documented as "no"; check it once before relying on it.
 
+### The code a job runs on
+
+A job names two kinds of code: the commits it runs, and the commit its nodes' own code must have.\
+`job.py start` checks both, because a node on the wrong code wastes the run.
+
+* **Full commit ids:** `--searcher`, `--verifier` and `--code` take a commit, a short id or a branch, and the job stores the full 40-digit id.
+  * **A branch name** means the copy on `origin`, not a local branch of the same name.
+  * **Refused:** a commit this clone does not know, and one that no known `origin` branch contains. A node could not fetch it.
+  * **Not proven:** that the branch is still on the server. The check reads the last fetch or push.
+* **Needed node code:** a new job records `needs_code`, the tip of `origin/main` at launch.
+  * **`--needs-code COMMIT`** names another commit.
+  * **`--needs-code none`** is for a job that runs the same on any node code.
+  * **A job started again** keeps what it needed, unless you give the flag.
+
+The pick table (`--pick-only`, `--wake`, `job.py wake`) compares that commit with each node's last report:
+
+| Node | Action |
+|---|---|
+| running, older code | skipped |
+| off, older code | warning |
+| code unknown | warning |
+
+* **Why a node that is off is not skipped:** it normally updates itself at boot.\
+  Whether it will cannot be known from the laptop.
+* **A held update:** in-flight checkpoints can hold it when `ENUM_Q_VERSION` changed, and the warning says when it did.\
+  Once the node is up, `cluster/ops/update.sh <node> --check` tells (it only reads).
+* **On the node:** a node with older code looks for new code once, then skips the job until its next start.\
+  `job.py list` shows `code too old`.\
+  It compares commit times, because it has no git history, so it cannot catch newer code of another branch.
+* **Nodes from before `needs_code`** refuse such a job as `unknown field(s)`, and `list` shows it.\
+  Update them first.
+* **`update held:`** in `job.py list`, `status` and `fleet` says why a node stays on old code, for example `ENUM_Q_VERSION 1 -> 3, 2 split files`.\
+  A node reports this only once it runs code that has the feature.
+
 ### `--same-code` and `--expect-commit`: all nodes on one commit
 
 A node on other code than the cell's `roots.json` has every piece refused at commit, so it does nothing and looks idle.\

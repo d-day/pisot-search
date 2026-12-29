@@ -1058,6 +1058,7 @@ class Watchdog:
                 'disk_source': disk_source,
                 'last_report_ts': last_report_ts,
                 'report_age_sec': report_age_sec,
+                'update_held': str(rep['update_held'])[:200] if rep.get('update_held') else None,
                 'feed_updated_ts': feed_updated_ts,
                 'job': job_id,
                 'idle_poweroff': rep.get('idle_poweroff') if isinstance(rep.get('idle_poweroff'), bool) else None,
