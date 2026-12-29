@@ -131,7 +131,8 @@ class ReplayJob(unittest.TestCase):
                                     replay=dict(rc=0, stats=dict(lines=1), err=''))) + '\n')
         with mock.patch.object(replay_job, 'build', return_value='unused'), \
                 mock.patch.object(replay_job, 'second_eval', side_effect=AssertionError('ran second_eval')):
-            rc = replay_job.main([out, '1', '--cells', 'A13.0.5', '--lines', '1', '--cflags=-O2'])
+            rc = replay_job.main([out, '1', '--cells', 'A13.0.5', '--lines', '1', '--cflags=-O2',
+                                  '--allow-resume-mismatch'])
         self.assertEqual(rc, 0)
 
     def test_per_pick_counters(self):
@@ -177,12 +178,66 @@ class ReplayJob(unittest.TestCase):
             f.write(json.dumps(dict(name=name, cell='A13.1.5', mode='A1B0', e1=90, e2=[1, 2], lines=1,
                                     enum_status=0, seconds=0.0)) + '\n')
         with mock.patch.object(replay_job, 'build', return_value='unused'):
-            rc = replay_job.main([out, '1', '--cells', 'A13.1.5', '--lines', '1', '--cflags=-O2'])
+            rc = replay_job.main([out, '1', '--cells', 'A13.1.5', '--lines', '1', '--max-windows', '0',
+                                  '--cflags=-O2', '--allow-resume-mismatch'])
         self.assertEqual(rc, 1)
         with open(os.path.join(out, 'summary.json')) as f:
             summary = json.load(f)
         self.assertFalse(summary['ok'])
         self.assertEqual(summary['failed_windows'], [name])
+
+    def test_manifest_refuses_mismatch_and_missing(self):
+        out = os.path.join(self.tmp.name, 'mf_miss')
+        shutil.copytree(self.out, out)
+        os.unlink(os.path.join(out, 'manifest.json'))
+        with self.assertRaises(SystemExit):
+            replay_job.main([out, '1', *ARGS])
+        out2 = os.path.join(self.tmp.name, 'mf_diff')
+        shutil.copytree(self.out, out2)
+        with self.assertRaises(SystemExit):
+            replay_job.main([out2, '1', '--cells', 'A13.1.5', '--min-depth', '9', '--cflags=-O2'])
+
+    def test_unexpected_enum_exit_fails_even_with_zero_lines(self):
+        out = os.path.join(self.tmp.name, 'enumfail')
+        os.makedirs(os.path.join(out, 'traces'))
+        name = 'A13.1.5_90_1-2'
+        with open(os.path.join(out, 'windows.jsonl'), 'w') as f:
+            f.write(json.dumps(dict(name=name, cell='A13.1.5', mode='A1B0', e1=90, ranges=[[90, 90], [1, 2]],
+                                    lines=0, enum_status=1, stop_reason='eof', enum_ok=False,
+                                    seconds=0.0)) + '\n')
+        with mock.patch.object(replay_job, 'build', return_value='unused'):
+            rc = replay_job.main([out, '1', '--cells', 'A13.1.5', '--lines', '1', '--max-windows', '0',
+                                  '--cflags=-O2', '--allow-resume-mismatch'])
+        self.assertEqual(rc, 1)
+        with open(os.path.join(out, 'summary.json')) as f:
+            summary = json.load(f)
+        self.assertFalse(summary['ok'])
+        self.assertEqual(summary['enum_failed_windows'], [name])
+        self.assertEqual(summary['failed_windows'], [name])
+
+    def test_sampled_feed_writes_dashboard_files(self):
+        feed_dir = os.path.join(self.tmp.name, 'feed')
+        feed = replay_job.SampledFeed(feed_dir, ['A13.1.5'], 0.0)
+        feed.start()
+        with open(os.path.join(feed_dir, 'run.json')) as f:
+            rj = json.load(f)
+        self.assertEqual(rj['cell_kind'], 'sampled')
+        self.assertEqual(rj['cells'], [['A', 13, 1, 5]])
+        feed.begin_cell('A13.1.5')
+        ckpt = os.path.join(feed_dir, 'ckpt', 'split_A_13_1_5.json')
+        self.assertTrue(os.path.exists(ckpt))
+        feed.end_cell('A13.1.5', True, 12, 1.5, 2)
+        self.assertFalse(os.path.exists(ckpt))
+        with open(os.path.join(feed_dir, 'results.jsonl')) as f:
+            row = json.loads(f.read().strip())
+        self.assertEqual(row['cell_kind'], 'sampled')
+        self.assertEqual(row['program']['lines'], 12)
+        feed.finish('PASSED')
+        with open(os.path.join(feed_dir, 'stages.json')) as f:
+            st = json.load(f)
+        self.assertEqual(st['shows'], 'sampled')
+        self.assertEqual(st['cells_done'], 1)
+        self.assertEqual(st['result'], 'PASSED')
 
 
 @unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
