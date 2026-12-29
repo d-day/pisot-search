@@ -179,8 +179,29 @@ The test is `analysis/test_cube_pair_replay_job.py`, about 30 s.
 
 What it does not do:
 
-- **No second evaluator:** `replay_a.py` shares formulas with `check_a.py`, so the independent evaluator on every 1,000th line is still to be written.
+- **One evaluator:** `replay_a.py` builds on `check_a.py`. [The second evaluator](#second-evaluator) checks the same traces independently, but the job does not run it yet.
 - **Order bias:** a window is the first lines of a depth-first walk below its prefix, so it favours small `E_2` values below each range start.
+
+### Second evaluator
+
+`second_eval.py` checks the probe's trace a second way, so that one mistake in `check_a.py` cannot hide a wrong kill.
+It shares no code with `check_a.py` or `replay_a.py`; only the formulas of `kernel_a.md` are common.
+It reads `A1B0` lines only.
+
+```bash
+python3 analysis/cube-pair/second_eval.py /tmp/cpa.txt [--max-lines N]
+```
+
+- **Arithmetic:** 50-digit `mpmath` in a private context; Newton sums are exact fractions.
+- **Masks:** both alive masks are rebuilt from the integer prefix, not read from the line. A bit is cleared only when a score is below `-1e-5` by more than `1e-20`.
+- **Checked:** every kill confirmed, every mask equal to the rebuilt one, every float score within `1e-6`, and `enum_q`'s own rule (cleared when a score is below `-1e-5`).
+- **Refused:** malformed lines, `NaN` or infinite values, `A0` records, other modes, `t` outside 13–17, `L` outside 2–8, and a filled slot for a dead bit.
+- **Result:** one JSON line. The exit status is 1 on any failure or an empty trace.
+- **Measured:** on all 2,099 lines of the example command above, all 338 kills are confirmed and the largest gap is `1.2e-13`. That took 7 s on a laptop.
+
+The test is `analysis/test_cube_pair_second_eval.py`, about 3 s.
+It runs on a 33-line real trace in `testdata/` and needs 17 mutations of the trace and 4 of the evaluator to fail.
+It also checks that the module imports nothing from `check_a.py`.
 
 ### Kernel constants against exact values
 
