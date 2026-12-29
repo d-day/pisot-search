@@ -1431,8 +1431,9 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
             }
             lc->err[z] = (double)ez + 1e-7;
           }
+          if(!isfinite(lc->y0[z]) || !isfinite(lc->y1[z]) || !isfinite(lc->err[z])) lc->ok = 0;
         }
-        lat_ready_[n] = 1;
+        if(lc->ok) lat_ready_[n] = 1;
       }
     }
     if(q == 0 && lat_ready_[n]){
@@ -1680,14 +1681,24 @@ static int lat_dfs(lat_ctx_t *ctx, int z, double S_rem){
   for(int i=z+1;i<ctx->u;i++) s += lc->R[z][i] * (double)ctx->x[i];
   double ez = lc->err[z] + 1e-7 * (fabs(ctx->y[z]) + 1.0);
   double rzz = lc->R[z][z];
+  if(!isfinite(s) || !isfinite(ez) || !isfinite(S_rem) || !isfinite(rzz) || rzz <= 0.0) return 1;
   double rad = sqrt(S_rem > 0.0 ? S_rem : 0.0) + ez;
-  long long lo = (long long)ceil((-rad - s) / rzz);
-  long long hi = (long long)floor((rad - s) / rzz);
-  if(lo > hi) return 0;
+  double blim = ctx->B_lim[z];
+  double lo_d = ceil((-rad - s) / rzz);
+  double hi_d = floor((rad - s) / rzz);
+  if(!isfinite(rad) || !isfinite(blim) || !isfinite(lo_d) || !isfinite(hi_d)) return 1;
+  if(lo_d < -blim) lo_d = -ceil(blim);
+  if(hi_d >  blim) hi_d =  ceil(blim);
+  if(lo_d > hi_d) return 0;
+  if(fabs(lo_d) > 4.0e15 || fabs(hi_d) > 4.0e15) return 1;
+  long long lo = (long long)lo_d;
+  long long hi = (long long)hi_d;
   // Schnorr-Euchner outward ordering from nearest integer x0
-  long long x0 = (long long)llround(-s / rzz);
-  if(x0 < lo) x0 = lo;
-  if(x0 > hi) x0 = hi;
+  double x0_d = round(-s / rzz);
+  if(!isfinite(x0_d)) return 1;
+  if(x0_d < lo_d) x0_d = lo_d;
+  if(x0_d > hi_d) x0_d = hi_d;
+  long long x0 = (long long)x0_d;
   for(long long step = 0; ; step++){
     long long cands[2]; int nc = 0;
     if(step == 0){ cands[nc++] = x0; }
@@ -1732,6 +1743,7 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     double bnd_no_tp = ck_const_[vv][m] + ck_s_[vv][n-1][m] + ck_kap_T_[n][m]*x*x;
     double bnd = bnd_no_tp - tp_p[0][v];
     double S = bnd - tp_req[v] + 1e-5*(1.0 + fabs(bnd)) + 1e-4;
+    if(!isfinite(bnd_no_tp) || !isfinite(bnd) || !isfinite(S)){ dead = 0; break; }
     if(S >= lat_slack){ dead = 0; break; }
     if(S < 0.0){ if(mask_io) cm &= ~tp_bit[v]; continue; }  // already dead
     if(!ctx_inited){
@@ -2542,7 +2554,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
             }
             if(dead){ tp_prunes++; continue; }
           }
-          if(tp_ready_[n] && lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, tp_cn, tp_cn_ld, &cm, tp_bit)) continue;
+          if(tp_ready_[n] && lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, (double)vb_c_[n], tp_cn_ld, &cm, tp_bit)) continue;
           if(vb_levinson(n)){ vb_infeasible++; continue; }
           if(tz_ok_[n]){
             if(vb_toep_a1b0_alive(n, Q0_max, Q4_max, ck0, ck1, lbA_ck, lbB_ck, toep_gate * cur_F0, &cm)){ vb_prunes++; continue; }
@@ -2598,7 +2610,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           }
           // PR #20 §1+§2: run sphere decoding + quadratic tail ONLY on candidates
           // that survived all cheap O(1) prunes (Q0/Q4, u-space, CK, ED, tail-whole)!
-          if(tp_ready_[n] && lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, tp_cn, tp_cn_ld, NULL, NULL)) continue;
+          if(tp_ready_[n] && lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, (double)vb_c_[n], tp_cn_ld, NULL, NULL)) continue;
           if(vb_levinson(n)){ vb_infeasible++; continue; }
           if(tz_ok_[n] && lb_ck >= toep_gate * cur_F0){
             double lb_tp = vb_toep_mode_lb(n, Q0_max, Q4_max, ck0, ck1);
