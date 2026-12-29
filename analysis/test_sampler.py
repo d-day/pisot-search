@@ -162,7 +162,10 @@ class CutboardUiTest(unittest.TestCase):
 
     def test_dashboard_links_cutboard(self):
         with open(os.path.join(REPO, "docs/dashboard.html")) as f:
-            self.assertIn('href="sampler.html"', f.read())
+            page = f.read()
+        # Scissor-only label: the word pushed the top bar onto a second row.
+        self.assertIn('href="sampler.html"', page)
+        self.assertIn('aria-label="Cutboard">✂️</a>', page)
 
 
 class SoundingRefreshTest(unittest.TestCase):
