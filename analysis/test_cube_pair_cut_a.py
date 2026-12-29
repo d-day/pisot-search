@@ -13,7 +13,9 @@ L = 4..7. Checked here on small t = 13 windows (most from analysis/test_cube_pai
 - (c) outside the gate (A0, t = 12, t = 14, L = 8, B1, B0, S-mode, trace -1, any switch value
   but exactly "1") the output is byte for byte the cut-off output; test-only builds that add
   (14, 5..5) or (13, 8..8) to cpc_allow do cut those windows, so the gate is what stops it;
-- (d) a run stopped by SIGUSR2 and resumed, hop after hop, gives the uninterrupted answers,
+- (d) a run stopped and resumed, hop after hop, gives the uninterrupted answers (the stop is
+  the SIGUSR2 path, triggered after a fixed number of candidates in the test build, so it does
+  not depend on timing),
   per-depth nodes and cut counters;
 - (e) the answers over a partition of a window by E_2 ranges (q_search._split_spec) are the
   whole window's answers, and nodes and cut counters below depth 1 add up; deeper splits and
@@ -26,11 +28,9 @@ L = 4..7. Checked here on small t = 13 windows (most from analysis/test_cube_pai
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from fractions import Fraction
 
@@ -77,7 +77,13 @@ def depth_counts(c, name, t):
 # Broken copies of the cut for (g), all in one build: (name, old text, new text), where MUT(k) is
 # true only when CPC_TEST_MUTANT=k, k = position + 1. Each mutant must fail some check.
 MUT_DEF = ('static int cpc_mut_id(void){ static int m=-1; if(m<0){ const char *e=getenv("CPC_TEST_MUTANT");'
-           ' m=e?atoi(e):0; } return m; }\n#define MUT(k) (cpc_mut_id()==(k))\n')
+           ' m=e?atoi(e):0; } return m; }\n#define MUT(k) (cpc_mut_id()==(k))\n'
+           # CPC_TEST_STOP_AT=N (same build): stop like SIGUSR2 at the N-th candidate tested after
+           # the cursor path, so a stop does not depend on the machine's speed.
+           'static int cpc_test_stop(void){ static long long n=-1, k=0; if(n<0){ const char *e='
+           'getenv("CPC_TEST_STOP_AT"); n=e?atoll(e):0; } return n>0 && ++k>=n; }\n')
+STOP_OLD, STOP_NEW = 'if(!resuming && (stop_asked ||', 'if(!resuming && (stop_asked || cpc_test_stop() ||'
+STOP_STEPS = 15000          # candidates per stopped attempt in (d) and (e)
 MUTANTS = (
     ('kill_all', '#define CPA_KILL_BELOW (-1e-5)', '#define CPA_KILL_BELOW (MUT(1) ? 1e300 : -1e-5)'),
     ('eager', '  if(!cpa_step(n)) return 0;\n  if(cpc_on)',            # also resume_skip (MUT(4))
@@ -106,6 +112,8 @@ class CutA(unittest.TestCase):
         anchor = '#ifndef CPA_TEST_CUT\n'
         assert src.count(anchor) == 1
         mut = src.replace(anchor, MUT_DEF + anchor)
+        assert mut.count(STOP_OLD) == 1
+        mut = mut.replace(STOP_OLD, STOP_NEW)
         for name, old, new in MUTANTS:
             if old is not None:
                 assert mut.count(old) == 1, (name, mut.count(old))
@@ -140,6 +148,13 @@ class CutA(unittest.TestCase):
         if build.startswith('mut_'):
             return self.exe['mut'], {'CPC_TEST_MUTANT': str(MUT_ID[build[4:]])}
         return self.exe[build], {}
+
+    def stop_binary(self, build):
+        """The build with the CPC_TEST_STOP_AT stop: the mutant build, with no mutant for 'plain'."""
+        if build == 'plain':
+            return self.exe['mut'], {}
+        assert build.startswith('mut_'), build
+        return self.binary(build)
 
     def run_q(self, win, build='plain', **env):
         mode, args = win
@@ -221,24 +236,21 @@ class CutA(unittest.TestCase):
                 bad.append(('names', win, env))
         return bad
 
-    def hop_run(self, win, build, env, delay):
-        """Run win with SIGUSR2 after `delay` s, resume from RESUME_CURSOR, again and again.
-        Returns (stdout lines, summed counters, summed per-depth nodes, hops)."""
+    def hop_run(self, win, build, env, steps):
+        """Run win, stopping after `steps` candidates (CPC_TEST_STOP_AT), resume from RESUME_CURSOR,
+        again and again. Returns (stdout lines, summed counters, summed per-depth nodes, hops)."""
         mode, args = win
-        full = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
-        exe, extra = self.binary(build)
-        full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_MAX_SEC='600', **extra, **env)
+        full = {k: v for k, v in os.environ.items() if not k.startswith(('ENUM_Q_', 'CPC_TEST_'))}
+        exe, extra = self.stop_binary(build)
+        full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_MAX_SEC='600', CPC_TEST_STOP_AT=str(steps),
+                    **extra, **env)
         lines, tot, nodes, cursor, hops = [], {}, None, None, 0
         while True:
             e = dict(full)
             if cursor:
                 e['ENUM_Q_RESUME'] = cursor
-            p = subprocess.Popen([exe, *args.split()], env=e, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True)
-            time.sleep(delay)
-            if p.poll() is None:
-                p.send_signal(signal.SIGUSR2)
-            out, err = p.communicate(timeout=600)
+            p = subprocess.run([exe, *args.split()], env=e, capture_output=True, text=True, timeout=600)
+            out, err = p.stdout, p.stderr
             self.assertEqual(p.returncode, 0, err)
             hops += 1
             lines += out.splitlines()
@@ -257,14 +269,12 @@ class CutA(unittest.TestCase):
         """(d): hop-by-hop resumed runs equal the uninterrupted run (cut on, probe on and off)."""
         bad = []
         for env in envs:
-            t0 = time.monotonic()
-            out, err = self.run_q(WA6, build, **env)
-            delay = max(0.05, (time.monotonic() - t0) / 6)      # about five stops
+            out, err = self.run_q(WA6, **env)                   # the plain build, not stopped
             c = counters(err)
             want_tot = {k: v for k, v in c.items()
                         if k.startswith(('cpc_cuts', 'cpa_kill', 'cpa_hits', 'cpa_shadow', 'cpa_dead'))
                         or k == 'solutions'}
-            lines, tot, nodes, hops = self.hop_run(WA6, build, env, delay)
+            lines, tot, nodes, hops = self.hop_run(WA6, build, env, STOP_STEPS)
             if hops < 3:
                 bad.append(('too_few_hops', hops))
             if lines != out.splitlines() or tot != want_tot or nodes != per_depth_nodes(err):
@@ -302,24 +312,23 @@ class CutA(unittest.TestCase):
                     bad.append(('split', mode, L, alive))
         return bad
 
-    def run_spec(self, mode, t, L, ceil, spec, build, env, stop_after=None):
+    def run_spec(self, mode, t, L, ceil, spec, build, env, stop_at=None):
         """One q_search spec (list of ranges, or {'ranges', 'resume'}) the way _run_enum_q runs it;
-        SIGUSR2 after stop_after seconds. Returns (stdout, stderr, cursor list or None)."""
+        with stop_at, stopped after that many candidates (CPC_TEST_STOP_AT, the stop build).
+        Returns (stdout, stderr, cursor list or None)."""
         args = [str(t), str(L), str(ceil.numerator), str(ceil.denominator)]
         for lo, hi in q_search._spec_ranges(spec):
             args += [str(lo), str(hi or 0)]
-        exe, extra = self.binary(build)
-        full = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
+        exe, extra = self.stop_binary(build) if stop_at else self.binary(build)
+        full = {k: v for k, v in os.environ.items() if not k.startswith(('ENUM_Q_', 'CPC_TEST_'))}
         full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_MAX_SEC='600', **extra, **env)
+        if stop_at:
+            full['CPC_TEST_STOP_AT'] = str(stop_at)
         resume = q_search._spec_resume(spec)
         if resume:
             full['ENUM_Q_RESUME'] = ','.join(map(str, resume))
-        p = subprocess.Popen([exe, *args], env=full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if stop_after is not None:
-            time.sleep(stop_after)
-            if p.poll() is None:
-                p.send_signal(signal.SIGUSR2)
-        out, err = p.communicate(timeout=600)
+        p = subprocess.run([exe, *args], env=full, capture_output=True, text=True, timeout=600)
+        out, err = p.stdout, p.stderr
         self.assertEqual(p.returncode, 0, err)
         m = re.search(r'^RESUME_CURSOR((?:\s+-?\d+)+)$', err, re.M)
         return out, err, ([int(x) for x in m.group(1).split()] if m else None)
@@ -330,7 +339,7 @@ class CutA(unittest.TestCase):
         1. WA4 has one kill, at depth 3. Pieces split at E_4 (q_search._split_spec) each enter that
            killed ancestor again, so each one reports cpc_cuts_3=1: counts at or above the split
            level repeat, counts below it add up.
-        2. WA6 run as q_search runs a stopped piece: stopped by SIGUSR2, continued with
+        2. WA6 run as q_search runs a stopped piece: stopped (CPC_TEST_STOP_AT), continued with
            _continue_specs (one resume spec plus plain sibling specs), a sibling split again with
            _split_spec, stopped and continued again. The ancestors these pieces enter again lie on a
            cursor path, so they are alive: answers and cpc_cuts_<n> at every depth add up to the
@@ -356,13 +365,11 @@ class CutA(unittest.TestCase):
         spec = [[120, 120], [1046, 1046], [5233, 5233], [16662, 16662], [35412, 35412], [51298, 51298]]
         depth = 10
         for env in ({CUT: '1'}, {CUT: '1', PROBE: '1'}):
-            t0 = time.monotonic()
-            w_out, w_err, _ = self.run_spec(mode, t, L, ceil, spec, build, env)
-            stop = max(0.05, (time.monotonic() - t0) / 5)
+            w_out, w_err, _ = self.run_spec(mode, t, L, ceil, spec, 'plain', env)
             queue, lines, nodes, cuts, stops, kinds = [spec], [], [0] * t, [0] * t, 0, set()
             while queue:
                 s = queue.pop(0)
-                o, e, cur = self.run_spec(mode, t, L, ceil, s, build, env, stop if stops < 4 else None)
+                o, e, cur = self.run_spec(mode, t, L, ceil, s, build, env, STOP_STEPS if stops < 4 else None)
                 lines += o.splitlines()
                 nodes = [a + b for a, b in zip(nodes, per_depth_nodes(e))]
                 cuts = [a + b for a, b in zip(cuts, depth_counts(counters(e), 'cpc_cuts', t))]
@@ -435,8 +442,6 @@ class CutA(unittest.TestCase):
             self.assertEqual(len(outs), 1, win)           # same answers with the alive mask off and on
 
     def test_d_resume(self):
-        if not hasattr(signal, 'SIGUSR2'):
-            self.skipTest('needs SIGUSR2')
         self.assertEqual(self.problems_resume(), [])
 
     def test_e_split(self):

@@ -310,7 +310,7 @@ They are explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "
 - **Answers:** the same with the cut on and off, with `ENUM_Q_A1B0_ALIVE` not set at all, empty, `0` and `1`. Every counter but `cpc_*` equals the test-only cut build's (`-DCPA_TEST_CUT=1`).
 - **Nodes:** at each depth, the cut-off count minus the probe's `cpa_shadow_<n>`; `cpc_cuts_<n>` equals the probe's `cpa_kill_<n>`.
 - **Gate:** no change at all for `A0`, `t = 12`, `t = 14`, `L = 8`, `B1`, `B0`, S-mode, trace −1 or any other switch value. Test builds that add `t = 14` or `L = 8` do cut those windows.
-- **Resume:** a run stopped again and again (`SIGUSR2`) and resumed from `RESUME_CURSOR` gives the uninterrupted answers, nodes and counters.
+- **Resume:** a run stopped again and again and resumed from `RESUME_CURSOR` gives the uninterrupted answers, nodes and counters. The test build stops on the `SIGUSR2` path after a fixed number of candidates (`CPC_TEST_STOP_AT`), so the stops do not depend on timing.
 - **Pieces:** splitting a window by `E_2` ranges, as `q_search._split_spec` does, gives the same answers, and the same counts below depth 1.
 - **Repeated counts:** `WA4` has one kill, at depth 3. Each of its four pieces split at `E_4` reports `cpc_cuts_3=1`, so the sum is 4 where the whole run says 1.
 - **Stopped pieces:** pieces from `_continue_specs` (resumed and plain), one of them split again, give the whole run's answers and `cpc_cuts_<n>`. They re-enter only live prefixes on a cursor path.
