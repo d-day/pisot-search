@@ -133,5 +133,63 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(res['reason'], 'updating')
 
 
+class ManyTables(unittest.TestCase):
+    """PISOT_DDB_TABLES: one pass looks after every table of the pool."""
+
+    def test_parse(self):
+        self.assertEqual(wd.parse_tables('', 'a', 'r', 'status_ddb.json'), [('a', 'r', 'status_ddb.json')])
+        self.assertEqual(wd.parse_tables('a:r1,b:r2', 'x', 'y', 'status_ddb.json'),
+                         [('a', 'r1', 'status_ddb.json'), ('b', 'r2', 'status_ddb_b.json')])
+        for bad in ('a', 'a:', ':r'):
+            with self.assertRaises(ValueError, msg=bad):
+                wd.parse_tables(bad)
+
+    def run_handler(self, tables, ddbs, boom=()):
+        import types
+        made = []
+
+        class Cw(FakeCw):
+            pass
+
+        def client(service, region_name=None):
+            if service == 'dynamodb':
+                c = ddbs[region_name]
+                if region_name in boom:
+                    c.describe_table = lambda TableName: (_ for _ in ()).throw(OSError('denied'))
+                made.append(region_name)
+                return c
+            return Cw() if service == 'cloudwatch' else types.SimpleNamespace(put_object=lambda **k: None)
+        fake = types.SimpleNamespace(client=client)
+        old_boto, old_tables, old_bucket = sys.modules.get('boto3'), wd.TABLES, wd.STATUS_BUCKET
+        sys.modules['boto3'], wd.TABLES, wd.STATUS_BUCKET = fake, tables, ''
+        try:
+            return wd.handler({}, None), made
+        finally:
+            wd.TABLES, wd.STATUS_BUCKET = old_tables, old_bucket
+            if old_boto is None:
+                del sys.modules['boto3']
+            else:
+                sys.modules['boto3'] = old_boto
+
+    def test_both_tables_are_lowered_in_their_own_regions(self):
+        ddbs = {'r1': FakeDdb(rcu=300, wcu=300), 'r2': FakeDdb(rcu=100, wcu=100)}
+        out, made = self.run_handler('a:r1,b:r2', ddbs)
+        self.assertEqual(sorted(out['tables']), ['a', 'b'])
+        self.assertEqual([u['TableName'] for u in ddbs['r1'].updates], ['a'])
+        self.assertEqual([u['TableName'] for u in ddbs['r2'].updates], ['b'])
+        self.assertEqual(made, ['r1', 'r2'])
+
+    def test_one_table_failing_does_not_leave_the_other_raised_and_still_raises(self):
+        ddbs = {'r1': FakeDdb(rcu=300, wcu=300), 'r2': FakeDdb(rcu=100, wcu=100)}
+        with self.assertRaises(OSError):
+            self.run_handler('a:r1,b:r2', ddbs, boom=('r1',))
+        self.assertEqual([u['TableName'] for u in ddbs['r2'].updates], ['b'])
+
+    def test_without_the_setting_the_answer_is_the_single_table_result_as_before(self):
+        ddbs = {wd.REGION: FakeDdb(rcu=25, wcu=25)}
+        out, _ = self.run_handler('', ddbs)
+        self.assertEqual(out['reason'], 'already_base')
+
+
 if __name__ == '__main__':
     unittest.main()

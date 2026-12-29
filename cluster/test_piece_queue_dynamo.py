@@ -1036,6 +1036,16 @@ class LiveCapacityAndTelemetry(unittest.TestCase):
         self.assertEqual(tel2['paced_s'], 0.0)
         self.assertEqual(tel2['sdk_retried'], 0)
 
+    def test_telemetry_names_the_table_only_when_it_is_not_the_default(self):
+        q, clock = make_queue(FakeTable(), units_per_s=20, table_units=25)
+        clock.sleep(10.0)
+        self.assertNotIn('table', q.sample_ddb_telemetry())           # the default table: as before
+        self.assertNotIn('table', q.last_ddb_telemetry)
+        q.store.table = 'pisot-pieces-2'
+        clock.sleep(10.0)
+        self.assertEqual(q.sample_ddb_telemetry()['table'], 'pisot-pieces-2')
+        self.assertEqual(q.last_ddb_telemetry['table'], 'pisot-pieces-2')
+
 
 class StateMachineRegressions(unittest.TestCase):
     """Regressions for Issue 5 (SM-BUG-18, SM-BUG-20, SM-BUG-21, SM-BUG-22)."""

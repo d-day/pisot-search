@@ -12,6 +12,9 @@ TABLE_NAME="${PISOT_PIECES_TABLE:-pisot-pieces}"
 STATUS_BUCKET="${PISOT_STATUS_S3_BUCKET:-}"
 STATUS_KEY="${PISOT_STATUS_S3_KEY:-status_ddb.json}"
 STATUS_REGION="${PISOT_STATUS_S3_REGION:-us-east-2}"
+# Optional pool of tables to look after ("name:region,name:region", docs/PIECE_QUEUE.md "The table pool").
+# Unset: the one table above, exactly as before.
+POOL_TABLES="${PISOT_POOL_TABLES:-}"
 
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
@@ -24,6 +27,23 @@ PY
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 TABLE_ARN="arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/${TABLE_NAME}"
+TABLE_RESOURCES_JSON="$(POOL="$POOL_TABLES" ACCOUNT="$ACCOUNT_ID" DEFAULT_ARN="$TABLE_ARN" python3 - <<'PY'
+import json, os
+pool = os.environ["POOL"].strip()
+if not pool:
+    print(json.dumps(os.environ["DEFAULT_ARN"]))
+else:
+    print(json.dumps([f"arn:aws:dynamodb:{r}:{os.environ['ACCOUNT']}:table/{n}" for n, _, r in (p.strip().partition(":") for p in pool.split(","))]))
+PY
+)"
+STATUS_RESOURCES_JSON="$(POOL="$POOL_TABLES" BUCKET="$STATUS_BUCKET" KEY="$STATUS_KEY" python3 - <<'PY'
+import json, os
+pool, bucket, key = os.environ["POOL"].strip(), os.environ["BUCKET"], os.environ["KEY"]
+base = key[:-5] if key.endswith(".json") else key
+keys = [key] + ([f"{base}_{p.strip().partition(':')[0]}.json" for p in pool.split(",")[1:]] if pool else [])
+print(json.dumps([f"arn:aws:s3:::{bucket}/{k}" for k in keys]))
+PY
+)"
 LOG_GROUP="/aws/lambda/${FN_NAME}"
 LOG_GROUP_ARN="arn:aws:logs:${REGION}:${ACCOUNT_ID}:log-group:${LOG_GROUP}:*"
 
@@ -48,7 +68,7 @@ cat > "$TMPDIR/policy.json" <<JSON
     {
       "Effect": "Allow",
       "Action": ["dynamodb:DescribeTable", "dynamodb:UpdateTable"],
-      "Resource": "${TABLE_ARN}"
+      "Resource": ${TABLE_RESOURCES_JSON}
     },
     {
       "Effect": "Allow",
@@ -84,7 +104,7 @@ if [ -n "$STATUS_BUCKET" ]; then
     {
       "Effect": "Allow",
       "Action": "s3:PutObject",
-      "Resource": "arn:aws:s3:::${STATUS_BUCKET}/${STATUS_KEY}"
+      "Resource": ${STATUS_RESOURCES_JSON}
     }
   ]
 }
@@ -94,6 +114,9 @@ fi
 ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}"
 
 ENV_JSON="$(python3 -c "import json; print(json.dumps({'Variables':{'PISOT_DDB_TABLE':'$TABLE_NAME','PISOT_DDB_REGION':'$REGION','BASE_UNITS':'25','IDLE_MINUTES':'20','ACTIVE_SUM_THRESHOLD':'5.0','STATUS_S3_BUCKET':'$STATUS_BUCKET','STATUS_S3_KEY':'$STATUS_KEY','STATUS_S3_REGION':'$STATUS_REGION','HARD_MAX_UNITS':'500'}}))")"
+if [ -n "$POOL_TABLES" ]; then
+  ENV_JSON="$(ENV_JSON="$ENV_JSON" POOL="$POOL_TABLES" python3 -c "import json, os; d = json.loads(os.environ['ENV_JSON']); d['Variables']['PISOT_DDB_TABLES'] = os.environ['POOL']; print(json.dumps(d))")"
+fi
 if ! aws lambda get-function --function-name "$FN_NAME" --region "$REGION" >/dev/null 2>&1; then
   for _ in 1 2 3 4 5 6; do
     if aws lambda create-function \
