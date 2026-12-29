@@ -983,7 +983,7 @@ def parser():
     p.add_argument('id')
     p = sub.add_parser('wait', help='progress until the job is over, then its results and report')
     p.add_argument('id')
-    p.add_argument('--poll', type=float, default=15, metavar='SEC', help='how often to look (default 15)')
+    p.add_argument('--poll', type=float, default=5, metavar='SEC', help='how often to look (default 5; nodes read the job list every 5 s)')
     p = sub.add_parser('results', help='copy the results the nodes have sent so far, and print the reports')
     p.add_argument('id')
     p = sub.add_parser('release', help='let another node take an --alone job (its progress stays behind)')
