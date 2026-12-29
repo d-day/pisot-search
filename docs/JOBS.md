@@ -339,6 +339,21 @@ budgets would pass $200, and warns past $160 ($200 is Amazon's total, the smalle
   Whether AWS restarts a persistent Spot request
   after a stop from inside the node or from the API is documented as "no"; check it once before relying on it.
 
+### `--same-code` and `--expect-commit`: all nodes on one commit
+
+A node on other code than the cell's `roots.json` has every piece refused at commit, so it does nothing and looks idle.\
+Two checks catch it before a test starts; both are off by default.
+
+* **`job.py start ... --same-code`:** reads the node reports and refuses to write the job if the nodes it may use run more than one commit.
+  * **Which nodes:** the `--node` list, or every node that reported in the last 15 minutes.
+  * **What it prints:** the commits and the nodes on each, and "Nothing was added".
+  * **What it cannot see:** a node that is off. It says so when no node reported a commit, or the reports could not be read.
+* **`cluster/ops/start.sh <cluster> --expect-commit=SHA|main`:** after the node's "up" signal, compares the commit the node booted on.
+  * **`main`:** the head of `origin/main`, read with `git ls-remote`. `START_EXPECT_COMMIT` sets it without the flag.
+  * **Match:** prints `code matches`. A longer or shorter sha of the same commit counts.
+  * **Mismatch:** warns `CODE MISMATCH`, names `update.sh`, and exits `3`. The node stays on, so nothing is stopped for you.
+  * **Unreadable:** prints `UNCHECKED` and carries on.
+
 ## Program jobs
 
 A program job runs a program from a commit of this repository on one node, and copies

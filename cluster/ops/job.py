@@ -371,12 +371,57 @@ def with_copy_default(a, want):
     return want
 
 
+SAME_CODE_CHARS = 7   # commits are compared on this many characters
+
+
+def code_groups(reports, nodes, now):
+    """Which commit each node that reported in the last FRESH_SEC runs: ({commit: [node, ...]}, [node, ...]).
+    `nodes` is the job's pinned list, or empty for any node. The second list holds nodes with no `code` field."""
+    groups, unknown = {}, []
+    for n, r in sorted(reports.items()):
+        if now - r.get('ts', 0) >= FRESH_SEC or (nodes and n not in nodes):
+            continue
+        code = str(r.get('code') or '')[:SAME_CODE_CHARS]
+        if code and code != '?':
+            groups.setdefault(code, []).append(n)
+        else:
+            unknown.append(n)
+    return groups, unknown
+
+
+def check_same_code(store, nodes, now):
+    """--same-code: stop before the job is written when the nodes that report now run different commits.
+    A node on other code has every piece refused at commit (identity differs from roots.json) and does nothing.
+    Reads only the node reports; it cannot see a node that is off, so a node woken later is not covered here
+    (use `start.sh --expect-commit=main` for that)."""
+    try:
+        reports = store.nodes()
+    except J.S3Transient:
+        print('note: --same-code: the node reports could not be read, so the commits were not compared.')
+        return
+    groups, unknown = code_groups(reports, set(nodes or ()), now)
+    if unknown:
+        print(f'note: --same-code: {", ".join(unknown)} did not report a commit, so they were not compared.')
+    if len(groups) > 1:
+        lines = '\n'.join(f'  {c}: {", ".join(ns)}' for c, ns in sorted(groups.items(), key=lambda kv: -len(kv[1])))
+        sys.exit('error: --same-code: the nodes that report now run different commits:\n' + lines +
+                 '\nA node on other code has every piece refused. Update the odd ones (cluster/ops/update.sh '
+                 '<cluster>) or leave them out with --node. Nothing was added.')
+    if groups:
+        (c, ns), = groups.items()
+        print(f'--same-code: {len(ns)} reporting node(s) run {c}.')
+    else:
+        print('note: --same-code: no node has reported a commit in the last 15 minutes, so none was compared.')
+
+
 def start(store, a, now):
     want = wanted(a)
     bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
     if bad:
         sys.exit(f'error: --node {", ".join(bad)}: that machine runs the orchestrator and takes no jobs '
                  '(`takes_jobs` is false in docs/fleet.json). Nothing was added.')
+    if a.same_code:
+        check_same_code(store, want.get('nodes'), now)
     # nothing is written; with --wake the job is, and only the start is dry. --pick-only writes nothing at all.
     dry = (a.dry_run and not a.wake) or a.pick_only
     if a.wake and want.get('watch'):
@@ -918,6 +963,9 @@ def parser():
                    help='check the job and say what would happen, and write nothing; with --wake the job is '
                         'still written, and only the start of nodes is a dry run')
     p.add_argument('--retry', action='store_true', help='let nodes that gave up on it try again')
+    p.add_argument('--same-code', action='store_true',
+                   help='refuse to queue the job when the nodes that report now run different commits (a node on '
+                        'other code has every piece refused); off by default')
     p = sub.add_parser('wake', help='start nodes for a job that is queued')
     p.add_argument('id')
     p.add_argument('--wake', type=wake.count_arg, default=1, metavar='N|auto',

@@ -1,11 +1,29 @@
 #!/usr/bin/env bash
 # Start a stopped node and wait until it is working again.
-#   start.sh <cluster...|all> [--no-wait] [--dry-run] [--yes]
+#   start.sh <cluster...|all> [--no-wait] [--dry-run] [--yes] [--expect-commit=SHA|main]
 # On every start the node runs its safe updater first (it holds back an update that
 # would invalidate in-flight checkpoints), then resumes from its checkpoints.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 usage() { sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+# --expect-commit=SHA|main (or START_EXPECT_COMMIT): the started node must run that commit (a prefix of the sha, or
+# `main` for the head of origin/main). A node on other code has every piece it finishes refused ("identity differs
+# from roots.json in code_id"), so it costs money and does nothing. A mismatch warns loudly and exits 3; the node is
+# left on, because stopping it is for the person to decide. A commit that cannot be read is UNCHECKED, not a pass.
+check_expected_commit() {
+  [ -n "${EXPECT_COMMIT:-}" ] || return 0
+  local want="$EXPECT_COMMIT" got="${NODE_UP_COMMIT:-}"
+  if [ "$want" = main ]; then
+    want="$(git -C "$(dirname "${BASH_SOURCE[0]}")" ls-remote origin refs/heads/main 2>/dev/null | cut -c1-12)"
+    [ -n "$want" ] || { warn "$CLUSTER: UNCHECKED: could not read the head of origin/main to compare with the node's commit"; return 0; }
+  fi
+  [ -n "$got" ] && [ "$got" != unknown ] || { warn "$CLUSTER: UNCHECKED: the node did not report its commit, so it was not compared with $want"; return 0; }
+  case "$got" in "$want"*) say "$CLUSTER: code matches ($got)"; return 0 ;; esac
+  case "$want" in "$got"*) say "$CLUSTER: code matches ($got)"; return 0 ;; esac
+  warn "$CLUSTER: CODE MISMATCH: the node runs commit $got, expected $want. A run that shares pieces will refuse its work. Update it (cluster/ops/update.sh $CLUSTER) or leave it out of the run"
+  return 3
+}
 
 finish_unpark() { [ -z "${UNPARK_PID:-}" ] || { wait "$UNPARK_PID" 2>/dev/null; UNPARK_PID=""; }; }
 
@@ -45,7 +63,8 @@ do_start() {
     if [ -z "$t0" ]; then say "$CLUSTER: START_WAIT=node needs a start issued here; checking over SSH"
     elif { if [ -n "$PUSH_PID" ]; then wait_node_push "$t0"; else NODE_UP_VIA=""; wait_node_signal "$t0"; fi; }; then
       push_listen_stop
-      say "$CLUSTER: working (node signal${NODE_UP_VIA:+ via $NODE_UP_VIA}: commit ${NODE_UP_COMMIT:-unknown}, boot ${NODE_UP_BOOT:0:8})"; return 0
+      say "$CLUSTER: working (node signal${NODE_UP_VIA:+ via $NODE_UP_VIA}: commit ${NODE_UP_COMMIT:-unknown}, boot ${NODE_UP_BOOT:0:8})"
+      check_expected_commit; return $?
     else push_listen_stop; warn "$CLUSTER: no fresh up signal from the node within ${START_NODE_WAIT}s (or no PISOT_STATUS_S3_URI); checking over SSH"
     fi
   fi

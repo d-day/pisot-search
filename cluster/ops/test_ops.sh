@@ -921,6 +921,22 @@ TRACE="$T/node_trace.jsonl"; rm -f "$TRACE"; echo stopped > "$T/state"; reset
 START_WAIT=node PISOT_START_TRACE="$TRACE" ops start.sh t-aws >/dev/null
 check "trace records wait_node_signal"               grep -q '"phase":"wait_node_signal".*polls=1,ok' "$TRACE"
 
+# --- start.sh --expect-commit: warn and exit 3 when the node boots on other code (node stays on) ---
+up_json bootfresh1234 "$(( $(now_s) + 3 ))" fresh77
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws --expect-commit=fresh77; echo "rc=$?")"
+check "expect-commit: same commit passes"            bash -c "grep -q 'code matches (fresh77)' <<<'$out' && grep -q 'rc=0' <<<'$out'"
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws --expect-commit=fresh77abcdef; echo "rc=$?")"
+check "expect-commit: a longer sha still matches"    bash -c "grep -q 'code matches' <<<'$out' && grep -q 'rc=0' <<<'$out'"
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws --expect-commit=other1; echo "rc=$?")"
+check "expect-commit: other commit exits 3"          grep -q 'rc=3' <<<"$out"
+check "expect-commit: mismatch says so"              grep -q 'CODE MISMATCH: the node runs commit fresh77, expected other1' <<<"$out"
+check "expect-commit: mismatch names the fix"        grep -q 'update.sh' <<<"$out"
+check "expect-commit: mismatch does not stop the node" not_logged 'stop-instances'
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node ops start.sh t-aws; echo "rc=$?")"
+check "no expect-commit: unchanged, no check"        bash -c "! grep -q -e 'code matches' -e MISMATCH -e UNCHECKED <<<'$out' && grep -q 'rc=0' <<<'$out'"
+echo stopped > "$T/state"; reset; out="$(START_WAIT=node START_EXPECT_COMMIT=other1 ops start.sh t-aws; echo "rc=$?")"
+check "START_EXPECT_COMMIT works like the flag"      grep -q 'rc=3' <<<"$out"
+
 # --- START_PUSH=1: hear "up" from the node's ntfy push (needs START_WAIT=node); curl is a stub ---
 cat > "$T/bin/curl" <<STUB
 #!/bin/bash
