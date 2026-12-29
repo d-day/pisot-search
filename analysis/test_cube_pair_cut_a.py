@@ -1,0 +1,420 @@
+"""The real cube-pair cut in the A1B0 tree (ENUM_Q_CUBE_PAIR_A=1, off by default):
+python3 -m unittest analysis.test_cube_pair_cut_a
+
+The cut runs the count-only probe's test (cpa_prepare, cpa_step in enum_q.c) and prunes a
+prefix where all four A1B0 bits are clear. Its gate (cpc_gate, cpc_allow) is trace -2,
+MODE_A1B0 only, ordinary Q, tier 0 (M = 2t) and (t, L) in cpc_allow, now only t = 13 with
+L = 4..7. Checked here on small t = 13 windows (most from analysis/test_cube_pair_probe_a.py):
+
+- (a) answers with the cut on equal the cut-off answers, with ENUM_Q_A1B0_ALIVE unset, 0 and 1;
+  every counter but cpc_* equals the reviewed test-only cut build's (-DCPA_TEST_CUT=1);
+- (b) per-depth node counts are the cut-off run's minus the probe's cpa_shadow_<n>, and
+  cpc_cuts_<n> equals the probe's cpa_kill_<n>; with the probe on too it keeps counting;
+- (c) outside the gate (A0, t = 12, t = 14, L = 8, B1, B0, S-mode, trace -1, any switch value
+  but exactly "1") the output is byte for byte the cut-off output; test-only builds that add
+  (14, 5..5) or (13, 8..8) to cpc_allow do cut those windows, so the gate is what stops it;
+- (d) a run stopped by SIGUSR2 and resumed, hop after hop, gives the uninterrupted answers,
+  per-depth nodes and cut counters;
+- (e) the answers over a partition of a window by E_2 ranges (q_search._split_spec) are the
+  whole window's answers, and nodes below depth 1 and cut counters below depth 1 add up;
+- (f) with the switch unset the output equals that of the commit before the cut (BASE), when
+  git can read it or CPC_BASE_SRC names its enum_q.c (CI checks out one commit: skipped there);
+- (g) broken copies of the cut fail the checks above.
+- q_search keeps cpc_* and treats the switch as a research switch that proof work refuses.
+"""
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from fractions import Fraction
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PIPE = os.path.join(ROOT, 'muse-resume', 'pipeline')
+SRC = os.path.join(PIPE, 'enum_q.c')
+sys.path.insert(0, PIPE)
+sys.path.insert(0, os.path.join(ROOT, 'cluster'))
+sys.path.insert(0, os.path.join(ROOT, 'analysis'))
+
+import piece_store  # noqa: E402
+import q_search  # noqa: E402
+from test_cube_pair_probe_a import (CC, PROBE, ALIVE, WA5, WA6, WA4, W05, W06,  # noqa: E402
+                                    counters, per_depth_nodes)
+
+CUT = 'ENUM_Q_CUBE_PAIR_A'
+BASE = 'b37e147c'          # origin/main just before the cut was added
+WA7 = ('A1B0', '13 7 41 2 140 140 1204 1204 5840 5840 17634 17634')                    # L = 7, in the gate
+IN_GATE = (WA5, WA6, WA4, WA7)
+L8 = ('A1B0', '13 8 40 2 150 150 1199 1199 5360 5360 14815 14815')                      # L = 8
+T14 = ('A1B0', '14 5 47 2 105 105 951 951 4876 4876 15644 15644')                       # t = 14
+T12 = ('A1B0', '12 5 39 2 74 74 465 465 1638 1638')                                     # t = 12
+B1 = ('B1', '13 7 43 2 140 140 1204 1204 5840 5842')
+B0 = ('B0', '13 4 46 2 69 69 513 513 2158 2158')
+SMODE = ('A0', '13 6 40 2 94 94 636 636 2438 2438')
+SMODE_ENV = {'ENUM_Q_F': '3', 'ENUM_Q_S': '3'}
+# whole windows split by E_2 for (e): (mode, t, L, ceiling, [[lo, hi], ...] over E_1..E_k)
+SPLIT = (('A1B0', 13, 5, Fraction(43, 2), [[102, 102], [900, 916], [4640, 4640], [15073, 15073], [32590, 32590]]),
+         ('A1B0', 13, 4, Fraction(46, 2), [[66, 66], [460, 490], [1943, 1943]]))
+ALIVES = ('', '0', '1')
+CUT_NAME = re.compile(r' cpc_[a-z0-9_]+=\d+')
+NOTHING = re.compile(r'(?!)')
+
+
+def strip(stderr, names=CUT_NAME):
+    """The stderr without elapsed time and without the given counters."""
+    return re.sub(r' elapsed=\d+ ', ' ', names.sub('', stderr))
+
+
+def depth_counts(c, name, t):
+    return [c.get(f'{name}_{n}', 0) for n in range(1, t + 1)]
+
+
+# Broken copies of the cut for (g), all in one build: (name, old text, new text), where MUT(k) is
+# true only when CPC_TEST_MUTANT=k, k = position + 1. Each mutant must fail some check.
+MUT_DEF = ('static int cpc_mut_id(void){ static int m=-1; if(m<0){ const char *e=getenv("CPC_TEST_MUTANT");'
+           ' m=e?atoi(e):0; } return m; }\n#define MUT(k) (cpc_mut_id()==(k))\n')
+MUTANTS = (
+    ('kill_all', '#define CPA_KILL_BELOW (-1e-5)', '#define CPA_KILL_BELOW (MUT(1) ? 1e300 : -1e-5)'),
+    ('eager', '  if(!cpa_step(n)) return 0;\n  if(cpc_on)',            # also resume_skip (MUT(4))
+     '  if((MUT(4) && resuming) || (!cpa_step(n) && (!MUT(2) || cpa_mask[n]==cpa_mask[n-1]))) return 0;\n'
+     '  if(cpc_on)'),
+    ('count_depth', 'if(!resuming) cpc_cuts[n]++;', 'if(!resuming) cpc_cuts[n+MUT(3)]++;'),
+    ('resume_skip', None, None),                                    # cpa_step skipped on the cursor path
+    ('no_table', '    if(t==cpc_allow[i][0] && L>=cpc_allow[i][1] && L<=cpc_allow[i][2]) return 1;\n  return 0;',
+     '    if(t==cpc_allow[i][0] && L>=cpc_allow[i][1] && L<=cpc_allow[i][2]) return 1;\n  return MUT(5);'),
+    ('a0_too', 'if(trace_k!=2 || mode!=MODE_A1B0 ||',
+     'if(trace_k!=2 || (mode!=MODE_A1B0 && !(MUT(6) && mode==MODE_A0)) ||'),
+    ('switch_loose', 'cenv=(copt && strcmp(copt,"1")==0);',
+     'cenv=(copt && (MUT(7) ? atoi(copt)==1 : strcmp(copt,"1")==0));'),
+)
+MUT_ID = {m[0]: i + 1 for i, m in enumerate(MUTANTS)}
+
+
+@unittest.skipUnless(CC, 'needs a C compiler')
+class CutA(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        with open(SRC, 'rb') as fh:
+            src = fh.read().decode().replace('\r\n', '\n')
+        anchor = '#ifndef CPA_TEST_CUT\n'
+        assert src.count(anchor) == 1
+        mut = src.replace(anchor, MUT_DEF + anchor)
+        for name, old, new in MUTANTS:
+            if old is not None:
+                assert mut.count(old) == 1, (name, mut.count(old))
+                mut = mut.replace(old, new)
+        sources = {'plain': SRC, 'mut': os.path.join(cls.tmp.name, 'mut.c')}
+        with open(sources['mut'], 'w') as fh:
+            fh.write(mut)
+        flags = {'plain': [], 'testcut': ['-DCPA_TEST_CUT=1'], 'mut': [],
+                 't14': ['-DCPC_TEST_ALLOW_T=14', '-DCPC_TEST_ALLOW_LMIN=5', '-DCPC_TEST_ALLOW_LMAX=5'],
+                 'l8': ['-DCPC_TEST_ALLOW_T=13', '-DCPC_TEST_ALLOW_LMIN=8', '-DCPC_TEST_ALLOW_LMAX=8']}
+        # BASE's enum_q.c for (f), when it can be read (CPC_BASE_SRC=<file> where git cannot).
+        cls.base_src = os.environ.get('CPC_BASE_SRC')
+        if not cls.base_src:
+            r = subprocess.run(['git', '-C', ROOT, 'show', f'{BASE}:muse-resume/pipeline/enum_q.c'],
+                               capture_output=True)
+            if r.returncode == 0:
+                cls.base_src = os.path.join(cls.tmp.name, 'base.c')
+                with open(cls.base_src, 'wb') as fh:
+                    fh.write(r.stdout)
+        if cls.base_src:
+            sources['base'], flags['base'] = cls.base_src, []
+        cls.exe, builds = {}, []
+        for name in flags:
+            cls.exe[name] = os.path.join(cls.tmp.name, 'enum_q_' + name)
+            builds.append(subprocess.Popen([CC, '-O2', *flags[name], '-o', cls.exe[name],
+                                            sources.get(name, SRC), '-lm']))
+        assert all(b.wait() == 0 for b in builds), 'enum_q did not build'
+        cls.cache = {}
+
+    def binary(self, build):
+        """(executable, extra environment) of a build name; 'mut_<name>' is the mutant build."""
+        if build.startswith('mut_'):
+            return self.exe['mut'], {'CPC_TEST_MUTANT': str(MUT_ID[build[4:]])}
+        return self.exe[build], {}
+
+    def run_q(self, win, build='plain', **env):
+        mode, args = win
+        key = (mode, args, build, tuple(sorted(env.items())))
+        if key not in self.cache:
+            full = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
+            exe, extra = self.binary(build)
+            full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', **extra)
+            full.update(env)
+            p = subprocess.run([exe, *args.split()], env=full, capture_output=True, text=True, timeout=600)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.cache[key] = (p.stdout, p.stderr)
+        return self.cache[key]
+
+    # ---- the checks, as lists of problems so that (g) can run them on broken builds ----
+    def problems_answers(self, build='plain', wins=IN_GATE, alives=ALIVES):
+        """(a): answers equal the cut-off run's; counters but cpc_* equal the test-only cut's."""
+        bad = []
+        for win in wins:
+            for alive in alives:
+                off_out, off_err = self.run_q(win, **{ALIVE: alive})
+                on_out, on_err = self.run_q(win, build, **{CUT: '1', ALIVE: alive})
+                tc_out, tc_err = self.run_q(win, 'testcut', **{PROBE: '1', ALIVE: alive})
+                if on_out != off_out:
+                    bad.append(('answers', win, alive))
+                if strip(on_err) != strip(tc_err, re.compile(r' cpa_[a-z0-9_]+=\d+')):
+                    bad.append(('counters', win, alive))
+                c = counters(on_err)
+                if c.get('cpc_mode') != 1 or 'cpa_mode' in c:
+                    bad.append(('names', win, alive))
+        return bad
+
+    def problems_nodes(self, build='plain', wins=IN_GATE, alives=('0', '1')):
+        """(b): nodes = cut-off nodes - cpa_shadow, depth by depth; cpc_cuts_<n> = cpa_kill_<n>."""
+        bad = []
+        for win in wins:
+            t = int(win[1].split()[0])
+            for alive in alives:
+                p_err = self.run_q(win, **{PROBE: '1', ALIVE: alive})[1]
+                on_err = self.run_q(win, build, **{CUT: '1', ALIVE: alive})[1]
+                both_err = self.run_q(win, build, **{CUT: '1', PROBE: '1', ALIVE: alive})[1]
+                p, on, both = counters(p_err), counters(on_err), counters(both_err)
+                want = [a - b for a, b in zip(per_depth_nodes(p_err), depth_counts(p, 'cpa_shadow', t))]
+                if per_depth_nodes(on_err) != want or per_depth_nodes(both_err) != want:
+                    bad.append(('nodes', win, alive))
+                if depth_counts(on, 'cpc_cuts', t) != depth_counts(p, 'cpa_kill', t) or \
+                        on.get('cpc_cuts') != p.get('cpa_kill') or not on.get('cpc_cuts'):
+                    bad.append(('cuts', win, alive))
+                # With the probe on too: the probe counts as before, minus what the cut skipped.
+                pk = {k: v for k, v in p.items() if k.startswith('cpa_') and 'shadow' not in k}
+                bk = {k: v for k, v in both.items() if k.startswith('cpa_') and 'shadow' not in k}
+                if pk != bk or both.get('cpa_shadow') != 0 or \
+                        {k: v for k, v in both.items() if k.startswith('cpc_')} != \
+                        {k: v for k, v in on.items() if k.startswith('cpc_')}:
+                    bad.append(('probe_too', win, alive))
+        return bad
+
+    def outside_cases(self):
+        """(window, env) pairs where the switch is on but the cut must not act, and pairs where
+        the switch is not exactly "1"."""
+        cases = [(win, {CUT: '1', ALIVE: a}) for win in (W05, W06, T12, T14, L8) for a in ('0', '1')]
+        cases += [(B1, {CUT: '1'}), (B0, {CUT: '1'}), (SMODE, {CUT: '1', **SMODE_ENV}),
+                  (WA4, {CUT: '1', 'ENUM_Q_TRACE': '1'})]
+        cases += [(WA4, {CUT: v}) for v in ('', '0', '01', ' 1', '1 ', 'yes', '2', '+1', '1\t')]
+        cases += [(WA4, {CUT: v, PROBE: '1'}) for v in ('0', ' 1', 'yes')]
+        return cases
+
+    def problems_outside(self, build='plain'):
+        """(c): byte-identical output and no cpc_* name outside the gate."""
+        bad = []
+        for win, env in self.outside_cases():
+            off_env = {k: v for k, v in env.items() if k != CUT}
+            on_out, on_err = self.run_q(win, build, **env)
+            off_out, off_err = self.run_q(win, **off_env)
+            if (on_out, strip(on_err, NOTHING)) != (off_out, strip(off_err, NOTHING)):
+                bad.append(('changed', win, env))
+            if 'cpc_' in on_err:
+                bad.append(('names', win, env))
+        return bad
+
+    def hop_run(self, win, build, env, delay):
+        """Run win with SIGUSR2 after `delay` s, resume from RESUME_CURSOR, again and again.
+        Returns (stdout lines, summed counters, summed per-depth nodes, hops)."""
+        mode, args = win
+        full = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
+        exe, extra = self.binary(build)
+        full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_MAX_SEC='600', **extra, **env)
+        lines, tot, nodes, cursor, hops = [], {}, None, None, 0
+        while True:
+            e = dict(full)
+            if cursor:
+                e['ENUM_Q_RESUME'] = cursor
+            p = subprocess.Popen([exe, *args.split()], env=e, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+            time.sleep(delay)
+            if p.poll() is None:
+                p.send_signal(signal.SIGUSR2)
+            out, err = p.communicate(timeout=600)
+            self.assertEqual(p.returncode, 0, err)
+            hops += 1
+            lines += out.splitlines()
+            for k, v in counters(err).items():
+                if k.startswith(('cpc_cuts', 'cpa_kill', 'cpa_hits', 'cpa_shadow', 'cpa_dead')) or k == 'solutions':
+                    tot[k] = tot.get(k, 0) + v
+            d = per_depth_nodes(err)
+            nodes = d if nodes is None else [a + b for a, b in zip(nodes, d)]
+            m = re.search(r'^RESUME_CURSOR((?:\s+-?\d+)+)$', err, re.M)
+            if not m:
+                return lines, tot, nodes, hops
+            cursor = ','.join(m.group(1).split())
+            self.assertLess(hops, 200)
+
+    def problems_resume(self, build='plain', envs=({CUT: '1'}, {CUT: '1', PROBE: '1'})):
+        """(d): hop-by-hop resumed runs equal the uninterrupted run (cut on, probe on and off)."""
+        bad = []
+        for env in envs:
+            t0 = time.monotonic()
+            out, err = self.run_q(WA6, build, **env)
+            delay = max(0.05, (time.monotonic() - t0) / 6)      # about five stops
+            c = counters(err)
+            want_tot = {k: v for k, v in c.items()
+                        if k.startswith(('cpc_cuts', 'cpa_kill', 'cpa_hits', 'cpa_shadow', 'cpa_dead'))
+                        or k == 'solutions'}
+            lines, tot, nodes, hops = self.hop_run(WA6, build, env, delay)
+            if hops < 3:
+                bad.append(('too_few_hops', hops))
+            if lines != out.splitlines() or tot != want_tot or nodes != per_depth_nodes(err):
+                bad.append(('resume', env, hops))
+        return bad
+
+    def problems_split(self, build='plain'):
+        """(e): a partition by E_2 ranges gives the whole window's answers and counts."""
+        bad = []
+        for mode, t, L, ceil, spec in SPLIT:
+            def win(s):
+                return (mode, ' '.join([str(t), str(L), str(ceil.numerator), str(ceil.denominator)] +
+                                       [f'{lo} {hi}' for lo, hi in s]))
+            pieces, todo = [], [spec]
+            while todo:                       # halve E_2 (q_search's split) down to ranges of <= 4
+                s = todo.pop(0)
+                halves = q_search._split_spec(s, t, L, ceil, depth=2, bias_pct=50)
+                if halves and s[1][1] - s[1][0] >= 4:
+                    todo += halves
+                else:
+                    pieces.append(s)
+            assert len(pieces) >= 4 and all(p[0] == spec[0] for p in pieces), pieces
+            for alive in ('', '1'):
+                env = {CUT: '1', ALIVE: alive}
+                w_out, w_err = self.run_q(win(spec), build, **env)
+                wc = counters(w_err)
+                lines, nodes, cuts = [], [0] * t, [0] * t
+                for p in pieces:
+                    o, e = self.run_q(win(p), build, **env)
+                    lines += o.splitlines()
+                    nodes = [a + b for a, b in zip(nodes, per_depth_nodes(e))]
+                    cuts = [a + b for a, b in zip(cuts, depth_counts(counters(e), 'cpc_cuts', t))]
+                if lines != w_out.splitlines() or nodes[1:] != per_depth_nodes(w_err)[1:] or \
+                        cuts[1:] != depth_counts(wc, 'cpc_cuts', t)[1:] or not sum(cuts[1:]):
+                    bad.append(('split', mode, L, alive))
+        return bad
+
+    # ---- the tests ----
+    def test_a_answers_and_counters(self):
+        self.assertEqual(self.problems_answers(), [])
+
+    def test_b_nodes_are_cutoff_minus_skipped(self):
+        self.assertEqual(self.problems_nodes(), [])
+
+    def test_c_nothing_outside_the_gate(self):
+        self.assertEqual(self.problems_outside(), [])
+        # The probe does kill in these windows, so only the gate keeps the cut out ...
+        for win in (W05, W06, T14, L8):
+            self.assertGreater(counters(self.run_q(win, **{PROBE: '1'})[1])['cpa_kill'], 0, win)
+        # ... and test-only builds that add (14, 5..5) or (13, 8..8) to cpc_allow cut them,
+        # with the same answers, while the windows of the default entry are cut as before.
+        for build, win in (('t14', T14), ('l8', L8)):
+            for alive in ('', '1'):
+                with self.subTest(build=build, alive=alive):
+                    on_out, on_err = self.run_q(win, build, **{CUT: '1', ALIVE: alive})
+                    p = counters(self.run_q(win, **{PROBE: '1', ALIVE: alive})[1])
+                    self.assertEqual(on_out, self.run_q(win, **{ALIVE: alive})[0])
+                    self.assertEqual(counters(on_err)['cpc_cuts'], p['cpa_kill'])
+                    a_out, a_err = self.run_q(WA5, build, **{CUT: '1', ALIVE: alive})
+                    b_out, b_err = self.run_q(WA5, **{CUT: '1', ALIVE: alive})
+                    self.assertEqual((a_out, strip(a_err, NOTHING)), (b_out, strip(b_err, NOTHING)))
+            self.assertNotIn('cpc_', self.run_q(T14 if build == 'l8' else L8, build, **{CUT: '1'})[1])
+
+    def test_c_alive_mask_untouched(self):
+        # The cut never reads or writes the ALIVE_* masks. In the source: no cpa_*/cpc_* function
+        # names them. In runs: with the alive mask off (0) and on (unset, 1) the cut's answers are
+        # the cut-off answers of the same setting (test_a), and the a1b0_* counters equal those of
+        # the reviewed test-only cut build.
+        with open(SRC, encoding='utf-8') as fh:
+            src = fh.read()
+        block = src[src.index('#ifndef CPA_TEST_CUT'):src.index('static inline int ed_cut(')]
+        self.assertIn('static inline int cpa_cut(int n)', block)
+        self.assertIsNone(re.search(r'ALIVE|a1b0_|\bcm\b|alive_mask|root_mask|node_mask', block))
+        for win in IN_GATE:
+            outs = set()
+            for alive in ALIVES:
+                out, err = self.run_q(win, **{CUT: '1', ALIVE: alive})
+                c = counters(err)
+                tc = counters(self.run_q(win, 'testcut', **{PROBE: '1', ALIVE: alive})[1])
+                self.assertEqual({k: v for k, v in c.items() if k.startswith('a1b0_')},
+                                 {k: v for k, v in tc.items() if k.startswith('a1b0_')})
+                self.assertEqual(c.get('a1b0_alive_mode', 0), 0 if alive == '0' else 1)
+                outs.add(out)
+            self.assertEqual(len(outs), 1, win)           # same answers with the alive mask off and on
+
+    def test_d_resume(self):
+        if not hasattr(signal, 'SIGUSR2'):
+            self.skipTest('needs SIGUSR2')
+        self.assertEqual(self.problems_resume(), [])
+
+    def test_e_split(self):
+        self.assertEqual(self.problems_split(), [])
+
+    def test_f_default_output_equals_base(self):
+        if not self.base_src:
+            self.skipTest(f'git cannot read {BASE} (shallow checkout) and CPC_BASE_SRC is unset')
+        for win, env in [(w, e) for w in (WA4, WA7, W05, B1, L8) for e in ({}, {ALIVE: '0'}, {PROBE: '1'})] + \
+                [(WA5, {}), (WA6, {})]:
+            with self.subTest(win=win, env=env):
+                new_out, new_err = self.run_q(win, **env)
+                old_out, old_err = self.run_q(win, 'base', **env)
+                self.assertEqual((new_out, strip(new_err, NOTHING)), (old_out, strip(old_err, NOTHING)))
+
+    def test_g_mutant_build_unbroken_by_default(self):
+        # With CPC_TEST_MUTANT unset the mutant build behaves as the plain one.
+        for win, env in ((WA5, {CUT: '1'}), (WA4, {CUT: '1', PROBE: '1'}), (W05, {CUT: '1'}), (WA6, {})):
+            with self.subTest(win=win, env=env):
+                m_out, m_err = self.run_q(win, 'mut', **env)
+                p_out, p_err = self.run_q(win, **env)
+                self.assertEqual((m_out, strip(m_err, NOTHING)), (p_out, strip(p_err, NOTHING)))
+
+    def test_g_broken_cuts_fail(self):
+        small = {'wins': (WA4, WA5), 'alives': ('1',)}          # fewer runs: each mutant must still fail
+        checks = {'kill_all': (self.problems_answers, small), 'eager': (self.problems_nodes, small),
+                  'count_depth': (self.problems_nodes, small),
+                  'resume_skip': (self.problems_resume, {'envs': ({CUT: '1'},)}),
+                  'no_table': (self.problems_outside, {}), 'a0_too': (self.problems_outside, {}),
+                  'switch_loose': (self.problems_outside, {})}
+        self.assertEqual(set(checks), {m[0] for m in MUTANTS})
+        for name, (check, kw) in checks.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(check('mut_' + name, **kw), [], name)
+
+    def test_counters_kept_and_switch_is_research(self):
+        err = self.run_q(WA5, **{CUT: '1'})[1]
+        cut = {k: v for k, v in counters(err).items() if k.startswith('cpc_')}
+        self.assertGreater(cut['cpc_cuts'], 0)
+        kept = q_search.parse_research_counters(err)
+        self.assertEqual({k: v for k, v in kept.items() if k.startswith('cpc_')}, cut)
+        self.assertEqual(q_search.research_counter_fields(err, {CUT: '1'})['research_counters'], kept)
+        self.assertNotIn('research_counters', q_search.research_counter_fields(err, {}))
+        both = piece_store.sum_counters([kept, kept])
+        self.assertEqual(both['cpc_mode'], 1)
+        self.assertEqual(both['cpc_cuts'], 2 * kept['cpc_cuts'])
+        self.assertTrue(all(piece_store._COUNTER_NAME.fullmatch(k) for k in kept))
+        self.assertIn(CUT, q_search.RESEARCH_ENV)
+        self.assertNotIn(CUT, q_search.RESEARCH_DEFAULTS)
+        self.assertEqual(q_search.ENUM_Q_VERSION, 3)
+        self.assertIn('cpc_mode', q_search.RESEARCH_MAX_COUNTERS)
+        self.assertIn('cpc_mode', piece_store.COUNTER_MAX_KEYS)
+        self.assertEqual(q_search.research_settings({CUT: '1'}), CUT + '=1')
+        for off in ({}, {CUT: ''}, {CUT: '0'}, {CUT: ' 1'}, {CUT: '1 '}, {CUT: '01'}, {CUT: 'yes'}, {CUT: '2'}):
+            self.assertEqual(q_search.research_settings(off), '', off)
+        import worker
+        self.assertIsNotNone(worker.check_research_env(False, {CUT: '1'}))
+        self.assertIn(CUT, worker.check_research_env('', {CUT: '1'}))
+        self.assertIsNone(worker.check_research_env(True, {CUT: '1'}))
+        for off in ('0', '01', ' 1', 'yes'):
+            self.assertIsNone(worker.check_research_env(False, {CUT: off}))
+        text = 'cpc_mode=1 cpc_cuts=5 cpc_cuts_3=5 cpc_cuts_=1 cpc_mode_2=1 xcpc_cuts=2 cpc_kill=3'
+        self.assertEqual(q_search.parse_research_counters(text), {'cpc_mode': 1, 'cpc_cuts': 5, 'cpc_cuts_3': 5})
+
+
+if __name__ == '__main__':
+    unittest.main()

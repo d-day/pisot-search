@@ -40,6 +40,7 @@
  "analysis/test_claim_order.py": 15.0,
  "analysis/test_compare_walk_runs.py": 0.1,
  "analysis/test_cube_pair_consts_a.py": 18.0,
+ "analysis/test_cube_pair_cut_a.py": 70.0,
  "analysis/test_cube_pair_probe.py": 17.6,
  "analysis/test_cube_pair_real_units_a.py": 30.0,
  "analysis/test_cube_pair_replay_job.py": 30.0,

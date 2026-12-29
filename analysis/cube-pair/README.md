@@ -265,6 +265,60 @@ python3 analysis/cube-pair/astra_a/real_units_gen.py            # rewrite
 python3 analysis/cube-pair/astra_a/real_units_gen.py --check    # fail if it would change
 ```
 
+## The real cut in `A1B0` (off by default)
+
+This is the probe above turned into a real cut: where the probe would only count a prefix as killed, the cut skips it.
+It is built for test runs only, and nothing turns it on by default.
+Using it for proof work needs an independent review and Drew's approval (`PROOF-PATH`).
+
+- **Switch:** `ENUM_Q_CUBE_PAIR_A=1`. Only the exact value `1` turns it on; `0`, `01`, ` 1`, `1 ` and `yes` leave it off.
+- **Research switch:** proof work refuses it, as it refuses `ENUM_Q_CUBE_PAIR_PROBE_A`. It is not in `RESEARCH_DEFAULTS`, and `ENUM_Q_VERSION` stays `3`.
+- **Same test:** it runs the probe's own code (`cpa_prepare`, `cpa_step`) and prunes where all four `A1B0` bits are clear (`cpa_cut`).
+- **Alive mask:** like the probe, it never reads or writes the `ALIVE_*` masks of `ENUM_Q_A1B0_ALIVE`.
+
+The cut acts only where every row of this gate holds (`cpc_gate` in `enum_q.c`).
+The probe's wider scope (`t` = 13–17, every `L`, both trees) never widens it.
+
+| Row | Allowed |
+|---|---|
+| Trace | −2 |
+| Tree | `MODE_A1B0` only |
+| Search | ordinary `Q`, never S-mode |
+| Tier | 0: the four §5 picks at `M = 2t` |
+| `t`, `L` | `t = 13`, `L` = 4–7 |
+
+- **Table:** the last row is `cpc_allow` in `enum_q.c`, one line per entry. An entry for `t = 14` or another `L` is added only after review.
+- **Test builds:** `-DCPC_TEST_ALLOW_T=14 -DCPC_TEST_ALLOW_LMIN=5 -DCPC_TEST_ALLOW_LMAX=5` adds one entry, so tests can try other windows.
+- **S-mode:** `enum_q` never runs `A1B0` in S-mode, so that row is a second guard.
+
+### Counters and the probe together
+
+The cut prints `cpc_*` counters on stderr, only when it applied to some `E_1` slice.
+They are explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "Research counters".
+
+- **`cpc_mode`:** `1` when the cut applied.
+- **`cpc_cuts`, `cpc_cuts_<n>`:** prefixes pruned, in all and at depth `n`. Each is also one node skipped at that depth.
+- **Below a cut:** a cut run cannot count the nodes it never visits. A run with only the probe on counts them as `cpa_shadow`.
+- **Probe on too:** with `ENUM_Q_CUBE_PAIR_PROBE_A=1` also set, the probe counts as before. Inside the gate its `cpa_kill_<n>` equals `cpc_cuts_<n>` and its `cpa_shadow` is `0`.
+
+### What the tests show
+
+`analysis/test_cube_pair_cut_a.py` checks the cut on small `t = 13` windows, mostly those of the probe's test.
+
+- **Answers:** the same with the cut on and off, with `ENUM_Q_A1B0_ALIVE` unset, `0` and `1`. Every counter but `cpc_*` equals the test-only cut build's (`-DCPA_TEST_CUT=1`).
+- **Nodes:** at each depth, the cut-off count minus the probe's `cpa_shadow_<n>`; `cpc_cuts_<n>` equals the probe's `cpa_kill_<n>`.
+- **Gate:** no change at all for `A0`, `t = 12`, `t = 14`, `L = 8`, `B1`, `B0`, S-mode, trace −1 or any other switch value. Test builds that add `t = 14` or `L = 8` do cut those windows.
+- **Resume:** a run stopped again and again (`SIGUSR2`) and resumed from `RESUME_CURSOR` gives the uninterrupted answers, nodes and counters.
+- **Pieces:** splitting a window by `E_2` ranges, as `q_search._split_spec` does, gives the same answers and counts.
+- **Default:** with the switch unset, the output equals that of the commit before the cut (`b37e147c`). CI checks out one commit, so it skips this part.
+- **Controls:** seven broken copies of the cut each fail a check, for example one that kills every prefix or ignores `cpc_allow`.
+
+```bash
+ENUM_Q_MODE=A1B0 ENUM_Q_TRACE=2 ENUM_Q_CUBE_PAIR_A=1 \
+  ./enum_q 13 6 42 2 120 120 1046 1046 5233 5233 16662 16662 35412 35412
+python3 -m unittest analysis.test_cube_pair_cut_a
+```
+
 ## Measuring it in a test run
 
 Two test runs on the same cells, one with the cut and one without, give whole-task timings

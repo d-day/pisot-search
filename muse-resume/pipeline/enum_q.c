@@ -42,6 +42,8 @@
 //   what wider cube-pair tests would cut, counted only (see cpp_prepare).
 // With ENUM_Q_CUBE_PAIR_PROBE_A=1 (off by default; A1B0 and A0, trace -2, t = 13..17) also cpa_* counters:
 //   what a cube-pair cut in those trees would skip, counted only (see cpa_prepare).
+// With ENUM_Q_CUBE_PAIR_A=1 (off by default; research switch; A1B0 only, trace -2, t = 13, L = 4..7, see
+//   cpc_allow) the probe's test becomes a real cut in the A1B0 tree, and stderr adds cpc_* counters.
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
 // Sampler (off by default; docs/SAMPLER.md): ENUM_Q_SAMPLE_PATHS=N ENUM_Q_SAMPLE_SEED=S
 //   ENUM_Q_SHADOW=cube-pair,endpoint-dual. Needs a fixed E1 slice (e1lo==e1hi).
@@ -442,6 +444,26 @@ static inline void cpp_carry(int n){
 // the kill a real prune, -DCPA_KILL_BELOW=1e300 clears every bit at depth 1 (to check the node
 // counting). ENUM_Q_CUBE_PAIR_PROBE_A_TRACE=<file> (read only while the switch applies) writes
 // one line per cpa_step call on a live prefix, for analysis/cube-pair/replay_a.py.
+//
+// ENUM_Q_CUBE_PAIR_A=1 (research switch, off by default; only the exact value "1"): the REAL cut.
+// It runs the probe's own test (cpa_prepare, cpa_step) and prunes a prefix where the mask becomes
+// empty, i.e. where all four A1B0 bits are clear. Gate (cpc_gate; every row must hold):
+//   switch    ENUM_Q_CUBE_PAIR_A is exactly "1"   (0, 01, " 1", "1 ", yes: off)
+//   trace     -2                                  (trace_k == 2)
+//   tree      MODE_A1B0                           (never MODE_A0 or any other mode)
+//   search    ordinary Q                          (never S-mode: the caller skips cpa_prepare)
+//   tier      0: the four kernel_a.md section 5 picks at bank member 0, M = 2t (ck_M_[0] == 2*t)
+//   (t, L)    an entry of cpc_allow               (now only t = 13, L = 4..7)
+// The probe's wider gate (t = 13..17, every L, both trees) never widens the cut. Like the probe,
+// the cut starts with all bits set and never reads or writes the ALIVE_* masks.
+// With ENUM_Q_CUBE_PAIR_PROBE_A=1 also set, the probe keeps counting as before: its cpa_kill_<n>
+// then equals cpc_cuts_<n> inside the cut's gate, and its cpa_shadow counts only nodes below kills
+// the cut did not prune (outside the cut's gate, e.g. A0 or L = 8); inside the gate it is 0.
+// Stderr (only when the cut applied to some E_1 slice): cpc_mode=1, cpc_cuts (prefixes pruned,
+// which is also the nodes skipped at the prefix's own depth) and cpc_cuts_<n> (by depth, nonzero
+// only). A cut run cannot count the nodes below a pruned prefix; a run with only the probe on
+// counts them (cpa_shadow). Test builds only: -DCPC_TEST_ALLOW_T=t -DCPC_TEST_ALLOW_LMIN=a
+// -DCPC_TEST_ALLOW_LMAX=b add one (t, L) entry to cpc_allow.
 #ifndef CPA_TEST_CUT
 #define CPA_TEST_CUT 0
 #endif
@@ -459,11 +481,28 @@ static int cpa_on, cpa_used, cpa_all, cpa_mask[64];
 static long long cpa_hits[CPA_NB][64], cpa_kill[64], cpa_shadow[64], cpa_dead[2][64];
 static double cpa_acc[64][CPA_NB][CPA_NP], cpa_off[CPA_NB][CPA_NP][64];
 static FILE *cpa_trace_f;
+static int cpa_count;                              // the probe applies here: count cpa_*, write the trace
+static int cpc_on, cpc_used;                       // the real cut applies here / applied somewhere
+static long long cpc_cuts[64];
+// Where the real cut may act: {t, L_min, L_max}. One line per entry; add one only after review.
+static const int cpc_allow[][3]={
+  {13, 4, 7},
+#ifdef CPC_TEST_ALLOW_T
+  {CPC_TEST_ALLOW_T, CPC_TEST_ALLOW_LMIN, CPC_TEST_ALLOW_LMAX},     // test builds only
+#endif
+};
+// The cut's gate (table above, minus the switch and S-mode, which cpa_prepare and its caller check).
+static int cpc_gate(void){
+  if(trace_k!=2 || mode!=MODE_A1B0 || ck_nb<1 || ck_M_[0]!=2*t) return 0;
+  for(size_t i=0;i<sizeof cpc_allow/sizeof cpc_allow[0];i++)
+    if(t==cpc_allow[i][0] && L>=cpc_allow[i][1] && L<=cpc_allow[i][2]) return 1;
+  return 0;
+}
 
 // Per E_1 slice, after the level-1 prune (W = F = cur_F0). The caller keeps S-mode out.
 static void cpa_prepare(double F){
-  static int env=-1;
-  cpa_on=0;
+  static int env=-1, cenv=-1;
+  cpa_on=0; cpa_count=0; cpc_on=0;
   if(env<0){
     const char *opt=getenv("ENUM_Q_CUBE_PAIR_PROBE_A");
     env=(opt && strcmp(opt,"1")==0);
@@ -471,9 +510,14 @@ static void cpa_prepare(double F){
       const char *tr=getenv("ENUM_Q_CUBE_PAIR_PROBE_A_TRACE");
       if(tr && *tr && !(cpa_trace_f=fopen(tr,"w"))){ perror("ENUM_Q_CUBE_PAIR_PROBE_A_TRACE"); exit(2); }
     }
+    const char *copt=getenv("ENUM_Q_CUBE_PAIR_A");
+    cenv=(copt && strcmp(copt,"1")==0);
   }
-  if(!env || !(F>0) || !isfinite(F) || t<13 || t>17 || trace_k!=2 ||
-     (mode!=MODE_A1B0 && mode!=MODE_A0) || ck_nb<1 || ck_M_[0]!=2*t) return;
+  if(!(F>0) || !isfinite(F)) return;
+  int probe = env && t>=13 && t<=17 && trace_k==2 && (mode==MODE_A1B0 || mode==MODE_A0) &&
+              ck_nb>=1 && ck_M_[0]==2*t;
+  int cut = cenv && cpc_gate();
+  if(!probe && !cut) return;
   cpa_all = (mode==MODE_A1B0) ? 0x0F : 0x30;
   const double M=2.0*t, p=ck_kap0_[0], v=ck_v0_[0], lL=log((double)L);
   for(int b=0;b<CPA_NB;b++){
@@ -493,7 +537,9 @@ static void cpa_prepare(double F){
     }
   }
   cpa_mask[0]=cpa_all;
-  cpa_on=1; cpa_used=1;
+  cpa_on=1;
+  if(probe){ cpa_count=1; cpa_used=1; }
+  if(cut){ cpc_on=1; cpc_used=1; }
 }
 static void __attribute__((noinline,cold)) cpa_trace(int n, int in, int out){
   fprintf(cpa_trace_f,"CPA %d %d %d %d %d %d %a E",t,L,mode,n,in,out,cur_F0);
@@ -513,8 +559,8 @@ static void __attribute__((noinline,cold)) cpa_trace(int n, int in, int out){
   fprintf(cpa_trace_f,"\n");
 }
 // Depth n (1 <= n < t) has exact moments c_1..c_n: update the scores of the live bits, clear a
-// bit when one of its pairs is below -1e-5, count. Returns 1 when the prefix is killed (all of
-// its tree's bits clear); only a -DCPA_TEST_CUT=1 build acts on that.
+// bit when one of its pairs is below -1e-5, count (only where the probe applies). Returns 1 when
+// the prefix is killed (all of its tree's bits clear); cpa_cut decides whether to prune.
 static int cpa_step(int n){
   if(n>=t) return 0;
   int in=cpa_mask[n-1], out=in;
@@ -526,18 +572,25 @@ static int cpa_step(int n){
       cpa_acc[n][b][i]=s;
       if(isfinite(s) && s < CPA_KILL_BELOW) dead=1;
     }
-    if(dead){ out&=~(1<<b); if(!resuming) cpa_hits[b][n]++; }
+    if(dead){ out&=~(1<<b); if(cpa_count && !resuming) cpa_hits[b][n]++; }
   }
   cpa_mask[n]=out;
-  if(!resuming && in){
+  if(cpa_count && !resuming && in){
     if(!out) cpa_kill[n]++;
     else if(mode==MODE_A1B0){
       if((in & 0x3) && !(out & 0x3)) cpa_dead[0][n]++;      // A1 now clear, B0 keeps a bit
       if((in & 0xC) && !(out & 0xC)) cpa_dead[1][n]++;      // B0 now clear, A1 keeps a bit
     }
   }
-  if(cpa_trace_f && in) cpa_trace(n,in,out);
+  if(cpa_count && cpa_trace_f && in) cpa_trace(n,in,out);
   return !out;
+}
+// Prune the prefix at depth n? Yes when cpa_step kills it and the real cut applies (counted in
+// cpc_cuts) or, in a -DCPA_TEST_CUT=1 test build, wherever the probe applies.
+static inline int cpa_cut(int n){
+  if(!cpa_step(n)) return 0;
+  if(cpc_on){ if(!resuming) cpc_cuts[n]++; return 1; }
+  return CPA_TEST_CUT;
 }
 #if CK_DUMP_A
 // Test builds only (-DCK_DUMP_A=1, for analysis/test_cube_pair_consts_a.py): at the first E_1
@@ -564,7 +617,7 @@ static void ck_dump_a(void){
 #endif
 // A node at depth k was entered: count it when its prefix was killed.
 static inline void cpa_node(int k){
-  if(cpa_mask[(k<t)?k:t-1]==0) cpa_shadow[k]++;
+  if(cpa_count && cpa_mask[(k<t)?k:t-1]==0) cpa_shadow[k]++;
 }
 // Depth n had no exact moments, so no test: the mask passes down unchanged.
 static inline void cpa_carry(int n){
@@ -2558,7 +2611,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(cm & ALIVE_A1){ cur_logQ0 = log(Q0_max); have_logQ0 = 1; cur_logQ4 = log(Q4_max); have_logQ4 = 1; }
           double ck0, ck1, lbA_ck, lbB_ck;
           if(vb_ck_a1b0_alive(n, Q0_max, Q4_max, &cm, &ck0, &ck1, &lbA_ck, &lbB_ck)){ vb_prunes++; continue; }
-          if(cpa_on && cpa_step(n) && CPA_TEST_CUT) continue;
+          if(cpa_on && cpa_cut(n)) continue;
           if(tp_ready_[n]){
             int dead = 1;
             for(int v=0; v<tp_nv; v++){
@@ -2593,7 +2646,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
           if(cpp_on) cpp_step(n);
-          if(cpa_on && cpa_step(n) && CPA_TEST_CUT) continue;
+          if(cpa_on && cpa_cut(n)) continue;
           if(cp_mode){
             double sh_t0 = (samp_on && samp_pass==0 && (samp_shadow_mask>>SH_CUBE & 1)) ? mono_now() : 0.0;
             int cp_dead = cp_cut(n);
@@ -3414,7 +3467,7 @@ int main(int argc,char**argv){
 #if CK_DUMP_A
         if(cpa_on) ck_dump_a();
 #endif
-        if(cpa_on && cpa_step(1) && CPA_TEST_CUT) continue;
+        if(cpa_on && cpa_cut(1)) continue;
         if(ed_mode){
           ed_prepare(cur_F0);
           if(smode){ cp_mode=0; cpp_on=0; } else { cp_prepare(cur_F0); cpp_prepare(cur_F0); }
@@ -3509,6 +3562,11 @@ int main(int argc,char**argv){
       if(cpa_dead[0][n]) fprintf(stderr," cpa_dead_a1_%d=%lld",n,cpa_dead[0][n]);
       if(cpa_dead[1][n]) fprintf(stderr," cpa_dead_b0_%d=%lld",n,cpa_dead[1][n]);
     }
+  }
+  if(cpc_used){
+    long long ct=0; for(int n=1;n<t;n++) ct+=cpc_cuts[n];
+    fprintf(stderr," cpc_mode=1 cpc_cuts=%lld",ct);
+    for(int n=1;n<t;n++) if(cpc_cuts[n]) fprintf(stderr," cpc_cuts_%d=%lld",n,cpc_cuts[n]);
   }
   if(a1b0_alive_on) fprintf(stderr," a1b0_alive_mode=1 a1b0_drop_a1=%lld a1b0_drop_b0=%lld a1b0_nodes_both=%lld a1b0_nodes_a1=%lld a1b0_nodes_b0=%lld a1b0_par_b0_cuts=%lld",a1b0_drop_a1,a1b0_drop_b0,a1b0_nodes_both,a1b0_nodes_a1,a1b0_nodes_b0,a1b0_par_b0_cuts);
   if(ed_mode){ long long ed_tot=0; for(int n=1;n<t;n++) ed_tot+=ed_hits[n]; fprintf(stderr," ed_prunes=%lld phi3_forced_e1=%lld",ed_tot,phi3_forced_e1); }
