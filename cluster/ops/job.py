@@ -60,7 +60,7 @@ FRESH_SEC = 900     # nodes report every 5 minutes
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
          'program', 'code', 'workdir', 'pip', 'bundle', 'items', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'items_gen', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
-         'workers', 'settings')
+         'workers', 'settings', 'table')
 
 
 def tell(action, job_id, detail='', by=None):
@@ -174,6 +174,10 @@ def wanted(a):
         out['proof'] = True
     if a.copy_results:
         out['copy'] = True
+    if a.expedite:
+        out['expedite'] = True
+    if a.table is not None:
+        out['table'] = a.table
     if a.snapshot_min is not None:
         out['snapshot_min'] = a.snapshot_min
     if a.settings:
@@ -420,6 +424,8 @@ def check_same_code(store, nodes, now):
 
 def start(store, a, now):
     want = wanted(a)
+    if a.expedite:                  # a job that may heat the second table is also a one-off: start the fastest node
+        a.prefer = wake.FASTEST
     bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
     if bad:
         sys.exit(f'error: --node {", ".join(bad)}: that machine runs the orchestrator and takes no jobs '
@@ -993,6 +999,12 @@ def parser():
                    help='with --wake: which stopped node to start first. cheapest (the default) for ordinary work; '
                         'fastest (most cores) for a clearly one-off test, where waiting costs more than the dollars. '
                         'A node that is up already is still used first')
+    p.add_argument('--expedite', action='store_true',
+                   help='for a job that uses the DynamoDB piece queue: do not wait for the hot table; it may heat the '
+                        'second table, which costs one more lowering. It also means --prefer fastest. Stored in the job')
+    p.add_argument('--table', metavar='auto|NAME',
+                   help='which DynamoDB piece table the job uses: auto (the table pool picks), or a table name. '
+                        'Left out, the node\'s own setting applies, as before. Cannot be changed once the job exists')
     p.add_argument('--pick-only', action='store_true',
                    help='write nothing and start nothing: check the job and say which node the system would '
                         'pick for it (like --wake auto --dry-run, but the job is not queued)')

@@ -48,6 +48,43 @@ class SnapshotField(unittest.TestCase):
         self.assertNotIn('snapshot_min', cli.wanted(b))
 
 
+class ExpediteAndTable(unittest.TestCase):
+    """`--expedite` and `--table` reach the job; left out, the job is written as before."""
+
+    class MemStore:
+        def get(self, jid): return None
+        def add(self, j): raise AssertionError('written')
+        def jobs(self): return {}, {}
+        def nodes(self): return {}
+
+    def parse(self, *extra):
+        return cli.parser().parse_args(['start', 'x-1', '--t', '9', *extra])
+
+    def test_left_out_nothing_is_added_to_the_job(self):
+        want = cli.wanted(self.parse())
+        self.assertNotIn('expedite', want)
+        self.assertNotIn('table', want)
+
+    def test_the_flags_reach_the_job(self):
+        want = cli.wanted(self.parse('--expedite', '--table', 'auto'))
+        self.assertEqual((want['expedite'], want['table']), (True, 'auto'))
+
+    def test_expedite_means_prefer_fastest_and_the_job_keeps_it(self):
+        a = cli.parser().parse_args(['start', 'x-1', '--t', '9', '--expedite', '--dry-run',
+                                     '--what', 'A small search is run as a new job, only to try the expedite flag of the job command.',
+                                     '--learn', 'Whether the expedite flag is stored in the job and also picks the faster node to start.',
+                                     '--series', 'This test stands alone and has no follow-up.'])
+        self.assertEqual(a.prefer, 'cheapest')
+        job, _ = cli.start(self.MemStore(), a, 9100)
+        self.assertEqual(a.prefer, 'fastest')
+        self.assertIs(job['expedite'], True)
+
+    def test_a_bad_table_name_is_refused(self):
+        a = self.parse('--table', 'a b', '--dry-run')
+        with self.assertRaises(J.BadJob):
+            cli.start(self.MemStore(), a, 9100)
+
+
 class CopyByDefault(unittest.TestCase):
     """A new test job copies its run folder unless told not to, so its results can be read after the node is off."""
 

@@ -34,6 +34,7 @@ STATES = ('on', 'stopped', 'done')
 CAPS = ('none', 'claimed', 'certified', 'weaker', 'large')
 ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 LABEL_RE = re.compile(r'[A-Za-z0-9._-]{1,24}')
+TABLE_RE = re.compile(r'[A-Za-z0-9._-]{3,255}')     # a DynamoDB table name
 COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
 QUEUE_RE = re.compile(r's3://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+')
 LEASE_MIN_S = 600     # a work-list lease must outlast the longest wait with no renewal (a stop drains for up to 180 s)
@@ -174,6 +175,10 @@ DEFAULTS = {
     'settings': {},     # test settings, from SETTINGS
     'budget_usd': 0,    # what one node may spend on it per start; 0: only the node's own cap
     'copy': False,      # copy each node's run folder to S3 when it ends or stops
+    # The piece-queue table pool (cluster/table_pool.py, docs/PIECE_QUEUE.md). `expedite`: may heat the second
+    # table instead of waiting for the hot one (it also means --prefer fastest). `table`: '' (the node's own
+    # setting, as before), 'auto' (the pool picks one) or a table name. Both are written only when given.
+    'expedite': False, 'table': '',
     'snapshot_min': 0,  # with copy: also copy it every this many minutes while it runs (0: only at the end)
 }
 
@@ -264,6 +269,11 @@ def check(raw):
         raise BadJob(f'budget_usd must be dollars from 0 (none) to {MAX_BUDGET}, not {b!r}')
     if not isinstance(job['copy'], bool):
         raise BadJob('copy must be true or false')
+    if not isinstance(job['expedite'], bool):
+        raise BadJob('expedite must be true or false')
+    t = job['table']
+    if not isinstance(t, str) or (t not in ('', 'auto') and not TABLE_RE.fullmatch(t)):
+        raise BadJob(f'table must be empty, "auto" or a table name, not {t!r}')
     if job['copy'] and work == 'program':
         raise BadJob('a program job copies its own output: leave out copy')
     _int(job, 'snapshot_min', 0, MAX_SNAPSHOT_MIN)
@@ -495,7 +505,8 @@ def _check_program(job):
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
 NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
-                'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min')
+                'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min',
+                'expedite', 'table')
 
 
 def stored(job):
