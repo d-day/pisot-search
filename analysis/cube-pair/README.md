@@ -158,6 +158,16 @@ python3 analysis/cube-pair/replay_a.py /tmp/cpa.txt
 
 - **Not a cut:** a cut needs the steps under "Before any cut" in `astra_a/REVIEW.md`, an independent review and Drew's approval (`PROOF-PATH`).
 
+### Kernel constants against exact values
+
+The probe's score uses kernel constants that `enum_q.c` computes in floating point.
+`analysis/test_cube_pair_consts_a.py` checks them against exact rational enclosures from `astra_a/check_a.py`, for every `t` from 13 to 17 in both trees.
+
+- **Read:** a test-only build (`-DCK_DUMP_A=1`) prints the constants as hex floats and exits. A default build is unchanged.
+- **Checked:** the weights `-ck_kap_T_[k][0]` for `k = 1…t-1` within `1e-11`, and the whole constant `cpa_acc[0]` within `1e-7`, at `M = ck_M_[0] = 2t`.
+- **Margin:** weights agree to `6.5e-14`, constants to `5.4e-9`, at every `t`.
+- **Controls:** a `1e-9` change to one weight or to `kappa_0`, the wrong `t`, the wrong `M` and two swapped weights each fail.
+
 ## Measuring it in a test run
 
 Two test runs on the same cells, one with the cut and one without, give whole-task timings
