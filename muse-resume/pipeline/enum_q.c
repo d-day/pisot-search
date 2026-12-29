@@ -42,8 +42,9 @@
 //   what wider cube-pair tests would cut, counted only (see cpp_prepare).
 // With ENUM_Q_CUBE_PAIR_PROBE_A=1 (off by default; A1B0 and A0, trace -2, t = 13..17) also cpa_* counters:
 //   what a cube-pair cut in those trees would skip, counted only (see cpa_prepare).
-// With ENUM_Q_CUBE_PAIR_A=1 (off by default; research switch; A1B0 only, trace -2, t = 13, L = 4..7, see
-//   cpc_allow) the probe's test becomes a real cut in the A1B0 tree, and stderr adds cpc_* counters.
+// With ENUM_Q_CUBE_PAIR_A=1 (off by default; research switch; A1B0 only, trace -2, t = 13 with L = 4..8 and
+//   t = 14 with L = 4..7, see cpc_allow) the probe's test becomes a real cut in the A1B0 tree, and stderr
+//   adds cpc_* counters.
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
 // Sampler (off by default; docs/SAMPLER.md): ENUM_Q_SAMPLE_PATHS=N ENUM_Q_SAMPLE_SEED=S
 //   ENUM_Q_SHADOW=cube-pair,endpoint-dual. Needs a fixed E1 slice (e1lo==e1hi).
@@ -56,8 +57,23 @@
 #include <signal.h>
 #include <string.h>
 #include <time.h>
+#include <fenv.h>
 #ifdef __AVX2__
 #include <immintrin.h>
+#endif
+
+// Build guards (analysis/cube-pair/ERROR_BUDGET_A.md). The bounds here assume IEEE binary64 with
+// round-to-nearest and no value-changing optimisation, so a fast-math build is refused outright.
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || \
+    defined(__ASSOCIATIVE_MATH__) || defined(__RECIPROCAL_MATH__)
+#error "enum_q must not be built with -ffast-math, -Ofast, -funsafe-math-optimizations or similar"
+#endif
+// The cube-pair test macros change what the A1B0 cut prunes or perturb its constants. They are
+// for the unit tests only, which also define ENUM_Q_TEST_BUILD; any other build that sets one fails.
+#if !defined(ENUM_Q_TEST_BUILD) && (defined(CPA_TEST_CUT) || defined(CPA_KILL_BELOW) || \
+    defined(CPC_TEST_ALLOW_T) || defined(CPC_TEST_ALLOW_LMIN) || defined(CPC_TEST_ALLOW_LMAX) || \
+    defined(CPC_TEST_STOP_AT) || defined(CPC_TEST_HOOKS) || defined(CK_DUMP_A) || defined(CK_DUMP_A_BUMP))
+#error "a cube-pair test macro is set: test builds must also define ENUM_Q_TEST_BUILD"
 #endif
 
 enum { MODE_RAW=0, MODE_A0=1, MODE_A1=2, MODE_B0=3, MODE_B1=4, MODE_A1B0=5 };
@@ -453,17 +469,33 @@ static inline void cpp_carry(int n){
 //   tree      MODE_A1B0                           (never MODE_A0 or any other mode)
 //   search    ordinary Q                          (never S-mode: the caller skips cpa_prepare)
 //   tier      0: the four kernel_a.md section 5 picks at bank member 0, M = 2t (ck_M_[0] == 2*t)
-//   (t, L)    an entry of cpc_allow               (now only t = 13, L = 4..7)
+//   (t, L)    an entry of cpc_allow               (t = 13 with L = 4..8, t = 14 with L = 4..7)
+//   build     x86-64, 64-bit long double, binary64 doubles evaluated in double (CPC_FP_OK)
+//   check     the start-up certification of this E_1 slice passed (cpc_cert)
 // The probe's wider gate (t = 13..17, every L, both trees) never widens the cut. Like the probe,
 // the cut starts with all bits set and never reads or writes the ALIVE_* masks.
+// Fail closed: where the gate holds, cpc_cert re-derives the weights, kappa_0, K_M(0), the exact
+// mass and the 16 padded constants by an independent route (no trig, long double, exact integers)
+// and compares; any difference beyond CPC_CERT_TOL_W / CPC_CERT_TOL_C, a rounding mode other than
+// to-nearest or an offset that is not exact switches the cut off for the slice (cpc_cert_fail).
+// While the cut is on, vb_prepare runs its integer moment arithmetic overflow-checked
+// (vb_prepare_checked); an overflow its magnitude estimate missed switches the cut off for the rest
+// of the slice and drops the moments there (cpc_ovf). In both cases the search goes on uncut, so
+// the answers are the cut-off answers. Error budget and assumptions: analysis/cube-pair/ERROR_BUDGET_A.md.
 // With ENUM_Q_CUBE_PAIR_PROBE_A=1 also set, the probe keeps counting as before: its cpa_kill_<n>
 // then equals cpc_cuts_<n> inside the cut's gate, and its cpa_shadow counts only nodes below kills
-// the cut did not prune (outside the cut's gate, e.g. A0 or L = 8); inside the gate it is 0.
-// Stderr (only when the cut applied to some E_1 slice): cpc_mode=1, cpc_cuts (prefixes pruned,
-// which is also the nodes skipped at the prefix's own depth) and cpc_cuts_<n> (by depth, nonzero
+// the cut did not prune (outside the cut's gate, e.g. A0 or t = 14 with L = 8); inside the gate it
+// is 0 on every slice where the cut was on.
+// Stderr (only when the gate held for some E_1 slice): cpc_mode=1, cpc_cuts (prefixes pruned,
+// which is also the nodes skipped at the prefix's own depth), cpc_cert_fail (slices where the
+// certification failed, so the cut stayed off), cpc_ovf (slices where vb_prepare_checked found an
+// overflow and switched the cut off), each per attempt, and cpc_cuts_<n> (by depth, nonzero
 // only). A cut run cannot count the nodes below a pruned prefix; a run with only the probe on
-// counts them (cpa_shadow). Test builds only: -DCPC_TEST_ALLOW_T=t -DCPC_TEST_ALLOW_LMIN=a
-// -DCPC_TEST_ALLOW_LMAX=b add one (t, L) entry to cpc_allow.
+// counts them (cpa_shadow). Test builds only (each also needs -DENUM_Q_TEST_BUILD):
+// -DCPC_TEST_ALLOW_T=t -DCPC_TEST_ALLOW_LMIN=a -DCPC_TEST_ALLOW_LMAX=b add one (t, L) entry to
+// cpc_allow; -DCPC_TEST_HOOKS=1 reads CPC_TEST_BUMP (w, w_small, k0, c, o, f: perturb a weight,
+// kappa_0, a padded constant, an offset or the mass after cpa_prepare, so cpc_cert must notice or,
+// for w_small, must not) and CPC_TEST_OVF_DEPTH=n (vb_prepare_checked reports an overflow at depth n).
 #ifndef CPA_TEST_CUT
 #define CPA_TEST_CUT 0
 #endif
@@ -482,11 +514,13 @@ static long long cpa_hits[CPA_NB][64], cpa_kill[64], cpa_shadow[64], cpa_dead[2]
 static double cpa_acc[64][CPA_NB][CPA_NP], cpa_off[CPA_NB][CPA_NP][64];
 static FILE *cpa_trace_f;
 static int cpa_count;                              // the probe applies here: count cpa_*, write the trace
-static int cpc_on, cpc_used;                       // the real cut applies here / applied somewhere
-static long long cpc_cuts[64];
+static int cpc_on, cpc_used;                       // the real cut applies here / the gate held somewhere
+static long long cpc_cuts[64], cpc_cert_fail, cpc_ovf;
+static double cpa_w[64];                           // w_k = -kappa_k of bank member 0, as the test reads them
 // Where the real cut may act: {t, L_min, L_max}. One line per entry; add one only after review.
 static const int cpc_allow[][3]={
-  {13, 4, 7},
+  {13, 4, 8},
+  {14, 4, 7},
 #ifdef CPC_TEST_ALLOW_T
   {CPC_TEST_ALLOW_T, CPC_TEST_ALLOW_LMIN, CPC_TEST_ALLOW_LMAX},     // test builds only
 #endif
@@ -497,6 +531,101 @@ static int cpc_gate(void){
   for(size_t i=0;i<sizeof cpc_allow/sizeof cpc_allow[0];i++)
     if(t==cpc_allow[i][0] && L>=cpc_allow[i][1] && L<=cpc_allow[i][2]) return 1;
   return 0;
+}
+
+// ---- start-up certification of the cut's constants (cpc_cert) ----
+// The cut is only as sound as its constants. cpc_cert re-derives them by a route that shares no
+// code with the bank (no trig sums, no log(2 sin)), in 64-bit long double, and compares:
+//   weights   w_k = 1/k - 2/M + 2 (M-k)/M^2 (S(M,k) - S(M,1)), k = 1..t-1 (check_a.weights),
+//             S(M,j) = sum_{i>=1} j^2 / (i (M^2 i^2 - j^2)): CPC_CERT_R terms, smallest first, each
+//             an exact integer ratio, plus the midpoint-rule tail -(1/2) log(1 - x^2/s^2),
+//             x = j/M, s = R + 1/2, by its power series (no libm). Truncation error under 2e-16,
+//             rounding under 1e-15 (ERROR_BUDGET_A.md);
+//   kappa_0   (1 + S(M,1)) / M and K_M(0) = 1 + S(M,1) - log M (kernel_a.md section 8);
+//   mass      W = (2 A_1 - 4 L - L^2) / L^2 with A_1 = 2tL - E_1, from exact integers (check_a.mass);
+//   constants the 16 padded cpa_acc[0][b][i] of A1B0 from the reference kappa_0, K_M(0) and W;
+//   offsets   4 cpa_off[b][i][k] must equal the integer 4 (+-eps) + 2a + (mu - 2f) c_k, c_k = 2 cos(k pi/3).
+// Tolerances: weights, kappa_0, K_M(0) 1e-11; mass 1e-12 relative; constants 1e-9; offsets exact.
+// All are far inside the cut's guard (1e-5 + J log(1 + 1e-6) >= 3.4e-5). Comparisons are written so
+// that NaN fails. A failure switches the cut off for this slice; the search goes on uncut.
+#if defined(__x86_64__) && LDBL_MANT_DIG == 64 && defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ == 0
+#define CPC_FP_OK 1
+#else
+#define CPC_FP_OK 0                                 // the error budget is only worked out for x86-64
+#endif
+#define CPC_CERT_R 4096
+#define CPC_CERT_TOL_W 1e-11L
+#define CPC_CERT_TOL_C 1e-9L
+static int cpc_ref_M;                              // M of the cached reference values (0: none yet)
+static long double cpc_ref_w[64], cpc_ref_k0, cpc_ref_v0;
+static long double cpc_dw, cpc_dk, cpc_dm, cpc_dc;  // largest differences seen by the last cpc_cert (diagnostic)
+#ifdef CPC_TEST_HOOKS
+static const char *cpc_test_bump(void){
+  static int done; static const char *b;
+  if(!done){ b=getenv("CPC_TEST_BUMP"); done=1; }
+  return b ? b : "";
+}
+static int cpc_test_ovf_depth(void){
+  static int d=-1;
+  if(d<0){ const char *e=getenv("CPC_TEST_OVF_DEPTH"); d=e?atoi(e):0; }
+  return d;
+}
+#endif
+// S(M, j) for 1 <= j < M/2, M <= 62.
+static long double cpc_series(int M, int j){
+  long double q=(long double)(j*j)/((long double)M*M)/((CPC_CERT_R+0.5L)*(CPC_CERT_R+0.5L));
+  long double sum=0.5L*(q+q*q/2+q*q*q/3+q*q*q*q/4);
+  for(long long i=CPC_CERT_R;i>=1;i--)
+    sum += (long double)(j*j)/(long double)(i*((long long)M*M*i*i-(long long)j*j));
+  return sum;
+}
+static void cpc_reference(int M){
+  long double s1=cpc_series(M,1);
+  for(int k=0;k<64;k++) cpc_ref_w[k]=0.0L;
+  for(int k=1;2*k<M && k<64;k++)
+    cpc_ref_w[k]=1.0L/k-2.0L/M+(k>1 ? 2.0L*(M-k)/((long double)M*M)*(cpc_series(M,k)-s1) : 0.0L);
+  cpc_ref_k0=(1.0L+s1)/M;
+  cpc_ref_v0=1.0L+s1-logl((long double)M);
+  cpc_ref_M=M;
+}
+static inline int cpc_close_d(long double a, long double b, long double tol, long double *d){
+  long double e=fabsl(a-b); if(e>*d) *d=e;
+  return e<=tol;
+}
+// 1 when every constant the A1B0 cut reads in this slice is certified (A1B0, ordinary Q, M = 2t).
+static int cpc_cert(double F){
+  if(!CPC_FP_OK || fegetround()!=FE_TONEAREST) return 0;
+  int M=2*t;
+  if(mode!=MODE_A1B0 || M>62 || ck_nb<1 || ck_M_[0]!=M) return 0;
+  if(cpc_ref_M!=M) cpc_reference(M);
+  cpc_dw=cpc_dk=cpc_dm=cpc_dc=0.0L;
+  for(int k=1;k<t;k++) if(!cpc_close_d(cpa_w[k],cpc_ref_w[k],CPC_CERT_TOL_W,&cpc_dw)) return 0;
+  if(!cpc_close_d(ck_kap0_[0],cpc_ref_k0,CPC_CERT_TOL_W,&cpc_dk) ||
+     !cpc_close_d(ck_v0_[0],cpc_ref_v0,CPC_CERT_TOL_W,&cpc_dk)) return 0;
+  long long A1=2LL*t*L-E_[1], num=2*A1-4LL*L-(long long)L*L, den=(long long)L*L;
+  if(num<=0) return 0;
+  long double W=(long double)num/(long double)den;
+  if(!cpc_close_d(F,W,1e-12L*(W>1 ? W : 1.0L),&cpc_dm)) return 0;
+  long double lL=logl((long double)L);
+  static const int c6[6]={2,1,-1,-2,-1,1};
+  for(int b=0;b<4;b++){
+    int c=b>>1, f=b&1, eps=(c!=1), delta=(c==0);
+    int N=M+eps-2*f, D=M+eps+delta+2;
+    for(int i=0;i<CPA_NP;i++){
+      int l=cpa_pick[b][i][0], u=cpa_pick[b][i][1], a=delta+l, bb=2*f+u;
+      long double T=N+(a+bb)/2.0L, S=a*a/4.0L+bb*bb/8.0L, I=bb*bb*logl(3.0L)/16;
+      int J=N+delta*l+f*u, U=D+N+l+u-J;
+      long double Em = delta ? (l>0 ? l*logl((long double)l) : 0.0L) : -l*logl(2.0L);
+      long double E3 = f ? (u>0 ? u*logl(u*sqrtl(3.0L)/2) : 0.0L) : (eps ? -(u/2.0L)*logl(3.0L) : 0.0L);
+      long double ref=cpc_ref_k0*T*T-cpc_ref_v0*(N+S)-I+U*lL+J*logl(L*W*(1+1e-6L)/J)+Em+E3;
+      if(!cpc_close_d(cpa_acc[0][b][i],ref,CPC_CERT_TOL_C,&cpc_dc)) return 0;
+      for(int k=1;k<t;k++){
+        int q4=4*((k&1) ? -eps : eps)+2*a+(u-2*f)*c6[k%6];
+        if(!(4.0*cpa_off[b][i][k]==(double)q4)) return 0;
+      }
+    }
+  }
+  return 1;
 }
 
 // Per E_1 slice, after the level-1 prune (W = F = cur_F0). The caller keeps S-mode out.
@@ -518,7 +647,15 @@ static void cpa_prepare(double F){
               ck_nb>=1 && ck_M_[0]==2*t;
   int cut = cenv && cpc_gate();
   if(!probe && !cut) return;
+#ifdef CPC_TEST_HOOKS
+  if(cut){
+    static int k0_done;
+    if(!strcmp(cpc_test_bump(),"k0") && !k0_done){ ck_kap0_[0]+=1e-9; k0_done=1; }
+    if(!strcmp(cpc_test_bump(),"f")) F*=1+1e-9;
+  }
+#endif
   cpa_all = (mode==MODE_A1B0) ? 0x0F : 0x30;
+  for(int k=0;k<64;k++) cpa_w[k] = (k>=1 && k<t) ? -ck_kap_T_[k][0] : 0.0;
   const double M=2.0*t, p=ck_kap0_[0], v=ck_v0_[0], lL=log((double)L);
   for(int b=0;b<CPA_NB;b++){
     if(!(cpa_all & (1<<b))) continue;
@@ -537,9 +674,18 @@ static void cpa_prepare(double F){
     }
   }
   cpa_mask[0]=cpa_all;
-  cpa_on=1;
+#ifdef CPC_TEST_HOOKS
+  if(cut){
+    const char *bump=cpc_test_bump();
+    if(!strcmp(bump,"w")) cpa_w[3]+=1e-9;
+    else if(!strcmp(bump,"w_small")) cpa_w[3]+=1e-14;
+    else if(!strcmp(bump,"c")) cpa_acc[0][0][0]-=1e-7;
+    else if(!strcmp(bump,"o")) cpa_off[0][0][2]+=0.25;
+  }
+#endif
   if(probe){ cpa_count=1; cpa_used=1; }
-  if(cut){ cpc_on=1; cpc_used=1; }
+  if(cut){ cpc_used=1; if(cpc_cert(F)) cpc_on=1; else cpc_cert_fail++; }
+  cpa_on = cpa_count || cpc_on;
 }
 static void __attribute__((noinline,cold)) cpa_trace(int n, int in, int out){
   fprintf(cpa_trace_f,"CPA %d %d %d %d %d %d %a E",t,L,mode,n,in,out,cur_F0);
@@ -564,7 +710,7 @@ static void __attribute__((noinline,cold)) cpa_trace(int n, int in, int out){
 static int cpa_step(int n){
   if(n>=t) return 0;
   int in=cpa_mask[n-1], out=in;
-  double x=(n&1)?-(double)vb_c_[n]:(double)vb_c_[n], w=-ck_kap_T_[n][0];
+  double x=(n&1)?-(double)vb_c_[n]:(double)vb_c_[n], w=cpa_w[n];
   for(int b=0;b<CPA_NB;b++) if(in & (1<<b)){
     int dead=0;
     for(int i=0;i<CPA_NP;i++){
@@ -609,6 +755,21 @@ static void ck_dump_a(void){
   for(int b=0;b<CPA_NB;b++) if(cpa_all & (1<<b)) for(int i=0;i<CPA_NP;i++){
     printf("ACC %d %d %a\n",b,i,cpa_acc[0][b][i]);
     for(int k=1;k<t;k++) printf("OFF %d %d %d %a\n",b,i,k,cpa_off[b][i][k]);
+  }
+  if(mode==MODE_A1B0){
+    // cpc_cert: its verdict on these constants, its reference values and its one-time costs
+    struct timespec a, z;
+    clock_gettime(CLOCK_MONOTONIC,&a); cpc_reference(2*t); clock_gettime(CLOCK_MONOTONIC,&z);
+    long long ref_ns=(z.tv_sec-a.tv_sec)*1000000000LL+(z.tv_nsec-a.tv_nsec);
+    int pass=0, reps=1000;
+    clock_gettime(CLOCK_MONOTONIC,&a);
+    for(int r=0;r<reps;r++) pass+=cpc_cert(cur_F0);
+    clock_gettime(CLOCK_MONOTONIC,&z);
+    long long slice_ns=((z.tv_sec-a.tv_sec)*1000000000LL+(z.tv_nsec-a.tv_nsec))/reps;
+    printf("CERT pass=%d reps=%d ref_ns=%lld slice_ns=%lld dw=%.3Le dk=%.3Le dm=%.3Le dc=%.3Le\n",
+           pass,reps,ref_ns,slice_ns,cpc_dw,cpc_dk,cpc_dm,cpc_dc);
+    printf("REFK0 %.30Le\nREFV0 %.30Le\n",cpc_ref_k0,cpc_ref_v0);
+    for(int k=1;k<t;k++) printf("REFW %d %.30Le\n",k,cpc_ref_w[k]);
   }
   printf("END\n");
   fflush(stdout);
@@ -658,9 +819,52 @@ double sm_rhomin_[8], sm_a_[8], sm_yw_[8][16], sm_mult_[8], sm_cm1=1.0, sm_cp1=1
 long long sm_prunes=0, sm_leaf_rej=0;
 int par_B0=0;   // mod-2 theorem filters active (standalone B0 on the full Q)
 
+// vb_prepare with every __int128 operation overflow-checked, used while the A1B0 cut is on (cpc_on).
+// Same results as vb_prepare whenever nothing overflows: the magnitude estimates reject exactly as
+// there. An overflow the estimates missed (the estimates are checked only after the signed
+// operations) switches the cut off for the rest of the slice, counts cpc_ovf and drops the moments
+// at this node (returns 0), so neither the cut nor the moment bounds read a wrapped value. It also
+// checks vb_set_moment's later steps for every 0 <= |E| <= |Ecap|.
+static int __attribute__((noinline)) vb_prepare_checked(int n, long long Ecap, __int128 *azb, __int128 *sb){
+  if(!vb_ok_[n-1] || ipowL_[n] == 0) return 0;
+  int ovf=0;
+  __int128 az=0, term, x, s;
+  long double azm=(long double)Ecap;
+  for(int i=0;i<n;i++){
+    ovf |= __builtin_mul_overflow(ibinom_[2*(t-i)][n-i], (__int128)E_[i], &term);
+    azm += (long double)binom_[2*(t-i)][n-i] * (long double)E_[i];
+    if(i&1) ovf |= __builtin_sub_overflow(az, term, &az); else ovf |= __builtin_add_overflow(az, term, &az);
+  }
+  if(azm > 1e30L) return 0;
+  long double sm = (long double)n * azm * ipowL_ld_[n-1];
+  ovf |= __builtin_mul_overflow((__int128)n, az, &x);
+  ovf |= __builtin_mul_overflow(x, ipowL_[n-1], &s);
+  for(int i=1;i<n;i++){
+    long double mg = fabsl(az_ld_[i]) * ipowL_ld_[i-1] * fabsl(sz_ld_[n-i]);
+    sm += mg;
+    ovf |= __builtin_mul_overflow(AZ_[i], ipowL_[i-1], &x);
+    ovf |= __builtin_mul_overflow(x, SZ_[n-i], &x);
+    ovf |= __builtin_add_overflow(s, x, &s);
+  }
+  if(sm > 1e36L) return 0;
+  __int128 nsb, e=(Ecap<0) ? -(__int128)Ecap : (__int128)Ecap, se, y;
+  ovf |= __builtin_sub_overflow((__int128)0, s, &nsb);
+  ovf |= __builtin_mul_overflow((__int128)n, ipowL_[n-1], &se);
+  ovf |= __builtin_mul_overflow(se, e, &se);
+  ovf |= __builtin_add_overflow(az, e, &y) | __builtin_sub_overflow(az, e, &y);
+  ovf |= __builtin_add_overflow(nsb, se, &y) | __builtin_sub_overflow(nsb, se, &y);
+#ifdef CPC_TEST_HOOKS
+  if(n==cpc_test_ovf_depth()) ovf=1;
+#endif
+  if(ovf){ cpc_on=0; cpc_ovf++; return 0; }
+  *azb = az; *sb = nsb;
+  return 1;
+}
+
 // Exact per-node base values with E_n = 0:  A_n = azb + (-1)^n E,  S_n = sb - (-1)^n n L^{n-1} E.
 // Returns 1 if usable (no overflow risk for the E range up to Ecap), else 0.
 static inline int vb_prepare(int n, long long Ecap, __int128 *azb, __int128 *sb){
+  if(__builtin_expect(cpc_on,0)) return vb_prepare_checked(n, Ecap, azb, sb);
   if(!vb_ok_[n-1] || ipowL_[n] == 0) return 0;
   __int128 az=0; long double azm=(long double)Ecap;
   for(int i=0;i<n;i++){
@@ -3565,7 +3769,7 @@ int main(int argc,char**argv){
   }
   if(cpc_used){
     long long ct=0; for(int n=1;n<t;n++) ct+=cpc_cuts[n];
-    fprintf(stderr," cpc_mode=1 cpc_cuts=%lld",ct);
+    fprintf(stderr," cpc_mode=1 cpc_cuts=%lld cpc_cert_fail=%lld cpc_ovf=%lld",ct,cpc_cert_fail,cpc_ovf);
     for(int n=1;n<t;n++) if(cpc_cuts[n]) fprintf(stderr," cpc_cuts_%d=%lld",n,cpc_cuts[n]);
   }
   if(a1b0_alive_on) fprintf(stderr," a1b0_alive_mode=1 a1b0_drop_a1=%lld a1b0_drop_b0=%lld a1b0_nodes_both=%lld a1b0_nodes_a1=%lld a1b0_nodes_b0=%lld a1b0_par_b0_cuts=%lld",a1b0_drop_a1,a1b0_drop_b0,a1b0_nodes_both,a1b0_nodes_a1,a1b0_nodes_b0,a1b0_par_b0_cuts);

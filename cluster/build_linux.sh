@@ -11,6 +11,10 @@ ARCH_FLAGS="${ARCH_FLAGS:--march=native}"
 CC="${CC:-gcc}"
 PGO="${PGO:-1}"
 EXTRA_FLAGS="-O3 -fno-math-errno $ARCH_FLAGS"
+# Refuse fast-math style flags and the cube-pair test macros in any flag variable
+# (cluster/enum_q_flags.sh; enum_q.c refuses them at compile time too).
+. "$ROOT_DIR/cluster/enum_q_flags.sh"
+enum_q_check_flags "$CC" "$ARCH_FLAGS" "$EXTRA_FLAGS" "${CFLAGS:-}" || exit 2
 
 if [ "$PGO" = "1" ]; then
   echo "=== Building enum_q with PGO ($CC $EXTRA_FLAGS) ==="

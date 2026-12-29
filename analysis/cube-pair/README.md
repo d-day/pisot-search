@@ -289,37 +289,57 @@ The probe's wider scope (`t` = 13–17, every `L`, both trees) never widens it.
 | Tree | `MODE_A1B0` only |
 | Search | ordinary `Q`, never S-mode |
 | Tier | 0 (`M = 2t`) |
-| `t`, `L` | `t = 13`, `L` = 4–7 |
+| `t`, `L` | `t = 13`, `L` = 4–8 |
+| | `t = 14`, `L` = 4–7 |
+| Build | x86-64, no fast-math |
+| Check | start-up check passed |
 
 - **Tier 0:** the four charge pairs per bit of `kernel_a.md` §5 at bank member 0, `M = 2t` (`ck_M_[0] == 2*t`).
-- **Table:** the last row is `cpc_allow` in `enum_q.c`, one line per entry. An entry for `t = 14` or another `L` is added only after review.
-- **Test builds:** `-DCPC_TEST_ALLOW_T=14 -DCPC_TEST_ALLOW_LMIN=5 -DCPC_TEST_ALLOW_LMAX=5` adds one entry, so tests can try other windows.
+- **Table:** the `t`, `L` rows are `cpc_allow` in `enum_q.c`, one line per entry. `t = 13` with `L = 8` and `t = 14` with `L` = 4–7 were added after the two independent reviews of 2026-12-29; `t = 15` and higher, and `A0`, stay out. Another entry is added only after review.
+- **Build:** `CPC_FP_OK` in `enum_q.c` (x86-64, 64-bit `long double`, doubles evaluated as doubles). Fast-math builds do not compile at all.
+- **Check:** `cpc_cert` re-derives the cut's constants on each `E_1` slice and switches the cut off for that slice if they disagree ([`ERROR_BUDGET_A.md`](ERROR_BUDGET_A.md)).
+- **Test builds:** `-DCPC_TEST_ALLOW_T=15 -DCPC_TEST_ALLOW_LMIN=5 -DCPC_TEST_ALLOW_LMAX=5` adds one entry, so tests can try other windows. Every test macro also needs `-DENUM_Q_TEST_BUILD`, or `enum_q.c` stops with `#error`.
 - **S-mode:** `enum_q` never runs `A1B0` in S-mode, so that row is a second guard.
+
+### Fail closed
+
+The cut relies on two things a node must check for itself: its floating-point constants and its integer moments.
+It checks both while it runs and switches itself off where either check fails; the search then goes on uncut.
+
+[`ERROR_BUDGET_A.md`](ERROR_BUDGET_A.md) gives the error budget, every assumption and what enforces it.
+
+- **Constants:** on every `E_1` slice where the gate holds, `cpc_cert` recomputes the weights, `kappa_0`, `K_M(0)`, the exact mass and the 16 padded constants by an independent route (no trig, `long double`, exact integers). A failure counts `cpc_cert_fail`.
+- **Moments:** while the cut is on, `vb_prepare` runs its `__int128` arithmetic overflow-checked (`vb_prepare_checked`). An overflow its estimate missed switches the cut off for the rest of the slice and counts `cpc_ovf`.
+- **Cost:** about `0.1`–`0.25 ms` once per run and `3`–`15 µs` per slice, measured on the laptop.
+- **Builds:** `-ffast-math`, `-Ofast`, `-funsafe-math-optimizations` and the test macros are refused by `enum_q.c`, `cluster/build_linux.sh` and `replay_job.py`; `checks/test_enum_q_build_flags.py` scans the build scripts.
 
 ### Counters and the probe together
 
-The cut prints `cpc_*` counters on stderr, only when it applied to some `E_1` slice.
+The cut prints `cpc_*` counters on stderr, only when its gate held for some `E_1` slice.
 They are explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "Research counters".
 
-- **`cpc_mode`:** `1` when the cut applied.
+- **`cpc_mode`:** `1` when the gate held for some slice.
 - **`cpc_cuts`, `cpc_cuts_<n>`:** prefixes pruned, in all and at depth `n`. Each is also one node skipped at that depth.
+- **`cpc_cert_fail`:** slices where the start-up check failed, so the cut stayed off there. It should always be `0`.
+- **`cpc_ovf`:** slices where the overflow-checked moments found an overflow and switched the cut off. It should always be `0`.
 - **Per attempt:** each `enum_q` run counts the kills it meets. A piece that enters a killed prefix again, at or above the level where it was split, counts that kill again. So sums over pieces can exceed a whole run's count at those depths, and add up exactly below them.
 - **Below a cut:** a cut run cannot count the nodes it never visits. A run with only the probe on counts them as `cpa_shadow`.
-- **Probe on too:** with `ENUM_Q_CUBE_PAIR_PROBE_A=1` also set, the probe counts as before. Inside the gate its `cpa_kill_<n>` equals `cpc_cuts_<n>` and its `cpa_shadow` is `0`.
+- **Probe on too:** with `ENUM_Q_CUBE_PAIR_PROBE_A=1` also set, the probe counts as before. Inside the gate, on slices where the cut was on, its `cpa_kill_<n>` equals `cpc_cuts_<n>` and its `cpa_shadow` is `0`.
 
 ### What the tests show
 
-`analysis/test_cube_pair_cut_a.py` checks the cut on small `t = 13` windows, mostly those of the probe's test.
+`analysis/test_cube_pair_cut_a.py` checks the cut on small `t = 13` windows, mostly those of the probe's test, and on `t = 14` windows with `L` = 4–7.
 
-- **Answers:** the same with the cut on and off, with `ENUM_Q_A1B0_ALIVE` not set at all, empty, `0` and `1`. Every counter but `cpc_*` equals the test-only cut build's (`-DCPA_TEST_CUT=1`).
+- **Answers:** the same with the cut on and off, with `ENUM_Q_A1B0_ALIVE` not set at all, empty, `0` and `1` (`t = 14` and `t = 13`, `L = 8`: not set and `0`). Every counter but `cpc_*` equals the test-only cut build's (`-DCPA_TEST_CUT=1`).
 - **Nodes:** at each depth, the cut-off count minus the probe's `cpa_shadow_<n>`; `cpc_cuts_<n>` equals the probe's `cpa_kill_<n>`.
-- **Gate:** no change at all for `A0`, `t = 12`, `t = 14`, `L = 8`, `B1`, `B0`, S-mode, trace −1 or any other switch value. Test builds that add `t = 14` or `L = 8` do cut those windows.
-- **Resume:** a run stopped again and again and resumed from `RESUME_CURSOR` gives the uninterrupted answers, nodes and counters. The test build stops on the `SIGUSR2` path after a fixed number of candidates (`CPC_TEST_STOP_AT`), so the stops do not depend on timing.
-- **Pieces:** splitting a window by `E_2` ranges, as `q_search._split_spec` does, gives the same answers, and the same counts below depth 1.
+- **Gate:** no change at all for `A0`, `t = 12`, `t = 15`, `t = 14` with `L = 8`, `t = 13` with `L = 9`, `B1`, `B0`, S-mode, trace −1 or any other switch value. Test builds that add `t = 15` or `t = 14` with `L = 8` do cut those windows.
+- **Resume:** a run stopped again and again and resumed from `RESUME_CURSOR` gives the uninterrupted answers, nodes and counters, at `t = 13` (`L` = 6 and 8) and `t = 14` (`L = 7`). The test build stops on the `SIGUSR2` path after a fixed number of candidates (`CPC_TEST_STOP_AT`), so the stops do not depend on timing.
+- **Pieces:** splitting a window by `E_2` ranges, as `q_search._split_spec` does, gives the same answers, and the same counts below depth 1, at `t = 13` (`L` = 4, 5 and 8) and `t = 14` (`L = 6`).
 - **Repeated counts:** `WA4` has one kill, at depth 3. Each of its four pieces split at `E_4` reports `cpc_cuts_3=1`, so the sum is 4 where the whole run says 1.
 - **Stopped pieces:** pieces from `_continue_specs` (resumed and plain), one of them split again, give the whole run's answers and `cpc_cuts_<n>`. They re-enter only live prefixes on a cursor path.
 - **Default:** with the switch unset, the output equals that of the commit before the cut (`0c96ebf9`). CI checks out one commit, so it skips this part.
-- **Controls:** seven broken copies of the cut each fail a check, for example one that kills every prefix or ignores `cpc_allow`.
+- **Fail closed:** a test build (`-DCPC_TEST_HOOKS=1`) that perturbs a weight, `kappa_0`, a constant, an offset or the mass fails `cpc_cert` on every slice and gives the cut-off output; a `1e-14` change does not. A forced overflow counts `cpc_ovf` and leaves the answers unchanged.
+- **Controls:** nine broken copies of the cut each fail a check, for example one that kills every prefix, ignores `cpc_allow`, skips `cpc_cert` or ignores an overflow.
 
 ```bash
 ENUM_Q_MODE=A1B0 ENUM_Q_TRACE=2 ENUM_Q_CUBE_PAIR_A=1 \

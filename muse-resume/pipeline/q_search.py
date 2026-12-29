@@ -91,7 +91,7 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
     r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
     r'|cpa_(?:mode|(?:kill|shadow|dead_(?:a1|b0)|hits_(?:a1|b0|a0)f[01])(?:_\d+)?)'
-    r'|cpc_(?:mode|cuts(?:_\d+)?)'
+    r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 

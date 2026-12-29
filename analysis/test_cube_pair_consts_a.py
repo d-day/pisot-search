@@ -23,6 +23,16 @@ rational enclosures built from analysis/cube-pair/astra_a/check_a.py (imported, 
 - the kernel part kappa_0 T^2 - K_M(0) (N + S) within 1e-7 of (T^2/M - N - S)(1 + H_1)
   + (N + S) log M (kernel_a.md section 8), and every offset exactly.
 
+Each check runs on three builds: -O2, and the node flags of cluster/build_linux.sh,
+-O3 -fno-math-errno -march=native and -O3 -fno-math-errno -march=x86-64-v3 (heterogeneous
+nodes). The last two may contract a*b+c into one fused multiply-add, so their bits can differ.
+
+The A1B0 dumps also carry enum_q's own start-up certification (cpc_cert, which the real cut
+runs once per E_1 slice; analysis/cube-pair/ERROR_BUDGET_A.md): its verdict on these constants
+must be "pass", its independent reference weights, kappa_0 and K_M(0) must lie within 1e-13 of
+the exact enclosures above, and its one-time costs are printed. The bumped builds below must
+make it fail.
+
 The largest differences per t are printed (python3 -m unittest -v shows them). Mutation
 controls, kept here so that they keep running: a 1e-9 change to one weight or to kappa_0
 (-DCK_DUMP_A_BUMP=k), the wrong t, the wrong M and two swapped weights must each fail.
@@ -56,6 +66,10 @@ MODE_NUM = {'A1B0': 5, 'A0': 1}              # enum_q's MODE_A1B0 and MODE_A0
 # (t, mode, L): every t of the probe's scope, both trees; the first E_1 slice that passes the
 # level-1 prune is dumped
 RUNS = [(t, mode, L) for t in range(13, 18) for mode, L in (('A1B0', 5), ('A0', 6))]
+# The dump builds: -O2 and the two flag sets the nodes use (cluster/build_linux.sh, ARCH_FLAGS).
+NODE = ['-O3', '-fno-math-errno']
+BUILDS = {'dump': ['-O2'], 'dump_native': NODE + ['-march=native'], 'dump_v3': NODE + ['-march=x86-64-v3']}
+TOL_REF = Q(1, 10**13)                      # cpc_cert's reference values against the exact enclosures
 PAD = check_a.ln(Q(1000001, 1000000))
 
 
@@ -85,7 +99,7 @@ def parse(stdout):
     head = [ln for ln in stdout.splitlines() if ln.startswith('CKDUMP ')]
     assert len(head) == 1 and stdout.rstrip().endswith('END'), stdout[-500:]
     d = {k: (float.fromhex(v) if k == 'F0' else int(v)) for k, v in re.findall(r'(\w+)=(\S+)', head[0])}
-    d['kap'], d['acc'], d['off'] = {}, {}, {}
+    d['kap'], d['acc'], d['off'], d['refw'] = {}, {}, {}, {}
     for ln in stdout.splitlines():
         f = ln.split()
         if f[0] == 'KAP0':
@@ -98,6 +112,12 @@ def parse(stdout):
             d['acc'][int(f[1]), int(f[2])] = float.fromhex(f[3])
         elif f[0] == 'OFF':
             d['off'][int(f[1]), int(f[2]), int(f[3])] = float.fromhex(f[4])
+        elif f[0] == 'CERT':
+            d['cert'] = dict(re.findall(r'(\w+)=(\S+)', ln))
+        elif f[0] == 'REFW':
+            d['refw'][int(f[1])] = Q(f[2])          # decimal, read exactly
+        elif f[0] in ('REFK0', 'REFV0'):
+            d[f[0].lower()] = Q(f[1])
     return d
 
 
@@ -191,9 +211,10 @@ class ConstsA(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.exe, builds = {}, []
-        for name, flags in (('dump', []), ('bump_w', ['-DCK_DUMP_A_BUMP=3']), ('bump_k0', ['-DCK_DUMP_A_BUMP=0'])):
+        flagsets = dict(BUILDS, bump_w=['-O2', '-DCK_DUMP_A_BUMP=3'], bump_k0=['-O2', '-DCK_DUMP_A_BUMP=0'])
+        for name, flags in flagsets.items():
             cls.exe[name] = os.path.join(cls.tmp.name, 'enum_q_' + name)
-            builds.append(subprocess.Popen([CC, '-O2', '-DCK_DUMP_A=1', *flags, '-o', cls.exe[name],
+            builds.append(subprocess.Popen([CC, *flags, '-DENUM_Q_TEST_BUILD', '-DCK_DUMP_A=1', '-o', cls.exe[name],
                                             os.path.join(PIPE, 'enum_q.c'), '-lm']))
         assert all(b.wait() == 0 for b in builds), 'enum_q did not build'
         cls.cache = {}
@@ -212,28 +233,63 @@ class ConstsA(unittest.TestCase):
         return self.cache[key]
 
     def test_constants_match_exact_enclosures(self):
-        print('\n t  tree  M  weight     check_a box  tight box  kappa_0    K_M(0)     kernel     constant')
-        for t, mode, L in RUNS:
-            with self.subTest(t=t, mode=mode):
-                d = self.dump(t, mode, L)
-                self.assertEqual((d['t'], d['L'], d['trace_k'], d['M0']), (t, L, 2, 2 * t))
-                st, fails = compare(d)
-                print(f" {t} {mode:5} {d['M0']} " + ' '.join(f'{float(st[k]):.2e}' for k in
-                      ('w', 'w_box', 'w_wide', 'kap0', 'v0', 'kernel', 'const')))
-                self.assertEqual(fails, [])
-                self.assertLess(st['w_wide'], TOL_W / 10)      # the enclosure can decide 1e-11
-                self.assertEqual(st['w'] > 0 and st['const'] > 0, True)
+        for build in BUILDS:
+            print(f'\n {build} ({" ".join(BUILDS[build])})')
+            print(' t  tree  M  weight     check_a box  tight box  kappa_0    K_M(0)     kernel     constant')
+            same = True
+            for t, mode, L in RUNS:
+                with self.subTest(build=build, t=t, mode=mode):
+                    d = self.dump(t, mode, L, build)
+                    self.assertEqual((d['t'], d['L'], d['trace_k'], d['M0']), (t, L, 2, 2 * t))
+                    st, fails = compare(d)
+                    print(f" {t} {mode:5} {d['M0']} " + ' '.join(f'{float(st[k]):.2e}' for k in
+                          ('w', 'w_box', 'w_wide', 'kap0', 'v0', 'kernel', 'const')))
+                    self.assertEqual(fails, [])
+                    self.assertLess(st['w_wide'], TOL_W / 10)      # the enclosure can decide 1e-11
+                    self.assertEqual(st['w'] > 0 and st['const'] > 0, True)
+                    o2 = self.dump(t, mode, L)
+                    same = same and all(d[k] == o2[k] for k in ('kap0', 'v0', 'kap', 'acc', 'off', 'F0'))
+            print(f' bit for bit equal to -O2: {same}')
+
+    def test_start_up_certification(self):
+        """cpc_cert passes on the real constants, and its own reference values are right."""
+        print('\n build        t  cert  ref_us  slice_us  |w-ref|    |const-ref|  ref w vs exact')
+        for build in BUILDS:
+            for t, mode, L in RUNS:
+                with self.subTest(build=build, t=t, mode=mode):
+                    d = self.dump(t, mode, L, build)
+                    if mode != 'A1B0':                    # the cut is A1B0 only, so is the dump's check
+                        self.assertNotIn('cert', d)
+                        continue
+                    c, M = d['cert'], 2 * t
+                    self.assertEqual(c['pass'], c['reps'], c)
+                    self.assertEqual(sorted(d['refw']), list(range(1, t)))
+                    worst = max(dist(d['refw'][k], tight_weights(M, k)) for k in range(1, t))
+                    self.assertLessEqual(worst, TOL_REF)
+                    h1, lnM = tight_series(M, 1), check_a.ln(M)
+                    self.assertLessEqual(dist(d['refk0'], ((1 + h1[0]) / M, (1 + h1[1]) / M)), TOL_REF)
+                    self.assertLessEqual(dist(d['refv0'], (1 + h1[0] - lnM[1], 1 + h1[1] - lnM[0])), TOL_REF)
+                    self.assertLess(float(c['dw']), 1e-13)
+                    self.assertLess(float(c['dc']), 1e-10)
+                    print(f" {build:12} {t} {c['pass']}/{c['reps']} {int(c['ref_ns']) / 1e3:7.1f} "
+                          f"{int(c['slice_ns']) / 1e3:8.2f}  {float(c['dw']):.2e}  {float(c['dc']):.2e}    "
+                          f"{float(worst):.2e}")
 
     def test_control_bumped_weight_fails(self):
         for t in (13, 17):
-            st, fails = compare(self.dump(t, 'A1B0', 5, 'bump_w'))
+            d = self.dump(t, 'A1B0', 5, 'bump_w')
+            st, fails = compare(d)
             self.assertEqual({f[:2] for f in fails}, {('weight', 3)}, fails)
+            self.assertEqual(d['cert']['pass'], '0')              # enum_q's own check notices too
 
     def test_control_bumped_kappa0_fails(self):
         for t, mode, L in ((13, 'A1B0', 5), (17, 'A0', 6)):
-            st, fails = compare(self.dump(t, mode, L, 'bump_k0'))
+            d = self.dump(t, mode, L, 'bump_k0')
+            st, fails = compare(d)
             self.assertTrue(fails and {f[0] for f in fails} <= {'kernel', 'constant'}, fails)
             self.assertIn('constant', {f[0] for f in fails})
+            if mode == 'A1B0':
+                self.assertEqual(d['cert']['pass'], '0')
 
     def test_control_wrong_t_fails(self):
         d = self.dump(14, 'A1B0', 5)
