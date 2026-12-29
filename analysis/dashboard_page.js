@@ -162,8 +162,7 @@ for (const step of steps) {
     eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
       t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent), foot: el('etaFoot').innerHTML },
     switches: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(k => [k, {
-      on: !page.disabledProviders.has(k) && !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
-      card: !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
+      on: !page.disabledProviders.has(k) && !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
       pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
@@ -174,18 +173,12 @@ for (const step of steps) {
       hidden: el('recentJobs').classList.contains('hidden') },
     ddbCap: { html: el('ddbCap').innerHTML, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
       title: el('ddbCap').title, role: el('ddbCap').getAttribute('role') },
-    local: Object.fromEntries(['cardLocal', 'pillLocal', 'heatLegLocal']
+    local: Object.fromEntries(['pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
-    localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
-      [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
     status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent, orb: el('statusOrb').textContent,
       pills: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).title])),
-      // the arc length of each ring: the --cpu value renderServiceCard sets on its pill (0 to 100)
+      // the arc length of each ring: the --cpu value renderServicePill sets on its pill (0 to 100)
       pillCpu: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).style['--cpu'] ?? null])) },
-    cards: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(p => [p, Object.fromEntries(
-      ['Host', 'Work', 'WorkSub', 'Cost', 'Elapsed', 'Idle', 'Total', 'TotalHours', 'NodesRow'].map(k => [k,
-        k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
-      [['idleShown', !el(p + 'Idle').classList.contains('hidden')], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
     orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
       billedPill: { cls: el('pillBilled').className, dot: el('dotBilled').className,
         title: el('pillBilled').title, sr: el('statusBilled').textContent },

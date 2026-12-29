@@ -1,7 +1,6 @@
 """Dashboard safety: a provider that is up and running is never left hidden.
 
-The Providers switches hide a provider's card and status pill (its node pills
-sit inside the card). Hiding something that is running hides money being
+The Providers switches hide a provider's status pill. Hiding something that is running hides money being
 spent, so the page switches it back on and warns: when its feed is live, or
 when the (fresh) orchestrator file lists one of its nodes as running. Once the
 provider has stopped, its switch works again.
@@ -55,7 +54,7 @@ def _each(*steps):
 
 def _shown(page, key):
     s = page['switches'][key]
-    return s['on'], s['card'], s['pill']
+    return s['on'], s['pill']
 
 
 def test_running_provider_is_switched_back_on():
@@ -65,7 +64,7 @@ def test_running_provider_is_switched_back_on():
         {'now': NOW, 'disable': ['gcp', 'aws', 'ora', 'local']},
         # a stale feed is not "running"
         {'now': NOW, 'gcp': stale, 'disable': ['gcp']},
-        # live feeds: the status pill, the card and the switch come back
+        # live feeds: the status pill and the switch come back
         {'now': NOW, 'gcp': _feed(), 'disable': ['gcp']},
         {'now': NOW, 'aws': {'AWS-E1': _feed()}, 'disable': ['aws']},
         {'now': NOW, 'ora': {'ORA-E5': _feed(vcpus=4)}, 'disable': ['ora']},
@@ -75,16 +74,16 @@ def test_running_provider_is_switched_back_on():
     idle, stale_page, gcp, aws, ora, local = pages
 
     for k in ('gcp', 'aws', 'ora', 'local'):
-        assert _shown(idle, k) == (False, False, False), (k, idle['switches'])
+        assert _shown(idle, k) == (False, False), (k, idle['switches'])
     assert idle['warn']['html'] == '', idle['warn']
     assert STORE not in idle['stored'], 'nothing was unhidden, nothing is written down'
-    assert _shown(stale_page, 'gcp') == (False, False, False) and stale_page['warn']['html'] == ''
+    assert _shown(stale_page, 'gcp') == (False, False) and stale_page['warn']['html'] == ''
 
     for page, key, text in ((gcp, 'gcp', '1/1 up (32 vCPUs)'),
                             (aws, 'aws', '1/3 up (32 vCPUs)'),
                             (ora, 'ora', '1/3 up (4 vCPUs)'),
                             (local, 'local', '1/1 up (32 vCPUs)')):
-        assert _shown(page, key) == (True, True, True), (key, page['switches'])
+        assert _shown(page, key) == (True, True), (key, page['switches'])
         w = page['warn']
         assert 'hidden' not in w['cls'].split() and 'alarm' in w['cls'].split(), w
         name = {'ora': 'ORA-SMALL'}.get(key, key.upper())  # the Oracle small group is called ORA-SMALL
@@ -101,8 +100,8 @@ def test_only_the_running_one_comes_back():
     if pages is None:
         return
     page = pages[0]
-    assert _shown(page, 'gcp') == (True, True, True), page['switches']
-    assert _shown(page, 'aws') == (False, False, False) and _shown(page, 'ora') == (False, False, False)
+    assert _shown(page, 'gcp') == (True, True), page['switches']
+    assert _shown(page, 'aws') == (False, False) and _shown(page, 'ora') == (False, False)
     assert json.loads(page['stored'][STORE]) == ['aws', 'ora'], page['stored']
     assert 'AWS' not in page['warn']['html'] and 'ORA' not in page['warn']['html']
     assert page['status']['pills']['Gcp'].startswith('GCP: live · '), page['status']
@@ -121,10 +120,10 @@ def test_orchestrator_running_node_counts():
     if pages is None:
         return
     running, stopped, old, other = pages
-    assert _shown(running, 'ora') == (True, True, True), running['switches']
+    assert _shown(running, 'ora') == (True, True), running['switches']
     assert 'ORA-SMALL: the orchestrator lists it as running' in running['warn']['html'], running['warn']
     for page in (stopped, old, other):
-        assert _shown(page, 'ora') == (False, False, False), page['switches']
+        assert _shown(page, 'ora') == (False, False), page['switches']
         assert page['warn']['html'] == ''
     print('[ok] a running node in a fresh orchestrator file also switches its provider on')
 
@@ -142,12 +141,12 @@ def test_the_big_oracle_node_is_covered_too():
     if pages is None:
         return
     live, by_big, by_small, stopped = pages
-    assert _shown(live, 'orb') == (True, True, True) and _shown(live, 'ora') == (False, False, False), live['switches']
+    assert _shown(live, 'orb') == (True, True) and _shown(live, 'ora') == (False, False), live['switches']
     assert 'ORA-BIG was hidden while running' in live['warn']['html'], live['warn']
     assert 'ORA-BIG: 1/1 up (24 vCPUs)' in live['warn']['html'], live['warn']
-    assert _shown(by_big, 'orb') == (True, True, True) and _shown(by_big, 'ora') == (False, False, False)
-    assert _shown(by_small, 'ora') == (True, True, True) and _shown(by_small, 'orb') == (False, False, False)
-    assert _shown(stopped, 'orb') == (False, False, False) and stopped['warn']['html'] == ''
+    assert _shown(by_big, 'orb') == (True, True) and _shown(by_big, 'ora') == (False, False)
+    assert _shown(by_small, 'ora') == (True, True) and _shown(by_small, 'orb') == (False, False)
+    assert _shown(stopped, 'orb') == (False, False) and stopped['warn']['html'] == ''
     print('[ok] ORA-BIG is switched back on while it runs, and the orchestrator tells the groups apart')
 
 
@@ -161,9 +160,9 @@ def test_switch_off_while_running_snaps_back_and_works_when_stopped():
     if pages is None:
         return
     up, snapped, down = pages
-    assert _shown(up, 'gcp') == (True, True, True) and up['warn']['html'] == ''
-    assert _shown(snapped, 'gcp') == (True, True, True) and 'GCP was hidden while running' in snapped['warn']['html']
-    assert _shown(down, 'gcp') == (False, False, False), down['switches']
+    assert _shown(up, 'gcp') == (True, True) and up['warn']['html'] == ''
+    assert _shown(snapped, 'gcp') == (True, True) and 'GCP was hidden while running' in snapped['warn']['html']
+    assert _shown(down, 'gcp') == (False, False), down['switches']
     print('[ok] while it runs the switch snaps back; once it has stopped it can be hidden')
 
 

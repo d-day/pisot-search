@@ -1,5 +1,5 @@
-"""The compact provider row: [GCP][AWS][ORA][LOC] columns with short counts,
-and the orchestrator bar above them.
+"""Short counts and the orchestrator bar. Provider cards are gone;
+the PROVIDERS switches and status pills remain.
 
 Run: python3 analysis/test_dashboard_compact.py
 
@@ -43,24 +43,25 @@ def test_short_counts():
     print('[ok] short counts: 3 significant figures, rounded down (200956 -> 200k)')
 
 
-def test_four_columns():
+def test_no_provider_cards():
     with open(HTML, encoding='utf-8') as f:
         html = f.read()
-    order = [html.index(f'id="card{p}"') for p in ('Gcp', 'Aws', 'Ora', 'Local')]
-    assert order == sorted(order), 'columns out of order'
-    assert html.index('id="orchBar"') < order[0], 'orchestrator bar sits above the columns'
-    assert 'repeat(var(--svc-cols, 4), minmax(0, 1fr))' in html  # 4 by default; fewer when a provider is switched off
-    assert 'class="card svc-card local offline hidden"' not in html, 'LOC always stands'
+    assert 'svc-card' not in html and 'svcGrid' not in html, 'provider cards removed'
+    # Chart sits in the Nodes slot above the grid; opening Nodes swaps it out at the same height.
+    assert html.index('id="nodesSlot"') < html.index('id="sparkCard"') < html.index('id="heatGrid"')
+    assert 'const SPARK_H = 153;' in html and 'syncNodesSlot' in html
+    order = [html.index(f'id="sw{p}"') for p in ('Gcp', 'Aws', 'Ora', 'Orb', 'Local')]
+    assert order == sorted(order), 'provider switches out of order'
     assert '/status_orchestrator.json' in html
     # The orchestrator bar's only button is dashboard-local: expand the node
     # rows. Nothing on it commands a cloud.
     bar = re.search(r'<section id="orchBar".*?</section>', html, re.S).group(0)
     assert bar.count('<button') == 1 and 'id="orchExpand"' in bar and 'orchRefresh' not in bar, bar
     assert 'onclick' not in bar
-    print('[ok] layout: orchestrator bar, then GCP AWS ORA LOC; expand button only')
+    print('[ok] layout: no provider cards; switches stand; expand button only')
 
 
-def test_cards_and_bar():
+def test_pills_and_bar():
     gcp = _feed()
     ora = _feed(vcpus=16, cum_usd=0.25, completed_tasks=1300, surv_done=201000,
                 active_tasks=[{'label': 'A12 d0 L4', 'case': 'A', 't': 12, 'delta': 0, 'L': 4,
@@ -82,29 +83,13 @@ def test_cards_and_bar():
         return
     plain, full, late, alert = pages
 
-    c = plain['cards']['gcp']
-    # Working on is the cluster's own running tasks; the finished count is one shared ledger copy.
-    assert (c['Work'], c['WorkSub']) == ('none', 'idle'), c
-    assert (plain['cards']['aws']['Work'], plain['cards']['aws']['WorkSub']) == ('—', 'offline'), plain['cards']['aws']
-    assert 'Done' not in c and 'Completed' not in str(plain['cards']), 'no per-card finished count'
-    # LOCAL has its pill like every other cluster, reading off until it publishes.
-    assert 'PC off' in plain['cards']['local']['NodesRow'], plain['cards']['local']
-    # Session Cost with the burn rate and session hours below; Total Cost with total hours below.
-    assert (c['Cost'], c['Elapsed'], c['Total'], c['TotalHours']) == ('$0.40', '$0.50/h · 2.00h', '$1.50', '10.00h'), c
-    assert 'Surv' not in c and 'SurvSub' not in c and '☠' not in str(plain), 'no survivors/dead on a card, no skull'
-    # Missing ORA feed and idle PC: both columns stand, dimmed.
-    assert plain['cards']['ora']['offline'] and plain['cards']['local']['offline']
-    assert plain['cards']['ora']['Host'] == '0/3 up (0 vCPUs)'
+    assert '☠' not in str(plain), 'no skull'
     # The Oracle boxes start off; their status dot still carries the full status as its tooltip.
     assert not plain['switches']['ora']['pill'] and not plain['switches']['orb']['pill'], plain['switches']
     assert plain['status']['pills']['Ora'] == 'ORA-SMALL: offline · 0/3 up (0 vCPUs)', plain['status']['pills']
     assert plain['orch']['html'] == '<span class="dot"></span> watchdog not set up' and plain['orch']['cls'] == []
 
-    o = full['cards']['ora']
-    assert not o['offline'] and o['Host'] == '1/3 up (16 vCPUs)', o
-    assert (o['Work'], o['WorkSub']) == ('1 task', 'A12 d0 L4'), o
-    assert o['Total'] == '$0.25' and o['Cost'] == '$0.40' and 'E5 16c 90%' in o['NodesRow'], o
-    # A live ORA-SMALL node switches its box on; ORA-BIG has no feed here and stays off.
+    # A live ORA-SMALL node switches its pill on; ORA-BIG has no feed here and stays off.
     assert full['switches']['ora']['pill'] and not full['switches']['orb']['pill'], full['switches']
     assert full['status']['pills']['Ora'].startswith('ORA-SMALL: live · feed ') and full['status']['pills']['Ora'].endswith(' · 1/3 up (16 vCPUs)'), full['status']['pills']
     # The ring of each cluster pill is a CPU gauge: its arc is the feed's cpu_pct, and an offline feed is a bare track.
@@ -126,13 +111,11 @@ def test_cards_and_bar():
     assert 'aws-east1 (aws): stopped · parked: stopped by stop.sh' in b['title'], b['title']
     assert late['orch']['cls'] == ['stale'] and 'silent ' in late['orch']['html'], late['orch']
     assert alert['orch']['cls'] == ['alert'] and '1 alert' in alert['orch']['html']
-    print('[ok] cards: short counts with exact titles; ORA column and work; orchestrator bar '
-          'live / stale / alert / not set up')
+    print('[ok] pills and orchestrator bar live / stale / alert / not set up')
 
 
 def test_idle_and_off():
-    """The idle warning shows only for a cluster that is up and doing nothing; the sparkline
-    legend says off for a cluster that is not up."""
+    """The sparkline legend says idle/off/unmanaged for a cluster by its CPU and work."""
     stale = _feed(updated_ms=NOW - 600_000, updated_ts=(NOW - 600_000) // 1000)
     task = {'label': 'A12 d0 L4', 'case': 'A', 't': 12, 'delta': 0, 'L': 4, 'pct': 40,
             'done': 4, 'total': 10, 'nodes': 1000}
@@ -145,30 +128,18 @@ def test_idle_and_off():
     if pages is None:
         return
     idle, busy_tasks, busy_nodes, off, busy_cpu = pages
-    g = idle['cards']['gcp']
-    # Idle: the warning is its own line above the metrics; the cost line keeps the rate and session minutes.
-    assert g['idleShown'] and g['Idle'] == '⚠ idle, costing $0.50/h', g
-    assert g['Elapsed'] == '$0.50/h · 12.5m', g
-    # Up and running tasks (even at 0 throughput for a moment), or searching: not idle.
-    assert not busy_tasks['cards']['gcp']['idleShown'], busy_tasks['cards']['gcp']
-    assert not busy_nodes['cards']['gcp']['idleShown'], busy_nodes['cards']['gcp']
-    # No task and no node of the harness, but the CPU is at 71.5%: not idle; the card says something outside is using it.
-    assert busy_cpu['cards']['gcp']['Idle'].startswith('⚙ unmanaged activity · ~'), busy_cpu['cards']['gcp']
-    assert 'idle' not in busy_cpu['cards']['gcp']['Idle'], busy_cpu['cards']['gcp']
     # The sparkline legend lists every node of each provider switched on, by machine name; CPU is the default.
     # One tag per provider, then its nodes without the provider prefix; a node that is not live shows only its name (dimmed).
     assert idle['leg'] == ['cent1 idle', 'east1', 'east2', 'west2', 'pc'], idle['leg']
     assert idle['legTags'] == ['GCP', 'AWS', 'LOCAL'], idle['legTags']
     assert busy_cpu['leg'][0] == 'cent1 72% · unmanaged', busy_cpu['leg']
     assert busy_nodes['leg'][0] == 'cent1 90%', busy_nodes['leg']
-    assert not off['cards']['gcp']['idleShown'] and off['cards']['gcp']['Elapsed'] == '2.00h', 'a stale feed is not burning now'
-    assert not idle['cards']['aws']['idleShown'], 'no feed, no warning'
     assert off['leg'][0] == 'cent1' and off['leg'][1] == 'east1', off['leg']
-    print('[ok] idle warning only when up with no work; session time in minutes; legend says off for a cluster that is down')
+    print('[ok] legend says idle/unmanaged/off by cluster state')
 
 
 def test_oracle_burst_nodes_have_pills():
-    """The burst script publishes status_oci_<family>_ad<N>.json; the ORA column lists one of each (the E3 node is in availability domain 2, where Oracle had capacity)."""
+    """The burst script publishes status_oci_<family>_ad<N>.json; the page polls one of each (the E3 node is in availability domain 2, where Oracle had capacity)."""
     with open(HTML, encoding='utf-8') as f:
         html = f.read()
     for tag, feed in (('ORA-E5', 'status_oci_e5_ad1.json'), ('ORA-E3', 'status_oci_e3_ad2.json'),
@@ -177,7 +148,7 @@ def test_oracle_burst_nodes_have_pills():
     assert "tag: 'ORA-1'" not in html and "tag: 'ORA-A1'" not in html, 'no node that does not exist'
     assert html.count("{ tag: 'ORA-") == 4, 'exactly the three burst nodes and the big node'
     assert "{ tag: 'ORA-BIG', url: " in html and '/status_oci_big_1.json' in html
-    print('[ok] the ORA column has a pill for the E5, E3 and Standard3 burst nodes')
+    print('[ok] the page polls the E5, E3 and Standard3 burst nodes')
 
 
 def test_github_button():
@@ -192,8 +163,8 @@ def test_github_button():
 if __name__ == '__main__':
     test_short_counts()
     test_github_button()
-    test_four_columns()
-    test_cards_and_bar()
+    test_no_provider_cards()
+    test_pills_and_bar()
     test_idle_and_off()
     test_oracle_burst_nodes_have_pills()
     print('all compact dashboard checks passed')
