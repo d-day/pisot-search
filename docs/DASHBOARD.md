@@ -169,8 +169,9 @@ It shows CPU use by default; the `Throughput` button switches it to nodes search
 * **Drawing:** at the real pixel width and height of the chart box, redrawn when either changes, so nothing is scaled.\
   The chart runs edge to edge of its card and has no title; the `CPU %` / `Throughput` buttons float at its top left.\
   Axes read `0`, half and full; the left edge says how long ago the oldest sample is.
-* **Quiet:** when no node has CPU activity (every sample under the 2% idle line), the `CPU %` chart is hidden and the card shrinks to its buttons and legend.\
-  It comes back as soon as one node is busy. `Throughput` is always drawn.
+* **Quiet:** when nothing is running anywhere, the whole card (buttons, chart and legend) is hidden.\
+  A node counts as running when it is live and either has harness work or CPU at or above the 2% idle line.\
+  The card comes back, with its line, as soon as one node runs. It follows the live state, not the last 60 samples, so it goes the moment the cluster stops.
 * **Idle lines:** a node that never leaves the idle floor is drawn thin and faint, and is named in the legend only.
 * **Busy lines:** two pixels wide, with a dot at the newest sample.\
   Up to five are named at their right end; more are left to the legend and hover.

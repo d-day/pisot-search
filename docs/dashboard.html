@@ -291,9 +291,7 @@
   #sparkCard .sec-title { position: absolute; top: 8px; left: 38px; z-index: 6; margin: 0; pointer-events: none; }
   #sparkCard .sec-title > * { pointer-events: auto; }
   #sparkCard .spark-mode { padding: 2px; border-radius: 999px; background: rgba(18,26,47,.8); }
-  #sparkCard.spark-quiet { height: auto; }
-  #sparkCard.spark-quiet .spark-wrap { display: none; }
-  #sparkCard.spark-quiet .sec-title { position: static; margin: 0 0 8px; }
+  #sparkCard.spark-quiet { display: none; }
   .spark-wrap { position: relative; flex: 1 1 153px; min-height: 0; margin: 0 -14px; }
   #spark { height: 100%; min-height: 0; touch-action: pan-y; cursor: crosshair; font-size: 10px; font-variant-numeric: tabular-nums; }
   .spark-tip { position: absolute; top: 4px; left: 0; z-index: 5; pointer-events: none; min-width: 150px; max-width: 250px;
@@ -1606,6 +1604,9 @@ const sparkShortName = (svc, name) => {
   const p = SVC_NODE_PREFIX[svc] || '';
   return p && name.startsWith(p) && name.length > p.length ? name.slice(p.length) : name;
 };
+// A node is running when it is live and either has harness work or CPU at or above the idle line.
+const sparkNodeRunning = d => !!d && isLive(d) &&
+  ((d.active_nodes || 0) > 0 || (d.active_tasks || []).length > 0 || (Number.isFinite(d.cpu_pct) && d.cpu_pct >= IDLE_BELOW_CPU_PCT));
 function sparkLegendText(n, pts) {
   const d = n.d, live = isLive(d);
   if (!live) return n.short;
@@ -1670,19 +1671,19 @@ function drawSpark(nodes) {
     xs.map(legItem).join('') + `</span>`
   ).join('') || '<span class="leg-item">every provider is switched off</span>';
   patchHtml(leg, legHtml);
-  if (sparkHeld) return;
-  hideSparkTip();
-  const drawn = series.filter(x => x.pts.length >= 2);
-  const floor = cpu ? IDLE_BELOW_CPU_PCT : 1e-6;
-  // No CPU activity anywhere: the CPU chart is hidden (buttons and legend stay) until some node works.
-  const quiet = cpu && !series.some(x => x.pts.some(p => p.v >= floor));
+  // Nothing is running anywhere (cluster off or idle): the whole widget goes away, and comes back when a node works.
+  const quiet = !nodes.some(n => sparkNodeRunning(n.d));
   const card = $('sparkCard');
   if (card && card.classList.contains('spark-quiet') !== quiet) {
     card.classList.toggle('spark-quiet', quiet);
     if (typeof syncNodesSlot === 'function') syncNodesSlot();
     if (!quiet) sparkWidth = sparkHeight = 0;   // the chart box is back: measure it afresh
   }
-  if (quiet) { sparkShown = null; patchHtml(svg, ''); return; }
+  if (quiet) { sparkHeld = false; sparkShown = null; hideSparkTip(); patchHtml(svg, ''); return; }
+  if (sparkHeld) return;
+  hideSparkTip();
+  const drawn = series.filter(x => x.pts.length >= 2);
+  const floor = cpu ? IDLE_BELOW_CPU_PCT : 1e-6;
   if (!sparkWidth || !sparkHeight) ({ w: sparkWidth, h: sparkHeight } = sparkBox(svg));
   const W = sparkWidth, H = sparkHeight;
   const vb = `0 0 ${W} ${H}`;
@@ -3631,7 +3632,7 @@ function syncNodesSlot() {
   }
   const quiet = chart.classList.contains('spark-quiet');
   if (nodesSlotH > 0 && (open || !quiet)) slot.style.height = nodesSlotH + 'px';
-  else if (quiet && !open) slot.style.height = '';   // a chart with nothing to draw is only as tall as its buttons and legend
+  else if (quiet && !open) slot.style.height = '';   // the chart card is gone, so the slot holds no empty space
 }
 function renderOrch(o, nodeFeeds, orchNodeFeed) {
   const bar = $('orchBar'), st = $('orchState');
