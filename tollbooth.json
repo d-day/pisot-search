@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T19:36:15Z",
+ "generated_at": "2026-12-29T19:36:37Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,44 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/table-refresh-paced-5s",
-   "conclusion": "success",
-   "created": "2026-12-29T17:47:42Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52578530101,
-   "jobs": 18,
-   "longest_job": 88.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 760,
-   "slowest_checkout": 10.0,
-   "start_spread": 984.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     73.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     68.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 135.5,
-    "changes": 3.0,
-    "checks": 9.0,
-    "cluster": 15.5,
-    "enum": 3.0,
-    "fleet": 11.0,
-    "gap": 807.0,
-    "turnstile": 3.0
-   },
-   "wall": 96.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "chore/remove-table2-split",
    "conclusion": "success",
@@ -1269,6 +1231,30 @@
     "wait": 6.0
    },
    "wall": 133.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "docs/fix-stale-table-flag-mentions",
+   "conclusion": "success",
+   "created": "2026-12-29T19:35:27Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52597882962,
+   "jobs": 9,
+   "longest_job": 14.0,
+   "longest_job_name": "checks",
+   "pr": 772,
+   "slowest_checkout": 5.0,
+   "start_spread": 36.0,
+   "suites": [],
+   "tiers": {
+    "changes": 7.0,
+    "checks": 14.0,
+    "gap": 15.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 47.0,
    "warn_sec": 150.0
   }
  ],
