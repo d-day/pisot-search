@@ -1077,25 +1077,6 @@ class StateMachineRegressions(unittest.TestCase):
         v = q.scan(CELL, force=True)
         self.assertTrue(v['leases'][pid]['sealed'])
 
-    def test_split_client_parallel_query_preserves_urgent_bypass(self):
-        import piece_table_split as pts
-        t0, t1 = FakeTable(), FakeTable()
-        _, clock = make_queue(t0)
-        b0 = BudgetedClient(t0, 1.0, 1.0, mono=clock, sleep=clock.sleep)
-        b1 = BudgetedClient(t1, 1.0, 1.0, mono=clock, sleep=clock.sleep)
-        # Put both budgets deeply in read debt.
-        b0._tokens['r'] = -100.0
-        b1._tokens['r'] = -100.0
-        sc = pts.SplitClient([b0, b1], ['t0', 't1'], parallel_query=True)
-        mb = pts.MultiBudget([b0, b1])
-        try:
-            with mb.urgent():
-                sc.query(KeyConditionExpression='pk = :p',
-                         ExpressionAttributeValues={':p': {'S': 'pieces/x'}})
-            self.assertEqual(mb.waited_s, 0.0)
-        finally:
-            sc.close()
-
 
 if __name__ == '__main__':
     unittest.main()

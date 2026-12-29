@@ -43,18 +43,13 @@ The last child, the rest of the outermost level, is one piece that carries most 
 With `PISOT_TEST_PIECE_QUEUE_FANOUT=n` (off by default) the node halves that child at once, then its halves, at most `n` times in all, so other cores can start on them.
 The halvings are ordinary `split` records, the same kind a timed-out piece commits.
 
-## Two tables (`PISOT_TEST_PIECE_QUEUE_TABLE2=1`, off by default)
+## One table per run
 
 The free table gives 25 read and 25 write units a second, and one queue paces itself to 20 of each.
 
-A second free table in `us-east-2` (`pisot-pieces-2`) gives another 25, so the queue can use twice as many.
-Each record goes to one of the two tables by a fixed hash of its key, so a lease or an out record is always found in the table that holds it.
-
-- **Queries:** a query asks both tables and merges the answer; if either fails, the whole query fails.
-- **Budgets:** each table has its own unit budget, so a busy table cannot spend the other's.
-- **Counters:** `units_written_t1` and `units_written_t2` show how evenly the load split; the plain `units_*` counters stay the sums.
-- **Fresh run id only:** never switch it on or off for a run id that already has records; they sit in the table that wrote them.
-- **Not measured yet:** the gain depends on how evenly the hash splits the writes, and on what limits a run besides the table.
+A run keeps all its records in one table, chosen when it starts (`PISOT_PIECES_TABLE`, `PISOT_PIECES_REGION`).
+The earlier mode that split one run across two tables by a hash of the key (`PISOT_TEST_PIECE_QUEUE_TABLE2`) was removed: it measured slower than one table at `cap=100` (`n7-05` to `n7-09`, see [FLOWLINE_ANALYSIS.md](FLOWLINE_ANALYSIS.md)).
+The second table, `pisot-pieces-2` in `us-east-2`, still exists and is not used by any code.
 
 ## What the dashboard shows
 
@@ -111,7 +106,6 @@ The worker prints `piece queue summary: {...}` at the end, and the shadow ledger
 - `table_units`: the `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` setting, present only when it is not `25`.
 - `table_refresh_paced_sec`, `table_fast_checks`: the `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC` setting and how many table re-reads it made on the short interval; present only when it is above `0`.
 - `io_workers`, `commits_pipelined`: concurrent I/O worker threads and pipelined piece commits; present only when `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` is above `1`.
-- `table2`, `units_read_t1`, `units_written_t1`, `units_read_t2`, `units_written_t2`, `paced_sec_t1`, `paced_sec_t2`: units and pacing waits of each table; present only with `PISOT_TEST_PIECE_QUEUE_TABLE2` on. `units_read` and `units_written` stay the sums.
 
 The shadow ledger also carries notes with the same detail per piece and cell:
 
@@ -179,7 +173,6 @@ Three things to know when reading them:
   The range is `0` (off) to `30`; running nodes need an update before they know the setting.
 - **Telemetry on the 10 s heartbeat & `pieces.json`:** nodes publish `ddb: {actual, max: 200, wanted_s, paced_s, sdk_retried}`, which `watch_status.py` forwards on the 1 s pulse feed.
 - **Dashboard pill (`#ddbCap`):** sits left of `#fableFuel` in `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s >= 2`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
-- **No dual queue:** `TABLE2=1` is retired; every run uses one symmetric capacity number (`25`, `100`, `200`).
 - **Key PRs merged:** `#585`, `#590`, `#595`, `#596`, `#603`, `#604`, `#608`, `#610`, `#612`, `#613`, `#617`, `#618`, `#619`, `#626`, `#627`.
 
 ## Proof-path status

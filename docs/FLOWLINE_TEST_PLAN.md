@@ -35,7 +35,7 @@ Each stage tests one clear question so weak settings are dropped early.
 
 - **Proof safety:** All runs are test jobs (`--kind benchmark`), never proof jobs, and every answer must match the committed ledger (`report.md`).
 - **One commit per stage:** Pin every run within a stage to one `main` commit (now past `#571`) so code drift cannot confound repeats like `n7-13` vs `n7-14`.
-- **No repeats of settled arms:** Leave `--sub-timeout` at `120` and leave `TABLE2=0` for single-node `cap=100` runs.
+- **No repeats of settled arms:** Leave `--sub-timeout` at `120`. (The two-table setting `TABLE2` was removed after it measured slower.)
 
 ## Stage 1: plain proof worker (`FLOWLINE_ENABLED=1`, `CHECK_CHUNK_LINES`)
 
