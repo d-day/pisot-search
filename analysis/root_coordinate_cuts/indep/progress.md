@@ -71,4 +71,18 @@ Both programs accepted the control and rejected all five edits.
 - In `d27f0332` the last root could take the entire sum of 22.
 - In `ddf840e1` the other free roots contribute their lower bounds first. Fixed roots were already removed.
 - The [review](../../../docs/reviews/B_root_coordinates_astra.md#why-six-bounds-were-too-high) records the six calculations. All nine unit tests passed.
-- A fresh sample replay with six separate Rust comparisons in `exact` mode is pending approval.
+- I proposed a fresh replay with six separate Rust comparisons in `exact` mode.
+
+## Corrected replay and follow-up
+
+The parent reported `astra-indep-2` at `c7420e0` on `oci-e3-ad2` with 10 cores and 98 seconds of program time.\
+I changed my checker after seeing the first disagreement, so this is a corrected replay.
+
+- 148 files, 10,272 certificates checked, 0 failed.
+- 32 claims, 0 uncovered, `complete: true`.
+- `b0_exact` was true separately for `c00-32`, `c00-348`, `c00-365`, `c00-366`, `c00-534` and `c01-25`.
+- Both checkers accepted the control and rejected `negative`, `positive`, `coordinate`, `class` and `drop`.
+
+A separate synthetic witness exposed another loose case after the replay.\
+The last companion root could already have a cut, which prevented the sum bound from being used.\
+The revised code compares the two complete affine upper bounds and retains the smaller one.

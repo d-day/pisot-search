@@ -143,13 +143,49 @@ It computes the gradients by differentiating products, and bounds the logarithm 
 Every corrected result lies inside the separate interval, each narrower than 5 × 10⁻²³.\
 The signs are strict by more than 11, so the zero rule and rounding cannot explain the discrepancy.
 
+## Corrected replay
+
+I changed the checker after seeing the six disagreements.\
+The parent reported the following results from `result.json` for `astra-indep-2` at `c7420e0` on `oci-e3-ad2`.\
+The program ran for 98 seconds on 10 cores.
+
+- All 148 files were read.
+- All 10,272 certificates passed, with 0 failures.
+- All 32 claims were covered, with 0 uncovered and `complete: true`.
+- In `exact` mode, `certcheck-fast` individually accepted `c00-32`, `c00-348`, `c00-365`, `c00-366`, `c00-534` and `c01-25`.
+- Both programs accepted the control.
+- Both rejected `negative`, `positive`, `coordinate`, `class` and `drop`.
+
+This establishes agreement on the sample after correction.\
+The checker learned from the first run, so this sample cannot serve as an independent first attempt again.\
+It leaves the rest of the corpus and the validity of the general method open.
+
+## Another loose bound
+
+After the replay I tested the last root when it already has an upper cut.\
+The replay version then ignored the sum bound.\
+The Rust [format notes](../../rust/certcheck/README.md) describe this issue at `fb_t14_B0_L5_m0_c01_23.jsonl:6556`, which I have not retrieved.
+
+I constructed a separate [test](../../analysis/root_coordinate_cuts/indep/test_indep.py) in `B1` with t=4, L=2 and first coefficient 3. The five companion roots sum to 6 and the first four exceed 0, 1, 1 and 1. So the fifth is below 3 even though its explicit cut is 4.
+
+With the multipliers in `test_last_root_with_cut`, the tangent reduces to
+
+$$
+-1/2-v_1+(v_5-y_4)/2.
+$$
+
+The lower bound on the fourth free root is 2. Using 4 gives an upper bound of 1/2, whereas 3 gives zero, enough because the weighted slacks are strict. The implementation now takes the lesser of both bounds and preserves the original cut as a candidate.
+
+This change came after `astra-indep-2`.\
+The synthetic test passes locally.\
+The effect on real claims is undecided.
+
 ## What remains open
 
-The six local checks establish the individual witnesses.\
-The new version still needs a complete sample replay to confirm coverage and compare each disputed record directly in `exact` mode.
+The next checks test different parts of the argument.
 
-- The watch item has not run.
-- The full list of 5,554 empty pairs has not been checked.
-- The full claims have not been replayed.
+- The four watch witnesses for `t = 14`, `A0`, `L = 7`, `A₁ = 46`.
+- The full list of 5,554 empty pairs at `t = 15`.
+- Unseen root and level-two claims from the six sweep sources.
 
 No search exclusion is approved by this review.
