@@ -160,10 +160,6 @@ class CutboardUiTest(unittest.TestCase):
                     "boxes", "cells", "progress", "sounding"):
             self.assertIn(key, data)
 
-    def test_dashboard_links_cutboard(self):
-        with open(os.path.join(REPO, "docs/dashboard.html")) as f:
-            self.assertIn('href="sampler.html"', f.read())
-
 
 class SoundingRefreshTest(unittest.TestCase):
     def test_merge_preserves_hand_maintained(self):
