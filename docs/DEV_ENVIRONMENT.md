@@ -181,9 +181,9 @@ SSH then went to the first node.
 
 **Do this:** load each cluster file in its own subshell, `( load_cluster a; ... )`.
 
-**Symptom:** the relay's `/stats` shows `ddb_auto.errors` rising and `last_error` says `updater failed (502)`; the table never rises (2026-12-29).\
-**Cause:** the `pisot-ddb-escalate` Lambda was deployed as the bare `ddb_escalate.py`, with no `handler` function, and it reads `PISOT_DDB_ESCALATE_TOKEN` while the Lambda's own setting is `DDB_UPDATE_TOKEN`. Who redeployed it is unknown.\
-**Do this:** deploy it with `cluster/orchestrator/deploy_ddb_escalate.sh` (`--dry-run` first; it refuses a zip with no handler and changes only the code). Before a relay-raise run, check `ddb_auto.errors` stays `0` in the first minute.
+**Symptom:** relay `ddb_auto.errors` rises with `updater failed (502)`; the table never rises.\
+**Cause:** the `pisot-ddb-escalate` Lambda had no `handler` (2026-12-29).\
+**Do this:** deploy with `deploy_ddb_escalate.sh`, then check `errors` stays `0` in the first minute.
 
 ## Node lifecycle traps (from the operations history)
 
@@ -302,10 +302,10 @@ Each of these cost a test run or a wrong comparison on 2026-12-27.
   Symptom: the run reports fewer cells than you listed (4 of 6 on 2026-12-27).\
   Cause: `--caps-mode certified` skips cells the proof has excluded, here `A12.0.9` and `B12.1.9`.\
   Do this: compare `cells` in `run.json` with your list before reading a wall time.
-- **`job.py results` can miss a node that is still uploading** (2026-12-29, `late-join-8a3`).\
-  Symptom: `results copied to a, b, c` although four nodes ran the job; the fourth folder is not in `~/pisot-test-runs/<job>/`.\
-  Cause: each node uploads its run folder a few seconds after the job is marked done, so a copy made at once can be early.\
-  Do this: read the warning line `<node> ran this job but nothing from it is here yet`, wait about `30 s` and run `results` again. A script that copies on its own should wait for each started node's `worker_excerpt.log` in S3 first.
+- **`results` can miss a node still uploading** (2026-12-29).\
+  Symptom: `results copied to a, b, c` for a four-node job.\
+  Cause: nodes upload a few seconds after the job is done.\
+  Do this: run `results` again after `30 s`; scripts should first wait for each node's `worker_excerpt.log` in S3.
 - **`PARKED` in `job.py status` means the node is stopped.**\
   Symptom: a script that waits for `STOPPED*` never finishes (the node shows `PARKED (stopped by stop.sh)`).\
   Cause: `stop.sh` leaves that label instead of `STOPPED_WAKEABLE`.\
