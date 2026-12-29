@@ -664,12 +664,17 @@ python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certs
 
 ## Pinned code
 
-A pinned job runs on one fixed commit of the code, even when the node's own code is updated while the job is stopped, waiting or running on another node.\
-Without a pin, a job runs on whatever code its node has when it starts, so a job that stops and starts again can resume on newer code.\
-It is off unless a job carries `pin`.\
-`job.py start` cannot set it yet; the field is read by nodes first so they can be updated before it is used.
+A pinned job runs on one fixed commit of the code.\
+An update of the node's own code cannot reach it, even if it stops and starts again.\
+Without a pin, a job runs on whatever code its node has when it starts.
 
+* **Off by default:** a job is pinned only if it carries `pin`. `job.py start --pin COMMIT` sets it; leaving `--pin` out, or `--pin none`, keeps today's behaviour.
 * **The field:** `pin` is a full 40-digit commit id, never a branch or a short id.
+  * **The flag:** `--pin` takes a commit, a short id or a branch, and the job stores the full id. A branch name means the copy on `origin`, not a local branch of the same name.
+  * **Refused at launch:** a commit this clone does not know, one that no known `origin` branch contains (a node could not fetch it), one with no `cluster/node/job_code.sh` (see "Oldest code" below), and `HEAD`. This reads the last fetch or push; it does not prove the branch is still on the server.
+  * **Other commits in the job:** with `--pin`, `--searcher`, `--verifier` and `--code` are stored as full ids too, with the same checks, because a branch name moves between two starts.
+  * **Fixed:** a job keeps its pin. Starting it again with the same commit (spelled any way) is fine. A different commit, `--pin none` on a pinned job, or a pin on a job made without one needs a new job id.
+  * **`--same-code`** compares the nodes' own commits, which a pinned job does not use. Leave it out.
   * **Test jobs only:** a proof job with a `pin` is refused, because an old commit could bring back old caps or a withdrawn cut. Allowing it needs approval (`PROOF-PATH` in `AGENTS.md`).
   * **Not a watch:** a watch runs no code of its own, so it is refused a `pin` too.
 * **What a node does:** `cluster/node/job_code.sh` makes a git worktree (a second checkout of the same repository) of the commit in `$DATA/code/<commit>`.
