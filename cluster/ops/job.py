@@ -71,7 +71,8 @@ def tell(action, job_id, detail='', by=None):
     if os.environ.get('OPS_NOTIFY', '1') == '0':
         return
     try:
-        env = dict(os.environ, PISOT_NODE_NAME='jobs')
+        # A laptop sender: local detached delete, never orchestrator registration.
+        env = dict(os.environ, PISOT_NODE_NAME='jobs', PISOT_BARK_SENDER='laptop')
         env['PISOT_NTFY_TOPIC'] = pisot_ntfy.topic(env) or pisot_ntfy.topic_from_files(wake.W.clusters_dir())
         env['PISOT_BARK_KEY'] = pisot_ntfy.bark_key(env) or pisot_ntfy.bark_key_from_files(wake.W.clusters_dir())
         pisot_ntfy.send_notice(pisot_ntfy.job_action(action, job_id, detail, by or 'job.py'), env=env)

@@ -6,8 +6,11 @@ Supports:
     `--gist-id`) for the self-refreshing dashboard (`docs/dashboard.html`),
     every 1s by default, scheduled from tick start; uploads run on a
     background thread (latest payload wins).
-  - Event-only or periodic push alerts via `ntfy.sh` (`--ntfy-topic`,
-    `--ntfy-alerts-only`) or Telegram; periodic snapshots at `--notify-sec`.
+  - Event-only push alerts via `ntfy.sh`/Bark (`--ntfy-topic`) or Telegram:
+    a newly found valid Pisot, and nothing else. Periodic status snapshots
+    are off entirely (docs/NOTIFICATIONS.md); `--notify-sec` and
+    `--ntfy-alerts-only` are accepted and ignored so an old launcher or a
+    stale sidecar command line cannot bring them back.
 
 Usage:
   python3 watch_status.py --once
@@ -1401,20 +1404,6 @@ def send_telegram(token, chat_id, text):
         return json.loads(resp.read().decode('utf-8'))
 
 
-def send_ntfy(topic, text, title=None, priority='default', tags=''):
-    url = f'https://ntfy.sh/{urllib.parse.quote(topic)}'
-    import pisot_ntfy  # the node is the title; emoji and headline lead the body
-    data = pisot_ntfy.layout(title or f"status {time.strftime('%H:%M')}", text, tags)
-    req = urllib.request.Request(
-        url,
-        data=data.encode('utf-8'),
-        headers={'Title': pisot_ntfy.node_name(), 'Priority': priority},
-        method='POST',
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return resp.status
-
-
 def upload_gcs(local_path, gcs_uri, content_type='application/json', timeout=15,
                content_encoding=None):
     gcloud = shutil.which('gcloud') or os.path.expanduser('~/google-cloud-sdk/bin/gcloud')
@@ -2130,6 +2119,14 @@ def read_disk(path):
             'free_gb': round(u.free / gb, 1)}
 
 
+def should_send_notice(new_valid, new_test_valid):
+    """The only phone notices watch_status sends: a newly found valid Pisot,
+    in the proof or in a test run. There is no periodic status snapshot, on
+    any channel, whatever flags the launcher passed (docs/NOTIFICATIONS.md).
+    The snapshot text still prints to the console, which is not a notice."""
+    return bool(new_valid or new_test_valid)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--once', action='store_true')
@@ -2160,14 +2157,14 @@ def main():
                     help='seconds between sparkline history points (60 kept)')
     ap.add_argument('--notify-sec', type=float,
                     default=float(os.environ.get('PISOT_NOTIFY_SEC', '300')),
-                    help='seconds between periodic telegram/ntfy snapshots '
-                         '(valid-Pisot alerts are sent at once)')
+                    help='ignored: periodic status snapshots are off entirely; '
+                         'only valid-Pisot alerts are sent')
     ap.add_argument('--telegram', action='store_true')
     ap.add_argument('--telegram-token-file', type=str, default='')
     ap.add_argument('--telegram-chat-id', type=str, default='')
     ap.add_argument('--ntfy-topic', type=str, default='')
     ap.add_argument('--ntfy-alerts-only', action='store_true',
-                    help='only send ntfy push when a valid Pisot polynomial is found')
+                    help='accepted and ignored: notices are always alerts-only now')
     ap.add_argument('--delay-first', action='store_true')
     ap.add_argument('--status-json', type=str, default=os.path.join(BASE, 'status_live.json'),
                     help='local path to write live dashboard JSON')
@@ -2333,7 +2330,6 @@ def main():
     unmanaged_seen = {'state': None}
     history = []
     history_gate = RateLimit(args.history_sec)
-    notify_gate = RateLimit(args.notify_sec)
     print_gate = RateLimit(args.history_sec)
     last_tick = {'at': None}
     err_gate = RateLimit(60)
@@ -2544,14 +2540,9 @@ def main():
         alert_prio = 'default'
         alert_tags = ''
         alert_body = None
-        if args.ntfy_alerts_only:
-            # Strict alerts-only policy: ONLY ping ntfy on a newly discovered valid Pisot
-            should_notify = new_valid or new_test_valid
-        else:
-            # Periodic snapshots at --notify-sec, not every 1s tick; a new
-            # valid Pisot is sent at once.
-            should_notify = (new_valid or new_test_valid
-                             or notify_gate.ready(force=first))
+        # Alerts only, always: no periodic status snapshot on any channel,
+        # with or without --ntfy-alerts-only / --notify-sec.
+        should_notify = should_send_notice(new_valid, new_test_valid)
         if new_valid:
             import pisot_ntfy   # wording and layout of the alert live there
             n = pisot_ntfy.pisot_found(cur_valid)
@@ -2564,13 +2555,13 @@ def main():
             prev_valid = cur_valid
             prev_test_valid = cur_test_valid
             return
-        msg = msg or format_snapshot(st)
         any_channel = False
         delivered = False
         if args.telegram and tg_token and tg_chat:
             any_channel = True
             try:
-                send_telegram(tg_token, tg_chat, msg)
+                # The alert itself, never a status snapshot.
+                send_telegram(tg_token, tg_chat, f'{alert_title}\n{alert_body}')
                 delivered = True
             except Exception as e:
                 print(f'  [warn] telegram send failed: {e}', flush=True)
@@ -2580,8 +2571,7 @@ def main():
                 import pisot_ntfy
                 # One sender for both channels: ntfy topic from the flag, Bark
                 # key from the environment. Either alone works.
-                ok = pisot_ntfy.send(alert_title or f"status {time.strftime('%H:%M')}",
-                                     alert_body or msg, alert_prio, alert_tags,
+                ok = pisot_ntfy.send(alert_title, alert_body, alert_prio, alert_tags,
                                      to=args.ntfy_topic)
                 delivered = bool(ok) or delivered
             except Exception as e:
