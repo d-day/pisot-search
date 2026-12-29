@@ -134,14 +134,14 @@ COLORS = {'already on': '#2a9d8f', 'powered off': '#e9a23b', 'behind another job
 def svg(rows, table):
     """Cumulative share of jobs started within a wait, one line per class, log time axis."""
     import math
-    w, h, left, right, top, bottom = 760, 420, 64, 24, 40, 56
+    w, h, left, right, top, bottom = 760, 450, 64, 24, 96, 56
     lo, hi = math.log10(5), math.log10(4 * 3600)
     X = lambda s: left + (math.log10(max(s, 5)) - lo) / (hi - lo) * (w - left - right)
     Y = lambda share: top + (1 - share) * (h - top - bottom)
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" font-family="system-ui,sans-serif" font-size="12">',
          '<title>How long jobs waited before a node started them</title>',
          f'<rect width="{w}" height="{h}" fill="#ffffff"/>',
-         f'<text x="{left}" y="22" font-size="14" font-weight="600" fill="#222">Share of jobs a node had started, by seconds since `job.py start`</text>']
+         f'<text x="{left}" y="22" font-size="14" font-weight="600" fill="#222">Share of jobs a node had started, by time since job.py start</text>']
     for share in (0, .25, .5, .75, 1):
         o.append(f'<line x1="{left}" x2="{w - right}" y1="{Y(share):.1f}" y2="{Y(share):.1f}" stroke="#ddd"/>')
         o.append(f'<text x="{left - 8}" y="{Y(share) + 4:.1f}" text-anchor="end" fill="#555">{int(share * 100)}%</text>')
@@ -157,7 +157,7 @@ def svg(rows, table):
         d = ' '.join(f'{px:.1f},{py:.1f}' for px, py in pts)
         o.append(f'<polyline points="{d}" fill="none" stroke="{COLORS[cls]}" stroke-width="2.5"/>')
         t = table[cls]
-        ly = top + 14 + k * 18
+        ly = 46 + k * 18
         o.append(f'<line x1="{left + 12}" x2="{left + 36}" y1="{ly - 4}" y2="{ly - 4}" stroke="{COLORS[cls]}" stroke-width="2.5"/>')
         o.append(f'<text x="{left + 42}" y="{ly}" fill="#222">{cls}: {t["n"]} jobs, median {fmt(t["p50"])}, 90% by {fmt(t["p90"])}</text>')
     o.append('</svg>')
