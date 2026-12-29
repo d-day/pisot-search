@@ -1939,5 +1939,57 @@ class SmallNodeAndDynamicCommitGate(unittest.TestCase):
         self.assertGreaterEqual(_max_parallel_commits(100), 2)
 
 
+class QueueWithPath:
+    """The parts of cluster/s3_queue.S3WorkQueue that build_queue reads: bucket and path."""
+
+    def __init__(self, prefix, bucket='some-bucket'):
+        self.prefix, self.bucket = prefix, bucket
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class Namespace(unittest.TestCase):
+    """Where a shared run keeps its records.  A proof job has no test run id; building its queue used
+    to name the namespace `test-runs/` (empty id), which the table store refuses, so a shared proof
+    job on the piece queue stopped with a ValueError before it searched anything."""
+
+    def build(self, s3q, test_run, **kw):
+        from test_piece_queue_dynamo import FakeBlobs
+        return pw.build_queue(s3q, test_run, 'n1', env={}, client=FakeTable(),
+                              blob_store=FakeBlobs(), **kw)
+
+    def test_a_test_run_keeps_its_namespace(self):
+        self.assertEqual(pw.run_namespace(QueueWithPath('queue/x/test-runs/r1'), 'r1'), 'test-runs/r1')
+        pq, _ = self.build(QueueWithPath('queue/x/test-runs/r1'), 'r1')
+        self.assertEqual(pq.store.namespace, 'test-runs/r1')
+
+    def test_a_proof_run_is_named_by_the_path_of_its_queue(self):
+        self.assertEqual(pw.run_namespace(QueueWithPath('queue/t12-13'), ''), 'proof/queue/t12-13')
+        self.assertEqual(pw.run_namespace(QueueWithPath('/queue/t12-13/'), ''), 'proof/queue/t12-13')
+
+    def test_building_a_proof_queue_no_longer_raises(self):
+        pq, _ = self.build(QueueWithPath('queue/t12-13'), '')
+        self.assertEqual(pq.store.namespace, 'proof/queue/t12-13')
+
+    def test_two_proof_queues_get_two_namespaces_and_one_queue_the_same_one(self):
+        a1, _ = self.build(QueueWithPath('queue/a'), '')
+        a2, _ = self.build(QueueWithPath('queue/a'), '')
+        b, _ = self.build(QueueWithPath('queue/b'), '')
+        self.assertEqual(a1.store.namespace, a2.store.namespace)
+        self.assertNotEqual(a1.store.namespace, b.store.namespace)
+
+    def test_the_bucket_name_is_not_part_of_the_namespace(self):
+        pq, _ = self.build(QueueWithPath('queue/t12-13', bucket='private-bucket-name'), '')
+        self.assertNotIn('private-bucket-name', pq.store.namespace)
+
+    def test_a_proof_run_without_a_queue_path_stops_with_a_reason(self):
+        for s3q in (QueueWithPath(''), QueueWithPath('/'), None):
+            with self.subTest(s3q=s3q), self.assertRaisesRegex(pw.PieceQueueFatal, 'no path'):
+                self.build(s3q, '')
+
+    def test_a_name_the_table_cannot_use_stops_with_a_reason_not_a_traceback(self):
+        with self.assertRaisesRegex(pw.PieceQueueFatal, "proof/queue/bad name"):
+            self.build(QueueWithPath('queue/bad name'), '')
+
+
 if __name__ == '__main__':
     unittest.main()

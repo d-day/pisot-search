@@ -550,6 +550,22 @@ def _filter_b0_from_qcache(ex, key, lines, workers, trace_k, stop_state, on_tick
     return all_surv, tot_stats, time.time() - t0
 
 
+def run_namespace(s3q, test_run):
+    """Where a shared run keeps its records in DynamoDB (the namespace of cluster/piece_store_dynamo.py).
+
+    A test run: `test-runs/<run id>`.  Proof work has no run id; every node on one shared queue must
+    meet in one place and two queues must never mix, so it is `proof/<the queue's path>`.  Only the
+    path is used, never the bucket name, because this name appears in the status feed.
+    Raises PieceQueueFatal when a proof run has no queue path to name it by."""
+    if test_run:
+        return f'test-runs/{test_run}'
+    path = str(getattr(s3q, 'prefix', '') or '').strip('/')
+    if not path:
+        raise PieceQueueFatal('a proof run keeps its piece records under the path of its shared S3 queue, '
+                              'and this queue has no path (use s3://bucket/path, not s3://bucket)')
+    return f'proof/{path}'
+
+
 def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
                 clock=None, mono=None, rng=None, skew_limit_s=30, units_per_s=DEFAULT_UNITS_PER_S,
                 client2=None):
@@ -560,6 +576,7 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
     from work_list_s3 import S3Results, ResultStoreError
 
     cfg = settings(env)
+    namespace = run_namespace(s3q, test_run)
     if blob_store is None and s3q is not None:
         blob_uri = f's3://{s3q.bucket}/{s3q._blob_key("piece-blobs")}'
         try:
@@ -574,10 +591,13 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
     if blob_store is None:
         raise PieceQueueFatal('no S3 store for big pieces (a shared S3 queue is needed)')
     pool_conn = max(16, cfg['io_workers'] + 8)
-    store = DynamoPieceStore(
-        client=client, host=host, namespace=f'test-runs/{test_run}',
-        max_pool_connections=pool_conn, blob_store=blob_store,
-    )
+    try:
+        store = DynamoPieceStore(
+            client=client, host=host, namespace=namespace,
+            max_pool_connections=pool_conn, blob_store=blob_store,
+        )
+    except ValueError as exc:      # a name the table cannot use: stop with the reason, not a traceback
+        raise PieceQueueFatal(f'cannot open the piece table for {namespace!r}: {exc}') from exc
     owner = f'{host}/{uuid.uuid4().hex[:8]}'
     second = None
     if cfg['table2']:
