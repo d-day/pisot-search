@@ -539,6 +539,29 @@ static int cpa_step(int n){
   if(cpa_trace_f && in) cpa_trace(n,in,out);
   return !out;
 }
+#if CK_DUMP_A
+// Test builds only (-DCK_DUMP_A=1, for analysis/test_cube_pair_consts_a.py): at the first E_1
+// slice where cpa_prepare applies, print every constant the cube-pair test reads, as hex floats,
+// and exit without searching. -DCK_DUMP_A_BUMP=k (also test only) first adds 1e-9 to kappa_0
+// (k = 0) or to kappa_k (k >= 1) of bank member 0 and prepares again, to show the test notices.
+static void ck_dump_a(void){
+#ifdef CK_DUMP_A_BUMP
+  if(CK_DUMP_A_BUMP==0) ck_kap0_[0]+=1e-9; else ck_kap_T_[CK_DUMP_A_BUMP][0]+=1e-9;
+  cpa_prepare(cur_F0);
+#endif
+  printf("CKDUMP t=%d L=%d mode=%d trace_k=%d E1=%lld M0=%d nb=%d F0=%a\n",
+         t,L,mode,trace_k,E_[1],ck_M_[0],ck_nb,cur_F0);
+  printf("KAP0 %a\nV0 %a\n",ck_kap0_[0],ck_v0_[0]);
+  for(int k=0;k<64;k++) printf("KAP %d %a\n",k,ck_kap_T_[k][0]);
+  for(int b=0;b<CPA_NB;b++) if(cpa_all & (1<<b)) for(int i=0;i<CPA_NP;i++){
+    printf("ACC %d %d %a\n",b,i,cpa_acc[0][b][i]);
+    for(int k=1;k<t;k++) printf("OFF %d %d %d %a\n",b,i,k,cpa_off[b][i][k]);
+  }
+  printf("END\n");
+  fflush(stdout);
+  exit(0);
+}
+#endif
 // A node at depth k was entered: count it when its prefix was killed.
 static inline void cpa_node(int k){
   if(cpa_mask[(k<t)?k:t-1]==0) cpa_shadow[k]++;
@@ -3388,6 +3411,9 @@ int main(int argc,char**argv){
         if(dead){ vb_prunes++; continue; }
         force_q1_zero = 0;
         if(smode) cpa_on=0; else cpa_prepare(cur_F0);
+#if CK_DUMP_A
+        if(cpa_on) ck_dump_a();
+#endif
         if(cpa_on && cpa_step(1) && CPA_TEST_CUT) continue;
         if(ed_mode){
           ed_prepare(cur_F0);
