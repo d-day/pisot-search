@@ -4,9 +4,12 @@
 The stronger bound stated there would be unsafe.\
 The three root-mode implementations inspected use the weaker, valid bound.
 
-*Reviewer* `gpt-6.3-astra`, high effort, 2026-12-28.\
-I did not write the original derivation or checkers.\
-**Verdict pending** for the certificate runs at `t = 14` and `t = 15`.
+*Reviewer* `gpt-6.3-astra`, high effort, 2026-12-28 to 2026-12-29.\
+I did not write the original derivation or checkers.
+
+**[Full replay complete](#full-corpus-result).**\
+The independent checker agreed on all 1,296 claims at `t = 14` and `t = 15`.\
+No window is claimed closed and no proof-path change is approved.
 
 ## Counterexample
 
@@ -42,7 +45,7 @@ The files match the corresponding sources at the report’s commit `4b0e114c`.
 
 I found no use of the false stronger endpoint bound there.\
 An erroneous class assignment could still affect a certificate.\
-The independent coverage walk must test that possibility against real trees.
+The independent walk covered the published ranges across all four classes.
 
 ## Independent construction
 
@@ -178,7 +181,8 @@ The lower bound on the fourth free root is 2. Using 4 gives an upper bound of 1/
 
 This change came after `astra-indep-2`.\
 The synthetic test passes locally.\
-The effect on real claims is undecided.
+The corrected checker covered every published claim.\
+I did not run the full corpus with the looser bound to isolate its effect.
 
 ## Different ways to split a pattern
 
@@ -400,10 +404,89 @@ The [comparison](../../analysis/root_coordinate_cuts/indep/corpus.py) subtracts 
 The updated comparison rejects counts shifted between groups even when the totals still match.\
 The revision used for `astra-indep-3c` checked only aggregate claim counts for the eight-item list.
 
+## Full-corpus result
+
+The independent checker agreed with [`claims-t14-8`](../../analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt) on all 1,296 claims.\
+All 421 items completed with zero failed certificates and zero uncovered claims.\
+The run checked 11,260 files totaling 11,206,742,735 bytes.
+
+| Category | Certificates | Claims |
+|---|---:|---:|
+| Primary `t = 14` | 10,050,791 | 1,040 |
+| Primary `t = 15` | 2,119,233 | 256 |
+| Later copies | 83,875 | 0 |
+
+The run checked 12,170,024 primary certificates and covered 580 root claims and 716 level-two claims.\
+The runner checked all 5,554 listed pairs in 121 groups for emptiness without using certificates.\
+It checked the 83,875 later copies separately, so none could contribute to coverage.
+
+This was a corrected replay.\
+I changed the checker after the first six disagreements and again after finding that a last companion root with a cut still needs its sum bound.\
+Neither Rust checker ran in `astra-indep-5`.
+
+### Evidence I checked
+
+I retrieved both `winning_results.jsonl` exports from `astra-indep-5`.\
+They were identical, each with 421 lines and 377,261 bytes.\
+I reconciled each independently with [`corpus.py`](../../analysis/root_coordinate_cuts/indep/corpus.py) and [`full.jsonl`](../../analysis/root_coordinate_cuts/indep/full.jsonl).
+
+The common SHA-256 digest is `c648722857e7f265153dc41ec57b96c7c6d0478c7fa86570d587ebed7e9060c8`.\
+The two files describe a single set of results.
+
+I also checked these fields directly in the exports.
+
+- All records named `astra-indep-5` and commit `cc7ff83ca456f03af7614a9e745e3b12ac94651e`.
+- The item identifiers and payload tags matched.\
+  Where the runner loaded claims or the pair report, the recorded hashes matched its pins.
+- The empty-pair count for every group matched [the arithmetic table](../../analysis/root_coordinate_cuts/indep/empty121.csv).
+- The eight groups from `astra-indep-4` matched their earlier counts for certificates, files, bytes, claims, gaps, empty pairs and zero bounds.
+
+In 86 groups, 1,058 primary certificates reached an upper bound of zero.\
+The checker requires a positive weight on a strict inequality in that case.\
+The exports do not identify the individual lines.
+
+Compared with `0d4fcbce`, the only change in [`cloud.py`](../../analysis/root_coordinate_cuts/indep/cloud.py) imports the same `LEVEL2_SHA256` value from `corpus.py`.\
+The witness and coverage logic was unchanged.\
+The revised full comparison checks the claim count for each item.
+
+### Execution and retry
+
+The parent reported a run from 16:02 to 18:35 EST on 2026-12-29, or 21:02 to 23:35 UTC.\
+The elapsed time was 2 hours 33 minutes.\
+The winner files assign 216 items to `aws-east2` and 205 to `aws-west2`.
+
+The parent reported these options and Drew’s approval of the `CELL-VISIBLE` exception for `--cell-feed no`.
+
+```text
+--items full.jsonl --item-concurrency 8
+--node aws-east1 --node aws-east2 --node aws-west2
+--wake 2 --budget 5 --disk-gb 16 --cell-feed no
+```
+
+The command could wake two nodes and `aws-east1` did not participate.\
+Eight mostly single-process items occupied about 25% of each 32-core node.\
+The parent reported about $1.00 on `aws-east2` and $1.50 on `aws-west2`, or $2.50 in total, subject to ledger lag.
+
+I checked the failed result for `t14-B0-L9-m4` on `aws-west2`.\
+The initial S3 `head-object` probe timed out after 20.026 seconds.\
+This happened before witness checking.
+
+The item succeeded on attempt two on `aws-east2`.\
+The other 420 winners succeeded on attempt one.\
+The parent reported that no lease expired, so this retry did not test takeover after expiry.
+
+The parent counted 1,194 records under `pieces/wl.astra-indep-5` during the run.\
+That snapshot contained 421 items, 394 leases, 378 results and one manifest.\
+The parent observed no throttling events in `CloudWatch` and reported no work-list pacer.
+
+The timeout occurred on S3, outside the `DynamoDB` table operations.\
+The table snapshot was taken before completion.\
+I used the two final exports to establish the final counts.
+
 ## What the full comparison checks
 
 All eight selected lines occur byte for byte in [the full list](../../analysis/root_coordinate_cuts/indep/full.jsonl).\
-A fresh run checks them again within 421 items.\
+The full run checked them again within 421 items.\
 The eight-group totals must never be added to the full totals.
 
 The [comparison](../../analysis/root_coordinate_cuts/indep/corpus.py) requires one winning record for every listed identifier.\
@@ -470,7 +553,7 @@ It checks no per-item target for certificate or empty-pair counts.\
 Shifts that preserve the corresponding aggregate totals can therefore escape detection.
 
 The comparison does not verify individual certificate hashes, enforce one shared run identifier or repeat the witness calculations.\
-The full run remains undecided.
+I checked the shared run identifier and the per-item empty-pair counts separately for `astra-indep-5`.
 
 ## Groups that check certificates only
 
@@ -484,7 +567,7 @@ The two `t = 15` groups have no published root claims and their witnesses count 
 | `t14-A0-L4-m0-overridden` | 1 | 11,844,119 |
 | `t14-A1-L4-m0-overridden` | 9 | 64,109,271 |
 
-I am least certain about the later copies.\
+The later copies require special handling.\
 Each level-two file from `certsearch-fin-1` has a same-named primary file from `certsearch-stage1a-1`.\
 The runner must read the later source separately, skip loading claims and never use these witnesses for primary coverage.
 
@@ -500,10 +583,25 @@ All free roots in the example lie between zero and one. Their sum is below the n
 
 All 16 witnesses passed and the four groups each produced zero claims and zero empty pairs.\
 Setting one multiplier per group to zero preserved file sizes and caused one rejection per group.\
-The real files remain unchecked.
+In the full run all four real groups completed with zero claims and zero empty pairs.
+
+| Group | Certificates |
+|---|---:|
+| `t15-A0-L7-m0` | 5,415 |
+| `t15-B0-L7-m0` | 8,863 |
+| `t14-A0-L4-m0-overridden` | 13,414 |
+| `t14-A1-L4-m0-overridden` | 70,461 |
 
 ## What remains open
 
-The full corpus, takeover after an expired lease and the Rust verdict on the deleted split remain undecided.\
-The earlier sample was a corrected replay after six disagreements.\
-No search exclusion is approved by this review.
+The wording of [`DERIVATION2.md` §5(ii)](../../analysis/root_coordinate_cuts/DERIVATION2.md#5-theorem-3-the-parity-link) still needs the endpoint exception.\
+An integer root of the augmented polynomial Q̃ need not be a root of Q.\
+The checked implementations use the weaker bound.
+
+- Drew decides whether this satisfies the independent review requested in [`ASTRA_REVIEW_QUEUE.md`](../ASTRA_REVIEW_QUEUE.md).
+- [Draft `#710`](https://github.com/d-day/pisot-search/pull/710) remains unmerged.
+- Takeover after lease expiry and the Rust verdict on the deleted split remain untested.
+
+**This review claims no window closed.**\
+It approves no change to the proof path.\
+Under `PROOF-PATH`, applying Steps 2 through 4 of [`T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md) still requires Drew’s approval.

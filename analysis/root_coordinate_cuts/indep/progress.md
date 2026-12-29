@@ -234,7 +234,7 @@ One invalid witness per group made each result incomplete.
 
 All 28 local tests passed.\
 I changed no checker or reconciliation logic.\
-The real certificate-only groups and the full result remain undecided.
+The real certificate-only groups and the full result were still undecided then.
 
 ## Per-item claim counts for the full list
 
@@ -251,4 +251,48 @@ The revised comparison printed byte-identical output for the saved two-item and 
 I did not start a job.
 
 The [review](../../../docs/reviews/B_root_coordinates_astra.md#limits-of-the-full-comparison) describes what a matching total cannot establish about the underlying ranges.\
-The full corpus remains deferred.
+At that stage the full run was deferred.
+
+## Full-corpus replay on 2026-12-29
+
+`astra-indep-5` ran `cc7ff83ca456f03af7614a9e745e3b12ac94651e`.\
+The independent checker agreed with `claims-t14-8` on 580 root claims and 716 level-two claims.\
+All 421 items completed with zero failed certificates and zero uncovered claims.
+
+I compared the two `winning_results.jsonl` files byte for byte and reconciled both with `corpus.py` and `full.jsonl`.\
+Each contained 421 lines and 377,261 bytes.\
+Their common SHA-256 digest was `c648722857e7f265153dc41ec57b96c7c6d0478c7fa86570d587ebed7e9060c8`.
+
+- 10,050,791 primary certificates at `t = 14`.
+- 2,119,233 primary certificates at `t = 15`.
+- 83,875 later copies checked separately with no claim credit.
+- 11,260 files and 11,206,742,735 bytes in all.
+- 5,554 listed empty pairs across 121 groups, matching `empty121.csv` group by group.
+
+I checked each recorded job name, program revision, payload tag and applicable claim and report hash.\
+All eight earlier groups matched their `astra-indep-4` counts.\
+The review records the [execution details](../../../docs/reviews/B_root_coordinates_astra.md#execution-and-retry).
+
+The parent reported 16:02 to 18:35 EST, or 21:02 to 23:35 UTC, totaling 2 hours 33 minutes.\
+`aws-east2` finished 216 items and `aws-west2` finished 205.\
+`aws-east1` was eligible but unused.
+
+The settings were `--items full.jsonl`, `--item-concurrency 8`, `--wake 2`, `--budget 5` and `--disk-gb 16`.\
+The parent reported approval for `--cell-feed no` under `CELL-VISIBLE`.\
+The parent reported about $2.50 in all, subject to ledger lag.
+
+The parent reported about 25% CPU use per 32-core node.\
+A snapshot of `pieces/wl.astra-indep-5` contained 1,194 records, including 421 items, 394 leases, 378 results and one manifest.\
+The parent saw no `CloudWatch` throttling events and reported no work-list pacer.
+
+I confirmed a 20.026-second S3 `head-object` timeout on `aws-west2` for `t14-B0-L9-m4`.\
+It succeeded on attempt two on `aws-east2` and was the only winner above attempt one.\
+No lease expired, so the retry did not test takeover.
+
+The checker changed after the initial six disagreements and again for the last companion root with a cut.\
+Neither Rust checker ran in this replay.\
+The summary alone cannot detect substituted ranges or an altered split between levels that preserves an item’s total.
+
+The [review](../../../docs/reviews/B_root_coordinates_astra.md#what-remains-open) leaves the §5(ii) wording, Drew’s review decision and draft `#710` open.\
+No window is claimed closed.\
+Steps 2 through 4 of `T14_FABLE_PLAN.md` still need Drew’s approval under `PROOF-PATH`.
