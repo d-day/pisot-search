@@ -28,6 +28,11 @@ A node is started only when ALL of these hold; anything unreadable means no:
     because new work would disturb the old (a job pinned to a node by --node, --alone's owner or --same-node-as
     still counts that node as up, since it can run nowhere else).
 Nodes already running or starting, and not busy, count toward the number asked for.
+
+A node in its grace period (out of work, waiting to power itself off; its job-list report has `grace_until`) counts
+as off: it is judged by the rules above like a stopped node, so it is priced, ordered and capped like one and is
+never skipped as busy, about to start queued work, or outside-busy. Starting it is then a no-op (`start.sh` says
+`already running`); the job is already in the list and the node takes it within its 5 s look at the list.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -190,9 +195,47 @@ def queued_for_nodes(job, jobs, reports, names, store=None, now=None):
     return {n: ids for n, ids in out.items() if ids}
 
 
-def judge(c, job, owner=None, allowed_nodes=None, queued=None):
+def in_grace(c, now=None):
+    """True for a running node with no job that is waiting out its grace period: it has run out of work and
+    powers itself off at the deadline in its own report (grace_until, cluster/grace_state.py), unless a job
+    arrives first. A deadline that has passed, a paused countdown (stay_up) and a node with a job are not."""
+    rep = c.get('report') or {}
+    if c.get('state') != 'running' or rep.get('job'):
+        return False
+    until = rep.get('grace_until')
+    if isinstance(until, bool) or not isinstance(until, (int, float)):
+        return False
+    return until > (time.time() if now is None else now)
+
+
+POWERING_OFF_SEC = 90   # after a grace deadline: the last upload, the parked marker, the cloud stop and a short sleep
+
+
+def powering_off(c, now=None):
+    """True for a running node with no job that is past its grace deadline, or says it is powering off.
+    It has begun to shut down, so a job placed on it would be stranded: it cannot be started (`start.sh` only says
+    "already running") and it is no longer a grace period that a job could cut short. A report older than
+    POWERING_OFF_SEC past its deadline is treated as an old report, as before."""
+    rep = c.get('report') or {}
+    if c.get('state') != 'running' or rep.get('job'):
+        return False
+    feed = c.get('feed')
+    if isinstance(feed, dict) and feed.get('powering_off') is True:
+        return True
+    until = rep.get('grace_until')
+    if isinstance(until, bool) or not isinstance(until, (int, float)):
+        return False
+    late = (time.time() if now is None else now) - until
+    return 0 <= late < POWERING_OFF_SEC
+
+
+def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
     """('start' | 'up' | 'skip', why) for one cluster. c is a dict from gather().
-    queued: {node: [job ids]} from queued_for_nodes(): a starting or idle node with jobs waiting for it is not free."""
+    queued: {node: [job ids]} from queued_for_nodes(): a starting or idle node with jobs waiting for it is not free.
+    A node in its grace period counts as off: it is judged by the rules for a stopped node (budget, cost, order)
+    and never as `up` (docs/JOBS.md, "Grace counts as off"). Two differences from a stopped node: it is still
+    skipped for queued work it is about to start (a stopped node is protected by `pending` once started; a node
+    in grace is not), and a node past its deadline is skipped as powering off."""
     if c['provider'] == 'local':
         return 'skip', 'this PC runs its own node: use test.sh'
     if c['name'] in nodes_that_take_no_jobs() or c['node'] in nodes_that_take_no_jobs():
@@ -219,7 +262,15 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None):
         fits, need = J.disk_ok(job, free, grew)
         if not fits:
             return 'skip', f'only {free:g} GB free (needs {need} GB)'
-    if c['state'] in ('running', 'pending'):
+    if powering_off(c, now):
+        return 'skip', 'it is powering off (its grace period ended): start the job again once it is off'
+    grace = in_grace(c, now)
+    if grace and not (job['nodes'] or owner or allowed_nodes):
+        waiting = (queued or {}).get(c['node'])
+        if waiting:     # a job is already queued for it and it takes the job within 5 s: do not give it a second one
+            return 'skip', (f'in its grace period, about to start work for {len(waiting)} queued job(s) '
+                            f'({", ".join(waiting[:3])}{", ..." if len(waiting) > 3 else ""}): new work would disturb it')
+    if c['state'] in ('running', 'pending') and not grace:
         why = marker_verdict(c['marker'])
         if why:
             return 'skip', why
@@ -236,7 +287,7 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None):
         if outside is not None and not pinned:
             return 'skip', f'busy with unmanaged activity ({outside:.1f} cores outside its service): new work would disturb it'
         return 'up', f'already {c["state"]}'
-    if c['state'] != 'stopped':
+    if c['state'] != 'stopped' and not grace:
         return 'skip', f'its state is {c["state"] or "unknown"}, not stopped'
     why = marker_verdict(c['marker'])
     if why:
@@ -255,7 +306,8 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None):
     cap = node_cap(c)
     if spent >= cap * BUDGET_FRACTION:
         return 'skip', f'it has spent ${spent:.2f} of its ${cap:.2f} cap'
-    return 'start', f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left'
+    left = f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left'
+    return 'start', f'in its grace period, counted as off; {left}' if grace else left
 
 
 def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None, prefer=CHEAPEST,
@@ -394,16 +446,18 @@ def placement_line(steps, clusters, todo, prefer=CHEAPEST):
     """One plain line that says where `--wake auto` put the job, so no one has to ask which node."""
     price = {c['name']: c['hourly'] for c in clusters}
     cores = {c['name']: node_vcpus(c) for c in clusters}
+    grace = {c['name'] for c in clusters if in_grace(c)}
     up = [name for name, action, _ in steps if action == 'up']
     if up:
         return f'placement: {", ".join(up)} already up and can take it; nothing to power on'
     if todo:
+        note = lambda n: ', in its grace period, counted as off' if n in grace else ''   # noqa: E731
         if prefer == FASTEST:
             return ('placement: no node is up that can take it; picked ' +
-                    ', '.join(f'{n} (fastest eligible, {cores[n] or "?"} vCPU, ${price.get(n, 0):.2f}/h)'
+                    ', '.join(f'{n} (fastest eligible, {cores[n] or "?"} vCPU, ${price.get(n, 0):.2f}/h{note(n)})'
                               for n in todo))
         return ('placement: no node is up that can take it; picked ' +
-                ', '.join(f'{n} (cheapest eligible, ${price.get(n, 0):.2f}/h)' for n in todo))
+                ', '.join(f'{n} (cheapest eligible, ${price.get(n, 0):.2f}/h{note(n)})' for n in todo))
     return 'placement: no node can take it right now (the reasons are listed above)'
 
 

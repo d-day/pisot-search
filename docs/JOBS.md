@@ -358,6 +358,15 @@ A job pinned to the node by `--node`, `--alone` or `--same-node-as` ignores both
 If there is none, it picks the cheapest stopped node that passes every check below, and one machine only.\
 A job pinned to a node (`--node`, an `--alone` job's owner, `--same-node-as`) still counts that node as up, since it can run nowhere else.
 
+* **Grace counts as off:** a node out of work and waiting to power itself off (its report carries `grace_until`, shown as `GRACE 0:32 left`) is judged like a stopped node.\
+  It is never `already up`, so the placement says `picked X (..., in its grace period, counted as off)` and the go/defer question applies.\
+  It is not skipped as busy or outside-busy, and its budget, cost and order are those of a stopped node.\
+  It is still skipped for `about to start work for N queued job(s)`: a started node is protected by `pending`, a node in grace is not, so two jobs placed close together would land on one node.\
+  A node whose grace is paused by a `stay_up` file is not going off, so it stays `up`.\
+  A node less than `90 s` past its deadline (or whose feed says `powering_off`) is skipped as `powering off`: starting it does nothing, so run `job.py wake <id>` again once it is off.
+* **The race:** the job is in the list before the start step, and a node reads the list every `5 s`, so a node with more than that left takes it and does not power off.\
+  A node in its last seconds can still power off first.\
+  The orchestrator's unstaffed alert only covers a job a node was already seen running, and it is off by default, so no alert is the net here: run `job.py wake <id>` again.
 * **It says what it chose:** one line, `placement: ...`, after the table of nodes.
 * **The one question is about money,** and only when a machine must be powered on.\
   With no one to ask (an agent, a script) it prints `not started: no one to ask here` and the command that approves the pick, `job.py wake <id> --wake auto --yes`.
