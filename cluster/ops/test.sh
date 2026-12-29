@@ -55,7 +55,7 @@ C_DATA=/var/lib/pisot/data
 C_OVERLAY="$C_DATA/test.env"
 # The grace a node gives itself by default (cluster/node/run.sh); test_grace_commitment.py keeps the two equal.
 # A node whose own node.env says otherwise keeps that wait after every run, so start says so.
-DEFAULT_GRACE_MIN=5
+DEFAULT_GRACE_SEC=45
 C_DROPIN=/etc/systemd/system/pisot-node.service.d/test-run.conf
 TEST_RUNS_DIR="${TEST_RUNS_DIR:-$HOME/pisot-test-runs}"
 SET_OK='^PISOT_(TEST_[A-Z0-9_]+|REF|POST|POST_T_MAX|CAPS_MODE|SUB_TIMEOUT)$'
@@ -298,7 +298,7 @@ fi
 cum=\$(python3 -c "import json; print(json.load(open('\$D/cost_state.json')).get('cum_usd', 0))" 2>/dev/null || echo 0)
 jobs=\$(sed -n 's/^PISOT_JOBS=//p' /etc/pisot/node.env | tail -n 1)
 foreign=\$(sed -n 's/^PISOT_TEST_FOREIGN=//p' "\$O" 2>/dev/null | tail -n 1)
-grace=\$(sed -n 's/^PISOT_IDLE_GRACE_MIN=//p' /etc/pisot/node.env | tail -n 1)
+grace=\$(sed -n 's/^PISOT_IDLE_GRACE_SEC=//p' /etc/pisot/node.env | tail -n 1)
 echo "\${hold:-0}|\$id|\$over|\$cum|\$jobs|\$foreign|\$grace"
 EOF
 }
@@ -369,9 +369,9 @@ c_start() {
   IFS='|' read -r hold oid over cum jobs _ grace <<<"$info"
   # The test's own --keep wins while it runs (the overlay is removed at power-off); this value is what the
   # node falls back to afterwards, so a leftover from an earlier run (readiness, chain) shows up here.
-  case "${grace:-$DEFAULT_GRACE_MIN}" in
-    "$DEFAULT_GRACE_MIN") ;;
-    *) warn "$CLUSTER: its node.env sets PISOT_IDLE_GRACE_MIN=$grace, not the default $DEFAULT_GRACE_MIN: after this test it will wait $grace min before powering off. Set it back in /etc/pisot/node.env." ;;
+  case "${grace:-$DEFAULT_GRACE_SEC}" in
+    "$DEFAULT_GRACE_SEC") ;;
+    *) warn "$CLUSTER: its node.env sets PISOT_IDLE_GRACE_SEC=$grace, not the default $DEFAULT_GRACE_SEC: after this test it will wait $grace s before powering off. Set it back in /etc/pisot/node.env." ;;
   esac
   # A node on the job list (docs/JOBS.md) would ignore these settings.
   [ -z "$jobs" ] || die "$CLUSTER: the node takes jobs (PISOT_JOBS); start a test job with cluster/ops/job.py instead"
@@ -383,13 +383,13 @@ c_start() {
   fi
   [ -n "$oid" ] && say "$CLUSTER: still on after $oid; using it for $RUN"
   cap="$(awk -v c="${cum:-0}" -v b="$BUDGET" 'BEGIN { printf "%.2f", c + b }')"
-  PISOT_POWEROFF_WHEN_DONE=1 PISOT_POWEROFF_WHEN_IDLE=1 PISOT_IDLE_GRACE_MIN="$KEEP" PISOT_BUDGET_USD="$cap"
+  PISOT_POWEROFF_WHEN_DONE=1 PISOT_POWEROFF_WHEN_IDLE=1 PISOT_IDLE_GRACE_SEC="$((KEEP * 60))" PISOT_BUDGET_USD="$cap"
   # A watch never powers the node off and adds no cap of its own: the node's own settings stand.
   [ -z "$WATCH_UNIT" ] || PISOT_POWEROFF_WHEN_DONE=0 PISOT_POWEROFF_WHEN_IDLE=0
   PISOT_STARTUP_BENCH=0 PISOT_TEST_OVERLAY="$C_OVERLAY"
   # The node's own POST setting applies to test runs too, unless --set says otherwise.
   text="$(for k in PISOT_MODE PISOT_SPECULATIVE_RUN_ID PISOT_TEST_KIND PISOT_TEST_SHARED PISOT_T_MIN PISOT_T_MAX \
-                   PISOT_HOLD PISOT_POWEROFF_WHEN_DONE PISOT_POWEROFF_WHEN_IDLE PISOT_IDLE_GRACE_MIN \
+                   PISOT_HOLD PISOT_POWEROFF_WHEN_DONE PISOT_POWEROFF_WHEN_IDLE PISOT_IDLE_GRACE_SEC \
                    PISOT_BUDGET_USD PISOT_STARTUP_BENCH PISOT_TEST_OVERLAY PISOT_TEST_ABOUT; do
             [ -n "$WATCH_UNIT" ] && [ "$k" = PISOT_BUDGET_USD ] && continue
             echo "$k=${!k}"

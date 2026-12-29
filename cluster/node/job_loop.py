@@ -72,7 +72,7 @@ SETTINGS_FILE = 'node_settings.txt'
 # setting added later (a topic, a token, a bucket) stays private until someone decides otherwise.
 SHOWN_SETTINGS = frozenset((
     'ALLOW_ARM_PROOF ASTRA_WALK AUTO_UPDATE AWS_LIB BUDGET_USD CAPS_MODE DISK_WARN_PCT DRAIN_SECONDS '
-    'HARNESS_CGROUP HOLD HOURLY_USD IDLE_GRACE_MIN MACHINE_TYPE MODE NODE_NAME ONLY_CELLS '
+    'HARNESS_CGROUP HOLD HOURLY_USD IDLE_GRACE_SEC MACHINE_TYPE MODE NODE_NAME ONLY_CELLS '
     'PATIENT_DRAIN_SECONDS POST POST_T_MAX POWEROFF_WHEN_DONE POWEROFF_WHEN_IDLE REF SHARD SHARE_LONG_SEC '
     'SPECULATIVE_RUN_ID STARTUP_BENCH STATUS_FULL_SEC SUB_TIMEOUT T_MAX T_MIN WINDOW WORKERS').split())
 # A value that names a bucket or a queue is private whatever the setting is called.
@@ -926,7 +926,7 @@ class Loop:
                 'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
                                  and self.env.get('PISOT_HOLD', '0') != '1'
                                  and not (self.job is None and (self.idle_up or self.idle_stay)),
-                'grace_min': _int_or(self.env.get('PISOT_IDLE_GRACE_MIN'), 5),
+                'grace_sec': _int_or(self.env.get('PISOT_IDLE_GRACE_SEC'), 45),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
                              if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}

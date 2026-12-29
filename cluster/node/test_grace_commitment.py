@@ -1,7 +1,8 @@
 """The grace commitment: a node never powers itself off sooner than
-PISOT_IDLE_GRACE_MIN after it runs out of work (cluster/node/README.md, "Running out of work").
+PISOT_IDLE_GRACE_SEC (45 seconds by default) after it runs out of work (cluster/node/README.md,
+"Running out of work").
 
-Only three things end it early: the budget cap, PISOT_IDLE_GRACE_MIN=0, and a Spot reclaim.
+Only three things end it early: the budget cap, PISOT_IDLE_GRACE_SEC=0, and a Spot reclaim.
 This test lists every place in the node code that powers the machine off (poweroff, shutdown, halt,
 reboot, with or without sudo or a path). A new one fails here,
 so whoever adds it must route it through `power_off_after_grace` or make it a budget stop,
@@ -72,7 +73,7 @@ class GraceCommitment(unittest.TestCase):
         unknown = sorted(set(found) - set(ALLOWED))
         self.assertEqual(
             unknown, [],
-            f'new poweroff in {unknown}: a node must stay up PISOT_IDLE_GRACE_MIN minutes after it '
+            f'new poweroff in {unknown}: a node must stay up PISOT_IDLE_GRACE_SEC seconds after it '
             'runs out of work. Use power_off_after_grace in run.sh, or make it a budget-cap stop, '
             'and add it to ALLOWED in this test with the reason.')
         for name, (want, why) in ALLOWED.items():
@@ -122,24 +123,44 @@ class GraceCommitment(unittest.TestCase):
         path = os.path.join(HERE, 'run.sh')
         with open(path, encoding='utf-8') as f:
             text = f.read()
-        self.assertRegex(text, r'IDLE=\$\(\(GRACE \+ \d+\)\)')
-        extra = int(re.search(r'IDLE=\$\(\(GRACE \+ (\d+)\)\)', text).group(1))
+        # GRACE is in seconds, the guard's idle limit in minutes: the limit is the grace period rounded down, plus a margin.
+        self.assertRegex(text, r'IDLE=\$\(\(GRACE / 60 \+ \d+\)\)')
+        extra = int(re.search(r'IDLE=\$\(\(GRACE / 60 \+ (\d+)\)\)', text).group(1))
         self.assertGreater(extra, 0)
 
-    def test_default_grace_is_five_everywhere(self):
+    def test_default_grace_is_45_seconds_everywhere(self):
         """One number, in code and in the example config."""
         checks = [
-            (os.path.join(HERE, 'run.sh'), r'GRACE="\$\{PISOT_IDLE_GRACE_MIN:-5\}"'),
-            (os.path.join(HERE, 'run.sh'), r"\*\[!0-9\]\*\) GRACE=5 ;;"),
-            (os.path.join(HERE, 'job_loop.py'), r"PISOT_IDLE_GRACE_MIN'\), 5\)"),
-            (os.path.join(HERE, 'node.env.example'), r'^PISOT_IDLE_GRACE_MIN=5$'),
+            (os.path.join(HERE, 'run.sh'), r'GRACE="\$\{PISOT_IDLE_GRACE_SEC:-45\}"'),
+            (os.path.join(HERE, 'run.sh'), r"\*\[!0-9\]\*\) GRACE=45 ;;"),
+            (os.path.join(HERE, 'job_loop.py'), r"PISOT_IDLE_GRACE_SEC'\), 45\)"),
+            (os.path.join(HERE, 'node.env.example'), r'^PISOT_IDLE_GRACE_SEC=45$'),
+            (os.path.join(HERE, 'wind_down.py'), r"'--grace-sec', type=int, default=45"),
             # test.sh warns when a node's own node.env differs from the default.
-            (os.path.join(CLUSTER, 'ops', 'test.sh'), r'^DEFAULT_GRACE_MIN=5$'),
+            (os.path.join(CLUSTER, 'ops', 'test.sh'), r'^DEFAULT_GRACE_SEC=45$'),
         ]
         for path, pattern in checks:
             with open(path, encoding='utf-8') as f:
                 self.assertTrue(re.search(pattern, f.read(), re.M),
                                 f'{os.path.basename(path)}: missing {pattern}')
+
+
+class OldMinutesSetting(unittest.TestCase):
+    """PISOT_IDLE_GRACE_MIN was the setting until the grace period became 45 seconds. Live node.env files still
+    carry it (the example file used to), so it must be ignored: read, it would keep those nodes at 5 minutes."""
+
+    def test_nothing_reads_it(self):
+        for path in node_code() + [os.path.join(CLUSTER, 'ops', 'test.sh')]:
+            with open(path, encoding='utf-8') as f:
+                for n, line in enumerate(f, 1):
+                    if 'PISOT_IDLE_GRACE_MIN' not in line or line.lstrip().startswith('#'):
+                        continue
+                    self.assertIn('no longer read', line, f'{os.path.basename(path)}:{n} reads PISOT_IDLE_GRACE_MIN: {line.strip()}')
+
+    def test_run_sh_says_so_when_a_node_still_sets_it(self):
+        with open(os.path.join(HERE, 'run.sh'), encoding='utf-8') as f:
+            text = f.read()
+        self.assertRegex(text, r'\[ -z "\$\{PISOT_IDLE_GRACE_MIN:-\}" \] \|\| log "PISOT_IDLE_GRACE_MIN=')
 
 
 class CloudStopComesFirst(unittest.TestCase):

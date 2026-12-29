@@ -556,7 +556,7 @@ unpark_node() {
 }
 
 # ---- the grace period: a node that ran out of work stays up for its data -------------
-# A node with nothing left to do waits PISOT_IDLE_GRACE_MIN minutes before it powers itself
+# A node with nothing left to do waits PISOT_IDLE_GRACE_SEC seconds before it powers itself
 # off (cluster/node/README.md, "Running out of work"), so its data can be collected. While
 # wind_down.py runs, the node is in that wait. grace_guard refuses to power such a node off
 # unless --skip-grace was given. A node that cannot be reached is not refused: the guard

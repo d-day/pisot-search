@@ -123,28 +123,31 @@ A node can be stopped at any time without losing finished work.
 
 ## Running out of work
 
-A node with nothing left to do stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) before
-it powers off, so data can be collected from it.\
-This covers exit 0, exit 76, a crash loop, and a
-restart after the job was already done.
+A node with nothing left to do stays up for `PISOT_IDLE_GRACE_SEC` seconds (default 45) before
+it powers off, so a job started again right after a failed run lands on it.
 
-**The commitment:** a node never powers itself off sooner than `PISOT_IDLE_GRACE_MIN` after it runs out of work, test or not.\
+* **Old setting:** `PISOT_IDLE_GRACE_MIN` (minutes) is no longer read.\
+  Live `node.env` files still carry it, and `run.sh` logs that it is ignored.
+* **When it applies:** exit 0, exit 76, a crash loop, and a restart after the job was already done.
+
+**The commitment:** a node never powers itself off sooner than `PISOT_IDLE_GRACE_SEC` after it runs out of work, test or not.\
 Only three things end it early:
 
 * **Budget cap:** the cost guard powers off at once.
-* **`PISOT_IDLE_GRACE_MIN=0`:** the operator chose an immediate poweroff.
+* **`PISOT_IDLE_GRACE_SEC=0`:** the operator chose an immediate poweroff.
 * **A Spot reclaim:** the cloud takes the machine, and nothing can prevent it.
 
 `cluster/node/test_grace_commitment.py` fails if any other `poweroff` is added.
 
 * **The notice:** one ntfy message gives the poweroff time and the cost of the wait
-  (minutes / 60 × `PISOT_HOURLY_USD`).
+  (seconds / 3600 × `PISOT_HOURLY_USD`).
 * **Keep it up:** `touch /var/lib/pisot/data/stay_up`.\
   Removing the file starts a new countdown.
 * **Power off now:** `sudo poweroff`.
 * **Budget:** the cost guard keeps running, so the 95% cap still applies.
 * **Shown as `grace`:** while it waits, `wind_down.py` writes `$DATA/grace_until` (`cluster/grace_state.py`: the poweroff time in epoch seconds, or `stay` while `stay_up` pauses it).\
-  The status feed carries it as `grace_until`, the job report too, and the orchestrator turns it into the `RUNNING_GRACE` label. `job.py status` prints `GRACE 0:32 left` and the dashboard Nodes list `grace 0:32`.\
+  The status feed and the job report carry it as `grace_until`, and the orchestrator turns it into the `RUNNING_GRACE` label.\
+  `job.py status` prints `GRACE 0:32 left` and the dashboard Nodes list `grace 0:32`.\
   `run.sh` removes the file at every start, and a deadline in the past is never read as a grace period.\
   A budget-cap stop
   powers off at once, with no grace period.

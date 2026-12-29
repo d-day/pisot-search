@@ -86,7 +86,7 @@ The repository and the status bucket are public, so the first two groups must ne
 
 - `PROVIDER`, `WAKE`, `PISOT_HOLD`, `PISOT_NODE_NAME`
 - `PISOT_T_MIN`, `PISOT_T_MAX`, `PISOT_WINDOW`, `PISOT_REF`
-- `PISOT_BUDGET_USD`, `PISOT_HOURLY_USD`, `PISOT_IDLE_GRACE_MIN`
+- `PISOT_BUDGET_USD`, `PISOT_HOURLY_USD`, `PISOT_IDLE_GRACE_MIN` (retired 2026-12-29 for `PISOT_IDLE_GRACE_SEC`)
 - `PISOT_MACHINE_TYPE`, `OCI_SHAPE`, `OCI_OCPUS`, `OCI_MEMORY_GB`, `AWS_INSTANCE_TYPE`, `GCP_MACHINE_TYPE`
 - `AWS_VOLUME_GB`, `OCI_BOOT_GB`, `GCP_DISK_GB`, the spot and preemptible flags
 - `PISOT_JOBS` and `PISOT_S3_QUEUE` as on or off (the addresses carry the bucket name)

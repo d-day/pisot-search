@@ -181,8 +181,9 @@ The chart's dashed line is the older system.
   * **Cause not isolated:** the old poll interval alone would add at most `30 s`, not minutes, so other changes in that time count too.
   * **Small sample:** a rough comparison, not a measured effect.
   * **Left out:** `11` jobs created from `2026-12-26` to the start of the first `where` note, because the code their node ran is unknown.
-* **After a failed run the node stays on** for the grace period (`PISOT_IDLE_GRACE_MIN`, default `5` minutes).\
-  Fix the job and start it again inside that time, and it lands in `already on`, with a median start of `13 s`.
+* **After a failed run the node stays on** for the grace period (`PISOT_IDLE_GRACE_SEC`, default `45` seconds; it was `5` minutes until `2026-12-29`).\
+  Start the job again inside that time and it lands on the same node, with a median start of `13 s`.\
+  A fix usually takes longer, so expect the `powered off` class: a median `84 s`, and a go/defer question about the power-on.
 * **What the requester sees, from the code and not measured here:** a node reads the job list every `5 s`.\
   It reports at once when it refuses a job or gives it up, and `job.py list` and `wait` show that.\
   Progress shows at most once a minute.
@@ -196,7 +197,8 @@ What to do:
    * **Use a Python with `boto3`:** without it, each object is one `aws` command, and a look takes far longer than `5 s`.
 3. **No sign after 2 minutes:** run `job.py show <id>`; `status.waiting` says what each node is busy with and which jobs come first.\
    If the answer is "another job", the wait is the length of that job, so do not poll harder.
-4. **Retry inside the grace period:** when a run fails on a node, fix it and start again within `5 min`.
+4. **Retry inside the grace period:** when a run fails on a node, only a start again within `45 s` lands on the node that is still on.
+   A fix takes longer than that, so plan on a power-on.
 
 Reproduce the figures with read access to the bucket:
 
@@ -708,7 +710,7 @@ This is the loop each machine follows while it is on.
    their place and the node moves on.\
    Equal priority waits its turn.
 4. **Between jobs:** it looks for new code, at most every 10 minutes, by the rules of `update.sh`.
-5. **No job left:** the usual grace period (`PISOT_IDLE_GRACE_MIN`, default 5) and notice, then it powers off.\
+5. **No job left:** the usual grace period (`PISOT_IDLE_GRACE_SEC`, default 45) and notice, then it powers off.\
    A new job in that time
    is taken at once.
 

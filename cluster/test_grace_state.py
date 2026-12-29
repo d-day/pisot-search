@@ -73,7 +73,7 @@ class WindDownWritesIt(unittest.TestCase):
     def args(self, **kw):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
-        a = wind_down.parse(['--stay-file', os.path.join(d.name, 'stay_up'), '--grace-min', '2',
+        a = wind_down.parse(['--stay-file', os.path.join(d.name, 'stay_up'), '--grace-sec', '120',
                              '--hit-file', os.path.join(d.name, 'hit'), '--until-file', os.path.join(d.name, 'grace_until')])
         for k, v in kw.items():
             setattr(a, k, v)

@@ -252,7 +252,7 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
   - Fix: read the live value (`set_env.sh <node> KEY=VALUE --dry-run` prints "now: ..."), and add the same line to the cluster file.
 - **`start.sh`, `update.sh` and `set_env.sh` on several nodes need `--yes`, and a setting change during the idle grace needs `--skip-grace`.**
   - Symptom: `error: several clusters at once need --yes`, or a refusal "in its grace period".
-  - Cause: prompts cannot be shared between nodes, and a freshly booted node with no job is already in its 5-minute idle grace.
+  - Cause: prompts cannot be shared between nodes, and a freshly booted node with no job is already in its 45-second idle grace.
   - Fix: add the flags; for a budget cap change that is the documented use of `--skip-grace`.
 - **`set_env.sh` prints the value it sets.**
   - Symptom: `PISOT_BARK_KEY=<the key> is set and the service is working.` in the output.
