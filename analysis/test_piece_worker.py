@@ -737,6 +737,82 @@ class Keeper(unittest.TestCase):
         self.assertEqual(int(hb['i']['N']), 0)                  # nothing offered while draining
 
 
+class StubQueue:
+    """Just what LeaseKeeper.tick calls, so the table re-read interval can be watched on a fake clock."""
+
+    def __init__(self):
+        self.waited = 0.0
+        self.refreshes = 0
+
+    def due(self, lease):
+        return False
+
+    def heartbeat(self, workers, idle):
+        pass
+
+    def fleet_demand(self):
+        return {'nodes': 1, 'total_cores': 4, 'idle_cores': 4, 'other_idle_cores': 0, 'busy_nodes': 0}
+
+    def set_fleet_nodes(self, *a, **kw):
+        pass
+
+    def waited_total(self):
+        return self.waited
+
+    def refresh_table_units(self, **kw):
+        self.refreshes += 1
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class TableRereadWhilePaced(unittest.TestCase):
+    def run_keeper(self, paced_sec, seconds, waits_until=0):
+        pq, clock = StubQueue(), Clock()
+        keeper = pw.LeaseKeeper(pq, 4, every=1.0, mono=clock, paced_refresh_sec=paced_sec)
+        for sec in range(seconds):
+            if sec < waits_until:
+                pq.waited += 0.5                # the node waited for the budget this second
+            keeper.tick()
+            clock.t += 1.0
+        return pq, keeper
+
+    def test_off_by_default_the_table_is_read_every_30_s_even_when_paced(self):
+        pq, keeper = self.run_keeper(0.0, 61, waits_until=61)
+        self.assertEqual(pq.refreshes, 3)                       # at 0, 30 and 60 s
+        self.assertEqual(keeper.fast_checks, 0)
+
+    def test_when_paced_it_reads_every_few_seconds(self):
+        pq, keeper = self.run_keeper(5.0, 30, waits_until=30)
+        self.assertGreaterEqual(pq.refreshes, 5)                # 0, 5, 10, 15, 20, 25
+        self.assertGreaterEqual(keeper.fast_checks, 4)
+
+    def test_a_node_that_never_waits_keeps_the_30_s_pace(self):
+        pq, keeper = self.run_keeper(5.0, 61, waits_until=0)
+        self.assertEqual(pq.refreshes, 3)
+        self.assertEqual(keeper.fast_checks, 0)
+
+    def test_it_goes_back_to_30_s_after_the_waiting_stops(self):
+        pq, keeper = self.run_keeper(5.0, 60, waits_until=8)    # waits for 8 s, then not at all
+        # fast reads while paced and for 10 s after (to about 18 s), then the 30 s pace
+        self.assertLessEqual(pq.refreshes, 8)
+        self.assertGreaterEqual(pq.refreshes, 4)
+
+    def test_the_setting_has_a_range_and_is_off_by_default(self):
+        self.assertEqual(pw.settings({})['table_refresh_paced_sec'], 0.0)
+        self.assertEqual(pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': '5'})['table_refresh_paced_sec'], 5.0)
+        for bad in ('31', '-1', 'x'):
+            with self.assertRaises(ValueError):
+                pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': bad})
+
+    def test_waited_total_is_the_budgets_cumulative_waiting(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        none = types.SimpleNamespace(budget=None)
+        self.assertEqual(DynamoPieceQueue.waited_total(none), 0.0)
+        budget = types.SimpleNamespace(snapshot_delta=lambda: {'waited_s': 12.5})
+        self.assertEqual(DynamoPieceQueue.waited_total(types.SimpleNamespace(budget=budget)), 12.5)
+        broken = types.SimpleNamespace(snapshot_delta=lambda: 1 / 0)
+        self.assertEqual(DynamoPieceQueue.waited_total(types.SimpleNamespace(budget=broken)), 0.0)
+
+
 def run_bounded(*a, seconds=60, **kw):
     """run(), but a hang is a failed test, not a stuck suite."""
     out = {}
