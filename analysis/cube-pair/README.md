@@ -167,6 +167,7 @@ It never prunes and proves nothing by itself; it produces the evidence for step 
 - **Build:** `enum_q` is built once with the flags the nodes use, `-O3 -fno-math-errno -march=native`, and runs with the settings of `RESEARCH_DEFAULTS`.
 - **Windows:** each window fixes `E_1` and gives `E_2` one of 64 ranges, in a fixed order that spreads over the cell. The trace goes through a named pipe, and the window stops after `--window-lines` lines.
 - **Replay:** every window's trace goes through `replay_a.py`, `{workers}` at a time. Per-bit and per-pick kill counts are added up in `summary.json`.
+- **Seeds:** `--seeds FILE` (one `{"cell": "A14.1.5", "E": [e1, ..., eK]}` per line) makes a cell's windows fix `E_1..E_K` to each seed in turn, so the walk starts deep. `enum_q` still traces the fixed ancestors, so pair it with `--min-depth K+1`. Any prefix is a valid window, so the file is input only, and a window's name and `ranges` say which prefix it was.
 - **Second evaluator:** on `A1B0` cells every trace also goes through [`second_eval.py`](#second-evaluator). `--no-second-eval` turns it off, and `A0` cells never run it because it refuses `A0` lines.
 - **Restart:** `windows.jsonl` records finished windows, so a restarted job skips them, and a window that has a replay but no second evaluation gets one.
 - **Deep lines:** `--min-depth N` keeps and replays only lines for prefixes of depth `N` or more. They are rare early in a window (about 1% at depth 9 or more in `replay-a-1`), so use it with a long `--max-sec` on a node.
