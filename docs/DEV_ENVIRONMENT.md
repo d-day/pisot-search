@@ -242,6 +242,31 @@ Each of these has cost a powered-off node, a duplicate run or an idle bill at le
     `update.sh` holds back an update that would lose work, so it is safe at every start.
   - **Why only the micro:** the unit in `cluster/orchestrator/` assumes a normal clone owned by the admin user (the A1 layout).
 
+- **The dashboard shows the orchestrator host's copy of a node's settings, not the node's.**
+  - Symptom: after `set_env.sh all PISOT_BUDGET_USD=50` and an edit of the real cluster files, `job.py status` still shows `$30` and `wake off`, while `job.py fleet --live` shows `$50`.
+  - Cause: `watchdog.py` reads the cluster files on `oci-free-micro` (`/opt/pisot/src/cluster/ops/clusters/`), and the public feed is built from those.
+  - Fix: copy the changed files there (leave out `PISOT_BARK_KEY`), then restart `pisot-orchestrator`.
+- **A cluster file can disagree with the live `node.env`.**
+  - Symptom: a cluster file says `PISOT_HOLD=1`, but the node takes jobs.
+  - Cause: the cluster file is read at deploy time only, and `set_env.sh` does not write back to it (it says so when it finishes).
+  - Fix: read the live value (`set_env.sh <node> KEY=VALUE --dry-run` prints "now: ..."), and add the same line to the cluster file.
+- **`start.sh`, `update.sh` and `set_env.sh` on several nodes need `--yes`, and a setting change during the idle grace needs `--skip-grace`.**
+  - Symptom: `error: several clusters at once need --yes`, or a refusal "in its grace period".
+  - Cause: prompts cannot be shared between nodes, and a freshly booted node with no job is already in its 5-minute idle grace.
+  - Fix: add the flags; for a budget cap change that is the documented use of `--skip-grace`.
+- **`set_env.sh` prints the value it sets.**
+  - Symptom: `PISOT_BARK_KEY=<the key> is set and the service is working.` in the output.
+  - Cause: the value is part of the confirmation line.
+  - Fix: pipe the output through `sed` that replaces the key, and never log it.
+- **A stopped node updates at boot, but holds back if `ENUM_Q_VERSION` changed and tasks are in flight.**
+  - Symptom: `start.sh --expect-commit=main` warns `CODE MISMATCH` and the node stays on the old commit.
+  - Cause: `cluster/node/update.sh` holds the update so in-flight tasks are not restarted from scratch.
+  - Fix: `update.sh <node> --force --skip-grace --yes` after you have decided the tasks may restart (they are archived, not deleted).
+- **A program job cannot reach S3 on an Oracle or Google node by default.**
+  - Symptom: a program that runs `aws s3` ends within seconds on such a node (`astra-indep-3` on `oci-e5-ad1`).
+  - Cause: the node's S3 key is an `AWS_*` variable in `node.env`, and `program_env()` removes every `AWS_*` variable.
+  - Fix: start the job with `--set PISOT_TEST_PROGRAM_AWS_KEY=1` (PR #732). AWS nodes use an instance role and need nothing.
+
 ## Test jobs and comparison runs
 
 Each of these cost a test run or a wrong comparison on 2026-12-27.
