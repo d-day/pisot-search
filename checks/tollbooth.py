@@ -28,6 +28,8 @@ BRANCH = 'tollbooth-data'
 FILE = 'tollbooth.json'
 RUNS = 30
 VERSION = 1
+HISTORY_FILE = 'main-history.json'
+HISTORY_COLS = ['id', 'created', 'wall', 'ok', 'attempt']      # one row per finished run on main; created = epoch seconds
 
 
 def now_iso():
@@ -98,6 +100,38 @@ def build(repo, prev, n=RUNS, runner=C.gh):
     return {'v': VERSION, 'generated_at': now_iso(), 'limits': limits(), 'runs': rows}, fetched
 
 
+def history_rows(repo, known, runner=C.gh):
+    """Rows for finished runs on main that are not in `known` (a set of run ids), newest first.
+
+    One list call returns 100 runs and no logs are read.  It stops after a page where every run is known,
+    so a run that finished late (it was older than the newest known one) is still found.
+    """
+    rows, page = [], 1
+    while True:
+        raw = runner(['api', 'repos/%s/actions/workflows/%s/runs?branch=main&status=completed&per_page=100&page=%d'
+                      % (repo, WORKFLOW, page)])
+        runs = json.loads(raw).get('workflow_runs', [])
+        fresh = [r for r in runs if r['id'] not in known]
+        for r in fresh:
+            if r.get('conclusion') == 'cancelled' or not (r.get('run_started_at') and r.get('updated_at')):
+                continue
+            wall = (C.ts(r['updated_at']) - C.ts(r['run_started_at'])).total_seconds()
+            rows.append([r['id'], int(C.ts(r['created_at']).timestamp()), round(wall),
+                         1 if r.get('conclusion') == 'success' else 0, r.get('run_attempt') or 1])
+        if not fresh or len(runs) < 100:
+            return rows
+        page += 1
+
+
+def build_history(prev, new_rows):
+    """The whole history file: the rows of `prev` plus `new_rows`, oldest first, one row per run id."""
+    by_id = {r[0]: r for r in (prev or {}).get('rows', [])}
+    for r in new_rows:
+        by_id[r[0]] = r
+    rows = sorted(by_id.values(), key=lambda r: (r[1], r[0]))
+    return {'v': VERSION, 'generated_at': now_iso(), 'cols': HISTORY_COLS, 'rows': rows}
+
+
 def merges_since(repo, since_iso, runner=C.gh):
     """Pull requests merged into main after `since_iso`."""
     raw = runner(['pr', 'list', '--repo', repo, '--state', 'merged', '--base', 'main', '--limit', '100',
@@ -105,19 +139,22 @@ def merges_since(repo, since_iso, runner=C.gh):
     return sum(1 for p in json.loads(raw) if (p.get('mergedAt') or '') > since_iso)
 
 
-def fetch_prev(repo, runner=C.gh):
-    """The file as last published, or None (no branch yet, or unreadable)."""
+def fetch_prev(repo, runner=C.gh, name=FILE, key='runs'):
+    """A file as last published, or None (no branch yet, or unreadable)."""
     try:
         raw = runner(['api', '-H', 'Accept: application/vnd.github.raw+json',
-                      'repos/%s/contents/%s?ref=%s' % (repo, FILE, BRANCH)])
+                      'repos/%s/contents/%s?ref=%s' % (repo, name, BRANCH)])
         data = json.loads(raw)
-        return data if isinstance(data, dict) and data.get('runs') is not None else None
+        return data if isinstance(data, dict) and data.get(key) is not None else None
     except (RuntimeError, ValueError):
         return None
 
 
-def publish(repo, text, runner=C.gh):
-    """Commit `text` as the only file of the orphan branch.  Returns 'created' or 'updated'."""
+def publish(repo, text, runner=C.gh, extra=None):
+    """Commit `text` (and the files in `extra`, name -> text) as the whole tree of the orphan branch.
+
+    Returns 'created' or 'updated'.
+    """
     def call(method, path, body):
         return json.loads(runner(['api', '-X', method, 'repos/%s/git/%s' % (repo, path), '--input', '-'],
                                  stdin=json.dumps(body)))
@@ -126,9 +163,12 @@ def publish(repo, text, runner=C.gh):
         head = json.loads(runner(['api', 'repos/%s/git/ref/heads/%s' % (repo, BRANCH)]))['object']['sha']
     except RuntimeError:
         pass          # no branch yet
-    blob = call('POST', 'blobs', {'content': base64.b64encode(text.encode('utf-8')).decode('ascii'),
-                                  'encoding': 'base64'})
-    tree = call('POST', 'trees', {'tree': [{'path': FILE, 'mode': '100644', 'type': 'blob', 'sha': blob['sha']}]})
+    entries = []
+    for name, body in [(FILE, text)] + sorted((extra or {}).items()):
+        blob = call('POST', 'blobs', {'content': base64.b64encode(body.encode('utf-8')).decode('ascii'),
+                                      'encoding': 'base64'})
+        entries.append({'path': name, 'mode': '100644', 'type': 'blob', 'sha': blob['sha']})
+    tree = call('POST', 'trees', {'tree': entries})
     commit = call('POST', 'commits', {'message': 'tollbooth: CI data of %s' % now_iso(), 'tree': tree['sha'],
                                       'parents': [head] if head else []})
     if head:
@@ -149,23 +189,37 @@ def main(argv=None, runner=C.gh):
     ap.add_argument('--dry-run', action='store_true', help='build the file; publish nothing')
     args = ap.parse_args(argv)
     prev = fetch_prev(args.repo, runner)
+    hist_prev = fetch_prev(args.repo, runner, HISTORY_FILE, 'rows')
+    new_rows = history_rows(args.repo, {r[0] for r in (hist_prev or {}).get('rows', [])}, runner)
+    skip = False
     if prev and not args.force and args.min_merges > 0:
         n = merges_since(args.repo, prev.get('generated_at', ''), runner)
         if n < args.min_merges:
-            print('[tollbooth] %d pull request(s) merged since %s, fewer than %d: nothing to do'
+            print('[tollbooth] %d pull request(s) merged since %s, fewer than %d: the 30-run file stays'
                   % (n, prev.get('generated_at'), args.min_merges))
-            return 0
-    data, fetched = build(args.repo, prev, args.runs, runner)
+            skip = True
+    if skip and not new_rows:
+        print('[tollbooth] no new runs on main: nothing to do')
+        return 0
+    if skip:
+        data, fetched = prev, 0          # republished as it was, next to the new history
+    else:
+        data, fetched = build(args.repo, prev, args.runs, runner)
     text = json.dumps(data, indent=1, sort_keys=True) + '\n'
     print('[tollbooth] %d runs (%d new), limits pr %gs / full %gs'
           % (len(data['runs']), fetched, C.WARN_SEC, C.WARN_SEC_FULL))
+    history = build_history(hist_prev, new_rows)
+    extra = {}
+    if history['rows']:
+        extra[HISTORY_FILE] = json.dumps(history, separators=(',', ':')) + '\n'
+        print('[tollbooth] history of main: %d runs (%d new)' % (len(history['rows']), len(new_rows)))
     if args.out:
         with open(args.out, 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)
     if args.dry_run:
         print('[tollbooth] dry run: not published')
         return 0
-    print('[tollbooth] branch %s %s' % (BRANCH, publish(args.repo, text, runner)))
+    print('[tollbooth] branch %s %s' % (BRANCH, publish(args.repo, text, runner, extra)))
     return 0
 
 

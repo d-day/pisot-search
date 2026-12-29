@@ -20,6 +20,11 @@
   .btn.on { border-color: var(--gcp); background: #1b2d52; }
   .head { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0 0 8px; }
   .head h1 { margin: 0 8px 0 0; }
+  .tab { border-radius: 8px; }
+  .sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+  .chip { background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; font-size: 11px; color: var(--muted); }
+  .chip b { color: var(--text); font-weight: 600; }
   label { color: var(--muted); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 4px 0 2px; font-size: 11px; color: var(--muted); }
   .legend span { display: inline-flex; align-items: center; gap: 5px; }
@@ -44,10 +49,15 @@
 <body>
 <div class="head">
   <h1>🚧 tollbooth</h1>
-  <button class="btn" id="bNow">Today</button>
-  <button class="btn" id="bAll">Silence everything</button>
-  <button class="btn" id="b90">Only the slowest 10%</button>
-  <button class="btn" id="bStack">Stack by tier</button>
+  <button class="btn tab on" id="tabRuns">Last 30 runs</button>
+  <button class="btn tab" id="tabHist">All of main</button>
+  <i class="sep"></i>
+  <span id="acts" class="head" style="margin:0">
+    <button class="btn" id="bNow">Today</button>
+    <button class="btn" id="bAll">Silence everything</button>
+    <button class="btn" id="b90">Only the slowest 10%</button>
+    <button class="btn" id="bStack">Stack by tier</button>
+  </span>
 </div>
 <div id="msg">Loading…</div>
 <div id="main" class="hidden">
@@ -66,11 +76,30 @@
     <div><i class="ln off"></i><span>Not drawn: a failed step fails the whole check, and a job stuck for 5 to 10 minutes is cancelled.</span></div>
   </div>
 </div>
+<div id="hist" class="hidden">
+  <p class="sub">Every finished run of the tests on <code>main</code>: one dot per run, oldest on the left. <span id="hstamp"></span></p>
+  <div id="hmsg">Loading…</div>
+  <div id="hbody" class="hidden">
+    <svg id="hchart" width="100%" role="img" aria-label="Wall time of every CI run on main over time"></svg>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--gcp)"></i>passed</span>
+      <span><i class="sw" style="background:var(--red)"></i>failed</span>
+      <span><i class="sw" style="background:var(--amber)"></i>rerun</span>
+      <span><i class="ln solid" style="display:inline-block;width:14px;border-top-color:var(--text)"></i>median of the last 25 passes</span>
+      <span><i class="ln" style="display:inline-block;width:14px"></i>the line for pushes to <code>main</code></span>
+    </div>
+    <div class="read" id="hread"></div>
+    <h3>Median of passing runs, by day</h3>
+    <div class="chips" id="hdays"></div>
+    <p class="note">Cancelled runs are left out. A dot above 600 s is drawn at the top.</p>
+  </div>
+</div>
 <div id="tip"></div>
 
 <script>
 // The data is written by .github/workflows/tollbooth.yml to the tollbooth-data branch, once 10 more pull requests have merged.
 const DATA_URL = 'https://raw.githubusercontent.com/d-day/pisot-search/tollbooth-data/tollbooth.json';
+const HISTORY_URL = 'https://raw.githubusercontent.com/d-day/pisot-search/tollbooth-data/main-history.json';
 const NS = 'http://www.w3.org/2000/svg';
 const W = 720, X0 = 150, X1 = 590, MAXS = 340, TOP = 80, PITCH = 16, BAR = 10;
 const xs = s => X0 + (X1 - X0) * Math.max(0, Math.min(s, MAXS)) / MAXS;
@@ -232,6 +261,71 @@ function steps() {
   el('text', {x: X(64), y: Y(prN) + 15, 'font-size': 10.5}, 'pull requests', s);
   el('text', {x: X(170), y: Y(RUNS.filter(r => grp(r) === 'main').length) - 6, 'font-size': 10.5, 'font-weight': 700}, 'main', s);
 }
+
+// ---- second tab: every run on main, from main-history.json (rows: id, created, wall, ok, attempt)
+let HIST = null;
+const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
+const medianOf = a => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
+
+function drawHist() {
+  const P = document.getElementById('hchart'), rows = HIST.rows.map(r => ({id: r[0], t: r[1] * 1000, wall: r[2], ok: r[3] === 1, att: r[4]}));
+  P.innerHTML = '';
+  if (!rows.length) { document.getElementById('hmsg').textContent = 'The history file has no runs yet.'; return; }
+  document.getElementById('hmsg').classList.add('hidden');
+  document.getElementById('hbody').classList.remove('hidden');
+  const HW = 720, HH = 300, L = 44, T = 12, B = 26, YMAX = 600, t0 = rows[0].t, t1 = Math.max(rows[rows.length - 1].t, t0 + 1);
+  const x = t => L + (t - t0) / (t1 - t0) * (HW - L - 10), y = v => T + (HH - T - B) * (1 - Math.min(v, YMAX) / YMAX);
+  P.setAttribute('viewBox', `0 0 ${HW} ${HH}`);
+  for (let g = 0; g <= YMAX; g += 100) {
+    el('line', {x1: L, x2: HW - 6, y1: y(g), y2: y(g), stroke: 'var(--border)', opacity: .8}, P);
+    el('text', {x: L - 6, y: y(g) + 3, 'text-anchor': 'end', 'font-size': 10, class: 'mut'}, P, g + ' s');
+  }
+  const days = (t1 - t0) / 864e5, step = days <= 10 ? 1 : days <= 45 ? 7 : 30;
+  for (let d = Math.ceil(t0 / 864e5) * 864e5, k = 0; d <= t1; d += 864e5, k++) {
+    if (k % step) continue;
+    el('line', {x1: x(d), x2: x(d), y1: T, y2: HH - B, stroke: 'var(--border)', opacity: .5}, P);
+    el('text', {x: x(d), y: HH - 8, 'text-anchor': 'middle', 'font-size': 10, class: 'mut'}, P, dayOf(d).slice(5));
+  }
+  const full = LIM.full || 300;
+  el('line', {x1: L, x2: HW - 6, y1: y(full), y2: y(full), stroke: 'var(--amber)', 'stroke-width': 1.3, 'stroke-dasharray': '2 3'}, P);
+  el('text', {x: HW - 8, y: y(full) - 4, 'text-anchor': 'end', 'font-size': 10, 'font-weight': 600}, P, 'main ' + full + ' s');
+  rows.forEach(r => el('circle', {cx: x(r.t), cy: y(r.wall), r: 2.2, opacity: .75, fill: !r.ok ? 'var(--red)' : (r.att > 1 ? 'var(--amber)' : 'var(--gcp)')}, P));
+  const ok = rows.filter(r => r.ok);
+  let d = '';
+  ok.forEach((r, i) => { d += (i ? ' L' : 'M') + x(r.t) + ' ' + y(medianOf(ok.slice(Math.max(0, i - 24), i + 1).map(q => q.wall))); });
+  if (d) el('path', {d, fill: 'none', stroke: 'var(--text)', 'stroke-width': 2}, P);
+  const wk = 7 * 864e5, recent = ok.filter(r => r.t > t1 - wk).map(r => r.wall), before = ok.filter(r => r.t <= t1 - wk && r.t > t1 - 2 * wk).map(r => r.wall);
+  const failed = rows.filter(r => !r.ok).length;
+  document.getElementById('hread').innerHTML =
+    `<div class="card"><div class="k">Runs</div><div class="v">${rows.length} <small>${dayOf(t0)} to ${dayOf(t1)}</small></div></div>` +
+    `<div class="card"><div class="k">Failed</div><div class="v ${failed ? 'bad' : 'ok'}">${failed} <small>${Math.round(100 * failed / rows.length)}%</small></div></div>` +
+    `<div class="card"><div class="k">Median, last 7 days</div><div class="v">${Math.round(medianOf(recent))} s <small>${before.length ? 'before: ' + Math.round(medianOf(before)) + ' s' : ''}</small></div></div>`;
+  const byDay = {};
+  ok.forEach(r => (byDay[dayOf(r.t)] = byDay[dayOf(r.t)] || []).push(r.wall));
+  document.getElementById('hdays').innerHTML = Object.keys(byDay).sort().slice(-14).map(k => `<span class="chip">${k.slice(5)} · <b>${Math.round(medianOf(byDay[k]))} s</b> · ${byDay[k].length} runs</span>`).join('');
+  document.getElementById('hstamp').textContent = 'Data from ' + (HIST.generated_at || '').replace('T', ' ').replace('Z', ' UTC') + '.';
+}
+
+function loadHist() {
+  if (HIST) { drawHist(); return; }
+  const go = d => { HIST = d; drawHist(); };
+  if (window.TOLLBOOTH_HISTORY) { go(window.TOLLBOOTH_HISTORY); return; }
+  fetch(HISTORY_URL, {cache: 'no-cache'}).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(go)
+    .catch(e => { document.getElementById('hmsg').textContent = 'No history yet (' + String(e.message || e) + '). It is written by the tollbooth workflow.'; });
+}
+
+function showTab(which) {
+  const h = which === 'hist';
+  document.getElementById('tabRuns').classList.toggle('on', !h);
+  document.getElementById('tabHist').classList.toggle('on', h);
+  document.getElementById('acts').classList.toggle('hidden', h);
+  document.getElementById('hist').classList.toggle('hidden', !h);
+  if (h) { document.getElementById('main').classList.add('hidden'); document.getElementById('msg').classList.add('hidden'); loadHist(); }
+  else if (RUNS.length) document.getElementById('main').classList.remove('hidden');
+  else document.getElementById('msg').classList.remove('hidden');
+}
+document.getElementById('tabRuns').onclick = () => showTab('runs');
+document.getElementById('tabHist').onclick = () => showTab('hist');
 
 function setLegend() {
   const bars = state.stack
