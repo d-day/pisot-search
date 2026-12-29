@@ -170,9 +170,11 @@ It never prunes and proves nothing by itself; it produces the evidence for step 
 - **Restart:** `windows.jsonl` records finished windows, so a restarted job skips them.
 - **Result:** `ok` is true only when no window has an unconfirmed kill, a wrong mask, a bad line or a full-check difference.
 
-Measured on a laptop: about 10 ms of CPU per replayed line, enum_q and replay together, so 200,000 lines take about 35 CPU-minutes.
-A window yields about 60 lines on average, so a cell may stop on `--max-windows` before it reaches `--lines`; `summary.json` says which (`stopped_by`).
-`--max-minutes` stops new windows after that long.
+Measured on a laptop:
+
+- **Cost:** about 10 ms of CPU per replayed line, `enum_q` and replay together, so 200,000 lines take about 35 CPU-minutes.
+- **Yield:** a window gives about 60 lines on average, so a cell may stop on `--max-windows` before it reaches `--lines`. `summary.json` says which, under `stopped_by`.
+- **Limit:** `--max-minutes` stops new windows after that long.
 The test is `analysis/test_cube_pair_replay_job.py`, about 30 s.
 
 What it does not do:
