@@ -309,10 +309,10 @@ def test_archived_cells_count_as_ledger_records():
         p = os.path.join(tmp, 'dup.json')
         with open(p, 'w') as f:
             json.dump(recs[2], f)
-        assert la.add(done + [p], ledger, archive) == 0
+        assert la.add(done + [p], ledger, archive, allow_no_origin=True) == 0
         assert len(la.archive_files(archive)) == 2
         assert la.read_text(la.archive_files(archive)[0]) == json.dumps(la.read_record(la.archive_files(archive)[0]))
-        assert la.add(done, ledger, archive) == 0           # idempotent
+        assert la.add(done, ledger, archive, allow_no_origin=True) == 0           # idempotent
         assert cr.main(args + ['--check']) == 1              # archive changed: stale
         assert cr.main(args) == 0
         doc = json.load(open(out))
@@ -323,7 +323,7 @@ def test_archived_cells_count_as_ledger_records():
         # A different record for an archived cell is refused.
         with open(done[0], 'w') as f:
             json.dump(_row(keys[0], [((9, 9), 'EMPTY')]), f)
-        assert la.add(done[:1], ledger, archive) == 1
+        assert la.add(done[:1], ledger, archive, allow_no_origin=True) == 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print('[ok] archived cells count as ledger records')

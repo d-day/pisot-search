@@ -3,6 +3,7 @@ import contextlib, gzip, io, json, os, re, shlex, shutil, subprocess, sys, tempf
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check_docs, check_results, check_secrets, check_survivors
+import row_origin                       # check_results puts muse-resume/pipeline on the path
 
 FAKE_AWS_KEY = 'AKIA' + 'ABCDEFGHIJKLMNOP'           # split so this file never matches itself
 FAKE_GH = 'ghp_' + 'a' * 18 + 'B' * 18
@@ -131,6 +132,16 @@ def row(case='B', t=12, delta=1, L=4, surv=((2, -3, 1),), **extra):
     return json.dumps(r)
 
 
+PROOF_ORIGIN = {'v': 1, 'mode': 'proof', 'run': '', 'git_sha': 'abc123', 'table': '',
+                'region': '', 'namespace': ''}
+TEST_ORIGIN = dict(PROOF_ORIGIN, mode='test', run='some-test-1')
+
+
+def row_o(origin=PROOF_ORIGIN, **kw):
+    """A ledger line that carries an origin: what a current worker writes for a new row."""
+    return row(origin=origin, **kw)
+
+
 class Results(unittest.TestCase):
     def test_clean_ledger(self):
         rows, problems = check_results.parse('\n'.join([row(L=4), row(L=5)]) + '\n')
@@ -202,6 +213,7 @@ class SlimArchive(unittest.TestCase):
         self.la = ledger_archive
         self.tmp = tempfile.mkdtemp()
         self.rec = {'case': 'B', 't': 1, 'delta': 0, 'L': 2, 'd': 4, 'Q_count': 2, 'extra': 'kept',
+                    'origin': PROOF_ORIGIN,
                     'survivors': [{'Q': [2, -3], 'A_coeffs_asc': [2, 1, 2], 'F0': 1.5, 'LB': 1.0, 'lll_status': 'EMPTY'},
                                   {'Q': [2, -4], 'A_coeffs_asc': [2, 0, 2], 'F0': 1.5, 'LB': 1.0, 'lll_status': 'EMPTY'}]}
 
@@ -413,11 +425,64 @@ class EndToEnd(unittest.TestCase):
     def test_clean_change_passes(self):
         open('notes.md', 'a').write('\nAnother short line.\n')
         with open(check_results.PATH, 'a') as f:
-            f.write(row(L=5) + '\n')
+            f.write(row_o(L=5) + '\n')
         self.commit('ok')
         self.assertEqual(check_secrets.main(['--base', 'HEAD~1']), 0)
         self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)
         self.assertEqual(check_docs.main(['--base', 'HEAD~1']), 0)
+
+    def append_row(self, line):
+        with open(check_results.PATH, 'a') as f:
+            f.write(line + '\n')
+        self.commit('add a row')
+
+    def test_new_row_without_origin_fails_and_old_rows_are_not_asked(self):
+        self.append_row(row(L=5))
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)       # new, no origin
+        self.append_row(row_o(L=6))
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)       # L=4 and L=5 are old now
+
+    def test_new_row_with_a_proof_origin_naming_no_commit_fails(self):
+        self.append_row(row_o(dict(PROOF_ORIGIN, git_sha=''), L=5))
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
+
+    def test_a_test_origin_passes_only_when_its_run_is_approved(self):
+        self.append_row(row_o(TEST_ORIGIN, L=5))
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)       # nothing approved
+        os.makedirs('checks', exist_ok=True)
+        with open(row_origin.APPROVED, 'w') as f:
+            json.dump({'runs': {'some-test-1': 'reviewed by hand'}}, f)
+        self.commit('approve the run')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)
+
+    def test_an_exception_excuses_a_missing_origin_but_never_a_test_run(self):
+        os.makedirs('checks', exist_ok=True)
+        with open(row_origin.EXCEPTIONS, 'w') as f:
+            json.dump({'cells': {'B_12_d1_L5': 'written by an older worker, checked by hand',
+                                 'B_12_d1_L6': 'a reason'}}, f)
+        self.append_row(row(L=5))
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)       # excused: no origin
+        self.append_row(row_o(TEST_ORIGIN, L=6))
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)       # an unapproved test run
+
+    def test_a_broken_approval_file_fails_the_check(self):
+        os.makedirs('checks', exist_ok=True)
+        with open(row_origin.APPROVED, 'w') as f:
+            f.write('{"runs": ["not", "a", "map"]}')
+        self.append_row(row_o(L=5))
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
+
+    def test_a_new_archived_cell_needs_an_origin_too(self):
+        archive(row(L=5) + '\n', 'B_12_d1_L5')
+        open(f'{check_results.ARCHIVE}/t12/B_12_d1_L5.compact.json', 'w').write('{}')
+        self.commit('archive without origin')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
+
+    def test_a_new_archived_cell_with_an_origin_passes(self):
+        archive(row_o(L=5) + '\n', 'B_12_d1_L5')
+        open(f'{check_results.ARCHIVE}/t12/B_12_d1_L5.compact.json', 'w').write('{}')
+        self.commit('archive with origin')
+        self.assertEqual(check_results.main(['--base', 'HEAD~1']), 0)
 
     def test_added_zip_is_scanned(self):
         open('clean.zip', 'wb').write(make_zip({'n.txt': 'fine\n'}))
@@ -465,7 +530,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)
 
     def test_archived_cell_may_be_added_never_changed(self):
-        archive(row(L=5) + '\n', 'B_12_d1_L5')
+        archive(row_o(L=5) + '\n', 'B_12_d1_L5')
         self.commit('archive a cell')
         self.assertEqual(check_results.main(['--base', 'HEAD~1']), 1)   # no summary file beside it yet
         open(f'{check_results.ARCHIVE}/t12/B_12_d1_L5.compact.json', 'w').write('{}')

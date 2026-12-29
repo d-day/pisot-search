@@ -257,7 +257,7 @@ class Merging(Files):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             for i, (s, problems) in enumerate(((HELD, 1), (FOUND, 1), (surv('EMPTY', q=ROWS[0]), 1), (EMPTY, 0), (OPEN, 0))):
-                self.assertEqual(ledger_archive.add([self.file(f'done{i}.json', [row(s)])], ledger, archive), problems, s)
+                self.assertEqual(ledger_archive.add([self.file(f'done{i}.json', [row(s)])], ledger, archive, allow_no_origin=True), problems, s)
         self.assertFalse(os.path.exists(archive))
         self.assertIn('UNRESOLVED', out.getvalue())
 
@@ -269,7 +269,7 @@ class Merging(Files):
         rows = [fast] + [dict(s, Q=q, A_coeffs_asc=[1, 2]) for s, q in zip((HELD, FOUND, OPEN), ROWS[1:] + [[3] * 10])]
         ledger, archive = self.file('ledger.jsonl', []), os.path.join(self.d, 'archive')
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(ledger_archive.add([self.file('done.json', [row(*rows, key=CELL)])], ledger, archive, slim=True), 0)
+            self.assertEqual(ledger_archive.add([self.file('done.json', [row(*rows, key=CELL)])], ledger, archive, slim=True, allow_no_origin=True), 0)
         got = ledger_archive.read_record(ledger_archive.archive_path(CELL, archive))
         self.assertEqual(got['survivors'], [{k: v for k, v in s.items() if k != 'A_coeffs_asc'} for s in rows])
         self.assertEqual([evidence.proof_decision(s) for s in got['survivors']], ['EMPTY', 'UNRESOLVED', 'FOUND', 'OPEN'])
@@ -286,7 +286,7 @@ class Merging(Files):
         with contextlib.redirect_stdout(io.StringIO()):
             for i, (s, problems) in enumerate(((HELD, 1), (FOUND, 1), (surv('EMPTY', q=ROWS[0]), 1), (EMPTY, 0))):
                 done = self.file(f'done{i}.json', [row(dict(s, A_coeffs_asc=[1, 2]))])
-                self.assertEqual(ledger_archive.add([done], ledger, archive, slim=True), problems, s)
+                self.assertEqual(ledger_archive.add([done], ledger, archive, slim=True, allow_no_origin=True), problems, s)
         self.assertFalse(os.path.exists(archive))
 
     def errors(self, old, new):
@@ -330,7 +330,7 @@ class Readers(Files):
         main, archive = self.file('q_search_results.jsonl', []), os.path.join(self.d, 'ledger')
         shutil.rmtree(archive, ignore_errors=True)
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(ledger_archive.add([self.file('done.json', [row(*survivors)])], main, archive), 0)
+            self.assertEqual(ledger_archive.add([self.file('done.json', [row(*survivors)])], main, archive, allow_no_origin=True), 0)
             self.assertEqual(ledger_archive.summarize(archive, check=True), 0)
         return main, next(committed_ledger.compact_rows(archive))
 
@@ -544,7 +544,7 @@ class Certificates(Files):
             with self.subTest(s):
                 shutil.rmtree(archive, ignore_errors=True)
                 with contextlib.redirect_stdout(io.StringIO()):
-                    ledger_archive.add([self.file('done.json', [row(s, key=cell)])], self.file('none.jsonl', []), archive)
+                    ledger_archive.add([self.file('done.json', [row(s, key=cell)])], self.file('none.jsonl', []), archive, allow_no_origin=True)
                 with mock.patch.object(gc, 'PIPE_DIR', self.d), mock.patch.object(gc, 'CERT_DIR', self.d), \
                         mock.patch.object(q_search, 'CKPT_DIR', os.path.join(self.d, 'none')):
                     saved = gc.saved_evidence([], {}, {cell: ledger_archive.archive_path(cell, archive)})
@@ -583,7 +583,7 @@ class Certificates(Files):
     def archive(self, record, archive):
         shutil.rmtree(archive, ignore_errors=True)
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(ledger_archive.add([self.file('done.json', [record])], self.file('none.jsonl', []), archive), 0)
+            self.assertEqual(ledger_archive.add([self.file('done.json', [record])], self.file('none.jsonl', []), archive, allow_no_origin=True), 0)
 
     def test_an_archive_file_named_for_another_cell_stops_it(self):
         import generate_certificates as gc

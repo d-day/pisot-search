@@ -22,6 +22,7 @@ import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, o
 import q_search
 import piece_mirror
 import piece_worker
+import row_origin
 import walk_selection
 import fault_hooks
 from reconcile import Exclusions, Results, Poll, label, remote_done
@@ -1022,6 +1023,9 @@ def main():
     git_sha, git_dirty = _git_state(BASE)
     if args.test_run and not git_sha:     # a test run's own copy of the code
         git_sha = os.environ.get('PISOT_TEST_GIT_SHA') or None
+    # Written into every row this run finishes: proof or test, which run, which commit
+    # (muse-resume/pipeline/row_origin.py; the piece queue adds its table below).
+    origin = row_origin.build(args.test_run, git_sha or '')
     caps_version = hashlib.sha256(json.dumps(
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
          sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
@@ -1151,7 +1155,7 @@ def main():
         case, t, delta, L = key
         c_fin = time.perf_counter()
         try:
-            r = split_result(state, trace_k=trace_k)
+            r = row_origin.stamp(split_result(state, trace_k=trace_k), origin)
         except (OSError, UnicodeError) as e:
             # A saved file of the cell cannot be read, and a solution may be in it: store and delete nothing.
             _quarantine_task(key, f'saved progress cannot be read: {e!r}')
@@ -1669,6 +1673,8 @@ def main():
         pq_res = piece_worker.run_piece_queue(
             pq=pq, cfg=pq_cfg, pending=pending, done=done, s3q=s3q,
             results_path=results_path,
+            origin=row_origin.build(args.test_run, git_sha or '', table=pq.store.table,
+                                    region=pq.store.region, namespace=pq.store.namespace),
             caps={'mode': caps_mode, 'version': caps_version},
             trace_k=trace_k, workers=workers, sub_timeout=args.sub_timeout,
             max_subtasks=args.max_subtasks, shadow=shadow, live_caps=live_caps,
