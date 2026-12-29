@@ -145,5 +145,15 @@ These details have surprised agents on their first cluster run.
   Always queue work through `job.py` or `evaluate.py` so reports, answer checks, and dashboard cards work.
 * **Check live fleet state before proposing.**\
   Read `python3 cluster/ops/job.py status` and `docs/FLEET.md` rather than relying on older handoff notes.
+* **The queue answers fast: look after a minute, not after a quarter of an hour.**\
+  A job whose node is up should show as running within 30 to 60 seconds, and a node that has to be powered on should be up within about a minute.\
+  If a job still says `waiting` after 2 minutes, something is wrong, so stop waiting and find out why.
+  * **Read the last lines of the start command first.**\
+    `not started: no one to ask here` means nothing was started.\
+    Run the command it prints, for example `job.py wake <id> --wake auto --yes`.
+  * **Then run `job.py show <id>`.**\
+    `waiting` with no node named means no node has taken the job.
+  * **Do not leave a watcher polling every minute for half an hour.**\
+    Check the start once after a minute, then wait for the result.
 * **Do not count `BUDGET_EXCEEDED` or partial runs as exclusions.**\
   Unfinished work is undecided until an exact checker verifies complete coverage.
