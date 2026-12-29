@@ -136,7 +136,8 @@ A test that flakes twice gets quarantined by name in the `Makefile` skip list, w
 GitHub Free allows 20 jobs at once, and one full run is 19 jobs.
 
 - **Why:** a push to `main` runs every tier, so it competes with open pull requests for runners.
-- **Cap:** on pushes, `max-parallel` limits `analysis` to 2 jobs and `fleet`, `cluster` and `rust` to 1 each.
+- **Cap:** on pushes, `max-parallel` limits `analysis` to 4 jobs and `fleet`, `cluster` and `rust` to 2 each. That is at most 12 jobs at once, so about 8 slots stay free.
+- **History:** the first caps (2 and 1) made pushes to `main` take 217–276 s instead of 95–140 s, because jobs waited their turn. The same jobs took the same time. Estimated with these caps: about 136 s.
 - **Not capped:** pull requests, the nightly run and manual runs; every test still runs.
 - **Hung fetch:** `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME` only act on a transfer that has started and then slows down.\\
   They did not stop three `actions/checkout` hangs in `#693`, `#707` and `#708`: the log stopped after "Setting up auth" and the job waited until its timeout.
