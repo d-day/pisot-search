@@ -1,0 +1,8 @@
+{"id": "t14-B0-L5-m0", "payload": {"t": 14, "case": "B0", "L": 5, "mask": 0}}
+{"id": "t14-A1-L6-m0", "payload": {"t": 14, "case": "A1", "L": 6, "mask": 0}}
+{"id": "t14-A0-L4-m0", "payload": {"t": 14, "case": "A0", "L": 4, "mask": 0}}
+{"id": "t14-B1-L4-m3", "payload": {"t": 14, "case": "B1", "L": 4, "mask": 3}}
+{"id": "t15-A0-L2-m2", "payload": {"t": 15, "case": "A0", "L": 2, "mask": 2}}
+{"id": "t15-B0-L3-m0", "payload": {"t": 15, "case": "B0", "L": 3, "mask": 0}}
+{"id": "t15-B1-L5-m0", "payload": {"t": 15, "case": "B1", "L": 5, "mask": 0}}
+{"id": "t15-A1-L7-m0", "payload": {"t": 15, "case": "A1", "L": 7, "mask": 0}}
