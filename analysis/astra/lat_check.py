@@ -428,6 +428,8 @@ def check_run(stderr, t, L, stat, track):
             stat['calls of the lattice step'] += calls
             stat['nodes it rejected'] += int(f[4])
             track['oq'] = max(track['oq'], float(f[5]))
+            if len(f) > 6:
+                stat['partial mask losses'] += int(f[6])
         elif line.startswith('LAT '):
             lines.append(line)
     w = {k: (-v if -v > Fr(1e-300) else Fr(0)) for k, v in kap.items()}
