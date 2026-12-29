@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T21:36:36Z",
+ "generated_at": "2026-12-29T21:37:45Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,46 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T19:11:45Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52593658475,
-   "jobs": 20,
-   "longest_job": 86.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 763,
-   "slowest_checkout": 6.0,
-   "start_spread": 152.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     72.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     62.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 58.9,
-    "changes": 2.5,
-    "checks": 18.5,
-    "cluster": 27.6,
-    "enum": 2.2,
-    "fleet": 14.1,
-    "gap": 5.0,
-    "rust": 23.2,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 162.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/ledger-origin-check",
    "conclusion": "success",
@@ -1267,6 +1227,44 @@
    },
    "wall": 184.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "docs/astra-cube-pair-a-reviews",
+   "conclusion": "success",
+   "created": "2026-12-29T21:34:38Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52618687289,
+   "jobs": 18,
+   "longest_job": 117.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 783,
+   "slowest_checkout": 7.0,
+   "start_spread": 153.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     105.4,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     71.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 83.3,
+    "changes": 8.0,
+    "checks": 10.0,
+    "cluster": 22.3,
+    "fleet": 13.3,
+    "gap": 16.0,
+    "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 163.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
