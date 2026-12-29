@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T21:23:35Z",
+ "generated_at": "2026-12-29T21:36:36Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,46 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T19:06:59Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52592812555,
-   "jobs": 20,
-   "longest_job": 102.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 766,
-   "slowest_checkout": 10.0,
-   "start_spread": 170.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     83.0,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     76.8,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 77.7,
-    "changes": 2.5,
-    "checks": 17.6,
-    "cluster": 33.3,
-    "enum": 3.7,
-    "fleet": 11.7,
-    "gap": 8.0,
-    "rust": 15.7,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 178.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1257,6 +1217,56 @@
    },
    "wall": 159.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-29T21:33:09Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52618430619,
+   "jobs": 20,
+   "longest_job": 118.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 782,
+   "slowest_checkout": 7.0,
+   "start_spread": 167.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     104.5,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     78.8,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     74.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe_a.py",
+     60.7,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 76.5,
+    "changes": 7.0,
+    "checks": 14.3,
+    "cluster": 22.0,
+    "enum": 2.4,
+    "fleet": 12.1,
+    "gap": 7.0,
+    "rust": 25.8,
+    "turnstile": 3.0,
+    "wait": 14.0
+   },
+   "wall": 184.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
