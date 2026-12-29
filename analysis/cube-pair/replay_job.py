@@ -2,7 +2,7 @@
 """Exact replay of the A1B0/A0 count-only probe on slices of real cells, as a program job.
 
 usage: replay_job.py OUT WORKERS [--cells A13.1.4 ...] [--lines N] [--window-lines N]
-                     [--max-windows N] [--max-sec S] [--max-minutes M] [--cflags=FLAGS]
+                     [--max-windows N] [--max-sec S] [--max-minutes M] [--min-depth N] [--cflags=FLAGS]
 
 Run it with `job.py start ID --code runs/ID --workdir analysis/cube-pair
 --program "replay_job.py {out} {workers}" ...` (docs/JOBS.md, "Program jobs").
@@ -93,8 +93,10 @@ def build(out, cflags):
     return exe
 
 
-def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec):
-    """Run enum_q on one window; returns (trace lines kept, enum_q exit status, seconds)."""
+def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec, min_depth=0):
+    """Run enum_q on one window; returns (trace lines kept, enum_q exit status, seconds).
+
+    With min_depth, only trace lines for prefixes of that depth or deeper are kept and counted."""
     fifo = os.path.join(out, 'traces', name + '.fifo')
     trace = os.path.join(out, 'traces', name + '.trace')
     if os.path.exists(fifo):                                     # left by a killed run
@@ -120,7 +122,8 @@ def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec):
                     buf += chunk
                     *lines, buf = buf.split(b'\n')
                     for ln in lines:
-                        if kept < cap and ln.startswith(b'CPA '):
+                        if kept < cap and ln.startswith(b'CPA ') and \
+                                (not min_depth or int(ln.split(b' ', 5)[4]) >= min_depth):
                             tf.write(ln + b'\n')
                             kept += 1
                 elif proc.poll() is not None:
@@ -171,6 +174,8 @@ def main(argv=None):
     ap.add_argument('--max-sec', type=float, default=30.0, help='longest one window may run')
     ap.add_argument('--max-minutes', type=float, default=0.0,
                     help='stop starting new windows after this long (0 = no limit)')
+    ap.add_argument('--min-depth', type=int, default=0,
+                    help='keep only trace lines for prefixes of this depth or deeper (0 = all)')
     ap.add_argument('--cflags', default=CFLAGS)
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out)
@@ -191,7 +196,7 @@ def main(argv=None):
     def one_window(label, mode, t, L, ceil, e1, lo2, hi2, name):
         """Generate one window's trace and replay it; one worker thread does both."""
         kept, status, secs = run_window(exe, out, name, mode, t, L, ceil, [(e1, e1), (lo2, hi2)],
-                                        a.window_lines, a.max_sec)
+                                        a.window_lines, a.max_sec, a.min_depth)
         rec = dict(name=name, cell=label, mode=mode, e1=e1, e2=[lo2, hi2], lines=kept, enum_status=status,
                    seconds=round(secs, 2))
         trace = os.path.join(out, 'traces', name + '.trace')
@@ -265,8 +270,9 @@ def main(argv=None):
     lines = [f'ok={summary["ok"]} windows={summary["windows"]} lines={total.get("lines", 0)} '
              f'bit_kills={total.get("bit_kills", 0)} failed={len(bad)}']
     for cell, st in sorted(per_cell.items()):
+        depths = {int(k): v for k, v in st.get('depths', {}).items()}
         lines.append(f'{cell}: lines={st["lines"]} stopped_by={stopped.get(cell)} '
-                     f'kills_by_bit={st.get("kills_by_bit", {})}')
+                     f'kills_by_bit={st.get("kills_by_bit", {})} depths={dict(sorted(depths.items()))}')
     with open(os.path.join(out, 'report.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     print('\n'.join(lines), flush=True)

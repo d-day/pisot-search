@@ -114,5 +114,23 @@ class ReplayJob(unittest.TestCase):
         self.assertEqual(summary['failed_windows'], [name])
 
 
+@unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
+class MinDepth(unittest.TestCase):
+    """--min-depth keeps and replays only trace lines for prefixes of that depth or deeper."""
+
+    def test_only_deep_lines_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'out')
+            rc = replay_job.main([out, '2', '--cells', 'A13.1.5', '--min-depth', '5', '--lines', '40',
+                                  '--window-lines', '40', '--max-windows', '40', '--max-sec', '3', '--cflags=-O2'])
+            with open(os.path.join(out, 'summary.json')) as f:
+                summary = json.load(f)
+        self.assertEqual(rc, 0)
+        depths = {int(k): v for k, v in summary['total']['depths'].items()}
+        self.assertTrue(depths)
+        self.assertGreaterEqual(min(depths), 5)
+        self.assertEqual(sum(depths.values()), summary['total']['lines'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -168,6 +168,7 @@ It never prunes and proves nothing by itself; it produces the evidence for step 
 - **Windows:** each window fixes `E_1` and gives `E_2` one of 64 ranges, in a fixed order that spreads over the cell. The trace goes through a named pipe, and the window stops after `--window-lines` lines.
 - **Replay:** every window's trace goes through `replay_a.py`, `{workers}` at a time. Per-bit and per-pick kill counts are added up in `summary.json`.
 - **Restart:** `windows.jsonl` records finished windows, so a restarted job skips them.
+- **Deep lines:** `--min-depth N` keeps and replays only lines for prefixes of depth `N` or more. They are rare early in a window (about 1% at depth 9 or more in `replay-a-1`), so use it with a long `--max-sec` on a node.
 - **Result:** `ok` is true only when no window has an unconfirmed kill, a wrong mask, a bad line or a full-check difference.
 
 Measured on a laptop:
