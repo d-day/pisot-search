@@ -71,10 +71,26 @@ def tier_seconds(run, jobs):
     return {k: round(v, 1) for k, v in out.items() if v > 0}
 
 
+MERGE_TITLE = re.compile(r'Merge pull request #(\d+)|\(#(\d+)\)\s*$')
+
+
+def pr_number(run):
+    """The pull request a run belongs to, or None.
+
+    A pull request run lists it.  A push to main has none, so the number is read from the merge commit's title
+    ("Merge pull request #725 from ..." or a squash title ending "(#725)").
+    """
+    prs = run.get('pull_requests') or []
+    if prs and prs[0].get('number'):
+        return prs[0]['number']
+    m = MERGE_TITLE.search(run.get('display_title') or '')
+    return int(m.group(1) or m.group(2)) if m else None
+
+
 def record(run, jobs, log):
     """One row of the file: the bot's numbers for the run, plus what failed."""
     a = C.analyse(run, jobs, log)
-    return {'id': run['id'], 'branch': run.get('head_branch') or '', 'event': run.get('event') or '',
+    return {'id': run['id'], 'pr': pr_number(run), 'branch': run.get('head_branch') or '', 'event': run.get('event') or '',
             'conclusion': run.get('conclusion') or '', 'created': run.get('created_at') or '',
             'wall': round(a['wall'], 1), 'warn_sec': a['warn_sec'], 'jobs': a['jobs'],
             'longest_job_name': a['longest_job'][0], 'longest_job': round(a['longest_job'][1], 1),
@@ -90,7 +106,7 @@ def build(repo, prev, n=RUNS, runner=C.gh):
     have = {r['id']: r for r in (prev or {}).get('runs', [])}
     rows, fetched = [], 0
     for r in finished_runs(repo, n, runner):
-        if r['id'] in have and 'tiers' in have[r['id']]:      # rows from before `tiers` existed are fetched again
+        if r['id'] in have and 'tiers' in have[r['id']] and 'pr' in have[r['id']]:      # rows from before `tiers` or `pr` existed are fetched again
             rows.append(have[r['id']])
             continue
         run, jobs, log = C.fetch(repo, r['id'], runner)

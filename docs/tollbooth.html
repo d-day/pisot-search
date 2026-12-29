@@ -150,7 +150,7 @@ function showTip(ev, r) {
   const rows = [];
   const add = (html) => rows.push(html);
   const esc = s => String(s).replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
-  add(`<b>${r.event === 'pull_request' ? esc(r.branch) : 'main (' + esc(r.event) + ')'}</b> <span style="color:var(--muted)">#${r.id}</span>`);
+  add(`<b>${r.event === 'pull_request' ? esc(r.branch) : 'main (' + esc(r.event) + ')'}</b> <span style="color:var(--muted)">${r.pr ? 'PR #' + r.pr + ', ' : ''}run #${r.id}</span>`);
   add(`Whole run: <b>${Math.round(r.wall)} s</b>${r.wall > state[grp(r)] ? ' (over the line)' : ''}`);
   add(`Longest job: ${esc(r.longest_job_name)} ${Math.round(r.longest_job)} s`);
   add(r.rerun ? 'Jobs started over a rerun gap' : `Jobs started ${Math.round(r.start_spread)} s apart`);
@@ -182,7 +182,8 @@ function draw() {
     const y = TOP + i * PITCH, cy = y + PITCH / 2, g = grp(r), lim = state[g], over = r.wall > lim, strong = g === 'main';
     const gg = el('g', {});
     el('rect', {x: 0, y: y, width: W, height: PITCH, fill: 'transparent'}, gg);
-    const lab = strong ? 'main (' + (r.event === 'push' ? 'push' : r.event) + ')' : (r.branch.length > 22 ? r.branch.slice(0, 21) + '…' : r.branch);
+    const lab = strong ? 'main (' + (r.event === 'push' ? 'push' : r.event) + ')' : (r.branch.length > 16 ? r.branch.slice(0, 15) + '…' : r.branch);
+    if (r.pr) el('text', {x: 2, y: cy + 4, 'text-anchor': 'start', 'font-size': 10.5, 'font-weight': 600, class: 'mut'}, '(#' + r.pr + ')', gg);   // far left: which pull request
     el('text', {x: X0 - 6, y: cy + 4, 'text-anchor': 'end', 'font-size': 10.5, 'font-weight': strong ? 700 : 400}, lab, gg);
     const col = r.conclusion === 'failure' ? 'var(--red)' : 'var(--gcp)', op = strong ? 1 : 0.5, end = xs(r.wall), cut = xs(lim);
     if (state.stack && r.tiers && Object.keys(r.tiers).length) {
