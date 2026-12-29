@@ -180,6 +180,9 @@ Three things to know when reading them:
 `PISOT_PIECE_QUEUE=dynamo` and `PISOT_FLOWLINE_ENABLED=1` are now enabled by default for shared proof jobs (opt out with `PISOT_PIECE_QUEUE=0` / `PISOT_FLOWLINE_ENABLED=0`).
 
 - **`PISOT_TEST_*` stays test-only:** `PISOT_TEST_PIECE_QUEUE=dynamo` is still refused without `--test-run`.
+- **Where a proof run keeps its records:** under `proof/<the queue's path>` (`run_namespace` in `muse-resume/pipeline/piece_worker.py`), for example `proof/queue/t12-13`. All proof nodes on one queue meet there, and two queues never mix. A test run keeps `test-runs/<run id>`.
+- **Fixed in this change:** a proof job has no run id, so its namespace used to be `test-runs/`, which the table store refuses. Building the queue raised a `ValueError` before any search started. A queue with no path, or a name the table cannot use, now stops with a plain message.
+- **Not yet exercised end to end:** the evidence below comes from test runs. Nothing has run a shared proof job through this path on a scratch queue, and `cluster/audit_cell.py` still reads only `test-runs/` namespaces.
 - **`astrawalk` stays test-only:** `PISOT_WALK_ENGINE` is unaffected by this change.
 - **Evidence:** Fable 5.2 soundness review cleared (`#617`, `#618`), `pq-crashover-1` passed, and 6-node `t13-flow-6n-2` passed `check_test_run.py` + `audit_cell.py` (`8/8` cells, `18,696` pieces, `0` failures with `--blob-uri s3://<bucket>`, `8.0 s` finish spread, `1` retry in `1,227` heartbeats).
 - **Rare duplicate-row note:** if a node dies permanently *after* writing a cell's final row before clearing its lease, another node may write a second row, which `checks/check_results.py` flags.
