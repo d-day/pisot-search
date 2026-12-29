@@ -642,6 +642,7 @@ class TestBudgetGuard(unittest.TestCase):
     def watch(self, costs, worker_alive=True, idle_kill_min=0, on_tick=None, max_ticks=50):
         """Run watch_budget with simulated minutes. costs[i] is cost_state at tick i."""
         sent, runs, clock = [], [], {'t': 1_800_000_000.0, 'tick': 0}
+        self.signalled = 0
 
         def fake_sleep(sec):
             if sec == 60:
@@ -659,6 +660,7 @@ class TestBudgetGuard(unittest.TestCase):
              mock.patch.object(guard.time, 'time', lambda: clock['t']), \
              mock.patch.object(guard.time, 'monotonic', lambda: clock['t']), \
              mock.patch.object(guard, '_worker_alive', lambda: worker_alive), \
+             mock.patch.object(guard, '_signal_main_workers', self.count_signal), \
              mock.patch.object(guard.subprocess, 'run', lambda cmd, **k: runs.append(cmd)), \
              mock.patch.object(guard.pisot_ntfy, 'send',
                                lambda text, body, *a, **k: sent.append((text, k.get('to')))):
@@ -670,6 +672,29 @@ class TestBudgetGuard(unittest.TestCase):
             except StopLoop:
                 pass
         return sent, runs
+
+    def count_signal(self):
+        """Stands in for gcp_budget_guard._signal_main_workers. The real one reads /proc and SIGTERMs every
+        top-level process on the machine whose command line names worker.py, check_run.py, program_job.py or
+        foreign_watch.py: it must never run in a test, or it kills whatever else is running (a stub worker of
+        test_run.sh in a parallel suite; a real worker on a laptop)."""
+        self.signalled += 1
+
+    def test_a_cap_tells_the_workers_to_stop_and_a_test_never_does_it_for_real(self):
+        import subprocess
+        import sys
+        import time
+        if not os.path.isdir('/proc'):
+            self.skipTest('/proc: the real call reads it, so only Linux can show the harm')
+        bystander = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', 'worker.py'])
+        self.addCleanup(bystander.wait)       # cleanups run last-in first-out: kill it, then wait for it
+        self.addCleanup(bystander.kill)
+        time.sleep(0.2)
+        self.set_cost(1.0)
+        self.watch([14.3])
+        self.assertGreaterEqual(self.signalled, 1, 'the cap must ask the workers to stop')
+        time.sleep(0.3)
+        self.assertIsNone(bystander.poll(), 'a process whose command line names worker.py was signalled by a test')
 
     def test_every_kind_of_worker_counts_as_busy(self):
         import re
