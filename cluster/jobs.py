@@ -28,6 +28,7 @@ sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'node')
 import foreign_watch  # noqa: E402  (what a watch may name)
 import run_about  # noqa: E402
 import s3_queue  # noqa: E402
+import table_pool  # noqa: E402
 from s3_queue import S3Transient, S3WorkQueue  # noqa: E402
 
 STATES = ('on', 'stopped', 'done')
@@ -648,6 +649,11 @@ def job_env(env, node, jobs_uri, job):
         del out[k]              # every node must search a job the same way
     if job['workers']:
         out['PISOT_WORKERS'] = str(job['workers'])
+    if job['table'] not in ('', 'auto'):         # the piece table this job was given (cluster/table_pool_io.py)
+        out['PISOT_PIECES_TABLE'] = job['table']
+        region = table_pool.region_of(job['table'], env)
+        if region:
+            out['PISOT_PIECES_REGION'] = region
     work = work_of(job)
     if work in ON_ONE_MACHINE:
         out.update(PISOT_MODE='speculative', PISOT_SPECULATIVE_RUN_ID=job['id'], PISOT_TEST_SHARED='0',

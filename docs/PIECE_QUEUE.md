@@ -51,16 +51,20 @@ A run keeps all its records in one table, chosen when it starts (`PISOT_PIECES_T
 The earlier mode that split one run across two tables by a hash of the key (`PISOT_TEST_PIECE_QUEUE_TABLE2`) was removed: it measured slower than one table at `cap=100` (`n7-05` to `n7-09`, see [FLOWLINE_ANALYSIS.md](FLOWLINE_ANALYSIS.md)).
 The second table, `pisot-pieces-2` in `us-east-2`, still exists and is not used by any code.
 
-## The table pool (rule only, not wired in)
+## The table pool
 
-`cluster/table_pool.py` holds the decision for using the two tables as one pool.\
-Nothing calls it yet; it is tested in `cluster/test_table_pool.py` and has no effect on a run.
+`cluster/table_pool.py` holds the decision for using the two tables as one pool, and `cluster/table_pool_io.py` takes a table for a job on a node.\
+It applies only to a job with a `table` (`job.py start --table auto`, [JOBS.md](JOBS.md)); every other job uses the node's own `PISOT_PIECES_TABLE` as before.
 
 - **Labels:** `hot` is raised above 25 units and not yet lowered, `warm` is at 25 and not lowered last, `cold` is at 25 and lowered last.
 - **Default:** a job waits for the `hot` table and reuses it before the watchdog lowers it, which saves a lowering.
 - **Expedite:** an expedited job may heat the `warm` table instead, at the cost of one more lowering.
 - **Held tables:** a run keeps its table for life; a table held by a proof run is never given to a test, and a second proof run waits.
-- **Same inputs, same answer:** the caller reads both tables and the hold file, calls `choose_table`, and records the answer with a conditional write.
+- **Same inputs, same answer:** the node reads both tables (`describe_table`) and the hold file `tables/pool.json` beside the job list, calls `choose_table`, and records the answer with a conditional write.\
+  For `auto` it then writes the table name into the job, so every later node of the job uses the same table.
+- **Waiting:** a job that must wait stays `on`; the node says why in its report (`table_wait`) and looks again after 20 s.
+- **Not built yet:** a higher-priority job does not take a table from a lower-priority test, the watchdog and the relay still serve one table, and the worker does not compare tables between nodes (they get the table from the job).
+- **Node access:** a node needs `dynamodb:DescribeTable` on both tables. If it cannot read them, an `auto` job waits and says so; a job named for a table does not need it.
 
 ## What the dashboard shows
 
