@@ -1,7 +1,7 @@
 # Independent check of the root-coordinate certificates
 
 **Finding in [§5(ii)](../../analysis/root_coordinate_cuts/DERIVATION2.md#5-theorem-3-the-parity-link)** — the companion polynomial can be odd at an endpoint pole.\
-The stronger bound stated there would be unsafe.\
+The [proposed correction](#review-of-the-proposed-parity-correction) fixes that bound.\
 The three root-mode implementations inspected use the weaker, valid bound.
 
 *Reviewer* `gpt-6.3-astra`, high effort, 2026-12-28 to 2026-12-29.\
@@ -46,6 +46,125 @@ The files match the corresponding sources at the report’s commit `4b0e114c`.
 I found no use of the false stronger endpoint bound there.\
 An erroneous class assignment could still affect a certificate.\
 The independent walk covered the published ranges across all four classes.
+
+## Review of the proposed parity correction
+
+I checked [the diff in `#788`](https://github.com/d-day/pisot-search/commit/d50c9b0060c10401f6358b75955d86457884d630) at `d50c9b00`.\
+The change fixes (ii) and gives the right endpoint bounds.\
+The adjacent wording of (i) still needs a correction if “the first three cells” includes `A1` at even integers.
+
+### 1. Pass — integer roots of Q
+
+The new (ii) restricts the assertion to actual roots of Q. Theorem 2 gives strict interlacing at every root of Q̃, so the integer value of W̃ there cannot vanish. Theorem 3 gives the following identities modulo two.
+
+$$
+\begin{array}{ll}
+\mathrm{A0},\mathrm{B1}:&\widetilde W\equiv Q,\\
+\mathrm{A1}:&\widetilde W\equiv yQ,\\
+\mathrm{B0}:&Q\equiv y\widetilde W.
+\end{array}
+$$
+
+At a root of Q the first two lines force W̃ even. In the last line one can cancel the integer site modulo two exactly when it is odd. Thus the absolute value is at least two in every listed case except the even root in `B0`.
+
+### 2. Pass — endpoint bounds
+
+Section 2 puts all roots of Q strictly inside the interval from 0 to 4. Thus Q is always nonzero at either endpoint. At an added endpoint root of Q̃, Theorem 2 again makes W̃ nonzero.
+
+| Case | Endpoint | Minimum |
+|---|---|---|
+| `A1` | 0 and 4 | 2 |
+| `A0` | 4 | 1 odd, 2 even |
+| `B1` | 0 | 1 odd, 2 even |
+
+The last column gives the minimum magnitude of W̃, using the parity of Q at that endpoint. In `A1` the factor y makes W̃ even at both endpoints. In `A0` and `B1` the parity agrees with Q.
+
+The cubic in [the original counterexample](#counterexample) has Q equal to one and W̃ equal to −1 at 4. This meets the revised `A0` bound. For `B1` an equally sharp example is
+
+$$
+P=z^3-z-1,\qquad Q=1,\qquad\widetilde W=2y-1.
+$$
+
+The cubic has discriminant −23 and changes sign between 1 and 2. Its conjugate pair has squared modulus equal to the reciprocal of the real root. It has no rational root, so it is a Pisot unit and the value at 0 is −1.
+
+Say that the lower bound of two **can fail** for odd Q. Oddness forces an odd value, which can also have magnitude greater than one. For example,
+
+$$
+P=z^3-3z^2-2z+1,\qquad Q=1,\qquad\widetilde W(4)=-3.
+$$
+
+The signs at −1, 0, 1 and 4 alternate, giving two roots inside the unit circle and one above one. Neither possible rational root is a zero.
+
+### 3. Pass — no further exception in `B0`
+
+The only possible integer roots of Q are 1, 2 and 3. In particular neither 0 nor 4 is a root, and `B0` adds neither endpoint. The congruence at an even site forces Q even but does not imply that Q vanishes.
+
+The exception at 2 is necessary. Direct substitution in (1) and (2) gives
+
+$$
+P=z^4-z^3-1,\qquad Q=y-2,\qquad \widetilde W=2y-5.
+$$
+
+Here W̃ equals −1 at 2. The derivative has sign given by the factor below, apart from the double zero at zero.
+
+$$
+P'(z)=z^2(4z-3).
+$$
+
+There are exactly two real roots, one between −1 and −4/5 and one between 5/4 and 2. Their product has magnitude greater than one, so the remaining conjugate pair lies inside the unit circle.
+
+Any monic integer factor missing the large root would have nonzero constant term of magnitude below one, proving irreducibility.
+
+Use “`B0` has no **endpoint** pole.” The displayed example has an interior pole at 2.
+
+### 4. Pass for the new bounds — mismatch with the broad reading of (i)
+
+The [Python rules at the reviewed commit](https://github.com/d-day/pisot-search/blob/d50c9b0060c10401f6358b75955d86457884d630/analysis/root_coordinate_cuts/certify2.py#L348-L403) implement (ii) and the endpoint table in all four cases.\
+They also handle nonroot sites correctly under the following precise version of (i).
+
+> At odd integer sites in all four cases, and at even integer sites in `A0` and `B1`, odd Q implies odd W̃ and hence absolute value at least one.
+
+The code reconstructs the parity of Q from U and every removed factor. A mask site is a root of Q and gets the bound in (ii). At other sites the code uses the endpoint rules first, then the oddness rule above.
+
+In `B0` it rejects odd Q at 0, which would also mean odd Q at every even site. Residue restrictions can reject further classes or strengthen bounds on U. They do not change this calculation of the parity of Q.
+
+Read across the table row by row, “the first three cells” gives three true implications but omits the odd sites in `B0`. Read as the three cases `A0`, `B1` and `A1`, it fails for `A1` at even sites. Here is a counterexample to both oddness and nonvanishing.
+
+$$
+P=z^4-3z^3+2z^2-2z+1,\qquad
+D=z(z-1)(z+1),\qquad Q=1.
+$$
+
+$$
+\widetilde W=2y^2-13y+18,\qquad
+\widetilde W(0)=18,\quad\widetilde W(2)=0,\quad\widetilde W(4)=-2.
+$$
+
+There are no negative roots. On the unit interval P is strictly decreasing because
+
+$$
+P'(x)\le -5x^2+4x-2<0.
+$$
+
+The signs at 1/2 and 1 are positive and negative, respectively. There is exactly one root above one by the single sign change in
+
+$$
+P(1+x)=x^4+x^3-x^2-3x-1.
+$$
+
+It lies between 2 and 3. The two real roots therefore have product greater than one, so the conjugate pair lies inside the unit circle. The same constant-term argument as for `B0` proves irreducibility.
+
+This example tests the general statement of §5. It has `t = 0` and `k = −3`, outside the two search rows. The checker sets both endpoint bounds to two and omits `W2`, so the wording problem does not supply a false bound to the checker.
+
+I checked `rules()` locally against the case identities at all five sites for 3,200 inputs.\
+These covered four cases, eight masks, four classes and 25 selections of removed factors.\
+The selections were none, each of the 23 single factors and the pair `c8` and `c12`.
+
+The code rejected 176 impossible `B0` inputs and matched every expected site bound on the remaining 3,024.\
+The case argument covers arbitrary products.\
+The 3,200 comparisons concern the site bounds alone and exclude residue states.
+
+One related clarification in §8 would help. Replace “then W̃(j) may be zero” with “no bound is used here.” For example, interlacing forces every companion root above zero in `B0`, even though `rules()` omits `W0`.
 
 ## Independent construction
 
@@ -594,9 +713,9 @@ In the full run all four real groups completed with zero claims and zero empty p
 
 ## What remains open
 
-The wording of [`DERIVATION2.md` §5(ii)](../../analysis/root_coordinate_cuts/DERIVATION2.md#5-theorem-3-the-parity-link) still needs the endpoint exception.\
-An integer root of the augmented polynomial Q̃ need not be a root of Q.\
-The checked implementations use the weaker bound.
+[Revision `d50c9b00` of `#788`](#review-of-the-proposed-parity-correction) fixes the endpoint bounds in §5(ii).\
+I recommend spelling out the sites in §5(i) and specifying that `B0` has no endpoint pole.\
+The Python site bounds need no change.
 
 - Drew decides whether this satisfies the independent review requested in [`ASTRA_REVIEW_QUEUE.md`](../ASTRA_REVIEW_QUEUE.md).
 - [Draft `#710`](https://github.com/d-day/pisot-search/pull/710) remains unmerged.
