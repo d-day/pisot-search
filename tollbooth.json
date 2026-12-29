@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T21:13:38Z",
+ "generated_at": "2026-12-29T21:15:15Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,56 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T19:00:23Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52591604159,
-   "jobs": 20,
-   "longest_job": 100.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 764,
-   "slowest_checkout": 6.0,
-   "start_spread": 157.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     85.9,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     82.7,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     63.0,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     60.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 63.4,
-    "changes": 5.0,
-    "checks": 12.5,
-    "cluster": 36.4,
-    "enum": 1.9,
-    "fleet": 11.2,
-    "gap": 11.0,
-    "rust": 15.6,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 168.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "hanna/bark-orchestrator-delete",
    "conclusion": "success",
@@ -1277,6 +1227,41 @@
    },
    "wall": 116.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-29T21:11:31Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52614714918,
+   "jobs": 20,
+   "longest_job": 87.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 771,
+   "slowest_checkout": 5.0,
+   "start_spread": 188.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     73.7,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 85.8,
+    "changes": 3.0,
+    "checks": 19.9,
+    "cluster": 26.9,
+    "enum": 3.4,
+    "fleet": 16.0,
+    "gap": 15.0,
+    "rust": 17.9,
+    "turnstile": 4.0,
+    "wait": 7.0
+   },
+   "wall": 200.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
