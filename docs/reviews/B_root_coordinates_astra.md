@@ -198,12 +198,95 @@ With that record removed, my walk cannot use its descendants through that path.\
 The direct partition can still reach them because strict interlacing forbids a free root at that cut.\
 I have not run the two programs on the altered file.
 
+## Why the first storage read failed
+
+The parent ran `astra-indep-3` at `ad3bb5d7` on `oci-e5-ad1`.\
+It exited with status 4 after about two seconds, before any certificate check.\
+The first copy of `claims_report.txt` returned status 1 and the original code discarded its error text.
+
+The [runner](../../cluster/node/program_job.py) removes `AWS_*` variables from a program’s environment.\
+That Oracle node lacked a usable instance role for the read.\
+The placement explains the failure, though the exact error text is lost.
+
+Reading `claims_report.json` with the operator’s identity tests a different file and identity.\
+The [new probe](../../analysis/root_coordinate_cuts/indep/cloud.py) checks access to `claims_report.txt` first and reports only recognized diagnostic phrases from the first 300 characters of standard error.\
+A simulated access denial tested this change separately from the arithmetic.
+
+## Four witnesses for the watched value
+
+The parent repeated the job as `astra-indep-3b` on `aws-east2` at the same commit.\
+I checked the saved reports and matched each of the [four inputs](../../analysis/root_coordinate_cuts/indep/watch.jsonl) to its recorded hash.\
+The run exited with status 0 in 9.956 seconds.
+
+- `cloud_tag` starts with `6f628cbb`.
+- `report_sha256` starts with `16ec558b`.
+- `root_sha256` starts with `ea7ba395`.
+
+For `t = 14`, `A0`, `L = 7`, `mask = 0`, `A₁ = 46`, each file from `certsearch-stage1a-1` contains one witness.\
+Four passed, zero failed, and one single-value claim was covered with zero uncovered.\
+The [published range](../../analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt#L74) starts at 46 and ends at 195.
+
+| File | Bytes | Upper bound |
+|---|---:|---:|
+| `root_t14_A0_L7_m0_c00_46_46.jsonl` | 709 | −1.0242769941545042 |
+| `root_t14_A0_L7_m0_c01_46_46.jsonl` | 709 | −1.0242769941545042 |
+| `root_t14_A0_L7_m0_c10_46_46.jsonl` | 729 | −0.36046836977037944 |
+| `root_t14_A0_L7_m0_c11_46_46.jsonl` | 729 | −0.36046836977037944 |
+
+The [second calculation](../../analysis/root_coordinate_cuts/indep/test_watch.py) differentiates the products directly and uses a rational logarithm series. It shares no bound or box code with `witness.py`. The two sums are
+
+$$
+\sum y_i=28-46/7=150/7,\qquad \sum v_i=28+3-2-7/2=51/2.
+$$
+
+There are no cuts or removed factors. The first fourteen roots of each kind lie in (0,4). The last companion root lies between 4 and its entire sum.
+
+At the even sites the first class bit gives the parity of Q. For bit zero, divide the products at `X0`, `X4` and `W4` by 2. For bit one, divide by 1 and include `W0`.
+
+The resultant term uses the product of 210 absolute differences times the fifteenth power of 7. Each difference contributes minus one to the tangent intercept before weighting. Maximizing the linear terms at the appropriate ends gives intervals of width below 3 × 10⁻²⁴ around the values shown, before decimal rounding.
+
+All four upper bounds are negative.\
+This agrees with the existing claim at 46 without using the wider files that also cover 47.\
+It does not check the rest of that range.
+
+## Why the missing files are harmless for these pairs
+
+The same run reported 5,554 pairs in 121 groups at `t = 15`, with `open_pairs = 0`.\
+I checked that all 121 entries in `empty-groups.json` have empty gap lists.\
+A [separate table](../../analysis/root_coordinate_cuts/indep/empty121.csv) gives a direct arithmetic check for the smallest listed first coefficient in each group.
+
+Let S be the sum of the sites selected by the mask among 1, 2 and 3. At least twelve free roots remain, each strictly positive. Their sum must satisfy
+
+$$
+0 < L\sum_{\rm free} y_i = L(30-S)-A_1.
+$$
+
+The table gives the cutoff, the smallest listed coefficient and their difference. This is the largest possible numerator for any listed pair in the group. It is nonpositive in every row, independently of parity.
+
+Among all pairs, 5,516 numerators are negative and 38 are zero. Equality is impossible because the intervals are open. This proves emptiness even if the parity test were omitted entirely.
+
+A false declaration of emptiness would allow an unsupported exclusion.\
+For any positive numerator this argument must leave the pair open unless there is another proof.\
+An explicit configuration satisfying the interval and sum constraints tests that boundary.
+
+For `A0`, `L = 2`, `mask = 2`, `class = 11`, the cutoff is 56. I changed 57 to 55, leaving a free sum of one half. Take the fourteen free poles and append the fixed site and the endpoint in this order.
+
+$$
+1/210,\,2/210,\,\ldots,\,14/210,\,2,\,4.
+$$
+
+Take the fifteen adjacent midpoints and set the last companion root to 30 minus their sum. It exceeds 4, and both sums and all strict gaps hold. The checker left 55 open and rejected 56 and 57 as empty.
+
+This mutation demonstrates feasibility of the continuous constraints only.\
+The argument checks every pair in the supplied list.\
+I did not reconstruct the list of missing files from the raw search results.
+
 ## What remains open
 
-The [proposed jobs](../../analysis/root_coordinate_cuts/indep/proposals.md) test different parts of the argument.
+The [two proposed runs](../../analysis/root_coordinate_cuts/indep/proposals.md) cover eight groups first and then the six sources together.\
+I matched all 580 root ranges to the report and counted 716 saved level-two claims.\
+Those counts alone cannot show coverage.
 
-- The four watch witnesses for `t = 14`, `A0`, `L = 7`, `A₁ = 46`.
-- The full list of 5,554 empty pairs at `t = 15`.
-- Unseen root and level-two claims from the six sweep sources.
-
+The sample was a corrected replay after six disagreements.\
+The split deletion at `root_t14_A0_L8_m0_c11_60_66.jsonl:133` remains untested against the two programs.\
 No search exclusion is approved by this review.

@@ -1,89 +1,130 @@
-# Proposed checks after the sample replay
+# Proposed checks after the watch run
 
-Neither run has started.\
-Preview each command with `--pick-only` before requesting approval for that run.\
-Both use the same code on `runs/astra-indep-3`.
+I recommend `astra-indep-4` first.\
+It tests whether two AWS nodes can read and check larger groups, including level-two claims.\
+Defer `astra-indep-5` until the first run settles and the parent has a measured rate.
 
-## First priority — missing files and the watch item
+## Placement and approval
 
-Run `astra-indep-3` on one node.\
-This checks two claims with little data transfer.
+Both commands use `49a85f69` on `runs/astra-indep-4`.\
+Neither has run.\
+The parent must preview each separately under the [proposal rule](../../../docs/TEST_RUNS.md#before-you-start-propose-then-wait).
 
-1. Read `claims_report.json` from `claims-t14-8` and require 5,554 distinct pairs in the published ranges for `t = 15`.\
-   For each class, distribute the remaining roots over every interval between the mask sites.\
-   Test parity and strict bounds on both sums with no certificates or split declarations loaded.
-2. Read the saved root claims and the four single-value files for `t = 14`, `A0`, `L = 7`, `mask = 0`, `A₁ = 46`.\
-   Verify one witness per class and check their combined coverage.\
-   Do not let the larger files covering 46 and 47 supply the answer.
+- Add `--pick-only` to the proposed command and quote the placement, cores and hourly prices.
+- Check `python3 cluster/ops/job.py status` and quote the source, age and node states.
+- Confirm an approved work-list test on one node has already succeeded, as required for first use in [the work-list notes](../../../docs/WORK_LIST_JOBS.md#checks-before-the-first-real-use).\
+  `astra-indep-3b` tested storage on one node without a work list.
+- Ask for approval of that single run and cost.\
+  Defer if the placement, available memory, budget or prerequisites differ.
 
-```bash
-python3 cluster/ops/job.py start astra-indep-3 \
-  --code ad3bb5d74782381f338a613a854c1da78dc39e97 \
-  --workdir analysis/root_coordinate_cuts/indep \
-  --program "cloud.py {out} {workers} small" \
-  --wake auto --budget 0.50 --disk-gb 3 \
-  --what "Check the four short witnesses and the 5554 pairs reported without a certificate file." \
-  --learn "Do the four witnesses rule out the watched value, and are the other pairs empty by root sums alone?" \
-  --series "This follows the corrected independent replay of the small sample."
-```
+Restrict both runs to `aws-east2` and `aws-west2`.\
+The [program environment](../../../cluster/node/program_job.py) strips `AWS_*` variables.\
+Each program needs the AWS CLI and an instance role able to read and list the source prefixes.
 
-Allow 2–6 minutes, mostly for listing the six sources and reading small files.\
-This is an estimate with no measurement of storage access on the selected node.\
-Reassess after 10 minutes or any discrepancy.
+The runner also needs permission to upload results and use the `pisot-pieces-table` policy without deletes.\
+Check recent `botocore` with `PISOT_AWS_LIB=1` and the startup clock check `require_clock()`.\
+These jobs use neither large result pointers nor automatic splitting.
 
-- At an assumed $0.14–$0.65 per hour, allow roughly $0.03–$0.20 for one node including startup, five minutes of grace and the 35% margin.
-- The compute budget is $0.50. Listing, requests and transfer are separate. Allow another $0.05 as an estimate.
-- The certificate input limit is 1 MiB. The report, metadata and claims are additional.
-- Inspect `empty-groups.json`, `empty-summary.json`, `detail.json` and `result.json`. A missing input or incomplete result leaves the check undecided.
+## Eight groups
 
-This tests whether the listed pairs are empty, without independently reconstructing which result files lacked certificates.\
-The watch check concerns a single value.
+The [eight items](selected.jsonl) contain 214 certificate files totaling 663,239,121 bytes.\
+They include both rows and both endpoint conventions.\
+The largest group is 216,281,553 bytes.
 
-## Second priority — unseen certificate groups
-
-Run `astra-indep-4` after the small job confirms that staging works.\
-The [eight items](selected.jsonl) span both rows, both endpoint conventions and masks with and without fixed roots.
-
-- `t = 14` includes the group with the historical upper-cut issue, overlapping level-two sources, a retry group and a nonzero mask.
-- `t = 15` includes the first named empty pair and three more groups outside the sample.
-- The old `fb_t14_B0_L5_m0_c01_23.jsonl:6556` may come from a different sweep. Check the input manifest before identifying records across runs.
+| Item | Root | Level two |
+|---|---:|---:|
+| `t14-A0-L4-m0` | 2 | 12 |
+| `t14-A1-L6-m0` | 2 | 8 |
+| `t14-B0-L5-m0` | 2 | 14 |
+| `t14-B1-L4-m3` | 1 | 0 |
+| `t15-A0-L2-m2` | 1 | 0 |
+| `t15-A1-L7-m0` | 1 | 0 |
+| `t15-B0-L3-m0` | 2 | 0 |
+| `t15-B1-L5-m0` | 2 | 0 |
 
 ```bash
 python3 cluster/ops/job.py start astra-indep-4 \
-  --code ad3bb5d74782381f338a613a854c1da78dc39e97 \
+  --code 49a85f695253cd8e38f81cc7134c9c314f8600de \
   --workdir analysis/root_coordinate_cuts/indep \
   --program "cloud.py {item_out} {workers} {item}" \
   --items selected.jsonl --item-concurrency 2 --lease-min 15 \
-  --wake 2 --budget 2 --disk-gb 3 \
+  --node aws-east2 --node aws-west2 --wake 2 --budget 3 --disk-gb 3 \
   --what "Check eight groups of saved certificates across both rows with an independent program." \
   --learn "Do the saved witnesses and all their branches cover each claim in these groups?" \
-  --series "This extends the independent review beyond the original sample."
+  --series "This extends the independent review beyond the sample and the four short witnesses."
 ```
 
-Request two nodes, two items at a time on each.\
-The wake count does not limit other nodes already taking shared jobs.\
-Confirm the eligible set and cost in the preview.
+Request two nodes with two simultaneous items each.\
+Expect 35–120 minutes and about $0.95–$2.70 combined for compute, with $3 per node as the job limit.\
+Allow $0.10 more for requests and transfer.
 
-Estimate 15–90 minutes, assuming tens of thousands of leaves per group.\
-The two sample runs took 26 and 98 seconds on different machines with different parallelism.\
-A large group on one process could take substantially longer.
+Check all 47 claims, including 34 at level two, and the 12 listed missing-file pairs in these groups.\
+Compare the identity of `fb_t14_B0_L5_m0_c01_23.jsonl` before attributing a finding to a historical line.\
+This run cannot settle the other groups.
 
-- At the same assumed rates, two nodes cost roughly $0.15–$3 combined with the margin and startup. Each node has a $2 job budget.
-- At most 128 MiB of certificate files per item, about 1 GiB across eight first attempts. Each node also reads listings and claim metadata.
-- Allow roughly $0.15 for transfer and requests on first attempts, using the [project estimate](../../../docs/T14_T15_MULTINODE_PLAN.md) as a guide. Retries can repeat that cost.
-- Reassess if any item fails, makes no progress for 15 minutes or exceeds 90 minutes. The work list can retry an item up to three attempts.
-- A skipped or incomplete item remains undecided. Inspect `inventory.json`, `inputs.json`, `detail.json` and `result.json` before counting it.
+## Full corpus
 
-## Input handling and limits
+The [full list](full.jsonl) contains 421 items with 11,260 files totaling 11,206,742,735 bytes.\
+This is the size of the uncompressed objects in the six listings, including later copies.\
+The largest group is 582,255,548 bytes.
 
-The node derives the source prefix from `PISOT_TEST_UPLOAD`.\
-It compares the remote text report with the tracked copy and checks the saved root ranges.\
-It lists the six sweep prefixes in report order.
+- 417 groups have claims.
+- `t15-A0-L7-m0` and `t15-B0-L7-m0` have six files and no published root claims.
+- `t14-A0-L4-m0-overridden` and `t14-A1-L4-m0-overridden` contain the ten later certificate files from `certsearch-fin-1`.\
+  Check them separately so they cannot support claims.
 
-The earliest source holding either a result file or its certificate owns that name.\
-Only selected certificate objects are downloaded to temporary node storage.\
-The job saves sizes, source names and digests alongside its results.
+```bash
+python3 cluster/ops/job.py start astra-indep-5 \
+  --code 49a85f695253cd8e38f81cc7134c9c314f8600de \
+  --workdir analysis/root_coordinate_cuts/indep \
+  --program "cloud.py {item_out} {workers} {item}" \
+  --items full.jsonl --item-concurrency 8 --lease-min 15 \
+  --node aws-east2 --node aws-west2 --wake 2 --budget 10 --disk-gb 12 \
+  --what "Check all saved certificates in six sources and compare the covered ranges with the published claims." \
+  --learn "Does the independent calculation cover every claim and accept the later copies when checked separately?" \
+  --series "This extends the eight groups to all saved groups in both rows."
+```
 
-The work list omits superseded copies and does not reconstruct historical inventories.\
-A complete corpus comparison still needs those checks, the remaining groups and reconciliation against the published totals.\
-Size that run from measured throughput and actual transfer sizes after these jobs.
+Request two nodes with eight simultaneous items each.\
+Estimate 3–10 hours and about $4–$12.50 combined for compute, with $10 per node as the job limit.\
+Allow $1 more for requests and transfer.
+
+Require 10,050,791 primary certificates for `t = 14` and 2,119,233 for `t = 15`.\
+Require another 83,875 checked separately, 1,296 claims and 5,554 missing-file pairs.\
+No invalid witness, uncovered range or open listed pair is acceptable.
+
+## Estimates and stopping rules
+
+These are planning estimates before live placement.\
+The sample took 26 seconds on one machine and 98 seconds on another, with different parallelism.\
+I assumed 9–25 milliseconds per certificate on one core, roughly 915 bytes each, and extra time for reading and the slowest item.
+
+For estimating only, I used $0.39 and $0.52 per hour, a 35% margin and ten extra minutes for startup and grace.\
+The live preview supersedes those assumptions.\
+Requests and transfer are estimates outside the compute limits.
+
+- Abandon on the first reproducible discrepancy, access failure, missing input, or changed hash or size.\
+  Keep `inputs.json`, `detail.json` and the failing attempt for diagnosis.
+- Reassess if no progress appears for 15 minutes or the fleet sustains more than about 0.5 item completions per second.\
+  Respect the shared table limit.
+- Stop at the upper time estimate or budget, whichever comes first.\
+  Any extension, retry after stopping or different placement needs a fresh proposal.
+- Treat a timeout, skipped item, missing result or partial list as undecided.\
+  A runner can skip an item after three failed attempts.
+
+## Comparing the result
+
+Use a single complete `winning_results.jsonl` from a finishing node.\
+From this directory run the matching check below.
+
+```bash
+python3 corpus.py winning_results.jsonl selected.jsonl
+python3 corpus.py winning_results.jsonl full.jsonl
+```
+
+The [comparison](corpus.py) rejects missing, repeated, incomplete or mismatched items.\
+The manifests pin certificate names and sizes, while the node records each downloaded hash.\
+The claims and missing-pair report have pinned hashes before the run.
+
+This checks the saved witnesses against the supplied claims.\
+It does not reconstruct the claims from the search or approve a search exclusion.

@@ -95,3 +95,47 @@ I did not run the queue or contact storage.
 - The 16 local tests passed, including the upper-cut example, the eight-way split and simulated object selection.
 - The dashboard descriptions passed the wording check.
 - The parent still needs to preview each placement before requesting approval. The time and cost estimates depend on the machines and input sizes.
+
+## Watch and missing pairs on 2026-12-29
+
+The parent ran `astra-indep-3` at `ad3bb5d7` on `oci-e5-ad1`.\
+The first copy of `claims_report.txt` failed with status 1 and the program exited 4 before checking anything.\
+The runner removes `AWS_*` variables, leaving this Oracle program without a usable role.
+
+The original error text was discarded.\
+Commit `4d16f812` adds a 20-second `head-object` probe and filters the first 300 characters of error text.\
+Simulated failures tested the diagnostics separately from the proof.
+
+The parent reran the same code as `astra-indep-3b` on `aws-east2`.\
+I checked the saved reports and input hashes.\
+Exit status was 0 after 9.956 seconds.
+
+- `cloud_tag` begins `6f628cbb`.
+- `report_sha256` begins `16ec558b`.
+- `root_sha256` begins `ea7ba395`.
+- `t = 14`, `A0`, `L = 7`, `mask = 0`, `A₁ = 46` had four witnesses from `certsearch-stage1a-1`, four checked, zero failed, one claim and zero uncovered.
+- `c00` and `c01` each used 709 bytes and gave −1.0242769941545042.
+- `c10` and `c11` each used 729 bytes and gave −0.36046836977037944.
+- `t = 15` had 5,554 pairs in 121 groups, zero open pairs and no gaps in any group.
+
+Commit `f9c52cef` gives the second calculation by direct products and rational logarithm bounds.\
+The [mask sums](empty121.csv) exclude all 5,554 pairs, including 38 at equality.\
+Changing 57 to 55 in `A0`, `L = 2`, `mask = 2`, `class = 11` left the new value open as required.
+
+The earlier sample result remains a replay after correcting my loose upper bound.\
+I tested the eight distributions at `root_t14_A0_L8_m0_c11_60_66.jsonl:133`.\
+I have not compared the programs after deleting that split.
+
+## Next two runs
+
+I listed the six sources and read small reports, claim files and the four watch inputs.\
+The listings give 11,260 certificate files and 11,206,742,735 bytes including later copies.\
+Three pilot groups would have exceeded the old 128 MiB limit.
+
+The [proposals](proposals.md) use `49a85f69` on `runs/astra-indep-4`.\
+The manifest covers every listed certificate by exact name and size, with a 600 MiB limit per group.\
+The 580 root ranges match the report and the 716 level-two claims lie in groups with root claims.
+
+All 24 local tests passed, including wrong-size and missing-result cases.\
+I did not start either job, operate nodes, write to cloud storage or download the corpus.\
+The parent must preview placement and request approval for each run.
