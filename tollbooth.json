@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T16:16:52Z",
+ "generated_at": "2026-12-29T16:19:19Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -1098,43 +1098,43 @@
    "warn_sec": 300.0
   },
   {
-   "branch": "feat/sampler-run-picker",
-   "conclusion": "failure",
-   "created": "2026-12-29T16:09:44Z",
+   "branch": "fix/ddb-escalate-lambda-handler",
+   "conclusion": "success",
+   "created": "2026-12-29T16:16:44Z",
    "event": "pull_request",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 52560371521,
-   "jobs": 18,
-   "longest_job": 89.0,
-   "longest_job_name": "analysis (analysis-4, 4)",
-   "pr": 753,
+   "failed_jobs": [],
+   "id": 52561712385,
+   "jobs": 20,
+   "longest_job": 104.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 754,
    "slowest_checkout": 7.0,
-   "start_spread": 207.0,
+   "start_spread": 123.0,
    "suites": [
     [
-     "analysis/test_cube_pair_cut_a.py",
-     72.6,
+     "analysis/test_decouple_check.py",
+     95.1,
      60.0
     ],
     [
-     "analysis/test_decouple_check.py",
-     71.1,
+     "analysis/test_cube_pair_cut_a.py",
+     68.5,
      60.0
     ]
    ],
    "tiers": {
-    "analysis": 57.4,
-    "changes": 6.0,
-    "checks": 4.2,
-    "cluster": 66.4,
-    "fleet": 9.9,
-    "gap": 63.0,
-    "turnstile": 5.0
+    "analysis": 52.4,
+    "changes": 3.0,
+    "checks": 14.5,
+    "cluster": 12.4,
+    "enum": 2.0,
+    "fleet": 10.8,
+    "gap": 7.0,
+    "rust": 20.9,
+    "turnstile": 3.0,
+    "wait": 6.0
    },
-   "wall": 82.0,
+   "wall": 133.0,
    "warn_sec": 150.0
   }
  ],
