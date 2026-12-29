@@ -21,6 +21,7 @@ Run `python3 cluster/live_settings.py --help` for the rest. Docs: docs/LIVE_SETT
 """
 import json
 import os
+import re
 import sys
 import time
 
@@ -38,10 +39,11 @@ def node_object(node):
 # name -> (kind, low, high, what it is). `int` and `flag` take a whole number in the range; a flag is 0 or 1.
 # Money, code and what the search excludes are not here, on purpose (docs/LIVE_SETTINGS.md, "What is not here").
 SCHEMA = {
-    # Seconds an out-of-work node waits before it powers off. At least 30, so the job loop's own retries
-    # (job_loop.RETRY_WAIT_SEC, 20 s) fit inside; at most 480, so the budget guard's idle backstop
-    # (the grace in minutes plus 10) can never cut a live grace short (test_live_settings).
-    'PISOT_IDLE_GRACE_SEC': ('int', 30, 480, 'seconds an out-of-work node waits before it powers off'),
+    # Seconds an out-of-work node waits before it powers off. At least 45, so the job loop's own waits fit inside:
+    # a crashed job is offered again after crash_wait (30 s) plus up to one poll (5 s), a gave-way job after
+    # job_loop.RETRY_WAIT_SEC (20 s). At most 480, so the budget guard's idle backstop (the grace in minutes plus 10)
+    # can never cut a live grace short (test_live_settings).
+    'PISOT_IDLE_GRACE_SEC': ('int', 45, 480, 'seconds an out-of-work node waits before it powers off'),
     'PISOT_JOBS_STAY_FOR_HELD_MIN': ('int', 0, 120, 'minutes an idle node stays up when other nodes hold the rest of a job'),
     'PISOT_DISK_WARN_PCT': ('int', 1, 50, 'a notice when the data disk has less than this percentage free'),
     'PISOT_STATUS_FULL_SEC': ('int', 10, 60, 'seconds between full status uploads to the dashboard feed'),
@@ -59,7 +61,7 @@ def parse_value(name, raw):
     kind, lo, hi, _ = spec
     if isinstance(raw, bool):
         return False, 'must be a whole number'
-    if isinstance(raw, str) and raw.strip().isdigit():
+    if isinstance(raw, str) and re.fullmatch(r'[0-9]{1,9}', raw.strip(), re.ASCII):    # ASCII digits only: '²'.isdigit() is true
         raw = int(raw.strip())
     if isinstance(raw, float) and raw.is_integer():
         raw = int(raw)
@@ -77,7 +79,10 @@ def validate(doc):
         return {}, {'*': f'not a settings document (v {VERSION} with a "settings" object)'}
     values, errors = {}, {}
     for name, raw in sorted(doc['settings'].items()):
-        ok, got = parse_value(str(name), raw)
+        try:
+            ok, got = parse_value(str(name), raw)
+        except (ValueError, TypeError, OverflowError) as e:     # never let one odd value cost the others
+            ok, got = False, f'cannot be read ({type(e).__name__})'
         if ok:
             values[str(name)] = got
         else:

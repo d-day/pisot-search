@@ -939,9 +939,6 @@ class JobStore:
     def live_write(self, name, doc, **cond):
         return self._write('live', name, doc, **cond)
 
-    def live_delete(self, name):
-        self.q._delete(self._key('live', name))
-
     # Where a job's data lives: one small record per job and node, written by the node when it starts and
     # when it stops working on the job, and kept for good. The node reports keep only the last jobs.
     DATA_FIELDS = ('dir', 'gb', 'first_ts', 'last_ts', 'state', 'exists')

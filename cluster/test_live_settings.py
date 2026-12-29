@@ -62,6 +62,13 @@ class Values(unittest.TestCase):
             for bad in (True, 1.5, 'x', None, [], '', '-1'):
                 self.assertFalse(LS.parse_value(name, bad)[0], (name, bad))
 
+    def test_odd_text_is_refused_and_never_raises(self):
+        for bad in ('²', '٣', '1' * 5000, ' ', '１２３', '12a', '1e2', '0x10', '4' * 10, 10 ** 40, float('inf'), float('nan')):
+            ok, why = LS.parse_value('PISOT_IDLE_GRACE_SEC', bad)
+            self.assertFalse(ok, repr(bad)[:30])
+        values, errors = LS.validate(doc(PISOT_IDLE_GRACE_SEC='²', PISOT_BARK_TTL_SEC=20))     # one odd value costs only itself
+        self.assertEqual((values, sorted(errors)), ({'PISOT_BARK_TTL_SEC': 20}, ['PISOT_IDLE_GRACE_SEC']))
+
     def test_a_name_outside_the_list_is_refused(self):
         for name in ('PISOT_BUDGET_USD', 'PISOT_REF', 'PISOT_T_MAX', 'PISOT_NTFY_TOPIC', 'PISOT_POWEROFF_WHEN_IDLE', 'nope'):
             self.assertEqual(LS.parse_value(name, 1), (False, 'not a live setting'))
@@ -78,7 +85,9 @@ class Values(unittest.TestCase):
 
     def test_the_grace_range_fits_the_loops_retries_and_the_guards_backstop(self):
         _, lo, hi, _ = LS.SCHEMA['PISOT_IDLE_GRACE_SEC']
-        self.assertGreaterEqual(lo, job_loop.RETRY_WAIT_SEC * 1.5)      # a retry waits less than the shortest live grace
+        self.assertGreater(lo, job_loop.RETRY_WAIT_SEC + job_loop.DEFAULT_POLL_SEC)        # a gave-way job is offered again in time
+        crash = float(re.search(r'crash_wait=([\d.]+)', open(os.path.join(HERE, 'node', 'job_loop.py')).read()).group(1))
+        self.assertGreater(lo, crash + job_loop.DEFAULT_POLL_SEC)       # ... and a crashed one: crash_wait plus one poll
         run_sh = open(os.path.join(HERE, 'node', 'run.sh')).read()
         margin = int(re.search(r'IDLE=\$\(\(GRACE / 60 \+ (\d+)\)\)', run_sh).group(1))
         self.assertLess(hi / 60, margin)       # with the node's own grace under a minute, the backstop (margin minutes) outlasts the live maximum
@@ -325,7 +334,7 @@ class JobLoop(Tmp):
         x = self.loop()
         self.store.docs = {'fleet': (doc(PISOT_IDLE_GRACE_SEC=5, PISOT_BARK_TTL_SEC=20), '"e"')}
         said = self.say(x)
-        self.assertIn('live setting fleet:PISOT_IDLE_GRACE_SEC refused: must be 30 to 480', said)
+        self.assertIn('live setting fleet:PISOT_IDLE_GRACE_SEC refused: must be 45 to 480', said)
         self.assertEqual(LS.get('PISOT_BARK_TTL_SEC', env=self.env), '20')
         self.now[0] += LS.LIVE_SEC + 1
         self.assertNotIn('refused', self.say(x))
@@ -388,17 +397,14 @@ class MemoryStore:
         self.objs[name], self.tags[name] = json.dumps(d), f'"{self.n}"'
         return True
 
-    def live_delete(self, name):
-        self.objs.pop(name, None)
-        self.tags.pop(name, None)
-
     def nodes(self):
         return self.reports
 
 
 class Args:
-    def __init__(self, action, words=(), node=None, all=False, note='', by='me', json=False):
+    def __init__(self, action, words=(), node=None, all=False, note='', by='me', json=False, force=False):
         self.action, self.words, self.node, self.all, self.note, self.by, self.json = action, list(words), node, all, note, by, json
+        self.force = force
 
 
 class Command(unittest.TestCase):
@@ -446,6 +452,7 @@ class Command(unittest.TestCase):
             self.assertEqual(self.told, [])
 
     def test_a_node_file_is_its_own(self):
+        self.store.reports = {'aws-east1': {'ts': 1}}
         self.run_cmd('set', ['PISOT_IDLE_GRACE_SEC=60'], node='aws-east1')
         self.assertIn('node-aws-east1', self.store.objs)
         self.assertNotIn('fleet', self.store.objs)
@@ -456,10 +463,36 @@ class Command(unittest.TestCase):
         self.run_cmd('clear', ['PISOT_IDLE_GRACE_SEC'])
         self.assertEqual(json.loads(self.store.objs['fleet'])['settings'], {'PISOT_BARK_TTL_SEC': 0})
         _, out = self.run_cmd('clear', [], all=True)
-        self.assertNotIn('fleet', self.store.objs)
+        self.assertEqual(json.loads(self.store.objs['fleet'])['settings'], {})     # an empty file, written conditionally: no delete
         self.assertIn('cleared PISOT_BARK_TTL_SEC', out)
+        self.assertEqual(LS.merge(json.loads(self.store.objs['fleet']), None), ({}, {}, {}))
         _, out = self.run_cmd('clear', ['PISOT_BARK_TTL_SEC'])
         self.assertIn('nothing to clear', out)
+
+    def test_clear_loses_to_a_newer_write_instead_of_erasing_it(self):
+        self.run_cmd('set', ['PISOT_IDLE_GRACE_SEC=180'])
+        real = self.store.live_write
+        calls = []
+
+        def racing(name, d, **cond):
+            calls.append(1)
+            if len(calls) == 1:
+                real(name, doc(PISOT_IDLE_GRACE_SEC=180, PISOT_BARK_TTL_SEC=9))       # somebody added a setting meanwhile
+            return real(name, d, **cond)
+        self.store.live_write = racing
+        with unittest.mock.patch.object(cli.time, 'sleep', lambda s: None):
+            self.run_cmd('clear', ['PISOT_IDLE_GRACE_SEC'])
+        self.assertEqual(json.loads(self.store.objs['fleet'])['settings'], {'PISOT_BARK_TTL_SEC': 9})
+
+    def test_a_node_name_nobody_reported_under_is_refused_unless_forced(self):
+        self.store.reports = {'aws-east1': {'ts': 1}}
+        with self.assertRaises(SystemExit) as cm:
+            self.run_cmd('set', ['PISOT_IDLE_GRACE_SEC=60'], node='aws-esat1')
+        self.assertIn('Known: aws-east1', str(cm.exception))
+        self.assertEqual(self.store.objs, {})
+        self.run_cmd('set', ['PISOT_IDLE_GRACE_SEC=60'], node='aws-east1')
+        self.run_cmd('set', ['PISOT_IDLE_GRACE_SEC=60'], node='not-started-yet', force=True)
+        self.assertEqual(sorted(self.store.objs), ['node-aws-east1', 'node-not-started-yet'])
 
     def test_clear_needs_a_name_and_only_known_ones(self):
         with self.assertRaises(SystemExit):
@@ -484,6 +517,7 @@ class Command(unittest.TestCase):
 
     def test_show_says_who_has_applied_it(self):
         self.run_cmd('set', ['PISOT_IDLE_GRACE_SEC=180'])
+        self.store.reports = {'a': {}, 'b': {}}
         self.run_cmd('set', ['PISOT_IDLE_GRACE_SEC=60'], node='b')
         self.store.reports = {'a': {'live': {'PISOT_IDLE_GRACE_SEC': 180}, 'ts': 4990},
                               'b': {'live': {}, 'ts': 4990},

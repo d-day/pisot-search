@@ -693,7 +693,7 @@ grace_fallback_wait() {
 # off, if a stop request arrives during the grace period.
 power_off_after_grace() {  # headline detail [priority] [tags]
   act "grace:$(printf %s "$1" | tr 'A-Z ' 'a-z-')"
-  # The grace period can be changed from the bucket (30 to 480 s, so the guard's idle backstop below still waits it out).
+  # The grace period can be changed from the bucket (45 to 480 s, so the guard's idle backstop below still waits it out).
   GRACE="$(live_get PISOT_IDLE_GRACE_SEC "$GRACE")"
   case "$GRACE" in ''|*[!0-9]*) GRACE=45 ;; esac
   if [ "$GRACE" -gt 0 ]; then

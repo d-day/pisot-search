@@ -625,9 +625,16 @@ def fleet_states(now):
     return {r['node']: r['state'] for r in rows} if rows else None
 
 
-def config_objects(a):
-    """The name of the settings object a `config` command works on: this node's, or the fleet's."""
-    return LS.node_object(a.node) if a.node else LS.FLEET
+def config_objects(store, a):
+    """The name of the settings object a `config` command works on: this node's, or the fleet's. A node name no node
+    has reported under is refused (a typo would write an object nobody reads); --force allows it, for a node not yet started."""
+    if not a.node:
+        return LS.FLEET
+    known = sorted(store.nodes())
+    if a.node not in known and not a.force:
+        sys.exit(f'error: no node called {a.node} has reported. Known: {", ".join(known) or "none"}. '
+                 'Add --force for a node that has not reported yet.')
+    return LS.node_object(a.node)
 
 
 def config_settings(raw_pairs):
@@ -651,15 +658,13 @@ def config_settings(raw_pairs):
 
 def config_write(store, obj, change, now, by=None, note=''):
     """Read the object, apply change(settings) -> settings, and write it back only if nobody else changed it meanwhile.
-    Returns (before, after) as {name: value}. An empty result removes the object."""
+    Returns (before, after) as {name: value}. An empty result is written as an empty `settings` object, with the same
+    ETag condition: a delete cannot be made conditional, and S3Queue._delete hides its errors."""
     for _ in range(5):
         doc, etag = store.live_read(obj)
         before = dict((doc or {}).get('settings') or {}) if isinstance(doc, dict) else {}
         after = change(dict(before))
         if after == before:
-            return before, after
-        if not after:
-            store.live_delete(obj)
             return before, after
         new = {'v': LS.VERSION, 'settings': after, 'ts': now, 'by': by or '', 'note': note or ''}
         cond = {'if_match': etag} if etag else {'if_none_match': True}
@@ -705,7 +710,7 @@ def config(store, a, now):
             age = '' if ts is None else f', report {now - int(ts)} s old'
             print(f'  {n:<14} should {", ".join(f"{k}={v}" for k, v in want.items()) or "-":<36} {state}{age}')
         return 0
-    obj = config_objects(a)
+    obj = config_objects(store, a)
     who = f'node {a.node}' if a.node else 'every node'
     if a.action == 'set':
         new = config_settings(a.words)
@@ -1155,6 +1160,7 @@ def parser():
     p.add_argument('words', nargs='*', metavar='NAME[=VALUE]', help='set: NAME=VALUE; clear: NAME')
     p.add_argument('--node', help='only this node (its file wins over the fleet\'s); default: every node')
     p.add_argument('--all', action='store_true', help='clear: everything in this file')
+    p.add_argument('--force', action='store_true', help='--node: allow a name that has not reported yet')
     p.add_argument('--note', default='', help='set or clear: why, kept in the file')
     p.add_argument('--by', help='who asked, for the notice')
     p.add_argument('--json', action='store_true', help='show: structured JSON')
