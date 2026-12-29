@@ -64,13 +64,15 @@ FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared
 
 def tell(action, job_id, detail='', by=None):
     """A phone notice that the job list changed (docs/NOTIFICATIONS.md, "Changes made from outside the
-    node"). The topic is PISOT_NTFY_TOPIC, else the first cluster file that sets one; with none, nothing
-    is sent. OPS_NOTIFY=0 turns it off. A failed send never fails the command."""
+    node"). The topic is PISOT_NTFY_TOPIC, else the first cluster file that sets one; the Bark key
+    likewise (PISOT_BARK_KEY). With neither, nothing is sent. OPS_NOTIFY=0 turns it off.
+    A failed send never fails the command."""
     if os.environ.get('OPS_NOTIFY', '1') == '0':
         return
     try:
         env = dict(os.environ, PISOT_NODE_NAME='jobs')
         env['PISOT_NTFY_TOPIC'] = pisot_ntfy.topic(env) or pisot_ntfy.topic_from_files(wake.W.clusters_dir())
+        env['PISOT_BARK_KEY'] = pisot_ntfy.bark_key(env) or pisot_ntfy.bark_key_from_files(wake.W.clusters_dir())
         pisot_ntfy.send_notice(pisot_ntfy.job_action(action, job_id, detail, by or 'job.py'), env=env)
     except Exception as e:
         print(f'note: no phone notice sent: {e}', file=sys.stderr)

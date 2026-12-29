@@ -51,6 +51,13 @@ class Secrets(unittest.TestCase):
         self.assertEqual(self.names("url='https://ntfy.sh/'+sys.argv[1]"), [])
         self.assertEqual(self.names('NTFY_TOPIC=$NTFY_TOPIC'), [])
 
+    def test_bark_literal_vs_variable(self):
+        self.assertIn('Bark key', self.names('curl https://api.day' + '.app/AbCdEfGh12345678/x'))
+        self.assertIn('Bark key', self.names('PISOT_BARK_' + 'KEY="${PISOT_BARK_KEY:-AbCdEfGh1234}"'))
+        self.assertEqual(self.names('https://api.day.app/push'), [])
+        self.assertEqual(self.names('PISOT_BARK_KEY=$PISOT_BARK_KEY'), [])
+        self.assertEqual(self.names('PISOT_BARK_KEY='), [])
+
     def test_allowlist_by_hash(self):
         s = '-' + '3' * 12 + '.s3.'
         self.assertEqual(self.names(f'https://b{s}x', {check_secrets.sha(s)}), [])

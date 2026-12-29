@@ -34,11 +34,11 @@ from test_s3_queue import Bucket  # noqa: E402
 
 
 class FakeOpener:
-    def __init__(self, fail=False):
-        self.requests, self.fail = [], fail
+    def __init__(self, fail=False, fail_hosts=()):
+        self.requests, self.fail, self.fail_hosts = [], fail, fail_hosts
 
     def __call__(self, req, timeout=None):
-        if self.fail:
+        if self.fail or any(h in req.full_url for h in self.fail_hosts):
             raise OSError('network down')
         self.requests.append(req)
         return SimpleNamespace(read=lambda: b'')
@@ -88,6 +88,56 @@ class TestPisotNtfy(unittest.TestCase):
     def test_failure_is_swallowed(self):
         self.assertFalse(pisot_ntfy.send('x', 'y', env={'PISOT_NTFY_TOPIC': 't'},
                                          opener=FakeOpener(fail=True)))
+
+    def test_bark_request_shape(self):
+        op = FakeOpener()
+        env = {'PISOT_BARK_KEY': 'k', 'PISOT_NODE_NAME': 'aws-east2'}
+        self.assertTrue(pisot_ntfy.send('valid Pisot found', '1 result', 'urgent',
+                                        'rotating_light', env=env, opener=op))
+        req = op.requests[0]
+        self.assertEqual(req.full_url, 'https://api.day.app/push')
+        payload = json.loads(req.data.decode('utf-8'))
+        self.assertEqual(payload['device_key'], 'k')
+        self.assertEqual(payload['title'], 'aws-east2')
+        self.assertEqual(payload['subtitle'], 'VALID PISOT FOUND')
+        self.assertEqual(payload['body'], '1 result')          # no emoji line
+        self.assertEqual(payload['group'], 'aws-east2')
+        self.assertEqual(payload['level'], 'critical')
+        self.assertEqual(payload['icon'],
+                         'https://d-day.github.io/pisot-search/icons/rotating_light.png')
+        self.assertTrue(payload['url'].endswith('/dashboard.html'))
+
+    def test_bark_levels_and_server(self):
+        for priority, level in [('urgent', 'critical'), ('high', 'timeSensitive'),
+                                ('default', 'active'), ('low', 'passive'),
+                                ('min', 'passive'), ('bogus', 'active')]:
+            op = FakeOpener()
+            env = {'PISOT_BARK_KEY': 'k', 'PISOT_BARK_SERVER': 'https://bark.example/'}
+            pisot_ntfy.send('x', 'y', priority, env=env, opener=op)
+            self.assertEqual(op.requests[0].full_url, 'https://bark.example/push')
+            self.assertEqual(json.loads(op.requests[0].data)['level'], level)
+
+    def test_bark_icon_per_tag(self):
+        for tag in pisot_ntfy.EMOJI:
+            self.assertTrue(pisot_ntfy.bark_icon(tag).endswith(f'/icons/{tag}.png'))
+            self.assertTrue(os.path.exists(os.path.join(ROOT, 'docs', 'icons', f'{tag}.png')),
+                            tag)
+        self.assertEqual(pisot_ntfy.bark_icon('nope'), '')
+        self.assertEqual(pisot_ntfy.bark_icon(''), '')
+
+    def test_channels_alone_together_and_isolated(self):
+        both = {'PISOT_NTFY_TOPIC': 't', 'PISOT_BARK_KEY': 'k'}
+        op = FakeOpener()
+        self.assertTrue(pisot_ntfy.send('x', 'y', env=both, opener=op))
+        self.assertEqual(len(op.requests), 2)
+        for fail_hosts in [('ntfy.sh',), ('api.day.app',)]:   # one down, other still sends
+            op = FakeOpener(fail_hosts=fail_hosts)
+            self.assertTrue(pisot_ntfy.send('x', 'y', env=both, opener=op))
+            self.assertEqual(len(op.requests), 1)
+        op = FakeOpener()                                     # to='' turns ntfy off only
+        self.assertTrue(pisot_ntfy.send('x', 'y', env=both, opener=op, to=''))
+        self.assertEqual([r.full_url for r in op.requests], ['https://api.day.app/push'])
+        self.assertFalse(pisot_ntfy.send('x', 'y', env={}, opener=FakeOpener()))
 
 
 class TestCatalog(unittest.TestCase):

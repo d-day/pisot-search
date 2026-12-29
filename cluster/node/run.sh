@@ -47,7 +47,7 @@ startup_log() {  # startup_log phase start_ms note
   echo "[startup] phase=$1 sec=$(printf '%d.%03d' $((_dt / 1000)) $((_dt % 1000))) note=$3"
 }
 notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
-  [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
+  [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ] || return 0
   python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >/dev/null 2>&1 || true
 }
 # What this machine is doing now, for the cost ledger (cluster/cost.py watch reads it). Does
@@ -509,7 +509,7 @@ self_test() {
   env PISOT_JOBS= PISOT_JOB_ID= PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID="$id" PISOT_TEST_SHARED=0 \
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
-    PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
+    PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_BARK_KEY= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
     PISOT_TEST_SURVIVORS= PISOT_TEST_CERTS= PISOT_TEST_PROGRAM= PISOT_TEST_FOREIGN= PISOT_TEST_RECHECK= PISOT_TEST_ABOUT= \
     bash "$SELF" >>"$DATA/post.log" 2>&1 &
   pid=$!
@@ -549,7 +549,7 @@ SIDECARS=()
 if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ]; then
   FEED=(--s3-uri "${PISOT_STATUS_S3_URI:-}"); [ -n "${PISOT_STATUS_GCS_URI:-}" ] && FEED=(--gcs-uri "$PISOT_STATUS_GCS_URI")
   python3 -u watch_status.py -i "${PISOT_STATUS_INTERVAL:-1}" "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
-    --hourly-usd "${PISOT_HOURLY_USD:-0}" ${PISOT_NTFY_TOPIC:+--ntfy-topic "$PISOT_NTFY_TOPIC" --ntfy-alerts-only} \
+    --hourly-usd "${PISOT_HOURLY_USD:-0}" --ntfy-topic "${PISOT_NTFY_TOPIC:-}" ${PISOT_NTFY_TOPIC:+--ntfy-alerts-only} ${PISOT_BARK_KEY:+--ntfy-alerts-only} \
     </dev/null >>"$DATA/status.log" 2>&1 &
   SIDECARS+=($!)
 fi
@@ -579,8 +579,8 @@ if [ -n "${PISOT_COST_LEDGER:-}" ]; then
     --uri "$PISOT_COST_LEDGER" </dev/null >>"$DATA/cost.log" 2>&1 &
   SIDECARS+=($!)
 fi
-# Spot interruption and disk space notices; only useful with a topic.
-if [ -n "${PISOT_NTFY_TOPIC:-}" ]; then
+# Spot interruption and disk space notices; only useful with a notice channel.
+if [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ]; then
   python3 -u "$SRC/cluster/node/node_watch.py" --data "$DATA" </dev/null >>"$DATA/node_watch.log" 2>&1 &
   SIDECARS+=($!)
 fi
@@ -736,7 +736,7 @@ startup_notice() {
   local _t_ntfy _t_bench _bench_on
   _bench_on="${PISOT_STARTUP_BENCH:-0}"
   [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_STARTUP_BENCH:-}" ] && _bench_on="$PISOT_TEST_STARTUP_BENCH"
-  [ -n "${PISOT_NTFY_TOPIC:-}" ] || { startup_log notify_started "$(_now_ms)" off; return 0; }
+  [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ] || { startup_log notify_started "$(_now_ms)" off; return 0; }
   local key bench=""
   key="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)|$SIG"
   [ "$(cat "$DATA/started_notified" 2>/dev/null)" = "$key" ] && { startup_log notify_started "$(_now_ms)" cached; return 0; }
@@ -884,7 +884,7 @@ case "$rc" in
       # Exit 0 means every cell in the queue is done, so several nodes can get here.
       # The first to claim <queue>/fleet/finished.json announces the whole fleet.
       # Not with PISOT_ONLY_CELLS: this node finished its cells, not the queue.
-      if [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" = proof ] && [ -n "${PISOT_S3_QUEUE:-}" ] && [ -z "${PISOT_ONLY_CELLS:-}" ] &&
+      if [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ] && [ "$MODE" = proof ] && [ -n "${PISOT_S3_QUEUE:-}" ] && [ -z "${PISOT_ONLY_CELLS:-}" ] &&
          CELLS=$(timeout 60 python3 "$SRC/cluster/node/fleet_done.py" --s3-queue "$PISOT_S3_QUEUE" \
                  </dev/null 2>>"$DATA/worker.log"); then
         HEAD_DONE="FLEET DONE"; PRIO=high; TAGS=tada; FLEET_DONE=1
