@@ -17,6 +17,11 @@ HTML = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read
 PAGE = open(os.path.join(REPO, 'docs', 'tollbooth.html'), encoding='utf-8').read().replace('\r\n', '\n')
 
 
+def test_cutboard_tab_links_to_the_sampler_page():
+    # Moved here from test_sampler.py: a test that reads docs/dashboard.html must run in `make test-pages`.
+    assert 'href="sampler.html"' in HTML, 'the dashboard header lost its Cutboard link'
+
+
 def test_header_buttons():
     header = HTML[HTML.index('<header>'):HTML.index('</header>')]
     gh = re.search(r'<a class="tab-btn icon-tab" href="https://github.com/d-day/pisot-search"[^>]*aria-label="GitHub">(.*?)</a>', header, re.S)
@@ -132,6 +137,7 @@ def test_page_logic():
 
 
 if __name__ == '__main__':
+    test_cutboard_tab_links_to_the_sampler_page()
     test_header_buttons()
     test_panel_wiring()
     test_every_open_reloads_and_fetches_skip_the_browser_cache()
