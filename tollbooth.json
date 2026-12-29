@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T23:54:47Z",
+ "generated_at": "2026-12-29T23:59:05Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,39 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "hanna/sounding-scope",
-   "conclusion": "success",
-   "created": "2026-12-29T19:52:58Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52600933904,
-   "jobs": 18,
-   "longest_job": 101.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 776,
-   "slowest_checkout": 9.0,
-   "start_spread": 143.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     94.8,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 81.3,
-    "changes": 4.0,
-    "checks": 8.5,
-    "cluster": 25.3,
-    "fleet": 15.8,
-    "gap": 8.0,
-    "turnstile": 3.0,
-    "wait": 5.0
-   },
-   "wall": 152.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1248,6 +1215,30 @@
     "wait": 8.0
    },
    "wall": 140.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "docs/derivation2-parity-wording",
+   "conclusion": "success",
+   "created": "2026-12-29T23:58:18Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52641430471,
+   "jobs": 9,
+   "longest_job": 10.0,
+   "longest_job_name": "checks",
+   "pr": 788,
+   "slowest_checkout": 5.0,
+   "start_spread": 17.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 8.0,
+    "gap": 6.0,
+    "turnstile": 4.0,
+    "wait": 5.0
+   },
+   "wall": 27.0,
    "warn_sec": 150.0
   }
  ],
