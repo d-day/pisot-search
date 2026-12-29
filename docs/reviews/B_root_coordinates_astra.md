@@ -194,9 +194,20 @@ Two distributions are empty by the interval check.\
 The other six require further evidence.\
 Both constructions reach the same distribution list if the intermediate split is present.
 
-With that record removed, my walk cannot use its descendants through that path.\
-The direct partition can still reach them because strict interlacing forbids a free root at that cut.\
-I have not run the two programs on the altered file.
+I ran the [split-deletion test](../../analysis/root_coordinate_cuts/indep/test_indep.py) locally, omitting only line 133 in memory.\
+I used all three `c11` files in the sample group `t = 14`, `A0`, `L = 8`, `mask = 0`.\
+All 197 witnesses passed.
+
+- Without that split the independent checker left exactly `A₁ = 60..66` open in the published `57..223` range.
+- Restoring the split without changing any witness closed all seven gaps.
+
+One open class prevents coverage of those seven values.\
+The original sample contains the split.\
+This finding concerns the altered input only.
+
+A direct partition could still reach the descendants because strict interlacing forbids a free root at that cut.\
+I did not run either Rust checker on the altered file.\
+Whether the two approaches give different verdicts on it remains undecided.
 
 ## Why the first storage read failed
 
@@ -281,14 +292,74 @@ This mutation demonstrates feasibility of the continuous constraints only.\
 The argument checks every pair in the supplied list.\
 I did not reconstruct the list of missing files from the raw search results.
 
+## Two groups checked on one node
+
+The parent reported a complete `astra-indep-3c` run at `0d4fcbce` on `aws-east2`.\
+Both winning records came from `aws-east2/1`.\
+The parent reported about 40 seconds elapsed, including 26 seconds of program time.
+
+| Item | Certificates | Seconds |
+|---|---:|---:|
+| `t14-B1-L4-m3` | 868 | 5.4 |
+| `t15-A0-L2-m2` | 1,060 | 8.0 |
+
+Both groups had zero failed certificates and one covered root claim each.\
+The second group included all 12 empty pairs in this selection.\
+Neither group had level-two claims.
+
+The parent’s comparison returned 40 files, 1,531,349 bytes, two claims and 12 empty pairs.\
+I verified the expected counts locally from the [two-item list](../../analysis/root_coordinate_cuts/indep/test2.jsonl) and saved claims.\
+I did not retrieve the winning records myself.
+
+## Expected counts for eight groups
+
+These are expected counts for [the eight items](../../analysis/root_coordinate_cuts/indep/selected.jsonl), including the two above.\
+The six other groups remain undecided.\
+The first table counts certificate files only.
+
+| Item | Files | Bytes |
+|---|---:|---:|
+| `t14-A0-L4-m0` | 38 | 164,207,615 |
+| `t14-A1-L6-m0` | 25 | 186,883,884 |
+| `t14-B0-L5-m0` | 19 | 216,281,553 |
+| `t14-B1-L4-m3` | 12 | 656,952 |
+| `t15-A0-L2-m2` | 28 | 874,397 |
+| `t15-A1-L7-m0` | 4 | 11,361,957 |
+| `t15-B0-L3-m0` | 20 | 8,785,766 |
+| `t15-B1-L5-m0` | 68 | 74,186,997 |
+| Total | 214 | 663,239,121 |
+
+I counted the saved claims by item after verifying the three claim-file hashes.\
+The root column counts first-coefficient ranges.\
+Level two counts second-coefficient ranges for a given first coefficient.
+
+| Item | Root | Level two |
+|---|---:|---:|
+| `t14-A0-L4-m0` | 2 | 12 |
+| `t14-A1-L6-m0` | 2 | 8 |
+| `t14-B0-L5-m0` | 2 | 14 |
+| `t14-B1-L4-m3` | 1 | 0 |
+| `t15-A0-L2-m2` | 1 | 0 |
+| `t15-A1-L7-m0` | 1 | 0 |
+| `t15-B0-L3-m0` | 2 | 0 |
+| `t15-B1-L5-m0` | 2 | 0 |
+| Total | 13 | 34 |
+
+All 12 empty pairs belong to `t15-A0-L2-m2`.\
+The other seven items have zero.\
+Empty pairs do not increase the total of 47 claims.
+
+Each item must complete with no failed certificates and no uncovered claims.\
+The [checker](../../analysis/root_coordinate_cuts/indep/run.py) compares the root ranges with the published report before reporting completion.\
+The [comparison](../../analysis/root_coordinate_cuts/indep/corpus.py) subtracts those root counts from each item’s claim count and checks the level-two counts above.
+
+The updated comparison rejects counts shifted between groups even when the totals still match.\
+The revision used for `astra-indep-3c` checked only aggregate claim counts for the eight-item list.
+
 ## What remains open
 
-The [proposals](../../analysis/root_coordinate_cuts/indep/proposals.md) start with two items on one node, followed by eight groups on two nodes.\
-The full run remains deferred.
-
-I matched all 580 root ranges to the report and counted 716 saved level-two claims.\
-Those counts alone cannot show coverage.
+The two-item result cannot establish coverage for larger groups, validity of level-two claims or takeover by a second node.\
+The full corpus remains undecided.
 
 The sample was a corrected replay after six disagreements.\
-The split deletion at `root_t14_A0_L8_m0_c11_60_66.jsonl:133` remains untested against the two programs.\
 No search exclusion is approved by this review.

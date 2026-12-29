@@ -160,3 +160,28 @@ The picker can consider both AWS nodes, but the start must restrict participatio
 
 The parent supplied the remaining balances.\
 I did not query live node states, run `job.py` or start a job.
+
+## Two-item result and the missing split
+
+The parent reported that `astra-indep-3c` at `0d4fcbce` completed in about 40 seconds with 26 seconds of program time.\
+Both winning records came from `aws-east2/1`.\
+I relied on the parent’s reconciliation for these results.
+
+- `t14-B1-L4-m3` took 5.4 seconds for 12 files and 868 certificates, one claim and zero empty pairs.
+- `t15-A0-L2-m2` took 8.0 seconds for 28 files and 1,060 certificates, one claim and 12 empty pairs.
+- Together they covered both claims with zero failed certificates in 1,531,349 bytes.
+
+Neither group tested level-two claims or takeover by another node.\
+The earlier placement proposals are historical.\
+The parent handles run planning.
+
+I checked all 197 witnesses in the three `c11` files for `t = 14`, `A0`, `L = 8`, `mask = 0`.\
+Deleting `root_t14_A0_L8_m0_c11_60_66.jsonl:133` in memory left precisely `60..66` open.\
+Restoring that split closed every gap in `57..223`.
+
+I did not run the Rust programs on the mutation.\
+The supplied file has the split.
+
+Commit `fa4ee708` adds the regression test and checks per-item counts for [the eight groups](../../../docs/reviews/B_root_coordinates_astra.md#expected-counts-for-eight-groups).\
+The expected 214 files total 663,239,121 bytes, with 13 root claims, 34 level-two claims and 12 empty pairs.\
+All 27 local tests passed, including rejection of swapped counts with unchanged totals.
