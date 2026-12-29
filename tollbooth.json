@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T09:42:02Z",
+ "generated_at": "2026-12-29T09:45:44Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,49 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/fable-review-1229",
-   "conclusion": "success",
-   "created": "2026-12-29T08:21:43Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52480801663,
-   "jobs": 18,
-   "longest_job": 93.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 736,
-   "slowest_checkout": 17.0,
-   "start_spread": 113.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     84.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     82.7,
-     60.0
-    ],
-    [
-     "analysis/test_walk_selection.py",
-     68.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 45.8,
-    "changes": 2.5,
-    "checks": 9.0,
-    "cluster": 19.3,
-    "fleet": 29.3,
-    "gap": 7.0,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 124.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1122,6 +1079,35 @@
    },
    "wall": 136.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-29T09:42:30Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52493587257,
+   "jobs": 20,
+   "longest_job": 76.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 744,
+   "slowest_checkout": 5.0,
+   "start_spread": 157.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 69.3,
+    "changes": 2.5,
+    "checks": 15.7,
+    "cluster": 27.6,
+    "enum": 1.5,
+    "fleet": 15.2,
+    "gap": 5.0,
+    "rust": 20.1,
+    "turnstile": 4.0,
+    "wait": 5.0
+   },
+   "wall": 167.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
