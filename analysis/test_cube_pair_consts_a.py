@@ -193,7 +193,7 @@ class ConstsA(unittest.TestCase):
         cls.exe, builds = {}, []
         for name, flags in (('dump', []), ('bump_w', ['-DCK_DUMP_A_BUMP=3']), ('bump_k0', ['-DCK_DUMP_A_BUMP=0'])):
             cls.exe[name] = os.path.join(cls.tmp.name, 'enum_q_' + name)
-            builds.append(subprocess.Popen([CC, '-O2', '-DCK_DUMP_A=1', *flags, '-o', cls.exe[name],
+            builds.append(subprocess.Popen([CC, '-O3', '-fno-math-errno', '-DCK_DUMP_A=1', *flags, '-o', cls.exe[name],
                                             os.path.join(PIPE, 'enum_q.c'), '-lm']))
         assert all(b.wait() == 0 for b in builds), 'enum_q did not build'
         cls.cache = {}
