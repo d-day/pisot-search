@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T19:32:47Z",
+ "generated_at": "2026-12-29T19:36:15Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,43 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/grace-45-seconds",
-   "conclusion": "failure",
-   "created": "2026-12-29T17:37:59Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "analysis (analysis-1, 4)",
-    "turnstile"
-   ],
-   "id": 52576778324,
-   "jobs": 18,
-   "longest_job": 105.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 759,
-   "slowest_checkout": 5.0,
-   "start_spread": 200.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     94.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 79.6,
-    "changes": 3.0,
-    "checks": 7.0,
-    "cluster": 53.1,
-    "enum": 2.2,
-    "fleet": 25.1,
-    "gap": 30.0,
-    "turnstile": 5.0,
-    "wait": 7.0
-   },
-   "wall": 212.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/table-refresh-paced-5s",
    "conclusion": "success",
@@ -1257,6 +1220,56 @@
    },
    "wall": 179.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/table-pool-node",
+   "conclusion": "success",
+   "created": "2026-12-29T19:33:37Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52597553187,
+   "jobs": 20,
+   "longest_job": 103.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 770,
+   "slowest_checkout": 7.0,
+   "start_spread": 124.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     92.2,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     83.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     68.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 62.4,
+    "changes": 3.0,
+    "checks": 18.9,
+    "cluster": 16.1,
+    "enum": 2.0,
+    "fleet": 5.8,
+    "gap": 6.0,
+    "rust": 9.9,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 133.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
