@@ -140,18 +140,59 @@ class CutBoxTest(unittest.TestCase):
 
 
 class CutboardUiTest(unittest.TestCase):
-    def test_page_embeds_current_data_and_limits(self):
+    def test_page_fetches_data_not_embedded(self):
         import json
         with open(os.path.join(REPO, "docs/sampler.html")) as f:
             page = f.read()
         with open(os.path.join(REPO, "docs/sampler_data.json")) as f:
             data = json.load(f)
-        # Inline data must not drift from the JSON source.
-        self.assertIn(json.dumps(data["validation"]["cell"]), page)
+        # One source of truth: fetched JSON, no embedded copy to drift.
+        self.assertIn('fetch("sampler_data.json"', page)
+        self.assertIn("data failed to load", page)
+        self.assertNotIn("const DATA = {", page)
+        self.assertNotIn(json.dumps(data["validation"]["cell"]), page)
         for token in ("LIMITS = {name:24, rows:3, row:28, note:32}",
                       "waiting-verify", "merged-off", "pinned.size>=4",
                       "without ", "heat-row"):
             self.assertIn(token, page)
+        # Schema the page relies on.
+        for key in ("generated", "honesty", "validation", "t14_verdict",
+                    "boxes", "cells", "progress", "sounding"):
+            self.assertIn(key, data)
+
+    def test_dashboard_links_cutboard(self):
+        with open(os.path.join(REPO, "docs/dashboard.html")) as f:
+            self.assertIn('href="sampler.html"', f.read())
+
+
+class SoundingRefreshTest(unittest.TestCase):
+    def test_merge_preserves_hand_maintained(self):
+        import sounding_refresh as sr
+        data = {"boxes": [{"name": "X"}], "validation": {"cell": "c"},
+                "t14_verdict": {"headline": "h"},
+                "cells": [{"t": 14, "L": 2, "state": "ready"},
+                          {"t": 14, "L": 9, "state": "excluded"}],
+                "progress": [{"t": 14, "current_log10": 1.0}]}
+        sampled = {(14, 2): {"mean": 1e8, "se": 1e6, "paths": 100,
+                             "width": [10.0, 100.0],
+                             "quadrants": {"A0": 1e7}}}
+        meta = {"generated": "2026-12-29 sounding-refresh",
+                "label": "sampled-refresh", "where": "local",
+                "paths": 100, "paths_per_slice": 2000, "wall_sec": 3,
+                "t_min": 14, "t_max": 14, "l_min": 2, "l_max": 8}
+        sr.merge(data, sampled, [], meta)
+        self.assertEqual(data["boxes"], [{"name": "X"}])
+        self.assertEqual(data["cells"][0]["state"], "ready")
+        self.assertEqual(data["cells"][0]["sampled_log10"], 8.0)
+        self.assertEqual(data["cells"][1]["state"], "excluded")
+        self.assertIn("sampled", data["honesty"])
+
+    def test_dry_run_plan(self):
+        import sounding_refresh as sr
+        p = sr.plan(14, 17, 2, 8, 2000, "cube-pair,endpoint-dual")
+        self.assertEqual(p["cells"], 28)
+        self.assertGreater(p["paths"], 1000000)
+        self.assertIn("modelled", p["basis"])
 
 
 class SoundingPlanTest(unittest.TestCase):
