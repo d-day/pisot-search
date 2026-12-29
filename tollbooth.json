@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T18:54:59Z",
+ "generated_at": "2026-12-29T18:55:23Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,31 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "fix/spark-hide-whole-widget",
-   "conclusion": "success",
-   "created": "2026-12-29T16:04:28Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52559372323,
-   "jobs": 9,
-   "longest_job": 25.0,
-   "longest_job_name": "pages",
-   "pr": 751,
-   "slowest_checkout": 5.0,
-   "start_spread": 45.0,
-   "suites": [],
-   "tiers": {
-    "changes": 2.0,
-    "checks": 7.0,
-    "gap": 11.0,
-    "pages": 25.0,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 56.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/cells-declaration",
    "conclusion": "failure",
@@ -1244,6 +1219,30 @@
     "wait": 7.0
    },
    "wall": 133.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "docs/dev-env-lambda-and-results-traps",
+   "conclusion": "success",
+   "created": "2026-12-29T18:54:19Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52590559745,
+   "jobs": 9,
+   "longest_job": 22.0,
+   "longest_job_name": "checks",
+   "pr": 764,
+   "slowest_checkout": 14.0,
+   "start_spread": 29.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 19.0,
+    "gap": 7.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 39.0,
    "warn_sec": 150.0
   }
  ],
