@@ -211,7 +211,7 @@ class ConstsA(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.exe, builds = {}, []
-        flagsets = dict(BUILDS, bump_w=['-O2', '-DCK_DUMP_A_BUMP=3'], bump_k0=['-O2', '-DCK_DUMP_A_BUMP=0'])
+        flagsets = dict(BUILDS, bump_w=NODE + ['-DCK_DUMP_A_BUMP=3'], bump_k0=NODE + ['-DCK_DUMP_A_BUMP=0'])
         for name, flags in flagsets.items():
             cls.exe[name] = os.path.join(cls.tmp.name, 'enum_q_' + name)
             builds.append(subprocess.Popen([CC, *flags, '-DENUM_Q_TEST_BUILD', '-DCK_DUMP_A=1', '-o', cls.exe[name],

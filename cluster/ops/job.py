@@ -46,6 +46,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'node'))
 sys.path.append(os.path.join(REPO, 'muse-resume', 'pipeline'))
 import jobs as J  # noqa: E402
+import live_settings as LS  # noqa: E402  (settings changed from the bucket: docs/LIVE_SETTINGS.md)
 import pisot_ntfy  # noqa: E402
 import wake  # noqa: E402
 import run_about  # noqa: E402
@@ -624,6 +625,123 @@ def fleet_states(now):
     return {r['node']: r['state'] for r in rows} if rows else None
 
 
+def config_objects(store, a):
+    """The name of the settings object a `config` command works on: this node's, or the fleet's. A node name no node
+    has reported under is refused (a typo would write an object nobody reads); --force allows it, for a node not yet started."""
+    if not a.node:
+        return LS.FLEET
+    known = sorted(store.nodes())
+    if a.node not in known and not a.force:
+        sys.exit(f'error: no node called {a.node} has reported. Known: {", ".join(known) or "none"}. '
+                 'Add --force for a node that has not reported yet.')
+    return LS.node_object(a.node)
+
+
+def config_settings(raw_pairs):
+    """{name: value} from NAME=VALUE words, or exit with every problem named. Nothing is written when one is wrong."""
+    out, bad = {}, []
+    for word in raw_pairs:
+        name, eq, text = word.partition('=')
+        if not eq:
+            bad.append(f'{word}: write it as NAME=VALUE')
+            continue
+        ok, got = LS.parse_value(name, text)
+        if ok:
+            out[name] = got
+        else:
+            bad.append(f'{name}: {got}')
+    if bad:
+        allowed = '; '.join(f'{n} {lo}-{hi}' for n, (_, lo, hi, _w) in sorted(LS.SCHEMA.items()))
+        sys.exit('error: nothing was written.\n  ' + '\n  '.join(bad) + f'\nSettings that can be changed this way: {allowed}')
+    return out
+
+
+def config_write(store, obj, change, now, by=None, note=''):
+    """Read the object, apply change(settings) -> settings, and write it back only if nobody else changed it meanwhile.
+    Returns (before, after) as {name: value}. An empty result is written as an empty `settings` object, with the same
+    ETag condition: a delete cannot be made conditional, and S3Queue._delete hides its errors."""
+    for _ in range(5):
+        doc, etag = store.live_read(obj)
+        before = dict((doc or {}).get('settings') or {}) if isinstance(doc, dict) else {}
+        after = change(dict(before))
+        if after == before:
+            return before, after
+        new = {'v': LS.VERSION, 'settings': after, 'ts': now, 'by': by or '', 'note': note or ''}
+        cond = {'if_match': etag} if etag else {'if_none_match': True}
+        if store.live_write(obj, new, **cond):
+            return before, after
+        time.sleep(0.2)
+    sys.exit(f'error: {obj} could not be changed: someone else keeps changing it, or S3 refused the write')
+
+
+def config_rows(store, reports):
+    """[(node, what it should apply, what its last report says it applies, how old the report is)] for `config show`."""
+    fleet, _ = store.live_read(LS.FLEET)
+    rows = []
+    for node in sorted(reports):
+        mine, _ = store.live_read(LS.node_object(node))
+        want, _src, _err = LS.merge(fleet, mine)
+        rep = reports[node]
+        rows.append((node, want, rep.get('live') if 'live' in rep else None, rep.get('ts')))
+    return fleet, rows
+
+
+def config(store, a, now):
+    if a.action == 'show':
+        reports = store.nodes()
+        fleet, rows = config_rows(store, reports)
+        values, _, errors = LS.merge(fleet, None)
+        out = {'fleet': values, 'errors': errors,
+               'nodes': {n: {'should': w, 'applies': got, 'report_age_sec': None if ts is None else now - int(ts)}
+                         for n, w, got, ts in rows}}
+        if a.json:
+            print(json.dumps(out, indent=1))
+            return 0
+        print('fleet: ' + (', '.join(f'{k}={v}' for k, v in values.items()) or '(nothing set; nodes use their own settings)'))
+        for name, why in errors.items():
+            print(f'  refused {name}: {why}')
+        for n, want, got, ts in rows:
+            if got is None:
+                state = 'old code (no live settings yet)'
+            elif got == want:
+                state = 'applied' if want else 'nothing set'
+            else:
+                state = 'waiting (a node reads every ' + str(LS.LIVE_SEC) + ' s)'
+            age = '' if ts is None else f', report {now - int(ts)} s old'
+            print(f'  {n:<14} should {", ".join(f"{k}={v}" for k, v in want.items()) or "-":<36} {state}{age}')
+        return 0
+    obj = config_objects(store, a)
+    who = f'node {a.node}' if a.node else 'every node'
+    if a.action == 'set':
+        new = config_settings(a.words)
+        before, after = config_write(store, obj, lambda cur: dict(cur, **new), now, by=a.by, note=a.note)
+        if before == after:
+            print(f'{obj}: already set that way; nothing written')
+            return 0
+        changes = [f'{k} {before[k]} -> {after[k]}' if k in before else f'{k} = {after[k]}' for k in sorted(new) if before.get(k) != after[k]]
+        tell('config', obj, f'{who}: ' + ', '.join(changes), by=a.by)
+        print(f'{obj}: ' + ', '.join(changes))
+        print(f'{who} reads it within about {LS.LIVE_SEC} s while it runs; a stopped node picks it up when it starts. job.py config show says who has it.')
+        return 0
+    if a.action == 'clear':
+        names = list(a.words)
+        if not names and not a.all:
+            sys.exit('error: name the settings to clear, or use --all')
+        unknown = [n for n in names if n not in LS.SCHEMA]
+        if unknown:
+            sys.exit(f'error: nothing was changed. Not live settings: {", ".join(unknown)}')
+        before, after = config_write(store, obj, lambda cur: {} if a.all else {k: v for k, v in cur.items() if k not in names},
+                                     now, by=a.by, note=a.note)
+        if before == after:
+            print(f'{obj}: nothing to clear')
+            return 0
+        gone = sorted(set(before) - set(after))
+        tell('config', obj, f'{who}: cleared ' + ', '.join(gone), by=a.by)
+        print(f'{obj}: cleared {", ".join(gone)}. {who} goes back to its own value.')
+        return 0
+    return 2
+
+
 def stop(store, a):
     before = store.get(a.id)
     if before is None:
@@ -1037,6 +1155,15 @@ def parser():
     p.add_argument('id')
     p = sub.add_parser('release', help='let another node take an --alone job (its progress stays behind)')
     p.add_argument('id')
+    p = sub.add_parser('config', help='change a few node settings from the bucket, with no node touched (docs/LIVE_SETTINGS.md)')
+    p.add_argument('action', choices=('show', 'set', 'clear'))
+    p.add_argument('words', nargs='*', metavar='NAME[=VALUE]', help='set: NAME=VALUE; clear: NAME')
+    p.add_argument('--node', help='only this node (its file wins over the fleet\'s); default: every node')
+    p.add_argument('--all', action='store_true', help='clear: everything in this file')
+    p.add_argument('--force', action='store_true', help='--node: allow a name that has not reported yet')
+    p.add_argument('--note', default='', help='set or clear: why, kept in the file')
+    p.add_argument('--by', help='who asked, for the notice')
+    p.add_argument('--json', action='store_true', help='show: structured JSON')
     return ap
 
 
@@ -1256,6 +1383,8 @@ def main(argv=None):
             rows = where_rows(store, a.id, store.nodes(), fleet_states(now))
             print(json.dumps(rows, indent=1) if a.json else where_text(a.id, rows, now))
             return 0 if rows else 1
+        elif a.cmd == 'config':
+            return config(store, a, now)
         elif a.cmd == 'stop':
             stop(store, a)
         elif a.cmd == 'wait':

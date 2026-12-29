@@ -133,7 +133,7 @@ class GraceCommitment(unittest.TestCase):
         checks = [
             (os.path.join(HERE, 'run.sh'), r'GRACE="\$\{PISOT_IDLE_GRACE_SEC:-45\}"'),
             (os.path.join(HERE, 'run.sh'), r"\*\[!0-9\]\*\) GRACE=45 ;;"),
-            (os.path.join(HERE, 'job_loop.py'), r"PISOT_IDLE_GRACE_SEC'\), 45\)"),
+            (os.path.join(HERE, 'job_loop.py'), r"effective\('PISOT_IDLE_GRACE_SEC', 45,"),
             (os.path.join(HERE, 'node.env.example'), r'^PISOT_IDLE_GRACE_SEC=45$'),
             (os.path.join(HERE, 'wind_down.py'), r"'--grace-sec', type=int, default=45"),
             # test.sh warns when a node's own node.env differs from the default.
@@ -155,7 +155,7 @@ class RetriesFitInTheGrace(unittest.TestCase):
     def test_every_retry_wait_is_shorter_than_the_grace(self):
         with open(os.path.join(HERE, 'job_loop.py'), encoding='utf-8') as f:
             text = f.read()
-        grace = int(re.search(r"PISOT_IDLE_GRACE_SEC'\), (\d+)\)", text).group(1))
+        grace = int(re.search(r"effective\('PISOT_IDLE_GRACE_SEC', (\d+),", text).group(1))
         retry = float(re.search(r'^RETRY_WAIT_SEC = ([\d.]+)', text, re.M).group(1))
         crash = float(re.search(r'crash_wait=([\d.]+)', text).group(1))
         self.assertLess(retry, grace * 0.75)

@@ -102,6 +102,37 @@ python3 analysis/sounding_refresh.py --enum-q ./enum_q --paths-per-slice 2000
 Scope flags: `--t-min/--t-max`, `--l-min/--l-max`, `--shadow` cuts.\\
 Output records generated time, paths per slice, scope and per-cell SE.
 
+## Sample library
+
+Every labelled sounding is kept as its own file, so runs can be compared later.\\
+Samples live in `docs/samples/`, one file per run, named `<date>-<label>.json`.\\
+`docs/samples/index.json` lists them oldest first, with settings and scope.
+
+A sample file is immutable once written.\\
+Reusing a date and label is refused before any sampling starts.\\
+Pick a new `--label` for a new run instead of overwriting the old one.
+
+```bash
+python3 analysis/sounding_refresh.py --enum-q ./enum_q --label fleet-2000 --pin-baseline
+python3 analysis/sounding_refresh.py --enum-q ./enum_q --label cube-pair-off --settings ENUM_Q_CUBE_PAIR=0
+```
+
+`--label` writes the new sample and still merges into `docs/sampler_data.json`.\\
+Without `--label`, only that merge happens, as before.\\
+`--pin-baseline` marks the sample other runs compare against by default.
+
+Each sample records its timestamp, `git_sha` and `ENUM_Q_VERSION`.\\
+It also records `ENUM_Q_*` settings, paths per slice, seed scheme and scope.\\
+Shadow cuts, where it ran and wall time are recorded too.
+
+Cells carry `t`, `L`, `log10`, `rel_se`, quadrants, `width_log10` and paths.\\
+Row totals and shadow shrink sit beside them.\\
+A diff between two samples is a join on `t`, `L` and quadrant.
+
+The first entry is `2026-12-29-fleet-2000`, the pinned baseline.\\
+It is the `sampler-1` fleet run, migrated from `docs/sampler_data.json`.\\
+Its env settings were not recorded then, so the file says so instead of guessing.
+
 ## Run it as a job
 
 `analysis/sounding_job.py` is the Sounding as a program job.\\
