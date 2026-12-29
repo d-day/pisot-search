@@ -88,14 +88,16 @@ This is the main check that rules out candidates the search could not discard qu
 ### 5. Integer-lattice tail — PR [#20](https://github.com/d-day/pisot-search/pull/20)
 
 - **Claim:** exact quadratic tail rows and a Fincke–Pohst lattice search prune nodes without losing any valid Q.
-- **Used:** `enum_q` v0.8 (commit `d83ae6f`), on by default (`lat_on`, `ENUM_Q_LAT=0` disables).
+- **Used:** `enum_q` v0.8 (commit `d83ae6f`), on by default (`lat_on`, `ENUM_Q_LAT=0` disables); `ENUM_Q_LAT_U=4` became the default at `ENUM_Q_VERSION = 4` in [PR #730](https://github.com/d-day/pisot-search/pull/730) (explicit `ENUM_Q_LAT_U=3` rolls back).
 - **Read:** [docs/INTEGER_LATTICE_TAIL.md](INTEGER_LATTICE_TAIL.md) and `lat_prune` in `enum_q.c`.
-- **Check:** `python3 analysis/astra/lat_check.py prunes`, `broken`, `planted` (rejected nodes decided again in exact rational arithmetic, the same test on deliberately broken copies, and real Pisot polynomials run through the search).
-- **Status:** reviewed 2026-12-22 by Fable, no gap found in the lattice step: [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md).\
-  The result is conditional on item 6.\
-  The rounding allowances are measured, not proved.\
-  The review found the gap in item 12 and the missing item 11.\
-  A second reviewer from another model is still wanted.
+- **Check:** `python3 analysis/astra/lat_check.py prunes`, `broken`, `planted` (supports `--lat-u` and `--workers`; fails on `MISSING_WITH_LAT_ONLY`).
+- **Status:** `u ≤ 3` reviewed 2026-12-22 by Fable, no gap found: [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md).
+  Extended to `u = 4` on 2026-12-28/29 by ASTRA (`gpt-6.3-astra`, high effort):
+  [PR #695](https://github.com/d-day/pisot-search/pull/695) (`5085e5e2`) fixed the seed moment cancellation, fail-open bounds/conversions, and `lat_check.py` patterns (round-3 **Approve**);
+  [PR #697](https://github.com/d-day/pisot-search/pull/697), [#699](https://github.com/d-day/pisot-search/pull/699), [#700](https://github.com/d-day/pisot-search/pull/700), and [#722](https://github.com/d-day/pisot-search/pull/722) added `LATR` partial-loss reporting, `--lat-u`, `--workers`, and `ENUM_Q_LAT=0` missing-candidate checks.
+  Cloud replay (`lat-check-u4-1`, `miss-1`, `broken-1`, `planted-1`) recorded `2,491` four-column exact replays, `0` unsound rejections, `0/4` broken controls missed, and `3,745/3,745` pinned and window recoveries across `t = 6..17`.
+  Activation review: **Approve with conditions** (met in [PR #730](https://github.com/d-day/pisot-search/pull/730), merged `51270749`).
+  Worst-case floating-point safety under `ENUM_Q_TP_FAST=1`, `trace = -2` planted polynomials, and `t = 14..17` production candidates remain unproved.
 
 ### 6. Energy-LP, Toeplitz and tail-penalty bounds (v0.4/v0.5) — PR [#1](https://github.com/d-day/pisot-search/pull/1)
 
@@ -295,19 +297,23 @@ This is the main check that rules out candidates the search could not discard qu
   - `A12.1.7` is a 0.025 s cache replay, not a search, and the run that wrote that cache is not recorded.
   - Rerunning them through the harness would settle it. It could only confirm or remove exclusions already counted, never add one.
 
-### 18. Stage-2 Python AM–GM prefilter and factored filter — commit `e480efc`
+### 18. Stage-2 Python AM–GM prefilter and factored filter — commit `e480efc`, PR [#696](https://github.com/d-day/pisot-search/pull/696)
 
 - **Claim:** `prefilter_rejects` (exact Bareiss discriminant plus exact `Fraction` in the `1e-9` margin zone) and `amgm_filter` (exact SymPy `ZZ` factorization, `Z[ω]` Φ₃ integrality `2/gcd(a,b)`, and `B1` parity `2/res`) reject only `Q` that cannot come from a Pisot unit.
 - **Used:** every emitted `Q` in `muse-resume/pipeline/q_search.py`.
-- **Status:** not reviewed (added 2026-12-26).
+- **Status:** reviewed 2026-12-28 by ASTRA (`gpt-6.3-astra`, high effort; not the author).
+  Round-1 confirmed all mathematical formulas across both traces and all four cases, and caught a rounding bug in `amgm_filter` on a constructed degree-`90` equality plus a missing sign in `phi3_integrality_lb`'s docstring.
+  [PR #696](https://github.com/d-day/pisot-search/pull/696) (`bd683d27`) replaced rounded `mp.mpf`/float arithmetic with exact pure-integer `_int_nth_root_floor` and `Fraction` comparisons and fixed the docstring sign; round-2 **Approve** (high confidence).
+  Historical impact on pre-`#696` exclusions remains undecided; prefilter float margin remains conditional on ordinary math-library accuracy.
 
-### 19. LLL survivor certifier and C branch-and-bound loop — commit `e480efc`, `PR`s [#148](https://github.com/d-day/pisot-search/pull/148), [#150](https://github.com/d-day/pisot-search/pull/150), [#156](https://github.com/d-day/pisot-search/pull/156)
+### 19. LLL survivor certifier and C branch-and-bound loop — commit `e480efc`, `PR`s [#148](https://github.com/d-day/pisot-search/pull/148), [#150](https://github.com/d-day/pisot-search/pull/150), [#156](https://github.com/d-day/pisot-search/pull/156), [#682](https://github.com/d-day/pisot-search/pull/682)
 
 - **Claim:** the LLL-reduced interval branch-and-bound search in `pisot_solver.py` (and its opt-in C loop `bb_walk.c`) returns `EMPTY` only when no Pisot polynomial lies in the survivor's residue simplex.
 - **Used:** fallback survivor certifier in `muse-resume/pipeline/pisot_solver.py` (`method='lll'`); `bb_engine='c'` is opt-in for test runs only.
 - **Read:** [reviews/V1_verifier_c_loop.md](reviews/V1_verifier_c_loop.md) (Opus 5.5 review of `PR #148`, `PR #150`, and the running-sum drift fix in `PR #156`).
-- **Open:** `V1` reviewed `bb_walk.c`, `first_hit`, and the drift-free sums fix, and explicitly left the outer LLL table construction, `ranges` widening, and `rem_max` unchecked.
-- **Status:** C loop and drift-free sums reviewed by Opus 5.5 ([reviews/V1_verifier_c_loop.md](reviews/V1_verifier_c_loop.md)); outer LLL setup not reviewed (added 2026-12-26).
+- **Status:** C loop reviewed by Opus 5.5 ([reviews/V1_verifier_c_loop.md](reviews/V1_verifier_c_loop.md)).
+  Outer LLL setup reviewed 2026-12-28 by ASTRA (`gpt-6.3-astra`, high effort; not the author): round-1 confirmed the integer basis change and C handoff, and requested certified box enclosures, a per-row pruning error budget, and undecided handling for uncertain leaves.
+  [PR #682](https://github.com/d-day/pisot-search/pull/682) (`96672e08`) implemented `sympy.Poly.intervals` + `mpmath.iv` Neumann inverse certification, exact raw-tuple floor/ceil, per-row `E_j < 1e-6` error budget, exact boundary-zero check, `mp.mp.NoConvergence` / certified-interior uncertainty tracking, `dim == 0` guard, and `!isfinite` check in `bb_walk.c`; round-3 **Approve** (high confidence).
 
 ## B. Proposed, not used yet
 
@@ -406,3 +412,6 @@ This records each review and what it found.
 | 2026-12-27 | `B.` Cube-pair cut | Claude Opus 5.5 (not the author) | `enum_q`'s own decisions replayed exactly: 374,730 calls on four `t = 13` windows + 1,440,000 calls on twelve `t = 14` slices (`t14-cp-replay-1`, 1,003,124 prunes, tightest `-6.22e-5`, broken control 29,668), 0 wrong prunes.<br>`t13-flow-6n-2` (`B13.1.4..7`: `-56%` to `-78%` nodes) and `t13-cp-ablate-1` (`B13.1.4`: `-51.6%` nodes, `-48.8%` `enum_sec`).<br>Approved on proof path at `ENUM_Q_VERSION = 2` (2026-12-28) | [reviews/T1_tp_fast_and_cube_pair_replay.md](reviews/T1_tp_fast_and_cube_pair_replay.md) |
 | 2026-12-28 | `B.` Mirror images in the checker's linear bound (`PR #625`) | ASTRA (`gpt-6.3-astra`, high effort; not the author) | Approve with conditions, met before the merge: mirror arithmetic, pair list, pair accounting and fast-path soundness confirmed.<br>A test stopped at an earlier node than the historical failure (fixed by a direct regression); doc fixes.<br>Second reviewer still wanted | [reviews/B_mirror_pairs_astra.md](reviews/B_mirror_pairs_astra.md) |
 | 2026-12-28 | `A.17` / `B.` `ENUM_Q_A1B0_ALIVE` (`PR #660`) | ASTRA (`gpt-6.3-astra`, high effort; not the author) | Round-1 caught stale `lat_ready_` under `ENUM_Q_TP_MIN_W >= 2` and Python/C switch mismatch; both fixed in `d6cfd3fc`.<br>Round-2: **Approve with conditions** (shared `tp_min_w >= 2` fix disclosed on `#660`).<br>`gcs-cent1` `A13.1.3` (`288150b1`): `3,003.5 s -> 2,029.8 s` core-s (`-32.4%`, `1.48×`), `Q` `9,852 -> 1,221` (`8.07×`), exact `425/425` ledger match (`w2-gcs-3` also `Q=1,221`, `425/425`).<br>Approved on proof path at `ENUM_Q_VERSION = 3` (2026-12-28) | [PR #660](https://github.com/d-day/pisot-search/pull/660) |
+| 2026-12-28 | `A.19` Outer LLL certifier setup (`PR #682`) | ASTRA (`gpt-6.3-astra`, high effort; not the author) | Round-1 caught uncertified vertex box, fixed `-1e-6` prune cutoff, and silent uncertain leaf rejection; round-2 caught `mp.NoConvergence` and unverified `polyroots` rejection.<br>Round-3: **Approve** (high confidence) on `cfb05771` (`96672e08` on `main`).<br>`test_lll_safeguards.py` `8/8`, `test_recertify.py` ok, `d16A` `FOUND` (`unc: 0`) | [PR #682](https://github.com/d-day/pisot-search/pull/682) |
+| 2026-12-28 | `A.18` Stage-2 Python AM–GM & Φ₃ filters (`PR #696`) | ASTRA (`gpt-6.3-astra`, high effort; not the author) | Round-1 verified formulas and caught degree-`90` rounding bug in `amgm_filter` plus missing sign in `phi3_integrality_lb` docstring.<br>Round-2: **Approve** (high confidence) on `65dd29a0` (`bd683d27` on `main`) with exact `_int_nth_root_floor` + `Fraction` comparisons.<br>`2,044/2,044` root checks, `16/16` rational comparisons | [PR #696](https://github.com/d-day/pisot-search/pull/696) |
+| 2026-12-29 | `A.5` Integer-lattice tail `ENUM_Q_LAT_U=4` (`PR #695`, `#730`) | ASTRA (`gpt-6.3-astra`, high effort; not the author) | `#695` round-3 **Approve** (`5085e5e2`): exact `vb_c_[n]` seed, fail-open bounds/conversions, `lat_check.py` fixes.<br>Same-CPU `A13.1.3` (`oci-e5-ad1`): `-14.78%` nodes, `-6.94%` core-s (`1.075×`), identical `Q=1,221`, `surv=425`.<br>Replay (`lat-check-u4-1`, `miss-1`, `broken-1`, `planted-1`): `2,491` `u=4` replays, `0` unsound, `0/4` broken missed, `3,745/3,745` pinned/window (`t = 6..17`).<br>Activated at `ENUM_Q_VERSION = 4` (`51270749`) | [PR #695](https://github.com/d-day/pisot-search/pull/695), [PR #730](https://github.com/d-day/pisot-search/pull/730) |
