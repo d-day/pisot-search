@@ -1,4 +1,5 @@
-"""No enum_q build outside the unit tests uses fast-math style flags or the cube-pair test macros.
+"""No enum_q build outside the unit tests uses fast-math style flags, preprocessor injection or the
+cube-pair test macros.
 
   python3 -m unittest checks.test_enum_q_build_flags -v
 
@@ -9,10 +10,17 @@ Three layers keep both out of real builds, and this file checks each one:
 
 - enum_q.c stops with #error on fast-math macros, and on a test macro unless ENUM_Q_TEST_BUILD is set;
 - cluster/build_linux.sh (which bootstrap.sh and update.sh call) refuses them in CC, ARCH_FLAGS,
-  EXTRA_FLAGS and CFLAGS (cluster/enum_q_flags.sh), and replay_job.py in --cflags (enum_q_flags.py);
+  EXTRA_FLAGS and CFLAGS (cluster/enum_q_flags.sh), together with every way of reaching the
+  preprocessor indirectly (@file response files, -include, -imacros, -Wp,, -Xpreprocessor, -D, -U,
+  -I, ...) and the x87 precision flags; ARCH_FLAGS may hold only -march= and -mtune=, CC only one
+  program name. replay_job.py and certify_consts_a.py refuse the same in --cflags (enum_q_flags.py);
 - no tracked build script or workflow that compiles enum_q.c names one of them (scanned here).
 
 Unit tests (test_*.py) are not scanned: they build test binaries on purpose, with ENUM_Q_TEST_BUILD.
+One narrow exception (SCAN_EXCEPTIONS): analysis/cube-pair/certify_consts_a.py, the constants
+checker that astra_a/REVIEW.md requires, builds a CK_DUMP_A diagnostic binary (it prints the
+constants and exits without searching) and so names CK_DUMP_A and ENUM_Q_TEST_BUILD; it must check
+its own --cflags with enum_q_flags.refused, which this file also checks.
 Only the Python standard library is used; the compile and shell parts skip without gcc or bash.
 """
 import fnmatch
@@ -33,14 +41,36 @@ SRC = os.path.join(REPO, 'muse-resume', 'pipeline', 'enum_q.c')
 GUARD_SH = os.path.join(REPO, 'cluster', 'enum_q_flags.sh')
 TEST_MACROS = ('CPA_TEST_CUT', 'CPA_KILL_BELOW', 'CPC_TEST_ALLOW_T', 'CPC_TEST_ALLOW_LMIN',
                'CPC_TEST_ALLOW_LMAX', 'CPC_TEST_STOP_AT', 'CPC_TEST_HOOKS', 'CK_DUMP_A', 'CK_DUMP_A_BUMP')
+# One word per rejected form; each must be refused by both guards.
+REJECTED = ('@flags.rsp', '-DENUM_Q_TEST_BUILD', '-DCPA_TEST_CUT=1', '-DCPC_TEST_ALLOW_T=15', '-DANY',
+            '-UCPC_FP_OK', '-Iinc', '-include', '-includex.h', '-imacros', '-isystem', '-idirafter',
+            '-Wp,-DCPA_TEST_CUT=1', '-Xpreprocessor', '--define-macro=X', '--undefine-macro=X',
+            '--include=x.h', '--imacros=m.h', '--sysroot=/x', '-nostdinc', '-specs=x', '--specs=x', '-Bdir',
+            '-fplugin=x.so', '-ffast-math', '-Ofast', '-funsafe-math-optimizations', '-ffinite-math-only',
+            '-fassociative-math', '-freciprocal-math', '-mpc32', '-mpc64', '-mpc80', '-mfpmath=387',
+            '-mno-sse2', '-m32', 'CPA_KILL_BELOW=1', 'CK_DUMP_A=1')
 # Files that must be found by the scan below, so that a broken scan cannot pass by finding nothing.
 KNOWN_BUILDERS = ('cluster/build_linux.sh', 'cluster/node/test_code.sh', 'Makefile',
                   '.github/workflows/tests.yml', 'analysis/cube-pair/bench/setup.sh',
-                  'analysis/cube-pair/replay_job.py', 'analysis/sounding_job.py')
+                  'analysis/cube-pair/replay_job.py', 'analysis/sounding_job.py',
+                  'analysis/cube-pair/certify_consts_a.py')
 EXEMPT = ('cluster/enum_q_flags.py', 'cluster/enum_q_flags.sh', 'checks/test_enum_q_build_flags.py')
+# File -> the scan patterns it may match. Keep this list short and say why.
+SCAN_EXCEPTIONS = {
+    'analysis/cube-pair/certify_consts_a.py': ('*CK_DUMP_A*', '*ENUM_Q_TEST_BUILD*'),   # diagnostic dump build
+}
+# What the file-wide scan looks for: the patterns of enum_q_flags.FORBIDDEN that do not occur in an
+# ordinary script by accident. (-D, -U, -I and @ also appear in unrelated commands and in compiles
+# of patched copies, so @ is looked for on enum_q compile lines only.)
+SCAN = ('-ffast-math*', '-Ofast*', '-funsafe-math-optimizations*', '-ffinite-math-only*',
+        '-fassociative-math*', '-freciprocal-math*', '-mpc32', '-mpc64', '-mpc80', '-mfpmath*',
+        '-include*', '-imacros*', '-Wp,*', '-Xpreprocessor*', '-specs*', '-fplugin*',
+        '*CPA_TEST_CUT*', '*CPA_KILL_BELOW*', '*CPC_TEST_*', '*CK_DUMP_A*', '*ENUM_Q_TEST_BUILD*')
+RESPONSE_FILE = re.compile(r"(?:^|[\s'\"(\[,])@[\w./$~{-]")
 COMPILER = re.compile(r'''(?:\bgcc\b|\bcc\b|\$\{?CC\}?|\bCC\b|['"]gcc['"])''')
 GCC = shutil.which('gcc') or shutil.which('cc')
 BASH = shutil.which('bash')
+POSIX = os.name == 'posix'           # build_linux.sh needs POSIX paths for CC
 
 
 def tracked_files():
@@ -84,11 +114,13 @@ def builders():
     return found
 
 
-def forbidden_regex():
+def forbidden_regex(patterns=SCAN):
     parts = []
-    for p in enum_q_flags.FORBIDDEN:
+    for p in patterns:
         core = re.escape(p.strip('*'))
-        parts.append(core if p.startswith('*') else r'(?<![\w-])' + core)
+        head = '' if p.startswith('*') else r'(?<![\w-])'
+        tail = '' if p.endswith('*') else r'(?![\w-])'
+        parts.append(head + core + tail)
     return re.compile('|'.join(parts))
 
 
@@ -97,44 +129,81 @@ class BuildFlags(unittest.TestCase):
         m = re.search(r"^ENUM_Q_FORBIDDEN_FLAGS='([^']*)'", read('cluster/enum_q_flags.sh'), re.M)
         self.assertIsNotNone(m)
         self.assertEqual(tuple(m.group(1).split()), enum_q_flags.FORBIDDEN)
+        for p in SCAN:                                    # each scanned pattern is also refused
+            self.assertTrue(enum_q_flags.refused(p.strip('*') or p), p)
 
     def test_python_refused(self):
         self.assertEqual(enum_q_flags.refused('-O3 -fno-math-errno -march=native'), [])
-        self.assertEqual(enum_q_flags.refused('-O3 -march=x86-64-v3', '', None), [])
-        for bad in ('-ffast-math', '-Ofast', '-funsafe-math-optimizations', '-ffinite-math-only',
-                    '-fassociative-math', '-freciprocal-math', '-DCPA_TEST_CUT=1', '-DCPA_KILL_BELOW=1e300',
-                    '-DCPC_TEST_ALLOW_T=15', '-DCPC_TEST_HOOKS=1', '-DCK_DUMP_A=1', '-DENUM_Q_TEST_BUILD'):
+        self.assertEqual(enum_q_flags.refused('-O3 -march=x86-64-v3 -mpclmul -g', '', None), [])
+        for bad in REJECTED:
             self.assertEqual(enum_q_flags.refused('-O3 ' + bad + ' -march=native'), [bad], bad)
-        self.assertEqual(enum_q_flags.refused('-D', 'CPA_TEST_CUT=1'), ['CPA_TEST_CUT=1'])
+        # Since the review of PR 781 any -D is refused, so the separated form is caught twice.
+        self.assertEqual(enum_q_flags.refused('-D', 'CPA_TEST_CUT=1'), ['-D', 'CPA_TEST_CUT=1'])
+        self.assertEqual(enum_q_flags.arch_refused('-march=native -mtune=znver4'), [])
+        self.assertEqual(enum_q_flags.arch_refused('-march=x86-64-v3'), [])
+        for bad in ('-O3', '@f', '-include x.h', '-march=', '-march=a;b', '-mpc32', '-DX'):
+            self.assertTrue(enum_q_flags.arch_refused('-march=native ' + bad), bad)
+        self.assertEqual(enum_q_flags.cc_refused('gcc'), [])
+        self.assertEqual(enum_q_flags.cc_refused('/usr/bin/gcc-13'), [])
+        for bad in ('gcc -ffast-math', 'gcc @f', '@f', '-gcc', '', 'ccache gcc'):
+            self.assertTrue(enum_q_flags.cc_refused(bad), bad)
 
     def test_scripts_that_build_enum_q_name_no_forbidden_flag(self):
         found = builders()
         for k in KNOWN_BUILDERS:
             self.assertIn(k, found, 'the scan no longer finds a known enum_q build script')
-        rx = forbidden_regex()
-        bad = [(p, i + 1, ln.strip()) for p in found for i, ln in enumerate(read(p).splitlines()) if rx.search(ln)]
+        bad = []
+        for p in found:
+            rx = forbidden_regex(tuple(x for x in SCAN if x not in SCAN_EXCEPTIONS.get(p, ())))
+            for i, ln in enumerate(read(p).splitlines()):
+                if ln.lstrip().startswith('#'):               # comments explain the guard, they build nothing
+                    continue
+                compile_line = 'enum_q' in ln and COMPILER.search(ln)
+                if rx.search(ln) or (compile_line and RESPONSE_FILE.search(ln)):
+                    bad.append((p, i + 1, ln.strip()))
         self.assertEqual(bad, [])
+
+    def test_scan_exception_is_narrow(self):
+        """The only exception is the diagnostic dump build of certify_consts_a.py, and that file
+        defines ENUM_Q_TEST_BUILD next to CK_DUMP_A and checks its own --cflags."""
+        self.assertEqual(set(SCAN_EXCEPTIONS), {'analysis/cube-pair/certify_consts_a.py'})
+        text = read('analysis/cube-pair/certify_consts_a.py')
+        self.assertIn("'-DENUM_Q_TEST_BUILD', '-DCK_DUMP_A=1'", text)
+        self.assertIn('enum_q_flags.refused(a.cflags)', text)
+        self.assertTrue(forbidden_regex(('*CK_DUMP_A*',)).search(text))     # it does need the exception
+        rest = tuple(x for x in SCAN if x not in SCAN_EXCEPTIONS['analysis/cube-pair/certify_consts_a.py'])
+        self.assertIsNone(forbidden_regex(rest).search(text))
 
     def test_scan_catches_a_planted_flag(self):
         rx = forbidden_regex()
         for ln in ('gcc -O3 -ffast-math -o enum_q enum_q.c -lm', 'EXTRA_FLAGS="-Ofast"',
-                   "cmd = ['gcc', '-DCPA_KILL_BELOW=1e300', 'enum_q.c']", 'F="-O3 -DCPC_TEST_ALLOW_T=15"'):
+                   "cmd = ['gcc', '-DCPA_KILL_BELOW=1e300', 'enum_q.c']", 'F="-O3 -DCPC_TEST_ALLOW_T=15"',
+                   'gcc -include x.h enum_q.c', 'gcc -imacros m.h enum_q.c', 'gcc -Wp,-DX enum_q.c',
+                   'gcc -Xpreprocessor -DX enum_q.c', 'gcc -mpc32 enum_q.c', 'F="-mfpmath=387"'):
             self.assertTrue(rx.search(ln), ln)
-        for ln in ('gcc -O3 -fno-math-errno -march=native -o enum_q enum_q.c -lm', '-fno-fast-math'):
+        for ln in ('gcc -O3 -fno-math-errno -march=native -o enum_q enum_q.c -lm', '-fno-fast-math',
+                   'gcc -mpclmul enum_q.c'):
             self.assertFalse(rx.search(ln), ln)
+        for ln in ('gcc @flags -o enum_q enum_q.c', "cmd = ['gcc', '@/tmp/f', 'enum_q.c']", 'gcc -O3 "@x" enum_q.c'):
+            self.assertTrue(RESPONSE_FILE.search(ln), ln)
+        self.assertFalse(RESPONSE_FILE.search('gcc -O3 -o enum_q enum_q.c -lm'))
 
     def test_node_builds_go_through_build_linux(self):
         text = read('cluster/build_linux.sh')
+        first_compile = text.index('"$CC" $EXTRA_FLAGS')
         guard = text.index('enum_q_check_flags')
         self.assertIn('cluster/enum_q_flags.sh', text[:guard])
-        self.assertLess(guard, text.index('"$CC"'), 'the flag check must come before the first compile')
+        self.assertLess(guard, first_compile, 'the flag check must come before the first compile')
         for v in ('$CC', '$ARCH_FLAGS', '$EXTRA_FLAGS', '${CFLAGS:-}'):
             self.assertIn(v, text[guard:text.index('\n', guard)])
+        self.assertIn('enum_q_check_cc "$CC"', text[:first_compile])
+        self.assertIn('enum_q_check_arch "$ARCH_FLAGS"', text[:first_compile])
         for path in ('cluster/node/bootstrap.sh', 'cluster/node/update.sh'):
             t = read(path)
             self.assertIn('build_linux.sh', t, path)
             self.assertFalse(any('enum_q.c' in ln and COMPILER.search(ln) for ln in t.splitlines()), path)
         self.assertIn('enum_q_flags.refused(cflags)', read('analysis/cube-pair/replay_job.py'))
+        self.assertIn('enum_q_flags.refused(a.cflags)', read('analysis/cube-pair/certify_consts_a.py'))
 
     def test_enum_q_source_has_the_guards(self):
         with open(SRC, encoding='utf-8') as fh:
@@ -143,40 +212,90 @@ class BuildFlags(unittest.TestCase):
         self.assertIn('__FINITE_MATH_ONLY__', src)
         self.assertIn('defined(__ASSOCIATIVE_MATH__)', src)
         self.assertIn('defined(__RECIPROCAL_MATH__)', src)
+        for c in ('FLT_RADIX == 2', 'DBL_MANT_DIG == 53', 'DBL_MAX_EXP == 1024', '__GNUC__ >= 13',
+                  'stmxcsr', 'fnstcw', 'fegetround()'):
+            self.assertIn(c, src)
         block = src[src.index('#if !defined(ENUM_Q_TEST_BUILD)'):]
         block = block[:block.index('#endif')]
         for m in TEST_MACROS:
             self.assertIn(f'defined({m})', block, m)
 
-    @unittest.skipUnless(BASH, 'needs bash')
-    def test_shell_guard(self):
-        def rc(*args):
-            script = '. "$1"; shift; enum_q_check_flags "$@"'
-            return subprocess.run([BASH, '-c', script, 'x', GUARD_SH.replace('\\', '/'), *args],
-                                  capture_output=True, text=True).returncode
-        self.assertEqual(rc('gcc', '-march=native', '-O3 -fno-math-errno -march=native', ''), 0)
-        self.assertEqual(rc('gcc', '-march=x86-64-v3', '-O3 -fno-math-errno -march=x86-64-v3', ''), 0)
-        for bad in ('-ffast-math', '-Ofast', '-funsafe-math-optimizations', '-DCPA_TEST_CUT=1',
-                    '-DCPC_TEST_ALLOW_LMAX=9', '-DCK_DUMP_A_BUMP=3', '-DENUM_Q_TEST_BUILD'):
-            self.assertEqual(rc('gcc', '-march=native ' + bad, '', ''), 2, bad)       # in ARCH_FLAGS
-            self.assertEqual(rc('gcc', '', '', '-O2 ' + bad), 2, bad)                 # in CFLAGS
-        self.assertEqual(rc('gcc -ffast-math', '', '', ''), 2)                          # in CC
-        self.assertEqual(rc('gcc', '-march=native *'), 0, 'a * in a flag must not glob')
+    def sh(self, func, *args):
+        script = '. "$1"; f="$2"; shift 2; "$f" "$@"'
+        return subprocess.run([BASH, '-c', script, 'x', GUARD_SH.replace('\\', '/'), func, *args],
+                              capture_output=True, text=True).returncode
 
     @unittest.skipUnless(BASH, 'needs bash')
-    def test_build_linux_refuses_before_compiling(self):
+    def test_shell_guard(self):
+        rc = self.sh
+        self.assertEqual(rc('enum_q_check_flags', 'gcc', '-march=native', '-O3 -fno-math-errno -march=native', ''), 0)
+        self.assertEqual(rc('enum_q_check_flags', '-O3 -fno-math-errno -march=x86-64-v3 -mpclmul', ''), 0)
+        for bad in REJECTED:
+            self.assertEqual(rc('enum_q_check_flags', '-O3 ' + bad), 2, bad)          # EXTRA_FLAGS
+            self.assertEqual(rc('enum_q_check_flags', '', '-O2 ' + bad), 2, bad)      # CFLAGS
+        self.assertEqual(rc('enum_q_check_flags', '-march=native *'), 0, 'a * in a flag must not glob')
+
+    @unittest.skipUnless(BASH, 'needs bash')
+    def test_shell_arch_and_cc_allowlists(self):
+        rc = self.sh
+        for ok in ('-march=native', '-march=x86-64-v3', '-march=znver4 -mtune=znver4', ''):
+            self.assertEqual(rc('enum_q_check_arch', ok), 0, ok)
+        for bad in ('-O3', '-march=native @f', '-march=native -include x.h', '-march=', '-march=a;b',
+                    '-mpc32', '-march=native -DX', '-march=native -ffast-math', '-mfpmath=387'):
+            self.assertEqual(rc('enum_q_check_arch', bad), 2, bad)
+        for ok in ('gcc', '/usr/bin/gcc-13', 'x86_64-linux-gnu-gcc'):
+            self.assertEqual(rc('enum_q_check_cc', ok), 0, ok)
+        for bad in ('gcc -ffast-math', 'gcc @f', '@f', '-gcc', '', 'ccache gcc', 'gcc;rm'):
+            self.assertEqual(rc('enum_q_check_cc', bad), 2, bad)
+
+    def build_linux(self, env_extra):
+        """Run build_linux.sh with a fake compiler; returns (exit status, compiled?, stderr)."""
         with tempfile.TemporaryDirectory() as d:
             fake = os.path.join(d, 'cc.sh')
             mark = os.path.join(d, 'compiled')
             with open(fake, 'w', newline='\n') as fh:
                 fh.write(f'#!/bin/sh\ntouch "{mark}"\nexit 1\n')
             os.chmod(fake, 0o755)
-            env = dict(os.environ, CC=fake, ARCH_FLAGS='-march=native -ffast-math', PGO='0')
+            env = dict(os.environ, CC=fake, ARCH_FLAGS='-march=native', PGO='0')
+            env.pop('CFLAGS', None)
+            env.update(env_extra)
             p = subprocess.run([BASH, os.path.join(REPO, 'cluster', 'build_linux.sh')], env=env,
                                capture_output=True, text=True)
-            self.assertEqual(p.returncode, 2, p.stderr)
-            self.assertIn('refusing enum_q build flag: -ffast-math', p.stderr)
-            self.assertFalse(os.path.exists(mark), 'build_linux.sh ran the compiler')
+            return p.returncode, os.path.exists(mark), p.stderr
+
+    @unittest.skipUnless(BASH and POSIX, 'needs bash on a POSIX system')
+    def test_build_linux_refuses_before_compiling(self):
+        for env in ({'ARCH_FLAGS': '-march=native -ffast-math'}, {'ARCH_FLAGS': '-march=native -mpc64'},
+                    {'CFLAGS': '-O2 -include x.h'}, {'CFLAGS': '-Wp,-DCPA_TEST_CUT=1'},
+                    {'CFLAGS': '-Xpreprocessor -DENUM_Q_TEST_BUILD'}, {'CFLAGS': '-imacros m.h'},
+                    {'CFLAGS': '-UCPC_FP_OK'}, {'CFLAGS': '-mpc32'}, {'ARCH_FLAGS': '-O3'}):
+            rc, compiled, err = self.build_linux(env)
+            self.assertEqual(rc, 2, (env, err))
+            self.assertIn('refusing', err)
+            self.assertFalse(compiled, f'build_linux.sh ran the compiler with {env}')
+        rc, compiled, err = self.build_linux({})                 # clean flags reach the (fake) compiler
+        self.assertTrue(compiled, err)
+        text = read('cluster/build_linux.sh')
+        for v in ('CPATH', 'C_INCLUDE_PATH', 'GCC_EXEC_PREFIX', 'COMPILER_PATH', 'LIBRARY_PATH'):
+            self.assertRegex(text, r'\nunset (?:[^\n]|\\\n)*\b' + v + r'\b')
+
+    @unittest.skipUnless(BASH and GCC and POSIX, 'needs bash and a C compiler on a POSIX system')
+    def test_response_file_would_bypass_the_compile_guard(self):
+        """Why @file is refused: GCC reads macros from it, so it gets past enum_q.c's #error, and
+        it adds a cpc_allow row. build_linux.sh must refuse it before compiling."""
+        with tempfile.TemporaryDirectory() as d:
+            rsp = os.path.join(d, 'f.rsp')
+            with open(rsp, 'w') as fh:
+                fh.write('-DENUM_Q_TEST_BUILD -DCPA_TEST_CUT=1 -DCPC_TEST_ALLOW_T=15 '
+                         '-DCPC_TEST_ALLOW_LMIN=5 -DCPC_TEST_ALLOW_LMAX=5\n')
+            p = subprocess.run([GCC, '-E', '@' + rsp, SRC], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0)
+            self.assertIn('{15, 5, 5}', p.stdout)                 # the threat is real
+            for var, val in (('CFLAGS', '@' + rsp), ('ARCH_FLAGS', '-march=native @' + rsp),
+                             ('CC', 'gcc @' + rsp)):
+                rc, compiled, err = self.build_linux({var: val})
+                self.assertEqual(rc, 2, (var, err))
+                self.assertFalse(compiled, var)
 
     @unittest.skipUnless(GCC, 'needs a C compiler')
     def test_enum_q_refuses_to_compile(self):

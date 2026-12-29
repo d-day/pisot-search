@@ -336,5 +336,42 @@ class ConstsA(unittest.TestCase):
                         self.assertEqual([f[:3] for f in fails], [('constant', *key)] if fail else [], fails)
 
 
+@unittest.skipUnless(CC, 'needs a C compiler')
+class CertifyConstsScript(unittest.TestCase):
+    """analysis/cube-pair/certify_consts_a.py, the -O3 constants checker that astra_a/REVIEW.md
+    asks for, builds and passes at this commit (one small slice), and refuses flags that the
+    node build refuses (cluster/enum_q_flags.py)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        path = os.path.join(ROOT, 'analysis', 'cube-pair', 'certify_consts_a.py')
+        spec = importlib.util.spec_from_file_location('certify_consts_a', path)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+
+    def run_main(self, *args):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = self.mod.main(list(args))
+        return rc, buf.getvalue()
+
+    def test_runs_and_passes(self):
+        rc, out = self.run_main('--t', '13', '--L', '5', '--modes', 'A1B0')
+        self.assertEqual(rc, 0, out)
+        self.assertIn('-DENUM_Q_TEST_BUILD -DCK_DUMP_A=1', out)
+        self.assertRegex(out, r'SUMMARY: ok=True checked=[1-9]')
+
+    def test_refuses_bad_cflags(self):
+        for bad in ('-O3 -ffast-math', '-O3 @f.rsp', '-O3 -DCPA_TEST_CUT=1', '-O3 -include x.h',
+                    '-O3 -Wp,-DX', '-O3 -mpc64', '-O3 -UCPC_FP_OK'):
+            with self.subTest(cflags=bad):
+                with self.assertRaises(SystemExit) as cm:
+                    self.run_main('--t', '13', '--L', '5', '--modes', 'A1B0', '--cflags', bad)
+                self.assertIn('refusing --cflags', str(cm.exception.code))
+
+
 if __name__ == '__main__':
     unittest.main()

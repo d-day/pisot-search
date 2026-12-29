@@ -91,7 +91,7 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
     r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
     r'|cpa_(?:mode|(?:kill|shadow|dead_(?:a1|b0)|hits_(?:a1|b0|a0)f[01])(?:_\d+)?)'
-    r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf)'
+    r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 
@@ -114,6 +114,19 @@ def research_counter_fields(stderr, env=None):
     if c and research_settings(env):
         out['research_counters'] = c
     return out
+
+
+# Counters of the A1B0 cube-pair cut (ENUM_Q_CUBE_PAIR_A) that mean it switched itself off in some
+# slice: a failed start-up certification (cpc_cert_fail) or an overflow in the checked moments
+# (cpc_ovf). The answers stay right, but node counts then differ from a run where the cut stayed
+# on, and a resumed piece starts a new slice in which the cut can be on again. A parity check or
+# a proof review must treat either as a failure to investigate (analysis/cube-pair/ERROR_BUDGET_A.md).
+CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf')
+
+
+def cube_pair_cut_faults(counters):
+    """{name: count} of the cube-pair cut's fault counters above zero ({} when there are none)."""
+    return {k: counters[k] for k in CUBE_PAIR_CUT_FAULTS if (counters or {}).get(k, 0) > 0}
 
 
 # Counters that are a setting, not a count: the cell keeps their largest value, not a sum.

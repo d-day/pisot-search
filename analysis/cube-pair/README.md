@@ -308,8 +308,8 @@ It checks both while it runs and switches itself off where either check fails; t
 
 [`ERROR_BUDGET_A.md`](ERROR_BUDGET_A.md) gives the error budget, every assumption and what enforces it.
 
-- **Constants:** on every `E_1` slice where the gate holds, `cpc_cert` recomputes the weights, `kappa_0`, `K_M(0)`, the exact mass and the 16 padded constants by an independent route (no trig, `long double`, exact integers). A failure counts `cpc_cert_fail`.
-- **Moments:** while the cut is on, `vb_prepare` runs its `__int128` arithmetic overflow-checked (`vb_prepare_checked`). An overflow its estimate missed switches the cut off for the rest of the slice and counts `cpc_ovf`.
+- **Constants:** on every `E_1` slice where the gate holds, `cpc_cert` recomputes the weights, `kappa_0`, `K_M(0)`, the exact mass and the 16 padded constants by a second route (no trig, `long double`, exact integers), after checking the floating-point setup (`cpc_fpenv_ok`). The constants and offsets repeat the production formula, so this catches typos and miscompiles, not a wrong formula. A failure counts `cpc_cert_fail`.
+- **Moments:** once `cpc_cert` passes, `vb_prepare` runs its `__int128` arithmetic overflow-checked (`vb_prepare_checked`) for the rest of the slice. An overflow switches the cut off for the rest of the slice and counts `cpc_ovf`; checking goes on after that.
 - **Cost:** about `0.1`–`0.25 ms` once per run and `3`–`15 µs` per slice, measured on the laptop.
 - **Builds:** `-ffast-math`, `-Ofast`, `-funsafe-math-optimizations` and the test macros are refused by `enum_q.c`, `cluster/build_linux.sh` and `replay_job.py`; `checks/test_enum_q_build_flags.py` scans the build scripts.
 
@@ -322,6 +322,8 @@ They are explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "
 - **`cpc_cuts`, `cpc_cuts_<n>`:** prefixes pruned, in all and at depth `n`. Each is also one node skipped at that depth.
 - **`cpc_cert_fail`:** slices where the start-up check failed, so the cut stayed off there. It should always be `0`.
 - **`cpc_ovf`:** slices where the overflow-checked moments found an overflow and switched the cut off. It should always be `0`.
+- **`cpc_ovf_nodes`:** nodes where the checked moments found an overflow, also after the cut went off. A diagnostic, not a fault.
+- **Faults:** `cpc_cert_fail > 0` or `cpc_ovf > 0` is a failure to investigate in any parity check or proof review (`q_search.cube_pair_cut_faults`). Node counts then differ, and a resumed run can switch the cut back on.
 - **Per attempt:** each `enum_q` run counts the kills it meets. A piece that enters a killed prefix again, at or above the level where it was split, counts that kill again. So sums over pieces can exceed a whole run's count at those depths, and add up exactly below them.
 - **Below a cut:** a cut run cannot count the nodes it never visits. A run with only the probe on counts them as `cpa_shadow`.
 - **Probe on too:** with `ENUM_Q_CUBE_PAIR_PROBE_A=1` also set, the probe counts as before. Inside the gate, on slices where the cut was on, its `cpa_kill_<n>` equals `cpc_cuts_<n>` and its `cpa_shadow` is `0`.
@@ -338,7 +340,7 @@ They are explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "
 - **Repeated counts:** `WA4` has one kill, at depth 3. Each of its four pieces split at `E_4` reports `cpc_cuts_3=1`, so the sum is 4 where the whole run says 1.
 - **Stopped pieces:** pieces from `_continue_specs` (resumed and plain), one of them split again, give the whole run's answers and `cpc_cuts_<n>`. They re-enter only live prefixes on a cursor path.
 - **Default:** with the switch unset, the output equals that of the commit before the cut (`0c96ebf9`). CI checks out one commit, so it skips this part.
-- **Fail closed:** a test build (`-DCPC_TEST_HOOKS=1`) that perturbs a weight, `kappa_0`, a constant, an offset or the mass fails `cpc_cert` on every slice and gives the cut-off output; a `1e-14` change does not. A forced overflow counts `cpc_ovf` and leaves the answers unchanged.
+- **Fail closed:** a test build (`-DCPC_TEST_HOOKS=1`) that perturbs a weight, `kappa_0`, a constant, an offset or the mass fails `cpc_cert` on every slice and gives the cut-off output; a `1e-14` change does not. So does a changed rounding, flush or precision setting (`CPC_TEST_FPENV`). A forced overflow (`CPC_TEST_OVF_DEPTH`, `CPC_TEST_OVF_EST`) counts `cpc_ovf`, keeps checking and leaves the answers unchanged.
 - **Controls:** nine broken copies of the cut each fail a check, for example one that kills every prefix, ignores `cpc_allow`, skips `cpc_cert` or ignores an overflow.
 
 ```bash

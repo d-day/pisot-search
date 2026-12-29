@@ -64,6 +64,11 @@
 
 // Build guards (analysis/cube-pair/ERROR_BUDGET_A.md). The bounds here assume IEEE binary64 with
 // round-to-nearest and no value-changing optimisation, so a fast-math build is refused outright.
+// GCC defines __FAST_MATH__ and __FINITE_MATH_ONLY__ for -ffast-math and -Ofast; newer GCC also
+// __ASSOCIATIVE_MATH__ and __RECIPROCAL_MATH__ for -funsafe-math-optimizations (seen on GCC 15.2).
+// A compiler that lacks the last two lets that flag through here: the build scripts
+// (cluster/enum_q_flags.sh) are then the barrier, and CPC_FP_OK below keeps the A1B0 cut off on any
+// compiler older than GCC 13 (the nodes' Ubuntu 24.04 compiler) or not GCC.
 #if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || \
     defined(__ASSOCIATIVE_MATH__) || defined(__RECIPROCAL_MATH__)
 #error "enum_q must not be built with -ffast-math, -Ofast, -funsafe-math-optimizations or similar"
@@ -470,18 +475,24 @@ static inline void cpp_carry(int n){
 //   search    ordinary Q                          (never S-mode: the caller skips cpa_prepare)
 //   tier      0: the four kernel_a.md section 5 picks at bank member 0, M = 2t (ck_M_[0] == 2*t)
 //   (t, L)    an entry of cpc_allow               (t = 13 with L = 4..8, t = 14 with L = 4..7)
-//   build     x86-64, 64-bit long double, binary64 doubles evaluated in double (CPC_FP_OK)
+//   build     x86-64, binary64 doubles evaluated in double, 64-bit long double, GCC >= 13 (CPC_FP_OK)
+//   fp env    round to nearest in fegetround, MXCSR and x87; no FTZ/DAZ; x87 64-bit precision
 //   check     the start-up certification of this E_1 slice passed (cpc_cert)
 // The probe's wider gate (t = 13..17, every L, both trees) never widens the cut. Like the probe,
 // the cut starts with all bits set and never reads or writes the ALIVE_* masks.
 // Fail closed: where the gate holds, cpc_cert re-derives the weights, kappa_0, K_M(0), the exact
 // mass and the 16 padded constants by an independent route (no trig, long double, exact integers)
-// and compares; any difference beyond CPC_CERT_TOL_W / CPC_CERT_TOL_C, a rounding mode other than
-// to-nearest or an offset that is not exact switches the cut off for the slice (cpc_cert_fail).
-// While the cut is on, vb_prepare runs its integer moment arithmetic overflow-checked
-// (vb_prepare_checked); an overflow its magnitude estimate missed switches the cut off for the rest
-// of the slice and drops the moments there (cpc_ovf). In both cases the search goes on uncut, so
-// the answers are the cut-off answers. Error budget and assumptions: analysis/cube-pair/ERROR_BUDGET_A.md.
+// and compares; any difference beyond CPC_CERT_TOL_W / CPC_CERT_TOL_C, a floating-point
+// environment other than the one above (cpc_fpenv_ok) or an offset that is not exact switches the
+// cut off for the slice (cpc_cert_fail). The constants and offsets repeat the production formula, so
+// that part catches slips, not formula errors (analysis/test_cube_pair_consts_a.py checks the formula).
+// On a slice where the cut was switched on, vb_prepare runs its integer moment arithmetic
+// overflow-checked (vb_prepare_checked, vb_chk) for the rest of the slice; any overflow switches the
+// cut off for the rest of the slice and drops the moments there (cpc_ovf, cpc_ovf_nodes). The level-1
+// call vb_prepare(1, ...) runs before cpa_prepare and so may be unchecked, but its values are below
+// 2^20 (2tL and E_1). In all cases the search goes on uncut, so the answers are the cut-off answers.
+// A proof or parity run must still treat cpc_cert_fail > 0 or cpc_ovf > 0 as a failure to investigate:
+// node counts then differ, and a resumed attempt checks again and can switch the cut back on. Error budget and assumptions: analysis/cube-pair/ERROR_BUDGET_A.md.
 // With ENUM_Q_CUBE_PAIR_PROBE_A=1 also set, the probe keeps counting as before: its cpa_kill_<n>
 // then equals cpc_cuts_<n> inside the cut's gate, and its cpa_shadow counts only nodes below kills
 // the cut did not prune (outside the cut's gate, e.g. A0 or t = 14 with L = 8); inside the gate it
@@ -489,13 +500,15 @@ static inline void cpp_carry(int n){
 // Stderr (only when the gate held for some E_1 slice): cpc_mode=1, cpc_cuts (prefixes pruned,
 // which is also the nodes skipped at the prefix's own depth), cpc_cert_fail (slices where the
 // certification failed, so the cut stayed off), cpc_ovf (slices where vb_prepare_checked found an
-// overflow and switched the cut off), each per attempt, and cpc_cuts_<n> (by depth, nonzero
+// overflow and switched the cut off), cpc_ovf_nodes (nodes where it found one, also after the cut
+// was off), each per attempt, and cpc_cuts_<n> (by depth, nonzero
 // only). A cut run cannot count the nodes below a pruned prefix; a run with only the probe on
 // counts them (cpa_shadow). Test builds only (each also needs -DENUM_Q_TEST_BUILD):
 // -DCPC_TEST_ALLOW_T=t -DCPC_TEST_ALLOW_LMIN=a -DCPC_TEST_ALLOW_LMAX=b add one (t, L) entry to
 // cpc_allow; -DCPC_TEST_HOOKS=1 reads CPC_TEST_BUMP (w, w_small, k0, c, o, f: perturb a weight,
 // kappa_0, a padded constant, an offset or the mass after cpa_prepare, so cpc_cert must notice or,
-// for w_small, must not) and CPC_TEST_OVF_DEPTH=n (vb_prepare_checked reports an overflow at depth n).
+// for w_small, must not), CPC_TEST_FPENV (see cpc_fpenv_ok), CPC_TEST_OVF_DEPTH=n and
+// CPC_TEST_OVF_EST=n (vb_prepare_checked reports an overflow at depth n, see there).
 #ifndef CPA_TEST_CUT
 #define CPA_TEST_CUT 0
 #endif
@@ -515,7 +528,8 @@ static double cpa_acc[64][CPA_NB][CPA_NP], cpa_off[CPA_NB][CPA_NP][64];
 static FILE *cpa_trace_f;
 static int cpa_count;                              // the probe applies here: count cpa_*, write the trace
 static int cpc_on, cpc_used;                       // the real cut applies here / the gate held somewhere
-static long long cpc_cuts[64], cpc_cert_fail, cpc_ovf;
+static long long cpc_cuts[64], cpc_cert_fail, cpc_ovf, cpc_ovf_nodes;
+static int vb_chk;                                 // vb_prepare runs checked for this slice (the cut was on)
 static double cpa_w[64];                           // w_k = -kappa_k of bank member 0, as the test reads them
 // Where the real cut may act: {t, L_min, L_max}. One line per entry; add one only after review.
 static const int cpc_allow[][3]={
@@ -548,10 +562,14 @@ static int cpc_gate(void){
 // Tolerances: weights, kappa_0, K_M(0) 1e-11; mass 1e-12 relative; constants 1e-9; offsets exact.
 // All are far inside the cut's guard (1e-5 + J log(1 + 1e-6) >= 3.4e-5). Comparisons are written so
 // that NaN fails. A failure switches the cut off for this slice; the search goes on uncut.
-#if defined(__x86_64__) && LDBL_MANT_DIG == 64 && defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ == 0
+// CPC_FP_OK: binary64 doubles (radix 2, 53-bit mantissa, max exponent 1024) evaluated as doubles,
+// the 80-bit x87 long double, x86-64, GCC 13 or newer. Anything else fails cpc_cert (cut off).
+#if defined(__x86_64__) && FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && \
+    LDBL_MANT_DIG == 64 && defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ == 0 && \
+    defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
 #define CPC_FP_OK 1
 #else
-#define CPC_FP_OK 0                                 // the error budget is only worked out for x86-64
+#define CPC_FP_OK 0                                 // the error budget is only worked out for this setting
 #endif
 #define CPC_CERT_R 4096
 #define CPC_CERT_TOL_W 1e-11L
@@ -568,6 +586,11 @@ static const char *cpc_test_bump(void){
 static int cpc_test_ovf_depth(void){
   static int d=-1;
   if(d<0){ const char *e=getenv("CPC_TEST_OVF_DEPTH"); d=e?atoi(e):0; }
+  return d;
+}
+static int cpc_test_ovf_est(void){
+  static int d=-1;
+  if(d<0){ const char *e=getenv("CPC_TEST_OVF_EST"); d=e?atoi(e):0; }
   return d;
 }
 #endif
@@ -592,9 +615,48 @@ static inline int cpc_close_d(long double a, long double b, long double tol, lon
   long double e=fabsl(a-b); if(e>*d) *d=e;
   return e<=tol;
 }
+// 1 when the floating-point environment is the one the error budget assumes: fegetround() says
+// to-nearest, and on x86-64 the SSE control (MXCSR) rounds to nearest with flush-to-zero and
+// denormals-are-zero off, and the x87 control word rounds to nearest at 64-bit (extended)
+// precision, which long double needs. Test builds: CPC_TEST_FPENV=mxcsr_rc|mxcsr_ftz|mxcsr_daz|
+// x87_rc|x87_pc changes that real register just around the reading and restores it at once.
+static int cpc_fpenv_ok(void){
+  if(fegetround()!=FE_TONEAREST) return 0;
+#if defined(__x86_64__)
+  unsigned int mx; unsigned short cw;
+#ifdef CPC_TEST_HOOKS
+  const char *fe=getenv("CPC_TEST_FPENV");
+  unsigned int mx0; unsigned short cw0;
+  __asm__ volatile("stmxcsr %0" : "=m"(mx0));
+  __asm__ volatile("fnstcw %0" : "=m"(cw0));
+  if(fe && *fe){
+    unsigned int m=mx0; unsigned short c=cw0;
+    if(!strcmp(fe,"mxcsr_rc")) m|=0x4000u;               // round down
+    if(!strcmp(fe,"mxcsr_ftz")) m|=0x8000u;
+    if(!strcmp(fe,"mxcsr_daz")) m|=0x0040u;
+    if(!strcmp(fe,"x87_rc")) c=(unsigned short)(c|0x0800u);   // round up
+    if(!strcmp(fe,"x87_pc")) c=(unsigned short)((c&~0x0300u)|0x0200u);   // 53-bit precision
+    __asm__ volatile("ldmxcsr %0" : : "m"(m));
+    __asm__ volatile("fldcw %0" : : "m"(c));
+  }
+#endif
+  __asm__ volatile("stmxcsr %0" : "=m"(mx));
+  __asm__ volatile("fnstcw %0" : "=m"(cw));
+#ifdef CPC_TEST_HOOKS
+  if(fe && *fe){ __asm__ volatile("ldmxcsr %0" : : "m"(mx0)); __asm__ volatile("fldcw %0" : : "m"(cw0)); }
+#endif
+  if(mx & 0x6000u) return 0;                         // MXCSR RC (bits 13-14) must be 00: nearest
+  if(mx & 0x8040u) return 0;                         // FTZ (bit 15) and DAZ (bit 6) must be off
+  if(cw & 0x0C00u) return 0;                         // x87 RC (bits 10-11) must be 00: nearest
+  if((cw & 0x0300u)!=0x0300u) return 0;              // x87 PC (bits 8-9) must be 11: 64-bit mantissa
+  return 1;
+#else
+  return 0;
+#endif
+}
 // 1 when every constant the A1B0 cut reads in this slice is certified (A1B0, ordinary Q, M = 2t).
 static int cpc_cert(double F){
-  if(!CPC_FP_OK || fegetround()!=FE_TONEAREST) return 0;
+  if(!CPC_FP_OK || !cpc_fpenv_ok()) return 0;
   int M=2*t;
   if(mode!=MODE_A1B0 || M>62 || ck_nb<1 || ck_M_[0]!=M) return 0;
   if(cpc_ref_M!=M) cpc_reference(M);
@@ -685,6 +747,7 @@ static void cpa_prepare(double F){
 #endif
   if(probe){ cpa_count=1; cpa_used=1; }
   if(cut){ cpc_used=1; if(cpc_cert(F)) cpc_on=1; else cpc_cert_fail++; }
+  vb_chk = cpc_on;          // stays set for the whole slice, even after an overflow clears cpc_on
   cpa_on = cpa_count || cpc_on;
 }
 static void __attribute__((noinline,cold)) cpa_trace(int n, int in, int out){
@@ -819,12 +882,21 @@ double sm_rhomin_[8], sm_a_[8], sm_yw_[8][16], sm_mult_[8], sm_cm1=1.0, sm_cp1=1
 long long sm_prunes=0, sm_leaf_rej=0;
 int par_B0=0;   // mod-2 theorem filters active (standalone B0 on the full Q)
 
-// vb_prepare with every __int128 operation overflow-checked, used while the A1B0 cut is on (cpc_on).
-// Same results as vb_prepare whenever nothing overflows: the magnitude estimates reject exactly as
-// there. An overflow the estimates missed (the estimates are checked only after the signed
-// operations) switches the cut off for the rest of the slice, counts cpc_ovf and drops the moments
-// at this node (returns 0), so neither the cut nor the moment bounds read a wrapped value. It also
-// checks vb_set_moment's later steps for every 0 <= |E| <= |Ecap|.
+// vb_prepare with every __int128 operation overflow-checked. It runs for the whole of a slice where
+// the A1B0 cut was switched on (vb_chk), also after an overflow has switched the cut off, so no
+// later sibling falls back to unchecked signed arithmetic. Same results as vb_prepare whenever
+// nothing overflows: the magnitude estimates reject exactly as there. Any overflow seen, also one
+// met before a magnitude estimate rejects, switches the cut off for the rest of the slice (cpc_ovf,
+// once per slice), counts cpc_ovf_nodes (every node) and drops the moments at this node (returns 0),
+// so neither the cut nor the moment bounds read a wrapped value. It also checks vb_set_moment's later
+// steps for every 0 <= |E| <= |Ecap|. Test builds: CPC_TEST_OVF_DEPTH=n reports an overflow at depth n
+// after both estimates passed; CPC_TEST_OVF_EST=n reports one at depth n together with an az
+// estimate over its threshold (the early-return path).
+static inline int vb_overflow(void){
+  if(cpc_on){ cpc_on=0; cpc_ovf++; }
+  cpc_ovf_nodes++;
+  return 0;
+}
 static int __attribute__((noinline)) vb_prepare_checked(int n, long long Ecap, __int128 *azb, __int128 *sb){
   if(!vb_ok_[n-1] || ipowL_[n] == 0) return 0;
   int ovf=0;
@@ -835,6 +907,10 @@ static int __attribute__((noinline)) vb_prepare_checked(int n, long long Ecap, _
     azm += (long double)binom_[2*(t-i)][n-i] * (long double)E_[i];
     if(i&1) ovf |= __builtin_sub_overflow(az, term, &az); else ovf |= __builtin_add_overflow(az, term, &az);
   }
+#ifdef CPC_TEST_HOOKS
+  if(n==cpc_test_ovf_est()){ ovf=1; azm=1e31L; }
+#endif
+  if(ovf) return vb_overflow();                     // before the estimate's return, so it is never missed
   if(azm > 1e30L) return 0;
   long double sm = (long double)n * azm * ipowL_ld_[n-1];
   ovf |= __builtin_mul_overflow((__int128)n, az, &x);
@@ -846,6 +922,7 @@ static int __attribute__((noinline)) vb_prepare_checked(int n, long long Ecap, _
     ovf |= __builtin_mul_overflow(x, SZ_[n-i], &x);
     ovf |= __builtin_add_overflow(s, x, &s);
   }
+  if(ovf) return vb_overflow();
   if(sm > 1e36L) return 0;
   __int128 nsb, e=(Ecap<0) ? -(__int128)Ecap : (__int128)Ecap, se, y;
   ovf |= __builtin_sub_overflow((__int128)0, s, &nsb);
@@ -856,7 +933,7 @@ static int __attribute__((noinline)) vb_prepare_checked(int n, long long Ecap, _
 #ifdef CPC_TEST_HOOKS
   if(n==cpc_test_ovf_depth()) ovf=1;
 #endif
-  if(ovf){ cpc_on=0; cpc_ovf++; return 0; }
+  if(ovf) return vb_overflow();
   *azb = az; *sb = nsb;
   return 1;
 }
@@ -864,7 +941,7 @@ static int __attribute__((noinline)) vb_prepare_checked(int n, long long Ecap, _
 // Exact per-node base values with E_n = 0:  A_n = azb + (-1)^n E,  S_n = sb - (-1)^n n L^{n-1} E.
 // Returns 1 if usable (no overflow risk for the E range up to Ecap), else 0.
 static inline int vb_prepare(int n, long long Ecap, __int128 *azb, __int128 *sb){
-  if(__builtin_expect(cpc_on,0)) return vb_prepare_checked(n, Ecap, azb, sb);
+  if(__builtin_expect(vb_chk,0)) return vb_prepare_checked(n, Ecap, azb, sb);
   if(!vb_ok_[n-1] || ipowL_[n] == 0) return 0;
   __int128 az=0; long double azm=(long double)Ecap;
   for(int i=0;i<n;i++){
@@ -3769,7 +3846,8 @@ int main(int argc,char**argv){
   }
   if(cpc_used){
     long long ct=0; for(int n=1;n<t;n++) ct+=cpc_cuts[n];
-    fprintf(stderr," cpc_mode=1 cpc_cuts=%lld cpc_cert_fail=%lld cpc_ovf=%lld",ct,cpc_cert_fail,cpc_ovf);
+    fprintf(stderr," cpc_mode=1 cpc_cuts=%lld cpc_cert_fail=%lld cpc_ovf=%lld cpc_ovf_nodes=%lld",
+            ct,cpc_cert_fail,cpc_ovf,cpc_ovf_nodes);
     for(int n=1;n<t;n++) if(cpc_cuts[n]) fprintf(stderr," cpc_cuts_%d=%lld",n,cpc_cuts[n]);
   }
   if(a1b0_alive_on) fprintf(stderr," a1b0_alive_mode=1 a1b0_drop_a1=%lld a1b0_drop_b0=%lld a1b0_nodes_both=%lld a1b0_nodes_a1=%lld a1b0_nodes_b0=%lld a1b0_par_b0_cuts=%lld",a1b0_drop_a1,a1b0_drop_b0,a1b0_nodes_both,a1b0_nodes_a1,a1b0_nodes_b0,a1b0_par_b0_cuts);

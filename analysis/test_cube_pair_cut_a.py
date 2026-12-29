@@ -28,8 +28,11 @@ analysis/test_cube_pair_probe_a.py) and at t = 14:
 - (h) fail closed: in a test build (CPC_TEST_HOOKS) a perturbed weight, kappa_0, padded constant,
   offset or mass makes the start-up certification fail on every slice (cpc_cert_fail), so the
   cut never acts and the output is the cut-off output; a perturbation far below its tolerance
-  does not; a forced overflow in vb_prepare_checked (CPC_TEST_OVF_DEPTH) switches the cut off
-  (cpc_ovf) and leaves the answers unchanged. Copies that skip either check fail.
+  does not; so does a changed SSE or x87 rounding, flush or precision setting (CPC_TEST_FPENV);
+  a forced overflow in vb_prepare_checked (CPC_TEST_OVF_DEPTH after both estimates,
+  CPC_TEST_OVF_EST together with the early return of the az estimate) switches the cut off
+  (cpc_ovf = 1), checking goes on for the rest of the slice (cpc_ovf_nodes > cpc_ovf) and the
+  answers are unchanged. Copies that skip any of these checks fail.
 - q_search keeps cpc_* and treats the switch as a research switch that proof work refuses.
 """
 import os
@@ -115,12 +118,21 @@ MUTANTS = (
     ('switch_loose', 'cenv=(copt && strcmp(copt,"1")==0);',
      'cenv=(copt && (MUT(7) ? atoi(copt)==1 : strcmp(copt,"1")==0));'),
     ('cert_skip', 'if(cut){ cpc_used=1; if(cpc_cert(F))', 'if(cut){ cpc_used=1; if(MUT(8) || cpc_cert(F))'),
-    ('ovf_ignored', 'if(ovf){ cpc_on=0;', 'if(ovf && !MUT(9)){ cpc_on=0;'),
+    ('ovf_ignored', 'if(cpc_on){ cpc_on=0; cpc_ovf++; }', 'if(cpc_on && !MUT(9)){ cpc_on=0; cpc_ovf++; }'),
+    # the overflow test after the az estimate's early return, as before the review of PR 781
+    ('ovf_late', "  if(ovf) return vb_overflow();                     // before the estimate's return",
+     "  if(ovf && !MUT(10)) return vb_overflow();          // before the estimate's return"),
+    # checking stops once an overflow has switched the cut off
+    ('chk_stops', 'if(__builtin_expect(vb_chk,0))', 'if(__builtin_expect(MUT(11) ? cpc_on : vb_chk,0))'),
+    ('fpenv_skip', 'if(!CPC_FP_OK || !cpc_fpenv_ok()) return 0;',
+     'if(!CPC_FP_OK || (!MUT(12) && !cpc_fpenv_ok())) return 0;'),
 )
 TEST = '-DENUM_Q_TEST_BUILD'         # enum_q.c refuses the test macros without it
-HOOKS = [TEST, '-DCPC_TEST_HOOKS=1']  # CPC_TEST_BUMP and CPC_TEST_OVF_DEPTH (see (h))
+HOOKS = [TEST, '-DCPC_TEST_HOOKS=1']  # CPC_TEST_BUMP, _FPENV, _OVF_DEPTH and _OVF_EST (see (h))
 BUMPS = ('w', 'k0', 'c', 'o', 'f')    # each must fail the certification
-OVF_DEPTH = '10'                      # deep enough that dropping the moments there stays cheap
+OVF_DEPTH = '12'                      # deep enough that dropping the moments there stays cheap
+OVF_DEPTHS = {T14_6[1]: '10'}          # this t = 14 window has no checked node at depth 12
+FPENVS = ('mxcsr_rc', 'mxcsr_ftz', 'mxcsr_daz', 'x87_rc', 'x87_pc')   # each must fail the certification
 MUT_ID = {m[0]: i + 1 for i, m in enumerate(MUTANTS)}
 
 
@@ -438,17 +450,37 @@ class CutA(unittest.TestCase):
         return bad
 
     def problems_ovf(self, build='hooks', wins=(WA6, T14_6)):
-        """(h): a forced overflow switches the cut off for the slice; answers stay the cut-off answers."""
+        """(h): a forced overflow switches the cut off for the slice and is counted once, also when
+        it comes with the az estimate's early return; checking goes on after the cut is off
+        (cpc_ovf_nodes > cpc_ovf); answers stay the cut-off answers."""
         bad = []
         for win in wins:
             off_out = self.run_q(win)[0]
             on = counters(self.run_q(win, **{CUT: '1'})[1])
-            out, err = self.run_q(win, build, **{CUT: '1', 'CPC_TEST_OVF_DEPTH': OVF_DEPTH})
-            c = counters(err)
-            if out != off_out:
-                bad.append(('answers', win))
-            if not c.get('cpc_ovf') or c.get('cpc_cert_fail') != 0 or c.get('cpc_cuts', 0) > on['cpc_cuts']:
-                bad.append(('ovf', win, c.get('cpc_ovf'), c.get('cpc_cuts')))
+            for kind, var in (('ovf', 'CPC_TEST_OVF_DEPTH'), ('ovf_est', 'CPC_TEST_OVF_EST')):
+                out, err = self.run_q(win, build, **{CUT: '1', var: OVF_DEPTHS.get(win[1], OVF_DEPTH)})
+                c = counters(err)
+                if out != off_out:
+                    bad.append(('answers', win, kind))
+                if c.get('cpc_ovf') != 1 or c.get('cpc_cert_fail') != 0 or c.get('cpc_cuts', 0) > on['cpc_cuts']:
+                    bad.append((kind, win, c.get('cpc_ovf'), c.get('cpc_cuts')))
+                elif not c.get('cpc_ovf_nodes', 0) > c['cpc_ovf']:
+                    bad.append(('ovf_nodes', win, kind, c.get('cpc_ovf_nodes')))
+        return bad
+
+    def problems_fpenv(self, build='hooks', wins=(WA6,)):
+        """(h): a floating-point environment other than the assumed one fails the certification,
+        so the output is the cut-off output plus cpc_* names."""
+        bad = []
+        for win in wins:
+            off_out, off_err = self.run_q(win)
+            for fe in FPENVS:
+                out, err = self.run_q(win, build, **{CUT: '1', 'CPC_TEST_FPENV': fe})
+                c = counters(err)
+                if out != off_out or strip(err) != strip(off_err):
+                    bad.append(('answers', win, fe))
+                if c.get('cpc_cuts') != 0 or not c.get('cpc_cert_fail'):
+                    bad.append(('fpenv', win, fe))
         return bad
 
     # ---- the tests ----
@@ -542,6 +574,9 @@ class CutA(unittest.TestCase):
         small = {'wins': (WA4, WA5), 'alives': ('1',)}          # fewer runs: each mutant must still fail
         checks = {'cert_skip': (self.problems_cert, {'wins': (WA6,)}, 'cert'),
                   'ovf_ignored': (self.problems_ovf, {'wins': (WA6,)}, 'ovf'),
+                  'ovf_late': (self.problems_ovf, {'wins': (WA6,)}, 'ovf_est'),
+                  'chk_stops': (self.problems_ovf, {'wins': (WA6,)}, 'ovf_nodes'),
+                  'fpenv_skip': (self.problems_fpenv, {}, 'fpenv'),
                   'kill_all': (self.problems_answers, small, 'answers'),
                   'eager': (self.problems_nodes, small, 'nodes'),
                   'count_depth': (self.problems_nodes, small, 'cuts'),
@@ -564,6 +599,9 @@ class CutA(unittest.TestCase):
 
     def test_h_overflow_switches_the_cut_off(self):
         self.assertEqual(self.problems_ovf(), [])
+
+    def test_h_floating_point_environment(self):
+        self.assertEqual(self.problems_fpenv(wins=(WA6, T14_6)), [])
 
     def test_counters_kept_and_switch_is_research(self):
         err = self.run_q(WA5, **{CUT: '1'})[1]
@@ -591,10 +629,16 @@ class CutA(unittest.TestCase):
         for off in ('0', '01', ' 1', 'yes'):
             self.assertIsNone(worker.check_research_env(False, {CUT: off}))
         self.assertEqual((cut['cpc_cert_fail'], cut['cpc_ovf']), (0, 0))
-        text = ('cpc_mode=1 cpc_cuts=5 cpc_cert_fail=2 cpc_ovf=1 cpc_cuts_3=5 cpc_cuts_=1 cpc_mode_2=1 '
-                'xcpc_cuts=2 cpc_kill=3 cpc_cert_fail_3=1')
-        self.assertEqual(q_search.parse_research_counters(text),
-                         {'cpc_mode': 1, 'cpc_cuts': 5, 'cpc_cert_fail': 2, 'cpc_ovf': 1, 'cpc_cuts_3': 5})
+        self.assertEqual(cut['cpc_ovf_nodes'], 0)
+        self.assertEqual(q_search.cube_pair_cut_faults(cut), {})
+        text = ('cpc_mode=1 cpc_cuts=5 cpc_cert_fail=2 cpc_ovf=1 cpc_ovf_nodes=7 cpc_cuts_3=5 cpc_cuts_=1 '
+                'cpc_mode_2=1 xcpc_cuts=2 cpc_kill=3 cpc_cert_fail_3=1 cpc_ovf_nodes_2=1')
+        parsed = q_search.parse_research_counters(text)
+        self.assertEqual(parsed, {'cpc_mode': 1, 'cpc_cuts': 5, 'cpc_cert_fail': 2, 'cpc_ovf': 1,
+                                  'cpc_ovf_nodes': 7, 'cpc_cuts_3': 5})
+        self.assertEqual(q_search.cube_pair_cut_faults(parsed), {'cpc_cert_fail': 2, 'cpc_ovf': 1})
+        self.assertEqual(q_search.cube_pair_cut_faults({'cpc_ovf': 1}), {'cpc_ovf': 1})
+        self.assertEqual(q_search.cube_pair_cut_faults(None), {})
         self.assertEqual(piece_store.sum_counters([{'cpc_cert_fail': 2, 'cpc_ovf': 1}] * 2),
                          {'cpc_cert_fail': 4, 'cpc_ovf': 2})
 

@@ -319,7 +319,7 @@ def seed_windows(label, seeds):
 
 def build(out, cflags):
     bad = enum_q_flags.refused(cflags)
-    if bad:          # fast-math style flags or cube-pair test macros (cluster/enum_q_flags.py)
+    if bad:          # fast-math flags, preprocessor options, @file or test macros (cluster/enum_q_flags.py)
         raise SystemExit(f'refusing enum_q build flags: {" ".join(bad)}')
     exe = os.path.join(out, 'enum_q')
     cmd = ['gcc', *cflags.split(), '-o', exe, os.path.join(PIPE, 'enum_q.c'), '-lm']

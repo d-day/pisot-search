@@ -8,8 +8,8 @@ Usage:
                                                    [--modes A1B0 A0]
                                                    [--out summary.json]
 
-Compiles muse-resume/pipeline/enum_q.c with -DCK_DUMP_A=1 and the requested flags (defaulting
-to the node optimization flags minus -march=native for portability), then checks every dumped
+Compiles muse-resume/pipeline/enum_q.c with -DENUM_Q_TEST_BUILD -DCK_DUMP_A=1 and the requested
+flags (defaulting to the node optimization flags minus -march=native for portability), then checks every dumped
 bank weight, kappa_0, K_M(0), offset, mass F0, kernel part, and padded initial constant
 cpa_acc[0][b][i] against exact rational enclosures from check_a.py / test_cube_pair_consts_a.py.
 
@@ -17,6 +17,13 @@ Additionally verifies cpa_acc[0][b][i] directly against the EXACT rational mass 
 floating-point F0), so mass-rounding error is bounded inside TOL_C = 1e-7.
 
 Exit status is 0 only when every (t, mode, L) combination passes with zero failures.
+
+The dump build is a test build: it prints the constants at the first E_1 slice and exits without
+searching, so it can never stand in for a search binary. ENUM_Q_TEST_BUILD is what enum_q.c asks
+for before it accepts CK_DUMP_A. --cflags is checked like any production flag string
+(cluster/enum_q_flags.py): no fast-math flags, preprocessor options, @file or test macros, so the
+dump is of the same code the nodes run. checks/test_enum_q_build_flags.py allows the two macros in
+this file only.
 """
 import argparse
 import json
@@ -32,8 +39,10 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 PIPE = os.path.join(ROOT, 'muse-resume', 'pipeline')
 sys.path.insert(0, os.path.join(ROOT, 'analysis'))
 sys.path.insert(0, os.path.join(HERE, 'astra_a'))
+sys.path.insert(0, os.path.join(ROOT, 'cluster'))
 
 import check_a  # noqa: E402
+import enum_q_flags  # noqa: E402
 import test_cube_pair_consts_a as tc  # noqa: E402
 
 
@@ -73,6 +82,9 @@ def main(argv=None):
     ap.add_argument('--out', default=None)
     a = ap.parse_args(argv)
 
+    bad = enum_q_flags.refused(a.cflags)
+    if bad:
+        raise SystemExit(f'refusing --cflags words: {" ".join(bad)} (cluster/enum_q_flags.py)')
     cc = shutil.which('gcc') or shutil.which('cc')
     if not cc:
         raise SystemExit('no C compiler found (gcc/cc)')
@@ -81,7 +93,7 @@ def main(argv=None):
     any_fail = False
     with tempfile.TemporaryDirectory() as tmp:
         exe = os.path.join(tmp, 'enum_q_ck_dump')
-        cmd = [cc, *a.cflags.split(), '-DCK_DUMP_A=1', '-o', exe,
+        cmd = [cc, *a.cflags.split(), '-DENUM_Q_TEST_BUILD', '-DCK_DUMP_A=1', '-o', exe,
                os.path.join(PIPE, 'enum_q.c'), '-lm']
         subprocess.run(cmd, check=True)
         print(f'built with: {" ".join(cmd)}', flush=True)
