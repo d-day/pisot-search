@@ -937,6 +937,14 @@ class JobStore:
         got = read_many(lambda n: self._read_json('nodes', n), self._list('nodes'))
         return {name: raw for name, raw in got.items() if isinstance(raw, dict)}
 
+    # Live settings (cluster/live_settings.py, docs/LIVE_SETTINGS.md): `fleet` for every node and `node-<name>` for one.
+    def live_read(self, name):
+        """(document or None, etag or None). None only when S3 says there is no such object; raises S3Transient when it cannot be read."""
+        return self._read('live', name)
+
+    def live_write(self, name, doc, **cond):
+        return self._write('live', name, doc, **cond)
+
     # Where a job's data lives: one small record per job and node, written by the node when it starts and
     # when it stops working on the job, and kept for good. The node reports keep only the last jobs.
     DATA_FIELDS = ('dir', 'gb', 'first_ts', 'last_ts', 'state', 'exists')

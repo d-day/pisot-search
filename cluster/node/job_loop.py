@@ -44,6 +44,7 @@ import foreign_watch  # noqa: E402
 import grace_state  # noqa: E402  (the countdown file wind_down.py writes while this node waits to power off)
 import gcp_budget_guard  # noqa: E402  (what an hour of this machine costs)
 import jobs as J  # noqa: E402
+import live_settings as LS  # noqa: E402  (settings changed from the bucket: docs/LIVE_SETTINGS.md)
 import table_pool  # noqa: E402
 import table_pool_io  # noqa: E402
 
@@ -240,6 +241,11 @@ class Loop:
         self.idle_stay = False      # ... because held cells of a job it ran may soon be free (stay_reason)?
         self.stay_until = {}        # job id -> clock time until which its held cells keep this node up
         self.first_refresh = True
+        self.live_path = os.path.join(data, LS.NAME)
+        self.live_at = None         # clock time of the last read of the live settings
+        self.live_seen = {}         # the values that applied at that read, to say what changed
+        self.live_readable = None
+        self.live_errors = {}
         self.given_up_path = os.path.join(data, 'jobs_given_up.json')
         try:
             with open(self.given_up_path) as f:
@@ -263,6 +269,40 @@ class Loop:
             self.child.send_signal(signum)
         except OSError:
             pass
+
+    # ---- live settings ---------------------------------------------------
+    def refresh_live(self):
+        """Read the fleet's and this node's live settings from S3 (every LIVE_SEC) and write what applies to the data
+        folder, where run.sh and the sidecars read it. An S3 failure keeps the file as it is: it is ignored once it is
+        older than LS.MAX_AGE_SEC. Said in the log whenever a value changes."""
+        if not LS.usable(self.env):
+            return
+        read = getattr(self.store, 'live_read', None)
+        if read is None or (self.live_at is not None and self.clock() - self.live_at < LS.LIVE_SEC):
+            return
+        self.live_at = self.clock()
+        try:
+            fleet, fleet_tag = read(LS.FLEET)
+            mine, mine_tag = read(LS.node_object(self.node))
+        except J.S3Transient as e:
+            if self.live_readable is not False:
+                log(f'the live settings cannot be read; the last ones stay until they are {LS.MAX_AGE_SEC // 60} minutes old ({e})')
+            self.live_readable = False
+            return
+        if self.live_readable is False:
+            log('the live settings can be read again')
+        self.live_readable = True
+        values, source, errors = LS.merge(fleet, mine)
+        LS.write_local(self.live_path, LS.state(values, source, errors, {'fleet': fleet_tag, 'node': mine_tag}))
+        for name in sorted(set(values) | set(self.live_seen)):
+            if values.get(name) != self.live_seen.get(name):
+                log(f'live setting {name}: ' + (f'{values[name]} (from the {source[name]} file)' if name in values
+                                               else 'removed, the node\'s own value applies'))
+        for name, why in sorted(errors.items()):
+            if name not in self.live_errors:
+                log(f'live setting {name} refused: {why}')
+        self.live_errors = errors
+        self.live_seen = values
 
     # ---- choosing --------------------------------------------------------
     def refresh(self):
@@ -330,7 +370,8 @@ class Loop:
         """How long a node that found the rest of a job's cells held by others stays up, in seconds. Off (0) unless
         PISOT_JOBS_STAY_FOR_HELD_MIN is set; a crashed node's cells are held for up to 30 minutes, so 35 is the
         value to set (docs/JOBS.md, "Held cells"). Never more than STAY_MAX_MIN."""
-        return 60.0 * max(0, min(_int_or(self.env.get('PISOT_JOBS_STAY_FOR_HELD_MIN'), 0), STAY_MAX_MIN))
+        held = LS.effective('PISOT_JOBS_STAY_FOR_HELD_MIN', 0, env=self.env, path=self.live_path)
+        return 60.0 * max(0, min(_int_or(held, 0), STAY_MAX_MIN))
 
     def stay_reason(self):
         """The job whose held cells keep this idle node up, or None. A node that ended a job with 76 would
@@ -969,7 +1010,7 @@ class Loop:
                 'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
                                  and self.env.get('PISOT_HOLD', '0') != '1'
                                  and not (self.job is None and (self.idle_up or self.idle_stay)),
-                'grace_sec': _int_or(self.env.get('PISOT_IDLE_GRACE_SEC'), 45),
+                'grace_sec': _int_or(LS.effective('PISOT_IDLE_GRACE_SEC', 45, env=self.env, path=self.live_path), 45),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
                              if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}
@@ -999,6 +1040,8 @@ class Loop:
         if self.code is None:
             self.code = self.head()[:12] or '?'
         what['code'] = self.code        # for `job.py list`: which commit this node runs
+        live = LS.read_local(self.live_path, env=self.env)
+        what['live'] = dict(live['values']) if live else {}     # for `job.py config show`: what this node applies from the bucket
         what.update(self.disk_fields())
         # A change in the disk numbers alone waits for the next regular report, new progress for a
         # minute; anything else goes at once.
@@ -1019,6 +1062,7 @@ class Loop:
         """One round. Returns an exit status, 'restart' for new code, or None."""
         if self.stop is None:
             self.refresh()
+            self.refresh_live()
         self.count_cost()
         if self.child is None:
             if self.stop is not None:

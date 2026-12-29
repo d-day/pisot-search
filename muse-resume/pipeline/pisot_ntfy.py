@@ -52,6 +52,13 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(_HERE, '..', '..', 'cluster'))
+try:
+    import live_settings    # settings changed from the bucket (docs/LIVE_SETTINGS.md)
+except ImportError:         # this file is also run away from a full checkout
+    live_settings = None
 from collections import namedtuple
 
 PRIORITIES = ('min', 'low', 'default', 'high', 'urgent')
@@ -95,10 +102,12 @@ BARK_KEPT_PRIORITIES = ('high', 'urgent')   # errors and critical: never auto-de
 
 def bark_ttl(env=None):
     """Seconds before a non-error Bark notice is deleted.
-    PISOT_BARK_TTL_SEC overrides; 0 (or negative) disables auto-delete."""
+    PISOT_BARK_TTL_SEC overrides, and so does a live setting from the bucket (docs/LIVE_SETTINGS.md); 0 (or negative)
+    disables auto-delete."""
     env = os.environ if env is None else env
     try:
-        return max(0.0, float(env.get('PISOT_BARK_TTL_SEC', 10)))
+        live = live_settings.get('PISOT_BARK_TTL_SEC', env=env) if live_settings else None
+        return max(0.0, float(live if live is not None else env.get('PISOT_BARK_TTL_SEC', 10)))
     except (TypeError, ValueError):
         return 10.0
 
@@ -713,6 +722,7 @@ def node_action(action, by, detail=''):
 
 
 JOB_ACTIONS = {
+    'config': ('settings changed', 'gear'),
     'start': ('job started', 'clipboard'),
     'stop': ('job stopped', 'stop_button'),
     'release': ('job released', 'clipboard'),
@@ -724,7 +734,7 @@ def job_action(action, job, detail='', by=''):
     if action not in JOB_ACTIONS:
         raise ValueError(f'unknown job action {action!r}: {", ".join(JOB_ACTIONS)}')
     text, tag = JOB_ACTIONS[action]
-    return Notice(text, body(f'{job} job', detail or None, f'{by} asked for it' if by else None),
+    return Notice(text, body(f'{job} settings' if action == 'config' else f'{job} job', detail or None, f'{by} asked for it' if by else None),
                   'default', tag)
 
 
