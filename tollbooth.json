@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T09:45:44Z",
+ "generated_at": "2026-12-29T09:46:12Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T08:26:03Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52481466477,
-   "jobs": 20,
-   "longest_job": 85.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 736,
-   "slowest_checkout": 6.0,
-   "start_spread": 152.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     77.5,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     74.7,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     73.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 53.6,
-    "changes": 2.5,
-    "checks": 17.4,
-    "cluster": 31.5,
-    "enum": 2.5,
-    "fleet": 12.6,
-    "gap": 14.0,
-    "rust": 17.9,
-    "turnstile": 5.0,
-    "wait": 6.0
-   },
-   "wall": 163.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1107,6 +1062,51 @@
     "wait": 5.0
    },
    "wall": 167.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-29T09:42:54Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52493653235,
+   "jobs": 20,
+   "longest_job": 107.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 749,
+   "slowest_checkout": 7.0,
+   "start_spread": 162.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     97.0,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     87.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     81.7,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 75.3,
+    "changes": 3.0,
+    "checks": 18.8,
+    "cluster": 19.9,
+    "enum": 1.6,
+    "fleet": 16.4,
+    "gap": 6.0,
+    "rust": 21.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 172.0,
    "warn_sec": 300.0
   }
  ],
