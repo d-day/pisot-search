@@ -49,6 +49,12 @@ This says what each check looks for, so you know why one failed.
   It also warns about tables over 3 columns, headers over 2 words, cells over 6 words, sections opening without prose, and a `Plain English:` label.\
   It does not judge jargon, the rendered page, or screenshot currency.
 
+## tollbooth
+
+`checks/tollbooth.py` turns the last 30 finished `tests` runs into `tollbooth.json` for `docs/tollbooth.html`, using the same numbers as the CI time warning below.\\
+`.github/workflows/tollbooth.yml` runs it daily and publishes to the `tollbooth-data` branch; see `docs/CI.md`, "tollbooth".\\
+`python3 checks/tollbooth.py --repo OWNER/NAME --dry-run --out x.json` builds the file and publishes nothing.
+
 ## The CI time warning
 
 `checks/ci_run_time.py` times each finished `tests` run, so a slow merge wait is noticed without anyone opening the Actions page.\

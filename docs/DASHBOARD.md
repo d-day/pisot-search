@@ -367,6 +367,7 @@ The explorer has no header tab; the heat-map box links to it.
 
 * **Intro page:** `python3 analysis/test_exclusion_library.py` (class `IntroPage`).
 * **Tutorial button:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
+* **GitHub logo and tollbooth button:** `python3 analysis/test_dashboard_tollbooth.py`. The 🚧 button opens `docs/tollbooth.html` in a panel (a new tab on a narrow screen); see `docs/CI.md`, "tollbooth".
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
 * **Redraw hold:** `python3 analysis/test_dashboard_hold.py` (also run by `make test-scripts`).\
