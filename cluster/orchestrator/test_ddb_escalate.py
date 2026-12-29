@@ -129,5 +129,47 @@ class TestDdbEscalate(unittest.TestCase):
         self.assertEqual(len(ddb.calls), 1)
 
 
+class TestPoolTable(unittest.TestCase):
+    """A request may name one of the pool tables (PISOT_DDB_TABLES); any other name is refused."""
+    POOL = 'main-table:us-east-1,second-table:us-east-2'
+
+    def raise_it(self, **kw):
+        ddb = FakeDdb()
+        out = de.escalate_table(100, 25, auth_header='Bearer tok', secret='tok', table_name='main-table',
+                                client=ddb, tables=self.POOL, **kw)
+        return out, ddb
+
+    def test_no_table_raises_the_default_as_before(self):
+        out, ddb = self.raise_it()
+        self.assertEqual((out['table'], ddb.calls[0]['TableName']), ('main-table', 'main-table'))
+
+    def test_a_pool_table_is_raised_by_name(self):
+        out, ddb = self.raise_it(table='second-table')
+        self.assertEqual((out['table'], ddb.calls[0]['TableName']), ('second-table', 'second-table'))
+
+    def test_the_default_may_be_named_too(self):
+        out, _ = self.raise_it(table='main-table')
+        self.assertEqual(out['table'], 'main-table')
+
+    def test_other_names_are_refused_and_nothing_is_updated(self):
+        for bad in ('other-table', 7, ['second-table']):
+            ddb = FakeDdb()
+            with self.assertRaises(de.EscalationError) as ctx:
+                de.escalate_table(100, 25, auth_header='Bearer tok', secret='tok', table_name='main-table',
+                                  client=ddb, tables=self.POOL, table=bad)
+            self.assertEqual(ctx.exception.status, 400)
+            self.assertEqual(ddb.calls, [])
+
+    def test_without_a_pool_setting_only_the_default_is_served(self):
+        with self.assertRaises(de.EscalationError):
+            de.escalate_table(100, 25, auth_header='Bearer tok', secret='tok', table_name='main-table',
+                              client=FakeDdb(), tables='', table='second-table')
+
+    def test_serves_parses_the_setting(self):
+        self.assertEqual(de.serves(self.POOL), {'main-table': 'us-east-1', 'second-table': 'us-east-2'})
+        self.assertEqual(de.serves(''), {})
+        self.assertEqual(de.serves('x'), {})
+
+
 if __name__ == '__main__':
     unittest.main()

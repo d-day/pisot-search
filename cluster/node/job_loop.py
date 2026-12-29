@@ -45,6 +45,8 @@ import grace_state  # noqa: E402  (the countdown file wind_down.py writes while 
 import gcp_budget_guard  # noqa: E402  (what an hour of this machine costs)
 import jobs as J  # noqa: E402
 import live_settings as LS  # noqa: E402  (settings changed from the bucket: docs/LIVE_SETTINGS.md)
+import table_pool  # noqa: E402
+import table_pool_io  # noqa: E402
 
 EXIT_STOPPED = 75
 EXIT_UNFINISHED = 78        # a program job's program ended with a failed or incomplete result
@@ -150,9 +152,13 @@ DEFAULT_POLL_SEC = 5.0
 OWNER_CHECK_SEC = 30.0
 
 
+TABLE_WAIT_SEC = 20.0      # a job waiting for a piece table is looked at again after this long
+
+
 class Loop:
     def __init__(self, store, node, env, data, src, poll=DEFAULT_POLL_SEC, tick=1.0, crash_wait=30.0,
-                 update_sec=600.0, copy_stop_sec=COPY_STOP_SEC, clock=time.monotonic, snapshot_unit_sec=60.0):
+                 update_sec=600.0, copy_stop_sec=COPY_STOP_SEC, clock=time.monotonic, snapshot_unit_sec=60.0,
+                 pool_factory=None):
         self.store, self.node, self.env, self.data, self.src = store, node, env, data, src
         self.poll, self.tick, self.crash_wait = poll, min(tick, poll), crash_wait
         self.update_sec, self.copy_stop_sec, self.clock = update_sec, copy_stop_sec, clock
@@ -167,6 +173,9 @@ class Loop:
         self.held = {}              # job id -> queue state when its cells were all held
         self.crashes = {}           # job id -> crashes in a row
         self.not_before = {}        # job id -> clock time of the next try
+        self.pool_factory = pool_factory    # () -> table_pool_io.Pool; None builds the real one when first needed
+        self.pool = None
+        self.table_wait = {}        # job id -> why it waits for a piece table (said when it changes)
         self.updated_at = clock()   # run.sh's service updated the code at this start
         self._owner_checked_at = 0.0
         self.reported = (None, 0.0)
@@ -420,6 +429,37 @@ class Loop:
                 self.not_before[jid] = self.clock() + max(self.poll, RETRY_WAIT_SEC)
                 return False
         return True
+
+    def take_table(self, job):
+        """The job with its piece table taken (cluster/table_pool_io.py), or None when it must wait.
+        Only for a job whose `table` is set; the others never come here."""
+        jid = job['id']
+        try:
+            if self.pool is None:
+                self.pool = (self.pool_factory or self.real_pool)()
+            name, why = self.pool.take(job, self.node, self.jobs, self.store.nodes())
+        except (table_pool_io.PoolUnavailable, J.S3Transient, ValueError) as e:
+            name, why = None, str(e)
+        if name is None:
+            if self.table_wait.get(jid) != why:
+                log(f'{jid}: waits for a piece table: {why}')
+                self.table_wait[jid] = why
+            # Shorter than a node's power-off grace (45 s), so an idle node sees the table free in time.
+            self.not_before[jid] = self.clock() + max(self.poll, TABLE_WAIT_SEC)
+            return None
+        if self.table_wait.pop(jid, None) is not None or job['table'] == 'auto':
+            log(f'{jid}: takes piece table {name} ({why})')
+        return dict(job, table=name)
+
+    def real_pool(self):
+        import boto3
+        clients = {}
+        def client_for(region):
+            if region not in clients:
+                clients[region] = boto3.client('dynamodb', region_name=region)
+            return clients[region]
+        tables = table_pool.known_tables(self.env)
+        return table_pool_io.Pool(self.store, tables, lambda: table_pool_io.describe_state(tables, client_for))
 
     def best(self, above=None):
         """The job to run now; with `above`, only one of higher priority than that."""
@@ -983,6 +1023,9 @@ class Loop:
             what['refused'] = {k: str(v)[:200] for k, v in sorted(self.bad.items())[:20]}
         if self.not_copied:
             what['not_copied'] = sorted(self.not_copied)
+        waits = {k: v for k, v in self.table_wait.items() if self.jobs.get(k, {}).get('state') == 'on'}
+        if waits:
+            what['table_wait'] = waits       # job id -> why it waits for a piece table
         if self.skipped_disk:
             what['skipped_disk'] = {k: v for k, v in sorted(self.skipped_disk.items())
                                     if self.jobs.get(k, {}).get('state') == 'on'}
@@ -1033,6 +1076,8 @@ class Loop:
             if job is not None and not job['shared'] and not self.store.claim(job['id'], self.node):
                 self.not_before[job['id']] = self.clock() + max(self.poll, RETRY_WAIT_SEC)
                 job = None
+            if job is not None and job['table']:
+                job = self.take_table(job)
             self.start(job)
         elif self.stop is None and not self.asked:
             if self.job is None:

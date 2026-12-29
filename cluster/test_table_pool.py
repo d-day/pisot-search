@@ -37,6 +37,19 @@ class Labels(unittest.TestCase):
         self.assertEqual(tp.labels({A: tab()}), {A: 'warm'})
 
 
+class Known(unittest.TestCase):
+    def test_default_and_setting(self):
+        self.assertEqual(tp.known_tables({}), [(A, 'us-east-1'), (B, 'us-east-2')])
+        self.assertEqual(tp.known_tables({'PISOT_POOL_TABLES': 'x:r1, y:r2'}), [('x', 'r1'), ('y', 'r2')])
+        self.assertEqual(tp.region_of(B), 'us-east-2')
+        self.assertIsNone(tp.region_of('other'))
+
+    def test_a_bad_setting_is_an_error(self):
+        for bad in ('x', 'x:', ':r'):
+            with self.assertRaises(ValueError, msg=bad):
+                tp.known_tables({'PISOT_POOL_TABLES': bad})
+
+
 class Holds(unittest.TestCase):
     NOW = 10_000
 

@@ -47,7 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import piece_store as ps  # noqa: E402
 import work_list as wl  # noqa: E402
 from piece_store import S3Transient  # noqa: E402
-from piece_store_dynamo import (DynamoPermanent, ItemTooLarge,  # noqa: E402
+from piece_store_dynamo import (DEFAULT_TABLE, DynamoPermanent, ItemTooLarge,  # noqa: E402
                                 classify_dynamo_error)
 from work_list_s3 import ResultTooLarge  # noqa: E402
 
@@ -317,6 +317,7 @@ class DynamoPieceQueue:
             'wanted_s': 0.0,
             'paced_s': 0.0,
             'sdk_retried': 0,
+            **self._table_tag(),
         }
         self.last_ddb_deltas = {
             'wcu_used': 0.0,
@@ -557,6 +558,12 @@ class DynamoPieceQueue:
         except Exception:
             return 0.0
 
+    def _table_tag(self):
+        """{'table': name} in the telemetry when this queue is on a table other than the default one, so the
+        relay raises that table (cluster/relay/src/index.js); nothing for the default table, as before."""
+        name = getattr(getattr(self, 'store', None), 'table', None)
+        return {'table': name} if isinstance(name, str) and name and name != DEFAULT_TABLE else {}
+
     def sample_ddb_telemetry(self):
         """Compute delta demand metrics since the previous heartbeat/sample."""
         now = self.mono()
@@ -592,6 +599,7 @@ class DynamoPieceQueue:
                 'wanted_s': round(wanted_s, 1),
                 'paced_s': round(paced_s, 1),
                 'sdk_retried': sdk_delta,
+                **self._table_tag(),
             }
             self.last_ddb_telemetry = tel
             return dict(tel)

@@ -108,3 +108,56 @@ test('maybeRaise registers promise with ctx.waitUntil and persists auto.state ac
   assert.equal(r2.auto.state.lastTarget, 200);
   assert.ok(r2.auto.state.lastRaiseAt > 0);
 });
+
+// ---- the pool of piece tables: one decision and one state per table ----
+const feedT = (r, host, table, wanted, actual = 25, paced = 0, ms = Date.now()) =>
+  r.ddbByHost.set(host, { ddb: { actual, wanted_s: wanted, paced_s: paced, ...(table ? { table } : {}) }, ms });
+
+test('a table named in the pulses is raised by name and the other is left alone', async () => {
+  const r = mk({ DDB_AUTO_RAISE: '1' }); const f = stubFetch(ok);
+  try {
+    for (const h of 'abcde') feedT(r, h, 'pisot-pieces-2', 6);
+    r.maybeRaise(Date.now()); await tick();
+  } finally { f.restore(); }
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].body.table, 'pisot-pieces-2');
+  assert.equal(r.auto.state.lastTarget, 0);                         // the default table's state is untouched
+  assert.equal(r.stateFor('pisot-pieces-2').lastTarget, 100);
+  assert.equal(r.auto.last_raise.table, 'pisot-pieces-2');
+});
+
+test('pulses without a table still raise the default table, with no table in the call', async () => {
+  const r = mk({ DDB_AUTO_RAISE: '1' }); const f = stubFetch(ok);
+  try { for (const h of 'abcde') feed(r, h, 6); r.maybeRaise(Date.now()); await tick(); }
+  finally { f.restore(); }
+  assert.equal('table' in f.calls[0].body, false);
+  assert.equal(r.auto.state.lastTarget, 100);
+});
+
+test('two tables in demand are raised one after the other, each by its own figures', async () => {
+  const r = mk({ DDB_AUTO_RAISE: '1' }); const f = stubFetch(ok);
+  try {
+    for (const h of 'abcde') feedT(r, h, 'pisot-pieces', 6);
+    for (const h of 'vwxyz') feedT(r, h, 'pisot-pieces-2', 6);
+    r.maybeRaise(Date.now()); await tick();
+    r.maybeRaise(Date.now()); await tick();
+  } finally { f.restore(); }
+  assert.deepEqual(f.calls.map(c => c.body.table).sort(), ['pisot-pieces', 'pisot-pieces-2']);
+});
+
+test('a table name that is not a table name is not sent on', async () => {
+  const r = mk({ DDB_AUTO_RAISE: '1' }); const f = stubFetch(ok);
+  try { for (const h of 'abcde') feedT(r, h, '../x', 6); r.maybeRaise(Date.now()); await tick(); }
+  finally { f.restore(); }
+  assert.equal('table' in f.calls[0].body, false);                  // treated as the default table
+});
+
+test('postUpdater sends the table only when one is given', async () => {
+  const f = stubFetch(ok);
+  try {
+    await postUpdater({ DDB_UPDATE_URL: URL_, DDB_UPDATE_TOKEN: 't' }, 100, 25);
+    await postUpdater({ DDB_UPDATE_URL: URL_, DDB_UPDATE_TOKEN: 't' }, 100, 25, fetch, 'pisot-pieces-2');
+  } finally { f.restore(); }
+  assert.equal('table' in f.calls[0].body, false);
+  assert.equal(f.calls[1].body.table, 'pisot-pieces-2');
+});

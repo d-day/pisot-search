@@ -4,7 +4,8 @@
 writes the reply. The relay calls it with a POST: a JSON body `{target, current, ...}` and
 an `Authorization: Bearer <token>` header. The token is the Lambda setting
 `DDB_UPDATE_TOKEN`, the same name the relay uses. The table name comes from
-`PISOT_DDB_TABLE`. In the zip this file is `lambda_function.py` (handler
+`PISOT_DDB_TABLE`; a request may name another pool table, which must be in
+`PISOT_DDB_TABLES` ("name:region,..."). In the zip this file is `lambda_function.py` (handler
 `lambda_function.handler`) next to `ddb_escalate.py`; `deploy_ddb_escalate.sh` builds it.
 """
 import base64
@@ -52,6 +53,7 @@ def handler(event, _context):
             body.get('target'), body.get('current'),
             auth_header=headers.get('authorization'),
             secret=os.environ.get(TOKEN_ENV, ''),
+            table=body.get('table') or None,
         )
     except EscalationError as exc:
         print(json.dumps({'ok': False, 'status': exc.status, 'error': str(exc)[:200]}))

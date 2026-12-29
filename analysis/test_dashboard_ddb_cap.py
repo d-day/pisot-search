@@ -48,6 +48,11 @@ def test_watch_status_pieces_ddb_and_pulse():
         'actual': 25, 'max': 200, 'wanted_s': 0.0, 'paced_s': 0.0, 'sdk_retried': 0,
     }, defaults
 
+    named = ws._pieces_ddb({'ts': int(time.time()), 'ddb': {'actual': 100, 'table': 'pisot-pieces-2'}})
+    assert named['table'] == 'pisot-pieces-2', named          # a table other than the default is named
+    for bad in ('a b', '../x', 5, ''):
+        assert 'table' not in ws._pieces_ddb({'ts': int(time.time()), 'ddb': {'table': bad}}), bad
+
     p_with = ws.pulse_payload({'updated_ts': TS, 'ddb': parsed}, 'status_aws_e1', 1, 1.0)
     assert p_with['ddb'] == parsed
     p_without = ws.pulse_payload({'updated_ts': TS}, 'status_aws_e1', 1, 1.0)
