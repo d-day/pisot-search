@@ -254,6 +254,7 @@ SHADOW_EVENTS = {
     'task_quarantined': (('fault',), 'cell set aside'),
     'checkpoint_pull_error': (('fault',), 'checkpoint download raised'),
     'archive_error': (('fault',), 'a stale checkpoint could not be read at startup'),
+    'mark_done_error': (('fault',), 's3 mark_done failed after retries; cell quarantined'),
     'checkpoint_push': (('fault',), 'only result failed/error; pushed, answers_only, '
                                     'remote_ahead are routine'),
     'checkpoint_pull': (('fault',), 'only result bad_blob; pulled, kept_local, '
@@ -318,7 +319,7 @@ def normalize_shadow_action(rec):
         return 'complete'
     if event == 'recertify_start':
         return 'recertify'
-    if event in ('task_quarantined', 'checkpoint_pull_error', 'archive_error'):
+    if event in ('task_quarantined', 'checkpoint_pull_error', 'archive_error', 'mark_done_error'):
         return 'fault'
     if event == 'checkpoint_push':
         # ckpt_sync.push -> pushed|answers_only|remote_ahead|failed; the worker
@@ -1414,13 +1415,16 @@ def upload_gcs(local_path, gcs_uri, content_type='application/json', timeout=15,
     gcloud = shutil.which('gcloud') or os.path.expanduser('~/google-cloud-sdk/bin/gcloud')
     if not (gcloud and os.path.exists(gcloud)):
         return False
-    r = subprocess.run(
-        [gcloud, 'storage', 'cp', local_path, gcs_uri,
-         '--cache-control=no-cache, max-age=0', f'--content-type={content_type}', '--quiet']
-        + ([f'--content-encoding={content_encoding}'] if content_encoding else []),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
-    )
-    return r.returncode == 0
+    try:
+        r = subprocess.run(
+            [gcloud, 'storage', 'cp', local_path, gcs_uri,
+             '--cache-control=no-cache, max-age=0', f'--content-type={content_type}', '--quiet']
+            + ([f'--content-encoding={content_encoding}'] if content_encoding else []),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
+        )
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def upload_s3(local_path, s3_uri, content_type='application/json', timeout=15,
@@ -1428,13 +1432,16 @@ def upload_s3(local_path, s3_uri, content_type='application/json', timeout=15,
     aws = shutil.which('aws') or os.path.expanduser('~/.local/bin/aws')
     if not (aws and os.path.exists(aws)):
         return False
-    r = subprocess.run(
-        [aws, 's3', 'cp', local_path, s3_uri,
-         '--cache-control', 'no-cache, max-age=0', '--content-type', content_type, '--only-show-errors']
-        + (['--content-encoding', content_encoding] if content_encoding else []),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
-    )
-    return r.returncode == 0
+    try:
+        r = subprocess.run(
+            [aws, 's3', 'cp', local_path, s3_uri,
+             '--cache-control', 'no-cache, max-age=0', '--content-type', content_type, '--only-show-errors']
+            + (['--content-encoding', content_encoding] if content_encoding else []),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
+        )
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -1505,9 +1512,10 @@ class ShadowEgress:
             json.dump(self.state, f)
         os.replace(tmp, self.state_path)
 
-    def _chunk_uri(self, start, end):
+    def _chunk_uri(self, start, end, gen=None):
+        g = self.state['generation'] if gen is None else gen
         return (f"{self.dest_root}/shadow/{self.shard}/"
-                f"gen{self.state['generation']:04d}/"
+                f"gen{g:04d}/"
                 f"part-{start:012d}-{end:012d}.jsonl")
 
     def maybe_sync(self, now=None, force=False):
@@ -1532,15 +1540,17 @@ class ShadowEgress:
         except OSError:
             return  # worker hasn't created it (or kill-switch is on)
         offset = int(self.state['offset'])
+        gen = int(self.state['generation'])
         if (self.state['ino'] is not None
                 and (st.st_dev, st.st_ino) != (self.state['dev'], self.state['ino'])):
             offset = 0
-            self.state['generation'] += 1
+            gen += 1
         elif st.st_size < offset:
             offset = 0
-            self.state['generation'] += 1
-        self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+            gen += 1
         if st.st_size == offset:
+            self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+            self.state['generation'] = gen
             self.state['offset'] = offset
             self._save_state()
             return
@@ -1551,7 +1561,7 @@ class ShadowEgress:
                 f.seek(offset - 1)
                 if f.read(1) != b'\n':
                     offset = 0
-                    self.state['generation'] += 1
+                    gen += 1
             f.seek(offset)
             data = f.read(self.max_bytes)
             # Only complete lines; a partial last line waits for the worker
@@ -1564,6 +1574,8 @@ class ShadowEgress:
                 data += more
         cut = data.rfind(b'\n')
         if cut < 0:
+            self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+            self.state['generation'] = gen
             self.state['offset'] = offset
             self._save_state()
             return
@@ -1573,7 +1585,7 @@ class ShadowEgress:
         with open(tmp, 'wb') as f:
             f.write(chunk)
         try:
-            ok = self.uploader(tmp, self._chunk_uri(offset, end))
+            ok = self.uploader(tmp, self._chunk_uri(offset, end, gen=gen))
         finally:
             try:
                 os.unlink(tmp)
@@ -1581,6 +1593,8 @@ class ShadowEgress:
                 pass
         if not ok:
             print('  [warn] shadow egress upload failed; will retry', flush=True)
+            self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+            self.state['generation'] = gen
             self.state['offset'] = offset
             self._save_state()
             return
@@ -1596,6 +1610,8 @@ class ShadowEgress:
                     last_ts = ts
             except ValueError:
                 pass
+        self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+        self.state['generation'] = gen
         self.state['offset'] = end
         self.state['events_total'] = int(self.state['events_total']) + n_events
         self.state['last_event_ts'] = last_ts
@@ -1940,8 +1956,12 @@ class PulseSender:
                 with self._cv:
                     if text is not None and self._pending is None:
                         self._pending = text  # resend the newest after reconnect
-                    if not self._stop:
-                        self._cv.wait(timeout=backoff)
+                    deadline = self.clock() + backoff
+                    while not self._stop:
+                        rem = deadline - self.clock()
+                        if rem <= 0:
+                            break
+                        self._cv.wait(timeout=rem)
                 backoff = min(60.0, backoff * 2)
 
     def _drop(self):
@@ -2500,10 +2520,8 @@ def main():
 
         cur_valid = st['valid_pisots']
         new_valid = cur_valid > prev_valid
-        prev_valid = cur_valid
         cur_test_valid = (st['test_run'] or {}).get('valid', 0)
         new_test_valid = cur_test_valid > prev_test_valid
-        prev_test_valid = cur_test_valid
         msg = None
         if args.once or (not (args.gcs_uri or args.s3_uri) and print_gate.ready(force=first)):
             msg = format_snapshot(st)
@@ -2530,23 +2548,34 @@ def main():
             n = pisot_ntfy.pisot_found_test(cur_test_valid, TEST_RUN_ID)
             alert_title, alert_prio, alert_tags, alert_body = n.text, n.priority, n.tags, n.body
         if not should_notify:
+            prev_valid = cur_valid
+            prev_test_valid = cur_test_valid
             return
         msg = msg or format_snapshot(st)
+        any_channel = False
+        delivered = False
         if args.telegram and tg_token and tg_chat:
+            any_channel = True
             try:
                 send_telegram(tg_token, tg_chat, msg)
+                delivered = True
             except Exception as e:
                 print(f'  [warn] telegram send failed: {e}', flush=True)
         if args.ntfy_topic or os.environ.get('PISOT_BARK_KEY'):
+            any_channel = True
             try:
                 import pisot_ntfy
                 # One sender for both channels: ntfy topic from the flag, Bark
                 # key from the environment. Either alone works.
-                pisot_ntfy.send(alert_title or f"status {time.strftime('%H:%M')}",
-                                alert_body or msg, alert_prio, alert_tags,
-                                to=args.ntfy_topic)
+                ok = pisot_ntfy.send(alert_title or f"status {time.strftime('%H:%M')}",
+                                     alert_body or msg, alert_prio, alert_tags,
+                                     to=args.ntfy_topic)
+                delivered = bool(ok) or delivered
             except Exception as e:
                 print(f'  [warn] notice send failed: {e}', flush=True)
+        if not any_channel or delivered:
+            prev_valid = cur_valid
+            prev_test_valid = cur_test_valid
 
     def on_error(exc):
         if err_gate.ready():

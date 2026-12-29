@@ -1236,6 +1236,11 @@ def main(argv=None):
             job = store.get(a.id)
             if job is None or job['shared'] or job['state'] == 'on':
                 sys.exit(f'error: {a.id} must be an --alone job that is stopped first')
+            active = [n for n, r in store.nodes().items()
+                      if r.get('job') == a.id and now - r.get('ts', 0) < FRESH_SEC]
+            if active:
+                print(f'warning: {a.id} last reported running/draining on {", ".join(sorted(active))}; '
+                      f'releasing claim anyway because the job is stopped', file=sys.stderr)
             store.release(a.id)
             print(f'{a.id}: any node may take it now, starting from zero')
             tell('release', a.id, what_it_runs(job))

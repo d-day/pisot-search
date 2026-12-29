@@ -99,6 +99,18 @@ def check_and_lower(*, ddb, cw, s3=None, status_bucket=STATUS_BUCKET, status_key
                 'retry_in_sec': int(3600 - elapsed),
             })
 
+    last_inc = pt.get('LastIncreaseDateTime')
+    if idle_minutes > 0 and last_inc is not None:
+        if last_inc.tzinfo is None:
+            last_inc = last_inc.replace(tzinfo=datetime.timezone.utc)
+        inc_elapsed = (now - last_inc).total_seconds()
+        if inc_elapsed < idle_minutes * 60:
+            return _done({
+                'action': 'skip',
+                'reason': 'recently_raised',
+                'retry_in_sec': int(idle_minutes * 60 - inc_elapsed),
+            })
+
     if idle_minutes > 0:
         start = now - datetime.timedelta(minutes=idle_minutes)
         max_w = _max_consumed(cw, table_name, 'ConsumedWriteCapacityUnits', start, now)
@@ -112,10 +124,16 @@ def check_and_lower(*, ddb, cw, s3=None, status_bucket=STATUS_BUCKET, status_key
                 'max_rcu_per_min': round(max_r, 1),
             })
 
-    ddb.update_table(
-        TableName=table_name,
-        ProvisionedThroughput={'ReadCapacityUnits': base_units, 'WriteCapacityUnits': base_units},
-    )
+    try:
+        ddb.update_table(
+            TableName=table_name,
+            ProvisionedThroughput={'ReadCapacityUnits': base_units, 'WriteCapacityUnits': base_units},
+        )
+    except Exception as exc:
+        code = getattr(exc, 'response', {}).get('Error', {}).get('Code', '')
+        if code == 'ResourceInUseException':
+            return _done({'action': 'skip', 'reason': 'updating'})
+        raise
     return _done({
         'action': 'lowered',
         'table': table_name,

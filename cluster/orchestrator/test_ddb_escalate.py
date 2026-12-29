@@ -68,6 +68,66 @@ class TestDdbEscalate(unittest.TestCase):
             de.escalate_table(100, 25, auth_header='Bearer tok', secret='tok', table_name='', client=None)
         self.assertEqual(ctx.exception.status, 501)
 
+    def test_describe_table_blocks_downgrade_from_stale_caller(self):
+        """Regression (SM-BUG-15): stale current=25 must never downgrade a live 300-unit table."""
+        class LiveDdb(FakeDdb):
+            def __init__(self, rcu=300, wcu=300, status='ACTIVE'):
+                super().__init__()
+                self.rcu, self.wcu, self.status = rcu, wcu, status
+
+            def describe_table(self, TableName):
+                return {'Table': {
+                    'TableStatus': self.status,
+                    'ProvisionedThroughput': {'ReadCapacityUnits': self.rcu, 'WriteCapacityUnits': self.wcu},
+                }}
+
+        live = LiveDdb(rcu=300, wcu=300)
+        with self.assertRaises(de.EscalationError) as ctx:
+            de.escalate_table(100, 25, auth_header='Bearer tok', secret='tok',
+                              table_name='pisot-pieces', client=live)
+        self.assertEqual(ctx.exception.status, 400)
+        self.assertEqual(live.calls, [])
+
+        updating = LiveDdb(rcu=100, wcu=100, status='UPDATING')
+        with self.assertRaises(de.EscalationError) as ctx:
+            de.escalate_table(200, 100, auth_header='Bearer tok', secret='tok',
+                              table_name='pisot-pieces', client=updating)
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertEqual(updating.calls, [])
+
+        # Stepping above live 300 succeeds cleanly.
+        res = de.escalate_table(400, 25, auth_header='Bearer tok', secret='tok',
+                                table_name='pisot-pieces', client=live)
+        self.assertEqual(res['actual'], 400)
+        self.assertEqual(len(live.calls), 1)
+
+    def test_resource_in_use_mapped_to_409(self):
+        class BusyError(Exception):
+            response = {'Error': {'Code': 'ResourceInUseException'}}
+
+        class BusyDdb:
+            def update_table(self, **kw):
+                raise BusyError('updating')
+
+        with self.assertRaises(de.EscalationError) as ctx:
+            de.escalate_table(100, 25, auth_header='Bearer tok', secret='tok',
+                              table_name='pisot-pieces', client=BusyDdb())
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_describe_table_access_denied_falls_back_to_current(self):
+        class DeniedError(Exception):
+            response = {'Error': {'Code': 'AccessDeniedException'}}
+
+        class UpdateOnlyDdb(FakeDdb):
+            def describe_table(self, TableName):
+                raise DeniedError('not authorized to perform dynamodb:DescribeTable')
+
+        ddb = UpdateOnlyDdb()
+        res = de.escalate_table(100, 25, auth_header='Bearer tok', secret='tok',
+                                table_name='pisot-pieces', client=ddb)
+        self.assertEqual(res['actual'], 100)
+        self.assertEqual(len(ddb.calls), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

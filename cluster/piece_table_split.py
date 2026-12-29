@@ -67,14 +67,18 @@ class SplitClient:
             self._qpool.shutdown(wait=True)
             self._qpool = None
 
-    def _query_side(self, side, kw):
+    def _query_side(self, side, kw, urgent=False):
         items, start = [], None
-        while True:
-            r = self._send(side, 'query', dict(kw, **({'ExclusiveStartKey': start} if start else {})))
-            items.extend(r.get('Items', []))
-            start = r.get('LastEvaluatedKey')
-            if not start:
-                return items
+        cm = (self._c[side].urgent()
+              if urgent and hasattr(self._c[side], 'urgent')
+              else contextlib.nullcontext())
+        with cm:
+            while True:
+                r = self._send(side, 'query', dict(kw, **({'ExclusiveStartKey': start} if start else {})))
+                items.extend(r.get('Items', []))
+                start = r.get('LastEvaluatedKey')
+                if not start:
+                    return items
 
     def _send(self, side, op, kw):
         with self._lock:
@@ -90,8 +94,9 @@ class SplitClient:
         if 'Limit' in kw or 'ExclusiveStartKey' in kw:
             raise ValueError('a split query reads each table to the end: no Limit or ExclusiveStartKey')
         if self._qpool is not None:
-            f0 = self._qpool.submit(self._query_side, 0, kw)
-            f1 = self._qpool.submit(self._query_side, 1, kw)
+            urgent = any(getattr(getattr(c, '_local', None), 'urgent', 0) > 0 for c in self._c)
+            f0 = self._qpool.submit(self._query_side, 0, kw, urgent)
+            f1 = self._qpool.submit(self._query_side, 1, kw, urgent)
             items = f0.result() + f1.result()
             return {'Items': items, 'Count': len(items)}
         items = self._query_side(0, kw) + self._query_side(1, kw)

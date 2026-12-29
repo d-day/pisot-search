@@ -1,8 +1,9 @@
 """Authenticated DynamoDB symmetric capacity step-up helper (orchestrator only).
 
 Workers never hold dynamodb:UpdateTable. This helper validates that the requested
-capacity target is strictly one of (100, 200), greater than the current capacity,
-and never above 200, then applies symmetric ReadCapacityUnits = WriteCapacityUnits
+capacity target is strictly one of (100, 200, 300, 400, 500), greater than both
+the caller's current value and the table's live capacity (via describe_table),
+and never above 500, then applies symmetric ReadCapacityUnits = WriteCapacityUnits
 = target via boto3 update_table. Off by default when token or table config is absent.
 """
 import hmac
@@ -69,13 +70,45 @@ def escalate_table(target, current, *, auth_header=None, secret=None,
         region = os.environ.get('AWS_REGION') or os.environ.get('AWS_DEFAULT_REGION')
         client = boto3.client('dynamodb', region_name=region) if region else boto3.client('dynamodb')
 
-    client.update_table(
-        TableName=table_name,
-        ProvisionedThroughput={
-            'ReadCapacityUnits': cap,
-            'WriteCapacityUnits': cap,
-        },
-    )
+    if hasattr(client, 'describe_table'):
+        desc = None
+        try:
+            desc = client.describe_table(TableName=table_name)
+        except Exception as exc:
+            code = getattr(exc, 'response', {}).get('Error', {}).get('Code', '')
+            if code == 'ResourceNotFoundException':
+                raise EscalationError(f'table not found: {table_name}', status=404) from exc
+            if code in ('AccessDenied', 'AccessDeniedException', 'UnauthorizedOperation'):
+                # Live pisot-ddb-escalate-role may only grant dynamodb:UpdateTable.
+                # Fall back to caller-supplied current until DescribeTable is added.
+                print(f'warning: describe_table denied ({code}); using caller current={current}', flush=True)
+            else:
+                raise EscalationError(f'describe_table failed: {exc}', status=502) from exc
+        if desc is not None:
+            table = (desc or {}).get('Table') or {}
+            status = table.get('TableStatus')
+            if status and status != 'ACTIVE':
+                raise EscalationError(f'table is {status}; wait until ACTIVE', status=409)
+            pt = table.get('ProvisionedThroughput') or {}
+            live_cap = max(int(pt.get('ReadCapacityUnits', 0) or 0),
+                           int(pt.get('WriteCapacityUnits', 0) or 0))
+            cap = validate_target(cap, max(current, live_cap))
+
+    try:
+        client.update_table(
+            TableName=table_name,
+            ProvisionedThroughput={
+                'ReadCapacityUnits': cap,
+                'WriteCapacityUnits': cap,
+            },
+        )
+    except Exception as exc:
+        code = getattr(exc, 'response', {}).get('Error', {}).get('Code', '')
+        if code == 'ResourceInUseException':
+            raise EscalationError('table is already updating', status=409) from exc
+        if code == 'ValidationException':
+            raise EscalationError(f'dynamodb rejected update: {exc}', status=400) from exc
+        raise
     return {
         'ok': True,
         'table': table_name,

@@ -94,20 +94,35 @@ class S3LeaseBackend:
                 if code in ('NoSuchKey', '404'):
                     return None, None
                 raise LeaseError(f'get lease failed: {exc}') from exc
-        r = subprocess.run([self.aws_bin, 's3api', 'get-object', '--bucket', self.bucket,
-                            '--key', self.key, '/dev/stdout'], capture_output=True, timeout=30)
-        if r.returncode != 0:
-            err = r.stderr.decode('utf-8', 'replace')
-            if 'NoSuchKey' in err or '(404)' in err:
-                return None, None
-            raise LeaseError((err.strip().splitlines() or ['get-object failed'])[-1])
-        # Head to obtain ETag reliably when using CLI
-        h = subprocess.run([self.aws_bin, 's3api', 'head-object', '--bucket', self.bucket,
-                            '--key', self.key, '--query', 'ETag', '--output', 'text'],
-                           capture_output=True, text=True, timeout=30)
-        if h.returncode != 0:
-            raise LeaseError(h.stderr.strip() or 'head-object failed')
-        return json.loads(r.stdout.decode('utf-8')), h.stdout.strip()
+        import tempfile
+        fd, path = tempfile.mkstemp(prefix='pisot-lease-get-', suffix='.json')
+        os.close(fd)
+        try:
+            try:
+                r = subprocess.run(
+                    [self.aws_bin, 's3api', 'get-object', '--bucket', self.bucket,
+                     '--key', self.key, path, '--query', 'ETag', '--output', 'text'],
+                    capture_output=True, text=True, timeout=30,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise LeaseError(f'get-object failed: {exc}') from exc
+            if r.returncode != 0:
+                err = r.stderr or ''
+                if 'NoSuchKey' in err or '(404)' in err:
+                    return None, None
+                raise LeaseError((err.strip().splitlines() or ['get-object failed'])[-1])
+            etag = (r.stdout or '').strip()
+            try:
+                with open(path, 'rb') as f:
+                    raw = f.read()
+                return json.loads(raw.decode('utf-8')), etag
+            except (OSError, ValueError) as exc:
+                raise LeaseError(f'parse lease failed: {exc}') from exc
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
     def put_conditional(self, doc, if_none_match=None, if_match=None):
         """Return (True, new_etag) on success, (False, None) on 412 conflict. Raises LeaseError otherwise."""
@@ -138,7 +153,10 @@ class S3LeaseBackend:
                 cmd += ['--if-none-match', if_none_match]
             if if_match:
                 cmd += ['--if-match', if_match]
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise LeaseError(f'put-object failed: {exc}') from exc
             if r.returncode == 0:
                 return True, r.stdout.strip()
             err = r.stderr or ''
@@ -188,6 +206,9 @@ class Lease:
         if isinstance(doc, dict):
             self.lease_owner = doc.get('owner')
             self.expires_ts = doc.get('expires_ts')
+        else:
+            self.lease_owner = None
+            self.expires_ts = None
 
     def is_fenced_ok(self, now=None, mono=None):
         """True only while both monotonic and wall clocks confirm the lease margin holds."""

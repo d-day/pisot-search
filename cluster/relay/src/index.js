@@ -99,6 +99,16 @@ export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
   if (!res.ok) {
     return json({ ok: false, error: upstream.error || `updater failed (${res.status})` }, res.status);
   }
+  if (env.RELAY) {
+    try {
+      const stub = env.RELAY.get(env.RELAY.idFromName('fleet'));
+      await stub.fetch('https://relay.internal/internal/ddb-raised', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ target: v.target, at: Date.now() }),
+      });
+    } catch (e) {}
+  }
   return json({ ok: true, actual: v.target, max: 500, read_capacity_units: v.target, write_capacity_units: v.target }, 200);
 }
 
@@ -153,6 +163,27 @@ export class Relay {
     this.auto = { decisions: 0, raises: 0, errors: 0, unconfigured: 0, skipped: {}, last: null,
                   last_raise: null, last_error: null, inflight: false,
                   state: { lastTarget: 0, lastRaiseAt: 0, backoffUntil: 0 } };
+    this._autoLoaded = false;
+  }
+
+  async _loadAutoState() {
+    if (this._autoLoaded) return;
+    this._autoLoaded = true;
+    if (!this.ctx || !this.ctx.storage || typeof this.ctx.storage.get !== 'function') return;
+    try {
+      const saved = await this.ctx.storage.get('auto:state');
+      if (saved && typeof saved === 'object') {
+        this.auto.state.lastTarget = Math.max(this.auto.state.lastTarget || 0, Number(saved.lastTarget) || 0);
+        this.auto.state.lastRaiseAt = Math.max(this.auto.state.lastRaiseAt || 0, Number(saved.lastRaiseAt) || 0);
+        this.auto.state.backoffUntil = Math.max(this.auto.state.backoffUntil || 0, Number(saved.backoffUntil) || 0);
+      }
+    } catch (e) {}
+  }
+
+  _saveAutoState() {
+    if (!this.ctx || !this.ctx.storage || typeof this.ctx.storage.put !== 'function') return;
+    const p = this.ctx.storage.put('auto:state', { ...this.auto.state }).catch(() => {});
+    if (typeof this.ctx.waitUntil === 'function') this.ctx.waitUntil(p);
   }
 
   static zero() {
@@ -165,6 +196,20 @@ export class Relay {
 
   async fetch(req) {
     const url = new URL(req.url);
+    if (url.pathname === '/internal/ddb-raised' && req.method === 'POST') {
+      await this._loadAutoState();
+      try {
+        const body = await req.json();
+        const target = Number(body && body.target) || 0;
+        const at = Number(body && body.at) || Date.now();
+        if (target > 0) {
+          this.auto.state.lastTarget = Math.max(this.auto.state.lastTarget || 0, target);
+          this.auto.state.lastRaiseAt = Math.max(this.auto.state.lastRaiseAt || 0, at);
+          this._saveAutoState();
+        }
+      } catch (e) {}
+      return json({ ok: true });
+    }
     if (url.pathname === '/latest') {
       const feeds = {};
       for (const [k, v] of this.latest) feeds[k] = JSON.parse(v);
@@ -225,6 +270,7 @@ export class Relay {
     this.counts.pulses_in++;
     this.counts.pulse_bytes_in += text.length;
     if (pulse.ddb && typeof pulse.ddb === 'object' && !Array.isArray(pulse.ddb)) {
+      await this._loadAutoState();
       this.ddbByHost.set(String(pulse.host || att.feed), { ddb: pulse.ddb, ms: now });
       this.maybeRaise(now);
     }
@@ -250,10 +296,11 @@ export class Relay {
     if (!this.env.DDB_UPDATE_URL) {
       this.auto.unconfigured++;
       this.auto.state.backoffUntil = now + BACKOFF_MS;
+      this._saveAutoState();
       return;
     }
     this.auto.inflight = true;
-    postUpdater(this.env, d.target, d.cap)
+    const job = postUpdater(this.env, d.target, d.cap)
       .then(res => {
         if (!res.ok) throw new Error(`updater failed (${res.status})`);
         this.auto.raises++;
@@ -261,13 +308,18 @@ export class Relay {
         this.auto.state.lastRaiseAt = Date.now();
         this.auto.last_raise = { from: d.cap, to: d.target, demand: d.demand, paced: d.paced,
                                  nodes: d.nodes, reason: d.reason, at: Date.now() };
+        this._saveAutoState();
       })
       .catch(e => {
         this.auto.errors++;
         this.auto.last_error = { error: String(e && e.message || e), at: Date.now() };
         this.auto.state.backoffUntil = Date.now() + BACKOFF_MS;
+        this._saveAutoState();
       })
       .finally(() => { this.auto.inflight = false; });
+    if (this.ctx && typeof this.ctx.waitUntil === 'function') {
+      this.ctx.waitUntil(job);
+    }
   }
 
   async webSocketClose(ws, code, reason) {

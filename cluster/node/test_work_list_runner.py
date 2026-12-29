@@ -1263,6 +1263,44 @@ def signal_stop():
     return signal.SIGTERM
 
 
+class StateMachineRegressions(unittest.TestCase):
+    """Regressions for SM-BUG-04, SM-BUG-06, and SM-BUG-07 in work_list_runner.py."""
+
+    def test_multi_slot_uncaught_exception_returns_failed_not_done(self):
+        e = Env(2)
+        self.addCleanup(e.close)
+        r = e.runner(OK, concurrency=2)
+        with mock.patch.object(r, '_run_slot', side_effect=RuntimeError('boom')):
+            self.assertEqual(r.run(), 'failed')
+        self.assertIn('RuntimeError', r.fatal or '')
+
+    def test_capped_item_with_unsealed_done_heals_instead_of_incomplete(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        # Fail twice (fail_cap=2), then write done/i000 without sealing lease/i000.
+        for _ in range(2):
+            l = e.w.claim('i000')
+            e.w.finish(l, {}, complete=False)
+        l3 = e.w.claim('i000')
+        with mock.patch.object(e.w, '_seal', lambda *a, **k: None):
+            e.w.finish(l3, {'ok': True}, complete=True)
+        e.clock.t += 2000  # expire unsealed lease
+        r = e.runner(OK, fail_cap=2)
+        self.assertEqual(r.run(), 'done')
+        self.assertEqual(r.skipped, [])
+
+    def test_failed_finish_losing_trust_still_counts_failure(self):
+        e = Env(1)
+        self.addCleanup(e.close)
+        r = e.runner(OK, fail_cap=2)
+        lease = e.w.claim('i000')
+        with mock.patch.object(e.w, 'finish', side_effect=R.S3Transient('busy')), \
+                mock.patch.object(r, '_confirm', return_value='untrusted'):
+            r._finish(lease, {}, False, 'rc 1')
+        st = e.w.status()['i000']
+        self.assertEqual(st.failures, 1)
+
+
 class ProgramEnv(unittest.TestCase):
     """Which of the node's settings a program may see (program_job.program_env)."""
     NODE = {'PATH': '/bin', 'PISOT_NODE_NAME': 'n1', 'AWS_ACCESS_KEY_ID': 'AK', 'AWS_SECRET_ACCESS_KEY': 'SK',

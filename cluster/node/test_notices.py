@@ -657,6 +657,7 @@ class TestBudgetGuard(unittest.TestCase):
 
         with mock.patch.object(guard.time, 'sleep', fake_sleep), \
              mock.patch.object(guard.time, 'time', lambda: clock['t']), \
+             mock.patch.object(guard.time, 'monotonic', lambda: clock['t']), \
              mock.patch.object(guard, '_worker_alive', lambda: worker_alive), \
              mock.patch.object(guard.subprocess, 'run', lambda cmd, **k: runs.append(cmd)), \
              mock.patch.object(guard.pisot_ntfy, 'send',
