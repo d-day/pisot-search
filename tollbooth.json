@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T21:48:39Z",
+ "generated_at": "2026-12-29T21:59:11Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,49 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "hanna/sounding-samples",
-   "conclusion": "success",
-   "created": "2026-12-29T19:35:15Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52597846052,
-   "jobs": 18,
-   "longest_job": 102.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 771,
-   "slowest_checkout": 5.0,
-   "start_spread": 122.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     94.5,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     75.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     74.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 71.6,
-    "changes": 2.5,
-    "checks": 9.8,
-    "cluster": 19.6,
-    "fleet": 12.6,
-    "gap": 6.0,
-    "turnstile": 2.0,
-    "wait": 8.0
-   },
-   "wall": 133.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "docs/fix-stale-table-flag-mentions",
    "conclusion": "success",
@@ -1235,6 +1192,49 @@
    },
    "wall": 169.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/cube-pair-cut-a-certified",
+   "conclusion": "failure",
+   "created": "2026-12-29T21:56:37Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "analysis (analysis-1, 4)",
+    "turnstile"
+   ],
+   "id": 52622335941,
+   "jobs": 18,
+   "longest_job": 99.0,
+   "longest_job_name": "analysis (analysis-4, 4)",
+   "pr": 781,
+   "slowest_checkout": 5.0,
+   "start_spread": 119.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     76.1,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     76.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 65.2,
+    "changes": 2.5,
+    "checks": 6.5,
+    "cluster": 21.2,
+    "enum": 4.2,
+    "fleet": 10.2,
+    "gap": 9.0,
+    "turnstile": 4.0,
+    "wait": 7.0
+   },
+   "wall": 131.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
