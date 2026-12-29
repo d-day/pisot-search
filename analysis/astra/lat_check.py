@@ -522,7 +522,16 @@ def _survivor_task(args):
     calls = check_run(proc.stderr, t, L, stat, track)
     stat['runs next to production survivors'] += 1
     stat['  survivor runs that reach the lattice step'] += calls > 0
-    stat['  survivor printed again'] += printed(proc, Q)
+    was_printed = printed(proc, Q)
+    stat['  survivor printed again'] += was_printed
+    if not was_printed:
+        off_env = dict(extra_env, ENUM_Q_LAT=0)
+        off_proc = search(exe, mode, t, L, ceiling_num(case, delta, t, L), window_pins(E, t, free, window),
+                          LATD_EVERY=near_every, LATD_MAX=near_lines, **off_env)
+        off_printed = printed(off_proc, Q)
+        tag = ('MISSING_WITH_LAT_ONLY' if off_printed else 'MISSING_WITH_AND_WITHOUT_LAT')
+        print(f'{tag} {mode} t={t} L={L} delta={delta} Q={Q}', flush=True)
+        stat[f'  missing ({tag})'] += 1
     msg = (f'{mode} t={t} L={L} survivor: {calls} calls, '
            f'{stat["rejected nodes decided again"]} nodes decided, search {t1 - t0:.1f} s, '
            f'check {time.time() - t1:.1f} s')
