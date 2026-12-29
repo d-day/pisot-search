@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T09:01:56Z",
+ "generated_at": "2026-12-29T09:05:23Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T07:31:22Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52473475920,
-   "jobs": 20,
-   "longest_job": 84.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 721,
-   "slowest_checkout": 5.0,
-   "start_spread": 196.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     73.0,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     71.6,
-     60.0
-    ],
-    [
-     "analysis/test_walk_selection.py",
-     67.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 91.7,
-    "changes": 3.5,
-    "checks": 26.1,
-    "cluster": 30.6,
-    "enum": 2.4,
-    "fleet": 14.6,
-    "gap": 6.0,
-    "rust": 21.2,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 207.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/enum-q-v4-lat-u4",
    "conclusion": "success",
@@ -1096,6 +1051,38 @@
     "wait": 28.0
    },
    "wall": 215.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "failure",
+   "created": "2026-12-29T09:02:23Z",
+   "event": "push",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52487067510,
+   "jobs": 20,
+   "longest_job": 72.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 740,
+   "slowest_checkout": 6.0,
+   "start_spread": 147.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 49.0,
+    "changes": 3.0,
+    "checks": 16.4,
+    "cluster": 32.0,
+    "enum": 1.8,
+    "fleet": 13.6,
+    "gap": 6.0,
+    "rust": 25.2,
+    "turnstile": 4.0,
+    "wait": 7.0
+   },
+   "wall": 159.0,
    "warn_sec": 300.0
   }
  ],
