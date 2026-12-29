@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T07:29:37Z",
+ "generated_at": "2026-12-29T07:33:10Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -10,38 +10,6 @@
  },
  "runs": [
   {
-   "branch": "docs/job-start-latency",
-   "conclusion": "success",
-   "created": "2026-12-29T05:15:32Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52455016383,
-   "jobs": 18,
-   "longest_job": 81.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "slowest_checkout": 5.0,
-   "start_spread": 100.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     72.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 46.3,
-    "changes": 7.0,
-    "checks": 3.5,
-    "cluster": 21.8,
-    "fleet": 10.3,
-    "gap": 11.0,
-    "turnstile": 2.0,
-    "wait": 8.0
-   },
-   "wall": 111.0,
-   "warn_sec": 150.0
-  },
-  {
    "branch": "fix/wait-poll-5",
    "conclusion": "success",
    "created": "2026-12-29T05:15:43Z",
@@ -51,6 +19,7 @@
    "jobs": 18,
    "longest_job": 80.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
    "slowest_checkout": 4.0,
    "start_spread": 122.0,
    "suites": [
@@ -88,6 +57,7 @@
    "jobs": 20,
    "longest_job": 76.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 701,
    "slowest_checkout": 6.0,
    "start_spread": 154.0,
    "suites": [],
@@ -116,6 +86,7 @@
    "jobs": 18,
    "longest_job": 82.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
    "slowest_checkout": 7.0,
    "start_spread": 112.0,
    "suites": [
@@ -148,6 +119,7 @@
    "jobs": 20,
    "longest_job": 94.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 719,
    "slowest_checkout": 7.0,
    "start_spread": 196.0,
    "suites": [
@@ -197,6 +169,7 @@
    "jobs": 20,
    "longest_job": 75.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 718,
    "slowest_checkout": 7.0,
    "start_spread": 126.0,
    "suites": [],
@@ -225,6 +198,7 @@
    "jobs": 20,
    "longest_job": 102.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 717,
    "slowest_checkout": 5.0,
    "start_spread": 201.0,
    "suites": [
@@ -269,6 +243,7 @@
    "jobs": 9,
    "longest_job": 30.0,
    "longest_job_name": "pages",
+   "pr": null,
    "slowest_checkout": 3.0,
    "start_spread": 51.0,
    "suites": [],
@@ -293,6 +268,7 @@
    "jobs": 16,
    "longest_job": 82.0,
    "longest_job_name": "analysis (analysis-5, 4)",
+   "pr": null,
    "slowest_checkout": 5.0,
    "start_spread": 114.0,
    "suites": [],
@@ -318,6 +294,7 @@
    "jobs": 20,
    "longest_job": 105.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 720,
    "slowest_checkout": 6.0,
    "start_spread": 161.0,
    "suites": [
@@ -362,6 +339,7 @@
    "jobs": 16,
    "longest_job": 82.0,
    "longest_job_name": "analysis (analysis-5, 4)",
+   "pr": null,
    "slowest_checkout": 7.0,
    "start_spread": 101.0,
    "suites": [],
@@ -387,6 +365,7 @@
    "jobs": 14,
    "longest_job": 98.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
    "slowest_checkout": 5.0,
    "start_spread": 119.0,
    "suites": [
@@ -427,6 +406,7 @@
    "jobs": 20,
    "longest_job": 109.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 722,
    "slowest_checkout": 60.0,
    "start_spread": 151.0,
    "suites": [
@@ -469,6 +449,7 @@
    "jobs": 18,
    "longest_job": 78.0,
    "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": null,
    "slowest_checkout": 6.0,
    "start_spread": 113.0,
    "suites": [
@@ -502,6 +483,7 @@
    "jobs": 18,
    "longest_job": 107.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
    "slowest_checkout": 6.0,
    "start_spread": 122.0,
    "suites": [
@@ -540,6 +522,7 @@
    "jobs": 18,
    "longest_job": 109.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 703,
    "slowest_checkout": 5.0,
    "start_spread": 144.0,
    "suites": [
@@ -588,6 +571,7 @@
    "jobs": 20,
    "longest_job": 76.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 723,
    "slowest_checkout": 5.0,
    "start_spread": 162.0,
    "suites": [],
@@ -616,6 +600,7 @@
    "jobs": 18,
    "longest_job": 80.0,
    "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 703,
    "slowest_checkout": 5.0,
    "start_spread": 100.0,
    "suites": [
@@ -649,6 +634,7 @@
    "jobs": 20,
    "longest_job": 84.0,
    "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": null,
    "slowest_checkout": 5.0,
    "start_spread": 107.0,
    "suites": [
@@ -683,6 +669,7 @@
    "jobs": 20,
    "longest_job": 84.0,
    "longest_job_name": "fleet (fleet-2, 6)",
+   "pr": 724,
    "slowest_checkout": 60.0,
    "start_spread": 164.0,
    "suites": [],
@@ -711,6 +698,7 @@
    "jobs": 18,
    "longest_job": 111.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 710,
    "slowest_checkout": 5.0,
    "start_spread": 137.0,
    "suites": [
@@ -757,6 +745,7 @@
    "jobs": 18,
    "longest_job": 118.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
    "slowest_checkout": 6.0,
    "start_spread": 151.0,
    "suites": [
@@ -807,6 +796,7 @@
    "jobs": 20,
    "longest_job": 92.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 725,
    "slowest_checkout": 6.0,
    "start_spread": 157.0,
    "suites": [
@@ -849,6 +839,7 @@
    "jobs": 18,
    "longest_job": 85.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 710,
    "slowest_checkout": 5.0,
    "start_spread": 105.0,
    "suites": [
@@ -889,6 +880,7 @@
    "jobs": 18,
    "longest_job": 87.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
    "slowest_checkout": 6.0,
    "start_spread": 103.0,
    "suites": [
@@ -924,6 +916,7 @@
    "jobs": 20,
    "longest_job": 87.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
    "slowest_checkout": 5.0,
    "start_spread": 118.0,
    "suites": [
@@ -963,6 +956,7 @@
    "jobs": 14,
    "longest_job": 110.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
    "slowest_checkout": 6.0,
    "start_spread": 129.0,
    "suites": [
@@ -1006,6 +1000,7 @@
    "jobs": 20,
    "longest_job": 98.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 728,
    "slowest_checkout": 6.0,
    "start_spread": 202.0,
    "suites": [
@@ -1050,6 +1045,7 @@
    "jobs": 18,
    "longest_job": 81.0,
    "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": null,
    "slowest_checkout": 7.0,
    "start_spread": 107.0,
    "suites": [
@@ -1082,6 +1078,7 @@
    "jobs": 20,
    "longest_job": 75.0,
    "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
    "slowest_checkout": 5.0,
    "start_spread": 179.0,
    "suites": [],
@@ -1098,6 +1095,33 @@
     "wait": 6.0
    },
    "wall": 189.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/astra-indep-certcheck",
+   "conclusion": "success",
+   "created": "2026-12-29T07:28:25Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52473051214,
+   "jobs": 18,
+   "longest_job": 80.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 710,
+   "slowest_checkout": 7.0,
+   "start_spread": 104.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 51.3,
+    "changes": 4.5,
+    "checks": 9.5,
+    "cluster": 19.3,
+    "fleet": 9.3,
+    "gap": 10.0,
+    "turnstile": 3.0,
+    "wait": 21.0
+   },
+   "wall": 129.0,
    "warn_sec": 150.0
   }
  ],
