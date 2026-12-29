@@ -104,6 +104,19 @@ class Build(unittest.TestCase):
         self.assertEqual(by[5]['longest_job_name'], 'analysis (a)')
         self.assertEqual(by[5]['failed_jobs'], [])
 
+    def test_tiers_add_up_and_share_time_while_tiers_overlap(self):
+        jobs = [job('changes', 4, 14), job('analysis (a, 4)', 14, 54), job('rust (x)', 14, 34),
+                job('turnstile', 64, 69)]
+        tiers = T.tier_seconds(run_obj(1, 69), jobs)
+        self.assertEqual(tiers, {'wait': 4.0, 'changes': 10.0, 'analysis': 30.0, 'rust': 10.0, 'gap': 10.0, 'turnstile': 5.0})
+        self.assertEqual(sum(tiers.values()), 69.0)
+
+    def test_rows_without_tiers_are_fetched_again(self):
+        old = {'id': 5, 'created': 'x', 'wall': 1.0}
+        data, fetched = T.build('o/r', {'runs': [old]}, 30, Fake([run_obj(5, 160)]))
+        self.assertEqual(fetched, 1)
+        self.assertIn('tiers', data['runs'][0])
+
     def test_failed_jobs_are_named(self):
         class F(Fake):
             def __call__(self, args, stdin=None):

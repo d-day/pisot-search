@@ -40,6 +40,14 @@ def test_panel_wiring():
     assert re.search(r'\.toll-panel\.open \{ display: flex; \}', HTML)
 
 
+def test_layout():
+    assert 'id="split"' not in PAGE, 'the separate-line checkbox was removed'
+    head = PAGE[PAGE.index('<div class="head">'):PAGE.index('<div id="msg">')]
+    for b in ('bNow', 'bAll', 'b90', 'bStack'):
+        assert 'id="%s"' % b in head, b + ' belongs in the header beside the title'
+    assert PAGE.index('id="chart"') < PAGE.index('id="legend"') < PAGE.index('class="sub"'), 'legend and intro sit below the graph'
+
+
 def test_page_reads_the_data_branch():
     m = re.search(r"const DATA_URL = '([^']+)'", PAGE)
     assert m, 'DATA_URL not found'
@@ -68,6 +76,13 @@ const n = () => RUNS.filter(r => r.wall > state[grp(r)]).length;
 if (n() !== 2) throw new Error('expected 2 runs over the lines, got ' + n());
 state.pr = state.main = 400; if (n() !== 0) throw new Error('lines above every run must silence them');
 if (maxOf('pr') !== 160 || maxOf('main') !== 320) throw new Error('silence-everything values: ' + maxOf('pr') + ' ' + maxOf('main'));
+state.pr = 150; state.main = 300; state.stack = true; setLegend(); draw();
+if (!/waiting for a runner/.test(els.legend.innerHTML)) throw new Error('stack legend missing');
+const count = n => (n.tag === 'rect' && /^#/.test((n.attrs || {}).fill || '') ? 1 : 0) + (n.children || []).reduce((a, c) => a + count(c), 0);
+const rects = count(svg);
+if (rects < 3) throw new Error('stacked bars were not drawn: ' + rects);
+const sr = stackOf(RUNS[0]).reduce((a, p) => a + p[1], 0);
+if (Math.abs(sr - RUNS[0].wall) > 0.01) throw new Error('stack must add up to the run time: ' + sr);
 console.log('[ok] tollbooth page logic');
 """
 
@@ -82,7 +97,8 @@ def test_page_logic():
     # three runs: a pull request over its line, a push over its line, a quick pull request
     sample = {'v': 1, 'generated_at': '2026-12-29T04:47:00Z', 'limits': {'pr': 150, 'full': 300}, 'runs': [
         {'id': 1, 'branch': 'a', 'event': 'pull_request', 'conclusion': 'success', 'created': '1', 'wall': 160, 'longest_job_name': 'analysis (a)',
-         'longest_job': 80, 'start_spread': 10, 'slowest_checkout': 4, 'suites': [], 'failed_jobs': []},
+         'longest_job': 80, 'start_spread': 10, 'slowest_checkout': 4, 'suites': [], 'failed_jobs': [],
+         'tiers': {'wait': 10, 'changes': 5, 'analysis': 80, 'rust': 40, 'gap': 5}},
         {'id': 2, 'branch': 'main', 'event': 'push', 'conclusion': 'success', 'created': '2', 'wall': 320, 'longest_job_name': 'analysis (a)',
          'longest_job': 95, 'start_spread': 200, 'slowest_checkout': 4, 'suites': [['x.py', 70, 60]], 'failed_jobs': []},
         {'id': 3, 'branch': 'b', 'event': 'pull_request', 'conclusion': 'success', 'created': '3', 'wall': 90, 'longest_job_name': 'checks',
@@ -96,6 +112,7 @@ def test_page_logic():
 if __name__ == '__main__':
     test_header_buttons()
     test_panel_wiring()
+    test_layout()
     test_page_reads_the_data_branch()
     test_page_logic()
     print('all tollbooth button and page checks passed')

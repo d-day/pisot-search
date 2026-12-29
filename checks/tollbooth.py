@@ -17,6 +17,7 @@ import base64
 import datetime as dt
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +46,29 @@ def finished_runs(repo, n, runner=C.gh):
     return runs[:n]
 
 
+def tier_seconds(run, jobs):
+    """Where the run's time went, in seconds, by tier (the first word of a job name).
+
+    `wait` is the time before the first job started and `gap` is time when no job ran.  While several
+    tiers run at once, each second is shared equally between them, so the parts add up to the run's time.
+    """
+    timed = [j for j in jobs if j.get('started_at') and j.get('completed_at')]
+    if not timed:
+        return {}
+    spans = [(re.split(r'[ (]', j['name'])[0], C.ts(j['started_at']), C.ts(j['completed_at'])) for j in timed]
+    begin = C.ts(run['run_started_at'])
+    first = min(s[1] for s in spans)
+    out = {'wait': max((first - begin).total_seconds(), 0.0), 'gap': 0.0}
+    marks = sorted({s[1] for s in spans} | {s[2] for s in spans})
+    for a, b in zip(marks, marks[1:]):
+        active = {k for k, s, e in spans if s <= a and e >= b}
+        if not active:
+            out['gap'] += (b - a).total_seconds()
+        for k in active:
+            out[k] = out.get(k, 0.0) + (b - a).total_seconds() / len(active)
+    return {k: round(v, 1) for k, v in out.items() if v > 0}
+
+
 def record(run, jobs, log):
     """One row of the file: the bot's numbers for the run, plus what failed."""
     a = C.analyse(run, jobs, log)
@@ -55,7 +79,8 @@ def record(run, jobs, log):
             'start_spread': round(a['start_spread'], 1),
             'slowest_checkout': round(a['slowest_checkout'][1], 1),
             'suites': [[label, round(secs, 1), limit] for label, secs, limit in a['suites']],
-            'failed_jobs': [j['name'] for j in jobs if j.get('conclusion') not in ('success', 'skipped', None)]}
+            'failed_jobs': [j['name'] for j in jobs if j.get('conclusion') not in ('success', 'skipped', None)],
+            'tiers': tier_seconds(run, jobs)}
 
 
 def build(repo, prev, n=RUNS, runner=C.gh):
@@ -63,7 +88,7 @@ def build(repo, prev, n=RUNS, runner=C.gh):
     have = {r['id']: r for r in (prev or {}).get('runs', [])}
     rows, fetched = [], 0
     for r in finished_runs(repo, n, runner):
-        if r['id'] in have:
+        if r['id'] in have and 'tiers' in have[r['id']]:      # rows from before `tiers` existed are fetched again
             rows.append(have[r['id']])
             continue
         run, jobs, log = C.fetch(repo, r['id'], runner)
