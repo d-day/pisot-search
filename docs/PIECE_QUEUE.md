@@ -37,13 +37,16 @@ Any test run needs a proposal first (`docs/TEST_RUNS.md`).
 Real runs have been done: the queue alone gave no useful wall-time gain, but with fan-out on one cell finished 1.6 times sooner (see [SHARING_DEAD_END.md](SHARING_DEAD_END.md)).
 
 A piece that stops early commits the rest of its range as children.
+
 The last child, the rest of the outermost level, is one piece that carries most of the work, so it can run alone for a long time (in the one-node run `pq-count-1` the longest chain of such pieces took 810 s of an 834 s run).
+
 With `PISOT_TEST_PIECE_QUEUE_FANOUT=n` (off by default) the node halves that child at once, then its halves, at most `n` times in all, so other cores can start on them.
 The halvings are ordinary `split` records, the same kind a timed-out piece commits.
 
 ## Two tables (`PISOT_TEST_PIECE_QUEUE_TABLE2=1`, off by default)
 
 The free table gives 25 read and 25 write units a second, and one queue paces itself to 20 of each.
+
 A second free table in `us-east-2` (`pisot-pieces-2`) gives another 25, so the queue can use twice as many.
 Each record goes to one of the two tables by a fixed hash of its key, so a lease or an out record is always found in the table that holds it.
 
@@ -135,7 +138,8 @@ Other runs' records and rows do not change.
 Each finished piece carries its counts in its record, and the cell's row in `results.jsonl` carries the sums as `research_counters`.
 The row's `stderr` text repeats them after `research:`.
 
-The classic worker (no piece queue) keeps them too: each `subtask_attempt` in its shadow ledger carries that attempt's counts.\
+The classic worker (no piece queue) keeps them too: each `subtask_attempt` in its shadow ledger carries that attempt's counts.
+
 The cell's split state and checkpoint carry the sums, so a stopped run's counts can still be read, and the row carries them as above.\
 Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
 

@@ -267,9 +267,9 @@ python3 analysis/cube-pair/astra_a/real_units_gen.py --check    # fail if it wou
 
 ## The real cut in `A1B0` (off by default)
 
-This is the probe above turned into a real cut: where the probe would only count a prefix as killed, the cut skips it.
-It is built for test runs only, and nothing turns it on by default.
-Using it for proof work needs an independent review and Drew's approval (`PROOF-PATH`).
+This is the probe above turned into a real cut: where the probe only counts a killed prefix, the cut skips it.
+It is for test runs only, and nothing turns it on by default.
+Proof work needs an independent review and Drew's approval first (`PROOF-PATH`).
 
 - **Switch:** `ENUM_Q_CUBE_PAIR_A=1`. Only the exact value `1` turns it on; `0`, `01`, ` 1`, `1 ` and `yes` leave it off.
 - **Research switch:** proof work refuses it, as it refuses `ENUM_Q_CUBE_PAIR_PROBE_A`. It is not in `RESEARCH_DEFAULTS`, and `ENUM_Q_VERSION` stays `3`.
@@ -284,9 +284,10 @@ The probe's wider scope (`t` = 13–17, every `L`, both trees) never widens it.
 | Trace | −2 |
 | Tree | `MODE_A1B0` only |
 | Search | ordinary `Q`, never S-mode |
-| Tier | 0: the four §5 picks at `M = 2t` |
+| Tier | 0 (`M = 2t`) |
 | `t`, `L` | `t = 13`, `L` = 4–7 |
 
+- **Tier 0:** the four charge pairs per bit of `kernel_a.md` §5 at bank member 0, `M = 2t` (`ck_M_[0] == 2*t`).
 - **Table:** the last row is `cpc_allow` in `enum_q.c`, one line per entry. An entry for `t = 14` or another `L` is added only after review.
 - **Test builds:** `-DCPC_TEST_ALLOW_T=14 -DCPC_TEST_ALLOW_LMIN=5 -DCPC_TEST_ALLOW_LMAX=5` adds one entry, so tests can try other windows.
 - **S-mode:** `enum_q` never runs `A1B0` in S-mode, so that row is a second guard.
