@@ -51,6 +51,17 @@ A run keeps all its records in one table, chosen when it starts (`PISOT_PIECES_T
 The earlier mode that split one run across two tables by a hash of the key (`PISOT_TEST_PIECE_QUEUE_TABLE2`) was removed: it measured slower than one table at `cap=100` (`n7-05` to `n7-09`, see [FLOWLINE_ANALYSIS.md](FLOWLINE_ANALYSIS.md)).
 The second table, `pisot-pieces-2` in `us-east-2`, still exists and is not used by any code.
 
+## The table pool (rule only, not wired in)
+
+`cluster/table_pool.py` holds the decision for using the two tables as one pool.\
+Nothing calls it yet; it is tested in `cluster/test_table_pool.py` and has no effect on a run.
+
+- **Labels:** `hot` is raised above 25 units and not yet lowered, `warm` is at 25 and not lowered last, `cold` is at 25 and lowered last.
+- **Default:** a job waits for the `hot` table and reuses it before the watchdog lowers it, which saves a lowering.
+- **Expedite:** an expedited job may heat the `warm` table instead, at the cost of one more lowering.
+- **Held tables:** a run keeps its table for life; a table held by a proof run is never given to a test, and a second proof run waits.
+- **Same inputs, same answer:** the caller reads both tables and the hold file, calls `choose_table`, and records the answer with a conditional write.
+
 ## What the dashboard shows
 
 Each node writes `pieces.json` in its run folder every 10 s, from its local view of the table (no extra reads).
