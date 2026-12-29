@@ -56,6 +56,11 @@ act() { [ -n "${PISOT_COST_LEDGER:-}" ] || return 0; printf '%s\n' "$1" > "$DATA
 GRACE="${PISOT_IDLE_GRACE_MIN:-5}"
 case "$GRACE" in ''|*[!0-9]*) GRACE=5 ;; esac
 STAY="$DATA/stay_up"
+# While the node waits out its grace period, wind_down.py keeps $GRACE_FILE up to date (cluster/grace_state.py),
+# so the status feed, the job report and the dashboard can show `grace` and its countdown. A file left by a
+# crash or a power cut is removed here, so it never reads as a grace period.
+GRACE_FILE="$DATA/grace_until"
+rm -f "$GRACE_FILE"
 
 # PISOT_JOBS: this node takes jobs from a shared list (job_loop.py, docs/JOBS.md). What to
 # search comes with each job, so the mode and range in node.env are not used.
@@ -551,7 +556,7 @@ SIDECARS=()
 if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ]; then
   FEED=(--s3-uri "${PISOT_STATUS_S3_URI:-}"); [ -n "${PISOT_STATUS_GCS_URI:-}" ] && FEED=(--gcs-uri "$PISOT_STATUS_GCS_URI")
   python3 -u watch_status.py -i "${PISOT_STATUS_INTERVAL:-1}" "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
-    --hourly-usd "${PISOT_HOURLY_USD:-0}" --ntfy-topic "${PISOT_NTFY_TOPIC:-}" ${PISOT_NTFY_TOPIC:+--ntfy-alerts-only} ${PISOT_BARK_KEY:+--ntfy-alerts-only} \
+    --grace-file "$GRACE_FILE" --hourly-usd "${PISOT_HOURLY_USD:-0}" --ntfy-topic "${PISOT_NTFY_TOPIC:-}" ${PISOT_NTFY_TOPIC:+--ntfy-alerts-only} ${PISOT_BARK_KEY:+--ntfy-alerts-only} \
     </dev/null >>"$DATA/status.log" 2>&1 &
   SIDECARS+=($!)
 fi
@@ -656,8 +661,12 @@ grace_fallback_wait() {
   while [ "$n" -lt "$total" ] && [ "$STOP_ASKED" = 0 ]; do
     if [ -f "$BUDGET_HIT" ]; then GRC=3; break; fi
     [ -f "$STAY" ] && n=0
+    # the same file wind_down.py writes (cluster/grace_state.py), so the node still shows `grace`
+    if [ -f "$STAY" ]; then printf '{"until": null, "stay": true}\n' > "$GRACE_FILE"
+    else printf '{"until": %d, "stay": false}\n' "$(( $(date +%s) + (total - n) * 5 ))" > "$GRACE_FILE"; fi
     sleep 5; n=$((n + 1))
   done
+  rm -f "$GRACE_FILE"
   trap - TERM INT USR1
 }
 
@@ -672,7 +681,7 @@ power_off_after_grace() {  # headline detail [priority] [tags]
       --priority "${3:-default}" --tags "${4:-hourglass}" \
       --hourly-usd "${PISOT_HOURLY_USD:-0}" --budget-usd "${PISOT_BUDGET_USD:-0}" \
       --budget-est "$DATA/budget_est.json" --cost-state "$DATA/cost_state.json" \
-      --stay-file "$STAY" --hit-file "$BUDGET_HIT" </dev/null >>"$DATA/wind_down.log" 2>&1 &
+      --stay-file "$STAY" --hit-file "$BUDGET_HIT" --until-file "$GRACE_FILE" </dev/null >>"$DATA/wind_down.log" 2>&1 &
     GPID=$!; STOP_ASKED=0; GRC=0
     trap 'STOP_ASKED=1; kill -TERM "$GPID" 2>/dev/null' TERM INT USR1
     while :; do
@@ -680,6 +689,7 @@ power_off_after_grace() {  # headline detail [priority] [tags]
       kill -0 "$GPID" 2>/dev/null || break
     done
     trap - TERM INT USR1
+    rm -f "$GRACE_FILE"      # wind_down.py removes it itself; this covers a wind_down.py that was killed
     if [ "$STOP_ASKED" = 0 ] && [ "$GRC" != 0 ] && [ "$GRC" != 3 ]; then
       log "wind_down.py ended with status $GRC; waiting out the grace period here"
       grace_fallback_wait

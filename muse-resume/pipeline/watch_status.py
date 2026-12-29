@@ -41,6 +41,11 @@ import zlib
 from fractions import Fraction
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(BASE, '..', '..', 'cluster'))
+try:
+    import grace_state      # the grace period's countdown file, written by cluster/node/wind_down.py
+except ImportError:         # this file is also run away from a full checkout: then no node shows `grace`
+    grace_state = None
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 ARCHIVE_DIR = os.path.join(BASE, 'ledger')   # one gzip file per big cell, cluster/ledger_archive.py
@@ -1795,7 +1800,7 @@ PULSE_FIELDS = (
     'completed_tasks', 'session_completed', 'surv_done', 'surv_active',
     'dead_pisots', 'valid_pisots', 'valid_cells', 'budget_cap_usd',
     'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms',
-    'test_run', 'ddb')
+    'test_run', 'ddb', 'grace_until', 'grace_stay')
 PULSE_RECENT = 8
 
 
@@ -2128,6 +2133,9 @@ def read_disk(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--once', action='store_true')
+    ap.add_argument('--grace-file', default='',
+                    help="the countdown file wind_down.py writes while the node waits to power off "
+                         "(payload fields grace_until, grace_stay), so the dashboard can show the grace period")
     ap.add_argument('--powering-off', action='store_true',
                     help='mark this upload as the last one before the machine powers itself off '
                          '(payload field powering_off), so the dashboard need not wait for the cloud to say so')
@@ -2410,6 +2418,7 @@ def main():
         shadow_summary = shadow_egress.maybe_sync(now, force=first)
         tick_period = (now - last_tick['at']) if last_tick['at'] else None
         last_tick['at'] = now
+        grace_now = grace_state.read(args.grace_file, now) if (grace_state and args.grace_file) else (None, False)
         payload = {
             'updated_ts': int(now),
             'updated_ms': int(now * 1000),
@@ -2433,6 +2442,10 @@ def main():
             # True only on the last upload before the node powers itself off (run.sh final_status powering-off);
             # absent otherwise, so the next boot's first upload clears it. Display only.
             'powering_off': True if args.powering_off else None,
+            # While the node waits out its grace period: when it powers off (epoch seconds), or grace_stay when a
+            # stay_up file has paused the countdown. Both are absent otherwise. Display only.
+            'grace_until': grace_now[0],
+            'grace_stay': True if grace_now[1] else None,
             # Measured use of the node's disk (used_gb, total_gb, free_gb), or None when it could not be read.
             'disk': disk_seen['v'],
             'completed_tasks': st['completed_tasks'],
@@ -2492,7 +2505,7 @@ def main():
                                       'certificate_by_t', 'valid_cells',
                                       'inactive_checkpoints', 'completed_tasks',
                                       'run_mode', 'budget_cap_usd',
-                                      'test_certificate_by_t')]
+                                      'test_certificate_by_t', 'grace_until', 'grace_stay')]
             + [(st['test_run'] or {}).get(k) for k in ('rows', 'finished_ts', 'ended')],
             sort_keys=True, default=str).encode()).hexdigest()
         since_full = (time.monotonic() - full_state['at']) if full_state['at'] else None

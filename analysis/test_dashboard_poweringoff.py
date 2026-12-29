@@ -74,6 +74,28 @@ def test_the_watcher_marks_only_the_upload_it_is_asked_to():
     print('[ok] watcher: powering_off is true on a --powering-off upload and empty on every other')
 
 
+def test_the_watcher_publishes_the_grace_countdown_from_its_file():
+    import time as _t
+    sys.path.insert(0, os.path.join(REPO, 'cluster'))
+    import grace_state
+    tmp = tempfile.mkdtemp()
+    path = os.path.join(tmp, 'grace_until')
+    none = _run_once('--grace-file', path)                         # no file: not in grace
+    assert none.get('grace_until') is None and none.get('grace_stay') is None, none
+    until = int(_t.time()) + 40
+    grace_state.write(path, until=until)
+    g = _run_once('--grace-file', path)
+    assert g['grace_until'] == until and g.get('grace_stay') is None, g
+    grace_state.write(path, stay=True)
+    s = _run_once('--grace-file', path)
+    assert s.get('grace_until') is None and s['grace_stay'] is True, s
+    grace_state.write(path, until=int(_t.time()) - 5)              # a leftover deadline is no grace period
+    assert _run_once('--grace-file', path).get('grace_until') is None
+    assert _run_once().get('grace_until') is None, 'no --grace-file: never in grace'
+    assert 'grace_until' in ws.PULSE_FIELDS and 'grace_stay' in ws.PULSE_FIELDS, 'the countdown travels in the 1 s pulse'
+    print('[ok] watcher: grace_until and grace_stay come from the countdown file, and from nothing else')
+
+
 # --- run.sh ------------------------------------------------------------------
 
 def _function(src, name):
@@ -97,6 +119,16 @@ def test_run_sh_marks_the_paths_that_end_in_a_poweroff():
               and 'powering-off' not in ln and not ln.lstrip().startswith('#')]
     assert others and all('powering-off' not in ln for ln in others), others
     print('[ok] run.sh: only the grace poweroff and the budget-cap poweroff send a marked last upload')
+
+
+def test_run_sh_gives_the_countdown_file_to_the_writer_and_the_readers():
+    with open(os.path.join(REPO, 'cluster', 'node', 'run.sh')) as f:
+        src = f.read()
+    assert re.search(r'^GRACE_FILE="\$DATA/grace_until"\nrm -f "\$GRACE_FILE"', src, re.M), 'a leftover file is removed at every start'
+    assert '--grace-file "$GRACE_FILE"' in src, 'the status feed reads it'
+    assert '--until-file "$GRACE_FILE"' in _function(src, 'power_off_after_grace'), 'wind_down.py writes it'
+    assert 'GRACE_FILE' in _function(src, 'grace_fallback_wait'), 'the fallback wait still shows grace'
+    print('[ok] run.sh: wind_down.py writes the countdown file and the status feed reads it')
 
 
 # --- the page ----------------------------------------------------------------
@@ -150,8 +182,33 @@ def test_the_flag_is_not_trusted_when_it_cannot_be_current():
     print('[ok] page: a flag older than 15 minutes, or on a node the cloud calls stopped, is ignored')
 
 
+def test_the_page_shows_the_grace_countdown():
+    until = NOW // 1000 + 30
+    plain = _render(ora={'ORA-E5': _feed('oci-e5-ad1')})
+    if plain is None:
+        return
+    row = _row(_render(ora={'ORA-E5': _feed('oci-e5-ad1', grace_until=until)}), 'oci-e5-ad1')
+    assert 'class="orch-grace"' in row and f'data-until="{until}"' in row and 'grace 0:30' in row, row
+    assert ' running' not in row, 'grace replaces the bare "running"'
+    assert 'orch-cpu' in row and '$0.14/h' in row, 'CPU and cost stay: the node is still up and billed'
+    paused = _row(_render(ora={'ORA-E5': _feed('oci-e5-ad1', grace_stay=True)}), 'oci-e5-ad1')
+    assert 'grace · paused' in paused and 'data-until' not in paused, paused
+    over = _row(_render(ora={'ORA-E5': _feed('oci-e5-ad1', grace_until=NOW // 1000 - 5)}), 'oci-e5-ad1')
+    assert 'orch-grace' not in over and ' running' in over, over           # a passed deadline is no grace
+    old = _row(_render(ora={'ORA-E5': _feed('oci-e5-ad1', age_s=10 * 60, grace_until=until + 3600)}), 'oci-e5-ad1')
+    assert 'orch-grace' not in old, old                                    # a silent feed says nothing about now
+    off = _row(_render(ora={'ORA-E5': _feed('oci-e5-ad1', grace_until=until, powering_off=True)}), 'oci-e5-ad1')
+    assert 'powering off' in off and 'orch-grace' not in off, off          # the last upload wins
+    stopped = _row(_render(aws={'AWS-E1': _feed('aws-east1', grace_until=until)}), 'aws-east1')
+    assert 'orch-grace' not in stopped and ' stopped' in stopped, stopped
+    print('[ok] page: a node in grace reads "grace 0:30", paused or passed or silent ones do not, and powering off wins')
+
+
 if __name__ == '__main__':
     test_the_watcher_marks_only_the_upload_it_is_asked_to()
+    test_the_watcher_publishes_the_grace_countdown_from_its_file()
+    test_run_sh_gives_the_countdown_file_to_the_writer_and_the_readers()
+    test_the_page_shows_the_grace_countdown()
     test_run_sh_marks_the_paths_that_end_in_a_poweroff()
     test_the_page_believes_the_node_over_the_cloud()
     test_the_flag_is_not_trusted_when_it_cannot_be_current()

@@ -22,6 +22,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'muse-resume', 'pipeline'))
+sys.path.insert(0, os.path.join(HERE, '..'))
+import grace_state  # noqa: E402  (the countdown file the status feed, the job report and the dashboard read)
 import pisot_ntfy  # noqa: E402
 
 EXIT_GRACE_OVER = 0
@@ -97,6 +99,14 @@ def stay_notice(a, headline, first):
 
 
 def run(a, now=time.time, sleep=time.sleep, notify=pisot_ntfy.send, log=print):
+    """Wait out the grace period. While it runs, --until-file says when it ends (grace_state.py)."""
+    try:
+        return _wait(a, now, sleep, notify, log)
+    finally:
+        grace_state.clear(a.until_file)     # over, capped or stopped: the node is no longer in grace
+
+
+def _wait(a, now, sleep, notify, log):
     headline = a.headline   # only the first notice repeats the reason
     hit = lambda: os.path.exists(a.hit_file) if a.hit_file else False
     staying = lambda: os.path.exists(a.stay_file)
@@ -104,6 +114,7 @@ def run(a, now=time.time, sleep=time.sleep, notify=pisot_ntfy.send, log=print):
         if hit():
             return EXIT_BUDGET_CAP
         if staying():
+            grace_state.write(a.until_file, stay=True)
             log('stay file present: countdown paused')
             n = stay_notice(a, headline, first=headline is not None)  # first: the reason's priority
             notify(n.text, n.body, priority=n.priority, tags=n.tags)
@@ -111,6 +122,7 @@ def run(a, now=time.time, sleep=time.sleep, notify=pisot_ntfy.send, log=print):
             while staying():
                 if hit():
                     return EXIT_BUDGET_CAP
+                grace_state.write(a.until_file, stay=True)      # refreshed, so a leftover can be told from a live pause
                 sleep(POLL_SEC)
             log('stay file removed: new countdown')
             continue
@@ -122,6 +134,7 @@ def run(a, now=time.time, sleep=time.sleep, notify=pisot_ntfy.send, log=print):
         notify(n.text, n.body, priority=n.priority, tags=n.tags)
         headline = None
         deadline = t + mins * 60
+        grace_state.write(a.until_file, until=deadline)
         while now() < deadline:
             if hit():
                 return EXIT_BUDGET_CAP
@@ -145,6 +158,8 @@ def parse(argv=None):
     ap.add_argument('--cost-state', default='', help='cost_state.json (spend so far)')
     ap.add_argument('--stay-file', required=True)
     ap.add_argument('--hit-file', default='')
+    ap.add_argument('--until-file', default='',
+                    help='where to write when the countdown ends (cluster/grace_state.py), for the dashboard and the job report')
     return ap.parse_args(argv)
 
 

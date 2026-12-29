@@ -1743,6 +1743,34 @@ class Rules(unittest.TestCase):
             x.report()
             self.assertEqual(sent[-1]['idle_poweroff'], want, env)
         self.assertEqual(sent[-1]['grace_min'], 10)
+
+    def test_the_report_says_when_the_grace_period_ends(self):
+        import grace_state
+        sent = []
+        x = self.loop(job('a'))
+        x.store.report = lambda node, what: sent.append(what) or True
+        path = os.path.join(x.data, grace_state.NAME)
+        real = time.time()
+        grace_state.write(path, until=real + 30)
+        x.reported = (None, 0)
+        x.report()
+        self.assertEqual(sent[-1]['grace_until'], int(real + 30))
+        self.assertNotIn('grace_stay', sent[-1])
+        grace_state.write(path, stay=True)                          # a stay_up file pauses the countdown
+        x.reported = (None, 0)
+        x.report()
+        self.assertTrue(sent[-1]['grace_stay'])
+        self.assertNotIn('grace_until', sent[-1])
+        grace_state.clear(path)
+        x.reported = (None, 0)
+        x.report()
+        self.assertNotIn('grace_until', sent[-1])
+        self.assertNotIn('grace_stay', sent[-1])
+        grace_state.write(path, until=real + 30)                    # a node with a job is not in its grace period
+        x.job = dict(x.jobs['a'], proof=True)
+        x.reported = (None, 0)
+        x.report()
+        self.assertNotIn('grace_until', sent[-1])
         self.assertEqual(sent[0]['grace_min'], 5)   # the default
 
     def test_order(self):
