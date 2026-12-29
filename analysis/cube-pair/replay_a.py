@@ -134,7 +134,7 @@ def main(paths):
               pick_sign_disagree=0, a_mismatch=0, f0_mismatch=0, bad=0,
               full_checks=0, full_check_fail=0, max_enclosure_width=0.0,
               max_value_gap=0.0, gap_by_depth={}, tightest_kill=None, loosest_keep=None,
-              kills_by_bit={n: 0 for n in NAMES}, counts={}, examples=[])
+              kills_by_bit={n: 0 for n in NAMES}, kills_by_pick={}, sole_by_pick={}, counts={}, examples=[])
     counts = st['counts']
 
     def count(name, n):
@@ -217,6 +217,12 @@ def main(paths):
                 if not m_out >> b & 1:              # enum_q cleared bit b at this call
                     st['bit_kills'] += 1
                     st['kills_by_bit'][NAMES[b]] += 1
+                    sure = [i for i, (lo, hi) in enumerate(here) if hi < THRESH]   # picks that decide it
+                    for i in sure:
+                        key = f'{NAMES[b]}:{i}'
+                        st['kills_by_pick'][key] = st['kills_by_pick'].get(key, 0) + 1
+                        if len(sure) == 1:
+                            st['sole_by_pick'][key] = st['sole_by_pick'].get(key, 0) + 1
                     cur = st['tightest_kill']
                     st['tightest_kill'] = float(best_hi) if cur is None else max(cur, float(best_hi))
                     if not best_hi < THRESH:
