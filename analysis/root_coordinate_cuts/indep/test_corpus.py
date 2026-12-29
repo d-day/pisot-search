@@ -81,7 +81,9 @@ class Inventory(unittest.TestCase):
             files = manifest_objects(p,cloud.SOURCES)
             tag = sha256(json.dumps(p,sort_keys=True).encode()).hexdigest()
             result = dict(complete=True,cloud_tag=tag,key=cell(p),checked=1,failed=0,uncovered=0,
-                          claims=1,files=len(files),bytes=sum(v[2] for v in files.values()),empty_pairs=0)
+                          claims=[14,10,16,1,1,1,2,2][len(rows)],files=len(files),
+                          bytes=sum(v[2] for v in files.values()),
+                          empty_pairs=12 if entry['id']=='t15-A0-L2-m2' else 0)
             rows.append(dict(id=entry['id'],result=result))
         self.assertEqual(reconcile(rows,'selected.jsonl')['files'],214)
         with self.assertRaisesRegex(ValueError,'missing winners'):

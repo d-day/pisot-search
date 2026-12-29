@@ -22,6 +22,12 @@ from witness import verify
 CLAIMS = 'claims-t14-8/out/'
 SOURCES = ('certsearch-stage1a-1/out/sweep/cells/', 'certsearch-fin-1/out/fin/results/',
            *(f'certsearch-stage1b-{i}/out/sweep/cells/' for i in range(1,5)))
+INPUT_HASHES = {
+    'claims_root_t14.jsonl': 'ea7ba3957556c77be609f94a0209c958a3cbddd9f76dc34401056a3fb600c2e6',
+    'claims_l2_t14.jsonl': '3996f7f82fc8ab408461606f2b01e34ad46520414d9b18dbabf75087ee999142',
+    'claims_root_t15.jsonl': 'c4680aa54624a7aca0ac53aa5024fb6977aaec7b78d18df6765a41685adb46c7',
+    'claims_report.json': '16ec558b0d972a3e86f81a4c71eb58b850cd705c0a3e5fe36e5b271fcb48d335',
+}
 WATCH = (14,'A0',7,0)
 WATCH_NAMES = {f'root_t14_A0_L7_m0_c{i}{j}_46_46' for i,j in CLASSES}
 MAX_BYTES = 600*1024**2
@@ -252,6 +258,7 @@ def run(source,out,workers):
         if small or t==15:
             fetch(CLAIMS+'claims_report.json',report)
             result['report_sha256'] = sha256(report.read_bytes()).hexdigest()
+            require(result['report_sha256']==INPUT_HASHES[report.name],'changed pairs report')
         if small:
             result.update(empties(report,out,workers))
             save(out/'empty-summary.json',result)
@@ -260,6 +267,7 @@ def run(source,out,workers):
             name = f'claims_{kind}_t{t}.jsonl'
             fetch(CLAIMS+'claims/'+name,folder/name)
             raw = (folder/name).read_bytes()
+            require(sha256(raw).hexdigest()==INPUT_HASHES[name],'changed claims '+name)
             rows = [record(line) for line in raw.splitlines()]
             if kind=='root':
                 actual = defaultdict(list)

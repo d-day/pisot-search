@@ -85,7 +85,8 @@ def reconcile(lines,manifest="full.jsonl"):
         require(dict(totals)==expected,f'totals differ {dict(totals)}')
     else:
         require(manifest=='selected.jsonl' and totals['files']==214 and
-                totals['bytes']==663239121,'wrong pilot inventory')
+                totals['bytes']==663239121 and totals['claims']==47 and
+                totals['empty_pairs']==12,'wrong pilot inventory')
     return dict(totals)
 
 
