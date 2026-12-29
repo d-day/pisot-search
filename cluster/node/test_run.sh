@@ -10,6 +10,12 @@ export STUB_ARGS_LOG="$TMP/args.log"
 
 cat > "$TMP/bin/python3" <<'EOF'
 #!/usr/bin/env bash
+# DIAGNOSTIC for an intermittent CI failure: now and then the stub worker "exited with status 143", that is, it was
+# sent SIGTERM by something outside this script (nothing here sends one), and a part of this test failed with
+# "node did not finish". Say when it happens and what else was running, so fail() can print it. Remove this
+# trap, and the lines in fail() that read the file, once the sender is known and fixed.
+trap 'echo "SIGTERM reached stub pid $$ ($*) at $(date +%s.%N); processes then:" >> "$STUB_ARGS_LOG.term"
+      ps -eo pid,ppid,pgid,sid,stat,etime,args >> "$STUB_ARGS_LOG.term" 2>&1; exit 143' TERM
 printf '%s\n' "$@" >> "$STUB_ARGS_LOG"
 case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*|*foreign_watch.py*)
   echo "worker_start" >> "$STUB_ARGS_LOG.order"
@@ -58,12 +64,18 @@ export PISOT_POWEROFF_WHEN_DONE=0 PISOT_T_MIN=12 PISOT_T_MAX=12
 export PISOT_S3_QUEUE="s3://bucket/queue/t12-13" PISOT_SHARD=""
 
 run_node() { # extra env assignments...
-  : > "$STUB_ARGS_LOG"; rm -f "$TMP/data/job_done" "$TMP/data/speculative/"*/job_done "$STUB_ARGS_LOG.strays"
+  : > "$STUB_ARGS_LOG"; rm -f "$TMP/data/job_done" "$TMP/data/speculative/"*/job_done "$STUB_ARGS_LOG.strays" "$STUB_ARGS_LOG.term"
   env "$@" bash "$ROOT/cluster/node/run.sh" >"$TMP/run.log" 2>&1
   echo "exit=$?"
 }
 
-fail() { echo "FAIL: $*" >&2; cat "$TMP/run.log" >&2; cat "$STUB_ARGS_LOG" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; cat "$TMP/run.log" >&2; cat "$STUB_ARGS_LOG" >&2
+  # The diagnostic in the stub above: was a stub killed with SIGTERM, and what was running then?
+  if [ -s "$STUB_ARGS_LOG.term" ]; then echo "--- a stub was sent SIGTERM:" >&2; cat "$STUB_ARGS_LOG.term" >&2
+  else echo "--- no stub was sent SIGTERM (processes now:)" >&2; ps -eo pid,ppid,pgid,sid,stat,etime,args >&2; fi
+  exit 1
+}
 
 # Helpers of section 5, used by sections 5 to 13 (so by parts 2 and 3).
 RUNS="$STUB_ARGS_LOG.runs"
