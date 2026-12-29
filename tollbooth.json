@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T09:16:55Z",
+ "generated_at": "2026-12-29T09:23:08Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,53 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/state-machines-audit",
-   "conclusion": "failure",
-   "created": "2026-12-29T07:48:07Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "analysis (analysis-4, 4)",
-    "turnstile"
-   ],
-   "id": 52475850193,
-   "jobs": 18,
-   "longest_job": 94.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 703,
-   "slowest_checkout": 5.0,
-   "start_spread": 119.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     85.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     83.7,
-     60.0
-    ],
-    [
-     "analysis/test_walk_selection.py",
-     72.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 60.2,
-    "changes": 5.5,
-    "checks": 6.5,
-    "cluster": 17.2,
-    "enum": 2.2,
-    "fleet": 15.3,
-    "gap": 12.0,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 130.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/state-machines-audit",
    "conclusion": "success",
@@ -1078,6 +1031,31 @@
    },
    "wall": 159.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "fix/spark-header-band",
+   "conclusion": "success",
+   "created": "2026-12-29T09:22:00Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52490236742,
+   "jobs": 9,
+   "longest_job": 21.0,
+   "longest_job_name": "pages",
+   "pr": 746,
+   "slowest_checkout": 5.0,
+   "start_spread": 37.0,
+   "suites": [],
+   "tiers": {
+    "changes": 5.0,
+    "checks": 7.5,
+    "gap": 10.0,
+    "pages": 14.5,
+    "turnstile": 2.0,
+    "wait": 5.0
+   },
+   "wall": 45.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
