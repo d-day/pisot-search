@@ -103,12 +103,13 @@ def _pool_init(ckpt_dir, filter_stop=None):
     if threading.current_thread() is threading.main_thread():
         if hasattr(signal, 'SIGUSR2'):
             signal.signal(signal.SIGUSR2, signal.SIG_IGN)
-        # Pool children ignore stop signals so gcp_budget_guard.py's
-        # `pkill -TERM -f worker.py` lets the main worker drain them cleanly;
-        # _kill_pool_children() escalates to SIGKILL after its short wait.
+        # Forked pool children reset stop signals to SIG_DFL so an OOM-killed
+        # sibling triggers BrokenProcessPool immediately instead of hanging
+        # forever inside submit(). gcp_budget_guard.py signals only the main
+        # worker PID (not pool children) so budget-cap stops drain cleanly.
         for sig_name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
             if hasattr(signal, sig_name):
-                signal.signal(getattr(signal, sig_name), signal.SIG_IGN)
+                signal.signal(getattr(signal, sig_name), signal.SIG_DFL)
 
 
 def _pause_enum_q():
@@ -266,6 +267,8 @@ def _kill_pool_children():
             pass
     time.sleep(0.5)
     sigkill = getattr(signal, 'SIGKILL', signal.SIGTERM)
+    # Re-scan descendants before SIGKILL so any enum_q started during the 0.5 s wait is caught.
+    victims = set(victims) | set(_descendants(os.getpid()))
     for p in multiprocessing.active_children():
         try:
             os.kill(p.pid, sigkill)
@@ -1069,6 +1072,7 @@ def main():
     active = []        # keys currently admitted into the active window
     states = {}        # key -> loaded split state dict
     in_flight_specs = {}  # key -> set of json-encoded specs currently running
+    mark_done_retry = {}  # key -> (first_fail_mono, next_retry_mono, attempts)
     in_flight = {}     # Future -> (key, kind, spec_json)
     # Keys this node already holds the S3 claim for before they are activated:
     # B0 twins claimed together with their A1.
@@ -1149,28 +1153,29 @@ def main():
         if s3q is not None:
             _wait_for_uploads(key)
             tname = f'{case}_{t}_d{delta}_L{L}'
-            done_err = None
-            waits = (*PULL_RETRY_SEC, 15, 30)
-            for wait in (*waits, None):
-                try:
-                    s3q.mark_done(tname, r)
-                    done_err = None
-                    break
-                except Exception as exc:
-                    done_err = exc
-                    _report('mark_done_error', **_task_fields(key), error=repr(exc)[:300])
-                if stop_requested:
+            try:
+                s3q.mark_done(tname, r)
+                mark_done_retry.pop(key, None)
+            except Exception as exc:
+                _report('mark_done_error', **_task_fields(key), error=repr(exc)[:300])
+                if stop_requested or _STOP['sig']:
                     return
                 if hasattr(s3q, 'holds') and not s3q.holds(tname):
                     # Lease expired or stolen while S3 was unreachable; do not quarantine.
+                    mark_done_retry.pop(key, None)
                     return
-                if wait is not None:
-                    _sleep_unless_stopped(wait)
-            if done_err is not None:
-                # Outage outlasted retries: push checkpoint and leave cell unquarantined
-                # so the next worker finishes it cleanly instead of exiting 79.
-                print(f'  [warn] s3 mark_done still failing for {tname}: {done_err!r}; '
-                      f'leaving cell pending (not quarantined)', flush=True)
+                now_m = time.monotonic()
+                first_at, _next_at, attempts = mark_done_retry.get(key, (now_m, 0.0, 0))
+                attempts += 1
+                max_retry = min(600.0, float(getattr(s3q, 'lease_ttl', 1200) or 1200) / 2.0)
+                if now_m - first_at >= max_retry:
+                    mark_done_retry.pop(key, None)
+                    _quarantine_task(key, f's3 mark_done failed for {now_m - first_at:.0f}s: {exc!r}')
+                    return
+                backoff = min(30.0, 2.0 ** min(attempts, 5))
+                mark_done_retry[key] = (first_at, now_m + backoff, attempts)
+                print(f'  [warn] s3 mark_done failed for {tname} (try {attempts}): {exc!r}; '
+                      f'retrying in {backoff:.0f}s', flush=True)
                 return
         total_candidates += len(r['survivors'])
         with open(results_path, 'a') as f:
@@ -1562,6 +1567,9 @@ def main():
         n = len(active)
         for offset in pick_order(active, rr_idx, args.interleave_t):
             k = active[(rr_idx + offset) % n]
+            retry_info = mark_done_retry.get(k)
+            if retry_info is not None and time.monotonic() < retry_info[1]:
+                continue
             st = states[k]
             case, t, delta, L = k
             # Check for A1/B0 qcache hit or already-complete state
@@ -1747,9 +1755,9 @@ def main():
                 if in_flight and time.time() - paused_at >= PAUSE_EVERY_SEC:
                     _pause_enum_q()
                     paused_at = time.time()
-            if not stop_requested:
+            if not stop_requested and not _STOP['sig']:
                 _refill_active(max_add=1 if lazy_claim else None)
-                while len(in_flight) < workers:
+                while len(in_flight) < workers and not stop_requested and not _STOP['sig']:
                     _reconcile()
                     picked = _pick_next_spec()
                     if picked is None:

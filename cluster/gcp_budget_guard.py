@@ -21,6 +21,8 @@ Two modes:
 import argparse
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
 import time
@@ -145,6 +147,44 @@ def _read_cost_state_usd(cost_state_path):
         return 0.0
 
 
+def _signal_main_workers():
+    """Send SIGTERM only to top-level worker processes, not forked pool children."""
+    if not os.path.isdir('/proc'):
+        subprocess.run(['pkill', '-TERM', '-f', WORKER_PATTERN], check=False)
+        return
+    pat = re.compile(WORKER_PATTERN)
+    matched = {}
+    for entry in os.listdir('/proc'):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        try:
+            with open(f'/proc/{pid}/cmdline', 'rb') as f:
+                cmd = f.read().replace(b'\x00', b' ').decode('utf-8', 'replace')
+            if not pat.search(cmd):
+                continue
+            ppid = 0
+            with open(f'/proc/{pid}/stat', 'r', encoding='utf-8', errors='replace') as f:
+                stat_txt = f.read()
+            rp = stat_txt.rfind(')')
+            if rp != -1:
+                parts = stat_txt[rp + 2:].split()
+                if len(parts) > 1:
+                    ppid = int(parts[1])
+            matched[pid] = ppid
+        except (OSError, ValueError):
+            continue
+    roots = [pid for pid, ppid in matched.items() if ppid not in matched]
+    if not roots:
+        subprocess.run(['pkill', '-TERM', '-f', WORKER_PATTERN], check=False)
+        return
+    for pid in roots:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
 def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                  idle_kill_min=10, cost_state_path='', hit_file='',
                  alert_state='', est_file='', stay_file=''):
@@ -179,7 +219,7 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                 except OSError as e:
                     print(f'cannot write {hit_file}: {e}', flush=True)
             _ntfy(ntfy_topic, pisot_ntfy.budget_cap(est_usd, cap_usd, budget_usd))
-            subprocess.run(['pkill', '-TERM', '-f', WORKER_PATTERN], check=False)
+            _signal_main_workers()
             # The worker drains on SIGTERM (default 30s) and then uploads what it has
             # (checkpoints, or a program job's output): wait for it instead of a fixed 5s.
             for _ in range(300):

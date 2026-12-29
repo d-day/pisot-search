@@ -2042,7 +2042,7 @@ def run_piece_queue(
                 _reap_commits()
             except Exception as exc:
                 log(f'ERROR: piece queue commit cleanup failed: {exc!r}', flush=True)
-                if error is None:
+                if not error:
                     error = f'commit cleanup error: {exc!r}'
         asm_ex.shutdown(wait=not stop_requested, cancel_futures=stop_requested)
         keeper.stop()
