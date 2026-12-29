@@ -10,7 +10,7 @@ Disk: checks free space on the data directory every few minutes. One notice
   when it drops below --disk-warn-pct (default 10%), re-armed once it is back
   above 1.5 times that.
 
-run.sh starts this only when PISOT_NTFY_TOPIC is set. See docs/NOTIFICATIONS.md.
+run.sh starts this only when a notice channel is set (PISOT_NTFY_TOPIC or PISOT_BARK_KEY). See docs/NOTIFICATIONS.md.
 """
 import argparse
 import json

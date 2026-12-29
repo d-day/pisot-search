@@ -379,10 +379,10 @@ node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0
 
 # A phone notice from the catalog (muse-resume/pipeline/pisot_ntfy.py) for a change an ops script, or
 # the orchestrator, makes to a node, so that no change is silent (docs/NOTIFICATIONS.md). It needs the
-# cluster file's PISOT_NTFY_TOPIC and is skipped on --dry-run. OPS_NOTIFY=0 turns it off. A failed send
+# cluster file's PISOT_NTFY_TOPIC and/or PISOT_BARK_KEY and is skipped on --dry-run. OPS_NOTIFY=0 turns it off. A failed send
 # never fails the action. OPS_NTFY_PY is the sender (the tests replace it).
 notify() {  # notify KIND key=value ...
-  [ "$DRY_RUN" != 1 ] && [ "${OPS_NOTIFY:-1}" != 0 ] && [ -n "${PISOT_NTFY_TOPIC:-}" ] || return 0
+  [ "$DRY_RUN" != 1 ] && [ "${OPS_NOTIFY:-1}" != 0 ] && [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ] || return 0
   python3 "${OPS_NTFY_PY:-$REPO_ROOT/muse-resume/pipeline/pisot_ntfy.py}" "$@" </dev/null >/dev/null 2>&1 || true
 }
 # Who asked: OPS_ACTION_BY (the orchestrator sets it), else the script that is running.

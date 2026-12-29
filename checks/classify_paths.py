@@ -61,7 +61,7 @@ MENTIONED_ONLY = frozenset((
     'docs/WORK_LIST_JOBS.md',         # docstring in cluster/node/test_jobs.py
     'docs/reviews/A7_phi3_forced_q1.md',   # docstring in analysis/test_phi3_weight.py
     'cluster/node/README.md',         # docstring in cluster/node/test_grace_commitment.py
-    'analysis/cube-pair/astra_a/kernel_a.md',   # docstring in analysis/test_cube_pair_probe_a.py
+    'analysis/cube-pair/astra_a/kernel_a.md',   # docstrings in analysis/test_cube_pair_probe_a.py, test_cube_pair_real_units_a.py
 ))
 
 NON_TEXT_DOCS = ('.svg', '.png', '.jpg', '.jpeg', '.gif', '.zip')
@@ -89,11 +89,12 @@ def is_docs_only(path):
 #     and checks/test_fleet.py (check_fleet.py compares the page's node tags with docs/fleet.json).
 #   docs/dashboard_sim.js, docs/dashboard_debug.js: their own analysis/test_dashboard_*.py.
 #   docs/exclusion_library.html, docs/intro.html: test_exclusion_library.py and test_dashboard_tour.py.
+#   docs/tollbooth.html: test_dashboard_tollbooth.py (it is also opened by the dashboard's 🚧 button).
 # Not eligible: docs/fleet.json, docs/certified_rows.json and docs/exclusion_library.json, which cluster
 # tests, frontier tests and the observatory read too.
 PAGES_FILES = frozenset((
     'docs/dashboard.html', 'docs/dashboard_sim.js', 'docs/dashboard_debug.js',
-    'docs/exclusion_library.html', 'docs/intro.html', 'analysis/dashboard_page.js',
+    'docs/exclusion_library.html', 'docs/intro.html', 'docs/tollbooth.html', 'analysis/dashboard_page.js',
 ))
 PAGES_TESTS = ('analysis/test_dashboard_', 'analysis/test_exclusion_library.py', 'analysis/test_watch_speed.py')
 

@@ -122,6 +122,10 @@ class SameSearchTest(unittest.TestCase):
                 t0 = time.time()
                 p = subprocess.run([sys.executable, 'worker.py', '--t-min', '10', '--t-max', '10',
                                     '--caps-mode', 'certified', '--workers', '12',
+                                    # The per-piece timer (default 120 s) also cuts a piece short and
+                                    # resumes it. On a slow, loaded machine that made the 'off' case
+                                    # resume pieces too; here only sharing may do it.
+                                    '--sub-timeout', '3600',
                                     '--ckpt-dir', os.path.join(d, 'ck'),
                                     '--results-file', os.path.join(d, 'r.jsonl')],
                                    env=env, cwd=pipe, capture_output=True, text=True, timeout=1200)

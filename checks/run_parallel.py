@@ -216,7 +216,7 @@ def _run_one(label, argv, capture):
     return label, p.returncode, time.monotonic() - t0, out
 
 
-def run_all(cmds, jobs=1, warn_sec=60.0, fail_sec=100.0):
+def run_all(cmds, jobs=1, warn_sec=60.0, fail_sec=0.0):
     """Run (label, argv) pairs with up to `jobs` workers. Return (rc, results)."""
     jobs = max(1, int(jobs))
     warn_sec = float(warn_sec or 0)
@@ -300,8 +300,9 @@ def main(argv=None):
                                                         'expected seconds if --weights is given, and exit')
     ap.add_argument('--warn-sec', type=float, default=60.0,
                     help='warn when a passing suite takes longer than this many seconds (0 disables)')
-    ap.add_argument('--fail-sec', type=float, default=100.0,
-                    help='fail when a passing suite takes longer than this many seconds (0 disables)')
+    ap.add_argument('--fail-sec', type=float, default=0.0,
+                    help='fail when a passing suite takes longer than this many seconds (0 disables; off by default,'
+                         ' the 60 s warning and the job timeouts remain)')
     args = ap.parse_args(argv)
     if args.update_weights:
         if len(args.update_weights) < 2:

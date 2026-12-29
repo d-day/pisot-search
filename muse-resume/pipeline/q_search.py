@@ -199,11 +199,33 @@ def _mod_phi3(coeffs_asc):
             a -= c; b -= c
     return a, b
 
+def _int_nth_root_floor(n, k):
+    """Exact floor(n ** (1 / k)) for integers n >= 0 and k >= 1."""
+    if n < 2 or k == 1:
+        return n
+    # Exact bit-length upper bound for initial Newton guess
+    hi = 1 << ((n.bit_length() + k - 1) // k)
+    while True:
+        nxt = ((k - 1) * hi + n // (hi ** (k - 1))) // k
+        if nxt >= hi:
+            break
+        hi = nxt
+    while (hi + 1) ** k <= n:
+        hi += 1
+    while hi ** k > n:
+        hi -= 1
+    return hi
+
+
+_AMGM_SCALE = 10 ** 30
+
+
 def phi3_integrality_lb(case, A, D, _verified_div=False):
-    """If Phi_3 | A, r_omega=P(omega)/delta, delta=omega*D'(omega) in Z[omega].
+    """If Phi_3 | A, r_omega = -s*P(omega)/delta (s=+1 in case A, -1 in case B),
+    delta = omega*D'(omega) in Z[omega].
     r real >0 and P(omega) in Z[omega] => r*delta in Z[omega] =>
     r in (1/gcd(delta coeffs)) Z, so pair contribution 2r >= 2/gcd.
-    Returns that bound or None."""
+    Returns that exact rational bound (Fraction) or None."""
     if not _verified_div:
         ac = [int(c) for c in A.all_coeffs()[::-1]]
         if _mod_phi3(ac) != (0, 0):
@@ -212,7 +234,7 @@ def phi3_integrality_lb(case, A, D, _verified_div=False):
     dprime_coeffs_asc = [int(c) for c in D.diff().all_coeffs()[::-1]]
     a, b = _mod_phi3([0] + dprime_coeffs_asc)
     g = gcd(abs(a), abs(b))
-    return mp.mpf(2) / g if g else None
+    return Fraction(2, g) if g else None
 
 def amgm_filter(case, A, d, L, trace_k=2):
     a1 = int(A.nth(1))
@@ -233,7 +255,10 @@ def amgm_filter(case, A, d, L, trace_k=2):
         return float(F0), None, False
     D = Poly.from_list(dc[::-1], z, domain=ZZ)
     Dprime = D.diff()
-    lb = mp.mpf(0)
+    dp_deg = Dprime.degree()
+    shift = d - dp_deg
+    M = _AMGM_SCALE
+    lb = Fraction(0)
     phi3_term = None
     phi3_checked = False
     for g, mult in A.factor_list()[1]:
@@ -241,12 +266,20 @@ def amgm_filter(case, A, d, L, trace_k=2):
         res = abs(int(g.resultant(Dprime)))
         if res == 0:
             return float(F0), float('inf'), False
-        prod = mp.mpf(res) / mp.mpf(Lg) ** Dprime.degree()
-        term = e * (1 / (mp.mpf(Lg) ** d * prod)) ** (mp.mpf(1) / e)
+        # Exact rational lower bound on e * (Lg**(dp_deg - d) / res)**(1/e):
+        # u = floor((M**e * num / den)**(1/e)) => e * u / M <= exact term.
+        if shift >= 0:
+            num = M ** e
+            den = (Lg ** shift) * res
+        else:
+            num = (M ** e) * (Lg ** (-shift))
+            den = res
+        u = _int_nth_root_floor(num // den, e)
+        term = Fraction(e * u, M)
         if g.all_coeffs() == [1, 1] and case == 'B' and d % 2 == 1 and res % 2 == 0:
             # Astra Round-2 Odd Case B (B1) endpoint parity rule:
             # P(-1) == P(1) == -Q(4) == Q(0) (mod 2) and P(-1) != 0 => |P(-1)| >= 2 when 2 | Q(0)
-            term = mp.mpf(2) / mp.mpf(res)
+            term = Fraction(2, res)
         if g.all_coeffs() == [1, 1, 1]:
             if not phi3_checked:
                 phi3_term = phi3_integrality_lb(case, A, D, _verified_div=True)
@@ -255,8 +288,8 @@ def amgm_filter(case, A, d, L, trace_k=2):
                 term = max(term, phi3_term)
         lb += term
     if case == 'A':
-        lb += 1 / abs(int(A.eval(1)))
-    return float(F0), float(lb), bool(lb <= mp.mpf(F0.numerator) / F0.denominator)
+        lb += Fraction(1, abs(int(A.eval(1))))
+    return float(F0), float(lb), bool(lb <= F0)
 
 # ---------- fast pre-filter ----------
 def _bareiss_det(M):

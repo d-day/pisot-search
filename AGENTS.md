@@ -39,7 +39,6 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - CHECKS: `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
 - CERTIFICATES: [certificates/README.md](certificates/README.md). Certified rows shown on the dashboard are in [docs/certified_rows.json](docs/certified_rows.json).
 - FABLE-QUEUE: [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.
-- DATED-CHECKS: [docs/DATED_CHECKS.md](docs/DATED_CHECKS.md) lists checks that wait for data, each with a time. At the start of a session, look for any that are due, and tell Drew.
 - CLUSTER-DOCS: [docs/ORACLE.md](docs/ORACLE.md), [docs/ORCHESTRATOR.md](docs/ORCHESTRATOR.md), [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md), [docs/SURVIVOR_BUDGETS.md](docs/SURVIVOR_BUDGETS.md), [docs/RUNTIME_RECONCILIATION.md](docs/RUNTIME_RECONCILIATION.md), and READMEs in `cluster/node/`, `cluster/ops/` and `cluster/relay/`.
 
 ## How to work
@@ -59,6 +58,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - NODE-PLACEMENT: The node system chooses where work runs; never ask Drew which node. Preview the pick with `job.py start ... --pick-only` (writes and starts nothing). Run with `--wake auto`: a node that is already up first, else the cheapest that fits. The only question left is the cost of powering a machine on, as one go/defer with the pick and its price ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "The system picks the node"). Name a node yourself only when the files are on one machine (find it with `job.py where <job>`, then `--same-node-as` or `--node`) or Drew names one.
 - PROPOSE-FIRST: Before running, give Drew one proposal: where the system will place it (from `--pick-only`), time estimates, cost, what the result shows and a recommendation. His go approves that one test; a larger or longer one needs a new proposal. The proposal is never a list of nodes to choose from.
 - LONG-RUNS: Runs over ~10 minutes report partial results as they go and state an abandon rule. Rows from an abandoned run count for nothing toward the proof.
+- POLL-FAST: A node that is on takes a job in about `13 s`. After `job.py start`, run `job.py wait <id> --poll 5` at once (nodes read the list every `5 s`); never sleep minutes between looks. No sign after 2 minutes: run `job.py show <id>`. After a failed run, fix it and start again within the `5 min` grace period. Figures and chart: [docs/JOBS.md](docs/JOBS.md) ("How fast a job starts").
 - NO-PROPOSAL: `make test`, `make check` and scripts that do not run over the grid need no proposal.
 - BENCH-RECORDS: Record benchmarks in `analysis/bench_history.py`.
 - READ-TEST-DOCS: Read [docs/TEST_RUNS.md](docs/TEST_RUNS.md) ("Rules for agents") before every new test, including continuations.

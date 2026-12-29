@@ -559,6 +559,15 @@ class DynamoPieceQueue:
                         flush=True)
         return capped
 
+    def waited_total(self):
+        """Seconds this node has waited for the unit budget since it started (0.0 without a budget)."""
+        if self.budget is None:
+            return 0.0
+        try:
+            return float(self.budget.snapshot_delta().get('waited_s', 0.0))
+        except Exception:
+            return 0.0
+
     def sample_ddb_telemetry(self):
         """Compute delta demand metrics since the previous heartbeat/sample."""
         now = self.mono()

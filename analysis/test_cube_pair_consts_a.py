@@ -1,0 +1,284 @@
+"""The C kernel constants of the A1B0/A0 cube-pair test against exact enclosures:
+python3 -m unittest analysis.test_cube_pair_consts_a
+
+The cube-pair probe for A1B0 and A0 (ENUM_Q_CUBE_PAIR_PROBE_A=1, cpa_prepare and cpa_step in
+muse-resume/pipeline/enum_q.c) reads bank member 0, which must have M = 2t, and from it only:
+
+- kappa_0 and K_M(0) (ck_kap0_[0], ck_v0_[0]), inside the constant cpa_acc[0][b][i];
+- the weights w_k = -kappa_k (ck_kap_T_[k][0]) for k = 1..t-1;
+- the offsets cpa_off[b][i][k] (halves, so exact) and the constant cpa_acc[0][b][i] itself,
+  which adds the logarithms of kernel_a.md section 2 to the kernel part.
+
+A test-only build (-DCK_DUMP_A=1) prints all of these as hex floats at the first E_1 slice where
+the probe applies and exits. For t = 13..17, in both trees, this test compares them with exact
+rational enclosures built from analysis/cube-pair/astra_a/check_a.py (imported, not changed):
+
+- each weight within 1e-11 of the exact value, and inside check_a.weights(2t, k) widened by
+  1e-11. check_a's enclosure is up to 3.4e-10 wide at the largest k (its series tail has no
+  lower bound), so it cannot certify 1e-11 alone; tight_series adds the tail lower bound
+  sum_{i>r} j^2/(i (M^2 i^2 - j^2)) >= j^2/(2 M^2 (r+1)^2), which brings the width under 1e-12;
+- the whole padded constant cpa_acc[0][b][i] within 1e-7 of check_a.scores' depth-0 bound
+  (rebuilt from its first yield: the k = 1 weight 1 - 2/M is exact), plus J log(1 + 1e-6) and
+  the rounding of the mass to a double;
+- the kernel part kappa_0 T^2 - K_M(0) (N + S) within 1e-7 of (T^2/M - N - S)(1 + H_1)
+  + (N + S) log M (kernel_a.md section 8), and every offset exactly.
+
+The largest differences per t are printed (python3 -m unittest -v shows them). Mutation
+controls, kept here so that they keep running: a 1e-9 change to one weight or to kappa_0
+(-DCK_DUMP_A_BUMP=k), the wrong t, the wrong M and two swapped weights must each fail.
+Bracketing controls show the resolution: on the parsed dump, moving any one weight by 2e-11
+(either sign) must fail and by 5e-12 must pass; moving any one cpa_acc[0] by 2e-7 must fail
+and by 5e-8 must pass.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from functools import cache
+from fractions import Fraction as Q
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PIPE = os.path.join(ROOT, 'muse-resume', 'pipeline')
+sys.path.insert(0, os.path.join(ROOT, 'analysis', 'cube-pair', 'astra_a'))
+
+import check_a  # noqa: E402
+
+CC = shutil.which('gcc') or shutil.which('cc')
+TOL_W, TOL_C = Q(1, 10**11), Q(1, 10**7)
+R, UNIT = 4096, 10**22                       # the terms and scale inside check_a.series
+BITS = {0: ('A1', 0), 1: ('A1', 1), 2: ('B0', 0), 3: ('B0', 1), 4: ('A0', 0), 5: ('A0', 1)}
+EPS_DELTA = {'A1': (1, 1), 'B0': (0, 0), 'A0': (1, 0)}
+TREE_BITS = {'A1B0': {0, 1, 2, 3}, 'A0': {4, 5}}
+MODE_NUM = {'A1B0': 5, 'A0': 1}              # enum_q's MODE_A1B0 and MODE_A0
+# (t, mode, L): every t of the probe's scope, both trees; the first E_1 slice that passes the
+# level-1 prune is dumped
+RUNS = [(t, mode, L) for t in range(13, 18) for mode, L in (('A1B0', 5), ('A0', 6))]
+PAD = check_a.ln(Q(1000001, 1000000))
+
+
+def tight_series(M, j):
+    """check_a.series(M, j) with a lower bound for its tail: after r terms each term is at least
+    j^2/(M^2 i^3), and sum_{i>r} i^-3 >= 1/(2 (r+1)^2). The upper end keeps check_a's rounding
+    allowance and uses i^2 - j^2/M^2 >= i^2 (1 - j^2/(M^2 r^2)) with the integral bound."""
+    lo, hi = check_a.series(M, j)
+    assert hi - lo == Q(R, UNIT) + Q(j * j, 2 * R * R * (M * M - j * j)), 'check_a.series changed'
+    return lo + Q(j * j, 2 * M * M * (R + 1) ** 2), lo + Q(R, UNIT) + Q(j * j, 2 * (M * M * R * R - j * j))
+
+
+@cache
+def tight_weights(M, k):
+    """check_a.weights(M, k) with tight_series in place of check_a.series."""
+    base = Q(1, k) - Q(2, M)
+    if k == 1:
+        return base, base
+    w = tuple(base + Q(2 * (M - k), M * M) * (x - y)
+              for x, y in zip(tight_series(M, k), reversed(tight_series(M, 1))))
+    wl, wh = check_a.weights(M, k)
+    assert wl <= w[0] <= w[1] <= wh
+    return w
+
+
+def parse(stdout):
+    head = [ln for ln in stdout.splitlines() if ln.startswith('CKDUMP ')]
+    assert len(head) == 1 and stdout.rstrip().endswith('END'), stdout[-500:]
+    d = {k: (float.fromhex(v) if k == 'F0' else int(v)) for k, v in re.findall(r'(\w+)=(\S+)', head[0])}
+    d['kap'], d['acc'], d['off'] = {}, {}, {}
+    for ln in stdout.splitlines():
+        f = ln.split()
+        if f[0] == 'KAP0':
+            d['kap0'] = float.fromhex(f[1])
+        elif f[0] == 'V0':
+            d['v0'] = float.fromhex(f[1])
+        elif f[0] == 'KAP':
+            d['kap'][int(f[1])] = float.fromhex(f[2])
+        elif f[0] == 'ACC':
+            d['acc'][int(f[1]), int(f[2])] = float.fromhex(f[3])
+        elif f[0] == 'OFF':
+            d['off'][int(f[1]), int(f[2]), int(f[3])] = float.fromhex(f[4])
+    return d
+
+
+@cache
+def depth0(t, A1, L, case, f, lam, mu):
+    """check_a.scores' first yield, cached for the bracketing controls."""
+    return next(check_a.scores(t, [L, A1], case, f, lam, mu))
+
+
+def dist(c, iv):
+    """The largest distance from c to a point of the interval iv: a bound on |c - exact|."""
+    return max(abs(c - iv[0]), abs(c - iv[1]))
+
+
+def compare(d, t=None, M=None, swap=None):
+    """Return (stats, failures). t and M default to the dump's own t and 2t; a control passes
+    others. swap=(j, k) exchanges two weights first."""
+    t = t or d['t']
+    M = M or 2 * t
+    fails, st = [], {}
+    if d['M0'] != M:
+        fails.append(('M0', d['M0'], M))
+    kap = dict(d['kap'])
+    if swap:
+        kap[swap[0]], kap[swap[1]] = kap[swap[1]], kap[swap[0]]
+    # weights w_k = -kappa_k, k = 1..t-1 (cpa_step runs at depths n < t)
+    st['w'] = st['w_box'] = st['w_wide'] = Q(0)
+    for k in range(1, t):
+        c = -Q(kap[k])
+        box, tight = check_a.weights(M, k), tight_weights(M, k)
+        outside = max(Q(0), box[0] - c, c - box[1])
+        err = dist(c, tight)
+        st['w'] = max(st['w'], err)
+        st['w_box'] = max(st['w_box'], box[1] - box[0])
+        st['w_wide'] = max(st['w_wide'], tight[1] - tight[0])
+        if outside > TOL_W or err > TOL_W:
+            fails.append(('weight', k, float(err)))
+    # kappa_0 = (1 + H_1)/M and K_M(0) = 1 + H_1 - log M (kernel_a.md section 8 and enum_q's
+    # kap0 = (v0 + log M)/M)
+    h1, lnM = tight_series(M, 1), check_a.ln(M)
+    kap0 = ((1 + h1[0]) / M, (1 + h1[1]) / M)
+    v0 = (1 + h1[0] - lnM[1], 1 + h1[1] - lnM[0])
+    st['kap0'], st['v0'] = dist(Q(d['kap0']), kap0), dist(Q(d['v0']), v0)
+    # the per-pick constants and offsets
+    st['kernel'] = st['const'] = Q(0)
+    bits = {b for b, _ in d['acc']}
+    want = {MODE_NUM[m]: TREE_BITS[m] for m in TREE_BITS}.get(d['mode'], set())
+    if bits != want:
+        fails.append(('bits', sorted(bits), sorted(want)))
+    L, E1, F0 = d['L'], d['E1'], Q(d['F0'])
+    A = [L, 2 * t * L - E1]                       # G's first two coefficients (replay_a: A from E)
+    for b in sorted(bits):
+        case, f = BITS[b]
+        eps, delta = EPS_DELTA[case]
+        W = check_a.mass(case, L, A[1])
+        if abs(F0 - W) > Q(1, 10**12) * max(1, abs(W)):
+            fails.append(('mass', b, float(F0), str(W)))
+        for i, (lam, mu) in enumerate(check_a.PICKS[case, f]):
+            N = M + eps - 2 * f
+            a, bb = delta + lam, 2 * f + mu
+            T, S = N + Q(a + bb, 2), Q(a * a, 4) + Q(bb * bb, 8)
+            Bc = T * T / M - N - S
+            ex = (Bc * (1 + h1[0 if Bc >= 0 else 1]) + (N + S) * lnM[0],
+                  Bc * (1 + h1[1 if Bc >= 0 else 0]) + (N + S) * lnM[1])
+            err = dist(Q(d['kap0']) * T * T - Q(d['v0']) * (N + S), ex)
+            st['kernel'] = max(st['kernel'], err)
+            if err > TOL_C:
+                fails.append(('kernel', b, i, float(err)))
+            if M == 2 * t:                        # check_a.scores is written for M = 2t only
+                lo1, hi1, J = depth0(t, A[1], L, case, f, lam, mu)
+                w1 = Q(1) - Q(2, M)
+                y1 = 2 - delta - f + Q(a, 2) + Q(bb, 4) + L * (1 + W) / 2
+                rnd = check_a.ln((1 + Q(1, 10**6)) * F0 / W)
+                ex = (lo1 + w1 * y1 * y1 + J * rnd[0], hi1 + w1 * y1 * y1 + J * rnd[1])
+                err = dist(Q(d['acc'][b, i]), ex)
+                st['const'] = max(st['const'], err)
+                if err > TOL_C:
+                    fails.append(('constant', b, i, float(err)))
+            for k in range(1, t):
+                o = (-eps if k & 1 else eps) + Q(a, 2) + (Q(mu, 2) - f) * check_a.cos3(k)
+                c = d['off'].get((b, i, k))
+                if c is None or Q(c) != o:
+                    fails.append(('offset', b, i, k))
+    return st, fails
+
+
+@unittest.skipUnless(CC, 'needs a C compiler')
+class ConstsA(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.exe, builds = {}, []
+        for name, flags in (('dump', []), ('bump_w', ['-DCK_DUMP_A_BUMP=3']), ('bump_k0', ['-DCK_DUMP_A_BUMP=0'])):
+            cls.exe[name] = os.path.join(cls.tmp.name, 'enum_q_' + name)
+            builds.append(subprocess.Popen([CC, '-O2', '-DCK_DUMP_A=1', *flags, '-o', cls.exe[name],
+                                            os.path.join(PIPE, 'enum_q.c'), '-lm']))
+        assert all(b.wait() == 0 for b in builds), 'enum_q did not build'
+        cls.cache = {}
+
+    def dump(self, t, mode, L, build='dump'):
+        key = (t, mode, L, build)
+        if key not in self.cache:
+            env = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
+            env.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_CUBE_PAIR_PROBE_A='1')
+            ceil = 4 * t + 2 * (mode == 'A1B0') - 6 - L          # q_search.ceiling, times 2
+            p = subprocess.run([self.exe[build], str(t), str(L), str(ceil), '2'], env=env,
+                               capture_output=True, text=True, timeout=300)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn('CKDUMP ', p.stdout, 'no E_1 slice reached the probe: ' + p.stderr[-300:])
+            self.cache[key] = parse(p.stdout)
+        return self.cache[key]
+
+    def test_constants_match_exact_enclosures(self):
+        print('\n t  tree  M  weight     check_a box  tight box  kappa_0    K_M(0)     kernel     constant')
+        for t, mode, L in RUNS:
+            with self.subTest(t=t, mode=mode):
+                d = self.dump(t, mode, L)
+                self.assertEqual((d['t'], d['L'], d['trace_k'], d['M0']), (t, L, 2, 2 * t))
+                st, fails = compare(d)
+                print(f" {t} {mode:5} {d['M0']} " + ' '.join(f'{float(st[k]):.2e}' for k in
+                      ('w', 'w_box', 'w_wide', 'kap0', 'v0', 'kernel', 'const')))
+                self.assertEqual(fails, [])
+                self.assertLess(st['w_wide'], TOL_W / 10)      # the enclosure can decide 1e-11
+                self.assertEqual(st['w'] > 0 and st['const'] > 0, True)
+
+    def test_control_bumped_weight_fails(self):
+        for t in (13, 17):
+            st, fails = compare(self.dump(t, 'A1B0', 5, 'bump_w'))
+            self.assertEqual({f[:2] for f in fails}, {('weight', 3)}, fails)
+
+    def test_control_bumped_kappa0_fails(self):
+        for t, mode, L in ((13, 'A1B0', 5), (17, 'A0', 6)):
+            st, fails = compare(self.dump(t, mode, L, 'bump_k0'))
+            self.assertTrue(fails and {f[0] for f in fails} <= {'kernel', 'constant'}, fails)
+            self.assertIn('constant', {f[0] for f in fails})
+
+    def test_control_wrong_t_fails(self):
+        d = self.dump(14, 'A1B0', 5)
+        for t in (13, 15):
+            st, fails = compare(d, t=t)
+            self.assertIn('weight', {f[0] for f in fails})
+            self.assertIn('constant', {f[0] for f in fails})
+
+    def test_control_wrong_M_fails(self):
+        for t, mode, L in ((13, 'A0', 6), (17, 'A1B0', 5)):
+            d = self.dump(t, mode, L)
+            for M in (2 * t + 1, 2 * t + 2):
+                st, fails = compare(d, M=M)
+                self.assertIn('weight', {f[0] for f in fails})
+                self.assertIn('kernel', {f[0] for f in fails})
+
+    def test_control_swapped_weights_fail(self):
+        for t, mode, L in ((13, 'A1B0', 5), (17, 'A0', 6)):
+            d = self.dump(t, mode, L)
+            for pair in ((1, 2), (t - 2, t - 1)):
+                st, fails = compare(d, swap=pair)
+                self.assertEqual({f[1] for f in fails if f[0] == 'weight'}, set(pair), fails)
+
+    def test_control_weight_resolution(self):
+        for t, mode, L in RUNS:
+            d = self.dump(t, mode, L)
+            for k in range(1, t):
+                for step, fail in ((2e-11, True), (-2e-11, True), (5e-12, False), (-5e-12, False)):
+                    with self.subTest(t=t, mode=mode, k=k, step=step):
+                        e = dict(d, kap=dict(d['kap']))
+                        e['kap'][k] += step
+                        fails = compare(e)[1]
+                        self.assertEqual([f[:2] for f in fails], [('weight', k)] if fail else [], fails)
+
+    def test_control_constant_resolution(self):
+        for t, mode, L in RUNS:
+            d = self.dump(t, mode, L)
+            for key in d['acc']:
+                for step, fail in ((2e-7, True), (-2e-7, True), (5e-8, False), (-5e-8, False)):
+                    with self.subTest(t=t, mode=mode, bit=key, step=step):
+                        e = dict(d, acc=dict(d['acc']))
+                        e['acc'][key] += step
+                        fails = compare(e)[1]
+                        self.assertEqual([f[:3] for f in fails], [('constant', *key)] if fail else [], fails)
+
+
+if __name__ == '__main__':
+    unittest.main()
