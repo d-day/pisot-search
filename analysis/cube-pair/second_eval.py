@@ -64,8 +64,8 @@ PICKS = (((6, 0), (10, 28), (20, 0), (16, 16)),
          ((4, 4), (12, 20), (16, 10), (6, 24)))
 COS3 = (Fraction(1), Fraction(1, 2), Fraction(-1, 2), Fraction(-1), Fraction(-1, 2), Fraction(1, 2))
 
-SUPPORTED_T = range(13, 18)       # the probe's scope
-SUPPORTED_L = range(2, 9)         # what the worker schedules for A1B0 and B0 with caps
+SUPPORTED_T = range(13, 18)       # the probe's scope; the error budget is reviewed for t = 13, 14 only
+SUPPORTED_L = range(2, 9)         # worker range at t = 13, 14 under the certified/claimed caps
 N_V = 24                          # 6 bits x 4 picks; bits 4, 5 (A0) are '-' in A1B0 lines
 
 THRESH = -MPF(1) / 100000
@@ -195,6 +195,8 @@ def _hex(s, what):
         x = float.fromhex(s)
     except ValueError:
         raise LineError(f'{what} is not a hex float: {s!r}') from None
+    except OverflowError:
+        raise LineError(f'{what} is too large for a double: {s!r}') from None
     if not math.isfinite(x):
         raise LineError(f'{what} is not finite: {s!r}')
     return x
@@ -278,7 +280,8 @@ def evaluate(lines, max_lines=None):
                 example(kind='a_mismatch', E=E, A=list(A))
                 continue
             _, _, scores, exp_out, amb = node(t, A)
-        except LineError as exc:
+            Wf = float(Fraction(2 * A[1] - 4 * L - L * L, L * L))
+        except (LineError, OverflowError) as exc:
             st['bad'] += 1
             example(kind='bad_line', line=raw[:160].rstrip(), err=str(exc))
             continue
@@ -286,7 +289,7 @@ def evaluate(lines, max_lines=None):
         st['depths'][n] = st['depths'].get(n, 0) + 1
         m_in, m_out, V = r['m_in'], r['m_out'], r['V']
         W = Fraction(2 * A[1] - 4 * L - L * L, L * L)
-        if abs(r['F0'] - float(W)) > F0_REL * max(1.0, abs(float(W))):
+        if abs(r['F0'] - Wf) > F0_REL * abs(Wf):
             st['f0_mismatch'] += 1
             example(kind='f0_mismatch', E=E, F0=r['F0'], W=str(W))
         exp_in = node(t, A[:-1])[3]

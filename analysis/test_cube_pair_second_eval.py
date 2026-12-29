@@ -226,6 +226,21 @@ class TraceMutations(unittest.TestCase):
         f[7] = (float.fromhex(f[7]) * (1 + 1e-9)).hex()
         self.fails(with_line(k, f), 'f0_mismatch')
 
+    def test_f0_relative_tolerance(self):
+        # relative error 1.82e-12 exceeds the documented 1e-12 even when the mass is below 1
+        k, f = find(lambda f: True)
+        f[7] = (float.fromhex(f[7]) * (1 + 1.82e-12)).hex()
+        self.fails(with_line(k, f), 'f0_mismatch')
+
+    def test_overflowing_hex_float_is_a_bad_line(self):
+        k, f = find(lambda f: int(f[5]) & 1)
+        f[13 + 2 * int(f[4])] = '0x1p+1024'
+        st = se.evaluate(with_line(k, f))
+        self.assertGreaterEqual(st['bad'], 1)
+        k, f = find(lambda f: True)
+        f[7] = '0x1p+1024'
+        self.assertGreaterEqual(se.evaluate(with_line(k, f))['bad'], 1)
+
 
 class EvaluatorMutations(unittest.TestCase):
     """Each broken evaluator must fail on the clean fixture: the comparison has teeth."""
