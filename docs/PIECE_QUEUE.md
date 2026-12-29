@@ -156,7 +156,7 @@ Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
 - `cpa_shadow`, `cpa_shadow_<n>`: nodes searched below such a prefix (the prefix's own node included), so the nodes that cut would save.
 - `cpa_dead_a1`, `cpa_dead_b0`, and `_<n>`: `A1B0` prefixes where both bits of one polynomial are first clear while the other polynomial keeps a bit.
 - `cpc_mode`: set by `ENUM_Q_CUBE_PAIR_A=1`, the real cut in the `A1B0` tree (the largest over the pieces).
-- `cpc_cuts`, `cpc_cuts_<n>`: prefixes that cut pruned, in all and at depth `n`; nodes below them are not counted.
+- `cpc_cuts`, `cpc_cuts_<n>`: prefixes that cut pruned, in all and at depth `n`, per attempt; nodes below them are not counted. Pieces that enter the same killed prefix again each count it.
 - `ep_fast_accept`, `ep_fast_fallback`: endpoint projections set up by the short method, and those that needed the full one.
 - `tail_nodes`, `tail_prunes`, `ep_prunes`, `lat_prunes`, `lat_quad`: work and hits of the tail, endpoint and lattice cuts.
 - `leaf_cert_calls`, `leaf_cert_none`, `leaf_cert_overturned`: certified bounds asked for at the last level, those that gave no bound, and rejections the certified bound took back.

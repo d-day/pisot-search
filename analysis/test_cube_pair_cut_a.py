@@ -16,7 +16,8 @@ L = 4..7. Checked here on small t = 13 windows (most from analysis/test_cube_pai
 - (d) a run stopped by SIGUSR2 and resumed, hop after hop, gives the uninterrupted answers,
   per-depth nodes and cut counters;
 - (e) the answers over a partition of a window by E_2 ranges (q_search._split_spec) are the
-  whole window's answers, and nodes below depth 1 and cut counters below depth 1 add up;
+  whole window's answers, and nodes and cut counters below depth 1 add up; deeper splits and
+  pieces from _continue_specs (resumed and plain) too, with cpc_cuts_<n> counted per attempt;
 - (f) with the switch unset the output equals that of the commit before the cut (BASE), when
   git can read it or CPC_BASE_SRC names its enum_q.c (CI checks out one commit: skipped there);
 - (g) broken copies of the cut fail the checks above.
@@ -59,7 +60,7 @@ SMODE_ENV = {'ENUM_Q_F': '3', 'ENUM_Q_S': '3'}
 # whole windows split by E_2 for (e): (mode, t, L, ceiling, [[lo, hi], ...] over E_1..E_k)
 SPLIT = (('A1B0', 13, 5, Fraction(43, 2), [[102, 102], [900, 916], [4640, 4640], [15073, 15073], [32590, 32590]]),
          ('A1B0', 13, 4, Fraction(46, 2), [[66, 66], [460, 490], [1943, 1943]]))
-ALIVES = ('', '0', '1')
+ALIVES = (None, '', '0', '1')     # None: ENUM_Q_A1B0_ALIVE not in the environment at all
 CUT_NAME = re.compile(r' cpc_[a-z0-9_]+=\d+')
 NOTHING = re.compile(r'(?!)')
 
@@ -148,6 +149,7 @@ class CutA(unittest.TestCase):
             exe, extra = self.binary(build)
             full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', **extra)
             full.update(env)
+            full = {k: v for k, v in full.items() if v is not None}       # None: leave the variable unset
             p = subprocess.run([exe, *args.split()], env=full, capture_output=True, text=True, timeout=600)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.cache[key] = (p.stdout, p.stderr)
@@ -285,7 +287,7 @@ class CutA(unittest.TestCase):
                 else:
                     pieces.append(s)
             assert len(pieces) >= 4 and all(p[0] == spec[0] for p in pieces), pieces
-            for alive in ('', '1'):
+            for alive in (None, '1'):
                 env = {CUT: '1', ALIVE: alive}
                 w_out, w_err = self.run_q(win(spec), build, **env)
                 wc = counters(w_err)
@@ -298,6 +300,90 @@ class CutA(unittest.TestCase):
                 if lines != w_out.splitlines() or nodes[1:] != per_depth_nodes(w_err)[1:] or \
                         cuts[1:] != depth_counts(wc, 'cpc_cuts', t)[1:] or not sum(cuts[1:]):
                     bad.append(('split', mode, L, alive))
+        return bad
+
+    def run_spec(self, mode, t, L, ceil, spec, build, env, stop_after=None):
+        """One q_search spec (list of ranges, or {'ranges', 'resume'}) the way _run_enum_q runs it;
+        SIGUSR2 after stop_after seconds. Returns (stdout, stderr, cursor list or None)."""
+        args = [str(t), str(L), str(ceil.numerator), str(ceil.denominator)]
+        for lo, hi in q_search._spec_ranges(spec):
+            args += [str(lo), str(hi or 0)]
+        exe, extra = self.binary(build)
+        full = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
+        full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_MAX_SEC='600', **extra, **env)
+        resume = q_search._spec_resume(spec)
+        if resume:
+            full['ENUM_Q_RESUME'] = ','.join(map(str, resume))
+        p = subprocess.Popen([exe, *args], env=full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if stop_after is not None:
+            time.sleep(stop_after)
+            if p.poll() is None:
+                p.send_signal(signal.SIGUSR2)
+        out, err = p.communicate(timeout=600)
+        self.assertEqual(p.returncode, 0, err)
+        m = re.search(r'^RESUME_CURSOR((?:\s+-?\d+)+)$', err, re.M)
+        return out, err, ([int(x) for x in m.group(1).split()] if m else None)
+
+    def problems_split_deep(self, build='plain'):
+        """(e), deeper: cpc_cuts_<n> are per-attempt counts.
+
+        1. WA4 has one kill, at depth 3. Pieces split at E_4 (q_search._split_spec) each enter that
+           killed ancestor again, so each one reports cpc_cuts_3=1: counts at or above the split
+           level repeat, counts below it add up.
+        2. WA6 run as q_search runs a stopped piece: stopped by SIGUSR2, continued with
+           _continue_specs (one resume spec plus plain sibling specs), a sibling split again with
+           _split_spec, stopped and continued again. The ancestors these pieces enter again lie on a
+           cursor path, so they are alive: answers and cpc_cuts_<n> at every depth add up to the
+           whole window's, and nodes do below the deepest fixed level."""
+        bad = []
+        mode, t, L, ceil = 'A1B0', 13, 4, Fraction(46, 2)
+        spec = [[66, 66], [473, 473], [1943, 1943]]
+        pieces, todo = [], [spec]
+        while todo and len(pieces) + len(todo) < 4:
+            halves = q_search._split_spec(todo.pop(0), t, L, ceil, depth=6, bias_pct=50)
+            todo += halves
+        pieces = todo
+        assert len(pieces) == 4 and all(len(p) == 4 and p[:3] == spec for p in pieces), pieces
+        w_out, w_err, _ = self.run_spec(mode, t, L, ceil, spec, build, {CUT: '1'})
+        whole = depth_counts(counters(w_err), 'cpc_cuts', t)
+        if whole != [0, 0, 1] + [0] * (t - 3):
+            bad.append(('deep_fixture', whole))
+        got = [depth_counts(counters(self.run_spec(mode, t, L, ceil, p, build, {CUT: '1'})[1]), 'cpc_cuts', t)
+               for p in pieces]
+        if any(g != whole for g in got):                      # the depth-3 kill, once per piece
+            bad.append(('deep_repeat', got))
+        mode, t, L, ceil = 'A1B0', 13, 6, Fraction(42, 2)
+        spec = [[120, 120], [1046, 1046], [5233, 5233], [16662, 16662], [35412, 35412], [51298, 51298]]
+        depth = 10
+        for env in ({CUT: '1'}, {CUT: '1', PROBE: '1'}):
+            t0 = time.monotonic()
+            w_out, w_err, _ = self.run_spec(mode, t, L, ceil, spec, build, env)
+            stop = max(0.05, (time.monotonic() - t0) / 5)
+            queue, lines, nodes, cuts, stops, kinds = [spec], [], [0] * t, [0] * t, 0, set()
+            while queue:
+                s = queue.pop(0)
+                o, e, cur = self.run_spec(mode, t, L, ceil, s, build, env, stop if stops < 4 else None)
+                lines += o.splitlines()
+                nodes = [a + b for a, b in zip(nodes, per_depth_nodes(e))]
+                cuts = [a + b for a, b in zip(cuts, depth_counts(counters(e), 'cpc_cuts', t))]
+                kinds.add('resume' if q_search._spec_resume(s) else 'plain')
+                if cur:
+                    stops += 1
+                    cont = q_search._continue_specs(s, cur, t, L, ceil, depth=depth)
+                    plain = [c for c in cont[1:] if q_search._split_spec(c, t, L, ceil, depth=depth)]
+                    if plain and 'split' not in kinds:              # split one sibling as well
+                        cont.remove(plain[0])
+                        cont += q_search._split_spec(plain[0], t, L, ceil, depth=depth)
+                        kinds.add('split')
+                    queue += cont
+            if stops < 2 or not {'resume', 'plain', 'split'} <= kinds:
+                bad.append(('deep_too_few_stops', stops, sorted(kinds)))
+            if sorted(lines) != sorted(w_out.splitlines()) or len(set(lines)) != len(lines):
+                bad.append(('deep_answers', env))
+            if cuts != depth_counts(counters(w_err), 'cpc_cuts', t) or not sum(cuts):
+                bad.append(('deep_cuts', env, cuts))
+            if nodes[depth:] != per_depth_nodes(w_err)[depth:]:
+                bad.append(('deep_nodes', env))
         return bad
 
     # ---- the tests ----
@@ -356,6 +442,9 @@ class CutA(unittest.TestCase):
     def test_e_split(self):
         self.assertEqual(self.problems_split(), [])
 
+    def test_e_split_deeper_with_resumed_pieces(self):
+        self.assertEqual(self.problems_split_deep(), [])
+
     def test_f_default_output_equals_base(self):
         if not self.base_src:
             self.skipTest(f'git cannot read {BASE} (shallow checkout) and CPC_BASE_SRC is unset')
@@ -375,16 +464,21 @@ class CutA(unittest.TestCase):
                 self.assertEqual((m_out, strip(m_err, NOTHING)), (p_out, strip(p_err, NOTHING)))
 
     def test_g_broken_cuts_fail(self):
+        # Each mutant must fail with the problem it breaks, not with any problem: the resume mutant
+        # must give a resume difference (answers, counters or nodes), not only too few stops.
         small = {'wins': (WA4, WA5), 'alives': ('1',)}          # fewer runs: each mutant must still fail
-        checks = {'kill_all': (self.problems_answers, small), 'eager': (self.problems_nodes, small),
-                  'count_depth': (self.problems_nodes, small),
-                  'resume_skip': (self.problems_resume, {'envs': ({CUT: '1'},)}),
-                  'no_table': (self.problems_outside, {}), 'a0_too': (self.problems_outside, {}),
-                  'switch_loose': (self.problems_outside, {})}
+        checks = {'kill_all': (self.problems_answers, small, 'answers'),
+                  'eager': (self.problems_nodes, small, 'nodes'),
+                  'count_depth': (self.problems_nodes, small, 'cuts'),
+                  'resume_skip': (self.problems_resume, {'envs': ({CUT: '1'},)}, 'resume'),
+                  'no_table': (self.problems_outside, {}, 'changed'),
+                  'a0_too': (self.problems_outside, {}, 'changed'),
+                  'switch_loose': (self.problems_outside, {}, 'changed')}
         self.assertEqual(set(checks), {m[0] for m in MUTANTS})
-        for name, (check, kw) in checks.items():
+        for name, (check, kw, kind) in checks.items():
             with self.subTest(mutant=name):
-                self.assertNotEqual(check('mut_' + name, **kw), [], name)
+                bad = check('mut_' + name, **kw)
+                self.assertIn(kind, {b[0] for b in bad}, (name, bad))
 
     def test_counters_kept_and_switch_is_research(self):
         err = self.run_q(WA5, **{CUT: '1'})[1]
