@@ -311,7 +311,7 @@ def main(argv=None):
     p.add_argument('--dry-run', action='store_true')
     p = sub.add_parser('wait', help='wait for an evaluation job to finish, then print its report')
     p.add_argument('id')
-    p.add_argument('--poll', type=float, default=15, metavar='SEC', help='how often to look (default 15)')
+    p.add_argument('--poll', type=float, default=5, metavar='SEC', help='how often to look (default 5; nodes read the job list every 5 s)')
     p.add_argument('--ledger', help='address of the cost ledger, s3://<bucket>/cost')
     p = sub.add_parser('report', help='answers, search size and cost of a finished evaluation')
     p.add_argument('id')
