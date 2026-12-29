@@ -425,10 +425,10 @@ def check_same_code(store, nodes, now):
 
 
 def wanted_pin(a):
-    """The full commit id for --pin, or '' for none (docs/JOBS.md, "Pinned code")."""
-    if a.pin is None or a.pin == pin_code.NONE:
-        return ''
-    return pin_code.pin_for(a.pin, REPO_ROOT)
+    """The full commit id for --pin, '' for --pin none, or None when --pin was not given (docs/JOBS.md, "Pinned code")."""
+    if a.pin is None:
+        return None
+    return '' if a.pin == pin_code.NONE else pin_code.pin_for(a.pin, REPO_ROOT)
 
 
 def pinned_note(job):
@@ -438,7 +438,7 @@ def pinned_note(job):
 def start(store, a, now):
     want = wanted(a)
     pin = wanted_pin(a)
-    if pin:
+    if pin is not None:         # '' too: --pin none on a pinned job is a change, and a pin is fixed
         want['pin'] = pin
     if a.expedite:                  # a job that may heat the second table is also a one-off: start the fastest node
         a.prefer = wake.FASTEST
@@ -458,6 +458,10 @@ def start(store, a, now):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
                      'or what to watch: --watch-unit')
+        if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
+            for name in ('searcher', 'verifier', 'code'):
+                if want.get(name):
+                    want[name] = pin_code.commit_for(f'--{name}', want[name], REPO_ROOT)
         preflight_program(want)
         try:
             cell_feed.apply(a, want, REPO_ROOT)

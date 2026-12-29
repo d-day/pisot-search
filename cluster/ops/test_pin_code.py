@@ -70,12 +70,20 @@ class Pin(unittest.TestCase):
         origin, cls.repo = os.path.join(cls.tmp, 'origin'), os.path.join(cls.tmp, 'clone')
         subprocess.run(['git', 'init', '-q', '-b', 'main', origin], check=True)
 
-        def commit(note):
+        def commit(note, floor=True):
             with open(os.path.join(origin, 'f.txt'), 'w', newline='\n') as f:
                 f.write(note + '\n')
+            marker = os.path.join(origin, *pin_code.FLOOR.split('/'))
+            if floor:                       # code that has this file knows test jobs
+                os.makedirs(os.path.dirname(marker), exist_ok=True)
+                with open(marker, 'w', newline='\n') as f:
+                    f.write('#!/bin/bash\n')
+            elif os.path.exists(marker):
+                os.remove(marker)
             git(origin, 'add', '-A')
             git(origin, 'commit', '-q', '-m', note)
             return git(origin, 'rev-parse', 'HEAD')
+        cls.ancient = commit('ancient', floor=False)
         cls.old, cls.mid, cls.tip = commit('old'), commit('mid'), commit('tip')
         git(origin, 'checkout', '-q', '-b', 'side', cls.old)
         cls.side = commit('side')
@@ -153,6 +161,37 @@ class Pin(unittest.TestCase):
             job, _, err = self.new('--pin', ref)
             self.assertIsNone(job)
             self.assertIn('no origin branch known here contains this commit', err)
+
+    def test_code_from_before_test_jobs_cannot_be_pinned_because_it_would_run_the_job_as_proof_work(self):
+        for ref in (self.ancient, self.ancient[:8]):
+            job, _, err = self.new('--pin', ref)
+            self.assertIsNone(job)
+            self.assertIn('older than the first code a job can be pinned to', err)
+        self.assertEqual(self.new('--pin', self.old)[0]['pin'], self.old)         # the next commit has the marker
+
+    def test_head_is_refused_because_it_would_mean_origins_default_branch(self):
+        for ref in ('HEAD', 'origin/HEAD'):
+            job, _, err = self.new('--pin', ref)
+            self.assertIsNone(job)
+            self.assertIn('name a commit or a branch', err)
+
+    def test_none_cannot_take_the_pin_off_a_pinned_job(self):
+        store = Store()
+        self.new('--pin', self.mid, store=store)
+        _, _, err = self.start('--pin', 'none', store=store)
+        self.assertIn('exists with other settings (pin)', err)
+        self.assertEqual(store.specs['x-1']['pin'], self.mid)
+
+    def test_with_a_pin_the_searcher_and_verifier_are_by_full_id_too_because_a_branch_moves(self):
+        job, out, err = self.new('--pin', self.mid, '--searcher', 'side', '--verifier', self.old[:8])
+        self.assertIsNone(err)
+        self.assertEqual((job['searcher'], job['verifier']), (self.side, self.old))
+        self.assertIn(f'resolved --searcher side -> {self.side}', out)
+        _, _, err = self.new('--pin', self.mid, '--searcher', 'mine', jid='x-2')    # never pushed: a node could not get it
+        self.assertIn('--searcher', err)
+        self.assertIn('no origin branch known here contains this commit', err)
+        job, _, _ = self.new('--searcher', 'side', jid='x-3')                       # no pin: left as it always was
+        self.assertEqual(job['searcher'], 'side')
 
     def test_a_proof_job_and_a_watch_are_refused_a_pin(self):
         job, _, err = self.start('--proof', '--t', '9', '--queue', 's3://b/queue/proof', '--pin', self.mid)
