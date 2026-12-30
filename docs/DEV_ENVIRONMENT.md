@@ -29,6 +29,7 @@ Traps in git workflows, file edits, and agent tools.
 - **Huge background logs & `t3_background_wait`:** background logs can reach 46 MB (never Read whole; use `tail`, `grep`, or `offset`/`limit`); `t3_background_wait` returns `task_not_found` after completion (read the output file).
 - **Redacting `ntfy` topics:** the topic appears as `PISOT_NTFY_TOPIC=<topic>` in `node.env` and diffs, not just `ntfy.sh/<topic>` URLs.\
   Filter env lines too, or do not print those files.
+- **Delegated `hard-opus` stops with a `[cryptanalysis]` safety redirect:** the model misreads search words (cut, prune, exclude, certificate, witness, LLL) as cryptography. Retry once on `hard-opus-5-5` with the vocabulary note from the top of `AGENTS.md`, and keep the brief as strong; see "Safety stops" in `MODEL_ROUTING.md`.
 
 ## Testing
 
@@ -112,6 +113,7 @@ Lessons that have caused lost nodes, duplicate runs, or idle bills.
   Fix: after approving task restart (archived, not deleted), run `update.sh <node> --force --skip-grace --yes`.
 - **Program job S3 access on Oracle/Google:** `program_env()` strips all `AWS_*` vars, so `aws s3` fails.\
   Fix: pass `--set PISOT_TEST_PROGRAM_AWS_KEY=1` (PR #732); AWS nodes use their instance role.
+- **Spot start fails with `InsufficientInstanceCapacity`:** AWS has no Spot capacity in that zone now, not a fleet or config fault. Do not retry in a loop, let a shared job run on the nodes that did start, and ask before starting that machine again.
 
 ## Test jobs and comparison runs
 
@@ -127,6 +129,8 @@ Traps that invalidate comparisons or stall job scripts.
 - **`--cells` obeys caps:** `--caps-mode certified` skips excluded cells (e.g. `A12.0.9`, `B12.1.9`); check `cells` in `run.json` before reading wall time.
 - **`results` upload race:** nodes finish uploading a few seconds after completion; if a node is missing, rerun `results` after `30 s` (scripts should wait for each node's `worker_excerpt.log` in S3).
 - **`PARKED` means stopped:** `stop.sh` leaves `PARKED (stopped by stop.sh)` instead of `STOPPED_WAKEABLE`; treat both as stopped.
+- **`job.py status` lags the cloud:** the feed is a published copy, often a minute or more old, and `job.py status` accepts one up to `5 min` old. Ask the cloud with `job.py fleet --live`, and follow a job with `job.py wait <id> --poll 5`.
+- **`--wake N` never wants more than 2 nodes:** `WAKE_MAX = 2` in `cluster/ops/wake.py`. After Drew's go, start the others with `cluster/ops/start.sh <nodes> --yes --expect-commit=main` (Oracle nodes one at a time, because of the `429` trap under "Cloud nodes and ops".)
 
 ## Pipeline and research lessons
 

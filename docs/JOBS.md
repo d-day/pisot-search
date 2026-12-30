@@ -35,13 +35,13 @@ python3 cluster/ops/job.py start bench-1                 # resumes
 - **`--disk-gb 400`:** estimated added GB (plus 20% headroom; see "Disk size").
 - **`--node aws-east1`:** restricts to named node(s); repeatable.
 - **`--searcher`, `--verifier`, `--enum-q`:** code/switch overrides, test jobs only (`docs/TEST_RUNS.md`). Cuts use `docs/EVALUATE.md`.
-- **`--survivors <file>`:** checks known survivors with no search. With `--batch N --code <commit id>`, nodes share `N` survivors per item (`docs/WORK_LIST_JOBS.md`).
+- **`--survivors <file>`:** checks known survivors with no search.
 - **`--certs`, `--recheck`:** see "Certificates and rechecks".
 - **`--budget 2`:** per-node dollar cap (see "Budget of a job").
 - **`--workers 16`:** overrides cores (test jobs only).
 - **`--dry-run`:** checks and prints without writing. With `--wake`, still writes the job and dry-runs only the wake.
 - **`--set PISOT_TEST_...=value`:** test setting (see "Test settings").
-- **`--copy-results` / `--no-copy-results`:** default on for new search/checker test jobs; off by default for proof, program, `--disk-gb`, and `--big-results`. Applies to new jobs only.
+- **`--copy-results` / `--no-copy-results`:** default on for new search/checker test jobs; off by default for proof, program, and `--disk-gb`. Applies to new jobs only.
 - **`--snapshot-min MIN`:** with `--copy-results`, uploads snapshots every `MIN` minutes (off by default).
 - **`--program` with `--code`:** program job (see "Program jobs"). `--bundle FILE.tar.gz` adds private input (see "Bundles and Lean projects").
 - **Immutable settings:** use a new id to change settings. Only priority, nodes, note, and description can change.
@@ -234,7 +234,7 @@ python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/
 aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 ```
 
-- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates program/items against commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
+- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates the program path against the commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
 - **`--program`:** `.py` or `.sh` path from `--workdir` + args. Placeholders: `{out}`, `{workers}`, `{pylib}`, `{code}`.
 - **`--cell-feed yes|no` (required, `CELL-VISIBLE`):** `yes` checks program/imports write `stages.json` and `split_` checkpoints; `no` requires `--cell-feed-reason` (20–160 chars). Warns if `no` looks like cell work. Checked at start only.
 - **`--pip`:** pinned `name==version` packages only (no transitive deps); default Python has `mpmath` and `sympy`.
@@ -242,6 +242,7 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 - **Stop/resume/crash:** `job.py stop` sends `SIGTERM`, waits 3 min, kills, copies output; `job.py start` resumes with `PISOT_RESUME=1`. After `release`, another node pulls output and resumes. Reclaim gives 30 s (+ remainder of systemd's 75 s). Process group is killed on exit (except `kill -9`).
 - **Exits:** `0` done; `3` (check failed) or `4` (incomplete) upload and set `GIVEN UP` without retry (`start <id> --retry` resumes); other exits retry 3× then `GIVEN UP`. Missing program refused immediately.
 - **Trust:** runs as node's user (AWS role available on AWS; `--set PISOT_TEST_PROGRAM_AWS_KEY=1` passes S3 key on Oracle/Google). Restricted to repo pushers (bundles widen this). Always a test.
+- **`DashboardFeed` (`cluster/job_helpers.py`):** a Python program writes the cell feed with it, as `analysis/cube-pair/replay_job.py` does. `done` and `failed` never count a step twice, `failed_cells` names the cells drawn red, and a failed cell needs both its `"ok": false` row in `results.jsonl` and its name in `failed_cells`. After a restart finished cells keep their rows, and a cell that starts again gets one new row when it ends. `DashboardFeed(sampled=True)` marks `run.json`, `stages.json` and every row `"sampled": true`, so the page draws dots, never searched coverage (`CELL-VISIBLE-KIND`).
 - **Budget & dashboard:** counts as busy (`test:<id>`). Cap gives up to 5 min to upload. Optional cell feed in run folder above `{out}`: `run.json` (`"work": "program"`, `cells`), `ckpt/split_<case>_<t>_<delta>_<L>.json`, `results.jsonl`, `stages.json` (`result`: `running`, `passed`, `FAILED`, `INCOMPLETE`, `stopped`).
 
 ## Bundles and Lean projects
@@ -267,19 +268,6 @@ python3 cluster/ops/job.py start p1-b18 --pick-only --program "run_lean_bundle.s
 - **Exit codes:** `0` done; `3` Lean/check error (`GIVEN UP`); `4` incomplete (`GIVEN UP`); `1` download/kill (retry 3×).
 - **Tests:** `python3 -m unittest analysis.test_run_lean_bundle -v` and `cluster.node.test_jobs`. Not yet run on a real node.
 
-## Work-list jobs
-
-Program job split across nodes via DynamoDB (`docs/WORK_LIST_JOBS.md`).
-
-```
-python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certsearch \
-    --program "run_item.py {item} {item_out} {workers}" --items items.jsonl --lease-min 15 \
-    --what ... --learn ... --series ...
-```
-
-- **Contract:** `{item}` and `{item_out}`; writes `{item_out}/result.json` (`"complete": true`). `--code` is a full 40-digit commit id (local refs resolved/validated).
-- **Failures & output:** item failing 3× is skipped (nodes exit `78`, `GIVEN UP`; use new id to rerun). Copies to `<node>/` with `work_list_summary.json` before recording completion. Not yet run on a real node.
-
 ## Pinned code
 
 Runs a test job on a fixed 40-digit commit via `cluster/node/job_code.sh` (off by default; `--pin none` keeps default).
@@ -292,7 +280,57 @@ Runs a test job on a fixed 40-digit commit via `cluster/node/job_code.sh` (off b
 
 ### What real runs showed
 
-First pinned test runs (`2026-12-29`–`2026-12-30`; do not count toward proof): `run.json` `git_sha` held; oldest allowed `794f93de` worked; `t=11` on `oci-s3-ad1` survived kill, stop, and node update (`checkout=reused`, all 34 cells done); `enum_q=built` took 14–18 s, `enum_q=copied` 4 s. Power-off (e.g. Spot reclaim) not tested.
+First pinned test runs (`2026-12-29`–`2026-12-30`; do not count toward proof): `run.json` `git_sha` held; oldest allowed `794f93de` worked; `t=11` on `oci-s3-ad1` survived kill, stop, and node update (`checkout=reused`, all 34 cells done); `enum_q=built` took 14–18 s, `enum_q=copied` 4 s. Power-off: see "Interrupting a machine".
+
+### Interrupting a machine
+
+`job.py interrupt` stops or resets the Spot machine that runs a pinned test job, then brings it back.\
+A Spot machine is a cheap cloud machine that the provider may take away at any time.
+
+This tests what no other test reaches.\
+It loses a whole machine in the middle of a job, then checks that the job goes on from its pinned code.
+
+* **Off by default:** nothing happens unless you add `--yes`. Without it the command only prints what it would do.
+* **Google Cloud only:** other providers are refused until their own wiring exists.
+* **Two ways:**
+  * `--how notice`: `gcloud compute instances stop`, a shutdown request like the notice before a reclaim. The node saves its place and gives its cells back. The machine stays stopped, so the command starts it.
+  * `--how abrupt`: `gcloud compute instances reset`, a power cut. Nothing is saved. The restarted node has a new session and must wait for its own old lease to run out before it takes its cells back.
+* **Not used:** `gcloud compute instances simulate-maintenance-event`. Google's guide does not say what it does to a Spot machine, so its result would prove nothing here.
+* **Refused unless all of these hold:** the message names every reason that fails.
+  * **Job:** it is on, is a `search` test job, has `--pin`, has `--copy-results`, and is not a proof job.
+  * **Machine:** exactly one node reports the job, and `docs/fleet.json` marks it `spot`, `gcp`, and a node that takes jobs.
+  * **Lease:** for `abrupt`, the job sets `PISOT_TEST_LEASE_TTL` to `600` or less (the default lease is `1800` seconds, too long to wait for).
+  * **Boot:** the command can read the node's last boot id from `queue/up/<node>.json`, and that file is named after the node. Without it a restart cannot be told from no restart.
+  * **Running:** the machine is running now. A machine that is already off is refused, with nothing touched, so no machine is started for a test that cannot happen.
+* **What it does:** it reads the boot id, runs the cloud command, starts the machine if it stays stopped, and waits for a new boot id.\
+  Starting a stopped machine costs money, and the preview says so for both ways.\
+  It gives up after `600` seconds. It never stops the job or repairs the machine by itself; it names what to check.
+* **The record:** it saves `<job>-interrupt.json` next to the results folder (the job, node, way, pin, time of the cut and old boot id).\
+  It saves a `planned` copy before the cloud command, and refuses to touch the machine if that fails.\
+  It saves again after the command succeeds, and once more on the new boot id.
+* **Failed save:** a save that fails after the cut only warns, so the machine is still waited for and started.
+* **One cut per job:** a job that has a finished record is refused another cut. A second cut would overwrite the first record.
+* **Needs the record:** `--check` needs this file, so run it on the same computer.\
+  Without the file, or with a `planned` one, or one made for another pin, `--check` stops with exit code `2` rather than pass a run that was never interrupted.
+* **Check afterwards:** `job.py interrupt <job> --how <how> --check` copies the results and checks the run folder.
+  * **Cut:** the node's `shadow_ledger.jsonl` has a worker run (a `run_id`) that began before the time of the cut and another that began after it.\
+    A resumed worker writes events under a new `run_id` but no new `run_start`, so runs are counted by their first event. Two runs that both began before the cut mean the worker restarted, not the machine.
+  * **Restart:** the node's `worker_excerpt.log` shows `[pin] ready pin=` with the pinned commit.
+  * **Code:** every `run_start` that exists has the pinned `git_sha` and no changed tracked files, and `run.json` `git_sha` is the pin.
+  * **Answers:** `analysis/check_test_run.py` passes (without `--strict`).
+  * **Counts:** it always prints how many cells were compared with the ledger and how many finished without a ledger row.
+  * **Notes:** every `note:` line from the checker is printed.\
+    Any note means the answers are not fully confirmed, and the check does not pass.\
+    An example is a survivor the ledger lists that this run lacks.
+  * **Nothing compared:** if no cell was compared, the answers were not checked, and the check does not pass.
+  * **Not checked:** for `abrupt`, that a cell was taken back only after its old lease ran out. The copied files do not show it; look in `worker.log` on the node.
+* **Notice:** the machine stop sends the usual node `stop` notice, because the notice list has no kind for an interruption.\
+  It is sent only after the cloud command succeeds.
+* **Not proven by this test:**
+  * **Notice length:** `notice` may differ from a real reclaim. The node service waits up to `75` seconds to stop, and a real notice may be shorter.
+  * **Google behavior:** Google's guide does not say what `reset`, or `stop` on a machine that is already stopped, does to a Spot machine.
+  * **Clocks:** the cut time comes from this computer and the starts from the node's clock, so a large clock gap can mislead.
+  * **Other cases:** a node that joins the job later, a `--alone` job (it has no shared queue, so the lease text does not fit), Spot capacity coming back after a real reclaim, another node taking over cells, proof-mode runs, and AWS.
 
 ## Disk size
 

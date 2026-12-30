@@ -105,7 +105,6 @@ class CopyByDefault(unittest.TestCase):
 
     def test_jobs_that_say_they_are_big_or_are_not_searches_stay_as_they_were(self):
         self.assertNotIn('copy', self.want('--t', '9', '--disk-gb', '120'))
-        self.assertNotIn('copy', self.want('--t', '9', '--big-results', 's3'))
         self.assertNotIn('copy', self.want('--t', '9', '--proof', '--queue', 's3://b/queue/q'))
         self.assertNotIn('copy', self.want('--program', 'echo hi', '--code', 'abc1234'))
         self.assertIs(self.want('--t', '9', '--disk-gb', '120', '--copy-results').get('copy'), True)   # asked for: still on

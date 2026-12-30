@@ -38,7 +38,6 @@ TABLE_RE = re.compile(r'[A-Za-z0-9._-]{3,255}')     # a DynamoDB table name
 COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
 PIN_RE = re.compile(r'[0-9a-f]{40}')       # a pinned job names its code by the full commit id, never a branch
 QUEUE_RE = re.compile(r's3://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+')
-LEASE_MIN_S = 600     # a work-list lease must outlast the longest wait with no renewal (a stop drains for up to 180 s)
 PATH_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*')
 ENUM_Q_RE = re.compile(r'ENUM_Q_[A-Z0-9_]{1,40}')
 CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
@@ -52,9 +51,6 @@ MAX_ARGS = 64
 CERTS_RE = re.compile(r'(/|~/)[A-Za-z0-9._/-]{1,300}')      # a folder on the node
 RECHECK_RE = re.compile(r'[A-Za-z0-9._-][A-Za-z0-9._/-]{0,300}')     # under $DATA/recheck_inputs
 MAX_WORKERS = 4096
-MAX_ITEM_CONCURRENCY = 64
-MAX_SPLIT_DEPTH = 4
-GENERATED = '@generated'        # PISOT_TEST_ITEMS of a job whose items a script makes (items_gen)
 MAX_BUDGET = 30         # dollars, as for test.sh --budget
 MAX_SNAPSHOT_MIN = 1440   # a snapshot of the run folder at least once a day
 # Work that is no search: the job names a program or a folder instead of lines.
@@ -245,17 +241,16 @@ def check(raw):
         raise BadJob('items must be text')
     if not isinstance(job['items_gen'], list):
         raise BadJob('items_gen must be a list of words')
+    if (job['items'] or job['items_gen']
+            or job['lease_s'] != DEFAULTS['lease_s']
+            or job['item_concurrency'] != DEFAULTS['item_concurrency']
+            or job['split_depth'] != DEFAULTS['split_depth']
+            or job['list_results'] != DEFAULTS['list_results']):
+        raise BadJob('work-list jobs were removed (#818): use a standard program job (--program --code)')
     if work != 'program':
-        for name in ('code', 'workdir', 'pip', 'items', 'items_gen', 'bundle'):
+        for name in ('code', 'workdir', 'pip', 'bundle'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
-        if job['lease_s'] != DEFAULTS['lease_s']:
-            raise BadJob('lease_s belongs to a work-list job')
-        if job['item_concurrency'] != DEFAULTS['item_concurrency']:
-            raise BadJob('item_concurrency belongs to a work-list job')
-        for name in ('split_depth', 'list_results'):
-            if job[name] != DEFAULTS[name]:
-                raise BadJob(f'{name} belongs to a work-list job')
     if not isinstance(job['pin'], str) or (job['pin'] and not PIN_RE.fullmatch(job['pin'])):
         raise BadJob(f'pin must be a full 40-digit commit id, not {job["pin"]!r}')
     if work == 'program':
@@ -359,9 +354,7 @@ def _check_settings(job, work):
         if name not in SETTINGS:
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')
         pattern, kind = SETTINGS[name]
-        # the survivors' settings are read by the batch program of a survivors job (check_item.py), which is a program job
-        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']) \
-                and not (name == 'PISOT_TEST_WALK' and work == 'search'):
+        if kind != work and not (name == 'PISOT_TEST_WALK' and work == 'search'):
             raise BadJob(f'{name} has no effect here: it belongs to a job of the kind "{kind}", this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
@@ -384,7 +377,7 @@ def _check_survivor_choice(job, settings):
     i, _, n = settings.get('PISOT_TEST_SURVIVORS_PART', '1/1').partition('/')
     if int(i) > int(n):
         raise BadJob(f'PISOT_TEST_SURVIVORS_PART: there is no part {i} of {n}')
-    source = job['survivors'] or next((x for x in job['items_gen'][2:3]), '')
+    source = job['survivors']
     if settings.get('PISOT_TEST_SURVIVORS_TIER', 'all') != 'all' and not str(source).endswith('.csv.gz'):
         raise BadJob('PISOT_TEST_SURVIVORS_TIER needs a .csv.gz survivor file: a .jsonl file does not say which rows are easy')
 
@@ -470,41 +463,8 @@ def _check_program(job):
         raise BadJob('a program job searches no lines: leave out --t')
     if job['proof']:
         raise BadJob('a program job is never proof work')
-    if job['items'] and job['items_gen']:
-        raise BadJob('items or items_gen, not both: the list is a file of the commit, or made by a script of it')
-    if job['items_gen']:
-        gen = job['items_gen']
-        if len(gen) > MAX_ARGS or not all(
-                isinstance(x, str) and 0 < len(x) <= 300 and not any(ord(c) < 32 or ord(c) == 127 for c in x)
-                for x in gen):
-            raise BadJob(f'items_gen must be a list of 1 to {MAX_ARGS} short plain-text words: a script, then its arguments')
-        if not PATH_RE.fullmatch(gen[0]) or not gen[0].endswith('.py'):
-            raise BadJob(f'items_gen {gen[0]!r}: a .py file, as a path in the commit (from the work folder)')
-    if job['items'] or job['items_gen']:
-        if job['items'] and (not isinstance(job['items'], str) or not PATH_RE.fullmatch(job['items'])
-                             or not job['items'].endswith('.jsonl')):
-            raise BadJob(f'items {job["items"]!r}: a .jsonl file, as a path in the commit (from the work folder)')
-        _int(job, 'lease_s', LEASE_MIN_S, 3600)
-        _int(job, 'item_concurrency', 1, MAX_ITEM_CONCURRENCY)
-        _int(job, 'split_depth', 0, MAX_SPLIT_DEPTH)
-        if job['list_results'] not in ('', 's3'):
-            raise BadJob(f'list_results must be empty or "s3", not {job["list_results"]!r}')
-        if not re.fullmatch(r'[0-9a-f]{40}', job['code']):
-            raise BadJob('a work-list job needs --code as a full commit id (40 hex digits): every node must '
-                         'run the same code, and a branch can move while the job runs')
-        if not job['shared']:
-            raise BadJob('a work-list job is done by many nodes: it needs "shared": true')
-    else:
-        if job['shared']:
-            raise BadJob('a program job is done by one node: it needs "shared": false '
-                         '(or items, to be a work-list job)')
-        if job['lease_s'] != DEFAULTS['lease_s']:
-            raise BadJob('lease_s belongs to a work-list job: give items too')
-        if job['item_concurrency'] != DEFAULTS['item_concurrency']:
-            raise BadJob('item_concurrency belongs to a work-list job: give items too')
-        for name in ('split_depth', 'list_results'):
-            if job[name] != DEFAULTS[name]:
-                raise BadJob(f'{name} belongs to a work-list job: give items too')
+    if job['shared']:
+        raise BadJob('a program job is done by one node: it needs "shared": false')
     for name, empty in (('cells', []), ('survivors', ''), ('searcher', ''), ('verifier', ''),
                         ('enum_q', {}), ('queue', '')):
         if job[name] != empty:
@@ -617,7 +577,7 @@ def copy_by_default(want):
     large output (--disk-gb, --big-results) and the work that always copies anyway. `want` is the job's settings
     as the command line gave them.
     """
-    return not (want.get('proof') or want.get('program') or want.get('disk_gb') or want.get('list_results')
+    return not (want.get('proof') or want.get('program') or want.get('disk_gb')
                 or any(want.get(k) for k in ON_ONE_MACHINE))
 
 
@@ -681,16 +641,6 @@ def job_env(env, node, jobs_uri, job):
         if job['bundle']:
             out.update(PISOT_TEST_BUNDLE=program_bundle(jobs_uri, job['id'], job['bundle']),
                        PISOT_TEST_BUNDLE_SHA=job['bundle'])
-        if job['items'] or job['items_gen']:
-            out.update(PISOT_TEST_ITEMS=job['items'] or GENERATED, PISOT_TEST_LEASE_S=str(job['lease_s']))
-            if job['items_gen']:
-                out['PISOT_TEST_ITEMS_GEN'] = json.dumps(job['items_gen'])
-            if job['item_concurrency'] > 1:
-                out['PISOT_TEST_ITEM_CONCURRENCY'] = str(job['item_concurrency'])
-            if job['split_depth']:
-                out['PISOT_TEST_ITEM_SPLIT_DEPTH'] = str(job['split_depth'])
-            if job['list_results']:
-                out['PISOT_TEST_LIST_RESULTS'] = job['list_results']
         if job['about']:
             out[run_about.ENV] = run_about.encode(job['about'])
         return out
