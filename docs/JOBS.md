@@ -158,9 +158,6 @@ Allowlisted `--set` settings for test jobs (`docs/TEST_RUNS.md`); `PISOT_ASTRA_W
 | `PISOT_TEST_CLAIM_ORDER` | search | `list`/`longest`/`balanced`/`random` |
 | `PISOT_TEST_SPLIT_DEPTH` | search | `0`–`99` |
 | `PISOT_TEST_LAZY_CLAIM` | search | `1`/`0` |
-| `PISOT_TEST_PIECE_MIRROR` | search | `dynamo`/`0` |
-| `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | search | `1`–`7200` s |
-| `PISOT_TEST_PIECE_MIRROR_WRITERS` | search | `1`–`16` |
 | `PISOT_TEST_PIECE_QUEUE` | search | `dynamo`/`0` |
 | `PISOT_TEST_PIECE_QUEUE_LEASE_SEC` | search | `60`–`3600` s |
 | `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` | search | `0`–`350000` B |

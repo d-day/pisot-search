@@ -90,11 +90,6 @@ SETTINGS = {
     'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),
     'PISOT_TEST_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_LAZY_CLAIM': ('[01]', 'search'),
-    # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
-    # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
-    'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
-    'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC': ('[1-9][0-9]{0,3}', 'search'),
-    'PISOT_TEST_PIECE_MIRROR_WRITERS': ('[1-9]|1[0-6]', 'search'),
     # The piece queue (muse-resume/pipeline/piece_worker.py, cluster/piece_queue_dynamo.py). The worker
     # refuses it outside a shared test run and checks the ranges before anything starts.
     'PISOT_TEST_PIECE_QUEUE': ('dynamo|0', 'search'),
@@ -357,6 +352,11 @@ def _check_settings(job, work):
             if job['state'] == 'on':
                 raise BadJob('PISOT_TEST_PROGRAM_AWS_KEY was removed (#818): use s3_read (--s3-read) instead')
             continue                    # historical stopped/done spec: keep readable
+        if name in ('PISOT_TEST_PIECE_MIRROR', 'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC',
+                    'PISOT_TEST_PIECE_MIRROR_WRITERS'):
+            if job['state'] == 'on':
+                raise BadJob(f'{name} was removed: use PISOT_TEST_PIECE_QUEUE=dynamo instead')
+            continue                    # historical stopped/done spec: keep readable
         if name not in SETTINGS:
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')
         pattern, kind = SETTINGS[name]
@@ -422,9 +422,6 @@ def _check_piece_queue(job, settings):
         raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo is for test runs only: a proof job never reads it')
     if not job['shared']:
         raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo hands pieces from node to node: the job needs "shared": true')
-    if settings.get('PISOT_TEST_PIECE_MIRROR', '0') != '0':
-        raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo already writes piece records to DynamoDB: '
-                     'leave out PISOT_TEST_PIECE_MIRROR')
 
 
 def _check_program(job):

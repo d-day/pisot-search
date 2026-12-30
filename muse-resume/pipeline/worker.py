@@ -20,7 +20,6 @@ L caps modes (--caps-mode):
 """
 import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
-import piece_mirror
 import piece_worker
 import row_origin
 import walk_selection
@@ -65,7 +64,7 @@ def _on_stop_signal(signum, frame):
     patient = hasattr(signal, 'SIGUSR1') and signum == signal.SIGUSR1
     limit = _STOP['patient'] if patient else _STOP['short']
     deadline = now + limit
-    _STOP['count'] = _STOP.get('count', 0) + 1   # read by the piece mirror's exit wait
+    _STOP['count'] = _STOP.get('count', 0) + 1
     if _STOP['sig'] is None:
         _STOP['sig'], _STOP['at'], _STOP['deadline'] = signum, now, deadline
     elif _STOP['deadline'] is not None and deadline < _STOP['deadline']:
@@ -783,7 +782,6 @@ def main():
                                   args.results_file, args.ckpt_dir) \
         or check_research_env(args.test_run) \
         or walk_selection.test_run_refusal(args.test_run) \
-        or piece_mirror.check_args(args.test_run, args.s3_queue) \
         or piece_worker.check_args(args.test_run, args.s3_queue)
     if refusal:
         raise SystemExit('ERROR: ' + refusal)
@@ -1033,15 +1031,6 @@ def main():
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
          sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
         sort_keys=True).encode()).hexdigest()[:12]
-    # PISOT_TEST_PIECE_MIRROR=dynamo (test runs with a queue only, botocore present,
-    # checked above): copy each piece outcome into the DynamoDB pieces table under
-    # test-runs/<run>/ (in-process, never the aws CLI). Measurement only. None (no
-    # thread, no piece_store import) unless requested. On a stop signal its exit wait
-    # is short.
-    mirror = piece_mirror.maybe_build(s3q, args.test_run,
-                                      {'mode': caps_mode, 'version': caps_version},
-                                      trace_k=trace_k, host=socket.gethostname(),
-                                      stop_state=_STOP)
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
@@ -1553,8 +1542,6 @@ def main():
             except (OSError, UnicodeError) as e:
                 _quarantine_task(nxt, f'saved progress cannot be read: {e!r}')
                 continue
-            if mirror is not None:
-                mirror.cell_loaded(nxt, st)
             shadow.emit('task_claim', **_task_fields(nxt),
                         claim_kind=claim_kinds.pop(nxt, 'claim'),
                         resumed=bool(st.get('subtasks_done') or st.get('nodes_total')),
@@ -1724,7 +1711,7 @@ def main():
         if fanout_n:
             bits.append(f'in-memory fan-out {fanout_n}')
         print(', '.join(bits), flush=True)
-    decouple_check = decouple_check_enabled() and mirror is None
+    decouple_check = decouple_check_enabled()
     chunk_lines = check_chunk_lines()
     check_chunks_map = {}
     check_chunks_done, check_chunk_sec, early_children_published = 0, 0.0, 0
@@ -1919,8 +1906,6 @@ def main():
                 if kind == 'qcache':
                     status, st = res
                     states[key] = st
-                    if mirror is not None and status == 'cache_complete':
-                        mirror.qcache_finished(key)
                     shadow.emit('subtask_attempt', **_task_fields(key), kind='qcache',
                                 status=status, Q_count=st.get('Q_count', 0),
                                 survivors=st.get('surv_count'), stats=st.get('stats'),
@@ -2022,7 +2007,6 @@ def main():
                             parent_queued = res.get('spec') in st['queue']
                         except Exception:
                             watch_split = False
-                    mirror_pre = mirror.before(st, res) if mirror is not None else None
                     c_apply = time.perf_counter()
                     status, st = apply_spec_outcome(st, res, trace_k=trace_k,
                                                     fanout=fanout_n)
@@ -2034,9 +2018,6 @@ def main():
                         shadow.emit('plain_fanout', **_task_fields(key),
                                     splits=res['fanout_splits'],
                                     total=plain_fanout_splits)
-                    if mirror is not None:
-                        # Before _finish_task below can clean up the parts folder.
-                        mirror.after(key, st, res, status, mirror_pre)
                     if watch_split and status == 'resumed':
                         # The stopped spec's remainder was fanned out into new
                         # specs (q_search._continue_specs), put at the front of

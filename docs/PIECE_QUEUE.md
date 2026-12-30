@@ -26,12 +26,10 @@ cluster/ops/job.py start <id> --t 12 --set PISOT_TEST_PIECE_QUEUE=dynamo ...
 
 - **Proof job:** the queue is for test runs only.
 - **Job one node does alone:** nothing to share.
-- **With `PISOT_TEST_PIECE_MIRROR`:** both write the same records.
 - **Tuning settings alone:** `..._LEASE_SEC` and the others mean nothing without `PISOT_TEST_PIECE_QUEUE=dynamo`.
 
 Every node of the run must use the same setting.
 The worker refuses a node that differs from the run (the first node writes the setting into `run_settings.json`).
-A run cannot also use `PISOT_TEST_PIECE_MIRROR`, which writes the same records.
 
 Any test run needs a proposal first (`docs/TEST_RUNS.md`).
 Real runs have been done: the queue alone gave no useful wall-time gain, but with fan-out on one cell finished 1.6 times sooner (see [SHARING_DEAD_END.md](SHARING_DEAD_END.md)).
@@ -48,7 +46,8 @@ The halvings are ordinary `split` records, the same kind a timed-out piece commi
 The free table gives 25 read and 25 write units a second, and one queue paces itself to 20 of each.
 
 A run keeps all its records in one table, chosen when it starts (`PISOT_PIECES_TABLE`, `PISOT_PIECES_REGION`).
-The earlier mode that split one run across two tables by a hash of the key (`PISOT_TEST_PIECE_QUEUE_TABLE2`) was removed: it measured slower than one table at `cap=100` (`n7-05` to `n7-09`, see [FLOWLINE_ANALYSIS.md](FLOWLINE_ANALYSIS.md)).
+
+The earlier mode that split one run across two tables (`PISOT_TEST_PIECE_QUEUE_TABLE2`) was removed after measuring slower at `cap=100` (`n7-05` to `n7-09`, [FLOWLINE_ANALYSIS.md](FLOWLINE_ANALYSIS.md)).
 The second table, `pisot-pieces-2` in `us-east-2`, still exists and is not used by any code.
 
 ## The table pool

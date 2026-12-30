@@ -1903,11 +1903,12 @@ class OneWay(unittest.TestCase):
                                                              'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3'})),
                 ('a job one node does alone', dict(settings=on, shared=False)),
                 ('a proof job', dict(settings=on, proof=True, queue=PROOF_Q)),
-                ('with the piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
+                ('with retired piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
                 ('a survivor check', dict(settings=on, survivors='a/s.jsonl', t_min=None, t_max=None))):
             with self.subTest(why), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
-        J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))     # the mirror explicitly off
+        with self.assertRaisesRegex(J.BadJob, 'PISOT_TEST_PIECE_QUEUE=dynamo'):
+            J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))
 
     def test_every_piece_queue_tuning_setting_needs_the_queue_fan_out_included(self):
         # PISOT_TEST_PIECE_QUEUE_FANOUT came after the rule: a new tuning setting is covered by its name
@@ -2048,9 +2049,11 @@ class OneWay(unittest.TestCase):
                     J.check(job(settings={name: v}))
         for name, v in (('PISOT_TEST_PIECE_MIRROR', 'dynamo'), ('PISOT_TEST_PIECE_MIRROR', '0'),
                         ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '900'), ('PISOT_TEST_PIECE_MIRROR_WRITERS', '16')):
-            with self.subTest(name=name, value=v):      # the piece mirror's settings reach a search job
-                mirror = J.check(job(settings={name: v}))
-                self.assertEqual(J.job_env({}, 'n1', URI, mirror)[name], v)
+            with self.subTest(name=name, value=v):      # retired mirror settings are refused on active jobs
+                with self.assertRaisesRegex(J.BadJob, 'PISOT_TEST_PIECE_QUEUE=dynamo'):
+                    J.check(job(settings={name: v}))
+                for st in ('stopped', 'done'):          # historical S3 specs stay readable
+                    J.check(job(state=st, settings={name: v}))
         chk = dict(program=['muse-resume/pipeline/check_run.py', '--survivors', 'a/s.jsonl'],
                    code='main', shared=False, t_min=None, t_max=None)
         env = J.job_env({}, 'n1', URI, J.check(job(settings={'PISOT_TEST_WALK_CAP_B': '0'}, workers=6, **chk)))
