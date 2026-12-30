@@ -295,7 +295,7 @@ $c_5$ and $c_{10}$ ($d=2$) give $c_5(4-y)=c_{10}(y)$. The same holds for the pai
 $(c_{11},c_{22})$, $(c_{13},c_{26})$, $(c_{15},c_{30})$, $(c_{21},c_{42})$, and each of $c_8,c_{12},c_{16},c_{20},c_{24},c_{28},c_{36}$ is
 its own mirror image ($r_j=4-r_{d-1-j}$). The checker finds the pairs by exact comparison of coefficients
 and confirms the order of the roots by their enclosures. In the linear term, a polynomial of a pair can then
-be eliminated: $\sum_ja_jr_j+\sum_jb_js_j=4\sum_jb_j+\sum_j(a_j-b_{2-j})r_j$. This is an identity, so it is another upper
+be eliminated: $\sum_ja_jr_j+\sum_jb_js_j=4\sum_jb_j+\sum_j(a_j-b_{d-1-j})r_j$ (for $d=3$ the index is $2-j$). This is an identity, so it is another upper
 bound of the same number; the checker takes the least of the bound without elimination and the two with
 elimination, each with the exact trace and the enclosures as before; for a self-mirrored polynomial of even
 degree the candidate is instead $\sum_{k<d/2}\bigl[(a_k-a_{d-1-k})r_k+4a_{d-1-k}\bigr]$, with the upper end of the enclosure of $r_k$ where
