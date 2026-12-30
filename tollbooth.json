@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T18:28:50Z",
+ "generated_at": "2026-12-30T18:31:10Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,123 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/shorten-one-file",
-   "conclusion": "success",
-   "created": "2026-12-30T16:03:52Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52787298275,
-   "jobs": 16,
-   "longest_job": 114.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 846,
-   "slowest_checkout": 5.0,
-   "start_spread": 133.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     106.0,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     92.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     87.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     81.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     80.8,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     70.0,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     61.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 69.0,
-    "changes": 3.0,
-    "checks": 8.0,
-    "cluster": 46.0,
-    "gap": 7.0,
-    "turnstile": 4.0,
-    "wait": 7.0
-   },
-   "wall": 145.0,
-   "warn_sec": 150.0
-  },
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T16:05:16Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52787561042,
-   "jobs": 20,
-   "longest_job": 143.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 845,
-   "slowest_checkout": 5.0,
-   "start_spread": 203.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     131.2,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     97.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     85.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     74.0,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     73.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 101.7,
-    "changes": 2.5,
-    "checks": 16.0,
-    "cluster": 45.9,
-    "enum": 1.7,
-    "fleet": 11.4,
-    "gap": 5.0,
-    "rust": 18.9,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 212.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "t3/shorten-one-file",
    "conclusion": "success",
@@ -1761,6 +1644,82 @@
    },
    "wall": 210.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "chore/remove-dashboard-debug",
+   "conclusion": "failure",
+   "created": "2026-12-30T18:28:13Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-1, 8)",
+    "turnstile"
+   ],
+   "id": 52813134189,
+   "jobs": 20,
+   "longest_job": 108.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 858,
+   "slowest_checkout": 7.0,
+   "start_spread": 139.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     98.1,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     92.8,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     82.6,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     74.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 57.8,
+    "changes": 2.5,
+    "checks": 16.0,
+    "cluster": 36.8,
+    "enum": 2.3,
+    "fleet": 6.0,
+    "gap": 7.0,
+    "rust": 10.6,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 148.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "shorten/ledger-52812543233",
+   "conclusion": "action_required",
+   "created": "2026-12-30T18:30:37Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52813556433,
+   "jobs": 0,
+   "longest_job": 0.0,
+   "longest_job_name": "none",
+   "pr": 859,
+   "slowest_checkout": 0.0,
+   "start_spread": 0.0,
+   "suites": [],
+   "tiers": {},
+   "wall": 0.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
