@@ -1,15 +1,276 @@
 # Independent check of the root-coordinate certificates
 
-**Finding in [§5(ii)](../../analysis/root_coordinate_cuts/DERIVATION2.md#5-theorem-3-the-parity-link)** — the companion polynomial can be odd at an endpoint pole.\
-The [proposed correction](#review-of-the-proposed-parity-correction) fixes that bound.\
+**Original finding in [§5(ii)](../../analysis/root_coordinate_cuts/DERIVATION2.md#5-theorem-3-the-parity-link)** — the companion polynomial can be odd at an endpoint pole.\
+The correction on `main` fixes that bound.\
 The three root-mode implementations inspected use the weaker, valid bound.
 
 *Reviewer* `gpt-6.3-astra`, high effort, 2026-12-28 to 2026-12-29.\
 I did not write the original derivation or checkers.
 
+**[Theorems 1 and 2 pass](#theorems-1-and-2).**
+
 **[Full replay complete](#full-corpus-result).**\
 The independent checker agreed on all 1,296 claims at `t = 14` and `t = 15`.\
 No window is claimed closed and no proof-path change is approved.
+
+## Theorems 1 and 2
+
+I reviewed [§§1–4 on `main` at `b6165767`](https://github.com/d-day/pisot-search/blob/b616576745f319e9505dfb3892d1e7b95b93d52e/analysis/root_coordinate_cuts/DERIVATION2.md#1-two-polynomials-instead-of-one), which includes `#788` and `#790`.\
+Both theorems hold for the stated Pisot units of any trace.\
+I found no gap affecting either theorem or any certificate.
+
+My [first derivation at `3a0c6d51`](https://github.com/d-day/pisot-search/blob/3a0c6d51574f90b652c382117a78ddf87e8dc2c6/analysis/root_coordinate_cuts/indep/progress.md#derivation-before-reading-proofs) predates my first reading of the proofs.\
+This second review therefore was not blind.\
+For this review I worked from the statements again, using a different root count and a direct calculation of each pole weight before comparing the proofs again.
+
+### Theorem 1 — pass
+
+The roots of H lie on the circle, each occurs once, and the coefficients in the kernel sum are positive. The key is to count preimages of a value just outside the circle.
+
+Write α for the reciprocal of the large root θ. The product of the moduli of the other roots is α. Since there are at least two such roots, all nonzero with modulus below one, each has modulus strictly greater than α.
+
+Thus P has no zero on the interval from zero to α. The only interior zero of the reciprocal polynomial is α. A shared exterior root would invert to a shared interior one.
+
+Thus there is no common zero and g is nonconstant.
+
+For any complex w of modulus greater than one, on the unit circle we have
+
+$$
+|sP|=|P^*|<|wP^*|.
+$$
+
+By Rouché’s theorem the polynomial on the left below has just one zero in the disk, counted with multiplicity. Its limit as w approaches one is
+
+$$
+sP-wP^*\longrightarrow -D.
+$$
+
+D vanishes at zero. On a small circle around any isolated interior zero of D, the count persists for all sufficiently close w. Hence zero is simple and there is no other interior zero.
+
+Reversal of D in degree d gives
+
+$$
+D^*=-sD.
+$$
+
+The simple zero at zero forces degree exactly d minus one. A nonzero exterior root would give an interior root by inversion. This leaves all roots of H on the circle.
+
+Fix such a root ζ. On a sufficiently small neighborhood of ζ inside the disk, the modulus of g cannot exceed one. Otherwise w equal to that value of g would have two interior preimages, one near zero and one near ζ, since w is close to one.
+
+For a direction u with negative real part and small positive r, write the first nonconstant term as
+
+$$
+g(\zeta(1+ru))=1+a r^h u^h+O(r^{h+1}),\qquad a\ne0.
+$$
+
+The real part of the leading increment must be nonpositive for every inward direction. If h were at least two, the arguments of the leading term would span at least a full turn, impossible. For h equal to one, mapping the left half-plane into itself forces a positive real multiplier.
+
+$$
+a=\zeta g'(\zeta)=c_\zeta>0.
+$$
+
+This proves simplicity since the denominator of g is nonzero there. Also, P has sign s at α. Hence
+
+$$
+D(\alpha)=-sP(\alpha)<0.
+$$
+
+H has no zero between zero and α, including the endpoints. Therefore H has negative constant coefficient, and L is a positive integer.
+
+At ζ the usual complex residue of Φ is
+
+$$
+-\frac{2}{g'(\zeta)}=-\frac{2\zeta}{c_\zeta}.
+$$
+
+Subtract the proposed kernels with weights reciprocal to the corresponding c values. Their residues cancel these poles. The difference has at most simple poles at zero and infinity and is odd under inversion, since conjugate kernels have equal weights and inversion negates their sum.
+
+Its coefficient at the reciprocal power of z is determined at zero. This fixes the entire difference as
+
+$$
+\frac{2}{H(0)}(z^{-1}-z)=\frac{2}{L}(z-z^{-1}).
+$$
+
+**Comparison with §2**
+
+The author counts turns instead. The sentence “Inside the disc $g$ has $d-1$ zeros … and one pole” requires ruling out cancellation. The product argument above supplies this, as does irreducibility with degree at least three.
+
+The lift of the argument gains exactly as many turns as there are distinct crossings. Across the wrap back to the start one must use the lifted value plus the total gain. Each step is at most one turn, so all steps are positive, including the single-crossing case.
+
+The evaluation at α is valid using S divided by D even though g has a pole. The purely imaginary boundary values are needed only away from the poles. Neither step needs a new hypothesis.
+
+The heading “roots on the circle, positive residues” is imprecise. The **weights** are positive. At ζ equal to one, for example, the residue of Φ is negative, as the proof itself correctly computes.
+
+### Theorem 2 — pass
+
+Each pole has a positive weight in the stated convention. This gives a strictly increasing function on every interval between its poles.
+
+Removing the endpoint factors in (1) and (2) leaves reciprocal polynomials of even degree after removing the initial z from D and accounting for the sign s. Dividing by the middle power of z gives symmetric Laurent polynomials. Each paired power is integral in the new variable by the recurrence
+
+$$
+R_0=2,\quad R_1=y-2,\quad R_{j+1}=(y-2)R_j-R_{j-1}.
+$$
+
+The positive-degree terms are monic in successive degrees, proving existence and uniqueness over the integers. Each conjugate pair of circle roots gives a distinct interior site, because the two preimages solve the same quadratic. The remaining poles are precisely the endpoints selected by the flags.
+
+The identities for the squares of the two endpoint factors yield
+
+$$
+\Phi(z)=(z-z^{-1})T(y),\qquad
+y-y_i=(z-\zeta)(1-1/(z\zeta)).
+$$
+
+Here the site is the image of ζ, including either endpoint when present. To transform the residue, compute
+
+$$
+\lim_{z\to\zeta}\frac{y-y_i}{(z-z^{-1})(z-\zeta)}
+=\begin{cases}
+1/\zeta & \zeta\ne\pm1,\\
+1/(2\zeta)&\zeta=\pm1.
+\end{cases}
+$$
+
+At an endpoint the quotient simplifies before taking the limit to $1/(z+\zeta)$. Multiplying by the residue from Theorem 1 gives the coefficients in the convention of §3.
+
+$$
+T(y)=\frac2L+\sum_i\frac{\rho_i}{y_i-y},\qquad
+\rho_i=\begin{cases}
+2/c_\zeta & \zeta\ne\pm1,\\
+1/c_\zeta & \zeta=\pm1.
+\end{cases}
+$$
+
+There is one term per distinct site. The constant is the ratio of leading coefficients. No other term remains since subtracting the fractions leaves no finite pole and a finite limit at infinity.
+
+Each summand has positive derivative off its pole. Below the first pole every term is positive. Between poles T goes from negative infinity to positive infinity, and after the last pole it rises from negative infinity to a positive limit.
+
+Thus there is one simple zero in each gap and one beyond the last pole. These exhaust the degree of W̃ and exclude common roots. Only the last zero could reach four, and it strictly exceeds four in case A.
+
+**Comparison with §3**
+
+Adding the author's two kernels gives the same interior weight. The endpoint identities have the right signs and half the interior factor. Division by the vanishing factor at an endpoint is an identity of rational functions, with the local limit above accounting for the double preimage.
+
+### Boundary cases
+
+All four cases are possible.\
+The smallest admissible number of interior pairs depends on the degree restriction.
+
+| Case | Added poles | Minimum t |
+|---|---|---|
+| `A0` | 4 | 0 |
+| `A1` | 0 and 4 | 0 |
+| `B0` | none | 1 |
+| `B1` | 0 | 0 |
+
+In `B0` with no pair the degree would be two. In every allowed case there is at least one pole. With one pole the only zero lies to its right, and the argument needs no interior gap.
+
+The constant Q case uses an empty sum of roots. The phrase “its second coefficient” in §2 needs a zero-padding convention for a constant if one applies (4) at `t = 0`. Neither theorem uses that coefficient, and the search checker requires positive t.
+
+The value `L = 1` causes no exception. Zero is excluded by Theorem 1. The degree restriction matters, since the reciprocal quadratic below has D identically zero.
+
+$$
+P=z^2-3z+1.
+$$
+
+### Exact counterexample search
+
+The [small regression test](../../analysis/root_coordinate_cuts/indep/test_circle.py) found no counterexample to either theorem.\
+Run `python analysis/root_coordinate_cuts/indep/test_circle.py` from the repository root with assertions enabled.\
+It uses only the Python standard library and imports no checker code.
+
+I took every monic polynomial of degrees three through six with constant term either sign of one and all other nonleading coefficients from −2 through 2.\
+Of 7,800 inputs, 235 met the hypotheses.\
+Each case included every L from one through four.
+
+| Case | Units | Observed t |
+|---|---:|---|
+| `A0` | 15 | 0, 1 |
+| `A1` | 71 | 0, 1 |
+| `B0` | 90 | 1, 2 |
+| `B1` | 59 | 0, 1 |
+
+**Independent input selection**
+
+A negative value at one forces a real root above one. Counting exactly one exterior root and no boundary roots then suffices. Any monic integer factor missing the large root would have nonzero constant term of magnitude below one.
+
+For the disk count let a and b be the leading and constant coefficients of F in degree n, allowing a leading zero after substitution. For unequal magnitudes, reduce to degree one less using
+
+$$
+G=(aF-bF^*)/z.
+$$
+
+Boundary roots persist, so a reduction ending in a nonzero constant rules them out. By Rouché, if a dominates, the interior count is one plus that of G. If b dominates it is n minus one minus the count for G, by reversal.
+
+On a tie, use a disk automorphism and clear denominators. The test tries
+
+$$
+z\mapsto\frac{hz+1}{z+h},\qquad h=2,\ldots,2n+2.
+$$
+
+If all choices tie then the difference of the squares of F and its reversal has more roots than its degree allows, so the polynomial is reciprocal up to sign. This cannot discard a Pisot unit.
+
+The substitution commutes with reversal and the untied reduction is invertible on the pair before removing the zero.
+
+Indeed the coefficient matrix of the pair has determinant
+
+$$
+a^2-b^2\ne0.
+$$
+
+Thus coprimality with the reversal persists. I also cross-checked the input counts by a separate exact Schur–Cohn matrix calculation for every input negative at one. The second calculation was a local cross-check and is outside the regression test.
+
+**Tests of the conclusions**
+
+The script reconstructs Q and W̃ by exact coefficient subtraction. In this box Q has degree at most two. Rational comparisons and squaring with sign checks suffice at every pole.
+
+The test checks the signs of H at zero and of each circle derivative directly from D and the reciprocal polynomial. For the latter it evaluates
+
+$$
+2\operatorname{Re}(-zD'(z)\overline{P^*(z)})=2|P^*(z)|^2c_\zeta
+\quad(z=\zeta).
+$$
+
+It also checks the entire kernel identity by polynomial division. The numerator B of the proper fraction with those principal parts is characterized by
+
+$$
+\deg B<\deg H,\qquad B(\zeta)=2P^*(\zeta)/\zeta.
+$$
+
+The kernel sum equals B divided by H minus half the value of that fraction at zero, since each kernel has opposite values at zero and infinity. Clearing denominators tests the identity coefficient by coefficient.
+
+For Theorem 2 the signs of W̃ at successive poles alternate, ending negative. Its positive leading coefficient forces the last zero. The test independently verifies both weight formulas by checking
+
+$$
+-\widetilde W(y_i)c_\zeta=
+\begin{cases}
+2\widetilde Q'(y_i)&\zeta\ne\pm1,\\
+\widetilde Q'(y_i)&\zeta=\pm1.
+\end{cases}
+$$
+
+The finite search checks small examples only. The proofs above supply the general argument.
+
+### What relies on these results
+
+The independent checker takes the root order as a mathematical premise.\
+It does not reconstruct P or evaluate the circle map from each certificate.
+
+- **Theorem 1.** Part (a) gives the simple interior roots in (1), their count and the endpoint flags. Part (c) fixes the sign of L. Parts (b) and (c) supply the positive weights used by Theorem 2.
+- **Theorem 2.** Strict interlacing gives nonvanishing in §5 and the nonzero resultant used in §6. It prevents an auxiliary factor in §7 from belonging to both polynomials and fixes the signs and strict gaps used in §§8–9 and §11.
+- **Algebraic identities.** The coefficient sums in §4 and the second moment in §13 use the representations and leading coefficients. The congruences in §§5 and 14 are algebraic. They do not alone give interlacing or nonvanishing.
+
+In [`patterns.py`](../../analysis/root_coordinate_cuts/indep/patterns.py), `Pattern.m`, `Pattern.targets` and the interior boxes in `Layout` use the degrees, endpoints and normalization from Theorem 1.\
+`Pattern.limits`, `Layout.chain` and `Layout.possible` use nonvanishing, alternating order and the resulting bounds from Theorem 2.
+
+In [`witness.py`](../../analysis/root_coordinate_cuts/indep/witness.py), `Tangent.distance` and `Tangent.logterm` need separated roots and nonzero products.\
+`Tangent.bound` uses the strict order constraints and the bound for the final companion root.\
+`moment` uses the coefficient representation for Q.
+
+A failure of those premises would leave affected exclusions unsupported even if the numerical replay still agreed.\
+A mistake confined to a partial fraction formula would need a separate impact check, since the checker never consumes the individual weights.
+
+**Outside this review.** I did not review §10 coverage, Theorem 4 or the mirror-image bound.\
+I traced their surrounding dependencies only where needed to identify the scope of these two theorems.
 
 ## Counterexample
 
@@ -713,8 +974,7 @@ In the full run all four real groups completed with zero claims and zero empty p
 
 ## What remains open
 
-[Revision `d50c9b00` of `#788`](#review-of-the-proposed-parity-correction) fixes the endpoint bounds in §5(ii).\
-Re-read at `4714fcc0` — §5 bounds and `rules()` pass, but in `A1` zero is possible at 2 only away from poles and “is false” should say “can fail” for odd Q.\
+The [earlier §5 wording issues](#review-of-the-proposed-parity-correction) were addressed on `main` by `#788` and `#790`.\
 The Python site bounds need no change.
 
 - Drew decides whether this satisfies the independent review requested in [`ASTRA_REVIEW_QUEUE.md`](../ASTRA_REVIEW_QUEUE.md).
