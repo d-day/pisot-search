@@ -714,7 +714,7 @@ In the full run all four real groups completed with zero claims and zero empty p
 ## What remains open
 
 [Revision `d50c9b00` of `#788`](#review-of-the-proposed-parity-correction) fixes the endpoint bounds in §5(ii).\
-I recommend spelling out the sites in §5(i) and specifying that `B0` has no endpoint pole.\
+Re-read at `4714fcc0` — §5 bounds and `rules()` pass, but in `A1` zero is possible at 2 only away from poles and “is false” should say “can fail” for odd Q.\
 The Python site bounds need no change.
 
 - Drew decides whether this satisfies the independent review requested in [`ASTRA_REVIEW_QUEUE.md`](../ASTRA_REVIEW_QUEUE.md).
