@@ -1,0 +1,111 @@
+//! Group-level tests: the real binary on small record files.
+//!
+//! Each case was a way for the fast path to accept, or to misreport, a record that no honest checker should
+//! accept (see rust/certcheck-fast/README.md). The records are the probes of
+//! analysis/root_coordinate_cuts/indep/checker_probes.py. Each must be refused (exit 1), in the mode
+//! fast and in the mode both. `good_control` must pass, so a refusal is not just a broken harness.
+use serde_json::{json, Value};
+use std::process::Command;
+
+const CLASSES: [[i64; 2]; 4] = [[0, 0], [0, 1], [1, 0], [1, 1]];
+
+fn base() -> Value {
+    json!({"t": 16, "case": "B1", "L": 2, "mask": 0, "type": "leaf", "cls": [0, 0], "gst": {}, "cuts": [],
+           "counts": [16], "wpos": {}, "den": 1, "lden": 1, "x": vec![0; 33], "lam": {}, "nu": [0, 0],
+           "range": [5, 5]})
+}
+fn with(mut r: Value, k: &str, v: Value) -> Value {
+    r[k] = v;
+    r
+}
+fn good() -> Value {
+    with(with(with(base(), "range", json!([65, 65])), "nu", json!([-1, 0])), "kap", json!({"0": 1}))
+}
+fn claim() -> Value {
+    json!({"t": 16, "case": "B1", "L": 2, "mask": 0, "type": "claim", "range": [5, 5]})
+}
+fn all_classes(r: &Value) -> Vec<Value> {
+    CLASSES.iter().map(|c| with(r.clone(), "cls", json!(c))).collect()
+}
+
+/// (exit code, stdout, stderr)
+fn run(name: &str, mode: &str, recs: &[Value]) -> (i32, String, String) {
+    let dir = std::env::temp_dir().join(format!("certcheck-edge-{}-{}-{}", std::process::id(), name, mode));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("records.jsonl");
+    let text: String = recs.iter().map(|r| format!("{}\n", r)).collect();
+    std::fs::write(&f, text).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_certcheck-fast"))
+        .arg("--files")
+        .arg(&f)
+        .env("CERTCHECK_MODE", mode)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn good_control_passes() {
+    for m in ["fast", "both"] {
+        let (rc, out, _) = run("good", m, &[good()]);
+        assert_eq!(rc, 0, "{}: {}", m, out);
+        assert!(out.contains("all certificates passed"), "{}", out);
+    }
+}
+
+/// b1 = 32 and nu_y * b1 = -2^63: negating its fixed-point encoding wrapped in i128 in leaf_fast. The four
+/// edge leaves are not valid certificates for A1 = 5 and the claim for A1 = 5 must stay uncovered.
+#[test]
+fn edge_group_is_refused() {
+    let edge = with(with(base(), "nu", json!([-(1i64 << 58), 0])), "kap", json!({"1": 1i64 << 58}));
+    let mut recs = vec![good()];
+    recs.extend(all_classes(&edge));
+    recs.push(claim());
+    for m in ["fast", "both"] {
+        let (rc, out, _) = run("edge", m, &recs);
+        assert_eq!(rc, 1, "{}: {}", m, out);
+        assert!(out.contains("5 checked, 4 failed"), "{}: {}", m, out);
+        assert!(out.contains("UNCOVERED"), "{}: {}", m, out);
+        assert!(out.contains("the bound is not negative at A1 = 5"), "{}: {}", m, out);
+    }
+}
+
+/// sg2 = 2^61 at level two: the moment terms overflowed. The record must fail, not be accepted.
+#[test]
+fn moment_edge_is_refused() {
+    let leaf2 = json!({"t": 2, "case": "B1", "L": 1, "mask": 2, "type": "leaf2", "cls": [0, 0], "gst": {},
+                       "cuts": ["r1/2", "s2"], "counts": [1, 0, 0], "wpos": {}, "den": 1, "lden": 1,
+                       "x": [0, 0, 0, 0], "lam": {}, "nu": [0, 0], "range": [2, 2], "a2": [4, 4],
+                       "mu2": 0, "sg2": 1i64 << 61});
+    for m in ["fast", "both"] {
+        let (rc, out, _) = run("moment", m, &[good(), leaf2.clone()]);
+        assert_eq!(rc, 1, "{}: {}", m, out);
+        assert!(out.contains("2 checked, 1 failed"), "{}: {}", m, out);
+        assert!(out.contains("the bound is not negative at A1 = 2, A2 = 4"), "{}: {}", m, out);
+    }
+}
+
+/// A level-2 claim for L = 2^60 has an admissible A2 range far outside i64. It used to read as "no admissible
+/// A2" (closed). It must now be an error and the run must fail.
+#[test]
+fn huge_l_report_is_an_error_not_closed() {
+    let c = json!({"t": 16, "case": "B1", "L": 1i64 << 60, "mask": 0, "type": "claim2", "A1": 0, "range": [0, 0]});
+    for m in ["fast", "both"] {
+        let (rc, out, _) = run("huge", m, &[c.clone()]);
+        assert_eq!(rc, 1, "{}: {}", m, out);
+        assert!(out.contains("outside i64"), "{}: {}", m, out);
+        assert!(out.contains("Level-2 report incomplete"), "{}: {}", m, out);
+    }
+}
+
+#[test]
+fn unknown_mode_is_refused_and_named() {
+    let (rc, _, err) = run("badmode", "Both", &[good()]);
+    assert_eq!(rc, 2);
+    assert!(err.contains("not one of fast, exact, both"), "{}", err);
+}
