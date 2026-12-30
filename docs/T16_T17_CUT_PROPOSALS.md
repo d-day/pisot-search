@@ -173,8 +173,9 @@ Four exact consequences, each used by the search below:
 
 - **Checked so far:** at all 27 saved points of `certs/witness_points_t14_L6.jsonl`, the corollary and D2 to D4 hold: $\sum\tau_k=A/2$ to 4 decimals, every $\tau_k>0$, both pole sums equal `3.0`.
   That is arithmetic on stored points, run on the laptop in a second; it is not a search and not a proof.
-- **Not checked:** the same on the 937 real units of `data/units1.json` in exact arithmetic.
-  It follows from statements already tested there, so I expect no surprise, but it has not been run.
+- **Checked on real units:** all 937 units of `data/units1.json` (traces `−2` to `3`, degree up to 38) pass, with 0 failures.
+  D1 and $\sum\tau_k=A/2$ were compared in exact integers; positivity, D2, D3 and D4 in floating point (laptop, `0.3 s`).
+- **Not checked:** positivity and D2 to D4 in exact arithmetic, and the script is not in the repository yet.
 
 ### Why the tree should be small
 
@@ -244,7 +245,7 @@ It needs new code first, so it is a `MISSING-HARNESS` item with its own small PR
 - **Measure:** sampled companion row total with its standard error, against the row totals above.
 - **Abandon rule:** if the companion row at `t = 16` is not at least `100` times below `10^15.44`, stop and record the idea as failed.
 - **Cost (modelled):** under `$1` of node time for the sampling, by the `36` minutes the 20,000-path sample took; the cost is the Smith's time.
-- **Cheaper still, and first:** the exact check of the corollary on the 937 units (laptop, seconds).
+- **Cheaper still, and first:** put the 937-unit check in the repository as a unit test with exact arithmetic throughout (laptop, seconds).
 
 ### What would falsify it cheaply
 
@@ -423,7 +424,7 @@ None has been asked for yet.
 This lists what I did not read, run or verify, so a gap is not taken for a pass.
 
 - **No cluster run:** every number marked modelled is a model; no placement was previewed.
-- **The dual corollary on real units:** checked at the 27 saved float points only.
+- **The dual corollary in exact arithmetic:** D1 and the sum are exact on the 937 units; positivity and D2 to D4 are floating point there and at the 27 saved points.
 - **The equal-volume argument** behind the modelled gain.
 - **Field-discriminant constants:** from memory.
 - **`enum_q.c`:** I did not read how its cuts would carry over to a companion mode.
