@@ -285,6 +285,39 @@ Each run injected preemption (+10 min), crash (+20 min), and clean stop (+30 min
 - **Testing lessons:** `t=10` finishes in 2.5 min (too fast to test takeover); size runs from measurements, not ledger core-hours (~4x too high); use built-in fault injection (`docs/JOBS.md`, "Fault settings"; unused fault exits `2`); AWS Spot poweroff takes ~6 min to confirm and immediate restart hits `IncorrectSpotRequestState` (`node_start` retries via `SPOT_RETRY_SEC`).\
   Not tested: crash losing recent disk writes, lease optimality, or throughput.
 
+### Losing the machine mid-job (`2026-12-30`)
+
+These runs cut the power to the machine running a pinned test job, to see whether the job picks up where it left off and still gives the right answers.
+Each used `job.py interrupt` (`docs/JOBS.md`, "Interrupting a machine") on `gcs-cent1`, the only Google Spot node.
+
+All runs searched the same 34 `t=11` cells on pin `6c44a9d`, with `PISOT_TEST_LEASE_TTL=300` and `--copy-results`.
+A lease is how long a lost node's claim on a cell keeps other workers away.
+
+| Run | Cut | Result |
+|---|---|---|
+| `intr-g-1` | `notice` | PASS |
+| `intr-g-2` | `abrupt` | void |
+| `intr-g-3` | `abrupt` | PASS |
+| `intr-base-1` | none | reference |
+
+- **`intr-g-1`:** a normal shutdown request.\
+  Back on a new boot after `117 s`; the worker drained in `0.18 s`; resumed on the pin and finished all 34 cells.\
+  The node powered off once more with 4 cells still leased, and a second power-on finished the job (cause unknown; the journal was unreadable).
+- **`intr-g-2`:** void.\
+  The cut landed `5 s` after the job had finished; `--check` correctly failed ("a worker run after the cut").
+- **`intr-g-3`:** a power cut (`gcloud compute instances reset`) at 10 of 34 cells.\
+  Back on a new boot after `49 s`; a new worker started `74 s` after the cut with `done=14`, and finished all 34 cells.
+- **`intr-base-1`:** the clean reference: the same cells and pin with no cut.\
+  It ran on `oci-s3-ad1` and `oci-e5-ad1` (`31 min 45 s`, about `$0.07`), and `check_test_run.py` passed on all 34 cells.
+- **Answers:** `check_test_run.py` passed on all 34 cells in every finished run.\
+  All runs print the same 4 notes: `B11 d1 L2`–`L5` have 2, 326, 1119 and 326 dead (`EMPTY`) candidates the ledger lists and the test does not.\
+  Both cut runs pass `--check --baseline intr-base-1` in full, so the cut did not cause the notes.
+- **Lease wait, by hand:** of 5 cells `intr-g-3` had claimed but not finished, 2 were taken back about `305 s` and `325 s` after the first claim, which fits the `300 s` lease.\
+  The other 3 show no new claim event in the copied ledger, which is unexplained.\
+  `--check` does not test this.
+- **Cost:** about `$0.10` per cut run.
+- **Not shown:** a real Spot reclaim, Spot capacity coming back, AWS, and proof jobs.
+
 ## Open decisions
 
 These two items require Drew's decision before implementation.
