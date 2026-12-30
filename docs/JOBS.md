@@ -706,9 +706,36 @@ They are test runs, so none of them counts toward the proof.
   A pin whose search program matched was copied (`enum_q=copied`, 4 s).
 * **Update at a job start:** two nodes moved to newer code between two jobs, and one of them stayed up.\
   The pinned job that ran next kept its own commit.
-* **Not tested:** a machine power-off such as a Spot reclaim.
+* **Not tested yet:** a machine power-off such as a Spot reclaim. `job.py interrupt` is the way to test it ("Interrupting a machine").
 * **Update under a running job:** a node updates by itself only when it has no job.\
   `PISOT_TEST_UPDATE_UNDER_JOB_SEC` makes it happen on purpose ("Fault settings").
+
+### Interrupting a machine
+
+`job.py interrupt` cuts the power to the Spot machine that runs a pinned test job, then brings the machine back.\
+A Spot machine is a cheap cloud machine that the provider may take away at any time.\
+This tests what no other test reaches: a whole machine lost in the middle of a job, and the job going on from its pinned code.
+
+* **Off by default:** nothing happens unless you add `--yes`. Without it the command only prints what it would do.
+* **Google Cloud only:** other providers are refused until their own wiring exists.
+* **Two ways:**
+  * `--how notice`: `gcloud compute instances stop`, a shutdown request like the notice before a reclaim. The node saves its place and gives its cells back. The machine stays stopped, so the command starts it.
+  * `--how abrupt`: `gcloud compute instances reset`, a power cut. Nothing is saved. The restarted node has a new session and must wait for its own old lease to run out before it takes its cells back.
+* **Not used:** `gcloud compute instances simulate-maintenance-event`. Google's guide does not say what it does to a Spot machine, so its result would prove nothing here.
+* **Refused unless all of these hold:** the message names every reason that fails.
+  * **Job:** it is on, is a `search` test job, has `--pin`, has `--copy-results`, and is not a proof job.
+  * **Machine:** exactly one node reports the job, and `docs/fleet.json` marks it `spot`, `gcp`, and a node that takes jobs.
+  * **Lease:** for `abrupt`, the job sets `PISOT_TEST_LEASE_TTL` to `600` or less (the default lease is `1800` seconds, too long to wait for).
+  * **Boot:** the command can read the node's last boot id from `queue/up/<node>.json`. Without it a restart cannot be told from no restart.
+* **What it does:** it reads the boot id, runs the cloud command, starts the machine if it stays stopped, and waits for a new boot id.\
+  It gives up after `600` seconds. It never stops the job or repairs the machine by itself; it names what to check.
+* **Check afterwards:** `job.py interrupt <job> --how <how> --check` copies the results and checks the run folder.
+  * **Starts:** `shadow_ledger.jsonl` has at least two `run_start` events, and every one has the pinned `git_sha`.
+  * **Code:** `run.json` `git_sha` is the pin.
+  * **Answers:** `analysis/check_test_run.py --strict` passes.
+  * **Not checked:** for `abrupt`, that a cell was taken back only after its old lease ran out. The copied files do not show it; look in `worker.log` on the node.
+* **Notice:** the machine stop sends the usual node `stop` notice, because the notice list has no kind for an interruption.
+* **Not proven by this test:** Spot capacity coming back after a real reclaim, another node taking over cells, proof-mode runs, and AWS.
 
 ## Disk size
 
