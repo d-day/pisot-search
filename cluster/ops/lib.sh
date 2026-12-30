@@ -492,11 +492,13 @@ node_interrupt() {
   esac
   ssh_close_master
   _CACHED_NODE_IP=""
-  notify node_action action=stop by="$(ops_by) (interrupt $how)"
   case "$how" in
-    notice) run gcloud compute instances stop "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
-    abrupt) run gcloud compute instances reset "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
+    notice) run gcloud compute instances stop "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet || return $? ;;
+    abrupt) run gcloud compute instances reset "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet || return $? ;;
   esac
+  # Told only after the command worked, so a failed one sends no notice. The action word is `stop` for both modes
+  # (the notice topics know no other); `by` says which kind of interruption it was.
+  notify node_action action=stop by="$(ops_by) (interrupt $how)"
 }
 node_terminate() {
   _node_terminate_machine "$@" || return $?

@@ -793,6 +793,33 @@ def stop(store, a):
         print('The program itself was not touched. Its node stays on, and costs money, until the program ends.')
 
 
+def interrupt_record_path(jid):
+    """Where the record of an interruption is kept: next to the job's results folder, not inside it."""
+    return os.path.join(runs_dir(), f'{jid}-interrupt.json')
+
+
+def save_interrupt_record(rec):
+    path = interrupt_record_path(rec['job'])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(rec, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def load_interrupt_record(jid, how):
+    """The saved record for this job and mode, or None when there is none, it is unreadable or it is for another mode."""
+    try:
+        with open(interrupt_record_path(jid), encoding='utf-8') as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or rec.get('job') != jid or rec.get('how') != how or not rec.get('node') \
+            or not isinstance(rec.get('at'), (int, float)):
+        return None
+    return rec
+
+
 def interrupt_cmd(store, a, now):
     """`interrupt`: preview (default), do it (--yes), or check the results afterwards (--check)."""
     job = store.get(a.id)
@@ -809,7 +836,7 @@ def interrupt_cmd(store, a, now):
         print(INT.preview(p))
         return 0
     try:
-        done = INT.execute(p, wake.W.ops, wake.W.s3_read, wake.start_node)
+        done = INT.execute(p, wake.W.ops, wake.W.s3_read, wake.start_node, save=save_interrupt_record)
     except INT.Refused as e:
         print(f'{a.id}: nothing was done:\n  ' + '\n  '.join(e.reasons), file=sys.stderr)
         return 2
@@ -819,31 +846,54 @@ def interrupt_cmd(store, a, now):
 
 
 def interrupt_check(store, job, how):
-    """After the job ended: copy the results and check the restarted node ran the pinned code both times."""
+    """After the job ended: copy the results and check the interruption really happened, the restarted node ran
+    the pinned code, and the answers match the committed ledger for the cells that have a row there."""
     if job.get('state') == 'on':
         print(f'{job["id"]}: the job is still on; check it after it ends', file=sys.stderr)
         return 2
+    cut = load_interrupt_record(job['id'], how)
+    if cut is None:
+        print(f'{job["id"]}: there is no record of an `{how}` interruption of this job on this computer '
+              f'({interrupt_record_path(job["id"])}), so nothing can be checked: a plain restart of the worker would look the same',
+              file=sys.stderr)
+        return 2
+    if 'new_boot' not in cut:
+        print(f'{job["id"]}: the record shows the machine was cut but never seen back on a new boot; '
+              'the run is not a finished interruption test', file=sys.stderr)
     folders = collect(store, job)
     if not folders:
         print(f'{job["id"]}: no node has copied anything, so nothing can be checked')
         return 1
-    ok = True
+    ok = 'new_boot' in cut
+    if not any(os.path.basename(os.path.normpath(d)) == cut['node'] for d in folders):
+        ok = False
+        print(f'FAIL  no run folder from {cut["node"]}, the node that was interrupted')
     for d in folders:
         print(f'\n{d}')
-        for name, good, detail in INT.check_folder(d, job.get('pin') or ''):
+        for name, good, detail in INT.check_folder(d, job.get('pin') or '', cut):
             ok = ok and good
             print(f'  {"PASS" if good else "FAIL"}  {name}: {detail}')
     checker = os.path.join(REPO_ROOT, 'analysis', 'check_test_run.py')
-    r = subprocess.run([sys.executable, checker, '--strict'] + [x for d in folders for x in ('--run-dir', d)],
+    r = subprocess.run([sys.executable, checker] + [x for d in folders for x in ('--run-dir', d)],
                        capture_output=True, text=True, check=False)
-    print('\ncheck_test_run.py --strict: ' + ('PASS' if r.returncode == 0 else 'FAIL'))
+    try:
+        summary, _ = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index('{'):])
+    except ValueError:
+        summary = {}
+    compared, skipped = summary.get('compared_with_ledger'), summary.get('not_compared') or []
+    print(f'\ncheck_test_run.py: {"PASS" if r.returncode == 0 else "FAIL"}; cells compared with the ledger: '
+          f'{compared if compared is not None else "unknown"}; finished but not compared (no ledger row): {len(skipped)}')
     if r.returncode != 0:
         ok = False
         print((r.stdout + r.stderr).strip()[-1500:])
+    elif not compared:
+        ok = False
+        print('NOT CHECKED: no cell was compared with the ledger, so the answers are not confirmed. '
+              'Use cells that the ledger has rows for.')
     if how == INT.ABRUPT:
         print('NOT CHECKED: that a cell was taken back only after its old lease ran out. '
               'It is not in the copied files; look for it in worker.log on the node.')
-    print(f'{job["id"]}: ' + ('every check here passed' if ok else 'a check FAILED'))
+    print(f'{job["id"]}: ' + ('every check here passed' if ok else 'a check FAILED or could not be made'))
     return 0 if ok else 1
 
 

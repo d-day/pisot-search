@@ -7,6 +7,7 @@ It tests what no other test can: a whole machine lost in the middle of a job, as
 Everything that touches the world is passed in (`ops`, `read`, `start_node`, `clock`, `sleep`), so the tests
 run on fakes and no machine is ever touched by them.
 """
+import datetime
 import json
 import os
 import time
@@ -97,8 +98,7 @@ def preview(p):
     lines = [f'{p["job"]}: interrupt {p["node"]} ({p["how"]})',
              f'  job pinned to code {p["pin"][:12]}',
              f'  cloud command: {cmd}',
-             f'  then: wait for {p["node"]} to report a new boot' +
-             (', starting the machine if it stays stopped' if p['how'] == NOTICE else ''),
+             f'  then: wait for {p["node"]} to report a new boot, starting the machine if it stays stopped (that costs money)',
              f'  gives up after {WAIT_SEC} s without a new boot; nothing is stopped for you then']
     if p['how'] == ABRUPT:
         lines.append(f'  the restarted node waits for its old lease ({p["lease_ttl"]} s) before taking its cells back')
@@ -117,15 +117,27 @@ def boot_id(read, uri):
         return 'error', ''
 
 
-def execute(p, ops, read, start_node, clock=time.time, sleep=time.sleep, say=print, wait_sec=WAIT_SEC, poll_sec=POLL_SEC):
+def execute(p, ops, read, start_node, clock=time.time, sleep=time.sleep, say=print, wait_sec=WAIT_SEC, poll_sec=POLL_SEC,
+            save=None):
     """Interrupt the machine and wait until it reports a new boot. Returns a dict on success.
-    Raises Refused before touching the machine when the old boot cannot be read, and RuntimeError afterwards
-    when the machine does not come back (the message says what to check; nothing is repaired automatically)."""
+    Raises Refused before touching the machine when the machine is not running, the cluster file is not this node's,
+    or the old boot cannot be read; and RuntimeError afterwards when the machine does not come back (the message says
+    what to check; nothing is repaired automatically).
+    save(record) is called with what `--check` needs: once right after the cloud command succeeds (old boot and the
+    time of the cut) and again when the new boot is seen. Without that record a later check could not tell an
+    interruption from an ordinary restart of the worker."""
     cluster = p['cluster']
     rc, out = ops(cluster, 'node_up_uri')
     uri = out.strip()
     if rc != 0 or not uri.startswith('s3://'):
         raise Refused([f'{p["node"]}: cannot tell where it reports its boot (no PISOT_STATUS_S3_URI in its cluster file)'])
+    if not uri.endswith(f'/{p["node"]}.json'):
+        raise Refused([f'the cluster file {cluster} reports to {uri.rsplit("/", 1)[-1]}, not to {p["node"]}.json: '
+                       'it may belong to another machine, so nothing was touched'])
+    rc, state = ops(cluster, 'node_state')
+    if rc != 0 or state.strip() != 'running':
+        raise Refused([f'{p["node"]} is {state.strip() or "in an unknown state"} now, not running (its last report may be old): '
+                       'nothing was touched, so no machine is started for a test that cannot happen'])
     st, old = boot_id(read, uri)
     if not old:
         raise Refused([f'{p["node"]}: its last boot cannot be read from {uri} ({st}); without it a restart could not be told apart'])
@@ -135,6 +147,9 @@ def execute(p, ops, read, start_node, clock=time.time, sleep=time.sleep, say=pri
     if rc != 0:
         raise RuntimeError(f'the cloud command failed (exit {rc}). The machine may be in any state: '
                            f'check it with job.py fleet --live before doing anything else')
+    record = {'job': p['job'], 'node': p['node'], 'how': p['how'], 'pin': p['pin'], 'at': t0, 'old_boot': old}
+    if save:
+        save(dict(record))
     started = False
     deadline = t0 + wait_sec
     while clock() < deadline:
@@ -142,7 +157,10 @@ def execute(p, ops, read, start_node, clock=time.time, sleep=time.sleep, say=pri
         if now_boot and now_boot != old:
             took = clock() - t0
             say(f'{p["node"]}: back on a new boot {now_boot[:8]} after {took:.0f} s' + (' (started by this command)' if started else ''))
-            return {'old_boot': old, 'new_boot': now_boot, 'seconds': round(took), 'started': started, 'at': t0}
+            done = dict(record, new_boot=now_boot, seconds=round(took), started=started)
+            if save:
+                save(dict(done))
+            return done
         if not started:
             rc, state = ops(cluster, 'node_state')
             if rc == 0 and state.strip() == 'stopped':
@@ -169,12 +187,35 @@ def _lines(path):
         return
 
 
-def check_folder(folder, pin):
-    """[(name, ok, detail)] for one copied run folder: the restarted node ran the pinned code both times."""
+def _epoch(v):
+    """Seconds since 1970 for a `ts_wall` (an ISO UTC text, or already a number), or None."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    try:
+        return datetime.datetime.fromisoformat(str(v).replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return None
+
+
+def check_folder(folder, pin, cut=None):
+    """[(name, ok, detail)] for one copied run folder. Every start must be on the pin and clean. When `cut` (the
+    saved record of the interruption) is given and this is the interrupted node's folder, the folder must also show a
+    start before the cut and a start after it. Times are the node's clock against this computer's, so a few seconds
+    of difference are ignored by a restart taking minutes, not by a wrongly set clock."""
     starts = [e for e in _lines(os.path.join(folder, 'shadow_ledger.jsonl')) if e.get('event') == 'run_start']
     shas = sorted({str(e.get('git_sha') or '')[:40] for e in starts})
-    rows = [('two or more starts', len(starts) >= 2, f'{len(starts)} `run_start` event(s)'),
-            ('every start on the pin', bool(starts) and all(s == pin for s in shas), f'git_sha: {", ".join(s[:12] for s in shas) or "none"}; pin {pin[:12]}')]
+    rows = []
+    if cut and os.path.basename(os.path.normpath(folder)) == cut.get('node'):
+        at = cut.get('at')
+        times = [_epoch(e.get('ts_wall')) for e in starts]
+        before = sum(1 for t in times if t is not None and t < at)
+        after = sum(1 for t in times if t is not None and t > at)
+        rows.append(('a start before the cut', before >= 1, f'{before} `run_start` before it'))
+        rows.append(('a start after the cut', after >= 1, f'{after} `run_start` after it'))
+    rows.append(('every start on the pin', bool(starts) and all(s == pin for s in shas),
+                 f'{len(starts)} start(s); git_sha: {", ".join(s[:12] for s in shas) or "none"}; pin {pin[:12]}'))
+    dirty = sum(1 for e in starts if e.get('git_dirty') is True)
+    rows.append(('every start clean', dirty == 0, f'{dirty} start(s) with changed tracked files'))
     try:
         with open(os.path.join(folder, 'run.json'), encoding='utf-8') as f:
             sha = str(json.load(f).get('git_sha') or '')

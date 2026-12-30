@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -145,6 +146,10 @@ class Preview(unittest.TestCase):
             self.assertIn('Nothing was done. Add --yes', t)
             self.assertIn('gcs-cent1', t)
 
+    def test_both_modes_warn_that_a_stopped_machine_may_be_started(self):
+        for how in INT.HOWS:
+            self.assertIn('starting the machine if it stays stopped', INT.preview(make_plan(how)))
+
     def test_each_how_names_its_own_command(self):
         self.assertIn('instances stop', INT.preview(make_plan('notice')))
         self.assertIn('instances reset', INT.preview(make_plan('abrupt')))
@@ -164,9 +169,10 @@ class Clock:
 class World:
     """A fake machine: `ops` runs the named shell function, `read` is the up signal, `start_node` the start script."""
 
-    def __init__(self, boots, states=(), cloud_rc=0, up_uri=URI, start_ok=True, per_read=None):
+    def __init__(self, boots, states=(), cloud_rc=0, up_uri=URI, start_ok=True, before='running'):
         self.boots = list(boots)            # what each read of the up file returns, the last one repeating
-        self.states = list(states)          # what each node_state returns
+        self.before = before                # the machine's state when the command looks, before any cloud command
+        self.states = list(states)          # what each later node_state returns (the wait loop)
         self.cloud_rc, self.up_uri, self.start_ok = cloud_rc, up_uri, start_ok
         self.calls, self.started, self.clock = [], 0, Clock()
 
@@ -177,6 +183,8 @@ class World:
         if script.startswith('node_interrupt'):
             return self.cloud_rc, ''
         if script == 'node_state':
+            if not self.interrupted():
+                return 0, self.before + '\n'
             return 0, (self.states.pop(0) if self.states else 'running') + '\n'
         raise AssertionError(script)
 
@@ -190,9 +198,9 @@ class World:
         self.started += 1
         return self.start_ok
 
-    def run(self, how='notice', wait_sec=600):
+    def run(self, how='notice', wait_sec=600, save=None):
         return INT.execute(make_plan(how), self.ops, self.read, self.start_node, clock=self.clock,
-                           sleep=self.clock.sleep, say=lambda *_: None, wait_sec=wait_sec, poll_sec=10)
+                           sleep=self.clock.sleep, say=lambda *_: None, wait_sec=wait_sec, poll_sec=10, save=save)
 
     def interrupted(self):
         return [c for c in self.calls if c[1].startswith('node_interrupt')]
@@ -254,21 +262,78 @@ class Execute(unittest.TestCase):
         w = World(['old', '', '', 'new'])
         self.assertEqual(w.run('abrupt')['new_boot'], 'new')
 
+    def test_a_machine_that_is_already_stopped_is_not_touched(self):
+        for state in ('stopped', 'pending', 'stopping', 'none'):
+            w = World(['old'], before=state)
+            with self.assertRaises(INT.Refused) as c:
+                w.run('notice')
+            self.assertIn(state, str(c.exception))
+            self.assertEqual((w.interrupted(), w.started), ([], 0))
+
+    def test_a_cluster_file_of_another_node_is_not_touched(self):
+        w = World(['old'], up_uri='s3://bucket/queue/up/aws-east1.json')
+        with self.assertRaises(INT.Refused) as c:
+            w.run('abrupt')
+        self.assertIn('gcs-cent1.json', str(c.exception))
+        self.assertEqual(w.interrupted(), [])
+
+    def test_a_reset_that_leaves_the_machine_stopped_starts_it_and_says_so(self):
+        w = World(['old', 'old', 'new'], states=['stopped', 'running'])
+        r = w.run('abrupt')
+        self.assertEqual((r['started'], w.started), (True, 1))
+        self.assertEqual(w.interrupted(), [('gcp-central', 'node_interrupt abrupt')])
+
+    def test_the_record_is_saved_right_after_the_cut_and_again_on_the_new_boot(self):
+        saved = []
+        w = World(['old', 'old', 'new'])
+        w.run('abrupt', save=lambda r: saved.append((r, list(w.interrupted()))))
+        self.assertEqual(len(saved), 2)
+        first, calls = saved[0]
+        self.assertEqual(calls, [('gcp-central', 'node_interrupt abrupt')])      # saved after the command ran
+        self.assertEqual((first['job'], first['node'], first['how'], first['pin'], first['old_boot']),
+                         ('int-1', 'gcs-cent1', 'abrupt', PIN, 'old'))
+        self.assertEqual(first['at'], 1000.0)
+        self.assertNotIn('new_boot', first)
+        self.assertEqual((saved[1][0]['new_boot'], saved[1][0]['at']), ('new', 1000.0))
+
+    def test_the_record_is_kept_when_the_machine_never_comes_back(self):
+        saved = []
+        w = World(['old'])
+        with self.assertRaises(RuntimeError):
+            w.run('abrupt', wait_sec=30, save=saved.append)
+        self.assertEqual(len(saved), 1)
+        self.assertNotIn('new_boot', saved[0])
+
+    def test_nothing_is_saved_when_nothing_was_done(self):
+        for w in (World(['old'], before='stopped'), World([None]), World(['old'], cloud_rc=1)):
+            saved = []
+            with self.assertRaises((INT.Refused, RuntimeError)):
+                w.run('notice', save=saved.append)
+            self.assertEqual(saved, [])
+
 
 def write(folder, name, lines):
     with open(os.path.join(folder, name), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
 
 
-def start_line(sha):
-    return json.dumps({'event': 'run_start', 'ts_wall': 1, 'git_sha': sha})
+AT = 1_700_000_000.0
+BEFORE = '2023-11-14T22:00:00.000Z'      # 13 minutes before AT (22:13:20 UTC)
+AFTER = '2023-11-14T22:20:00.000Z'       # 6 minutes after AT
+
+
+def start_line(sha, ts=BEFORE, dirty=False):
+    return json.dumps({'event': 'run_start', 'ts_wall': ts, 'git_sha': sha, 'git_dirty': dirty})
 
 
 class Folder(unittest.TestCase):
-    def folder(self, starts, run_sha=PIN, torn=False):
-        d = tempfile.mkdtemp()
-        self.addCleanup(lambda: __import__('shutil').rmtree(d, ignore_errors=True))
-        lines = [start_line(s) for s in starts] + [json.dumps({'event': 'cell_done'})]
+    def folder(self, starts, run_sha=PIN, torn=False, node='gcs-cent1'):
+        """starts: sha, or (sha, ts_wall), or (sha, ts_wall, dirty). The folder is named after the node, as `collect` does."""
+        parent = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(parent, ignore_errors=True))
+        d = os.path.join(parent, node)
+        os.mkdir(d)
+        lines = [start_line(*((x,) if isinstance(x, str) else x)) for x in starts] + [json.dumps({'event': 'cell_done'})]
         if torn:
             lines.append('{"event": "run_st')
         write(d, 'shadow_ledger.jsonl', lines)
@@ -276,66 +341,122 @@ class Folder(unittest.TestCase):
             write(d, 'run.json', [json.dumps({'git_sha': run_sha})])
         return d
 
-    def rows(self, d):
-        return {n: ok for n, ok, _ in INT.check_folder(d, PIN)}
+    CUT = {'node': 'gcs-cent1', 'at': AT}
 
-    def test_two_starts_on_the_pin_pass(self):
-        self.assertTrue(all(self.rows(self.folder([PIN, PIN])).values()))
+    def rows(self, d, cut=CUT):
+        return {n: ok for n, ok, _ in INT.check_folder(d, PIN, cut)}
 
-    def test_one_start_fails(self):
-        r = self.rows(self.folder([PIN]))
-        self.assertFalse(r['two or more starts'])
-        self.assertTrue(r['every start on the pin'])
+    GOOD = [(PIN, BEFORE), (PIN, AFTER)]
+
+    def test_a_start_before_the_cut_and_one_after_pass(self):
+        r = self.rows(self.folder(self.GOOD))
+        self.assertTrue(all(r.values()), r)
+        self.assertIn('a start before the cut', r)
+        self.assertIn('a start after the cut', r)
+
+    def test_a_worker_restart_without_the_cut_is_not_an_interruption(self):
+        # both starts are before the cut: the worker crashed or the job was stopped and started, nothing else
+        r = self.rows(self.folder([(PIN, BEFORE), (PIN, '2023-11-14T22:05:00Z')]))
+        self.assertTrue(r['a start before the cut'])
+        self.assertFalse(r['a start after the cut'])
+
+    def test_one_start_only_has_no_start_after_the_cut(self):
+        self.assertFalse(self.rows(self.folder([(PIN, BEFORE)]))['a start after the cut'])
+
+    def test_starts_only_after_the_cut_have_none_before_it(self):
+        self.assertFalse(self.rows(self.folder([(PIN, AFTER), (PIN, AFTER)]))['a start before the cut'])
+
+    def test_a_ts_wall_that_is_a_number_or_garbage(self):
+        r = self.rows(self.folder([(PIN, AT - 5), (PIN, AT + 5)]))
+        self.assertTrue(r['a start before the cut'] and r['a start after the cut'])
+        r = self.rows(self.folder([(PIN, 'not a time'), (PIN, None)]))
+        self.assertFalse(r['a start before the cut'] or r['a start after the cut'])
+
+    def test_another_nodes_folder_needs_no_start_around_the_cut(self):
+        r = self.rows(self.folder([(PIN, BEFORE)], node='aws-east1'))
+        self.assertNotIn('a start after the cut', r)
+        self.assertTrue(all(r.values()), r)
+
+    def test_without_a_record_no_cut_rows_are_made(self):
+        r = self.rows(self.folder(self.GOOD), cut=None)
+        self.assertNotIn('a start after the cut', r)
 
     def test_a_start_on_other_code_fails(self):
-        self.assertFalse(self.rows(self.folder([PIN, OTHER]))['every start on the pin'])
+        self.assertFalse(self.rows(self.folder([(PIN, BEFORE), (OTHER, AFTER)]))['every start on the pin'])
+
+    def test_a_start_with_changed_tracked_files_fails(self):
+        r = self.rows(self.folder([(PIN, BEFORE), (PIN, AFTER, True)]))
+        self.assertFalse(r['every start clean'])
+        self.assertTrue(r['every start on the pin'])
+
+    def test_a_start_where_git_could_not_tell_is_not_called_dirty(self):
+        d = self.folder([(PIN, BEFORE), (PIN, AFTER, None)])
+        self.assertTrue(self.rows(d)['every start clean'])
 
     def test_run_json_on_other_code_fails(self):
-        self.assertFalse(self.rows(self.folder([PIN, PIN], run_sha=OTHER))['run.json on the pin'])
+        self.assertFalse(self.rows(self.folder(self.GOOD, run_sha=OTHER))['run.json on the pin'])
 
     def test_a_missing_run_json_fails(self):
-        self.assertFalse(self.rows(self.folder([PIN, PIN], run_sha=None))['run.json on the pin'])
+        self.assertFalse(self.rows(self.folder(self.GOOD, run_sha=None))['run.json on the pin'])
 
     def test_a_line_torn_by_the_power_cut_is_skipped(self):
-        self.assertTrue(all(self.rows(self.folder([PIN, PIN], torn=True)).values()))
+        self.assertTrue(all(self.rows(self.folder(self.GOOD, torn=True)).values()))
 
     def test_no_ledger_at_all_fails(self):
-        d = tempfile.mkdtemp()
-        self.addCleanup(lambda: __import__('shutil').rmtree(d, ignore_errors=True))
+        parent = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(parent, ignore_errors=True))
+        d = os.path.join(parent, 'gcs-cent1')
+        os.mkdir(d)
         r = self.rows(d)
-        self.assertFalse(r['two or more starts'])
+        self.assertFalse(r['a start before the cut'] or r['a start after the cut'])
         self.assertFalse(r['every start on the pin'])
 
 
 class Command(unittest.TestCase):
     """`job.py interrupt` itself: a preview changes nothing, and a refusal exits 2 without touching a machine."""
 
-    def run_cmd(self, **kw):
+    def setUp(self):
         import job as cli
+        self.cli = cli
+        self.runs = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(self.runs, ignore_errors=True))
+        env = mock.patch.dict(os.environ, {'TEST_RUNS_DIR': self.runs})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def patched(self):
+        """work_of / copies_results as the tests say, and a fleet entry that is not read from docs/fleet.json."""
+        real_plan = INT.plan
+        return [mock.patch.object(self.cli.J, 'work_of', work_of),
+                mock.patch.object(self.cli.J, 'copies_results', copies),
+                mock.patch.object(INT, 'plan', lambda *a, **k: real_plan(*a, entry_of=lambda n: dict(ENTRY), **k))]
+
+    def run_cmd(self, **kw):
+        cli = self.cli
         out, err = io.StringIO(), io.StringIO()
+        now = int(__import__('time').time())
 
         class Store:
             def get(self, jid):
                 return job(**kw.get('job', {}))
 
             def nodes(self):
-                return kw.get('nodes', reports(ts=int(__import__('time').time())))
+                return kw.get('nodes', reports(ts=now))
 
         class A:
             id, how, yes, check = 'int-1', kw.get('how', 'notice'), kw.get('yes', False), False
 
         called = []
-        real = INT.execute
-        INT.execute = lambda *a_, **k_: (called.append(1), {'seconds': 7})[1]
-        real_w, real_c = cli.J.work_of, cli.J.copies_results
-        cli.J.work_of, cli.J.copies_results = work_of, copies
-        real_fe = INT.fleet_entry
-        INT.fleet_entry = lambda n, path=None: dict(ENTRY)
+        patches = self.patched() + [mock.patch.object(
+            INT, 'execute', lambda *a_, **k_: (called.append((a_, k_)), {'seconds': 7})[1])]
+        for pt in patches:
+            pt.start()
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                rc = cli.interrupt_cmd(Store(), A, int(__import__('time').time()))
+                rc = cli.interrupt_cmd(Store(), A, now)
         finally:
-            INT.execute, cli.J.work_of, cli.J.copies_results, INT.fleet_entry = real, real_w, real_c, real_fe
+            for pt in reversed(patches):
+                pt.stop()
         return rc, out.getvalue(), err.getvalue(), called
 
     def test_without_yes_it_only_previews(self):
@@ -348,9 +469,162 @@ class Command(unittest.TestCase):
         self.assertEqual((rc, called), (2, []))
         self.assertIn('proof job', err)
 
-    def test_with_yes_it_runs_the_interruption(self):
-        rc, out, err, called = self.run_cmd(yes=True)
-        self.assertEqual(called, [1])
+    def test_with_yes_it_runs_the_interruption_and_says_how_to_check(self):
+        rc, out, err, called = self.run_cmd(yes=True, how='abrupt')
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(called), 1)
+        args, kw = called[0]
+        self.assertEqual((args[0]['node'], args[0]['how'], args[0]['cluster']), ('gcs-cent1', 'abrupt', 'gcp-central'))
+        self.assertIs(kw['save'], self.cli.save_interrupt_record)
+        self.assertIn('interrupt int-1 --how abrupt --check', out)
+
+    def test_a_refusal_from_the_run_itself_exits_2(self):
+        def refuse(*a, **k):
+            raise INT.Refused(['int-1 is stopped now'])
+        out, err = io.StringIO(), io.StringIO()
+        now = int(__import__('time').time())
+
+        class Store:
+            def get(self, jid):
+                return job()
+
+            def nodes(self):
+                return reports(ts=now)
+
+        class A:
+            id, how, yes, check = 'int-1', 'notice', True, False
+
+        patches = self.patched() + [mock.patch.object(INT, 'execute', refuse)]
+        for pt in patches:
+            pt.start()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = self.cli.interrupt_cmd(Store(), A, now)
+        finally:
+            for pt in reversed(patches):
+                pt.stop()
+        self.assertEqual(rc, 2)
+        self.assertIn('nothing was done', err.getvalue())
+
+    def test_the_record_is_written_and_read_back_for_the_same_job_and_mode_only(self):
+        rec = {'job': 'int-1', 'node': 'gcs-cent1', 'how': 'abrupt', 'at': AT, 'old_boot': 'x'}
+        self.cli.save_interrupt_record(rec)
+        self.assertEqual(self.cli.load_interrupt_record('int-1', 'abrupt'), rec)
+        self.assertIsNone(self.cli.load_interrupt_record('int-1', 'notice'))
+        self.assertIsNone(self.cli.load_interrupt_record('int-2', 'abrupt'))
+        self.assertTrue(self.cli.interrupt_record_path('int-1').startswith(self.runs))
+
+    def test_a_record_that_is_unreadable_or_incomplete_is_none(self):
+        with open(self.cli.interrupt_record_path('int-1'), 'w') as f:
+            f.write('{"job": "int-1", "how": "abrupt"')
+        self.assertIsNone(self.cli.load_interrupt_record('int-1', 'abrupt'))
+        self.cli.save_interrupt_record({'job': 'int-1', 'how': 'abrupt', 'node': 'gcs-cent1'})      # no `at`
+        self.assertIsNone(self.cli.load_interrupt_record('int-1', 'abrupt'))
+
+
+class Check(unittest.TestCase):
+    """`job.py interrupt --check`: what it needs, and what it will not call a pass."""
+
+    GOOD = [(PIN, BEFORE), (PIN, AFTER)]
+    SUMMARY = {'compared_with_ledger': 6, 'not_compared': ['t11 q3'], 'faults': 0}
+
+    def setUp(self):
+        import job as cli
+        self.cli = cli
+        self.runs = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(self.runs, ignore_errors=True))
+        env = mock.patch.dict(os.environ, {'TEST_RUNS_DIR': self.runs})
+        env.start()
+        self.addCleanup(env.stop)
+        self.how = 'abrupt'
+
+    def record(self, **kw):
+        rec = {'job': 'int-1', 'node': 'gcs-cent1', 'how': 'abrupt', 'pin': PIN, 'at': AT, 'old_boot': 'a', 'new_boot': 'b'}
+        rec.update(kw)
+        self.cli.save_interrupt_record(rec)
+
+    def folders(self, starts, node='gcs-cent1'):
+        parent = os.path.join(self.runs, 'int-1')
+        d = os.path.join(parent, node)
+        os.makedirs(d)
+        write(d, 'shadow_ledger.jsonl', [start_line(*s) for s in starts])
+        write(d, 'run.json', [json.dumps({'git_sha': PIN})])
+        return d
+
+    def check(self, state='done', folders=(), rc=0, summary=None, **kw):
+        out, err = io.StringIO(), io.StringIO()
+        stdout = json.dumps(self.SUMMARY if summary is None else summary, indent=2) + '\n' + ('PASS' if rc == 0 else 'FAIL') + '\n'
+        done = mock.Mock(returncode=rc, stdout=stdout, stderr='')
+        with mock.patch.object(self.cli, 'collect', lambda store, j: list(folders)), \
+                mock.patch.object(self.cli.subprocess, 'run', return_value=done) as run, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.cli.interrupt_check(None, job(state=state, **kw), self.how)
+        return code, out.getvalue(), err.getvalue(), run
+
+    def test_everything_in_order_passes_and_says_how_many_cells_were_compared(self):
+        self.record()
+        code, out, err, run = self.check(folders=[self.folders(self.GOOD)])
+        self.assertEqual(code, 0, out + err)
+        self.assertIn('cells compared with the ledger: 6', out)
+        self.assertIn('finished but not compared (no ledger row): 1', out)
+        self.assertNotIn('--strict', run.call_args[0][0])
+
+    def test_a_job_that_is_still_on_is_not_checked(self):
+        self.record()
+        code, out, err, run = self.check(state='on')
+        self.assertEqual(code, 2)
+        run.assert_not_called()
+
+    def test_without_a_record_nothing_is_checked(self):
+        code, out, err, run = self.check(folders=[self.folders(self.GOOD)])
+        self.assertEqual(code, 2)
+        self.assertIn('no record', err)
+        run.assert_not_called()
+
+    def test_a_record_for_the_other_mode_does_not_count(self):
+        self.record(how='notice')
+        self.assertEqual(self.check(folders=[self.folders(self.GOOD)])[0], 2)
+
+    def test_two_starts_with_no_cut_between_them_fail(self):
+        self.record()
+        code, out, err, run = self.check(folders=[self.folders([(PIN, BEFORE), (PIN, '2023-11-14T22:05:00Z')])])
+        self.assertEqual(code, 1)
+        self.assertIn('FAIL  a start after the cut', out)
+
+    def test_a_cut_never_seen_back_fails(self):
+        self.record()
+        rec = self.cli.load_interrupt_record('int-1', 'abrupt')
+        rec.pop('new_boot')
+        self.cli.save_interrupt_record(rec)
+        code, out, err, run = self.check(folders=[self.folders(self.GOOD)])
+        self.assertEqual(code, 1)
+        self.assertIn('never seen back', err)
+
+    def test_no_folder_from_the_interrupted_node_fails(self):
+        self.record()
+        code, out, err, run = self.check(folders=[self.folders(self.GOOD, node='aws-east1')])
+        self.assertEqual(code, 1)
+        self.assertIn('no run folder from gcs-cent1', out)
+
+    def test_no_folders_at_all_fails(self):
+        self.record()
+        self.assertEqual(self.check(folders=[])[0], 1)
+
+    def test_zero_cells_compared_is_not_a_pass(self):
+        self.record()
+        code, out, err, run = self.check(folders=[self.folders(self.GOOD)], summary={'compared_with_ledger': 0, 'not_compared': ['a', 'b']})
+        self.assertEqual(code, 1)
+        self.assertIn('NOT CHECKED: no cell was compared', out)
+
+    def test_a_failing_answer_check_fails_and_shows_its_output(self):
+        self.record()
+        code, out, err, run = self.check(folders=[self.folders(self.GOOD)], rc=1)
+        self.assertEqual(code, 1)
+        self.assertIn('check_test_run.py: FAIL', out)
+
+    def test_abrupt_says_what_it_did_not_check(self):
+        self.record()
+        self.assertIn('NOT CHECKED: that a cell was taken back only after its old lease', self.check(folders=[self.folders(self.GOOD)])[1])
 
 
 if __name__ == '__main__':
