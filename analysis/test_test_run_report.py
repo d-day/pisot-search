@@ -102,6 +102,45 @@ class Report(unittest.TestCase):
         write(d, 'stages.json', {'work': 'foreign', 'result': 'ended', 'unit_result': 'exit-code', 'exit_status': 3})
         self.assertIn('result `exit-code`, exit status 3', trr.report(d))
 
+    def search_answers(self, ledger_rows, fault=False):
+        """(lines, ok) of _answers_search for a one-cell run (A13 d1 L5) against a ledger file
+        holding ledger_rows; fault: the result records cpc_cert_fail=1."""
+        import functools
+        from unittest import mock
+        import check_test_run as ctr
+        d = tempfile.mkdtemp(dir=self.tmp)
+        row = {'case': 'A', 't': 13, 'delta': 1, 'L': 5, 'survivors': []}
+        write(d, 'run.json', {'run_id': 'r', 'cells': [['A', 13, 1, 5]]})
+        write(d, 'results.jsonl', [dict(row, research_counters={'cpc_cert_fail': 1}) if fault else row])
+        ledger = os.path.join(d, 'ledger.jsonl')
+        write(d, 'ledger.jsonl', ledger_rows)
+        with mock.patch.object(ctr, 'check', functools.partial(ctr.check, ledger=ledger)):
+            return trr._answers_search(d, partial=False)
+
+    def test_search_answers_without_a_ledger_row_are_not_compared(self):
+        lines, ok = self.search_answers([])
+        text = '\n'.join(lines)
+        self.assertIn('Answers not compared (no ledger row): A13 d1 L5.', text)
+        self.assertNotIn('Answers match', text)
+        self.assertTrue(ok)
+
+    def test_search_answers_with_a_ledger_row_match(self):
+        lines, ok = self.search_answers([{'case': 'A', 't': 13, 'delta': 1, 'L': 5, 'survivors': []}])
+        text = '\n'.join(lines)
+        self.assertIn('Answers match the committed ledger on the 1 compared cell(s).', text)
+        self.assertNotIn('not compared', text)
+        self.assertTrue(ok)
+
+    def test_a_cut_fault_is_not_a_ledger_difference(self):
+        for ledger in ([], [{'case': 'A', 't': 13, 'delta': 1, 'L': 5, 'survivors': []}]):
+            with self.subTest(ledger_rows=len(ledger)):
+                lines, ok = self.search_answers(ledger, fault=True)
+                text = '\n'.join(lines)
+                self.assertIn('1 cut fault(s): not a clean run', text)
+                self.assertIn('cpc_cert_fail=1', text)
+                self.assertNotIn('difference', text)
+                self.assertFalse(ok)
+
     def test_change_words(self):
         self.assertEqual(trr._change(10, 5, 'more', 'less'), '2.0x less')
         self.assertEqual(trr._change(5, 10, 'more', 'less'), '2.0x more')

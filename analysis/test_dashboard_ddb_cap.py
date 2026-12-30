@@ -60,14 +60,14 @@ def test_watch_status_pieces_ddb_and_pulse():
     print('[ok] watch_status: _pieces_ddb and PULSE_FIELDS carry optional ddb')
 
 
-def test_pill_sits_left_of_fable_in_heatmap_header():
+def test_pill_sits_in_heatmap_header():
     with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
         page = f.read()
     head = page[page.index('<div class="heat-head">'):]
     head = head[:head.index('Exclusion explorer')]
     assert page.count('id="ddbCap"') == 1
-    assert head.index('id="ddbCap"') < head.index('id="fableFuel"')
-    print('[ok] ddb pill: placed directly left of fableFuel in heatmap header')
+    assert 'id="ddbCap"' in head
+    print('[ok] ddb pill: placed in heatmap header')
 
 
 def test_visible_idle_without_ddb_and_defaults_safely():
@@ -81,8 +81,8 @@ def test_visible_idle_without_ddb_and_defaults_safely():
         return
     absent, empty, idle_high, idle_base = (p['ddbCap'] for p in pages)
     assert not absent['hidden'], absent
-    assert '— of ?' in absent['html'] and 'unknown' in absent['title'], absent
-    assert 'ddb-free' in absent['cls'] and 'throttled' not in absent['cls'], absent
+    assert '1 · no data' in absent['html'] and 'unknown' in absent['title'], absent
+    assert 'ddb-unk' in absent['cls'] and 'ddb-free' not in absent['cls'] and 'throttled' not in absent['cls'], absent
     assert absent['role'] == 'status', absent
 
     assert not empty['hidden'], empty
@@ -94,7 +94,7 @@ def test_visible_idle_without_ddb_and_defaults_safely():
 
     assert '0 of 25' in idle_base['html'] and 'ddb-free' in idle_base['cls'], idle_base
     assert 'already_base' in idle_base['title'], idle_base
-    print('[ok] ddb pill: honest — of ? when unknown, real status_ddb.json cap when idle')
+    print('[ok] ddb pill: honest no data when unknown, real status_ddb.json cap when idle')
 
 
 def test_three_visual_tiers_and_of_wording():
@@ -161,6 +161,53 @@ def test_sums_live_nodes_and_skips_stale():
     assert '103 of 100' in pill['html'] and 'throttled' in pill['cls'], pill
     assert '3 nodes' in pill['title'], pill
     print('[ok] ddb pill: sums wanted_s/paced_s across live nodes and ignores stale feeds')
+
+
+def test_second_table_has_its_own_pill():
+    t1 = dict(_feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 14, 'paced_s': 0, 'sdk_retried': 0}), host='gcs-c1')
+    t2a = dict(_feed(ddb={'actual': 300, 'max': 500, 'wanted_s': 90, 'paced_s': 0, 'sdk_retried': 0,
+                          'table': 'pisot-pieces-2'}), host='aws-e1')
+    t2b = dict(_feed(ddb={'actual': 300, 'max': 500, 'wanted_s': 52, 'paced_s': 0, 'sdk_retried': 0,
+                          'table': 'pisot-pieces-2'}), host='aws-e2')
+    pages = tr.render({'now': NOW, 'gcp': t1, 'aws': {'AWS-E1': t2a, 'AWS-E2': t2b}})
+    if pages is None:
+        return
+    one, two = pages[0]['ddbCap'], pages[0]['ddbCap2']
+    assert '1 · 14 of 25' in one['html'] and '1 node' in one['title'] and 'pisot-pieces:' in one['title'], one
+    assert not two['hidden'], two
+    assert '2 · 142 of 300' in two['html'] and 'ddb-mid' in two['cls'], two
+    assert '2 nodes' in two['title'] and 'pisot-pieces-2' in two['title'], two
+    print('[ok] ddb pills: each table sums only the nodes that report it')
+
+
+def test_second_pill_is_always_shown():
+    pages = tr.render(
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 3})},
+        {'now': NOW, 'gcp': _feed(), 'ddbStatus2': {'actual': 25, 'max': 500, 'reason': 'already_base', 'ts': TS - 30}},
+        {'now': NOW, 'gcp': _feed(), 'ddbStatus2': {'actual': 300, 'max': 500, 'reason': 'active', 'ts': TS - 30}},
+    )
+    if pages is None:
+        return
+    alone, idle_base, idle_hot = (p['ddbCap2'] for p in pages)
+    assert not alone['hidden'] and '2 · no data' in alone['html'] and 'unknown' in alone['title'], alone
+    assert 'ddb-unk' in alone['cls'] and 'throttled' not in alone['cls'], alone
+    assert not idle_base['hidden'] and '2 · 0 of 25' in idle_base['html'] and 'already_base' in idle_base['title'], idle_base
+    assert not idle_hot['hidden'] and '2 · 0 of 300' in idle_hot['html'] and 'ddb-mid' in idle_hot['cls'], idle_hot
+    # the first pill never reads the second table's status file
+    assert '0 of 300' not in pages[2]['ddbCap']['html'], pages[2]['ddbCap']
+    print('[ok] ddb pills: the second one shows from its own feed or status file, never the first table\'s')
+
+
+def test_throttled_second_table_steps_up_itself():
+    t2 = dict(_feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 160, 'paced_s': 0, 'sdk_retried': 0,
+                         'table': 'pisot-pieces-2'}), host='aws-e1')
+    pages = tr.render({'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 3}), 'aws': {'AWS-E1': t2}})
+    if pages is None:
+        return
+    one, two = pages[0]['ddbCap'], pages[0]['ddbCap2']
+    assert 'throttled' not in one['cls'], one      # the first table is fine; only the second is short
+    assert 'throttled' in two['cls'] and two['role'] == 'button' and '100 → 200' in two['title'], two
+    print('[ok] ddb pills: a short table raises its own alert, not its neighbour\'s')
 
 
 if __name__ == '__main__':

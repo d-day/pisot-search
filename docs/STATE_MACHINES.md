@@ -341,7 +341,7 @@ Once all pieces of a cell are sealed, one worker claims `lease/__assemble__`, ve
 ## 6. Shared work lists, verification runners, and node helpers
 
 Multi-node program jobs use `cluster/work_list.py`, `cluster/work_list_s3.py`, and `cluster/node/work_list_runner.py`.\
-Verification runs use `check_run.py`, `certcheck_run.py`, and `recheck_run.py`; operational helpers include `fable_observatory.py`, `gcp_budget_guard.py`, `snapshot_volume.py`, `snapshot_mount.py`, and `cloud_init_once.sh`.
+Verification runs use `check_run.py`, `certcheck_run.py`, and `recheck_run.py`; operational helpers include `gcp_budget_guard.py`, `snapshot_volume.py`, `snapshot_mount.py`, and `cloud_init_once.sh`.
 
 ### 6.1 Shared work list, S3 results, and ListRunner
 
@@ -391,12 +391,11 @@ Each runner validates inputs before starting work.
 
 - **Cell closure:** failed cells in `recheck_run.py` are added to `failed_cells` and never appended to `results.jsonl`.
 
-### 6.3 Fable observatory, budget guard, snapshots, and cloud-init
+### 6.3 Budget guard, snapshots, and cloud-init
 
 These standalone helpers enforce spend caps, safe disk attachment, and boot optimizations.\
 Each relies on local state files or cloud metadata.
 
-- **Fable observatory (`fable_observatory.py`):** budget `off | ok | paced | stopped`; per-cell `unwritten | stale_facts | stale_prompt | fresh | orphaned`.
 - **Budget guard (`gcp_budget_guard.py`):** spend `NORMAL -> WARN_50 -> WARN_80 -> CAPPED_SHUTDOWN`; idle `DISABLED | BUSY_OR_STAY -> IDLE_COUNTING -> IDLE_POWEROFF`.
 - **Snapshot volume (`snapshot_volume.py`):** `absent -> creating -> available -> attaching -> in-use -> detaching -> available -> deleted`.
 - **Snapshot mount (`snapshot_mount.py`):** `Unmounted <-> Mounted(ro,noload)`.
@@ -411,7 +410,7 @@ Each relies on local state files or cloud metadata.
 | `in-use` | `detach` + delete | `deleted` |
 | `Unmounted` | `mount` spare ext4 | `Mounted` |
 
-- **Invariants:** snapshot copies of root disks must never attach to a `stopped` instance; Fable spend in `fable_ledger.jsonl` must match saved `fable_dossiers.json`; budget guard must never exit `0` if poweroff fails.
+- **Invariants:** snapshot copies of root disks must never attach to a `stopped` instance; budget guard must never exit `0` if poweroff fails.
 
 ---
 
@@ -532,9 +531,9 @@ B0 qcache seeding, drain deadlines, and `PieceMirror` unpack caps also have conf
 - **`SM-BUG-28` (`wake.py`):** checked `given_up`/`refused` on all nodes and parked markers on running nodes before returning `'up'`; tested in `cluster/ops/test_wake.py`.
 - **`SM-BUG-29` (`job_loop.py`, `strays.py`, `job.py`):** left jobs whose spec disappeared (not merely refused by an older node), called `report()` before `EXIT_STOPPED` (`test_jobs.py`), matched `--run-dir` in `strays.py` (`cluster/node/test_strays.py`), and warned on `job.py release` when a fresh node report still shows the job running.
 
-### Issue 7 (P1/P2 High & Medium): Verification runners, Fable observatory, budget guard, and snapshots
+### Issue 7 (P1/P2 High & Medium): Verification runners, budget guard, and snapshots
 
-`certcheck_run.py` and `recheck_run.py` can overwrite failed verdicts on resume or mishandle `SIGTERM`, and `fable_observatory.py` risks double-billing on crash.\
+`certcheck_run.py` and `recheck_run.py` can overwrite failed verdicts on resume or mishandle `SIGTERM`.\
 `gcp_budget_guard.py`, `snapshot_volume.py`, `snapshot_mount.py`, and `cloud_init_once.sh` also have confirmed safety gaps.
 
 | Bug | Severity | Status |
@@ -547,7 +546,7 @@ B0 qcache seeding, drain deadlines, and `PieceMirror` unpack caps also have conf
 
 - **`SM-BUG-30` (`certcheck_run.py`):** closed done cells on resume, only skipped child re-run if prior `stages.json` passed without orphans, returned `EXIT_STOPPED` when signaled before `CERTCHECK_GROUPS`, and treated negative signal `rc` after last group as `stopped`.
 - **`SM-BUG-31` (`recheck_run.py`, `check_run.py`):** invalidated stale `results.jsonl` (`self.finished`) entries in `recheck_run.py` when hashes change, installed signals before hashing, cleared `run.stage` on stop in `check_run.py`, and handled `BrokenExecutor`.
-- **`SM-BUG-32` (`fable_observatory.py`):** saved `fable_dossiers.json` after each cell with PID-unique temp files and bounded `worst_case_usd()` with `cache_write`; tested in `cluster/orchestrator/test_fable_observatory.py`.
+- **`SM-BUG-32` (`fable_observatory.py`, since removed with the whole feature):** saved `fable_dossiers.json` after each cell with PID-unique temp files and bounded `worst_case_usd()` with `cache_write`.
 - **`SM-BUG-33` (`gcp_budget_guard.py`):** switched spend and idle timers to `time.monotonic()` and kept retrying if `sudo poweroff` returns non-zero; tested in `cluster/test_gcp_budget_guard.py`.
 - **`SM-BUG-34` (`snapshot_volume.py`, `snapshot_mount.py`, `cloud_init_once.sh`):** re-checked EC2 `running` state before `attach-volume` (deleting volume on race) and waited for `attaching` before `detach-volume` (`cluster/ops/test_snapshot_volume.py`); added `flock` around `snapshot_mount.py`; fixed `cloud_init_once.sh` `--undo` exit status and `node.env` parsing.
 

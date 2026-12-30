@@ -1,0 +1,331 @@
+{
+ "id": "2026-12-29-fleet-20000",
+ "metadata": {
+  "id": "2026-12-29-fleet-20000",
+  "date": "2026-12-29",
+  "label": "fleet-20000",
+  "timestamp": "2026-12-29",
+  "git_sha": null,
+  "enum_q_version": null,
+  "settings": {},
+  "paths_per_slice": 20000,
+  "paths": 89220000,
+  "seed": {
+   "scheme": "1000+e1 (sounding_job default; not recorded in sampler_runs.json)",
+   "base": 1000
+  },
+  "scope": {
+   "t_min": 14,
+   "t_max": 17,
+   "l_min": 2,
+   "l_max": 8
+  },
+  "shadow": [],
+  "where": "fleet: aws-east2, job sampler-2",
+  "wall_sec": 1717,
+  "cpu_sec": null,
+  "migrated_from": "docs/sampler_runs.json run sampler-2",
+  "exact_overlay": {
+   "source": null,
+   "comparability": "no exact overlay: scope has no CERTIFIED row (t=8-13) in it",
+   "certified_rows": [
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ]
+  },
+  "notes": [
+   "per-cell quadrants, width and shadow were not kept in sampler_runs.json; cells carry log10/rel_se/paths only",
+   "env settings, git_sha, ENUM_Q_VERSION and cpu_sec were not recorded for this run; settings {} is unknown, not a measured capture of defaults",
+   "row totals derived from the rounded per-cell log10/rel_se in sampler_runs.json"
+  ]
+ },
+ "cells": [
+  {
+   "t": 14,
+   "L": 2,
+   "log10": 8.02,
+   "rel_se": 0.019,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 1220000
+  },
+  {
+   "t": 14,
+   "L": 3,
+   "log10": 9.86,
+   "rel_se": 0.039,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 1840000
+  },
+  {
+   "t": 14,
+   "L": 4,
+   "log10": 11.02,
+   "rel_se": 0.065,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 2320000
+  },
+  {
+   "t": 14,
+   "L": 5,
+   "log10": 11.76,
+   "rel_se": 0.047,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 2900000
+  },
+  {
+   "t": 14,
+   "L": 6,
+   "log10": 12.26,
+   "rel_se": 0.041,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 3360000
+  },
+  {
+   "t": 14,
+   "L": 7,
+   "log10": 12.48,
+   "rel_se": 0.027,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 3840000
+  },
+  {
+   "t": 14,
+   "L": 8,
+   "log10": 12.62,
+   "rel_se": 0.021,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 4260000
+  },
+  {
+   "t": 15,
+   "L": 2,
+   "log10": 8.68,
+   "rel_se": 0.031,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 1340000
+  },
+  {
+   "t": 15,
+   "L": 3,
+   "log10": 10.65,
+   "rel_se": 0.048,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 2000000
+  },
+  {
+   "t": 15,
+   "L": 4,
+   "log10": 11.91,
+   "rel_se": 0.057,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 2540000
+  },
+  {
+   "t": 15,
+   "L": 5,
+   "log10": 12.79,
+   "rel_se": 0.075,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 3140000
+  },
+  {
+   "t": 15,
+   "L": 6,
+   "log10": 13.37,
+   "rel_se": 0.053,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 3620000
+  },
+  {
+   "t": 15,
+   "L": 7,
+   "log10": 13.71,
+   "rel_se": 0.047,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 4180000
+  },
+  {
+   "t": 15,
+   "L": 8,
+   "log10": 13.9,
+   "rel_se": 0.031,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 4640000
+  },
+  {
+   "t": 16,
+   "L": 2,
+   "log10": 9.27,
+   "rel_se": 0.032,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 1420000
+  },
+  {
+   "t": 16,
+   "L": 3,
+   "log10": 11.46,
+   "rel_se": 0.073,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 2160000
+  },
+  {
+   "t": 16,
+   "L": 4,
+   "log10": 12.79,
+   "rel_se": 0.075,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 2720000
+  },
+  {
+   "t": 16,
+   "L": 5,
+   "log10": 13.83,
+   "rel_se": 0.119,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 3380000
+  },
+  {
+   "t": 16,
+   "L": 6,
+   "log10": 14.39,
+   "rel_se": 0.054,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 3920000
+  },
+  {
+   "t": 16,
+   "L": 7,
+   "log10": 14.89,
+   "rel_se": 0.1,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 4560000
+  },
+  {
+   "t": 16,
+   "L": 8,
+   "log10": 15.18,
+   "rel_se": 0.055,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 5020000
+  },
+  {
+   "t": 17,
+   "L": 2,
+   "log10": 9.9,
+   "rel_se": 0.034,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 1520000
+  },
+  {
+   "t": 17,
+   "L": 3,
+   "log10": 12.35,
+   "rel_se": 0.219,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 2260000
+  },
+  {
+   "t": 17,
+   "L": 4,
+   "log10": 13.75,
+   "rel_se": 0.1,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 2900000
+  },
+  {
+   "t": 17,
+   "L": 5,
+   "log10": 14.76,
+   "rel_se": 0.091,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 3620000
+  },
+  {
+   "t": 17,
+   "L": 6,
+   "log10": 15.59,
+   "rel_se": 0.096,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 4240000
+  },
+  {
+   "t": 17,
+   "L": 7,
+   "log10": 16.14,
+   "rel_se": 0.081,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 4880000
+  },
+  {
+   "t": 17,
+   "L": 8,
+   "log10": 16.68,
+   "rel_se": 0.095,
+   "quadrants": {},
+   "width_log10": [],
+   "paths": 5420000
+  }
+ ],
+ "row_totals": [
+  {
+   "t": 14,
+   "log10": 12.99,
+   "rel_se": 0.015,
+   "paths": 19740000
+  },
+  {
+   "t": 15,
+   "log10": 14.21,
+   "rel_se": 0.023,
+   "paths": 21460000
+  },
+  {
+   "t": 16,
+   "log10": 15.42,
+   "rel_se": 0.044,
+   "paths": 23180000
+  },
+  {
+   "t": 17,
+   "log10": 16.82,
+   "rel_se": 0.071,
+   "paths": 24840000
+  }
+ ],
+ "shadow": {
+  "cuts": [],
+  "median_saved_frac": {},
+  "per_cell": []
+ }
+}

@@ -28,8 +28,9 @@ Each check runs on three builds: -O2, and the node flags of cluster/build_linux.
 nodes). The last two may contract a*b+c into one fused multiply-add, so their bits can differ.
 
 The A1B0 dumps also carry enum_q's own start-up certification (cpc_cert, which the real cut
-runs once per E_1 slice; analysis/cube-pair/ERROR_BUDGET_A.md): its verdict on these constants
-must be "pass", its independent reference weights, kappa_0 and K_M(0) must lie within 1e-13 of
+runs once per E_1 slice; analysis/cube-pair/ERROR_BUDGET_A.md): where cert_platform says this
+compiler and build are supported (decided without asking CPC_FP_OK, the guard under test),
+CPC_FP_OK must be 1 and all 1000 repeated certifications must pass; its independent reference weights, kappa_0 and K_M(0) must lie within 1e-13 of
 the exact enclosures above, and its one-time costs are printed. The bumped builds below must
 make it fail.
 
@@ -40,6 +41,7 @@ Bracketing controls show the resolution: on the parsed dump, moving any one weig
 (either sign) must fail and by 5e-12 must pass; moving any one cpa_acc[0] by 2e-7 must fail
 and by 5e-8 must pass.
 """
+import json
 import os
 import re
 import shutil
@@ -53,8 +55,10 @@ from fractions import Fraction as Q
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPE = os.path.join(ROOT, 'muse-resume', 'pipeline')
 sys.path.insert(0, os.path.join(ROOT, 'analysis', 'cube-pair', 'astra_a'))
+sys.path.insert(0, os.path.join(ROOT, 'cluster'))
 
 import check_a  # noqa: E402
+import enum_q_flags  # noqa: E402
 
 CC = shutil.which('gcc') or shutil.which('cc')
 TOL_W, TOL_C = Q(1, 10**11), Q(1, 10**7)
@@ -70,22 +74,38 @@ RUNS = [(t, mode, L) for t in range(13, 18) for mode, L in (('A1B0', 5), ('A0', 
 NODE = ['-O3', '-fno-math-errno']
 
 
-def cert_platform(cc=CC):
-    """(supported, why not): whether enum_q's start-up certification can pass here. CPC_FP_OK
-    in enum_q.c needs x86-64 and GCC 13 or later (not clang); elsewhere the cut must stay off."""
-    import platform
+def fp_ok(cc=CC, flags=()):
+    """CPC_FP_OK exactly as enum_q.c computes it with this compiler and these flags (1 or 0), read
+    from the preprocessor; None when the compiler is missing or does not take the flags."""
+    if not cc:
+        return None
+    p = subprocess.run([cc, *flags, '-dM', '-E', os.path.join(PIPE, 'enum_q.c')], capture_output=True, text=True)
+    m = re.search(r'^#define CPC_FP_OK (\d+)', p.stdout, re.M) if p.returncode == 0 else None
+    return int(m.group(1)) if m else None
+
+
+def cert_platform(cc=CC, flags=()):
+    """(supported, why not): whether enum_q's start-up certification must pass with this compiler
+    and these flags. Decided without CPC_FP_OK, so that a guard that wrongly rejects a build fails
+    the tests instead of switching them off: GCC 13 or later (not clang) for x86-64 with the
+    standard ABI (not x32), read from the compiler's own macros without the flags, and only flags
+    the production builders accept (enum_q_flags.ALLOWED: no -mfpmath, fast-math or
+    -mlong-double-64)."""
     if not cc:
         return False, 'no C compiler'
-    machine = platform.machine().lower()
-    if machine not in ('x86_64', 'amd64'):
-        return False, f'machine {machine}: the cut certifies only on x86-64 (CPC_FP_OK in enum_q.c)'
-    p = subprocess.run([cc, '-dM', '-E', '-x', 'c', os.devnull], capture_output=True, text=True)
-    macros = dict(re.findall(r'#define (\w+) (.*)', p.stdout))
-    if '__clang__' in macros:
-        return False, f'{cc} is clang: CPC_FP_OK needs GCC'
-    major = int(macros.get('__GNUC__', '0') or 0)
-    if major < 13:
-        return False, f'GCC {major}: CPC_FP_OK needs GCC 13 or later'
+    p = subprocess.run([cc, '-dM', '-E', '-x', 'c', os.devnull], capture_output=True, text=True,
+                       env=enum_q_flags.compiler_env())
+    if p.returncode != 0:
+        return False, f'{cc} cannot list its predefined macros'
+    m = dict(re.findall(r'^#define (\w+) (.*)$', p.stdout, re.M))
+    if '__x86_64__' not in m or '__ILP32__' in m:
+        return False, f'{cc} does not target x86-64 with the standard ABI'
+    if '__clang__' in m or int(m.get('__GNUC__', 0)) < 13:
+        return False, f'{cc} is not GCC 13 or later'
+    try:
+        enum_q_flags.compiler_words(' '.join(flags))
+    except ValueError as e:
+        return False, f'not an approved build configuration: {e}'
     return True, ''
 
 
@@ -93,9 +113,12 @@ CERT_OK, CERT_WHY = cert_platform()
 if not CERT_OK and CC:
     print(f'NOTE: cube-pair certification is not supported here ({CERT_WHY}); positive certification '
           'checks skip and the fallback checks (cut stays off) run instead', file=sys.stderr)
-X86 = (CERT_OK or 'machine' not in CERT_WHY) and bool(CC)       # the -march=x86-64-v3 build needs x86-64
-BUILDS = {'dump': ['-O2'], **({'dump_native': NODE + ['-march=native'], 'dump_v3': NODE + ['-march=x86-64-v3']}
-                             if X86 else {})}
+# Node-flag builds: always where they are supported, elsewhere only where the compiler takes the
+# flags (-march needs x86-64).
+NODE_BUILDS = {'dump_native': NODE + ['-march=native'], 'dump_v3': NODE + ['-march=x86-64-v3']}
+BUILDS = {'dump': ['-O2'], **{k: v for k, v in NODE_BUILDS.items() if cert_platform(CC, v)[0] or fp_ok(CC, v) is not None}}
+BUILD_CERT = {k: cert_platform(CC, v)[0] for k, v in BUILDS.items()}   # must each build certify?
+X86 = fp_ok(CC, ['-march=x86-64-v3']) is not None
 TOL_REF = Q(1, 10**13)                      # cpc_cert's reference values against the exact enclosures
 PAD = check_a.ln(Q(1000001, 1000000))
 
@@ -282,6 +305,9 @@ class ConstsA(unittest.TestCase):
         """cpc_cert passes on the real constants, and its own reference values are right."""
         print('\n build        t  cert  ref_us  slice_us  |w-ref|    |const-ref|  ref w vs exact')
         for build in BUILDS:
+            if BUILD_CERT[build]:                         # the guard must accept a supported build
+                with self.subTest(build=build):
+                    self.assertEqual(fp_ok(CC, BUILDS[build]), 1, 'CPC_FP_OK rejects a supported build')
             for t, mode, L in RUNS:
                 with self.subTest(build=build, t=t, mode=mode):
                     d = self.dump(t, mode, L, build)
@@ -289,10 +315,10 @@ class ConstsA(unittest.TestCase):
                         self.assertNotIn('cert', d)
                         continue
                     c, M = d['cert'], 2 * t
-                    if not CERT_OK:                       # unsupported here: it must fail closed
-                        self.assertEqual(c['pass'], '0', (CERT_WHY, c))
+                    if not BUILD_CERT[build]:             # unsupported here: it must fail closed
+                        self.assertEqual(c['pass'], '0', (cert_platform(CC, BUILDS[build])[1], c))
                         continue
-                    self.assertEqual(c['pass'], c['reps'], c)
+                    self.assertEqual((c['pass'], c['reps']), ('1000', '1000'), c)
                     self.assertEqual(sorted(d['refw']), list(range(1, t)))
                     worst = max(dist(d['refw'][k], tight_weights(M, k)) for k in range(1, t))
                     self.assertLessEqual(worst, TOL_REF)
@@ -304,6 +330,19 @@ class ConstsA(unittest.TestCase):
                     print(f" {build:12} {t} {c['pass']}/{c['reps']} {int(c['ref_ns']) / 1e3:7.1f} "
                           f"{int(c['slice_ns']) / 1e3:8.2f}  {float(c['dw']):.2e}  {float(c['dc']):.2e}    "
                           f"{float(worst):.2e}")
+        if not any(BUILD_CERT.values()):
+            print(f'\nSKIP positive certification (only the cut-off fallback was checked): {CERT_WHY}',
+                  file=sys.stderr)
+            self.skipTest(CERT_WHY)
+
+    def test_expected_support_ignores_the_guard(self):
+        """cert_platform never reads enum_q.c, and calls no forbidden build configuration supported."""
+        from unittest import mock
+        with mock.patch.dict(globals(), fp_ok=None, PIPE=None):
+            for flags in BUILDS.values():
+                self.assertEqual(cert_platform(CC, flags)[0], CERT_OK, flags)
+            for bad in ('-mfpmath=387', '-mfpmath=both', '-mlong-double-64', '-ffast-math'):
+                self.assertFalse(cert_platform(CC, ['-O3', bad])[0], bad)
 
     def test_control_bumped_weight_fails(self):
         for t in (13, 17):
@@ -380,6 +419,18 @@ class CertifyConstsScript(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('certify_consts_a', path)
         cls.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.mod)
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        exe = os.path.join(cls.tmp.name, 'enum_q_dump')
+        subprocess.run([CC, '-O2', '-DENUM_Q_TEST_BUILD', '-DCK_DUMP_A=1', '-o', exe,
+                        os.path.join(PIPE, 'enum_q.c'), '-lm'], check=True)
+        cls.real = {k: cls.mod.run_dump(exe, *k) for k in ((13, 'A1B0', 5), (16, 'A1B0', 8))}
+
+    def changed(self, key, old, new):
+        """The real dump for key with one text change (which must apply)."""
+        p = self.real[key]
+        self.assertIn(old, p.stdout)
+        return subprocess.CompletedProcess(p.args, 0, p.stdout.replace(old, new, 1), p.stderr)
 
     def run_main(self, *args):
         import contextlib
@@ -408,8 +459,17 @@ class CertifyConstsScript(unittest.TestCase):
         self.assertIn('COVERAGE: production (t, L) not requested', out)
         rc, out = self.run_main('--t', '13', '--L', '5', '--modes', 'A1B0', '--partial')
         self.assertEqual(rc, 0, out)
+        self.assertIn('PARTIAL: 1 of 18 production pairs checked', out)
+        # Spec change (spot-check of PR 791, item 4): a partial run that checks no production pair
+        # is not a pass. This A0-only request used to exit 0; it must now exit 1 and say why.
         rc, out = self.run_main('--t', '16', '--L', '8', '--modes', 'A0', '--partial')
-        self.assertEqual(rc, 0, out)              # no A1B0 asked: nothing production to check
+        self.assertEqual(rc, 1, out)
+        self.assertIn('PARTIAL: 0 of 18 production pairs checked', out)
+        self.assertIn('COVERAGE: no production (t, L) was checked in A1B0', out)
+        self.assertIn('A0: 1 of 1 dumps checked', out)
+        rc, out = self.run_main('--t', '17', '--L', '5', '--modes', 'A1B0', '--partial')
+        self.assertEqual(rc, 1, out)              # t = 17 is outside the gate
+        self.assertIn('PARTIAL: 0 of 18 production pairs checked', out)
         rc, out = self.run_main('--t', '16', '--L', '8', '--modes', 'A0')
         self.assertEqual(rc, 1, out)
         self.assertIn('A1B0 not requested', out)
@@ -443,8 +503,97 @@ class CertifyConstsScript(unittest.TestCase):
                 rc, out = self.patched(lambda *a, b=bad: b, '--t', '16', '--L', '8', '--modes', 'A1B0',
                                        '--partial')
                 self.assertEqual(rc, 1, out)
-                self.assertIn('ERROR: enum_q failed', out)
+                self.assertIn('ERROR (run)', out)
                 self.assertIn('errors=1', out)
+
+    def test_dump_must_be_the_one_requested(self):
+        # One genuine A13.1.5 dump handed back for every request credits nothing.
+        rc, out = self.patched(lambda *a: self.real[(13, 'A1B0', 5)], '--modes', 'A1B0')
+        self.assertEqual(rc, 1, out)
+        self.assertIn('ERROR (header)', out)
+        self.assertIn('not checked in A1B0', out)
+        self.assertEqual(self.mod.check_dump(13, 'A1B0', 5, self.real[(13, 'A1B0', 5)])['status'], 'OK')
+        for key, old, new, what in (((13, 'A1B0', 5), 'trace_k=2', 'trace_k=1', 'header'),
+                                    ((13, 'A1B0', 5), ' L=5 ', ' L=6 ', 'header'),
+                                    ((13, 'A1B0', 5), ' mode=5 ', ' mode=1 ', 'header'),
+                                    ((16, 'A1B0', 8), 't=16 ', 't=13 ', 'header'),
+                                    ((16, 'A1B0', 8), '\nEND', '\nNOT_END', 'run'),
+                                    ((16, 'A1B0', 8), '\nEND', '\nEND\nEXTRA', 'run')):
+            with self.subTest(change=(old, new)):
+                rec = self.mod.check_dump(*key, self.changed(key, old, new))
+                self.assertEqual((rec['status'], rec['failures'][0][0]), ('ERROR', what), rec)
+
+    def test_unreadable_dump_is_an_error_row(self):
+        import re as _re
+        key = (16, 'A1B0', 8)
+        text = self.real[key].stdout
+        kap1 = _re.search(r'^KAP 1 (\S+)$', text, _re.M).group(1)
+        e1 = _re.search(r' E1=-?\d+', text).group(0)
+
+        def without(prefix):
+            return '\n'.join(ln for ln in text.split('\n') if not ln.startswith(prefix))
+        cases = {'one KAP line': text.replace(f'KAP 1 {kap1}\n', ''),
+                 'no KAP lines': without('KAP '),
+                 'no KAP0': without('KAP0 '),
+                 'no ACC': without('ACC '),
+                 'no E1': text.replace(e1, '', 1),
+                 'NaN weight': text.replace(f'KAP 1 {kap1}', 'KAP 1 nan'),
+                 'infinite weight': text.replace(f'KAP 1 {kap1}', 'KAP 1 inf'),
+                 't twice': text.replace('CKDUMP t=16 ', 'CKDUMP t=16 t=16 ', 1)}
+        for what, out in cases.items():
+            with self.subTest(what):
+                self.assertNotEqual(out, text)
+                p = subprocess.CompletedProcess([], 0, out, '')
+                rec = self.mod.check_dump(*key, p)
+                self.assertEqual(rec['status'], 'ERROR', rec)
+                self.assertIn(rec['failures'][0][0], ('parse', 'header'), rec)
+        out_file = os.path.join(self.tmp.name, 'nan.json')
+        p = subprocess.CompletedProcess([], 0, cases['NaN weight'], '')
+        rc, out = self.patched(lambda *a: p, '--t', '16', '--L', '8', '--modes', 'A1B0', '--partial',
+                               '--out', out_file)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('ERROR (parse)', out)
+        with open(out_file) as f:
+            summary = json.load(f)
+        self.assertEqual((summary['ok'], summary['errors'], summary['rows'][0]['status']), (False, 1, 'ERROR'))
+
+    def test_timeout_is_an_error_row_and_out_is_written(self):
+        def slow(exe, t, mode, L):
+            raise subprocess.TimeoutExpired(['enum_q'], 300)
+        out_file = os.path.join(self.tmp.name, 'timeout.json')
+        rc, out = self.patched(slow, '--t', '16', '--L', '8', '--modes', 'A1B0', '--partial', '--out', out_file)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('ERROR (timeout)', out)
+        with open(out_file) as f:
+            summary = json.load(f)
+        self.assertEqual(summary['rows'][0]['failures'][0][0], 'timeout')
+        self.assertFalse(summary['ok'])
+
+    def test_malformed_cert_line_is_a_failure(self):
+        key = (16, 'A1B0', 8)
+        for old, new in ((' reps=1000', ''), ('CERT pass=1000', 'CERT pass=x'), ('CERT pass=1000', 'CERT'),
+                         (' reps=1000', ' reps=0'), ('CERT pass=', 'CERTX pass=')):
+            with self.subTest(change=(old, new)):
+                rec = self.mod.check_dump(*key, self.changed(key, old, new))
+                self.assertEqual(rec['status'], 'FAIL', rec)
+                self.assertTrue(any(f[0] == 'cert' for f in rec['failures']), rec)
+
+    def test_compiles_without_include_paths_from_the_environment(self):
+        from unittest import mock
+        real_run, envs = subprocess.run, []
+
+        def spy(cmd, *a, **kw):
+            if '-DCK_DUMP_A=1' in cmd:
+                envs.append(kw.get('env'))
+            return real_run(cmd, *a, **kw)
+        dirty = {'CPATH': self.tmp.name, 'C_INCLUDE_PATH': self.tmp.name, 'LIBRARY_PATH': self.tmp.name,
+                 'LPATH': self.tmp.name}
+        with mock.patch.dict(os.environ, dirty), mock.patch.object(self.mod.subprocess, 'run', spy):
+            rc, out = self.run_main('--t', '16', '--L', '8', '--modes', 'A1B0', '--partial')
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(envs), 1)
+        self.assertIsNotNone(envs[0])
+        self.assertFalse(set(dirty) & set(envs[0]))
 
     def test_no_slice_is_a_skip_but_not_coverage(self):
         import subprocess as sp

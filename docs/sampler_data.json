@@ -1,6 +1,6 @@
 {
  "generated": "2026-12-29 sounding-job",
- "honesty": "Cut names/statuses/owners real from audit docs. t=14-17 L=2-8 sampled (8,922,000 paths, 2000/E1 slice, all 4 cases); L>=9 from real caps, not sampled. Proposed shrink not-yet-measured unless rows say sampled/measured.",
+ "honesty": "Cut names/statuses/owners real from audit docs. t=14-17 L=2-8 sampled (8,922,000 paths, 2000/E1 slice, all 4 cases); L>=9 from real caps, not sampled. Proposed shrink not-yet-measured unless rows say sampled/measured. exact_* on t=8-13 is ledger nodes visited by the proof runs, not the sampled quantity (see exact_overlay.comparability).",
  "validation": {
   "cell": "B1 t=8 L=4 E1=46",
   "paths": 2000,
@@ -423,43 +423,232 @@
    "t": 8,
    "L": 2,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 9257251,
+   "exact_log10": 6.97,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 236545,
+     "log10": 5.37,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 1444876,
+     "log10": 6.16,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 1444876,
+     "log10": 6.16,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 6130954,
+     "log10": 6.79,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 8,
    "L": 3,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 73856023,
+   "exact_log10": 7.87,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1649104,
+     "log10": 6.22,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 11024006,
+     "log10": 7.04,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 11024006,
+     "log10": 7.04,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 50158907,
+     "log10": 7.7,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 8,
    "L": 4,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 162710319,
+   "exact_log10": 8.21,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 2508449,
+     "log10": 6.4,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 20639748,
+     "log10": 7.31,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 20639748,
+     "log10": 7.31,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 118922374,
+     "log10": 8.08,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 8,
    "L": 5,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 341391011,
+   "exact_log10": 8.53,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 4199497,
+     "log10": 6.62,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 39065980,
+     "log10": 7.59,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 39065980,
+     "log10": 7.59,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 259059554,
+     "log10": 8.41,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 8,
    "L": 6,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 356512133,
+   "exact_log10": 8.55,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 3131189,
+     "log10": 6.5,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 34484549,
+     "log10": 7.54,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 34484549,
+     "log10": 7.54,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 284411846,
+     "log10": 8.45,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 8,
    "L": 7,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 400138544,
+   "exact_log10": 8.6,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 2762930,
+     "log10": 6.44,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 34457687,
+     "log10": 7.54,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 34457687,
+     "log10": 7.54,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 328460240,
+     "log10": 8.52,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 8,
    "L": 8,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 266221057,
+   "exact_log10": 8.43,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1340783,
+     "log10": 6.13,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 19838860,
+     "log10": 7.3,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 19838860,
+     "log10": 7.3,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 225202554,
+     "log10": 8.35,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 8,
@@ -507,43 +696,226 @@
    "t": 9,
    "L": 2,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 117655711,
+   "exact_log10": 8.07,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 5175048,
+     "log10": 6.71,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 32010282,
+     "log10": 7.51,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 32010282,
+     "log10": 7.51,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 48460099,
+     "log10": 7.69,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 9,
    "L": 3,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 856210910,
+   "exact_log10": 8.93,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 47996829,
+     "log10": 7.68,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 322497836,
+     "log10": 8.51,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 322497836,
+     "log10": 8.51,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 163218409,
+     "log10": 8.21,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 9,
    "L": 4,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 1909493990,
+   "exact_log10": 9.28,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 88197346,
+     "log10": 7.95,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 738574514,
+     "log10": 8.87,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 738574514,
+     "log10": 8.87,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 344147616,
+     "log10": 8.54,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 9,
    "L": 5,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 1323027626,
+   "exact_log10": 9.12,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 171442313,
+     "log10": 8.23,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 362252219,
+     "log10": 8.56,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 362252219,
+     "log10": 8.56,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 427080875,
+     "log10": 8.63,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 9,
    "L": 6,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 1217994340,
+   "exact_log10": 9.09,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 142527988,
+     "log10": 8.15,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 362714922,
+     "log10": 8.56,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 362714922,
+     "log10": 8.56,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 350036508,
+     "log10": 8.54,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 9,
    "L": 7,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": null,
+   "exact_log10": null,
+   "exact_complete": false,
+   "exact_missing": [
+    "A1"
+   ],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 139263362,
+     "log10": 8.14,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 124422120,
+     "log10": 8.09,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 210027028,
+     "log10": 8.32,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 9,
    "L": 8,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": null,
+   "exact_log10": null,
+   "exact_complete": false,
+   "exact_missing": [
+    "A1"
+   ],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 74472572,
+     "log10": 7.87,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 73937192,
+     "log10": 7.87,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 86645191,
+     "log10": 7.94,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 9,
@@ -591,43 +963,232 @@
    "t": 10,
    "L": 2,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 1210033268,
+   "exact_log10": 9.08,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 34527360,
+     "log10": 7.54,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 231007826,
+     "log10": 8.36,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 231007826,
+     "log10": 8.36,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 713490256,
+     "log10": 8.85,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 10,
    "L": 3,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 2178417872,
+   "exact_log10": 9.34,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 402696884,
+     "log10": 8.6,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 568068114,
+     "log10": 8.75,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 568068114,
+     "log10": 8.75,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 639584760,
+     "log10": 8.81,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 10,
    "L": 4,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 2245880166,
+   "exact_log10": 9.35,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 915434780,
+     "log10": 8.96,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 609163747,
+     "log10": 8.78,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 609163747,
+     "log10": 8.78,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 112117892,
+     "log10": 8.05,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 10,
    "L": 5,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 1783728230,
+   "exact_log10": 9.25,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 16171507,
+     "log10": 7.21,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 585061669,
+     "log10": 8.77,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 585061669,
+     "log10": 8.77,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 597433385,
+     "log10": 8.78,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 10,
    "L": 6,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 1704376027,
+   "exact_log10": 9.23,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 18672752,
+     "log10": 7.27,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 713556243,
+     "log10": 8.85,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 713556243,
+     "log10": 8.85,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 258590789,
+     "log10": 8.41,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 10,
    "L": 7,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 303385351,
+   "exact_log10": 8.48,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 11513844,
+     "log10": 7.06,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 80604861,
+     "log10": 7.91,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 80604861,
+     "log10": 7.91,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 130661785,
+     "log10": 8.12,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 10,
    "L": 8,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 83325174,
+   "exact_log10": 7.92,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 3639385,
+     "log10": 6.56,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 27109672,
+     "log10": 7.43,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 27109672,
+     "log10": 7.43,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 25466445,
+     "log10": 7.41,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 10,
@@ -675,43 +1236,232 @@
    "t": 11,
    "L": 2,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 1216427678,
+   "exact_log10": 9.09,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 266490136,
+     "log10": 8.43,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 304755213,
+     "log10": 8.48,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 304755213,
+     "log10": 8.48,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 340427116,
+     "log10": 8.53,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 11,
    "L": 3,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 392166817,
+   "exact_log10": 8.59,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 14025316,
+     "log10": 7.15,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 88944317,
+     "log10": 7.95,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 88944317,
+     "log10": 7.95,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 200252867,
+     "log10": 8.3,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 11,
    "L": 4,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 2805935994,
+   "exact_log10": 9.45,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 101581005,
+     "log10": 8.01,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 650679841,
+     "log10": 8.81,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 650679841,
+     "log10": 8.81,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 1402995307,
+     "log10": 9.15,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 11,
    "L": 5,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 8161132423,
+   "exact_log10": 9.91,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 300548903,
+     "log10": 8.48,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 1870954766,
+     "log10": 9.27,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 1870954766,
+     "log10": 9.27,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 4118673988,
+     "log10": 9.61,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 11,
    "L": 6,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 12696927179,
+   "exact_log10": 10.1,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 466539390,
+     "log10": 8.67,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 3010428538,
+     "log10": 9.48,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 3010428538,
+     "log10": 9.48,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 6209530713,
+     "log10": 9.79,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 11,
    "L": 7,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 10709543390,
+   "exact_log10": 10.03,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 407587923,
+     "log10": 8.61,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 2690623488,
+     "log10": 9.43,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 2690623488,
+     "log10": 9.43,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 4920708491,
+     "log10": 9.69,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 11,
    "L": 8,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 4740549644,
+   "exact_log10": 9.68,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 198933562,
+     "log10": 8.3,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 1397086182,
+     "log10": 9.15,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 1397086182,
+     "log10": 9.15,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 1747443718,
+     "log10": 9.24,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 11,
@@ -759,43 +1509,225 @@
    "t": 12,
    "L": 2,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 300254066,
+   "exact_log10": 8.48,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 289565641,
+     "log10": 8.46,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 4303967,
+     "log10": 6.63,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 4303967,
+     "log10": 6.63,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 2080491,
+     "log10": 6.32,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 12,
    "L": 3,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 425934543,
+   "exact_log10": 8.63,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 33325500,
+     "log10": 7.52,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 160797977,
+     "log10": 8.21,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 160797977,
+     "log10": 8.21,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 71013089,
+     "log10": 7.85,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 12,
    "L": 4,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 3757272153,
+   "exact_log10": 9.57,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 280494263,
+     "log10": 8.45,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 1460586223,
+     "log10": 9.16,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 1460586223,
+     "log10": 9.16,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 555605444,
+     "log10": 8.74,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 12,
    "L": 5,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 10942983333,
+   "exact_log10": 10.04,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1033208953,
+     "log10": 9.01,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 5486106146,
+     "log10": 9.74,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 2723156408,
+     "log10": 9.44,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 1700511826,
+     "log10": 9.23,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 12,
    "L": 6,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 23374419775,
+   "exact_log10": 10.37,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 2102649434,
+     "log10": 9.32,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 11502191208,
+     "log10": 10.06,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 7181444429,
+     "log10": 9.86,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 2588134704,
+     "log10": 9.41,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 12,
    "L": 7,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 5348460780,
+   "exact_log10": 9.73,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 2302909742,
+     "log10": 9.36,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 1,
+     "log10": 0.0,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 648888230,
+     "log10": 8.81,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 2396662807,
+     "log10": 9.38,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 12,
    "L": 8,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": null,
+   "exact_log10": null,
+   "exact_complete": false,
+   "exact_missing": [
+    "A1",
+    "B1"
+   ],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1813070342,
+     "log10": 9.26,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 7578360836,
+     "log10": 9.88,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 12,
@@ -843,43 +1775,232 @@
    "t": 13,
    "L": 2,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 40394871,
+   "exact_log10": 7.61,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 4547160,
+     "log10": 6.66,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 18141903,
+     "log10": 7.26,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 8992341,
+     "log10": 6.95,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 8713467,
+     "log10": 6.94,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 13,
    "L": 3,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 1923262934,
+   "exact_log10": 9.28,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 214759295,
+     "log10": 8.33,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 957957175,
+     "log10": 8.98,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 332296299,
+     "log10": 8.52,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 418250165,
+     "log10": 8.62,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 13,
    "L": 4,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 18613975344,
+   "exact_log10": 10.27,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1638149569,
+     "log10": 9.21,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 8625931617,
+     "log10": 9.94,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 3946081909,
+     "log10": 9.6,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 4403812249,
+     "log10": 9.64,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 13,
    "L": 5,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 86304349307,
+   "exact_log10": 10.94,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 7554452370,
+     "log10": 9.88,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 42754797981,
+     "log10": 10.63,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 19770718022,
+     "log10": 10.3,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 16224380934,
+     "log10": 10.21,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 13,
    "L": 6,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 221458513494,
+   "exact_log10": 11.35,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 19475084192,
+     "log10": 10.29,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 113482998337,
+     "log10": 11.05,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 56185483690,
+     "log10": 10.75,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 32314947275,
+     "log10": 10.51,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false
   },
   {
    "t": 13,
    "L": 7,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 409143138856,
+   "exact_log10": 11.61,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 30208495138,
+     "log10": 10.48,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 170345829853,
+     "log10": 11.23,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 170345829853,
+     "log10": 11.23,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 38242984012,
+     "log10": 10.58,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 13,
    "L": 8,
    "state": "measured",
-   "provenance": "measured-row"
+   "provenance": "measured-row",
+   "exact_nodes": 404949838884,
+   "exact_log10": 11.61,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 31782304712,
+     "log10": 10.5,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 171250884753,
+     "log10": 11.23,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 171250884753,
+     "log10": 11.23,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 30665764666,
+     "log10": 10.49,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true
   },
   {
    "t": 13,
@@ -2091,5 +3212,75 @@
   "job": "sampler-1",
   "commit": "9b5df034",
   "fleet_note": "8 cores, 4 min; modelled cost about $0.01, not billed; sampler sizes only, never cut safety"
+ },
+ "exact_overlay": {
+  "source": "ledger nodes_total: muse-resume/pipeline/q_search_results.jsonl + muse-resume/pipeline/ledger/ archive, rows CERTIFIED in docs/certified_rows.json",
+  "comparability": "exact_* is nodes visited by the historical proof runs: whole cell (all E1), cuts/version as run then, split runs recount shared prefixes, B0 often the shared A1/B0 tree. Sampled is the E1 band [0.70,1.00)*ceiling*L under current cuts with shadow cuts excluded. Read exact vs sampled as order-of-magnitude calibration, not a ratio verdict on the sampler.",
+  "certified_rows": [
+   8,
+   9,
+   10,
+   11,
+   12,
+   13
+  ],
+  "rows": [
+   {
+    "t": 8,
+    "exact_nodes": 1610086338,
+    "exact_log10": 9.21,
+    "exact_complete": true,
+    "exact_missing_cells": []
+   },
+   {
+    "t": 9,
+    "exact_nodes": null,
+    "exact_log10": null,
+    "exact_complete": false,
+    "exact_missing_cells": [
+     [
+      9,
+      7
+     ],
+     [
+      9,
+      8
+     ]
+    ]
+   },
+   {
+    "t": 10,
+    "exact_nodes": 9509146088,
+    "exact_log10": 9.98,
+    "exact_complete": true,
+    "exact_missing_cells": []
+   },
+   {
+    "t": 11,
+    "exact_nodes": 40722683125,
+    "exact_log10": 10.61,
+    "exact_complete": true,
+    "exact_missing_cells": []
+   },
+   {
+    "t": 12,
+    "exact_nodes": null,
+    "exact_log10": null,
+    "exact_complete": false,
+    "exact_missing_cells": [
+     [
+      12,
+      8
+     ]
+    ]
+   },
+   {
+    "t": 13,
+    "exact_nodes": 1142433473690,
+    "exact_log10": 12.06,
+    "exact_complete": true,
+    "exact_missing_cells": []
+   }
+  ]
  }
 }

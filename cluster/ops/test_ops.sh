@@ -1096,4 +1096,21 @@ check "start.sh on a running node sends nothing"   silent
 NTFY_LOG="$NTFY_LOG" OPS_NTFY_PY="$T/ntfy_stub.py" PISOT_NTFY_TOPIC="$NT_DEFAULT" ops teardown.sh t-aws --yes --no-archive >/dev/null
 check "teardown.sh sends a delete notice"          sent 'node_action action=delete by=teardown.sh'
 
+# --- node_interrupt: the machine is stopped or reset the way a Spot reclaim would (job.py interrupt) ---
+nint() { PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster $1; node_interrupt $2" >/dev/null 2>&1; }
+echo running > "$T/state"; reset; nint t-gcp notice; rc=$?
+check "interrupt notice: stops the instance (ACPI)"              logged 'compute instances stop node1 --project proj --zone us-central1-a'
+check "interrupt notice: does not reset"                         not_logged 'instances reset'
+check "interrupt notice: returns 0"                              bash -c "[ $rc = 0 ]"
+reset; nint t-gcp abrupt; rc=$?
+check "interrupt abrupt: resets the instance (power cut)"        logged 'compute instances reset node1 --project proj --zone us-central1-a'
+check "interrupt abrupt: does not stop"                          not_logged 'instances stop'
+check "interrupt abrupt: returns 0"                              bash -c "[ $rc = 0 ]"
+reset; nint t-gcp sideways; rc=$?
+check "interrupt: a bad mode touches nothing"                    not_logged 'compute instances'
+check "interrupt: a bad mode returns 2"                          bash -c "[ $rc = 2 ]"
+reset; nint t-aws notice; rc=$?
+check "interrupt: not Google Cloud touches nothing"              not_logged 'compute instances'
+check "interrupt: not Google Cloud returns 2"                    bash -c "[ $rc = 2 ]"
+
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]

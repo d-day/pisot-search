@@ -479,6 +479,27 @@ _node_stop_machine() {
     local) run systemctl --user stop pisot-node ;;   # no machine to power off; the service is the node
   esac
 }
+# node_interrupt notice|abrupt: a test of losing a Spot machine in the middle of a job (job.py interrupt, docs/JOBS.md,
+# "Interrupting a machine"). `notice` asks the machine to shut down, as the notice before a reclaim does, and it stays
+# stopped until someone starts it. `abrupt` cuts the power and the machine boots again by itself. Google Cloud only;
+# there is no drain, no parked marker and no wait here. Never use it on a node that is not a test.
+node_interrupt() {
+  local how="${1:-}"
+  case "$how" in notice|abrupt) ;; *) echo "error: node_interrupt: say notice or abrupt" >&2; return 2 ;; esac
+  case "$PROVIDER" in
+    gcp) ;;
+    *) echo "error: node_interrupt: $PROVIDER is not supported yet (Google Cloud only)" >&2; return 2 ;;
+  esac
+  ssh_close_master
+  _CACHED_NODE_IP=""
+  case "$how" in
+    notice) run gcloud compute instances stop "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet || return $? ;;
+    abrupt) run gcloud compute instances reset "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet || return $? ;;
+  esac
+  # Told only after the command worked, so a failed one sends no notice. The action word is `stop` for both modes
+  # (the notice topics know no other); `by` says which kind of interruption it was.
+  notify node_action action=stop by="$(ops_by) (interrupt $how)"
+}
 node_terminate() {
   _node_terminate_machine "$@" || return $?
   notify node_action action=delete by="$(ops_by)"

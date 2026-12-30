@@ -48,7 +48,7 @@ REJECTED = ('@flags.rsp', '-DENUM_Q_TEST_BUILD', '-DCPA_TEST_CUT=1', '-DCPC_TEST
             '--include=x.h', '--imacros=m.h', '--sysroot=/x', '-nostdinc', '-specs=x', '--specs=x', '-Bdir',
             '-fplugin=x.so', '-ffast-math', '-Ofast', '-funsafe-math-optimizations', '-ffinite-math-only',
             '-fassociative-math', '-freciprocal-math', '-mpc32', '-mpc64', '-mpc80', '-mfpmath=387',
-            '-mno-sse2', '-m32', 'CPA_KILL_BELOW=1', 'CK_DUMP_A=1')
+            '-mfpmath=both', '-mno-sse2', '-m32', 'CPA_KILL_BELOW=1', 'CK_DUMP_A=1')
 # Files that must be found by the scan below, so that a broken scan cannot pass by finding nothing.
 KNOWN_BUILDERS = ('cluster/build_linux.sh', 'cluster/node/test_code.sh', 'Makefile',
                   '.github/workflows/tests.yml', 'analysis/cube-pair/bench/setup.sh',
@@ -112,6 +112,12 @@ def builders():
                 (path.endswith('.sh') and re.search(r'^\s*gcc\b', text, re.M)):
             found.append(path)
     return found
+
+
+def tokens(preprocessed):
+    """gcc -E output without line markers or white space, so that a macro from a system header
+    (whose tokens gcc puts on lines of their own) still reads as one string."""
+    return re.sub(r'\s+', '', '\n'.join(ln for ln in preprocessed.splitlines() if not ln.startswith('#')))
 
 
 def forbidden_regex(patterns=SCAN):
@@ -187,6 +193,123 @@ class BuildFlags(unittest.TestCase):
             with self.assertRaises(ValueError):
                 enum_q_flags.compiler_words(hidden)
 
+    def test_compiler_env_matches_build_linux(self):
+        text = read('cluster/build_linux.sh')
+        m = re.search(r'\nunset ((?:\\\n|[^\n])*)', text)
+        self.assertIsNotNone(m)
+        names = m.group(1).split('#')[0].replace('\\', ' ').split()
+        self.assertEqual(sorted(names), sorted(enum_q_flags.ENV_CLEARED))
+        env = {k: '/x' for k in enum_q_flags.ENV_CLEARED}
+        env.update(PATH='/usr/bin', TMPDIR='/tmp/t', HOME='/h')
+        self.assertEqual(enum_q_flags.compiler_env(env), {'PATH': '/usr/bin', 'TMPDIR': '/tmp/t', 'HOME': '/h'})
+        self.assertIn('/x', env.values())                           # the input is not changed
+        # compiler_env is an allowlist: a variable nobody listed yet does not reach gcc either.
+        self.assertIn('LPATH', enum_q_flags.ENV_CLEARED)
+        self.assertFalse(set(enum_q_flags.ENV_KEPT) & set(enum_q_flags.ENV_CLEARED))
+        env.update(SOME_FUTURE_GCC_PATH='/x', LANG='C.UTF-8')
+        self.assertEqual(set(enum_q_flags.compiler_env(env)), {'PATH', 'TMPDIR', 'HOME', 'LANG'})
+        kept = re.search(r"\nENUM_Q_ENV_KEPT='([^']*)'", read('cluster/enum_q_flags.sh'))
+        self.assertIsNotNone(kept, 'enum_q_flags.sh names the variables its env -i keeps')
+        self.assertEqual(kept.group(1).split(), list(enum_q_flags.ENV_KEPT))
+        compiles = [ln for ln in text.splitlines() if '"$CC" $EXTRA_FLAGS' in ln]
+        self.assertEqual(len(compiles), 3)
+        for ln in compiles:
+            self.assertIn('enum_q_clean_env "$CC" $EXTRA_FLAGS', ln)
+        # The test builds compile with the same clean environment.
+        self.assertRegex(read('cluster/node/test_code.sh'), r'\n  enum_q_clean_env gcc .*enum_q\.c')
+        self.assertIn('env=enum_q_flags.compiler_env()', read('analysis/sounding_job.py'))
+
+    @unittest.skipUnless(GCC and POSIX, 'needs a C compiler on a POSIX system')
+    def test_include_path_from_the_environment_reaches_gcc(self):
+        """Why the environment is cleaned: a header found through CPATH or C_INCLUDE_PATH adds a
+        cpc_allow row, though the flag words are unchanged and allowed."""
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'stdio.h'), 'w') as fh:
+                fh.write('#define ENUM_Q_TEST_BUILD 1\n#define CPC_TEST_ALLOW_T 17\n#define CPC_TEST_ALLOW_LMIN 8\n'
+                         '#define CPC_TEST_ALLOW_LMAX 8\n#include_next <stdio.h>\n')
+            words = enum_q_flags.compiler_words('-O3 -fno-math-errno')
+            for var in ('CPATH', 'C_INCLUDE_PATH'):
+                with self.subTest(var=var):
+                    env = dict(os.environ, **{var: d})
+                    dirty = subprocess.run([GCC, '-E', *words, SRC], env=env, capture_output=True, text=True)
+                    self.assertEqual(dirty.returncode, 0, dirty.stderr[-500:])
+                    self.assertIn('{17,8,8}', tokens(dirty.stdout))   # the threat is real
+                    clean = subprocess.run([GCC, '-E', *words, SRC], env=enum_q_flags.compiler_env(env),
+                                           capture_output=True, text=True)
+                    self.assertEqual(clean.returncode, 0, clean.stderr[-500:])
+                    self.assertNotIn('{17,8,8}', tokens(clean.stdout))
+                    self.assertIn('{16,4,8}', tokens(clean.stdout))   # the control: the table is there
+                    self.assertEqual(enum_q_flags.compiler_words('-O3 -fno-math-errno'), words)
+
+    @unittest.skipUnless(GCC and POSIX, 'needs a C compiler on a POSIX system')
+    def test_specs_file_on_lpath_reaches_gcc_but_not_the_builders(self):
+        """The spot-check's reproduction: GCC reads a specs file from a folder on LPATH, and that
+        file can add a cpc_allow row. Both Python builders must compile with an environment where
+        it does not, with their flag words unchanged."""
+        import contextlib
+        import io
+        from unittest import mock
+        cube = os.path.join(REPO, 'analysis', 'cube-pair')
+        if cube not in sys.path:
+            sys.path.insert(0, cube)
+        import certify_consts_a
+        import replay_job
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'specs'), 'w', newline='\n') as fh:
+                fh.write('*cpp:\n+ -DENUM_Q_TEST_BUILD -DCPC_TEST_ALLOW_T=17 -DCPC_TEST_ALLOW_LMIN=8 '
+                         '-DCPC_TEST_ALLOW_LMAX=8\n\n')
+            words = enum_q_flags.compiler_words('-O3 -fno-math-errno')
+            dirty_env = dict(os.environ, LPATH=d)
+            dirty = subprocess.run([GCC, '-E', *words, SRC], env=dirty_env, capture_output=True, text=True)
+            self.assertEqual(dirty.returncode, 0, dirty.stderr[-500:])
+            self.assertIn('{17,8,8}', tokens(dirty.stdout))             # the threat is real
+            seen = []
+
+            def spy(cmd, *a, **kw):
+                if os.path.basename(cmd[-1]) == 'enum_q.c' or 'enum_q.c' in ' '.join(cmd):
+                    seen.append((list(cmd), kw.get('env')))
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+            with mock.patch.dict(os.environ, {'LPATH': d}), \
+                    mock.patch.object(replay_job.subprocess, 'run', spy), \
+                    mock.patch.object(certify_consts_a.subprocess, 'run', spy), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                replay_job.build(d, '-O3 -fno-math-errno')
+                certify_consts_a.main(['--t', '16', '--L', '8', '--modes', 'A1B0', '--partial'])
+            self.assertEqual(len(seen), 2, seen)
+            for cmd, env in seen:
+                with self.subTest(builder=cmd[cmd.index('-o') + 1]):
+                    self.assertIsNotNone(env)
+                    self.assertNotIn('LPATH', env)
+                    self.assertLessEqual(set(env), set(enum_q_flags.ENV_KEPT))
+                    flags = cmd[1:cmd.index('-o')]
+                    self.assertEqual([w for w in flags if not w.startswith('-D')], words)
+                    clean = subprocess.run([GCC, '-E', *flags, SRC], env=env, capture_output=True, text=True)
+                    self.assertEqual(clean.returncode, 0, clean.stderr[-500:])
+                    self.assertNotIn('{17,8,8}', tokens(clean.stdout))
+                    self.assertIn('{16,4,8}', tokens(clean.stdout))      # the control: the table is there
+
+    @unittest.skipUnless(BASH and POSIX, 'needs bash on a POSIX system')
+    def test_build_linux_compiles_with_only_the_kept_variables(self):
+        with tempfile.TemporaryDirectory() as d:
+            fake = os.path.join(d, 'cc.sh')
+            dump = os.path.join(d, 'env.txt')
+            with open(fake, 'w', newline='\n') as fh:
+                fh.write(f'#!/bin/sh\nenv > "{dump}"\nexit 1\n')
+            os.chmod(fake, 0o755)
+            env = dict(os.environ, CC=fake, ARCH_FLAGS='-march=native', PGO='0', LPATH=d, CPATH=d,
+                       SOME_FUTURE_GCC_PATH=d, LANG='C.UTF-8')
+            env.pop('CFLAGS', None)
+            subprocess.run([BASH, os.path.join(REPO, 'cluster', 'build_linux.sh')], env=env,
+                           capture_output=True, text=True)
+            with open(dump) as fh:
+                names = {ln.split('=', 1)[0] for ln in fh.read().splitlines() if '=' in ln}
+        shell_own = {'PWD', 'SHLVL', '_', 'OLDPWD'}                 # set by the fake compiler's own sh
+        self.assertLessEqual(names - shell_own, set(enum_q_flags.ENV_KEPT))
+        self.assertIn('PATH', names)
+        self.assertIn('LANG', names)
+        for v in ('LPATH', 'CPATH', 'SOME_FUTURE_GCC_PATH', 'CC', 'ARCH_FLAGS'):
+            self.assertNotIn(v, names)
+
     def test_scripts_that_build_enum_q_name_no_forbidden_flag(self):
         found = builders()
         for k in KNOWN_BUILDERS:
@@ -249,6 +372,7 @@ class BuildFlags(unittest.TestCase):
             self.assertIn(call, text, path)
             self.assertIn('*words,', text, path)
             self.assertIsNone(re.search(r'cflags\.split\(|shlex', text), path)
+            self.assertIn('env=enum_q_flags.compiler_env()', text, path)
 
     def test_enum_q_source_has_the_guards(self):
         with open(SRC, encoding='utf-8') as fh:
@@ -311,6 +435,7 @@ class BuildFlags(unittest.TestCase):
     @unittest.skipUnless(BASH and POSIX, 'needs bash on a POSIX system')
     def test_build_linux_refuses_before_compiling(self):
         for env in ({'ARCH_FLAGS': '-march=native -ffast-math'}, {'ARCH_FLAGS': '-march=native -mpc64'},
+                    {'ARCH_FLAGS': '-march=sapphirerapids -mfpmath=both'},   # still method 16, so CPC_FP_OK is 1
                     {'CFLAGS': '-O2 -include x.h'}, {'CFLAGS': '-Wp,-DCPA_TEST_CUT=1'},
                     {'CFLAGS': '-Xpreprocessor -DENUM_Q_TEST_BUILD'}, {'CFLAGS': '-imacros m.h'},
                     {'CFLAGS': '-UCPC_FP_OK'}, {'CFLAGS': '-mpc32'}, {'ARCH_FLAGS': '-O3'}):

@@ -33,7 +33,7 @@ def is_plumbing(path):
 # a test names a documentation file that is neither here nor in MENTIONED_ONLY.
 READ_BY_TESTS = frozenset((
     '.gitignore',                               # analysis/test_certsearch_engine.py asks git to ignore a path
-    'AGENTS.md',                                # cluster/ops/test_wake.py
+    'AGENTS.md',                                # cluster/ops/test_wake.py, checks/test_agents_links.py
     'docs/CONTROL_SUMMARY.md',                  # cluster/ops/test_wake.py
     'docs/COST_ACCOUNTING.md',                  # analysis/test_dashboard_eta.py
     'docs/CUTS_AND_EXCLUSIONS.md',              # analysis/test_exclusion_library.py
@@ -56,7 +56,9 @@ MENTIONED_ONLY = frozenset((
     'README.md',                      # cluster/node/test_update.py writes its own README.md in a temporary repository
     'docs/BILLED_COST.md',            # cluster/test_cost.py expects its name in an error message
     'docs/DASHBOARD_SPEED_PLAN.md',   # docstring in analysis/test_watch_speed.py
+    'docs/DEV_ENVIRONMENT.md',        # docstring in checks/test_agents_links.py
     'docs/LIVE_SETTINGS.md',          # docstring in cluster/test_live_settings.py
+    'docs/MODEL_ROUTING.md',          # docstring in checks/test_agents_links.py
     'docs/SHARED_WORK_LIST.md',       # docstring in cluster/test_work_list.py
     'docs/SNAPSHOT_INSPECT.md',       # docstring in cluster/node/test_snapshot_mount.py
     'docs/WORK_LIST_JOBS.md',         # docstring in cluster/node/test_jobs.py
@@ -93,7 +95,7 @@ def is_docs_only(path):
 #   docs/exclusion_library.html, docs/intro.html: test_exclusion_library.py and test_dashboard_tour.py.
 #   docs/tollbooth.html: test_dashboard_tollbooth.py (it is also opened by the dashboard's 🚧 button).
 # Not eligible: docs/fleet.json, docs/certified_rows.json and docs/exclusion_library.json, which cluster
-# tests, frontier tests and the observatory read too.
+# tests and frontier tests read too.
 PAGES_FILES = frozenset((
     'docs/dashboard.html', 'docs/dashboard_sim.js', 'docs/dashboard_debug.js',
     'docs/exclusion_library.html', 'docs/intro.html', 'docs/tollbooth.html', 'analysis/dashboard_page.js',

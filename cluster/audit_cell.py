@@ -60,6 +60,12 @@ Run (reads DynamoDB only; needs botocore and read access to the table):
 --table and --region default to PISOT_PIECES_TABLE and PISOT_PIECES_REGION,
 else pisot-pieces and us-east-1.
 
+A proof run has no run id: give --proof-queue (the path of its shared S3 queue,
+q/t14 or s3://bucket/q/t14) in place of --test-run, and the records are read from
+the namespace proof/<that path> (piece_worker.run_namespace).  Exactly one of the
+two is required.  A run that took its table from the pool (`table` in its job
+spec) lives in that table: pass it with --table and its region with --region.
+
 Local Q lines, in this order: --local-q; else the cell's parts folder in
 --ckpt-dir (an unfinished cell); else, for an A1 cell, the qcache it leaves
 there when it finishes. The report says which one was compared.
@@ -689,11 +695,33 @@ def local_trace_k(store, cell):
     return tk if isinstance(tk, int) and not isinstance(tk, bool) else 2
 
 
-def open_store(test_run, table, region, blob_uri=''):
-    """DynamoPieceStore of the test run's namespace (test-runs/<run id>)."""
-    if not RUN_ID_RE.fullmatch(test_run or ''):
+PROOF_PATH_RE = re.compile(r'[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*')
+
+
+def proof_namespace(queue):
+    """The namespace of a proof run: proof/<its shared S3 queue's path> (piece_worker.run_namespace).
+
+    `queue` is the path (q/t14) or the whole s3://bucket/q/t14.  The bucket name is dropped
+    because the namespace never carries it.  CouldNotCheck for anything that names no path."""
+    text = (queue or '').strip()
+    if text.startswith('s3://'):
+        text = text[len('s3://'):].partition('/')[2]
+    text = text.strip('/')
+    if not PROOF_PATH_RE.fullmatch(text) or any(p in ('.', '..') for p in text.split('/')):
+        raise CouldNotCheck(f'--proof-queue {queue!r}: give the path of the proof run\'s shared '
+                            'S3 queue (q/t14 or s3://bucket/q/t14), letters, digits, ".", "_", "-" and "/" only.')
+    return f'proof/{text}'
+
+
+def open_store(test_run, table, region, blob_uri='', proof_queue=''):
+    """DynamoPieceStore of a run's namespace: test-runs/<run id>, or proof/<queue path> with proof_queue."""
+    if proof_queue:
+        namespace = proof_namespace(proof_queue)
+    elif not RUN_ID_RE.fullmatch(test_run or ''):
         raise CouldNotCheck(f'--test-run {test_run!r}: use 1-64 letters, digits, ".", "_" '
                             'or "-", starting with a letter or digit.')
+    else:
+        namespace = f'test-runs/{test_run}'
     from piece_store_dynamo import DynamoPieceStore
     blob_store = None
     if blob_uri:
@@ -704,7 +732,7 @@ def open_store(test_run, table, region, blob_uri=''):
             raise CouldNotCheck(f'--blob-uri {blob_uri!r}: {e}') from e
     try:
         return DynamoPieceStore(table=table, region=region,
-                                namespace=f'test-runs/{test_run}',
+                                namespace=namespace,
                                 blob_store=blob_store)
     except ImportError as e:
         raise CouldNotCheck(f'botocore, the in-process DynamoDB client, cannot be imported '
@@ -714,8 +742,12 @@ def open_store(test_run, table, region, blob_uri=''):
 
 def main(argv=None, store=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--test-run', required=True,
-                    help='the run id; its records are under test-runs/<run id> in the table')
+    which = ap.add_mutually_exclusive_group(required=True)
+    which.add_argument('--test-run',
+                       help='the run id; its records are under test-runs/<run id> in the table')
+    which.add_argument('--proof-queue',
+                       help="a proof run's shared S3 queue path (q/t14 or s3://bucket/q/t14); "
+                            'its records are under proof/<that path> in the table')
     ap.add_argument('--table', default=os.environ.get('PISOT_PIECES_TABLE') or 'pisot-pieces',
                     help='DynamoDB table (default: PISOT_PIECES_TABLE, else pisot-pieces)')
     ap.add_argument('--region', default=os.environ.get('PISOT_PIECES_REGION') or 'us-east-1',
@@ -737,8 +769,10 @@ def main(argv=None, store=None):
     try:
         key = parse_cell(args.cell)
         if store is None:
-            store = (open_store(args.test_run, args.table, args.region, blob_uri=args.blob_uri)
-                     if args.blob_uri else open_store(args.test_run, args.table, args.region))
+            extra = {'proof_queue': args.proof_queue} if args.proof_queue else {}
+            if args.blob_uri:
+                extra['blob_uri'] = args.blob_uri
+            store = open_store(args.test_run, args.table, args.region, **extra)
         try:
             row = read_row(args.results, key)
         except OSError as e:
