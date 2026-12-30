@@ -13,7 +13,6 @@
 "batch": true,
 "precheck": true,
 "entries": {
-"analysis/test_certsearch_sweep.py": {"date": "2026-12-30", "reason": "edit 4: <old> occurs 2 times, not once", "status": "rejected", "tokens_in": 38549, "tokens_out": 15990, "usd": 0.473996},
 "cluster/node/test_jobs.py": {"after_s": 225.17, "before_s": 227.66, "date": "2026-12-30", "reason": "saves 1.1% (2.49 s); the bar is 25% and 5.0 s", "status": "rejected", "tokens_in": 114996, "tokens_out": 28680, "usd": 2.067168},
 "cluster/test_audit_cell.py": {"after_s": 119.18, "before_s": 128.07, "date": "2026-12-30", "reason": "saves 6.9% (8.89 s); the bar is 25% and 5.0 s", "status": "rejected", "tokens_in": 106821, "tokens_out": 35503, "usd": 2.274688}
 },
@@ -22,6 +21,7 @@
 "void_calls": [
 {"date": "2026-12-30", "file": "cluster/node/test_jobs.py", "reason": "answer cut off at max_tokens (try 1 of 2)", "status": "void", "tokens_in": 154641, "tokens_out": 32000, "usd": 2.517128},
 {"date": "2026-12-30", "file": "cluster/test_audit_cell.py", "reason": "answer cut off at max_tokens (try 1 of 2)", "status": "void", "tokens_in": 192859, "tokens_out": 32000, "usd": 2.822872},
-{"date": "2026-12-30", "file": "analysis/test_certsearch_sweep.py", "reason": "edits did not apply: edit 4: <old> occurs 2 times, not once (a copy sat in a stubbed test; try 1 of 2)", "status": "void", "tokens_in": 38549, "tokens_out": 11537, "usd": 0.384936}
+{"date": "2026-12-30", "file": "analysis/test_certsearch_sweep.py", "reason": "edits did not apply: edit 4: <old> occurs 2 times, not once (a copy sat in a stubbed test; try 1 of 2)", "status": "void", "tokens_in": 38549, "tokens_out": 11537, "usd": 0.384936},
+{"date": "2026-12-30", "file": "analysis/test_certsearch_sweep.py", "reason": "edits did not apply: edit 4 matched twice; this run used code from before the #856 matching fix (stale checkout), so it does not count as a try", "status": "void", "tokens_in": 38549, "tokens_out": 15990, "usd": 0.473996}
 ]
 }
