@@ -87,10 +87,31 @@ def excluded(key):
     return L > ws._l_cap(case, t, delta, ws._degree_d(case, t, delta))
 
 
+# The A1B0 cube-pair cut's fault counters (q_search.CUBE_PAIR_CUT_FAULTS, kept here so that this
+# script needs no q_search import). A row with any of them above zero has correct answers, but the
+# cut switched itself off somewhere, so its node counts are not comparable: never a clean run.
+CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf')
+
+
+def cube_pair_cut_faults(row):
+    """{name: count} of the cube-pair cut faults a result row records ({} when none)."""
+    rc = (row or {}).get('research_counters')
+    if not isinstance(rc, dict):
+        return {}
+    return {k: rc[k] for k in CUBE_PAIR_CUT_FAULTS if isinstance(rc.get(k), int) and rc[k] > 0}
+
+
 def compare_answers(row, ref, one='the test', other='the ledger'):
-    """(problems, notes) between two result rows for the same cell."""
+    """(problems, notes) between two result rows for the same cell. A cube-pair cut fault in
+    either row is a problem too (cube_pair_cut_faults)."""
     a, b = survivors(row), survivors(ref)
     problems, notes = [], []
+    for r, who in ((row, one), (ref, other)):
+        f = cube_pair_cut_faults(r)
+        if f:
+            problems.append('cube-pair cut fault in ' + who + ' (' + ' '.join(f'{k}={v}' for k, v in f.items())
+                            + '): the cut switched itself off, so this is not a clean comparison '
+                            '(analysis/cube-pair/ERROR_BUDGET_A.md)')
     for q in sorted(set(a) & set(b)):
         if {a[q], b[q]} == {'EMPTY', 'FOUND'}:
             problems.append(f'survivor {q}: {a[q]} in {one}, {b[q]} in {other}')

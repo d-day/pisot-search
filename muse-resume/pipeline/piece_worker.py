@@ -1206,9 +1206,12 @@ def run_piece_queue(
             }
             row_origin.stamp(row, origin)
             counters = data.get('research_counters')
-            if counters:            # only in a run with a research switch on; measurement only
+            if counters:            # a research switch on, or a cube-pair cut fault (q_search.CUBE_PAIR_CUT_FAULTS)
                 row['research_counters'] = counters
                 row['stderr'] += ' research: ' + ' '.join(f'{n}={v}' for n, v in counters.items())
+                fault = q_search.cube_pair_fault_text(counters)
+                if fault:
+                    row['stderr'] += ' CUBE_PAIR_FAULT' + fault
             row['coverage'].update(
                 result_binding(row, ident=roots.get('identity'), qcache_sha256=qcache_sha))
             return ('ready', cell_str, k, row, asm_lease, qcache_gz, qtext, cov, data, try_sec, data_sec)

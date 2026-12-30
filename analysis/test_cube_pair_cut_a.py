@@ -1,18 +1,22 @@
-"""The real cube-pair cut in the A1B0 tree (ENUM_Q_CUBE_PAIR_A=1, off by default):
+"""The real cube-pair cut in the A1B0 tree (ENUM_Q_CUBE_PAIR_A, on by default since ENUM_Q_VERSION = 5):
 python3 -m unittest analysis.test_cube_pair_cut_a
 
 The cut runs the count-only probe's test (cpa_prepare, cpa_step in enum_q.c) and prunes a
 prefix where all four A1B0 bits are clear. Its gate (cpc_gate, cpc_allow) is trace -2,
-MODE_A1B0 only, ordinary Q, tier 0 (M = 2t) and (t, L) in cpc_allow, now only t = 13 with
-L = 4..7. Checked here on small t = 13 windows (most from analysis/test_cube_pair_probe_a.py):
+MODE_A1B0 only, ordinary Q, tier 0 (M = 2t) and (t, L) in cpc_allow: t = 13 and 16 with
+L = 4..8, t = 14 and 15 with L = 4..7. The switch is on when unset, empty or exactly "1"; any
+other value (0 is the rollback) turns it off. Checked here on small windows, at t = 13 (most from
+analysis/test_cube_pair_probe_a.py) and at t = 14, 15 and 16:
 
-- (a) answers with the cut on equal the cut-off answers, with ENUM_Q_A1B0_ALIVE unset, 0 and 1;
-  every counter but cpc_* equals the reviewed test-only cut build's (-DCPA_TEST_CUT=1);
+- (a) answers with the cut on equal the cut-off answers (ENUM_Q_CUBE_PAIR_A=0), with
+  ENUM_Q_A1B0_ALIVE unset, 0 and 1; every counter but cpc_* equals the reviewed test-only cut
+  build's (-DCPA_TEST_CUT=1);
 - (b) per-depth node counts are the cut-off run's minus the probe's cpa_shadow_<n>, and
   cpc_cuts_<n> equals the probe's cpa_kill_<n>; with the probe on too it keeps counting;
-- (c) outside the gate (A0, t = 12, t = 14, L = 8, B1, B0, S-mode, trace -1, any switch value
-  but exactly "1") the output is byte for byte the cut-off output; test-only builds that add
-  (14, 5..5) or (13, 8..8) to cpc_allow do cut those windows, so the gate is what stops it;
+- (c) outside the gate (A0, t = 12, t = 14 with L = 8, t = 13 with L = 9, B1, B0, S-mode,
+  trace -1, any switch value but unset, empty or exactly "1") the output is byte for byte the
+  cut-off output; test-only builds that add (13, 9..9) or (14, 8..8) to cpc_allow do cut those
+  windows, so the gate is what stops it;
 - (d) a run stopped and resumed, hop after hop, gives the uninterrupted answers (the stop is
   the SIGUSR2 path, triggered after a fixed number of candidates in the test build, so it does
   not depend on timing),
@@ -20,10 +24,21 @@ L = 4..7. Checked here on small t = 13 windows (most from analysis/test_cube_pai
 - (e) the answers over a partition of a window by E_2 ranges (q_search._split_spec) are the
   whole window's answers, and nodes and cut counters below depth 1 add up; deeper splits and
   pieces from _continue_specs (resumed and plain) too, with cpc_cuts_<n> counted per attempt;
-- (f) with the switch unset the output equals that of the commit before the cut (BASE), when
+- (f) with ENUM_Q_CUBE_PAIR_A=0 the output equals that of the commit before the cut (BASE), when
   git can read it or CPC_BASE_SRC names its enum_q.c (CI checks out one commit: skipped there);
-- (g) broken copies of the cut fail the checks above.
-- q_search keeps cpc_* and treats the switch as a research switch that proof work refuses.
+- (g) broken copies of the cut fail the checks above;
+- (h) fail closed: in a test build (CPC_TEST_HOOKS) a perturbed weight, kappa_0, padded constant,
+  offset or mass makes the start-up certification fail on every slice (cpc_cert_fail), so the
+  cut never acts and the output is the cut-off output (also at t = 16); a perturbation far below
+  its tolerance does not; so does a changed SSE or x87 rounding, flush or precision setting
+  (CPC_TEST_FPENV, also at t = 15); a forced overflow in vb_prepare_checked (CPC_TEST_OVF_DEPTH
+  after both estimates, CPC_TEST_OVF_EST together with the early return of the az estimate)
+  switches the cut off (cpc_ovf = 1), checking goes on for the rest of the slice
+  (cpc_ovf_nodes > cpc_ovf) and the answers are unchanged. Copies that skip any of these fail.
+- q_search keeps cpc_*; proof work refuses any switch value other than unset, empty or "1".
+- CutA needs a machine where the certification can pass (x86-64, GCC 13 or later); elsewhere it
+  skips with the reason, and CutUnsupported shows the cut stays off there. CutUnsupported also
+  runs on supported machines with a -mfpmath=387 build, where CPC_FP_OK is 0.
 """
 import os
 import re
@@ -45,13 +60,22 @@ import piece_store  # noqa: E402
 import q_search  # noqa: E402
 from test_cube_pair_probe_a import (CC, PROBE, ALIVE, WA5, WA6, WA4, W05, W06,  # noqa: E402
                                     counters, per_depth_nodes)
+from test_cube_pair_consts_a import CERT_OK, CERT_WHY, X86  # noqa: E402
 
 CUT = 'ENUM_Q_CUBE_PAIR_A'
 BASE = '0c96ebf9'          # origin/main just before the cut was added
 WA7 = ('A1B0', '13 7 41 2 140 140 1204 1204 5840 5840 17634 17634')                    # L = 7, in the gate
 IN_GATE = (WA5, WA6, WA4, WA7)
-L8 = ('A1B0', '13 8 40 2 150 150 1199 1199 5360 5360 14815 14815')                      # L = 8
-T14 = ('A1B0', '14 5 47 2 105 105 951 951 4876 4876 15644 15644')                       # t = 14
+L8 = ('A1B0', '13 8 40 2 150 150 1199 1199 5360 5360 14815 14815')                      # t = 13, L = 8: in the gate
+T14 = ('A1B0', '14 5 47 2 105 105 951 951 4876 4876 15644 15644')                       # t = 14, L = 5: in the gate
+T14_4 = ('A1B0', '14 4 48 2 95 95 996 996 6078 6078 23976 23976')                       # t = 14, L = 4
+T14_6 = ('A1B0', '14 6 46 2 136 136 1348 1348 7688 7688 27956 27956 67948 67948')       # t = 14, L = 6
+T14_7 = ('A1B0', '14 7 45 2 155 155 1500 1500 8351 8351 29651 29651 70424 70424 114337 114337')  # t = 14, L = 7
+T15 = ('A1B0', '15 5 51 2 126 126 1405 1405 9142 9142 38562 38562 110875 110875')       # t = 15, L = 5: in the gate (v6)
+T16 = ('A1B0', '16 8 52 2 205 205 2335 2335 15606 15606 68080 68080 204162 204162')   # t = 16, L = 8: in the gate (v6)
+IN_GATE_NEW = (T14_4, T14, T14_6, T14_7, L8, T15, T16)  # entries added after t = 13, L = 4..7 (fewer settings each)
+T14_8 = ('A1B0', '14 8 44 2 172 172 1611 1611 8650 8650 29511 29511 67112 67112 104043 104043')  # t = 14, L = 8: outside
+T13_9 = ('A1B0', '13 9 39 2 169 169 1365 1365 6231 6231 17796 17796 33333 33333')       # t = 13, L = 9: outside
 T12 = ('A1B0', '12 5 39 2 74 74 465 465 1638 1638')                                     # t = 12
 B1 = ('B1', '13 7 43 2 140 140 1204 1204 5840 5842')
 B0 = ('B0', '13 4 46 2 69 69 513 513 2158 2158')
@@ -59,7 +83,9 @@ SMODE = ('A0', '13 6 40 2 94 94 636 636 2438 2438')
 SMODE_ENV = {'ENUM_Q_F': '3', 'ENUM_Q_S': '3'}
 # whole windows split by E_2 for (e): (mode, t, L, ceiling, [[lo, hi], ...] over E_1..E_k)
 SPLIT = (('A1B0', 13, 5, Fraction(43, 2), [[102, 102], [900, 916], [4640, 4640], [15073, 15073], [32590, 32590]]),
-         ('A1B0', 13, 4, Fraction(46, 2), [[66, 66], [460, 490], [1943, 1943]]))
+         ('A1B0', 13, 4, Fraction(46, 2), [[66, 66], [460, 490], [1943, 1943]]),
+         ('A1B0', 14, 6, Fraction(46, 2), [[136, 136], [1340, 1356], [7688, 7688], [27956, 27956], [67948, 67948]]),
+         ('A1B0', 13, 8, Fraction(40, 2), [[150, 150], [1190, 1206], [5360, 5360], [14815, 14815]]))
 ALIVES = (None, '', '0', '1')     # None: ENUM_Q_A1B0_ALIVE not in the environment at all
 CUT_NAME = re.compile(r' cpc_[a-z0-9_]+=\d+')
 NOTHING = re.compile(r'(?!)')
@@ -84,6 +110,7 @@ MUT_DEF = ('static int cpc_mut_id(void){ static int m=-1; if(m<0){ const char *e
            'getenv("CPC_TEST_STOP_AT"); n=e?atoll(e):0; } return n>0 && ++k>=n; }\n')
 STOP_OLD, STOP_NEW = 'if(!resuming && (stop_asked ||', 'if(!resuming && (stop_asked || cpc_test_stop() ||'
 STOP_STEPS = 15000          # candidates per stopped attempt in (d) and (e)
+T14_7_STEPS, L8_STEPS = 700, 60   # the same for the smaller windows of the new entries (4 and 5 hops)
 MUTANTS = (
     ('kill_all', '#define CPA_KILL_BELOW (-1e-5)', '#define CPA_KILL_BELOW (MUT(1) ? 1e300 : -1e-5)'),
     ('eager', '  if(!cpa_step(n)) return 0;\n  if(cpc_on)',            # also resume_skip (MUT(4))
@@ -97,11 +124,26 @@ MUTANTS = (
      'if(trace_k!=2 || (mode!=MODE_A1B0 && !(MUT(6) && mode==MODE_A0)) ||'),
     ('switch_loose', 'cenv=(!copt || !*copt || strcmp(copt,"1")==0);',
      'cenv=(!copt || !*copt || (MUT(7) ? atoi(copt)==1 : strcmp(copt,"1")==0));'),
+    ('cert_skip', 'if(cut){ cpc_used=1; if(cpc_cert(F))', 'if(cut){ cpc_used=1; if(MUT(8) || cpc_cert(F))'),
+    ('ovf_ignored', 'if(cpc_on){ cpc_on=0; cpc_ovf++; }', 'if(cpc_on && !MUT(9)){ cpc_on=0; cpc_ovf++; }'),
+    # the overflow test after the az estimate's early return, as before the review of PR 781
+    ('ovf_late', "  if(ovf) return vb_overflow();                     // before the estimate's return",
+     "  if(ovf && !MUT(10)) return vb_overflow();          // before the estimate's return"),
+    # checking stops once an overflow has switched the cut off
+    ('chk_stops', 'if(__builtin_expect(vb_chk,0))', 'if(__builtin_expect(MUT(11) ? cpc_on : vb_chk,0))'),
+    ('fpenv_skip', 'if(!CPC_FP_OK || !cpc_fpenv_ok()) return 0;',
+     'if(!CPC_FP_OK || (!MUT(12) && !cpc_fpenv_ok())) return 0;'),
 )
+TEST = '-DENUM_Q_TEST_BUILD'         # enum_q.c refuses the test macros without it
+HOOKS = [TEST, '-DCPC_TEST_HOOKS=1']  # CPC_TEST_BUMP, _FPENV, _OVF_DEPTH and _OVF_EST (see (h))
+BUMPS = ('w', 'k0', 'c', 'o', 'f')    # each must fail the certification
+OVF_DEPTH = '12'                      # deep enough that dropping the moments there stays cheap
+OVF_DEPTHS = {T14_6[1]: '10'}          # this t = 14 window has no checked node at depth 12
+FPENVS = ('mxcsr_rc', 'mxcsr_ftz', 'mxcsr_daz', 'x87_rc', 'x87_pc')   # each must fail the certification
 MUT_ID = {m[0]: i + 1 for i, m in enumerate(MUTANTS)}
 
 
-@unittest.skipUnless(CC, 'needs a C compiler')
+@unittest.skipUnless(CC and CERT_OK, f'certification not supported here: {CERT_WHY} (CutUnsupported runs)')
 class CutA(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -121,9 +163,9 @@ class CutA(unittest.TestCase):
         sources = {'plain': SRC, 'mut': os.path.join(cls.tmp.name, 'mut.c')}
         with open(sources['mut'], 'w') as fh:
             fh.write(mut)
-        flags = {'plain': [], 'testcut': ['-DCPA_TEST_CUT=1'], 'mut': [],
-                 't14': ['-DCPC_TEST_ALLOW_T=14', '-DCPC_TEST_ALLOW_LMIN=5', '-DCPC_TEST_ALLOW_LMAX=5'],
-                 'l8': ['-DCPC_TEST_ALLOW_T=13', '-DCPC_TEST_ALLOW_LMIN=8', '-DCPC_TEST_ALLOW_LMAX=8']}
+        flags = {'plain': [], 'testcut': [TEST, '-DCPA_TEST_CUT=1'], 'mut': HOOKS, 'hooks': HOOKS,
+                 't13l9': [TEST, '-DCPC_TEST_ALLOW_T=13', '-DCPC_TEST_ALLOW_LMIN=9', '-DCPC_TEST_ALLOW_LMAX=9'],
+                 't14l8': [TEST, '-DCPC_TEST_ALLOW_T=14', '-DCPC_TEST_ALLOW_LMIN=8', '-DCPC_TEST_ALLOW_LMAX=8']}
         # BASE's enum_q.c for (f), when it can be read (CPC_BASE_SRC=<file> where git cannot).
         cls.base_src = os.environ.get('CPC_BASE_SRC')
         if not cls.base_src:
@@ -216,7 +258,7 @@ class CutA(unittest.TestCase):
     def outside_cases(self):
         """(window, env) pairs where the switch is on but the cut must not act, and pairs where
         the switch is not exactly "1"."""
-        cases = [(win, {CUT: '1', ALIVE: a}) for win in (W05, W06, T12) for a in ('0', '1')]
+        cases = [(win, {CUT: '1', ALIVE: a}) for win in (W05, W06, T12, T14_8, T13_9) for a in ('0', '1')]
         cases += [(B1, {CUT: '1'}), (B0, {CUT: '1'}), (SMODE, {CUT: '1', **SMODE_ENV}),
                   (WA4, {CUT: '1', 'ENUM_Q_TRACE': '1'})]
         cases += [(WA4, {CUT: v}) for v in ('0', '01', ' 1', '1 ', 'yes', '2', '+1', '1\t')]
@@ -265,16 +307,16 @@ class CutA(unittest.TestCase):
             cursor = ','.join(m.group(1).split())
             self.assertLess(hops, 200)
 
-    def problems_resume(self, build='plain', envs=({CUT: '1'}, {CUT: '1', PROBE: '1'})):
+    def problems_resume(self, build='plain', envs=({CUT: '1'}, {CUT: '1', PROBE: '1'}), win=WA6, steps=STOP_STEPS):
         """(d): hop-by-hop resumed runs equal the uninterrupted run (cut on, probe on and off)."""
         bad = []
         for env in envs:
-            out, err = self.run_q(WA6, **env)                   # the plain build, not stopped
+            out, err = self.run_q(win, **env)                   # the plain build, not stopped
             c = counters(err)
             want_tot = {k: v for k, v in c.items()
                         if k.startswith(('cpc_cuts', 'cpa_kill', 'cpa_hits', 'cpa_shadow', 'cpa_dead'))
                         or k == 'solutions'}
-            lines, tot, nodes, hops = self.hop_run(WA6, build, env, STOP_STEPS)
+            lines, tot, nodes, hops = self.hop_run(win, build, env, steps)
             if hops < 3:
                 bad.append(('too_few_hops', hops))
             if lines != out.splitlines() or tot != want_tot or nodes != per_depth_nodes(err):
@@ -393,30 +435,92 @@ class CutA(unittest.TestCase):
                 bad.append(('deep_nodes', env))
         return bad
 
+    def problems_cert(self, build='hooks', wins=(WA6, T14_6, T16)):
+        """(h): a perturbed constant fails the certification on every slice, so the output is the
+        cut-off output plus cpc_* names; a perturbation far below the tolerance changes nothing."""
+        bad = []
+        for win in wins:
+            off_out, off_err = self.run_q(win, **{CUT: '0'})
+            on_out, on_err = self.run_q(win, **{CUT: '1'})
+            for bump in BUMPS:
+                out, err = self.run_q(win, build, **{CUT: '1', 'CPC_TEST_BUMP': bump})
+                c = counters(err)
+                if out != off_out:
+                    bad.append(('answers', win, bump))
+                if c.get('cpc_cuts') != 0 or not c.get('cpc_cert_fail') or c.get('cpc_ovf') != 0:
+                    bad.append(('cert', win, bump))
+                if strip(err) != strip(off_err):
+                    bad.append(('nodes', win, bump))
+            out, err = self.run_q(win, build, **{CUT: '1', 'CPC_TEST_BUMP': 'w_small'})
+            if (out, strip(err, NOTHING)) != (on_out, strip(on_err, NOTHING)):
+                bad.append(('resolution', win))
+        return bad
+
+    def problems_ovf(self, build='hooks', wins=(WA6, T14_6)):
+        """(h): a forced overflow switches the cut off for the slice and is counted once, also when
+        it comes with the az estimate's early return; checking goes on after the cut is off
+        (cpc_ovf_nodes > cpc_ovf); answers stay the cut-off answers."""
+        bad = []
+        for win in wins:
+            off_out = self.run_q(win, **{CUT: '0'})[0]
+            on = counters(self.run_q(win, **{CUT: '1'})[1])
+            for kind, var in (('ovf', 'CPC_TEST_OVF_DEPTH'), ('ovf_est', 'CPC_TEST_OVF_EST')):
+                out, err = self.run_q(win, build, **{CUT: '1', var: OVF_DEPTHS.get(win[1], OVF_DEPTH)})
+                c = counters(err)
+                if out != off_out:
+                    bad.append(('answers', win, kind))
+                if c.get('cpc_ovf') != 1 or c.get('cpc_cert_fail') != 0 or c.get('cpc_cuts', 0) > on['cpc_cuts']:
+                    bad.append((kind, win, c.get('cpc_ovf'), c.get('cpc_cuts')))
+                elif not c.get('cpc_ovf_nodes', 0) > c['cpc_ovf']:
+                    bad.append(('ovf_nodes', win, kind, c.get('cpc_ovf_nodes')))
+        return bad
+
+    def problems_fpenv(self, build='hooks', wins=(WA6,)):
+        """(h): a floating-point environment other than the assumed one fails the certification,
+        so the output is the cut-off output plus cpc_* names."""
+        bad = []
+        for win in wins:
+            off_out, off_err = self.run_q(win, **{CUT: '0'})
+            for fe in FPENVS:
+                out, err = self.run_q(win, build, **{CUT: '1', 'CPC_TEST_FPENV': fe})
+                c = counters(err)
+                if out != off_out or strip(err) != strip(off_err):
+                    bad.append(('answers', win, fe))
+                if c.get('cpc_cuts') != 0 or not c.get('cpc_cert_fail'):
+                    bad.append(('fpenv', win, fe))
+        return bad
+
     # ---- the tests ----
     def test_a_answers_and_counters(self):
         self.assertEqual(self.problems_answers(), [])
+        self.assertEqual(self.problems_answers(wins=IN_GATE_NEW, alives=(None, '0')), [])
+        for win in IN_GATE + IN_GATE_NEW:                     # the real constants always pass
+            c = counters(self.run_q(win, **{CUT: '1'})[1])
+            self.assertEqual((c['cpc_cert_fail'], c['cpc_ovf']), (0, 0), win)
+            self.assertGreater(c['cpc_cuts'], 0, win)
 
     def test_b_nodes_are_cutoff_minus_skipped(self):
         self.assertEqual(self.problems_nodes(), [])
+        self.assertEqual(self.problems_nodes(wins=IN_GATE_NEW, alives=('1',)), [])
 
     def test_c_nothing_outside_the_gate(self):
         self.assertEqual(self.problems_outside(), [])
         # The probe does kill in these windows, so only the gate keeps the cut out ...
-        for win in (W05, W06, T14, L8):
-            self.assertGreater(counters(self.run_q(win, **{PROBE: '1'})[1])['cpa_kill'], 0, win)
-        # ... and test-only builds that add (14, 5..5) or (13, 8..8) to cpc_allow cut them,
-        # with the same answers, while the windows of the default entry are cut as before.
-        for build, win in (('t14', T14), ('l8', L8)):
+        for win in (W05, W06, T14_8, T13_9):
+            self.assertGreater(counters(self.run_q(win, **{CUT: '0', PROBE: '1'})[1])['cpa_kill'], 0, win)
+        # ... and test-only builds that add (13, 9..9) or (14, 8..8) to cpc_allow cut them,
+        # with the same answers, while the windows of the default entries are cut as before.
+        for build, win in (('t13l9', T13_9), ('t14l8', T14_8)):
             for alive in ('', '1'):
                 with self.subTest(build=build, alive=alive):
                     on_out, on_err = self.run_q(win, build, **{CUT: '1', ALIVE: alive})
-                    p = counters(self.run_q(win, **{PROBE: '1', ALIVE: alive})[1])
-                    self.assertEqual(on_out, self.run_q(win, **{ALIVE: alive})[0])
+                    p = counters(self.run_q(win, **{CUT: '0', PROBE: '1', ALIVE: alive})[1])
+                    self.assertEqual(on_out, self.run_q(win, **{CUT: '0', ALIVE: alive})[0])
                     self.assertEqual(counters(on_err)['cpc_cuts'], p['cpa_kill'])
                     a_out, a_err = self.run_q(WA5, build, **{CUT: '1', ALIVE: alive})
                     b_out, b_err = self.run_q(WA5, **{CUT: '1', ALIVE: alive})
                     self.assertEqual((a_out, strip(a_err, NOTHING)), (b_out, strip(b_err, NOTHING)))
+            self.assertNotIn('cpc_', self.run_q(T13_9 if build == 't14l8' else T14_8, build, **{CUT: '1'})[1])
             self.assertNotIn('cpc_', self.run_q(T12, build, **{CUT: '1'})[1])
 
     def test_c_alive_mask_untouched(self):
@@ -429,12 +533,12 @@ class CutA(unittest.TestCase):
         block = src[src.index('#ifndef CPA_TEST_CUT'):src.index('static inline int ed_cut(')]
         self.assertIn('static inline int cpa_cut(int n)', block)
         self.assertIsNone(re.search(r'ALIVE|a1b0_|\bcm\b|alive_mask|root_mask|node_mask', block))
-        for win in IN_GATE:
+        for win in IN_GATE + (T14_6,):
             outs = set()
             for alive in ALIVES:
                 out, err = self.run_q(win, **{CUT: '1', ALIVE: alive})
                 c = counters(err)
-                tc = counters(self.run_q(win, 'testcut', **{PROBE: '1', ALIVE: alive})[1])
+                tc = counters(self.run_q(win, 'testcut', **{CUT: '0', PROBE: '1', ALIVE: alive})[1])
                 self.assertEqual({k: v for k, v in c.items() if k.startswith('a1b0_')},
                                  {k: v for k, v in tc.items() if k.startswith('a1b0_')})
                 self.assertEqual(c.get('a1b0_alive_mode', 0), 0 if alive == '0' else 1)
@@ -443,6 +547,9 @@ class CutA(unittest.TestCase):
 
     def test_d_resume(self):
         self.assertEqual(self.problems_resume(), [])
+        for win, steps in ((T14_7, T14_7_STEPS), (L8, L8_STEPS)):         # the new gate entries
+            with self.subTest(win=win):
+                self.assertEqual(self.problems_resume(envs=({CUT: '1'},), win=win, steps=steps), [])
 
     def test_e_split(self):
         self.assertEqual(self.problems_split(), [])
@@ -472,7 +579,12 @@ class CutA(unittest.TestCase):
         # Each mutant must fail with the problem it breaks, not with any problem: the resume mutant
         # must give a resume difference (answers, counters or nodes), not only too few stops.
         small = {'wins': (WA4, WA5), 'alives': ('1',)}          # fewer runs: each mutant must still fail
-        checks = {'kill_all': (self.problems_answers, small, 'answers'),
+        checks = {'cert_skip': (self.problems_cert, {'wins': (WA6,)}, 'cert'),
+                  'ovf_ignored': (self.problems_ovf, {'wins': (WA6,)}, 'ovf'),
+                  'ovf_late': (self.problems_ovf, {'wins': (WA6,)}, 'ovf_est'),
+                  'chk_stops': (self.problems_ovf, {'wins': (WA6,)}, 'ovf_nodes'),
+                  'fpenv_skip': (self.problems_fpenv, {}, 'fpenv'),
+                  'kill_all': (self.problems_answers, small, 'answers'),
                   'eager': (self.problems_nodes, small, 'nodes'),
                   'count_depth': (self.problems_nodes, small, 'cuts'),
                   'resume_skip': (self.problems_resume, {'envs': ({CUT: '1'},)}, 'resume'),
@@ -484,6 +596,19 @@ class CutA(unittest.TestCase):
             with self.subTest(mutant=name):
                 bad = check('mut_' + name, **kw)
                 self.assertIn(kind, {b[0] for b in bad}, (name, bad))
+
+    def test_h_certification_fails_closed(self):
+        self.assertEqual(self.problems_cert(), [])
+        # With no hook variable set, the hooks build is the plain build.
+        for win in (WA6, T14_6):
+            a, b = self.run_q(win, 'hooks', **{CUT: '1'}), self.run_q(win, **{CUT: '1'})
+            self.assertEqual((a[0], strip(a[1], NOTHING)), (b[0], strip(b[1], NOTHING)))
+
+    def test_h_overflow_switches_the_cut_off(self):
+        self.assertEqual(self.problems_ovf(), [])
+
+    def test_h_floating_point_environment(self):
+        self.assertEqual(self.problems_fpenv(wins=(WA6, T14_6, T15)), [])
 
     def test_counters_kept_and_switch_is_research(self):
         err = self.run_q(WA5, **{CUT: '1'})[1]
@@ -512,8 +637,64 @@ class CutA(unittest.TestCase):
             self.assertIsNotNone(worker.check_research_env(False, {CUT: bad}), bad)
             self.assertIn(CUT, worker.check_research_env('', {CUT: bad}))
             self.assertIsNone(worker.check_research_env(True, {CUT: bad}), bad)
-        text = 'cpc_mode=1 cpc_cuts=5 cpc_cuts_3=5 cpc_cuts_=1 cpc_mode_2=1 xcpc_cuts=2 cpc_kill=3'
-        self.assertEqual(q_search.parse_research_counters(text), {'cpc_mode': 1, 'cpc_cuts': 5, 'cpc_cuts_3': 5})
+        self.assertEqual((cut['cpc_cert_fail'], cut['cpc_ovf']), (0, 0))
+        self.assertEqual(cut['cpc_ovf_nodes'], 0)
+        self.assertEqual(q_search.cube_pair_cut_faults(cut), {})
+        text = ('cpc_mode=1 cpc_cuts=5 cpc_cert_fail=2 cpc_ovf=1 cpc_ovf_nodes=7 cpc_cuts_3=5 cpc_cuts_=1 '
+                'cpc_mode_2=1 xcpc_cuts=2 cpc_kill=3 cpc_cert_fail_3=1 cpc_ovf_nodes_2=1')
+        parsed = q_search.parse_research_counters(text)
+        self.assertEqual(parsed, {'cpc_mode': 1, 'cpc_cuts': 5, 'cpc_cert_fail': 2, 'cpc_ovf': 1,
+                                  'cpc_ovf_nodes': 7, 'cpc_cuts_3': 5})
+        self.assertEqual(q_search.cube_pair_cut_faults(parsed), {'cpc_cert_fail': 2, 'cpc_ovf': 1})
+        self.assertEqual(q_search.cube_pair_cut_faults({'cpc_ovf': 1}), {'cpc_ovf': 1})
+        self.assertEqual(q_search.cube_pair_cut_faults(None), {})
+        self.assertEqual(piece_store.sum_counters([{'cpc_cert_fail': 2, 'cpc_ovf': 1}] * 2),
+                         {'cpc_cert_fail': 4, 'cpc_ovf': 2})
+
+
+@unittest.skipUnless(CC, 'needs a C compiler')
+class CutUnsupported(unittest.TestCase):
+    """Where CPC_FP_OK is 0 (not x86-64, GCC older than 13, clang, or x87 evaluation) the cut must
+    stay off: every slice counts cpc_cert_fail, nothing is cut, and the answers and node counts are
+    those of the same binary with ENUM_Q_CUBE_PAIR_A=0. On a supported machine this is shown with
+    a -mfpmath=387 build (__FLT_EVAL_METHOD__ == 2); on an unsupported one with the plain build."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.flags = {}
+        if X86:
+            cls.flags['x87'] = ['-mfpmath=387']
+        if not CERT_OK:
+            cls.flags['plain'] = []
+        cls.exe = {}
+        for name, fl in cls.flags.items():
+            cls.exe[name] = os.path.join(cls.tmp.name, 'enum_q_' + name)
+            subprocess.run([CC, '-O2', *fl, '-o', cls.exe[name], SRC, '-lm'], check=True)
+
+    def run_q(self, build, win, **env):
+        mode, args = win
+        full = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
+        full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', **env)
+        p = subprocess.run([self.exe[build], *args.split()], env=full, capture_output=True, text=True,
+                           timeout=600)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout, p.stderr
+
+    def test_cut_stays_off(self):
+        self.assertTrue(self.exe, 'no fallback build could be made here')
+        for build in self.exe:
+            for win in (WA6, T15):
+                with self.subTest(build=build, win=win):
+                    on_out, on_err = self.run_q(build, win)                   # default: switch on
+                    off_out, off_err = self.run_q(build, win, **{CUT: '0'})
+                    c = counters(on_err)
+                    self.assertGreater(c.get('cpc_cert_fail', 0), 0, on_err[-300:])
+                    self.assertEqual(c.get('cpc_cuts'), 0)
+                    self.assertEqual(c.get('cpc_ovf', 0), 0)
+                    self.assertEqual(on_out, off_out)
+                    self.assertEqual(strip(on_err), strip(off_err))
 
 
 if __name__ == '__main__':

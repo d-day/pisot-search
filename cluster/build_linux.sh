@@ -11,6 +11,16 @@ ARCH_FLAGS="${ARCH_FLAGS:--march=native}"
 CC="${CC:-gcc}"
 PGO="${PGO:-1}"
 EXTRA_FLAGS="-O3 -fno-math-errno $ARCH_FLAGS"
+# Refuse flags that change floating-point semantics, touch the preprocessor (-D, -U, -include,
+# @file response files, ...) or name a cube-pair test macro; ARCH_FLAGS may hold only -march= and
+# -mtune=, and CC one program name (cluster/enum_q_flags.sh; enum_q.c refuses some at compile
+# time too). GCC also reads include and tool paths from the environment, so those are cleared.
+. "$ROOT_DIR/cluster/enum_q_flags.sh"
+enum_q_check_cc "$CC" || exit 2
+enum_q_check_arch "$ARCH_FLAGS" || exit 2
+enum_q_check_flags "$CC" "$ARCH_FLAGS" "$EXTRA_FLAGS" "${CFLAGS:-}" || exit 2
+unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH GCC_EXEC_PREFIX COMPILER_PATH \
+      LIBRARY_PATH DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES
 
 if [ "$PGO" = "1" ]; then
   echo "=== Building enum_q with PGO ($CC $EXTRA_FLAGS) ==="

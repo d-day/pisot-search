@@ -58,7 +58,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PIPE = os.path.join(ROOT, 'muse-resume', 'pipeline')
 sys.path.insert(0, PIPE)
+sys.path.insert(0, os.path.join(ROOT, 'cluster'))
 
+import enum_q_flags  # noqa: E402
 import q_search  # noqa: E402
 
 DEFAULT_CELLS = ('A13.1.4', 'A13.1.5', 'A13.1.6', 'A13.1.7', 'A13.1.8',
@@ -316,8 +318,12 @@ def seed_windows(label, seeds):
 
 
 def build(out, cflags):
+    try:             # split once, allowlist and FORBIDDEN, then pass exactly these words (cluster/enum_q_flags.py)
+        words = enum_q_flags.compiler_words(cflags)
+    except ValueError as exc:
+        raise SystemExit(f'refusing enum_q build flags: {exc}')
     exe = os.path.join(out, 'enum_q')
-    cmd = ['gcc', *cflags.split(), '-o', exe, os.path.join(PIPE, 'enum_q.c'), '-lm']
+    cmd = ['gcc', *words, '-o', exe, os.path.join(PIPE, 'enum_q.c'), '-lm']
     subprocess.run(cmd, check=True)
     return exe
 

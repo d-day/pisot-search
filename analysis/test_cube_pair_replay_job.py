@@ -287,6 +287,29 @@ class SeedLoading(unittest.TestCase):
 
 
 @unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
+class BuildFlags(unittest.TestCase):
+    """build() splits --cflags once, checks the words (allowlist and FORBIDDEN, cluster/enum_q_flags.py)
+    and passes exactly those words to gcc, so a word hidden from the check cannot reach gcc."""
+
+    def test_refuses_before_gcc(self):
+        for bad in ('-O3 -frandom-seed=x\\ @example.rsp',      # one word for shlex, two for gcc
+                    '-O3 @example.rsp', '-O3 -frandom-seed=x', '-O3 -DCPC_TEST_HOOKS=1', '-O3 -ffast-math',
+                    "-O3 '-march=native'", '-O3 -include x.h'):
+            with self.subTest(cflags=bad), tempfile.TemporaryDirectory() as out, \
+                    mock.patch.object(replay_job.subprocess, 'run') as run:
+                with self.assertRaises(SystemExit) as cm:
+                    replay_job.build(out, bad)
+                self.assertIn('refusing enum_q build flags', str(cm.exception.code))
+                run.assert_not_called()
+
+    def test_passes_the_checked_words(self):
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(replay_job.subprocess, 'run') as run:
+            replay_job.build(out, ' -O3  -fno-math-errno -march=native ')
+        cmd = run.call_args[0][0]
+        self.assertEqual(cmd[1:4], ['-O3', '-fno-math-errno', '-march=native'])
+        self.assertEqual(cmd[4], '-o')
+
+
 class SeededRun(unittest.TestCase):
     """A seeded window fixes E_1..E_K, runs below it, and replays like any other window."""
 

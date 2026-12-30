@@ -92,7 +92,7 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
     r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
     r'|cpa_(?:mode|(?:kill|shadow|dead_(?:a1|b0)|hits_(?:a1|b0|a0)f[01])(?:_\d+)?)'
-    r'|cpc_(?:mode|cuts(?:_\d+)?)'
+    r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 
@@ -106,15 +106,55 @@ def research_counter_fields(stderr, env=None):
     """The optional counter fields of a finished piece's outcome (measurement only, like 'phases').
 
     `cube_pair` {'mode', 'cuts'}: when enum_q printed them.
-    `research_counters` {name: int}: all counters, only while a research switch is on
-    (research_settings), so an ordinary run's outcome and row stay as they were."""
+    `research_counters` {name: int}: all counters while a research switch is on
+    (research_settings). Otherwise only the cube-pair cut's fault counters that are above zero
+    (CUBE_PAIR_FAULT_COUNTERS), which the default (proof) configuration must keep too; a clean
+    ordinary run's outcome and row stay as they were. A fault also prints a CUBE_PAIR_FAULT line
+    to stderr (cube_pair_cut_faults explains what a fault means)."""
     c = parse_research_counters(stderr)
     out = {}
     if 'cube_pair_mode' in c and 'cube_pair_cuts' in c:
         out['cube_pair'] = {'mode': c['cube_pair_mode'], 'cuts': c['cube_pair_cuts']}
     if c and research_settings(env):
         out['research_counters'] = c
+    else:
+        kept = {k: c[k] for k in CUBE_PAIR_FAULT_COUNTERS if c.get(k, 0) > 0}
+        if kept:
+            out['research_counters'] = kept
+    if cube_pair_cut_faults(c):
+        print('CUBE_PAIR_FAULT' + cube_pair_fault_text(c) + ': the A1B0 cube-pair cut switched itself '
+              'off in some slice; the answers are kept, but the run is not a clean comparison '
+              '(analysis/cube-pair/ERROR_BUDGET_A.md)', file=sys.stderr, flush=True)
     return out
+
+
+# Counters of the A1B0 cube-pair cut (ENUM_Q_CUBE_PAIR_A) that mean it switched itself off in some
+# slice: a failed start-up certification (cpc_cert_fail) or an overflow in the checked moments
+# (cpc_ovf). The answers stay right, but node counts then differ from a run where the cut stayed
+# on, and a resumed piece starts a new slice in which the cut can be on again. A parity check or
+# a proof review must treat either as a failure to investigate (analysis/cube-pair/ERROR_BUDGET_A.md).
+# What a fault does: the result is correct and is kept (throwing it away would only re-run a
+# correct search). The fault is recorded instead, in every configuration: the outcome's and the
+# row's research_counters keep the counters, the row's stderr gets a CUBE_PAIR_FAULT note, a
+# CUBE_PAIR_FAULT line goes to the log, and analysis/check_test_run.compare_answers (the answer
+# check of test runs and of cluster/ops/evaluate.py) reports a problem, so such a run never
+# passes as a clean parity or proof-comparison run.
+CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf')
+# Kept even without a research switch: the faults and the overflow nodes that go with them.
+CUBE_PAIR_FAULT_COUNTERS = CUBE_PAIR_CUT_FAULTS + ('cpc_ovf_nodes',)
+
+
+def cube_pair_cut_faults(counters):
+    """{name: count} of the cube-pair cut's fault counters above zero ({} when there are none)."""
+    return {k: counters[k] for k in CUBE_PAIR_CUT_FAULTS if (counters or {}).get(k, 0) > 0}
+
+
+def cube_pair_fault_text(counters):
+    """' name=n ...' of the fault counters above zero ('' when there are none)."""
+    c = counters or {}
+    if not cube_pair_cut_faults(c):
+        return ''
+    return ''.join(f' {k}={c[k]}' for k in CUBE_PAIR_FAULT_COUNTERS if c.get(k, 0) > 0)
 
 
 # Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
@@ -128,7 +168,9 @@ def merge_research_counters(state, counters, env=None):
 
     The piece queue keeps them per piece; this is the same for a worker that runs a cell from
     its own split state. Call it before the attempt's nodes are added to `nodes_total`.
-    It touches the state only while a research switch is on, so an ordinary run's state,
+    It touches the state only while a research switch is on or the attempt brought counters
+    (an ordinary run brings only cube-pair fault counters, and only above zero), so an ordinary
+    clean run's state,
     checkpoint and row stay as they were. The first time it does, it records how many nodes
     the cell had already searched without counts (a run resumed from older progress)."""
     if not counters and not research_settings(env):
@@ -1854,10 +1896,13 @@ def split_result(state, trace_k=2):
         survivors = evidence.reconcile(survivors, saved, append=True)
     row = _split_row(state, case, t, delta, L, survivors, trace_k)
     research = research_row_fields(state)
-    if research:            # only in a run with a research switch on; measurement only
+    if research:            # a research switch on, or a cube-pair cut fault (CUBE_PAIR_CUT_FAULTS)
         row.update(research)
         row['stderr'] += ' research: ' + ' '.join(
             f'{n}={v}' for n, v in research['research_counters'].items())
+        fault = cube_pair_fault_text(research['research_counters'])
+        if fault:
+            row['stderr'] += ' CUBE_PAIR_FAULT' + fault
     return row
 
 
