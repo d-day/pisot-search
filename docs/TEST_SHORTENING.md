@@ -30,6 +30,7 @@ Only `profile` and `gate` check out the whole repository, because the tests they
 The other jobs leave out `q_search_results.jsonl`, `ledger/` and `analysis/survivor_stats/data/` (about `145 MB` of `177 MB`), and never download them.
 
 A batch does not start while an earlier `shorten/*` pull request is open, because that batch's spend is not on `main` yet.
+Every job checks out the latest `main`, not the commit whose `tests` run started the batch, so it always reads the current ledger and code.
 
 ## Batch size
 

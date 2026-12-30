@@ -13,6 +13,9 @@ name: shorten-tests
 #   gate     runs the model's file and mutants of the guarded code         no token, no secrets, read only
 #   open-prs copies files, writes the ledger, opens pull requests          never runs model output
 #
+# Every job checks out the latest main, not the commit whose `tests` run fired this run: an older commit can carry an
+# older ledger and older code (on 2026-12-30 a stale run retried a file with code from before a fix and spent 0.47 USD).
+#
 # Never runs for a fork or a pull request: `workflow_run` always runs the default branch's copy of this
 # file, and the job conditions below also require a push to main from this repository.
 on:
@@ -41,12 +44,13 @@ jobs:
       contents: read
       pull-requests: read     # to see whether an earlier shortening pull request is still open
     outputs:
+      sha: ${{ steps.sha.outputs.sha }}
       candidates: ${{ steps.pick.outputs.candidates }}
       tune_due: ${{ steps.pick.outputs.tune_due }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: main               # latest code and ledger, never the older commit whose tests run fired this
           persist-credentials: false
           # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
           filter: blob:none
@@ -56,6 +60,9 @@ jobs:
             !/muse-resume/pipeline/q_search_results.jsonl
             !/muse-resume/pipeline/ledger/
             !/analysis/survivor_stats/data/
+      - name: Record which main commit this run reads
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Wait while an earlier shortening pull request is open (its spend is not in main's ledger yet)
         id: open
         env:
@@ -96,7 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.select.outputs.sha }}   # the main commit select read, so the run sees one main
           persist-credentials: false
           # Full checkout on purpose: the tests being timed may read proof data, as CI does.
       - uses: ./.github/actions/python-deps
@@ -128,7 +135,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.select.outputs.sha }}   # the main commit select read, so the run sees one main
           persist-credentials: false
           # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
           filter: blob:none
@@ -178,7 +185,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.select.outputs.sha }}   # the main commit select read, so the run sees one main
           persist-credentials: false
           # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
           filter: blob:none
@@ -207,7 +214,7 @@ jobs:
           if-no-files-found: ignore
 
   gate:
-    needs: [profile, propose]
+    needs: [select, profile, propose]
     runs-on: ubuntu-latest
     timeout-minutes: 120      # best of 2 before and after, plus up to 12 mutant runs of a slow file
     permissions:
@@ -219,7 +226,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.select.outputs.sha }}   # the main commit select read, so the run sees one main
           persist-credentials: false
           # Full checkout on purpose: the test being shortened may read proof data, as CI does.
       - uses: ./.github/actions/python-deps
