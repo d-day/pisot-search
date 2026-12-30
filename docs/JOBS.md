@@ -205,6 +205,15 @@ python3 cluster/ops/job.py wake bench-1 --wake auto           # system picks
 python3 cluster/ops/evaluate.py run cut-7 ... --wake 1
 ```
 
+### A job no node can take
+
+Nothing starts a node for a waiting job by itself: `wake auto` in the fleet table only means a node may be started.
+
+- **`start` refuses:** without `--wake`, a job that no node on now may take is refused, and nothing is added or changed. Add `--wake auto`, or `--queue-only` to leave it waiting on purpose.
+- **On now:** a report under `15 min` old with a job, or an idle node that stays up. An idle node that powers off counts only until its `grace_until`, or `grace_sec` + `30 s` after its report.
+- **`wait` gives up:** after `5 min` with no such node on, `job.py wait` stops with exit `1`. The job stays on.
+- **Why:** `intr-g-4` (`2026-12-30`) was started without `--wake` 3.5 min after `gcs-cent1` powered off. The fresh report made `start` list it, and nothing ran for 2 h.
+
 ### `--wake auto`: the system picks the node
 
 Up idle node first (no job, no `unmanaged` CPU <`5 min`, no waiting `on` job; pinned `--node`/`--alone`/`--same-node-as` ignore busy checks), else cheapest eligible stopped node (1).
