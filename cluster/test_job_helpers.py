@@ -95,6 +95,30 @@ class JobHelpers(unittest.TestCase):
             row = json.loads(f.readline())
         self.assertEqual((row['case'], row['t'], row['delta'], row['L']), ('B', 14, 1, 7))
 
+    def test_a_sampled_feed_says_sampled_everywhere_and_an_ordinary_one_never_does(self):
+        def run(**kw):
+            run_dir = os.path.join(self.tmp.name, 'job%d' % len(os.listdir(self.tmp.name)))
+            out_dir = os.path.join(run_dir, 'out')
+            os.makedirs(out_dir)
+            H.atomic_write_json(os.path.join(run_dir, 'program.json'), {'sha': 'a' * 40})
+            feed = H.DashboardFeed(out_dir=out_dir, cells=[('A', 13, 1, 4)], total_steps=1, **kw)
+            feed.start_cell(('A', 13, 1, 4))
+            feed.finish_cell(('A', 13, 1, 4), ok=True, extra={'lines': 7})
+            feed.record_step(1.0)
+            feed.update(now='', result='passed')
+            got = {}
+            for name in ('run.json', 'stages.json'):
+                with open(os.path.join(run_dir, name), encoding='utf-8') as f:
+                    got[name] = json.load(f)
+            with open(os.path.join(run_dir, 'results.jsonl'), encoding='utf-8') as f:
+                got['row'] = json.loads(f.readline())
+            return got
+        plain, sampled = run(), run(sampled=True)
+        for part in ('run.json', 'stages.json', 'row'):
+            self.assertNotIn('sampled', plain[part], part)
+            self.assertIs(sampled[part]['sampled'], True, part)
+        self.assertEqual(sampled['row']['lines'], 7)          # what the program adds is kept
+
     def test_work_list_example_script_runs_end_to_end(self):
         item_file = os.path.join(self.tmp.name, 'item.json')
         out_dir = os.path.join(self.tmp.name, 'item_out')

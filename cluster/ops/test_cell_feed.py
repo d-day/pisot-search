@@ -86,6 +86,21 @@ class ProgramText(unittest.TestCase):
             self.skipTest('this clone has no analysis/sounding_job.py at HEAD')
         self.assertTrue(all(m in text for m in CF.FEED_MARKS))          # the Sounding writes the cell feed, through sampler_feed.py
 
+    def test_the_replay_job_writes_the_cell_feed(self):
+        # analysis/cube-pair/replay_job.py visits cells, so `--cell-feed yes` has to pass for it (CELL-VISIBLE).
+        repo = os.path.dirname(os.path.dirname(HERE))
+
+        def tree(_repo, _sha, rel):
+            try:
+                with open(os.path.join(repo, rel), encoding='utf-8') as f:
+                    return f.read()
+            except OSError:
+                return None
+        said = []
+        CF.check(dict(program=['replay_job.py', '{out}', '{workers}'], code='x', workdir='analysis/cube-pair'),
+                 'yes', REASON, repo, said.append, tree)
+        self.assertEqual(said, [])
+
 
 class Check(unittest.TestCase):
     def check(self, program, feed, **kw):
