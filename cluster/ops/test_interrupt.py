@@ -477,6 +477,12 @@ class Command(unittest.TestCase):
         env = mock.patch.dict(os.environ, {'TEST_RUNS_DIR': self.runs})
         env.start()
         self.addCleanup(env.stop)
+        # the real cluster files of the computer the test runs on must not change which file is used
+        empty = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(empty, ignore_errors=True))
+        clusters = mock.patch.object(cli.wake.W, 'clusters_dir', lambda: empty)
+        clusters.start()
+        self.addCleanup(clusters.stop)
 
     def patched(self):
         """work_of / copies_results as the tests say, and a fleet entry that is not read from docs/fleet.json."""
