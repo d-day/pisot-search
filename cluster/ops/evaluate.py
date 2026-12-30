@@ -467,6 +467,8 @@ def cmd_run(a):
         argv += ['--budget', str(a.budget)]
     for kv in a.enum_q or []:
         argv += ['--enum-q', kv]
+    if getattr(a, 'queue_only', False):
+        argv += ['--queue-only']
     if a.wake:
         argv += ['--wake', str(a.wake)] + (['--yes'] if a.yes else []) + (['--dry-run'] if a.dry_run else [])
         if a.prefer != 'cheapest':
@@ -573,6 +575,9 @@ def main(argv=None):
     p.add_argument('--series', required=True)
     p.add_argument('--by')
     p.add_argument('--priority', type=int, default=0)
+    p.add_argument('--queue-only', action='store_true',
+                   help='queue it without --wake even when no node that may take it is on (docs/JOBS.md, '
+                        '"A job no node can take")')
     p.add_argument('--wake', type=wake_count, metavar='N|auto',
                    help='then start nodes: N of them, or auto to let the system pick (docs/JOBS.md)')
     p.add_argument('--prefer', choices=('cheapest', 'fastest'), default='cheapest',
