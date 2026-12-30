@@ -283,33 +283,64 @@ class Execute(unittest.TestCase):
         self.assertEqual((r['started'], w.started), (True, 1))
         self.assertEqual(w.interrupted(), [('gcp-central', 'node_interrupt abrupt')])
 
-    def test_the_record_is_saved_right_after_the_cut_and_again_on_the_new_boot(self):
+    def test_the_record_is_planned_first_then_saved_after_the_cut_and_again_on_the_new_boot(self):
         saved = []
         w = World(['old', 'old', 'new'])
         w.run('abrupt', save=lambda r: saved.append((r, list(w.interrupted()))))
-        self.assertEqual(len(saved), 2)
-        first, calls = saved[0]
-        self.assertEqual(calls, [('gcp-central', 'node_interrupt abrupt')])      # saved after the command ran
-        self.assertEqual((first['job'], first['node'], first['how'], first['pin'], first['old_boot']),
+        self.assertEqual(len(saved), 3)
+        planned, cut, back = saved
+        self.assertEqual(planned[1], [])                                          # planned before any cloud command
+        self.assertTrue(planned[0]['planned'])
+        self.assertEqual(cut[1], [('gcp-central', 'node_interrupt abrupt')])      # saved after the command ran
+        self.assertNotIn('planned', cut[0])
+        self.assertEqual((cut[0]['job'], cut[0]['node'], cut[0]['how'], cut[0]['pin'], cut[0]['old_boot']),
                          ('int-1', 'gcs-cent1', 'abrupt', PIN, 'old'))
-        self.assertEqual(first['at'], 1000.0)
-        self.assertNotIn('new_boot', first)
-        self.assertEqual((saved[1][0]['new_boot'], saved[1][0]['at']), ('new', 1000.0))
+        self.assertEqual(cut[0]['at'], 1000.0)
+        self.assertNotIn('new_boot', cut[0])
+        self.assertEqual((back[0]['new_boot'], back[0]['at']), ('new', 1000.0))
 
     def test_the_record_is_kept_when_the_machine_never_comes_back(self):
         saved = []
         w = World(['old'])
         with self.assertRaises(RuntimeError):
             w.run('abrupt', wait_sec=30, save=saved.append)
-        self.assertEqual(len(saved), 1)
-        self.assertNotIn('new_boot', saved[0])
+        self.assertEqual(len(saved), 2)
+        self.assertNotIn('planned', saved[1])
+        self.assertNotIn('new_boot', saved[1])
 
-    def test_nothing_is_saved_when_nothing_was_done(self):
-        for w in (World(['old'], before='stopped'), World([None]), World(['old'], cloud_rc=1)):
+    def test_nothing_is_saved_when_nothing_was_touched(self):
+        for w in (World(['old'], before='stopped'), World([None])):
             saved = []
-            with self.assertRaises((INT.Refused, RuntimeError)):
+            with self.assertRaises(INT.Refused):
                 w.run('notice', save=saved.append)
             self.assertEqual(saved, [])
+
+    def test_a_failed_cloud_command_leaves_only_the_planned_record(self):
+        saved = []
+        with self.assertRaises(RuntimeError):
+            World(['old'], cloud_rc=1).run('notice', save=saved.append)
+        self.assertEqual([bool(r.get('planned')) for r in saved], [True])
+
+    def test_a_record_that_cannot_be_planned_stops_before_the_machine_is_touched(self):
+        def full(rec):
+            raise PermissionError('disk full')
+        w = World(['old'])
+        with self.assertRaises(INT.Refused) as c:
+            w.run('abrupt', save=full)
+        self.assertIn('nothing was touched', str(c.exception))
+        self.assertEqual((w.interrupted(), w.started), ([], 0))
+
+    def test_a_record_that_cannot_be_saved_after_the_cut_does_not_leave_the_machine_off(self):
+        calls = []
+
+        def fails_after_the_plan(rec):
+            calls.append(rec)
+            if len(calls) > 1:
+                raise PermissionError('disk full')
+        w = World(['old', 'old', 'new'], states=['stopped', 'running'])
+        r = w.run('abrupt', save=fails_after_the_plan)
+        self.assertEqual((r['new_boot'], r['started'], w.started), ('new', True, 1))
+
 
 
 def write(folder, name, lines):
@@ -478,6 +509,17 @@ class Command(unittest.TestCase):
         self.assertIs(kw['save'], self.cli.save_interrupt_record)
         self.assertIn('interrupt int-1 --how abrupt --check', out)
 
+    def test_a_job_that_was_already_cut_is_not_cut_again(self):
+        self.cli.save_interrupt_record({'job': 'int-1', 'node': 'gcs-cent1', 'how': 'notice', 'at': AT, 'new_boot': 'b'})
+        rc, out, err, called = self.run_cmd(yes=True)
+        self.assertEqual((rc, called), (2, []))
+        self.assertIn('already interrupted once', err)
+
+    def test_a_record_that_was_only_planned_does_not_block_another_try(self):
+        self.cli.save_interrupt_record({'job': 'int-1', 'node': 'gcs-cent1', 'how': 'notice', 'at': AT, 'planned': True})
+        rc, out, err, called = self.run_cmd(yes=True)
+        self.assertEqual((rc, len(called)), (0, 1))
+
     def test_a_refusal_from_the_run_itself_exits_2(self):
         def refuse(*a, **k):
             raise INT.Refused(['int-1 is stopped now'])
@@ -568,6 +610,32 @@ class Check(unittest.TestCase):
         self.assertIn('cells compared with the ledger: 6', out)
         self.assertIn('finished but not compared (no ledger row): 1', out)
         self.assertNotIn('--strict', run.call_args[0][0])
+
+    def test_a_checker_note_on_a_pass_is_shown_and_not_a_full_pass(self):
+        self.record()
+        out_text = json.dumps(self.SUMMARY) + '\nnote: 70 EMPTY survivors in the ledger are not listed by the test\nPASS\n'
+        done = mock.Mock(returncode=0, stdout=out_text, stderr='')
+        out = io.StringIO()
+        with mock.patch.object(self.cli, 'collect', lambda store, j: [self.folders(self.GOOD)]), \
+                mock.patch.object(self.cli.subprocess, 'run', return_value=done), contextlib.redirect_stdout(out):
+            code = self.cli.interrupt_check(None, job(state='done'), 'abrupt')
+        self.assertEqual(code, 1)
+        self.assertIn('note: 70 EMPTY survivors', out.getvalue())
+        self.assertIn('NOT CONFIRMED', out.getvalue())
+
+    def test_a_record_made_for_another_pin_is_not_used(self):
+        self.record(pin=OTHER)
+        code, out, err, run = self.check(folders=[self.folders(self.GOOD)])
+        self.assertEqual(code, 2)
+        self.assertIn('another pin', err)
+        run.assert_not_called()
+
+    def test_a_record_that_was_only_planned_is_not_used(self):
+        self.record(planned=True)
+        code, out, err, run = self.check(folders=[self.folders(self.GOOD)])
+        self.assertEqual(code, 2)
+        self.assertIn('only planned', err)
+        run.assert_not_called()
 
     def test_a_job_that_is_still_on_is_not_checked(self):
         self.record()

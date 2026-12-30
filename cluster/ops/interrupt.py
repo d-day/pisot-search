@@ -123,8 +123,10 @@ def execute(p, ops, read, start_node, clock=time.time, sleep=time.sleep, say=pri
     Raises Refused before touching the machine when the machine is not running, the cluster file is not this node's,
     or the old boot cannot be read; and RuntimeError afterwards when the machine does not come back (the message says
     what to check; nothing is repaired automatically).
-    save(record) is called with what `--check` needs: once right after the cloud command succeeds (old boot and the
-    time of the cut) and again when the new boot is seen. Without that record a later check could not tell an
+    save(record) is called with what `--check` needs: first a record marked `planned` BEFORE the cloud command (if it
+    cannot be saved, nothing is touched), then the same record right after the command succeeds (old boot and the
+    time of the cut), then again with the new boot. A save that fails after the cut only warns: the machine is
+    already off, and it must still be waited for and started. Without the record a later check could not tell an
     interruption from an ordinary restart of the worker."""
     cluster = p['cluster']
     rc, out = ops(cluster, 'node_up_uri')
@@ -142,14 +144,26 @@ def execute(p, ops, read, start_node, clock=time.time, sleep=time.sleep, say=pri
     if not old:
         raise Refused([f'{p["node"]}: its last boot cannot be read from {uri} ({st}); without it a restart could not be told apart'])
     t0 = clock()
+    record = {'job': p['job'], 'node': p['node'], 'how': p['how'], 'pin': p['pin'], 'at': t0, 'old_boot': old}
+
+    def keep(rec):
+        try:
+            save(dict(rec))
+        except OSError as e:
+            say(f'WARNING: the record of the interruption could not be saved ({e}); `--check` will refuse until it is')
+
+    if save:
+        try:
+            save(dict(record, planned=True))
+        except OSError as e:
+            raise Refused([f'the record of the interruption cannot be saved ({e}): nothing was touched'])
     say(f'{p["node"]}: interrupting ({p["how"]}); boot before: {old[:8]}')
     rc, _ = ops(cluster, f'node_interrupt {p["how"]}', timeout=300)
     if rc != 0:
         raise RuntimeError(f'the cloud command failed (exit {rc}). The machine may be in any state: '
                            f'check it with job.py fleet --live before doing anything else')
-    record = {'job': p['job'], 'node': p['node'], 'how': p['how'], 'pin': p['pin'], 'at': t0, 'old_boot': old}
     if save:
-        save(dict(record))
+        keep(record)
     started = False
     deadline = t0 + wait_sec
     while clock() < deadline:
@@ -159,7 +173,7 @@ def execute(p, ops, read, start_node, clock=time.time, sleep=time.sleep, say=pri
             say(f'{p["node"]}: back on a new boot {now_boot[:8]} after {took:.0f} s' + (' (started by this command)' if started else ''))
             done = dict(record, new_boot=now_boot, seconds=round(took), started=started)
             if save:
-                save(dict(done))
+                keep(done)
             return done
         if not started:
             rc, state = ops(cluster, 'node_state')

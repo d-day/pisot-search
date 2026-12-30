@@ -820,6 +820,17 @@ def load_interrupt_record(jid, how):
     return rec
 
 
+def finished_interrupt_record(jid):
+    """The saved record of a cut of this job that really happened (not one only planned), or None. A second cut
+    would overwrite it, and one that fails to come back would then make a good first test impossible to check."""
+    try:
+        with open(interrupt_record_path(jid), encoding='utf-8') as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) and not rec.get('planned') else None
+
+
 def interrupt_cmd(store, a, now):
     """`interrupt`: preview (default), do it (--yes), or check the results afterwards (--check)."""
     job = store.get(a.id)
@@ -835,6 +846,10 @@ def interrupt_cmd(store, a, now):
     if not a.yes:
         print(INT.preview(p))
         return 0
+    if finished_interrupt_record(a.id):
+        print(f'{a.id}: nothing was done: this job was already interrupted once '
+              f'({interrupt_record_path(a.id)}). One cut per job; start a new job for another test.', file=sys.stderr)
+        return 2
     try:
         done = INT.execute(p, wake.W.ops, wake.W.s3_read, wake.start_node, save=save_interrupt_record)
     except INT.Refused as e:
@@ -856,6 +871,14 @@ def interrupt_check(store, job, how):
         print(f'{job["id"]}: there is no record of an `{how}` interruption of this job on this computer '
               f'({interrupt_record_path(job["id"])}), so nothing can be checked: a plain restart of the worker would look the same',
               file=sys.stderr)
+        return 2
+    if cut.get('planned'):
+        print(f'{job["id"]}: the record was only planned: the cloud command did not finish, or its result was not saved; '
+              'look at the machine with job.py fleet --live. Nothing can be checked.', file=sys.stderr)
+        return 2
+    if cut.get('pin') != (job.get('pin') or ''):
+        print(f'{job["id"]}: the record was made for another pin ({str(cut.get("pin"))[:8]}), not this job\'s '
+              f'({str(job.get("pin") or "none")[:8]}); nothing can be checked', file=sys.stderr)
         return 2
     if 'new_boot' not in cut:
         print(f'{job["id"]}: the record shows the machine was cut but never seen back on a new boot; '
@@ -883,9 +906,16 @@ def interrupt_check(store, job, how):
     compared, skipped = summary.get('compared_with_ledger'), summary.get('not_compared') or []
     print(f'\ncheck_test_run.py: {"PASS" if r.returncode == 0 else "FAIL"}; cells compared with the ledger: '
           f'{compared if compared is not None else "unknown"}; finished but not compared (no ledger row): {len(skipped)}')
+    notes = [x for x in r.stdout.splitlines() if x.startswith('note:')]
+    for x in notes:
+        print(x)
     if r.returncode != 0:
         ok = False
         print((r.stdout + r.stderr).strip()[-1500:])
+    elif notes:
+        ok = False
+        print('NOT CONFIRMED: the checker left the notes above (for example survivors the ledger lists that this run '
+              'does not), so the answers are not fully confirmed. Look at them before trusting this run.')
     elif not compared:
         ok = False
         print('NOT CHECKED: no cell was compared with the ledger, so the answers are not confirmed. '

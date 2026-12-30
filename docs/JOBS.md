@@ -733,15 +733,19 @@ It loses a whole machine in the middle of a job, then checks that the job goes o
 * **What it does:** it reads the boot id, runs the cloud command, starts the machine if it stays stopped, and waits for a new boot id.\
   Starting a stopped machine costs money, and the preview says so for both ways.\
   It gives up after `600` seconds. It never stops the job or repairs the machine by itself; it names what to check.
-* **The record:** right after the cloud command succeeds, it saves `<job>-interrupt.json` next to the results folder (the job, node, way, pin, time of the cut and old boot id).\
-  It saves the file again when the new boot id shows.\
-  `--check` needs this file, so run it on the same computer.\
-  Without the file, `--check` stops with exit code `2` rather than pass a run that was never interrupted.
+* **The record:** it saves `<job>-interrupt.json` next to the results folder (the job, node, way, pin, time of the cut and old boot id).\
+  It saves a `planned` copy before the cloud command, and refuses to touch the machine if that fails.\
+  It saves it again right after the command succeeds, and once more when the new boot id shows.\
+  A save that fails after the cut only warns, so the machine is still waited for and started.
+* **One cut per job:** a job that has a finished record is refused another cut. A second cut would overwrite the first record.
+* **Needs the record:** `--check` needs this file, so run it on the same computer.\
+  Without the file, or with a `planned` one, or one made for another pin, `--check` stops with exit code `2` rather than pass a run that was never interrupted.
 * **Check afterwards:** `job.py interrupt <job> --how <how> --check` copies the results and checks the run folder.
   * **Cut:** the node's `shadow_ledger.jsonl` has a `run_start` before the time of the cut and another after it. Two starts that are both before it mean the worker restarted, not the machine.
   * **Code:** every `run_start` has the pinned `git_sha` and no changed tracked files, and `run.json` `git_sha` is the pin.
   * **Answers:** `analysis/check_test_run.py` passes (without `--strict`).
   * **Counts:** it always prints how many cells were compared with the ledger and how many finished without a ledger row.
+  * **Notes:** every `note:` line from the checker is printed. Any note, such as survivors the ledger lists that this run lacks, means the answers are not fully confirmed, and the check does not pass.
   * **Nothing compared:** if no cell was compared, the answers were not checked, and the check does not pass.
   * **Not checked:** for `abrupt`, that a cell was taken back only after its old lease ran out. The copied files do not show it; look in `worker.log` on the node.
 * **Notice:** the machine stop sends the usual node `stop` notice, because the notice list has no kind for an interruption.\
