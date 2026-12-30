@@ -146,7 +146,7 @@ Only three things end it early:
 * **Power off now:** `sudo poweroff`.
 * **Budget:** the cost guard keeps running, so the 95% cap still applies.\
   A budget-cap stop powers off at once, with no grace period.
-* **From the bucket:** `job.py config set PISOT_IDLE_GRACE_SEC=180` changes it for the next countdown with no node touched (45 to 480 s, `docs/LIVE_SETTINGS.md`).
+* **From the bucket:** `job.py config set PISOT_IDLE_GRACE_SEC=180` changes it for the next countdown with no node touched (45 to 480 s, `docs/LIVE_SETTINGS.md`). The performance knobs (`PISOT_WORKERS` for one node, `PISOT_WINDOW`, `PISOT_SHARE_LONG_SEC`, `PISOT_PIECE_QUEUE_SHARE_SEC`, `PISOT_AWS_LIB`) work the same way but reach the next job, not one running.
 * **Shown as `grace`:** while it waits, `wind_down.py` writes `$DATA/grace_until` (`cluster/grace_state.py`: the poweroff time in epoch seconds, or `stay` while `stay_up` pauses it).\
   The status feed and the job report carry it as `grace_until`, and the orchestrator turns it into the `RUNNING_GRACE` label.\
   `job.py status` prints `GRACE 0:32 left` and the dashboard Nodes list `grace 0:32`.\
