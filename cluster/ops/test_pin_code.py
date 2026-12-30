@@ -135,12 +135,43 @@ class Pin(unittest.TestCase):
         self.addCleanup(git, self.repo, 'branch', '-f', 'main', self.tip)
         self.assertEqual(self.new('--pin', 'main')[0]['pin'], self.tip)
 
-    def test_without_a_pin_or_with_none_the_job_is_as_before(self):
-        for args in ((), ('--pin', 'none')):
-            job, out, err = self.new(*args)
-            self.assertEqual((job['pin'], err), ('', None))
-            self.assertNotIn('pin', J.stored(job))                  # nodes on older code still read it
-            self.assertNotIn('pinned', out)
+    def test_without_a_pin_a_new_test_job_is_pinned_to_origins_main(self):
+        git(self.repo, 'branch', '-f', 'main', self.old)            # a local main that fell behind does not count
+        self.addCleanup(git, self.repo, 'branch', '-f', 'main', self.tip)
+        job, out, err = self.new()
+        self.assertEqual((job['pin'], err), (self.tip, None))
+        self.assertIn(f'pinned by default to origin/main {self.tip[:12]}', out)
+        self.assertIn(f'x-1: added as a test job, pinned to code {self.tip[:12]}', out)
+
+    def test_with_pin_none_the_job_runs_on_the_nodes_own_code_as_before(self):
+        job, out, err = self.new('--pin', 'none')
+        self.assertEqual((job['pin'], err), ('', None))
+        self.assertNotIn('pin', J.stored(job))                      # nodes on older code still read it
+        self.assertNotIn('pinned', out)
+
+    def test_without_origins_main_a_new_test_job_is_refused_not_left_unpinned(self):
+        store = Store()
+        with mock.patch.object(pin_code, 'DEFAULT', 'no-such-branch'):
+            job, out, err = self.new(store=store)
+        self.assertIsNone(job)
+        self.assertIn('git fetch origin', err)
+        self.assertIn('--pin', err)
+        self.assertEqual(store.specs, {})
+
+    def test_a_proof_job_gets_no_default_pin(self):
+        job, out, err = self.start('--proof', '--t', '9', '--queue', 's3://b/queue/proof')
+        self.assertIsNone(err)
+        self.assertEqual(job['pin'], '')
+        self.assertNotIn('pinned', out)
+
+    def test_starting_an_existing_job_again_does_not_add_a_pin(self):
+        store = Store()
+        self.new('--pin', 'none', store=store)
+        store.specs['x-1'] = J.check(dict(store.specs['x-1'], state='stopped'))
+        _, out, err = self.start(store=store)
+        self.assertIsNone(err)
+        self.assertEqual(store.specs['x-1']['pin'], '')
+        self.assertNotIn('pinned by default', out)
 
     def test_a_dry_run_says_what_it_would_pin_and_writes_nothing(self):
         store = Store()
@@ -190,8 +221,10 @@ class Pin(unittest.TestCase):
         _, _, err = self.new('--pin', self.mid, '--searcher', 'mine', jid='x-2')    # never pushed: a node could not get it
         self.assertIn('--searcher', err)
         self.assertIn('no origin branch known here contains this commit', err)
-        job, _, _ = self.new('--searcher', 'side', jid='x-3')                       # no pin: left as it always was
+        job, _, _ = self.new('--pin', 'none', '--searcher', 'side', jid='x-3')     # no pin: left as it always was
         self.assertEqual(job['searcher'], 'side')
+        job, _, _ = self.new('--searcher', 'side', jid='x-4')                       # the default pin resolves it too
+        self.assertEqual((job['pin'], job['searcher']), (self.tip, self.side))
 
     def test_a_proof_job_and_a_watch_are_refused_a_pin(self):
         job, _, err = self.start('--proof', '--t', '9', '--queue', 's3://b/queue/proof', '--pin', self.mid)
@@ -217,7 +250,7 @@ class Pin(unittest.TestCase):
 
     def test_a_job_made_without_a_pin_cannot_gain_one_by_starting_it_again(self):
         store = Store()
-        self.new(store=store)
+        self.new('--pin', 'none', store=store)
         store.specs['x-1'] = J.check(dict(store.specs['x-1'], state='stopped'))
         _, _, err = self.start('--pin', self.mid, store=store)
         self.assertIn('exists with other settings (pin)', err)

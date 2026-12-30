@@ -433,6 +433,15 @@ def wanted_pin(a):
     return '' if a.pin == pin_code.NONE else pin_code.pin_for(a.pin, REPO_ROOT)
 
 
+def default_pin():
+    """The pin of a new test job started without --pin: origin's main as this clone last fetched it, so an update
+    of the nodes cannot change the job's code halfway (docs/JOBS.md, "Pinned code")."""
+    sha = pin_code.pin_for(pin_code.DEFAULT, REPO_ROOT, say=lambda *_: None)
+    print(f'pinned by default to origin/{pin_code.DEFAULT} {sha[:12]} '
+          f'(--pin <commit> for other code, --pin {pin_code.NONE} for the node\'s own code)')
+    return sha
+
+
 def pinned_note(job):
     return f', pinned to code {job["pin"][:12]}' if job['pin'] else ''
 
@@ -461,6 +470,12 @@ def start(store, a, now):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, or what to check: --survivors, --certs or --recheck')
         expand_preset(a, want, REPO_ROOT)
+        if 'pin' not in want and not want.get('proof'):     # a proof job is never pinned (cluster/jobs.py refuses it)
+            try:
+                want['pin'] = default_pin()
+            except J.BadJob as e:
+                sys.exit(f'error: {e}. A new test job is pinned to origin/{pin_code.DEFAULT} unless --pin says '
+                         f'otherwise; run "git fetch origin", or name the code with --pin.')
         if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
             for name in ('searcher', 'verifier', 'code'):
                 if want.get(name):
@@ -1333,7 +1348,8 @@ def parser():
     p.add_argument('--pin', metavar='COMMIT|none',
                    help='a new test job: run it from its own checkout of this commit (a commit, short id or branch '
                         'of origin; stored in full), so an update of the nodes cannot change its code. Test jobs only. '
-                        'none, or leaving it out: the node\'s own code (docs/JOBS.md, "Pinned code")')
+                        'Left out: origin/main as this clone last fetched it. none: the node\'s own code '
+                        '(docs/JOBS.md, "Pinned code")')
     p.add_argument('--searcher', help='enum_q.c of this commit')
     p.add_argument('--verifier', help='pisot_solver.py of this commit')
     p.add_argument('--survivors', help='checker run: give the survivors in this file (path in the repository) '

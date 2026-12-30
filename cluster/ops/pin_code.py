@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 import jobs as J  # noqa: E402
 
 FLOOR = 'cluster/node/job_code.sh'     # a commit that has it knows test jobs; cluster/node/job_code.sh refuses the rest
-NONE = 'none'               # --pin none: no pin, the node's own code (the default until pins are on by default)
+NONE = 'none'               # --pin none: no pin, the node's own code; only when asked for
+DEFAULT = 'main'            # a new test job without --pin runs on origin's main, as this clone last fetched it
 
 
 def git(*args, repo):
