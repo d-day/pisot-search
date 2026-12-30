@@ -71,10 +71,8 @@ class Pool:
         except Exception as e:
             raise PoolUnavailable(f'cannot write the hold file: {e!r}'[:200]) from e
 
-    def take(self, job, node, jobs, reports):
-        """(table name or None, reason).  None: the job waits (or the pool could not be read: the
-        reason says which).  On a name the hold is written and, for `auto`, the job's spec now
-        names the table."""
+    def decide(self, job, jobs, reports):
+        """(name or None, reason, pool, etag, held).  Reads only; take() and preview() both use it."""
         now = self.wall()
         pool, etag = self.read()
         running = running_jobs(reports, now)
@@ -84,10 +82,26 @@ class Pool:
         mine = next((n for n, h in pool.items() if h and h.get('job') == job['id']), None)
         pin = job['table'] if job['table'] not in ('', 'auto') else mine
         if pin is not None and pin not in dict(self.tables):
-            return None, f'table {pin} is not in the pool ({", ".join(n for n, _ in self.tables)})'
+            return None, f'table {pin} is not in the pool ({", ".join(n for n, _ in self.tables)})', pool, etag, held
         facts = {n: {} for n, _ in self.tables} if pin else self.state()   # a pinned job needs no heat
         name, why = tp.choose_table({'proof': bool(job['proof']), 'expedite': bool(job['expedite']), 'pin': pin},
                                     facts, held)
+        return name, why, pool, etag, held
+
+    def preview(self, job, jobs, reports):
+        """What take() would answer now, with nothing written: (name or None, reason, [ids of the jobs
+        that hold a table it is waiting for]).  For `job.py start --pick-only`."""
+        name, why, pool, _, held = self.decide(job, jobs, reports)
+        behind = sorted({h['job'] for n, h in pool.items() if h and held.get(n) and h.get('job') != job['id']}) \
+            if name is None else []
+        return name, why, behind
+
+    def take(self, job, node, jobs, reports):
+        """(table name or None, reason).  None: the job waits (or the pool could not be read: the
+        reason says which).  On a name the hold is written and, for `auto`, the job's spec now
+        names the table."""
+        now = self.wall()
+        name, why, pool, etag, _ = self.decide(job, jobs, reports)
         if name is None:
             return None, why
         pool[name] = {'job': job['id'], 'node': node, 'at': int(now)}
