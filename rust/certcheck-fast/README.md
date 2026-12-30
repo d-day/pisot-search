@@ -18,7 +18,8 @@ and the bound logic in `src/main.rs`.
   bound", an exact recompute of the top 16 records, was not provably identical to the original.\
   It was replaced by the per-group recompute described below.
 - **Robustness nits:** checked i128 arithmetic in the coverage enclosures and two wrong comments.\
-  The `Iv::neg` made "checked" at that time still wrapped in release builds (see below).
+  The `Iv::neg` made "checked" at that time was sound (its `assert!` stays on in release builds).\
+  The wraps were the unchecked negations `-e.lo` and `-f2c.lo` in `leaf_fast` (see below).
 
 The reviewer is the same model family as the author, so this is not an independent review.\
 ASTRA
@@ -141,7 +142,7 @@ None of them changes a verdict.
 ASTRA (`gpt-6.3-astra`) reviewed this code and its exact twin and wrote `docs/reviews/B_checkers_code_astra.md`.\
 It found that the promise "every overflow falls back to the exact checker" was false.
 
-- **Negation wrap:** negating the smallest `i128` wrapped to the same negative value in release builds.\
+- **Negation wrap:** negating the smallest `i128` with `-e.lo` or `-f2c.lo` in `leaf_fast` wrapped to the same negative value in release builds.\
   A positive bound became negative, and the default mode `fast` accepted four invalid witnesses in a probe.\
   Mode `both` caught all four, so the saved claims run `claims-t14-8` (mode `both`) was not affected.
 - **Range length:** a claim range too wide for the bit sets wrapped to a length of zero and counted as covered.
