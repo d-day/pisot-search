@@ -43,8 +43,9 @@ All spend comes from the Fable API credits through the Anthropic service account
 - **Hard cap:** `30` USD in `checks/shorten_tests.py` (`HARD_CAP_USD`).
   Before each call, the script adds that call's worst case and refuses if the total would pass the cap.
 - **Provider cap:** set a `30` USD spend limit on the Anthropic workspace, as a backstop.
-- **Prices:** the repository variables `FABLE_USD_PER_MTOK_IN` and `FABLE_USD_PER_MTOK_OUT`.
-  Without them, `propose` refuses to call.
+- **Prices:** `8` USD per million input tokens and `40` per million output tokens, the `claude-fable-5-2` list price in `checks/shorten_tests.py`.
+  The repository variables `FABLE_USD_PER_MTOK_IN` and `FABLE_USD_PER_MTOK_OUT` override them.
+  Fable always thinks, and thinking is billed as output, so it counts toward the cap.
 - **Stop rule:** a batch in which no file saves `10%` sets `halted` in the ledger, and later runs stop.
 
 Each pull request states its tokens in, tokens out and dollars, plus the running total.
@@ -68,13 +69,11 @@ The account IDs live here, never in the repository, because the repository is pu
 - `ANTHROPIC_SERVICE_ACCOUNT_ID`
 - `ANTHROPIC_WORKSPACE_ID`
 - `REPO_OWNER_ID`, the numeric GitHub owner ID that `propose` checks before it asks for a token
-- `FABLE_USD_PER_MTOK_IN`
-- `FABLE_USD_PER_MTOK_OUT`
 
 ## Run by hand
 
 These commands run one step locally.
-`propose` needs `ANTHROPIC_ACCESS_TOKEN` and the two price variables in the environment.
+`propose` needs `ANTHROPIC_ACCESS_TOKEN` in the environment.
 
 ```
 python3 checks/shorten_tests.py select  --out sel.json

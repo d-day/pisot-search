@@ -123,6 +123,20 @@ class Budget(unittest.TestCase):
         self.assertEqual((meta['tokens_in'], meta['tokens_out']), (1000, 2000))
         self.assertAlmostEqual(meta['usd'], 0.11)
         self.assertEqual(calls[0][2]['model'], 'claude-fable-5-2')
+        self.assertEqual(calls[0][2]['output_config'], {'effort': 'high'})
+
+    def test_list_price_is_the_default_and_a_refusal_is_not_parsed(self):
+        d, out = self._repo(), tempfile.mkdtemp()
+        led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
+        def post(url, headers, body):
+            return {'usage': {'input_tokens': 1000000, 'output_tokens': 0}, 'stop_reason': 'refusal',
+                    'content': [{'type': 'text', 'text': '<shortened_file>\nx = 1\n</shortened_file>'}]}
+        env = {'ANTHROPIC_ACCESS_TOKEN': 't'}
+        self.assertEqual(S.propose(['analysis/test_a.py'], out, repo=d, ledger=led, post=post, env=env, say=lambda *_: None), 0)
+        meta = json.load(open(os.path.join(out, 'analysis__test_a.py.json')))
+        self.assertAlmostEqual(meta['usd'], 8.0)
+        self.assertFalse(meta['parsed'])
+        self.assertFalse(os.path.exists(os.path.join(out, 'analysis__test_a.py.py')))
         for n in os.listdir(out):
             self.assertNotIn('tok-for-test', open(os.path.join(out, n)).read())
 
@@ -138,11 +152,11 @@ class Budget(unittest.TestCase):
         rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=self.ENV, say=lambda *_: None)
         self.assertEqual((rc, calls), (4, []))
 
-    def test_missing_price_or_token_fails_closed(self):
+    def test_missing_token_or_bad_price_fails_closed(self):
         d, calls = self._repo(), []
         led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
-        for drop in ('FABLE_USD_PER_MTOK_IN', 'ANTHROPIC_ACCESS_TOKEN'):
-            env = {k: v for k, v in self.ENV.items() if k != drop}
+        for env in ({k: v for k, v in self.ENV.items() if k != 'ANTHROPIC_ACCESS_TOKEN'},
+                    dict(self.ENV, FABLE_USD_PER_MTOK_IN='abc')):
             rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=env, say=lambda *_: None)
             self.assertEqual(rc, 5)
         self.assertEqual(calls, [])

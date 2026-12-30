@@ -43,7 +43,9 @@ API_URL = 'https://api.anthropic.com/v1/messages'
 API_VERSION = '2026-10-21'
 HARD_CAP_USD = 30.0
 DEFAULT_APPROVED_USD = 5.0
-MAX_OUT_TOKENS = 24000
+MAX_OUT_TOKENS = 32000        # Fable always thinks; thinking counts as output and needs room
+PRICE_IN, PRICE_OUT = 8.0, 40.0  # USD per million tokens, claude-fable-5-2 list price (2026-12); repository variables override
+EFFORT = 'high'               # recommended starting effort for Fable 5.2
 CHARS_PER_TOKEN = 3.0          # pessimistic, for the worst-case cost before a call
 TOP_N = 10
 PICK_N = 2
@@ -511,7 +513,7 @@ def parse_answer(text):
     return body + '\n', (j.group(1) if j else '')
 
 
-def http_post(url, headers, body, timeout=900):
+def http_post(url, headers, body, timeout=1800):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method='POST')
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -530,9 +532,10 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
     ledger = ledger if ledger is not None else load_ledger()
     token = env.get('ANTHROPIC_ACCESS_TOKEN', '')
     try:
-        p_in, p_out = float(env['FABLE_USD_PER_MTOK_IN']), float(env['FABLE_USD_PER_MTOK_OUT'])
-    except (KeyError, ValueError):
-        say('setup missing: FABLE_USD_PER_MTOK_IN and FABLE_USD_PER_MTOK_OUT (repository variables) must be numbers; '
+        p_in = float(env.get('FABLE_USD_PER_MTOK_IN') or PRICE_IN)
+        p_out = float(env.get('FABLE_USD_PER_MTOK_OUT') or PRICE_OUT)
+    except ValueError:
+        say('setup wrong: FABLE_USD_PER_MTOK_IN and FABLE_USD_PER_MTOK_OUT must be numbers when set; '
             'without a price the dollar budget cannot be enforced')
         return 5
     if not token:
@@ -558,7 +561,8 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
         if spent + worst > HARD_CAP_USD:
             say('STOP: %.2f USD spent plus %.2f USD worst case for %s passes the %.0f USD hard cap' % (spent, worst, path, HARD_CAP_USD))
             return 4
-        body = {'model': MODEL, 'max_tokens': MAX_OUT_TOKENS, 'messages': [{'role': 'user', 'content': prompt}]}
+        body = {'model': MODEL, 'max_tokens': MAX_OUT_TOKENS, 'output_config': {'effort': EFFORT},
+                'messages': [{'role': 'user', 'content': prompt}]}
         headers = {'authorization': 'Bearer ' + token, 'anthropic-version': API_VERSION, 'content-type': 'application/json'}
         resp = post(API_URL, headers, body)
         u = resp.get('usage', {})
@@ -566,7 +570,7 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
         usd = round(cost(t_in, t_out, p_in, p_out), 6)
         spent += usd
         text = ''.join(b.get('text', '') for b in resp.get('content', []) if b.get('type') == 'text')
-        new_src, just = parse_answer(text)
+        new_src, just = parse_answer(text) if resp.get('stop_reason') == 'end_turn' else (None, '')
         slug = path.replace('/', '__')
         meta = {'file': path, 'tokens_in': t_in, 'tokens_out': t_out, 'usd': usd, 'model': MODEL,
                 'stop_reason': resp.get('stop_reason'), 'justifications': just, 'parsed': new_src is not None}
