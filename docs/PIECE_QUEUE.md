@@ -63,7 +63,7 @@ It applies only to a job with a `table` (`job.py start --table auto`, [JOBS.md](
 - **Same inputs, same answer:** the node reads both tables (`describe_table`) and the hold file `tables/pool.json` beside the job list, calls `choose_table`, and records the answer with a conditional write.\
   For `auto` it then writes the table name into the job, so every later node of the job uses the same table.
 - **Waiting:** a job that must wait stays `on`; the node says why in its report (`table_wait`) and looks again after 20 s.
-- **Not built yet:** a higher-priority job does not take a table from a lower-priority test, the dashboard adds the figures of all tables together, and the worker does not compare tables between nodes (they get the table from the job).
+- **Not built yet:** a higher-priority job does not take a table from a lower-priority test, and the worker does not compare tables between nodes (they get the table from the job).
 - **Lowering and raising, in code:** the watchdog looks after every table in `PISOT_DDB_TABLES` (`name:region,...`); the escalate Lambda raises a table named in the request if it is in its own `PISOT_DDB_TABLES`; a node on a table other than `pisot-pieces` adds `table` to its `ddb` figures, and the relay then makes one raise decision per table.
   Nothing changes while nobody sets `PISOT_DDB_TABLES` and no job uses another table.
 
@@ -206,6 +206,7 @@ Three things to know when reading them:
   The range is `0` (off) to `30`; running nodes need an update before they know the setting.
 - **Telemetry on the 10 s heartbeat & `pieces.json`:** nodes publish `ddb: {actual, max: 200, wanted_s, paced_s, sdk_retried}`, which `watch_status.py` forwards on the 1 s pulse feed.
 - **Dashboard pill (`#ddbCap`):** sits left of `#fableFuel` in `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s >= 2`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
+- **One pill per table:** `#ddbCap` (table `pisot-pieces`, label `1 ·`) and `#ddbCap2` (`pisot-pieces-2`, label `2 ·`). Each sums only the nodes whose feed names that table (`ddb.table`; none means `pisot-pieces`) and reads its own watchdog file (`status_ddb.json`, `status_ddb_pisot-pieces-2.json`). Both are always shown; a table nothing reports yet reads `2 · no data` in grey (the first pill keeps `1 · — of ?`). A click on it asks the relay to raise `pisot-pieces-2`, not the first table.
 - **Key PRs merged:** `#585`, `#590`, `#595`, `#596`, `#603`, `#604`, `#608`, `#610`, `#612`, `#613`, `#617`, `#618`, `#619`, `#626`, `#627`.
 
 ## Proof-path status
