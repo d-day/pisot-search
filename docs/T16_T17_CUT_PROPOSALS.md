@@ -19,6 +19,8 @@ This page ranks what could make them feasible, and says what each idea rests on.
   Its leading coefficient is `2` in every cell, so its tree should not grow with `L`.
 - **Modelled gain of that idea:** `10^3.2` at `t = 14` rising to `10^5.6` at `t = 17`.
   The identity behind it is proved below; the gain is a model and needs one sampler run to confirm or kill.
+- **Measured at `t = 14`, the model fails (2026-12-30):** the companion tree is `10^3.5` below the raw Q tree but `10^2.6` above production on case-B cells.
+  The model priced a companion cell as a production cell, so it counted production's cuts as free; see [LOOKING_GLASS_P0.md](../analysis/root_coordinate_cuts/LOOKING_GLASS_P0.md).
 
 ## Words used here
 
@@ -205,6 +207,9 @@ The companion search needs an upper bound for the budget `A` in each cell.
 
 ### Modelled gain
 
+**Superseded by measurement at `t = 14`:** see [LOOKING_GLASS_P0.md](../analysis/root_coordinate_cuts/LOOKING_GLASS_P0.md).\
+The figures below are kept as the record of the model and should not be quoted as a gain.
+
 This is a model, labelled as such.\
 It replaces each sampled cell by the sampled `L = 2` cell of the same row and case, raised by the measured growth per degree for the `e + δ` extra coefficients.
 
@@ -220,6 +225,8 @@ It replaces each sampled cell by the sampled `L = 2` cell of the same row and ca
 - **Error bar:** I cannot give a measured one.
   My judgement is a factor `30` either way; even `1,000` times worse leaves `t = 17` under `$5,000`.
 - **Why it could be worse:** the top root may lie up to $A/L\le4$ above `4`; the budget is known only as a bound; none of `enum_q`'s special cuts has a companion form yet.
+- **The flaw found later:** the sampled `L = 2` cell already includes every production cut.
+  At `t = 14`, case B, those cuts are worth about `10^6.6` at `L = 2`, so the error was about `10^6`, not a factor `30`.
 - **Why it could be better:** a companion cell is one trace value, while an `L = 2` cell sums about 15 of them.
 
 ### Evidence needed before it counts
