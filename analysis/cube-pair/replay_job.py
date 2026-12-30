@@ -62,6 +62,7 @@ sys.path.insert(0, os.path.join(ROOT, 'cluster'))
 
 import enum_q_flags  # noqa: E402
 import q_search  # noqa: E402
+from job_helpers import DashboardFeed  # noqa: E402
 
 DEFAULT_CELLS = ('A13.1.4', 'A13.1.5', 'A13.1.6', 'A13.1.7', 'A13.1.8',
                  'A13.0.5', 'A13.0.6', 'A13.0.7', 'A13.0.8')
@@ -147,121 +148,22 @@ def enum_status_ok(status, stop_reason):
     return False
 
 
-class SampledFeed:
-    """Minimal dashboard cell feed matching rust/certsearch/suite.py, marked cell_kind='sampled'."""
-
-    def __init__(self, folder, labels, t0):
-        self.dir = folder
-        self.t0 = t0
-        self.cells = []
-        self.labels = {}
-        for label in labels:
-            t, delta, L, _ = parse_cell(label)
-            c = ('A', t, delta, L)
-            self.cells.append(c)
-            self.labels[c] = label
-        self.done = set()
-        self.failed = set()
-        self.now = ''
-        self.now_since = 0.0
-        self.result = 'running'
-
-    def _ok(self):
-        return bool(self.dir)
-
-    def _safe(self, fn):
-        if not self._ok():
-            return
-        try:
-            fn()
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-
-    def start(self):
-        def go():
-            os.makedirs(os.path.join(self.dir, 'ckpt'), exist_ok=True)
-            path = os.path.join(self.dir, 'run.json')
-            try:
-                with open(path) as f:
-                    info = json.load(f)
-            except (OSError, ValueError):
-                info = {}
-            info.update(work='program', cells=[list(c) for c in self.cells], v=1, shared=False,
-                        cell_kind='sampled')
-            info.setdefault('run_id', os.path.basename(self.dir))
-            if self.cells:
-                info.update(t_min=min(c[1] for c in self.cells), t_max=max(c[1] for c in self.cells))
-            write_json(path, info)
-            self._write_stages()
-        self._safe(go)
-
-    def begin_cell(self, label):
-        def go():
-            t, delta, L, _ = parse_cell(label)
-            c = ('A', t, delta, L)
-            self.now = label
-            self.now_since = time.time()
-            ckpt = os.path.join(self.dir, 'ckpt', 'split_%s_%d_%d_%d.json' % c)
-            write_json(ckpt, {
-                'case': c[0], 't': c[1], 'delta': c[2], 'L': c[3], 'cell_kind': 'sampled',
-                'subtasks_done': 0, 'queue': [1], 'nodes_total': 0, 'surv_count': 0,
-                'dead_pisots': 0, 'valid_pisots': 0, 'stage': {},
-            })
-            self._write_stages()
-        self._safe(go)
-
-    def end_cell(self, label, ok, lines, elapsed, windows):
-        def go():
-            t, delta, L, _ = parse_cell(label)
-            c = ('A', t, delta, L)
-            self.done.add(c)
-            if not ok:
-                self.failed.add(c)
-            if self.now == label:
-                self.now = ''
-            ckpt = os.path.join(self.dir, 'ckpt', 'split_%s_%d_%d_%d.json' % c)
-            row = {
-                'case': c[0], 't': c[1], 'delta': c[2], 'L': c[3], 'cell_kind': 'sampled',
-                'Q_count': 0, 'split': {'nodes_total': 0, 'subtasks_done': windows},
-                'elapsed': round(elapsed, 3), 'survivors': [],
-                'program': {'cell': label, 'lines': lines, 'failed': [] if ok else ['replay']},
-            }
-            with open(os.path.join(self.dir, 'results.jsonl'), 'a') as f:
-                f.write(json.dumps(row) + '\n')
-                f.flush()
-            try:
-                os.remove(ckpt)
-            except OSError:
-                pass
-            self._write_stages()
-        self._safe(go)
-
-    def finish(self, result):
-        def go():
-            self.now = ''
-            self.result = result
-            self._write_stages()
-        self._safe(go)
-
-    def _write_stages(self):
-        now = time.time()
-        write_json(os.path.join(self.dir, 'stages.json'), {
-            'work': 'program',
-            'total': len(self.cells),
-            'done': len(self.done),
-            'failed': len(self.failed),
-            'failed_steps': sorted(self.labels[c] for c in self.failed),
-            'failed_cells': ['%s|%d|%d|%d' % c for c in sorted(self.failed)],
-            'cells': len(self.cells),
-            'cells_done': len(self.done),
-            'shared_cells': [],
-            'shows': 'sampled',
-            'now': self.now,
-            'now_sec': round(now - self.now_since, 1) if self.now else 0,
-            'sec': round(now - self.t0, 1),
-            'eta_sec': None,
-            'result': self.result,
-        })
+def window_bad(r, no_second):
+    """True when a window had an unexpected enum_q exit or did not replay clean."""
+    if r.get('enum_ok') is False:
+        return True
+    if r['lines'] == 0:
+        return False
+    rep = r.get('replay')
+    st = rep and rep.get('stats')
+    if not st or rep['rc'] != 0 or any(st.get(k) for k in FAIL_KEYS):
+        return True
+    if r['mode'] == 'A1B0' and not no_second:
+        sec = r.get('second')
+        sst = sec and sec.get('stats')
+        if not sst or sec['rc'] != 0 or not sst.get('ok') or any(sst.get(k) for k in SECOND_FAIL):
+            return True
+    return False
 
 
 def parse_cell(label):
@@ -451,18 +353,14 @@ def main(argv=None):
     out = os.path.abspath(a.out)
     os.makedirs(os.path.join(out, 'traces'), exist_ok=True)
     rec_path = os.path.join(out, 'windows.jsonl')
+    parsed = [parse_cell(label) for label in a.cells]             # a bad label stops the run before the build
     manifest = build_manifest(a)
     check_manifest(out, manifest, os.path.exists(rec_path), a.allow_resume_mismatch)
 
-    feed_dir = a.feed
-    if feed_dir is None:
-        parent = os.path.dirname(out)
-        if os.path.exists(os.path.join(parent, 'program.json')):
-            feed_dir = parent
     t_start = time.time()
-    feed = SampledFeed(feed_dir, a.cells, t_start) if feed_dir else None
-    if feed:
-        feed.start()
+    feed = DashboardFeed(out_dir=out, run_dir=a.feed, total_steps=len(a.cells), sampled=True,
+                         cells=[('A', t, delta, L) for t, delta, L, _ in parsed])
+    feed.update(result='building')
 
     done = {}
     if os.path.exists(rec_path):                                  # a restart keeps finished windows
@@ -500,8 +398,8 @@ def main(argv=None):
                 rec['second'] = dict(rc=rc, stats=st, err=errtail)
         return rec
 
-    for label in a.cells:
-        t, delta, L, mode = parse_cell(label)
+    for label, (t, delta, L, mode) in zip(a.cells, parsed):
+        cell = ('A', t, delta, L)
         ceil = q_search.ceiling('A', t, delta, L)
         have = sum(r['lines'] for r in done.values() if r['cell'] == label)
         tried, stopped[label] = 0, 'windows'
@@ -510,8 +408,8 @@ def main(argv=None):
             stopped[label] = 'time'
             continue
         started_cells.add(label)
-        if feed:
-            feed.begin_cell(label)
+        feed.start_cell(cell)
+        feed.update(now=label)
         if label in seeds:
             cands = seed_windows(label, seeds[label])
         else:
@@ -546,6 +444,8 @@ def main(argv=None):
                     f.write(json.dumps(rec) + '\n')
             print(f'{label}: {tried} windows tried, {have}/{a.lines} lines, '
                   f'{int(time.time() - t_start)} s', flush=True)
+            feed.start_cell(cell)
+            feed.update(now=label, now_sec=time.time() - cell_t0)
         # a restart can leave a window with lines but no replay (it was killed in between)
         for r in [r for r in done.values() if r['cell'] == label and r['lines'] > 0 and 'replay' not in r]:
             rc, st, errtail = replay(os.path.join(out, 'traces', r['name'] + '.trace'))
@@ -555,22 +455,12 @@ def main(argv=None):
                   and 'second' not in r and second_wanted(r['mode'])]:
             rc, st, errtail = second_eval(os.path.join(out, 'traces', r['name'] + '.trace'))
             r['second'] = dict(rc=rc, stats=st, err=errtail)
-        if feed:
-            cell_recs = [r for r in done.values() if r['cell'] == label]
-            cell_ok = not any(
-                (r.get('enum_ok') is False)
-                or (r['lines'] > 0 and (
-                    not r.get('replay') or r['replay']['rc'] != 0 or not r['replay'].get('stats')
-                    or any(r['replay']['stats'].get(k) for k in FAIL_KEYS)
-                    or (second_wanted(r['mode']) and (
-                        not r.get('second') or r['second']['rc'] != 0
-                        or not r['second'].get('stats') or not r['second']['stats'].get('ok')
-                        or any(r['second']['stats'].get(k) for k in SECOND_FAIL)
-                    ))
-                ))
-                for r in cell_recs
-            )
-            feed.end_cell(label, cell_ok, have, time.time() - cell_t0, len(cell_recs))
+        cell_recs = [r for r in done.values() if r['cell'] == label]
+        cell_ok = not any(window_bad(r, a.no_second_eval) for r in cell_recs)
+        feed.finish_cell(cell, ok=cell_ok, extra={'lines': have, 'windows': len(cell_recs),
+                                                  'elapsed': round(time.time() - cell_t0, 3)})
+        feed.record_step(time.time() - cell_t0)
+        feed.update(now='')
     pool.shutdown()
 
     total, per_cell, bad, enum_failed = {}, {}, [], []
@@ -646,8 +536,7 @@ def main(argv=None):
         lines.append(f'zero_line_cells: {zero_line_cells}')
     with open(os.path.join(out, 'report.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
-    if feed:
-        feed.finish('PASSED' if ok else 'FAILED')
+    feed.update(now='', result='PASSED' if ok else 'FAILED')
     print('\n'.join(lines), flush=True)
     return 0 if summary['ok'] else 1
 
