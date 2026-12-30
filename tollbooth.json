@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T16:19:17Z",
+ "generated_at": "2026-12-30T16:29:39Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,69 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/fp16-evidence-and-laptop-trap",
-   "conclusion": "success",
-   "created": "2026-12-30T14:58:53Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52775496409,
-   "jobs": 18,
-   "longest_job": 118.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 835,
-   "slowest_checkout": 13.0,
-   "start_spread": 134.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     110.2,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     83.6,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     73.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     73.4,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     67.8,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     67.5,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     62.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 67.7,
-    "changes": 2.5,
-    "checks": 6.5,
-    "cluster": 40.7,
-    "fleet": 9.7,
-    "gap": 7.0,
-    "turnstile": 4.0,
-    "wait": 30.0
-   },
-   "wall": 168.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1744,6 +1681,61 @@
     "wait": 7.0
    },
    "wall": 233.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-30T16:25:59Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52791386897,
+   "jobs": 20,
+   "longest_job": 143.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 844,
+   "slowest_checkout": 5.0,
+   "start_spread": 185.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     133.1,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     101.5,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     71.4,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     64.1,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     60.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 83.6,
+    "changes": 3.0,
+    "checks": 17.9,
+    "cluster": 41.6,
+    "enum": 2.0,
+    "fleet": 10.7,
+    "gap": 7.0,
+    "rust": 19.1,
+    "turnstile": 4.0,
+    "wait": 6.0
+   },
+   "wall": 195.0,
    "warn_sec": 300.0
   }
  ],
