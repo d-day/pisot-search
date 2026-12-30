@@ -169,7 +169,7 @@ These bullets state its limits plainly.
 
 ## Faults in a run
 
-Any `cpc_ovf > 0` or `cpc_cert_fail > 0` in a run is a failure to investigate, not a pass.
+Any `cpc_ovf > 0`, `cpc_cert_fail > 0` or `cpc_fp_unsupported > 0` in a run is a failure to investigate, not a pass.
 The answers stay right, but node counts then differ from a run where the cut stayed on.
 A resumed piece starts a new slice, in which the cut can be on again.
 
@@ -177,6 +177,8 @@ A resumed piece starts a new slice, in which the cut can be on again.
 - **Not thrown away:** the result is correct, so it is kept; re-running it would only search the same cell again.
 - **Never clean:** `check_test_run.fault_problem` reports such a row as a `CUT FAULT` problem, apart from the answer comparison, in the answer check of test runs, the test-run `report.md` and `cluster/ops/evaluate.py` (exit status 3). `q_search.cube_pair_cut_faults(counters)` returns the fault counters above zero.
 - **`cpc_ovf_nodes`:** counts every node where the checked moments found an overflow, the first one (which switched the cut off) included. An overflow while the cut is on always counts in `cpc_ovf` too, but `cpc_ovf_nodes` above zero is also treated as a fault on its own, so a row can never pass as clean with it alone.
+- **`cpc_fp_unsupported`:** counts the slices refused because `CPC_FP_OK` is `0`, so the build itself is the reason. Each one also counts in `cpc_cert_fail`. A failed `cpc_fpenv_ok` or a failed comparison counts in `cpc_cert_fail` only.
+- **Which build it was:** the first such slice of an `enum_q` process prints one `CPC_FP_UNSUPPORTED` line on `stderr`. It gives the compiler version, `FLT_EVAL_METHOD` and the floating-point formats, and `q_search.py` copies it to the worker's log after the `CUBE_PAIR_FAULT` line.
 
 ## Tests
 

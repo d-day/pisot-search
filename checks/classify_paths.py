@@ -93,7 +93,7 @@ def is_docs_only(path):
 #   docs/exclusion_library.html, docs/intro.html: test_exclusion_library.py and test_dashboard_tour.py.
 #   docs/tollbooth.html: test_dashboard_tollbooth.py (it is also opened by the dashboard's 🚧 button).
 # Not eligible: docs/fleet.json, docs/certified_rows.json and docs/exclusion_library.json, which cluster
-# tests, frontier tests and the observatory read too.
+# tests and frontier tests read too.
 PAGES_FILES = frozenset((
     'docs/dashboard.html', 'docs/dashboard_sim.js', 'docs/dashboard_debug.js',
     'docs/exclusion_library.html', 'docs/intro.html', 'docs/tollbooth.html', 'analysis/dashboard_page.js',

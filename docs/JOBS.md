@@ -269,6 +269,7 @@ Any other name is refused, so a job cannot change where test work is kept.
 | `PISOT_TEST_LEASE_TTL` | searches | seconds a claim lasts without a sign of life |
 | `PISOT_TEST_CRASH_AFTER_SEC` | searches | seconds until one crash, 1 to 3600 |
 | `PISOT_TEST_FAIL_CELL` | searches | one cell, such as `B12.1.4`, that fails |
+| `PISOT_TEST_UPDATE_UNDER_JOB_SEC` | searches | seconds into a pinned job until the node updates, 1 to 3600 |
 | `PISOT_TEST_AWS_LIB` | searches | `1`: queue calls use the pinned library; `0`: the `aws` command |
 | `PISOT_TEST_WINDOW` | searches | worker round-robin window size, 1 to 128 |
 | `PISOT_TEST_STARTUP_BENCH` | searches | `1`: run the startup benchmark; `0`: skip it |
@@ -692,6 +693,23 @@ Without a pin, a job runs on whatever code its node has when it starts.
 * **Settings newer than the pin:** the node reads the job with its own newer code, so a test setting that the pinned `run.sh` does not know is ignored without a message. Pin to code that has it.
 * **Nodes on older code** refuse a job that carries `pin` as `unknown field(s)`, and `job.py list` shows it. Update them first. A job without a pin is stored as before and every node still reads it.
 
+### What real runs showed
+
+These are the first pinned runs on real nodes, on 2026-12-29 and 2026-12-30.\
+They are test runs, so none of them counts toward the proof.
+
+* **Pin held:** in every pinned run, `run.json` `git_sha` was the pinned commit, and the answers matched the saved results.
+* **Older code:** a job pinned to `794f93de`, the oldest commit that can be pinned, ran from that commit on a node whose own code was newer.
+* **Crash, stop and update:** a `t=11` job on `oci-s3-ad1` had its worker killed once, was stopped, and was started again after the node updated.\
+  It finished all 34 cells on the pinned commit, and the log shows `checkout=reused`.
+* **Build and copy:** a pin whose search program differs from the node's own was fetched by commit id and built (`enum_q=built`, 14 to 18 s).\
+  A pin whose search program matched was copied (`enum_q=copied`, 4 s).
+* **Update at a job start:** two nodes moved to newer code between two jobs, and one of them stayed up.\
+  The pinned job that ran next kept its own commit.
+* **Not tested:** a machine power-off such as a Spot reclaim.
+* **Update under a running job:** a node updates by itself only when it has no job.\
+  `PISOT_TEST_UPDATE_UNDER_JOB_SEC` makes it happen on purpose ("Fault settings").
+
 ## Disk size
 
 A job can outgrow a node's disk, and a full disk loses work.\
@@ -784,9 +802,14 @@ Nothing is lost: an unfinished cell is undecided, never counted as done.
 
 ### Fault settings
 
-Two test settings make something go wrong on purpose, so a run can show what the fleet does about it.\
-They are off unless a test job carries them, and the worker refuses them anywhere else.\
-A bad value, or a fault that never happened, ends the worker with status `2`, so a fault that did not happen cannot look like a pass.
+Three test settings make something happen on purpose, so a run can show what the fleet does about it.\
+They are off unless a test job carries them.
+
+The worker refuses the first two anywhere else, and the third is read by the node's job loop.
+
+For the first two, a bad value, or a fault that never happened, ends the worker with status `2`, so a fault that did not happen cannot look like a pass.
+
+The third has no such stop: a run counts only if its `worker.log` shows `code <old> -> <new>` with two different commits.
 
 - **Crash:** `PISOT_TEST_CRASH_AFTER_SEC` kills the worker once, with no clean exit, and takes the search processes below it too.\
   Its claims stay held until the lease ends, `PISOT_TEST_LEASE_TTL`.\
@@ -796,7 +819,24 @@ A bad value, or a fault that never happened, ends the worker with status `2`, so
 - **Failing cell:** `PISOT_TEST_FAIL_CELL` fails every piece of one cell, which must be one the job searches.\
   After three errors the worker drops the cell and ends with status `79`: the job is not done and says so.\
   It does nothing with the piece queue, and a job that asks for both is refused.
+- **Update under a job:** `PISOT_TEST_UPDATE_UNDER_JOB_SEC` moves the node's own code to the newest, once, that many seconds after the job started.
+  - **Pinned only:** the job must carry `--pin`, so it runs from its own checkout and the update changes nothing under it.\
+    A job that is not pinned is refused, because its code would change under it.
+  - **Holds stay:** the node runs a plain `update.sh` with only the stray guard off, because that guard holds an update for the job's own search.\
+    A changed `ENUM_Q_VERSION` with tasks in flight, edited files and a failed fetch keep the node on its code.
+  - **Never `--force`:** it would skip the `ENUM_Q_VERSION` hold and could make later proof work start again from scratch.
+- **When it can show anything:** the node must have something newer to update to, so `main` has to move after the node last updated.\
+  A node updates when its service starts and, at most every 10 minutes, before it takes a job.\
+  The time counts from the start of the job, which includes fetching and building the pinned checkout (about 35 s), so use `120` or more.
+- **After the update:** the job loop starts again with the new code when the job ends, as after any update.\
+  The loop waits for `update.sh` to end, up to about 90 s for the fetch plus a build, so do not stop the job in that time.
+- **Once per job id:** a marker file `update_under_job_done.<job>` in the node's data folder keeps a stopped and resumed job from doing it twice.\
+  A new update needs a new job id.\
+  The marker is local, so on a job several nodes work, each node updates once.\
+  A node on older code refuses the job, because it does not know the setting.
 - **What shows:** the worker log has one `fault hook:` line for each fault, and the run report says `failed` after status `79`.\
+  The update has its own line: `fault hook: update under <job>: ... code <old> -> <new>`.\
+  A job that finished before the time says `update under <job> never ran`.\
   A crash writes no report of its own, and its worker-crashed notice is sent at most once in 30 minutes.
 - **Held cells:** a worker already leaves held cells after about a minute in a job, so no setting is needed for that.
 - **Why they exist:** the held-cells wait and status `79` could only be tested against fakes before.

@@ -184,3 +184,25 @@ To add a run, use the file its job wrote:
 python3 analysis/sampler_runs.py add sampler-3 --data ~/pisot-test-runs/sampler-3/out/sampler_data.json \
     --label "sampler-3: 20,000 paths per slice" --where "fleet: <node>, job sampler-3"
 ```
+
+## Closed-row calibration
+
+Rows `t=8-13` are CERTIFIED, so their proof runs left exact counts.\
+`docs/certified_exact.json` holds those ledger `nodes_total` values.\
+Rebuild it with `sounding_refresh.py --write-exact-overlay`.
+
+Sample files and `sampler_data.json` carry them as `exact_*` fields.\
+They sit beside the sampled values, never replacing them.\
+A cell with a quadrant missing gets `exact_complete: false`, no total.
+
+That happens at `t=9 L=7-8` (no `A1` record) and `t=12 L=8`.\
+Those quadrants were capped out of the certified universe.\
+`B0` often carries the shared `A1/B0` tree count, labelled as shared.
+
+Exact is not the sampled quantity, and the files say so.\
+Exact is whole-cell, all `E1`, cuts as they were when each cell ran.\
+Split runs recount shared prefixes in their `nodes_total`.
+
+Sampled is the `E1` band `[0.70, 1.00)` of `ceiling * L` only.\
+It uses current cuts, with the shadow cuts excluded from the tree.\
+Read exact against sampled as order-of-magnitude calibration only.

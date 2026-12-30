@@ -164,6 +164,8 @@ class Loop:
         self.update_sec, self.copy_stop_sec, self.clock = update_sec, copy_stop_sec, clock
         self.snapshot_unit_sec = snapshot_unit_sec     # a snapshot_min of 1 is this many seconds (tests shorten it)
         self.child = None           # the running run.sh
+        self.child_since = 0.0      # clock time when it was started
+        self.restart_when_idle = False   # the code changed under a job: start again with it between jobs
         self.job = None             # its job; None while idle
         self.asked = False          # did this loop tell the child to stop?
         self.stop = None            # signal that asked the whole node to stop
@@ -246,6 +248,7 @@ class Loop:
         self.live_seen = {}         # the values that applied at that read, to say what changed
         self.live_readable = None
         self.live_errors = {}
+        self.job_live = {}          # the live values the last job was started with (job.py config show)
         self.given_up_path = os.path.join(data, 'jobs_given_up.json')
         try:
             with open(self.given_up_path) as f:
@@ -645,12 +648,15 @@ class Loop:
         """node_settings.txt: the settings that matter for reading a run, with their values; any
         other PISOT_ setting only by name. A failure here only leaves the file out."""
         lines = ['# settings of this node when the job ended (values of private settings are not shown)']
-        for k in sorted(self.env):
+        env = dict(self.env, **self.job_live)      # what the job really got: a live value stands in for the node's own
+        if self.job_live:
+            lines.append('# from the bucket (docs/LIVE_SETTINGS.md): ' + ', '.join(sorted(self.job_live)))
+        for k in sorted(env):
             if not k.startswith('PISOT_'):
                 continue
             shown = (k[len('PISOT_'):] in SHOWN_SETTINGS and not PRIVATE_NAME.search(k)
-                     and not PRIVATE_VALUE.search(self.env[k]))
-            lines.append(f'{k}={self.env[k]}' if shown else f'{k}=(set, not shown)')
+                     and not PRIVATE_VALUE.search(env[k]))
+            lines.append(f'{k}={env[k]}' if shown else f'{k}=(set, not shown)')
         self.write_text(os.path.join(src, SETTINGS_FILE), self.scrub('\n'.join(lines) + '\n'))
 
     def write_journal(self, job, src):
@@ -809,7 +815,13 @@ class Loop:
                 + (f'; staying on for at most {(self.stay_until[stay] - self.clock()) / 60:.0f} more min, because '
                    f'other nodes hold cells of {stay} that may be free by then' if stay else ''))
         else:
-            env = J.job_env(self.env, self.node, self.store.uri, job)
+            # The live job-start settings go in as if node.env held them, so a job's own setting (its worker count) wins.
+            # What the job itself sets (its worker count, a test run's PISOT_TEST_WINDOW and the like) is not counted.
+            live = LS.start_env(env=self.env, path=self.live_path)
+            env = J.job_env(dict(self.env, **live), self.node, self.store.uri, job)
+            self.job_live = {k: v for k, v in live.items() if env.get(k) == v and not LS.overridden(k, env)}
+            if self.job_live:
+                log(f'{job["id"]}: live settings ' + ', '.join(f'{k}={v}' for k, v in sorted(self.job_live.items())))
             kind = J.work_of(job)
             what = (f'program {job["program"][0]} from {job["code"]}' if job['program']
                     else f'{kind} {job[kind]}' if kind != 'search'
@@ -844,6 +856,7 @@ class Loop:
         if job is not None and job['pin']:
             argv = ['bash', os.path.join(HERE, 'job_code.sh'), self.src, self.data, job['pin']]
         self.child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL)
+        self.child_since = self.clock()
         self.pass_on()              # a stop may have arrived while it was starting
         self.report()
 
@@ -916,6 +929,8 @@ class Loop:
         self.look_at_disk(force=True)           # last look while the job still counts as running
         self.count_cost()
         if job is not None:
+            if rc == 0 and not asked:
+                self.update_never_ran(job)      # before the copy, so the line is in the result copy
             self.copy_results(job)              # before the job is marked done: then its results are there
             self.note_data(job, 'ended')
         self.job = None
@@ -1008,6 +1023,51 @@ class Loop:
                        stdin=subprocess.DEVNULL, check=False)
         return self.head() != old
 
+    def update_under_job(self):
+        """A test fault (docs/JOBS.md, "Fault settings"): once, PISOT_TEST_UPDATE_UNDER_JOB_SEC seconds into a
+        pinned job, move this node's code to the newest, while the job keeps running. Only the stray guard is
+        switched off, because it would hold the update for the job's own search; every other hold stays, so a
+        changed ENUM_Q_VERSION with tasks in flight still keeps the node on its code (never --force). The
+        pinned job runs from its own checkout, so nothing under it changes. This loop starts again with the
+        new code between jobs. A marker file keeps a stopped and resumed job from doing it twice."""
+        job = self.job
+        after = job['settings'].get('PISOT_TEST_UPDATE_UNDER_JOB_SEC') if job else None
+        if not after or not job['pin']:
+            return
+        mark = os.path.join(self.data, f'update_under_job_done.{job["id"]}')
+        if os.path.exists(mark) or self.clock() - self.child_since < float(after):
+            return
+        try:
+            with open(mark, 'w') as f:
+                f.write(str(int(time.time())) + '\n')
+        except OSError as e:
+            log(f'update under {job["id"]}: cannot write {mark}, so it is not done: {e}')
+            return
+        old = self.head()
+        subprocess.run(['bash', os.path.join(HERE, 'update.sh')], env=dict(self.env, PISOT_STRAY_GUARD='0'),
+                       stdin=subprocess.DEVNULL, check=False)
+        new = self.head()
+        self.updated_at = self.clock()
+        if new != old:
+            self.restart_when_idle = True
+        self.fault_note(f'update under {job["id"]}: update.sh, {after} s after the job started; '
+                        f'code {old[:7]} -> {new[:7]}' + ('' if new != old else ' (no newer code, or it was held)'))
+
+    def fault_note(self, text):
+        """A line for the journal and for worker.log, which the result copy collects."""
+        log('fault hook: ' + text)
+        try:
+            with open(os.path.join(self.data, 'worker.log'), 'a') as f:
+                f.write('fault hook: ' + text + '\n')
+        except OSError:
+            pass
+
+    def update_never_ran(self, job):
+        """A job that asked for an update under it and finished without one says so, so it cannot pass as a test."""
+        after = job['settings'].get('PISOT_TEST_UPDATE_UNDER_JOB_SEC')
+        if after and job['pin'] and not os.path.exists(os.path.join(self.data, f'update_under_job_done.{job["id"]}')):
+            self.fault_note(f'update under {job["id"]} never ran: the job ended less than {after} s after it started')
+
     def report(self):
         """For `job.py list`. Written on every change and every few minutes."""
         what = {'state': 'running' if self.job else 'idle',
@@ -1047,6 +1107,7 @@ class Loop:
         what['code'] = self.code        # for `job.py list`: which commit this node runs
         live = LS.read_local(self.live_path, env=self.env)
         what['live'] = dict(live['values']) if live else {}     # for `job.py config show`: what this node applies from the bucket
+        what['live_job'] = dict(self.job_live)                  # ... and which of those its last job was started with
         what.update(self.disk_fields())
         # A change in the disk numbers alone waits for the next regular report, new progress for a
         # minute; anything else goes at once.
@@ -1072,6 +1133,8 @@ class Loop:
         if self.child is None:
             if self.stop is not None:
                 return EXIT_STOPPED
+            if self.restart_when_idle:
+                return 'restart'     # the code changed under the last job (update_under_job)
             self.copy_left_behind()
             job = self.best()
             if job is not None and self.update():
@@ -1100,6 +1163,7 @@ class Loop:
                     self.asked = True       # started again at the next round, now with the usual power-off
                     self.send(signal.SIGTERM)
             else:
+                self.update_under_job()
                 why = self.reason_to_leave()
                 if why:
                     log(f'leaving {self.job["id"]}: {why}')
