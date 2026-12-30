@@ -65,7 +65,8 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - PROPOSE-FIRST: Before running, give Drew one proposal: where the system will place it (from `--pick-only`), time estimates, cost, what the result shows and a recommendation. His go approves that one test; a larger or longer one needs a new proposal. The proposal is never a list of nodes to choose from.
 - LONG-RUNS: Runs over ~10 minutes report partial results as they go and state an abandon rule. Rows from an abandoned run count for nothing toward the proof.
 - POLL-FAST: A node that is on takes a job in about `13 s`. After `job.py start`, run `job.py wait <id> --poll 5` at once (nodes read the list every `5 s`); never sleep minutes between looks. No sign after 2 minutes: run `job.py show <id>`. The grace period is `45 s`, so a fixed job after a failed run usually needs a power-on (median `84 s`). Figures and chart: [docs/JOBS.md](docs/JOBS.md) ("How fast a job starts").
-- NO-PROPOSAL: `make test`, `make check` and scripts that do not run over the grid need no proposal.
+- NO-PROPOSAL: `make check`, CI runs and node test runs under $0.10 need no proposal. Scripts that do not run over the grid need none either; they run on the laptop unless heavy (`HEAVY-COMPUTE`). Test runs follow `TEN-SECOND-RULE`.
+- TEN-SECOND-RULE: Local test runs only for a single targeted test file, ≤10s wall time. Suites, make test, and anything slower run in CI or on a node — CI needs no proposal; node test runs under $0.10 need no proposal. Proposal otherwise.
 - BENCH-RECORDS: Record benchmarks in `analysis/bench_history.py`.
 - READ-TEST-DOCS: Read [docs/TEST_RUNS.md](docs/TEST_RUNS.md) ("Rules for agents") before every new test, including continuations.
 
