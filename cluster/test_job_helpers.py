@@ -119,6 +119,62 @@ class JobHelpers(unittest.TestCase):
             self.assertIs(sampled[part]['sampled'], True, part)
         self.assertEqual(sampled['row']['lines'], 7)          # what the program adds is kept
 
+    def job(self, name):
+        """(run folder, out folder) of a program job."""
+        run_dir = os.path.join(self.tmp.name, name)
+        out_dir = os.path.join(run_dir, 'out')
+        os.makedirs(out_dir)
+        H.atomic_write_json(os.path.join(run_dir, 'program.json'), {'sha': 'a' * 40})
+        return run_dir, out_dir
+
+    def feed_files(self, run_dir):
+        with open(os.path.join(run_dir, 'stages.json'), encoding='utf-8') as f:
+            st = json.load(f)
+        with open(os.path.join(run_dir, 'results.jsonl'), encoding='utf-8') as f:
+            return st, [json.loads(ln) for ln in f]
+
+    def test_a_failed_cell_has_a_row_that_says_so(self):
+        run_dir, out_dir = self.job('failjob')
+        cells = [('A', 13, 1, 4), ('A', 13, 1, 5)]
+        feed = H.DashboardFeed(out_dir=out_dir, cells=cells, total_steps=2)
+        for cell, ok in zip(cells, (False, True)):
+            feed.start_cell(cell)
+            feed.finish_cell(cell, ok=ok, extra={'ok': True} if not ok else None)     # extra cannot hide a failure
+            feed.record_step(1.0, ok=ok)
+        feed.update(result='FAILED')
+        st, rows = self.feed_files(run_dir)
+        self.assertEqual([(r['L'], r.get('ok')) for r in rows], [(4, False), (5, None)])
+        self.assertEqual((st['done'], st['failed'], st['cells_done'], st['failed_cells']), (1, 1, 1, ['A|13|1|4']))
+
+    def test_a_restart_keeps_finished_cells_and_replaces_the_row_of_one_that_starts_again(self):
+        run_dir, out_dir = self.job('restartjob')
+        a, b = ('A', 13, 1, 4), ('A', 13, 1, 5)
+        first = H.DashboardFeed(out_dir=out_dir, cells=[a, b], total_steps=2)
+        first.finish_cell(a, ok=False)
+        first.finish_cell(b, ok=True)
+        path = os.path.join(run_dir, 'results.jsonl')
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write('{"case": "B", "t": 9, "delta": 0, "L": 3}\n{"torn')      # not this run's, and a torn last line
+        again = H.DashboardFeed(out_dir=out_dir, cells=[a, b], total_steps=2)
+        again.update()
+        with open(os.path.join(run_dir, 'stages.json'), encoding='utf-8') as f:
+            st = json.load(f)
+        self.assertEqual((st['cells_done'], st['failed_cells']), (1, ['A|13|1|4']))     # as the first start left it
+        again.start_cell(a)
+        with open(path, encoding='utf-8') as f:
+            left = f.read().splitlines()
+        self.assertEqual(len(left), 3)                                          # only the old row of `a` is gone
+        self.assertEqual(json.loads(left[0])['L'], 5)
+        self.assertEqual(left[2], '{"torn')
+        again.finish_cell(a, ok=True)
+        again.update()
+        with open(path, encoding='utf-8') as f:
+            last = json.loads(f.read().splitlines()[-1])
+        self.assertEqual((last['L'], last.get('ok')), (4, None))
+        with open(os.path.join(run_dir, 'stages.json'), encoding='utf-8') as f:
+            st = json.load(f)
+        self.assertEqual((st['cells_done'], st['failed_cells']), (2, []))
+
     def test_work_list_example_script_runs_end_to_end(self):
         item_file = os.path.join(self.tmp.name, 'item.json')
         out_dir = os.path.join(self.tmp.name, 'item_out')
