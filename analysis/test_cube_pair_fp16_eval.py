@@ -1,20 +1,18 @@
-"""Baseline for the FP16 guard repair: does an AVX512-FP16 build of enum_q.c compute the
-same doubles as a plain x86-64-v3 build?
+"""Does an AVX512-FP16 build of enum_q.c compute the same doubles as a plain x86-64-v3 build?
 python3 -m unittest -v analysis.test_cube_pair_fp16_eval
 
 Why: with -march=native on a CPU that has AVX512-FP16, GCC defines __FLT_EVAL_METHOD__ as 16.
-CPC_FP_OK in enum_q.c requires 0, so the A1B0 cube-pair cut stays off there. The hypothesis is
-that method 16 only concerns expressions of type _Float16, that enum_q.c has none, and that its
-double arithmetic is therefore unchanged. This test looks for a counterexample:
+CPC_FP_OK in enum_q.c accepts 0 and 16, so the A1B0 cube-pair cut is on there too. The reason
+(analysis/cube-pair/ERROR_BUDGET_A.md) is that method 16 widens only types narrower than _Float16,
+so the double arithmetic is unchanged. This test looks for a counterexample:
 
 The builds, all with the node flags:
 
   A  x86-64-v3 (method 0): the cut is on.
   B  FP16 target (method 16) plus -fpermitted-flt-eval-methods=c11, which makes the compiler report
      method 0: the cut is on. Not a production build, because of that extra flag.
-  C  the same FP16 target and no extra flag, from GUARD_SOURCE: enum_q.c with the PROPOSED guard,
-     which accepts method 16 as well as 0. Now that is a temporary copy with this one clause
-     changed; the repository's enum_q.c is never touched.
+  C  the same FP16 target and no extra flag, from GUARD_SOURCE: the repository's enum_q.c,
+     whose guard accepts method 16 as well as 0. No test-only guard or flag.
   D  the program of build A run with ENUM_Q_CUBE_PAIR_A=0: a search with the cut really off.
 
 1. Static (compile only): enum_q.c for x86-64-v3 and for FP16 targets has no half-precision
@@ -32,8 +30,9 @@ The builds, all with the node flags:
 4. ProfileGuided: A and C built as cluster/build_linux.sh does by default (PGO: instrumented build,
    its two training runs, final build). Survivors, nodes, cuts and all other counters must be the
    same on the same windows. The code is not compared: A and C are for different targets.
-5. TEMPORARY, test_current_guard_*: in an FP16 build of the repository's enum_q.c the cut is off
-   today. The guard repair PR inverts these.
+5. test_guard_*: in an unmodified FP16 build of enum_q.c CPC_FP_OK is 1, all 1000 certifications
+   pass, and the cut prunes and keeps the survivors of the same program with the cut off.
+6. NativeFp16: says UNDECIDED, and skips, where no -march=native FP16 build could be compared.
 
 Where B and C run: the CPU must list every instruction set their flags allow. The one exception is
 avx512fp16 itself, which is needed only if the disassembly of that very binary has an AVX512-FP16
@@ -92,30 +91,15 @@ HARNESS = '''#include "%s"
 static void diffbits(void){ fprintf(stderr,"DIFFBITS %%La %%La %%La %%La\\n",cpc_dw,cpc_dk,cpc_dm,cpc_dc); }
 __attribute__((constructor)) static void diffbits_at_exit(void){ atexit(diffbits); }
 '''
-OLD_CLAUSE = b'__FLT_EVAL_METHOD__ == 0'
-NEW_CLAUSE = b'(__FLT_EVAL_METHOD__ == 0 || __FLT_EVAL_METHOD__ == 16)'
-
-
-def simulated_guard(folder):
-    """Write enum_q.c with the PROPOSED guard (only that clause of CPC_FP_OK changed) into folder;
-    return its path. Bytes, so that the line ends stay as they are."""
-    with open(SRC, 'rb') as fh:
-        src = fh.read()
-    assert src.count(OLD_CLAUSE) == 1, 'CPC_FP_OK changed: is GUARD_SOURCE still the simulated copy?'
-    path = os.path.join(folder, 'enum_q.c')
-    with open(path, 'wb') as fh:
-        fh.write(src.replace(OLD_CLAUSE, NEW_CLAUSE))
-    return path
 
 
 def repository_guard(folder):
-    """The repository's own enum_q.c, for when it has the repaired guard."""
+    """The repository's own enum_q.c (folder is unused)."""
     return SRC
 
 
-# Where build C (the PROPOSED guard) comes from. The guard repair PR changes this one line to
-# GUARD_SOURCE = repository_guard
-GUARD_SOURCE = simulated_guard
+# Where build C comes from: the unmodified repository source.
+GUARD_SOURCE = repository_guard
 
 WORK = {}                       # this module's temporary folder and the source of build C
 OBJECTS = {}                    # gcc arguments -> object file: each is compiled once for all classes
@@ -228,9 +212,9 @@ class Static(unittest.TestCase):
         for name, flags in cls.targets.items():       # x86-64-v3 has no half-precision arithmetic: no control
             jobs['control', name] = [*flags, ctl]
             jobs['enum_q', name] = [*flags, TEST, SRC]
-            # Builds B and C. C is the PROPOSED guard; today's guard lets GCC drop the certification code.
+            # Builds B and C. C is the repaired guard; the old guard let GCC drop the certification code.
             jobs['build B', name] = [*flags, *C11, TEST, SRC]
-            jobs['build C, proposed guard', name] = [*flags, TEST, WORK['guard']]
+            jobs['build C, repaired guard', name] = [*flags, TEST, WORK['guard']]
         cls.obj = objects(jobs)
 
     def test_evaluation_methods_are_the_ones_under_test(self):
@@ -251,16 +235,16 @@ class Static(unittest.TestCase):
                     self.assertGreater(len(names), 10000)       # the disassembly was read
                     self.assertEqual(found, [])
 
-    def test_proposed_guard_object_code_equals_the_c11_build(self):
+    def test_repaired_guard_object_code_equals_the_c11_build(self):
         for name in self.targets:
             with self.subTest(target=name):
                 b_text = object_text(self.obj['build B', name])
-                c_text = object_text(self.obj['build C, proposed guard', name])
+                c_text = object_text(self.obj['build C, repaired guard', name])
                 self.assertGreater(len(b_text), 10000)          # the dump was read
                 self.assertTrue(b_text == c_text, f'{name}: object code of C differs from B')
                 print(f'\n {name}: B and C objects the same, {len(c_text)} lines')
 
-    def test_proposed_guard_is_on_for_fp16_targets(self):
+    def test_repaired_guard_is_on_for_fp16_targets(self):
         self.assertEqual(guard_value(WORK['guard'], V3), 1)
         for name, flags in self.targets.items():
             self.assertEqual((name, guard_value(WORK['guard'], flags)), (name, 1))
@@ -361,7 +345,7 @@ class Builds(unittest.TestCase):
 
 class Differential(Builds):
     """Build A (x86-64-v3) against the FP16 builds with the cut on: B (c11 flag) and C (the
-    PROPOSED guard from GUARD_SOURCE, no extra flag)."""
+    repaired guard from GUARD_SOURCE, no extra flag)."""
 
     @classmethod
     def setUpClass(cls):
@@ -404,14 +388,14 @@ class Differential(Builds):
         self.assertGreater(lines, 0)
         print(f' {len(WINDOWS)} windows, {lines} survivors, {cuts} cuts; same in {self.bs}')
 
-    def test_proposed_guard_same_survivors_nodes_and_cuts(self):
+    def test_repaired_guard_same_survivors_nodes_and_cuts(self):
         for w in WINDOWS:
             for n in self.cs:
                 for other in ('A', 'B' + n[1:]):
                     with self.subTest(build=n, against=other, window=w[1]):
                         self.cut_ran(self.runs[n, w], w[1])
                         self.same_as(self.runs[other, w], self.runs[n, w], w[1])
-        print(f' proposed guard: {len(WINDOWS)} windows, {self.cs} the same as A and B')
+        print(f' repaired guard: {len(WINDOWS)} windows, {self.cs} the same as A and B')
 
     def constants(self, name, t, L):
         """(comparable text, parsed dump): all but the two measured times."""
@@ -443,7 +427,7 @@ class Differential(Builds):
     def test_same_constants_bit_for_bit(self):
         self.compare_constants(self.bs)
 
-    def test_proposed_guard_same_constants_bit_for_bit(self):
+    def test_repaired_guard_same_constants_bit_for_bit(self):
         self.compare_constants(self.cs)                  # B equals A too, so C equals B
 
     def test_control_a_changed_weight_is_noticed(self):
@@ -491,7 +475,7 @@ class CutOffBaseline(unittest.TestCase):
 
 
 class ProfileGuided(Builds):
-    """A and C (the PROPOSED guard) built as cluster/build_linux.sh builds by default (PGO=1)."""
+    """A and C (the repaired guard) built as cluster/build_linux.sh builds by default (PGO=1)."""
     # The script's two training runs; test_training_runs_are_the_script_s keeps them equal.
     TRAINING = (('B1', '9 4 15 1'), ('A1B0', '8 3 25 2'))
     USE = ['-fprofile-correction', '-Werror=missing-profile']   # the script's flag; fail without a profile
@@ -532,57 +516,69 @@ class ProfileGuided(Builds):
         self.assertEqual(tuple(runs), self.TRAINING)
         self.assertIn('-fprofile-use="$PGO_DIR" -fprofile-correction ', script)
 
-    def test_proposed_guard_pgo_same_survivors_nodes_and_cuts(self):
+    def test_repaired_guard_pgo_same_survivors_nodes_and_cuts(self):
         for w in WINDOWS:
             self.cut_ran(self.runs['A', w], w[1])
             for n in self.names[1:]:
                 with self.subTest(build=n, window=w[1]):
                     self.same_as(self.runs['A', w], self.runs[n, w], w[1])
-        print(f' PGO, proposed guard: {len(WINDOWS)} windows, {self.names[1:]} the same as A')
+        print(f' PGO, repaired guard: {len(WINDOWS)} windows, {self.names[1:]} the same as A')
 
 
-# TEMPORARY: the two classes below record today's guard behaviour; the guard repair PR inverts this.
-class CurrentGuard(Builds):
-    """TEMPORARY: records today's guard behaviour; the guard repair PR inverts this."""
+class Guard(Builds):
+    """An FP16 build of the unmodified repository source runs the cut."""
     NATIVE = False
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         f = cls.targets['v3_fp16']
-        cls.build({'B': [*f, TEST, SRC], 'dump_B': [*f, TEST, '-DCK_DUMP_A=1', SRC]})
+        cls.build({'C': [*f, TEST, SRC], 'dump_C': [*f, TEST, '-DCK_DUMP_A=1', SRC]})
 
-    # TEMPORARY
-    def test_current_guard_turns_the_cut_off_in_an_fp16_run(self):
-        """TEMPORARY: records today's guard behaviour; the guard repair PR inverts this."""
-        d = parse(self.dump('B', 13, 5)[0])
-        self.assertEqual((d['cert']['pass'], d['cert']['reps']), ('0', '1000'))
+    def test_guard_keeps_the_cut_on_in_an_fp16_run(self):
+        d = parse(self.dump('C', 13, 5)[0])
+        self.assertEqual((d['cert']['pass'], d['cert']['reps']), ('1000', '1000'))
         for mode, args in (WA6, T15):
             with self.subTest(window=args):
-                on_out, on_err = self.run_exe('B', mode, args.split(), **{CUT: '1'})
-                off_out, off_err = self.run_exe('B', mode, args.split(), **{CUT: '0'})
-                c = counters(on_err)
-                self.assertGreater(c['cpc_cert_fail'], 0)
-                self.assertEqual((c['cpc_cuts'], c['cpc_ovf']), (0, 0))
-                self.assertEqual((on_out, strip(on_err)), (off_out, strip(off_err)))
+                on, off = (self.run_exe('C', mode, args.split(), **{CUT: v}) for v in '10')
+                c = self.cut_ran(on, args)                      # certified, no fault, cuts above 0
+                self.assertEqual([k for k in counters(off[1]) if k.startswith('cpc_')], [])
+                self.assertEqual(on[0], off[0])
+                on_nodes, off_nodes = (sum(per_depth_nodes(x[1])) for x in (on, off))
+                self.assertLess(on_nodes, off_nodes)
+                print(f' FP16 build, {args}: cuts {c["cpc_cuts"]}, nodes {on_nodes}, cut off {off_nodes}')
 
 
-class CurrentGuardPredicate(unittest.TestCase):
-    """TEMPORARY: records today's guard behaviour; the guard repair PR inverts this. From the
-    preprocessor alone, so it runs where an FP16 build cannot."""
+class GuardPredicate(unittest.TestCase):
+    """The guard from the preprocessor alone, so it runs where an FP16 build cannot."""
 
-    # TEMPORARY
-    def test_current_guard_is_off_for_fp16_targets(self):
-        """TEMPORARY: records today's guard behaviour; the guard repair PR inverts this."""
+    def test_guard_is_on_for_fp16_targets(self):
         need_compiler()
         seen = 0
         for name, flags in FP16.items():
             if eval_method(flags) == 16:
                 with self.subTest(target=name):
-                    self.assertEqual((fp_ok(CC, flags), fp_ok(CC, flags + C11)), (0, 1))
+                    self.assertEqual((fp_ok(CC, flags), fp_ok(CC, flags + C11)), (1, 1))
                     seen += 1
         if not seen:
             skip('this compiler gives evaluation method 16 for no FP16 target')
+
+
+class NativeFp16(unittest.TestCase):
+    """The node build on real FP16 hardware. Differential and ProfileGuided compare it where it exists."""
+
+    def test_native_build_is_compared(self):
+        need_compiler()
+        try:
+            with open('/proc/cpuinfo') as fh:
+                has = 'avx512fp16' in fh.read().split()
+        except OSError:
+            has = False
+        if not has:
+            skip('UNDECIDED acceptance criterion: the -march=native FP16 build was not compared with '
+                 'x86-64-v3, because this CPU has no avx512fp16')
+        native = NODE + ['-march=native']
+        self.assertEqual((eval_method(native), fp_ok(CC, native)), (16, 1))
 
 
 if __name__ == '__main__':

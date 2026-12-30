@@ -100,7 +100,7 @@ GCC gives `16` for CPUs with AVX512-FP16, for example with `-march=sapphirerapid
 - **Definition (proven, from the standards):** C23 Annex H.3 and TS 18661-3 say which types each method widens. Method `0` widens only types narrower than `float`, and method `16` only types narrower than `_Float16`. Under both, `float`, `double` and `long double` are evaluated in their own type.
 - **SSE needed (proven, from the budget's assumptions):** the budget needs `double` arithmetic in the x86-64 SSE unit, and `long double` in the x87 unit at 64-bit precision. `cpc_fpenv_ok` checks the control registers of both on every slice.
 - **Same bound (proven, given review 1):** no term of the score bound depends on the evaluation method. `-ffp-contract=fast` is GCC's default for GNU C, so GCC may fuse `a*b + c`. The bound covers both forms, because a correctly rounded fused operation has one rounding where the unfused form has two.
-- **Same code (computer-assisted):** `analysis/test_cube_pair_fp16_eval.py` compares a method `16` build with `x86-64-v3` on 18 windows and 20 slices. It is evidence for those cases and that compiler, not a proof.
+- **Same code (computer-assisted):** `analysis/test_cube_pair_fp16_eval.py` compares a method `16` build with `x86-64-v3` on small windows for all 18 `(t, L)` of the gate, and the constants on 20 slices. It is evidence for those cases and that compiler, not a proof.
 - **Real FP16 nodes (inferred):** that a `-march=native` build on an AVX512-FP16 CPU behaves the same follows from the points above. It has not been measured on such a CPU.
 
 ### Why `-mfpmath` stays forbidden
