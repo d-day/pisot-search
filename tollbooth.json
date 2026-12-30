@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T11:09:00Z",
+ "generated_at": "2026-12-30T11:15:35Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "fix/checker-input-hardening",
-   "conclusion": "success",
-   "created": "2026-12-30T09:00:42Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52716859902,
-   "jobs": 20,
-   "longest_job": 138.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 811,
-   "slowest_checkout": 5.0,
-   "start_spread": 170.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     129.3,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     77.9,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     65.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 94.5,
-    "changes": 3.0,
-    "checks": 8.3,
-    "cluster": 17.5,
-    "enum": 2.4,
-    "fleet": 10.2,
-    "gap": 20.0,
-    "rust": 14.2,
-    "turnstile": 5.0,
-    "wait": 6.0
-   },
-   "wall": 182.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "failure",
@@ -1735,6 +1690,44 @@
     "wait": 5.0
    },
    "wall": 147.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "fix/checker-input-hardening-2",
+   "conclusion": "failure",
+   "created": "2026-12-30T11:12:16Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52737963340,
+   "jobs": 20,
+   "longest_job": 134.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 819,
+   "slowest_checkout": 5.0,
+   "start_spread": 166.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     123.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 92.0,
+    "changes": 8.0,
+    "checks": 11.0,
+    "cluster": 13.4,
+    "enum": 3.2,
+    "fleet": 10.4,
+    "gap": 12.0,
+    "rust": 15.9,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 177.0,
    "warn_sec": 150.0
   }
  ],
