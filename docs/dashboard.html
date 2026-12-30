@@ -60,6 +60,7 @@
   .fable-fuel.stopped, .fable-fuel.stale { color:var(--red); border-color:var(--red); } .fable-fuel.stopped i b { background:var(--red); }
   .ddb-cap { display:inline-flex; align-items:center; gap:5px; font:600 0.72rem ui-monospace,Menlo,Consolas,monospace; padding:2px 9px; border:1px solid #38bdf8; border-radius:999px; color:#7dd3fc; background:rgba(14,116,144,.16); white-space:nowrap; transition:box-shadow .18s ease, border-color .18s ease; }
   .ddb-cap svg.ddb-ico { width:12px; height:12px; flex:none; stroke:currentColor; fill:none; stroke-width:1.7; }
+  .ddb-cap.ddb-unk { color:#94a3b8; border-color:#475569; background:rgba(71,85,105,.18); }
   .ddb-cap.ddb-mid { color:#fcd34d; border-color:#f59e0b; background:rgba(180,83,9,.18); }
   .ddb-cap.ddb-max { color:#fed7aa; border-color:#f97316; background:rgba(153,27,27,.36); box-shadow:0 0 10px rgba(249,115,22,.55), inset 0 0 6px rgba(220,38,38,.35); }
   .ddb-cap.throttled { cursor:pointer; border-color:#ef4444; box-shadow:0 0 0 1px rgba(239,68,68,.55), 0 0 10px rgba(245,158,11,.55); }
@@ -575,7 +576,7 @@
         <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Coverage heatmap — where the proof stands</h2>
       </div>
       <span id="ddbCap" class="ddb-cap ddb-free" role="status"></span>
-      <span id="ddbCap2" class="ddb-cap ddb-free hidden" role="status"></span>
+      <span id="ddbCap2" class="ddb-cap ddb-free" role="status"></span>
       <span id="fableFuel" class="fable-fuel hidden" role="status"></span>
       <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
@@ -1490,7 +1491,7 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
       const ageTxt = ageSec === null ? '' : (ageSec < 120 ? ` · checked ${ageSec}s ago` : ` · checked ${Math.round(ageSec / 60)}m ago`);
       const why = status.reason ? ` (${status.reason})` : '';
       return {
-        table, id: entry.id, known: true,
+        table, id: entry.id,
         cap: a, maxCap, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
         pending: false, tier, throttled: false, nextTarget: null,
         text: `${label}0 of ${a}`, cls: 'ddb-cap ' + tier,
@@ -1498,10 +1499,12 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
       };
     }
     return {
-      table, id: entry.id, known: table === DDB_DEFAULT_TABLE,   // another table shows only once something reports it
+      table, id: entry.id,
       cap: 0, maxCap: 500, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
       pending: false, tier: 'ddb-free', throttled: false, nextTarget: null,
-      text: `${label}— of ?`, cls: 'ddb-cap ddb-free',
+      // the first pill keeps its old unknown text; a table nothing reports yet reads as plainly missing
+      text: table === DDB_DEFAULT_TABLE ? `${label}— of ?` : `${label}no data`,
+      cls: table === DDB_DEFAULT_TABLE ? 'ddb-cap ddb-free' : 'ddb-cap ddb-unk',
       title: `${who}: unknown (no active worker feed or its status file)`,
     };
   }
@@ -1519,7 +1522,7 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
   if (pending) parts.push(`updating to ${pend.target}`);
   else if (throttled && nextTarget && nextTarget > cap) parts.push(`click to step up ${cap} → ${nextTarget}`);
   return {
-    table, id: entry.id, known: true,
+    table, id: entry.id,
     cap, maxCap, demand, wanted, paced, retried, nodes, pending, tier, throttled, nextTarget, text,
     cls: 'ddb-cap ' + tier + (throttled ? ' throttled' : ''),
     title: parts.join(' · '),
@@ -1573,8 +1576,6 @@ function renderDdbPill(entry, feeds) {
   if (!el) return;
   const st = ddbCapState(feeds, entry.table);
   ddbLast[entry.table] = st;
-  el.classList.toggle('hidden', !st.known);
-  if (!st.known) return;
   el.className = st.cls;
   el.title = st.title;
   const flame = st.tier === 'ddb-max' ? '<span class="ddb-flame" aria-hidden="true">🔥</span>' : '';

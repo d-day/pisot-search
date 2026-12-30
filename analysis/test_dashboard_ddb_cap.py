@@ -180,7 +180,7 @@ def test_second_table_has_its_own_pill():
     print('[ok] ddb pills: each table sums only the nodes that report it')
 
 
-def test_second_pill_shows_only_when_something_reports_it():
+def test_second_pill_is_always_shown():
     pages = tr.render(
         {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 3})},
         {'now': NOW, 'gcp': _feed(), 'ddbStatus2': {'actual': 25, 'max': 500, 'reason': 'already_base', 'ts': TS - 30}},
@@ -189,7 +189,8 @@ def test_second_pill_shows_only_when_something_reports_it():
     if pages is None:
         return
     alone, idle_base, idle_hot = (p['ddbCap2'] for p in pages)
-    assert alone['hidden'], alone
+    assert not alone['hidden'] and '2 · no data' in alone['html'] and 'unknown' in alone['title'], alone
+    assert 'ddb-unk' in alone['cls'] and 'throttled' not in alone['cls'], alone
     assert not idle_base['hidden'] and '2 · 0 of 25' in idle_base['html'] and 'already_base' in idle_base['title'], idle_base
     assert not idle_hot['hidden'] and '2 · 0 of 300' in idle_hot['html'] and 'ddb-mid' in idle_hot['cls'], idle_hot
     # the first pill never reads the second table's status file
