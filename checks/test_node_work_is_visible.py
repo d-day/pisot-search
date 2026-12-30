@@ -373,7 +373,7 @@ class NoUnlistedWayToRunOnANode(unittest.TestCase):
         new = sorted(found - known)
         self.assertEqual(new, [], (
             'A script can run commands on a node (or hand one a script), and is on neither list: ' + ', '.join(new) + '.\n'
-            'Do the work as a job (job.py start ... --program or --watch-unit, docs/JOBS.md) so the dashboard '
+            'Do the work as a job (job.py start ... --program, docs/JOBS.md) so the dashboard '
             'shows it with a description. A script that only starts, stops or copies may join HARNESS, '
             'with its reason, in a pull request that Drew reads. This catches the usual ways in (ssh, scp, '
             'rsync, node_ssh, gcloud compute ssh, --user-data); it cannot catch every possible one.'))

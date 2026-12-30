@@ -1037,7 +1037,7 @@ class Loop:
                 # for `job.py wake`: will this node power itself off when it has no job?
                 'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
                                  and self.env.get('PISOT_HOLD', '0') != '1'
-                                 and not (self.job is None and (self.idle_up or self.idle_stay)),
+                                 and not (self.job is None and self.idle_stay),
                 'grace_sec': _int_or(LS.effective('PISOT_IDLE_GRACE_SEC', 45, env=self.env, path=self.live_path), 45),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()

@@ -12,8 +12,6 @@
                                            saved certificates on that node, checked again
   job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 --node aws-west2 --what ...
                                            the same with the Rust checker
-  job.py start watch-1 --watch-unit 'p1kit-runner@*.service' --node oci-big-1 --what ...
-                                           show a program the harness did not start
   job.py start bench-1                     start a stopped job again, where it was
   job.py start bench-1 --priority 5        change its priority
   job.py start big-1 --t 14 --disk-gb 400  say roughly how much disk it needs (short nodes skip it)

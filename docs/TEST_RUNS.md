@@ -22,8 +22,7 @@ Anything that searches, verifies, or cuts over the Pisot search grid (cells, sli
 - **Side-door guard:** `checks/test_node_work_is_visible.py` enforces `OUTSIDE_THE_HARNESS = {}` and fails on new scripts using `ssh`, `scp`, `rsync`, `node_ssh`, `gcloud compute ssh`, or `--user-data`; hand-typed commands show only as `unmanaged activity`.
 - **Poll fast:** run `job.py wait <id> --poll 5` straight after `start` (median `13 s` warm, `84 s` cold; over 2 min, run `job.py show <id>`); full figures in `docs/JOBS.md`, "How fast a job starts".
 - **Re-read before every new test** (including continuations); an old driver script never justifies skipping the harness.
-- **No description, no run:** nodes refuse any active test job lacking `--what`, `--learn`, and `--series` (including program jobs, watches, and jobs merely named `post-...`); only the node's own power-on self-test (`post-...` with no program/job) is exempt.
-- **Watch wrapper:** `job.py start <id> --watch-unit PATTERN --node <node> --what ... --learn ... --series ...` wraps an existing systemd unit; propose a wrapper before running anything by hand.
+- **No description, no run:** nodes refuse any active test job lacking `--what`, `--learn`, and `--series` (including program jobs and jobs merely named `post-...`); only the node's own power-on self-test (`post-...` with no program/job) is exempt.
 - **Grace before power-off:** nodes honour `PISOT_IDLE_GRACE_SEC` (default `45 s`; canonical commitment in `cluster/node/README.md`, "Running out of work", and guard in `cluster/ops/README.md`, "The grace period guard").\
   `test.sh start` warns if `node.env` overrides it (`--keep` applies only during the run); pass `--skip-grace` only at a budget cap or abandon rule and record it in the report.
 - **Collect before off:** collect journal, `worker.log`, `post.log`, run folder, and settings during grace (`--copy-results` copies run folder, journal, and settings automatically; collect `post.log` and non-copied runs by hand); never reboot a node to read leftover files.
@@ -51,7 +50,7 @@ Never ask Drew which node; the job system knows which nodes are up, wakeable, an
 - **Eligibility:** `WAKE=auto`, not parked, enough disk for `--disk-gb`, within budget (`docs/JOBS.md`, "Wake nodes"); `local-pc` and the orchestrator are never auto-picked.
 - **`--prefer fastest`:** add to `--pick-only` and `--wake auto` only for a single throwaway test where wait matters more than price; quote cores and cost; leave off for repeated, long, or proof-adjacent runs.
 - **Multi-node:** `--wake 2` only when proposed and approved (`auto` is 1 node).
-- **Node-bound work:** `--certs`, `--recheck`, `--watch-unit`, and follow-ups run where their files live; find the machine with `job.py where <earlier job>` and pass `--same-node-as <earlier job>` (or `--node` for manually staged files).
+- **Node-bound work:** `--certs`, `--recheck`, and follow-ups run where their files live; find the machine with `job.py where <earlier job>` and pass `--same-node-as <earlier job>` (or `--node` for manually staged files).
 - **Other entrypoints:** `test.sh` takes a named node (`local-pc` or held nodes); `evaluate.py run ... --wake auto` uses the same picker; if Drew names a node, pass `--node`.
 
 ### What runs locally without a proposal
@@ -143,23 +142,6 @@ Runs the exact Python checker (`analysis/root_coordinate_cuts/recheck.py` + `cer
   **A pass means saved certificates re-verified and covered their claims; it does NOT mean the search cell has no survivors (`dead_pisots`/`valid_pisots` stay 0) and does NOT review the checker or math.**\
   `report.md` checks counts against `analysis/root_coordinate_cuts/certs/recheck_expected.json` when present.
 - **Resume & exit codes:** resuming skips finished groups only if file + checker sha256 match (use a new run id after restaging). Failed certificate exits `0` (verdict in `report.md`); refusal (bad folder, empty, missing certs, hash mismatch) exits `1`; zero checked certificates never passes.
-
-## Watch a program the harness did not start
-
-Puts an externally started systemd unit on the dashboard as a read-only test box (starts, signals, and stops nothing).
-
-```
-./test.sh oci-big-1 start --watch-unit 'p1kit-runner@*.service' --watch-log /var/lib/p1kit/work/build.log \
-  --what ... --learn ... --series ...
-./test.sh oci-big-1 wait
-./test.sh oci-big-1 end
-```
-
-- **Targeting:** matches systemd unit pattern (never PID; patterns matching `pisot*` are refused); cloud nodes only (`job.py start <id> --watch-unit PATTERN --node <node>` on job nodes; cannot combine with `--t`, `--cells`, `--survivors`, `--certs`, `--recheck`, `--workers`, or `--shared`).
-- **Display & end:** shows runtime, cgroup CPU/memory/disk, and `[done/total]` from `--watch-log` (ETA after >= 10 min and >= 3 steady steps); ends after 2 min with no matching unit (`PISOT_TEST_FOREIGN_GAP`) or 30 min if never started (`PISOT_TEST_FOREIGN_WAIT`), returning node to normal settings without powering off.\
-  Do not run `test.sh ... end` after a natural end (it would power the cloud node off).
-- **Power, cost, and tests:** `foreign_watch.py` prevents idle poweroff; adds no budget cap (node's cap stands); attributes node cost from watch start; counts toward nothing.\
-  Tests: `cluster/node/test_foreign_watch.py`, `cluster/node/test_run.sh` section 3h, `cluster/ops/test_ops.sh`, `analysis/test_test_run_report.py`.
 
 ## Power-on self-test (POST)
 
@@ -257,7 +239,7 @@ Rows clear 30 s after finishing or immediately when idle/stopped/offline.\
 Every test run shows a `TEST` grid row, fractional row percentage (`>= 1%` while running, `< 100%` until done), a metadata box (`‹ about`), standard cell colors (node color = active, green = done, red = failed, faint = absent), and zero effect on proof totals.
 
 - **Conditional marks (`RUN_MARKS` in `docs/dashboard.html`, checked by `analysis/test_dashboard_marks.py`):**
-  - **Node marks & event counts:** only for multi-node/search/check runs (not `--program` or `--watch-unit`); event lists declared in `RUN_ACTIONS` (`analysis/test_dashboard_actions.py`); `steal` only on shared queues; non-zero counts always show.
+  - **Node marks & event counts:** only for multi-node/search/check runs (not `--program`); event lists declared in `RUN_ACTIONS` (`analysis/test_dashboard_actions.py`); `steal` only on shared queues; non-zero counts always show.
   - **Cell progress:** only when measured per cell; whole-folder/shared work declares `shared_cells` in `stages.json` (one task row, never duplicated bars).
   - **Frozen mark (🧊):** only when counts move inside a step (omitted for `program`, `certs`, `recheck`).
   - **Time left:** shown only while credible (hidden once current step exceeds prior average).
@@ -276,10 +258,9 @@ Every kind of run, its `work` value in `run.json`, and its `RUN_MARKS` dashboard
 | Recheck | `recheck` | node, events, survivors |
 | Power-on self-test | none | node, events, frozen, survivors |
 | Program run | `program` | none |
-| Watched program | `foreign` | none |
 
-- **Start commands:** search (`test.sh --t`, `job.py --alone`), checker (`--survivors`), certs (`--certs`), recheck (`--recheck`), POST (node boot `PISOT_POST`), program (`job.py --program --code`), watch (`--watch-unit`).
-- **Frozen mark:** omitted for `certs`, `recheck`, `program`, and `foreign`.
+- **Start commands:** search (`test.sh --t`, `job.py --alone`), checker (`--survivors`), certs (`--certs`), recheck (`--recheck`), POST (node boot `PISOT_POST`), program (`job.py --program --code`).
+- **Frozen mark:** omitted for `certs`, `recheck`, and `program`.
 
 ## What was shown about stops and crashes
 

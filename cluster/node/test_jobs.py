@@ -1586,77 +1586,21 @@ class Nodes(unittest.TestCase):
         self.until_file(os.path.join(self.results('cr3'), 'rows.txt'))
         self.until_uncopied([])
 
-    def test_a_watch_job_ends_with_its_program_and_the_node_stays_up_until_then(self):
-        self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
-        self.write('src/analysis/test_run_report.py', 'print("REPORT OF THE RUN")\n')
-        self.write('units', 'p1kit-runner@7.service loaded active running x\n')
-        self.ok('start', 'wch', '--watch-unit', 'p1kit-runner@*.service', '--node', 'n1',
-                '--set', 'PISOT_TEST_FOREIGN_GAP=1', *self.ABOUT)
-        self.node(PISOT_FOREIGN_TICK='0.1')
-        stages = os.path.join(self.t, 'data', 'n1', 'speculative', 'wch', 'stages.json')
-
-        def result(want):
-            end, got = time.time() + 20, None
-            while time.time() < end:
-                try:
-                    with open(stages) as f:
-                        got = json.load(f)['result']
-                except (OSError, ValueError):
-                    pass
-                if got == want:
-                    return
-                time.sleep(0.05)
-            self.fail(f'the watch says {got}, not {want}')
-        result('running')
-        # Stopped early: the program goes on, so the node must not power off under it.
-        self.assertIn('was not touched', self.ok('stop', 'wch'))
-        result('stopped')
-        time.sleep(1.5)
-        self.assertEqual(self.events(), [])             # no grace period
-        self.assertFalse(self.store.nodes()['n1']['idle_poweroff'])
-        with open(os.path.join(self.t, 'log.n1')) as f:
-            self.assertIn('staying on, because p1kit-runner@7.service is still running', f.read())
-        # Watched again, until it ends: the job is done, and the node idles as usual.
-        self.ok('start', 'wch')
-        result('running')
-        self.write('units', '')
-        self.state('wch', 'done')
-        self.until('n1 idle no job for this node')
-        self.assertTrue(os.path.exists(os.path.join(self.results('wch'), 'report.md')))
-        self.assertNotIn('n1 sudo poweroff', self.events())
-
-    def test_a_node_kept_up_by_a_watched_program_idles_as_usual_once_it_ends(self):
-        self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
-        self.write('units', 'p1kit-runner@7.service loaded active running x\n')
-        self.assertIn('Nothing was added', self.job('start', 'wch', '--watch-unit', 'p1kit-runner@*.service', '--node',
-                                                    'n1', '--wake', '1', *self.ABOUT).stderr)
-        self.ok('start', 'wch', '--watch-unit', 'p1kit-runner@*.service', '--node', 'n1',
-                '--set', 'PISOT_TEST_FOREIGN_GAP=1', *self.ABOUT)
-        self.assertIn('no node was started', self.job('wake', 'wch').stderr)
-        self.ok('stop', 'wch')
-        self.node()
-        time.sleep(1.5)
-        self.assertEqual(self.events(), [])
-        self.write('units', '')
-        self.until('n1 idle no job for this node')
-
-    def test_a_watch_that_ended_as_it_was_stopped_watches_again(self):
-        self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
-        env = J.job_env({}, 'n1', URI, J.check(dict(job('w', watch='x@*.service', nodes=['n1'], shared=False, t_min=None,
-                                                        t_max=None, started_ts=5, about=ABOUT),
-                                                    settings={'PISOT_TEST_FOREIGN_GAP': '1'})))
-        env.update(self.env, PISOT_SRC=os.path.join(self.t, 'src'), PISOT_DATA=os.path.join(self.t, 'data', 'n1'),
-                   PISOT_FOREIGN_TICK='0.1', PISOT_TEST_FOREIGN_WAIT='1')
-
-        def run():
-            return subprocess.run(['bash', os.path.join(HERE, 'run.sh')], env=env, capture_output=True, text=True,
-                                  check=False, timeout=60)
-        self.assertEqual(run().returncode, 0)
-        self.assertIn('already finished', run().stdout)         # the same start: nothing to do
-        env['PISOT_JOB_STARTED'] = '6'                          # a person started it again
-        out = run()
-        self.assertEqual(out.returncode, 0)
-        self.assertNotIn('already finished', out.stdout)
+    def test_watch_is_removed_with_pointer_to_program(self):
+        for raw in (
+            dict(id='w1', watch='x.service', nodes=['n1'], shared=False, t_min=None, t_max=None, about=ABOUT),
+            dict(id='w2', watch_log='/var/log/x.log', nodes=['n1'], shared=False, t_min=None, t_max=None, about=ABOUT),
+        ):
+            with self.subTest(raw=raw), self.assertRaises(J.BadJob) as cm:
+                J.check(raw)
+            self.assertIn('#818', str(cm.exception))
+            self.assertIn('--program', str(cm.exception))
+        for flag in (('--watch-unit', 'p1kit-runner@*.service'), ('--watch-log', '/var/log/x.log')):
+            with self.subTest(flag=flag):
+                out = self.job('start', 'wch', *flag, '--node', 'n1', *self.ABOUT)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn('#818', out.stderr)
+                self.assertIn('--program', out.stderr)
 
     def test_a_stop_during_the_copy_ends_soon_and_the_finished_job_is_done(self):
         self.stub_checkers()
@@ -2074,7 +2018,7 @@ class Rules(unittest.TestCase):
 
 class OneWay(unittest.TestCase):
     """Jobs can do what test.sh can, and nothing more reaches the proof (docs/JOBS.md)."""
-    KINDS = {'certs': '/data/certs', 'recheck': 't14/out/root', 'watch': 'p1kit-runner@*.service'}
+    KINDS = {'certs': '/data/certs', 'recheck': 't14/out/root'}
 
     def one(self, kind, **kw):
         return job(**dict({kind: self.KINDS[kind], 'nodes': ['n1'], 'shared': False, 't_min': None, 't_max': None}, **kw))
@@ -2097,17 +2041,10 @@ class OneWay(unittest.TestCase):
 
     def test_paths_and_patterns_that_are_refused(self):
         for kind, bad in (('certs', ['certs', '/a/../b', '/a b', '/$(id)', '~x/y', 5]),
-                          ('recheck', ['/etc', 'a/../b', '../a', 'a;b', 5]),
-                          ('watch', ['pisot-node.service', '*.service', '?isot-node.service', 'x', 'a b.service', 5])):
+                          ('recheck', ['/etc', 'a/../b', '../a', 'a;b', 5])):
             for v in bad:
                 with self.subTest(kind=kind, v=v), self.assertRaises(J.BadJob):
                     J.check(self.one(kind, **{kind: v}))
-        J.check(self.one('watch', watch_log='/var/log/x.log'))
-        for kw in (dict(watch_log='x.log'), dict(watch_log='/a/../b'), dict(workers=2)):
-            with self.subTest(kw), self.assertRaises(J.BadJob):
-                J.check(self.one('watch', **kw))
-        with self.assertRaises(J.BadJob):
-            J.check(job(watch_log='/var/log/x.log'))
 
     def test_a_proof_job_carries_none_of_it(self):
         for kw in (dict(workers=4), dict(settings={'PISOT_TEST_LEASE_TTL': '60'}), dict(budget_usd=2), dict(copy=True)):
@@ -2360,52 +2297,6 @@ class OneWay(unittest.TestCase):
         x.best()
         self.assertEqual(asked, [{'lease_ttl': 60}] * 2)
 
-    def test_a_watched_program_is_remembered_and_may_pause(self):
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        now, up = [0.0], [['p@1.service']]
-
-        class Down(Rules.Store):
-            def jobs(self):
-                raise J.S3Transient('down')
-
-        def loop(cls):
-            x = job_loop.Loop(cls([self.one('watch')]), 'n1', {}, d, d, clock=lambda: now[0])
-            x.sd.active = lambda pattern: up[0]
-            x.refresh()
-            return x
-        self.assertEqual(loop(Rules.Store).watched_running(), 'p@1.service')
-        x = loop(Down)                              # started again while the list cannot be read
-        self.assertEqual((x.jobs, x.watched_running()), ({}, 'p@1.service'))
-        up[0] = []
-        now[0] += 119
-        self.assertEqual(x.watched_running(), 'p@1.service')        # between two steps
-        now[0] += 2
-        self.assertIsNone(x.watched_running())
-
-    def test_a_watch_the_node_now_refuses_still_keeps_the_node_on(self):
-        """A program that is running keeps its node from powering off. If the job that watches it is
-        then refused (here: it has lost its description), the node still must not stop under it."""
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        refused = [False]
-
-        class Store(Rules.Store):
-            def jobs(self):
-                if refused[0]:
-                    return {}, {'w': 'no plain-English description for the dashboard (missing: what)'}
-                return super().jobs()
-
-        x = job_loop.Loop(Store([job('w', watch='p1kit-runner@*.service', nodes=['n1'], shared=False,
-                                     t_min=None, t_max=None, about=ABOUT)]),
-                          'n1', {}, d, d, clock=lambda: 1000.0)
-        x.sd.active = lambda pattern: ['p@1.service']
-        x.refresh()
-        self.assertEqual(x.watched_running(), 'p@1.service')
-        refused[0] = True
-        x.refresh()
-        self.assertEqual((x.jobs, x.watched_running()), ({}, 'p@1.service'))
-
     def follow(self, j, nodes, looks=3, owner=None, reads=None):
         """What `job.py wait` returns, or 'still waiting' after some looks."""
         class Store:
@@ -2461,12 +2352,12 @@ class OneWay(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         real, cli.collect = cli.collect, lambda store, j: folders
         self.addCleanup(setattr, cli, 'collect', real)
-        for kind in ('certs', 'recheck', 'watch'):
+        for kind in ('certs', 'recheck'):
             j = J.check(self.one(kind, state='done'))
             for folders, stages in (([], None), ([d], None), ([d], '{"result": "stopped"}'), ([d], '{"done": 8, "total": 8}')):
                 with open(os.path.join(d, 'stages.json'), 'w') as f:
                     f.write(stages or '')
-                self.assertEqual(self.follow(j, {}), 0 if kind == 'watch' else 1, (kind, folders, stages))
+                self.assertEqual(self.follow(j, {}), 1, (kind, folders, stages))
             for result, rc in (('passed', 0), ('FAILED', 1)):
                 with open(os.path.join(d, 'stages.json'), 'w') as f:
                     json.dump({'result': result}, f)

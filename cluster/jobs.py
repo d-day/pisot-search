@@ -171,7 +171,7 @@ DEFAULTS = {
     'disk_gb': 0,
     # Run on the node that ran this earlier job, so large local data stays on that machine.
     'same_node_as': '',
-    # Work on one machine's own files or programs (docs/JOBS.md, "Certificates and watches").
+    # Work on one machine's own files (docs/JOBS.md, "Certificates and rechecks").
     'certs': '',        # a folder of certificates for the Rust checker
     'recheck': '',      # a folder under $DATA/recheck_inputs for the exact checker
     'watch': '',        # systemd unit pattern of a program to show, never to touch

@@ -36,7 +36,7 @@ python3 cluster/ops/job.py start bench-1                 # resumes
 - **`--node aws-east1`:** restricts to named node(s); repeatable.
 - **`--searcher`, `--verifier`, `--enum-q`:** code/switch overrides, test jobs only (`docs/TEST_RUNS.md`). Cuts use `docs/EVALUATE.md`.
 - **`--survivors <file>`:** checks known survivors with no search. With `--batch N --code <commit id>`, nodes share `N` survivors per item (`docs/WORK_LIST_JOBS.md`).
-- **`--certs`, `--recheck`, `--watch-unit`:** see "Certificates and watches".
+- **`--certs`, `--recheck`:** see "Certificates and rechecks".
 - **`--budget 2`:** per-node dollar cap (see "Budget of a job").
 - **`--workers 16`:** overrides cores (test jobs only).
 - **`--dry-run`:** checks and prints without writing. With `--wake`, still writes the job and dry-runs only the wake.
@@ -102,19 +102,17 @@ These fields show real start times, blockers, and running commits.
 - **`show`, `status.waiting`:** blockers and higher-priority waiting jobs (guide only).
 - **`list`, nodes:** ends with `code <commit>` (12 chars; old until restart; absent from public feed).
 
-## Certificates and watches
+## Certificates and rechecks
 
-Same work as `test.sh --certs`, `--recheck`, and `--watch-unit`, on job nodes (`docs/TEST_RUNS.md`).
+Same work as `test.sh --certs` and `--recheck`, on job nodes (`docs/TEST_RUNS.md`).
 
 ```
 python3 cluster/ops/job.py start recheck-1 --recheck t14cuts2/out/root --node aws-west2 --budget 2 --what ...
 python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 --node aws-west2 --what ...
-python3 cluster/ops/job.py start watch-1 --watch-unit 'p1kit-runner@*.service' --node oci-big-1 --what ...
 ```
 
-- **Exactly one `--node`** (or `--same-node-as <earlier job>`), because files/units live on that machine. Always a test (no queue/cells/other code).
+- **Exactly one `--node`** (or `--same-node-as <earlier job>`), because files live on that machine. Always a test (no queue/cells/other code).
 - **Update nodes first:** older nodes refuse these and now report unreadable jobs in `list`.
-- **Watch power switch:** node stays on while the watched unit runs (even after `job.py stop`) until exit or budget cap. Watch only finite programs. `--wake` is refused for watches.
 
 ## Test settings
 
@@ -125,8 +123,6 @@ python3 cluster/ops/job.py start watch-1 --watch-unit 'p1kit-runner@*.service' -
 |---|---|---|
 | `PISOT_TEST_CERTCHECK_MODE` | `--certs` | `fast`, `exact`, `both` |
 | `PISOT_TEST_RECHECK_SHA256` | `--recheck` | Required folder hash |
-| `PISOT_TEST_FOREIGN_GAP` | `--watch-unit` | Gap seconds to end |
-| `PISOT_TEST_FOREIGN_WAIT` | `--watch-unit` | Wait seconds to start |
 | `PISOT_TEST_LEASE_TTL` | searches | Lease seconds |
 | `PISOT_TEST_CRASH_AFTER_SEC` | searches | `1`–`3600` s |
 | `PISOT_TEST_FAIL_CELL` | searches | One cell (`B12.1.4`) |
