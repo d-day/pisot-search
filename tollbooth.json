@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T03:44:26Z",
+ "generated_at": "2026-12-30T04:04:55Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,46 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T01:14:09Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52652744839,
-   "jobs": 20,
-   "longest_job": 106.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": null,
-   "slowest_checkout": 5.0,
-   "start_spread": 148.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     95.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     83.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 58.4,
-    "changes": 3.0,
-    "checks": 14.9,
-    "cluster": 31.0,
-    "enum": 1.9,
-    "fleet": 16.2,
-    "gap": 6.0,
-    "rust": 16.6,
-    "turnstile": 4.0,
-    "wait": 5.0
-   },
-   "wall": 157.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/astra-indep-certcheck",
    "conclusion": "success",
@@ -1387,6 +1347,59 @@
     "wait": 6.0
    },
    "wall": 145.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/audit-cell-proof-namespace",
+   "conclusion": "success",
+   "created": "2026-12-30T04:02:22Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52675700347,
+   "jobs": 18,
+   "longest_job": 101.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 808,
+   "slowest_checkout": 6.0,
+   "start_spread": 119.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     92.2,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     84.4,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     81.5,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     70.0,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     65.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 66.8,
+    "changes": 3.0,
+    "checks": 8.6,
+    "cluster": 18.4,
+    "fleet": 15.2,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 7.0
+   },
+   "wall": 131.0,
    "warn_sec": 150.0
   }
  ],
