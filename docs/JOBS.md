@@ -395,5 +395,5 @@ Migration steps (each its own PR/decision).
 
 - **Done (`#818`):** single job type (`search`/`program`), presets over `--program`, active legacy `certs`/`recheck`/`survivors` specs and `PISOT_TEST_PROGRAM_AWS_KEY` removed, cloud `test.sh` forwards to `job.py`.
 1. Put all nodes on `PISOT_JOBS` while stopped; verify S3 (`gcs-cent1` creds).
-2. Move `deploy.sh`, `oci_burst.sh`, `release.sh` off `PISOT_HOLD`.
+2. Move `deploy.sh`, `oci_burst.sh`, and `release.sh` off `PISOT_HOLD` (Step 1 done: new `PISOT_JOBS` nodes default to `PISOT_HOLD=0`; `run.sh` still honors `PISOT_HOLD=1` until existing held nodes are cleared).
 3. Remove `local-pc` `test.env`, `PISOT_MODE`, manual `PISOT_HOLD` (held = no job + `PISOT_POWEROFF_WHEN_IDLE=0`).

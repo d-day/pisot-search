@@ -72,7 +72,7 @@ Oracle provides a free tier with specific limits and reclamation rules.
 `enum_q.c` uses `long double` in Verblunsky bounds (80-bit on x86-64 vs 128-bit software on Arm).
 Until a parity test confirms identical pruning, Arm nodes run **test runs only**.
 
-- **`deploy.sh`:** refuses Arm for proof unless held (`PISOT_HOLD=1`, default) or test (`PISOT_MODE=speculative`).
+- **`deploy.sh`:** refuses Arm for proof unless held (`PISOT_HOLD=1`), using `PISOT_JOBS`, or test (`PISOT_MODE=speculative`).
 - **`run.sh`:** non-x86-64 refuses proof work and skips proof jobs.
 - **After parity test:** `PISOT_ALLOW_ARM_PROOF=1` lifts both (proof-path change; requires Drew's approval).
 - **Planned parity test:** run t=9..11 on A1 and x86 as test runs; compare with `analysis/check_test_run.py`.
@@ -96,7 +96,7 @@ Prices are unverified list prices (E3 and Standard3 least certain).
 - **Order:** `BURST_PREFS` (default E5, E3, Standard3), across ADs up to `BURST_MAX_NODES`. `BURST_ADS="2 3"` restricts ADs.
 - **Plan / Go:** `bash cluster/ops/oci_burst.sh` (dry plan). `oci_burst.sh go` asks you to type `burst`, then runs `deploy.sh`. Skips "out of host capacity"; stops on other errors.
 - **Shrink & stop:** `BURST_SHRINK_STEPS` (default on) retries smaller sizes on `LimitExceeded`. `BURST_FAMILY_STOP=1` (default on) skips remaining nodes in a family after any shrink or failure.
-- **Held & budget:** created held (`PISOT_HOLD=1`, billing from creation); `release.sh <node>` starts work. Each gets its share as `PISOT_BUDGET_USD` and sets `PISOT_COST_LEDGER` to `<status bucket>/cost` ([COST_LEDGER.md](COST_LEDGER.md)).
+- **Held & budget:** `PISOT_JOBS` nodes start ready for jobs (`PISOT_HOLD=0`); non-job nodes are created held (`PISOT_HOLD=1`, billing from creation) and `release.sh <node>` starts work. Each gets its share as `PISOT_BUDGET_USD` and sets `PISOT_COST_LEDGER` to `<status bucket>/cost` ([COST_LEDGER.md](COST_LEDGER.md)).
 - **Status / teardown:** `oci_burst.sh status`, `oci_burst.sh teardown` (archives data first).
 
 ### What the trial account actually allowed
