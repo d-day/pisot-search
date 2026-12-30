@@ -112,6 +112,7 @@ for (const step of steps) {
   if (step.fleet) page.applyConfiguredOracle(step.fleet);
   page.setFableData(step.fable && step.fable.status, step.fable && step.fable.dossiers);   // status_fable*.json, none unless a step brings them
   page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it
+  page.setDdbStatus(step.ddbStatus2, 'pisot-pieces-2');   // status_ddb_pisot-pieces-2.json, likewise
   page.setJobsStatus(step.jobsStatus);   // status_jobs.json (the recent jobs strip), none unless a step brings it
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
@@ -173,6 +174,8 @@ for (const step of steps) {
       hidden: el('recentJobs').classList.contains('hidden') },
     ddbCap: { html: el('ddbCap').innerHTML, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
       title: el('ddbCap').title, role: el('ddbCap').getAttribute('role') },
+    ddbCap2: { html: el('ddbCap2').innerHTML, cls: el('ddbCap2').className, hidden: el('ddbCap2').classList.contains('hidden'),
+      title: el('ddbCap2').title, role: el('ddbCap2').getAttribute('role') },
     local: Object.fromEntries(['pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
     status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent, orb: el('statusOrb').textContent,

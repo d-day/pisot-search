@@ -163,6 +163,52 @@ def test_sums_live_nodes_and_skips_stale():
     print('[ok] ddb pill: sums wanted_s/paced_s across live nodes and ignores stale feeds')
 
 
+def test_second_table_has_its_own_pill():
+    t1 = dict(_feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 14, 'paced_s': 0, 'sdk_retried': 0}), host='gcs-c1')
+    t2a = dict(_feed(ddb={'actual': 300, 'max': 500, 'wanted_s': 90, 'paced_s': 0, 'sdk_retried': 0,
+                          'table': 'pisot-pieces-2'}), host='aws-e1')
+    t2b = dict(_feed(ddb={'actual': 300, 'max': 500, 'wanted_s': 52, 'paced_s': 0, 'sdk_retried': 0,
+                          'table': 'pisot-pieces-2'}), host='aws-e2')
+    pages = tr.render({'now': NOW, 'gcp': t1, 'aws': {'AWS-E1': t2a, 'AWS-E2': t2b}})
+    if pages is None:
+        return
+    one, two = pages[0]['ddbCap'], pages[0]['ddbCap2']
+    assert '1 · 14 of 25' in one['html'] and '1 node' in one['title'] and 'pisot-pieces:' in one['title'], one
+    assert not two['hidden'], two
+    assert '2 · 142 of 300' in two['html'] and 'ddb-mid' in two['cls'], two
+    assert '2 nodes' in two['title'] and 'pisot-pieces-2' in two['title'], two
+    print('[ok] ddb pills: each table sums only the nodes that report it')
+
+
+def test_second_pill_shows_only_when_something_reports_it():
+    pages = tr.render(
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 3})},
+        {'now': NOW, 'gcp': _feed(), 'ddbStatus2': {'actual': 25, 'max': 500, 'reason': 'already_base', 'ts': TS - 30}},
+        {'now': NOW, 'gcp': _feed(), 'ddbStatus2': {'actual': 300, 'max': 500, 'reason': 'active', 'ts': TS - 30}},
+    )
+    if pages is None:
+        return
+    alone, idle_base, idle_hot = (p['ddbCap2'] for p in pages)
+    assert alone['hidden'], alone
+    assert not idle_base['hidden'] and '2 · 0 of 25' in idle_base['html'] and 'already_base' in idle_base['title'], idle_base
+    assert not idle_hot['hidden'] and '2 · 0 of 300' in idle_hot['html'] and 'ddb-mid' in idle_hot['cls'], idle_hot
+    # the first pill never reads the second table's status file
+    assert '0 of 300' not in pages[2]['ddbCap']['html'], pages[2]['ddbCap']
+    print('[ok] ddb pills: the second one shows from its own feed or status file, never the first table\'s')
+
+
+def test_throttled_second_table_steps_up_itself():
+    t2 = dict(_feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 160, 'paced_s': 0, 'sdk_retried': 0,
+                         'table': 'pisot-pieces-2'}), host='aws-e1')
+    pages = tr.render({'now': NOW, 'gcp': _feed(ddb={'actual': 25, 'max': 500, 'wanted_s': 3}), 'aws': {'AWS-E1': t2}})
+    if pages is None:
+        return
+    one, two = pages[0]['ddbCap'], pages[0]['ddbCap2']
+    assert 'throttled' not in one['cls'], one      # the first table is fine; only the second is short
+    assert 'throttled' in two['cls'] and two['role'] == 'button' and '100 → 200' in two['title'], two
+    print('[ok] ddb pills: a short table raises its own alert, not its neighbour\'s')
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_') and callable(fn):
