@@ -37,7 +37,7 @@ class Setting(unittest.TestCase):
     def test_setting_is_known_to_jobs(self):
         sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'cluster'))
         import jobs
-        self.assertEqual(jobs.SETTINGS['PISOT_TEST_PROFILE'], ('[01]', ('survivors', 'program')))
+        self.assertEqual(jobs.SETTINGS['PISOT_TEST_PROFILE'], ('[01]', 'program'))
 
 
 class Stats(unittest.TestCase):

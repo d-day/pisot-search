@@ -6,6 +6,8 @@ When `PISOT_JOBS` is set in `node.env` (off by default), a node pulls the highes
 Whether work counts toward the proof is a property of the job, not the node.
 Without `PISOT_JOBS`, nodes use `PISOT_MODE` and `PISOT_T_MIN`/`PISOT_T_MAX`.
 
+The system has one parameterized job type with two execution shapes: `search` (proof or test) and `program` (all presets and custom scripts).
+
 ## Use it
 
 These commands list, start, stop, and preview jobs.
@@ -122,7 +124,7 @@ These fields show real start times, blockers, and running commits.
 ## Certificates and rechecks
 
 `--certs` and `--recheck` are presets over `--program` (running `certcheck_run.py` and `recheck_run.py` with `copy: true`; `docs/TEST_RUNS.md`).
-Legacy `v: 1` `certs`, `recheck`, and `survivors` fields stay readable for existing queued jobs.
+Active legacy `v: 1` `certs`, `recheck`, and `survivors` specs are refused (`#818`); `stopped` and `done` specs remain readable in S3 history.
 
 ```
 python3 cluster/ops/job.py start recheck-1 --recheck t14cuts2/out/root --node aws-west2 --budget 2 --what ...
@@ -178,7 +180,6 @@ python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 -
 | `PISOT_TEST_SURVIVORS_PART` | `--survivors`/`--program` | Slice (e.g. `1/4`) |
 | `PISOT_TEST_BB` | `--survivors`/`--program` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors`/`--program` | Threads per survivor |
-| `PISOT_TEST_PROGRAM_AWS_KEY` | `--program` | Deprecated (#818); use `--s3-read` |
 | `PISOT_TEST_WALK` | `--survivors`/`--program` | `python` or `fast` |
 | `PISOT_TEST_WALK_TRACE` | `--survivors`/`--program` | `0` or `1` |
 | `PISOT_TEST_FIRST_HIT` | `--survivors`/`--program` | `0` or `1` |
@@ -188,7 +189,7 @@ python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 -
 | `PISOT_TEST_WALK_CAP_A` | `--survivors`/`--program` | Short walk cap A |
 | `PISOT_TEST_WALK_CAP_B` | `--survivors`/`--program` | Short walk cap B |
 
-- **Notes:** `PISOT_TEST_PIECE_QUEUE` details in [PIECE_QUEUE.md](PIECE_QUEUE.md); `TABLE_UNITS` paces to 80% (raise table capacity first); `TABLE_REFRESH_PACED_SEC=0` re-reads every 30 s; `SURVIVORS_TIER` requires `.csv.gz`; `PISOT_TEST_WALK=fast` details in [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md); `--s3-read` (`PISOT_JOB_S3_READ=1`; replaces deprecated `PISOT_TEST_PROGRAM_AWS_KEY=1`) passes only `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION` on Oracle/Google nodes (AWS uses instance role).
+- **Notes:** `PISOT_TEST_PIECE_QUEUE` details in [PIECE_QUEUE.md](PIECE_QUEUE.md); `TABLE_UNITS` paces to 80% (raise table capacity first); `TABLE_REFRESH_PACED_SEC=0` re-reads every 30 s; `SURVIVORS_TIER` requires `.csv.gz`; `PISOT_TEST_WALK=fast` details in [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md); `--s3-read` (`PISOT_JOB_S3_READ=1`) passes only `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION` on Oracle/Google nodes (AWS uses instance role). `PISOT_TEST_PROGRAM_AWS_KEY` was removed in `#818` in favor of `--s3-read`.
 
 ## Budget of a job
 
@@ -261,7 +262,7 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 - **Output:** `{out}` synced every 5 min + end to `<bucket>/queue/test-runs/<id>/out/` with `program.log` and `program.json`. Past 100,000 files, sync stops. Write atomically (temp name + rename). Never deletes from S3.
 - **Stop/resume/crash:** `job.py stop` sends `SIGTERM`, waits 3 min, kills, copies output; `job.py start` resumes with `PISOT_RESUME=1`. After `release`, another node pulls output and resumes. Reclaim gives 30 s (+ remainder of systemd's 75 s). Process group is killed on exit (except `kill -9`).
 - **Exits:** `0` done; `3` (check failed) or `4` (incomplete) upload and set `GIVEN UP` without retry (`start <id> --retry` resumes); other exits retry 3× then `GIVEN UP`. Missing program refused immediately.
-- **Trust:** runs as node's user (AWS role available on AWS; `--s3-read` passes S3 key on Oracle/Google; `--set PISOT_TEST_PROGRAM_AWS_KEY=1` is deprecated). Restricted to repo pushers (bundles widen this). Always a test.
+- **Trust:** runs as node's user (AWS role available on AWS; `--s3-read` passes S3 key on Oracle/Google; `PISOT_TEST_PROGRAM_AWS_KEY` was removed in `#818`). Restricted to repo pushers (bundles widen this). Always a test.
 - **`DashboardFeed` (`cluster/job_helpers.py`):** a Python program writes the cell feed with it, as `analysis/cube-pair/replay_job.py` does. `done` and `failed` never count a step twice, `failed_cells` names the cells drawn red, and a failed cell needs both its `"ok": false` row in `results.jsonl` and its name in `failed_cells`. After a restart finished cells keep their rows, and a cell that starts again gets one new row when it ends. `DashboardFeed(sampled=True)` marks `run.json`, `stages.json` and every row `"sampled": true`, so the page draws dots, never searched coverage (`CELL-VISIBLE-KIND`).
 - **Budget & dashboard:** counts as busy (`test:<id>`). Cap gives up to 5 min to upload. Optional cell feed in run folder above `{out}`: `run.json` (`"work": "program"`, `cells`), `ckpt/split_<case>_<t>_<delta>_<L>.json`, `results.jsonl`, `stages.json` (`result`: `running`, `passed`, `FAILED`, `INCOMPLETE`, `stopped`).
 
@@ -451,6 +452,7 @@ Known gaps in the job system:
 
 Migration steps (each its own PR/decision):
 
+- **Done (`#818`):** Job-type collapse to one parameterized job type (`search` and `program`), presets over `--program`, removal of active legacy `certs`/`recheck`/`survivors` specs and `PISOT_TEST_PROGRAM_AWS_KEY`, and cloud `test.sh` forwarding to `job.py`.
 1. Put every node on `PISOT_JOBS` while stopped and verify S3 access (especially `gcs-cent1`: check credentials on node).
 2. Move `deploy.sh`, `oci_burst.sh`, and `release.sh` off `PISOT_HOLD`.
-3. Remove test settings file (`local-pc` still uses `test.env`), `PISOT_MODE`, and manual `PISOT_HOLD` (held = no job + `PISOT_POWEROFF_WHEN_IDLE=0`). Cloud `test.sh` now forwards to `job.py`.
+3. Remove test settings file (`local-pc` still uses `test.env`), `PISOT_MODE`, and manual `PISOT_HOLD` (held = no job + `PISOT_POWEROFF_WHEN_IDLE=0`).
