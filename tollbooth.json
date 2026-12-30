@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T19:13:57Z",
+ "generated_at": "2026-12-30T19:15:01Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,63 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/shorten-limit-20",
-   "conclusion": "success",
-   "created": "2026-12-30T16:42:22Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52794319095,
-   "jobs": 16,
-   "longest_job": 144.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 852,
-   "slowest_checkout": 6.0,
-   "start_spread": 189.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     133.4,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     95.4,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     89.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     83.3,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     73.4,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     72.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 103.5,
-    "changes": 4.0,
-    "checks": 10.0,
-    "cluster": 58.5,
-    "gap": 13.0,
-    "turnstile": 3.0,
-    "wait": 12.0
-   },
-   "wall": 205.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "failure",
@@ -1727,6 +1670,66 @@
     "wait": 8.0
    },
    "wall": 199.0,
+   "warn_sec": 300.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-30T19:11:00Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52820590002,
+   "jobs": 20,
+   "longest_job": 131.0,
+   "longest_job_name": "cluster (cluster-rest-1, 8)",
+   "pr": 861,
+   "slowest_checkout": 7.0,
+   "start_spread": 209.0,
+   "suites": [
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     105.3,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     104.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     82.7,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.ops.test_job_status -v",
+     64.7,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     64.0,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     62.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 102.2,
+    "changes": 3.0,
+    "checks": 11.2,
+    "cluster": 41.7,
+    "enum": 3.1,
+    "fleet": 12.8,
+    "gap": 12.0,
+    "rust": 23.0,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 218.0,
    "warn_sec": 300.0
   }
  ],
