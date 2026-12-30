@@ -188,9 +188,9 @@ enum Mode {
 }
 fn mode() -> Mode {
     static M: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
-    *M.get_or_init(|| match std::env::var("CERTCHECK_MODE").as_deref() {
-        Ok("exact") => Mode::Exact,
-        Ok("both") => Mode::Both,
+    *M.get_or_init(|| match num::cc_mode() {
+        1 => Mode::Exact,
+        2 => Mode::Both,
         _ => Mode::Fast,
     })
 }
@@ -726,6 +726,8 @@ fn main() {
         std::process::exit(2);
     }
     std::panic::set_hook(Box::new(|_| {}));
+    // refuse an unknown CERTCHECK_MODE before any work, and say which mode runs
+    eprintln!("certcheck-fast: CERTCHECK_MODE={}", num::mode_name(num::cc_mode()));
     if args[0] == "--selftest" {
         let ok = std::panic::catch_unwind(selftest).unwrap_or(false);
         println!("RESULT: {}", if ok { "self-test passed" } else { "SELF-TEST FAILED" });

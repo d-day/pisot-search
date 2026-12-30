@@ -5,13 +5,50 @@ use rug::{Complete, Integer, Rational};
 
 /// CERTCHECK_MODE: 0 fast (default), 1 exact (the original checker only), 2 both (fast and exact on every
 /// record, disagreements counted in FASTBUGS and printed on stderr)
+/// An unset or empty variable means fast; any value other than fast, exact or both is an error (it used to run
+/// fast silently, so a misspelt "Both" gave a fast-only run that looked like a cross-check).
+pub fn parse_mode(v: Option<&str>) -> Result<u8, String> {
+    match v {
+        None | Some("") | Some("fast") => Ok(0),
+        Some("exact") => Ok(1),
+        Some("both") => Ok(2),
+        Some(o) => Err(format!("CERTCHECK_MODE={:?} is not one of fast, exact, both", o)),
+    }
+}
+pub fn mode_name(m: u8) -> &'static str {
+    ["fast", "exact", "both"][m as usize]
+}
 pub fn cc_mode() -> u8 {
     static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *M.get_or_init(|| match std::env::var("CERTCHECK_MODE").as_deref() {
-        Ok("exact") => 1,
-        Ok("both") => 2,
-        _ => 0,
+    *M.get_or_init(|| match parse_mode(std::env::var("CERTCHECK_MODE").ok().as_deref()) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("certcheck-fast: {}", e);
+            std::process::exit(2)
+        }
     })
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+    #[test]
+    fn known_modes_parse_and_unknown_ones_are_errors() {
+        assert_eq!(parse_mode(None), Ok(0));
+        assert_eq!(parse_mode(Some("")), Ok(0));
+        assert_eq!(parse_mode(Some("fast")), Ok(0));
+        assert_eq!(parse_mode(Some("exact")), Ok(1));
+        assert_eq!(parse_mode(Some("both")), Ok(2));
+        for bad in ["Both", "EXACT", "fats", " both", "both ", "1"] {
+            assert!(parse_mode(Some(bad)).is_err(), "{:?} must be refused", bad);
+        }
+    }
+    #[test]
+    fn mode_names_match_the_codes() {
+        assert_eq!(mode_name(0), "fast");
+        assert_eq!(mode_name(1), "exact");
+        assert_eq!(mode_name(2), "both");
+    }
 }
 pub static FASTBUGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
