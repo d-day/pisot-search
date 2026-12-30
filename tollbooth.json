@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T15:06:29Z",
+ "generated_at": "2026-12-30T15:08:57Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,57 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/pr-3-collapse-certs-recheck-survivors",
-   "conclusion": "failure",
-   "created": "2026-12-30T09:50:50Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "cluster (cluster-jobs, 8)",
-    "turnstile"
-   ],
-   "id": 52724898483,
-   "jobs": 18,
-   "longest_job": 139.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 826,
-   "slowest_checkout": 5.0,
-   "start_spread": 159.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     128.0,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     101.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     100.2,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     61.8,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 108.8,
-    "changes": 3.0,
-    "checks": 7.0,
-    "cluster": 22.3,
-    "fleet": 9.8,
-    "gap": 8.0,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 168.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "t3/shorten-self-tune",
    "conclusion": "success",
@@ -1792,6 +1741,49 @@
    },
    "wall": 223.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "docs/make-test-heavy-compute",
+   "conclusion": "success",
+   "created": "2026-12-30T15:05:53Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52776794595,
+   "jobs": 18,
+   "longest_job": 127.0,
+   "longest_job_name": "cluster (cluster-rest-1, 8)",
+   "pr": 836,
+   "slowest_checkout": 5.0,
+   "start_spread": 147.0,
+   "suites": [
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     105.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     96.3,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.ops.test_job_status -v",
+     64.7,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 46.5,
+    "changes": 3.0,
+    "checks": 8.8,
+    "cluster": 68.0,
+    "fleet": 13.7,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 7.0
+   },
+   "wall": 159.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
