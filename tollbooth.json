@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T08:13:12Z",
+ "generated_at": "2026-12-30T08:22:08Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,49 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/pick-only-waits-behind",
-   "conclusion": "success",
-   "created": "2026-12-30T04:50:14Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52681992815,
-   "jobs": 18,
-   "longest_job": 98.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 810,
-   "slowest_checkout": 6.0,
-   "start_spread": 116.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     84.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     75.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     75.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 64.9,
-    "changes": 2.0,
-    "checks": 7.8,
-    "cluster": 16.9,
-    "fleet": 17.4,
-    "gap": 7.0,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 125.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/job-interrupt",
    "conclusion": "success",
@@ -1596,6 +1553,66 @@
     "wait": 7.0
    },
    "wall": 131.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "ci/shard-weights-self-update",
+   "conclusion": "success",
+   "created": "2026-12-30T08:19:01Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52710523110,
+   "jobs": 20,
+   "longest_job": 140.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 822,
+   "slowest_checkout": 5.0,
+   "start_spread": 156.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     129.4,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     92.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     90.7,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.6,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     61.7,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     61.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 101.8,
+    "changes": 2.0,
+    "checks": 7.4,
+    "cluster": 19.9,
+    "enum": 1.8,
+    "fleet": 6.8,
+    "gap": 5.0,
+    "rust": 11.3,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 165.0,
    "warn_sec": 150.0
   }
  ],
