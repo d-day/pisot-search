@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T03:36:32Z",
+ "generated_at": "2026-12-30T03:39:56Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,69 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/astra-indep-certcheck",
-   "conclusion": "success",
-   "created": "2026-12-30T01:04:39Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52651358566,
-   "jobs": 18,
-   "longest_job": 102.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 710,
-   "slowest_checkout": 5.0,
-   "start_spread": 119.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     91.2,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     86.0,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     81.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     77.7,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     71.8,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     70.3,
-     60.0
-    ],
-    [
-     "analysis/test_biased_split.py",
-     62.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 67.1,
-    "changes": 3.0,
-    "checks": 7.8,
-    "cluster": 25.1,
-    "fleet": 11.1,
-    "gap": 5.0,
-    "turnstile": 1.0,
-    "wait": 6.0
-   },
-   "wall": 127.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/cube-pair-cut-a-round3",
    "conclusion": "success",
@@ -1378,6 +1315,63 @@
     "wait": 6.0
    },
    "wall": 62.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "test/fp16-eval-method-differential",
+   "conclusion": "success",
+   "created": "2026-12-30T03:37:08Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52672399751,
+   "jobs": 16,
+   "longest_job": 113.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 796,
+   "slowest_checkout": 5.0,
+   "start_spread": 135.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     95.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     94.6,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     71.5,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     65.8,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     61.7,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     60.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 87.0,
+    "changes": 3.0,
+    "checks": 7.0,
+    "cluster": 30.0,
+    "gap": 8.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 146.0,
    "warn_sec": 150.0
   }
  ],
