@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T01:17:19Z",
+ "generated_at": "2026-12-30T01:27:30Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,35 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/job-pin-launch",
-   "conclusion": "success",
-   "created": "2026-12-29T21:37:16Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52619131670,
-   "jobs": 20,
-   "longest_job": 75.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 785,
-   "slowest_checkout": 6.0,
-   "start_spread": 161.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 56.4,
-    "changes": 3.5,
-    "checks": 20.9,
-    "cluster": 20.0,
-    "enum": 1.5,
-    "fleet": 14.3,
-    "gap": 15.0,
-    "rust": 29.4,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 171.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1315,6 +1286,49 @@
    },
    "wall": 157.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/astra-indep-certcheck",
+   "conclusion": "success",
+   "created": "2026-12-30T01:24:38Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52654258047,
+   "jobs": 18,
+   "longest_job": 106.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 710,
+   "slowest_checkout": 8.0,
+   "start_spread": 139.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     97.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     81.9,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     65.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 75.7,
+    "changes": 7.0,
+    "checks": 11.0,
+    "cluster": 16.7,
+    "fleet": 14.7,
+    "gap": 14.0,
+    "turnstile": 4.0,
+    "wait": 5.0
+   },
+   "wall": 148.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
