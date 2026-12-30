@@ -181,22 +181,21 @@ test-cluster-jobs:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_jobs:$$job_shards
 
 test-cluster-rest:
-	@audit_shards=1; wl_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && { audit_shards=8; wl_shards=3; }; \
-	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards cluster.node.test_work_list_runner:$$wl_shards --stdin
+	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=8; \
+	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
 
 test-cluster-rest-1:
-	@wl_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && wl_shards=3; \
-	printf '%s\n' $(CLUSTER_REST_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_work_list_runner:$$wl_shards --stdin
+	printf '%s\n' $(CLUSTER_REST_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --stdin
 
 test-cluster-rest-2:
 	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=8; \
 	printf '%s\n' $(CLUSTER_REST_2) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
 
 test-cluster:
-	@job_shards=1; audit_shards=1; wl_shards=1; \
-	if [ "$(TEST_JOBS)" -gt 1 ]; then job_shards=8; audit_shards=8; wl_shards=3; fi; \
+	@job_shards=1; audit_shards=1; \
+	if [ "$(TEST_JOBS)" -gt 1 ]; then job_shards=8; audit_shards=8; fi; \
 	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" \
-	  --shard-unittest cluster.node.test_jobs:$$job_shards cluster.test_audit_cell:$$audit_shards cluster.node.test_work_list_runner:$$wl_shards --stdin
+	  --shard-unittest cluster.node.test_jobs:$$job_shards cluster.test_audit_cell:$$audit_shards --stdin
 
 # Pages tier (CI): the tests that read the dashboard page, its script harness and the exclusion library pages,
 # and nothing else. It runs when a pull request changes only those files (checks/classify_paths.py, PAGES_FILES).
