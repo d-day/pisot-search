@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T07:11:32Z",
+ "generated_at": "2026-12-30T07:28:10Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,31 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/pill-one-no-data",
-   "conclusion": "success",
-   "created": "2026-12-30T03:34:57Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52672104135,
-   "jobs": 9,
-   "longest_job": 23.0,
-   "longest_job_name": "pages",
-   "pr": 807,
-   "slowest_checkout": 4.0,
-   "start_spread": 51.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.0,
-    "checks": 8.5,
-    "gap": 17.0,
-    "pages": 22.5,
-    "turnstile": 5.0,
-    "wait": 6.0
-   },
-   "wall": 62.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "test/fp16-eval-method-differential",
    "conclusion": "success",
@@ -1574,6 +1549,66 @@
     "wait": 6.0
    },
    "wall": 163.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/docs-second-pass",
+   "conclusion": "success",
+   "created": "2026-12-30T07:25:32Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52702835537,
+   "jobs": 20,
+   "longest_job": 103.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 816,
+   "slowest_checkout": 5.0,
+   "start_spread": 122.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     92.9,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     92.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     87.3,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     86.0,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     66.9,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     61.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 63.3,
+    "changes": 3.0,
+    "checks": 7.0,
+    "cluster": 21.9,
+    "enum": 1.9,
+    "fleet": 7.6,
+    "gap": 6.0,
+    "rust": 11.3,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 132.0,
    "warn_sec": 150.0
   }
  ],
