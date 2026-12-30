@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T16:29:39Z",
+ "generated_at": "2026-12-30T16:33:45Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,86 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T14:59:53Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52775665462,
-   "jobs": 20,
-   "longest_job": 136.0,
-   "longest_job_name": "cluster (cluster-rest-1, 8)",
-   "pr": 815,
-   "slowest_checkout": 5.0,
-   "start_spread": 232.0,
-   "suites": [
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     108.7,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     105.9,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     101.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     82.6,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     70.2,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     68.6,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.ops.test_job_status -v",
-     67.6,
-     60.0
-    ],
-    [
-     "bash cluster/ops/test_ops.sh",
-     63.3,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     62.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     62.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 117.1,
-    "changes": 3.0,
-    "checks": 19.3,
-    "cluster": 43.8,
-    "enum": 2.4,
-    "fleet": 13.6,
-    "gap": 7.0,
-    "rust": 25.9,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 240.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1737,6 +1657,63 @@
    },
    "wall": 195.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/pin-by-default",
+   "conclusion": "failure",
+   "created": "2026-12-30T16:30:27Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-1, 8)",
+    "cluster (cluster-jobs, 8)",
+    "turnstile"
+   ],
+   "id": 52792176635,
+   "jobs": 18,
+   "longest_job": 140.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 848,
+   "slowest_checkout": 6.0,
+   "start_spread": 161.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     132.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     88.3,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     85.2,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     68.9,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     62.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 78.5,
+    "changes": 3.0,
+    "checks": 8.8,
+    "cluster": 48.0,
+    "fleet": 14.7,
+    "gap": 8.0,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 170.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
