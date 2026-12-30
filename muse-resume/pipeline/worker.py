@@ -1080,6 +1080,8 @@ def main():
     # B0 twins claimed together with their A1.
     preclaimed = set()
     claim_kinds = {}  # key -> 'claim'|'steal' from the atomic queue write
+    claim_leases = {}  # key -> what a steal found of the old lease, for task_claim
+    held_seen = {}     # key -> host last reported holding it (task_held is written once per holder)
     waiting_reported = set()  # B0 keys already emitted as task_waiting
     rr_idx = 0
     _spec_key_cache = {}
@@ -1465,12 +1467,22 @@ def main():
                 return True
             return False
         info = s3q.try_claim_info(label(key))
+        lease = {f'prev_{k[len("previous_"):]}' if k.startswith('previous_') else k: info[k]
+                 for k in ('previous_host', 'previous_age_sec', 'previous_released', 'previous_same_session',
+                           'lease_ttl') if k in info}
         if info.get('claimed'):
             claimed.add(key)
             claim_kinds[key] = info.get('kind') or 'claim'
+            if info.get('kind') == 'steal' and 'lease_ttl' in info:
+                claim_leases[key] = lease
+            held_seen.pop(key, None)
             return True
         if info.get('reason') == 'done':
             done.add(key)
+        elif 'lease_ttl' in info and held_seen.get(key) != info.get('previous_host'):
+            # Diagnostics for the lease wait: who held the cell and how old its lease was, once per holder.
+            held_seen[key] = info.get('previous_host')
+            shadow.emit('task_held', **_task_fields(key), **lease)
         return False
 
     def _report_waiting():
@@ -1544,6 +1556,7 @@ def main():
                 continue
             shadow.emit('task_claim', **_task_fields(nxt),
                         claim_kind=claim_kinds.pop(nxt, 'claim'),
+                        **claim_leases.pop(nxt, {}),
                         resumed=bool(st.get('subtasks_done') or st.get('nodes_total')),
                         subtasks_done=st.get('subtasks_done', 0),
                         nodes_total=st.get('nodes_total', 0),

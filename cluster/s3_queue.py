@@ -595,7 +595,13 @@ class S3WorkQueue:
         takeover of an expired lease (or of this session's own claim); a fresh
         conditional create is a claim. The queue reports it at the atomic write
         so the dashboard need not guess from snapshots. A timed-out S3 call
-        means "not claimed this time", never a crash."""
+        means "not claimed this time", never a crash.
+
+        When a claim object was there (a steal, or a cell still held), the
+        answer also says what it found (lease_facts): how old its last renewal
+        was, whether it was released or was this session's own, and the lease
+        length, so the run's ledger shows that a lost node's cell was taken
+        only after its lease ran out (docs/JOBS.md, "Interrupting a machine")."""
         no = {'claimed': False, 'kind': None, 'previous_host': None}
         try:
             if self._head(self._k('done', task_key)) is not None:
@@ -608,16 +614,32 @@ class S3WorkQueue:
             # so two stealers racing the same stale lease cannot both win. Our
             # own session's claim (a renewal we stopped trusting) is taken back.
             existing, etag = self._get_json_with_etag(claim_key)
+            facts = self.lease_facts(existing)
             if existing and etag and (
                     existing.get('session') == self._session or
                     (time.time() - float(existing.get('ts', 0) or 0)) > self.lease_ttl):
                 if self._put(claim_key, self._payload(task_key), if_match=etag):
                     self._own(task_key, claim_key)
                     return {'claimed': True, 'kind': 'steal',
-                            'previous_host': existing.get('host')}
-            return dict(no, previous_host=existing.get('host') if existing else None)
+                            'previous_host': existing.get('host'), **facts}
+            return dict(no, previous_host=existing.get('host') if existing else None, **facts)
         except Exception:
             return no
+
+    def lease_facts(self, existing):
+        """What a claim object found in the queue says about its lease: {} when there was none. previous_age_sec is
+        None for a released claim (its renewal time is cleared), which any node may take at once."""
+        if not isinstance(existing, dict):
+            return {}
+        try:
+            ts = float(existing.get('ts', 0) or 0)
+        except (TypeError, ValueError):
+            ts = 0.0
+        released = ts <= 0 or existing.get('session') is None
+        return {'previous_age_sec': None if released else round(time.time() - ts, 1),
+                'previous_released': released,
+                'previous_same_session': existing.get('session') == self._session,
+                'lease_ttl': self.lease_ttl}
 
     def try_claim(self, task_key):
         """Atomically claim `task_key`. Returns True iff this worker now owns

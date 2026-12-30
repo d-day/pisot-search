@@ -284,6 +284,8 @@ SHADOW_EVENTS = {
     'check_chunks_queued': ((), 'measurement: candidate lines queued for parallel survivor checks'),
     'check_chunk_done': ((), 'measurement: one parallel survivor-check chunk finished'),
     'checkpoint_archived': ((), 'housekeeping after done/capped/mismatch'),
+    'task_held': ((), 'diagnostics: a claim found the cell leased by another node, with '
+                      'the age of that lease (once per holder); the wait shows as held'),
     'held_elsewhere_wait': ((), 'node-level idle: every remaining cell is leased '
                                    'elsewhere; no single cell to mark (not '
                                    '"waiting on twin"), the empty active list shows it'),

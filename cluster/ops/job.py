@@ -1072,8 +1072,16 @@ def interrupt_check(store, job, how, baseline=None):
         print('NOT CHECKED: no cell was compared with the ledger, so the answers are not confirmed. '
               'Use cells that the ledger has rows for.')
     if how == INT.ABRUPT:
-        print('NOT CHECKED: that a cell was taken back only after its old lease ran out. '
-              'It is not in the copied files; look for it in worker.log on the node.')
+        rows, why = [], None
+        for d in folders:
+            found, why_here = INT.lease_check(d, cut)
+            rows += found
+            why = why or why_here
+        for name, good, detail in rows:
+            ok = ok and good
+            print(f'{"PASS" if good else "FAIL"}  {name}' + (f': {detail}' if detail else ''))
+        if not rows:
+            print(f'NOT CHECKED: that a cell was taken back only after its old lease ran out: {why or "no folder from the interrupted node"}.')
     print(f'{job["id"]}: ' + ('every check here passed' if ok else 'a check FAILED or could not be made'))
     return 0 if ok else 1
 
