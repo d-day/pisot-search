@@ -484,7 +484,8 @@ static inline void cpp_carry(int n){
 // mass and the 16 padded constants by an independent route (no trig, long double, exact integers)
 // and compares; any difference beyond CPC_CERT_TOL_W / CPC_CERT_TOL_C, a floating-point
 // environment other than the one above (cpc_fpenv_ok) or an offset that is not exact switches the
-// cut off for the slice (cpc_cert_fail). The constants and offsets repeat the production formula, so
+// cut off for the slice (cpc_cert_fail). Where the build itself is the reason (CPC_FP_OK is 0) the
+// slice also counts in cpc_fp_unsupported. The constants and offsets repeat the production formula, so
 // that part catches slips, not formula errors (analysis/test_cube_pair_consts_a.py checks the formula).
 // On a slice where the cut was switched on, vb_prepare runs its integer moment arithmetic
 // overflow-checked (vb_prepare_checked, vb_chk) for the rest of the slice; any overflow switches the
@@ -501,8 +502,10 @@ static inline void cpp_carry(int n){
 // which is also the nodes skipped at the prefix's own depth), cpc_cert_fail (slices where the
 // certification failed, so the cut stayed off), cpc_ovf (slices where vb_prepare_checked found an
 // overflow and switched the cut off), cpc_ovf_nodes (nodes where it found one, also after the cut
-// was off), each per attempt, and cpc_cuts_<n> (by depth, nonzero
-// only). A cut run cannot count the nodes below a pruned prefix; a run with only the probe on
+// was off), cpc_fp_unsupported (the cpc_cert_fail slices where CPC_FP_OK is 0: this build's
+// floating-point setup is not the assumed one), each per attempt, and cpc_cuts_<n> (by depth, nonzero
+// only). The first cpc_fp_unsupported slice of a process also prints one CPC_FP_UNSUPPORTED line
+// (cpc_fp_note) naming the compiler and formats. A cut run cannot count the nodes below a pruned prefix; a run with only the probe on
 // counts them (cpa_shadow). Test builds only (each also needs -DENUM_Q_TEST_BUILD):
 // -DCPC_TEST_ALLOW_T=t -DCPC_TEST_ALLOW_LMIN=a -DCPC_TEST_ALLOW_LMAX=b add one (t, L) entry to
 // cpc_allow; -DCPC_TEST_HOOKS=1 reads CPC_TEST_BUMP (w, w_small, k0, c, o, f: perturb a weight,
@@ -528,7 +531,7 @@ static double cpa_acc[64][CPA_NB][CPA_NP], cpa_off[CPA_NB][CPA_NP][64];
 static FILE *cpa_trace_f;
 static int cpa_count;                              // the probe applies here: count cpa_*, write the trace
 static int cpc_on, cpc_used;                       // the real cut applies here / the gate held somewhere
-static long long cpc_cuts[64], cpc_cert_fail, cpc_ovf, cpc_ovf_nodes;
+static long long cpc_cuts[64], cpc_cert_fail, cpc_ovf, cpc_ovf_nodes, cpc_fp_unsupported;
 static int vb_chk;                                 // vb_prepare runs checked for this slice (the cut was on)
 static double cpa_w[64];                           // w_k = -kappa_k of bank member 0, as the test reads them
 // Where the real cut may act: {t, L_min, L_max}. One line per entry; add one only after review.
@@ -698,6 +701,43 @@ static int cpc_cert(double F){
   return 1;
 }
 
+// Once per process, at the first slice the cut skips because CPC_FP_OK is 0: every value that
+// predicate reads, on one line. The names are upper case so that no counter parser takes them.
+static void __attribute__((noinline,cold)) cpc_fp_note(void){
+  static int done;
+  if(done) return;
+  done=1;
+#ifdef __x86_64__
+  const int x86_64=1;
+#else
+  const int x86_64=0;
+#endif
+#ifdef __clang__
+  const int is_clang=1;
+#else
+  const int is_clang=0;
+#endif
+#ifdef __GNUC__
+  const int gnuc=__GNUC__;
+#else
+  const int gnuc=0;
+#endif
+#ifdef __FLT_EVAL_METHOD__
+  const int eval_method=__FLT_EVAL_METHOD__;
+#else
+  const int eval_method=-1;                          // not defined by this compiler (C's "indeterminable")
+#endif
+#ifdef __VERSION__
+  const char *version=__VERSION__;
+#else
+  const char *version="unknown";
+#endif
+  fprintf(stderr,"CPC_FP_UNSUPPORTED A1B0 cube-pair cut off, this build's floating-point setup is not supported:"
+          " FLT_EVAL_METHOD=%d FLT_RADIX=%d DBL_MANT_DIG=%d DBL_MAX_EXP=%d LDBL_MANT_DIG=%d"
+          " X86_64=%d GNUC=%d CLANG=%d VERSION=\"%s\"\n",
+          eval_method,FLT_RADIX,DBL_MANT_DIG,DBL_MAX_EXP,LDBL_MANT_DIG,x86_64,gnuc,is_clang,version);
+}
+
 // Per E_1 slice, after the level-1 prune (W = F = cur_F0). The caller keeps S-mode out.
 static void cpa_prepare(double F){
   static int env=-1, cenv=-1;
@@ -755,6 +795,7 @@ static void cpa_prepare(double F){
 #endif
   if(probe){ cpa_count=1; cpa_used=1; }
   if(cut){ cpc_used=1; if(cpc_cert(F)) cpc_on=1; else cpc_cert_fail++; }
+  if(cut && !CPC_FP_OK){ cpc_fp_unsupported++; cpc_fp_note(); }   // counted in cpc_cert_fail too
   vb_chk = cpc_on;          // stays set for the whole slice, even after an overflow clears cpc_on
   cpa_on = cpa_count || cpc_on;
 }
@@ -3854,8 +3895,8 @@ int main(int argc,char**argv){
   }
   if(cpc_used){
     long long ct=0; for(int n=1;n<t;n++) ct+=cpc_cuts[n];
-    fprintf(stderr," cpc_mode=1 cpc_cuts=%lld cpc_cert_fail=%lld cpc_ovf=%lld cpc_ovf_nodes=%lld",
-            ct,cpc_cert_fail,cpc_ovf,cpc_ovf_nodes);
+    fprintf(stderr," cpc_mode=1 cpc_cuts=%lld cpc_cert_fail=%lld cpc_ovf=%lld cpc_ovf_nodes=%lld cpc_fp_unsupported=%lld",
+            ct,cpc_cert_fail,cpc_ovf,cpc_ovf_nodes,cpc_fp_unsupported);
     for(int n=1;n<t;n++) if(cpc_cuts[n]) fprintf(stderr," cpc_cuts_%d=%lld",n,cpc_cuts[n]);
   }
   if(a1b0_alive_on) fprintf(stderr," a1b0_alive_mode=1 a1b0_drop_a1=%lld a1b0_drop_b0=%lld a1b0_nodes_both=%lld a1b0_nodes_a1=%lld a1b0_nodes_b0=%lld a1b0_par_b0_cuts=%lld",a1b0_drop_a1,a1b0_drop_b0,a1b0_nodes_both,a1b0_nodes_a1,a1b0_nodes_b0,a1b0_par_b0_cuts);

@@ -13,7 +13,8 @@ Matching answers on finished cells shows that the cut lost nothing known. It doe
 is sound: that stays with a mathematical review (docs/FABLE_REVIEW.md).
 Exit status of `report` (and `wait`), the first that applies:
   1  an answer differs from the ledger
-  3  a cube-pair cut fault (cpc_cert_fail, cpc_ovf or cpc_ovf_nodes above zero): not a clean run
+  3  a cube-pair cut fault (cpc_cert_fail, cpc_ovf, cpc_ovf_nodes or cpc_fp_unsupported above zero):
+     not a clean run
   2  cells unfinished
   4  every cell finished, but some had no ledger row: their answers were not compared
   0  every cell finished, was compared with a ledger row and has the same answers, and no fault

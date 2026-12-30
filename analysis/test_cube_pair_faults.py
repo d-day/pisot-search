@@ -3,8 +3,8 @@
   python3 -m unittest analysis.test_cube_pair_faults -v
 
 Since ENUM_Q_VERSION = 5 the cut is on by default, so no research switch is active in proof work,
-and research_counter_fields used to drop every counter there. A fault (cpc_cert_fail, cpc_ovf or
-cpc_ovf_nodes above zero) means the cut switched itself off in some slice: the answers are correct and are kept,
+and research_counter_fields used to drop every counter there. A fault (cpc_cert_fail, cpc_ovf,
+cpc_ovf_nodes or cpc_fp_unsupported above zero) means the cut switched itself off in some slice: the answers are correct and are kept,
 but the run is not a clean comparison. These tests feed enum_q stderr with faults through both
 worker paths, fresh and cached (a piece stopped during its survivor check reuses its saved search),
 done and resumed, with the switch unset, empty and "1":
@@ -46,6 +46,10 @@ FAULTY = ('nodes=12 Q=0 cpc_mode=1 cpc_cuts=5 cpc_cert_fail=2 cpc_ovf=1 cpc_ovf_
           'cpc_cuts_3=5 a1b0_alive_mode=1')
 CLEAN = 'nodes=12 Q=0 cpc_mode=1 cpc_cuts=5 cpc_cert_fail=0 cpc_ovf=0 cpc_ovf_nodes=0 cpc_cuts_3=5'
 WANT = {'cpc_cert_fail': 2, 'cpc_ovf': 1, 'cpc_ovf_nodes': 7}
+NOTE = 'CPC_FP_UNSUPPORTED A1B0 cube-pair cut off, test: FLT_EVAL_METHOD=16 VERSION="13.3.0"'
+UNSUPPORTED = NOTE + '\n' + ('nodes=12 Q=0 cpc_mode=1 cpc_cuts=0 cpc_cert_fail=3 cpc_ovf=0 cpc_ovf_nodes=0 '
+                             'cpc_fp_unsupported=3')
+WANT_UNSUPPORTED = {'cpc_cert_fail': 3, 'cpc_fp_unsupported': 3}
 DEFAULT_ENVS = ({}, {CUT: ''}, {CUT: '1'})
 
 
@@ -81,6 +85,58 @@ class Fields(unittest.TestCase):
         self.assertIn('CUT FAULT', check_test_run.fault_problem(row))
         self.assertIsNone(check_test_run.fault_problem({'research_counters': {'cpc_ovf_nodes': 0}}))
         self.assertEqual(q_search.cube_pair_fault_text(None), '')
+
+
+class FpUnsupported(unittest.TestCase):
+    """cpc_fp_unsupported (the build's floating-point setup was refused) travels like the others."""
+
+    def test_kept_and_logged_in_default_config(self):
+        for env in DEFAULT_ENVS:
+            with self.subTest(env=env):
+                got, log = quiet(q_search.research_counter_fields, UNSUPPORTED, env)
+                self.assertEqual(got.get('research_counters'), WANT_UNSUPPORTED)
+                self.assertIn('CUBE_PAIR_FAULT cpc_cert_fail=3 cpc_fp_unsupported=3', log)
+                self.assertEqual(log.splitlines().count(NOTE), 1)      # enum_q's line reaches the log
+        # the diagnostic line itself adds no counter
+        self.assertEqual(q_search.parse_research_counters(NOTE), {})
+        # a certification failure for another reason has no such line and no such counter
+        got, log = quiet(q_search.research_counter_fields, FAULTY, {})
+        self.assertNotIn('cpc_fp_unsupported', got['research_counters'])
+        self.assertNotIn('CPC_FP_UNSUPPORTED', log)
+
+    def test_names(self):
+        self.assertEqual(q_search.parse_research_counters(
+            'cpc_fp_unsupported=4 xcpc_fp_unsupported=1 cpc_fp_unsupported_2=1 cpc_fp_unsupported=x'),
+            {'cpc_fp_unsupported': 4})
+        self.assertTrue(piece_store._COUNTER_NAME.fullmatch('cpc_fp_unsupported'))
+        self.assertEqual(piece_store.sum_counters([WANT_UNSUPPORTED] * 2),
+                         {'cpc_cert_fail': 6, 'cpc_fp_unsupported': 6})
+
+    def test_row_with_the_counter_alone_is_faulty(self):
+        row = {'survivors': [], 'research_counters': {'cpc_fp_unsupported': 3}}
+        self.assertIn('cpc_fp_unsupported=3', check_test_run.fault_problem(row))
+        self.assertEqual(q_search.cube_pair_fault_text(row['research_counters']), ' cpc_fp_unsupported=3')
+        v = evaluate.judge({KEY: dict(result_row(False), research_counters={'cpc_fp_unsupported': 3})}, {})
+        self.assertEqual(len(v['faults']), 1)
+        self.assertIn('cpc_fp_unsupported=3', v['faults'][0])
+
+    def test_old_output_and_rows_without_the_field(self):
+        self.assertNotIn('cpc_fp_unsupported', CLEAN)
+        self.assertEqual(quiet(q_search.research_counter_fields, CLEAN, {}), ({}, ''))
+        self.assertIsNone(check_test_run.fault_problem({'research_counters': {'cpc_cert_fail': 0}}))
+        self.assertIsNone(check_test_run.fault_problem({'survivors': []}))
+        self.assertEqual(check_test_run.cube_pair_cut_faults({'research_counters': WANT}), WANT)
+
+    def test_merge(self):
+        state = {'nodes_total': 5}
+        for counters in ({'cpc_cert_fail': 2}, WANT_UNSUPPORTED, None, WANT_UNSUPPORTED):
+            # an old attempt, a refused one, a clean one after counting has begun, a refused one
+            q_search.merge_research_counters(state, counters, {})
+        self.assertEqual(state['research_counters'], {'cpc_cert_fail': 8, 'cpc_fp_unsupported': 6})
+        self.assertEqual((state['research_pieces_searched'], state['research_pieces_counted']), (4, 3))
+        row = q_search.research_row_fields(state)
+        self.assertIn('cpc_cert_fail=8 cpc_fp_unsupported=6', check_test_run.fault_problem(row))
+        self.assertEqual(row['research_uncounted_nodes'], 5)
 
 
 class WorkerPaths(unittest.TestCase):
