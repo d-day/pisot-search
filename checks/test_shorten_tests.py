@@ -356,6 +356,54 @@ class Profile(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+class HiddenText(unittest.TestCase):
+    DUP = """import unittest
+class A(unittest.TestCase):
+    def test_slow(self):
+        x = 1
+        self.assertEqual(x, 1)
+
+    def test_fast(self):
+        x = 1
+        self.assertEqual(x, 1)
+"""
+    KEEP = {('A', 'test_slow')}
+
+    def test_text_repeated_only_inside_a_stubbed_test_still_matches_once(self):
+        # The model saw test_slow only; "x = 1" also sits inside the stubbed test_fast.
+        hidden = S.hidden_spans(self.DUP, self.KEEP)
+        new, problems = S.apply_edits(self.DUP, [('        x = 1\n', '        x = 2\n')], hidden)
+        self.assertEqual(problems, [])
+        self.assertEqual(new.count('x = 2'), 1)
+        self.assertLess(new.index('x = 2'), new.index('def test_fast'))
+        # Without the hidden ranges the same edit is ambiguous, as before.
+        self.assertIsNone(S.apply_edits(self.DUP, [('        x = 1\n', '        x = 2\n')])[0])
+
+    def test_text_repeated_in_the_shown_part_is_still_rejected(self):
+        both = self.DUP.replace('        self.assertEqual(x, 1)\n\n    def test_fast', '        x = 1\n        self.assertEqual(x, 1)\n\n    def test_fast', 1)
+        new, problems = S.apply_edits(both, [('        x = 1\n', '        x = 2\n')], S.hidden_spans(both, self.KEEP))
+        self.assertIsNone(new)
+        self.assertIn('2 times in the text shown', problems[0])
+
+    def test_hidden_ranges_move_with_earlier_edits(self):
+        hidden = S.hidden_spans(self.DUP, self.KEEP)
+        edits = [('import unittest\n', 'import unittest\nimport os  # a longer first line\n'),
+                 ('        x = 1\n', '        x = 2\n')]
+        new, problems = S.apply_edits(self.DUP, edits, hidden)
+        self.assertEqual(problems, [])
+        self.assertLess(new.index('x = 2'), new.index('def test_fast'))
+
+    def test_an_answer_whose_edits_do_not_apply_is_a_retry_and_never_halts(self):
+        led = S.load_ledger(os.path.join(tempfile.mkdtemp(), 'none.json'))
+        meta = {'file': 'a.py', 'tokens_in': 9, 'tokens_out': 99, 'usd': 0.4, 'parsed': False, 'stop_reason': 'end_turn',
+                'problems': ['edit 4: <old> occurs 2 times in the text shown, not once']}
+        S.record({}, {'a.py': meta}, ledger=led, today='2026-12-30')
+        self.assertEqual((led['entries'], len(led['void_calls']), led['halted']), ({}, 1, ''))
+        S.record({}, {'a.py': meta}, ledger=led, today='2026-12-30')
+        self.assertEqual((led['entries']['a.py']['status'], led['halted']), ('rejected', ''))
+        self.assertAlmostEqual(S.total_spend(led), 0.8)
+
+
 class Batches(unittest.TestCase):
     ENV = {'ANTHROPIC_ACCESS_TOKEN': 'tok-for-test'}
 

@@ -523,6 +523,31 @@ def profile(selection, out_dir, repo=REPO, ledger=None, run=run_profile, say=pri
     return res
 
 
+def keep_set(prof):
+    """(class, method) pairs of the slow tests in a pre-check note, or None when there is no note."""
+    if not prof or not prof.get('slow'):
+        return None
+    return set(tuple(t.split('.')[-2:]) for t, _ in prof['slow'])
+
+
+def hidden_spans(src, keep):
+    """Character ranges [start, end) of `src` that excerpt() replaces with stubs, so the model never saw them."""
+    if keep is None:
+        return []
+    starts = [0]
+    for line in src.split('\n'):
+        starts.append(starts[-1] + len(line) + 1)
+    spans = []
+    for cls in ast.parse(src).body:
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        for fn in cls.body:
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith('test') \
+                    and (cls.name, fn.name) not in keep and fn.body:
+                spans.append((starts[fn.body[0].lineno - 1], starts[fn.end_lineno]))
+    return sorted(spans)
+
+
 def excerpt(src, keep):
     """The file with every test method not in `keep` (a set of (class, method)) cut to its `def` line and a stub.
     Returns (text, number of tests cut).  Edits copied from the text still match the real file."""
@@ -684,7 +709,7 @@ def build_prompt(path, test_src, seconds, modules, prof=None):
     """`prof` is the pre-check's note for this file ({'why', 'slow'}); with it only the slow tests are shown in full."""
     shown, note = test_src, ''
     if prof and prof.get('slow'):
-        keep = set(tuple(t.split('.')[-2:]) for t, _ in prof['slow'])
+        keep = keep_set(prof)
         shown, cut = excerpt(test_src, keep)
         note = '\nMeasured in CI: %s\nSlowest tests (wall s, of which sleeping, computing):\n%s\n%d faster tests are stubbed.\n' % (
             prof.get('why', ''), '\n'.join('- %s: %.1f s (%.1f sleep, %.1f cpu)' % (t, r['wall'], r['sleep'], r['cpu'])
@@ -723,20 +748,32 @@ def parse_edits(text):
     return edits, (j.group(1) if j else '')
 
 
-def apply_edits(src, edits):
-    """(new source, problems).  Any problem rejects the answer: an edit must name text that occurs exactly once."""
+def apply_edits(src, edits, hidden=()):
+    """(new source, problems).  Any problem rejects the answer: an edit must name text that occurs exactly once
+    in the part of the file the model was shown.  `hidden` are [start, end) ranges stubbed out of the prompt
+    (hidden_spans); an occurrence that touches one cannot be what the model meant, so it is not counted."""
     problems = []
     if not edits:
         return None, ['no <edit> blocks in the answer']
+    spans = [list(h) for h in hidden]
     for i, (old, new) in enumerate(edits, 1):
         if old is None or new is None:
             problems.append('edit %d lacks <old> or <new>' % i)
             continue
-        n = src.count(old)
-        if n != 1:
-            problems.append('edit %d: <old> occurs %d times, not once' % (i, n))
+        hits, at = [], src.find(old) if old else -1
+        while at >= 0:
+            if not any(at < e and at + len(old) > b for b, e in spans):
+                hits.append(at)
+            at = src.find(old, at + 1)
+        if len(hits) != 1:
+            problems.append('edit %d: <old> occurs %d times in the text shown, not once' % (i, len(hits)))
             continue
-        src = src.replace(old, new, 1)
+        at, delta = hits[0], len(new) - len(old)
+        src = src[:at] + new + src[at + len(old):]
+        for sp in spans:                       # later hidden ranges move with the text
+            if sp[0] >= at + len(old):
+                sp[0] += delta
+                sp[1] += delta
     return (None, problems) if problems else (src, [])
 
 
@@ -963,10 +1000,12 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
         if resp.get('stop_reason') == 'end_turn':
             edits, just = parse_edits(text)
             n_edits = len(edits)
-            new_src, problems = apply_edits(src, edits)
+            new_src, problems = apply_edits(src, edits, hidden_spans(src, keep_set((profiles or {}).get(path))))
         else:
             problems = ['answer stopped at %s' % resp.get('stop_reason')]
         slug = path.replace('/', '__')
+        with open(os.path.join(out_dir, slug + '.answer.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)                      # the raw answer, so a rejected one can be checked later
         meta = {'file': path, 'tokens_in': t_in, 'tokens_out': t_out, 'usd': usd, 'model': model, 'effort': effort,
                 'batched': batch,
                 'stop_reason': resp.get('stop_reason'), 'justifications': just, 'parsed': new_src is not None,
@@ -1154,20 +1193,25 @@ def record(results, proposals, ledger=None, today=None, batch_max_saving=None, s
         res = results.get(path)
         e = {'date': today, 'tokens_in': meta['tokens_in'], 'tokens_out': meta['tokens_out'], 'usd': meta['usd']}
         earlier = sum(1 for v in ledger['void_calls'] if v.get('file') == path)
-        if res is None and meta.get('stop_reason') == 'max_tokens' and earlier + 1 < MAX_VOID_CALLS:
-            # Cut off by our output budget, not judged on its merits: the spend counts, the file stays eligible.
+        unusable = meta.get('stop_reason') == 'max_tokens' or (
+            meta.get('stop_reason') == 'end_turn' and not meta.get('parsed') and meta.get('problems'))
+        if res is None and unusable and earlier + 1 < MAX_VOID_CALLS:
+            # Cut off, or edits that did not apply: never judged on its merits.  The spend counts, the file stays eligible.
+            why = 'answer cut off at max_tokens' if meta.get('stop_reason') == 'max_tokens' else \
+                'edits did not apply: ' + '; '.join(meta['problems'])
             ledger['void_calls'].append(dict(e, file=path, status='void',
-                                             reason='answer cut off at max_tokens (try %d of %d)' % (earlier + 1, MAX_VOID_CALLS)))
+                                             reason=('%s (try %d of %d)' % (why, earlier + 1, MAX_VOID_CALLS))[:400]))
             continue
         if res is None:
+            # Never timed, so it says nothing about whether the seconds are inherent: it does not count toward the halt.
             why = '; '.join(meta.get('problems') or []) or ('no usable answer from the model' if not meta.get('parsed') else 'gate did not run')
             e.update(status='rejected', reason=why[:400])
-            savings.append(0.0)
         else:
             e.update(status='accepted' if res['ok'] else 'rejected', before_s=res.get('before_s'), after_s=res.get('after_s'),
                      reason='; '.join(res['reasons'])[:400])
             savings.append(res['saving'] or 0.0)
         ledger['entries'][path] = e
+    # The halt rule reads measured savings only: files that reached the gate.
     best = batch_max_saving if batch_max_saving is not None else (max(savings) if savings else None)
     if best is not None and best < HALT_SAVING:
         ledger['halted'] = 'a batch saved under %d%% on every file (%s): the remaining seconds look inherent' % (
