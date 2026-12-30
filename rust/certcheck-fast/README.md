@@ -146,7 +146,12 @@ The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three environ
 - A run that reads no certificate and no claim (an empty file or folder) ends with `NOTHING CHECKED` and `RESULT: FAILED`, in `certcheck`, `certcheck-fast` and `certify2.py`.
   `recheck.py` calls `certify2.py` once per group, so there a group whose files hold no record fails too, while both Rust checkers fail only a whole run that read nothing. `out/hard` is known to contain empty `.jsonl` files.
 - A level-2 claim whose admissible `A_2` range cannot be read fails its own group (the progress line says `failed`), so a stopped and resumed run keeps that failure with the group.
-- The test-run driver keeps a failure that belongs to the whole run (a failing exit code with no failed group, or no certificate and no claim checked at all) in `stages.json` as `run_failed`, in every write of that file. A restart skips the finished groups, the checker ends with `PARTIAL` and exit 0, and the driver still reports `FAILED`. The driver does not notice if the files of a finished group change between a stop and the resume (`recheck_run.py` guards against that with file hashes).
+- The test-run driver keeps a failure that belongs to the whole run (a failing exit code with no failed group, or no certificate and no claim checked at all) in `stages.json` as `run_failed`, in every write of that file. A restart skips the finished groups, the checker ends with `PARTIAL` and exit 0, and the driver still reports `FAILED`.
+  The driver also keeps the count of disagreements in mode `both` (`disagree`) in `stages.json`, and adds each session's count to it.
+- The test-run driver has three known limits on restarts:
+  - It does not notice if the files of a finished group change between a stop and the resume (`recheck_run.py` guards against that with file hashes).
+  - After a run has ended `passed`, a restart does not run the checker again. So a bad group added to the folder later is not checked. Start a new run, with a new run id.
+  - A run whose checker was killed after its last group stays `FAILED`. A restart does not clear it; start a new run, with a new run id. This errs on the safe side.
 
 ## Independent code review (ASTRA, 2026-12-29)
 
