@@ -188,6 +188,7 @@ jobs:
     permissions:
       contents: write         # push the shorten/* branches
       pull-requests: write    # the only job that opens pull requests
+      actions: write          # start `tests` on each new branch: GITHUB_TOKEN pull requests trigger no workflow
     steps:
       - uses: actions/checkout@v4
         with:
