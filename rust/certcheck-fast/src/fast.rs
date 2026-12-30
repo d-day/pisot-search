@@ -118,12 +118,9 @@ impl Iv {
     fn sub(self, o: Iv) -> Option<Iv> {
         Some(Iv { lo: self.lo.checked_sub(o.hi)?, hi: self.hi.checked_sub(o.lo)? })
     }
-    /// the ends stay above -2^127 (every producer bounds them by LIM = 2^125 or uses checked sums); the
-    /// assertion turns a violation into a panic, which check_*_fast turn into None
     #[inline]
-    fn neg(self) -> Iv {
-        assert!(self.lo != i128::MIN && self.hi != i128::MIN);
-        Iv { lo: -self.hi, hi: -self.lo }
+    fn neg(self) -> Option<Iv> {
+        Some(Iv { lo: self.hi.checked_neg()?, hi: self.lo.checked_neg()? })
     }
     /// times an exact integer
     #[inline]
@@ -177,7 +174,7 @@ fn recip(v: Iv) -> Option<Iv> {
         }
         Some(Iv { lo: a as i128, hi: b as i128 + 1 })
     } else if v.hi < 0 {
-        Some(recip(v.neg())?.neg())
+        recip(v.neg()?)?.neg()
     } else {
         None
     }
@@ -273,7 +270,7 @@ impl Mp {
         let (a, b) = if v.lo > 0 {
             (v.lo as u128, v.hi as u128)
         } else if v.hi < 0 {
-            ((-v.hi) as u128, (-v.lo) as u128)
+            (v.hi.unsigned_abs(), v.lo.unsigned_abs())
         } else {
             return None;
         };
@@ -820,8 +817,8 @@ fn leaf_fast(cell: &Cell, pat: &Pat, cert: &Cert) -> Option<(f64, i128)> {
                 T::P(p) => cf.add(p, k)?,
             }
             match &sl.neg {
-                T::X(i) => add_to(&mut g[*i], k.neg())?,
-                T::P(p) => cf.add(p, k.neg())?,
+                T::X(i) => add_to(&mut g[*i], k.neg()?)?,
+                T::P(p) => cf.add(p, k.neg()?)?,
             }
         }
     }
@@ -835,19 +832,19 @@ fn leaf_fast(cell: &Cell, pat: &Pat, cert: &Cert) -> Option<(f64, i128)> {
     }
     // cf.c -= b1 nu_y + cv nu_v  (exact rationals, then enclosed)
     let e = rat_iv(&(Rational::from(&lay.b1 * Integer::from(cert.nu[0])) + Rational::from(&lay.cv * Integer::from(cert.nu[1]))))?;
-    cf.addc(-e.lo)?;
+    cf.addc(e.lo.checked_neg()?)?;
     let c_c2 = mu2 as i128 - sg2 as i128;
     if cert.l2.is_some() {
         for i in 0..n {
             let lo = pt_iv(&lay.ybox[i].0)?; // encloses ybox[i].0.lo
             let hi = pt_iv(&lay.ybox[i].1)?; // encloses ybox[i].1.hi
-            add_to(&mut g[i], Iv::pt(xf[i].checked_mul(2 * mu2 as i128)?).neg())?;
+            add_to(&mut g[i], Iv::pt(xf[i].checked_mul(2 * mu2 as i128)?).neg()?)?;
             cf.addc(mulf(xf[i], xf[i], true)?.checked_mul(mu2 as i128)?)?;
             add_to(&mut g[i], lo.add(hi)?.muli(sg2)?)?;
-            cf.addc(-(lo.mul(hi)?.muli(sg2)?.lo))?;
+            cf.addc(lo.mul(hi)?.muli(sg2)?.lo.checked_neg()?)?;
         }
         let f2c = rat_iv(&Rational::from(&lay.f2 * Integer::from(c_c2)))?;
-        cf.addc(-f2c.lo)?;
+        cf.addc(f2c.lo.checked_neg()?)?;
     }
     for i in 0..n {
         match g[i].sign()? {
@@ -868,7 +865,7 @@ fn leaf_fast(cell: &Cell, pat: &Pat, cert: &Cert) -> Option<(f64, i128)> {
                     cap.addc(gk.mul(cv)?.hi)?;
                     for k2 in 0..nv {
                         if k2 != k {
-                            cap.add(&lay.vbox[k2].0, gk.neg())?;
+                            cap.add(&lay.vbox[k2].0, gk.neg()?)?;
                         }
                     }
                     Some(cap)
