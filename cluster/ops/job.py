@@ -450,14 +450,14 @@ def start(store, a, now):
         check_same_code(store, want.get('nodes'), now)
     # nothing is written; with --wake the job is, and only the start is dry. --pick-only writes nothing at all.
     dry = (a.dry_run and not a.wake) or a.pick_only
-    if a.wake and want.get('watch'):
-        sys.exit('error: --wake with --watch-unit: a node that is off runs no program to watch. Nothing was added.')
+    if want.get('watch') or want.get('watch_log'):
+        sys.exit("error: --watch-unit / --watch-log were removed (#818): "
+                 "start all work inside the harness with 'job.py start <id> --program ... --code ...'. Nothing was added.")
     old = store.get(a.id)
     if old is None:
         if 't_min' not in want and not any(k in want for k in J.NO_SEARCH + ('survivors',)):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
-                     'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
-                     'or what to watch: --watch-unit')
+                     'which program to run: --program and --code, or what to check: --survivors, --certs or --recheck')
         if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
             for name in ('searcher', 'verifier', 'code'):
                 if want.get(name):
@@ -606,8 +606,6 @@ def wake_for(store, a, job=None, reports=None, prefetch=None):
     job = store.get(a.id) if job is None else job
     if job is None or job['state'] != 'on':
         sys.exit(f'error: {a.id} is not a job that is on, so no node would take it')
-    if job['watch']:
-        sys.exit(f'error: {a.id} watches a running program, and a node that is off runs none: no node was started')
     J.require_description(job)      # every node would refuse it: do not start a paid machine for that
     wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports, prefetch=prefetch,
              prefer=a.prefer)
@@ -820,8 +818,6 @@ def stop(store, a):
         tell('stop', a.id, what_it_runs(job))
     print(f'{a.id}: {job["state"]}' + ('. Nodes on it save their place within a minute or so; '
                                       f'"start {a.id}" goes on from there' if job['state'] == 'stopped' else ''))
-    if job['watch'] and job['state'] == 'stopped':
-        print('The program itself was not touched. Its node stays on, and costs money, until the program ends.')
 
 
 # ---- following a job, and its results ----------------------------------------
@@ -1165,9 +1161,10 @@ def parser():
                    'with the Rust checker; needs --node')
     p.add_argument('--recheck', metavar='FOLDER', help='check saved certificates again with the exact checker: '
                    'a folder under $DATA/recheck_inputs on the node; needs --node')
-    p.add_argument('--watch-unit', dest='watch', metavar='PATTERN', help='only watch a program started outside the '
-                   'harness, by its systemd unit name; needs --node')
-    p.add_argument('--watch-log', metavar='PATH', help='that program\'s log, for a [done/total] progress count')
+    p.add_argument('--watch-unit', dest='watch', metavar='PATTERN',
+                   help='REMOVED (#818): start work inside the harness with --program and --code')
+    p.add_argument('--watch-log', metavar='PATH',
+                   help='REMOVED (#818): start work inside the harness with --program and --code')
     p.add_argument('--workers', type=int, help='how many cores to use (default: the node\'s own setting)')
     p.add_argument('--set', dest='settings', type=setting, action='append', metavar='PISOT_TEST_NAME=VALUE',
                    help='a test setting (docs/JOBS.md lists them)')

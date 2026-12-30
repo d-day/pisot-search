@@ -50,7 +50,6 @@ UNDESCRIBED = {
     'survivors': dict(survivors='analysis/survivor_budgets/recert_results_2026-12-22.jsonl', shared=False),
     'certs':     dict(certs='/var/lib/pisot/data/certs-x', nodes=['n1'], shared=False),
     'recheck':   dict(recheck='t14cuts2/out/root', nodes=['n1'], shared=False),
-    'watch':     dict(watch='p1kit-runner@*.service', nodes=['n1'], shared=False),
     'program':   dict(program=['gen/drive.py', '{out}'], code=SHA, workdir='analysis/t14', shared=False),
     'work list': dict(program=['run_item.py', '{item}', '{item_out}'], code=SHA, workdir='work',
                       items='items.jsonl'),
@@ -175,21 +174,10 @@ class RunnersRefuseUndescribedRuns(unittest.TestCase):
             self.assertEqual(program_job.Run(a, env).main(), 2)
             self.assertFalse(os.path.exists(run_dir), 'it made its folder before it asked')
 
-    @unittest.skipUnless(hasattr(signal, 'SIGUSR1'), 'the runners are for Linux nodes')
-    def test_the_watch_runner_starts_nothing_without_one(self):
-        import foreign_watch
-        with tempfile.TemporaryDirectory() as d:
-            run_dir = os.path.join(d, 'run')
-            a = type('A', (), {'run_dir': run_dir, 'tick': 0.0})()
-            env = {'PISOT_JOB_ID': 'j-1', 'PISOT_TEST_KIND': 'post-x', 'PISOT_TEST_FOREIGN': 'p1kit-runner@*.service'}
-            self.assertEqual(foreign_watch.Run(a, env, object()).main(), 2)
-            self.assertFalse(os.path.exists(run_dir), 'it made its folder before it asked')
-
     def test_every_runner_the_stray_guard_knows_asks(self):
         # strays.SEARCH_SCRIPTS is the list of programs that do a node's work. A new one lands there
-        # (or the guard would not see it), and so it has to ask, as the rest do. The watcher is not a
-        # search, but it puts a program on the dashboard, so it asks too.
-        runners = sorted(strays.SEARCH_SCRIPTS | {'foreign_watch.py'})
+        # (or the guard would not see it), and so it has to ask, as the rest do.
+        runners = sorted(strays.SEARCH_SCRIPTS)
         for name in runners:
             with self.subTest(name):
                 found = [os.path.join(REPO, d, name) for d in ('cluster/node', 'muse-resume/pipeline')
@@ -204,7 +192,7 @@ class NoOpenDoorsAreLeft(unittest.TestCase):
     def test_the_list_of_open_doors_is_empty(self):
         self.assertEqual(OUTSIDE_THE_HARNESS, {}, (
             'OUTSIDE_THE_HARNESS stays empty. A script that runs a command on a node is a job '
-            '(job.py start ... --program or --watch-unit, docs/JOBS.md); one that only starts, stops or '
+            '(job.py start <id> --program ... --code ..., docs/JOBS.md); one that only starts, stops or '
             'copies joins HARNESS with its reason, in a pull request that Drew reads.'))
 
 
