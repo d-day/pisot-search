@@ -37,7 +37,7 @@ The builds, all with the node flags:
 
 Where B and C run: the CPU must list every instruction set their flags allow. The one exception is
 avx512fp16 itself, which is needed only if the disassembly of that very binary has an AVX512-FP16
-instruction. On a CPU that has avx512fp16, -march=native builds (the node build) are compared too.
+instruction. On a CPU that has it (Linux writes avx512_fp16), -march=native builds (the node build) are compared too.
 Whatever cannot run here is skipped and the reason printed.
 
 Claim level: computer-assisted. A pass is evidence of identical arithmetic on these windows, on the
@@ -55,6 +55,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'analysis'))
@@ -154,6 +155,30 @@ def guard_value(source, flags):
                        env=enum_q_flags.compiler_env())
     assert p.returncode == 0, p.stderr[-2000:]
     return int(re.search(r'^#define CPC_FP_OK (\d+)', p.stdout, re.M)[1])
+
+
+# How Linux spells AVX512-FP16 in /proc/cpuinfo. GCC's option and macro have no second underscore
+# (-mavx512fp16, __AVX512FP16__); that spelling never appears in /proc/cpuinfo and is not accepted.
+CPU_FP16 = 'avx512_fp16'
+
+
+def cpuinfo_text():
+    with open('/proc/cpuinfo') as fh:
+        return fh.read()
+
+
+def cpu_flags(text):
+    """The instruction sets that this /proc/cpuinfo text lists for its first CPU."""
+    return set((re.search(r'^flags\s*:(.*)$', text, re.M) or [0, ''])[1].split())
+
+
+def fp16_targets(cpu, native=True):
+    """{name: flags} of the FP16 builds to run on a CPU with these flags: -march=native (the node
+    build) too where the CPU has AVX512-FP16 and the compiler gives method 16 for it."""
+    targets = {'v3_fp16': FP16['v3_fp16']}
+    if native and CPU_FP16 in cpu and eval_method(NODE + ['-march=native']) == 16:
+        targets['native'] = NODE + ['-march=native']
+    return targets
 
 
 def need_compiler():
@@ -297,22 +322,18 @@ class Builds(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.tmp, cls.exe = tmp.name, {}
         try:
-            with open('/proc/cpuinfo') as fh:
-                text = fh.read()
+            text = cpuinfo_text()
         except OSError:
             skip('no /proc/cpuinfo to say what this CPU can run')
-        cls.cpu = set((re.search(r'^flags\s*:(.*)$', text, re.M) or [0, ''])[1].split())
+        cls.cpu = cpu_flags(text)
         model = (re.search(r'^model name\s*:\s*(.*)$', text, re.M) or [0, 'unknown CPU'])[1]
-        cls.where = f'{model}, avx512fp16: {"yes" if "avx512fp16" in cls.cpu else "no"}'
-        cls.targets = {'v3_fp16': FP16['v3_fp16']}
-        native = NODE + ['-march=native']
-        if cls.NATIVE and 'avx512fp16' in cls.cpu and eval_method(native) == 16:
-            cls.targets['native'] = native
+        cls.where = f'{model}, {CPU_FP16}: {"yes" if CPU_FP16 in cls.cpu else "no"}'
+        cls.targets = fp16_targets(cls.cpu, cls.NATIVE)
         for flags in cls.targets.values():
             if eval_method(flags) != 16:
                 skip(f'this compiler gives evaluation method {eval_method(flags)}, not 16, for {" ".join(flags)}')
         sets = {'avx512' + m.lower() for m in re.findall(r'__AVX512(\w+?)__', ' '.join(macros(cls.targets['v3_fp16'])))}
-        assert 'avx512fp16' in sets, sets
+        assert 'avx512fp16' in sets, sets                      # GCC's spelling, from its macros
         missing = (V3_CPU | sets) - {'avx512fp16'} - cls.cpu
         if missing:
             skip(f'this CPU ({cls.where}) lacks {" ".join(sorted(missing))}, which the FP16 build may use')
@@ -327,11 +348,11 @@ class Builds(unittest.TestCase):
 
     @classmethod
     def check_can_run(cls, jobs):
-        if 'avx512fp16' not in cls.cpu:
+        if CPU_FP16 not in cls.cpu:
             for n in jobs:
                 used = sorted(set(half_or_vmovw(mnemonics(cls.exe[n]))))
                 if used:
-                    skip(f'this CPU ({cls.where}) has no avx512fp16 and build {n} uses {" ".join(used)}')
+                    skip(f'this CPU ({cls.where}) has no {CPU_FP16} and build {n} uses {" ".join(used)}')
 
     def run_exe(self, name, mode, args, **env):
         return run_program(self.exe[name], mode, args, **env)
@@ -357,6 +378,45 @@ class Builds(unittest.TestCase):
     def dump(self, name, t, L):
         """The constants dump of A1B0 (t, L), as test_cube_pair_consts_a.ConstsA.dump asks for it."""
         return self.run_exe('dump_' + name, 'A1B0', (t, L, 4 * t - 4 - L, 2), ENUM_Q_CUBE_PAIR_PROBE_A='1')
+
+
+def fake_cpuinfo(*extra):
+    """A /proc/cpuinfo text of a CPU with x86-64-v3, the AVX-512 sets of an FP16 build and extra."""
+    flags = sorted(V3_CPU | {'avx512f', 'avx512bw', 'avx512cd', 'avx512dq', 'avx512vl'} | set(extra))
+    return ''.join(f'processor\t: {i}\nmodel name\t: Fake CPU\nflags\t\t: {" ".join(flags)}\n'
+                   f'bugs\t\t: spectre_v1\n\n' for i in range(2))
+
+
+class CpuInfo(unittest.TestCase):
+    """Which builds run, from a fake /proc/cpuinfo text: the native build only with avx512_fp16."""
+
+    def chosen(self, text, native=True):
+        """The targets Builds.setUpClass picks on such a CPU whose -march=native gives method 16."""
+        class Fake(Builds):
+            NATIVE = native
+        with mock.patch.dict(globals(), cpuinfo_text=lambda: text, eval_method=lambda flags: 16):
+            try:
+                Fake.setUpClass()
+            finally:
+                Fake.doClassCleanups()
+        return set(Fake.targets), Fake.where
+
+    def test_the_kernel_spelling_adds_the_native_build(self):
+        text = fake_cpuinfo('avx512_fp16')
+        self.assertIn('avx512_fp16', cpu_flags(text))
+        self.assertEqual(self.chosen(text), ({'v3_fp16', 'native'}, 'Fake CPU, avx512_fp16: yes'))
+        self.assertEqual(self.chosen(text, native=False)[0], {'v3_fp16'})
+
+    def test_no_native_build_without_the_flag(self):
+        # avx512fp16 is GCC's spelling, not Linux's: alone it does not count as FP16-capable.
+        for extra in ((), ('avx512_vnni',), ('avx512fp16',)):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.chosen(fake_cpuinfo(*extra)), ({'v3_fp16'}, 'Fake CPU, avx512_fp16: no'))
+
+    def test_only_the_flags_line_counts(self):
+        text = fake_cpuinfo().replace('Fake CPU', 'avx512_fp16').replace('spectre_v1', 'avx512_fp16')
+        self.assertNotIn('avx512_fp16', cpu_flags(text))
+        self.assertEqual(cpu_flags(''), set())
 
 
 class Differential(Builds):
@@ -464,9 +524,7 @@ class CutOffBaseline(unittest.TestCase):
         try:
             cls.runs = run_windows({'A': (exe, '1'), 'D': (exe, '0')}, CUT_OFF_WINDOWS)
         except (AssertionError, OSError):
-            with open('/proc/cpuinfo') as fh:
-                text = fh.read()
-            missing = V3_CPU - set((re.search(r'^flags\s*:(.*)$', text, re.M) or [0, ''])[1].split())
+            missing = V3_CPU - cpu_flags(cpuinfo_text())
             if missing:
                 skip(f'this CPU lacks {" ".join(sorted(missing))}, which x86-64-v3 may use')
             raise
