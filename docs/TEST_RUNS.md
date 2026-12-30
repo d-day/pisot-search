@@ -103,7 +103,7 @@ Every test run requires three plain-English answers shown behind the dashboard's
 
 ## Running with `test.sh` (PC, cloud, and manual `node.env`)
 
-Use `cluster/ops/test.sh` (from WSL in `cluster/ops/`) on `local-pc` or held cloud nodes (`PISOT_HOLD=1`); job nodes (`PISOT_JOBS`) refuse `test.sh` and require `cluster/ops/job.py`.
+Use `cluster/ops/test.sh` on `local-pc` (`test.env`). On cloud nodes, `test.sh` forwards `start`/`wait`/`end` directly to `cluster/ops/job.py` (`#818`).
 
 ```
 # Local PC (PROVIDER=local, must be stopped; free)
@@ -119,7 +119,7 @@ Use `cluster/ops/test.sh` (from WSL in `cluster/ops/`) on `local-pc` or held clo
 ```
 
 - **Local PC:** writes `~/.pisot/test.env` without editing `~/.pisot/node.env`; updates to `PISOT_REF` first (refuses code too old for test runs); uses no S3 queue unless `--shared`; keep `wait` open so WSL does not idle-shutdown (`start.sh local-pc` resumes); dashboard requires `PISOT_STATUS_S3_URI` ending in `/status_local_pc.json`.
-- **Cloud node:** writes `/var/lib/pisot/data/test.env`; stays on `--keep` minutes (default `20`) then drops test settings and powers off; `--budget` defaults to `$2`; `--set` passes overrides (e.g. `PISOT_TEST_VERIFIER=<commit>`, `PISOT_REF=<branch>`); refuses proof/active-test nodes; `wait` copies results to `~/pisot-test-runs/<run id>/` and prints `report.md` (`analysis/test_run_report.py`, comparing answers against ledger, speed against `benchmarks/history.jsonl`, and spend).
+- **Cloud node:** `test.sh` forwards to `job.py` (`start`, `wait --run-id <id>`, `end --run-id <id>`); `--budget` defaults to `$2` (`--budget 0` keeps only the node's cap); `--keep` is ignored (jobs use `PISOT_IDLE_GRACE_SEC`, default `45 s`); `job.py wait` copies results to `~/pisot-test-runs/<job id>/` and prints `report.md`.
 - **Cell subset:** `--cells B13.1.7,B13.1.8` (`CASE T.DELTA.L`) searches only those cells (works on PC, cloud, and `job.py`).
 - **Manual `node.env` (while stopped):** set `PISOT_MODE=speculative`, `PISOT_SPECULATIVE_RUN_ID=<id>`, `PISOT_TEST_KIND` (`smoke`/`benchmark`/`verification`/`eta`), `PISOT_TEST_BY`, `PISOT_TEST_ABOUT` (from `python3 cluster/run_about.py --what ... --learn ... --series ...`), `PISOT_T_MIN`, `PISOT_T_MAX`, `PISOT_SUB_TIMEOUT`.\
   Same run id shares/steals via `PISOT_S3_QUEUE` or `PISOT_TEST_QUEUE` and resumes; new run id starts fresh.\
@@ -287,4 +287,4 @@ Each run injected preemption (+10 min), crash (+20 min), and clean stop (+30 min
 These two items require Drew's decision before implementation.
 
 1. **Case B short walk in proof checker:** disabling it (`ASTRA_CAP_B` in `recertify.py`) cut checker time to a third with identical answers, but changes the proof path and needs Drew + Fable review.
-2. **`test.sh` vs job list:** decide whether test runs converge onto `job.py` or stay separate.
+2. **`test.sh` vs job list:** cloud `test.sh` now forwards to `job.py` (`#818`); decide whether `local-pc` also converges onto `job.py`.

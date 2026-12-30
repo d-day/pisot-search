@@ -143,7 +143,7 @@ DEFAULTS = {
     'about': {},     # what, learn, series: run_about.py
     # A program job: the program (a path in the commit) and its arguments, the commit
     # or branch it comes from, the folder to run it in and pinned packages.
-    'program': [], 'code': '', 'workdir': '', 'pip': [],
+    'program': [], 'code': '', 'workdir': '', 'pip': [], 's3_read': False,
     # The commit the job's own code (run.sh, the worker, enum_q) comes from: a node makes a checkout of it
     # (cluster/node/job_code.sh) and runs the job there, so a later update of the node's own code cannot
     # reach a job that stops and starts again. Empty: the node's own code, as before. Test jobs only.
@@ -247,10 +247,14 @@ def check(raw):
             or job['split_depth'] != DEFAULTS['split_depth']
             or job['list_results'] != DEFAULTS['list_results']):
         raise BadJob('work-list jobs were removed (#818): use a standard program job (--program --code)')
+    if not isinstance(job['s3_read'], bool):
+        raise BadJob('s3_read must be true or false')
     if work != 'program':
         for name in ('code', 'workdir', 'pip', 'bundle'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
+        if job['s3_read']:
+            raise BadJob('s3_read belongs to a program job: give the program too')
     if not isinstance(job['pin'], str) or (job['pin'] and not PIN_RE.fullmatch(job['pin'])):
         raise BadJob(f'pin must be a full 40-digit commit id, not {job["pin"]!r}')
     if work == 'program':
@@ -478,7 +482,7 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 's3_read', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
                 'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min',
                 'expedite', 'table', 'pin')
 
@@ -643,6 +647,8 @@ def job_env(env, node, jobs_uri, job):
                    PISOT_TEST_WORKDIR=job['workdir'], PISOT_TEST_PIP=' '.join(job['pip']),
                    PISOT_TEST_UPLOAD=program_output(jobs_uri, job['id']),
                    PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0', **job['settings'])
+        if job['s3_read']:
+            out['PISOT_JOB_S3_READ'] = '1'
         if job['bundle']:
             out.update(PISOT_TEST_BUNDLE=program_bundle(jobs_uri, job['id'], job['bundle']),
                        PISOT_TEST_BUNDLE_SHA=job['bundle'])
