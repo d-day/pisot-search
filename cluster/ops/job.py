@@ -433,6 +433,17 @@ def wanted_pin(a):
     return '' if a.pin == pin_code.NONE else pin_code.pin_for(a.pin, REPO_ROOT)
 
 
+def default_pin():
+    """The commit a new test job is pinned to when --pin was not given: origin's main as this clone last saw it
+    (docs/JOBS.md, "Pinned code"). A job that cannot be pinned is refused, not queued on whatever code a node has:
+    the node's own code is what a pin is there to keep out. --pin none is the way to ask for it."""
+    try:
+        return pin_code.pin_for('main', REPO_ROOT)
+    except J.BadJob as e:
+        sys.exit(f'error: a test job is pinned to origin/main unless you say otherwise, and that failed: {e} '
+                 'Fix that, give --pin <commit>, or give --pin none for the node\'s own code.')
+
+
 def pinned_note(job):
     return f', pinned to code {job["pin"][:12]}' if job['pin'] else ''
 
@@ -461,6 +472,8 @@ def start(store, a, now):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, or what to check: --survivors, --certs or --recheck')
         expand_preset(a, want, REPO_ROOT)
+        if not want.get('proof') and 'pin' not in want:
+            want['pin'] = default_pin()
         if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
             for name in ('searcher', 'verifier', 'code'):
                 if want.get(name):
@@ -1333,7 +1346,8 @@ def parser():
     p.add_argument('--pin', metavar='COMMIT|none',
                    help='a new test job: run it from its own checkout of this commit (a commit, short id or branch '
                         'of origin; stored in full), so an update of the nodes cannot change its code. Test jobs only. '
-                        'none, or leaving it out: the node\'s own code (docs/JOBS.md, "Pinned code")')
+                        'Leaving it out pins a test job to origin/main as this clone last saw it; none: the node\'s own code '
+                        '(docs/JOBS.md, "Pinned code")')
     p.add_argument('--searcher', help='enum_q.c of this commit')
     p.add_argument('--verifier', help='pisot_solver.py of this commit')
     p.add_argument('--survivors', help='checker run: give the survivors in this file (path in the repository) '
