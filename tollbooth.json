@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T16:06:41Z",
+ "generated_at": "2026-12-30T16:09:11Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,71 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T14:49:39Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52773884174,
-   "jobs": 20,
-   "longest_job": 134.0,
-   "longest_job_name": "cluster (cluster-rest-1, 8)",
-   "pr": 811,
-   "slowest_checkout": 5.0,
-   "start_spread": 255.0,
-   "suites": [
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     107.3,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     95.3,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     89.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     87.0,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.ops.test_job_status -v",
-     66.6,
-     60.0
-    ],
-    [
-     "bash cluster/ops/test_ops.sh",
-     62.1,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     60.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 113.4,
-    "changes": 4.0,
-    "checks": 26.2,
-    "cluster": 55.7,
-    "enum": 1.8,
-    "fleet": 16.8,
-    "gap": 14.0,
-    "rust": 23.1,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 265.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "fix/checker-input-hardening-2",
    "conclusion": "success",
@@ -1777,6 +1712,61 @@
    },
    "wall": 145.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-30T16:05:16Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52787561042,
+   "jobs": 20,
+   "longest_job": 143.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 845,
+   "slowest_checkout": 5.0,
+   "start_spread": 203.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     131.2,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     97.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     85.8,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     74.0,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     73.7,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 101.7,
+    "changes": 2.5,
+    "checks": 16.0,
+    "cluster": 45.9,
+    "enum": 1.7,
+    "fleet": 11.4,
+    "gap": 5.0,
+    "rust": 18.9,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 212.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
