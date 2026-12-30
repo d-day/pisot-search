@@ -177,21 +177,8 @@ def wanted(a):
     if getattr(a, 's3_read', False):
         out['s3_read'] = True
     if 'PISOT_TEST_PROGRAM_AWS_KEY' in out.get('settings', {}):
-        val = out['settings']['PISOT_TEST_PROGRAM_AWS_KEY']
-        if val == '1':
-            out['settings'].pop('PISOT_TEST_PROGRAM_AWS_KEY')
-            out['s3_read'] = True
-            if not out['settings']:
-                out.pop('settings')
-            print('note: --set PISOT_TEST_PROGRAM_AWS_KEY=1 is deprecated (#818); use --s3-read instead',
-                  file=sys.stderr)
-        elif val == '0':
-            out['settings'].pop('PISOT_TEST_PROGRAM_AWS_KEY')
-            if not out['settings']:
-                out.pop('settings')
-            print('note: --set PISOT_TEST_PROGRAM_AWS_KEY=0 is deprecated (#818); omit --s3-read instead',
-                  file=sys.stderr)
-    if a.alone or a.survivors or any(k in out for k in J.ON_ONE_MACHINE):
+        raise J.BadJob('--set PISOT_TEST_PROGRAM_AWS_KEY was removed (#818): use --s3-read instead')
+    if a.alone or a.survivors or a.certs or a.recheck:
         out['shared'] = False
     if a.node:
         out['nodes'] = sorted(set(a.node))
@@ -470,7 +457,7 @@ def start(store, a, now):
                  "start all work inside the harness with 'job.py start <id> --program ... --code ...'. Nothing was added.")
     old = store.get(a.id)
     if old is None:
-        if 't_min' not in want and not any(k in want for k in J.NO_SEARCH + ('survivors',)):
+        if 't_min' not in want and not any(k in want for k in ('program', 'certs', 'recheck', 'survivors')):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, or what to check: --survivors, --certs or --recheck')
         expand_preset(a, want, REPO_ROOT)
@@ -500,7 +487,7 @@ def start(store, a, now):
                     want['nodes'] = overlap
                 else:
                     want['nodes'] = ref_nodes
-            elif any(k in want for k in J.ON_ONE_MACHINE) or a.certs or a.recheck:
+            elif a.certs or a.recheck:
                 sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
         check_files_in_commit(job)
@@ -988,8 +975,8 @@ def runs_dir():
 
 
 def is_check_job(job):
-    """True for certificate checks and rechecks (both v: 1 fields and program presets)."""
-    if J.work_of(job) in ('certs', 'recheck'):
+    """True for certificate checks and rechecks (both historical v: 1 fields and program presets)."""
+    if job.get('certs') or job.get('recheck'):
         return True
     prog = job.get('program') or []
     return bool(prog) and os.path.basename(prog[0]) in ('certcheck_run.py', 'recheck_run.py')
