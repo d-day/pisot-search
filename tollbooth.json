@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T00:07:19Z",
+ "generated_at": "2026-12-30T00:08:17Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T20:44:27Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52610017609,
-   "jobs": 20,
-   "longest_job": 108.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": null,
-   "slowest_checkout": 8.0,
-   "start_spread": 133.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     99.4,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     62.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     61.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 36.5,
-    "changes": 3.5,
-    "checks": 18.9,
-    "cluster": 30.5,
-    "enum": 2.2,
-    "fleet": 15.3,
-    "gap": 7.0,
-    "rust": 19.1,
-    "turnstile": 2.0,
-    "wait": 5.0
-   },
-   "wall": 141.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/cube-pair-a-certify-consts",
    "conclusion": "success",
@@ -1276,6 +1231,71 @@
    },
    "wall": 228.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-30T00:03:00Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52642135359,
+   "jobs": 20,
+   "longest_job": 100.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 787,
+   "slowest_checkout": 6.0,
+   "start_spread": 241.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     91.7,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     84.8,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     83.7,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     71.7,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     62.7,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     62.5,
+     60.0
+    ],
+    [
+     "analysis/test_a1b0_alive.py",
+     60.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 113.2,
+    "changes": 4.0,
+    "checks": 23.2,
+    "cluster": 33.3,
+    "enum": 4.2,
+    "fleet": 18.6,
+    "gap": 17.0,
+    "rust": 27.5,
+    "turnstile": 3.0,
+    "wait": 48.0
+   },
+   "wall": 292.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
