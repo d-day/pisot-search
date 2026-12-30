@@ -228,8 +228,9 @@ class SoundingJobTest(unittest.TestCase):
         self.sj.stop_requested = False
         self.addCleanup(setattr, self.sj, "stop_requested", False)
 
-    def fake(self, enum_q, t, L, paths, shadow, workers=4):
+    def fake(self, enum_q, t, L, paths, shadow, workers=4, **kw):
         self.calls.append((t, L, workers))
+        self.kw = kw
         s = {"mean": 1e6, "se": 1e4, "paths": paths, "width": [1.0] * t,
              "quadrants": {"A0": 1e6}}
         row = ({"t": t, "L": L, "saved_frac": {"cube-pair": 0.5}}
@@ -265,7 +266,7 @@ class SoundingJobTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(out, "sampler_data.json")))
 
     def test_stop_request_keeps_finished_cell_and_exits_75(self):
-        def stopping(enum_q, t, L, paths, shadow, workers=4):
+        def stopping(enum_q, t, L, paths, shadow, workers=4, **kw):
             self.sj.stop_requested = True
             return self.fake(enum_q, t, L, paths, shadow, workers)
         self.sr.sample_unit = stopping
@@ -282,7 +283,21 @@ class SoundingJobTest(unittest.TestCase):
             self.assertEqual(json.load(f)["verdict"], "INCOMPLETE")
         self.assertFalse(os.path.exists(os.path.join(out, "sampler_data.json")))
 
+    def test_default_arm_is_prod(self):
+        self.run_job()
+        self.assertEqual(self.kw, {"arm": "prod", "seed_base": 1000})
+
+    def test_comparison_arm_merges_nothing(self):
+        rc, out = self.run_job("--arm", "companion", "--seed-base", "5000")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.kw, {"arm": "companion", "seed_base": 5000})
+        self.assertFalse(os.path.exists(os.path.join(out, "sampler_data.json")))
+        with open(os.path.join(out, "summary.json")) as f:
+            summary = json.load(f)
+        self.assertEqual((summary["verdict"], summary["arm"], summary["merged"]), ("DONE", "companion", False))
+
     def test_bad_arguments_exit_2(self):
+        self.assertEqual(self.sj.main([self.tmp, "--arm", "nope"]), 2)
         self.assertEqual(self.sj.main([self.tmp, "--workers", "0"]), 2)
         self.assertEqual(self.sj.main([self.tmp, "--l-min", "9", "--l-max", "2"]), 2)
 
@@ -290,6 +305,19 @@ class SoundingJobTest(unittest.TestCase):
         out = os.path.join(self.tmp, "dry")
         self.assertEqual(self.sj.main([out, "--dry-run"]), 0)
         self.assertFalse(os.path.exists(out))
+
+    @unittest.skipUnless(shutil.which("gcc"), "needs gcc to build enum_q")
+    def test_real_binary_companion_arm(self):
+        self.sr.sample_unit = self._real
+        out = os.path.join(self.tmp, "real-companion")
+        rc = self.sj.main([out, "--t-min", "8", "--t-max", "8", "--l-min", "4",
+                           "--l-max", "4", "--paths-per-slice", "20",
+                           "--workers", "2", "--arm", "companion"])
+        self.assertEqual(rc, 0)
+        with open(os.path.join(out, "cells", "t08_L04.json")) as f:
+            cell = json.load(f)
+        self.assertEqual(cell["sampled"]["arm"], "companion")
+        self.assertEqual(set(cell["sampled"]["quadrant_se"]), {"A0", "A1", "B0", "B1"})
 
     @unittest.skipUnless(shutil.which("gcc"), "needs gcc to build enum_q")
     def test_real_binary_one_small_cell(self):
@@ -325,7 +353,7 @@ class SamplerFeedTest(unittest.TestCase):
         self.sj.stop_requested = False
         self.addCleanup(setattr, self.sj, "stop_requested", False)
 
-    def fake(self, enum_q, t, L, paths, shadow, workers=4, on_begin=None, on_done=None):
+    def fake(self, enum_q, t, L, paths, shadow, workers=4, on_begin=None, on_done=None, **kw):
         for case, delta in sampler_feed_cases():
             on_begin(case, delta)
             # While a quadrant is sampled its checkpoint exists, and only its own.
@@ -400,7 +428,7 @@ class SamplerFeedTest(unittest.TestCase):
         """B1 is done only after its shadow run, so the cell is not drawn finished too early."""
         events = []
 
-        def fake_cell(enum_q, case, delta, t, L, paths, shadow="", workers=4):
+        def fake_cell(enum_q, case, delta, t, L, paths, shadow="", workers=4, **kw):
             events.append(("cell", case, delta, bool(shadow)))
             slices = [{"mean": 10.0, "shadow": {"cube-pair": 0.5, "endpoint-dual": 0.25}}]
             return {"mean": 10.0, "se": 1.0, "paths": paths, "width": [1.0] * t, "slices": slices}
@@ -459,3 +487,72 @@ class SamplerFeedWatcherTest(unittest.TestCase):
         self.assertEqual([(a["case"], a["t"], a["delta"], a["L"]) for a in state["work"]["active_tasks"]],
                          [("A", 14, 0, 3)])
 
+
+
+class SamplerArmTest(unittest.TestCase):
+    """analysis/sounding_run.py arms (looking-glass phase 0): what each slice asks enum_q for."""
+
+    def slice_call(self, arm, case="B", delta=1, t=14, L=6, e1=60, seed_base=1000):
+        import sounding_run
+        seen = {}
+
+        def fake_run(argv, env=None, **kw):
+            seen["argv"], seen["env"] = argv, env
+            raise RuntimeError("stop after the call")
+        real = sounding_run.subprocess.run
+        sounding_run.subprocess.run = fake_run
+        try:
+            with self.assertRaises(RuntimeError):
+                sounding_run.run_slice(("enum_q", case, delta, t, L, e1, 10, "", arm, seed_base))
+        finally:
+            sounding_run.subprocess.run = real
+        return seen["argv"][1:], seen["env"]
+
+    def test_prod_unchanged(self):
+        argv, env = self.slice_call("prod")
+        self.assertEqual(argv, ["14", "6", "24", "1", "60", "60", "1", "0", "1", "0"])
+        self.assertEqual((env["ENUM_Q_MODE"], env["ENUM_Q_SAMPLE_SEED"]), ("B1", "1060"))
+
+    def test_old_eight_field_job_is_prod(self):
+        import sounding_run
+        seen = {}
+
+        def fake_run(argv, env=None, **kw):
+            seen["env"] = env
+            raise RuntimeError("stop")
+        real = sounding_run.subprocess.run
+        sounding_run.subprocess.run = fake_run
+        try:
+            with self.assertRaises(RuntimeError):
+                sounding_run.run_slice(("enum_q", "A", 0, 14, 6, 60, 10, ""))
+        finally:
+            sounding_run.subprocess.run = real
+        self.assertEqual(seen["env"]["ENUM_Q_MODE"], "A0")
+
+    def test_raw_same_slice_raw_mode(self):
+        argv, env = self.slice_call("raw", seed_base=5000)
+        self.assertEqual(argv, ["14", "6", "24", "1", "60", "60", "1", "0", "1", "0"])
+        self.assertEqual((env["ENUM_Q_MODE"], env["ENUM_Q_SAMPLE_SEED"]), ("RAW", "5060"))
+
+    def test_companion_slice(self):
+        argv, env = self.slice_call("companion", case="A", delta=0, t=14, L=6, e1=None)
+        m, e1 = 15, 4 * 15 + 2 - 6 - 4
+        self.assertEqual(argv, [str(m), "2", str(e1 + 1), "2", str(e1), str(e1), "1", "0", "1", "0"])
+        self.assertEqual((env["ENUM_Q_MODE"], env["ENUM_Q_SAMPLE_SEED"]), ("RAW", str(1000 + e1)))
+
+    def test_companion_slice_matches_real_units(self):
+        """D1 on the 937 units: W~ has degree m, leading 2, and -w_1 = E1 + 4 - 2k (E1 is the k = 2 value)."""
+        import sounding_run
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "root_coordinate_cuts", "data", "units1.json")
+        with open(path, encoding="utf-8-sig") as f:
+            units = json.load(f)
+        self.assertEqual(len(units), 937)
+        for u in units:
+            m, e1 = sounding_run.companion_slice(u["case"][0], int(u["case"][1]), u["t"], u["L"])
+            self.assertEqual((len(u["Wt"]) - 1, u["Wt"][0], -u["Wt"][1]), (m, 2, e1 + 4 - 2 * u["k"]), u["case"])
+
+    def test_unknown_arm_refused(self):
+        import sounding_run
+        with self.assertRaises(ValueError):
+            sounding_run.cell("enum_q", "B", 1, 14, 6, 10, arm="nope")
