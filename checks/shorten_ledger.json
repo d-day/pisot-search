@@ -1,7 +1,7 @@
 {
 "approved_usd": 12.0,
 "top_n": 10,
-"pick_m": 2,
+"pick_m": 1,
 "min_saving": 0.25,
 "min_saved_s": 5.0,
 "tune_enabled": true,

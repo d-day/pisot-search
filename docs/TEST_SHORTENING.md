@@ -37,7 +37,7 @@ Two numbers in `checks/shorten_ledger.json` set how big each batch is.
 Change them in a pull request.
 
 - `top_n`: how many of the slowest unprocessed files to look at, `10` to start.
-- `pick_m`: how many files that pass the pre-check to send to the model, `2` to start.
+- `pick_m`: how many files that pass the pre-check to send to the model, `1`: one file per batch, so each result is seen before the next spend.
 
 ## The pre-check
 
