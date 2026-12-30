@@ -39,7 +39,10 @@ The report answers whether the idea kept the same results and saved time.
    A survivor that
    is EMPTY in one and FOUND in the other, or live in one and missing from the other, is a difference.\
    The command then exits with 1.\
-   It exits with 2 when answers match but cells are unfinished.
+   It exits with 3 when a result has a cube-pair cut fault (not a clean run, whatever its answers),
+   with 2 when answers match but cells are unfinished, and with 4 when every cell finished but
+   some had no ledger row, so their answers were not compared.\
+   It exits with 0 only when every cell finished, matched a ledger row and had no fault.
 3. **Search size:** the candidate's nodes searched against the ledger's, summed over the cells where
    neither side took its result from a cache.\
    The report says how many cells that is and names the rest.\

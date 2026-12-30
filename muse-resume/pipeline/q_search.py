@@ -130,18 +130,20 @@ def research_counter_fields(stderr, env=None):
 
 # Counters of the A1B0 cube-pair cut (ENUM_Q_CUBE_PAIR_A) that mean it switched itself off in some
 # slice: a failed start-up certification (cpc_cert_fail) or an overflow in the checked moments
-# (cpc_ovf). The answers stay right, but node counts then differ from a run where the cut stayed
+# (cpc_ovf, and cpc_ovf_nodes, the nodes where one was found; any of the three above zero is a
+# fault, so a row with cpc_ovf_nodes alone cannot pass as clean). The answers stay right, but node counts then differ from a run where the cut stayed
 # on, and a resumed piece starts a new slice in which the cut can be on again. A parity check or
 # a proof review must treat either as a failure to investigate (analysis/cube-pair/ERROR_BUDGET_A.md).
 # What a fault does: the result is correct and is kept (throwing it away would only re-run a
 # correct search). The fault is recorded instead, in every configuration: the outcome's and the
 # row's research_counters keep the counters, the row's stderr gets a CUBE_PAIR_FAULT note, a
-# CUBE_PAIR_FAULT line goes to the log, and analysis/check_test_run.compare_answers (the answer
-# check of test runs and of cluster/ops/evaluate.py) reports a problem, so such a run never
-# passes as a clean parity or proof-comparison run.
-CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf')
-# Kept even without a research switch: the faults and the overflow nodes that go with them.
-CUBE_PAIR_FAULT_COUNTERS = CUBE_PAIR_CUT_FAULTS + ('cpc_ovf_nodes',)
+# CUBE_PAIR_FAULT line goes to the log, and analysis/check_test_run.fault_problem (used by the
+# answer check of test runs, the test-run report and cluster/ops/evaluate.py, apart from the
+# answer comparison) reports a problem, so such a run never passes as a clean parity or
+# proof-comparison run.
+CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes')
+# Kept even without a research switch: all of the fault counters.
+CUBE_PAIR_FAULT_COUNTERS = CUBE_PAIR_CUT_FAULTS
 
 
 def cube_pair_cut_faults(counters):

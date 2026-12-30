@@ -27,9 +27,12 @@ one of them a response file, for gcc.)
   compiler_words('-O3 -march=native') -> ['-O3', '-march=native']
 
 GCC also reads include paths, tool paths and options from the environment (CPATH, C_INCLUDE_PATH,
-GCC_EXEC_PREFIX, ...): a header found there can add a cpc_allow row. compiler_env() is the
-environment the Python builders compile with, without those (ENV_CLEARED);
-cluster/build_linux.sh unsets the same names.
+GCC_EXEC_PREFIX, LPATH, ...): a header or a specs file found there can add a cpc_allow row. A list
+of names to remove will always miss the next one, so compiler_env() is an allowlist: the
+environment the builders compile with holds only ENV_KEPT, copied from the caller's.
+cluster/build_linux.sh compiles with `env -i` and the same names, and also unsets ENV_CLEARED, the
+documented list of variables known to change what gcc reads. Trust that stays: gcc and the tools
+it runs are found through PATH, so a fake gcc earlier in PATH is trusted like the machine itself.
 
 cluster/enum_q_flags.sh holds the same lists for the shell build scripts;
 checks/test_enum_q_build_flags.py keeps the two equal and scans the build scripts. The unit tests
@@ -104,19 +107,29 @@ def cc_refused(cc):
     return [] if len(words) == 1 and CC_WORD.fullmatch(words[0]) else [cc]
 
 
-# Environment variables GCC reads paths or options from; cleared for every production build.
+# Environment variables known to make GCC read paths, files or options from elsewhere (LPATH: GCC
+# looks there for a specs file). build_linux.sh unsets exactly these (a test keeps them equal);
+# none of them is ever in ENV_KEPT.
 ENV_CLEARED = ('CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'OBJC_INCLUDE_PATH', 'GCC_EXEC_PREFIX',
-               'COMPILER_PATH', 'LIBRARY_PATH', 'LD_RUN_PATH', 'DEPENDENCIES_OUTPUT',
+               'COMPILER_PATH', 'LIBRARY_PATH', 'LPATH', 'LD_RUN_PATH', 'DEPENDENCIES_OUTPUT',
                'SUNPRO_DEPENDENCIES', 'GCC_COMPARE_DEBUG')
+
+# The only variables a build passes on to gcc (compiler_env, and build_linux.sh's `env -i`):
+#   PATH               to find gcc and the assembler and linker it runs (accepted trust, see above)
+#   HOME               gcc does not read it; kept because a compiler on PATH may be a wrapper that does
+#   TMPDIR             where gcc writes its temporary files; it does not change the output
+#   LANG, LC_ALL, LC_CTYPE, LC_MESSAGES   language and character set of gcc's messages only
+#   SOURCE_DATE_EPOCH  fixes __DATE__ and __TIME__ for reproducible builds (enum_q.c uses neither)
+#   TERM               whether gcc colours its diagnostics
+ENV_KEPT = ('PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'SOURCE_DATE_EPOCH',
+            'TERM')
 
 
 def compiler_env(environ=None):
-    """A copy of the environment (os.environ by default) without ENV_CLEARED, for gcc."""
+    """The environment for gcc: only the ENV_KEPT variables of environ (os.environ by default)."""
     import os
-    env = dict(os.environ if environ is None else environ)
-    for k in ENV_CLEARED:
-        env.pop(k, None)
-    return env
+    src = os.environ if environ is None else environ
+    return {k: src[k] for k in ENV_KEPT if k in src}
 
 
 def compiler_words(cflags):

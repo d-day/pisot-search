@@ -3,8 +3,8 @@
   python3 -m unittest analysis.test_cube_pair_faults -v
 
 Since ENUM_Q_VERSION = 5 the cut is on by default, so no research switch is active in proof work,
-and research_counter_fields used to drop every counter there. A fault (cpc_cert_fail or cpc_ovf
-above zero) means the cut switched itself off in some slice: the answers are correct and are kept,
+and research_counter_fields used to drop every counter there. A fault (cpc_cert_fail, cpc_ovf or
+cpc_ovf_nodes above zero) means the cut switched itself off in some slice: the answers are correct and are kept,
 but the run is not a clean comparison. These tests feed enum_q stderr with faults through both
 worker paths, fresh and cached (a piece stopped during its survivor check reuses its saved search),
 done and resumed, with the switch unset, empty and "1":
@@ -74,7 +74,12 @@ class Fields(unittest.TestCase):
 
     def test_fault_text(self):
         self.assertEqual(q_search.cube_pair_fault_text(WANT), ' cpc_cert_fail=2 cpc_ovf=1 cpc_ovf_nodes=7')
-        self.assertEqual(q_search.cube_pair_fault_text({'cpc_ovf_nodes': 3}), '')   # not a fault alone
+        # cpc_ovf_nodes alone is a fault too (spec change, spot-check item 7; it was not before)
+        self.assertEqual(q_search.cube_pair_fault_text({'cpc_ovf_nodes': 3}), ' cpc_ovf_nodes=3')
+        self.assertEqual(q_search.cube_pair_cut_faults({'cpc_ovf_nodes': 3}), {'cpc_ovf_nodes': 3})
+        row = {'research_counters': {'cpc_ovf_nodes': 3}}
+        self.assertIn('CUT FAULT', check_test_run.fault_problem(row))
+        self.assertIsNone(check_test_run.fault_problem({'research_counters': {'cpc_ovf_nodes': 0}}))
         self.assertEqual(q_search.cube_pair_fault_text(None), '')
 
 
@@ -197,7 +202,9 @@ class PieceQueueAndAnswerCheck(unittest.TestCase):
         self.assertIn('cpc_cert_fail=2 cpc_ovf=1', check_test_run.fault_problem(piece_row))
         # Since round 3 of the review compare_answers compares answers only: equal survivors stay equal.
         self.assertEqual(check_test_run.compare_answers(piece_row, clean)[0], [])
-        self.assertEqual(check_test_run.cube_pair_cut_faults({'research_counters': {'cpc_ovf_nodes': 4}}), {})
+        # Spec change (spot-check of PR 791, item 7): cpc_ovf_nodes alone is a fault too; it was {} before.
+        self.assertEqual(check_test_run.cube_pair_cut_faults({'research_counters': {'cpc_ovf_nodes': 4}}),
+                         {'cpc_ovf_nodes': 4})
         self.assertEqual(check_test_run.CUBE_PAIR_CUT_FAULTS, q_search.CUBE_PAIR_CUT_FAULTS)
 
 

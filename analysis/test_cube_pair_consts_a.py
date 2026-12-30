@@ -40,6 +40,7 @@ Bracketing controls show the resolution: on the parsed dump, moving any one weig
 (either sign) must fail and by 5e-12 must pass; moving any one cpa_acc[0] by 2e-7 must fail
 and by 5e-8 must pass.
 """
+import json
 import os
 import re
 import shutil
@@ -427,8 +428,17 @@ class CertifyConstsScript(unittest.TestCase):
         self.assertIn('COVERAGE: production (t, L) not requested', out)
         rc, out = self.run_main('--t', '13', '--L', '5', '--modes', 'A1B0', '--partial')
         self.assertEqual(rc, 0, out)
+        self.assertIn('PARTIAL: 1 of 18 production pairs checked', out)
+        # Spec change (spot-check of PR 791, item 4): a partial run that checks no production pair
+        # is not a pass. This A0-only request used to exit 0; it must now exit 1 and say why.
         rc, out = self.run_main('--t', '16', '--L', '8', '--modes', 'A0', '--partial')
-        self.assertEqual(rc, 0, out)              # no A1B0 asked: nothing production to check
+        self.assertEqual(rc, 1, out)
+        self.assertIn('PARTIAL: 0 of 18 production pairs checked', out)
+        self.assertIn('COVERAGE: no production (t, L) was checked in A1B0', out)
+        self.assertIn('A0: 1 of 1 dumps checked', out)
+        rc, out = self.run_main('--t', '17', '--L', '5', '--modes', 'A1B0', '--partial')
+        self.assertEqual(rc, 1, out)              # t = 17 is outside the gate
+        self.assertIn('PARTIAL: 0 of 18 production pairs checked', out)
         rc, out = self.run_main('--t', '16', '--L', '8', '--modes', 'A0')
         self.assertEqual(rc, 1, out)
         self.assertIn('A1B0 not requested', out)
@@ -482,6 +492,52 @@ class CertifyConstsScript(unittest.TestCase):
                 rec = self.mod.check_dump(*key, self.changed(key, old, new))
                 self.assertEqual((rec['status'], rec['failures'][0][0]), ('ERROR', what), rec)
 
+    def test_unreadable_dump_is_an_error_row(self):
+        import re as _re
+        key = (16, 'A1B0', 8)
+        text = self.real[key].stdout
+        kap1 = _re.search(r'^KAP 1 (\S+)$', text, _re.M).group(1)
+        e1 = _re.search(r' E1=-?\d+', text).group(0)
+
+        def without(prefix):
+            return '\n'.join(ln for ln in text.split('\n') if not ln.startswith(prefix))
+        cases = {'one KAP line': text.replace(f'KAP 1 {kap1}\n', ''),
+                 'no KAP lines': without('KAP '),
+                 'no KAP0': without('KAP0 '),
+                 'no ACC': without('ACC '),
+                 'no E1': text.replace(e1, '', 1),
+                 'NaN weight': text.replace(f'KAP 1 {kap1}', 'KAP 1 nan'),
+                 'infinite weight': text.replace(f'KAP 1 {kap1}', 'KAP 1 inf'),
+                 't twice': text.replace('CKDUMP t=16 ', 'CKDUMP t=16 t=16 ', 1)}
+        for what, out in cases.items():
+            with self.subTest(what):
+                self.assertNotEqual(out, text)
+                p = subprocess.CompletedProcess([], 0, out, '')
+                rec = self.mod.check_dump(*key, p)
+                self.assertEqual(rec['status'], 'ERROR', rec)
+                self.assertIn(rec['failures'][0][0], ('parse', 'header'), rec)
+        out_file = os.path.join(self.tmp.name, 'nan.json')
+        p = subprocess.CompletedProcess([], 0, cases['NaN weight'], '')
+        rc, out = self.patched(lambda *a: p, '--t', '16', '--L', '8', '--modes', 'A1B0', '--partial',
+                               '--out', out_file)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('ERROR (parse)', out)
+        with open(out_file) as f:
+            summary = json.load(f)
+        self.assertEqual((summary['ok'], summary['errors'], summary['rows'][0]['status']), (False, 1, 'ERROR'))
+
+    def test_timeout_is_an_error_row_and_out_is_written(self):
+        def slow(exe, t, mode, L):
+            raise subprocess.TimeoutExpired(['enum_q'], 300)
+        out_file = os.path.join(self.tmp.name, 'timeout.json')
+        rc, out = self.patched(slow, '--t', '16', '--L', '8', '--modes', 'A1B0', '--partial', '--out', out_file)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('ERROR (timeout)', out)
+        with open(out_file) as f:
+            summary = json.load(f)
+        self.assertEqual(summary['rows'][0]['failures'][0][0], 'timeout')
+        self.assertFalse(summary['ok'])
+
     def test_malformed_cert_line_is_a_failure(self):
         key = (16, 'A1B0', 8)
         for old, new in ((' reps=1000', ''), ('CERT pass=1000', 'CERT pass=x'), ('CERT pass=1000', 'CERT'),
@@ -499,7 +555,8 @@ class CertifyConstsScript(unittest.TestCase):
             if '-DCK_DUMP_A=1' in cmd:
                 envs.append(kw.get('env'))
             return real_run(cmd, *a, **kw)
-        dirty = {'CPATH': self.tmp.name, 'C_INCLUDE_PATH': self.tmp.name, 'LIBRARY_PATH': self.tmp.name}
+        dirty = {'CPATH': self.tmp.name, 'C_INCLUDE_PATH': self.tmp.name, 'LIBRARY_PATH': self.tmp.name,
+                 'LPATH': self.tmp.name}
         with mock.patch.dict(os.environ, dirty), mock.patch.object(self.mod.subprocess, 'run', spy):
             rc, out = self.run_main('--t', '16', '--L', '8', '--modes', 'A1B0', '--partial')
         self.assertEqual(rc, 0, out)

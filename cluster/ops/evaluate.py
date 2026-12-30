@@ -11,7 +11,12 @@ copied from a node. The baseline is the committed ledger, so only the candidate 
 
 Matching answers on finished cells shows that the cut lost nothing known. It does not show the cut
 is sound: that stays with a mathematical review (docs/FABLE_REVIEW.md).
-Exit status of `report`: 0 all answers match and every cell finished, 1 an answer differs, 2 cells unfinished.
+Exit status of `report` (and `wait`), the first that applies:
+  1  an answer differs from the ledger
+  3  a cube-pair cut fault (cpc_cert_fail, cpc_ovf or cpc_ovf_nodes above zero): not a clean run
+  2  cells unfinished
+  4  every cell finished, but some had no ledger row: their answers were not compared
+  0  every cell finished, was compared with a ledger row and has the same answers, and no fault
 """
 import argparse
 import json
@@ -291,7 +296,20 @@ def cmd_report(a):
     if uri:
         spent = job_cost(cost.CostStore(uri), a.id, job['created_ts'])
     print(format_report(a.id, ref_cells, found, verdict, spent, job['state']))
-    return 1 if verdict['problems'] else 2 if verdict['missing'] else 0
+    return exit_status(verdict)
+
+
+def exit_status(verdict):
+    """The exit status of `report` for a judge() verdict (see the module docstring)."""
+    if verdict['problems']:
+        return 1
+    if verdict.get('faults'):
+        return 3
+    if verdict['missing']:
+        return 2
+    if verdict.get('uncompared'):
+        return 4
+    return 0
 
 
 def jobcmd_uri(arg):

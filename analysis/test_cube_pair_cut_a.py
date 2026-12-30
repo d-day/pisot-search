@@ -647,7 +647,10 @@ class CutA(unittest.TestCase):
         parsed = q_search.parse_research_counters(text)
         self.assertEqual(parsed, {'cpc_mode': 1, 'cpc_cuts': 5, 'cpc_cert_fail': 2, 'cpc_ovf': 1,
                                   'cpc_ovf_nodes': 7, 'cpc_cuts_3': 5})
-        self.assertEqual(q_search.cube_pair_cut_faults(parsed), {'cpc_cert_fail': 2, 'cpc_ovf': 1})
+        # Spec change (spot-check of PR 791, item 7): cpc_ovf_nodes counts as a fault too.
+        self.assertEqual(q_search.cube_pair_cut_faults(parsed), {'cpc_cert_fail': 2, 'cpc_ovf': 1,
+                                                                 'cpc_ovf_nodes': 7})
+        self.assertEqual(q_search.cube_pair_cut_faults({'cpc_ovf_nodes': 1}), {'cpc_ovf_nodes': 1})
         self.assertEqual(q_search.cube_pair_cut_faults({'cpc_ovf': 1}), {'cpc_ovf': 1})
         self.assertEqual(q_search.cube_pair_cut_faults(None), {})
         self.assertEqual(piece_store.sum_counters([{'cpc_cert_fail': 2, 'cpc_ovf': 1}] * 2),
