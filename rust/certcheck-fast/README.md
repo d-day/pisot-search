@@ -139,12 +139,14 @@ None of them changes a verdict.
 
 ## Independent code review (ASTRA, 2026-12-29)
 
-ASTRA (`gpt-6.3-astra`) reviewed this code and its exact twin and wrote `docs/reviews/B_checkers_code_astra.md`.\
+ASTRA (`gpt-6.3-astra`) reviewed this code and its exact twin and wrote a review report (a file of ASTRA's that is not committed to this repository).\
 It found that the promise "every overflow falls back to the exact checker" was false.
 
 - **Negation wrap:** negating the smallest `i128` with `-e.lo` or `-f2c.lo` in `leaf_fast` wrapped to the same negative value in release builds.\
-  A positive bound became negative, and the default mode `fast` accepted four invalid witnesses in a probe.\
-  Mode `both` caught all four, so the saved claims run `claims-t14-8` (mode `both`) was not affected.
+  A positive bound became negative, and the default mode `fast` accepted one invalid witness, given for each of the four classes, in a probe.\
+  Mode `both` compares the fast result with the exact one and printed `FASTBUG` for these negation wraps, so it caught them.\
+  It caught only these: the range, gzip and `A_2` defects below were in the exact path too, and mode `both` does not catch them.\
+  So whether an earlier run, such as `claims-t14-8` (mode `both`), was affected is **not established**: that needs a check of that run's input records, which I have not done.
 - **Range length:** a claim range too wide for the bit sets wrapped to a length of zero and counted as covered.
 - **Gzip:** only the first member of a concatenated gzip file was read.
 - **Large `A_2` range:** a range that did not fit `i64` was reported as "no admissible values".

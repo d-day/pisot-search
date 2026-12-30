@@ -20,11 +20,21 @@ pub fn mode_name(m: u8) -> &'static str {
 }
 pub fn cc_mode() -> u8 {
     static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *M.get_or_init(|| match parse_mode(std::env::var("CERTCHECK_MODE").ok().as_deref()) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("certcheck-fast: {}", e);
-            std::process::exit(2)
+    *M.get_or_init(|| {
+        // a value that is not valid UTF-8 is an unknown mode, not an unset one
+        let parsed = match std::env::var("CERTCHECK_MODE") {
+            Ok(s) => parse_mode(Some(&s)),
+            Err(std::env::VarError::NotPresent) => parse_mode(None),
+            Err(std::env::VarError::NotUnicode(o)) => {
+                Err(format!("CERTCHECK_MODE={:?} is not valid UTF-8, so not one of fast, exact, both", o))
+            }
+        };
+        match parsed {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("certcheck-fast: {}", e);
+                std::process::exit(2)
+            }
         }
     })
 }

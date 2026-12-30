@@ -1,8 +1,8 @@
 //! Group-level tests: the real binary on small record files.
 //!
 //! Each case was a way for the fast path to accept, or to misreport, a record that no honest checker should
-//! accept (see rust/certcheck-fast/README.md). The records are the probes of
-//! analysis/root_coordinate_cuts/indep/checker_probes.py. Each must be refused (exit 1), in the mode
+//! accept (see rust/certcheck-fast/README.md). The records are the probes of ASTRA's review, rebuilt here by
+//! hand (its probe script is not committed). Each must be refused (exit 1), in the mode
 //! fast and in the mode both. `good_control` must pass, so a refusal is not just a broken harness.
 use serde_json::{json, Value};
 use std::process::Command;
@@ -29,8 +29,8 @@ fn all_classes(r: &Value) -> Vec<Value> {
 }
 
 /// (exit code, stdout, stderr)
-fn run(name: &str, mode: &str, recs: &[Value]) -> (i32, String, String) {
-    let dir = std::env::temp_dir().join(format!("certcheck-edge-{}-{}-{}", std::process::id(), name, mode));
+fn run<M: AsRef<std::ffi::OsStr>>(name: &str, mode: M, recs: &[Value]) -> (i32, String, String) {
+    let dir = std::env::temp_dir().join(format!("certcheck-edge-{}-{}-{}", std::process::id(), name, mode.as_ref().to_string_lossy().replace(|c: char| !c.is_ascii_alphanumeric(), "_")));
     std::fs::create_dir_all(&dir).unwrap();
     let f = dir.join("records.jsonl");
     let text: String = recs.iter().map(|r| format!("{}\n", r)).collect();
@@ -38,7 +38,7 @@ fn run(name: &str, mode: &str, recs: &[Value]) -> (i32, String, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_certcheck-fast"))
         .arg("--files")
         .arg(&f)
-        .env("CERTCHECK_MODE", mode)
+        .env("CERTCHECK_MODE", mode.as_ref())
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -51,10 +51,31 @@ fn run(name: &str, mode: &str, recs: &[Value]) -> (i32, String, String) {
 
 #[test]
 fn good_control_passes() {
+    // all four classes of the good leaf, and a claim they cover: the run passes, so a refusal below is not a
+    // broken harness and "covered" is shown to be possible
+    let mut recs = all_classes(&good());
+    recs.push(with(claim(), "range", json!([65, 65])));
     for m in ["fast", "both"] {
-        let (rc, out, _) = run("good", m, &[good()]);
+        let (rc, out, _) = run("good", m, &recs);
         assert_eq!(rc, 0, "{}: {}", m, out);
         assert!(out.contains("all certificates passed"), "{}", out);
+        assert!(!out.contains("UNCOVERED"), "{}: {}", m, out);
+    }
+}
+
+/// A claim whose range is the whole of i64 has no honest width. It must be refused, not walked or wrapped,
+/// for `claim` and for `claim2`.
+#[test]
+fn full_width_claim_range_is_refused() {
+    let full = json!([i64::MIN, i64::MAX]);
+    let c1 = with(claim(), "range", full.clone());
+    let c2 = json!({"t": 16, "case": "B1", "L": 2, "mask": 0, "type": "claim2", "A1": 0, "range": full});
+    for m in ["fast", "both"] {
+        for (name, c) in [("full1", &c1), ("full2", &c2)] {
+            let (rc, out, _) = run(name, m, &[good(), c.clone()]);
+            assert_eq!(rc, 1, "{} {}: {}", name, m, out);
+            assert!(!out.contains("all certificates passed"), "{} {}: {}", name, m, out);
+        }
     }
 }
 
@@ -108,4 +129,16 @@ fn unknown_mode_is_refused_and_named() {
     let (rc, _, err) = run("badmode", "Both", &[good()]);
     assert_eq!(rc, 2);
     assert!(err.contains("not one of fast, exact, both"), "{}", err);
+}
+
+/// A value that is not UTF-8 is an unknown mode. It used to read as unset and run the fast mode, exit 0.
+#[cfg(unix)]
+#[test]
+fn non_utf8_mode_is_refused() {
+    use std::os::unix::ffi::OsStrExt;
+    let bad = std::ffi::OsStr::from_bytes(b"both\xff");
+    let (rc, out, err) = run("nonutf8", bad, &[good()]);
+    assert_eq!(rc, 2, "{} {}", out, err);
+    assert!(err.contains("not valid UTF-8"), "{}", err);
+    assert!(!out.contains("all certificates passed"), "{}", out);
 }

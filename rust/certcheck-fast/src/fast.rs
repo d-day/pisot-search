@@ -7,7 +7,9 @@
 //!     compares with 0 is strictly negative.  Then U_exact <= U_fast < 0 and the exact function accepts.
 //!   * `None` means "not decided here": the caller runs the exact function, which gives the verdict and the
 //!     message.  Every doubt (an interval that contains 0, an overflow, a denominator that is not a power
-//!     of two, a failed check, a panic) ends in `None`.
+//!     of two, a failed check, a panic) ends in `None`.  "An overflow" means the operations this file wraps
+//!     in checked arithmetic.  Other arithmetic was not searched for wraps (release builds have no overflow
+//!     checks); see the review section of rust/certcheck-fast/README.md.
 //!
 //! So this file can make the checker reject nothing and accept nothing that the exact checker does not.
 //! What it needs to be right: every quantity below encloses the corresponding exact quantity.
