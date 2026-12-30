@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T07:28:10Z",
+ "generated_at": "2026-12-30T07:32:24Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,63 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "test/fp16-eval-method-differential",
-   "conclusion": "success",
-   "created": "2026-12-30T03:37:08Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52672399751,
-   "jobs": 16,
-   "longest_job": 113.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 796,
-   "slowest_checkout": 5.0,
-   "start_spread": 135.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     95.7,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     94.6,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     71.5,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     65.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     61.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     60.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 87.0,
-    "changes": 3.0,
-    "checks": 7.0,
-    "cluster": 30.0,
-    "gap": 8.0,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 146.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "fix/cpc-fp-ok-accept-eval-method-16",
    "conclusion": "success",
@@ -1609,6 +1552,48 @@
     "wait": 6.0
    },
    "wall": 132.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/fix-ballooning-ci-tests",
+   "conclusion": "success",
+   "created": "2026-12-30T07:29:33Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52703380768,
+   "jobs": 16,
+   "longest_job": 123.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 817,
+   "slowest_checkout": 5.0,
+   "start_spread": 140.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     112.6,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     81.8,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     65.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 98.8,
+    "changes": 2.5,
+    "checks": 7.8,
+    "cluster": 23.8,
+    "gap": 7.0,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 150.0,
    "warn_sec": 150.0
   }
  ],
