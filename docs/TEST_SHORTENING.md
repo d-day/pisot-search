@@ -17,6 +17,7 @@ Each job holds only the permissions it needs.
    It never runs what the model returns.
 3. **`gate`:** runs the model's file with no token, no secrets and read-only access.
 4. **`open-prs`:** opens one pull request per accepted file, and one ledger-only pull request for the rest.
+   It then starts `tests` on each branch by hand, because a pull request opened by a workflow starts no checks itself.
 
 A batch does not start while an earlier `shorten/*` pull request is open, because that batch's spend is not on `main` yet.
 

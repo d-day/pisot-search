@@ -13,6 +13,13 @@ for d in "$A"/result-*/; do [ -d "$d" ] && cp "$d"*.json "$A/results/" 2>/dev/nu
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 base=$(git rev-parse HEAD)
+
+open_pr() {  # open_pr BRANCH TITLE BODY_FILE: open the pull request, then start `tests` on its branch.
+  # A pull request opened with GITHUB_TOKEN starts no workflow; a workflow_dispatch from it does. The run's
+  # checks (turnstile included) land on the branch's head commit, which the pull request shows.
+  gh pr create --base main --head "$1" --title "$2" --body-file "$3"
+  gh workflow run tests.yml --ref "$1"
+}
 # Best saving of the whole batch: the halt rule needs it even when one call records only part of the batch.
 best=$(jq -s '[.[].saving // 0] | max // 0' "$A"/results/*.json 2>/dev/null || echo 0)
 
@@ -59,7 +66,7 @@ for file in "${accepted[@]}"; do
   git add "$file" checks/shorten_ledger.json
   git commit -q -m "tests: shorten $file (${b} s -> ${a} s)"
   git push -q -u origin "$br"
-  gh pr create --base main --head "$br" --title "tests: shorten $file (${b} s -> ${a} s)" --body-file "$tmp/body.md"
+  open_pr "$br" "tests: shorten $file (${b} s -> ${a} s)" "$tmp/body.md"
   saved=$(python3 -c "print(round($saved + $b - $a, 2))")
   echo "- \`$file\`: accepted, \`$b s\` -> \`$a s\`" >> "$SUMMARY"
   git checkout -q "$base"
@@ -85,7 +92,7 @@ if [ ${#rest[@]} -gt 0 ]; then
   git add checks/shorten_ledger.json
   git commit -q -m "tests: record ${#rest[@]} rejected shortening attempt(s)"
   git push -q -u origin "$br"
-  gh pr create --base main --head "$br" --title "tests: shortening ledger (${#rest[@]} rejected)" --body-file "$tmp/body.md"
+  open_pr "$br" "tests: shortening ledger (${#rest[@]} rejected)" "$tmp/body.md"
   git checkout -q "$base"
 fi
 
