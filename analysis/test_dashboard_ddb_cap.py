@@ -81,8 +81,8 @@ def test_visible_idle_without_ddb_and_defaults_safely():
         return
     absent, empty, idle_high, idle_base = (p['ddbCap'] for p in pages)
     assert not absent['hidden'], absent
-    assert '— of ?' in absent['html'] and 'unknown' in absent['title'], absent
-    assert 'ddb-free' in absent['cls'] and 'throttled' not in absent['cls'], absent
+    assert '1 · no data' in absent['html'] and 'unknown' in absent['title'], absent
+    assert 'ddb-unk' in absent['cls'] and 'ddb-free' not in absent['cls'] and 'throttled' not in absent['cls'], absent
     assert absent['role'] == 'status', absent
 
     assert not empty['hidden'], empty
@@ -94,7 +94,7 @@ def test_visible_idle_without_ddb_and_defaults_safely():
 
     assert '0 of 25' in idle_base['html'] and 'ddb-free' in idle_base['cls'], idle_base
     assert 'already_base' in idle_base['title'], idle_base
-    print('[ok] ddb pill: honest — of ? when unknown, real status_ddb.json cap when idle')
+    print('[ok] ddb pill: honest no data when unknown, real status_ddb.json cap when idle')
 
 
 def test_three_visual_tiers_and_of_wording():
