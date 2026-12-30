@@ -19,6 +19,9 @@ Each job holds only the permissions it needs.
 4. **`open-prs`:** opens one pull request per accepted file, and one ledger-only pull request for the rest.
    It then starts `tests` on each branch by hand, because a pull request opened by a workflow starts no checks itself.
 
+Only `gate` checks out the whole repository, because the test being shortened may read proof data as CI does.
+The other jobs leave out `q_search_results.jsonl`, `ledger/` and `analysis/survivor_stats/data/` (about `145 MB` of `177 MB`), and never download them.
+
 A batch does not start while an earlier `shorten/*` pull request is open, because that batch's spend is not on `main` yet.
 
 ## Batch size

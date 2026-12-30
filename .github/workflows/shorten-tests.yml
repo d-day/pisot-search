@@ -46,6 +46,14 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
+          # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/muse-resume/pipeline/q_search_results.jsonl
+            !/muse-resume/pipeline/ledger/
+            !/analysis/survivor_stats/data/
       - name: Wait while an earlier shortening pull request is open (its spend is not in main's ledger yet)
         id: open
         env:
@@ -84,6 +92,14 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
+          # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/muse-resume/pipeline/q_search_results.jsonl
+            !/muse-resume/pipeline/ledger/
+            !/analysis/survivor_stats/data/
       - uses: ./.github/actions/anthropic-token
         with:
           expected-owner-id: ${{ vars.REPO_OWNER_ID }}
@@ -121,6 +137,14 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
+          # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/muse-resume/pipeline/q_search_results.jsonl
+            !/muse-resume/pipeline/ledger/
+            !/analysis/survivor_stats/data/
       - uses: ./.github/actions/anthropic-token
         with:
           expected-owner-id: ${{ vars.REPO_OWNER_ID }}
@@ -154,6 +178,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
+          # Full checkout on purpose: the test being shortened may read proof data, as CI does.
       - uses: ./.github/actions/python-deps
       - name: Build enum_q, as the enum job does
         run: gcc -O2 -o muse-resume/pipeline/enum_q muse-resume/pipeline/enum_q.c -lm
@@ -193,6 +218,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/muse-resume/pipeline/q_search_results.jsonl
+            !/muse-resume/pipeline/ledger/
+            !/analysis/survivor_stats/data/
       - uses: actions/download-artifact@v4
         with:
           path: art
