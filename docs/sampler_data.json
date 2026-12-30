@@ -1,0 +1,2095 @@
+{
+ "generated": "2026-12-29 sounding-job",
+ "honesty": "Cut names/statuses/owners real from audit docs. t=14-17 L=2-8 sampled (8,922,000 paths, 2000/E1 slice, all 4 cases); L>=9 from real caps, not sampled. Proposed shrink not-yet-measured unless rows say sampled/measured.",
+ "validation": {
+  "cell": "B1 t=8 L=4 E1=46",
+  "paths": 2000,
+  "seed": 7,
+  "exact_nodes": 11015,
+  "sampled_nodes_mean": 10925,
+  "sampled_nodes_se": 570,
+  "shadow": "endpoint-dual",
+  "shadow_saved_frac": 0.368,
+  "shadow_implied_nodes": 10985,
+  "eval_ns_per_call": 66
+ },
+ "t14_verdict": {
+  "ready": false,
+  "headline": "t=14 not ready to run whole",
+  "ready_cells": "L=2-4 ready; L>=9 excluded/capped",
+  "waiting": "L=5-6 prefix thinning; L=7-8 certs unreviewed",
+  "blockers": [
+   "root-coord certs review + wire caps",
+   "prefix exclusion in enum path",
+   "AWALK extend-or-kill decision"
+  ]
+ },
+ "boxes": [
+  {
+   "name": "Cube-pair",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B1 t14-17 L4-7",
+    "shadow median -74.5% sampled",
+    "range -48..-90% B1"
+   ],
+   "note": "2,000 paths/slice, fleet run",
+   "cells": "B1 t=14 L=4-7",
+   "proposer": "Astra",
+   "shrink_frac": 0.745
+  },
+  {
+   "name": "Double tail penalty",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "every non-RAW mode",
+    "-9% wall measured",
+    "on since Dec 28"
+   ],
+   "note": "reviewed Opus 5.5",
+   "cells": "all t=14",
+   "proposer": "Hanna",
+   "shrink_frac": 0.09,
+   "line_end_log10": 11.1
+  },
+  {
+   "name": "Endpoint-dual",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B1 only, reviewed A.3",
+    "shadow median -40.6% sampled",
+    "range -28..-55% B1"
+   ],
+   "note": "2,000 paths/slice, fleet run",
+   "cells": "B1 t=14",
+   "proposer": "Astra",
+   "shrink_frac": 0.406
+  },
+  {
+   "name": "Endpoint-first",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B1 only, reviewed A.11",
+    "parity rule included"
+   ],
+   "note": "margins measured",
+   "cells": "B1 t=14",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Phi3 forced Q(1)=0",
+   "status": "active",
+   "owner": "Drew",
+   "rows": [
+    "B1 depth 1, gap fixed",
+    "2 t=13 cells rerun"
+   ],
+   "note": "fix unreviewed, #349",
+   "cells": "B1 t=14",
+   "proposer": "Hanna"
+  },
+  {
+   "name": "Mass-moment prune",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "L>=7, reviewed A.8",
+    "auto-on at L>=7"
+   ],
+   "note": "24,325 exact replays",
+   "cells": "t=14 L=7+",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Integer-lattice tail",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "every non-RAW mode",
+    "-39% nodes at t=10"
+   ],
+   "note": "reviewed A.5, needs A.6",
+   "cells": "all t=14",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Energy-LP + Toeplitz",
+   "status": "active",
+   "owner": "Fable",
+   "rows": [
+    "every non-RAW mode",
+    "never reviewed A.6",
+    "#347 non-Fable review"
+   ],
+   "note": "biggest unreviewed risk",
+   "cells": "all t=14",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Base derivative chain",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "every mode, exact",
+    "not reviewed A.14"
+   ],
+   "note": "float guards unproved",
+   "cells": "all t=14",
+   "proposer": "Neon"
+  },
+  {
+   "name": "Leaf tests",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "discriminant + AM-GM",
+    "certified bound v0.9"
+   ],
+   "note": "A.12 reviewed, A.15 not",
+   "cells": "all t=14 leaves",
+   "proposer": "Opus"
+  },
+  {
+   "name": "Mod-2 parity par_B0",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B0 only, math proved",
+    "code unreviewed A.16"
+   ],
+   "note": "",
+   "cells": "B0 t=14",
+   "proposer": ""
+  },
+  {
+   "name": "Shared A1B0 tree",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "A1 tree serves B0",
+    "not reviewed A.17"
+   ],
+   "note": "",
+   "cells": "A1/B0 t=14",
+   "proposer": ""
+  },
+  {
+   "name": "ASTRA branch caps",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "78 of 263 tasks t12-17",
+    "reviewed A.1"
+   ],
+   "note": "whole cells excluded",
+   "cells": "t=14 high L",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Root-bound caps",
+   "status": "waiting-astra",
+   "owner": "Astra",
+   "rows": [
+    "15 tasks t14-17, live",
+    "review A.13 requested",
+    "~1/3 of t=14 compute"
+   ],
+   "note": "extrapolated, not measured",
+   "cells": "t=14",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Root-coord certs",
+   "status": "waiting-verify",
+   "owner": "Drew",
+   "rows": [
+    "closes t14 L7-8",
+    "1,296 claims, 12.2M certs",
+    "replay pending"
+   ],
+   "note": "unreviewed; wire caps?",
+   "cells": "t=14 L=7-8",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Prefix exclusion L2",
+   "status": "shadow-evaluated",
+   "owner": "Astra",
+   "rows": [
+    "-93-95% (A1,A2) pairs",
+    "t14 L5-6 level 2",
+    "shrink not-yet-measured"
+   ],
+   "note": "thin first, then enum",
+   "cells": "t=14 L=5-6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Root-coord level 3",
+   "status": "waiting-astra",
+   "owner": "Astra",
+   "rows": [
+    "third power sum",
+    "not started, #185",
+    "shrink not-yet-measured"
+   ],
+   "note": "derive relaxation first",
+   "cells": "t=14 L=5-6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Congruence lattice",
+   "status": "waiting-astra",
+   "owner": "Astra",
+   "rows": [
+    "152 patterns untouched",
+    "full lattice untested",
+    "shrink not-yet-measured"
+   ],
+   "note": "pair relations cut 0/25",
+   "cells": "t=14 L=6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Soft Phi charges",
+   "status": "proposed",
+   "owner": "Astra",
+   "rows": [
+    "Phi3/4/6 at depth",
+    "est 0.5-0.7 log D",
+    "shrink not-yet-measured"
+   ],
+   "note": "prototype behind flag",
+   "cells": "t=14-17",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Joint Q0-Q4 cap",
+   "status": "proposed",
+   "owner": "Astra",
+   "rows": [
+    "cheap offline check",
+    "may not beat ck1"
+   ],
+   "note": "check saved prefixes",
+   "cells": "t=14-17",
+   "proposer": "Fable"
+  },
+  {
+   "name": "ASTRA walk AWALK",
+   "status": "waiting-verify",
+   "owner": "Drew",
+   "rows": [
+    "-30 to -70% nodes t10-13",
+    "breaks t14 L>=7",
+    "extend or kill, #345"
+   ],
+   "note": "2^72 arithmetic limit",
+   "cells": "t=14 L=2-6",
+   "proposer": "Astra",
+   "shrink_frac": 0.5
+  },
+  {
+   "name": "Basis-change tree",
+   "status": "proposed",
+   "owner": "Fable",
+   "rows": [
+    "(Q0,Q1,Q2) + lattice",
+    "research, high value",
+    "Factor-100 prompt"
+   ],
+   "note": "attacks projection wall",
+   "cells": "t=15-17",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Non-unit branch",
+   "status": "proposed",
+   "owner": "Drew",
+   "rows": [
+    "|c0|>=2, scope decision",
+    "needed for D(2)=38",
+    "#295"
+   ],
+   "note": "new enumerator needed",
+   "cells": "all t",
+   "proposer": "Hanna"
+  },
+  {
+   "name": "bb_walk C loop",
+   "status": "merged-off",
+   "owner": "Drew",
+   "rows": [
+    "LLL survivor certifier",
+    "opt-in, test runs only",
+    "892s on 110 hard"
+   ],
+   "note": "outer loop unreviewed",
+   "cells": "survivors",
+   "proposer": "Opus"
+  },
+  {
+   "name": "S-mode fixed factor",
+   "status": "merged-off",
+   "owner": "nobody",
+   "rows": [
+    "ENUM_Q_F/S in enum",
+    "worse nodes measured",
+    "8.43M to 11.14M"
+   ],
+   "note": "do not enable",
+   "cells": "-",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Pair congruences m3",
+   "status": "merged-off",
+   "owner": "nobody",
+   "rows": [
+    "T14CUTS_M3=1, off",
+    "0 of 25 cut at L6"
+   ],
+   "note": "sound but too weak",
+   "cells": "t=14 L=6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Sampler + shadow",
+   "status": "merged-off",
+   "owner": "Drew",
+   "rows": [
+    "this PR, off by default",
+    "validated vs exact cell",
+    "local sounding filled grid"
+   ],
+   "note": "turn on to fill grid",
+   "cells": "all cells",
+   "proposer": "Hanna"
+  },
+  {
+   "name": "Mass-moment L<7",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "-0.6% nodes, +4% wall",
+    "measured dead end"
+   ],
+   "note": "do not retry",
+   "cells": "L=2-6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "A0 endpoint-dual",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "0 prunes measured"
+   ],
+   "note": "roots pushed from +1",
+   "cells": "A0",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Congruence on Q alone",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "mathematically impossible",
+    "except B0 parity"
+   ],
+   "note": "do not retry",
+   "cells": "-",
+   "proposer": "Fable"
+  },
+  {
+   "name": "SPOTLIGHT ordering",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "heuristic only",
+    "cannot certify"
+   ],
+   "note": "proposed to kill",
+   "cells": "-",
+   "proposer": "Astra"
+  }
+ ],
+ "cells": [
+  {
+   "t": 8,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 2,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 3,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 4,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 5,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 6,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 7,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 8,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 14,
+   "L": 2,
+   "state": "ready",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 8.01,
+   "sampled_rel_se": 0.057,
+   "paths": 122000,
+   "width_log10": [
+    1.72,
+    2.88,
+    3.88,
+    4.79,
+    5.62,
+    6.36,
+    7.02,
+    7.41,
+    7.58,
+    7.07,
+    6.78,
+    6.54,
+    6.54,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.12,
+    "A1": 7.64,
+    "B0": 7.29,
+    "B1": 7.41
+   }
+  },
+  {
+   "t": 14,
+   "L": 3,
+   "state": "ready",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 9.83,
+   "sampled_rel_se": 0.092,
+   "paths": 184000,
+   "width_log10": [
+    1.9,
+    3.27,
+    4.5,
+    5.62,
+    6.64,
+    7.59,
+    8.44,
+    9.01,
+    9.37,
+    9.16,
+    9.09,
+    8.59,
+    8.03,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.83,
+    "A1": 9.48,
+    "B0": 9.15,
+    "B1": 9.23
+   }
+  },
+  {
+   "t": 14,
+   "L": 4,
+   "state": "ready",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 10.94,
+   "sampled_rel_se": 0.093,
+   "paths": 232000,
+   "width_log10": [
+    2.02,
+    3.53,
+    4.87,
+    6.13,
+    7.28,
+    8.34,
+    9.31,
+    9.98,
+    10.4,
+    10.38,
+    10.25,
+    9.75,
+    9.47,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.03,
+    "A1": 10.63,
+    "B0": 10.34,
+    "B1": 10.09
+   }
+  },
+  {
+   "t": 14,
+   "L": 5,
+   "state": "waiting-cut",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 11.7,
+   "sampled_rel_se": 0.085,
+   "paths": 290000,
+   "width_log10": [
+    2.1,
+    3.7,
+    5.15,
+    6.5,
+    7.75,
+    8.9,
+    9.95,
+    10.71,
+    11.19,
+    11.24,
+    10.87,
+    10.46,
+    9.83,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.69,
+    "A1": 11.36,
+    "B0": 11.2,
+    "B1": 10.78
+   }
+  },
+  {
+   "t": 14,
+   "L": 6,
+   "state": "waiting-cut",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.26,
+   "sampled_rel_se": 0.115,
+   "paths": 336000,
+   "width_log10": [
+    2.16,
+    3.83,
+    5.35,
+    6.77,
+    8.09,
+    9.31,
+    10.42,
+    11.22,
+    11.71,
+    11.76,
+    11.59,
+    11.2,
+    9.82,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.19,
+    "A1": 11.91,
+    "B0": 11.82,
+    "B1": 11.3
+   }
+  },
+  {
+   "t": 14,
+   "L": 7,
+   "state": "waiting-verify",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.43,
+   "sampled_rel_se": 0.071,
+   "paths": 384000,
+   "width_log10": [
+    2.2,
+    3.92,
+    5.49,
+    6.97,
+    8.33,
+    9.59,
+    10.74,
+    11.57,
+    12.04,
+    11.94,
+    11.47,
+    9.83,
+    9.45,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.55,
+    "A1": 12.01,
+    "B0": 12.07,
+    "B1": 11.15
+   }
+  },
+  {
+   "t": 14,
+   "L": 8,
+   "state": "waiting-verify",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.56,
+   "sampled_rel_se": 0.05,
+   "paths": 426000,
+   "width_log10": [
+    2.22,
+    3.99,
+    5.61,
+    7.12,
+    8.53,
+    9.83,
+    10.99,
+    11.82,
+    12.29,
+    11.92,
+    10.98,
+    9.92,
+    7.9,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.61,
+    "A1": 12.08,
+    "B0": 12.14,
+    "B1": 11.83
+   }
+  },
+  {
+   "t": 14,
+   "L": 9,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 10,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 11,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 12,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 2,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 8.77,
+   "sampled_rel_se": 0.144,
+   "paths": 134000,
+   "width_log10": [
+    1.74,
+    2.92,
+    3.96,
+    4.89,
+    5.74,
+    6.51,
+    7.22,
+    7.84,
+    8.07,
+    8.25,
+    7.9,
+    7.9,
+    7.42,
+    7.38,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.73,
+    "A1": 8.44,
+    "B0": 7.97,
+    "B1": 8.24
+   }
+  },
+  {
+   "t": 15,
+   "L": 3,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 10.65,
+   "sampled_rel_se": 0.147,
+   "paths": 200000,
+   "width_log10": [
+    1.93,
+    3.32,
+    4.57,
+    5.71,
+    6.76,
+    7.74,
+    8.64,
+    9.45,
+    9.85,
+    10.15,
+    9.93,
+    9.74,
+    9.57,
+    9.34,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.58,
+    "A1": 10.27,
+    "B0": 9.86,
+    "B1": 10.17
+   }
+  },
+  {
+   "t": 15,
+   "L": 4,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 11.99,
+   "sampled_rel_se": 0.222,
+   "paths": 254000,
+   "width_log10": [
+    2.05,
+    3.58,
+    4.95,
+    6.23,
+    7.41,
+    8.51,
+    9.53,
+    10.46,
+    10.96,
+    11.36,
+    11.34,
+    11.17,
+    11.08,
+    11.16,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.05,
+    "A1": 11.47,
+    "B0": 11.4,
+    "B1": 11.51
+   }
+  },
+  {
+   "t": 15,
+   "L": 5,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.84,
+   "sampled_rel_se": 0.243,
+   "paths": 314000,
+   "width_log10": [
+    2.13,
+    3.76,
+    5.23,
+    6.61,
+    7.89,
+    9.07,
+    10.19,
+    11.2,
+    11.77,
+    12.25,
+    12.28,
+    12.05,
+    11.85,
+    11.82,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.89,
+    "A1": 12.38,
+    "B0": 12.5,
+    "B1": 11.81
+   }
+  },
+  {
+   "t": 15,
+   "L": 6,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.46,
+   "sampled_rel_se": 0.215,
+   "paths": 362000,
+   "width_log10": [
+    2.19,
+    3.89,
+    5.44,
+    6.89,
+    8.24,
+    9.5,
+    10.68,
+    11.75,
+    12.36,
+    12.86,
+    12.88,
+    12.81,
+    12.67,
+    10.46,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.28,
+    "A1": 13.07,
+    "B0": 13.12,
+    "B1": 12.23
+   }
+  },
+  {
+   "t": 15,
+   "L": 7,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.71,
+   "sampled_rel_se": 0.166,
+   "paths": 418000,
+   "width_log10": [
+    2.23,
+    3.99,
+    5.59,
+    7.09,
+    8.5,
+    9.81,
+    11.03,
+    12.14,
+    12.77,
+    13.23,
+    13.15,
+    13.02,
+    12.44,
+    9.78,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.72,
+    "A1": 13.16,
+    "B0": 13.46,
+    "B1": 12.49
+   }
+  },
+  {
+   "t": 15,
+   "L": 8,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.94,
+   "sampled_rel_se": 0.106,
+   "paths": 464000,
+   "width_log10": [
+    2.26,
+    4.06,
+    5.71,
+    7.26,
+    8.71,
+    10.07,
+    11.33,
+    12.46,
+    13.13,
+    13.62,
+    13.32,
+    12.84,
+    11.95,
+    11.32,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.87,
+    "A1": 13.57,
+    "B0": 13.39,
+    "B1": 13.25
+   }
+  },
+  {
+   "t": 15,
+   "L": 9,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 2
+  },
+  {
+   "t": 15,
+   "L": 10,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 11,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 12,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 2,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 9.26,
+   "sampled_rel_se": 0.058,
+   "paths": 142000,
+   "width_log10": [
+    1.76,
+    2.97,
+    4.02,
+    4.97,
+    5.85,
+    6.65,
+    7.38,
+    8.05,
+    8.47,
+    8.69,
+    8.84,
+    8.08,
+    7.59,
+    7.28,
+    7.12,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.4,
+    "A1": 8.8,
+    "B0": 8.64,
+    "B1": 8.69
+   }
+  },
+  {
+   "t": 16,
+   "L": 3,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 11.36,
+   "sampled_rel_se": 0.105,
+   "paths": 216000,
+   "width_log10": [
+    1.95,
+    3.37,
+    4.63,
+    5.8,
+    6.87,
+    7.88,
+    8.81,
+    9.67,
+    10.26,
+    10.66,
+    10.97,
+    10.5,
+    10.45,
+    9.63,
+    9.06,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.48,
+    "A1": 10.86,
+    "B0": 10.86,
+    "B1": 10.73
+   }
+  },
+  {
+   "t": 16,
+   "L": 4,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.67,
+   "sampled_rel_se": 0.11,
+   "paths": 272000,
+   "width_log10": [
+    2.08,
+    3.62,
+    5.02,
+    6.32,
+    7.52,
+    8.65,
+    9.71,
+    10.69,
+    11.39,
+    11.89,
+    12.29,
+    12.09,
+    11.58,
+    10.46,
+    10.47,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.81,
+    "A1": 12.35,
+    "B0": 12.01,
+    "B1": 11.89
+   }
+  },
+  {
+   "t": 16,
+   "L": 5,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.74,
+   "sampled_rel_se": 0.144,
+   "paths": 338000,
+   "width_log10": [
+    2.16,
+    3.81,
+    5.3,
+    6.7,
+    8.01,
+    9.23,
+    10.38,
+    11.45,
+    12.24,
+    12.8,
+    13.27,
+    13.23,
+    13.02,
+    11.64,
+    11.56,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.99,
+    "A1": 13.31,
+    "B0": 13.14,
+    "B1": 13.07
+   }
+  },
+  {
+   "t": 16,
+   "L": 6,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 14.28,
+   "sampled_rel_se": 0.142,
+   "paths": 392000,
+   "width_log10": [
+    2.22,
+    3.94,
+    5.51,
+    6.99,
+    8.37,
+    9.66,
+    10.89,
+    12.03,
+    12.87,
+    13.45,
+    13.93,
+    13.81,
+    12.75,
+    11.85,
+    9.5,
+    null
+   ],
+   "quadrants": {
+    "A0": 13.33,
+    "A1": 14.04,
+    "B0": 13.64,
+    "B1": 13.25
+   }
+  },
+  {
+   "t": 16,
+   "L": 7,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 14.94,
+   "sampled_rel_se": 0.208,
+   "paths": 456000,
+   "width_log10": [
+    2.26,
+    4.04,
+    5.67,
+    7.2,
+    8.63,
+    9.99,
+    11.26,
+    12.45,
+    13.35,
+    13.99,
+    14.5,
+    14.41,
+    14.21,
+    13.3,
+    11.37,
+    null
+   ],
+   "quadrants": {
+    "A0": 13.88,
+    "A1": 14.57,
+    "B0": 14.56,
+    "B1": 13.8
+   }
+  },
+  {
+   "t": 16,
+   "L": 8,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 15.2,
+   "sampled_rel_se": 0.111,
+   "paths": 502000,
+   "width_log10": [
+    2.29,
+    4.12,
+    5.8,
+    7.38,
+    8.86,
+    10.26,
+    11.58,
+    12.8,
+    13.73,
+    14.37,
+    14.93,
+    14.51,
+    14.03,
+    12.37,
+    10.8,
+    null
+   ],
+   "quadrants": {
+    "A0": 14.21,
+    "A1": 14.68,
+    "B0": 14.7,
+    "B1": 14.64
+   }
+  },
+  {
+   "t": 16,
+   "L": 9,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 0
+  },
+  {
+   "t": 16,
+   "L": 10,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 16,
+   "L": 11,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 12,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 17,
+   "L": 2,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 9.86,
+   "sampled_rel_se": 0.067,
+   "paths": 152000,
+   "width_log10": [
+    1.79,
+    3.01,
+    4.08,
+    5.06,
+    5.95,
+    6.77,
+    7.53,
+    8.23,
+    8.87,
+    9.1,
+    9.31,
+    9.41,
+    8.44,
+    8.1,
+    7.34,
+    4.74,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.92,
+    "A1": 9.37,
+    "B0": 9.23,
+    "B1": 9.37
+   }
+  },
+  {
+   "t": 17,
+   "L": 3,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.22,
+   "sampled_rel_se": 0.157,
+   "paths": 226000,
+   "width_log10": [
+    1.97,
+    3.41,
+    4.69,
+    5.88,
+    6.97,
+    7.99,
+    8.95,
+    9.85,
+    10.67,
+    11.12,
+    11.51,
+    11.83,
+    11.59,
+    10.91,
+    9.35,
+    9.55,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.26,
+    "A1": 11.9,
+    "B0": 11.43,
+    "B1": 11.62
+   }
+  },
+  {
+   "t": 17,
+   "L": 4,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.76,
+   "sampled_rel_se": 0.373,
+   "paths": 290000,
+   "width_log10": [
+    2.1,
+    3.67,
+    5.08,
+    6.4,
+    7.63,
+    8.77,
+    9.86,
+    10.89,
+    11.83,
+    12.36,
+    12.85,
+    13.29,
+    13.13,
+    13.16,
+    11.21,
+    10.37,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.5,
+    "A1": 13.59,
+    "B0": 13.0,
+    "B1": 12.75
+   }
+  },
+  {
+   "t": 17,
+   "L": 5,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 14.75,
+   "sampled_rel_se": 0.177,
+   "paths": 362000,
+   "width_log10": [
+    2.18,
+    3.85,
+    5.37,
+    6.79,
+    8.11,
+    9.36,
+    10.54,
+    11.65,
+    12.68,
+    13.29,
+    13.85,
+    14.29,
+    14.1,
+    14.04,
+    13.44,
+    12.53,
+    null
+   ],
+   "quadrants": {
+    "A0": 14.2,
+    "A1": 14.24,
+    "B0": 14.2,
+    "B1": 13.8
+   }
+  },
+  {
+   "t": 17,
+   "L": 6,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 15.79,
+   "sampled_rel_se": 0.323,
+   "paths": 424000,
+   "width_log10": [
+    2.25,
+    3.99,
+    5.58,
+    7.08,
+    8.48,
+    9.8,
+    11.07,
+    12.25,
+    13.35,
+    14.02,
+    14.63,
+    15.16,
+    15.5,
+    15.0,
+    11.38,
+    11.17,
+    null
+   ],
+   "quadrants": {
+    "A0": 14.55,
+    "A1": 15.53,
+    "B0": 15.32,
+    "B1": 14.49
+   }
+  },
+  {
+   "t": 17,
+   "L": 7,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 16.16,
+   "sampled_rel_se": 0.363,
+   "paths": 488000,
+   "width_log10": [
+    2.29,
+    4.1,
+    5.74,
+    7.3,
+    8.76,
+    10.14,
+    11.45,
+    12.69,
+    13.83,
+    14.54,
+    15.21,
+    15.64,
+    15.53,
+    15.64,
+    13.97,
+    13.97,
+    null
+   ],
+   "quadrants": {
+    "A0": 15.31,
+    "A1": 15.89,
+    "B0": 15.58,
+    "B1": 14.86
+   }
+  },
+  {
+   "t": 17,
+   "L": 8,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 16.66,
+   "sampled_rel_se": 0.272,
+   "paths": 542000,
+   "width_log10": [
+    2.33,
+    4.18,
+    5.89,
+    7.49,
+    9.0,
+    10.43,
+    11.79,
+    13.07,
+    14.25,
+    15.01,
+    15.71,
+    16.29,
+    15.95,
+    15.79,
+    15.72,
+    10.24,
+    null
+   ],
+   "quadrants": {
+    "A0": 16.19,
+    "A1": 16.04,
+    "B0": 16.05,
+    "B1": 15.92
+   }
+  },
+  {
+   "t": 17,
+   "L": 9,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 0
+  },
+  {
+   "t": 17,
+   "L": 10,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 1
+  },
+  {
+   "t": 17,
+   "L": 11,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 17,
+   "L": 12,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 17,
+   "L": 13,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 17,
+   "L": 14,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 17,
+   "L": 15,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  }
+ ],
+ "progress": [
+  {
+   "t": 14,
+   "baseline_log10": 13.19,
+   "current_log10": 12.94,
+   "verified_log10": 12.94,
+   "proposed_log10": 13.0,
+   "provenance": "sampled-fleet L2-8",
+   "verdict": "not ready: L5-8 waiting",
+   "paths": 1974000,
+   "rel_se": 0.039
+  },
+  {
+   "t": 15,
+   "baseline_log10": 14.31,
+   "current_log10": 14.24,
+   "verified_log10": 14.24,
+   "proposed_log10": 14.26,
+   "provenance": "sampled-fleet L2-8",
+   "verdict": "campaign open",
+   "paths": 2146000,
+   "rel_se": 0.081
+  },
+  {
+   "t": 16,
+   "baseline_log10": 15.42,
+   "current_log10": 15.43,
+   "verified_log10": 15.43,
+   "proposed_log10": 15.38,
+   "provenance": "sampled-fleet L2-8",
+   "verdict": "campaign open",
+   "paths": 2318000,
+   "rel_se": 0.094
+  },
+  {
+   "t": 17,
+   "baseline_log10": 16.96,
+   "current_log10": 16.83,
+   "verified_log10": 16.83,
+   "proposed_log10": 16.93,
+   "provenance": "sampled-fleet L2-8",
+   "verdict": "witness row, campaign open",
+   "paths": 2484000,
+   "rel_se": 0.204
+  }
+ ],
+ "sounding": {
+  "where": "fleet: oci-e5-ad1, job sampler-1",
+  "paths": 8922000,
+  "paths_per_slice": 2000,
+  "wall_sec": 243,
+  "label": "sampled-fleet",
+  "generated": "2026-12-29 sounding-job",
+  "shadow_median_saved_frac": {
+   "cube-pair": 0.745,
+   "endpoint-dual": 0.406
+  },
+  "cpu_sec": 1944,
+  "job": "sampler-1",
+  "commit": "9b5df034",
+  "fleet_note": "8 cores, 4 min; modelled cost about $0.01, not billed; sampler sizes only, never cut safety"
+ }
+}
