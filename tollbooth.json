@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T05:06:01Z",
+ "generated_at": "2026-12-30T05:07:09Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/derivation2-mirror-index",
-   "conclusion": "success",
-   "created": "2026-12-30T02:04:15Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52659714103,
-   "jobs": 9,
-   "longest_job": 12.0,
-   "longest_job_name": "checks",
-   "pr": 801,
-   "slowest_checkout": 5.0,
-   "start_spread": 18.0,
-   "suites": [],
-   "tiers": {
-    "changes": 2.5,
-    "checks": 10.5,
-    "gap": 5.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 27.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "hanna/sounding-cutboard-ab",
    "conclusion": "success",
@@ -1457,6 +1433,60 @@
    },
    "wall": 214.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "fix/cpc-fp-ok-accept-eval-method-16",
+   "conclusion": "success",
+   "created": "2026-12-30T05:02:48Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52683573822,
+   "jobs": 18,
+   "longest_job": 148.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 804,
+   "slowest_checkout": 5.0,
+   "start_spread": 200.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     137.5,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     93.0,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.7,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     76.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     61.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 133.8,
+    "changes": 2.0,
+    "checks": 15.0,
+    "cluster": 26.4,
+    "enum": 5.4,
+    "fleet": 11.4,
+    "gap": 6.0,
+    "turnstile": 3.0,
+    "wait": 33.0
+   },
+   "wall": 237.0,
+   "warn_sec": 150.0
   },
   {
    "branch": "feat/job-interrupt",
