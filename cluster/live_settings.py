@@ -15,6 +15,10 @@ Nothing changes when there is no object, when this node's code is older, or when
 `MAX_AGE_SEC` (S3 unreadable for that long: the node's own node.env applies again). A test run (the overlay
 `PISOT_TEST_OVERLAY` is set) and a node with `PISOT_LIVE_SETTINGS=0` never use it.
 
+Most settings are read while the node runs. A few (AT_JOB_START: workers, window, sharing, the S3 library) are read
+when the job loop starts a job: it hands them to run.sh as if the node's own node.env held them, so
+a job already running keeps what it started with and the next job gets the new value. A job's own setting wins.
+
 Used from a shell script (run.sh):  python3 cluster/live_settings.py get PISOT_IDLE_GRACE_SEC
   prints the live value, or nothing when none applies. `show` prints everything that applies.
 Run `python3 cluster/live_settings.py --help` for the rest. Docs: docs/LIVE_SETTINGS.md.
@@ -36,8 +40,8 @@ def node_object(node):
     return f'node-{node}'
 
 
-# name -> (kind, low, high, what it is). `int` and `flag` take a whole number in the range; a flag is 0 or 1.
-# Money, code and what the search excludes are not here, on purpose (docs/LIVE_SETTINGS.md, "What is not here").
+# name -> (kind, low, high, what it is). `int` and `flag` take a whole number in the range; a flag is 0 or 1. Money, code
+# and what the search excludes are not here, on purpose (docs/LIVE_SETTINGS.md, "What is not here").
 SCHEMA = {
     # Seconds an out-of-work node waits before it powers off. At least 45, so the job loop's own waits fit inside:
     # a crashed job is offered again after crash_wait (30 s) plus up to one poll (5 s), a gave-way job after
@@ -48,6 +52,29 @@ SCHEMA = {
     'PISOT_DISK_WARN_PCT': ('int', 1, 50, 'a notice when the data disk has less than this percentage free'),
     'PISOT_STATUS_FULL_SEC': ('int', 10, 60, 'seconds between full status uploads to the dashboard feed'),
     'PISOT_BARK_TTL_SEC': ('int', 0, 600, 'seconds before a non-urgent Bark notice is deleted (0 keeps all)'),
+    # Phase 2, the performance knobs. They take effect when the next job starts (AT_JOB_START below). None of them
+    # changes which cells are searched or what is excluded; they change how fast and how the work is shared.
+    # run.sh bounds: the window is 1 to 128 (as for a test run's PISOT_TEST_WINDOW), sharing is 0 to 600 s.
+    'PISOT_WORKERS': ('int', 1, 128, 'search workers per job (the cores it uses); a job that names its own count wins'),
+    'PISOT_WINDOW': ('int', 1, 128, 'cells a node claims ahead; without it, workers plus 2'),
+    # Two sharing timers, because there are two ways a job shares its long pieces: worker.py's own (PISOT_SHARE_LONG_SEC)
+    # and the piece queue's (PISOT_PIECE_QUEUE_SHARE_SEC), which a shared proof job uses by default.
+    'PISOT_SHARE_LONG_SEC': ('int', 0, 600, 'seconds before a long piece is split for idle cores (0 = never)'),
+    'PISOT_PIECE_QUEUE_SHARE_SEC': ('int', 0, 600, 'the same timer for a job that uses the piece queue'),
+    'PISOT_AWS_LIB': ('flag', 0, 1, '1: S3 calls run inside the worker with the pinned library; 0: one aws command per call'),
+}
+# Not here: PISOT_ASTRA_WALK. Switching the walk engine needs the queue drained and clean local progress on every node
+# (docs/ASTRA_WALK_FAST.md, "One walk per queue"); a live value would switch each node at its own next job.
+# The settings read when a job starts, not while it runs: the job loop passes them to run.sh with the job.
+AT_JOB_START = frozenset(('PISOT_WORKERS', 'PISOT_WINDOW', 'PISOT_SHARE_LONG_SEC', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_AWS_LIB'))
+# Only in a node's own file: nodes have 2 to 32 cores, so one fleet-wide worker count would be wrong for most of them.
+NODE_ONLY = frozenset(('PISOT_WORKERS',))
+# What a test job can set that replaces the live value inside run.sh (a test run's own choice wins).
+TEST_OVERRIDES = {
+    'PISOT_WINDOW': ('PISOT_TEST_WINDOW',),
+    'PISOT_SHARE_LONG_SEC': ('PISOT_TEST_SHARE_LONG_SEC', 'PISOT_TEST_FLOWLINE_ENABLED'),
+    'PISOT_PIECE_QUEUE_SHARE_SEC': ('PISOT_TEST_PIECE_QUEUE_SHARE_SEC', 'PISOT_TEST_FLOWLINE_ENABLED'),
+    'PISOT_AWS_LIB': ('PISOT_TEST_AWS_LIB',),
 }
 # Not here: PISOT_STARTUP_BENCH and PISOT_UP_PUSH. Both are read once at boot, before the job loop has read S3, and a
 # machine that was off has a local file older than MAX_AGE_SEC by then, so a live value could never reach them.
@@ -70,6 +97,12 @@ def parse_value(name, raw):
     if not lo <= raw <= hi:
         return False, f'must be {lo} to {hi}' if kind == 'int' else 'must be 0 or 1'
     return True, raw
+
+
+def describe(name):
+    """The allowed values of a setting, for the list in an error: '45-480' or '0-1'."""
+    _, lo, hi, _ = SCHEMA[name]
+    return f'{lo}-{hi}'
 
 
 def validate(doc):
@@ -102,6 +135,9 @@ def merge(fleet_doc, node_doc):
             values[name], source[name] = value, label
         for name, why in bad.items():
             errors[f'{label}:{name}'] = why
+        for name in sorted(NODE_ONLY & set(got) if label == 'fleet' else ()):     # one count for every node is wrong for most
+            del values[name], source[name]
+            errors[f'fleet:{name}'] = 'only for one node (set it with --node)'
     return values, source, errors
 
 
@@ -170,6 +206,22 @@ def effective(name, default, env=None, path=None, now=None):
         return live
     own = env.get(name)
     return str(default) if own is None or own == '' else str(own)
+
+
+def start_env(env=None, path=None, now=None):
+    """{name: text} of the live values a job starting now should get, for the job loop to merge into its environment.
+    Only AT_JOB_START settings."""
+    got = {}
+    for name in sorted(AT_JOB_START):
+        value = get(name, env=env, path=path, now=now)
+        if value is not None:
+            got[name] = value
+    return got
+
+
+def overridden(name, env):
+    """Does the job's own environment hold a setting that replaces the live `name` inside run.sh (a test run's choice)?"""
+    return any(str(env.get(other, '')).strip() != '' for other in TEST_OVERRIDES.get(name, ()))
 
 
 def main(argv=None):
