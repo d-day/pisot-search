@@ -413,7 +413,7 @@ check "local teardown leaves other files alone"   test -d "$T/home"
 { cat "$T/ops/clusters/t-gcp.env"; echo PISOT_MODE=speculative; } > "$T/ops/clusters/t-spec.env"
 out="$(ops deploy.sh t-spec --dry-run --yes)"
 check "deploy refuses a test without description" grep -q 'needs a plain-English description' <<<"$out"
-JL="$T/job_py.log"
+export JL="$T/job_py.log"
 cat > "$T/ops/job.py" <<STUB
 import json, sys
 with open('$JL', 'w') as f:
@@ -422,6 +422,7 @@ STUB
 job_has() { python3 -c "import json,sys; a=json.load(open('$JL')); sys.exit(0 if sys.argv[1] in a else 1)" "$1"; }
 job_pair() { python3 -c "import json,sys; a=json.load(open('$JL')); k,v=sys.argv[1],sys.argv[2]; sys.exit(0 if any(a[i]==k and a[i+1]==v for i in range(len(a)-1)) else 1)" "$1" "$2"; }
 job_not() { ! job_has "$1"; }
+export -f job_has job_pair job_not
 
 : > "$JL"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --survivors analysis/x.jsonl --per-cell 3 --run-id chk-1 --by Drew \
