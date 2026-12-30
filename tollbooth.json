@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T04:39:17Z",
+ "generated_at": "2026-12-30T04:40:32Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/derivation2-review-conditions",
-   "conclusion": "success",
-   "created": "2026-12-30T01:28:36Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52654804823,
-   "jobs": 9,
-   "longest_job": 16.0,
-   "longest_job_name": "checks",
-   "pr": 795,
-   "slowest_checkout": 8.0,
-   "start_spread": 23.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.0,
-    "checks": 14.0,
-    "gap": 6.0,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 34.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1408,6 +1384,71 @@
    },
    "wall": 172.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-30T04:36:37Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52680242815,
+   "jobs": 20,
+   "longest_job": 117.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 807,
+   "slowest_checkout": 5.0,
+   "start_spread": 198.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     107.7,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     93.1,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.4,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     83.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     82.8,
+     60.0
+    ],
+    [
+     "analysis/test_biased_split.py",
+     63.7,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     62.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 104.2,
+    "changes": 4.0,
+    "checks": 15.8,
+    "cluster": 26.1,
+    "enum": 3.0,
+    "fleet": 15.3,
+    "gap": 8.0,
+    "rust": 21.6,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 208.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
