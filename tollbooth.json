@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T07:08:04Z",
+ "generated_at": "2026-12-30T07:11:32Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,56 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T03:29:11Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52671294631,
-   "jobs": 20,
-   "longest_job": 106.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 806,
-   "slowest_checkout": 6.0,
-   "start_spread": 156.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     92.6,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     72.6,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     64.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     64.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 77.2,
-    "changes": 2.5,
-    "checks": 15.9,
-    "cluster": 25.2,
-    "enum": 1.4,
-    "fleet": 13.2,
-    "gap": 5.0,
-    "rust": 15.5,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 165.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/pill-one-no-data",
    "conclusion": "success",
@@ -1567,6 +1517,63 @@
     "wait": 6.0
    },
    "wall": 160.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "hanna/samples-before-after",
+   "conclusion": "failure",
+   "created": "2026-12-30T07:08:27Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "analysis (analysis-3, 4)",
+    "analysis (analysis-5, 4)",
+    "turnstile"
+   ],
+   "id": 52700391549,
+   "jobs": 18,
+   "longest_job": 134.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 815,
+   "slowest_checkout": 5.0,
+   "start_spread": 153.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     122.7,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     102.3,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     81.8,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     75.4,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     60.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 100.5,
+    "changes": 2.5,
+    "checks": 8.5,
+    "cluster": 22.5,
+    "fleet": 12.0,
+    "gap": 7.0,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 163.0,
    "warn_sec": 150.0
   }
  ],
