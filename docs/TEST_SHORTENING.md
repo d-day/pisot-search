@@ -11,7 +11,6 @@ Each job holds only the permissions it needs.
 
 1. **`select`:** ranks test files by recorded CI seconds (`checks/shard_weights.json`).
    It looks at the `n` slowest files not yet in the ledger and picks the `m` easiest to shorten.
-   `n` is `top_n` and `m` is `pick_m` in `checks/shorten_ledger.json`, `10` and `2` to start; change them in a pull request.
    "Easiest" means sleeps, polling loops, oversized inputs, duplicated assertions and repeated fixtures, counted from the source.
    The reason is printed and copied into each pull request.
 2. **`propose`:** exchanges the run's GitHub OIDC token for an Anthropic access token, then makes one `claude-fable-5-2` call per file.
@@ -20,6 +19,14 @@ Each job holds only the permissions it needs.
 4. **`open-prs`:** opens one pull request per accepted file, and one ledger-only pull request for the rest.
 
 A batch does not start while an earlier `shorten/*` pull request is open, because that batch's spend is not on `main` yet.
+
+## Batch size
+
+Two numbers in `checks/shorten_ledger.json` set how big each batch is.
+Change them in a pull request.
+
+- `top_n`: how many of the slowest unprocessed files to look at, `10` to start.
+- `pick_m`: how many of those to send to Fable, `2` to start.
 
 ## The gate
 
