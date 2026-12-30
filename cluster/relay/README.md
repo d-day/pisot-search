@@ -1,6 +1,6 @@
 # Pulse relay (Cloudflare Worker)
 
-Future home: `pisot-fleet`.
+*Future home: `pisot-fleet`*
 
 One Cloudflare Worker and one Durable Object fan out each feed's newest 1 s pulse in memory to open dashboards; nothing is stored per pulse.
 

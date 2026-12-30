@@ -1,6 +1,6 @@
 # Repository checks
 
-Future home: `pisot-lab` (primary; `check_results.py`/`check_survivors.py` → `pisot-ledger`/`pisot-check`, `check_fleet.py`/`ci_run_time.py`/`test_node_work_is_visible.py` → `pisot-fleet`).
+*Future home: `pisot-lab` (primary; `check_results.py`/`check_survivors.py` → `pisot-ledger`/`pisot-check`, `check_fleet.py`/`ci_run_time.py`/`test_node_work_is_visible.py` → `pisot-fleet`)*
 
 Six stdlib+git checks enforce [AGENTS.md](../AGENTS.md) rules.
 Run all six with `make check`; GitHub Actions runs them alongside `make test` on every PR and push to `main`.

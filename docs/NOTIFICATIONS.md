@@ -1,6 +1,6 @@
 # Phone notifications (ntfy and Bark)
 
-Future home: pisot-fleet
+*Future home: `pisot-fleet`*
 
 Nodes send push notices via [ntfy.sh](https://ntfy.sh), [Bark](https://bark.day.app), or both.
 This page lists every notice, examples, the verbatim truth table, the 2026-12-21 review, and future ideas.

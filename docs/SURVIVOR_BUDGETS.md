@@ -1,6 +1,6 @@
 # Survivor certification budgets: data and open problem
 
-Future home: `pisot-lab` (primary; cap and method decisions feed `pisot-engine` and `pisot-check`).
+*Future home: `pisot-lab` (primary; cap and method decisions feed `pisot-engine` and `pisot-check`)*
 
 *Data gathered 2026-12-22 on aws-east2 from S3 done records, the committed ledger, `recert_results.jsonl`, and an Astra exact-check probe. Raw data: `analysis/survivor_budgets/`.*
 

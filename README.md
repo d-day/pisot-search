@@ -2,7 +2,7 @@
 
 # Negative-Trace Pisot Minimality Search
 
-Future home: pisot-ledger (splits with pisot-spec: problem definitions, and pisot-lab: research results and quick start)
+*Future home: `pisot-ledger` (splits with `pisot-spec`: problem definitions, and `pisot-lab`: research results and quick start)*
 
 [![tests](https://img.shields.io/github/actions/workflow/status/d-day/pisot-search/tests.yml?branch=main&label=tests)](https://github.com/d-day/pisot-search/actions/workflows/tests.yml)
 [![pages](https://img.shields.io/github/actions/workflow/status/d-day/pisot-search/pages/pages-build-deployment?label=pages)](https://github.com/d-day/pisot-search/actions/workflows/pages-build-deployment)
@@ -13,8 +13,6 @@ Computational and analytic research into **minimal-degree irreducible Pisot poly
 
 ## [▶ Take the visual tour](https://d-day.github.io/pisot-search/intro.html)
 
-[![The tour, step 5: AI assistants cut the grid down](docs/assets/intro-tour.png)](https://d-day.github.io/pisot-search/intro.html)
-
 *Seven short interactive steps, no maths needed (~5 min).*
 
 **[Live dashboard](https://d-day.github.io/pisot-search/dashboard.html)** ·
@@ -23,8 +21,6 @@ Computational and analytic research into **minimal-degree irreducible Pisot poly
 [Glossary](#glossary) ·
 [Cleared so far](#cleared-by-brute-force) ·
 [Quick start](#quick-start)
-
-[![Coverage heatmap on the live dashboard: rows t=8 to t=13 certified, t=14 to t=17 pending](docs/assets/dashboard.png)](https://d-day.github.io/pisot-search/dashboard.html)
 
 </div>
 
@@ -169,16 +165,20 @@ Each AI contributor added specific mathematical or engineering advances.
 
 We combine $P$ with its reversal $P^*$, fold with $y = z + 1/z + 2$ to get $Q(y)$ with positive real roots, enumerate $Q$, and check whether any genuine $P$ lifts back.
 
-- **$d$:** degree of $P$ (trace −2 search covers $d \le 37$).
-- **$t$:** degree of $Q$ (about $d/2$; one dashboard row per $t$).
-- **Case A / B:** Case A has a forced root at $z = 1$ ($d = 2t + \delta + 3$); Case B does not ($d = 2t + \delta + 2$).
-- **$\delta$:** 0 or 1 (forced root at $z = -1$).
-- **$L$:** leading coefficient of $Q$ (above certified $L$-caps, excluded outright as ✕).
-- **Ceiling:** bound on $Q$'s other coefficients.
-- **Cell (task):** one `(case, t, δ, L)` unit, e.g. **A13 δ1 L2** ($d=30$, roots at $1$ and $-1$, $L=2$).
-- **Quadrant:** one $(t, L)$ square split into `Aδ0`, `Aδ1`, `Bδ0`, `Bδ1`.
-- **Survivor:** candidate $Q$ passing AM-GM and parity filters.
-- **Certified row:** a $t$ where every cell is done and every survivor is **EMPTY** (`docs/certified_rows.json`, built by `cluster/certify_rows.py`; see [`certificates/`](certificates/README.md)).
+| Term | Meaning |
+|---|---|
+| $d$ | Degree of $P$ ($d \le 37$) |
+| $t$ | Degree of $Q$ (about $d/2$) |
+| Case A / B | Forced root $z=1$ or not |
+| $\delta$ | Forced root at $z=-1$ (`0`/`1`) |
+| $L$ | Leading coefficient of $Q$ |
+| Ceiling | Bound on $Q$'s other coefficients |
+| Cell (task) | One `(case, t, δ, L)` unit |
+| Quadrant | One $(t, L)$ square (`Aδ0`..`Bδ1`) |
+| Survivor | Candidate $Q$ passing filters |
+| Certified row | Full $t$ row, all EMPTY |
+
+- **Case formulas:** Case A has $d = 2t + \delta + 3$; Case B has $d = 2t + \delta + 2$. Above certified $L$-caps, cells are excluded outright (✕). Example cell: **A13 δ1 L2** ($d=30$, roots at $1$ and $-1$, $L=2$). Certified rows live in `docs/certified_rows.json` (`cluster/certify_rows.py`; see [`certificates/`](certificates/README.md)).
 
 Survivor outcomes:
 
@@ -232,18 +232,13 @@ Closed: `308 / 308` cells and **`510,855 / 510,855` survivors excluded** (all un
 Test runs share the same nodes and code, appear on the live dashboard, and **never count toward the proof** ([`TEST_RUNS.md`](docs/TEST_RUNS.md)): verification (saved survivors straight to checker), smoke tests, benchmarks, and power-on self-tests.
 
 Verification stages: (1) short walk, (2) LLL (lattice short-vector reduction), (3) long search.
-Below: all 1,167 survivors of $t = 11\text{–}13$ checked on one 32-core node in <5 min (8× speed; 0 valid Pisot).
-
-![A verification test run on the live dashboard](docs/assets/checker-run.gif)
+On one 32-core node, all 1,167 hard survivors of $t = 11\text{–}13$ settled EMPTY in under 5 minutes (0 valid Pisot).
 
 ---
 
 ## The search landscape
 
-Predicted trace −2 unit enumeration work on an exaggerated log scale.
-The ridge at $L = 4\text{–}7$ dominates remaining compute; $t = 8\text{–}11$ is cleared; high $L$ is excluded by certified $L$-caps (✕).
-
-![Coverage heatmap in 3D](docs/assets/coverage-heatmap-3d.svg)
+Predicted trace −2 unit enumeration work concentrates on the ridge at $L = 4\text{–}7$, while $t = 8\text{–}13$ is cleared and high $L$ is excluded by certified $L$-caps (✕).
 
 ---
 
@@ -252,7 +247,7 @@ The ridge at $L = 4\text{–}7$ dominates remaining compute; $t = 8\text{–}11$
 Build `enum_q` and run the fast local checks:
 
 ```bash
-# Build enum_q (v0.5) and run self-tests
+# Build enum_q and run self-tests
 bash cluster/build_linux.sh
 
 # Run Astra's exact residue-moment verifier on its pinned 250-row snapshot (~4.5s)

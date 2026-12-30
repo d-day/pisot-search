@@ -1,6 +1,6 @@
 # Jobs
 
-Future home: pisot-fleet (splits with pisot-lab: test-run fault hooks and Lean bundle experiments)
+*Future home: `pisot-fleet` (splits with `pisot-lab`: test-run fault hooks and Lean bundle experiments)*
 
 When `PISOT_JOBS` is set in `node.env` (off by default), a node pulls the highest-priority job from a shared list.
 Whether work counts toward the proof is a property of the job, not the node.
@@ -70,6 +70,13 @@ Follow with `job.py wait <id> --poll 5`; never sleep minutes between looks.
 
 ![Share of jobs a node had started, by wait, for three classes of start](assets/job_start_latency.svg)
 
+Regenerate from live bucket data ([COST_LEDGER.md](COST_LEDGER.md)):
+
+```
+python3 analysis/job_start_latency.py pull latency.json        # about 15 s; needs boto3
+python3 analysis/job_start_latency.py report latency.json --svg docs/assets/job_start_latency.svg
+```
+
 Measured on `289` jobs (`2026-12-27` to `2026-12-29`) from `job.py start` to `status.ran_on`:
 
 | Class | Median | 90% by |
@@ -85,12 +92,6 @@ Measured on `289` jobs (`2026-12-27` to `2026-12-29`) from `job.py start` to `st
 - **Grace retry window:** `PISOT_IDLE_GRACE_SEC` defaults to `45` s (was `5` min until `2026-12-29`). Retries inside `45` s hit `already on`; fixes usually take longer (`powered off`, median `84 s`).
 - **Look cost:** `9` objects, `0.63 s` with pinned `boto3` (~`6,500` req/h at `5 s`, <1¢). Without `boto3`, each object spawns `aws`.
 - **No sign after 2 min:** run `job.py show <id>` (`status.waiting` names blockers).
-- **Reproduce** ([COST_LEDGER.md](COST_LEDGER.md)):
-
-```
-python3 analysis/job_start_latency.py pull latency.json        # about 15 s; needs boto3
-python3 analysis/job_start_latency.py report latency.json --svg docs/assets/job_start_latency.svg
-```
 
 ## What `job.py show` and `job.py list` say about timing and code
 
@@ -117,51 +118,62 @@ python3 cluster/ops/job.py start watch-1 --watch-unit 'p1kit-runner@*.service' -
 
 ## Test settings
 
-`--set` accepts only these settings, in test jobs only (`docs/TEST_RUNS.md`).
-`PISOT_ASTRA_WALK` (proof path) is not a test setting.
+`--set` accepts only the allowlisted settings below, in test jobs only (`docs/TEST_RUNS.md`).
+`PISOT_ASTRA_WALK` (proof path) is never accepted.
 
-- **`PISOT_TEST_CERTCHECK_MODE`** (`--certs`): `fast`, `exact`, or `both`.
-- **`PISOT_TEST_RECHECK_SHA256`** (`--recheck`): required folder hash.
-- **`PISOT_TEST_FOREIGN_GAP` / `PISOT_TEST_FOREIGN_WAIT`** (`--watch-unit`): seconds without unit to end / wait to start.
-- **`PISOT_TEST_LEASE_TTL`** (searches): claim lease seconds without heartbeat.
-- **`PISOT_TEST_CRASH_AFTER_SEC`** (searches): seconds until one crash (`1`–`3600`).
-- **`PISOT_TEST_FAIL_CELL`** (searches): one cell (e.g. `B12.1.4`) that fails.
-- **`PISOT_TEST_UPDATE_UNDER_JOB_SEC`** (searches): seconds into pinned job until update (`1`–`3600`).
-- **`PISOT_TEST_AWS_LIB`** (searches): `1` pinned library; `0` `aws` CLI.
-- **`PISOT_TEST_WINDOW`** (searches): round-robin window (`1`–`128`).
-- **`PISOT_TEST_STARTUP_BENCH`** (searches): `1` run; `0` skip.
-- **`PISOT_TEST_SHARE_LONG_SEC`** (searches): seconds before idle cores split a piece (`0`–`600`; `0` off).
-- **`PISOT_TEST_SHARE_FANOUT`** (searches): in-memory fan-out splits (`0`–`16`).
-- **`PISOT_TEST_SHARE_LOW_WATER`** (searches): low-water trigger (`0`–`128`).
-- **`PISOT_TEST_DECOUPLE_CHECK`** (searches): `1` decoupled parallel check; `0` off.
-- **`PISOT_TEST_CHECK_CHUNK_LINES`** (searches): chunk lines (`1`–`100000`).
-- **`PISOT_TEST_SPLIT_BIAS_PCT`** (searches): split percentage (`10`–`90`).
-- **`PISOT_TEST_INIT_E2_GEO`** (searches): `1` geometric `E2`; `0` uniform.
-- **`PISOT_TEST_FLOWLINE_ENABLED`** (searches): `1` Flowline defaults; `0` off.
-- **`PISOT_TEST_CLAIM_ORDER`** (searches): `list`, `longest`, `balanced`, or `random`.
-- **`PISOT_TEST_SPLIT_DEPTH`** (searches): split depth (`0`–`99`).
-- **`PISOT_TEST_LAZY_CLAIM`** (searches): `1` lazy claiming; `0` off.
-- **`PISOT_TEST_PIECE_MIRROR`** (searches): `dynamo` or `0`.
-- **`PISOT_TEST_PIECE_MIRROR_DRAIN_SEC`** (searches): drain seconds (`1`–`7200`).
-- **`PISOT_TEST_PIECE_QUEUE`** (searches): `dynamo` or `0` ([PIECE_QUEUE.md](PIECE_QUEUE.md)).
-- **`PISOT_TEST_PIECE_QUEUE_LEASE_SEC`** (searches): lease seconds (`60`–`3600`).
-- **`PISOT_TEST_PIECE_QUEUE_SPILL_BYTES`** (searches): S3 spill threshold (`0`–`350000`).
-- **`PISOT_TEST_PIECE_QUEUE_SHARE_SEC`** (searches): seconds before split (`0`–`600`).
-- **`PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH`** (searches): split depth (`0`–`99`).
-- **`PISOT_TEST_PIECE_QUEUE_BURST_SEC`** (searches): token bank seconds (`1`–`300`, default `2`).
-- **`PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT`** (searches): `1` split new cell first; `0` off.
-- **`PISOT_TEST_PIECE_QUEUE_FANOUT`** (searches): halve range children (`0`–`16`; `0` off).
-- **`PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC`** (searches): paced table re-read (`0`–`30`, default `5`; `0` = every 30 s).
-- **`PISOT_TEST_PIECE_QUEUE_TABLE_UNITS`** (searches): RCU/WCU per table (`1`–`200`, default `25`; paced to 80%; raise table capacity first).
-- **`PISOT_TEST_PIECE_QUEUE_IO_WORKERS`** (searches): I/O threads (`1`–`16`).
-- **`PISOT_TEST_PIECE_MIRROR_WRITERS`** (searches): mirror writer threads (`1`–`16`).
-- **`PISOT_TEST_SURVIVORS_TIER`** (`--survivors`): `easy`, `hard`, or `all` (default; needs `.csv.gz`).
-- **`PISOT_TEST_SURVIVORS_PART`** (`--survivors`): e.g. `1/4`.
-- **`PISOT_TEST_BB` / `PISOT_TEST_BB_THREADS`** (`--survivors`): `python` or `c` / threads per survivor.
-- **`PISOT_TEST_PROGRAM_AWS_KEY`** (`--program`): `1` passes only node's S3 key (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`) for Oracle/Google nodes; `0` default (AWS uses instance role).
-- **`PISOT_TEST_WALK`** (`--survivors`): `python` or `fast` ([ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md)).
-- **`PISOT_TEST_WALK_TRACE` / `PISOT_TEST_FIRST_HIT` / `PISOT_TEST_PROFILE`** (`--survivors`): `0` or `1`.
-- **`PISOT_TEST_MAX_NODES` / `PISOT_TEST_LATE_CAP` / `PISOT_TEST_WALK_CAP_A` / `PISOT_TEST_WALK_CAP_B`** (`--survivors`): LLL budget / long cap / short caps A, B.
+| Setting | Scope | Values |
+|---|---|---|
+| `PISOT_TEST_CERTCHECK_MODE` | `--certs` | `fast`, `exact`, `both` |
+| `PISOT_TEST_RECHECK_SHA256` | `--recheck` | Required folder hash |
+| `PISOT_TEST_FOREIGN_GAP` | `--watch-unit` | Gap seconds to end |
+| `PISOT_TEST_FOREIGN_WAIT` | `--watch-unit` | Wait seconds to start |
+| `PISOT_TEST_LEASE_TTL` | searches | Lease seconds |
+| `PISOT_TEST_CRASH_AFTER_SEC` | searches | `1`–`3600` s |
+| `PISOT_TEST_FAIL_CELL` | searches | One cell (`B12.1.4`) |
+| `PISOT_TEST_UPDATE_UNDER_JOB_SEC` | searches | `1`–`3600` s |
+| `PISOT_TEST_AWS_LIB` | searches | `1` lib, `0` CLI |
+| `PISOT_TEST_WINDOW` | searches | `1`–`128` |
+| `PISOT_TEST_STARTUP_BENCH` | searches | `1` run, `0` skip |
+| `PISOT_TEST_SHARE_LONG_SEC` | searches | `0`–`600` s (`0` off) |
+| `PISOT_TEST_SHARE_FANOUT` | searches | `0`–`16` splits |
+| `PISOT_TEST_SHARE_LOW_WATER` | searches | `0`–`128` queue |
+| `PISOT_TEST_DECOUPLE_CHECK` | searches | `1` on, `0` off |
+| `PISOT_TEST_CHECK_CHUNK_LINES` | searches | `1`–`100000` lines |
+| `PISOT_TEST_SPLIT_BIAS_PCT` | searches | `10`–`90`% |
+| `PISOT_TEST_INIT_E2_GEO` | searches | `1` geo, `0` uniform |
+| `PISOT_TEST_FLOWLINE_ENABLED` | searches | `1` on, `0` off |
+| `PISOT_TEST_CLAIM_ORDER` | searches | `list`/`longest`/`balanced`/`random` |
+| `PISOT_TEST_SPLIT_DEPTH` | searches | `0`–`99` |
+| `PISOT_TEST_LAZY_CLAIM` | searches | `1` on, `0` off |
+| `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo` or `0` |
+| `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | searches | `1`–`7200` s |
+| `PISOT_TEST_PIECE_MIRROR_WRITERS` | searches | `1`–`16` threads |
+| `PISOT_TEST_PIECE_QUEUE` | searches | `dynamo` or `0` |
+| `PISOT_TEST_PIECE_QUEUE_LEASE_SEC` | searches | `60`–`3600` s |
+| `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` | searches | `0`–`350000` bytes |
+| `PISOT_TEST_PIECE_QUEUE_SHARE_SEC` | searches | `0`–`600` s |
+| `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | searches | `0`–`99` |
+| `PISOT_TEST_PIECE_QUEUE_BURST_SEC` | searches | `1`–`300` s (`2` def) |
+| `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | searches | `1` on, `0` off |
+| `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | `0`–`16` (`0` off) |
+| `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC` | searches | `0`–`30` s (`5` def) |
+| `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | searches | `1`–`200` (`25` def) |
+| `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | searches | `1`–`16` threads |
+| `PISOT_TEST_SURVIVORS_TIER` | `--survivors` | `easy`, `hard`, `all` |
+| `PISOT_TEST_SURVIVORS_PART` | `--survivors` | Slice (e.g. `1/4`) |
+| `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
+| `PISOT_TEST_BB_THREADS` | `--survivors` | Threads per survivor |
+| `PISOT_TEST_PROGRAM_AWS_KEY` | `--program` | `1` S3 key, `0` off |
+| `PISOT_TEST_WALK` | `--survivors` | `python` or `fast` |
+| `PISOT_TEST_WALK_TRACE` | `--survivors` | `0` or `1` |
+| `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |
+| `PISOT_TEST_PROFILE` | `--survivors` | `0` or `1` |
+| `PISOT_TEST_MAX_NODES` | `--survivors` | LLL node budget |
+| `PISOT_TEST_LATE_CAP` | `--survivors` | Long walk cap |
+| `PISOT_TEST_WALK_CAP_A` | `--survivors` | Short walk cap A |
+| `PISOT_TEST_WALK_CAP_B` | `--survivors` | Short walk cap B |
+
+- **Notes:** `PISOT_TEST_PIECE_QUEUE` details in [PIECE_QUEUE.md](PIECE_QUEUE.md); `TABLE_UNITS` paces to 80% (raise table capacity first); `TABLE_REFRESH_PACED_SEC=0` re-reads every 30 s; `SURVIVORS_TIER` requires `.csv.gz`; `PISOT_TEST_WALK=fast` details in [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md); `PISOT_TEST_PROGRAM_AWS_KEY=1` passes only `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION` on Oracle/Google nodes (AWS uses instance role).
 
 ## Budget of a job
 
