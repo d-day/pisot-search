@@ -164,6 +164,8 @@ class Loop:
         self.update_sec, self.copy_stop_sec, self.clock = update_sec, copy_stop_sec, clock
         self.snapshot_unit_sec = snapshot_unit_sec     # a snapshot_min of 1 is this many seconds (tests shorten it)
         self.child = None           # the running run.sh
+        self.child_since = 0.0      # clock time when it was started
+        self.restart_when_idle = False   # the code changed under a job: start again with it between jobs
         self.job = None             # its job; None while idle
         self.asked = False          # did this loop tell the child to stop?
         self.stop = None            # signal that asked the whole node to stop
@@ -854,6 +856,7 @@ class Loop:
         if job is not None and job['pin']:
             argv = ['bash', os.path.join(HERE, 'job_code.sh'), self.src, self.data, job['pin']]
         self.child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL)
+        self.child_since = self.clock()
         self.pass_on()              # a stop may have arrived while it was starting
         self.report()
 
@@ -926,6 +929,8 @@ class Loop:
         self.look_at_disk(force=True)           # last look while the job still counts as running
         self.count_cost()
         if job is not None:
+            if rc == 0 and not asked:
+                self.update_never_ran(job)      # before the copy, so the line is in the result copy
             self.copy_results(job)              # before the job is marked done: then its results are there
             self.note_data(job, 'ended')
         self.job = None
@@ -1018,6 +1023,51 @@ class Loop:
                        stdin=subprocess.DEVNULL, check=False)
         return self.head() != old
 
+    def update_under_job(self):
+        """A test fault (docs/JOBS.md, "Fault settings"): once, PISOT_TEST_UPDATE_UNDER_JOB_SEC seconds into a
+        pinned job, move this node's code to the newest, while the job keeps running. Only the stray guard is
+        switched off, because it would hold the update for the job's own search; every other hold stays, so a
+        changed ENUM_Q_VERSION with tasks in flight still keeps the node on its code (never --force). The
+        pinned job runs from its own checkout, so nothing under it changes. This loop starts again with the
+        new code between jobs. A marker file keeps a stopped and resumed job from doing it twice."""
+        job = self.job
+        after = job['settings'].get('PISOT_TEST_UPDATE_UNDER_JOB_SEC') if job else None
+        if not after or not job['pin']:
+            return
+        mark = os.path.join(self.data, f'update_under_job_done.{job["id"]}')
+        if os.path.exists(mark) or self.clock() - self.child_since < float(after):
+            return
+        try:
+            with open(mark, 'w') as f:
+                f.write(str(int(time.time())) + '\n')
+        except OSError as e:
+            log(f'update under {job["id"]}: cannot write {mark}, so it is not done: {e}')
+            return
+        old = self.head()
+        subprocess.run(['bash', os.path.join(HERE, 'update.sh')], env=dict(self.env, PISOT_STRAY_GUARD='0'),
+                       stdin=subprocess.DEVNULL, check=False)
+        new = self.head()
+        self.updated_at = self.clock()
+        if new != old:
+            self.restart_when_idle = True
+        self.fault_note(f'update under {job["id"]}: update.sh, {after} s after the job started; '
+                        f'code {old[:7]} -> {new[:7]}' + ('' if new != old else ' (no newer code, or it was held)'))
+
+    def fault_note(self, text):
+        """A line for the journal and for worker.log, which the result copy collects."""
+        log('fault hook: ' + text)
+        try:
+            with open(os.path.join(self.data, 'worker.log'), 'a') as f:
+                f.write('fault hook: ' + text + '\n')
+        except OSError:
+            pass
+
+    def update_never_ran(self, job):
+        """A job that asked for an update under it and finished without one says so, so it cannot pass as a test."""
+        after = job['settings'].get('PISOT_TEST_UPDATE_UNDER_JOB_SEC')
+        if after and job['pin'] and not os.path.exists(os.path.join(self.data, f'update_under_job_done.{job["id"]}')):
+            self.fault_note(f'update under {job["id"]} never ran: the job ended less than {after} s after it started')
+
     def report(self):
         """For `job.py list`. Written on every change and every few minutes."""
         what = {'state': 'running' if self.job else 'idle',
@@ -1083,6 +1133,8 @@ class Loop:
         if self.child is None:
             if self.stop is not None:
                 return EXIT_STOPPED
+            if self.restart_when_idle:
+                return 'restart'     # the code changed under the last job (update_under_job)
             self.copy_left_behind()
             job = self.best()
             if job is not None and self.update():
@@ -1111,6 +1163,7 @@ class Loop:
                     self.asked = True       # started again at the next round, now with the usual power-off
                     self.send(signal.SIGTERM)
             else:
+                self.update_under_job()
                 why = self.reason_to_leave()
                 if why:
                     log(f'leaving {self.job["id"]}: {why}')
