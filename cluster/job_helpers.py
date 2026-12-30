@@ -139,8 +139,14 @@ class DashboardFeed:
     """Write the dashboard test-run files (`run.json`, `stages.json`, `ckpt/`, `results.jsonl`)
     next to `PISOT_OUT` when running inside a program job. Safe no-op outside a program job."""
 
-    def __init__(self, out_dir=None, cells=(), total_steps=0, run_dir=None, clock=time.monotonic):
+    """`sampled=True` marks a program that only samples cells (e.g. a sampler, or windows of a cell):
+    `run.json`, `stages.json` and every results row say `sampled`, so the dashboard draws the cells as dots
+    and never as searched coverage (AGENTS.md, `CELL-VISIBLE-KIND`)."""
+
+    def __init__(self, out_dir=None, cells=(), total_steps=0, run_dir=None, clock=time.monotonic,
+                 sampled=False):
         self.clock = clock
+        self.sampled = bool(sampled)
         self.started_at = clock()
         self.cells = [tuple(c) for c in cells]
         self.total_steps = int(total_steps)
@@ -171,6 +177,8 @@ class DashboardFeed:
             info = {'v': 1, 'work': 'program'}
         ts = [int(c[1]) for c in self.cells]
         info['work'] = 'program'
+        if self.sampled:
+            info['sampled'] = True
         info['cells'] = [[c[0], int(c[1]), int(c[2]), int(c[3])] for c in self.cells]
         if ts:
             info['t_min'], info['t_max'] = min(ts), max(ts)
@@ -206,6 +214,8 @@ class DashboardFeed:
         if ok:
             self.cells_done.add(tuple(cell))
             row = {'case': case, 't': int(t), 'delta': int(delta), 'L': int(L), 'survivors': []}
+            if self.sampled:
+                row['sampled'] = True
             if extra:
                 row.update(extra)
             try:
@@ -248,6 +258,8 @@ class DashboardFeed:
         }
         if shared_cells:
             data['shared_cells'] = list(shared_cells)
+        if self.sampled:
+            data['sampled'] = True
         try:
             atomic_write_json(os.path.join(self.run_dir, 'stages.json'), data)
         except OSError:
