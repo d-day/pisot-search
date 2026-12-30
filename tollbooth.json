@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T15:08:57Z",
+ "generated_at": "2026-12-30T15:09:28Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,56 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/shorten-self-tune",
-   "conclusion": "success",
-   "created": "2026-12-30T09:51:47Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52725047965,
-   "jobs": 20,
-   "longest_job": 110.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 828,
-   "slowest_checkout": 5.0,
-   "start_spread": 144.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     100.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     96.2,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     83.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     77.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 78.4,
-    "changes": 1.5,
-    "checks": 6.7,
-    "cluster": 28.4,
-    "enum": 2.0,
-    "fleet": 7.7,
-    "gap": 8.0,
-    "rust": 11.4,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 155.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "t3/pr-3-collapse-certs-recheck-survivors",
    "conclusion": "failure",
@@ -1783,6 +1733,65 @@
     "wait": 7.0
    },
    "wall": 159.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "fix/checker-hardening-3",
+   "conclusion": "success",
+   "created": "2026-12-30T15:06:13Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52776852160,
+   "jobs": 20,
+   "longest_job": 116.0,
+   "longest_job_name": "rust (certcheck)",
+   "pr": 837,
+   "slowest_checkout": 11.0,
+   "start_spread": 163.0,
+   "suites": [
+    [
+     "analysis/test_ledger_compact.py",
+     95.6,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     90.4,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     87.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     85.8,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     84.6,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     75.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 60.6,
+    "changes": 5.0,
+    "checks": 4.9,
+    "cluster": 31.6,
+    "fleet": 13.2,
+    "gap": 13.0,
+    "rust": 34.6,
+    "turnstile": 2.0,
+    "wait": 5.0
+   },
+   "wall": 170.0,
    "warn_sec": 150.0
   }
  ],
