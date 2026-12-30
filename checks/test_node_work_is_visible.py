@@ -52,8 +52,6 @@ UNDESCRIBED = {
     'recheck':   dict(recheck='t14cuts2/out/root', nodes=['n1'], shared=False),
     'watch':     dict(watch='p1kit-runner@*.service', nodes=['n1'], shared=False),
     'program':   dict(program=['gen/drive.py', '{out}'], code=SHA, workdir='analysis/t14', shared=False),
-    'work list': dict(program=['run_item.py', '{item}', '{item_out}'], code=SHA, workdir='work',
-                      items='items.jsonl'),
     # The node's own power-on self-test is the one run that needs no description, and it is not a
     # job. A job that only calls itself that must get no such favour.
     'program called post-x': dict(program=['gen/drive.py', '{out}'], code=SHA, workdir='analysis/t14',

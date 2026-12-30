@@ -38,7 +38,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -51,10 +50,13 @@ import live_settings as LS  # noqa: E402  (settings changed from the bucket: doc
 import pisot_ntfy  # noqa: E402
 import wake  # noqa: E402
 import run_about  # noqa: E402
-import work_list as WL  # noqa: E402
-import work_list_runner as WLR  # noqa: E402
 import program_job  # noqa: E402  (the node's rules for a bundle)
 import cell_feed  # noqa: E402  (CELL-VISIBLE: a program job says whether it visits cells)
+
+REMOVED_WORK_LIST_MSG = (
+    "work-list jobs (--items/--items-from/--batch) were removed (#818): "
+    "run a single-node program job with 'job.py start <id> --program ... --code ...'"
+)
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
@@ -133,6 +135,9 @@ def setting(text):
 
 def wanted(a):
     """The settings given on the command line."""
+    if any(getattr(a, name, None) is not None
+           for name in ('items', 'items_from', 'batch', 'lease_min', 'item_concurrency', 'split_depth', 'big_results')):
+        raise J.BadJob(REMOVED_WORK_LIST_MSG)
     out = {}
     cells = sorted({c for group in a.cells or [] for part in group for c in part.split(',') if c},
                    key=J.cell_key)
@@ -152,22 +157,7 @@ def wanted(a):
             out['program'] = shlex.split(a.program)
         except ValueError as e:
             raise J.BadJob(f'--program: {e}')
-        out['shared'] = a.items is not None or a.items_from is not None    # a work-list job is done by many nodes
-    if a.items is not None:
-        out['items'] = a.items
-    if a.items_from is not None:
-        try:
-            out['items_gen'] = shlex.split(a.items_from)
-        except ValueError as e:
-            raise J.BadJob(f'--items-from: {e}')
-    if a.lease_min is not None:
-        out['lease_s'] = a.lease_min * 60
-    if a.item_concurrency is not None:
-        out['item_concurrency'] = a.item_concurrency
-    if a.split_depth is not None:
-        out['split_depth'] = a.split_depth
-    if a.big_results:
-        out['list_results'] = a.big_results
+        out['shared'] = False
     if a.pip:
         out['pip'] = sorted(set(a.pip))
     if a.bundle:
@@ -186,8 +176,6 @@ def wanted(a):
         out['settings'] = dict(a.settings)
     if a.alone or a.survivors or any(k in out for k in J.ON_ONE_MACHINE):
         out['shared'] = False
-    if a.batch is not None:
-        survivors_on_many_nodes(a, out)
     if a.node:
         out['nodes'] = sorted(set(a.node))
     about = {k: getattr(a, k) for k in run_about.LIMITS if getattr(a, k) is not None}
@@ -243,45 +231,8 @@ def upload_bundle(store, job, path):
     print(f'{job["id"]}: bundle uploaded ({job["bundle"][:12]}), private to the job, not in the output folder')
 
 
-BATCH_PROGRAM = ['check_item.py', '{item}', '{item_out}', '{workers}']
-BATCH_MAX = 500          # the same as check_item.MAX_PER_ITEM (a test holds them together)
-BATCH_WORKDIR = 'muse-resume/pipeline'
-
-
-def survivors_on_many_nodes(a, out):
-    """--survivors FILE --batch N: the survivors of FILE are checked by many nodes, N to an item.  It is a
-    work-list job like any other whose program is check_item.py and whose items every node makes from FILE
-    with `check_item.py make-items`, so nothing is uploaded and nothing is added to the job list but the job."""
-    if not a.survivors:
-        raise J.BadJob('--batch goes with --survivors FILE')
-    for flag, given in (('--program', a.program is not None), ('--items', a.items is not None),
-                        ('--items-from', a.items_from is not None), ('--alone', a.alone),
-                        ('--node', bool(a.node)), ('--cells', bool(a.cells)), ('--workdir', a.workdir is not None)):
-        if given:
-            raise J.BadJob(f'--batch makes the program and the list itself: leave out {flag}')
-    if not a.code:
-        raise J.BadJob('--batch needs --code: the full commit id the nodes check the survivors with (40 hex digits)')
-    if not 1 <= a.batch <= BATCH_MAX:
-        raise J.BadJob(f'--batch is the number of survivors in one item: 1 to {BATCH_MAX}')
-    if not J.PATH_RE.fullmatch(a.survivors):
-        raise J.BadJob('--survivors FILE with --batch: a plain path of the repository (letters, digits, . _ - and /)')
-    if 't_min' in out and out['t_min'] > out['t_max']:
-        raise J.BadJob(f'--t {out["t_min"]}-{out["t_max"]}: the first line is after the last')
-    if a.split_depth is not None:
-        raise J.BadJob('--split-depth: the items of --batch are never split; leave it out')
-    gen = ['check_item.py', 'make-items', a.survivors, '--per-item', str(a.batch)]
-    if 't_min' in out:
-        gen += ['--t-min', str(out.pop('t_min')), '--t-max', str(out.pop('t_max'))]
-    if a.per_cell:
-        gen += ['--per-cell', str(a.per_cell)]
-        out.pop('per_cell', None)
-    out.pop('survivors', None)
-    out.update(program=list(BATCH_PROGRAM), workdir=BATCH_WORKDIR, items_gen=gen, shared=True)
-
-
 def preflight_program(want, repo=REPO, say=print):
-    """Validate --program / --items against local git when --code is present locally.
-    Resolves branch/ref names to a 40-char SHA for work-list jobs so bad paths or JSONL fail at $0."""
+    """Validate --program against local git when --code is present locally."""
     if not want.get('program') or not want.get('code'):
         return
     git = shutil.which('git')
@@ -295,9 +246,6 @@ def preflight_program(want, repo=REPO, say=print):
     sha = p.stdout.strip()
     if not re.fullmatch(r'[0-9a-f]{40}', sha):
         return
-    if (want.get('items') or want.get('items_gen')) and ref != sha:
-        want['code'] = sha
-        say(f'resolved --code {ref} -> {sha}')
     wd = (want.get('workdir') or '').strip('/')
     rel = lambda name: f'{wd}/{name}' if wd else name
     prog_rel = rel(want['program'][0])
@@ -305,31 +253,6 @@ def preflight_program(want, repo=REPO, say=print):
                          capture_output=True, text=True, check=False)
     if chk.returncode != 0:
         raise J.BadJob(f'local preflight: commit {sha[:12]} has no {prog_rel}')
-    if want.get('items'):
-        items_rel = rel(want['items'])
-        show = subprocess.run([git, '-C', repo, 'show', f'{sha}:{items_rel}'],
-                              capture_output=True, text=True, encoding='utf-8', check=False)
-        if show.returncode != 0:
-            raise J.BadJob(f'local preflight: commit {sha[:12]} has no {items_rel}')
-        with tempfile.NamedTemporaryFile('w', suffix='.jsonl', encoding='utf-8', delete=False) as tf:
-            tf.write(show.stdout)
-            tmp_path = tf.name
-        try:
-            items = WLR.parse_items(tmp_path)
-        except WLR.Refused as e:
-            raise J.BadJob(f'local preflight: {e}') from e
-        finally:
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-        for item_id, payload in items.items():
-            raw_len = len(json.dumps(payload, separators=(',', ':')).encode('utf-8'))
-            if raw_len > WL.MAX_PAYLOAD_BYTES:
-                raise J.BadJob(
-                    f'local preflight: item {item_id!r} payload is {raw_len} bytes '
-                    f'(limit {WL.MAX_PAYLOAD_BYTES})'
-                )
 
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -351,17 +274,13 @@ def commit_has(repo, code, path):
 
 
 def check_files_in_commit(job, repo=None):
-    """A program job names its program and its items file from --workdir.  A name that is wrong would only
+    """A program job names its program from --workdir.  A name that is wrong would only
     show on the node as "settings refused", so look in the commit now, when this clone has it."""
     if not job.get('program') or not job.get('code'):
         return
-    names = [('the program', job['program'][0])] + ([('the items file', job['items'])] if job.get('items') else []) \
-        + ([('the script that makes the items', job['items_gen'][0])] if job.get('items_gen') else [])
-    gen = job.get('items_gen') or []
-    if gen[:2] == ['check_item.py', 'make-items'] and len(gen) > 2:      # --survivors F --batch N: F is read from the repo root
-        names.append(('the survivor file', gen[2]))
+    names = [('the program', job['program'][0])]
     for what, rel in names:
-        path = rel if what == 'the survivor file' else '/'.join(p for p in (job.get('workdir', ''), rel) if p)
+        path = '/'.join(p for p in (job.get('workdir', ''), rel) if p)
         found = commit_has(repo or REPO_ROOT, job['code'], path)
         if found is None:
             print(f'note: commit {job["code"][:12]} is not in this clone, so {what} was not looked for in it '
@@ -1129,26 +1048,19 @@ def parser():
                    help='with --cell-feed no: why the program visits no cells, in one plain sentence; '
                    'it is shown with the job')
     p.add_argument('--items', metavar='FILE.jsonl',
-                   help='a work-list job: a JSON-lines file in the commit (from --workdir), one '
-                   '{"id": ..., "payload": {...}} per line. Every node that takes the job runs the '
-                   'program on the next free item; {item} (a file with the payload) and {item_out} '
-                   '(a folder for the item\'s output) are filled in. See docs/WORK_LIST_JOBS.md')
+                   help='removed (#818): work-list jobs were removed; use --program and --code')
     p.add_argument('--items-from', metavar='SCRIPT.py ARGS',
-                   help='a work-list job whose items a script of the commit makes (from --workdir), the same on every '
-                   'node: it prints the {"id": ..., "payload": ...} lines. Instead of --items')
+                   help='removed (#818): work-list jobs were removed; use --program and --code')
     p.add_argument('--batch', type=int, metavar='N',
-                   help='with --survivors and --code: many nodes check the survivors of the file, N to an item '
-                   '(1 to 500; a list has at most 2000 items). See docs/WORK_LIST_JOBS.md, "Survivors on many nodes"')
+                   help='removed (#818): work-list jobs were removed; use --program and --code')
     p.add_argument('--lease-min', type=int, metavar='MIN',
-                   help='a work-list job: minutes a node may hold an item without renewing it (10 to 60, default 15)')
+                   help='removed (#818): work-list jobs were removed')
     p.add_argument('--item-concurrency', type=int, metavar='N',
-                   help='a work-list job: items one node runs at once (1 to 64, default 1; {workers} is divided per item)')
+                   help='removed (#818): work-list jobs were removed')
     p.add_argument('--split-depth', type=int, metavar='N',
-                   help='a work-list job: let an item\'s program split itself into child items, up to N levels deep '
-                        '(0 to 4, default 0 = never; the program sees PISOT_ITEM_SPLIT_LEFT)')
+                   help='removed (#818): work-list jobs were removed')
     p.add_argument('--big-results', choices=['s3'],
-                   help='a work-list job: a result over 50 KB goes to S3 and the table keeps a pointer '
-                        '(without it a result must fit a table record, under 400 KB)')
+                   help='removed (#818): work-list jobs were removed')
     p.add_argument('--code', help='a program job: the commit or branch the program comes from')
     p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
     p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',
@@ -1374,6 +1286,11 @@ def format_jobs_summary(doc, meta, everything=False):
 
 def main(argv=None):
     a = parser().parse_args(argv)
+    if a.cmd == 'start' and any(
+        getattr(a, name, None) is not None
+        for name in ('items', 'items_from', 'batch', 'lease_min', 'item_concurrency', 'split_depth', 'big_results')
+    ):
+        sys.exit(f'error: {REMOVED_WORK_LIST_MSG}')
     now = int(time.time())
     if a.cmd == 'start' and a.pick_only:      # the pick is made as for --wake auto; nothing is written or started
         a.dry_run, a.wake = True, a.wake or wake.AUTO

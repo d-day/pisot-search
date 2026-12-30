@@ -35,13 +35,13 @@ python3 cluster/ops/job.py start bench-1                 # resumes
 - **`--disk-gb 400`:** estimated added GB (plus 20% headroom; see "Disk size").
 - **`--node aws-east1`:** restricts to named node(s); repeatable.
 - **`--searcher`, `--verifier`, `--enum-q`:** code/switch overrides, test jobs only (`docs/TEST_RUNS.md`). Cuts use `docs/EVALUATE.md`.
-- **`--survivors <file>`:** checks known survivors with no search. With `--batch N --code <commit id>`, nodes share `N` survivors per item (`docs/WORK_LIST_JOBS.md`).
+- **`--survivors <file>`:** checks known survivors with no search.
 - **`--certs`, `--recheck`, `--watch-unit`:** see "Certificates and watches".
 - **`--budget 2`:** per-node dollar cap (see "Budget of a job").
 - **`--workers 16`:** overrides cores (test jobs only).
 - **`--dry-run`:** checks and prints without writing. With `--wake`, still writes the job and dry-runs only the wake.
 - **`--set PISOT_TEST_...=value`:** test setting (see "Test settings").
-- **`--copy-results` / `--no-copy-results`:** default on for new search/checker test jobs; off by default for proof, program, `--disk-gb`, and `--big-results`. Applies to new jobs only.
+- **`--copy-results` / `--no-copy-results`:** default on for new search/checker test jobs; off by default for proof, program, and `--disk-gb`. Applies to new jobs only.
 - **`--snapshot-min MIN`:** with `--copy-results`, uploads snapshots every `MIN` minutes (off by default).
 - **`--program` with `--code`:** program job (see "Program jobs"). `--bundle FILE.tar.gz` adds private input (see "Bundles and Lean projects").
 - **Immutable settings:** use a new id to change settings. Only priority, nodes, note, and description can change.
@@ -238,7 +238,7 @@ python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/
 aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 ```
 
-- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates program/items against commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
+- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates the program path against the commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
 - **`--program`:** `.py` or `.sh` path from `--workdir` + args. Placeholders: `{out}`, `{workers}`, `{pylib}`, `{code}`.
 - **`--cell-feed yes|no` (required, `CELL-VISIBLE`):** `yes` checks program/imports write `stages.json` and `split_` checkpoints; `no` requires `--cell-feed-reason` (20–160 chars). Warns if `no` looks like cell work. Checked at start only.
 - **`--pip`:** pinned `name==version` packages only (no transitive deps); default Python has `mpmath` and `sympy`.
@@ -270,19 +270,6 @@ python3 cluster/ops/job.py start p1-b18 --pick-only --program "run_lean_bundle.s
 - **Output:** `build.log`, `progress.log`, `result.json`, `toolchain.log`, `cache.log` (`.lake` stays local). Optional `PROJECT_DIR/job_check.sh` runs with `OUT`.
 - **Exit codes:** `0` done; `3` Lean/check error (`GIVEN UP`); `4` incomplete (`GIVEN UP`); `1` download/kill (retry 3×).
 - **Tests:** `python3 -m unittest analysis.test_run_lean_bundle -v` and `cluster.node.test_jobs`. Not yet run on a real node.
-
-## Work-list jobs
-
-Program job split across nodes via DynamoDB (`docs/WORK_LIST_JOBS.md`).
-
-```
-python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certsearch \
-    --program "run_item.py {item} {item_out} {workers}" --items items.jsonl --lease-min 15 \
-    --what ... --learn ... --series ...
-```
-
-- **Contract:** `{item}` and `{item_out}`; writes `{item_out}/result.json` (`"complete": true`). `--code` is a full 40-digit commit id (local refs resolved/validated).
-- **Failures & output:** item failing 3× is skipped (nodes exit `78`, `GIVEN UP`; use new id to rerun). Copies to `<node>/` with `work_list_summary.json` before recording completion. Not yet run on a real node.
 
 ## Pinned code
 
