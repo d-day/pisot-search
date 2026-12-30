@@ -68,6 +68,16 @@ These are quirks of the AI agents' own tools.
   A filter for the URL alone misses it.\
   Filter env lines too, or do not print those files.
 
+**Symptom:** a delegated `hard-opus` agent (Opus 5.6) stops at once with a safety redirect flagged `[cryptanalysis]`, with no work done.\
+**Cause:** the model's safeguard misreads the search words (cut, prune, exclude, certificate, witness, lattice reduction, LLL) as cryptography.\
+The project is pure mathematics ("What this project is" in [`AGENTS.md`](../AGENTS.md)).
+
+**Do this:**
+
+- Retry the same task once on Opus 5.5 (agent type `hard-opus-5-5`, model id `claude-opus-5-5`).
+- Keep the brief as strong as it was, and add the vocabulary note from the top of `AGENTS.md`.
+- Follow "Safety stops" in [`MODEL_ROUTING.md`](MODEL_ROUTING.md#rules-for-delegated-work).
+
 ## Testing
 
 These are reasons tests can fail or be skipped.
@@ -156,6 +166,25 @@ Seen 2026-12-27 starting `oci-e3-ad2`, `oci-e5-ad1` and `oci-s3-ad1` together: t
 - Queue the job first, so a node that starts late still finds work.
 - A refused node stays cleanly `stopped` at Oracle; start it again alone. This was not tried on 2026-12-27, so whether an immediate retry succeeds is not confirmed.
 - A test that needs all its nodes up together should say so in its proposal, because a late or missing node changes what the run shows.
+
+**Symptom:** starting a Spot node fails with `InsufficientInstanceCapacity` ("there is no available capacity").\
+**Cause:** AWS has no Spot capacity in that zone right now; it is not a fleet or config fault.\
+A manual start can fail like this even though AWS restarts interrupted nodes by itself (see "Node lifecycle traps" below).
+
+**Do this:**
+
+- Do not retry in a loop.
+- Let a shared job run on the nodes that did start.
+- Ask before you try to start that machine again.
+
+**Symptom:** `job.py status` shows a node as stopped or idle shortly after you started it, or shows old numbers for a node on a job.\
+**Cause:** the status feed is a published copy that lags the live cloud, often by a minute or more.\
+`job.py status` accepts a copy up to `5 min` old.
+
+**Do this:**
+
+- Ask the cloud directly with `job.py fleet --live`.
+- Follow a job with `job.py wait <id> --poll 5` ([`JOBS.md`](JOBS.md#how-fast-a-job-starts), "How fast a job starts").
 
 **Symptom:** the orchestrator never sends a phone alert.\
 Its log shows `ntfy failed: HTTP Error 404: Not Found`, or nothing at all.
@@ -285,7 +314,12 @@ Each of these cost a test run or a wrong comparison on 2026-12-27.
   Cause: the count includes a node that is running another session's job.\
   Do this: read the plan lines before approving, and pin the job with `--node` when the node set matters.
 - **`--wake auto` starts one node.**\
-  Use `--wake 2` (or more) for a run meant for several nodes, and `--pick-only` to see which ones.
+  Use `--wake 2` for a run meant for two nodes, and `--pick-only` to see which ones.
+- **`--wake N` never wants more than 2 nodes.**\
+  Symptom: you asked for more, and only two are started or counted.\
+  Cause: `WAKE_MAX = 2` in `cluster/ops/wake.py` ([`JOBS.md`](JOBS.md) states the limit).\
+  Do this: after Drew's go, start the others with `cluster/ops/start.sh <nodes> --yes --expect-commit=main`, which starts them in parallel.\
+  Start Oracle nodes one at a time (see the `429` trap under "Cloud nodes").
 - **`job.py wait` is what copies results to WSL.**\
   Symptom: the job is done but `~/pisot-test-runs/<job>` is missing.\
   Cause: the waiter was killed before it finished.\
