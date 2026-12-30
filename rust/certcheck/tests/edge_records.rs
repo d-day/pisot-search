@@ -79,3 +79,12 @@ fn full_width_claim_range_is_refused() {
         assert!(!out.contains("all certificates passed"), "{}: {}", name, out);
     }
 }
+
+/// An empty record file has proved nothing. It used to end with "all certificates passed".
+#[test]
+fn empty_record_file_fails() {
+    let (rc, out, err) = run("empty", &[]);
+    assert_eq!(rc, 1, "{} {}", out, err);
+    assert!(out.contains("NOTHING CHECKED"), "{}", out);
+    assert!(!out.contains("all certificates passed"), "{}", out);
+}

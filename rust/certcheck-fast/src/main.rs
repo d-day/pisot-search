@@ -827,12 +827,21 @@ fn main() {
     }
     // For the test-run driver (cluster/ops/test.sh --certs): CERTCHECK_SKIP names groups already done in an
     // earlier part of the run (one per line), CERTCHECK_WORST_START is the least negative bound found there.
-    // CERTCHECK_PROGRESS=1 writes one JSON line per group to stderr.  None of them changes a verdict.
+    // CERTCHECK_PROGRESS=1 writes one JSON line per group to stderr.  CERTCHECK_SKIP leaves groups unchecked,
+    // so a run that skipped any group never prints "all certificates passed" (see RESULT below).
+    let mut skipped = 0usize;
     if let Ok(p) = std::env::var("CERTCHECK_SKIP") {
         match std::fs::read_to_string(&p) {
             Ok(s) => {
                 for name in s.lines() {
-                    groups.remove(name.trim());
+                    if name.trim().is_empty() {
+                        continue;
+                    }
+                    if groups.remove(name.trim()).is_some() {
+                        skipped += 1;
+                    } else {
+                        eprintln!("CERTCHECK_SKIP {}: no such group: {}", p, name.trim());
+                    }
                 }
             }
             Err(e) => {
@@ -843,11 +852,17 @@ fn main() {
     }
     let progress = std::env::var_os("CERTCHECK_PROGRESS").is_some();
     let mut tot = Out::default();
+    let mut carried: Option<String> = None;
     if let Ok(w) = std::env::var("CERTCHECK_WORST_START") {
         match w.trim().parse::<f64>() {
-            Ok(v) if v.is_finite() => tot.worst = Some(v),
+            // a proved bound is negative; a carried value of 0 or more would also stop exact recomputation of
+            // every record, so it is refused
+            Ok(v) if v.is_finite() && v < 0.0 => {
+                tot.worst = Some(v);
+                carried = Some(w.trim().to_string());
+            }
             _ => {
-                eprintln!("CERTCHECK_WORST_START: not a number: {}", w);
+                eprintln!("CERTCHECK_WORST_START: not a negative number: {}", w);
                 std::process::exit(2);
             }
         }
@@ -970,6 +985,9 @@ fn main() {
         "of the root claims, level-2 claims: {} checked, {} uncovered; split records: {}; unusable records: {}; patterns visited by the claims: {}",
         tot.claims2[0], tot.claims2[1], tot.splits, tot.bad_records, tot.visited
     );
+    if let Some(w) = &carried {
+        println!("NOTE: the bound below starts from CERTCHECK_WORST_START={}, which was carried from an earlier part of the run and not recomputed here", w);
+    }
     println!(
         "least negative proved bound: {};  wall {:.1} s on {} threads",
         tot.worst.map_or("None".to_string(), |w| format!("{:e}", w)),
@@ -988,7 +1006,24 @@ fn main() {
         rc = true;
         println!("CLAIMS WITHOUT CERTIFICATE FILES: {:?}", &orphan[..orphan.len().min(5)]);
     }
-    println!("RESULT: {}", if rc { "FAILED" } else { "all certificates passed, all claims covered" });
+    // a run that read no certificate and no claim has proved nothing (an empty file or folder), unless every
+    // group was left out by CERTCHECK_SKIP
+    let nothing = tot.leaves[0] + tot.claims[0] + tot.claims2[0] + tot.qclaims[0] == 0;
+    if nothing && skipped == 0 {
+        rc = true;
+        println!("NOTHING CHECKED: no certificate and no claim was read");
+    }
+    if skipped > 0 {
+        println!("SKIPPED: {} groups named in CERTCHECK_SKIP were not checked in this run", skipped);
+    }
+    let result = if rc {
+        "FAILED".to_string()
+    } else if skipped > 0 {
+        format!("PARTIAL: {} groups skipped (CERTCHECK_SKIP) were not checked here; the groups that were checked passed", skipped)
+    } else {
+        "all certificates passed, all claims covered".to_string()
+    };
+    println!("RESULT: {}", result);
     std::process::exit(if rc { 1 } else { 0 });
 }
 

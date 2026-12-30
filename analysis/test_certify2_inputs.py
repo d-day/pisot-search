@@ -115,6 +115,12 @@ class WholeRun(unittest.TestCase):
         self.assertIn('4 failed', out)
         self.assertNotIn('all certificates passed', out)
 
+    def test_empty_record_file_fails_the_run(self):
+        rc, out = self.run_main([])
+        self.assertEqual(rc, 1, out)
+        self.assertIn('NOTHING CHECKED', out)
+        self.assertNotIn('all certificates passed', out)
+
     def test_leaf_with_float_field_fails_the_run(self):
         rc, out = self.run_main([dict(LEAF, den=1.0)])
         self.assertEqual(rc, 1, out)

@@ -129,13 +129,18 @@ QDIR=<dir with leaf files> cargo test --release --lib -- --nocapture   # isolati
 ```
 
 The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three environment variables.\
-None of them changes a verdict.
+`CERTCHECK_PROGRESS` only writes progress. The other two change what a run proves, and the output says so.
 
 - `CERTCHECK_PROGRESS=1` writes JSON lines to stderr: `CERTCHECK_GROUPS` at the start, and
   `CERTCHECK_GROUP` after each group, with the least negative bound so far.
-- `CERTCHECK_SKIP=<file>` leaves out the groups named in the file, one per line.
+- `CERTCHECK_SKIP=<file>` leaves out the groups named in the file, one per line. The skipped groups are not checked.
+  A run that skipped any group prints `SKIPPED: n groups …` and ends with `RESULT: PARTIAL …`, never with
+  "all certificates passed". The exit code is still 0 when the checked groups pass, because the driver tracks
+  the skipped groups itself and reads the exit code. A name that is not a group is reported on stderr and skips nothing.
 - `CERTCHECK_WORST_START=<number>` starts the least negative bound there, so a resumed run ends
-  with the same bound as a run done in one go.
+  with the same bound as a run done in one go. It must be negative. The value is trusted, not recomputed, and the
+  output has a `NOTE:` line when it is used. It never changes whether a certificate or claim passes.
+- A run that reads no certificate and no claim (an empty file or folder) ends with `NOTHING CHECKED` and `RESULT: FAILED`, in `certcheck`, `certcheck-fast` and `certify2.py`.
 
 ## Independent code review (ASTRA, 2026-12-29)
 

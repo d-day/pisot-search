@@ -767,6 +767,11 @@ fn main() {
         rc = true;
         println!("CLAIMS WITHOUT CERTIFICATE FILES: {:?}", &orphan[..orphan.len().min(5)]);
     }
+    // a run that read no certificate and no claim has proved nothing (an empty file or folder)
+    if tot.leaves[0] + tot.claims[0] + tot.claims2[0] + tot.qclaims[0] == 0 {
+        rc = true;
+        println!("NOTHING CHECKED: no certificate and no claim was read");
+    }
     println!("RESULT: {}", if rc { "FAILED" } else { "all certificates passed, all claims covered" });
     std::process::exit(if rc { 1 } else { 0 });
 }

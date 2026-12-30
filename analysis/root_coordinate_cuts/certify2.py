@@ -1438,6 +1438,10 @@ def main(paths):
     print('claims: %d checked, %d uncovered pattern(s)' % (len(claims) + len(claims2), bad))
     for (t, case, L), lst in sorted(table.items()):
         print('  t=%d %s L=%d excluded: %s' % (t, case, L, ', '.join('mask %d A1 %d..%d' % x for x in sorted(lst))))
+    if nleaf + len(claims) + len(claims2) + len(qclaims) == 0:       # an empty file or folder proves nothing
+        print('NOTHING CHECKED: no certificate and no claim was read')
+        print('RESULT: FAILED')
+        return 1
     if nfail or bad:
         print('RESULT: FAILED')
         return 1

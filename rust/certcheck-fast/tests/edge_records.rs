@@ -30,17 +30,29 @@ fn all_classes(r: &Value) -> Vec<Value> {
 
 /// (exit code, stdout, stderr)
 fn run<M: AsRef<std::ffi::OsStr>>(name: &str, mode: M, recs: &[Value]) -> (i32, String, String) {
+    run_env(name, mode, recs, &[])
+}
+
+/// The same, with more environment variables (the values may name `@DIR`, the temporary folder, as `@DIR/x`).
+fn run_env<M: AsRef<std::ffi::OsStr>>(name: &str, mode: M, recs: &[Value], env: &[(&str, &str)]) -> (i32, String, String) {
     let dir = std::env::temp_dir().join(format!("certcheck-edge-{}-{}-{}", std::process::id(), name, mode.as_ref().to_string_lossy().replace(|c: char| !c.is_ascii_alphanumeric(), "_")));
     std::fs::create_dir_all(&dir).unwrap();
     let f = dir.join("records.jsonl");
     let text: String = recs.iter().map(|r| format!("{}\n", r)).collect();
     std::fs::write(&f, text).unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_certcheck-fast"))
-        .arg("--files")
-        .arg(&f)
-        .env("CERTCHECK_MODE", mode.as_ref())
-        .output()
-        .unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_certcheck-fast"));
+    cmd.arg("--files").arg(&f).env("CERTCHECK_MODE", mode.as_ref());
+    for (k, v) in env {
+        if let Some(rest) = v.strip_prefix("@DIR/") {
+            // a file the test writes next to the records: its content is the text after '=' in the name
+            let (file, text) = rest.split_once('=').unwrap_or((rest, ""));
+            std::fs::write(dir.join(file), text).unwrap();
+            cmd.env(k, dir.join(file));
+        } else {
+            cmd.env(k, v);
+        }
+    }
+    let o = cmd.output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     (
         o.status.code().unwrap_or(-1),
@@ -141,4 +153,57 @@ fn non_utf8_mode_is_refused() {
     assert_eq!(rc, 2, "{} {}", out, err);
     assert!(err.contains("not valid UTF-8"), "{}", err);
     assert!(!out.contains("all certificates passed"), "{}", out);
+}
+
+/// An empty record file has proved nothing. It used to end with "all certificates passed".
+#[test]
+fn empty_record_file_fails() {
+    for m in ["fast", "both"] {
+        let (rc, out, _) = run("empty", m, &[]);
+        assert_eq!(rc, 1, "{}: {}", m, out);
+        assert!(out.contains("NOTHING CHECKED"), "{}: {}", m, out);
+        assert!(!out.contains("all certificates passed"), "{}: {}", m, out);
+    }
+}
+
+/// Records that fail, in a group that CERTCHECK_SKIP leaves out, must not end in "all certificates passed".
+#[test]
+fn a_skipped_group_is_never_reported_as_passed() {
+    let edge = with(with(base(), "nu", json!([-(1i64 << 58), 0])), "kap", json!({"1": 1i64 << 58}));
+    let mut recs = all_classes(&edge);
+    recs.push(claim());
+    for m in ["fast", "both"] {
+        let (rc, out, _) = run_env("skip", m, &recs, &[("CERTCHECK_SKIP", "@DIR/skip.txt=files\n")]);
+        assert!(!out.contains("all certificates passed"), "{}: {}", m, out);
+        assert!(out.contains("SKIPPED: 1 groups"), "{}: {}", m, out);
+        assert!(out.contains("RESULT: PARTIAL"), "{}: {}", m, out);
+        assert_eq!(rc, 0, "{}: {}", m, out); // the test-run driver reads the exit code of the groups it asked for
+    }
+    // the same records without the skip fail
+    let (rc, out, _) = run("noskip", "fast", &recs);
+    assert_eq!(rc, 1, "{}", out);
+}
+
+/// A name in CERTCHECK_SKIP that is not a group does not skip anything, and is said so.
+#[test]
+fn skip_of_an_unknown_group_changes_nothing() {
+    let (rc, out, err) = run_env("skipunk", "fast", &[good()], &[("CERTCHECK_SKIP", "@DIR/skip.txt=nosuch\n")]);
+    assert!(err.contains("no such group: nosuch"), "{}", err);
+    assert!(!out.contains("PARTIAL"), "{}", out);
+    assert_eq!(rc == 0, out.contains("all certificates passed"), "{} {}", out, err);
+}
+
+/// CERTCHECK_WORST_START must be a negative number; a value that is carried over is named in the output.
+#[test]
+fn worst_start_must_be_negative_and_is_named() {
+    for bad in ["0", "5", "x", "NaN"] {
+        let (rc, out, err) = run_env("ws", "fast", &[good()], &[("CERTCHECK_WORST_START", bad)]);
+        assert_eq!(rc, 2, "{}: {} {}", bad, out, err);
+        assert!(err.contains("not a negative number"), "{}: {}", bad, err);
+    }
+    let mut recs = all_classes(&good());
+    recs.push(with(claim(), "range", json!([65, 65])));
+    let (rc, out, _) = run_env("wsok", "fast", &recs, &[("CERTCHECK_WORST_START", "-3")]);
+    assert_eq!(rc, 0, "{}", out);
+    assert!(out.contains("NOTE: the bound below starts from CERTCHECK_WORST_START=-3"), "{}", out);
 }
