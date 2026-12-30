@@ -628,15 +628,25 @@ class NativeFp16(unittest.TestCase):
     def test_native_build_is_compared(self):
         need_compiler()
         try:
-            with open('/proc/cpuinfo') as fh:
-                has = 'avx512fp16' in fh.read().split()
+            cpu = cpu_flags(cpuinfo_text())
         except OSError:
-            has = False
-        if not has:
+            cpu = set()
+        if CPU_FP16 not in cpu:
             skip('UNDECIDED acceptance criterion: the -march=native FP16 build was not compared with '
-                 'x86-64-v3, because this CPU has no avx512fp16')
+                 f'x86-64-v3, because this CPU has no {CPU_FP16}')
         native = NODE + ['-march=native']
         self.assertEqual((eval_method(native), fp_ok(CC, native)), (16, 1))
+        self.assertIn('native', fp16_targets(cpu))              # so Differential and ProfileGuided had it
+
+    def test_undecided_is_said_only_without_the_flag(self):
+        fakes = dict(eval_method=lambda flags: 16, fp_ok=lambda cc, flags: 1)
+        for extra in ((), ('avx512fp16',)):                     # GCC's spelling alone does not count
+            with self.subTest(extra=extra), mock.patch.dict(
+                    globals(), cpuinfo_text=lambda: fake_cpuinfo(*extra), **fakes):
+                with self.assertRaisesRegex(unittest.SkipTest, 'UNDECIDED.*no avx512_fp16'):
+                    self.test_native_build_is_compared()
+        with mock.patch.dict(globals(), cpuinfo_text=lambda: fake_cpuinfo('avx512_fp16'), **fakes):
+            self.test_native_build_is_compared()                # no skip
 
 
 if __name__ == '__main__':
