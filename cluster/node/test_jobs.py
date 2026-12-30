@@ -1300,8 +1300,8 @@ class Nodes(unittest.TestCase):
             self.assertNotIn(secret, text)
 
     def test_a_copy_that_fails_does_not_hold_up_the_job(self):
-        self.stub_checkers()
-        self.ok('start', 'crt', '--certs', '~/certs', '--node', 'n1', *self.ABOUT)
+        sha_code = self.stub_checkers()
+        self.ok('start', 'crt', '--certs', '~/certs', '--code', sha_code, '--node', 'n1', *self.ABOUT)
         self.write('end.crt', '0')
         self.node(FAKE_AWS_FAIL='s3 sync')
         self.state('crt', 'done')
@@ -1449,11 +1449,11 @@ class Nodes(unittest.TestCase):
                 self.assertIn('--program', out.stderr)
 
     def test_a_stop_during_the_copy_ends_soon_and_the_finished_job_is_done(self):
-        self.stub_checkers()
+        sha_code = self.stub_checkers()
         real = f'exec "{sys.executable}" "{REPO}/analysis/fake_aws.py" "$@"'
         self.write('home/.local/bin/aws', '#!/bin/sh\ncase "$*" in "s3 sync"*) echo copying >> "$T/events"; exec sleep 300 ;; '
                    f'esac\n{real}\n', 0o755)
-        self.ok('start', 'crt', '--certs', '~/certs', '--node', 'n1', *self.ABOUT)
+        self.ok('start', 'crt', '--certs', '~/certs', '--code', sha_code, '--node', 'n1', *self.ABOUT)
         self.write('end.crt', '0')
         n = self.node(PISOT_JOBS_COPY_STOP_SEC='2')
         self.until('copying')
