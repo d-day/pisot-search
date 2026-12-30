@@ -60,6 +60,7 @@ BATCH_DISCOUNT = 0.5           # batched requests cost half, input and output
 BATCH_POLL_S = 60
 BATCH_MAX_WAIT_S = 5 * 3600    # the propose job gives up after this; the batch id is in proposals/batch.txt
 PRECHECK = True                # default; the ledger's `precheck` turns the free CI pre-check on or off
+NOTIFY_TITLE = 'shorten-tests'  # every Bark notice of this loop has this title, so they stack as one group
 SLOW_SHARE = 0.8               # the prompt shows the slowest tests that make up this share of the file's time ...
 SLOW_MAX = 15                  # ... but at most this many; the other tests are shown as one-line stubs
 CHARS_PER_TOKEN = 3.0          # pessimistic, for the worst-case cost before a call
@@ -865,7 +866,7 @@ def http_request(method, url, headers, body=None, timeout=120):
 
 
 def run_batch(requests, token, out_dir, http=http_request, sleep=time.sleep, say=print,
-              poll_s=BATCH_POLL_S, max_wait_s=BATCH_MAX_WAIT_S):
+              poll_s=BATCH_POLL_S, max_wait_s=BATCH_MAX_WAIT_S, notice=lambda *a, **k: None):
     """Send [(custom id, body), ...] as one Message Batch and wait for it.  Returns {custom id: response or None}.
     The batch id goes to out_dir/batch.txt first (not .json: the PR script reads every .json there as a proposal), so a run that gives up can still be collected by hand."""
     h = api_headers(token)
@@ -873,6 +874,7 @@ def run_batch(requests, token, out_dir, http=http_request, sleep=time.sleep, say
     with open(os.path.join(out_dir, 'batch.txt'), 'w', encoding='utf-8') as f:
         json.dump({'id': b.get('id'), 'custom_ids': [c for c, _ in requests]}, f)
     say('batch %s sent: %d request(s)' % (b.get('id'), len(requests)))
+    notice('batch sent', '%d file(s), results within 5 h' % len(requests), 'hourglass')
     waited = 0
     while b.get('processing_status') != 'ended':
         if waited >= max_wait_s:
@@ -899,11 +901,12 @@ def response_text(resp):
 
 
 def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, say=print, profiles=None,
-            http=http_request, sleep=time.sleep):
+            http=http_request, sleep=time.sleep, notice=None):
     """One model call per file: all in one Message Batch when the ledger's `batch` is on, else streamed one by one.
     `profiles` is the pre-check's per-file note (profile.json 'profiles').
     Returns the exit code: 0 done, 3 awaiting approval, 4 hard cap, 5 setup missing."""
     env = os.environ if env is None else env
+    notice = notice or (lambda *a, **k: notify(*a, env=env, say=say, **k))
     ledger = ledger if ledger is not None else load_ledger()
     settings = call_settings(ledger, say)
     if settings is None:
@@ -932,6 +935,11 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
         rc = budget_check(spent + worst_sum, worst, ledger, path, say)
         if rc:
             code = rc
+            # A fixed id: while the loop waits at the line, each push replaces this one notice.
+            notice('approval line reached' if rc == 3 else 'hard cap reached',
+                   '$%.2f spent of $%.2f; next file needs up to $%.2f' % (
+                       spent, ledger['approved_usd'] if rc == 3 else HARD_CAP_USD, worst),
+                   'heavy_dollar_sign', notice_id='shorten-tests-budget-stop')
             break                              # every file before this one still fits, worst case and all
         worst_sum += worst
         jobs.append((path, src, prompt))
@@ -939,7 +947,7 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
         return code
     if batch:
         answers = run_batch([('f%d' % i, request_body(pr, model, effort)) for i, (_, _, pr) in enumerate(jobs)],
-                            token, out_dir, http=http, sleep=sleep, say=say)
+                            token, out_dir, http=http, sleep=sleep, say=say, notice=notice)
         responses = [answers.get('f%d' % i) for i in range(len(jobs))]
     else:
         responses = [post(API_URL, api_headers(token), request_body(pr, model, effort)) for _, _, pr in jobs]
@@ -970,6 +978,29 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
                 f.write(new_src)
         say('%s: %d tokens in, %d out, %.4f USD; cumulative %.4f USD' % (path, t_in, t_out, usd, spent))
     return code
+
+
+# ----------------------------------------------------------------------------- phone notices
+
+def notify(text, body='', tags='', notice_id=None, env=None, opener=None, say=print):
+    """One Bark notice, titled `shorten-tests` and grouped `node:shorten-tests` (docs/NOTIFICATIONS.md conventions,
+    built by muse-resume/pipeline/pisot_ntfy.py).  Always default priority, so every notice of the loop lands in one
+    stack, and never auto-deleted: these notices are the record of spend.  A fixed `notice_id` makes a repeat replace
+    the earlier notice instead of adding one.  Does nothing without PISOT_BARK_KEY; never raises."""
+    env = os.environ if env is None else env
+    key = (env.get('PISOT_BARK_KEY') or '').strip()
+    if not key:
+        return False
+    try:
+        sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
+        import pisot_ntfy
+        req = pisot_ntfy.build_bark_request(key, pisot_ntfy.bark_server(env), NOTIFY_TITLE, text, body, 'default', tags,
+                                            notice_id=notice_id)
+        (opener or urllib.request.urlopen)(req, timeout=15).read()
+        return True
+    except Exception as e:          # a notice must never stop the loop
+        say('[bark] send failed: %s' % str(e)[:200])
+        return False
 
 
 # ----------------------------------------------------------------------------- self-tuning
@@ -1179,6 +1210,9 @@ def main(argv=None):
     s = sub.add_parser('select'); s.add_argument('--out', required=True)
     s.add_argument('--top-n', type=int, help='n: slowest unprocessed files to look at (default: ledger top_n)')
     s.add_argument('--pick-m', type=int, help='m: easiest of those to send to Fable (default: ledger pick_m)')
+    nt = sub.add_parser('notify', help='one Bark notice titled shorten-tests (no-op without PISOT_BARK_KEY)')
+    nt.add_argument('--text', required=True); nt.add_argument('--body', default=''); nt.add_argument('--tags', default='')
+    nt.add_argument('--id', help='a fixed id: a repeat replaces the earlier notice')
     pr = sub.add_parser('profile'); pr.add_argument('--selection', required=True); pr.add_argument('--out', required=True)
     p = sub.add_parser('propose'); p.add_argument('--files', nargs='+', required=True); p.add_argument('--out', required=True)
     p.add_argument('--profile', help="the pre-check's profile.json: only the slow tests are shown in full")
@@ -1200,6 +1234,9 @@ def main(argv=None):
         for r_ in sel['files']:
             print('PICK %s (%.1f s): %s' % (r_['path'], r_['seconds'], r_['why']))
         return 0
+    if a.cmd == 'notify':
+        notify(a.text, a.body, a.tags, notice_id=a.id)
+        return 0
     if a.cmd == 'profile':
         with open(a.selection, encoding='utf-8') as f:
             res = profile(json.load(f), a.out)
@@ -1210,7 +1247,10 @@ def main(argv=None):
         if a.profile and os.path.exists(a.profile):
             with open(a.profile, encoding='utf-8') as f:
                 profs = json.load(f).get('profiles')
-        return propose(a.files, a.out, profiles=profs)
+        rc = propose(a.files, a.out, profiles=profs)
+        # Stopping at the approval line or the hard cap is the loop working as meant: the notice says so, and the
+        # job stays green so no failure notice repeats on every push while it waits.
+        return 0 if rc in (3, 4) else rc
     if a.cmd == 'tune':
         return tune(a.out)
     if a.cmd == 'apply-tune':
