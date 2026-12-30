@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Open the pull requests of one test-shortening batch (.github/workflows/shorten-tests.yml, job open-prs).
 #   one pull request per accepted file: the shortened file plus its ledger line
-#   one ledger pull request for every other file of the batch: why it failed and what it cost
+#   one ledger pull request for every other file of the batch: why it failed and what it cost, plus the files
+#   the free pre-check skipped (profile/profile.json), which cost nothing
 #   one tune pull request when the run tuned the loop instead (tune/tune.json): new settings, cost, Fable's reasoning
 # Never runs model output: it copies files and runs checks/shorten_tests.py from main.
-# Usage: bash checks/shorten_open_prs.sh ARTIFACT_DIR   (selection/, proposals/, result-*/, tune/ inside)
+# Usage: bash checks/shorten_open_prs.sh ARTIFACT_DIR   (selection/, profile/, proposals/, result-*/, tune/ inside)
 set -euo pipefail
 shopt -s nullglob     # a batch where no file reached the gate has no results/*.json
 A=$1
@@ -33,8 +34,13 @@ if [ -f "$A/tune/tune.json" ]; then
   { echo "## Test-shortening tune"; echo; cat "$tmp/body.md"; } >> "$SUMMARY"
 fi
 
-[ -d "$A/proposals" ] || { echo "no proposals in this run: no shortening pull requests" | tee -a "$SUMMARY"; exit 0; }
-mkdir -p "$A/results"
+PROFILE="$A/profile/profile.json"
+nskip=0
+[ -f "$PROFILE" ] && nskip=$(jq '.skipped | length' "$PROFILE")
+if [ ! -d "$A/proposals" ] && [ "$nskip" = 0 ]; then
+  echo "no proposals in this run: no shortening pull requests" | tee -a "$SUMMARY"; exit 0
+fi
+mkdir -p "$A/proposals" "$A/results"
 for d in "$A"/result-*/; do [ -d "$d" ] && cp "$d"*.json "$A/results/" 2>/dev/null || true; done
 base=$(git rev-parse HEAD)
 
@@ -94,14 +100,17 @@ for file in "${accepted[@]}"; do
   git checkout -q "$base"
 done
 
-if [ ${#rest[@]} -gt 0 ]; then
+if [ ${#rest[@]} -gt 0 ] || [ "$nskip" != 0 ]; then
   run=${GITHUB_RUN_ID:-local}; br="shorten/ledger-$run"; tmp=$(mktemp -d)
   subset "$tmp" "${rest[@]}"
+  prof_flag=()
+  [ "$nskip" = 0 ] || prof_flag=(--profile "$PROFILE")
   git checkout -q -B "$br" "$base"
-  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p" "${best_flag[@]}"
+  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p" "${best_flag[@]}" "${prof_flag[@]}"
   {
-    echo "Test-shortening batch: files that did not pass the gate. Ledger only; no test changes."
+    echo "Test-shortening batch: files that did not pass the gate, and files the free pre-check skipped. Ledger only; no test changes."
     echo
+    [ "$nskip" = 0 ] || jq -r '.skipped | to_entries[] | "- `\(.key)`: skipped at no cost, \(.value)"' "$PROFILE"
     for f in "${rest[@]}"; do
       echo "- \`$f\`: $(jq -r --arg f "$f" '(.entries[$f] // ([.void_calls[] | select(.file == $f)] | last)) | "\(.status), \(.tokens_in) tokens in, \(.tokens_out) out, \(.usd) USD: \(.reason)"' checks/shorten_ledger.json)"
     done
@@ -112,14 +121,16 @@ if [ ${#rest[@]} -gt 0 ]; then
   } > "$tmp/body.md"
   cat "$tmp/body.md" | sed -n '3,$p' | grep '^- ' >> "$SUMMARY" || true
   git add checks/shorten_ledger.json
-  git commit -q -m "tests: record ${#rest[@]} rejected shortening attempt(s)"
+  git commit -q -m "tests: record ${#rest[@]} rejected and $nskip skipped shortening candidate(s)"
   git push -q -u origin "$br"
-  open_pr "$br" "tests: shortening ledger (${#rest[@]} rejected)" "$tmp/body.md"
+  open_pr "$br" "tests: shortening ledger (${#rest[@]} rejected, $nskip skipped)" "$tmp/body.md"
   git checkout -q "$base"
 fi
 
-spent=$(jq -r '[.entries[].usd] | add // 0' checks/shorten_ledger.json)
-batch=$(jq -s 'map(.usd) | add // 0' "$A"/proposals/*.json)
+spent=$(python3 -c 'import sys; sys.path.insert(0, "checks"); import shorten_tests as S; print(S.total_spend(S.load_ledger()))')  # entries, tunes and cut-off calls
+props=("$A"/proposals/*.json)
+batch=0
+[ ${#props[@]} -eq 0 ] || batch=$(jq -s 'map(.usd) | add // 0' "${props[@]}")
 fails=0
 [ ${#results[@]} -eq 0 ] || fails=$(jq -s '[.[] | select(.ok != true)] | length' "${results[@]}")
 {
