@@ -1969,6 +1969,71 @@ class OneWay(unittest.TestCase):
         with self.assertRaises(J.BadJob):       # a search has no program to hand a key to
             J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': '1'}))
 
+    def test_s3_read_schema_env_and_cli(self):
+        import io
+        from contextlib import redirect_stderr
+        import program_job as PJ
+        prog = dict(program=['gen/drive.py', '{out}/root'], code='main', shared=False, t_min=None, t_max=None)
+        default_prog = J.check(job(**prog))
+        self.assertFalse(default_prog['s3_read'])
+        self.assertNotIn('s3_read', J.stored(default_prog))
+        self.assertNotIn('PISOT_JOB_S3_READ', J.job_env({}, 'n1', URI, default_prog))
+        with_s3 = J.check(job(s3_read=True, **prog))
+        self.assertTrue(with_s3['s3_read'])
+        self.assertIs(J.stored(with_s3)['s3_read'], True)
+        self.assertEqual(J.job_env({}, 'n1', URI, with_s3)['PISOT_JOB_S3_READ'], '1')
+        for bad in ('yes', 1, None):
+            with self.subTest(bad_s3_read=bad), self.assertRaises(J.BadJob):
+                J.check(job(s3_read=bad, **prog))
+        with self.assertRaises(J.BadJob):
+            J.check(job(s3_read=True))
+        base_env = {
+            'AWS_ACCESS_KEY_ID': 'AKIAEXAMPLE',
+            'AWS_SECRET_ACCESS_KEY': 'SECRETEXAMPLE',
+            'AWS_DEFAULT_REGION': 'us-east-2',
+            'AWS_SESSION_TOKEN': 'NOPE',
+            'OCI_API_KEY': 'NOPE',
+        }
+        for flag in ('PISOT_JOB_S3_READ', 'PISOT_TEST_PROGRAM_AWS_KEY'):
+            out = PJ.program_env(dict(base_env, **{flag: '1'}), {})
+            self.assertEqual(out['AWS_ACCESS_KEY_ID'], 'AKIAEXAMPLE')
+            self.assertEqual(out['AWS_SECRET_ACCESS_KEY'], 'SECRETEXAMPLE')
+            self.assertEqual(out['AWS_DEFAULT_REGION'], 'us-east-2')
+            self.assertNotIn('AWS_SESSION_TOKEN', out)
+            self.assertNotIn('OCI_API_KEY', out)
+        self.assertNotIn('AWS_ACCESS_KEY_ID', PJ.program_env(base_env, {}))
+        # CLI: --s3-read and deprecated --set PISOT_TEST_PROGRAM_AWS_KEY=1|0
+        a = cli.parser().parse_args([
+            'start', 's3-flag', '--program', 'gen/drive.py {out}', '--code', 'main',
+            '--s3-read', '--cell-feed', 'no', '--cell-feed-reason', 'Visits no cells in this unit test.',
+        ])
+        self.assertIs(cli.wanted(a)['s3_read'], True)
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            w1 = cli.wanted(cli.parser().parse_args([
+                'start', 's3-old1', '--program', 'gen/drive.py {out}', '--code', 'main',
+                '--set', 'PISOT_TEST_PROGRAM_AWS_KEY=1',
+            ]))
+        self.assertIs(w1['s3_read'], True)
+        self.assertNotIn('settings', w1)
+        self.assertIn('deprecated (#818)', buf.getvalue())
+        self.assertIn('--s3-read', buf.getvalue())
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            w0 = cli.wanted(cli.parser().parse_args([
+                'start', 's3-old0', '--program', 'gen/drive.py {out}', '--code', 'main',
+                '--set', 'PISOT_TEST_PROGRAM_AWS_KEY=0',
+            ]))
+        self.assertNotIn('s3_read', w0)
+        self.assertNotIn('settings', w0)
+        self.assertIn('deprecated (#818)', buf.getvalue())
+        w_bad = cli.wanted(cli.parser().parse_args([
+            'start', 's3-bad', '--program', 'gen/drive.py {out}', '--code', 'main',
+            '--set', 'PISOT_TEST_PROGRAM_AWS_KEY=2',
+        ]))
+        self.assertEqual(w_bad['settings']['PISOT_TEST_PROGRAM_AWS_KEY'], '2')
+
+
     def test_settings_are_a_list_of_known_names(self):
         ttl = J.check(job(settings={'PISOT_TEST_LEASE_TTL': '60'}))
         self.assertEqual(J.job_env({}, 'n1', URI, ttl)['PISOT_TEST_LEASE_TTL'], '60')
@@ -3106,6 +3171,33 @@ class PresetCollapse(unittest.TestCase):
                 checked = J.check(raw)
                 env = J.job_env({}, 'n1', URI, checked)
                 self.assertEqual(env[key], val)
+
+    def test_default_test_budget_and_proof_zero(self):
+        self.assertEqual(cli.DEFAULT_TEST_BUDGET_USD, 2)
+        st = self._mem_store()
+        a = cli.parser().parse_args([
+            'start', 'def-bud', '--t', '9',
+            '--what', 'Checks the default two dollar spending limit on a new test job for the shortest search row.',
+            '--learn', 'Confirms a new test job without a spending option receives a two dollar limit by default.',
+            '--series', 'Part of the unit tests checking safer job defaults.',
+        ])
+        j, _ = cli.start(st, a, 1000)
+        self.assertEqual(j['budget_usd'], 2)
+        st2 = self._mem_store()
+        a2 = cli.parser().parse_args([
+            'start', 'zero-bud', '--t', '9', '--budget', '0',
+            '--what', 'Checks passing zero explicitly removes the per job spending limit on a new test job.',
+            '--learn', 'Confirms passing zero keeps only the machine spending limit on a new test job.',
+            '--series', 'Part of the unit tests checking safer job defaults.',
+        ])
+        j2, _ = cli.start(st2, a2, 1000)
+        self.assertEqual(j2['budget_usd'], 0)
+        st3 = self._mem_store()
+        a3 = cli.parser().parse_args([
+            'start', 'proof-bud', '--t', '14', '--proof', '--queue', 's3://bucket/queue/t14',
+        ])
+        j3, _ = cli.start(st3, a3, 1000)
+        self.assertEqual(j3['budget_usd'], 0)
 
 
 if __name__ == '__main__':

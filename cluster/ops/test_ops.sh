@@ -409,121 +409,70 @@ check "local teardown removes the service"        logged 'systemctl --user disab
 check "local teardown removes ~/.pisot"           test ! -e "$T/home/.pisot"
 check "local teardown leaves other files alone"   test -d "$T/home"
 
-# --- test runs on a cloud node ---
+# --- test runs on a cloud node (forwards to job.py, #818) ---
 { cat "$T/ops/clusters/t-gcp.env"; echo PISOT_MODE=speculative; } > "$T/ops/clusters/t-spec.env"
 out="$(ops deploy.sh t-spec --dry-run --yes)"
 check "deploy refuses a test without description" grep -q 'needs a plain-English description' <<<"$out"
-OS="$T/overlay_sent"; RL="$T/remote.log"
-has() { grep -qx -- "$1" "$OS"; }
-echo stopped > "$T/state"; echo '1||0|0.5' > "$T/cinfo"; : > "$RL"
+JL="$T/job_py.log"
+cat > "$T/ops/job.py" <<STUB
+import json, sys
+with open('$JL', 'w') as f:
+    json.dump(sys.argv[1:], f)
+STUB
+job_has() { python3 -c "import json,sys; a=json.load(open('$JL')); sys.exit(0 if sys.argv[1] in a else 1)" "$1"; }
+job_pair() { python3 -c "import json,sys; a=json.load(open('$JL')); k,v=sys.argv[1],sys.argv[2]; sys.exit(0 if any(a[i]==k and a[i+1]==v for i in range(len(a)-1)) else 1)" "$1" "$2"; }
+job_not() { ! job_has "$1"; }
+
+: > "$JL"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --survivors analysis/x.jsonl --per-cell 3 --run-id chk-1 --by Drew \
-               --keep 15 --set PISOT_TEST_WALK_CAP_B=0 --set PISOT_REF=feat/x)"; echo "$out" | tail -2
-check "cloud test powers on a stopped node"        logged 'instances start'
-check "cloud test: a checker run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=chk-1 '$OS' && grep -qx PISOT_TEST_SURVIVORS=analysis/x.jsonl '$OS' && grep -qx PISOT_TEST_PER_CELL=3 '$OS'"
-check "cloud test: speculative, not held"          bash -c "grep -qx PISOT_MODE=speculative '$OS' && grep -qx PISOT_HOLD=0 '$OS' && grep -qx PISOT_TEST_BY=Drew '$OS'"
-check "cloud test: on --keep minutes, then off"    bash -c "grep -qx PISOT_IDLE_GRACE_SEC=900 '$OS' && grep -qx PISOT_POWEROFF_WHEN_DONE=1 '$OS'"
-check "cloud test: budget = spent so far + \$2"     has PISOT_BUDGET_USD=2.50
-check "cloud test: the overlay names itself"       has PISOT_TEST_OVERLAY=/var/lib/pisot/data/test.env
-check "cloud test: --set settings"                 bash -c "grep -qx PISOT_TEST_WALK_CAP_B=0 '$OS' && grep -qx PISOT_REF=feat/x '$OS'"
-check "cloud test: no search lines for a checker"  bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS'"
-check "cloud test: overlay owned by the service"   grep -q 'chown pisot:pisot' "$RL"
-check "cloud test: drop-in tolerates no overlay"   grep -q 'EnvironmentFile=-%s' "$RL"
-check "cloud test: restarts the service"           grep -q 'systemctl restart --no-block pisot-node' "$RL"
-check "cloud test reports the run"                 grep -q 'chk-1 is running' <<<"$out"
-check "a default grace gives no warning"           bash -c "! grep -q 'PISOT_IDLE_GRACE_SEC' <<<'$out'"
-# A node whose own node.env keeps a longer grace (a leftover from an earlier run) is named at start.
-echo stopped > "$T/state"; echo '1||0|0.5|||300' > "$T/cinfo"
-reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id grace-1 --keep 15)"
-check "a node.env grace of 300 is warned about"    grep -q 'sets PISOT_IDLE_GRACE_SEC=300, not the default 45' <<<"$out"
-check "...and the test still starts"               bash -c "grep -q 'grace-1 is running' <<<'$out' && grep -qx PISOT_IDLE_GRACE_SEC=900 '$OS'"
-echo stopped > "$T/state"; echo '1||0|0.5' > "$T/cinfo"
-reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --survivors analysis/x.csv.gz --run-id chk-2 --set PISOT_TEST_SURVIVORS_TIER=easy --set PISOT_TEST_SURVIVORS_PART=1/4)"
-check "cloud test: part of a .csv.gz survivor file" bash -c "grep -qx PISOT_TEST_SURVIVORS=analysis/x.csv.gz '$OS' && grep -qx PISOT_TEST_SURVIVORS_TIER=easy '$OS' && grep -qx PISOT_TEST_SURVIVORS_PART=1/4 '$OS'"
-echo running > "$T/state"; echo '1|chk-1|1|0.7' > "$T/cinfo"
-reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-a)"
-check "a node still on after a test is reused"     bash -c "grep -q 'still on after chk-1' <<<'$out' && ! grep -q 'instances start' '$LOG' && grep -qx PISOT_SPECULATIVE_RUN_ID=t9-a '$OS'"
-check "...the run before it named no cells"          bash -c "! grep -q PISOT_TEST_CELLS '$OS'"
-check "...with its budget from what it spent"      has PISOT_BUDGET_USD=2.70
-echo '1|t9-a|1|0.7' > "$T/cinfo"
-reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --cells B13.1.7,B12.1.4 --cells A13.0.2 --run-id cells-1)"
-check "cloud test: only some cells, lines from them" bash -c "grep -qx PISOT_TEST_CELLS=B13.1.7,B12.1.4,A13.0.2 '$OS' && grep -qx PISOT_T_MIN=12 '$OS' && grep -qx PISOT_T_MAX=13 '$OS'"
-echo '1|cells-1|1|0.7' > "$T/cinfo"
+               --keep 15 --set PISOT_TEST_WALK_CAP_B=0 --set PISOT_REF=feat/x)"
+check "cloud test forwards start to job.py"        bash -c "grep -q 'now use job.py (#818)' <<<\"\$1\" && ! grep -q -e 'instances start' -e 'ssh ' '$LOG'" _ "$out"
+check "cloud test warns that --keep is ignored"    grep -q 'PISOT_IDLE_GRACE_SEC' <<<"$out"
+check "cloud test: survivors args forwarded"       bash -c "job_pair start chk-1 && job_pair --node t-gcp && job_pair --survivors analysis/x.jsonl && job_pair --per-cell 3 && job_pair --by Drew && job_pair --budget 2 && job_pair --kind verification"
+check "cloud test: --set settings forwarded"       bash -c "job_pair --set PISOT_TEST_WALK_CAP_B=0 && job_pair --set PISOT_REF=feat/x"
+check "cloud test: no --t for survivors without t" job_not --t
+check "cloud test: no --alone for survivors"       job_not --alone
+
+: > "$JL"
+reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --cells B13.1.7,B12.1.4 --cells A13.0.2 --run-id cells-1 --dry-run)"
+check "cloud test: cells and --dry-run forwarded"  bash -c "job_pair --cells B13.1.7,B12.1.4,A13.0.2 && job_pair --t 12-13 && job_has --alone && job_has --dry-run"
+check "no --keep note when --keep omitted"         bash -c "! grep -q 'PISOT_IDLE_GRACE_SEC' <<<\"\$1\"" _ "$out"
+
+: > "$JL"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --certs /home/me/t14run/out/root --run-id certs-1 --set PISOT_TEST_CERTCHECK_MODE=both)"
-check "cloud test: a certificate-check run"        bash -c "grep -qx PISOT_TEST_CERTS=/home/me/t14run/out/root '$OS' && grep -qx PISOT_TEST_CERTCHECK_MODE=both '$OS' && grep -qx PISOT_SPECULATIVE_RUN_ID=certs-1 '$OS'"
-check "...with no search lines"                     bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && ! grep -q PISOT_TEST_SURVIVORS '$OS'"
-echo '1|certs-1|1|0.7' > "$T/cinfo"
+check "cloud test: certs forwarded"                bash -c "job_pair start certs-1 && job_pair --certs /home/me/t14run/out/root && job_pair --set PISOT_TEST_CERTCHECK_MODE=both && job_not --t"
+
+: > "$JL"
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --run-id rck-1)"
-check "cloud test: a recheck run"                  bash -c "grep -qx PISOT_SPECULATIVE_RUN_ID=rck-1 '$OS' && grep -qx PISOT_TEST_RECHECK=t14cuts2/out/root '$OS' && grep -qx PISOT_TEST_KIND=verification '$OS'"
-check "cloud test: no search lines for a recheck"  bash -c "grep -qx PISOT_T_MIN=1 '$OS' && grep -qx PISOT_T_MAX=0 '$OS' && ! grep -q 'PISOT_TEST_SURVIVORS\\|PISOT_TEST_CELLS' '$OS'"
-reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-c)"
-check "...the run before it named no recheck"      bash -c "! grep -q PISOT_TEST_RECHECK '$OS'"
+check "cloud test: recheck forwarded"              bash -c "job_pair start rck-1 && job_pair --recheck t14cuts2/out/root && job_not --t && job_not --survivors"
+
 reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --recheck t14cuts2/out/root --dry-run)"
 check "a recheck run gets its own run id"          grep -q 'recheck-' <<<"$out"
 for bad in "--recheck /etc/x" "--recheck ../x" "--recheck a/../x" "--recheck a;b" "--recheck x --t 9" "--recheck x --cells B13.1.7" \
            "--recheck x --survivors analysis/x.jsonl" "--recheck x --certs /home/me/x" "--recheck x --per-cell 3" "--set PISOT_TEST_RECHECK=x"; do
   reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
 done
-echo '1|t9-a|0|0.7' > "$T/cinfo"; : > "$OS"
-out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --run-id t9-b)"
-check "a running test is not replaced"             bash -c "grep -q 't9-a is still running' <<<'$out' && test ! -s '$OS'"
-echo '1||0|0.7|s3://bucket/queue/jobs' > "$T/cinfo"
-out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9)"
-check "a node on the job list is refused"          bash -c "grep -q 'job.py' <<<'$out' && test ! -s '$OS'"
-echo '0||0|0.7' > "$T/cinfo"
-out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9)"
-check "a node doing its normal work is refused"    bash -c "grep -q 'normal work' <<<'$out' && test ! -s '$OS'"
-sed '/^GCP_AWS_CREDENTIALS_FILE/d' "$T/ops/clusters/t-gcp.env" > "$T/ops/clusters/t-gcp0.env"; echo PISOT_HOLD=0 >> "$T/ops/clusters/t-gcp0.env"
-echo stopped > "$T/state"; reset; out="$(ops test.sh t-gcp0 start "${ABOUT[@]}" --t 9)"
-check "a stopped proof node is not powered on"     bash -c "grep -q 'PISOT_HOLD=0' <<<'$out' && ! grep -q 'instances start' '$LOG'"
 for bad in "--set PISOT_MODE=proof" "--set PISOT_TEST_X=a;b" "--set PISOT_TEST_OVERLAY=/x" "--set PISOT_TEST_ABOUT=x" "--budget 50" "--survivors /etc/x.jsonl" "--survivors ../x.jsonl" "--keep x" "--cells B13.1" "--cells B13.1.7;x" "--cells C9.0.2" "--cells B13.1.7" "--certs out/root" "--certs /a/../b" "--certs /a;b" "--certs /a --survivors analysis/x.jsonl"; do
   out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 $bad)"; check "cloud test rejects $bad" grep -q ^error <<<"$out"
 done
-reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" --t 9 --dry-run)"
-check "cloud test --dry-run changes nothing"       bash -c "grep -q dry-run <<<'$out' && ! grep -q 'instances start' '$LOG'"
-echo running > "$T/state"; echo '1|chk-1|0|0.7' > "$T/cinfo"; echo '3 3 1 1' > "$T/cprog"
-mkdir -p "$T/rundir"; echo '# Test run chk-1' > "$T/rundir/report.md"; tar -czf "$T/run.tgz" -C "$T/rundir" .
-out="$(ops test.sh t-gcp wait)"; rc=$?
-check "wait copies the run here and prints its report" bash -c "[ $rc = 0 ] && grep -q '# Test run chk-1' <<<'$out' && test -s '$T/home/pisot-test-runs/chk-1/report.md'"
-echo '2 3 1 1' > "$T/cprog"; out="$(ops test.sh t-gcp wait)"; rc=$?
-check "wait fails if the run ended unfinished"     bash -c "[ $rc != 0 ] && grep -q '2/3' <<<'$out'"
-# wait on a recheck run: its verdict decides, not the group count (cloud) or the cell count (a failed cell stays open)
-echo running > "$T/state"; echo '1|rck-1|0|0.7' > "$T/cinfo"; echo '3 3 1 1' > "$T/cprog"
-for verdict in true false; do
-  rm -rf "$T/rundir"; mkdir -p "$T/rundir"; echo '# Test run rck-1' > "$T/rundir/report.md"
-  echo "{\"passed\": $verdict}" > "$T/rundir/recheck_result.json"; tar -czf "$T/run.tgz" -C "$T/rundir" .
-  rm -rf "$T/home/pisot-test-runs/rck-1"; out="$(ops test.sh t-gcp wait)"; rc=$?
-  if [ $verdict = true ]; then check "wait: a passed recheck exits 0"  bash -c "[ $rc = 0 ] && grep -q '# Test run rck-1' <<<'$out'"
-  else check "wait: a failed recheck exits non-zero, with its report" bash -c "[ $rc != 0 ] && grep -q '# Test run rck-1' <<<'$out' && grep -q 'did not pass' <<<'$out'"; fi
-done
-# the copy fails while an old verdict says "passed" is lying around locally: it must not be believed
-mkdir -p "$T/home/pisot-test-runs/rck-1"; echo '{"passed": true}' > "$T/home/pisot-test-runs/rck-1/recheck_result.json"; rm -f "$T/run.tgz"
-out="$(ops test.sh t-gcp wait)"; rc=$?
-check "wait: a failed copy fails, whatever an old verdict said" test "$rc" != 0
-check "...and says that the folder was not copied"  grep -q 'was not copied' <<<"$out"
-check "...and removes the old verdict"             test ! -e "$T/home/pisot-test-runs/rck-1/recheck_result.json"
+
 # --watch-unit / --watch-log were removed (#818) with a pointer to --program
-echo running > "$T/state"; : > "$OS"
 for bad in "--watch-unit p1kit-runner@*.service" "--watch-log /var/lib/p1kit/work/build.log"; do
-  reset; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; rc=$?
+  reset; : > "$JL"; out="$(ops test.sh t-gcp start "${ABOUT[@]}" $bad)"; rc=$?
   check "watch removed: rejects $bad" test "$rc" != 0
   check "...with #818 pointer to --program" bash -c "grep -q '#818' <<<\"\$1\" && grep -q -- '--program' <<<\"\$1\"" _ "$out"
-  check "...and writes no settings" test ! -s "$OS"
+  check "...and does not invoke job.py" test ! -s "$JL"
 done
-echo '1|rck-1|0|0.7' > "$T/cinfo"
 
-reset; out="$(ops test.sh t-gcp end)"
-check "end drains the run"                         logged 'USR1 pisot-node'
-check "end removes the test settings"              logged 'rm -f /var/lib/pisot/data/test.env /etc/systemd/system/pisot-node.service.d/test-run.conf'
-check "end powers the node off"                    logged 'instances stop'
-echo running > "$T/state"; echo 200 > "$T/in_grace"; reset; out="$(ops test.sh t-gcp end)"
-check "end refuses a node in its grace period"     grep -q 'in its grace period (waiting for 3 min 20 s)' <<<"$out"
-check "...changing nothing"                        bash -c "! grep -q -e USR1 -e 'rm -f' -e 'instances stop' '$LOG'"
-reset; out="$(ops test.sh t-gcp end --skip-grace)"
-check "end --skip-grace ends it anyway"            logged 'instances stop'
-rm -f "$T/in_grace"; echo running > "$T/state"; reset; out="$(ops test.sh t-gcp end)"
-check "end does not refuse a node doing work"      logged 'instances stop'
-reset; out="$(ops test.sh t-gcp end)"
-check "end on a stopped node does nothing"         bash -c "grep -q 'already stopped' <<<'$out' && ! grep -q ssh '$LOG'"
+# wait and end forward to job.py wait/stop and require --run-id
+out="$(ops test.sh t-gcp wait)"; rc=$?
+check "cloud wait without --run-id errors"         bash -c "[ $rc != 0 ] && grep -q 'job.py wait <job-id>' <<<\"\$1\"" _ "$out"
+: > "$JL"; out="$(ops test.sh t-gcp wait --run-id chk-1)"; rc=$?
+check "cloud wait --run-id forwards to job.py"     bash -c "[ $rc = 0 ] && job_pair wait chk-1"
+out="$(ops test.sh t-gcp end)"; rc=$?
+check "cloud end without --run-id errors"          bash -c "[ $rc != 0 ] && grep -q 'job.py stop <job-id>' <<<\"\$1\"" _ "$out"
+: > "$JL"; out="$(ops test.sh t-gcp end --run-id chk-1)"; rc=$?
+check "cloud end --run-id forwards to job.py stop" bash -c "[ $rc = 0 ] && job_pair stop chk-1"
 
 # --- node.env rendering / safety ---
 user_data() { PATH="$T/bin:$PATH" bash -c ". '$T/ops/lib.sh'; load_cluster t-aws; make_userdata"; }

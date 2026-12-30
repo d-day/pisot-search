@@ -8,12 +8,10 @@
 #                     [--dry-run]
 #   test.sh <cloud node> start --watch-unit PATTERN [--watch-log PATH]
 #                     --what TEXT --learn TEXT --series TEXT [--run-id ID] [--by NAME]
-#   test.sh <cluster> wait    print progress until the run is over; for a cloud node,
-#                             then copy its folder here and print its report
-#   test.sh <cluster> end [--skip-grace]
-#                             drain if still working, put the node back as it was;
-#                             a cloud node is then powered off, unless it is in its grace period
-#                             (it ran out of work and stays up so its data can be collected)
+#   test.sh <cluster> wait [--run-id ID]
+#                             print progress until the run is over
+#   test.sh <cluster> end [--run-id ID] [--skip-grace]
+#                             drain if still working, put the node back as it was
 # --what, --learn, --series: what is going on, what we will learn, and the larger set of
 #   tests this belongs to (or that it stands alone). Plain English, shown on the dashboard;
 #   cluster/run_about.py refuses code words and jargon.
@@ -35,28 +33,21 @@
 # The node's own settings are never edited: the run's go in test.env, which overrides
 # them until the run is over. The same --run-id resumes that run. --shared joins the
 # run's S3 test queue; without it the node runs alone.
-# Local node: it must be stopped. In WSL keep `wait` running: WSL stops the node when
-#   its last window closes.
-# Cloud node: it must be held (PISOT_HOLD=1), or still on after an earlier test. After
-#   the run it stays on for --keep minutes (default 20), so another test starts at once;
-#   then it drops the test settings and powers itself off. --budget (default 2) is what
-#   this run may spend, in dollars. `wait` copies the run's folder to $TEST_RUNS_DIR
-#   (default ~/pisot-test-runs)/<run id>/.
+# Local node: writes ~/.pisot/test.env (never edits node.env) and must be stopped. In WSL
+#   keep `wait` running: WSL stops the node when its last window closes.
+# Cloud node: forwards start/wait/end to cluster/ops/job.py (#818) instead of writing test.env
+#   over SSH. Pass --run-id <job-id> to `wait` and `end` (or call job.py directly). --budget
+#   defaults to $2. `job.py wait` copies results to $TEST_RUNS_DIR/<job id>/.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,44p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 NODE="$HOME/.pisot"
 OVERLAY="$NODE/test.env"
 run_dir() { echo "$NODE/data/speculative/$1"; }
 overlay_id() { sed -n 's/^PISOT_SPECULATIVE_RUN_ID=//p' "$OVERLAY" 2>/dev/null; }
-# On a cloud node: the service user's folder, where run.sh can remove the overlay itself.
-C_DATA=/var/lib/pisot/data
-C_OVERLAY="$C_DATA/test.env"
 # The grace a node gives itself by default (cluster/node/run.sh); test_grace_commitment.py keeps the two equal.
-# A node whose own node.env says otherwise keeps that wait after every run, so start says so.
 DEFAULT_GRACE_SEC=45
-C_DROPIN=/etc/systemd/system/pisot-node.service.d/test-run.conf
 TEST_RUNS_DIR="${TEST_RUNS_DIR:-$HOME/pisot-test-runs}"
 SET_OK='^PISOT_(TEST_[A-Z0-9_]+|REF|POST|POST_T_MAX|CAPS_MODE|SUB_TIMEOUT)$'
 
@@ -275,231 +266,66 @@ what() {
   elif [ -n "$SURVIVORS" ]; then echo "survivors from $SURVIVORS"; else echo "t=$LO..$HI"; fi
 }
 
-# ---- a cloud node ---------------------------------------------------------------
-# "<hold>|<test run id or empty>|<1 if that run is over>|<spend so far, dollars>|<PISOT_JOBS>"
-c_info() {
-  node_ssh 'sudo bash -s' <<EOF
-D=$C_DATA; O=$C_OVERLAY
-hold=\$(sed -n 's/^PISOT_HOLD=//p' /etc/pisot/node.env | tail -n 1)
-id=\$(sed -n 's/^PISOT_SPECULATIVE_RUN_ID=//p' "\$O" 2>/dev/null | tail -n 1)
-over=0
-if [ -n "\$id" ]; then
-  R="\$D/speculative/\$id"
-  { [ -e "\$R/finished" ] || [ -e "\$R/ended" ] || [ -e "\$R/job_done" ] || ! systemctl is-active --quiet pisot-node; } && over=1
-fi
-cum=\$(python3 -c "import json; print(json.load(open('\$D/cost_state.json')).get('cum_usd', 0))" 2>/dev/null || echo 0)
-jobs=\$(sed -n 's/^PISOT_JOBS=//p' /etc/pisot/node.env | tail -n 1)
-foreign=\$(sed -n 's/^PISOT_TEST_FOREIGN=//p' "\$O" 2>/dev/null | tail -n 1)
-grace=\$(sed -n 's/^PISOT_IDLE_GRACE_SEC=//p' /etc/pisot/node.env | tail -n 1)
-echo "\${hold:-0}|\$id|\$over|\$cum|\$jobs|\$foreign|\$grace"
-EOF
-}
-
-# "<done> <total> <over: 0|1> <report: 0|1>" for the run on the node.
-c_progress() {
-  node_ssh 'sudo bash -s' <<EOF 2>/dev/null || echo "0 0 0 0"
-R=$C_DATA/speculative/$1
-over=0; { [ -e "\$R/finished" ] || [ -e "\$R/ended" ] || [ -e "\$R/job_done" ] || ! systemctl is-active --quiet pisot-node; } && over=1
-rep=0; [ -s "\$R/report.md" ] && rep=1
-python3 - "\$R" "\$over" "\$rep" <<'PY' || echo "0 0 \$over \$rep"
-import json, os, sys
-d, over, rep = sys.argv[1:]
-try:
-    s = json.load(open(os.path.join(d, 'stages.json')))
-    print(s.get('done', 0), s.get('total', 0), over, rep)
-    raise SystemExit
-except (OSError, ValueError):
-    pass
-cells = {tuple(c) for c in json.load(open(os.path.join(d, 'run.json')))['cells']}
-done = set()
-for line in open(os.path.join(d, 'results.jsonl')) if os.path.exists(os.path.join(d, 'results.jsonl')) else ():
-    try:
-        r = json.loads(line)
-        done.add((r['case'], r['t'], r['delta'], r['L']))
-    except (ValueError, KeyError):
-        pass
-print(len(done & cells), len(cells), over, rep)
-PY
-EOF
-}
-
-c_collect() {  # id: copy the run's folder here, without code and checkpoints
-  local to="$TEST_RUNS_DIR/$1"
-  mkdir -p "$to"
-  node_ssh "sudo tar -C $C_DATA/speculative/$1 --exclude=./code --exclude=./ckpt -cz ." > "$to/.run.tgz" \
-    && tar -xzf "$to/.run.tgz" -C "$to" && rm -f "$to/.run.tgz" || { warn "$1: could not copy the run's folder"; return 1; }
-  say "$1: results copied to $to"
+# ---- a cloud node (thin front-end over cluster/ops/job.py, #818) --------------
+_print_cmd() {
+  local out="" arg
+  for arg in "$@"; do
+    printf -v out '%s %q' "$out" "$arg"
+  done
+  echo "${out# }"
 }
 
 c_start() {
-  local st info hold oid over cum jobs cap text
-  st="$(node_state)"
-  case "$st" in
-    none|terminated) die "$CLUSTER: no node (deploy.sh $CLUSTER first)" ;;
-    stopped) [ -z "$WATCH_UNIT" ] || die "$CLUSTER: the node is stopped, so there is nothing running to watch"
-             [ "$CLUSTER_HOLD" = 1 ] || die "$CLUSTER: its cluster file has PISOT_HOLD=0, so it starts proof work when it powers on; test runs use a held node" ;;
-    running) ;;
-    *) die "$CLUSTER: the node is $st; try again when it is running or stopped" ;;
-  esac
-  if [ -n "$WATCH_UNIT" ]; then
-    say "$CLUSTER: watch-only run $RUN, $(what); nothing is started or stopped; the node keeps its own budget cap and stays on"
+  local kv
+  local -a cmd=(python3 "$OPS_DIR/job.py" start "$RUN" --node "$CLUSTER"
+                --what "$WHAT" --learn "$LEARN" --series "$SERIES"
+                --budget "$BUDGET" --kind "$KIND")
+  if [ -n "$RECHECK" ]; then
+    cmd+=(--recheck "$RECHECK")
+  elif [ -n "$CERTS" ]; then
+    cmd+=(--certs "$CERTS")
+  elif [ -n "$SURVIVORS" ]; then
+    cmd+=(--survivors "$SURVIVORS")
+    [ -n "$PER_CELL" ] && cmd+=(--per-cell "$PER_CELL")
+    [ "$LO" -le "$HI" ] && cmd+=(--t "$T_RANGE")
   else
-    say "$CLUSTER: test run $RUN ($KIND), $(what); node is $st; stays on ${KEEP} min after; up to \$$BUDGET"
+    [ -n "$CELLS" ] && cmd+=(--cells "$CELLS")
+    [ -n "$T_RANGE" ] && [ "$LO" -le "$HI" ] && cmd+=(--t "$T_RANGE")
+    [ "$SHARED" = 0 ] && cmd+=(--alone)
   fi
-  if [ "$DRY_RUN" = 1 ]; then
-    echo "[dry-run] $([ "$st" = stopped ] && echo 'power on, ')write $C_OVERLAY, restart pisot-node"; return 0
-  fi
-  if [ "$st" = stopped ]; then
-    say "$CLUSTER: powering on"
-    node_start || die "$CLUSTER: not started"; wait_state running 300 || die "$CLUSTER: did not start"
-    wait_ssh || die "$CLUSTER: no SSH"
-    wait_service 900 || warn "$CLUSTER: the service is not active yet"
-  else
-    wait_ssh || die "$CLUSTER: no SSH"
-  fi
-  info="$(c_info)" || die "$CLUSTER: could not read the node's state"
-  IFS='|' read -r hold oid over cum jobs _ grace <<<"$info"
-  # The test's own --keep wins while it runs (the overlay is removed at power-off); this value is what the
-  # node falls back to afterwards, so a leftover from an earlier run (readiness, chain) shows up here.
-  case "${grace:-$DEFAULT_GRACE_SEC}" in
-    "$DEFAULT_GRACE_SEC") ;;
-    *) warn "$CLUSTER: its node.env sets PISOT_IDLE_GRACE_SEC=$grace, not the default $DEFAULT_GRACE_SEC: after this test it will wait $grace s before powering off. Set it back in /etc/pisot/node.env." ;;
-  esac
-  # A node on the job list (docs/JOBS.md) would ignore these settings.
-  [ -z "$jobs" ] || die "$CLUSTER: the node takes jobs (PISOT_JOBS); start a test job with cluster/ops/job.py instead"
-  if [ -n "$oid" ] && [ "$over" != 1 ]; then
-    die "$CLUSTER: test run $oid is still running; follow it with test.sh $CLUSTER wait, or stop it with test.sh $CLUSTER end"
-  fi
-  if [ -z "$oid" ] && [ "$hold" != 1 ]; then
-    die "$CLUSTER: the node is doing its normal work (PISOT_HOLD=$hold in its node.env); stop it or hold it first"
-  fi
-  [ -n "$oid" ] && say "$CLUSTER: still on after $oid; using it for $RUN"
-  cap="$(awk -v c="${cum:-0}" -v b="$BUDGET" 'BEGIN { printf "%.2f", c + b }')"
-  PISOT_POWEROFF_WHEN_DONE=1 PISOT_POWEROFF_WHEN_IDLE=1 PISOT_IDLE_GRACE_SEC="$((KEEP * 60))" PISOT_BUDGET_USD="$cap"
-  # A watch never powers the node off and adds no cap of its own: the node's own settings stand.
-  [ -z "$WATCH_UNIT" ] || PISOT_POWEROFF_WHEN_DONE=0 PISOT_POWEROFF_WHEN_IDLE=0
-  PISOT_STARTUP_BENCH=0 PISOT_TEST_OVERLAY="$C_OVERLAY"
-  # The node's own POST setting applies to test runs too, unless --set says otherwise.
-  text="$(for k in PISOT_MODE PISOT_SPECULATIVE_RUN_ID PISOT_TEST_KIND PISOT_TEST_SHARED PISOT_T_MIN PISOT_T_MAX \
-                   PISOT_HOLD PISOT_POWEROFF_WHEN_DONE PISOT_POWEROFF_WHEN_IDLE PISOT_IDLE_GRACE_SEC \
-                   PISOT_BUDGET_USD PISOT_STARTUP_BENCH PISOT_TEST_OVERLAY PISOT_TEST_ABOUT; do
-            [ -n "$WATCH_UNIT" ] && [ "$k" = PISOT_BUDGET_USD ] && continue
-            echo "$k=${!k}"
-          done
-          [ -n "$BY" ] && echo "PISOT_TEST_BY=$BY"
-          [ -n "$WORKERS" ] && echo "PISOT_WORKERS=$WORKERS"
-          [ -n "$SUB_TIMEOUT" ] && echo "PISOT_SUB_TIMEOUT=$SUB_TIMEOUT"
-          [ -n "$SURVIVORS" ] && echo "PISOT_TEST_SURVIVORS=$SURVIVORS"
-          [ -n "$CERTS" ] && echo "PISOT_TEST_CERTS=$CERTS"
-          [ -n "$PER_CELL" ] && echo "PISOT_TEST_PER_CELL=$PER_CELL"
-          [ -n "$CELLS" ] && echo "PISOT_TEST_CELLS=$CELLS"
-          [ -n "$RECHECK" ] && echo "PISOT_TEST_RECHECK=$RECHECK"
-          [ -n "$WATCH_UNIT" ] && echo "PISOT_TEST_FOREIGN=$WATCH_UNIT"
-          [ -n "$WATCH_LOG" ] && echo "PISOT_TEST_FOREIGN_LOG=$WATCH_LOG"
-          for kv in "${SETS[@]}"; do echo "$kv"; done)"
-  node_ssh 'sudo bash -s' <<EOF || die "$CLUSTER: could not write the test settings"
-set -e
-umask 077
-cat > $C_OVERLAY.tmp <<'PISOT_TEST_ENV'
-# Written by cluster/ops/test.sh. run.sh removes it before the machine powers off.
-$text
-PISOT_TEST_ENV
-chown pisot:pisot $C_OVERLAY.tmp; mv $C_OVERLAY.tmp $C_OVERLAY
-mkdir -p $(dirname "$C_DROPIN")
-printf '# Written by cluster/ops/test.sh.\n[Service]\nEnvironmentFile=-%s\n' $C_OVERLAY > $C_DROPIN
-systemctl daemon-reload
-systemctl restart --no-block pisot-node
-EOF
-  notify node_action action=restart by="$(ops_by)" detail="test run $RUN started"
-  local end=$(( SECONDS + 900 )) _rt0; _rt0="$(_trace_now_ms)"
-  until node_ssh "sudo test -s $C_DATA/speculative/$RUN/run.json" 2>/dev/null; do
-    [ "$SECONDS" -lt "$end" ] || die "$CLUSTER: the run did not begin in 15 minutes; see $C_DATA/worker.log on the node"
-    sleep "$POLL"
+  [ -n "$BY" ] && cmd+=(--by "$BY")
+  [ -n "$WORKERS" ] && cmd+=(--workers "$WORKERS")
+  [ -n "$SUB_TIMEOUT" ] && cmd+=(--sub-timeout "$SUB_TIMEOUT")
+  for kv in "${SETS[@]}"; do
+    cmd+=(--set "$kv")
   done
-  _trace_event run_json_ready "$(( $(_trace_now_ms) - _rt0 ))" "run=$RUN"
-  if [ -n "$WATCH_UNIT" ]; then
-    say "$CLUSTER: $RUN is watching; it is on the dashboard as a test box. The node's own budget cap is unchanged."
-    say "Follow it: test.sh $CLUSTER wait     Stop watching, program untouched: test.sh $CLUSTER end (the node stays on, held)"
-  else
-    say "$CLUSTER: $RUN is running; it is on the dashboard as a test box. Budget cap \$$cap (spent so far \$${cum:-0})."
-    say "Follow it: test.sh $CLUSTER wait     Stop it: test.sh $CLUSTER end (a node in its grace period is not powered off)"
+  [ "$DRY_RUN" = 1 ] && cmd+=(--dry-run)
+  if [ "$KEEP_SET" = 1 ]; then
+    echo "note: --keep is ignored on cloud nodes (#818); cloud jobs use the node's own grace period (PISOT_IDLE_GRACE_SEC, default ${DEFAULT_GRACE_SEC} s)" >&2
   fi
+  echo "note: cloud test runs now use job.py (#818): $(_print_cmd "${cmd[@]}")" >&2
+  "${cmd[@]}"
 }
 
 c_wait() {
-  local info hold id over cum jobs foreign p last="" n=0
-  info="$(c_info)" || die "$CLUSTER: cannot reach the node"
-  IFS='|' read -r hold id over cum jobs foreign <<<"$info"
-  [ -n "$id" ] || die "$CLUSTER: no test run is set up"
-  while :; do
-    p="$(c_progress "$id")"
-    read -r d t o r <<<"$p"
-    [ "$d $t" = "$last" ] || say "$(date +%H:%M:%S) $id: $d/$t done"
-    last="$d $t"
-    if [ "$o" = 1 ]; then
-      # The report is written as the run ends; give it a moment.
-      [ "$r" = 1 ] || [ "$n" -ge 12 ] && break
-      n=$((n + 1))
-    fi
-    sleep "$POLL"
-  done
-  local copied=1
-  rm -f "$TEST_RUNS_DIR/$id/recheck_result.json"   # never judge by a verdict left from an earlier copy
-  c_collect "$id" || copied=0
-  [ -s "$TEST_RUNS_DIR/$id/report.md" ] && { echo; cat "$TEST_RUNS_DIR/$id/report.md"; echo; }
-  if [ -n "$foreign" ]; then
-    [ "$copied" = 1 ] || die "$id: the run's folder was not copied; run test.sh $CLUSTER wait again"
-    say "$CLUSTER: the watch is over and the node is back on its own settings, still on. The program's own result is in the report; this run proves nothing about it."
-    return 0
-  fi
-  say "$CLUSTER: stays on for the minutes --keep gave, so another test.sh $CLUSTER start begins at once; then it powers itself off with its own settings. To power it off now: test.sh $CLUSTER end"
-  [ "$copied" = 1 ] || die "$id: the run's folder was not copied, so its answer was not read; run test.sh $CLUSTER wait again"
-  local rv; rv="$(recheck_passed "$TEST_RUNS_DIR/$id")"
-  if [ "$rv" != none ]; then
-    [ "$rv" = 1 ] || die "$id: the recheck did not pass or did not finish ($d/$t groups ran); see report.md and worker.log"
-    return 0
-  fi
-  [ "$d" -gt 0 ] && [ "$d" = "$t" ] || die "$id: the run ended before it was complete ($d/$t); see report.md and worker.log"
+  [ -n "$RUN_ID" ] || die "cloud test runs now use job.py (#818): run 'job.py wait <job-id>' (or pass --run-id <job-id>)"
+  local -a cmd=(python3 "$OPS_DIR/job.py" wait "$RUN_ID")
+  echo "note: cloud test runs now use job.py (#818): $(_print_cmd "${cmd[@]}")" >&2
+  "${cmd[@]}"
 }
 
 c_end() {
-  local st info hold id over cum jobs foreign
-  st="$(node_state)"
-  case "$st" in
-    none|terminated) say "$CLUSTER: no node"; return 0 ;;
-    stopped) say "$CLUSTER: already stopped; nothing to end"; return 0 ;;
-  esac
-  if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] drain, copy the results, remove $C_OVERLAY, power off"; return 0; fi
-  info="$(c_info)" || die "$CLUSTER: cannot reach the node; nothing changed"
-  IFS='|' read -r hold id over cum jobs foreign <<<"$info"
-  [ -n "$foreign" ] || grace_guard "end the run and power it off"
-  if [ -n "$id" ]; then
-    say "$CLUSTER: draining $id"
-    drain_node patient
-    c_collect "$id"
-  fi
-  if [ -n "$foreign" ]; then
-    # A watch ends without touching the program or the machine: the node goes back to its own
-    # settings (held) and stays on.
-    node_ssh "sudo rm -f $C_OVERLAY $C_DROPIN; sudo systemctl daemon-reload; sudo systemctl restart --no-block pisot-node" \
-      || die "$CLUSTER: could not remove the watch settings"
-    notify node_action action=restart by="$(ops_by)" detail="the watch ended"
-    say "$CLUSTER: watch ended; the node is back on its own settings and still on; the watched program was not touched"
-    return 0
-  fi
-  node_ssh "sudo rm -f $C_OVERLAY $C_DROPIN; sudo systemctl daemon-reload" || die "$CLUSTER: could not remove the test settings"
-  say "$CLUSTER: powering off"
-  node_stop_cloud
-  park_node "stopped by test.sh end"
-  wait_state stopped 300 || die "$CLUSTER: did not reach stopped"
-  say "$CLUSTER: stopped, with its own settings${id:+; $id ended}"
+  [ -n "$RUN_ID" ] || die "cloud test runs now use job.py (#818): run 'job.py stop <job-id>' (or pass --run-id <job-id>)"
+  local -a cmd=(python3 "$OPS_DIR/job.py" stop "$RUN_ID")
+  echo "note: cloud test runs now use job.py (#818): $(_print_cmd "${cmd[@]}")" >&2
+  "${cmd[@]}"
 }
 
 [ "${1:-}" = -h ] || [ "${1:-}" = --help ] && { usage; exit 0; }
 [ $# -ge 2 ] || { usage >&2; exit 2; }
 NAME="$1" ACTION="$2"; shift 2
 WHAT="" LEARN="" SERIES="" T_RANGE="" RUN_ID="" KIND="" BY="" WATCH_UNIT="" WATCH_LOG="" WORKERS="" SUB_TIMEOUT="" SHARED=0
-SURVIVORS="" CERTS="" PER_CELL="" CELLS="" RECHECK="" KEEP=20 BUDGET=2 SETS=()
+SURVIVORS="" CERTS="" PER_CELL="" CELLS="" RECHECK="" KEEP=20 KEEP_SET=0 BUDGET=2 SETS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --what|--learn|--series|--t|--run-id|--kind|--by|--workers|--sub-timeout|--survivors|--certs|--per-cell|--cells|--recheck|--set|--keep|--budget|--watch-unit|--watch-log)
@@ -514,7 +340,7 @@ while [ $# -gt 0 ]; do
     --recheck) RECHECK="$2"; shift ;; --survivors) SURVIVORS="$2"; shift ;; --per-cell) PER_CELL="$2"; shift ;;
     --certs) CERTS="$2"; shift ;;
     --watch-unit) WATCH_UNIT="$2"; shift ;;    --watch-log) WATCH_LOG="$2"; shift ;;
-    --set) SETS+=("$2"); shift ;;     --keep) KEEP="$2"; shift ;;
+    --set) SETS+=("$2"); shift ;;     --keep) KEEP="$2"; KEEP_SET=1; shift ;;
     --budget) BUDGET="$2"; shift ;;
     --cells) CELLS="${CELLS:+$CELLS,}$2"; shift ;;
     --shared) SHARED=1 ;;             --dry-run) DRY_RUN=1 ;;

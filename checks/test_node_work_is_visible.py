@@ -298,7 +298,6 @@ HARNESS = {
     'cluster/ops/set_env.sh': 'changes one allowlisted line of a running node\'s node.env (a drain and a restart of its service); refuses every other key',
     'cluster/ops/stop.sh': 'drains a node, then powers it off',
     'cluster/ops/teardown.sh': 'drains a node, copies its data off, then deletes it',
-    'cluster/ops/test.sh': 'test runs: needs --what, --learn and --series before it writes anything',
     'cluster/ops/update.sh': 'drains a node and restarts it on newer code',
     'cluster/ops/snapshot_mount_setup.sh': 'installs, checks or removes one root-owned mount helper and its sudoers rule on a running node; runs no search and no job',
 }

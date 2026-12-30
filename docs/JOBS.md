@@ -178,7 +178,7 @@ python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 -
 | `PISOT_TEST_SURVIVORS_PART` | `--survivors`/`--program` | Slice (e.g. `1/4`) |
 | `PISOT_TEST_BB` | `--survivors`/`--program` | `python` or `c` |
 | `PISOT_TEST_BB_THREADS` | `--survivors`/`--program` | Threads per survivor |
-| `PISOT_TEST_PROGRAM_AWS_KEY` | `--program` | `1` S3 key, `0` off |
+| `PISOT_TEST_PROGRAM_AWS_KEY` | `--program` | Deprecated (#818); use `--s3-read` |
 | `PISOT_TEST_WALK` | `--survivors`/`--program` | `python` or `fast` |
 | `PISOT_TEST_WALK_TRACE` | `--survivors`/`--program` | `0` or `1` |
 | `PISOT_TEST_FIRST_HIT` | `--survivors`/`--program` | `0` or `1` |
@@ -188,11 +188,12 @@ python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 -
 | `PISOT_TEST_WALK_CAP_A` | `--survivors`/`--program` | Short walk cap A |
 | `PISOT_TEST_WALK_CAP_B` | `--survivors`/`--program` | Short walk cap B |
 
-- **Notes:** `PISOT_TEST_PIECE_QUEUE` details in [PIECE_QUEUE.md](PIECE_QUEUE.md); `TABLE_UNITS` paces to 80% (raise table capacity first); `TABLE_REFRESH_PACED_SEC=0` re-reads every 30 s; `SURVIVORS_TIER` requires `.csv.gz`; `PISOT_TEST_WALK=fast` details in [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md); `PISOT_TEST_PROGRAM_AWS_KEY=1` passes only `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION` on Oracle/Google nodes (AWS uses instance role).
+- **Notes:** `PISOT_TEST_PIECE_QUEUE` details in [PIECE_QUEUE.md](PIECE_QUEUE.md); `TABLE_UNITS` paces to 80% (raise table capacity first); `TABLE_REFRESH_PACED_SEC=0` re-reads every 30 s; `SURVIVORS_TIER` requires `.csv.gz`; `PISOT_TEST_WALK=fast` details in [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md); `--s3-read` (`PISOT_JOB_S3_READ=1`; replaces deprecated `PISOT_TEST_PROGRAM_AWS_KEY=1`) passes only `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION` on Oracle/Google nodes (AWS uses instance role).
 
 ## Budget of a job
 
-Optional per-node limit (`--budget`), test jobs only, max `$30`.
+Per-node limit (`--budget`), test jobs only, max `$30`.
+New test jobs default to `$2` (`--budget 0` opts out to the node's own cap); proof jobs default to `0`.
 
 - **Measured:** node time at hourly price × 1.35 safety margin (estimate).
 - **At limit:** saves place, leaves job alone (`list` shows why). Shared across 3 nodes = up to 3× budget.
@@ -260,7 +261,7 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 - **Output:** `{out}` synced every 5 min + end to `<bucket>/queue/test-runs/<id>/out/` with `program.log` and `program.json`. Past 100,000 files, sync stops. Write atomically (temp name + rename). Never deletes from S3.
 - **Stop/resume/crash:** `job.py stop` sends `SIGTERM`, waits 3 min, kills, copies output; `job.py start` resumes with `PISOT_RESUME=1`. After `release`, another node pulls output and resumes. Reclaim gives 30 s (+ remainder of systemd's 75 s). Process group is killed on exit (except `kill -9`).
 - **Exits:** `0` done; `3` (check failed) or `4` (incomplete) upload and set `GIVEN UP` without retry (`start <id> --retry` resumes); other exits retry 3× then `GIVEN UP`. Missing program refused immediately.
-- **Trust:** runs as node's user (AWS role available on AWS; `--set PISOT_TEST_PROGRAM_AWS_KEY=1` passes S3 key on Oracle/Google). Restricted to repo pushers (bundles widen this). Always a test.
+- **Trust:** runs as node's user (AWS role available on AWS; `--s3-read` passes S3 key on Oracle/Google; `--set PISOT_TEST_PROGRAM_AWS_KEY=1` is deprecated). Restricted to repo pushers (bundles widen this). Always a test.
 - **`DashboardFeed` (`cluster/job_helpers.py`):** a Python program writes the cell feed with it, as `analysis/cube-pair/replay_job.py` does. `done` and `failed` never count a step twice, `failed_cells` names the cells drawn red, and a failed cell needs both its `"ok": false` row in `results.jsonl` and its name in `failed_cells`. After a restart finished cells keep their rows, and a cell that starts again gets one new row when it ends. `DashboardFeed(sampled=True)` marks `run.json`, `stages.json` and every row `"sampled": true`, so the page draws dots, never searched coverage (`CELL-VISIBLE-KIND`).
 - **Budget & dashboard:** counts as busy (`test:<id>`). Cap gives up to 5 min to upload. Optional cell feed in run folder above `{out}`: `run.json` (`"work": "program"`, `cells`), `ckpt/split_<case>_<t>_<delta>_<L>.json`, `results.jsonl`, `stages.json` (`result`: `running`, `passed`, `FAILED`, `INCOMPLETE`, `stopped`).
 
@@ -452,5 +453,4 @@ Migration steps (each its own PR/decision):
 
 1. Put every node on `PISOT_JOBS` while stopped and verify S3 access (especially `gcs-cent1`: check credentials on node).
 2. Move `deploy.sh`, `oci_burst.sh`, and `release.sh` off `PISOT_HOLD`.
-3. Make `test.sh` a front for `job.py`.
-4. Remove test settings file, `PISOT_MODE`, and manual `PISOT_HOLD` (held = no job + `PISOT_POWEROFF_WHEN_IDLE=0`).
+3. Remove test settings file (`local-pc` still uses `test.env`), `PISOT_MODE`, and manual `PISOT_HOLD` (held = no job + `PISOT_POWEROFF_WHEN_IDLE=0`). Cloud `test.sh` now forwards to `job.py`.

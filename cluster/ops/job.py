@@ -59,10 +59,11 @@ REMOVED_WORK_LIST_MSG = (
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
+DEFAULT_TEST_BUDGET_USD = 2
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
-         'program', 'code', 'workdir', 'pip', 'bundle', 'items', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'items_gen', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
+         'program', 'code', 'workdir', 'pip', 'bundle', 's3_read', 'items', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'items_gen', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
          'workers', 'settings', 'table', 'pin')
 
 
@@ -173,6 +174,23 @@ def wanted(a):
         out['snapshot_min'] = a.snapshot_min
     if a.settings:
         out['settings'] = dict(a.settings)
+    if getattr(a, 's3_read', False):
+        out['s3_read'] = True
+    if 'PISOT_TEST_PROGRAM_AWS_KEY' in out.get('settings', {}):
+        val = out['settings']['PISOT_TEST_PROGRAM_AWS_KEY']
+        if val == '1':
+            out['settings'].pop('PISOT_TEST_PROGRAM_AWS_KEY')
+            out['s3_read'] = True
+            if not out['settings']:
+                out.pop('settings')
+            print('note: --set PISOT_TEST_PROGRAM_AWS_KEY=1 is deprecated (#818); use --s3-read instead',
+                  file=sys.stderr)
+        elif val == '0':
+            out['settings'].pop('PISOT_TEST_PROGRAM_AWS_KEY')
+            if not out['settings']:
+                out.pop('settings')
+            print('note: --set PISOT_TEST_PROGRAM_AWS_KEY=0 is deprecated (#818); omit --s3-read instead',
+                  file=sys.stderr)
     if a.alone or a.survivors or any(k in out for k in J.ON_ONE_MACHINE):
         out['shared'] = False
     if a.node:
@@ -466,6 +484,8 @@ def start(store, a, now):
         except J.BadJob as e:
             sys.exit(f'error: {e}. Nothing was added.')
         with_copy_default(a, want)
+        if not want.get('proof') and 'budget_usd' not in want:
+            want['budget_usd'] = DEFAULT_TEST_BUDGET_USD
         if want.get('same_node_as'):
             ref_id = want['same_node_as']
             if store.get(ref_id) is None:
@@ -1293,6 +1313,8 @@ def parser():
     p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
     p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',
                    help='a program job: packages to install for it, every one pinned (no others are pulled in)')
+    p.add_argument('--s3-read', action='store_true',
+                   help="give a program job the node's own S3 read access (replaces --set PISOT_TEST_PROGRAM_AWS_KEY=1)")
     p.add_argument('--bundle', metavar='FILE.tar.gz',
                    help='a program job: private input, a tar.gz uploaded for this job only and unpacked on the node '
                         'as {bundle} (for code that must not be in this public repository)')
