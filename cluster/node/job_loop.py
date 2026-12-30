@@ -246,6 +246,7 @@ class Loop:
         self.live_seen = {}         # the values that applied at that read, to say what changed
         self.live_readable = None
         self.live_errors = {}
+        self.job_live = {}          # the live values the last job was started with (job.py config show)
         self.given_up_path = os.path.join(data, 'jobs_given_up.json')
         try:
             with open(self.given_up_path) as f:
@@ -645,12 +646,15 @@ class Loop:
         """node_settings.txt: the settings that matter for reading a run, with their values; any
         other PISOT_ setting only by name. A failure here only leaves the file out."""
         lines = ['# settings of this node when the job ended (values of private settings are not shown)']
-        for k in sorted(self.env):
+        env = dict(self.env, **self.job_live)      # what the job really got: a live value stands in for the node's own
+        if self.job_live:
+            lines.append('# from the bucket (docs/LIVE_SETTINGS.md): ' + ', '.join(sorted(self.job_live)))
+        for k in sorted(env):
             if not k.startswith('PISOT_'):
                 continue
             shown = (k[len('PISOT_'):] in SHOWN_SETTINGS and not PRIVATE_NAME.search(k)
-                     and not PRIVATE_VALUE.search(self.env[k]))
-            lines.append(f'{k}={self.env[k]}' if shown else f'{k}=(set, not shown)')
+                     and not PRIVATE_VALUE.search(env[k]))
+            lines.append(f'{k}={env[k]}' if shown else f'{k}=(set, not shown)')
         self.write_text(os.path.join(src, SETTINGS_FILE), self.scrub('\n'.join(lines) + '\n'))
 
     def write_journal(self, job, src):
@@ -809,7 +813,13 @@ class Loop:
                 + (f'; staying on for at most {(self.stay_until[stay] - self.clock()) / 60:.0f} more min, because '
                    f'other nodes hold cells of {stay} that may be free by then' if stay else ''))
         else:
-            env = J.job_env(self.env, self.node, self.store.uri, job)
+            # The live job-start settings go in as if node.env held them, so a job's own setting (its worker count) wins.
+            # What the job itself sets (its worker count, a test run's PISOT_TEST_WINDOW and the like) is not counted.
+            live = LS.start_env(env=self.env, path=self.live_path)
+            env = J.job_env(dict(self.env, **live), self.node, self.store.uri, job)
+            self.job_live = {k: v for k, v in live.items() if env.get(k) == v and not LS.overridden(k, env)}
+            if self.job_live:
+                log(f'{job["id"]}: live settings ' + ', '.join(f'{k}={v}' for k, v in sorted(self.job_live.items())))
             kind = J.work_of(job)
             what = (f'program {job["program"][0]} from {job["code"]}' if job['program']
                     else f'{kind} {job[kind]}' if kind != 'search'
@@ -1047,6 +1057,7 @@ class Loop:
         what['code'] = self.code        # for `job.py list`: which commit this node runs
         live = LS.read_local(self.live_path, env=self.env)
         what['live'] = dict(live['values']) if live else {}     # for `job.py config show`: what this node applies from the bucket
+        what['live_job'] = dict(self.job_live)                  # ... and which of those its last job was started with
         what.update(self.disk_fields())
         # A change in the disk numbers alone waits for the next regular report, new progress for a
         # minute; anything else goes at once.
