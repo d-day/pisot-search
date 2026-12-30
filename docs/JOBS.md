@@ -728,16 +728,29 @@ It loses a whole machine in the middle of a job, then checks that the job goes o
   * **Job:** it is on, is a `search` test job, has `--pin`, has `--copy-results`, and is not a proof job.
   * **Machine:** exactly one node reports the job, and `docs/fleet.json` marks it `spot`, `gcp`, and a node that takes jobs.
   * **Lease:** for `abrupt`, the job sets `PISOT_TEST_LEASE_TTL` to `600` or less (the default lease is `1800` seconds, too long to wait for).
-  * **Boot:** the command can read the node's last boot id from `queue/up/<node>.json`. Without it a restart cannot be told from no restart.
+  * **Boot:** the command can read the node's last boot id from `queue/up/<node>.json`, and that file is named after the node. Without it a restart cannot be told from no restart.
+  * **Running:** the machine is running now. A machine that is already off is refused, with nothing touched, so no machine is started for a test that cannot happen.
 * **What it does:** it reads the boot id, runs the cloud command, starts the machine if it stays stopped, and waits for a new boot id.\
+  Starting a stopped machine costs money, and the preview says so for both ways.\
   It gives up after `600` seconds. It never stops the job or repairs the machine by itself; it names what to check.
+* **The record:** right after the cloud command succeeds, it saves `<job>-interrupt.json` next to the results folder (the job, node, way, pin, time of the cut and old boot id).\
+  It saves the file again when the new boot id shows.\
+  `--check` needs this file, so run it on the same computer.\
+  Without the file, `--check` stops with exit code `2` rather than pass a run that was never interrupted.
 * **Check afterwards:** `job.py interrupt <job> --how <how> --check` copies the results and checks the run folder.
-  * **Starts:** `shadow_ledger.jsonl` has at least two `run_start` events, and every one has the pinned `git_sha`.
-  * **Code:** `run.json` `git_sha` is the pin.
-  * **Answers:** `analysis/check_test_run.py --strict` passes.
+  * **Cut:** the node's `shadow_ledger.jsonl` has a `run_start` before the time of the cut and another after it. Two starts that are both before it mean the worker restarted, not the machine.
+  * **Code:** every `run_start` has the pinned `git_sha` and no changed tracked files, and `run.json` `git_sha` is the pin.
+  * **Answers:** `analysis/check_test_run.py` passes (without `--strict`).
+  * **Counts:** it always prints how many cells were compared with the ledger and how many finished without a ledger row.
+  * **Nothing compared:** if no cell was compared, the answers were not checked, and the check does not pass.
   * **Not checked:** for `abrupt`, that a cell was taken back only after its old lease ran out. The copied files do not show it; look in `worker.log` on the node.
-* **Notice:** the machine stop sends the usual node `stop` notice, because the notice list has no kind for an interruption.
-* **Not proven by this test:** Spot capacity coming back after a real reclaim, another node taking over cells, proof-mode runs, and AWS.
+* **Notice:** the machine stop sends the usual node `stop` notice, because the notice list has no kind for an interruption.\
+  It is sent only after the cloud command succeeds.
+* **Not proven by this test:**
+  * **Notice length:** `notice` may differ from a real reclaim. The node service waits up to `75` seconds to stop, and a real notice may be shorter.
+  * **Google behavior:** Google's guide does not say what `reset`, or `stop` on a machine that is already stopped, does to a Spot machine.
+  * **Clocks:** the cut time comes from this computer and the starts from the node's clock, so a large clock gap can mislead.
+  * **Other cases:** a node that joins the job later, a `--alone` job (it has no shared queue, so the lease text does not fit), Spot capacity coming back after a real reclaim, another node taking over cells, proof-mode runs, and AWS.
 
 ## Disk size
 

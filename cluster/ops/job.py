@@ -1297,7 +1297,7 @@ def parser():
                    help='notice: a shutdown request, as before a reclaim; abrupt: a power cut')
     p.add_argument('--yes', action='store_true', help='do it; without this, only print what would happen')
     p.add_argument('--check', action='store_true',
-                   help='after the job ended: copy its results and check that the restarted node ran the pinned code')
+                   help='after the job ended: copy its results and check the cut, the pinned code and the answers (needs the saved record on this computer)')
     p = sub.add_parser('stop', help='nodes save their place and move on')
     p.add_argument('id')
     p = sub.add_parser('show', help='everything about one job')
