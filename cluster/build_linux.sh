@@ -20,7 +20,7 @@ enum_q_check_cc "$CC" || exit 2
 enum_q_check_arch "$ARCH_FLAGS" || exit 2
 enum_q_check_flags "$CC" "$ARCH_FLAGS" "$EXTRA_FLAGS" "${CFLAGS:-}" || exit 2
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH GCC_EXEC_PREFIX COMPILER_PATH \
-      LIBRARY_PATH DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES
+      LIBRARY_PATH LD_RUN_PATH DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES GCC_COMPARE_DEBUG   # = enum_q_flags.ENV_CLEARED
 
 if [ "$PGO" = "1" ]; then
   echo "=== Building enum_q with PGO ($CC $EXTRA_FLAGS) ==="

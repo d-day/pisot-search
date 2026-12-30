@@ -171,10 +171,11 @@ def merge_research_counters(state, counters, env=None):
     It touches the state only while a research switch is on or the attempt brought counters
     (an ordinary run brings only cube-pair fault counters, and only above zero), so an ordinary
     clean run's state,
-    checkpoint and row stay as they were. The first time it does, it records how many nodes
+    checkpoint and row stay as they were. Once it has begun, every later attempt counts as
+    searched, clean or not, so pieces_searched stays right. The first time it does, it records how many nodes
     the cell had already searched without counts (a run resumed from older progress)."""
-    if not counters and not research_settings(env):
-        return
+    if not counters and not research_settings(env) and 'research_counters' not in state:
+        return              # once counting has begun (a fault, say), every later attempt is counted as searched
     if 'research_counters' not in state:
         state['research_counters'] = {}
         state['research_pieces_counted'] = 0

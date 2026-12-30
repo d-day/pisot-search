@@ -114,6 +114,12 @@ def builders():
     return found
 
 
+def tokens(preprocessed):
+    """gcc -E output without line markers or white space, so that a macro from a system header
+    (whose tokens gcc puts on lines of their own) still reads as one string."""
+    return re.sub(r'\s+', '', '\n'.join(ln for ln in preprocessed.splitlines() if not ln.startswith('#')))
+
+
 def forbidden_regex(patterns=SCAN):
     parts = []
     for p in patterns:
@@ -187,6 +193,39 @@ class BuildFlags(unittest.TestCase):
             with self.assertRaises(ValueError):
                 enum_q_flags.compiler_words(hidden)
 
+    def test_compiler_env_matches_build_linux(self):
+        text = read('cluster/build_linux.sh')
+        m = re.search(r'\nunset ((?:\\\n|[^\n])*)', text)
+        self.assertIsNotNone(m)
+        names = m.group(1).split('#')[0].replace('\\', ' ').split()
+        self.assertEqual(sorted(names), sorted(enum_q_flags.ENV_CLEARED))
+        env = {k: '/x' for k in enum_q_flags.ENV_CLEARED}
+        env.update(PATH='/usr/bin', TMPDIR='/tmp/t', HOME='/h')
+        self.assertEqual(enum_q_flags.compiler_env(env), {'PATH': '/usr/bin', 'TMPDIR': '/tmp/t', 'HOME': '/h'})
+        self.assertIn('/x', env.values())                           # the input is not changed
+
+    @unittest.skipUnless(GCC and POSIX, 'needs a C compiler on a POSIX system')
+    def test_include_path_from_the_environment_reaches_gcc(self):
+        """Why the environment is cleaned: a header found through CPATH or C_INCLUDE_PATH adds a
+        cpc_allow row, though the flag words are unchanged and allowed."""
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'stdio.h'), 'w') as fh:
+                fh.write('#define ENUM_Q_TEST_BUILD 1\n#define CPC_TEST_ALLOW_T 17\n#define CPC_TEST_ALLOW_LMIN 8\n'
+                         '#define CPC_TEST_ALLOW_LMAX 8\n#include_next <stdio.h>\n')
+            words = enum_q_flags.compiler_words('-O3 -fno-math-errno')
+            for var in ('CPATH', 'C_INCLUDE_PATH'):
+                with self.subTest(var=var):
+                    env = dict(os.environ, **{var: d})
+                    dirty = subprocess.run([GCC, '-E', *words, SRC], env=env, capture_output=True, text=True)
+                    self.assertEqual(dirty.returncode, 0, dirty.stderr[-500:])
+                    self.assertIn('{17,8,8}', tokens(dirty.stdout))   # the threat is real
+                    clean = subprocess.run([GCC, '-E', *words, SRC], env=enum_q_flags.compiler_env(env),
+                                           capture_output=True, text=True)
+                    self.assertEqual(clean.returncode, 0, clean.stderr[-500:])
+                    self.assertNotIn('{17,8,8}', tokens(clean.stdout))
+                    self.assertIn('{16,4,8}', tokens(clean.stdout))   # the control: the table is there
+                    self.assertEqual(enum_q_flags.compiler_words('-O3 -fno-math-errno'), words)
+
     def test_scripts_that_build_enum_q_name_no_forbidden_flag(self):
         found = builders()
         for k in KNOWN_BUILDERS:
@@ -249,6 +288,7 @@ class BuildFlags(unittest.TestCase):
             self.assertIn(call, text, path)
             self.assertIn('*words,', text, path)
             self.assertIsNone(re.search(r'cflags\.split\(|shlex', text), path)
+            self.assertIn('env=enum_q_flags.compiler_env()', text, path)
 
     def test_enum_q_source_has_the_guards(self):
         with open(SRC, encoding='utf-8') as fh:

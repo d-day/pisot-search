@@ -1,4 +1,4 @@
-"""Compiler flags that no enum_q build outside the unit tests may use.
+r"""Compiler flags that no enum_q build outside the unit tests may use.
 
 enum_q's floating-point bounds assume IEEE binary64 with round-to-nearest and no value-changing
 optimisation (analysis/cube-pair/ERROR_BUDGET_A.md), and the cube-pair test macros change what
@@ -25,6 +25,11 @@ one of them a response file, for gcc.)
   refused('-O3 -march=native')        -> []
   refused('-O3 -ffast-math @x')       -> ['-ffast-math', '@x']
   compiler_words('-O3 -march=native') -> ['-O3', '-march=native']
+
+GCC also reads include paths, tool paths and options from the environment (CPATH, C_INCLUDE_PATH,
+GCC_EXEC_PREFIX, ...): a header found there can add a cpc_allow row. compiler_env() is the
+environment the Python builders compile with, without those (ENV_CLEARED);
+cluster/build_linux.sh unsets the same names.
 
 cluster/enum_q_flags.sh holds the same lists for the shell build scripts;
 checks/test_enum_q_build_flags.py keeps the two equal and scans the build scripts. The unit tests
@@ -97,6 +102,21 @@ def cc_refused(cc):
     """[cc] unless cc is one word naming a program (no options, no @file)."""
     words = (cc or '').split()
     return [] if len(words) == 1 and CC_WORD.fullmatch(words[0]) else [cc]
+
+
+# Environment variables GCC reads paths or options from; cleared for every production build.
+ENV_CLEARED = ('CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'OBJC_INCLUDE_PATH', 'GCC_EXEC_PREFIX',
+               'COMPILER_PATH', 'LIBRARY_PATH', 'LD_RUN_PATH', 'DEPENDENCIES_OUTPUT',
+               'SUNPRO_DEPENDENCIES', 'GCC_COMPARE_DEBUG')
+
+
+def compiler_env(environ=None):
+    """A copy of the environment (os.environ by default) without ENV_CLEARED, for gcc."""
+    import os
+    env = dict(os.environ if environ is None else environ)
+    for k in ENV_CLEARED:
+        env.pop(k, None)
+    return env
 
 
 def compiler_words(cflags):

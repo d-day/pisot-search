@@ -101,17 +101,23 @@ def cube_pair_cut_faults(row):
     return {k: rc[k] for k in CUBE_PAIR_CUT_FAULTS if isinstance(rc.get(k), int) and rc[k] > 0}
 
 
+def fault_problem(row, who='this result'):
+    """The problem text for a row with cube-pair cut faults, or None. It is about the run, not the
+    answers: the cut switched itself off (for example on a platform where it cannot certify), so
+    the answers can be right while the run is not a clean comparison."""
+    f = cube_pair_cut_faults(row)
+    if not f:
+        return None
+    return ('CUT FAULT in ' + who + ' (' + ' '.join(f'{k}={v}' for k, v in f.items())
+            + '): the cube-pair cut switched itself off, so this is not a clean run; its answers are '
+            'judged separately (analysis/cube-pair/ERROR_BUDGET_A.md)')
+
+
 def compare_answers(row, ref, one='the test', other='the ledger'):
-    """(problems, notes) between two result rows for the same cell. A cube-pair cut fault in
-    either row is a problem too (cube_pair_cut_faults)."""
+    """(problems, notes) between the answers of two result rows for the same cell. Cut faults are
+    not answers: fault_problem reports them, for every row on its own."""
     a, b = survivors(row), survivors(ref)
     problems, notes = [], []
-    for r, who in ((row, one), (ref, other)):
-        f = cube_pair_cut_faults(r)
-        if f:
-            problems.append('cube-pair cut fault in ' + who + ' (' + ' '.join(f'{k}={v}' for k, v in f.items())
-                            + '): the cut switched itself off, so this is not a clean comparison '
-                            '(analysis/cube-pair/ERROR_BUDGET_A.md)')
     for q in sorted(set(a) & set(b)):
         if {a[q], b[q]} == {'EMPTY', 'FOUND'}:
             problems.append(f'survivor {q}: {a[q]} in {one}, {b[q]} in {other}')
@@ -162,6 +168,11 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechec
     if extra:
         problems.append(f'{len(extra)} results outside the run: '
                         + ', '.join(name(k) for k in extra[:8]))
+    for key in sorted(results):   # every result on its own, with or without a reference
+        for i, row in enumerate(results[key]):
+            p = fault_problem(row, 'result ' + str(i + 1) if len(results[key]) > 1 else 'the result')
+            if p:
+                problems.append(f'{name(key)}: {p}')
     repeated = sorted(k for k, rows in results.items() if len(rows) > 1)
     for key in repeated:   # done twice is allowed, two answers are not
         for row in results[key][1:]:

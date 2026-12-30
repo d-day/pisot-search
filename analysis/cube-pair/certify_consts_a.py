@@ -106,24 +106,51 @@ def run_dump(exe, t, mode, L):
                           capture_output=True, text=True, timeout=300)
 
 
+def _int(v):
+    """int(v), or None when v is missing or not a decimal integer."""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def check_dump(t, mode, L, p):
-    """The record of one dump run: status SKIP_NO_SLICE, ERROR, OK or FAIL."""
+    """The record of one dump run: status SKIP_NO_SLICE, ERROR, OK or FAIL.
+
+    A dump counts for (t, mode, L) only when its own header says that t, L and mode with
+    trace_k = 2 and its last line is exactly END; anything else, and a dump that cannot be read,
+    is an ERROR. An A1B0 dump must carry CERT with integer pass == reps >= 1."""
     base = {'t': t, 'mode': mode, 'L': L}
     out = p.stdout or ''
-    if p.returncode != 0 or ('CKDUMP ' in out and not out.rstrip().endswith('END')):
+
+    def error(what, detail):
+        return {**base, 'status': 'ERROR', 'ok': False, 'failures': [[what, str(detail)[:300]]]}
+    if p.returncode != 0:
         tail = ((p.stderr or '') + out)[-300:].strip().replace('\n', ' | ')
-        return {**base, 'status': 'ERROR', 'ok': False, 'failures': [['run', f'exit {p.returncode}', tail]]}
+        return error('run', f'exit {p.returncode}: {tail}')
     if 'CKDUMP ' not in out:
         return {**base, 'status': 'SKIP_NO_SLICE'}
-    d = tc.parse(out)
+    lines = out.rstrip('\n').split('\n')
+    if lines[-1] != 'END':
+        return error('run', f'the dump does not end with an END line (last line {lines[-1][:60]!r})')
+    try:
+        d = tc.parse(out)
+    except (AssertionError, ValueError, KeyError, IndexError) as exc:
+        return error('parse', f'{type(exc).__name__}: {exc}')
+    want = {'t': t, 'L': L, 'mode': tc.MODE_NUM[mode], 'trace_k': 2}
+    got = {k: d.get(k) for k in want}
+    if got != want:
+        return error('header', f'the dump is for {got}, not the requested {want}')
     st, fails = tc.compare(d)
     ex_err, ex_fails = verify_exact_mass_const(d)
     all_fails = fails + ex_fails
     if mode == 'A1B0':
         cert = d.get('cert') or {}
-        if 'pass' not in cert or 'reps' not in cert or int(cert['pass']) != int(cert['reps']) \
-                or int(cert['reps']) < 1:
-            all_fails.append(('cert', cert.get('pass'), cert.get('reps')))
+        n_pass, n_reps = _int(cert.get('pass')), _int(cert.get('reps'))
+        if n_pass is None or n_reps is None:
+            all_fails.append(('cert', 'missing or non-integer pass/reps', cert.get('pass'), cert.get('reps')))
+        elif n_reps < 1 or n_pass != n_reps:
+            all_fails.append(('cert', n_pass, n_reps))
     ok = not all_fails
     return {**base, 'E1': d['E1'], 'M0': d['M0'], 'ok': ok, 'status': 'OK' if ok else 'FAIL',
             'cert': d.get('cert'),
@@ -178,7 +205,7 @@ def main(argv=None):
         exe = os.path.join(tmp, 'enum_q_ck_dump')
         cmd = [cc, *words, '-DENUM_Q_TEST_BUILD', '-DCK_DUMP_A=1', '-o', exe,
                os.path.join(PIPE, 'enum_q.c'), '-lm']
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=True, env=enum_q_flags.compiler_env())   # no CPATH etc. (ENV_CLEARED)
         print(f'built with: {" ".join(cmd)}', flush=True)
         print(' t  mode  L  E1   weight     kappa_0    K_M(0)     kernel     const      exact_W    cert       status')
         for t in a.t:
@@ -189,10 +216,10 @@ def main(argv=None):
                     if rec['status'] == 'SKIP_NO_SLICE':
                         print(f'{t:2d} {mode:5s} {L:2d}  --   (no E_1 slice passed level-1 prune)')
                     elif rec['status'] == 'ERROR':
-                        print(f'{t:2d} {mode:5s} {L:2d}  --   ERROR: enum_q failed: {rec["failures"][0][1:]}')
+                        print(f'{t:2d} {mode:5s} {L:2d}  --   ERROR ({rec["failures"][0][0]}): {rec["failures"][0][1]}')
                     else:
                         cert = rec.get('cert') or {}
-                        cs = f'{cert["pass"]}/{cert["reps"]}' if 'pass' in cert else '--'
+                        cs = f'{cert.get("pass")}/{cert.get("reps")}' if cert else '--'
                         print(f'{t:2d} {mode:5s} {L:2d} {rec["E1"]:3d}  '
                               f'{rec["max_weight_err"]:.2e}   {rec["max_kap0_err"]:.2e}   '
                               f'{rec["max_v0_err"]:.2e}   {rec["max_kernel_err"]:.2e}   '

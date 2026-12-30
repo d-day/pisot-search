@@ -153,8 +153,11 @@ Exit codes: `0` done, `75` drained, `1` the run cannot finish by itself (see the
 `enum_q` counts how often its optional cuts (rules that skip parts of the search) fire, and these counts show whether a switch under test did anything.
 They are measurement only: they are in no piece id, identity or digest, and no result depends on them.
 
-They are kept only while a research switch is set to a non-default value: `ENUM_Q_CUBE_PAIR`, `ENUM_Q_CUBE_PAIR_PROBE`, `ENUM_Q_CUBE_PAIR_PROBE_A`, `ENUM_Q_CUBE_PAIR_A` or `ENUM_Q_TP_FAST`.\
-Other runs' records and rows do not change.
+Which counters are kept depends on the run:
+
+- **Research run:** all of them, while a research switch has a non-default value (`ENUM_Q_CUBE_PAIR`, `ENUM_Q_CUBE_PAIR_PROBE`, `ENUM_Q_CUBE_PAIR_PROBE_A`, `ENUM_Q_CUBE_PAIR_A` or `ENUM_Q_TP_FAST`).
+- **Other runs, default proof runs included:** only the cube-pair cut's fault counters (`cpc_cert_fail`, `cpc_ovf`, `cpc_ovf_nodes`), and only when one is above zero. A clean run's records and rows do not change.
+- **Clean default rows:** they have no `cpc_mode` or `cpc_cuts`, so they cannot by themselves show that the cut was used.
 
 Each finished piece carries its counts in its record, and the cell's row in `results.jsonl` carries the sums as `research_counters`.
 The row's `stderr` text repeats them after `research:`.
