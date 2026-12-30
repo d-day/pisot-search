@@ -155,6 +155,13 @@ class Budget(unittest.TestCase):
         self.assertEqual(led['entries']['a.py']['status'], 'rejected')
         self.assertTrue(led['halted'])
 
+    def test_recording_only_the_rejected_part_of_a_good_batch_does_not_halt(self):
+        led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
+        meta = {'tokens_in': 1, 'tokens_out': 1, 'usd': 0.5, 'parsed': True}
+        res = {'ok': False, 'reasons': ['saves 2.0%'], 'saving': 0.02, 'before_s': 10, 'after_s': 9.8}
+        S.record({'a.py': res}, {'a.py': meta}, ledger=led, today='2026-12-30', batch_max_saving=0.75)
+        self.assertEqual(led['halted'], '')
+
     def test_ledger_round_trip_one_entry_per_line(self):
         led = {'approved_usd': 5.0, 'halted': '', 'entries': {'b.py': {'usd': 1.0}, 'a.py': {'usd': 2.0}}}
         p = os.path.join(tempfile.mkdtemp(), 'l.json')

@@ -13,6 +13,8 @@ for d in "$A"/result-*/; do [ -d "$d" ] && cp "$d"*.json "$A/results/" 2>/dev/nu
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 base=$(git rev-parse HEAD)
+# Best saving of the whole batch: the halt rule needs it even when one call records only part of the batch.
+best=$(jq -s '[.[].saving // 0] | max // 0' "$A"/results/*.json 2>/dev/null || echo 0)
 
 accepted=(); rest=()
 for meta in "$A"/proposals/*.json; do
@@ -52,7 +54,7 @@ for file in "${accepted[@]}"; do
   python3 checks/shorten_tests.py report --file "$file" --results "$tmp/r" --proposals "$tmp/p" \
     --selection "$A/selection/selection.json" > "$tmp/body.md"
   printf '\nOpened by `.github/workflows/shorten-tests.yml`. Merge only after the `tests` checks pass.\n' >> "$tmp/body.md"
-  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p"
+  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p" --batch-max-saving "$best"
   b=$(jq -r .before_s "$tmp/r/$slug.json"); a=$(jq -r .after_s "$tmp/r/$slug.json")
   git add "$file" checks/shorten_ledger.json
   git commit -q -m "tests: shorten $file (${b} s -> ${a} s)"
@@ -67,7 +69,7 @@ if [ ${#rest[@]} -gt 0 ]; then
   run=${GITHUB_RUN_ID:-local}; br="shorten/ledger-$run"; tmp=$(mktemp -d)
   subset "$tmp" "${rest[@]}"
   git checkout -q -B "$br" "$base"
-  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p"
+  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p" --batch-max-saving "$best"
   {
     echo "Test-shortening batch: files that did not pass the gate. Ledger only; no test changes."
     echo

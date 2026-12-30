@@ -581,8 +581,9 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
 
 # ----------------------------------------------------------------------------- record and report
 
-def record(results, proposals, ledger=None, today=None):
-    """Fold gate results (and proposals that never reached the gate) into the ledger."""
+def record(results, proposals, ledger=None, today=None, batch_max_saving=None):
+    """Fold gate results (and proposals that never reached the gate) into the ledger.
+    The halt rule looks at the whole batch: pass `batch_max_saving` when recording only part of it."""
     ledger = ledger if ledger is not None else load_ledger()
     today = today or dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d')
     savings = []
@@ -597,9 +598,10 @@ def record(results, proposals, ledger=None, today=None):
                      reason='; '.join(res['reasons'])[:400])
             savings.append(res['saving'] or 0.0)
         ledger['entries'][path] = e
-    if savings and max(savings) < MIN_SAVING:
-        ledger['halted'] = 'batch of %d files saved under %d%% each (%s): the remaining seconds look inherent' % (
-            len(savings), 100 * MIN_SAVING, today)
+    best = batch_max_saving if batch_max_saving is not None else (max(savings) if savings else None)
+    if best is not None and best < MIN_SAVING:
+        ledger['halted'] = 'a batch saved under %d%% on every file (%s): the remaining seconds look inherent' % (
+            100 * MIN_SAVING, today)
     return ledger
 
 
@@ -638,6 +640,7 @@ def main(argv=None):
     p = sub.add_parser('propose'); p.add_argument('--files', nargs='+', required=True); p.add_argument('--out', required=True)
     g = sub.add_parser('gate'); g.add_argument('--file', required=True); g.add_argument('--new', required=True); g.add_argument('--out', required=True)
     r = sub.add_parser('record'); r.add_argument('--results', required=True); r.add_argument('--proposals', required=True)
+    r.add_argument('--batch-max-saving', type=float, help='best saving of the whole batch, when recording part of it')
     b = sub.add_parser('report'); b.add_argument('--file', required=True); b.add_argument('--results', required=True)
     b.add_argument('--proposals', required=True); b.add_argument('--selection', required=True)
     a = ap.parse_args(argv)
@@ -667,7 +670,7 @@ def main(argv=None):
                 out[j['file']] = j
         return out
     if a.cmd == 'record':
-        led = record(load_dir(a.results, '.json'), load_dir(a.proposals, '.json'))
+        led = record(load_dir(a.results, '.json'), load_dir(a.proposals, '.json'), batch_max_saving=a.batch_max_saving)
         save_ledger(led)
         print('ledger: spend %.4f USD, halted=%r' % (total_spend(led), led['halted']))
         return 0
