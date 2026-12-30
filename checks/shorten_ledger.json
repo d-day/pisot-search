@@ -1,5 +1,5 @@
 {
-"approved_usd": 12.0,
+"approved_usd": 20.0,
 "top_n": 10,
 "pick_m": 1,
 "min_saving": 0.25,
@@ -7,7 +7,7 @@
 "tune_enabled": true,
 "tune_every_files": 6,
 "tuned_at_files": 0,
-"halted": "a batch saved under 10% on every file (2026-12-30): the remaining seconds look inherent",
+"halted": "",
 "model": "claude-fable-5-2",
 "effort": "high",
 "batch": true,
