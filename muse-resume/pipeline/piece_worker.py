@@ -47,7 +47,6 @@ import time
 import uuid
 
 import evidence
-import piece_mirror
 import q_search
 import row_origin
 from reconcile import label
@@ -145,6 +144,35 @@ def settings(env=None):
     }
 
 
+def _pin_aws_lib():
+    """Put the node's pinned boto3/botocore folder (PISOT_AWS_LIB_DIR, cluster/node/aws_lib.py)
+    first on the path, as cluster/s3_queue.py does.  It must happen before the first botocore
+    import: a botocore already loaded from the system (an older one) stays in sys.modules, and
+    the pinned boto3 then fails to load on top of it (2026-12-26: "No module named
+    'botocore.vendored'", every shared piece-queue test)."""
+    d = os.environ.get('PISOT_AWS_LIB_DIR', '')
+    if d and d not in sys.path:
+        sys.path.insert(0, d)
+
+
+def botocore_problem():
+    """None if botocore (the in-process DynamoDB client) can be imported,
+    else the reason in plain words."""
+    _pin_aws_lib()
+    try:
+        import botocore.session      # noqa: F401
+        import botocore.config       # noqa: F401
+    except Exception as exc:
+        return repr(exc)
+    return None
+
+
+def research_list(env=None):
+    """The research switches that are on, sorted, as ['NAME=value', ...]."""
+    s = q_search.research_settings(env)
+    return sorted(x for x in s.split(',') if x)
+
+
 def check_args(test_run, s3_queue, env=None):
     """Refusal message for PISOT_TEST_PIECE_QUEUE / PISOT_PIECE_QUEUE, or None when off/valid."""
     env = os.environ if env is None else env
@@ -166,14 +194,11 @@ def check_args(test_run, s3_queue, env=None):
     if not s3_queue:
         return (f'{active_env}={ON} needs the shared S3 queue (--s3-queue) for '
                 'done markers, settings checks and S3 blob spill.')
-    if piece_mirror.requested(env):
-        return (f'{active_env}={ON} already writes piece records to DynamoDB; unset '
-                f'{piece_mirror.ENV} so the two do not double-write.')
     try:
         settings(env)
     except ValueError as e:
         return str(e)
-    why = piece_mirror.botocore_problem()
+    why = botocore_problem()
     if why:
         return (f'{active_env}={ON} needs botocore (in-process DynamoDB client), but it cannot '
                 f'be imported here: {why}.')
@@ -196,7 +221,7 @@ def _cell_identity(key, caps, trace_k, split_depth):
     import piece_store as ps
     case, t, delta, L = key
     mode = q_search._enum_q_mode(case, delta)
-    research = piece_mirror.research_list()
+    research = research_list()
     enum_q_env = {k: v for k, v in sorted(os.environ.items())
                   if k.startswith('ENUM_Q_') and v != ''}
     return ps.make_identity(

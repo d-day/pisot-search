@@ -2,7 +2,7 @@
 
 2026-12-26: every shared piece-queue test failed at start with "boto3 is needed" and, once the
 reason was logged, "No module named 'botocore.vendored'".  The worker checks its arguments
-(piece_worker.check_args, which asks piece_mirror.botocore_problem) before cluster/s3_queue.py
+(piece_worker.check_args, which calls piece_worker.botocore_problem) before cluster/s3_queue.py
 puts PISOT_AWS_LIB_DIR on the path, so botocore_problem imported the node's old system botocore
 and the pinned boto3 could not load on top of it.
 
@@ -22,10 +22,15 @@ PIPELINE = os.path.join(REPO, 'muse-resume', 'pipeline')
 
 CHILD = '''
 import sys, types
-sys.modules['q_search'] = types.ModuleType('q_search')   # piece_mirror imports it; not needed here
+sys.modules['q_search'] = types.ModuleType('q_search')   # piece_worker imports it; not needed here
+sys.modules['evidence'] = types.ModuleType('evidence')
+sys.modules['row_origin'] = types.ModuleType('row_origin')
+reconcile = types.ModuleType('reconcile')
+reconcile.label = lambda *a, **kw: ''
+sys.modules['reconcile'] = reconcile
 sys.path.insert(0, {pipeline!r})
-import piece_mirror
-problem = piece_mirror.botocore_problem()
+import piece_worker
+problem = piece_worker.botocore_problem()
 import botocore
 print(problem, botocore.WHICH)
 '''
