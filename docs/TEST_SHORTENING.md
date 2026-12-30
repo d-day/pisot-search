@@ -121,6 +121,27 @@ This says which test files the loop may touch.
 - **Out of scope:** files that pin a hash (64 hex digits in the file) and files in `checks/shorten_excluded.json`.
 - **Never re-attacked:** a file in the ledger, accepted, rejected or skipped by the pre-check.
 
+## Phone notices
+
+The loop sends Bark notices when the `PISOT_BARK_KEY` secret is set, and nothing when it is not.
+Every notice has the title `shorten-tests` and default priority, so they all stack in one group, `node:shorten-tests`.
+They are never auto-deleted, because they are the record of spend.
+
+| Notice | When | Icon |
+|---|---|---|
+| batch sent | money committed | hourglass |
+| approval line | budget stop | dollar |
+| result | each run's end | tada or clipboard |
+| loop halted | halt rule fired | stop |
+| tune proposed | tune PR opened | arrows |
+| run failed | any job failed | x |
+
+- **Batch sent:** `propose` after it submits a Message Batch; results usually follow within an hour.
+- **Approval line reached:** spend plus the next file's worst case would pass `approved_usd`; the run stays green.
+- **Result:** one per run from `open-prs`: files shortened, the first rejection's reason, or files the pre-check skipped.
+- **Repeats:** the approval-line and run-failed notices use fixed ids, so a repeat replaces the earlier notice instead of adding one.
+- **Never sent from:** `profile` and `gate`, which run test and model code and get no secrets.
+
 ## Setup
 
 These repository secrets must exist.
@@ -131,6 +152,7 @@ They are secrets, not variables, because the repository and its Actions logs are
 - `ANTHROPIC_SERVICE_ACCOUNT_ID`
 - `ANTHROPIC_WORKSPACE_ID`
 - `REPO_OWNER_ID`, the numeric GitHub owner ID that `propose` checks before it asks for a token
+- `PISOT_BARK_KEY`, optional: the Bark device key for phone notices
 
 ## Run by hand
 

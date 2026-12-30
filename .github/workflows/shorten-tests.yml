@@ -152,6 +152,7 @@ jobs:
       - name: Ask the model (model, effort and batching from checks/shorten_ledger.json; stops at the approval line; hard cap 30 USD)
         env:
           FILES: ${{ needs.profile.outputs.files }}
+          PISOT_BARK_KEY: ${{ secrets.PISOT_BARK_KEY }}   # batch sent, approval line reached (no-op when unset)
           FABLE_USD_PER_MTOK_IN: ${{ vars.FABLE_USD_PER_MTOK_IN }}
           FABLE_USD_PER_MTOK_OUT: ${{ vars.FABLE_USD_PER_MTOK_OUT }}
         run: |
@@ -275,4 +276,31 @@ jobs:
       - name: One pull request per accepted file, one ledger pull request for the rest, one for a tune
         env:
           GH_TOKEN: ${{ github.token }}
+          PISOT_BARK_KEY: ${{ secrets.PISOT_BARK_KEY }}   # one result notice per run (no-op when unset)
         run: bash checks/shorten_open_prs.sh art
+
+  notify-failure:
+    # One Bark notice when any job of this run failed.  A fixed id makes a repeat replace the earlier notice.
+    needs: [select, profile, propose, tune, gate, open-prs]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /checks/shorten_tests.py
+            /muse-resume/pipeline/pisot_ntfy.py
+            /cluster/live_settings.py
+      - name: Send the notice
+        env:
+          PISOT_BARK_KEY: ${{ secrets.PISOT_BARK_KEY }}
+          RUN: ${{ github.run_id }}
+        run: |
+          python3 checks/shorten_tests.py notify --text "run failed" --body "run $RUN: open it in Actions" --tags x --id shorten-tests-run-failed

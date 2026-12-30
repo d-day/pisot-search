@@ -453,6 +453,47 @@ class Batches(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(out)), ['batch.txt'])
 
 
+class Notices(unittest.TestCase):
+    def test_a_notice_is_one_bark_push_titled_and_grouped_shorten_tests(self):
+        sent = []
+
+        class R:
+            def read(self):
+                return b'{}'
+
+        def opener(req, timeout):
+            sent.append(json.loads(req.data))
+            return R()
+        ok = S.notify('batch sent', '1 file(s)', 'hourglass', notice_id='x1', env={'PISOT_BARK_KEY': 'k'}, opener=opener)
+        self.assertTrue(ok)
+        p = sent[0]
+        self.assertEqual((p['title'], p['group'], p['level'], p['id'], p['subtitle']),
+                         ('shorten-tests', 'node:shorten-tests', 'active', 'x1', 'BATCH SENT'))
+        self.assertTrue(p['icon'].endswith('/hourglass.png'))
+
+    def test_no_key_means_no_notice(self):
+        self.assertFalse(S.notify('x', env={}, opener=_no_network))
+
+    def test_a_failed_send_never_raises(self):
+        def opener(req, timeout):
+            raise OSError('offline')
+        self.assertFalse(S.notify('x', env={'PISOT_BARK_KEY': 'k'}, opener=opener, say=lambda *_: None))
+
+    def test_propose_notices_the_batch_and_a_stop_at_the_approval_line(self):
+        b = Batches()
+        d, seen = b._repo(), []
+        note = lambda text, body='', tags='', notice_id=None: seen.append((text, notice_id))
+        led = {'approved_usd': 30.0, 'halted': '', 'entries': {}}
+        S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=_no_network, env=b.ENV,
+                  say=lambda *_: None, http=b._http([]), sleep=lambda s: None, notice=note)
+        self.assertEqual(seen, [('batch sent', None)])
+        seen.clear()
+        led = {'approved_usd': 5.0, 'halted': '', 'entries': {'x': {'usd': 4.9}}}
+        rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=_no_network, env=b.ENV,
+                       say=lambda *_: None, http=_no_network, notice=note)
+        self.assertEqual((rc, seen), (3, [('approval line reached', 'shorten-tests-budget-stop')]))
+
+
 class Tune(unittest.TestCase):
     ENV = {'ANTHROPIC_ACCESS_TOKEN': 'tok-for-test'}
 

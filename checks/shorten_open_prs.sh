@@ -10,6 +10,10 @@ set -euo pipefail
 shopt -s nullglob     # a batch where no file reached the gate has no results/*.json
 A=$1
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+notice() {  # notice TEXT BODY ICON: one Bark notice in the shorten-tests stack (no-op without PISOT_BARK_KEY)
+  python3 checks/shorten_tests.py notify --text "$1" --body "$2" --tags "$3" || true
+}
+halted_before=$(jq -r '.halted // ""' checks/shorten_ledger.json)
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -30,6 +34,7 @@ if [ -f "$A/tune/tune.json" ]; then
   git commit -q -m "tests: shortening loop tune ($changed)"
   git push -q -u origin "$br"
   open_pr "$br" "tests: shortening loop tune ($changed)" "$tmp/body.md"
+  notice "tune proposed" "$changed; merge or close the pull request" arrows_counterclockwise
   git checkout -q "$base"
   { echo "## Test-shortening tune"; echo; cat "$tmp/body.md"; } >> "$SUMMARY"
 fi
@@ -124,6 +129,9 @@ if [ ${#rest[@]} -gt 0 ] || [ "$nskip" != 0 ]; then
   git commit -q -m "tests: record ${#rest[@]} rejected and $nskip skipped shortening candidate(s)"
   git push -q -u origin "$br"
   open_pr "$br" "tests: shortening ledger (${#rest[@]} rejected, $nskip skipped)" "$tmp/body.md"
+  halted_now=$(jq -r '.halted // ""' checks/shorten_ledger.json)
+  first_rest=""
+  [ ${#rest[@]} -eq 0 ] || first_rest="${rest[0]}: $(jq -r --arg f "${rest[0]}" '(.entries[$f] // ([.void_calls[] | select(.file == $f)] | last)) | .reason' checks/shorten_ledger.json)"
   git checkout -q "$base"
 fi
 
@@ -142,3 +150,15 @@ fails=0
   echo "- spent before this batch (main's ledger): \`$spent USD\` of \`30 USD\`"
   echo "- gate failures: \`$fails\`"
 } >> "$SUMMARY"
+
+# One result notice per run, in the shorten-tests stack.
+if [ ${#accepted[@]} -gt 0 ]; then
+  notice "shortened ${#accepted[@]} file(s)" "${saved} s saved per run, \$${batch} spent; merge after tests pass" tada
+elif [ ${#rest[@]} -gt 0 ]; then
+  notice "no shortening" "$first_rest" clipboard
+elif [ "$nskip" != 0 ]; then
+  notice "skipped by pre-check" "$nskip file(s), no spend" clipboard
+fi
+if [ -n "${halted_now:-}" ] && [ -z "$halted_before" ]; then
+  notice "loop halted" "$halted_now" stop_button
+fi
