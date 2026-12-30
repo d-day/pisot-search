@@ -7,11 +7,259 @@ The three root-mode implementations inspected use the weaker, valid bound.
 *Reviewer* `gpt-6.3-astra`, high effort, 2026-12-28 to 2026-12-29.\
 I did not write the original derivation or checkers.
 
-**[Theorems 1 and 2 pass](#theorems-1-and-2).**
+**[Theorems 1 and 2 pass](#theorems-1-and-2).**\
+**[Coverage passes with conditions](#coverage-review).**
 
 **[Full replay complete](#full-corpus-result).**\
 The independent checker agreed on all 1,296 claims at `t = 14` and `t = 15`.\
 No window is claimed closed and no proof-path change is approved.
+
+## Coverage review
+
+**Pass with conditions** for [§10 on `main` at `1da9636d`](https://github.com/d-day/pisot-search/blob/1da9636d96bbd6bf76dd67d4b1e39470ce3e1775/analysis/root_coordinate_cuts/DERIVATION2.md#10-coverage), with §§8–9, 13 and 14 as specified below.\
+The coverage argument is sound for trace −2 given valid leaves and complete splits.\
+Two literal readings fail, and §8 needs a qualification about the signs used at a leaf.
+
+I had already read the argument and written a checker, so this review was not blind.\
+I started again from the definition of a surviving unit and the record fields before rereading §10.\
+The earlier [derivation](../../analysis/root_coordinate_cuts/indep/progress.md#derivation-before-reading-proofs) also records the order of the quantifiers.
+
+### What a claim promises
+
+The header says “the search has $k=2$”.\
+Carry that restriction into “no Pisot unit” in both claim definitions.\
+The mask must be exactly the set of integer roots of Q, with bits of weights 1, 2 and 4 for sites 1, 2 and 3.
+
+- `claim` excludes every integer first coefficient in `range` for that single `t`, `case`, `L` and `mask`, with no restriction on the second coefficient.
+- `claim2` fixes `A1` and excludes every integer second coefficient in `range` for the same four fields.
+- Both endpoints count. A singleton is one value. A reversed interval is invalid.
+
+One record does not exclude the other masks. To drop a prefix without knowing the mask, intersect the exclusions for all eight masks at that same coefficient or pair. A missing mask contributes no exclusion unless a separate argument rules it out.
+
+**Counterexample if the trace is omitted**
+
+Take the following Pisot unit polynomial of trace **+2**.
+
+$$
+P=z^6-2(z^5+z^4+z^3+z^2+z)-1,\qquad
+(z-1)P=z^7-3z^6+z+1.
+$$
+
+On a circle of radius r just above one, three times the sixth power dominates the other terms by the triangle inequality. Indeed the two sides below agree at one, with derivatives 18 and 8.
+
+$$
+3r^6>r^7+r+1.
+$$
+
+Rouché gives six zeros inside that circle. Equality in the triangle inequality on the unit circle requires z equal to one, a simple zero of the product. P has a real root above one, so its five other roots lie strictly inside, and the constant-term argument proves irreducibility.
+
+$$
+D=-4z(1+z+z^2+z^3+z^4),\quad
+Q=4(y^2-3y+1),\quad A_1=A_2=4.
+$$
+
+For `t = 2`, `B0`, `L = 4`, `mask = 0`, I gave the independent checker and the Python command line just a `claim` for `4..4` and a `claim2` for `A1 = 4`, `range = 4..4`. Both accepted without leaves.
+
+This is correct for the intended trace. Equation (5) would require two strictly positive companion roots to sum to zero at `k = 2`. For this polynomial `k = −2` and the required sum is four.
+
+### Following a hypothetical survivor
+
+Fix one unit satisfying the claim fields and coefficients. Its roots determine its class and one weak composition of the free root count across the open gaps between the marked sites, including the outside gaps bounded by zero and four.
+
+With r marked sites the number of compositions is
+
+$$
+\binom{t}{r},\qquad
+\sum_{r=0}^3\binom3r\binom tr=\binom{t+3}3.
+$$
+
+The count is zero for more marked sites than roots. With no free root there is one all-zero vector. Across the eight masks there are 680 initial patterns per class at `t = 14` and 816 at `t = 15`, before filtering any of the four classes.
+
+A sound split must leave the unit in **at least one** child. Disjointness is optional. The following checks establish that property.
+
+**Free root cuts**
+
+The statement “Complete because $Q(p)\ne0$” is false at a root fixed by a declaration in state `q`. Replace Q by **U** there. In the sextic example above both roots of `c5` are zeros of Q while U is the constant four.
+
+This distinction occurs in the sample. I counted 688 cuts at roots already assigned to Q, including `root_t14_A0_L8_m0_c11_60_66.jsonl:76` in [the archive](../../analysis/root_coordinate_cuts/certs/sample_t14_L8.tgz). It does not create an uncovered equality branch.
+
+The exact mask excludes free roots at integer cuts. At auxiliary cuts, irreducibility forces a common factor for any shared root, and simplicity removes it completely from U in state `q`. A reduced rational cut is safe when its denominator does not divide L.
+
+If the affected interval has n free roots, put j on the left and the rest on the right for every j from zero through n inclusive. A fixed root at the cut stays fixed. No count of free roots includes that root.
+
+**Companion cuts**
+
+Let h count augmented poles strictly below the cut. At a pole exactly h companion roots lie below it. Away from a pole the possible counts are h minus one or h, with negative counts discarded.
+
+This follows by putting one companion in each successive gap and one beyond the last pole. It includes the cases before the first pole, after the last pole and at either endpoint. Strict comparisons require a proof that W̃ does not vanish at the cut.
+
+An available integer bound or an irreducible auxiliary factor outside state `w` supplies that proof. A cut for free roots alone gives no such guarantee. In particular §13 does not allow a companion split at a rational cut.
+
+**Declaring a factor or residue**
+
+Coprimality and irreducibility give the three exhaustive states. In state `q` subtract the factor's roots from the old interval counts, rejecting negative counts. In state `w` fix its companion roots and retain the old free counts.
+
+All fixed positions must be respected before a leaf uses the interlacing chain. When a fixed point is still missing from the cut list, one may refine further or use a necessary condition independent of its unresolved position. One cannot assume the missing position.
+
+For a state `q` child with class b and parent class a, keep every solution to
+
+$$
+a_i\equiv b_iq(i)\pmod2,\qquad i=0,1.
+$$
+
+An even factor value rules out an odd parent bit and leaves both child bits possible for an even parent bit. I checked all 23 table polynomials. Only `c8` and `c16` lose the even-site bit, and only `c12` and `c24` lose the odd-site bit.
+
+The residue refinements of §14 concern the current U. The two absolute residues agree up to a sign determined by the parity of the number of free roots between the sites. Enumerate every first residue, compute the second modulo three or four, and discard only incompatible states.
+
+A change from U to its quotient must drop the old residue conditions or recompute their full inverse image. Other splits preserve them. Dropping a condition enlarges a child, so a proof on that child still suffices.
+
+### When a branch may close
+
+A surviving unit cannot enter a genuinely impossible class. Nor can its sums miss a box containing its coordinates. Subtract all fixed roots from the corresponding sums once.
+
+For free Q coordinates in open intervals with lower and upper sums B and C, and with b the first target in §9, the necessary condition is
+
+$$
+L(b-C)<A_1<L(b-B).
+$$
+
+Use the floor of the left side plus one and the ceiling of the right side minus one. Outward enclosures can enlarge this set. If the free list is empty, require equality to zero for the residual sum instead.
+
+Apply the same distinction to companion sums. Equality fails at a strict endpoint of a nonempty list, but is required for an empty list. Passing these tests need not imply that a unit exists.
+
+For the 5,554 previously checked missing-file pairs at `t = 15`, at least twelve free roots remain. The [independent cutoff calculation](../../analysis/root_coordinate_cuts/indep/empty121.csv) gives a negative free sum numerator in 5,516 cases and zero in 38. Neither can occur.
+
+**Leaf conditions from §§8–9**
+
+“On a pattern every difference below has a fixed sign” is too broad for intermediate patterns. A leaf must establish the sign of each distance used with positive logarithm weight. For example, the two polynomials below have the same initial `B0` pattern, `t = 1`, `L = 3`, `mask = 0`, `class = 01`.
+
+$$
+P_b=z^4-z^3+bz^2-2z-1,\qquad b=-2,-1.
+$$
+
+Their Q polynomials are respectively three times y minus two and three times y minus four. Both are Pisot examples of trace +1. The roots lie on opposite sides of one, and the independent checker rejects an unrefined `X1` tangent there.
+
+“Products run over all roots” must mean the roots of the relevant polynomial. Use U for `X` and `XG`, Q for the cross-product `n`, and the full companion for `W` and `WG`. Include fixed factors of those products.
+
+On each certified sign domain the weighted log terms are concave and the strict order slacks are positive. A verified upper bound below zero contradicts feasibility. At exactly zero one needs a strictly positive contribution, such as a positive multiplier on a strict slack.
+
+For an ordinary leaf the affine dependence on the first coefficient permits checking both ends. For `leaf2` the first coefficient is a singleton and the second moment is affine in the second coefficient. The negative square and upper chord in §13 preserve concavity and validity with nonnegative weights.
+
+### Combining proofs at each value
+
+Write E for the excluded subset of the requested integer interval. At level one the variable is the first coefficient. At level two fix that coefficient first and use the second as the variable.
+
+Let B collect the pointwise exclusions by impossible classes, empty boxes and verified leaves for exactly the current pattern P. Then the recursive rule is
+
+$$
+E(P)=B(P)\ \cup\
+\bigcup_{\text{declared splits }s}
+\bigcap_{C\text{ child of }(P,s)} E(C).
+$$
+
+For a fixed pair, a matching level-one leaf excludes every second coefficient. A level-two leaf contributes only its own interval at its own first coefficient. It cannot by itself close a level-one claim.
+
+Only finite derivations count. Cuts and declarations add information, and a forgotten residue can be reintroduced only after removal of a new factor. With finite input no split can justify itself.
+
+If a hypothetical survivor's value belongs to a split intersection, follow it to a child containing the survivor. Its value stays excluded there. Iteration ends in an impossible class, an impossible sum or a contradictory leaf, proving the rule by induction.
+
+Intersect over all initial patterns and classes. Different values may use different splits, but every child of the chosen split must exclude that same value. A failed proof leaves a value undecided.
+
+**The eight children in the sample**
+
+At `root_t14_A0_L8_m0_c11_60_66.jsonl:133`, `c5` is in state `w`. Its second root cannot be a Q root. The old counts are `[1,6,7]` and the new counts are
+
+$$
+(1,6,j,7-j),\qquad 0\le j\le7.
+$$
+
+I checked all eight. The first two fail the sum filter and the other six need evidence. With the line removed, the [deletion test](../../analysis/root_coordinate_cuts/indep/test_indep.py) still passes all 197 witnesses but loses `60..66` in class `11`.
+
+In that altered input this breaks the explicit proof of the `57..223` claim for `t = 14`, `A0`, `L = 8`, `mask = 0`. Restoring the line restores coverage. A checker proving the same partition directly could use the descendants without that intermediate record.
+
+### Evidence boundaries and plan impact
+
+A proof covers the records it actually checks.\
+A file total or a count of claims does not identify their coefficient ranges.\
+I used the [root ranges](../../analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt) and the [saved pair records](../../analysis/root_coordinate_cuts/indep/claims_l2_t14.jsonl) for the following projections, conditional on the earlier replay.
+
+**First source wins**
+
+The earlier replay kept the primary witnesses from `certsearch-stage1a-1` for the ten duplicate certificate names.\
+It checked 83,875 witnesses from `certsearch-fin-1` separately with zero claims.\
+The affected groups are `t14-A0-L4-m0` and `t14-A1-L4-m0`.
+
+The report's 20 omitted files include the ten companion result files. Later witnesses supply no branch of the primary proof. A change in selection would require checking coverage against the newly selected inputs.
+
+**Range substitution**
+
+For `t = 14`, `A0`, `L = 2`, `A1 = 10`, the admissible second coefficients run from −2 through 51.\
+The first two masks use the following level-two claims.\
+The other six masks already exclude this first coefficient at level one.
+
+| Mask | Lower range | Upper range |
+|---|---|---|
+| `0` | `−2..25` | `29..51` |
+| `1` | `−2..24` | `30..51` |
+
+Intersecting leaves `25..29` open. Replacing `−2..24` by `−1..25` in mask `1` preserves the number of records and integers but leaves −2 and `26..29` open instead. The changed input would need proof at 25 and loses the old exclusion at −2.
+
+Similarly the counts in `t14-A0-L4-m0` could change from two root and twelve pair records to three and eleven without changing the total. [Reconciliation](../../analysis/root_coordinate_cuts/indep/corpus.py) rejects that explicit split. If separate counts are absent, the aggregate cannot distinguish the two.
+
+The [staging code](../../analysis/root_coordinate_cuts/indep/cloud.py) pins the input files and compares root ranges. The [group check](../../analysis/root_coordinate_cuts/indep/run.py) checks actual claims. These are synthetic changes illustrating the limits of summaries, with no evidence of substitution in the replay.
+
+**Impact on the [plan](../T14_FABLE_PLAN.md)**
+
+A missing branch removes support for each affected value relying on it unless another complete proof covers that value. A general defect in the split invariant would call for rechecking all dependent claims, potentially all 580 root and 716 pair records. Step 0 would remain unresolved.
+
+- **Step 2.** Require all eight masks over the whole admissible first-coefficient domain. Losing the sample branch would remove support for skipping the entire `t = 14`, `A0`, `L = 8` cell on that evidence alone.
+- **Step 3.** Remove only prefixes excluded in every mask. The sample deletion puts the seven corresponding first coefficients back in question.
+- **Step 4.** For each pair use the union of root and pair exclusions within each mask before intersecting masks. A lost root exclusion can affect every second coefficient in that mask. A lost pair alone need not affect any root claim.
+
+For positive t, positivity of the weight sum in §4 and the root sum in (4) give the integer bounds
+
+$$
+L(2+e-\delta)+\lfloor L^2/2\rfloor+1\le A_1\le2tL-1.
+$$
+
+In this report the all-mask root intersections cover 3,853 first-coefficient positions at `t = 14` and 1,865 at `t = 15`, counted separately by case and L.\
+At `t = 14` they span the full displayed domain for all cases at `L = 7, 8, 9`.
+
+At `t = 15` this report contains no `L = 8, 9` ranges and only `A1`, `L = 7`, `mask = 0`, coefficient 46 at that L.\
+The plan's `t = 15` whole-cell statements need separate evidence such as the [earlier collection](../../analysis/root_coordinate_cuts/README.md).\
+I did not review that collection.
+
+For the 131 distinct first-coefficient positions named by the pair records, I computed the §13 integer domain using a strict lower endpoint and an inclusive upper endpoint for the second coefficient.\
+The table counts pairs before and after requiring all masks, including masks already closed at level one.
+
+| L | Admissible | Excluded |
+|---|---:|---:|
+| 2 | 970 | 863 |
+| 3 | 2,503 | 2,207 |
+| 4 | 3,857 | 3,428 |
+| 5 | 4,148 | 3,794 |
+| 6 | 2,390 | 2,272 |
+
+All these records have `t = 14`.\
+The plan’s statement “absent at `L = 2` and `3`” does not describe this inventory.\
+I counted 118 and 202 level-two records there respectively.
+
+**Checks and limits**
+
+The [local tests](../../analysis/root_coordinate_cuts/indep/test_coverage_math.py) compare the initial distributions and box tests against a separate enumeration of sorted interval assignments.\
+I checked `t = 1..5`, `L = 1..3`, all cases, masks and classes, and every integer first coefficient in the following inclusive interval.
+
+$$
+[-2tL-1,2tL+1].
+$$
+
+- All 1,920 combinations agreed, covering 51,840 pointwise comparisons. Separate examples test equality with no free roots on either side.
+- I tested all 128 subsets of seven child premises under two alternative splits at both levels. These are synthetic set tests, with no assertion that the premises are valid leaves.
+- I recomputed the projections above from local files. I did not replay the cloud corpus in this review.
+
+I did not review Theorem 4, the mirror-image bound, the Rust checkers or [`certify2.py`](../../analysis/root_coordinate_cuts/certify2.py) lines 719–1182 and 1359 onward in this task.\
+The Python example was a command-line observation.\
+The verdict concerns the mathematical argument and does not certify every implementation, file selection or downstream skip.
 
 ## Theorems 1 and 2
 
@@ -269,7 +517,7 @@ In [`witness.py`](../../analysis/root_coordinate_cuts/indep/witness.py), `Tangen
 A failure of those premises would leave affected exclusions unsupported even if the numerical replay still agreed.\
 A mistake confined to a partial fraction formula would need a separate impact check, since the checker never consumes the individual weights.
 
-**Outside this review.** I did not review §10 coverage, Theorem 4 or the mirror-image bound.\
+**Outside the Theorems 1 and 2 review.** I reserved §10 coverage, Theorem 4 and the mirror-image bound for separate review.\
 I traced their surrounding dependencies only where needed to identify the scope of these two theorems.
 
 ## Counterexample

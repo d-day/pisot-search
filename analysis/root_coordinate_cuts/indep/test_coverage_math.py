@@ -10,7 +10,8 @@ import unittest
 from coverage_check import Proof, record, root_claims
 from numbers_exact import ROOTS, ends
 from patterns import Layout, Pattern, children, initial
-from test_circle import check, inside
+from test_circle import check, inside, unlift
+from witness import verify
 
 
 def placements(t, mask):
@@ -44,6 +45,20 @@ class CoverageMath(unittest.TestCase):
         for site in ('c5.0','c5.1'):
             q, = children(q,('cut',site))
         self.assertEqual(q.counts,(0,0,0))
+
+    def test_order_must_be_refined(self):
+        # Two Pisot units with the same mask and class, but opposite X1 signs.
+        for middle in (-2,-1):
+            p = [-1,-2,middle,-1,1]
+            self.assertEqual(inside(p),3)
+            self.assertEqual(check(p),('B0',1,3))
+            h = [-a-b for a,b in zip(p,p[::-1])][1:-1]
+            self.assertEqual(unlift(h),[-2*middle-6,3])
+        r = dict(t=1,case='B0',L=3,mask=0,cls=[0,1],gst={},cuts=[],
+                 counts=[1],wpos={},type='leaf',range=[2,4],den=3,
+                 lden=1,x=[2,5],lam={'X1':1},nu=[0,0])
+        with self.assertRaisesRegex(ValueError,'unknown sign'):
+            verify(r)
 
     def test_initial_boxes(self):
         # Independent pointwise test of the two sum filters before any splits.
