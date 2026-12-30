@@ -692,6 +692,18 @@ Without a pin, a job runs on whatever code its node has when it starts.
 * **Settings newer than the pin:** the node reads the job with its own newer code, so a test setting that the pinned `run.sh` does not know is ignored without a message. Pin to code that has it.
 * **Nodes on older code** refuse a job that carries `pin` as `unknown field(s)`, and `job.py list` shows it. Update them first. A job without a pin is stored as before and every node still reads it.
 
+### What real runs showed
+
+These are the first pinned runs on real nodes, on 2026-12-29 and 2026-12-30.\
+They are test runs, so none of them counts toward the proof.
+
+* **Pin held:** in every pinned run, `run.json` `git_sha` was the pinned commit, and the answers matched the saved results.
+* **Older code:** a job pinned to `794f93de`, the oldest commit that can be pinned, ran from that commit on a node whose own code was newer.
+* **Crash, stop and update:** a `t=11` job on `oci-s3-ad1` had its worker killed once, was stopped, and was started again after the node updated.\
+  It finished all 34 cells on the pinned commit, and the log shows `checkout=reused`.
+* **Not tested:** a machine power-off such as a Spot reclaim, and an update under a job that keeps running.\
+  A node updates only when it has no job, so the second cannot happen by itself.
+
 ## Disk size
 
 A job can outgrow a node's disk, and a full disk loses work.\
