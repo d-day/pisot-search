@@ -499,10 +499,10 @@ def test_run_details(path, run_id, env=None):
     return out
 
 
-def check_resume_env(path, run_id, env=None):
+def check_resume_env(path, run_id, env=None, coord_caps=False):
     """Refusal message when this test run was started with other ENUM_Q_*
-    settings, or None: its checkpoints hold a tree searched one way, and
-    finishing it another way would mix the two."""
+    settings or another PISOT_TEST_COORD_CAPS, or None: its checkpoints hold a tree
+    searched one way, and finishing it another way would mix the two."""
     try:
         with open(path) as f:
             old = json.load(f)
@@ -515,6 +515,10 @@ def check_resume_env(path, run_id, env=None):
         return (f'test run {run_id} was started with ENUM_Q settings '
                 f'{old["enum_q_env"]}, not {now}. Use the same settings, or a '
                 'new run id.')
+    if bool(old.get('coord_caps', False)) != bool(coord_caps):
+        return (f'test run {run_id} was started with PISOT_TEST_COORD_CAPS='
+                f'{int(bool(old.get("coord_caps", False)))}, not {int(bool(coord_caps))}. '
+                'Use the same setting, or a new run id.')
     return None
 
 
@@ -539,6 +543,9 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
         rec['split_bias_pct'] = bias
     if geo:
         rec['init_e2_geo'] = True
+    coord = env_.get('PISOT_TEST_COORD_CAPS', '') == '1'
+    if coord:       # recorded only when on, as above
+        rec['coord_caps'] = True
     body = json.dumps(rec, sort_keys=True).encode()
     for attempt in range(tries):
         if queue.put_blob_once(RUN_SETTINGS, body):
@@ -567,6 +574,10 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
                         f'split_bias_pct={old.get("split_bias_pct", 50)}, '
                         f'init_e2_geo={bool(old.get("init_e2_geo", False))}; this node has '
                         f'{bias}, {geo}. Use the same settings on every node of a run, or a new run id.')
+            if bool(old.get('coord_caps', False)) != coord:
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
+                        f'PISOT_TEST_COORD_CAPS={int(bool(old.get("coord_caps", False)))}, this node has '
+                        f'{int(coord)}. Use the same setting on every node of a run, or a new run id.')
             return None
         time.sleep(wait * (attempt + 1))
     return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
@@ -1053,7 +1064,7 @@ def main():
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
-        refusal = check_resume_env(run_file, args.test_run) \
+        refusal = check_resume_env(run_file, args.test_run, coord_caps=coord_caps) \
             or _run_about().refusal(run_file, args.test_run)
         if refusal:
             raise SystemExit('ERROR: ' + refusal)
@@ -1068,7 +1079,7 @@ def main():
             'exclusions_version': live_caps.version, 'sub_timeout': args.sub_timeout,
             'workers': workers, 'window': window, 'git_sha': git_sha,
             'git_dirty': git_dirty, 'shared': bool(args.s3_queue),
-            'enum_q_env': enum_q_env(),
+            'enum_q_env': enum_q_env(), **({'coord_caps': True} if coord_caps else {}),
             'cells': [list(k) for k in universe if k not in live_caps.keys]})
     _write_run_file()
     init_phases['plan_sec'] = round(time.perf_counter() - _t_plan_start, 4)

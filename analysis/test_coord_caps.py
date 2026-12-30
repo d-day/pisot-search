@@ -10,9 +10,13 @@ What it checks:
     table is compared with the recorded windows and closures only; see
     docs/reviews/STEP0_root_coordinate_signoff.md.
   * every COORD_EXCL_L entry lowers a threshold and leaves no L between it and the
-    existing caps; watch_status uses the table only when PISOT_TEST_COORD_CAPS=1.
+    existing caps; the table closes exactly 7 new cells at t=14 and 7 at t=15.
+  * watch_status never applies the table (its _l_cap is the proof universe), whatever
+    PISOT_TEST_COORD_CAPS says.
+  * worker.py refuses PISOT_TEST_COORD_CAPS=1 outside a test run (skipped when the
+    worker's libraries, sympy and mpmath, are missing).
 """
-import importlib, os, re, sys
+import importlib, os, re, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
@@ -85,16 +89,54 @@ def test_t14_closures_follow_from_claims_report():
     print(f'[ok] t=14: {n} (cell, mask) pairs covered by claims-t14-8')
 
 
-def test_watch_status_uses_table_only_when_on():
+def test_new_cell_counts():
+    ws = _ws(False)
+    n = {14: 0, 15: 0}
+    for key, first in ws.COORD_EXCL_L.items():
+        n[key[0]] += _existing(ws, key) - first
+    assert n == {14: 7, 15: 7}, n
+    print('[ok] COORD_EXCL_L closes 7 new cells at t=14 and 7 at t=15')
+
+
+def _claimed_cap(ws, case, d):
+    for dmax, ca, cb in ws.CLAIMED:
+        if d <= dmax:
+            return ca if case == 'A' else cb
+    return 60
+
+
+def test_watch_status_never_applies_table():
     for coord in (False, True):
         ws = _ws(coord)
-        for key, first in ws.COORD_EXCL_L.items():
+        for key in ws.COORD_EXCL_L:
             t, c, d = key
-            cap = ws._l_cap(c, t, d, ws._degree_d(c, t, d))
-            want = first - 1 if coord else min(_existing(ws, key) - 1, cap)
+            deg = ws._degree_d(c, t, d)
+            want = min(_claimed_cap(ws, c, deg), _existing(ws, key) - 1)
+            cap = ws._l_cap(c, t, d, deg)
             assert cap == want, (coord, key, cap, want)
     _ws(False)
-    print('[ok] watch_status applies COORD_EXCL_L only with PISOT_TEST_COORD_CAPS=1')
+    print('[ok] watch_status ignores COORD_EXCL_L with PISOT_TEST_COORD_CAPS=0 and =1')
+
+
+def test_worker_refuses_outside_test_run():
+    try:
+        import sympy, mpmath  # noqa: F401  (worker.py needs them)
+    except ImportError as e:
+        print(f'[skip] worker guard: {e}')
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        for extra in ([], ['--test-run', 'guardtest', '--caps-mode', 'none']):
+            folder = os.path.join(tmp, 'guardtest')
+            os.makedirs(folder, exist_ok=True)
+            env = dict(os.environ, PISOT_TEST_COORD_CAPS='1')
+            r = subprocess.run([sys.executable, 'worker.py', *extra, '--t-max', '1',
+                                '--results-file', os.path.join(folder, 'r.jsonl'),
+                                '--ckpt-dir', os.path.join(folder, 'ck')],
+                               cwd=PIPE, env=env, capture_output=True, text=True, timeout=600)
+            out = r.stdout + r.stderr
+            assert r.returncode != 0 and 'PISOT_TEST_COORD_CAPS=1 needs --test-run' in out, \
+                (extra, r.returncode, out[-500:])
+    print('[ok] worker.py refuses PISOT_TEST_COORD_CAPS=1 without a test run and with caps mode none')
 
 
 if __name__ == '__main__':
