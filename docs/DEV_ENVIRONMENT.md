@@ -168,7 +168,7 @@ Seen 2026-12-27 starting `oci-e3-ad2`, `oci-e5-ad1` and `oci-s3-ad1` together: t
 - A test that needs all its nodes up together should say so in its proposal, because a late or missing node changes what the run shows.
 
 **Symptom:** starting a Spot node fails with `InsufficientInstanceCapacity` ("there is no available capacity").\
-**Cause:** AWS has no Spot capacity in that zone right now; it is not a fleet or config fault.\
+**Cause:** AWS has no Spot capacity in that zone now, not a fleet or config fault.\
 A manual start can fail like this even though AWS restarts interrupted nodes by itself (see "Node lifecycle traps" below).
 
 **Do this:**
@@ -177,7 +177,7 @@ A manual start can fail like this even though AWS restarts interrupted nodes by 
 - Let a shared job run on the nodes that did start.
 - Ask before you try to start that machine again.
 
-**Symptom:** `job.py status` shows a node as stopped or idle shortly after you started it, or shows old numbers for a node on a job.\
+**Symptom:** `job.py status` shows a just-started node as stopped or idle, or old numbers for a node on a job.\
 **Cause:** the status feed is a published copy that lags the live cloud, often by a minute or more.\
 `job.py status` accepts a copy up to `5 min` old.
 
