@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T02:11:43Z",
+ "generated_at": "2026-12-30T02:13:08Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T00:01:39Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52641934341,
-   "jobs": 20,
-   "longest_job": 94.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 788,
-   "slowest_checkout": 5.0,
-   "start_spread": 213.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     82.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     62.5,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     62.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 67.1,
-    "changes": 3.5,
-    "checks": 17.6,
-    "cluster": 37.7,
-    "enum": 1.4,
-    "fleet": 23.3,
-    "gap": 38.0,
-    "rust": 24.4,
-    "turnstile": 3.0,
-    "wait": 5.0
-   },
-   "wall": 222.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/replay-job-dashboard-feed",
    "conclusion": "success",
@@ -1353,6 +1308,54 @@
    },
    "wall": 207.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/astra-indep-certcheck",
+   "conclusion": "success",
+   "created": "2026-12-30T02:10:36Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52660594381,
+   "jobs": 18,
+   "longest_job": 98.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 710,
+   "slowest_checkout": 6.0,
+   "start_spread": 117.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     84.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     82.1,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     69.0,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     64.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 65.4,
+    "changes": 2.0,
+    "checks": 9.1,
+    "cluster": 19.9,
+    "fleet": 13.6,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 7.0
+   },
+   "wall": 129.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
