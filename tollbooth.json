@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T03:12:07Z",
+ "generated_at": "2026-12-30T03:21:58Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,41 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T00:26:09Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52645684453,
-   "jobs": 20,
-   "longest_job": 74.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 789,
-   "slowest_checkout": 6.0,
-   "start_spread": 170.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     64.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 67.9,
-    "changes": 4.0,
-    "checks": 10.0,
-    "cluster": 29.6,
-    "enum": 2.0,
-    "fleet": 16.8,
-    "gap": 13.0,
-    "rust": 26.6,
-    "turnstile": 2.0,
-    "wait": 8.0
-   },
-   "wall": 181.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "docs/fable-review-cube-pair-a",
    "conclusion": "failure",
@@ -1386,6 +1351,46 @@
    },
    "wall": 171.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-30T03:18:06Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52669796234,
+   "jobs": 20,
+   "longest_job": 134.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 805,
+   "slowest_checkout": 6.0,
+   "start_spread": 198.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     123.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     76.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 99.9,
+    "changes": 3.0,
+    "checks": 15.2,
+    "cluster": 28.1,
+    "enum": 1.5,
+    "fleet": 17.3,
+    "gap": 15.0,
+    "rust": 17.9,
+    "turnstile": 4.0,
+    "wait": 6.0
+   },
+   "wall": 209.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
