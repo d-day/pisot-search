@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T06:34:35Z",
+ "generated_at": "2026-12-30T07:08:04Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,46 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T03:18:06Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52669796234,
-   "jobs": 20,
-   "longest_job": 134.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 805,
-   "slowest_checkout": 6.0,
-   "start_spread": 198.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     123.2,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     76.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 99.9,
-    "changes": 3.0,
-    "checks": 15.2,
-    "cluster": 28.1,
-    "enum": 1.5,
-    "fleet": 17.3,
-    "gap": 15.0,
-    "rust": 17.9,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 209.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1551,6 +1511,63 @@
    },
    "wall": 298.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "fix/checker-input-hardening",
+   "conclusion": "success",
+   "created": "2026-12-30T07:05:05Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52699910034,
+   "jobs": 16,
+   "longest_job": 107.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 811,
+   "slowest_checkout": 5.0,
+   "start_spread": 151.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     97.9,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     91.8,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     91.8,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.3,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     83.3,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     63.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 82.0,
+    "changes": 7.5,
+    "checks": 10.5,
+    "gap": 14.0,
+    "rust": 37.0,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 160.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
