@@ -42,7 +42,7 @@
 //   what wider cube-pair tests would cut, counted only (see cpp_prepare).
 // With ENUM_Q_CUBE_PAIR_PROBE_A=1 (off by default; A1B0 and A0, trace -2, t = 13..17) also cpa_* counters:
 //   what a cube-pair cut in those trees would skip, counted only (see cpa_prepare).
-// With ENUM_Q_CUBE_PAIR_A=1 (default ON at ENUM_Q_VERSION = 6; A1B0 only, trace -2, see cpc_allow:
+// With ENUM_Q_CUBE_PAIR_A=1 (default ON at ENUM_Q_VERSION = 7; A1B0 only, trace -2, see cpc_allow:
 //   t=13 L=4..8, t=14 L=4..7, t=15 L=4..7, t=16 L=4..8) the probe's test is a real cut in the
 //   A1B0 tree, and stderr adds cpc_* counters. Explicit ENUM_Q_CUBE_PAIR_A=0 rolls back.
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
