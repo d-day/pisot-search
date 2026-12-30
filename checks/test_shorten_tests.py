@@ -188,11 +188,84 @@ class Budget(unittest.TestCase):
         self.assertEqual(led['halted'], '')
 
     def test_ledger_round_trip_one_entry_per_line(self):
-        led = {'approved_usd': 5.0, 'top_n': 12, 'pick_m': 3, 'min_saving': 0.3, 'min_saved_s': 8.0, 'halted': '', 'entries': {'b.py': {'usd': 1.0}, 'a.py': {'usd': 2.0}}}
+        led = S.load_ledger(os.path.join(tempfile.mkdtemp(), 'none.json'))
+        led.update(top_n=12, pick_m=3, min_saving=0.3, min_saved_s=8.0, tuned_at_files=1,
+                   entries={'b.py': {'usd': 1.0}, 'a.py': {'usd': 2.0}}, tunes=[{'usd': 0.5}, {'usd': 0.25}])
         p = os.path.join(tempfile.mkdtemp(), 'l.json')
         S.save_ledger(led, p)
         self.assertEqual(S.load_ledger(p), led)
         self.assertEqual(sum(1 for ln in open(p) if ln.startswith('"a.py"') or ln.startswith('"b.py"')), 2)
+
+
+class Tune(unittest.TestCase):
+    ENV = {'ANTHROPIC_ACCESS_TOKEN': 'tok-for-test'}
+
+    def _ledger(self, n_files, tuned_at=0, **kw):
+        led = S.load_ledger(os.path.join(tempfile.mkdtemp(), 'none.json'))
+        led['entries'] = {'f%d.py' % i: {'usd': 0.1, 'status': 'rejected'} for i in range(n_files)}
+        led['tuned_at_files'] = tuned_at
+        led.update(kw)
+        return led
+
+    def _post(self, text, calls, stop='end_turn'):
+        def post(url, headers, body):
+            calls.append(body)
+            return {'usage': {'input_tokens': 2000, 'output_tokens': 1000}, 'stop_reason': stop,
+                    'content': [{'type': 'thinking', 'thinking': ''}, {'type': 'text', 'text': text}]}
+        return post
+
+    def test_due_after_tune_every_files_new_files_and_only_when_on(self):
+        self.assertFalse(S.tune_due(self._ledger(5)))
+        self.assertTrue(S.tune_due(self._ledger(6)))
+        self.assertFalse(S.tune_due(self._ledger(8, tuned_at=6)))
+        self.assertFalse(S.tune_due(self._ledger(6, tune_enabled=False)))
+
+    def test_a_due_tune_replaces_the_batch(self):
+        sel = S.select(ledger=self._ledger(6), weights={'analysis/test_bench_history.py': 9})
+        self.assertTrue(sel['tune_due'])
+        self.assertEqual(sel['files'], [])
+
+    def test_validation_rejects_unknown_missing_out_of_range_and_m_over_n(self):
+        ok = {'top_n': 12, 'pick_m': 3, 'min_saving': 0.3, 'min_saved_s': 10}
+        self.assertEqual(S.validate_params(ok), ({'top_n': 12, 'pick_m': 3, 'min_saving': 0.3, 'min_saved_s': 10.0}, []))
+        for bad in (dict(ok, approved_usd=30), {'top_n': 12}, dict(ok, min_saving=0.01), dict(ok, top_n=2.5),
+                    dict(ok, pick_m=True), dict(ok, top_n=3, pick_m=4), dict(ok, pick_m=9)):
+            params, problems = S.validate_params(bad)
+            self.assertIsNone(params, bad)
+            self.assertTrue(problems, bad)
+
+    def test_a_valid_tune_changes_settings_and_its_cost_counts(self):
+        led, out, calls = self._ledger(6), tempfile.mkdtemp(), []
+        text = '<reasoning>sleep files saved most</reasoning><params>{"top_n": 15, "pick_m": 3, "min_saving": 0.3, "min_saved_s": 8}</params>'
+        self.assertEqual(S.tune(out, ledger=led, post=self._post(text, calls), env=self.ENV, say=lambda *_: None), 0)
+        res = json.load(open(os.path.join(out, 'tune.json')))
+        self.assertEqual(res['proposed']['top_n'], 15)
+        self.assertNotIn('tok-for-test', open(os.path.join(out, 'tune.json')).read())
+        before = S.total_spend(led)
+        S.apply_tune(res, led, today='2026-12-30')
+        self.assertEqual((led['top_n'], led['pick_m'], led['min_saving'], led['min_saved_s']), (15, 3, 0.3, 8.0))
+        self.assertAlmostEqual(S.total_spend(led) - before, 0.056)
+        self.assertEqual(led['tuned_at_files'], 6)
+        self.assertFalse(S.tune_due(led))
+        self.assertIn('`top_n`: `10` -> `15`', S.tune_report(res, before))
+
+    def test_an_invalid_tune_records_its_cost_and_changes_nothing(self):
+        led, out, calls = self._ledger(6), tempfile.mkdtemp(), []
+        text = '<params>{"top_n": 15, "pick_m": 3, "min_saving": 0.3, "min_saved_s": 8, "approved_usd": 30}</params>'
+        S.tune(out, ledger=led, post=self._post(text, calls), env=self.ENV, say=lambda *_: None)
+        res = json.load(open(os.path.join(out, 'tune.json')))
+        self.assertIsNone(res['proposed'])
+        S.apply_tune(res, led, today='2026-12-30')
+        self.assertEqual((led['top_n'], led['approved_usd']), (10, 5.0))
+        self.assertEqual(len(led['tunes']), 1)
+        self.assertIn('not tunable: approved_usd', S.tune_report(res, 0.6))
+
+    def test_tune_obeys_the_approval_line(self):
+        calls = []
+        led = self._ledger(6)
+        led['entries']['f0.py']['usd'] = 5.0
+        rc = S.tune(tempfile.mkdtemp(), ledger=led, post=self._post('', calls), env=self.ENV, say=lambda *_: None)
+        self.assertEqual((rc, calls), (3, []))
 
 
 class Gate(unittest.TestCase):

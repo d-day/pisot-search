@@ -7,6 +7,7 @@ name: shorten-tests
 # Trust boundaries, one job each:
 #   select   reads the repo and the open pull requests                  no model, no token
 #   propose  gets an Anthropic token by OIDC and calls Fable              never runs model output
+#   tune     every few batches instead of a batch: Fable proposes settings  never runs model output
 #   gate     runs the model's file and mutants of the guarded code         no token, no secrets, read only
 #   open-prs copies files, writes the ledger, opens pull requests          never runs model output
 #
@@ -39,6 +40,7 @@ jobs:
       pull-requests: read     # to see whether an earlier shortening pull request is still open
     outputs:
       files: ${{ steps.pick.outputs.files }}
+      tune_due: ${{ steps.pick.outputs.tune_due }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,6 +62,7 @@ jobs:
           mkdir -p out
           python3 checks/shorten_tests.py select --out out/selection.json | tee out/selection.txt
           echo "files=$(jq -c '[.files[].path]' out/selection.json)" >> "$GITHUB_OUTPUT"
+          echo "tune_due=$(jq -r .tune_due out/selection.json)" >> "$GITHUB_OUTPUT"
           reason=$(jq -r .stop_reason out/selection.json)
           [ -z "$reason" ] || echo "::notice::not running: $reason"
       - uses: actions/upload-artifact@v4
@@ -81,36 +84,13 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
-      - name: Refuse unless the repository owner is the expected numeric owner ID
-        env:
-          OWNER_ID: ${{ github.repository_owner_id }}
-          EXPECTED: ${{ vars.REPO_OWNER_ID }}
-        run: |
-          [ -n "$EXPECTED" ] || { echo "::error::repository variable REPO_OWNER_ID is not set"; exit 1; }
-          [ "$OWNER_ID" = "$EXPECTED" ] || { echo "::error::owner ID does not match REPO_OWNER_ID"; exit 1; }
-      - name: Exchange the GitHub OIDC token for an Anthropic access token
-        env:
-          FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
-        run: |
-          set -euo pipefail
-          for v in FEDERATION_RULE_ID ORGANIZATION_ID SERVICE_ACCOUNT_ID WORKSPACE_ID; do
-            [ -n "${!v}" ] || { echo "::error::repository variable ANTHROPIC_${v} is not set"; exit 1; }
-          done
-          jwt=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" | jq -er .value)
-          echo "::add-mask::$jwt"
-          access=$(jq -n --arg a "$jwt" --arg f "$FEDERATION_RULE_ID" --arg o "$ORGANIZATION_ID" \
-                         --arg s "$SERVICE_ACCOUNT_ID" --arg w "$WORKSPACE_ID" \
-                   '{grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: $a,
-                     federation_rule_id: $f, organization_id: $o, service_account_id: $s, workspace_id: $w}' \
-                 | curl -sS https://api.anthropic.com/v1/oauth/token -H "content-type: application/json" --data @- \
-                 | jq -r '.access_token // empty')
-          [ -n "$access" ] || { echo "::error::token exchange refused"; exit 1; }
-          echo "::add-mask::$access"
-          echo "ANTHROPIC_ACCESS_TOKEN=$access" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/anthropic-token
+        with:
+          expected-owner-id: ${{ vars.REPO_OWNER_ID }}
+          federation-rule-id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          service-account-id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          workspace-id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
       - name: Ask Fable (stops at the approval line in checks/shorten_ledger.json; hard cap 30 USD)
         env:
           FILES: ${{ needs.select.outputs.files }}
@@ -124,6 +104,39 @@ jobs:
         with:
           name: proposals
           path: proposals/
+          if-no-files-found: ignore
+
+  tune:
+    # Every `tune_every_files` new ledger files, this run tunes the loop instead of shortening (checks/shorten_tests.py tune).
+    # Fable proposes new top_n, pick_m, min_saving, min_saved_s; open-prs turns that into a pull request for Drew.
+    needs: select
+    if: needs.select.outputs.tune_due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/anthropic-token
+        with:
+          expected-owner-id: ${{ vars.REPO_OWNER_ID }}
+          federation-rule-id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          service-account-id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          workspace-id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+      - name: Ask Fable for new loop settings (same budget gate and hard cap as propose)
+        env:
+          FABLE_USD_PER_MTOK_IN: ${{ vars.FABLE_USD_PER_MTOK_IN }}
+          FABLE_USD_PER_MTOK_OUT: ${{ vars.FABLE_USD_PER_MTOK_OUT }}
+        run: python3 checks/shorten_tests.py tune --out tune
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tune
+          path: tune/
           if-no-files-found: ignore
 
   gate:
@@ -166,8 +179,10 @@ jobs:
           if-no-files-found: ignore
 
   open-prs:
-    needs: [select, propose, gate]
-    if: always() && needs.propose.result != 'skipped' && needs.select.result == 'success'
+    needs: [select, propose, gate, tune]
+    if: >-
+      always() && needs.select.result == 'success' &&
+      (needs.propose.result != 'skipped' || needs.tune.result != 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -180,7 +195,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: art
-      - name: One pull request per accepted file; one ledger pull request for the rest
+      - name: One pull request per accepted file, one ledger pull request for the rest, one for a tune
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash checks/shorten_open_prs.sh art

@@ -52,6 +52,10 @@ PICK_M = 2                     # m: how many of those to send to Fable per batch
 MIN_SAVING = 0.25              # accept bar: a shortening must save at least this share of its runtime (ledger `min_saving`)
 MIN_SAVED_S = 5.0              # ... and at least this many measured seconds (ledger `min_saved_s`)
 HALT_SAVING = 0.10             # stop rule: a batch where no file saves this much halts the loop
+TUNE_ENABLED = True            # self-tuning: Fable proposes new loop settings as a pull request (ledger `tune_enabled`)
+TUNE_EVERY_FILES = 6           # ... once this many more files are in the ledger since the last tune (ledger `tune_every_files`)
+# What a tune may change, and within what range.  Budget, hard cap and the gate checks are never tunable.
+TUNABLE = {'top_n': (2, 50, int), 'pick_m': (1, 5, int), 'min_saving': (0.10, 0.90, float), 'min_saved_s': (1.0, 120.0, float)}
 MUTANTS_WANTED = 3
 MUTANT_ATTEMPTS = 12
 
@@ -64,7 +68,8 @@ def load_ledger(path=None):
     path = path or LEDGER
     if not os.path.exists(path):
         return {'approved_usd': DEFAULT_APPROVED_USD, 'top_n': TOP_N, 'pick_m': PICK_M, 'min_saving': MIN_SAVING,
-                'min_saved_s': MIN_SAVED_S, 'halted': '', 'entries': {}}
+                'min_saved_s': MIN_SAVED_S, 'tune_enabled': TUNE_ENABLED, 'tune_every_files': TUNE_EVERY_FILES,
+                'tuned_at_files': 0, 'halted': '', 'entries': {}, 'tunes': []}
     with open(path, encoding='utf-8') as f:
         d = json.load(f)
     d.setdefault('approved_usd', DEFAULT_APPROVED_USD)
@@ -72,8 +77,12 @@ def load_ledger(path=None):
     d.setdefault('pick_m', PICK_M)
     d.setdefault('min_saving', MIN_SAVING)
     d.setdefault('min_saved_s', MIN_SAVED_S)
+    d.setdefault('tune_enabled', TUNE_ENABLED)
+    d.setdefault('tune_every_files', TUNE_EVERY_FILES)
+    d.setdefault('tuned_at_files', 0)
     d.setdefault('halted', '')
     d.setdefault('entries', {})
+    d.setdefault('tunes', [])
     return d
 
 
@@ -83,18 +92,33 @@ def save_ledger(d, path=None):
              '"top_n": %s,' % json.dumps(d.get('top_n', TOP_N)), '"pick_m": %s,' % json.dumps(d.get('pick_m', PICK_M)),
              '"min_saving": %s,' % json.dumps(d.get('min_saving', MIN_SAVING)),
              '"min_saved_s": %s,' % json.dumps(d.get('min_saved_s', MIN_SAVED_S)),
+             '"tune_enabled": %s,' % json.dumps(d.get('tune_enabled', TUNE_ENABLED)),
+             '"tune_every_files": %s,' % json.dumps(d.get('tune_every_files', TUNE_EVERY_FILES)),
+             '"tuned_at_files": %s,' % json.dumps(d.get('tuned_at_files', 0)),
              '"halted": %s,' % json.dumps(d['halted']),
              '"entries": {']
     items = sorted(d['entries'].items())
     for i, (k, v) in enumerate(items):
         lines.append('%s: %s%s' % (json.dumps(k), json.dumps(v, sort_keys=True), ',' if i < len(items) - 1 else ''))
-    lines += ['}', '}']
+    lines += ['},', '"tunes": [']
+    tunes = d.get('tunes', [])
+    for i, t in enumerate(tunes):
+        lines.append('%s%s' % (json.dumps(t, sort_keys=True), ',' if i < len(tunes) - 1 else ''))
+    lines += [']', '}']
     with open(path or LEDGER, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')
 
 
 def total_spend(ledger):
-    return round(sum(e.get('usd', 0.0) for e in ledger['entries'].values()), 6)
+    """Every dollar the loop has spent: shortening calls and tuning calls."""
+    return round(sum(e.get('usd', 0.0) for e in ledger['entries'].values())
+                 + sum(t.get('usd', 0.0) for t in ledger.get('tunes', [])), 6)
+
+
+def tune_due(ledger):
+    """True when enough new files are in the ledger since the last tune, and tuning is on."""
+    return bool(ledger.get('tune_enabled', TUNE_ENABLED)) and \
+        len(ledger['entries']) - int(ledger.get('tuned_at_files', 0)) >= int(ledger.get('tune_every_files', TUNE_EVERY_FILES))
 
 
 # ----------------------------------------------------------------------------- selection
@@ -218,13 +242,18 @@ def select(repo=REPO, ledger=None, weights=None, top_n=None, pick_m=None):
         with open(os.path.join(repo, 'checks', 'shard_weights.json'), encoding='utf-8') as f:
             weights = json.load(f)
     out = {'files': [], 'considered': [], 'skipped': {}, 'stop_reason': '', 'spent_usd': total_spend(ledger),
-           'top_n': top_n, 'pick_m': pick_m}
+           'top_n': top_n, 'pick_m': pick_m, 'tune_due': False}
     if ledger['halted']:
         out['stop_reason'] = 'halted: ' + ledger['halted']
         return out
     if out['spent_usd'] >= ledger['approved_usd']:
         out['stop_reason'] = 'spend %.2f USD reached the approved line %.2f USD; Drew raises approved_usd in checks/shorten_ledger.json' % (
             out['spent_usd'], ledger['approved_usd'])
+        return out
+    if tune_due(ledger):
+        # This run tunes instead of shortening: one budget check, and the tune pull request holds back the
+        # next batch (select waits while a shorten/* pull request is open), so new settings apply to it.
+        out['tune_due'] = True
         return out
     excl = excluded_files(repo)
     ranked = sorted(seconds_by_file(weights).items(), key=lambda kv: -kv[1])
@@ -546,10 +575,8 @@ def http_post(url, headers, body, timeout=1800):
         raise RuntimeError('API answered HTTP %d: %s' % (e.code, msg[:200]))
 
 
-def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, say=print):
-    """One Fable call per file.  Returns the exit code: 0 done, 3 awaiting approval, 4 hard cap, 5 setup missing."""
-    env = os.environ if env is None else env
-    ledger = ledger if ledger is not None else load_ledger()
+def _prices_and_token(env, say):
+    """(price in, price out, token) or None after saying what is missing."""
     token = env.get('ANTHROPIC_ACCESS_TOKEN', '')
     try:
         p_in = float(env.get('FABLE_USD_PER_MTOK_IN') or PRICE_IN)
@@ -557,9 +584,43 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
     except ValueError:
         say('setup wrong: FABLE_USD_PER_MTOK_IN and FABLE_USD_PER_MTOK_OUT must be numbers when set; '
             'without a price the dollar budget cannot be enforced')
-        return 5
+        return None
     if not token:
         say('setup missing: no Anthropic access token (the OIDC exchange step did not run)')
+        return None
+    return p_in, p_out, token
+
+
+def fable_call(prompt, spent, ledger, setup, post, say, what):
+    """One budget-checked Fable call.  Returns (exit code, response, tokens in, tokens out, dollars);
+    a non-zero code (3 awaiting approval, 4 hard cap) means no call was made."""
+    p_in, p_out, token = setup
+    if spent >= ledger['approved_usd']:
+        say('STOP: spent %.2f USD >= approved %.2f USD.  Drew approves more by raising approved_usd.' % (spent, ledger['approved_usd']))
+        return 3, None, 0, 0, 0.0
+    worst = cost(len(prompt) / CHARS_PER_TOKEN, MAX_OUT_TOKENS, p_in, p_out)
+    if spent + worst > HARD_CAP_USD:
+        say('STOP: %.2f USD spent plus %.2f USD worst case for %s passes the %.0f USD hard cap' % (spent, worst, what, HARD_CAP_USD))
+        return 4, None, 0, 0, 0.0
+    body = {'model': MODEL, 'max_tokens': MAX_OUT_TOKENS, 'output_config': {'effort': EFFORT},
+            'messages': [{'role': 'user', 'content': prompt}]}
+    headers = {'authorization': 'Bearer ' + token, 'anthropic-version': API_VERSION, 'content-type': 'application/json'}
+    resp = post(API_URL, headers, body)
+    u = resp.get('usage', {})
+    t_in, t_out = int(u.get('input_tokens', 0)), int(u.get('output_tokens', 0))
+    return 0, resp, t_in, t_out, round(cost(t_in, t_out, p_in, p_out), 6)
+
+
+def response_text(resp):
+    return ''.join(b.get('text', '') for b in resp.get('content', []) if b.get('type') == 'text')
+
+
+def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, say=print):
+    """One Fable call per file.  Returns the exit code: 0 done, 3 awaiting approval, 4 hard cap, 5 setup missing."""
+    env = os.environ if env is None else env
+    ledger = ledger if ledger is not None else load_ledger()
+    setup = _prices_and_token(env, say)
+    if setup is None:
         return 5
     with open(os.path.join(repo, 'checks', 'shard_weights.json'), encoding='utf-8') as f:
         secs = seconds_by_file(json.load(f))
@@ -577,19 +638,11 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
             with open(os.path.join(repo, m), encoding='utf-8') as f:
                 mods.append((m, f.read()))
         prompt = build_prompt(path, src, secs.get(path, 0.0), mods)
-        worst = cost(len(prompt) / CHARS_PER_TOKEN, MAX_OUT_TOKENS, p_in, p_out)
-        if spent + worst > HARD_CAP_USD:
-            say('STOP: %.2f USD spent plus %.2f USD worst case for %s passes the %.0f USD hard cap' % (spent, worst, path, HARD_CAP_USD))
-            return 4
-        body = {'model': MODEL, 'max_tokens': MAX_OUT_TOKENS, 'output_config': {'effort': EFFORT},
-                'messages': [{'role': 'user', 'content': prompt}]}
-        headers = {'authorization': 'Bearer ' + token, 'anthropic-version': API_VERSION, 'content-type': 'application/json'}
-        resp = post(API_URL, headers, body)
-        u = resp.get('usage', {})
-        t_in, t_out = int(u.get('input_tokens', 0)), int(u.get('output_tokens', 0))
-        usd = round(cost(t_in, t_out, p_in, p_out), 6)
+        rc, resp, t_in, t_out, usd = fable_call(prompt, spent, ledger, setup, post, say, path)
+        if rc:
+            return rc
         spent += usd
-        text = ''.join(b.get('text', '') for b in resp.get('content', []) if b.get('type') == 'text')
+        text = response_text(resp)
         new_src, just = parse_answer(text) if resp.get('stop_reason') == 'end_turn' else (None, '')
         slug = path.replace('/', '__')
         meta = {'file': path, 'tokens_in': t_in, 'tokens_out': t_out, 'usd': usd, 'model': MODEL,
@@ -601,6 +654,136 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
                 f.write(new_src)
         say('%s: %d tokens in, %d out, %.4f USD; cumulative %.4f USD' % (path, t_in, t_out, usd, spent))
     return code
+
+
+# ----------------------------------------------------------------------------- self-tuning
+
+TUNE_INSTRUCTION = """You tune the settings of a loop that shortens slow test files without weakening them.
+
+The loop: after each CI run on main it looks at the `top_n` slowest test files not yet tried, picks the `pick_m`
+easiest to shorten, asks a model for a faster version of each, and accepts one only if it keeps every assertion,
+still fails when the guarded code is broken, and saves at least `min_saving` of its runtime and at least
+`min_saved_s` measured seconds.  Each accepted file becomes a pull request a person reviews.  Every model call
+costs money against a fixed budget.
+
+Goal: the most CI seconds saved per dollar, without filling the review queue with pull requests not worth reading.
+
+You may change only these settings, within these ranges (pick_m must not exceed top_n):
+{bounds}
+
+Current settings:
+{current}
+
+Ledger of every file tried so far (status, seconds before and after, tokens, dollars, why it was rejected):
+{entries}
+
+Earlier tunes:
+{tunes}
+
+Say what the ledger shows, then propose settings.  Keep a setting unchanged when the evidence does not support a change.
+Answer in exactly this form:
+<reasoning>
+what the ledger shows and why each change follows from it
+</reasoning>
+<params>
+{{"top_n": ..., "pick_m": ..., "min_saving": ..., "min_saved_s": ...}}
+</params>
+"""
+
+
+def tune_prompt(ledger):
+    bounds = '\n'.join('- `%s`: %s to %s' % (k, lo, hi) for k, (lo, hi, _) in TUNABLE.items())
+    current = json.dumps({k: ledger[k] for k in TUNABLE}, sort_keys=True)
+    entries = '\n'.join('%s: %s' % (k, json.dumps(v, sort_keys=True)) for k, v in sorted(ledger['entries'].items())) or '(none)'
+    tunes = '\n'.join(json.dumps(t, sort_keys=True) for t in ledger.get('tunes', [])) or '(none)'
+    return TUNE_INSTRUCTION.format(bounds=bounds, current=current, entries=entries, tunes=tunes)
+
+
+def validate_params(raw):
+    """(params, problems).  Any problem rejects the whole proposal: unknown key, missing key, wrong type, out of range."""
+    problems = []
+    if not isinstance(raw, dict):
+        return None, ['params is not a JSON object']
+    for k in sorted(set(raw) - set(TUNABLE)):
+        problems.append('not tunable: %s' % k)
+    out = {}
+    for k, (lo, hi, typ) in TUNABLE.items():
+        if k not in raw:
+            problems.append('missing: %s' % k)
+            continue
+        v = raw[k]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or (typ is int and int(v) != v):
+            problems.append('%s is not a %s: %r' % (k, typ.__name__, v))
+            continue
+        v = typ(v)
+        if not lo <= v <= hi:
+            problems.append('%s=%s outside %s..%s' % (k, v, lo, hi))
+        out[k] = v
+    if not problems and out['pick_m'] > out['top_n']:
+        problems.append('pick_m %d exceeds top_n %d' % (out['pick_m'], out['top_n']))
+    return (None, problems) if problems else (out, [])
+
+
+def tune(out_dir, ledger=None, post=http_post, env=None, say=print):
+    """One Fable call that proposes new loop settings.  Writes out_dir/tune.json.  Exit codes as propose."""
+    env = os.environ if env is None else env
+    ledger = ledger if ledger is not None else load_ledger()
+    setup = _prices_and_token(env, say)
+    if setup is None:
+        return 5
+    rc, resp, t_in, t_out, usd = fable_call(tune_prompt(ledger), total_spend(ledger), ledger, setup, post, say, 'the tune')
+    if rc:
+        return rc
+    text = response_text(resp) if resp.get('stop_reason') == 'end_turn' else ''
+    m = re.search(r'<params>\s*(.*?)\s*</params>', text, re.S)
+    r = re.search(r'<reasoning>\s*(.*?)\s*</reasoning>', text, re.S)
+    params, problems = None, []
+    if not m:
+        problems = ['no <params> in the answer (stop reason %s)' % resp.get('stop_reason')]
+    else:
+        try:
+            params, problems = validate_params(json.loads(m.group(1)))
+        except ValueError as e:
+            problems = ['params is not valid JSON: %s' % e]
+    res = {'tokens_in': t_in, 'tokens_out': t_out, 'usd': usd, 'model': MODEL, 'stop_reason': resp.get('stop_reason'),
+           'current': {k: ledger[k] for k in TUNABLE}, 'proposed': params, 'problems': problems,
+           'reasoning': r.group(1) if r else ''}
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, 'tune.json'), 'w', encoding='utf-8') as f:
+        json.dump(res, f, indent=1)
+    say('tune: %d tokens in, %d out, %.4f USD; proposed=%s problems=%s' % (t_in, t_out, usd, params, problems))
+    return 0
+
+
+def apply_tune(res, ledger, today=None):
+    """Put a tune result into the ledger: its cost always, its settings only if they passed validation."""
+    today = today or dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d')
+    if res.get('proposed'):
+        for k, v in res['proposed'].items():
+            ledger[k] = v
+    ledger.setdefault('tunes', []).append({'date': today, 'tokens_in': res['tokens_in'], 'tokens_out': res['tokens_out'],
+                                           'usd': res['usd'], 'from': res['current'], 'to': res.get('proposed'),
+                                           'problems': res.get('problems', [])})
+    ledger['tuned_at_files'] = len(ledger['entries'])
+    return ledger
+
+
+def tune_report(res, spent_before):
+    lines = ['Fable proposes new settings for the test-shortening loop.',
+             'Nothing changes until this pull request is merged; the next shortening batch waits for it.', '',
+             '## Settings', '']
+    if res.get('proposed'):
+        for k in TUNABLE:
+            a, b = res['current'][k], res['proposed'][k]
+            lines.append('- `%s`: `%s` -> `%s`%s' % (k, a, b, '' if a != b else ' (unchanged)'))
+    else:
+        lines.append('No settings change: the proposal failed validation, so only its cost is recorded.')
+        lines += ['- ' + p for p in res.get('problems', [])]
+    lines += ['', '## Fable spend', '',
+              '- this tune: `%d` tokens in, `%d` out, `%.4f USD`' % (res['tokens_in'], res['tokens_out'], res['usd']),
+              '- cumulative in the ledger before this PR: `%.4f USD` of `%.0f USD` hard cap' % (spent_before, HARD_CAP_USD),
+              '', '## Fable\'s reasoning', '', res.get('reasoning') or '(none given)', '']
+    return '\n'.join(lines)
 
 
 # ----------------------------------------------------------------------------- record and report
@@ -669,18 +852,30 @@ def main(argv=None):
     r.add_argument('--batch-max-saving', type=float, help='best saving of the whole batch, when recording part of it')
     b = sub.add_parser('report'); b.add_argument('--file', required=True); b.add_argument('--results', required=True)
     b.add_argument('--proposals', required=True); b.add_argument('--selection', required=True)
+    t = sub.add_parser('tune'); t.add_argument('--out', required=True)
+    at = sub.add_parser('apply-tune'); at.add_argument('--tune', required=True); at.add_argument('--body', required=True)
     a = ap.parse_args(argv)
     slug = lambda x: x.replace('/', '__')
     if a.cmd == 'select':
         sel = select(top_n=a.top_n, pick_m=a.pick_m)
         with open(a.out, 'w', encoding='utf-8') as f:
             json.dump(sel, f, indent=1)
-        print(json.dumps({k: sel[k] for k in ('stop_reason', 'spent_usd')}))
+        print(json.dumps({k: sel[k] for k in ('stop_reason', 'spent_usd', 'tune_due')}))
         for r_ in sel['files']:
             print('PICK %s (%.1f s): %s' % (r_['path'], r_['seconds'], r_['why']))
         return 0
     if a.cmd == 'propose':
         return propose(a.files, a.out)
+    if a.cmd == 'tune':
+        return tune(a.out)
+    if a.cmd == 'apply-tune':
+        with open(a.tune, encoding='utf-8') as f:
+            res = json.load(f)
+        led = load_ledger()
+        with open(a.body, 'w', encoding='utf-8') as f:
+            f.write(tune_report(res, total_spend(led)))
+        save_ledger(apply_tune(res, led))
+        return 0
     if a.cmd == 'gate':
         led = load_ledger()
         res = gate(a.file, a.new, min_saving=float(led['min_saving']), min_saved_s=float(led['min_saved_s']))
