@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T06:14:30Z",
+ "generated_at": "2026-12-30T06:14:53Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,54 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/astra-indep-certcheck",
-   "conclusion": "success",
-   "created": "2026-12-30T02:10:36Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52660594381,
-   "jobs": 18,
-   "longest_job": 98.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 710,
-   "slowest_checkout": 6.0,
-   "start_spread": 117.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     84.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     82.1,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     69.0,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     64.1,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 65.4,
-    "changes": 2.0,
-    "checks": 9.1,
-    "cluster": 19.9,
-    "fleet": 13.6,
-    "gap": 7.0,
-    "turnstile": 4.0,
-    "wait": 7.0
-   },
-   "wall": 129.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "chore/remove-fable-observatory",
    "conclusion": "failure",
@@ -1551,6 +1503,30 @@
     "wait": 7.0
    },
    "wall": 197.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/tighten-priority-group-3-docs-pr-3",
+   "conclusion": "success",
+   "created": "2026-12-30T06:13:58Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52692930288,
+   "jobs": 9,
+   "longest_job": 11.0,
+   "longest_job_name": "checks",
+   "pr": 812,
+   "slowest_checkout": 6.0,
+   "start_spread": 18.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.5,
+    "checks": 7.5,
+    "gap": 7.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 28.0,
    "warn_sec": 150.0
   }
  ],
