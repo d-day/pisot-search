@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Open the pull requests of one test-shortening batch (.github/workflows/shorten-tests.yml, job open-prs).
+#   one pull request per accepted file: the shortened file plus its ledger line
+#   one ledger pull request for every other file of the batch: why it failed and what it cost
+# Never runs model output: it copies files and runs checks/shorten_tests.py from main.
+# Usage: bash checks/shorten_open_prs.sh ARTIFACT_DIR   (selection/, proposals/, result-*/ inside)
+set -euo pipefail
+A=$1
+SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+[ -d "$A/proposals" ] || { echo "no proposals in this batch (budget gate or setup stop): nothing to open" | tee -a "$SUMMARY"; exit 0; }
+mkdir -p "$A/results"
+for d in "$A"/result-*/; do [ -d "$d" ] && cp "$d"*.json "$A/results/" 2>/dev/null || true; done
+git config user.name "github-actions[bot]"
+git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+base=$(git rev-parse HEAD)
+
+accepted=(); rest=()
+for meta in "$A"/proposals/*.json; do
+  file=$(jq -r .file "$meta"); slug=${file//\//__}
+  if [ -f "$A/results/$slug.json" ] && [ "$(jq -r .ok "$A/results/$slug.json")" = true ]; then
+    accepted+=("$file")
+  else
+    rest+=("$file")
+  fi
+done
+
+subset() {  # subset DIR FILE...: results and proposals of just these files, for record/report
+  local out=$1; shift; mkdir -p "$out/r" "$out/p"
+  for f in "$@"; do
+    local s=${f//\//__}
+    cp "$A/proposals/$s.json" "$out/p/"
+    [ -f "$A/results/$s.json" ] && cp "$A/results/$s.json" "$out/r/" || true
+  done
+}
+
+{
+  echo "## Test-shortening batch"
+  echo
+  echo '### Selection'
+  echo
+  grep '^PICK' "$A/selection/selection.txt" | sed 's/^PICK /- /' || true
+  echo
+  echo '### Files'
+  echo
+} >> "$SUMMARY"
+saved=0
+for file in "${accepted[@]}"; do
+  slug=${file//\//__}; br="shorten/${slug%.py}"; tmp=$(mktemp -d)
+  subset "$tmp" "$file"
+  git checkout -q -B "$br" "$base"
+  cp "$A/proposals/$slug.py" "$file"
+  python3 checks/shorten_tests.py report --file "$file" --results "$tmp/r" --proposals "$tmp/p" \
+    --selection "$A/selection/selection.json" > "$tmp/body.md"
+  printf '\nOpened by `.github/workflows/shorten-tests.yml`. Merge only after the `tests` checks pass.\n' >> "$tmp/body.md"
+  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p"
+  b=$(jq -r .before_s "$tmp/r/$slug.json"); a=$(jq -r .after_s "$tmp/r/$slug.json")
+  git add "$file" checks/shorten_ledger.json
+  git commit -q -m "tests: shorten $file (${b} s -> ${a} s)"
+  git push -q -u origin "$br"
+  gh pr create --base main --head "$br" --title "tests: shorten $file (${b} s -> ${a} s)" --body-file "$tmp/body.md"
+  saved=$(python3 -c "print(round($saved + $b - $a, 2))")
+  echo "- \`$file\`: accepted, \`$b s\` -> \`$a s\`" >> "$SUMMARY"
+  git checkout -q "$base"
+done
+
+if [ ${#rest[@]} -gt 0 ]; then
+  run=${GITHUB_RUN_ID:-local}; br="shorten/ledger-$run"; tmp=$(mktemp -d)
+  subset "$tmp" "${rest[@]}"
+  git checkout -q -B "$br" "$base"
+  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p"
+  {
+    echo "Test-shortening batch: files that did not pass the gate. Ledger only; no test changes."
+    echo
+    for f in "${rest[@]}"; do
+      echo "- \`$f\`: $(jq -r --arg f "$f" '.entries[$f] | "\(.status), \(.tokens_in) tokens in, \(.tokens_out) out, \(.usd) USD: \(.reason)"' checks/shorten_ledger.json)"
+    done
+    echo
+    echo "Halted: $(jq -r '.halted // ""' checks/shorten_ledger.json)"
+    echo
+    echo 'Opened by `.github/workflows/shorten-tests.yml`.'
+  } > "$tmp/body.md"
+  cat "$tmp/body.md" | sed -n '3,$p' | grep '^- ' >> "$SUMMARY" || true
+  git add checks/shorten_ledger.json
+  git commit -q -m "tests: record ${#rest[@]} rejected shortening attempt(s)"
+  git push -q -u origin "$br"
+  gh pr create --base main --head "$br" --title "tests: shortening ledger (${#rest[@]} rejected)" --body-file "$tmp/body.md"
+  git checkout -q "$base"
+fi
+
+spent=$(jq -r '[.entries[].usd] | add // 0' checks/shorten_ledger.json)
+batch=$(jq -s 'map(.usd) | add // 0' "$A"/proposals/*.json)
+fails=$(jq -s '[.[] | select(.ok != true)] | length' "$A"/results/*.json 2>/dev/null || echo 0)
+{
+  echo
+  echo '### Totals'
+  echo
+  echo "- seconds saved per run (measured, accepted files): \`$saved s\`"
+  echo "- spent this batch: \`$batch USD\`"
+  echo "- spent before this batch (main's ledger): \`$spent USD\` of \`30 USD\`"
+  echo "- gate failures: \`$fails\`"
+} >> "$SUMMARY"

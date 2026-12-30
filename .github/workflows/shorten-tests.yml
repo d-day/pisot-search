@@ -1,0 +1,186 @@
+name: shorten-tests
+
+# Test-shortening loop (checks/shorten_tests.py, docs/TEST_SHORTENING.md).
+# After a successful `tests` run for a push to main: pick 2 slow test files, ask Fable to shorten
+# them, gate each answer mechanically, and open one pull request per accepted file.
+#
+# Trust boundaries, one job each:
+#   select   reads the repo and the open pull requests                  no model, no token
+#   propose  gets an Anthropic token by OIDC and calls Fable              never runs model output
+#   gate     runs the model's file and mutants of the guarded code         no token, no secrets, read only
+#   open-prs copies files, writes the ledger, opens pull requests          never runs model output
+#
+# Never runs for a fork or a pull request: `workflow_run` always runs the default branch's copy of this
+# file, and the job conditions below also require a push to main from this repository.
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shorten-tests
+  cancel-in-progress: false
+
+jobs:
+  select:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read     # to see whether an earlier shortening pull request is still open
+    outputs:
+      files: ${{ steps.pick.outputs.files }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Wait while an earlier shortening pull request is open (its spend is not in main's ledger yet)
+        id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          n=$(gh pr list --repo "$REPO" --state open --search "head:shorten/" --json number --jq length)
+          echo "open=$n" >> "$GITHUB_OUTPUT"
+          [ "$n" = 0 ] || echo "::notice::$n shortening pull request(s) still open; nothing this run"
+      - name: Rank and pick
+        id: pick
+        if: steps.open.outputs.open == '0'
+        run: |
+          mkdir -p out
+          python3 checks/shorten_tests.py select --out out/selection.json | tee out/selection.txt
+          echo "files=$(jq -c '[.files[].path]' out/selection.json)" >> "$GITHUB_OUTPUT"
+          reason=$(jq -r .stop_reason out/selection.json)
+          [ -z "$reason" ] || echo "::notice::not running: $reason"
+      - uses: actions/upload-artifact@v4
+        if: steps.open.outputs.open == '0'
+        with:
+          name: selection
+          path: out/
+
+  propose:
+    needs: select
+    if: needs.select.outputs.files != '' && needs.select.outputs.files != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write         # the only job that can mint an OIDC token
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Refuse unless the repository owner is the expected numeric owner ID
+        env:
+          OWNER_ID: ${{ github.repository_owner_id }}
+          EXPECTED: ${{ vars.REPO_OWNER_ID }}
+        run: |
+          [ -n "$EXPECTED" ] || { echo "::error::repository variable REPO_OWNER_ID is not set"; exit 1; }
+          [ "$OWNER_ID" = "$EXPECTED" ] || { echo "::error::owner ID does not match REPO_OWNER_ID"; exit 1; }
+      - name: Exchange the GitHub OIDC token for an Anthropic access token
+        env:
+          FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        run: |
+          set -euo pipefail
+          for v in FEDERATION_RULE_ID ORGANIZATION_ID SERVICE_ACCOUNT_ID WORKSPACE_ID; do
+            [ -n "${!v}" ] || { echo "::error::repository variable ANTHROPIC_${v} is not set"; exit 1; }
+          done
+          jwt=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" | jq -er .value)
+          echo "::add-mask::$jwt"
+          access=$(jq -n --arg a "$jwt" --arg f "$FEDERATION_RULE_ID" --arg o "$ORGANIZATION_ID" \
+                         --arg s "$SERVICE_ACCOUNT_ID" --arg w "$WORKSPACE_ID" \
+                   '{grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: $a,
+                     federation_rule_id: $f, organization_id: $o, service_account_id: $s, workspace_id: $w}' \
+                 | curl -sS https://api.anthropic.com/v1/oauth/token -H "content-type: application/json" --data @- \
+                 | jq -r '.access_token // empty')
+          [ -n "$access" ] || { echo "::error::token exchange refused"; exit 1; }
+          echo "::add-mask::$access"
+          echo "ANTHROPIC_ACCESS_TOKEN=$access" >> "$GITHUB_ENV"
+      - name: Ask Fable (stops at the approval line in checks/shorten_ledger.json; hard cap 30 USD)
+        env:
+          FILES: ${{ needs.select.outputs.files }}
+          FABLE_USD_PER_MTOK_IN: ${{ vars.FABLE_USD_PER_MTOK_IN }}
+          FABLE_USD_PER_MTOK_OUT: ${{ vars.FABLE_USD_PER_MTOK_OUT }}
+        run: |
+          mapfile -t files < <(jq -r '.[]' <<<"$FILES")
+          python3 checks/shorten_tests.py propose --files "${files[@]}" --out proposals
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proposals
+          path: proposals/
+          if-no-files-found: ignore
+
+  gate:
+    needs: [select, propose]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120      # best of 2 before and after, plus up to 12 mutant runs of a slow file
+    permissions:
+      contents: read          # runs model-written code: no token, no secrets, no write
+    strategy:
+      fail-fast: false
+      matrix:
+        file: ${{ fromJSON(needs.select.outputs.files) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+      - name: Build enum_q, as the enum job does
+        run: gcc -O2 -o muse-resume/pipeline/enum_q muse-resume/pipeline/enum_q.c -lm
+      - uses: actions/download-artifact@v4
+        with:
+          name: proposals
+          path: proposals
+      - name: Gate ${{ matrix.file }}
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          slug="${FILE//\//__}"
+          mkdir -p results
+          if [ -f "proposals/$slug.py" ]; then
+            python3 checks/shorten_tests.py gate --file "$FILE" --new "proposals/$slug.py" --out "results/$slug.json"
+          else
+            echo "no usable proposal for $FILE"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: ignore
+
+  open-prs:
+    needs: [select, propose, gate]
+    if: always() && needs.propose.result != 'skipped' && needs.select.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write         # push the shorten/* branches
+      pull-requests: write    # the only job that opens pull requests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: One pull request per accepted file; one ledger pull request for the rest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash checks/shorten_open_prs.sh art
