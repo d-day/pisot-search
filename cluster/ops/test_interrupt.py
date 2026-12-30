@@ -920,6 +920,40 @@ class Lease(unittest.TestCase):
                 self.assertFalse(rows[0][1])
                 self.assertIn(want, rows[1][0])
 
+    def check_with_answers(self, lines, answered):
+        d = os.path.join(self.tmp, 'gcs-cent1')
+        os.makedirs(d, exist_ok=True)
+        write(d, 'results.jsonl', [json.dumps(dict(case=c[0], t=c[1], delta=c[2], L=c[3], d=24)) for c in answered])
+        return self.check(lines)
+
+    def test_a_cell_answered_at_the_cut_and_never_claimed_again_is_named_not_failed(self):
+        # intr-g-4: B11.0.4 finished as the power went; its answer was saved, its task_finish line was not.
+        rows, why = self.check_with_answers([ev('task_claim', A, T_BEFORE), ev('task_claim', B, T_BEFORE),
+                                             self.steal(A, 344.2)], [B])
+        self.assertIsNone(why)
+        self.assertEqual(rows[0][:2], ('cells taken back only after their lease ran out', True))
+        self.assertEqual(len(rows), 1)
+        self.assertIn('1 cell(s) open at the cut', rows[0][2])
+        self.assertIn('finished at the cut, answer saved but finish line lost with the power, never claimed again: '
+                      'B11.0.5', rows[0][2])
+
+    def test_an_answer_does_not_excuse_a_cell_claimed_too_soon_after_the_cut(self):
+        rows, why = self.check_with_answers([ev('task_claim', A, T_BEFORE), self.steal(A, 120)], [A])
+        self.assertFalse(rows[0][1])
+        self.assertIn('inside 300 s', rows[1][0])
+
+    def test_a_cell_with_no_answer_and_no_claim_after_the_cut_still_fails(self):
+        rows, why = self.check_with_answers([ev('task_claim', A, T_BEFORE), ev('task_claim', B, T_BEFORE),
+                                             self.steal(A, 400)], [A])
+        self.assertFalse(rows[0][1])
+        self.assertIn('B11.0.5: not claimed again', rows[1][0])
+
+    def test_only_cells_answered_at_the_cut_cannot_be_told(self):
+        rows, why = self.check_with_answers([ev('task_claim', B, T_BEFORE), self.steal(A, 400)], [B])
+        self.assertEqual(rows, [])
+        self.assertIn('no cell was claimed and unfinished', why)
+        self.assertIn('finished at the cut', why)
+
     def test_a_run_from_before_claim_logging_cannot_be_told(self):
         rows, why = self.check([ev('task_claim', A, T_BEFORE), ev('task_claim', A, T_AFTER, claim_kind='steal')])
         self.assertEqual(rows, [])
