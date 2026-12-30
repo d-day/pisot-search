@@ -559,6 +559,8 @@ class Nodes(unittest.TestCase):
             args += ('--what', f'The small rows are searched for the job called {args[1]}, to try out the job list.',
                      '--learn', 'Whether the machines take the jobs in the right order and finish every one.',
                      '--series', 'This test stands alone and has no follow-up.')
+        if args[0] == 'start' and '--pin' not in args and '--proof' not in args:
+            args += ('--pin', 'none')       # these tests are about the node's own code; the default pin is in test_pin_code
         return subprocess.run([sys.executable, os.path.join(REPO, 'cluster', 'ops', 'job.py'), '--jobs', URI, *args],
                               capture_output=True, text=True, env=self.env, check=False)
 
@@ -2555,20 +2557,20 @@ class LocalDataAffinity(unittest.TestCase):
         st = MemStore()
         # --certs needs one node: --same-node-as resolves it automatically from build-1's owner.
         a = cli.parser().parse_args(['start', 'chk-1', '--certs', '/var/lib/pisot/data/out',
-                                     '--same-node-as', 'build-1', *about])
+                                     '--same-node-as', 'build-1', '--pin', 'none', *about])
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             cli.start(st, a, 9100)
         self.assertEqual(st.specs['chk-1']['nodes'], ['aws-east1'])
         self.assertEqual(st.specs['chk-1']['same_node_as'], 'build-1')
         # Conflicting --node is refused.
-        bad = cli.parser().parse_args(['start', 'chk-2', '--t', '9', '--same-node-as', 'build-1',
+        bad = cli.parser().parse_args(['start', '--pin', 'none', 'chk-2', '--t', '9', '--same-node-as', 'build-1',
                                        '--node', 'aws-east2', *about])
         with self.assertRaises(SystemExit) as cm:
             cli.start(st, bad, 9100)
         self.assertIn('does not match where build-1 ran', str(cm.exception))
         # Missing referenced job is refused.
-        miss = cli.parser().parse_args(['start', 'chk-3', '--t', '9', '--same-node-as', 'no-such', *about])
+        miss = cli.parser().parse_args(['start', '--pin', 'none', 'chk-3', '--t', '9', '--same-node-as', 'no-such', *about])
         with self.assertRaises(SystemExit) as cm:
             cli.start(st, miss, 9100)
         self.assertIn('no job no-such', str(cm.exception))
@@ -2609,7 +2611,7 @@ class LocalDataAffinity(unittest.TestCase):
         def run(st, *args):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                cli.start(st, cli.parser().parse_args(['start', *args]), 9100)
+                cli.start(st, cli.parser().parse_args(['start', '--pin', 'none', *args]), 9100)
             return buf.getvalue()
 
         st = MemStore()
@@ -2659,7 +2661,7 @@ class LocalDataAffinity(unittest.TestCase):
             def add(self, j): raise AssertionError('written')
             def jobs(self): return {}, {}
             def nodes(self): return {}
-        a = cli.parser().parse_args(['start', 'new-1', '--program', 'nope.py {out}', '--code', sha, '--workdir',
+        a = cli.parser().parse_args(['start', '--pin', 'none', 'new-1', '--program', 'nope.py {out}', '--code', sha, '--workdir',
                                      'smoke', '--dry-run',
                                      '--cell-feed', 'no', '--cell-feed-reason', 'A test program that visits no cells.'])
         with mock.patch.object(cli, 'REPO_ROOT', repo), self.assertRaises(SystemExit) as cm:
@@ -2676,7 +2678,7 @@ class LocalDataAffinity(unittest.TestCase):
             def nodes(self): return {}
 
         def start(*args):
-            a = cli.parser().parse_args(['start', *args, '--dry-run'])
+            a = cli.parser().parse_args(['start', '--pin', 'none', *args, '--dry-run'])
             with contextlib.redirect_stdout(io.StringIO()):
                 cli.start(MemStore(), a, 9100)
 
@@ -2738,7 +2740,7 @@ class LocalDataAffinity(unittest.TestCase):
         about = ['--what', 'A short search of one line is run again to see the dry run print.',
                  '--learn', 'Whether a dry run says what would happen and leaves the list alone.',
                  '--series', 'This test stands alone and has no follow-up.']
-        a = cli.parser().parse_args(['start', 'new-1', '--t', '9', '--wake', '1', '--dry-run', *about])
+        a = cli.parser().parse_args(['start', '--pin', 'none', 'new-1', '--t', '9', '--wake', '1', '--dry-run', *about])
         with contextlib.redirect_stdout(io.StringIO()):
             cli.start(MemStore(), a, 9100)
         self.assertEqual(added, ['new-1'])          # wake needs the job in the list: only the start is dry
@@ -3060,7 +3062,7 @@ class PresetCollapse(unittest.TestCase):
         for argv, script, flag, val in cases:
             with self.subTest(script=script):
                 st = self._mem_store()
-                a = cli.parser().parse_args(argv)
+                a = cli.parser().parse_args(argv + ['--pin', 'none'])
                 out_buf, err_buf = io.StringIO(), io.StringIO()
                 with mock.patch.object(cli, 'check_files_in_commit'), \
                         mock.patch.object(cli, 'preflight_program'), \
@@ -3094,7 +3096,7 @@ class PresetCollapse(unittest.TestCase):
         ):
             with self.subTest(argv=argv):
                 st = self._mem_store()
-                a = cli.parser().parse_args(argv)
+                a = cli.parser().parse_args(argv + ['--pin', 'none'])
                 with self.assertRaises(J.BadJob):
                     cli.start(st, a, 1000)
 
@@ -3159,7 +3161,7 @@ class PresetCollapse(unittest.TestCase):
         self.assertEqual(cli.DEFAULT_TEST_BUDGET_USD, 2)
         st = self._mem_store()
         a = cli.parser().parse_args([
-            'start', 'def-bud', '--t', '9',
+            'start', '--pin', 'none', 'def-bud', '--t', '9',
             '--what', 'Checks the default two dollar spending limit on a new test job for the shortest search row.',
             '--learn', 'Confirms a new test job without a spending option receives a two dollar limit by default.',
             '--series', 'Part of the unit tests checking safer job defaults.',
@@ -3168,7 +3170,7 @@ class PresetCollapse(unittest.TestCase):
         self.assertEqual(j['budget_usd'], 2)
         st2 = self._mem_store()
         a2 = cli.parser().parse_args([
-            'start', 'zero-bud', '--t', '9', '--budget', '0',
+            'start', '--pin', 'none', 'zero-bud', '--t', '9', '--budget', '0',
             '--what', 'Checks passing zero explicitly removes the per job spending limit on a new test job.',
             '--learn', 'Confirms passing zero keeps only the machine spending limit on a new test job.',
             '--series', 'Part of the unit tests checking safer job defaults.',

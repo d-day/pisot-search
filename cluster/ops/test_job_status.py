@@ -58,7 +58,7 @@ class ExpediteAndTable(unittest.TestCase):
         def nodes(self): return {}
 
     def parse(self, *extra):
-        return cli.parser().parse_args(['start', 'x-1', '--t', '9', *extra])
+        return cli.parser().parse_args(['start', 'x-1', '--t', '9', '--pin', 'none', *extra])
 
     def test_left_out_nothing_is_added_to_the_job(self):
         want = cli.wanted(self.parse())
@@ -70,7 +70,7 @@ class ExpediteAndTable(unittest.TestCase):
         self.assertEqual((want['expedite'], want['table']), (True, 'auto'))
 
     def test_expedite_means_prefer_fastest_and_the_job_keeps_it(self):
-        a = cli.parser().parse_args(['start', 'x-1', '--t', '9', '--expedite', '--dry-run',
+        a = cli.parser().parse_args(['start', 'x-1', '--t', '9', '--pin', 'none', '--expedite', '--dry-run',
                                      '--what', 'A small search is run as a new job, only to try the expedite flag of the job command.',
                                      '--learn', 'Whether the expedite flag is stored in the job and also picks the faster node to start.',
                                      '--series', 'This test stands alone and has no follow-up.'])
@@ -194,7 +194,7 @@ class IntentRecipes(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             start_argv = cli._intent_argv(a)
         self.assertIn('cost quote:', out.getvalue())
-        sa = cli.parser().parse_args(start_argv)
+        sa = cli.parser().parse_args(start_argv + ['--pin', 'none'])
         want = cli.with_copy_default(sa, cli.wanted(sa))
         self.assertEqual(want['kind'], 'verification')
         self.assertEqual(want['budget_usd'], 2.0)
@@ -213,7 +213,7 @@ class IntentRecipes(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             start_argv = cli._intent_argv(a)
         self.assertIn('cost quote:', out.getvalue())
-        sa = cli.parser().parse_args(start_argv)
+        sa = cli.parser().parse_args(start_argv + ['--pin', 'none'])
         want = cli.with_copy_default(sa, cli.wanted(sa))
         self.assertEqual((want['t_min'], want['t_max']), (9, 9))
         self.assertEqual(want['budget_usd'], 1.0)
@@ -231,7 +231,7 @@ class IntentRecipes(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             start_argv = cli._intent_argv(a)
         self.assertIn('no prior ledger timing for t=16', out.getvalue())
-        sa = cli.parser().parse_args(start_argv)
+        sa = cli.parser().parse_args(start_argv + ['--pin', 'none'])
         want = cli.with_copy_default(sa, cli.wanted(sa))
         self.assertEqual((want['t_min'], want['t_max']), (16, 16))
         self.assertEqual(want['kind'], 'eta')

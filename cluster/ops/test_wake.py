@@ -801,7 +801,7 @@ class PickOnly(unittest.TestCase):
 
         real_prefetch = wake.Prefetch
         self.told = []      # every phone notice job.py would send; the stub sends nothing
-        argv = ['--jobs', 's3://b/queue/jobs', 'start', 'pick-1', '--t', '9', '--kind', 'smoke', '--by', 'Drew',
+        argv = ['--jobs', 's3://b/queue/jobs', 'start', 'pick-1', '--t', '9', '--pin', 'none', '--kind', 'smoke', '--by', 'Drew',
                 '--what', 'A short search of one small line, to see which machine the system chooses for it.',
                 '--learn', 'Whether the system finds a machine on its own, so that no one has to be asked.',
                 '--series', 'This test stands alone, apart from any larger comparison.', *extra]
