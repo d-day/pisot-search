@@ -21,6 +21,7 @@
 "void_calls": [
 {"date": "2026-12-30", "file": "cluster/node/test_jobs.py", "reason": "answer cut off at max_tokens (try 1 of 2)", "status": "void", "tokens_in": 154641, "tokens_out": 32000, "usd": 2.517128},
 {"date": "2026-12-30", "file": "cluster/test_audit_cell.py", "reason": "answer cut off at max_tokens (try 1 of 2)", "status": "void", "tokens_in": 192859, "tokens_out": 32000, "usd": 2.822872},
-{"date": "2026-12-30", "file": "analysis/test_certsearch_sweep.py", "reason": "edits did not apply: edit 4: <old> occurs 2 times, not once (a copy sat in a stubbed test; try 1 of 2)", "status": "void", "tokens_in": 38549, "tokens_out": 11537, "usd": 0.384936}
+{"date": "2026-12-30", "file": "analysis/test_certsearch_sweep.py", "reason": "edits did not apply: edit 4: <old> occurs 2 times, not once (a copy sat in a stubbed test; try 1 of 2)", "status": "void", "tokens_in": 38549, "tokens_out": 11537, "usd": 0.384936},
+{"date": "2026-12-30", "file": "analysis/test_certsearch_sweep.py", "reason": "edits did not apply: edit 4 matched twice; this run used code from before the #856 matching fix (stale checkout), so it does not count as a try", "status": "void", "tokens_in": 38549, "tokens_out": 15990, "usd": 0.473996}
 ]
 }
