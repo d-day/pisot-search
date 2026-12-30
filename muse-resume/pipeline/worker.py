@@ -837,6 +837,13 @@ def main():
             f'ERROR: --caps-mode {caps_mode} is specific to trace -2; '
             f'use --caps-mode none for --trace-k {trace_k} (unconditional).'
         )
+    # Root-coordinate whole-cell closures (Step 2 of docs/T14_FABLE_PLAN.md), off unless
+    # PISOT_COORD_CAPS=1. Not approved for proof work: a test run only, and trace -2 only.
+    coord_caps = os.environ.get('PISOT_COORD_CAPS') == '1'
+    if coord_caps and (not args.test_run or trace_k != 2
+                       or caps_mode not in ('claimed', 'certified')):
+        raise SystemExit('ERROR: PISOT_COORD_CAPS=1 needs --test-run, trace -2 and '
+                         '--caps-mode claimed or certified (not approved for proof work).')
     # degree-dependent L caps by dmax row: (A,B); apply row with smallest dmax>=d
     CLAIMED = [(22,6,9),(25,9,10),(28,9,12),(30,11,13),(32,11,13),
                (34,12,14),(35,13,14),(36,13,15),(37,14,15)]
@@ -862,6 +869,16 @@ def main():
         (16, 'B', 1): 10, (16, 'A', 0): 10, (16, 'A', 1): 10,
         (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
     }
+    # Root-coordinate whole-cell closures (first excluded L, inclusive), used only with
+    # PISOT_COORD_CAPS=1. Each entry lowers the thresholds above: the certificates of
+    # analysis/root_coordinate_cuts exclude every A_1 of the window in all eight masks
+    # for each L from this value up to ROOT_EXCL_L, for Pisot UNITS only (review A4b).
+    # Evidence: docs/reviews/STEP0_root_coordinate_signoff.md (claims-t14-8 for t=14,
+    # the archive folder root_t15 for t=15). Checked by analysis/test_coord_caps.py.
+    COORD_EXCL_L = {
+        (14, 'B', 0): 7,  (14, 'B', 1): 7,  (14, 'A', 0): 7,  (14, 'A', 1): 7,
+        (15, 'B', 0): 8,  (15, 'B', 1): 7,  (15, 'A', 0): 8,  (15, 'A', 1): 8,
+    }
     def l_cap(case, t, delta, d, root=True):
         if caps_mode == 'none': return 60
         if caps_mode == 'large': return 16 if case=='A' else 19
@@ -872,7 +889,8 @@ def main():
                 cap = ca if case=='A' else cb
                 break
         if caps_mode in ('claimed', 'certified'):
-            for excl_table in (ASTRA_EXCL_L, ROOT_EXCL_L) if root else (ASTRA_EXCL_L,):
+            tables = (ASTRA_EXCL_L, ROOT_EXCL_L) + ((COORD_EXCL_L,) if coord_caps else ())
+            for excl_table in tables if root else (ASTRA_EXCL_L,):
                 excl = excl_table.get((t, case, delta))
                 if excl is not None and excl - 1 < cap:
                     cap = excl - 1
@@ -947,7 +965,7 @@ def main():
     only = parse_only_cells(args.only_cells)
     pending = []
     skipped = []
-    root_capped = []   # cells only ROOT_EXCL_L removes: reported once, below
+    root_capped = []   # cells only ROOT_EXCL_L (or COORD_EXCL_L) removes: reported once, below
     universe = []      # every cell this run covers, done or not (test runs)
     if args.interleave_t:
         outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
@@ -1029,7 +1047,8 @@ def main():
     origin = row_origin.build(args.test_run, git_sha or '')
     caps_version = hashlib.sha256(json.dumps(
         [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
-         sorted((list(k), v) for k, v in ROOT_EXCL_L.items())],
+         sorted((list(k), v) for k, v in ROOT_EXCL_L.items())]
+        + ([sorted((list(k), v) for k, v in COORD_EXCL_L.items())] if coord_caps else []),
         sort_keys=True).encode()).hexdigest()[:12]
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')

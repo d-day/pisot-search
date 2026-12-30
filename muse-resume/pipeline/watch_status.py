@@ -90,6 +90,15 @@ ROOT_EXCL_L = {
     (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
 }
 
+# Root-coordinate whole-cell closures, used only with PISOT_COORD_CAPS=1 (as in
+# worker.py, where the evidence is cited). Must stay identical to COORD_EXCL_L in
+# worker.py (checked by analysis/test_quickfix.py).
+COORD_EXCL_L = {
+    (14, 'B', 0): 7,  (14, 'B', 1): 7,  (14, 'A', 0): 7,  (14, 'A', 1): 7,
+    (15, 'B', 0): 8,  (15, 'B', 1): 7,  (15, 'A', 0): 8,  (15, 'A', 1): 8,
+}
+COORD_CAPS = os.environ.get('PISOT_COORD_CAPS') == '1'
+
 def _l_cap(case, t, delta, d):
     """L cap for --caps-mode certified: claimed table, then Astra exclusions,
     then the root-bound exclusions (same logic as worker.py l_cap)."""
@@ -98,7 +107,7 @@ def _l_cap(case, t, delta, d):
         if d <= dmax:
             cap = ca if case == 'A' else cb
             break
-    for excl_table in (ASTRA_EXCL_L, ROOT_EXCL_L):
+    for excl_table in (ASTRA_EXCL_L, ROOT_EXCL_L) + ((COORD_EXCL_L,) if COORD_CAPS else ()):
         excl = excl_table.get((t, case, delta))
         if excl is not None and excl - 1 < cap:
             cap = excl - 1
