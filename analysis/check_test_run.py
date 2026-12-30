@@ -90,7 +90,8 @@ def excluded(key):
 # The A1B0 cube-pair cut's fault counters (q_search.CUBE_PAIR_CUT_FAULTS, kept here so that this
 # script needs no q_search import). A row with any of them above zero has correct answers, but the
 # cut switched itself off somewhere, so its node counts are not comparable: never a clean run.
-CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes')   # cpc_ovf_nodes alone is a fault too
+CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes',   # cpc_ovf_nodes alone is a fault too
+                        'cpc_fp_unsupported')   # the build's floating-point setup is not supported
 
 
 def cube_pair_cut_faults(row):
