@@ -330,3 +330,15 @@ fn mixed_record_kinds_are_refused() {
         assert!(!out.contains("all certificates passed"), "{}: {}", name, out);
     }
 }
+
+/// A leaf whose cap from (5) on the last root of W~ lies below that root's lower end (t = 1, B0, L = 20:
+/// cv = -10). `certify2.py` refuses it ('empty box'); the checker refuses it too, so the two agree.
+#[test]
+fn an_empty_cap_on_the_last_root_of_w_is_refused() {
+    let r = json!({"t": 1, "case": "B0", "L": 20, "mask": 0, "type": "leaf", "cls": [0, 0], "gst": {}, "cuts": [],
+                    "counts": [1], "wpos": {}, "den": 1, "lden": 1, "x": [2, 1], "lam": {}, "kap": {"0": 1},
+                    "nu": [0, -1], "range": [0, 0]});
+    let (rc, out, err) = run("emptycap", &[r]);
+    assert_eq!(rc, 1, "{} {}", out, err);
+    assert!(format!("{}{}", out, err).contains("cap from (5)"), "{} {}", out, err);
+}

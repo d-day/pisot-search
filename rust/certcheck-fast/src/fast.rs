@@ -571,6 +571,9 @@ fn leaf_fast(cell: &Cell, pat: &Pat, cert: &Cert) -> Option<(f64, i128)> {
         Built::Ok(l) => l,
         Built::Empty(_) => return None,
     };
+    if last_root_cap_is_empty(&lay) {
+        return None; // the exact function refuses it
+    }
     let (n, nv) = (lay.n, lay.nv);
     if cert.x.len() != n + nv || cert.den < 1 || cert.lden < 1 || cert.range[0] > cert.range[1] {
         return None;

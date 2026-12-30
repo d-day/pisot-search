@@ -13,4 +13,5 @@ flate2 = "1"
 
 [profile.release]
 opt-level = 3
+overflow-checks = true
 debug = 1
