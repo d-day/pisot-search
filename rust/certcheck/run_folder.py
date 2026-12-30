@@ -9,7 +9,8 @@ It builds rust/certcheck from this checkout with rust/build.sh (the build folder
              waits up to --wait-min minutes for DIR to be staged (the file DIR.staged next to it) and times the
              checker on three groups of DIR, to estimate how long the whole folder takes.  It checks no claim
              of DIR as a whole: a warm-up and a measurement only.
---mode full  Hashes every input file, then runs `certcheck DIR` with NPROC=N.
+--mode full  Hashes every input file, then runs `certcheck DIR` with NPROC=N.  --checker fast-exact | fast-fast
+             runs rust/certcheck-fast in mode exact or fast instead (benchmarks; --no-hash skips the hashing).
 
 Everything goes to OUT: progress.log (one line per step, as it happens), certcheck.out / .err, result.json
 (verdict, counts, seconds, binary sha256, sha256 of the input list).  The exit code is 0 whenever the checker
@@ -148,7 +149,11 @@ def dry(run, binary, fastbin, data, nproc, wait_min):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
-def full(run, binary, data, nproc):
+def full(run, binary, data, nproc, checker='certcheck', hash_inputs=True):
+    env = {'certcheck': None, 'fast-exact': {'CERTCHECK_MODE': 'exact'}, 'fast-fast': {'CERTCHECK_MODE': 'fast'}}[checker]
+    if not hash_inputs:
+        run.result['check'] = check(run, binary, data, nproc, checker, env)
+        return
     t0 = time.time()
     names = sorted(n for n in os.listdir(data) if os.path.isfile(os.path.join(data, n)))
     lines = ['%s  %s' % (sha256_file(os.path.join(data, n)), n) for n in names]
@@ -157,7 +162,7 @@ def full(run, binary, data, nproc):
     run.result['inputs'] = {'files': len(names), 'list_sha256': hashlib.sha256(('\n'.join(lines) + '\n').encode()).hexdigest()}
     run.log('hashed %d input files in %.0fs' % (len(names), time.time() - t0))
     run.save()
-    run.result['check'] = check(run, binary, data, nproc, 'certcheck')
+    run.result['check'] = check(run, binary, data, nproc, checker, env)
 
 
 def main():
@@ -167,9 +172,12 @@ def main():
     ap.add_argument('--workers', type=int, required=True)
     ap.add_argument('--mode', choices=('dry', 'full'), required=True)
     ap.add_argument('--wait-min', type=int, default=20)
+    ap.add_argument('--checker', choices=('certcheck', 'fast-exact', 'fast-fast'), default='certcheck',
+                    help='full mode: rust/certcheck, or rust/certcheck-fast in mode exact or fast (benchmarks)')
+    ap.add_argument('--no-hash', action='store_true', help='full mode: do not hash the inputs')
     a = ap.parse_args()
     run = Run(a.out)
-    run.result.update({'mode': a.mode, 'data': a.data, 'workers': a.workers,
+    run.result.update({'mode': a.mode, 'data': a.data, 'workers': a.workers, 'checker': a.checker,
                        'commit': os.environ.get('PISOT_CODE_COMMIT') or os.environ.get('PISOT_TEST_GIT_SHA')})
     nproc = max(1, min(a.workers, 4096))
     run.log('start mode=%s data=%s workers=%d' % (a.mode, a.data, nproc))
@@ -178,7 +186,7 @@ def main():
         run.result['error'] = 'no folder'
         run.save()
         return 3
-    binary = build(run)
+    binary = build(run, 'certcheck' if a.checker == 'certcheck' or a.mode == 'dry' else 'certcheck-fast')
     if not binary:
         run.result['error'] = 'build failed'
         run.save()
@@ -189,7 +197,7 @@ def main():
         run.save()
         dry(run, binary, fastbin, a.data, nproc, a.wait_min)
     else:
-        full(run, binary, a.data, nproc)
+        full(run, binary, a.data, nproc, a.checker, not a.no_hash)
     run.result['ended'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     run.save()
     run.log('done')
