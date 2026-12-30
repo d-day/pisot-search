@@ -68,7 +68,7 @@ These are the written reviews of the derivation behind both checkers (`analysis/
 |---|---|---|
 | Theorems 1, 2 | ASTRA | pass |
 | Theorem 3 (§5) | ASTRA | pass, fixed |
-| Theorem 4 (§6) | none | not reviewed |
+| Theorem 4 (§6) | ASTRA (A15) | pass |
 | §8–10 coverage | ASTRA | pass, conditions |
 | Mirror bound | ASTRA | pass, conditions |
 | Steps 2–4 logic | ASTRA (A4) | sound, conditions |
@@ -80,7 +80,9 @@ These are the written reviews of the derivation behind both checkers (`analysis/
   PR #710 is that re-implementation.
 - ASTRA's coverage review was not blind: it had already written its checker.
 - The mirror-bound conditions were met before PR #625 merged.
-- ASTRA's [PR #710](https://github.com/d-day/pisot-search/pull/710) branch has exact algebra tests for Theorem 4 (`test_theorem4_mirror.py`), but no written review of it.
+- Theorem 4: [`A15_theorem4_astra.md`](A15_theorem4_astra.md) (PR #869), 2026-12-30.
+  Its exact tests on 593 units were rerun by Claude and pass.
+  Building `Q` and `W~` from `P` needs `P(0) = ±1`, so the scope stays units only.
 
 ## Gaps
 
@@ -90,10 +92,11 @@ Each one is a condition of a yes, or a reason for a no.
 1. **Units only.**
    The certificates exclude Pisot units only (A4b).
    Skipping a closed cell drops its non-units unchecked, so the row's result becomes "no Pisot unit" for those cells unless non-units are handled separately.
-2. **Theorem 4 has no written review.**
-   Both checkers rely on it (the integer `n` in §8).
-3. **No outside review of the checker code.**
+2. **Theorem 4: closed.**
+   ASTRA passed it on 2026-12-30 (PR #869, not yet merged).
+3. **No outside review of the checker code yet.**
    Issue #215 asks for a reviewer outside the Claude family to read `rust/certcheck` against the derivation.
+   Gemini Neon is doing that review now.
    The independent checker's agreement on every certificate is strong evidence, but it is not that review.
 4. **t=15 windows.**
    A2 found that some windows are only reduced.
@@ -117,13 +120,13 @@ Drew can choose one of three paths.
 
 | Choice | Means |
 |---|---|
-| Approve | Step 2 for units, with gaps 2–7 as conditions |
-| Wait | close gaps 2 and 3 first |
+| Approve | Step 2 for units, with gaps 3–7 as conditions |
+| Wait | close gap 3 first |
 | Defer | no change |
 
 - **Approve:** the caps PR is written, run as a test run, and reviewed before anything counts.
   The row result for skipped cells is stated as units only.
-- **Wait:** ASTRA reviews Theorem 4, and Gemini Neon reviews the checker code (issue #215).
+- **Wait:** Gemini Neon finishes its review of the checker code (issue #215, running since 2026-12-30).
 
 ## Related
 
