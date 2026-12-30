@@ -21,7 +21,8 @@ It has no energy prune, no `c1` window and no trace condition, so the true searc
 ## How it works
 
 The sampler fixes the coefficients of `Q` from the top, as `enum_q` does.\
-At each node the next coefficient ranges over the integers of one open interval, found from sign changes at the roots of the previous derivative.\
+At each node the next coefficient ranges over the integers of one open interval.\
+That interval comes from sign changes at the roots of the previous derivative.\
 A Knuth path picks one child at random at each level, and the product of the branching counts estimates the tree.
 
 - **Program:** [nu_sample.c](nu_sample.c), one cell per call, about `8 µs` a path at `m = 18`.
