@@ -702,8 +702,13 @@ They are test runs, so none of them counts toward the proof.
 * **Older code:** a job pinned to `794f93de`, the oldest commit that can be pinned, ran from that commit on a node whose own code was newer.
 * **Crash, stop and update:** a `t=11` job on `oci-s3-ad1` had its worker killed once, was stopped, and was started again after the node updated.\
   It finished all 34 cells on the pinned commit, and the log shows `checkout=reused`.
-* **Not tested:** a machine power-off such as a Spot reclaim, and an update under a job that keeps running.\
-  A node updates only when it has no job, so the second cannot happen by itself.
+* **Build and copy:** a pin whose search program differs from the node's own was fetched by commit id and built (`enum_q=built`, 14 to 18 s).\
+  A pin whose search program matched was copied (`enum_q=copied`, 4 s).
+* **Update at a job start:** two nodes moved to newer code between two jobs, and one of them stayed up.\
+  The pinned job that ran next kept its own commit.
+* **Not tested:** a machine power-off such as a Spot reclaim.
+* **Update under a running job:** a node updates by itself only when it has no job.\
+  `PISOT_TEST_UPDATE_UNDER_JOB_SEC` makes it happen on purpose ("Fault settings").
 
 ## Disk size
 
