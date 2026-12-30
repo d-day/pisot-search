@@ -105,7 +105,9 @@ class Pin(unittest.TestCase):
     def start(self, *args, store=None, jid='x-1'):
         """(the job as stored or None, what was printed, the error or None)"""
         store, out, err = store or Store(), io.StringIO(), None
-        a = cli.parser().parse_args(['start', jid, *args])
+        # The fake list has no nodes, so every job here waits for one: --queue-only says so (docs/JOBS.md,
+        # "A job no node can take"); these tests are about pins, not placement.
+        a = cli.parser().parse_args(['start', jid, *args, '--queue-only'])
         with contextlib.redirect_stdout(out):
             try:
                 cli.start(store, a, int(time.time()))
