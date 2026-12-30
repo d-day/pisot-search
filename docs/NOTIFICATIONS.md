@@ -1,7 +1,9 @@
 # Phone notifications (ntfy and Bark)
 
-Nodes send push notices through [ntfy.sh](https://ntfy.sh), through [Bark](https://bark.day.app) on the iPhone, or through both at once.\
-This page lists every notice, shows an example of each, gives the truth table of how each is supposed to work, records what changed in the review of 2026-12-21, and lists ideas for more.
+Future home: pisot-fleet
+
+Nodes send push notices via [ntfy.sh](https://ntfy.sh), [Bark](https://bark.day.app), or both.
+This page lists every notice, examples, the verbatim truth table, the 2026-12-21 review, and future ideas.
 
 ## The policy
 
@@ -42,11 +44,9 @@ Every phone message is laid out the same way.
 
 ## Bark
 
-Bark is the simple channel and ntfy is the detailed channel.\
-Bark is glanceable: headline, icon, and the first detail line only.\
-ntfy is the record: the emoji, the headline, and every detail line.\
-They run beside each other, not instead of each other: set one secret for one channel, both secrets for both.\
-Either works alone, and every notice in the catalog goes to every configured channel.
+Bark is glanceable (headline, icon, first detail line).
+ntfy is the detailed record (emoji, headline, all lines).
+Run either or both; every catalog notice goes to every configured channel.
 
 ### Setup
 
@@ -84,10 +84,8 @@ The icon replaces the emoji line, and the body is one line.
   The rest of the details are on ntfy, the detailed channel.
 - **Icon:** one per notice kind, from `docs/icons/`, served by GitHub Pages.\
   Colour is the category: green done, amber money, red warning, blue information, grey off, gold for a Pisot found.
-- **Group:** state and lifecycle notices group by node, faults and findings group by event.\\
-  Below high priority the group is `node:<node>`: starting, started, job started, budget, job done and powered off from one node are one stack, its whole story.\\
-  High and urgent the group is `event:<event>`: the same fault from many nodes is one stack, and a fault never hides inside a lifecycle stack.\\
-  Job notices are titled `jobs`, so they stack as `node:jobs`.
+- **Group:** below high priority, `node:<node>` (lifecycle stack; jobs use `node:jobs`).
+  High and urgent use `event:<event>` so faults never hide inside a lifecycle stack.
 - **Tap:** opens the dashboard.
 - **Level:** urgent becomes `critical` (rings through silent mode), high becomes `timeSensitive` (shows in Focus), default becomes `active`, and low or min becomes `passive` (no screen wake).
 - **Auto-delete:** every Bark notice below high priority is deleted after 10 seconds, once what it claimed is verified.\\
@@ -131,52 +129,64 @@ Everything else, including spot interruption, disk nearly full, budget warnings 
 
 ### No periodic status snapshot
 
-`watch_status.py` never sends a periodic status snapshot, on Bark, ntfy or Telegram.\
-Its only phone notice is a newly found valid Pisot.\
-`run.sh` passes `--ntfy-alerts-only` unconditionally, and `watch_status.py` ignores `--notify-sec` and `--ntfy-alerts-only` either way, so no launcher flag brings snapshots back.\
-A snapshot still arriving means an old `watch_status.py` sidecar is still running under updated code: restart the node service.
+`watch_status.py` never sends periodic snapshots on Bark, ntfy, or Telegram; only newly found valid Pisots.
+`run.sh` passes `--ntfy-alerts-only` and `watch_status.py` ignores `--notify-sec` and `--ntfy-alerts-only`.
+If snapshots still arrive, restart the node service (old sidecar).
 
 ## What a node sends now
 
-This lists each message and what triggers it.
+Each notice event, its priority, and its sender are listed below.
 
-| Event | Headline (shown in capitals) | Priority | Sent by |
-|---|---|---|---|
-| 1.<br>Started (optional benchmark) | `started` | default | `run.sh`, once per boot and configuration (`PISOT_STARTUP_BENCH=1` adds the speed test for search workers) |
-| 2.<br>Valid Pisot in a result | `valid Pisot found` | urgent | `watch_status.py` |
-| 2.<br>Valid Pisot on recheck | `Pisot found` | urgent | `recertify.py` |
-| 2.<br>Valid Pisot in a test run | `test run: valid Pisot` | high | `watch_status.py` |
-| 3.<br>Job done, powering off | `job done` | default | `wind_down.py` |
-| 3.<br>Job done, staying up | `job done` (`FLEET DONE` for the first node) | default (high) | `run.sh` (`PISOT_POWEROFF_WHEN_DONE=0`) |
-| 3.<br>Test run done | `test run done` | default | `wind_down.py`, or `run.sh` when staying up |
-| 3.<br>Whole fleet finished | `FLEET DONE` | high | `run.sh` via `wind_down.py`, first node only |
-| 4.<br>Budget 50% and 80% | `50% budget alert`, `80% budget alert` | default | `gcp_budget_guard.py`, once per budget value |
-| 4.<br>Budget cap (95%) | `budget cap` | high | `gcp_budget_guard.py` |
-| 4.<br>Worker crashed | `worker crashed` | high | `run.sh`, at most every 30 min |
-| 4.<br>Crash loop | `crash loop` | high | `run.sh` via `wind_down.py` |
-| 4.<br>Self-test failed | `self-test failed` | high | `run.sh`, with `wind_down.py` unless the node is on hold |
-| 4.<br>Task quarantined | `task quarantined` | high | `worker.py` |
-| 4.<br>Idle backstop | `idle backstop` | high | `gcp_budget_guard.py` |
-| 4.<br>Spot interruption | `spot interruption` | high | `node_watch.py` |
-| 4.<br>Disk nearly full | `disk nearly full` | high | `node_watch.py`, once until it recovers |
-| 5.<br>Idle, others still working | `idle` | default | `wind_down.py` |
-| Grace period paused | `staying up` | low | `wind_down.py` |
-| Powered off | `powered off` | default | `run.sh` |
-| Code updated | `code updated` | default | `update.sh` |
-| Update held back | `update held` | default | `update.sh`, once per held commit |
-| Update build failed | `update failed` | high | `update.sh` |
-| Node started from outside | `node starting` | default | `cluster/ops/lib.sh` (`start.sh`, `test.sh`, `teardown.sh`, the orchestrator) |
-| Node stopped from outside | `node stopping` | default | `cluster/ops/lib.sh` (`stop.sh`, `test.sh`) |
-| Node created | `node created` | default | `deploy.sh` |
-| Node deleted | `node deleted` | high | `cluster/ops/lib.sh` (`teardown.sh`) |
-| Node service restarted | `node service restarting` | default | `update.sh`, `release.sh`, `set_env.sh`, `test.sh` |
-| Job started or restarted | `job started` | default | `job.py start` |
-| Job stopped | `job stopped` | default | `job.py stop` |
-| Job released | `job released` | default | `job.py release` |
+| Event | Headline | Priority |
+|---|---|---|
+| 1. Started (optional bench) | `started` | default |
+| 2. Valid Pisot (result) | `valid Pisot found` | urgent |
+| 2. Valid Pisot (recheck) | `Pisot found` | urgent |
+| 2. Valid Pisot (test) | `test run: valid Pisot` | high |
+| 3. Job done (poweroff) | `job done` | default |
+| 3. Job done (stay up) | `job done` | default |
+| 3. Test run done | `test run done` | default |
+| 3. Whole fleet finished | `FLEET DONE` | high |
+| 4. Budget 50% / 80% | `50%/80% budget alert` | default |
+| 4. Budget cap (95%) | `budget cap` | high |
+| 4. Worker crashed | `worker crashed` | high |
+| 4. Crash loop | `crash loop` | high |
+| 4. Self-test failed | `self-test failed` | high |
+| 4. Task quarantined | `task quarantined` | high |
+| 4. Idle backstop | `idle backstop` | high |
+| 4. Spot interruption | `spot interruption` | high |
+| 4. Disk nearly full | `disk nearly full` | high |
+| 5. Idle, others working | `idle` | default |
+| Grace paused | `staying up` | low |
+| Powered off | `powered off` | default |
+| Code updated | `code updated` | default |
+| Update held back | `update held` | default |
+| Update build failed | `update failed` | high |
+| Started from outside | `node starting` | default |
+| Stopped from outside | `node stopping` | default |
+| Node created | `node created` | default |
+| Node deleted | `node deleted` | high |
+| Service restarted | `node service restarting` | default |
+| Job started / restarted | `job started` | default |
+| Job stopped | `job stopped` | default |
+| Job released | `job released` | default |
 
-**Shard imbalance:** the S3 queue has no fixed shards, so no node falls behind on its own share.\
-The imbalance left is at the end of a job: one node is out of work while others still hold cells.\
-The `idle` notice reports that, with the count of cells held.
+Senders and extra conditions:
+
+- **`started`:** `run.sh`, once per boot/config (`PISOT_STARTUP_BENCH=1` adds speed test).
+- **Valid Pisot:** `watch_status.py` (result/test), `recertify.py` (recheck).
+- **`job done` / `test run done`:** `wind_down.py`, or `run.sh` when `PISOT_POWEROFF_WHEN_DONE=0` (first node sends `FLEET DONE`, high).
+- **`FLEET DONE`:** `run.sh` via `wind_down.py`, first node only.
+- **Budget:** `gcp_budget_guard.py` (50%/80% once per budget value; cap at 95%; idle backstop).
+- **Crashes / self-test:** `run.sh` (`worker crashed` max every 30 min; `crash loop` and `self-test failed` via `wind_down.py` unless held).
+- **Task quarantined:** `worker.py`.
+- **Spot / disk:** `node_watch.py` (`disk nearly full` once until recovery).
+- **`idle` / `staying up`:** `wind_down.py`.
+- **`powered off`:** `run.sh`.
+- **Updates:** `update.sh` (`update held` once per held commit).
+- **External node events:** `cluster/ops/lib.sh` (`start.sh`, `stop.sh`, `test.sh`, `teardown.sh`, orchestrator), `deploy.sh` (`node created`), `update.sh`/`release.sh`/`set_env.sh`/`test.sh` (`node service restarting`).
+- **Job events:** `job.py start`, `job.py stop`, `job.py release`.
+- **Shard imbalance:** no fixed shards; `idle` reports cells still held by other nodes.
 
 ## Out of work: the grace period
 
@@ -258,9 +268,8 @@ These messages are about the machines themselves, not the mathematics.
 
 ## Truth table
 
-How every notice is supposed to work, for a node named `aws-east2`.\
-This table is generated from the catalog in `muse-resume/pipeline/pisot_ntfy.py` (`--truth-table`), and the tests check this page holds it verbatim, so it cannot drift from the code.\
-State and lifecycle rows group as `node:aws-east2`; fault and finding rows group as `event:<event>`.
+Generated from `muse-resume/pipeline/pisot_ntfy.py --truth-table` and checked verbatim by tests (for `aws-east2`).
+State/lifecycle rows group as `node:aws-east2`; faults/findings group as `event:<event>`.
 
 | Notice | Trigger | Priority/level | Group | Icon | Bark body | Delete | Verifier | Lingering |
 |---|---|---|---|---|---|---|---|---|
@@ -674,23 +683,18 @@ job.py asked for it
 
 ## Review: where notices were dropped
 
-Notices were cut to the five events on 2026-12-19 (commit 520e41f), when the legacy launchers ran each node.\
-The node agent replaced them on 2026-12-20 (8b7719b) and kept only "job done" plus the guard's notices.\
-That is why notices stopped.
+Notices were cut to five events on 2026-12-19 (commit `520e41f`); the node agent on 2026-12-20 (`8b7719b`) kept only "job done" and guard notices.
 
-| Where | Notice | Before this review | Now |
-|---|---|---|---|
-| `watch_status.py --ntfy-alerts-only` | Valid Pisot | Working, but the title did not name the node | Title names the node |
-| `recertify.py` | Valid Pisot on recheck | **Silent on nodes:** it read `NTFY_TOPIC`, which nodes never set | Reads `PISOT_NTFY_TOPIC` |
-| `worker.py` | Task quarantined | Ignored the node's topic and posted to a hard-coded one | Uses the node's topic |
-| `gcp_budget_guard.py` | 50% and 80% warnings | Promised in its docstring, never written | Sent once per budget value, remembered across restarts |
-| `gcp_budget_guard.py` | Budget cap | Working | Shorter title |
-| `gcp_budget_guard.py` | Idle poweroff after 10 min | Working, but nearly unreachable | Backstop after the grace period plus 10 min |
-| `run.sh` exit 76 | Idle poweroff | **No notice**, poweroff after 5 s | `idle` |
-| `run.sh` crash | Worker crashed | **No notice**.<br>After 10 crashes in 15 min systemd gave up, leaving the node billing with no guard | Notice; the 9th crash in 15 min ends in the grace period |
+- **`watch_status.py --ntfy-alerts-only` (valid Pisot):** title now names the node.
+- **`recertify.py` (valid Pisot on recheck):** was silent (read unset `NTFY_TOPIC`); now reads `PISOT_NTFY_TOPIC`.
+- **`worker.py` (task quarantined):** used a hard-coded topic; now uses the node's topic.
+- **`gcp_budget_guard.py` (50%/80% warnings):** were unimplemented; now sent once per budget value across restarts.
+- **`gcp_budget_guard.py` (budget cap):** shorter title.
+- **`gcp_budget_guard.py` (idle poweroff):** now a backstop after grace period + 10 min.
+- **`run.sh` exit 76 (idle poweroff):** sent no notice before; now sends `idle`.
+- **`run.sh` crash (worker crashed):** sent no notice before (10 crashes left node billing with no guard); now sends notice, and 9th crash in 15 min enters grace period.
 
-The scripts removed in the dead-code cleanup defaulted to a topic named in this public repository.\
-Anyone can read or post to a topic they know, so consider a new, hard-to-guess topic, set only in `node.env`.
+Removed legacy scripts defaulted to a public topic name; use a new, hard-to-guess topic in `node.env` only.
 
 ## Proposed further notices (not built)
 
