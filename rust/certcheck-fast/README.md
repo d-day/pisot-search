@@ -1,6 +1,6 @@
 # certcheck-fast: the certificate checker with a fast path
 
-Status: **computed; reviewed once, not independently.**\
+Status: **computed; reviewed by a same-family model, then code-reviewed once by ASTRA (2026-12-29) with defects found; repair unreviewed.**\
 Written on 2026-12-23 by an Opus 5.5
 session, as a copy of `../certcheck` (Fable's exact checker, which is itself unreviewed).\
 `../certcheck` was not changed.
@@ -11,13 +11,14 @@ It covered `src/fast.rs`, `src/fastq.rs`, `src/jsonfast.rs`, the
 coverage enclosures in `src/rootmode.rs`, the changes to `src/table.rs` and `src/leafmode.rs`,
 and the bound logic in `src/main.rs`.
 
-- **Main result:** it found no way for the fast path to accept a certificate that the exact
-  checker rejects.
+- **Main result (superseded):** it found no way for the fast path to accept a certificate that the exact
+  checker rejects.\
+  ASTRA's later review showed otherwise: see "Independent code review" below.
 - **Output gap, now fixed:** the first way of computing the printed "least negative proved
   bound", an exact recompute of the top 16 records, was not provably identical to the original.\
   It was replaced by the per-group recompute described below.
-- **Robustness nits, now fixed:** checked i128 arithmetic in the coverage enclosures, a checked
-  `Iv::neg`, and two wrong comments.
+- **Robustness nits:** checked i128 arithmetic in the coverage enclosures and two wrong comments.\
+  The `Iv::neg` made "checked" at that time still wrapped in release builds (see below).
 
 The reviewer is the same model family as the author, so this is not an independent review.\
 ASTRA
@@ -135,9 +136,32 @@ None of them changes a verdict.
 - `CERTCHECK_WORST_START=<number>` starts the least negative bound there, so a resumed run ends
   with the same bound as a run done in one go.
 
+## Independent code review (ASTRA, 2026-12-29)
+
+ASTRA (`gpt-6.3-astra`) reviewed this code and its exact twin and wrote `docs/reviews/B_checkers_code_astra.md`.\
+It found that the promise "every overflow falls back to the exact checker" was false.
+
+- **Negation wrap:** negating the smallest `i128` wrapped to the same negative value in release builds.\
+  A positive bound became negative, and the default mode `fast` accepted four invalid witnesses in a probe.\
+  Mode `both` caught all four, so the saved claims run `claims-t14-8` (mode `both`) was not affected.
+- **Range length:** a claim range too wide for the bit sets wrapped to a length of zero and counted as covered.
+- **Gzip:** only the first member of a concatenated gzip file was read.
+- **Large `A_2` range:** a range that did not fit `i64` was reported as "no admissible values".
+
+The repair is on branch `fix/checker-input-hardening`:
+
+- `checked_neg` in the fast path.
+- A `ClaimRange` type with a cap of 2^20 values.
+- `MultiGzDecoder` for gzip input.
+- A separate error for the `i64` case.
+
+The repair is not independently reviewed.\
+Other unchecked arithmetic in the fast path has not been searched.\
+Until that is done, use mode `both` for anything that counts.
+
 ## Not done
 
-- No independent review (see Status).
+- The repair above has no independent review, and the checker as a whole is not audited for other overflows.
 - Not run on the full corpus, or with `both` on fbx with the final build.\
   Before the cleanup,
   fbx gave 0 disagreements in both mode.\

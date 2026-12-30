@@ -1673,3 +1673,27 @@ pub fn a2_range(cell: &Cell, a1: i64) -> Result<Option<ClaimRange>, String> {
     assert!(hi == i64::MAX || !a2_admissible(cell, a1, hi + 1));
     Ok(Some(span))
 }
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn claim_range_rejects_unsupported_widths() {
+        assert!(ClaimRange::new(i64::MIN, i64::MAX).is_err());
+        assert!(ClaimRange::new(6, 5).is_err());
+        assert!(ClaimRange::new(0, (1 << 20) - 1).is_ok());
+        assert!(ClaimRange::new(0, 1 << 20).is_err());
+        assert_eq!(ClaimRange::new(5, 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn set_range_at_the_integer_maximum_does_not_overflow() {
+        let mut b = Bits::none(4);
+        b.set_range(i64::MAX - 1, i64::MAX, i64::MAX - 3);
+        assert!(!b.get(0) && !b.get(1) && b.get(2) && b.get(3));
+        let mut c = Bits::none(4);
+        c.set_range(i64::MIN, i64::MAX, 0);
+        assert!(c.full());
+    }
+}

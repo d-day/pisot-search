@@ -1191,3 +1191,16 @@ mod bench {
         }
     }
 }
+
+#[cfg(test)]
+mod neg_tests {
+    use super::*;
+
+    #[test]
+    fn negating_the_smallest_value_is_refused() {
+        assert!(Iv { lo: i128::MIN, hi: 0 }.neg().is_none());
+        assert!(Iv { lo: 0, hi: i128::MIN }.neg().is_none());
+        let n = Iv { lo: -3, hi: 5 }.neg().unwrap();
+        assert_eq!((n.lo, n.hi), (-5, 3));
+    }
+}

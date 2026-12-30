@@ -989,3 +989,26 @@ fn main() {
     println!("RESULT: {}", if rc { "FAILED" } else { "all certificates passed, all claims covered" });
     std::process::exit(if rc { 1 } else { 0 });
 }
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn gz(s: &str) -> Vec<u8> {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(s.as_bytes()).unwrap();
+        e.finish().unwrap()
+    }
+
+    #[test]
+    fn every_member_of_a_concatenated_gzip_file_is_read() {
+        let mut bytes = gz("first\n");
+        bytes.extend(gz("second\n"));
+        let p = std::env::temp_dir().join(format!("certcheck-two-members-{}.gz", std::process::id()));
+        std::fs::write(&p, &bytes).unwrap();
+        let text = read_text(&p);
+        std::fs::remove_file(&p).ok();
+        assert_eq!(text.unwrap(), "first\nsecond\n");
+    }
+}
