@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T01:32:53Z",
+ "generated_at": "2026-12-30T01:39:17Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,56 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T21:42:40Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52620028931,
-   "jobs": 20,
-   "longest_job": 97.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": null,
-   "slowest_checkout": 5.0,
-   "start_spread": 160.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     85.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     84.6,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     64.7,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     60.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 66.3,
-    "changes": 2.5,
-    "checks": 15.2,
-    "cluster": 41.1,
-    "enum": 2.1,
-    "fleet": 14.1,
-    "gap": 6.0,
-    "rust": 12.7,
-    "turnstile": 3.0,
-    "wait": 5.0
-   },
-   "wall": 168.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1324,6 +1274,58 @@
    },
    "wall": 173.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "test/fp16-eval-method-differential",
+   "conclusion": "success",
+   "created": "2026-12-30T01:36:12Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52655873492,
+   "jobs": 16,
+   "longest_job": 129.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 796,
+   "slowest_checkout": 5.0,
+   "start_spread": 147.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     120.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     77.6,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     77.3,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     67.9,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     63.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 104.5,
+    "changes": 2.5,
+    "checks": 7.5,
+    "cluster": 25.5,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 7.0
+   },
+   "wall": 158.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
