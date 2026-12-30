@@ -65,9 +65,9 @@ deploy_oci() {
   local pre="${OCI_PREEMPTIBLE:-0}" ad="${OCI_AD:-}" img="${OCI_IMAGE_ID:-}" ud id shapecfg=() preopt=() arch=x86_64
   [ -r "$pub" ] || [ "$DRY_RUN" = 1 ] || die "public key not readable: $pub (set OCI_SSH_PUBKEY)"
   oci_is_arm && arch=aarch64
-  # Proof work on Arm waits for the parity test; a held node or a test run is fine.
+  # Proof work on Arm waits for the parity test; a held node, a job-list node, or a test run is fine.
   if [ "$arch" = aarch64 ] && [ "${PISOT_MODE:-proof}" = proof ] && [ "${PISOT_HOLD:-1}" != 1 ] \
-     && [ "${PISOT_ALLOW_ARM_PROOF:-0}" != 1 ]; then
+     && [ -z "${PISOT_JOBS:-}" ] && [ "${PISOT_ALLOW_ARM_PROOF:-0}" != 1 ]; then
     die "$OCI_SHAPE is Arm: proof work there needs the parity test first (docs/ORACLE.md). Use PISOT_MODE=speculative, keep PISOT_HOLD=1, or set PISOT_ALLOW_ARM_PROOF=1 after the test passes"
   fi
   # A preemptible Oracle node is deleted, not stopped, when it is reclaimed: only with

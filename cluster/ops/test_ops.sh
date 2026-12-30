@@ -499,6 +499,18 @@ check "new nodes are written held by default"       bash -c "$(declare -f hold_u
 echo 'PISOT_HOLD=0' >> "$T/ops/clusters/t-hold.env"
 check "an explicit PISOT_HOLD=0 is respected"        bash -c "$(declare -f hold_ud); T='$T'; hold_ud | grep -q '^PISOT_HOLD=0$'"
 check "release.sh exists and parses"                 bash -n "$T/ops/release.sh"
+sed '/PISOT_BAD/d' "$T/ops/clusters/t-aws.env" > "$T/ops/clusters/t-hold-jobs.env"
+echo 'PISOT_JOBS=s3://bucket/queue/jobs' >> "$T/ops/clusters/t-hold-jobs.env"
+hold_jobs_ud() { PATH="$T/bin:$PATH" bash -c ". '$T/ops/lib.sh'; load_cluster t-hold-jobs; make_userdata"; }
+check "new PISOT_JOBS nodes default to PISOT_HOLD=0"  bash -c "$(declare -f hold_jobs_ud); T='$T'; hold_jobs_ud | grep -q '^PISOT_HOLD=0$'"
+echo 'PISOT_HOLD=1' >> "$T/ops/clusters/t-hold-jobs.env"
+check "explicit PISOT_HOLD=1 is kept on PISOT_JOBS"   bash -c "$(declare -f hold_jobs_ud); T='$T'; hold_jobs_ud | grep -q '^PISOT_HOLD=1$'"
+cp "$T/ops/clusters/t-arm.env" "$T/ops/clusters/t-arm-jobs.env"
+echo 'PISOT_JOBS=s3://bucket/queue/jobs' >> "$T/ops/clusters/t-arm-jobs.env"
+saved_state="$(cat "$T/state")"; echo none > "$T/state"
+out="$(ops deploy.sh t-arm-jobs --yes --dry-run)"
+echo "$saved_state" > "$T/state"
+check "oci Arm PISOT_JOBS node may deploy"            bash -c "! grep -q 'parity test first' <<<'$out' && grep -q 'compute instance launch' <<<'$out'"
 
 # --- set_env.sh: one allowed line of node.env, then a restart ---
 echo running > "$T/state"; echo 0 > "$T/env_value"; reset; out="$(ops set_env.sh t-aws PISOT_JOBS_STAY_FOR_HELD_MIN=35 --yes)"

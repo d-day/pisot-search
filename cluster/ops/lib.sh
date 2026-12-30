@@ -102,7 +102,12 @@ load_cluster() {
   [ -r "$f" ] || die "no cluster file clusters/$CLUSTER.env (copy clusters/$CLUSTER.env.example and fill it in)"
   set -a; . "$f"; set +a
   : "${PISOT_NODE_NAME:=$CLUSTER}" "${PISOT_REPO_URL:=https://github.com/d-day/pisot-search.git}" "${PISOT_REF:=main}"
-  : "${PISOT_HOLD:=1}"; export PISOT_HOLD   # new nodes start held; release.sh starts work
+  if [ -n "${PISOT_JOBS:-}" ]; then
+    : "${PISOT_HOLD:=0}"   # job-list nodes take jobs when asked (no release.sh needed)
+  else
+    : "${PISOT_HOLD:=1}"   # non-job nodes start held; release.sh starts work
+  fi
+  export PISOT_HOLD
   export PISOT_NODE_NAME PISOT_REPO_URL PISOT_REF
   case "${PROVIDER:-}" in
     aws) : "${AWS_REGION:?set AWS_REGION in $f}" "${AWS_INSTANCE_TYPE:?set AWS_INSTANCE_TYPE in $f}" ;;

@@ -7,7 +7,8 @@
 #   oci_burst.sh teardown  delete every burst node (each one saves its data first)
 # Settings: cluster/ops/oci-burst.conf (copy oci-burst.conf.example); --conf FILE picks another.
 # Each node gets its own generated cluster file, clusters/oci-<family>-ad<N>.env (gitignored),
-# and is created by the ordinary deploy.sh, held (PISOT_HOLD=1) until you release it.
+# and is created by the ordinary deploy.sh: job-list (PISOT_JOBS) nodes start ready for jobs (PISOT_HOLD=0),
+# while non-job nodes are created held (PISOT_HOLD=1) until you release them.
 # BURST_GROUP names a set of nodes (the dashboard's ORA-SMALL and ORA-BIG): plan, status and teardown see
 # only their own group, and the trial allowance fits one group at a time (docs/ORACLE.md).
 set -uo pipefail
@@ -150,7 +151,7 @@ show_plan() {
   say "  total       $PLAN_N nodes, \$$total/h list price (unverified; check the Oracle price list)"
   say "  duration    the budget lasts about ${hours} h (about $(awk -v h="$hours" 'BEGIN { printf "%.1f", h / 24 }') days) if every node runs the whole time"
   say "  per node    each node's own budget guard is \$$(awk -v b="$BURST_BUDGET_USD" -v n="$PLAN_N" 'BEGIN { printf "%.2f", b / n }'), so no node can spend more than its share"
-  say "  start       nodes are created held; release.sh starts their work, and the clock runs from creation"
+  say "  start       job-list (PISOT_JOBS) nodes start ready for jobs (PISOT_HOLD=0); non-job nodes are created held (PISOT_HOLD=1); the clock runs from creation"
   [ -n "$BURST_END_DATE" ] && [ "$hours" -gt 0 ] && {
     local left; left=$(( ( $(date -u -d "$BURST_END_DATE" +%s) - $(date -u +%s) ) / 3600 ))
     [ "$hours" -le "$left" ] || warn "the budget outlasts $BURST_END_DATE by $((hours - left)) h: unspent credit is lost at the end of the trial; add nodes or use on demand"
@@ -191,7 +192,11 @@ write_node_file() {  # write_node_file INDEX TEMPLATE_LINES
       echo "PISOT_MACHINE_TYPE=${P_SHAPE[$i]}"
       echo "PISOT_HOURLY_USD=${P_RATE[$i]}"
       echo "PISOT_BUDGET_USD=$(awk -v b="$BURST_BUDGET_USD" -v n="$PLAN_N" 'BEGIN { printf "%.2f", b / n }')"
-      echo "PISOT_HOLD=1"
+      if echo "$2" | grep -q '^PISOT_JOBS='; then
+        echo "PISOT_HOLD=0"
+      else
+        echo "PISOT_HOLD=1"
+      fi
     } > "$f" )
 }
 
