@@ -35,7 +35,8 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - ARCHIVE: removed search generations, legacy cluster scripts, control panel, System Atlas and `docs/archive/` live in git tag `archive-2026-12`.
 - FLEET-DIRECTION: granular work sharing, fast git updates and `PISOT_MODE` switching (change only while drained) are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md).
 - JOBS: nodes with `PISOT_JOBS` set take work from a shared list ([docs/JOBS.md](docs/JOBS.md)); each job says whether it counts toward the proof. Off by default.
-- TEST-RUNS: try performance or fleet changes on real nodes without touching the proof via [docs/TEST_RUNS.md](docs/TEST_RUNS.md). Describe each run in plain English: what is happening, what we will learn and which larger set of tests it belongs to.
+- TEST-RUNS: try performance or fleet changes on real nodes without touching the proof via [docs/TEST_RUNS.md](docs/TEST_RUNS.md). Describe each run in plain English: what is happening, what we will learn and which larger set of tests it belongs to. For evaluating a new cut on reference cells, see [docs/EVALUATE.md](docs/EVALUATE.md).
+- COSTS: cost accounting, per-node ledger, and billed-cost sync live in [docs/COST_ACCOUNTING.md](docs/COST_ACCOUNTING.md), [docs/COST_LEDGER.md](docs/COST_LEDGER.md), and [docs/BILLED_COST.md](docs/BILLED_COST.md).
 - CHECKS: `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
 - CERTIFICATES: [certificates/README.md](certificates/README.md). Certified rows shown on the dashboard are in [docs/certified_rows.json](docs/certified_rows.json).
 - FABLE-QUEUE: [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.

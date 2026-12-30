@@ -1,382 +1,156 @@
 # Development environment: known traps
 
-Things that have bitten agents (and people) working on this project, with the
-fix that works.\
-Read this before running commands on cloud nodes or changing the test setup.\
-When you hit a new trap, add it here in the same form:
-**symptom**, **cause**, **do this**.
+*Future home: `pisot-fleet` (splits with `pisot-lab`: git, testing, and pipeline traps)*
 
-Traps that belong to the operator's own computer (its shells, WSL, paths and installs) are not kept in this repository.
+Operational traps that have bitten agents on this project, with fixes.\
+Read before running commands on cloud nodes or changing test setups; add new traps in **symptom / cause / fix** form.\
+Operator-machine traps (shells, WSL, local installs) live in private notes, not this repo.
 
-## Git and pull requests
+## Git, editing, and agent tooling
 
-These are the git problems met by agents working on this project.
+Traps in git workflows, file edits, and agent tools.
 
-**Symptom:** `warning: in the working copy of 'X', LF will be replaced by CRLF`.\
-**Cause:** Windows git converts line endings.\
-A shell script with CRLF fails on a node (`$'\r': command not found`).\
-**Do this:** commit scripts with LF (the warning alone is harmless), and strip `\r` (`tr -d '\r'`) from any file list or script that Windows produced before WSL reads it.
-
-**Symptom:** `cluster/certify_rows.py --check` passes on a Windows checkout but fails in CI on the ledger's `sha256`.\
-**Cause:** a working copy checked out before the `eol=lf` rule keeps CRLF, so hashing it on disk hashes the wrong bytes.\
-**Do this:**
-
-- Before hashing committed data on Windows, run `git ls-files --eol <file>`.
-- If it shows `w/crlf` with `eol=lf`, run `rm <file> && git checkout -- <file>`.
-
-**Symptom:** a push to a PR's branch never shows up in any open PR.\
-**Cause:** that PR was already merged; its branch still accepts pushes.\
-**Do this:** check `gh pr view N --json state` first; if merged, branch from `origin/main` and open a new PR.
-
-**Symptom:** after `git add -A && git commit -m tmp && git reset --soft HEAD~1`, the next commit takes every file, not only the ones just added.\
-**Cause:** `reset --soft` keeps everything staged.\
-**Do this:** follow it with `git reset` (unstage), or check `git status` before committing.
-
-**Opening pull requests:** use `gh` (already authenticated).\
-Driving github.com through the browser extension fails on the PR form with `Cannot access a chrome-extension:// URL of different extension`.
-
-**Symptom:** a cancelled or rejected tool call, such as a job restart, turns out to have run anyway.\
-**Cause:** a call stopped while running may have run partly or fully.\
-**Do this:** after any rejected or interrupted call that changes state, check the actual state (processes, instances, files) before you retry or report.
-
-**Symptom:** a `cd` in one Bash tool call does not hold in the next call.\
-**Cause:** the tool resets the working directory when it ends outside the project's directories.\
-**Do this:** use absolute paths, or `cd /abs/path && command` in the same call.
-
-## Editing files
-
-These are mistakes that have happened when editing files.
-
-**Symptom:** after an edit whose replacement text ended with a space, code read `live_caps =Exclusions(`.\
-**Cause:** trailing whitespace at the end of an edit's `old`/`new` text was trimmed.\
-**Do this:** never end an edit's text on whitespace.\
-Include the next token, then check the line with `grep`.
-
-**Searching:** the Grep tool is ripgrep, which rejects look-around (`(?!...)`, `(?<=...)`).\
-Search with a plain pattern and filter the hits afterwards.
-
-## Agent tooling
-
-These are quirks of the AI agents' own tools.
-
-- **Background task output can be huge** (one run wrote 46 MB).\
-  Do not Read it whole.\
-  Use `tail`, `grep`, or Read with `offset`/`limit`.
-- **`t3_background_wait` returns `task_not_found`** when the task has already finished.\
-  Read its output file instead of waiting.
-- **Redacting output:** the private ntfy topic appears as `PISOT_NTFY_TOPIC=<topic>` in `node.env` files and diffs, not only in `ntfy.sh/<topic>` URLs.\
-  A filter for the URL alone misses it.\
+- **CRLF in scripts or hashed files:** `.gitattributes` enforces `eol=lf` on `*.sh`, `*.service`, `*.timer`, `*.env.example`, `*.jsonl`, and `docs/certified_rows.json`.\
+  Older Windows checkouts can keep CRLF (`$'\r': command not found` on nodes, or `cluster/certify_rows.py --check` sha256 mismatch in CI).\
+  Fix: check `git ls-files --eol <file>`; if `w/crlf`, run `rm <file> && git checkout -- <file>`; strip `\r` (`tr -d '\r'`) from Windows-generated lists before WSL reads them.
+- **Push to merged PR branch disappears:** merged branches still accept pushes without appearing in any open PR.\
+  Fix: check `gh pr view N --json state` first; if merged, branch from `origin/main` and open a new PR.
+- **`git reset --soft HEAD~1` keeps everything staged:** the next commit includes all previously staged files.\
+  Fix: follow with `git reset` or check `git status` before committing.
+- **PR creation:** use `gh` (authenticated); browser automation fails on GitHub's PR form with `Cannot access a chrome-extension:// URL of different extension`.
+- **Interrupted state-changing call:** a cancelled or rejected tool call may have run partly or fully.\
+  Fix: inspect actual state (processes, instances, files) before retrying or reporting.
+- **Shell `cd` does not persist:** Bash calls reset working directory when leaving project dirs.\
+  Fix: use absolute paths or `cd /abs/path && command` in one call.
+- **Edit trimming whitespace:** ending an edit's `old`/`new` text on a space can drop it (producing `live_caps =Exclusions(`).\
+  Fix: include the next token and verify with `grep`.
+- **Ripgrep look-around:** the Grep tool rejects `(?!...)` and `(?<=...)`.\
+  Fix: search with a plain pattern and filter results.
+- **Huge background logs & `t3_background_wait`:** background logs can reach 46 MB (never Read whole; use `tail`, `grep`, or `offset`/`limit`); `t3_background_wait` returns `task_not_found` after completion (read the output file).
+- **Redacting `ntfy` topics:** the topic appears as `PISOT_NTFY_TOPIC=<topic>` in `node.env` and diffs, not just `ntfy.sh/<topic>` URLs.\
   Filter env lines too, or do not print those files.
 
 ## Testing
 
-These are reasons tests can fail or be skipped.
+Traps that cause false passes, skips, or unrelated CI failures.
 
-**Testing with boto3.**\
-`cluster/s3_queue.py` falls back to `ClientError = Exception` when boto3 is missing, which changes which errors count as "absent" and which count as "transient".\
-Run queue tests both ways: with boto3 importable, and with it hidden so the `aws` command path runs.\
-`cluster/test_aws_lib.py` runs the queue through the nodes' pinned `boto3`; its first lines give the command.\
-The pinned list is `cluster/node/aws_lib.txt`, and a node installs it when `PISOT_AWS_LIB=1`.\
-Checked 2026-12-27: `cluster/test_s3_queue.py` passes both ways (14 tests, on `origin/main` at `242123f`).\
-`cluster/node/test_jobs.py` forces the `aws` command path on purpose, with a fake `aws` program, so its "boto3 could not be imported" log line is normal.
+- **Queue tests with and without `boto3`:** `cluster/s3_queue.py` falls back to `ClientError = Exception` without `boto3`, changing absent vs transient error handling.\
+  Test both paths; `cluster/test_aws_lib.py` tests the pinned node library (`cluster/node/aws_lib.txt`, installed when `PISOT_AWS_LIB=1`).\
+  `cluster/node/test_jobs.py` intentionally forces the `aws` CLI path with a fake `aws`, so its "boto3 could not be imported" log is normal.
+- **End-to-end worker checks:** skipped unless `muse-resume/pipeline/enum_q` is built (`gcc -O2 -o enum_q enum_q.c -lm` on Linux).\
+  Point `--s3-queue` at a throwaway prefix under `test/` in the status bucket, never a live queue, and delete it afterwards.
+- **Unrelated CI failures:** a PR's `test` job can fail on an untouched flaky test (e.g. `test_jobs`) already fixed on `main`.\
+  Fix: merge `origin/main` and push before debugging.
 
-**End-to-end worker checks** are skipped unless `muse-resume/pipeline/enum_q` is built:
-`gcc -O2 -o enum_q enum_q.c -lm` in a Linux copy of the tree.\
-For queue behaviour, point `--s3-queue` at a throwaway prefix under `test/` in the status bucket, never at a live queue prefix, and delete the prefix afterwards.
+## Cloud nodes and ops
 
-**Symptom:** a PR's `test` job fails in a test the PR never touched (for example `test_jobs`).\
-**Cause:** the test was flaky on main when the branch was made, and main may have fixed it since.\
-**Do this:** merge `origin/main` into the branch and push before debugging.
+Traps when running commands, starting nodes, or reading fleet state.
 
-## Cloud nodes
+- **SSH background hang (exit 124):** `ssh host 'cmd &'` keeps stdout/stderr open.\
+  Fix: `ssh host 'setsid nohup cmd >log 2>&1 </dev/null &'`.
+- **`kill` permission denied:** node processes run as `pisot`.\
+  Fix: `sudo kill` and restart with `sudo -u pisot` from the pipeline dir.
+- **Missing `numpy` on nodes:** bootstrap installs `mpmath` and `sympy`, not `numpy`.\
+  Fix: use `mpmath`, or install deliberately and say so.
+- **`gcloud compute ssh` exit 255:** usually the VM is `TERMINATED` or held.\
+  Fix: check `gcloud compute instances describe` status first.
+- **AWS SSH `Permission denied (publickey)`:** key pair may not match region filename.\
+  Fix: read `KeyName` via `aws ec2 describe-instances` and match `aws ec2 describe-key-pairs` fingerprints (`SHA256:`) against `ssh-keygen -lf ~/.ssh/<file>`.
+- **No cluster files from Windows checkout:** real `cluster/ops/clusters/*.env` live in WSL `~/pisot-ops-main` (checkout has `.example` only).\
+  Fix: `job.py status` and `job.py fleet` read public HTTPS `status_fleet.json` / `status_jobs.json` first (`~0.7 s`, no credentials), falling back to cluster files (`PISOT_CLUSTERS_DIR`, `~/.config/pisot/clusters_dir`, `~/pisot-ops-main`) then `status_orchestrator.json` if stale (`> 5 min`) or with `--live`.\
+  Run writes (`start.sh`, `stop.sh`, `job.py start`) and `--live` from WSL; stopped nodes' job reports stay hours old by design.
+- **Stale `~/pisot-ops-main` clone:** `remote.origin.fetch` tracks only `node-agent`, so `git fetch origin` never updates `origin/main` and `git checkout --detach origin/main` moves backwards.\
+  Fix: note `git rev-parse --short HEAD`, run `git fetch origin main`, verify `git merge-base --is-ancestor HEAD FETCH_HEAD`, then `git checkout --detach FETCH_HEAD` (gitignored `clusters/*.env` stay intact).
+- **Oracle guest powered off while `RUNNING`:** Oracle bills self-powered-off guests until stopped via API (`docs/ORACLE.md`, "Prices"; `cluster/node/README.md`, "Cloud stop").\
+  Fix: check `s3://<status bucket>/parked/<node>.json` (`"by":"node"`); `start.sh <node>` stops-then-starts when parked or when `guest_silent_off` (`cluster/ops/lib.sh`) sees feed age > 15 min (`PISOT_GUEST_SILENT_SEC`) and 12 failed SSH probes (`PISOT_SILENT_SSH_TRIES`); `stop.sh <node>` ends billing; `job.py fleet` flags any `running` node silent > 15 min.
+- **Oracle HTTP 429 tenant rate limit:** starting several Oracle nodes at once can fail with `"status": 429` / `"Too many requests for the tenant"` (`did not reach running` after 90 s).\
+  Fix: queue the job first, start Oracle nodes one at a time or a few seconds apart (AWS is unaffected), and retry a refused `stopped` node alone; note in proposals if simultaneous start is required.
+- **Orchestrator `ntfy` 404 or silent:** `load_conf` in `watchdog.py` reads plain `KEY=value` without shell expansion (`NTFY_TOPIC=${NTFY_TOPIC:-...}` becomes a literal topic; checked for `orchestrator.env.example` by `checks/test_agents_links.py`).\
+  Fix: write plain `NTFY_TOPIC=<topic>`, restart `pisot-orchestrator`, and verify via `printf %s "$t" | sha256sum | cut -c1-8`.
+- **Wake skips parked node:** `stop.sh` parks a node and `job.py wake` / `--wake auto` never starts parked nodes ("no node can take it right now").\
+  Fix: `cluster/ops/start.sh <node>` clears the parked marker.
+- **`load_cluster` leaks IDs across nodes:** calling `load_cluster` twice in one shell leaves `OCI_NODE_ID` or `AWS_NODE_ID` from the first node set, sending SSH to the wrong node.\
+  Fix: run each in a subshell: `( load_cluster a; ... )`.
+- **Relay `ddb_auto.errors` with `updater failed (502)`:** `pisot-ddb-escalate` Lambda missing handler.\
+  Fix: deploy with `deploy_ddb_escalate.sh` and confirm `errors` stays `0` in the first minute.
 
-These are problems met when working on the cloud machines.
+## Node lifecycle traps
 
-**Symptom:** an `ssh host 'cmd &'` call hangs until it times out (exit 124), though the remote process started.\
-**Cause:** the backgrounded process keeps the session's stdout/stderr open.\
-**Do this:** `ssh host 'setsid nohup cmd >log 2>&1 </dev/null &'`.
+Lessons that have caused lost nodes, duplicate runs, or idle bills.
 
-**Symptom:** `kill` fails with "Operation not permitted" on a worker or monitor process.\
-**Cause:** node processes run as the `pisot` user.\
-**Do this:** `sudo kill`, and restart them with `sudo -u pisot` from the pipeline directory so they keep the right owner and working directory.
+- **Kill order:** on legacy workers, kill `run_job.sh` before `worker.py` or `run_job.sh` falls through to `sudo poweroff`.\
+  On `cluster/node/` nodes, use `cluster/ops/stop.sh` (drain, exit 75).
+- **Unexpected exit 0 vs exit 76:** exit 0 triggers poweroff; `EXIT_HELD_ELSEWHERE = 76` (`worker.py`, `run.sh`) prevents stale-claim idle exits from marking a job done, but still check `worker.log` before assuming poweroff means finished.
+- **Self-poweroff vs Spot interruption:** self-poweroff disables a persistent Spot request (`instance-stopped-by-user`); Spot interruption leaves it open so AWS restarts it when capacity returns.
+- **Ubuntu 24.04 apt `botocore`:** predates S3 conditional writes, so `s3_queue.py` falls back to `aws` CLI (15–30 s per-call timeouts) unless `PISOT_AWS_LIB=1` installs pinned `boto3` (`cluster/node/README.md`, "AWS library").
+- **Ubuntu `unattended-upgrade` / `needrestart`:** restarts `pisot-node` mid-job (~04:00 UTC) and disturbs benchmark CPU.\
+  Fix: `cluster/node/needrestart-pisot.conf` -> `/etc/needrestart/conf.d/pisot.conf` (installed by `bootstrap.sh`; add once as root on older nodes).
+- **`@reboot`/startup script failure:** can fall through to poweroff (e.g. double-escaped `\$VAR` in heredoc); always inspect rendered user-data on the node after editing launch scripts.
+- **Budget guard fires below cap:** `gcp_budget_guard.py` (runs on AWS too) bills uptime at 1.35x `PISOT_HOURLY_USD` and stops at 95% of `PISOT_BUDGET_USD`; `run.sh` then kills sidecars before the guard hits `sudo poweroff`, so the node can idle-bill.\
+  An unrequested "stopped on request" is usually this.
+- **Quotas:** GCP has a global `CPUS_ALL_REGIONS` cap (32 on new accounts) above regional quotas; AWS Spot vCPU quotas are per region (`MaxSpotInstanceCountExceeded` right after stop is usually a stale open Spot request).
+- **Dashboard stale counts:** leftover `split_*.json` files for finished cells show as "active", and summing shard `done` counts over-counts; verify coverage against S3 `done/` markers.
+- **Hold mode (`PISOT_HOLD=1`):** takes effect on service restart; node runs feed + budget guard only, does no search, and keeps billing.\
+  Check journal for `PISOT_HOLD=1: idle`; changing hold is the operator's decision.
+- **Orchestrator `git pull` on `oci-free-micro`:** fails with `fatal: detected dubious ownership in repository at '/opt/pisot/src'` (checkout owned by `pisot`, detached `HEAD`, unit runs as `ubuntu` with `-` hiding errors).\
+  Fix: add `/etc/systemd/system/pisot-orchestrator.service.d/update.conf` and `sudo systemctl daemon-reload`:
 
-**Symptom:** a Python helper fails on a node with `No module named numpy`.\
-**Cause:** nodes have only what the bootstrap installs (mpmath, sympy, no numpy).\
-**Do this:** use mpmath, or install deliberately and say so.
+  ```
+  [Service]
+  ExecStartPre=
+  ExecStartPre=-+/usr/sbin/runuser -u pisot -- /usr/bin/bash /opt/pisot/src/cluster/node/update.sh
+  ```
 
-**Symptom:** `gcloud compute ssh` exits 255 (IAP/ssh error).\
-**Cause:** usually the VM is not running (TERMINATED or held).\
-**Do this:** check `gcloud compute instances describe` status before debugging SSH.
-
-**Symptom:** `ssh` to an AWS node gives `Permission denied (publickey)` with the key file named for its region.\
-**Cause:** the node was launched with a different key pair than the file name suggests.\
-**Do this:**
-
-- Read the node's `KeyName` from `aws ec2 describe-instances`.
-- Match `aws ec2 describe-key-pairs` fingerprints against `ssh-keygen -lf ~/.ssh/<file>` (both `SHA256:` for ed25519).
-
-**Symptom:** `job.py fleet`, `start.sh` or `--wake` says no cluster files, or `fleet` shows no nodes, when run from the Windows checkout.\
-**Cause:** the real `cluster/ops/clusters/*.env` files exist only in the WSL clone `~/pisot-ops-main`; the checkout has only `.example` files.\
-**Do this:**
-
-- `job.py status` and `job.py fleet` now read public HTTPS `status_fleet.json` / `status_jobs.json` first (`~0.7 s`, no WSL or cluster files needed) and fall back to cluster files + cloud CLIs, then `status_orchestrator.json`, if stale (`> 5 min`) or with `--live`.
-- Run from WSL for writes (`start.sh`, `stop.sh`, `job.py start`) or `--live`; the tools look in `PISOT_CLUSTERS_DIR`, `~/.config/pisot/clusters_dir`, then `~/pisot-ops-main`.
-- A node's job report in the job list is as old as its last run, so a stopped node's report is hours old by design; use state from the feed (which includes the `#442` Oracle guest-off fix).
-
-**Symptom:** in `~/pisot-ops-main`, `git fetch origin` prints nothing, `origin/main` is days old, and `git rev-list HEAD..origin/main` says `0` while `main` has moved on.\
-**Cause:** the clone's fetch setting tracks only `node-agent` (`git config --get-all remote.origin.fetch`), so `origin/main` is never updated; it also sits on a detached `HEAD`, and `git checkout --detach origin/main` there moves it backwards.\
-**Do this:**
-
-- Run `git fetch origin main`, check `git merge-base --is-ancestor HEAD FETCH_HEAD` (a fast-forward), then `git checkout --detach FETCH_HEAD`.
-- Note the old commit first (`git rev-parse --short HEAD`), so you can go back with `git checkout --detach <that commit>`.
-- The gitignored `cluster/ops/clusters/*.env` files stay in place across these moves.
-
-**Symptom:** an Oracle node shows `running` in `job.py fleet`, the orchestrator feed and `start.sh` ("already running"), but never claims a job, `ssh` times out on port 22 and its report in the job list is hours old.\
-**Cause:** the node powered itself off after running out of work. Oracle leaves the instance `RUNNING` (and bills it); AWS and Google show stopped.\
-**Do this:**
-
-- Look for the node's parked marker: `s3://<status bucket>/parked/<node>.json` with `"by":"node"`, and a status feed whose `updated_ts` is not newer.
-- `start.sh <node>` now handles it (stops the instance, then starts it); `stop.sh <node>` ends the billing.
-- A node that is `running` but silent in the job list for over 15 minutes is called out by `job.py fleet` for any provider.
-- **No marker either (seen on `oci-e3-ad2`, 2026-12-27).**\
-  The node had powered off cleanly after its grace period, but `start.sh` still said "already running", because `guest_parked_off` found no `"by":"node"` marker.\
-  `start.sh` now also stops-then-starts when the node's own status feed is over 15 minutes old (`PISOT_GUEST_SILENT_SEC`) and SSH fails 12 probes in a row (`PISOT_SILENT_SSH_TRIES`), in `guest_silent_off` in `cluster/ops/lib.sh`.\
-  An unreadable feed counts as not silent.\
-  It is not yet known why the marker was missing: the write in `park_self` is best effort and leaves no trace when it fails.
-
-**Symptom:** starting several Oracle nodes in one command leaves one of them stopped.\
-`start.sh` prints `"status": 429` and `"Too many requests for the tenant"` for `instance_action`, then `did not reach running` after 90 s.
-
-**Cause:** Oracle rate-limits instance actions for the whole tenant, and `start.sh` sends one per node at once (inferred from the error).\
-Seen 2026-12-27 starting `oci-e3-ad2`, `oci-e5-ad1` and `oci-s3-ad1` together: the last was refused.
-
-**Do this:**
-
-- Start Oracle nodes one at a time, or a few seconds apart; an AWS node started in the same command was not affected.
-- Queue the job first, so a node that starts late still finds work.
-- A refused node stays cleanly `stopped` at Oracle; start it again alone. This was not tried on 2026-12-27, so whether an immediate retry succeeds is not confirmed.
-- A test that needs all its nodes up together should say so in its proposal, because a late or missing node changes what the run shows.
-
-**Symptom:** the orchestrator never sends a phone alert.\
-Its log shows `ntfy failed: HTTP Error 404: Not Found`, or nothing at all.
-
-**Cause:** `orchestrator.env` is read as plain `KEY=value` lines, with no shell (`load_conf` in `watchdog.py`).\
-A value like `NTFY_TOPIC=${NTFY_TOPIC:-<topic>}` becomes the literal topic name, which does not exist.
-
-**Do this:**
-
-- Write the plain topic name, `NTFY_TOPIC=<topic>`, then restart `pisot-orchestrator`.
-- Check it without printing it: compare `printf %s "$t" | sha256sum | cut -c1-8` with the same hash of your phone's topic.
-
-**Symptom:** `job.py wake` or `--wake auto` says "no node can take it right now" for a node that exists.
-
-**Cause:** `stop.sh` parks a node, and the wake planner never starts a parked one.
-
-**Do this:** `cluster/ops/start.sh <node>`. It removes the parked marker, and the job then runs on the node.
-
-**Symptom:** SSH to one node times out, though the node is up and its firewall is open.
-
-**Cause:** a script ran `load_cluster` for two clusters in a row, and `OCI_NODE_ID` or `AWS_NODE_ID` from the first file stayed set.\
-SSH then went to the first node.
-
-**Do this:** load each cluster file in its own subshell, `( load_cluster a; ... )`.
-
-**Symptom:** relay `ddb_auto.errors` rises with `updater failed (502)`; the table never rises.\
-**Cause:** the `pisot-ddb-escalate` Lambda had no `handler` (2026-12-29).\
-**Do this:** deploy with `deploy_ddb_escalate.sh`, then check `errors` stays `0` in the first minute.
-
-## Node lifecycle traps (from the operations history)
-
-Each of these has cost a powered-off node, a duplicate run or an idle bill at least once.
-
-- **Kill order.**\
-  On a legacy worker, killing `worker.py` before `run_job.sh` makes `run_job.sh` fall through to `sudo poweroff`.\
-  Kill the wrapper first.\
-  Generic `cluster/node/` nodes: stop with `cluster/ops/stop.sh` (drain, exit 75).
-- **Any unexpected worker exit 0 means poweroff.**\
-  Several nodes powered themselves off on boot because stale S3 claims had not expired yet: the worker could claim nothing, exited 0 ("job finished"), and the wrapper powered off.\
-  Once the duplicate-prevention change (worker exit 76) is merged, this no longer marks the job done, but check `worker.log` before assuming a node that powered off had finished.
-- **A self-poweroff disables a persistent Spot request** (`instance-stopped-by-user`), so AWS never restarts that node.\
-  A Spot interruption leaves it open, so AWS restarts the node by itself when capacity returns, with no human involved.
-- **Ubuntu 24.04's apt `botocore` predates S3 conditional writes**, so on nodes `s3_queue.py` falls back to the `aws` CLI.\
-  The CLI path is the one that runs in production: test it, and remember its per-call timeouts (15–30 s).\
-  A node with `PISOT_AWS_LIB=1` installs its own pinned `boto3` and does not use the CLI for the queue (`cluster/node/README.md`, "AWS library").
-- **Ubuntu's automatic updates restart `pisot-node` mid-job.**\
-  Symptom: a SIGTERM at about 04:00 UTC, a clean drain, and the job resuming 8 seconds later on newer code (`oci-e5-ad1`, 2026-12-26).\
-  Cause: `unattended-upgrade` installs a library, and `needrestart` restarts every service that has the old one loaded.\
-  Fix: `cluster/node/needrestart-pisot.conf`, installed by `bootstrap.sh` as `/etc/needrestart/conf.d/pisot.conf`.\
-  Nodes bootstrapped before it need that file written once, as root. The updates also use CPU, so treat benchmark timing on a node with updates in progress as disturbed.
-- **A watchdog that restarts stopped VMs** also restarts finished ones, which then sit idle and billing because the job-done marker stops the worker.\
-  A finished node needs its watchdog entry removed, not just a poweroff.
-- **`@reboot`/startup scripts that fail** have fallen through to poweroff (a double-escaped `\$VAR` in a launch heredoc once meant the startup step never ran). After editing a launch script, read the rendered user-data on the node.
-- **The budget guard fires below the number you set.**\
-  `gcp_budget_guard.py` runs on AWS nodes too.\
-  It counts uptime at 1.35x `PISOT_HOURLY_USD` and stops the worker at 95% of `PISOT_BUDGET_USD`, so logged spend looks well under the cap.\
-  `run.sh` then kills its sidecars, including the guard, before the guard reaches `sudo poweroff`, so the node can sit idle and keep billing.\
-  A worker that stops with "stopped on request" when nobody asked is probably this.
-- **Quotas.**\
-  GCP has a global `CPUS_ALL_REGIONS` cap (32 on new accounts) on top of the regional per-family quota, so a regional increase alone does not help.\
-  AWS Spot vCPU quotas are per region.\
-  `MaxSpotInstanceCountExceeded` right after a stop is usually a stale open Spot request still counting against the limit.
-- **Dashboards lie in two known ways.**\
-  Leftover `split_*.json` files for finished cells show up as "active", and merging shard feeds by summing `done` (instead of a set union) over-counts.\
-  Check coverage against S3 `done/` markers.
-
-- **A running node can be on hold.**\
-  `PISOT_HOLD=1` in `/etc/pisot/node.env` takes effect at the next service restart.\
-  The node then runs only its status feed and budget guard, with no search, and keeps billing.\
-  Check the journal for `PISOT_HOLD=1: idle` before assuming a running node is working.\
-  Changing hold state is the operator's decision.
-
-- **The orchestrator's `git pull` fails on the micro.**
-  - **Symptom:** `fatal: detected dubious ownership in repository at '/opt/pisot/src'` in `journalctl -u pisot-orchestrator`, once per start, and the orchestrator never gets newer code.
-  - **Cause:** the micro's checkout belongs to the `pisot` user and sits on a detached `HEAD`, kept by the node agent's `update.sh`.\
-    The unit's own `git pull --ff-only` runs as `ubuntu`, so git refuses it, and the `-` on `ExecStartPre` hides the failure.\
-    Even as `pisot`, `git pull` cannot work on a detached `HEAD`, so `safe.directory` would not help.
-  - **Do this:** add a drop-in `/etc/systemd/system/pisot-orchestrator.service.d/update.conf`, then `sudo systemctl daemon-reload`.\
-    It runs the node agent's own safe update as the owner:
-
-    ```
-    [Service]
-    ExecStartPre=
-    ExecStartPre=-+/usr/sbin/runuser -u pisot -- /usr/bin/bash /opt/pisot/src/cluster/node/update.sh
-    ```
-
-  - **Check it:** `sudo runuser -u pisot -- bash /opt/pisot/src/cluster/node/update.sh --check`.\
-    `update.sh` holds back an update that would lose work, so it is safe at every start.
-  - **Why only the micro:** the unit in `cluster/orchestrator/` assumes a normal clone owned by the admin user (the A1 layout).
-
-- **The dashboard shows the orchestrator host's copy of a node's settings, not the node's.**
-  - Symptom: after `set_env.sh all PISOT_BUDGET_USD=50` and an edit of the real cluster files, `job.py status` still shows `$30` and `wake off`, while `job.py fleet --live` shows `$50`.
-  - Cause: `watchdog.py` reads the cluster files on `oci-free-micro` (`/opt/pisot/src/cluster/ops/clusters/`), and the public feed is built from those.
-  - Fix: copy the changed files there (leave out `PISOT_BARK_KEY`), then restart `pisot-orchestrator`.
-- **A cluster file can disagree with the live `node.env`.**
-  - Symptom: a cluster file says `PISOT_HOLD=1`, but the node takes jobs.
-  - Cause: the cluster file is read at deploy time only, and `set_env.sh` does not write back to it (it says so when it finishes).
-  - Fix: read the live value (`set_env.sh <node> KEY=VALUE --dry-run` prints "now: ..."), and add the same line to the cluster file.
-- **`start.sh`, `update.sh` and `set_env.sh` on several nodes need `--yes`, and a setting change during the idle grace needs `--skip-grace`.**
-  - Symptom: `error: several clusters at once need --yes`, or a refusal "in its grace period".
-  - Cause: prompts cannot be shared between nodes, and a freshly booted node with no job is already in its 45-second idle grace.
-  - Fix: add the flags; for a budget cap change that is the documented use of `--skip-grace`.
-- **`set_env.sh` prints the value it sets.**
-  - Symptom: `PISOT_BARK_KEY=<the key> is set and the service is working.` in the output.
-  - Cause: the value is part of the confirmation line.
-  - Fix: pipe the output through `sed` that replaces the key, and never log it.
-- **A stopped node updates at boot, but holds back if `ENUM_Q_VERSION` changed and tasks are in flight.**
-  - Symptom: `start.sh --expect-commit=main` warns `CODE MISMATCH` and the node stays on the old commit.
-  - Cause: `cluster/node/update.sh` holds the update so in-flight tasks are not restarted from scratch.
-  - Fix: `update.sh <node> --force --skip-grace --yes` after you have decided the tasks may restart (they are archived, not deleted).
-- **A program job cannot reach S3 on an Oracle or Google node by default.**
-  - Symptom: a program that runs `aws s3` ends within seconds on such a node (`astra-indep-3` on `oci-e5-ad1`).
-  - Cause: the node's S3 key is an `AWS_*` variable in `node.env`, and `program_env()` removes every `AWS_*` variable.
-  - Fix: start the job with `--set PISOT_TEST_PROGRAM_AWS_KEY=1` (PR #732). AWS nodes use an instance role and need nothing.
+  Verify with `sudo runuser -u pisot -- bash /opt/pisot/src/cluster/node/update.sh --check` (only needed on micro; A1 layout uses admin-owned clone).
+- **Dashboard settings lag:** `watchdog.py` builds the public feed from cluster files on `oci-free-micro` (`/opt/pisot/src/cluster/ops/clusters/`), so `job.py status` lags `job.py fleet --live` after `set_env.sh`.\
+  Fix: copy changed cluster files to micro (omit `PISOT_BARK_KEY`) and restart `pisot-orchestrator`.
+- **Cluster file vs live `node.env`:** cluster files are read at deploy time only; `set_env.sh` does not edit them.\
+  Fix: check live value via `set_env.sh <node> KEY=VALUE --dry-run` ("now: ...") and mirror to the cluster file.
+- **Multi-node ops and grace flags:** `start.sh`, `update.sh`, and `set_env.sh` on multiple nodes require `--yes`; changing settings during the 45 s idle grace requires `--skip-grace` (documented for budget cap changes).
+- **`set_env.sh` prints secrets:** confirmation prints `PISOT_BARK_KEY=<the key> is set...`; pipe through `sed` to redact and never log it.
+- **Stopped node holds update on `ENUM_Q_VERSION` change:** `start.sh --expect-commit=main` warns `CODE MISMATCH` when tasks are in flight.\
+  Fix: after approving task restart (archived, not deleted), run `update.sh <node> --force --skip-grace --yes`.
+- **Program job S3 access on Oracle/Google:** `program_env()` strips all `AWS_*` vars, so `aws s3` fails.\
+  Fix: pass `--set PISOT_TEST_PROGRAM_AWS_KEY=1` (PR #732); AWS nodes use their instance role.
 
 ## Test jobs and comparison runs
 
-Each of these cost a test run or a wrong comparison on 2026-12-27.
+Traps that invalidate comparisons or stall job scripts.
 
-- **Two queued jobs split the nodes.**\
-  Symptom: each of two nodes runs a different queued job alone.\
-  Cause: a node with nothing left to claim leaves after about 60 s and takes the next job.\
-  Do this: queue a comparison run only after the one before it has finished.
-- **`job.py wake N` counts nodes that are busy elsewhere.**\
-  Symptom: you asked for two nodes and only one started.\
-  The plan says "enough nodes (2) are already wanted".\
-  Cause: the count includes a node that is running another session's job.\
-  Do this: read the plan lines before approving, and pin the job with `--node` when the node set matters.
-- **`--wake auto` starts one node.**\
-  Use `--wake 2` (or more) for a run meant for several nodes, and `--pick-only` to see which ones.
-- **`job.py wait` is what copies results to WSL.**\
-  Symptom: the job is done but `~/pisot-test-runs/<job>` is missing.\
-  Cause: the waiter was killed before it finished.\
-  Do this: run `job.py wait <id>` again; it copies a finished job's results.
-- **Piping `job.py wait` hides its progress.**\
-  `grep` or `cut` between it and a file holds the output back until the end.\
-  Run `python3 -u cluster/ops/job.py wait <id>` and read the file as it grows.
-- **A node you saw running may be off minutes later.**\
-  Nodes power off after their grace period, so a plan that said "already running" is stale by the time you queue the next job.\
-  Check `job.py status` just before you start a run that needs warm nodes.
-- **A new job with the same `--what` text is refused,** even when the older job is stopped.\
-  Say in the new text what is different this time, in 30 words or fewer per sentence.
-- **`--cells` still obeys the caps.**\
-  Symptom: the run reports fewer cells than you listed (4 of 6 on 2026-12-27).\
-  Cause: `--caps-mode certified` skips cells the proof has excluded, here `A12.0.9` and `B12.1.9`.\
-  Do this: compare `cells` in `run.json` with your list before reading a wall time.
-- **`results` can miss a node still uploading** (2026-12-29).\
-  Symptom: `results copied to a, b, c` for a four-node job.\
-  Cause: nodes upload a few seconds after the job is done.\
-  Do this: run `results` again after `30 s`; scripts should first wait for each node's `worker_excerpt.log` in S3.
-- **`PARKED` in `job.py status` means the node is stopped.**\
-  Symptom: a script that waits for `STOPPED*` never finishes (the node shows `PARKED (stopped by stop.sh)`).\
-  Cause: `stop.sh` leaves that label instead of `STOPPED_WAKEABLE`.\
-  Do this: treat both as stopped.
+- **Two queued jobs split nodes:** a node with nothing left to claim leaves after ~60 s and takes the next job; queue comparison runs sequentially.
+- **`job.py wake N` counts busy nodes:** "enough nodes (2) are already wanted" includes nodes busy on another session's job; read plan lines before approving and use `--node` when the node set matters.
+- **`--wake auto` starts one node:** use `--wake 2` (or more) for multi-node runs, and `--pick-only` to preview.
+- **`job.py wait` copies results:** if killed early, `~/pisot-test-runs/<job>` is missing; rerun `job.py wait <id>` to fetch finished results.
+- **Piping `job.py wait` buffers output:** run `python3 -u cluster/ops/job.py wait <id>` and read the file as it grows.
+- **Warm-node plans go stale:** nodes power off after grace; re-check `job.py status` right before starting.
+- **Duplicate `--what` refused:** even against a stopped job; explain what differs in <= 30 words per sentence.
+- **`--cells` obeys caps:** `--caps-mode certified` skips excluded cells (e.g. `A12.0.9`, `B12.1.9`); check `cells` in `run.json` before reading wall time.
+- **`results` upload race:** nodes finish uploading a few seconds after completion; if a node is missing, rerun `results` after `30 s` (scripts should wait for each node's `worker_excerpt.log` in S3).
+- **`PARKED` means stopped:** `stop.sh` leaves `PARKED (stopped by stop.sh)` instead of `STOPPED_WAKEABLE`; treat both as stopped.
 
 ## Pipeline and research lessons
 
-- **Nothing is "complete" by absence of failure.**\
-  Past bugs marked work done when it was not: a nonzero `enum_q` exit checkpointed truncated output as complete, a task with `pending_atomic` specs was marked complete, a resumed spec's `resume_cursor` was dropped, and a node with only claimed-elsewhere cells reported "job finished".\
-  Every completion path needs a positive proof.
-- **Every pruning or speed change needs an exact cross-check** before it touches results.\
-  That means set equality of Q lines and survivors against RAW enumeration on trace −1 tasks, plus the witness controls (the degree-16 trace −1 Pisot must still be found).\
-  A factor-branch check once showed `RAW=441 vs FB=438`, which traced to `L_rem == 1` where `>= 1` was meant, silently dropping non-primitive polynomials.
-- **Keep exact arithmetic exact.**\
-  In the verifier, `sum(...)/2` produced float `0.0` instead of `Fraction(0)` and tripped an integrality assert.\
-  Use `Fraction`/integers end to end in certification code.
-- **Busy time in a piece-queue run includes waiting.**\
-  A piece's `attempt_wall_sec` holds its `collect_wait_sec` (waiting for its children) and `commit_sec`.\
-  In `win-5-pq` those were 2,539 of 10,823 s, and real compute rose about 3%, not 57%.\
-  Compare `phases` (`enum_sec`, `filter_sec`) for work, and use the longest chain of dependent pieces, not core use, to explain a tail.
-- **`BUDGET_EXCEEDED` is undecided,** not ruled out (also in AGENTS.md).\
-  A larger LLL budget rarely helps, because the boxes run to 10^10–10^13 points.\
-  Exact leftover enumeration plus a root test is the way to close them.
+Correctness and performance-reading rules for search and verification.
 
-## Reading cloud evidence correctly
+- **Positive proof of completion:** never infer completion from absence of failure (past bugs: nonzero `enum_q` exit checkpointing truncated output, `pending_atomic` specs marked complete, dropped `resume_cursor`, held-elsewhere cells reported as done).
+- **Cross-check every pruning or speed change:** require set equality of Q lines and survivors against RAW enumeration on trace −1 tasks plus witness controls (degree-16 trace −1 Pisot must still be found; e.g. `RAW=441 vs FB=438` caught `L_rem == 1` dropping non-primitive polynomials).
+- **Keep exact arithmetic exact:** avoid float division like `sum(...)/2` in certification code; use `Fraction` and integers end to end.
+- **Piece-queue busy time includes waiting:** `attempt_wall_sec` includes `collect_wait_sec` and `commit_sec` (2,539 of 10,823 s in `win-5-pq`); compare `phases` (`enum_sec`, `filter_sec`) for compute and the longest dependent chain for tail latency.
+- **`BUDGET_EXCEEDED` is undecided:** never count it as ruled out; larger LLL budgets rarely close 10^10–10^13 point boxes (use exact leftover enumeration + root test).
 
-Cloud logs and clocks can be easy to misread.
+## Cloud evidence, disks, and destructive actions
 
-- **Timezones:** `aws s3 ls` prints times in the laptop's local timezone.\
-  JSON `ts` fields, CloudTrail and node journals are UTC.\
-  Convert before you compare.
-- **`aws ec2 get-console-output`** carries the time the console was captured, not the time of the last line.\
-  For when a node powered off, read its journal (`journalctl -D <mounted volume>/var/log/journal`) or CloudTrail.
-- **`LaunchTime`** changes on every start, including automatic Spot restarts.\
-  To find who stopped or started an instance, use `aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=StopInstances` (and `StartInstances`).\
-  `AWSServiceRoleForEC2Spot` means a Spot interruption or automatic restart, not a person.
-- **Instance IDs change** when Spot or a redeploy replaces a node, so docs go stale.\
-  Confirm with `aws ec2 describe-instances` before you act on an ID from a document.
-- **A claim with `session: null, ts: 0`** is a lease released by a clean worker shutdown (`S3WorkQueue.release`), not a placeholder or a bug.\
-  Anyone may take it at once.
-- **A B δ=0 cell that never starts is usually waiting for its twin.**\
-  In mode `A1B0`, the A δ=1 cell at the same (t, L) searches and caches its candidates, and the B δ=0 cell only filters that cache.\
-  B finishes seconds after A (B13 δ0 L8 took 2 s), and a second node cannot speed it up.\
-  The wait is the A cell's queue.
+Rules for reading cloud logs, listing disks, and avoiding data loss.
 
-## Listing disks
-
-Traps met while listing every disk for `docs/fleet.json`.
-
-- **Oracle resources are not in the root compartment.**\
-  **Symptom:** `oci bv boot-volume list` and `oci compute instance list` return nothing.\
-  **Cause:** the nodes live in the `pisot` compartment, and the tenancy (root) compartment holds none of them.\
-  **Fix:** find it with `oci iam compartment list --compartment-id <tenancy>` and pass its id.
-- **`aws ec2 describe-*` wraps its list in one key** (`Snapshots`, `Volumes`, `Images`).\
-  Unwrap it before you loop, or you iterate over the key name.
-- **A Google Hyperdisk is not counted in the regional disk quotas** (`gcloud compute regions describe` shows `DISKS_TOTAL_GB` usage 0 with a 100 GB Hyperdisk attached).\
-  Those quotas do not show how large a Hyperdisk may be.
-- **Snapshot sizes are the size of the source disk, not what is billed.**\
-  Snapshots are billed on the blocks they hold (`storageBytes` on Google).
-- **Never paste cloud ids into a document.**\
-  Use the alias in `docs/fleet.json` and keep the id in `docs/disk_ids.local.json`; `make check` refuses ids in tracked files.
-
-## Before destructive cloud actions
-
-Some actions erase a machine's disk for good, so check these first.
-
-- Spot root volumes have `DeleteOnTermination=true`.\
-  Snapshot them (and wait for `completed`) before cancelling a Spot request or terminating, so no checkpoint can be lost.
-- **Cancelling a persistent Spot request while its instance is stopped terminates the instance,** and the root volume goes with it.\
-  On 2026-12-21 this happened to one shard 14 minutes after the cancel.\
-  Only a snapshot taken beforehand kept its best checkpoint.\
-  To pause a node, stop its service and leave the request alone.
-- To read a stopped node's disk without starting it (which would start its worker), make a volume from a snapshot, attach it to a throwaway stock-Ubuntu helper in the same availability zone, and mount it `-o ro,noload`.\
-  Then tear the helper and the copy volume down.
+- **Timezones:** `aws s3 ls` prints local time; JSON `ts`, CloudTrail, and node journals are UTC.
+- **Poweroff time:** `aws ec2 get-console-output` timestamps capture time, not last line; use `journalctl -D <mounted volume>/var/log/journal` or CloudTrail.
+- **Start/stop attribution:** `LaunchTime` changes on every start; use `aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=StopInstances` (or `StartInstances`); `AWSServiceRoleForEC2Spot` means Spot interruption/auto-restart.
+- **Instance IDs drift:** confirm with `aws ec2 describe-instances` before acting on any documented ID.
+- **Released claims:** `session: null, ts: 0` is a clean release (`S3WorkQueue.release`), immediately claimable.
+- **`A1B0` twin wait:** a B δ=0 cell waits for its A δ=1 twin to cache candidates, then filters in seconds (e.g. B13 δ0 L8 took 2 s); a second node cannot speed it up.
+- **Oracle compartment:** nodes and boot volumes live in the `pisot` compartment, not tenancy root; find its id with `oci iam compartment list --compartment-id <tenancy>` (`oci bv boot-volume list` / `oci compute instance list` on root return empty).
+- **AWS list wrappers & GCP Hyperdisk quotas:** unwrap `Snapshots`/`Volumes`/`Images` from `aws ec2 describe-*`; GCP `DISKS_TOTAL_GB` ignores Hyperdisks (`storageBytes` is what snapshots bill, not source disk size).
+- **No cloud IDs in tracked docs:** use aliases in `docs/fleet.json` and keep IDs in gitignored `docs/disk_ids.local.json` (enforced by `make check-secrets`).
+- **Destructive Spot actions:** Spot root volumes have `DeleteOnTermination=true`, and cancelling a persistent Spot request while stopped terminates the instance and volume (~14 min later).\
+  Snapshot and wait for `completed` before cancelling or terminating; to pause, stop the service instead.\
+  To inspect a stopped disk safely, create a volume from a snapshot, attach to a throwaway Ubuntu helper in the same AZ, mount `-o ro,noload`, then tear down helper and copy volume.

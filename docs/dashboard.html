@@ -1388,9 +1388,8 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
       table, id: entry.id,
       cap: 0, maxCap: 500, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
       pending: false, tier: 'ddb-free', throttled: false, nextTarget: null,
-      // the first pill keeps its old unknown text; a table nothing reports yet reads as plainly missing
-      text: table === DDB_DEFAULT_TABLE ? `${label}— of ?` : `${label}no data`,
-      cls: table === DDB_DEFAULT_TABLE ? 'ddb-cap ddb-free' : 'ddb-cap ddb-unk',
+      // every pill reads the same when its table reports nothing
+      text: `${label}no data`, cls: 'ddb-cap ddb-unk',
       title: `${who}: unknown (no active worker feed or its status file)`,
     };
   }

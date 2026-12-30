@@ -273,7 +273,7 @@ python3 analysis/cube-pair/astra_a/real_units_gen.py --check    # fail if it wou
 ## The real cut in `A1B0` (on by default since v5)
 
 This is the probe above turned into a real cut: where the probe only counts a killed prefix, the cut skips it.
-It is on by default since `ENUM_Q_VERSION = 5` (#782, `PROOF-PATH` approved 2026-12-29); #786 (v6) widened the gate.
+It is on by default since `ENUM_Q_VERSION = 5` (#782, `PROOF-PATH` approved 2026-12-29); #786 (v6) widened the gate; v7 lets it run on AVX512-FP16 CPUs (#804, `PROOF-PATH` approved 2026-12-30).
 `ENUM_Q_CUBE_PAIR_A=0` rolls it back, and proof work refuses that.
 
 - **Switch:** `ENUM_Q_CUBE_PAIR_A` unset, empty or exactly `1` turns it on; `0`, `01`, ` 1`, `1 ` and `yes` leave it off.
@@ -326,7 +326,8 @@ They are explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "
 - **`cpc_cert_fail`:** slices where the start-up check failed, so the cut stayed off there. It should always be `0`.
 - **`cpc_ovf`:** slices where the overflow-checked moments found an overflow and switched the cut off. It should always be `0`.
 - **`cpc_ovf_nodes`:** nodes where the checked moments found an overflow, the first one included. Above zero it is a fault too, even without `cpc_ovf`.
-- **Faults:** `cpc_cert_fail > 0` or `cpc_ovf > 0` is a failure to investigate in any parity check or proof review (`q_search.cube_pair_cut_faults`). Node counts then differ, and a resumed run can switch the cut back on.
+- **`cpc_fp_unsupported`:** the `cpc_cert_fail` slices where the build itself was the reason: the compiler or its floating-point setup is not supported (`CPC_FP_OK` is `0`). `enum_q` then prints one `CPC_FP_UNSUPPORTED` line per process with the compiler version and formats. It should always be `0`.
+- **Faults:** any of these four counters above zero is a failure to investigate in any parity check or proof review (`q_search.cube_pair_cut_faults`). Node counts then differ, and a resumed run can switch the cut back on.
 - **Default rows:** a default (proof) row keeps the fault counters when they are above zero, but not `cpc_mode` or `cpc_cuts`. So a clean default row cannot by itself show that the cut was used.
 - **Per attempt:** each `enum_q` run counts the kills it meets. A piece that enters a killed prefix again, at or above the level where it was split, counts that kill again. So sums over pieces can exceed a whole run's count at those depths, and add up exactly below them.
 - **Below a cut:** a cut run cannot count the nodes it never visits. A run with only the probe on counts them as `cpa_shadow`.
