@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T14:49:12Z",
+ "generated_at": "2026-12-30T14:50:56Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,71 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T09:02:22Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52717131861,
-   "jobs": 20,
-   "longest_job": 138.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": null,
-   "slowest_checkout": 8.0,
-   "start_spread": 273.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     122.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     95.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     81.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     76.9,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     65.2,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     64.1,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     62.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 184.8,
-    "changes": 3.0,
-    "checks": 18.8,
-    "cluster": 22.8,
-    "enum": 1.6,
-    "fleet": 16.8,
-    "gap": 6.0,
-    "rust": 19.2,
-    "turnstile": 4.0,
-    "wait": 7.0
-   },
-   "wall": 285.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "chore/fp16-guard-followups",
    "conclusion": "success",
@@ -1720,6 +1655,68 @@
     "wait": 6.0
    },
    "wall": 181.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/shorten-fix-first-batch",
+   "conclusion": "success",
+   "created": "2026-12-30T14:47:47Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52773557299,
+   "jobs": 16,
+   "longest_job": 120.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": null,
+   "slowest_checkout": 5.0,
+   "start_spread": 142.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     108.8,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     107.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     89.8,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     82.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     78.8,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     77.6,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     73.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 83.0,
+    "changes": 2.0,
+    "checks": 8.0,
+    "cluster": 37.0,
+    "gap": 12.0,
+    "turnstile": 4.0,
+    "wait": 6.0
+   },
+   "wall": 153.0,
    "warn_sec": 150.0
   }
  ],
