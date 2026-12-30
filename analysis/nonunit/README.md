@@ -1,0 +1,71 @@
+# Rough size of the non-unit search
+
+This folder gives the roughest useful number for how big the trace −2 non-unit search would be.\
+It samples a tree that no one has built a real search for yet, and proves nothing.\
+Background: the plan in closed PR `#157` (`docs/NONUNIT_EXPANSION.md` on branch `hanna/nonunit-expansion-plan`).
+
+## What is sampled
+
+A non-unit is a Pisot polynomial `P` whose constant term `c0` has `|c0| ≥ 2`.\
+The unit search never visits these, because its cells fix `|c0| = 1`.
+
+- **The polynomial searched:** `D = P* − sign(c0)·P`, folded to a half-form `Q(y)` with `y = z + 1/z + 2`.
+- **Leading coefficient:** `k = |c0| − 1`, so `k = 1..10` for `|c0| ≤ 11`.
+- **Roots:** all real and distinct, in `(Y, 4)`, with at most one root `≤ 0`.
+  The one negative root is the pair `x, 1/x` with `x < −1`; `Y = −22` comes from `|x| < 24`.
+- **Half-degree `m`:** `7..18`, which covers `16 ≤ deg P ≤ 37` for both signs of `c0`.
+
+The tree is RAW: it keeps only real-rootedness and root location.\
+It has no energy prune, no `c1` window and no trace condition, so the true search is smaller.
+
+## How it works
+
+The sampler fixes the coefficients of `Q` from the top, as `enum_q` does.\
+At each node the next coefficient ranges over the integers of one open interval, found from sign changes at the roots of the previous derivative.\
+A Knuth path picks one child at random at each level, and the product of the branching counts estimates the tree.
+
+- **Program:** [nu_sample.c](nu_sample.c), one cell per call, about `8 µs` a path at `m = 18`.
+- **Job driver:** [nonunit_job.py](nonunit_job.py), one `(m, k)` cell at a time over `{workers}` processes.
+- **Output:** `cells/mMM_kKK.json` per cell and `summary.json`, under `{out}`.
+
+Each cell reports two numbers.
+
+- **`nodes`:** the size of the search tree, which prices the search.
+- **`leaves`:** how many `Q` pass every level, which prices the survivors.
+
+`paths_for_10pct` says how many paths the cell would need for a 10% standard error, if the spread stays as measured.
+
+## Checks
+
+The tests run in under `5 s` with `python3 -m unittest analysis/test_nonunit_sample.py`.
+
+| Check | Cells | Result |
+|---|---|---|
+| vs `enum_q` RAW | 7 | equal |
+| vs brute force | 4 | equal |
+| sampler vs exact | 1 | within 4 SE |
+
+- **vs `enum_q` RAW:** with `Y = 0` the exact count equals `enum_q`'s leaf count.
+- **vs brute force:** with `Y` from `−2` to `−5` the exact count equals a brute force with exact Sturm sequences.
+- **Sampler vs exact:** the test uses `m = 4`, `Y = −5`; by hand, `m = 5`, `Y = −6` gave `8.87e5 ± 0.61e5` nodes against `9.11e5` exact.
+
+## Dashboard
+
+The job writes `stages.json`, so its box shows cells done, the cell now and the ETA.\
+Non-unit cells have no square on the unit grid, so the grid draws none.
+
+## Run it
+
+```
+python3 cluster/ops/job.py start nonunit-size-1 --pick-only --pin <branch> --workdir analysis/nonunit \
+    --program "nonunit_job.py {out} --workers {workers}" --cell-feed yes \
+    --what "..." --learn "..." --series "nonunit-size"
+```
+
+## What it cannot show
+
+The numbers are a ceiling on a search that does not exist yet.\
+Energy cuts shrank the unit tree about `10^6` times at `t = 14` (`LOOKING_GLASS_P0.md`), but no such cut has a non-unit version.
+
+- **Not proved:** `|x| < 24`, `x < −1` in every sign and parity case, and `|c0| ≤ 11`.
+- **Not modelled:** windows on `c1`, and reconstructing `P` from `D`.
