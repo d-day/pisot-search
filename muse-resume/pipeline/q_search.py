@@ -30,8 +30,10 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 6
-# Defaults built into enum_q.c at ENUM_Q_VERSION = 6.
+ENUM_Q_VERSION = 7
+# v7: the A1B0 cube-pair cut also runs on CPUs whose compiler reports __FLT_EVAL_METHOD__ 16
+# (AVX512-FP16 with -march=native); until v6 it was silently off there. Same answers, other tree.
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 7.
 # Passing a non-default value (for example ENUM_Q_CUBE_PAIR_A=0, ENUM_Q_LAT_U=3,
 # ENUM_Q_A1B0_ALIVE=0, ENUM_Q_CUBE_PAIR=0/1, or ENUM_Q_TP_FAST=0) changes the search tree,
 # so worker.py refuses proof work with one set and ckpt_sync keeps those checkpoints separate.
@@ -40,7 +42,7 @@ ENUM_Q_VERSION = 6
 # ENUM_Q_CUBE_PAIR_PROBE_A=1 (default off) is the same for the A1B0 and A0 trees (cpa_*
 # counters); enum_q.c activates it only on exact raw "1", unlike ENUM_Q_A1B0_ALIVE below.
 # ENUM_Q_CUBE_PAIR_A=1 (default on in v5, PROOF-PATH approved 2026-12-29) is the real
-# cube-pair cut in the A1B0 tree (cpc_* counters, gate in enum_q.c cpc_allow: t=13, L=4..7).
+# cube-pair cut in the A1B0 tree (cpc_* counters, gate in enum_q.c cpc_allow: 18 (t, L) pairs).
 # Any nonempty raw value other than exact "1" (including "0" rollback or whitespace) is
 # refused on proof work and isolated in checkpoints.
 # ENUM_Q_A1B0_ALIVE=1 (default on since v3) narrows MODE_A1B0 subtrees once A1 or B0 is

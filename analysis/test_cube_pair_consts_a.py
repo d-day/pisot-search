@@ -28,8 +28,9 @@ Each check runs on three builds: -O2, and the node flags of cluster/build_linux.
 nodes). The last two may contract a*b+c into one fused multiply-add, so their bits can differ.
 
 The A1B0 dumps also carry enum_q's own start-up certification (cpc_cert, which the real cut
-runs once per E_1 slice; analysis/cube-pair/ERROR_BUDGET_A.md): its verdict on these constants
-must be "pass", its independent reference weights, kappa_0 and K_M(0) must lie within 1e-13 of
+runs once per E_1 slice; analysis/cube-pair/ERROR_BUDGET_A.md): where cert_platform says this
+compiler and build are supported (decided without asking CPC_FP_OK, the guard under test),
+CPC_FP_OK must be 1 and all 1000 repeated certifications must pass; its independent reference weights, kappa_0 and K_M(0) must lie within 1e-13 of
 the exact enclosures above, and its one-time costs are printed. The bumped builds below must
 make it fail.
 
@@ -54,8 +55,10 @@ from fractions import Fraction as Q
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPE = os.path.join(ROOT, 'muse-resume', 'pipeline')
 sys.path.insert(0, os.path.join(ROOT, 'analysis', 'cube-pair', 'astra_a'))
+sys.path.insert(0, os.path.join(ROOT, 'cluster'))
 
 import check_a  # noqa: E402
+import enum_q_flags  # noqa: E402
 
 CC = shutil.which('gcc') or shutil.which('cc')
 TOL_W, TOL_C = Q(1, 10**11), Q(1, 10**7)
@@ -82,16 +85,27 @@ def fp_ok(cc=CC, flags=()):
 
 
 def cert_platform(cc=CC, flags=()):
-    """(supported, why not): whether enum_q's start-up certification can pass with this compiler
-    and these flags, from the real CPC_FP_OK predicate (x86-64, GCC 13 or later, binary64,
-    80-bit long double, doubles evaluated as doubles); elsewhere the cut must stay off."""
-    v = fp_ok(cc, flags)
-    shown = ' '.join([str(cc), *flags])
-    if v is None:
-        return False, f'{shown}: no compiler, or it cannot preprocess enum_q.c with these flags'
-    if v == 0:
-        return False, f'CPC_FP_OK is 0 for {shown} (it needs x86-64, GCC 13 or later, binary64 doubles ' \
-                      'evaluated as doubles and an 80-bit long double)'
+    """(supported, why not): whether enum_q's start-up certification must pass with this compiler
+    and these flags. Decided without CPC_FP_OK, so that a guard that wrongly rejects a build fails
+    the tests instead of switching them off: GCC 13 or later (not clang) for x86-64 with the
+    standard ABI (not x32), read from the compiler's own macros without the flags, and only flags
+    the production builders accept (enum_q_flags.ALLOWED: no -mfpmath, fast-math or
+    -mlong-double-64)."""
+    if not cc:
+        return False, 'no C compiler'
+    p = subprocess.run([cc, '-dM', '-E', '-x', 'c', os.devnull], capture_output=True, text=True,
+                       env=enum_q_flags.compiler_env())
+    if p.returncode != 0:
+        return False, f'{cc} cannot list its predefined macros'
+    m = dict(re.findall(r'^#define (\w+) (.*)$', p.stdout, re.M))
+    if '__x86_64__' not in m or '__ILP32__' in m:
+        return False, f'{cc} does not target x86-64 with the standard ABI'
+    if '__clang__' in m or int(m.get('__GNUC__', 0)) < 13:
+        return False, f'{cc} is not GCC 13 or later'
+    try:
+        enum_q_flags.compiler_words(' '.join(flags))
+    except ValueError as e:
+        return False, f'not an approved build configuration: {e}'
     return True, ''
 
 
@@ -99,10 +113,11 @@ CERT_OK, CERT_WHY = cert_platform()
 if not CERT_OK and CC:
     print(f'NOTE: cube-pair certification is not supported here ({CERT_WHY}); positive certification '
           'checks skip and the fallback checks (cut stays off) run instead', file=sys.stderr)
-# Node-flag builds, each only where the compiler takes its flags (-march needs x86-64).
+# Node-flag builds: always where they are supported, elsewhere only where the compiler takes the
+# flags (-march needs x86-64).
 NODE_BUILDS = {'dump_native': NODE + ['-march=native'], 'dump_v3': NODE + ['-march=x86-64-v3']}
-BUILDS = {'dump': ['-O2'], **{k: v for k, v in NODE_BUILDS.items() if fp_ok(CC, v) is not None}}
-BUILD_CERT = {k: cert_platform(CC, v)[0] for k, v in BUILDS.items()}   # can each build certify?
+BUILDS = {'dump': ['-O2'], **{k: v for k, v in NODE_BUILDS.items() if cert_platform(CC, v)[0] or fp_ok(CC, v) is not None}}
+BUILD_CERT = {k: cert_platform(CC, v)[0] for k, v in BUILDS.items()}   # must each build certify?
 X86 = fp_ok(CC, ['-march=x86-64-v3']) is not None
 TOL_REF = Q(1, 10**13)                      # cpc_cert's reference values against the exact enclosures
 PAD = check_a.ln(Q(1000001, 1000000))
@@ -290,6 +305,9 @@ class ConstsA(unittest.TestCase):
         """cpc_cert passes on the real constants, and its own reference values are right."""
         print('\n build        t  cert  ref_us  slice_us  |w-ref|    |const-ref|  ref w vs exact')
         for build in BUILDS:
+            if BUILD_CERT[build]:                         # the guard must accept a supported build
+                with self.subTest(build=build):
+                    self.assertEqual(fp_ok(CC, BUILDS[build]), 1, 'CPC_FP_OK rejects a supported build')
             for t, mode, L in RUNS:
                 with self.subTest(build=build, t=t, mode=mode):
                     d = self.dump(t, mode, L, build)
@@ -300,7 +318,7 @@ class ConstsA(unittest.TestCase):
                     if not BUILD_CERT[build]:             # unsupported here: it must fail closed
                         self.assertEqual(c['pass'], '0', (cert_platform(CC, BUILDS[build])[1], c))
                         continue
-                    self.assertEqual(c['pass'], c['reps'], c)
+                    self.assertEqual((c['pass'], c['reps']), ('1000', '1000'), c)
                     self.assertEqual(sorted(d['refw']), list(range(1, t)))
                     worst = max(dist(d['refw'][k], tight_weights(M, k)) for k in range(1, t))
                     self.assertLessEqual(worst, TOL_REF)
@@ -312,6 +330,19 @@ class ConstsA(unittest.TestCase):
                     print(f" {build:12} {t} {c['pass']}/{c['reps']} {int(c['ref_ns']) / 1e3:7.1f} "
                           f"{int(c['slice_ns']) / 1e3:8.2f}  {float(c['dw']):.2e}  {float(c['dc']):.2e}    "
                           f"{float(worst):.2e}")
+        if not any(BUILD_CERT.values()):
+            print(f'\nSKIP positive certification (only the cut-off fallback was checked): {CERT_WHY}',
+                  file=sys.stderr)
+            self.skipTest(CERT_WHY)
+
+    def test_expected_support_ignores_the_guard(self):
+        """cert_platform never reads enum_q.c, and calls no forbidden build configuration supported."""
+        from unittest import mock
+        with mock.patch.dict(globals(), fp_ok=None, PIPE=None):
+            for flags in BUILDS.values():
+                self.assertEqual(cert_platform(CC, flags)[0], CERT_OK, flags)
+            for bad in ('-mfpmath=387', '-mfpmath=both', '-mlong-double-64', '-ffast-math'):
+                self.assertFalse(cert_platform(CC, ['-O3', bad])[0], bad)
 
     def test_control_bumped_weight_fails(self):
         for t in (13, 17):
