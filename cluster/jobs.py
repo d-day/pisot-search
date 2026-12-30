@@ -335,8 +335,7 @@ def check(raw):
                          'make the proof skip cells')
         for name, want in (('caps_mode', 'certified'), ('searcher', ''), ('verifier', ''),
                            ('enum_q', {}), ('survivors', ''), ('shared', True), ('workers', 0),
-                           ('settings', {}), ('budget_usd', 0), ('copy', False), ('snapshot_min', 0),
-                           ('pin', '')):
+                           ('settings', {}), ('budget_usd', 0), ('copy', False), ('snapshot_min', 0)):
             if job[name] != want:
                 raise BadJob(f'a proof job cannot change {name}; use a test job')
     elif job['queue']:

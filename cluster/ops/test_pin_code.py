@@ -158,11 +158,12 @@ class Pin(unittest.TestCase):
         self.assertIn('--pin', err)
         self.assertEqual(store.specs, {})
 
-    def test_a_proof_job_gets_no_default_pin(self):
-        job, out, err = self.start('--proof', '--t', '9', '--queue', 's3://b/queue/proof')
-        self.assertIsNone(err)
-        self.assertEqual(job['pin'], '')
-        self.assertNotIn('pinned', out)
+    def test_a_proof_job_is_pinned_to_origins_main(self):
+        for args, jid in (((), 'p-1'), (('--pin', 'main'), 'p-2'), (('--pin', self.tip[:8]), 'p-3')):
+            job, out, err = self.start('--proof', '--t', '9', '--queue', 's3://b/queue/proof', *args, jid=jid)
+            self.assertIsNone(err, args)
+            self.assertEqual(job['pin'], self.tip)
+            self.assertTrue(job['proof'])
 
     def test_starting_an_existing_job_again_does_not_add_a_pin(self):
         store = Store()
@@ -226,10 +227,17 @@ class Pin(unittest.TestCase):
         job, _, _ = self.new('--searcher', 'side', jid='x-4')                       # the default pin resolves it too
         self.assertEqual((job['pin'], job['searcher']), (self.tip, self.side))
 
-    def test_a_proof_job_and_a_watch_are_refused_a_pin(self):
-        job, _, err = self.start('--proof', '--t', '9', '--queue', 's3://b/queue/proof', '--pin', self.mid)
-        self.assertIsNone(job)
-        self.assertIn('a proof job cannot change pin', err)
+    def test_a_proof_job_on_other_code_or_on_the_nodes_own_code_is_refused(self):
+        store = Store()
+        for pin, why in ((self.mid, 'runs only on origin/main'), ('side', 'runs only on origin/main'),
+                         ('none', 'a proof job must be pinned')):
+            job, _, err = self.start('--proof', '--t', '9', '--queue', 's3://b/queue/proof', '--pin', pin, store=store)
+            self.assertIsNone(job, pin)
+            self.assertIn(why, err)
+            self.assertIn('Nothing was added', err)
+        self.assertEqual(store.specs, {})
+
+    def test_a_watch_is_refused(self):
         job, _, err = self.start('--watch-unit', 'x@*.service', '--node', 'n1', *ABOUT, '--pin', self.mid)
         self.assertIsNone(job)
         self.assertIn('removed (#818)', err)

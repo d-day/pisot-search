@@ -268,12 +268,14 @@ python3 cluster/ops/job.py start p1-b18 --pick-only --program "run_lean_bundle.s
 
 ## Pinned code
 
-Runs a test job on a fixed 40-digit commit via `cluster/node/job_code.sh`.\
-Every new test job is pinned: without `--pin` it gets `origin/main` as this clone last fetched it, and `job.py start` prints the commit.\
-`--pin <commit|branch>` names other code, and `--pin none` asks for the node's own code.\
-Proof jobs are never pinned, and restarting an existing job keeps its pin.
+Runs a job on a fixed 40-digit commit via `cluster/node/job_code.sh`.\
+Every new job is pinned: without `--pin` it gets `origin/main` as this clone last fetched it, and `job.py start` prints the commit.\
+`--pin <commit|branch>` names other code for a test job; `--pin none` (the node's own code) is allowed only for test jobs, which run in speculative mode.\
+A proof job runs only on `origin/main`: any other `--pin`, or `none`, is refused (`PROOF-PATH`).\
+Proof work keeps its results and checkpoints in the node's data folder, outside the checkout, so a pinned checkout being dropped loses nothing.\
+Restarting an existing job keeps its pin.
 
-- **Refused:** unknown commit, not on `origin`, missing `job_code.sh`, `HEAD`, proof (`PROOF-PATH`), watches. Resolves `--searcher`/`--verifier`/`--code` to full IDs; immutable; omit `--same-code`.
+- **Refused:** unknown commit, not on `origin`, missing `job_code.sh`, `HEAD`, a proof job not on `origin/main`, watches. Resolves `--searcher`/`--verifier`/`--code` to full IDs; immutable; omit `--same-code`.
 - **Node:** `$DATA/code/<commit>` worktree (shallow fetch `3×`, `PISOT_PIN_FETCH_WAIT`=`15 s`, no `FETCH_HEAD`). Copies `enum_q` if `enum_q.c`/`build_linux.sh` match (`.enum_q.sha`), else builds (~`35 s`). Runs pinned `cluster/node/run.sh` (`PISOT_SRC`). Keeps `PISOT_PIN_KEEP`=`3` (~`176 MB` each; unlinks `q_search_checkpoint` first).
 - **Node code stays:** `job_loop.py`, `cluster/jobs.py`, `update.sh`, idle `run.sh`.
 - **Stop/fail:** prep stop exits `75`; fetch/build fail exits `1` (retries). Logs `[pin] ready pin=... checkout=made|reused fetched=yes|no enum_q=copied|built|none sec=N keep=N`. Older `run.sh` silently ignores new settings; older nodes refuse `pin` (`unknown field(s)`).

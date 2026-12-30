@@ -97,14 +97,19 @@ class Format(unittest.TestCase):
         with self.assertRaises(J.BadJob):                               # a program job is not a search
             J.check(job(pin=self.SHA, settings=want, program=['python3', 'x.py'], t_min=None, t_max=None))
 
-    def test_pin_is_a_full_commit_id_never_a_branch_and_never_for_a_watch_or_the_proof(self):
+    def test_pin_is_a_full_commit_id_never_a_branch_and_never_for_a_watch(self):
         for bad in ('main', 'a' * 7, 'a' * 39, 'a' * 41, 'A' * 40, 'g' * 40, ' ' + 'a' * 39, 3, None, True, ['a' * 40]):
             with self.subTest(bad), self.assertRaises(J.BadJob):
                 J.check(job(pin=bad))
+            with self.subTest(bad, proof=True), self.assertRaises(J.BadJob):
+                J.check(job(proof=True, queue=PROOF_Q, pin=bad))
         with self.assertRaises(J.BadJob):                                           # a watch runs no code of its own
             J.check(job('w', watch='x@*.service', nodes=['n1'], shared=False, t_min=None, t_max=None, pin=self.SHA))
-        with self.assertRaises(J.BadJob):                                           # an old pin could bring back old caps
-            J.check(job(proof=True, queue=PROOF_Q, pin=self.SHA))
+
+    def test_a_proof_job_may_be_pinned(self):
+        # Every job is pinned. An old pin could bring back old caps, so job.py start allows a proof job only on
+        # origin/main (cluster/ops/test_pin_code.py); the node, which cannot know where main is, checks the form.
+        self.assertEqual(J.check(job(proof=True, queue=PROOF_Q, pin=self.SHA))['pin'], self.SHA)
 
     def test_a_proof_job_cannot_carry_test_settings(self):
         good = dict(proof=True, queue=PROOF_Q)
@@ -3208,7 +3213,7 @@ class ProofParity(unittest.TestCase):
         for kw in (
             dict(queue=''),
             dict(queue='s3://bucket/queue/test-runs/t14'),
-            dict(pin='a' * 40),
+            # a pin is allowed: every job is pinned (job.py allows a proof job only on origin/main)
             dict(searcher='main'),
             dict(verifier='main'),
             dict(enum_q={'ENUM_Q_CUBE_PAIR': '1'}),
