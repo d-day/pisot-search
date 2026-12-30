@@ -101,6 +101,20 @@ class Stage(Folder):
             ri.stage(self.folder, os.path.join(self.d, 'x'))
         self.assertIn('claims without certificate files', str(cm.exception))
 
+    def test_a_folder_with_a_subfolder_is_refused_and_ignored_names_are_printed(self):
+        self.make()
+        self.put('notes.txt', ['x'])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ri.stage(self.folder, os.path.join(self.d, 'x'))
+        self.assertIn("IGNORED: 1 entries are not certificate files and were not read: 'notes.txt'", out.getvalue())
+        os.mkdir(os.path.join(self.folder, 'more'))                 # it may hold certificates that would not be read
+        with self.assertRaises(SystemExit) as cm, contextlib.redirect_stdout(io.StringIO()):
+            ri.stage(self.folder, os.path.join(self.d, 'y'))
+        self.assertIn('SUBFOLDERS NOT CHECKED', str(cm.exception))
+        self.assertIn("'more'", str(cm.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.d, 'y', 'manifest.json')))
+
     def test_staging_twice_into_the_same_folder_works_and_leaves_the_operators_files_alone(self):
         self.make()
         out = os.path.join(self.d, 'x')

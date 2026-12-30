@@ -389,6 +389,9 @@ def main(argv=None):
             if line.startswith('CLAIMS WITHOUT CERTIFICATE FILES'):
                 summary['orphans'] = line[:300]
                 log('LOOK: ' + line[:300])
+            elif line.startswith('IGNORED:'):          # entries of the folder that are not certificate files
+                summary['ignored'] = line[:300]
+                log('LOOK: ' + line[:300])
         elif tag == 'err':
             if line.startswith('CERTCHECK_GROUPS '):
                 listed = json.loads(line.split(' ', 1)[1])['groups']
@@ -473,6 +476,7 @@ def main(argv=None):
     _write(os.path.join(a.run_dir, 'stages.json'), {**run.totals(), 'result': totals['result'],
                                                     'fast_path': summary.get('fast_path'),
                                                     'orphans': summary.get('orphans'),
+                                                    'ignored': summary.get('ignored'),
                                                     'run_failed': run_failed})
     shadow.emit('run_end', reason='stopped' if stopped else 'done', wall_sec=round(time.time() - t0, 3),
                 stages=totals)

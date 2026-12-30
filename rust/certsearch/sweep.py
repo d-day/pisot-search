@@ -1109,6 +1109,9 @@ SUMMARY_RE = re.compile(r'^groups (\d+); certificates: (\d+) checked, (\d+) fail
 FAST_RE = re.compile(r'^fast path: (\d+) accepted, (\d+) left to the exact function; disagreements \(CERTCHECK_MODE=both\): (\d+);', re.M)
 UNUSABLE_RE = re.compile(r'; unusable records: (\d+);', re.M)
 PASSED_LINE = 'RESULT: all certificates passed, all claims covered'
+# In folder mode certcheck adds ' (N entries not read)' when it ignored entries that are not certificate files, as the
+# .res.json files beside the certificates always are; nothing else may follow.
+PASSED_RE = re.compile(re.escape(PASSED_LINE) + r'( \(\d+ entries not read\))?')
 
 
 def group_of(name):
@@ -1205,7 +1208,7 @@ def read_certcheck(rc, text, planned):
         problems.append('unusable records: %s' % (unusable or 'line not found'))
     if 'CLAIMS WITHOUT CERTIFICATE FILES' in text:
         problems.append('claims without certificate files')
-    if PASSED_LINE not in text.splitlines():
+    if not any(PASSED_RE.fullmatch(line) for line in text.splitlines()):
         problems.append('no line %r' % PASSED_LINE)
     listed, groups = None, {}
     for line in text.splitlines():

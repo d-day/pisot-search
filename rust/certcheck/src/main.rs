@@ -141,8 +141,29 @@ fn trunc(s: &str) -> String {
     }
 }
 
+/// The same rules as `record_type` in certify2.py: a q record has `Q` and no root field; a root record has no `Q`;
+/// only `leaf2` has `a2`, `mu2` and `sg2`; only `claim2` has `A1`. Other fields that do not belong to a record
+/// (for example `cls` on a claim) are not refused here.
+fn fields_ok(r: &Rec) -> Result<(), String> {
+    if matches!(r.ty.as_str(), "qleaf" | "qsplit" | "qclaim") {
+        if r.q.is_none() || r.mask.is_some() || r.cls.is_some() || r.cuts.is_some() || r.counts.is_some() || r.range.is_some() {
+            return Err("expected a known-Q record".into());
+        }
+    } else if r.q.is_some() {
+        return Err("invalid root record: it has a Q field".into());
+    }
+    if r.ty != "leaf2" && (r.a2.is_some() || r.mu2.is_some() || r.sg2.is_some()) {
+        return Err("second moment fields require leaf2".into());
+    }
+    if r.a1.is_some() != (r.ty == "claim2") {
+        return Err("A1 belongs to claim2".into());
+    }
+    Ok(())
+}
+
 fn do_record(r: &Rec, qinfos: &HashMap<(i64, String, i64, Vec<i64>), Result<Arc<QInfo>, String>>) -> Item {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Item, String> {
+        fields_ok(r)?;
         match r.ty.as_str() {
             "leaf" | "leaf2" => {
                 let cell = cell_of(r)?;
@@ -572,6 +593,10 @@ fn main() {
     }
     std::panic::set_hook(Box::new(|_| {}));
     if args[0] == "--selftest" {
+        if args.len() > 1 {
+            eprintln!("certcheck --selftest takes no argument: {:?}", &args[1..]);
+            std::process::exit(2);
+        }
         let ok = std::panic::catch_unwind(selftest).unwrap_or(false);
         println!("RESULT: {}", if ok { "self-test passed" } else { "SELF-TEST FAILED" });
         std::process::exit(if ok { 0 } else { 1 });
@@ -581,6 +606,10 @@ fn main() {
     let mut orphan: Vec<String> = Vec::new();
     let mut nproc = 0usize;
     let mut report: Option<(Cell, i64)> = None;
+    // entries of the folder that are not certificate files: named in the output, never read
+    let mut ignored: Vec<String> = Vec::new();
+    // subfolders could hold certificates: the run fails instead of passing without them
+    let mut subfolders: Vec<String> = Vec::new();
     if args[0] == "--files" {
         groups.insert("files".into(), (args[1..].iter().map(PathBuf::from).collect(), Vec::new()));
     } else if args[0] == "--l2-report" {
@@ -589,7 +618,13 @@ fn main() {
             eprintln!("usage: certcheck --l2-report T CASE L MASK A1 FILE [FILE ...]");
             std::process::exit(2);
         }
-        let num = |i: usize| -> i64 { args[i].parse().unwrap_or(-1) };
+        // an argument that is not an integer is an error, not -1
+        let num = |i: usize| -> i64 {
+            args[i].parse().unwrap_or_else(|_| {
+                eprintln!("certcheck --l2-report: argument {} is not an integer: {}", i, args[i]);
+                std::process::exit(2)
+            })
+        };
         match Cell::new(num(1), &args[2], num(3), num(4)) {
             Ok(c) => report = Some((c, num(5))),
             Err(e) => {
@@ -600,11 +635,28 @@ fn main() {
         groups.insert("files".into(), (args[6..].iter().map(PathBuf::from).collect(), Vec::new()));
     } else {
         let dir = PathBuf::from(&args[0]);
+        // a second folder (or any other extra argument) would be ignored and its files never checked
+        if args.len() > 2 {
+            eprintln!("certcheck: unexpected argument(s) after NPROC: {:?}", &args[2..]);
+            std::process::exit(2);
+        }
         if args.len() > 1 {
-            nproc = args[1].parse().unwrap_or(0);
+            nproc = args[1].parse().unwrap_or_else(|_| {
+                eprintln!("certcheck: NPROC is not a number: {}", args[1]);
+                std::process::exit(2)
+            });
         }
         let mut names: Vec<PathBuf> = match std::fs::read_dir(&dir) {
-            Ok(rd) => rd.filter_map(|e| e.ok().map(|e| e.path())).collect(),
+            // an entry that cannot be read is an error, not a file that is not there
+            Ok(rd) => rd
+                .map(|e| match e {
+                    Ok(e) => e.path(),
+                    Err(e) => {
+                        eprintln!("{}: {}", dir.display(), e);
+                        std::process::exit(2)
+                    }
+                })
+                .collect(),
             Err(e) => {
                 eprintln!("{}: {}", dir.display(), e);
                 std::process::exit(2);
@@ -614,7 +666,17 @@ fn main() {
         let mut claims: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for p in names {
             let b = p.file_name().unwrap().to_string_lossy().to_string();
+            // a name with a control character (a newline) could print lines that look like the checker's own
+            if b.chars().any(|c| c.is_control()) {
+                eprintln!("certcheck: a file name has a control character: {:?}", b);
+                std::process::exit(2);
+            }
+            if p.is_dir() {
+                subfolders.push(b);
+                continue;
+            }
             if !(b.ends_with(".jsonl") || b.ends_with(".jsonl.gz")) {
+                ignored.push(b);
                 continue;
             }
             if let Some((t, case, l, m)) = cell_of_name(&b) {
@@ -643,7 +705,11 @@ fn main() {
                     Err(e) => orphan.push(e),
                 }
             } else {
-                groups.insert(format!("file {}", b), (vec![p], Vec::new()));
+                // two file names that read the same once made printable (not UTF-8) must not replace each other
+                if groups.insert(format!("file {}", b), (vec![p], Vec::new())).is_some() {
+                    eprintln!("certcheck: two files have the group name {:?}; one would not be checked", b);
+                    std::process::exit(2);
+                }
             }
         }
         for (k, v) in claims {
@@ -653,10 +719,18 @@ fn main() {
             }
         }
     }
-    if nproc > 0 {
-        rayon::ThreadPoolBuilder::new().num_threads(nproc).stack_size(64 << 20).build_global().unwrap();
+    if nproc > 4096 {
+        eprintln!("certcheck: NPROC {} is too large (at most 4096)", nproc);
+        std::process::exit(2);
+    }
+    let pool = if nproc > 0 {
+        rayon::ThreadPoolBuilder::new().num_threads(nproc).stack_size(64 << 20).build_global()
     } else {
-        rayon::ThreadPoolBuilder::new().stack_size(64 << 20).build_global().unwrap();
+        rayon::ThreadPoolBuilder::new().stack_size(64 << 20).build_global()
+    };
+    if let Err(e) = pool {
+        eprintln!("certcheck: cannot start the worker threads: {}", e);
+        std::process::exit(2);
     }
     // the table is verified before anything is checked
     if std::panic::catch_unwind(|| {
@@ -778,7 +852,18 @@ fn main() {
         rc = true;
         println!("NOTHING CHECKED: no certificate and no claim was read");
     }
-    println!("RESULT: {}", if rc { "FAILED" } else { "all certificates passed, all claims covered" });
+    if !ignored.is_empty() {
+        let names: Vec<String> = ignored.iter().take(50).map(|n| format!("{:?}", n)).collect();
+        let more = if ignored.len() > 50 { format!(" ... and {} more", ignored.len() - 50) } else { String::new() };
+        println!("IGNORED: {} entries are not certificate files and were not read: {}{}", ignored.len(), names.join(", "), more);
+    }
+    if !subfolders.is_empty() {
+        rc = true;
+        let names: Vec<String> = subfolders.iter().take(50).map(|n| format!("{:?}", n)).collect();
+        println!("SUBFOLDERS NOT CHECKED: {} subfolders may hold certificates and were not read: {}", subfolders.len(), names.join(", "));
+    }
+    let note = if ignored.is_empty() { String::new() } else { format!(" ({} entries not read)", ignored.len()) };
+    println!("RESULT: {}{}", if rc { "FAILED" } else { "all certificates passed, all claims covered" }, if rc { String::new() } else { note });
     std::process::exit(if rc { 1 } else { 0 });
 }
 

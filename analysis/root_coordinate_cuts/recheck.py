@@ -16,7 +16,7 @@ After the groups, a WINDOW REPORT says for every (t, case, L) whether the printe
 cover the whole admissible A_1 window certify2.a1_range(t, case, L).  "CLOSED" is decided here, from the checker's own
 output, not from the float tables of gen/collect.py.  Open windows do not change the exit status (a partial run is
 legitimate) unless RECHECK_REQUIRE_CLOSED=1 is set; a failed group makes the report invalid and it says so."""
-import contextlib, glob, gzip, io, json, os, re, sys, tempfile, time
+import contextlib, io, json, os, re, sys, tempfile, time, unicodedata
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -80,13 +80,56 @@ def run(files):
                 table=[l for l in out.splitlines() if l.startswith('  t=')])
 
 
+def list_folder(d):
+    """(certificate files, ignored names, subfolders) of folder d, split as the Rust checkers split it: a file is a
+    certificate file if its name ends in .jsonl or .jsonl.gz (dot files too); a subfolder is never read."""
+    files, ignored, subfolders = [], [], []
+    for b in sorted(os.listdir(d)):
+        if any(unicodedata.category(c) == 'Cc' for c in b):
+            raise ValueError('a file name has a control character: %r' % b)
+        p = os.path.join(d, b)
+        if os.path.isdir(p):
+            subfolders.append(b)
+        elif b.endswith('.jsonl') or b.endswith('.jsonl.gz'):
+            files.append(p)
+        else:
+            ignored.append(b)
+    return files, ignored, subfolders
+
+
+def folder_lines(ignored, subfolders):
+    """The IGNORED and SUBFOLDERS NOT CHECKED lines for the ignored names and subfolders of list_folder, '' for none."""
+    ign = 'IGNORED: %d entries are not certificate files and were not read: %s' % (
+        len(ignored), ', '.join(repr(n) for n in ignored[:50])) if ignored else ''
+    sub = 'SUBFOLDERS NOT CHECKED: %d subfolders may hold certificates and were not read: %s' % (
+        len(subfolders), ', '.join(repr(n) for n in subfolders[:50])) if subfolders else ''
+    return ign, sub
+
+
+def certificate_files(d):
+    """For the callers of plan() other than this command line (recheck_run.py, recheck_item.py): the certificate files of
+    folder d.  Prints the IGNORED line, and refuses (SystemExit) a folder with a subfolder, which may hold certificates that
+    plan() does not read, and a file name with a control character."""
+    try:
+        files, ignored, subfolders = list_folder(d)
+    except (OSError, ValueError) as ex:
+        raise SystemExit('ERROR: %s' % ex)
+    ign, sub = folder_lines(ignored, subfolders)
+    if ign:
+        print(ign, flush=True)
+    if sub:
+        raise SystemExit('ERROR: %s; refused, nothing was checked' % sub)
+    return files
+
+
 def plan(d, tmp):
     """Group the files of folder d exactly as the command line does.
     Returns ([(key, files)], orphan claim keys): key is (t, case, L, mask), or ('leaf', file name);
     a group's claims are written to a file in tmp and added to its files."""
-    op = lambda p: gzip.open(p, 'rt') if p.endswith('.gz') else open(p)
+    import certify2
+    op = certify2.strict_lines
     groups, claims = {}, {}
-    for f in sorted(glob.glob(os.path.join(d, '*.jsonl')) + glob.glob(os.path.join(d, '*.jsonl.gz'))):
+    for f in list_folder(d)[0]:
         b = os.path.basename(f)
         m = re.match(r'(?:root|fb|l2)_t(\d+)_([AB][01])_L(\d+)_m(\d+)_', b)
         if m:
@@ -117,7 +160,19 @@ if __name__ == '__main__':
         print('\n'.join(rep_)); print('WINDOW REPORT from logs: %d windows CLOSED, %d OPEN (checker of THIS tree: sha256 %s; the logs name their own)' % (nc, no, checker_sha256()))
         sys.exit(0)
     print('checker: certify2.py sha256 %s' % checker_sha256(), flush=True)
-    d = sys.argv[1]; nproc = int(sys.argv[2]) if len(sys.argv) > 2 else 4
+    d = sys.argv[1]
+    if len(sys.argv) > 3:
+        sys.exit('recheck.py: unexpected argument(s) after NPROC: %r' % sys.argv[3:])
+    try:
+        nproc = int(sys.argv[2]) if len(sys.argv) > 2 else 4
+        if not 1 <= nproc <= 4096:           # the limit of the Rust checkers
+            raise ValueError
+    except ValueError:
+        sys.exit('recheck.py: NPROC is not a number from 1 to 4096: %r' % sys.argv[2])
+    try:
+        _, ignored, subfolders = list_folder(d)
+    except (OSError, ValueError) as ex:
+        sys.exit('recheck.py: %s' % ex)
     planned, orphan = plan(d, tempfile.mkdtemp())
     jobs = [files for _, files in planned]
     t0 = time.time()
@@ -141,11 +196,16 @@ if __name__ == '__main__':
         rc = 1; print('CLAIMS WITHOUT CERTIFICATE FILES:', orphan[:5])
     if tot['leaves'][0] + tot['claims'][0] + tot['qclaims'][0] == 0:     # an empty folder proves nothing
         rc = 1; print('NOTHING CHECKED: no certificate and no claim was read')
+    ign, sub = folder_lines(ignored, subfolders)
+    if ign:
+        print(ign)
+    if sub:                                  # they may hold certificates
+        rc = 1; print(sub)
     if wrep:
         print('WINDOW REPORT%s' % (' (INVALID: a group failed)' if rc else ''))
         for l in wrep: print(l)
         print('windows: %d CLOSED, %d OPEN' % (nclosed, nopen))
-    print('RESULT:', 'FAILED' if rc else 'all certificates passed, all claims covered')
+    print('RESULT:', 'FAILED' if rc else 'all certificates passed, all claims covered' + (' (%d entries not read)' % len(ignored) if ignored else ''))
     if os.environ.get('RECHECK_REQUIRE_CLOSED') == '1' and nopen:
         print('RECHECK_REQUIRE_CLOSED=1 and %d window(s) are open' % nopen); rc = 1
     sys.exit(rc)

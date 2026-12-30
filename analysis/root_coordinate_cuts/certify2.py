@@ -21,9 +21,10 @@ Record types (one JSON object per line):
 
 Exit status 0 only if every leaf passes and every claim is covered.  Everything else is loud.
 """
-import gzip
+import codecs
 import json
 import sys
+import zlib
 from fractions import Fraction as Fr
 from math import gcd
 
@@ -1035,10 +1036,73 @@ def leaf_children(pat, key, by):
     return out
 
 
+# ----------------------------------------------------------------------------- reading
+def strict_lines(path):
+    """The lines of a text file, or of a gzip file made of whole members only: a truncated member, or anything after
+    the last member (even zero bytes), is an error, as in the Rust checkers.  (gzip.open ignores zero padding.)"""
+    try:
+        if not path.endswith('.gz'):
+            with open(path) as fh:
+                yield from fh
+            return
+        dec, d, rest = codecs.getincrementaldecoder('utf-8')(), None, ''
+        pending, members = b'', 0
+        with open(path, 'rb') as raw:
+            while True:
+                if not pending:
+                    pending = raw.read(1 << 20)
+                    if not pending:
+                        break
+                if d is None:
+                    d = zlib.decompressobj(31)
+                    members += 1
+                data = d.decompress(pending)
+                if d.eof:
+                    pending, d = d.unused_data, None
+                else:
+                    pending = b''
+                rest += dec.decode(data)
+                *full, rest = rest.split('\n')
+                for line in full:
+                    yield line + '\n'
+        if d is not None:
+            raise ValueError('truncated gzip member')
+        if members == 0:
+            raise ValueError('no gzip member (an empty file)')
+        rest += dec.decode(b'', final=True)
+        if rest:
+            yield rest
+    except zlib.error as ex:
+        raise ValueError('%s: %s' % (path, ex))
+
+
+class strict_open:
+    """`with strict_open(path) as fh: for line in fh` over strict_lines."""
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def __iter__(self):
+        return strict_lines(self.path)
+
+
+# the fields a record may have (the same set as the Rust checkers, which refuse any other)
+FIELDS = frozenset(('type', 't', 'case', 'L', 'mask', 'cls', 'gst', 'cuts', 'counts', 'wpos', 'by', 'range', 'den',
+                    'lden', 'lam', 'kap', 'nu', 'x', 'a2', 'mu2', 'sg2', 'Q', 'A1'))
+
+
 # ----------------------------------------------------------------------------- the inequality
 def record_type(r):
     """Validate the fields that determine which proof is evaluated and stored."""
     ty = r['type']
+    unknown = sorted(set(r) - FIELDS)
+    if unknown:
+        raise ValueError('unknown field %s' % ', '.join(unknown))
     if ty in ('qleaf', 'qsplit', 'qclaim'):
         if 'Q' not in r or any(k in r for k in ('mask', 'cls', 'cuts', 'counts', 'range')):
             raise ValueError('expected a known-Q record')
@@ -1231,7 +1295,7 @@ def main(paths):
     nleaf = nfail = 0
     worst = None
     for path in paths:
-        with (gzip.open(path, 'rt') if path.endswith('.gz') else open(path)) as fh:
+        with strict_open(path) as fh:
             for ln, line in enumerate(fh, 1):
                 line = line.strip()
                 if not line:

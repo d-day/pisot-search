@@ -4,12 +4,16 @@ end-to-end trial described in docs/TEST_RUNS.md, not here.
 
     python3 -m unittest analysis.test_recheck_run -v
 """
+import contextlib
 import gzip
+import io
 import json
 import os
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -83,6 +87,45 @@ class Inputs(unittest.TestCase):
             with open(a, 'w') as f:
                 f.write('two\n')
             self.assertNotEqual(h1, rr.inputs_digest(rr.input_hashes(d))[0])
+
+    def test_the_hashed_inputs_are_the_files_plan_reads(self):
+        with tempfile.TemporaryDirectory() as top:
+            d = os.path.join(top, 'run[1]')                         # a glob pattern would read this name as a class
+            os.mkdir(d)
+            touch(d, 'root_t14_A0_L8_m0_x.jsonl', 'one\n')
+            touch(d, '.hidden.jsonl', 'two\n')                     # plan() reads dot files, so they are hashed too
+            touch(d, 'notes.txt', 'not read\n')
+            hashes = rr.input_hashes(d)
+            self.assertEqual(sorted(os.path.basename(f) for f in hashes), ['.hidden.jsonl', 'root_t14_A0_L8_m0_x.jsonl'])
+            with tempfile.TemporaryDirectory() as tmp:
+                planned, _ = recheck.plan(d, tmp)
+            self.assertEqual(sorted(hashes), sorted(f for _, files in planned for f in files))
+            _, lines = rr.inputs_digest(hashes)
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(lines[0].startswith('.hidden.jsonl '), lines)
+
+
+class FolderChecks(unittest.TestCase):
+    def test_a_folder_with_a_subfolder_is_refused_before_anything_is_checked(self):
+        import worker
+        about = types.SimpleNamespace(refusal=lambda *a: None)
+        with tempfile.TemporaryDirectory() as top:
+            d, rd = os.path.join(top, 'certs'), os.path.join(top, 'r1')
+            os.makedirs(d)
+            os.makedirs(rd)
+            touch(d, 'root_t14_A0_L8_m0_x.jsonl')
+            touch(d, 'notes.txt')
+            os.mkdir(os.path.join(d, 'more'))                       # it may hold certificates that plan() does not read
+            out = io.StringIO()
+            with mock.patch.object(worker, 'check_test_run_args', return_value=None), \
+                    mock.patch.object(worker, '_run_about', return_value=about), \
+                    mock.patch.object(recheck, 'plan', side_effect=AssertionError('planned a refused folder')), \
+                    contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+                rr.main(['--test-run', 'r1', '--run-dir', rd, '--dir', d])
+            self.assertIn('SUBFOLDERS NOT CHECKED', str(cm.exception))
+            self.assertIn("'more'", str(cm.exception))
+            self.assertIn("IGNORED: 1 entries are not certificate files and were not read: 'notes.txt'", out.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(rd, 'inputs.txt')))
 
 
 class State(unittest.TestCase):
