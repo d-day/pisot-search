@@ -92,7 +92,7 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
     r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
     r'|cpa_(?:mode|(?:kill|shadow|dead_(?:a1|b0)|hits_(?:a1|b0|a0)f[01])(?:_\d+)?)'
-    r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?)'
+    r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?|fp_unsupported)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 
@@ -110,7 +110,9 @@ def research_counter_fields(stderr, env=None):
     (research_settings). Otherwise only the cube-pair cut's fault counters that are above zero
     (CUBE_PAIR_FAULT_COUNTERS), which the default (proof) configuration must keep too; a clean
     ordinary run's outcome and row stay as they were. A fault also prints a CUBE_PAIR_FAULT line
-    to stderr (cube_pair_cut_faults explains what a fault means)."""
+    to stderr (cube_pair_cut_faults explains what a fault means), then enum_q's own
+    CPC_FP_UNSUPPORTED line when it printed one: enum_q's stderr is captured, so without this
+    the compiler and formats would never reach the node's log."""
     c = parse_research_counters(stderr)
     out = {}
     if 'cube_pair_mode' in c and 'cube_pair_cuts' in c:
@@ -125,13 +127,17 @@ def research_counter_fields(stderr, env=None):
         print('CUBE_PAIR_FAULT' + cube_pair_fault_text(c) + ': the A1B0 cube-pair cut switched itself '
               'off in some slice; the answers are kept, but the run is not a clean comparison '
               '(analysis/cube-pair/ERROR_BUDGET_A.md)', file=sys.stderr, flush=True)
+        for line in (stderr or '').splitlines():
+            if line.startswith(FP_UNSUPPORTED_PREFIX):
+                print(line, file=sys.stderr, flush=True)
     return out
 
 
 # Counters of the A1B0 cube-pair cut (ENUM_Q_CUBE_PAIR_A) that mean it switched itself off in some
 # slice: a failed start-up certification (cpc_cert_fail) or an overflow in the checked moments
-# (cpc_ovf, and cpc_ovf_nodes, the nodes where one was found; any of the three above zero is a
-# fault, so a row with cpc_ovf_nodes alone cannot pass as clean). The answers stay right, but node counts then differ from a run where the cut stayed
+# (cpc_ovf, and cpc_ovf_nodes, the nodes where one was found; any of them above zero is a
+# fault, so a row with cpc_ovf_nodes alone cannot pass as clean). cpc_fp_unsupported counts the
+# cpc_cert_fail slices where the build itself was the reason (CPC_FP_OK is 0 in enum_q.c). The answers stay right, but node counts then differ from a run where the cut stayed
 # on, and a resumed piece starts a new slice in which the cut can be on again. A parity check or
 # a proof review must treat either as a failure to investigate (analysis/cube-pair/ERROR_BUDGET_A.md).
 # What a fault does: the result is correct and is kept (throwing it away would only re-run a
@@ -141,9 +147,11 @@ def research_counter_fields(stderr, env=None):
 # answer check of test runs, the test-run report and cluster/ops/evaluate.py, apart from the
 # answer comparison) reports a problem, so such a run never passes as a clean parity or
 # proof-comparison run.
-CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes')
+CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes', 'cpc_fp_unsupported')
 # Kept even without a research switch: all of the fault counters.
 CUBE_PAIR_FAULT_COUNTERS = CUBE_PAIR_CUT_FAULTS
+# Start of the line enum_q prints once per process when cpc_fp_unsupported begins to count.
+FP_UNSUPPORTED_PREFIX = 'CPC_FP_UNSUPPORTED '
 
 
 def cube_pair_cut_faults(counters):
