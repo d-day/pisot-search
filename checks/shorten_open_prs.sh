@@ -2,17 +2,14 @@
 # Open the pull requests of one test-shortening batch (.github/workflows/shorten-tests.yml, job open-prs).
 #   one pull request per accepted file: the shortened file plus its ledger line
 #   one ledger pull request for every other file of the batch: why it failed and what it cost
+#   one tune pull request when the run tuned the loop instead (tune/tune.json): new settings, cost, Fable's reasoning
 # Never runs model output: it copies files and runs checks/shorten_tests.py from main.
-# Usage: bash checks/shorten_open_prs.sh ARTIFACT_DIR   (selection/, proposals/, result-*/ inside)
+# Usage: bash checks/shorten_open_prs.sh ARTIFACT_DIR   (selection/, proposals/, result-*/, tune/ inside)
 set -euo pipefail
 A=$1
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/stdout}
-[ -d "$A/proposals" ] || { echo "no proposals in this batch (budget gate or setup stop): nothing to open" | tee -a "$SUMMARY"; exit 0; }
-mkdir -p "$A/results"
-for d in "$A"/result-*/; do [ -d "$d" ] && cp "$d"*.json "$A/results/" 2>/dev/null || true; done
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-base=$(git rev-parse HEAD)
 
 open_pr() {  # open_pr BRANCH TITLE BODY_FILE: open the pull request, then start `tests` on its branch.
   # A pull request opened with GITHUB_TOKEN starts no workflow; a workflow_dispatch from it does. The run's
@@ -20,6 +17,26 @@ open_pr() {  # open_pr BRANCH TITLE BODY_FILE: open the pull request, then start
   gh pr create --base main --head "$1" --title "$2" --body-file "$3"
   gh workflow run tests.yml --ref "$1"
 }
+
+if [ -f "$A/tune/tune.json" ]; then
+  base=$(git rev-parse HEAD); run=${GITHUB_RUN_ID:-local}; br="shorten/tune-$run"; tmp=$(mktemp -d)
+  git checkout -q -B "$br" "$base"
+  python3 checks/shorten_tests.py apply-tune --tune "$A/tune/tune.json" --body "$tmp/body.md"
+  printf '\nOpened by `.github/workflows/shorten-tests.yml`.\n' >> "$tmp/body.md"
+  changed=$(jq -r 'if .proposed then "settings proposed" else "no valid settings; cost recorded" end' "$A/tune/tune.json")
+  git add checks/shorten_ledger.json
+  git commit -q -m "tests: shortening loop tune ($changed)"
+  git push -q -u origin "$br"
+  open_pr "$br" "tests: shortening loop tune ($changed)" "$tmp/body.md"
+  git checkout -q "$base"
+  { echo "## Test-shortening tune"; echo; cat "$tmp/body.md"; } >> "$SUMMARY"
+fi
+
+[ -d "$A/proposals" ] || { echo "no proposals in this run: no shortening pull requests" | tee -a "$SUMMARY"; exit 0; }
+mkdir -p "$A/results"
+for d in "$A"/result-*/; do [ -d "$d" ] && cp "$d"*.json "$A/results/" 2>/dev/null || true; done
+base=$(git rev-parse HEAD)
+
 # Best saving of the whole batch: the halt rule needs it even when one call records only part of the batch.
 best=$(jq -s '[.[].saving // 0] | max // 0' "$A"/results/*.json 2>/dev/null || echo 0)
 

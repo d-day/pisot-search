@@ -29,6 +29,18 @@ Change them in a pull request.
 - `top_n`: how many of the slowest unprocessed files to look at, `10` to start.
 - `pick_m`: how many of those to send to Fable, `2` to start.
 
+## Self-tuning
+
+Every few batches, Fable reviews how the loop is doing and proposes new settings.
+It proposes through a pull request, so nothing changes until Drew merges it.
+
+- **When:** once `tune_every_files` (`6`) more files are in the ledger since the last tune; that run tunes instead of shortening.
+- **What it may change:** `top_n` (`2`-`50`), `pick_m` (`1`-`5`, never above `top_n`), `min_saving` (`0.10`-`0.90`) and `min_saved_s` (`1`-`120`).
+- **Never tunable:** `approved_usd`, the `30` USD hard cap, the stop rule and the gate checks.
+- **Invalid proposals:** an unknown key, a missing key or an out-of-range value rejects the whole proposal; only its cost is recorded.
+- **Cost:** each tune is one Fable call, counted in the same budget (`tunes` in the ledger).
+- **Off switch:** set `tune_enabled` to `false` in the ledger.
+
 ## The gate
 
 The gate is the set of checks an answer must pass before it becomes a pull request.
