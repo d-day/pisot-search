@@ -48,7 +48,7 @@ REJECTED = ('@flags.rsp', '-DENUM_Q_TEST_BUILD', '-DCPA_TEST_CUT=1', '-DCPC_TEST
             '--include=x.h', '--imacros=m.h', '--sysroot=/x', '-nostdinc', '-specs=x', '--specs=x', '-Bdir',
             '-fplugin=x.so', '-ffast-math', '-Ofast', '-funsafe-math-optimizations', '-ffinite-math-only',
             '-fassociative-math', '-freciprocal-math', '-mpc32', '-mpc64', '-mpc80', '-mfpmath=387',
-            '-mno-sse2', '-m32', 'CPA_KILL_BELOW=1', 'CK_DUMP_A=1')
+            '-mfpmath=both', '-mno-sse2', '-m32', 'CPA_KILL_BELOW=1', 'CK_DUMP_A=1')
 # Files that must be found by the scan below, so that a broken scan cannot pass by finding nothing.
 KNOWN_BUILDERS = ('cluster/build_linux.sh', 'cluster/node/test_code.sh', 'Makefile',
                   '.github/workflows/tests.yml', 'analysis/cube-pair/bench/setup.sh',
@@ -435,6 +435,7 @@ class BuildFlags(unittest.TestCase):
     @unittest.skipUnless(BASH and POSIX, 'needs bash on a POSIX system')
     def test_build_linux_refuses_before_compiling(self):
         for env in ({'ARCH_FLAGS': '-march=native -ffast-math'}, {'ARCH_FLAGS': '-march=native -mpc64'},
+                    {'ARCH_FLAGS': '-march=sapphirerapids -mfpmath=both'},   # still method 16, so CPC_FP_OK is 1
                     {'CFLAGS': '-O2 -include x.h'}, {'CFLAGS': '-Wp,-DCPA_TEST_CUT=1'},
                     {'CFLAGS': '-Xpreprocessor -DENUM_Q_TEST_BUILD'}, {'CFLAGS': '-imacros m.h'},
                     {'CFLAGS': '-UCPC_FP_OK'}, {'CFLAGS': '-mpc32'}, {'ARCH_FLAGS': '-O3'}):
