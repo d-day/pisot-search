@@ -670,7 +670,7 @@ def config_settings(raw_pairs):
         else:
             bad.append(f'{name}: {got}')
     if bad:
-        allowed = '; '.join(f'{n} {lo}-{hi}' for n, (_, lo, hi, _w) in sorted(LS.SCHEMA.items()))
+        allowed = '; '.join(f'{n} {LS.describe(n)}' for n in sorted(LS.SCHEMA))
         sys.exit('error: nothing was written.\n  ' + '\n  '.join(bad) + f'\nSettings that can be changed this way: {allowed}')
     return out
 
@@ -694,14 +694,17 @@ def config_write(store, obj, change, now, by=None, note=''):
 
 
 def config_rows(store, reports):
-    """[(node, what it should apply, what its last report says it applies, how old the report is)] for `config show`."""
+    """[(node, what it should apply, what its last report says it applies, which of those its last job started with,
+    when it reported)] for `config show`. A report without `live` (or, for the job-start settings, without `live_job`)
+    comes from code too old for it: that part is None."""
     fleet, _ = store.live_read(LS.FLEET)
     rows = []
     for node in sorted(reports):
         mine, _ = store.live_read(LS.node_object(node))
         want, _src, _err = LS.merge(fleet, mine)
         rep = reports[node]
-        rows.append((node, want, rep.get('live') if 'live' in rep else None, rep.get('ts')))
+        rows.append((node, want, rep.get('live') if 'live' in rep else None,
+                     rep.get('live_job') if 'live_job' in rep else None, rep.get('ts')))
     return fleet, rows
 
 
@@ -711,17 +714,26 @@ def config(store, a, now):
         fleet, rows = config_rows(store, reports)
         values, _, errors = LS.merge(fleet, None)
         out = {'fleet': values, 'errors': errors,
-               'nodes': {n: {'should': w, 'applies': got, 'report_age_sec': None if ts is None else now - int(ts)}
-                         for n, w, got, ts in rows}}
+               'nodes': {n: {'should': w, 'applies': got, 'job_started_with': job_got,
+                             'report_age_sec': None if ts is None else now - int(ts)}
+                         for n, w, got, job_got, ts in rows}}
         if a.json:
             print(json.dumps(out, indent=1))
             return 0
         print('fleet: ' + (', '.join(f'{k}={v}' for k, v in values.items()) or '(nothing set; nodes use their own settings)'))
         for name, why in errors.items():
             print(f'  refused {name}: {why}')
-        for n, want, got, ts in rows:
+        for n, want, got, job_got, ts in rows:
+            at_start = {k: v for k, v in want.items() if k in LS.AT_JOB_START}
+            later = sorted(k for k, v in at_start.items() if str((job_got or {}).get(k)) != str(v))
             if got is None:
                 state = 'old code (no live settings yet)'
+            elif at_start and job_got is None:
+                state = 'old code (no job-start settings yet)'
+            elif got == want and later:
+                state = ('applied, but ' if len(later) < len(want) else 'read; ') + ', '.join(later) + ' used from the next job'
+            elif got == want and not want and job_got:
+                state = 'nothing set (the last job started with ' + ', '.join(f'{k}={v}' for k, v in sorted(job_got.items())) + ')'
             elif got == want:
                 state = 'applied' if want else 'nothing set'
             else:
@@ -733,6 +745,9 @@ def config(store, a, now):
     who = f'node {a.node}' if a.node else 'every node'
     if a.action == 'set':
         new = config_settings(a.words)
+        fleet_wide = sorted(k for k in new if k in LS.NODE_ONLY) if not a.node else []
+        if fleet_wide:
+            sys.exit(f'error: nothing was written. {", ".join(fleet_wide)} is for one node (nodes have 2 to 32 cores): add --node NAME')
         before, after = config_write(store, obj, lambda cur: dict(cur, **new), now, by=a.by, note=a.note)
         if before == after:
             print(f'{obj}: already set that way; nothing written')
@@ -741,6 +756,9 @@ def config(store, a, now):
         tell('config', obj, f'{who}: ' + ', '.join(changes), by=a.by)
         print(f'{obj}: ' + ', '.join(changes))
         print(f'{who} reads it within about {LS.LIVE_SEC} s while it runs; a stopped node picks it up when it starts. job.py config show says who has it.')
+        later = sorted(k for k in new if k in LS.AT_JOB_START)
+        if later:
+            print(f'{", ".join(later)}: used when the next job starts; a job already running keeps what it started with.')
         return 0
     if a.action == 'clear':
         names = list(a.words)

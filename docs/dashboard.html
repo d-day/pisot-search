@@ -53,13 +53,9 @@
   @media(prefers-reduced-motion:reduce){ .feed-pills .pill:not(.billed){ transition: none; } }
   .feed-pills .pill .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 2px solid var(--card); box-sizing: content-box; }
   .feed-pills .pill .dot.live { box-shadow: none; }
-  .fable-fuel { font:600 0.72rem ui-monospace,Menlo,Consolas,monospace; padding:2px 8px; border:1px solid var(--border); border-radius:999px; color:var(--muted); white-space:nowrap; }
-  .fable-fuel i { display:inline-block; width:38px; height:5px; margin:0 5px 1px; border-radius:3px; background:var(--border); vertical-align:middle; overflow:hidden; }
-  .fable-fuel i b { display:block; height:100%; background:var(--green); }
-  .fable-fuel.paced { color:var(--amber); border-color:var(--amber); } .fable-fuel.paced i b { background:var(--amber); }
-  .fable-fuel.stopped, .fable-fuel.stale { color:var(--red); border-color:var(--red); } .fable-fuel.stopped i b { background:var(--red); }
   .ddb-cap { display:inline-flex; align-items:center; gap:5px; font:600 0.72rem ui-monospace,Menlo,Consolas,monospace; padding:2px 9px; border:1px solid #38bdf8; border-radius:999px; color:#7dd3fc; background:rgba(14,116,144,.16); white-space:nowrap; transition:box-shadow .18s ease, border-color .18s ease; }
   .ddb-cap svg.ddb-ico { width:12px; height:12px; flex:none; stroke:currentColor; fill:none; stroke-width:1.7; }
+  .ddb-cap.ddb-unk { color:#94a3b8; border-color:#475569; background:rgba(71,85,105,.18); }
   .ddb-cap.ddb-mid { color:#fcd34d; border-color:#f59e0b; background:rgba(180,83,9,.18); }
   .ddb-cap.ddb-max { color:#fed7aa; border-color:#f97316; background:rgba(153,27,27,.36); box-shadow:0 0 10px rgba(249,115,22,.55), inset 0 0 6px rgba(220,38,38,.35); }
   .ddb-cap.throttled { cursor:pointer; border-color:#ef4444; box-shadow:0 0 0 1px rgba(239,68,68,.55), 0 0 10px rgba(245,158,11,.55); }
@@ -68,25 +64,6 @@
   .ddb-cap .ddb-alert { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; border-radius:999px; background:#ef4444; color:#fff; font:800 0.65rem/1 ui-sans-serif,system-ui,sans-serif; flex:none; }
   .ddb-cap .ddb-up { color:#fca5a5; font-weight:800; line-height:1; flex:none; }
   .ddb-cap .ddb-flame { line-height:1; flex:none; }
-  .fable-dossier { margin-top:10px; border:1px solid #3b2f63; border-left:3px solid #8b5cf6; border-radius:10px; padding:12px 16px; background:linear-gradient(180deg,#171233 0%,#121a2f 100%); }
-  .fable-dossier .fd-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-  .fable-dossier .fd-tag { color:#c4b5fd; font-weight:700; font-size:0.92rem; font-family:ui-sans-serif,system-ui,sans-serif; }
-  .fable-dossier .fd-chip { font:600 0.66rem ui-sans-serif,system-ui,sans-serif; letter-spacing:.03em; padding:1px 8px; border-radius:999px; border:1px solid #4a3d7d; color:#b4a7e8; background:#1b1540; }
-  .fable-dossier .fd-chip.fd-stale { color:var(--amber); border-color:var(--amber); background:transparent; }
-  .fable-dossier .fd-text { color:#e6edf7; margin:9px 0 12px; max-width:70ch; font-family:ui-sans-serif,system-ui,sans-serif; font-size:14.5px; line-height:1.65; }
-  .fable-dossier .fd-text p { margin:0 0 8px; } .fable-dossier .fd-text p:last-child { margin:0; }
-  .fable-dossier .fd-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; }
-  .fable-dossier .fd-tile { background:#0e1427; border:1px solid var(--border); border-radius:8px; padding:7px 10px; min-width:0; }
-  .fable-dossier .fd-k { font:600 0.66rem ui-sans-serif,system-ui,sans-serif; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
-  .fable-dossier .fd-v { font:700 1.15rem ui-sans-serif,system-ui,sans-serif; color:var(--text); margin-top:1px; font-variant-numeric:tabular-nums; }
-  .fable-dossier .fd-sub { font:0.72rem/1.35 ui-sans-serif,system-ui,sans-serif; color:#93a4c7; margin-top:2px; }
-  .fable-dossier .fd-tile.warn { border-color:var(--amber); } .fable-dossier .fd-tile.warn .fd-v { color:var(--amber); }
-  .fable-dossier .fd-tile.good .fd-v { color:var(--green); }
-  .fable-dossier .fd-foot { margin-top:8px; font:0.7rem ui-sans-serif,system-ui,sans-serif; color:var(--muted); }
-  .fable-spot { margin-top:8px; border:1px solid #3b2f63; border-radius:10px; padding:9px 14px; background:#120f26; font-size:12.5px; }
-  .fable-spot h3 { margin:0 0 4px; font-size:0.82rem; color:#c4b5fd; }
-  .fable-spot .sp { padding:5px 0; border-top:1px solid #241d46; }
-  .fable-spot .sp-k { color:#fbbf24; font-weight:700; }
   /* Recent jobs: closed it is one faint line of text, open it is a card (finished jobs from status_jobs.json). */
   .recent-jobs { margin-top:6px; font-size:0.7rem; color:var(--muted); }
   .recent-jobs > summary { list-style:none; display:inline-block; cursor:pointer; opacity:.5; padding:1px 2px; }
@@ -428,8 +405,7 @@
   .heat-titles{min-width:0}
   .heat-head > a.heat-hint{flex:none;font-family:inherit;font-size:12px;color:#8d9cbd;text-decoration:none;white-space:nowrap;background:#16223d;border:1px solid #2a3a66;border-radius:999px;padding:4px 12px}
   .heat-head > .ddb-cap{margin-left:auto;align-self:center;flex:none}
-  .heat-head > .fable-fuel{align-self:center;flex:none}
-  .heat-head > .ddb-cap.hidden + .fable-fuel{margin-left:auto}
+  .heat-head > .ddb-cap + .ddb-cap{margin-left:6px}
   .heat-head > a.heat-hint:hover{color:#e7edf9;border-color:#38bdf8}
   .heat-head > a.heat-hint:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .heat-legend{border-top:1px solid #1f2b4d;padding-top:9px;margin-bottom:10px;row-gap:6px}
@@ -574,7 +550,7 @@
         <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Coverage heatmap — where the proof stands</h2>
       </div>
       <span id="ddbCap" class="ddb-cap ddb-free" role="status"></span>
-      <span id="fableFuel" class="fable-fuel hidden" role="status"></span>
+      <span id="ddbCap2" class="ddb-cap ddb-free" role="status"></span>
       <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
     <div class="heat-legend">
@@ -618,8 +594,6 @@
     </div>
     <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
-    <div class="cell-detail fable-dossier hidden" id="fableDossier" aria-live="polite"></div>
-    <div class="fable-spot hidden" id="fableSpotlight"></div>
     <details class="recent-jobs hidden" id="recentJobs"><summary id="recentJobsSum"></summary><div class="rj-body" id="recentJobsBody"></div></details>
   </section>
   <div id="heatTooltip"></div>
@@ -1289,92 +1263,7 @@ function renderBilledPill(summary, billed) {
   pill.title = st.title;
   sr.textContent = st.text;
 }
-const FABLE_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable.json');
-const FABLE_DOSSIERS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable_dossiers.json');
 const DDB_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_ddb.json');
-const FABLE_STALE_MS = 6 * 3600 * 1000;
-let fableStatus = null, fableDossiers = null;
-function setFableData(status, dossiers) { fableStatus = status || null; fableDossiers = dossiers || null; renderFable(); }
-function fableFuelState(st, nowMs) {
-  const w = st && st.week;
-  if (!w || typeof w.spent_usd !== 'number' || !(w.cap_usd > 0)) return null;
-  const ageMs = nowMs - (st.updated_ts || 0) * 1000;
-  const stale = ageMs > FABLE_STALE_MS;
-  const pct = Math.min(100, Math.max(0, 100 * w.spent_usd / w.cap_usd));
-  const cls = stale ? 'stale' : (w.state === 'stopped' ? 'stopped' : w.state === 'paced' ? 'paced' : '');
-  const title = `Fable API spend, week of ${w.week_start}: $${w.spent_usd.toFixed(2)} of $${w.cap_usd} cap, ${w.calls} calls. ` +
-    `Hard stop $${w.hard_stop_usd}; the pace allows $${w.pace_usd_today} so far. ` +
-    (w.state === 'paced' ? 'Waiting for the pace to catch up. ' : '') + (w.state === 'stopped' ? 'Stopped at the hard stop. ' : '') +
-    (stale ? `Last published ${fmtDur(ageMs / 1000)} ago.` : '');
-  return { text: `$${Math.round(w.spent_usd)}/$${Math.round(w.cap_usd)} wk`, cls, title, pct };
-}
-function fablePlain(text) {
-  return String(text ?? '').replace(/(\*\*|__|`)/g, '').replace(/^\s{0,3}#{1,6}\s*/gm, '')
-    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '').replace(/[ \t]+/g, ' ').trim()
-    .split(/\n\s*\n/).map(p => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
-}
-const fableNum = n => Number.isFinite(+n) && n !== null && n !== '' ? (+n).toLocaleString('en-US') : '?';
-function fableSpan(s) {
-  s = +s;
-  if (!(s > 0)) return null;
-  if (s < 90) return `${Math.round(s)} seconds`;
-  if (s < 5400) return `about ${Math.round(s / 60)} minutes`;
-  if (s < 172800) return `about ${Math.round(s / 3600)} hours`;
-  const d = s / 86400;
-  return `about ${d < 10 ? d.toFixed(1) : Math.round(d)} days`;
-}
-const FABLE_STATUS_WORDS = { EMPTY: 'checked, nothing found', BUDGET_EXCEEDED: 'still undecided (ran out of budget)' };
-function fableDossierHtml(doc, t, L) {
-  const c = doc && doc.cells && doc.cells[`${t}-${L}`];
-  if (!c || !c.narrative) return '';
-  const f = c.facts || {};
-  const paras = fablePlain(c.narrative);
-  if (!paras.length) return '';
-  const by = Object.entries(f.survivors_by_status || {});
-  const total = by.reduce((a, [, n]) => a + (+n || 0), 0);
-  const subs = by.map(([k, n]) => `${fableNum(n)} ${orchEsc(FABLE_STATUS_WORDS[k] || String(k).toLowerCase().replace(/_/g, ' '))}`).join('<br>');
-  const undecided = +f.survivors_undecided || 0;
-  const span = fableSpan(f.enum_seconds);
-  const tile = (k, v, sub, cls) => `<div class="fd-tile${cls ? ' ' + cls : ''}"><div class="fd-k">${k}</div><div class="fd-v">${v}</div>` +
-    `${sub ? `<div class="fd-sub">${sub}</div>` : ''}</div>`;
-  return `<div class="fd-head"><span class="fd-tag" title="Written by a model from the counted facts below. Not reviewed, not a proof.">Fable's note</span>` +
-    `<span class="fd-chip" title="Written by a model from the counted facts below. Not reviewed, not a proof.">AI-written, unreviewed</span>` +
-    `${c.stale ? '<span class="fd-chip fd-stale" title="The counts changed after this note was written">older than the counts</span>' : ''}</div>` +
-    `<div class="fd-text">${paras.map(p => `<p>${orchEsc(p)}</p>`).join('')}</div>` +
-    `<div class="fd-grid" title="Counted from the main ledger file by code, not by the model.">` +
-    tile('Search pieces', fableNum(f.quadrants_recorded), 'recorded for this cell') +
-    tile('Candidates tried', fableNum(f.candidates_enumerated), span ? `${orchEsc(span)} of computing` : '') +
-    tile('Left after filtering', fableNum(total), subs || 'none') +
-    tile('Undecided', undecided ? fableNum(undecided) : 'none', undecided ? 'still open, not ruled out' : 'no undecided cases recorded', undecided ? 'warn' : 'good') +
-    `</div><div class="fd-foot">Counted by code from the main results file. Cells kept in the archive are not included.</div>`;
-}
-function fableSpotlightHtml(st) {
-  const items = (st && Array.isArray(st.spotlight) ? st.spotlight : []).slice(0, 5);
-  if (!items.length) return '';
-  const link = u => /^https:\/\/github\.com\/d-day\/pisot-search\//.test(u || '')
-    ? ` · <a href="${orchEsc(u)}" target="_blank" rel="noopener noreferrer">draft ↗</a>` : '';
-  return '<h3>Spotlight · found by Fable, unreviewed</h3>' + items.map(i =>
-    `<div class="sp"><span class="sp-k">${orchEsc(i.kind || 'note')}</span> ${i.cell ? `<b>${orchEsc(i.cell)}</b> · ` : ''}${orchEsc(i.title || '')}` +
-    `<div>${orchEsc(i.text || '')}</div>` +
-    `${i.witness_checks != null ? `<div style="color:var(--muted)">checked against ${orchEsc(i.witness_checks)} known Pisot witnesses, none wrongly excluded</div>` : ''}${link(i.pr_url)}</div>`).join('');
-}
-function renderFable() {
-  const fuel = $('fableFuel');
-  if (fuel) {
-    const st = fableFuelState(fableStatus, Date.now());
-    fuel.classList.toggle('hidden', !st);
-    if (st) {
-      fuel.className = 'fable-fuel' + (st.cls ? ' ' + st.cls : '');
-      patchHtml(fuel, `Fable <i><b style="width:${st.pct.toFixed(0)}%"></b></i>${orchEsc(st.text)}`);
-      fuel.title = st.title;
-    }
-  }
-  const spot = $('fableSpotlight');
-  if (spot) { const h = fableSpotlightHtml(fableStatus); patchHtml(spot, h); spot.classList.toggle('hidden', !h); }
-  const [, t, L] = String(typeof heatSelected === 'string' ? heatSelected : '').split('|');
-  const box = $('fableDossier');
-  if (box) { const h = t ? fableDossierHtml(fableDossiers, +t, +L) : ''; patchHtml(box, h); box.classList.toggle('hidden', !h); }
-}
 // Recent jobs: the jobs that have ended, from status_jobs.json (the orchestrator's public list). A running job has its
 // live test box; once it ends its feed is replaced by the node's idle one and that box is gone, so this strip is
 // the only place that still shows what the job was for. Closed by default (CSS makes it one faint line).
@@ -1423,18 +1312,32 @@ function renderRecentJobs() {
   $('recentJobsSum').title = 'Jobs that have ended, with what each was for. Closed by default.';
 }
 const DDB_DB_SVG = '<svg class="ddb-ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2.2"/><path d="M2.5 3.5v9c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-9"/><path d="M2.5 8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/></svg>';
-let lastDdbState = null;
-let ddbStatus = null;
-function setDdbStatus(doc) {
-  ddbStatus = (doc && typeof doc === 'object' && !Array.isArray(doc)) ? doc : null;
+// The pool's tables, one pill each (docs/PIECE_QUEUE.md, "The table pool"). A node names its table in `ddb.table`
+// only when it is not the default one; the idle watchdog writes one status file per table.
+const DDB_DEFAULT_TABLE = 'pisot-pieces';
+const DDB_POOL = [
+  { table: DDB_DEFAULT_TABLE, id: 'ddbCap', tag: '1', url: DDB_STATUS },
+  { table: 'pisot-pieces-2', id: 'ddbCap2', tag: '2',
+    url: DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_ddb_pisot-pieces-2.json') },
+];
+const ddbLast = {};       // table -> the state its pill was last drawn from
+const ddbStatuses = {};   // table -> its status document from the idle watchdog
+const ddbPending = {};    // table -> { target, until } of a step-up asked for from its pill
+function ddbPoolEntry(table) { return DDB_POOL.find(p => p.table === table) || DDB_POOL[0]; }
+function ddbTableOf(d) {
+  const t = d && d.ddb && typeof d.ddb.table === 'string' ? d.ddb.table : '';
+  return t || DDB_DEFAULT_TABLE;
 }
-let ddbPendingTarget = 0, ddbPendingUntil = 0;
-function sumDdbFeeds(feeds) {
+function setDdbStatus(doc, table = DDB_DEFAULT_TABLE) {
+  ddbStatuses[table] = (doc && typeof doc === 'object' && !Array.isArray(doc)) ? doc : null;
+}
+function sumDdbFeeds(feeds, table = DDB_DEFAULT_TABLE) {
   const byHost = new Map();
   let anon = 0;
   let maxMs = -1;
   for (const d of (feeds || [])) {
     if (!d || typeof d.ddb !== 'object' || d.ddb === null || Array.isArray(d.ddb)) continue;
+    if (ddbTableOf(d) !== table) continue;
     const ms = feedMs(d);
     if (ms > maxMs) maxMs = ms;
     const key = d.host || d.feed || `__anon_${anon++}`;
@@ -1458,44 +1361,54 @@ function sumDdbFeeds(feeds) {
   if (!nodes) return null;
   return { cap: cap || 25, maxCap: maxCap || 500, wanted, paced, retried, nodes };
 }
-function ddbCapState(feeds) {
-  const raw = sumDdbFeeds(feeds);
+function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
+  const entry = ddbPoolEntry(table);
+  const status = ddbStatuses[table];
+  const pend = ddbPending[table] || { target: 0, until: 0 };
+  const label = `${entry.tag} · `;
+  const who = `DynamoDB capacity of ${table}`;
+  const raw = sumDdbFeeds(feeds, table);
   if (!raw) {
-    const a = ddbStatus && Number.isFinite(ddbStatus.actual) && ddbStatus.actual > 0 ? Math.round(ddbStatus.actual) : 0;
+    const a = status && Number.isFinite(status.actual) && status.actual > 0 ? Math.round(status.actual) : 0;
     if (a > 0) {
-      const maxCap = Number.isFinite(ddbStatus.max) && ddbStatus.max > 0 ? Math.round(ddbStatus.max) : 500;
+      const maxCap = Number.isFinite(status.max) && status.max > 0 ? Math.round(status.max) : 500;
       const tier = a >= maxCap || a >= 400 ? 'ddb-max' : (a <= 25 ? 'ddb-free' : 'ddb-mid');
-      const ageSec = Number.isFinite(ddbStatus.ts) && ddbStatus.ts > 0 ? Math.max(0, Math.round(Date.now() / 1000 - ddbStatus.ts)) : null;
+      const ageSec = Number.isFinite(status.ts) && status.ts > 0 ? Math.max(0, Math.round(Date.now() / 1000 - status.ts)) : null;
       const ageTxt = ageSec === null ? '' : (ageSec < 120 ? ` · checked ${ageSec}s ago` : ` · checked ${Math.round(ageSec / 60)}m ago`);
-      const why = ddbStatus.reason ? ` (${ddbStatus.reason})` : '';
+      const why = status.reason ? ` (${status.reason})` : '';
       return {
+        table, id: entry.id,
         cap: a, maxCap, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
         pending: false, tier, throttled: false, nextTarget: null,
-        text: `0 of ${a}`, cls: 'ddb-cap ' + tier,
-        title: `DynamoDB capacity: idle at ${a} (symmetric, watchdog${why}${ageTxt})`,
+        text: `${label}0 of ${a}`, cls: 'ddb-cap ' + tier,
+        title: `${who}: idle at ${a} (symmetric, watchdog${why}${ageTxt})`,
       };
     }
     return {
+      table, id: entry.id,
       cap: 0, maxCap: 500, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
       pending: false, tier: 'ddb-free', throttled: false, nextTarget: null,
-      text: '— of ?', cls: 'ddb-cap ddb-free',
-      title: 'DynamoDB capacity: unknown (no active worker feed or status_ddb.json)',
+      // the first pill keeps its old unknown text; a table nothing reports yet reads as plainly missing
+      text: table === DDB_DEFAULT_TABLE ? `${label}— of ?` : `${label}no data`,
+      cls: table === DDB_DEFAULT_TABLE ? 'ddb-cap ddb-free' : 'ddb-cap ddb-unk',
+      title: `${who}: unknown (no active worker feed or its status file)`,
     };
   }
   const { cap, maxCap, wanted, paced, retried, nodes } = raw;
-  const pending = ddbPendingTarget > cap && Date.now() < ddbPendingUntil;
-  if (!pending && ddbPendingTarget) { ddbPendingTarget = 0; ddbPendingUntil = 0; }
+  const pending = pend.target > cap && Date.now() < pend.until;
+  if (!pending && pend.target) delete ddbPending[table];
   const demand = Math.round(wanted);
   const tier = cap >= maxCap || cap >= 400 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
   const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 5 * nodes || retried > 0);
   const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : (cap < 200 ? 200 : (cap < 300 ? 300 : (cap < 400 ? 400 : 500)))) : null;
-  const text = pending ? `${demand} of ${cap} → ${ddbPendingTarget}…` : `${demand} of ${cap}`;
-  const parts = [`DynamoDB capacity: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
+  const text = pending ? `${label}${demand} of ${cap} → ${pend.target}…` : `${label}${demand} of ${cap}`;
+  const parts = [`${who}: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
   if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
   if (retried > 0) parts.push(`sdk_retried ${retried}`);
-  if (pending) parts.push(`updating to ${ddbPendingTarget}`);
+  if (pending) parts.push(`updating to ${pend.target}`);
   else if (throttled && nextTarget && nextTarget > cap) parts.push(`click to step up ${cap} → ${nextTarget}`);
   return {
+    table, id: entry.id,
     cap, maxCap, demand, wanted, paced, retried, nodes, pending, tier, throttled, nextTarget, text,
     cls: 'ddb-cap ' + tier + (throttled ? ' throttled' : ''),
     title: parts.join(' · '),
@@ -1515,40 +1428,40 @@ async function requestDdbEscalate(st) {
   if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 500) return;
   const url = ddbEscalateUrl();
   if (!url) { if (typeof alert === 'function') alert('Relay URL not connected; cannot escalate DynamoDB cap.'); return; }
-  if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;
+  if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity of ${st.table} from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;
   let token = '';
   try { token = localStorage.getItem('pisot_ddb_token') || sessionStorage.getItem('pisot_ddb_token') || ''; } catch (e) {}
   const headers = { 'content-type': 'application/json' };
   if (token) headers.authorization = `Bearer ${token}`;
-  const pill = $('ddbCap');
-  ddbPendingTarget = st.nextTarget;
-  ddbPendingUntil = Date.now() + 60000;
-  if (pill) { patchHtml(pill, `${DDB_DB_SVG}<span>→ ${st.nextTarget}…</span>`); pill.title = `Updating DynamoDB capacity to ${st.nextTarget}…`; }
+  const pill = $(st.id);
+  ddbPending[st.table] = { target: st.nextTarget, until: Date.now() + 60000 };
+  if (pill) { patchHtml(pill, `${DDB_DB_SVG}<span>${ddbPoolEntry(st.table).tag} · → ${st.nextTarget}…</span>`); pill.title = `Updating DynamoDB capacity of ${st.table} to ${st.nextTarget}…`; }
   try {
+    // The default table is named by the updater itself; another one is named in the request.
+    const body = { current: st.cap, target: st.nextTarget };
+    if (st.table !== DDB_DEFAULT_TABLE) body.table = st.table;
     const res = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ current: st.cap, target: st.nextTarget }),
+      body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      ddbPendingTarget = 0; ddbPendingUntil = 0;
+      delete ddbPending[st.table];
       if (pill) pill.title = `Escalation refused: ${data.error || res.status}`;
     } else if (pill) {
       pill.title = `Escalation requested: ${st.cap} → ${st.nextTarget}`;
     }
   } catch (e) {
-    ddbPendingTarget = 0; ddbPendingUntil = 0;
+    delete ddbPending[st.table];
     if (pill) pill.title = `Escalation failed: ${e && e.message ? e.message : e}`;
   }
 }
-function renderDdbCap(feeds) {
-  const el = $('ddbCap');
+function renderDdbPill(entry, feeds) {
+  const el = $(entry.id);
   if (!el) return;
-  const st = ddbCapState(feeds);
-  lastDdbState = st;
-  el.classList.toggle('hidden', !st);
-  if (!st) return;
+  const st = ddbCapState(feeds, entry.table);
+  ddbLast[entry.table] = st;
   el.className = st.cls;
   el.title = st.title;
   const flame = st.tier === 'ddb-max' ? '<span class="ddb-flame" aria-hidden="true">🔥</span>' : '';
@@ -1564,16 +1477,22 @@ function renderDdbCap(feeds) {
     el.setAttribute('aria-label', st.text);
   }
 }
+function renderDdbCap(feeds) {
+  for (const entry of DDB_POOL) renderDdbPill(entry, feeds);
+}
 (function wireDdbCap() {
-  const el = $('ddbCap');
-  if (!el || !el.addEventListener) return;
-  el.addEventListener('click', () => { if (lastDdbState && lastDdbState.throttled) requestDdbEscalate(lastDdbState); });
-  el.addEventListener('keydown', e => {
-    if (lastDdbState && lastDdbState.throttled && (e.key === 'Enter' || e.key === ' ')) {
-      e.preventDefault();
-      requestDdbEscalate(lastDdbState);
-    }
-  });
+  for (const entry of DDB_POOL) {
+    const el = $(entry.id);
+    if (!el || !el.addEventListener) continue;
+    const last = () => ddbLast[entry.table];
+    el.addEventListener('click', () => { if (last() && last().throttled) requestDdbEscalate(last()); });
+    el.addEventListener('keydown', e => {
+      if (last() && last().throttled && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        requestDdbEscalate(last());
+      }
+    });
+  }
 })();
 const SVC_LABEL = { Ora: 'ORA-SMALL', Orb: 'ORA-BIG' };
 function renderServicePill(prefix, d) {
@@ -3108,7 +3027,6 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     patchHtml($('heatDetail'), detailHtml(mode, t, L) +
       ` <button type="button" class="copy-cell" data-copy="${cellId}" ` +
       `title="Copy cell ID ${cellId}">⧉ ${cellId}</button>`);
-    renderFable();
   };
   heatCtx = { viewOf, statusHtml, showDetail };
   const [smode, st, sl] = heatSelected.split('|');
@@ -3794,31 +3712,32 @@ let fullAt = 0;
 async function pollFull() {
   if (Date.now() - jobsAt > JOBS_POLL_MS) { jobsAt = Date.now(); const jd = await fetchOpt(JOBS_STATUS); if (jd) setJobsStatus(jd); }   // a failed read keeps the last list
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
-    const [doc, notesDoc, summary, billedDoc, fStat, fDoss] = await Promise.all([
+    const [doc, notesDoc, summary, billedDoc] = await Promise.all([
       fetchOpt('certified_rows.json'), fetchOpt('test_notes.json'),
-      fetchOpt(COST_SUMMARY), fetchOpt(BILLED_SUMMARY), fetchOpt(FABLE_STATUS), fetchOpt(FABLE_DOSSIERS),
+      fetchOpt(COST_SUMMARY), fetchOpt(BILLED_SUMMARY),
       (async () => applyConfiguredOracle(await fetchOpt('fleet.json')))(),
     ]);
     setTestNotes(notesDoc);
     if (summary) costLedger = summary;
     if (billedDoc) setBilledData(billedDoc);
-    setFableData(fStat, fDoss);
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
     tourButton();
   }
   const nAws = DEFAULT_AWS_LIST.length;
-  const [gcp, local, orch, orchNode, ddbDoc, ...rest] = await Promise.all([
+  const [gcp, local, orch, orchNode, ddbDoc, ddbDoc2, ...rest] = await Promise.all([
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
     fetchOpt(DEFAULT_ORCH_NODE),
     fetchOpt(DDB_STATUS),
+    fetchOpt(DDB_POOL[1].url),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
     ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
   ]);
   setDdbStatus(ddbDoc);
+  setDdbStatus(ddbDoc2, DDB_POOL[1].table);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   if (simOn()) { realFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes }; return; }
   lastFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes };

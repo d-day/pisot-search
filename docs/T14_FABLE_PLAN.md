@@ -133,6 +133,8 @@ The audit found these cells closed.
 
 - **`t = 14`:** `L = 7` and `L = 8` in all four cases.
 - **`t = 15`:** `L = 8` and `L = 9`, plus `B1` `L = 7`.
+  **Evidence gap (ASTRA, 2026-12-29):** the saved report `claims-t14-8` has no `t = 15` ranges for `L = 8` and `L = 9`, and only one `A1` `L = 7` value.
+  These closures need separate evidence, which has not been independently reviewed.
 - **Gain:** about 50 to 65% of `t = 14` work and 60 to 75% of `t = 15` work (inferred).
   At `t = 13`, `L = 7` and `L = 8` took about 1,038 of 1,650 core-hours, which is about 63%.
 - **Soundness:** sound as logic, given the claims.
@@ -159,7 +161,8 @@ Skip every `(E_1, E_2)` pair covered in all 8 masks by a `claim` on `A_1` or a `
 - **Caveat on "5 to 10% left":** that figure is measured against the Newton-admissible `A_2` range, which is far wider than the range `enum_q` walks.
   It is not a 10 to 20 times node saving.
   The open `A_2` values may be exactly where the nodes are.
-- **Coverage gaps at `t = 14`:** level 2 is mostly unfinished at `L = 4` and absent at `L = 2` and `3`.
+- **Coverage gaps at `t = 14`:** level 2 is mostly unfinished at `L = 4`.
+  ASTRA counted 118 and 202 level-two records at `L = 2` and `3` in the saved inventory, so "absent" there was wrong (2026-12-29).
 - **For `t = 15`:** level 2 has not run at `L = 2..6`, and `A0` `L = 7`, `A_1 = 50` is unfinished.
 
 ### Step 5 (optional): verifier changes

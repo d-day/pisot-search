@@ -220,7 +220,9 @@ class Run(unittest.TestCase):
 class ReportCommand(unittest.TestCase):
     """cmd_report end to end, with the job list and the queue replaced."""
 
-    def run_report(self, done, proof=False):
+    def run_report(self, done, proof=False, ledger=None, fault=0):
+        """(exit code, text): `done` cells finished, the ledger has the first `ledger` cells (all
+        by default), and the first `fault` finished cells record cpc_cert_fail=1."""
         import io
         import contextlib
         import jobs
@@ -239,8 +241,12 @@ class ReportCommand(unittest.TestCase):
                 return job
         saved = (jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows)
         jobs.JobStore, jobs.queue_of = Store, lambda uri, j: 's3://b/queue/test-runs/cut-1'
-        s3_queue.S3WorkQueue = lambda uri: FakeQueue({k: row(k) for k in cells[:done]})
-        ev.jobcmd_uri, ev.ledger_rows = lambda a: 's3://b/queue/jobs', lambda: {k: row(k) for k in cells}
+        got = {k: row(k) for k in cells[:done]}
+        for k in cells[:fault]:
+            got[k]['research_counters'] = {'cpc_cert_fail': 1}
+        s3_queue.S3WorkQueue = lambda uri: FakeQueue(got)
+        in_ledger = cells if ledger is None else cells[:ledger]
+        ev.jobcmd_uri, ev.ledger_rows = lambda a: 's3://b/queue/jobs', lambda: {k: row(k) for k in in_ledger}
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out):
@@ -258,6 +264,43 @@ class ReportCommand(unittest.TestCase):
         code, text = self.run_report(done=2)
         self.assertEqual(code, 2, text)
         self.assertIn('not finished', text)
+
+    def test_a_fault_exits_three_with_a_ledger_row(self):
+        n = len(ev.load_reference())
+        code, text = self.run_report(done=n, fault=1)
+        self.assertEqual(code, 3, text)
+        self.assertIn('CUT FAULTS', text)
+        self.assertNotIn('ANSWERS DIFFER', text)
+
+    def test_a_fault_exits_three_without_a_ledger_row(self):
+        n = len(ev.load_reference())
+        code, text = self.run_report(done=n, ledger=0, fault=1)
+        self.assertEqual(code, 3, text)
+        self.assertIn('CUT FAULTS', text)
+        self.assertIn('answers not compared, no ledger row', text)
+
+    def test_a_fault_outranks_unfinished_cells(self):
+        code, text = self.run_report(done=2, fault=1)
+        self.assertEqual(code, 3, text)
+
+    def test_finished_but_not_compared_exits_four(self):
+        n = len(ev.load_reference())
+        code, text = self.run_report(done=n, ledger=n - 1)
+        self.assertEqual(code, 4, text)
+        self.assertIn('answers not compared, no ledger row', text)
+        self.assertNotIn('CUT FAULTS', text)
+
+    def test_wait_passes_the_report_status_on(self):
+        import job
+        real_job, real_rep = job.main, ev.cmd_report
+        job.main = lambda argv: 0
+        try:
+            for status in (1, 2, 3, 4):
+                ev.cmd_report = lambda a, s=status: s
+                with self.subTest(status=status):
+                    self.assertEqual(ev.main(['--jobs', 's3://b/queue/jobs', 'wait', 'cut-1']), status)
+        finally:
+            job.main, ev.cmd_report = real_job, real_rep
 
     def test_a_proof_job_is_refused(self):
         with self.assertRaises(SystemExit):

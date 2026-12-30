@@ -226,7 +226,7 @@ def build(out, cflags):
         raise SystemExit(f'refusing enum_q build flags: {exc}')
     exe = os.path.join(out, 'enum_q')
     cmd = ['gcc', *words, '-o', exe, os.path.join(PIPE, 'enum_q.c'), '-lm']
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, env=enum_q_flags.compiler_env())   # only ENV_KEPT (no CPATH, LPATH, ...)
     return exe
 
 
