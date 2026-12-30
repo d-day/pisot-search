@@ -335,5 +335,107 @@ class ReportCommand(unittest.TestCase):
         self.assertIn('0.50x', out.getvalue())
 
 
+class VerdictAndQuote(unittest.TestCase):
+    def test_judge_per_cell_shrink_and_ci_for_multiple_cells(self):
+        k1, k2 = ('A', 11, 0, 5), ('A', 11, 0, 6)
+        got = {k1: row(k1, nodes=50), k2: row(k2, nodes=25)}
+        base = {k1: row(k1, nodes=100), k2: row(k2, nodes=100)}
+        out = ev.judge(got, base, reference=[k1, k2])
+        self.assertEqual(len(out['per_cell']), 2)
+        self.assertAlmostEqual(out['ratio'], 75 / 200)
+        self.assertAlmostEqual(out['shrink_factor'], 200 / 75)
+        self.assertEqual(out['cells_affected'], ['A11.0.5', 'A11.0.6'])
+        self.assertIsNotNone(out['shrink_se'])
+        self.assertIsNotNone(out['shrink_ci95'])
+        lo, hi = out['shrink_ci95']
+        self.assertLess(lo, hi)
+        self.assertGreater(lo, 0)
+
+    def test_judge_single_cell_has_no_fabricated_ci(self):
+        k1 = ('A', 11, 0, 5)
+        out = ev.judge({k1: row(k1, nodes=100)}, {k1: row(k1, nodes=100)}, reference=[k1])
+        self.assertIsNone(out['shrink_se'])
+        self.assertIsNone(out['shrink_ci95'])
+        self.assertEqual(out['cells_affected'], [])
+        self.assertAlmostEqual(out['shrink_factor'], 1.0)
+
+    def test_build_verdict_labels_and_json_fields(self):
+        k1 = ('A', 11, 0, 5)
+        base_v = ev.judge({k1: row(k1, nodes=50)}, {k1: row(k1, nodes=100)}, reference=[k1])
+        doc = ev.build_verdict('cut-1', [{'cell': 'A11.0.5'}], {k1: {}}, base_v, {'test': 0.25}, state='done')
+        encoded = json.loads(json.dumps(doc))
+        self.assertEqual(encoded['verdict'], 'PASS')
+        self.assertEqual(encoded['finished_cells'], 1)
+        self.assertEqual(encoded['total_cells'], 1)
+        self.assertEqual(encoded['cells_affected'], ['A11.0.5'])
+        self.assertAlmostEqual(encoded['shrink_factor'], 2.0)
+        self.assertIsNone(encoded['shrink_ci95'])
+        self.assertEqual(encoded['actual_cost_usd'], 0.25)
+        self.assertIn('sound', encoded['soundness_note'])
+        self.assertEqual(ev.verdict_label(dict(base_v, problems=['diff'])), 'FAIL_ANSWERS')
+        self.assertEqual(ev.verdict_label(dict(base_v, faults=['fault'])), 'FAIL_FAULTS')
+        self.assertEqual(ev.verdict_label(dict(base_v, missing=['A11.0.6'])), 'INCOMPLETE')
+        self.assertEqual(ev.verdict_label(dict(base_v, uncompared=['A11.0.6'])), 'UNCOMPARED')
+
+    def test_format_report_shows_shrink_ci_and_cells_affected(self):
+        v = {
+            'problems': [], 'notes': [], 'missing': [], 'searched': 100, 'baseline': 250,
+            'counted': 2, 'left_out': [], 'shrink_factor': 2.5, 'shrink_ci95': [1.9, 3.1],
+            'cells_affected': ['A11.0.5', 'A11.0.6'],
+        }
+        text = ev.format_report('cut-2', [{'cell': 'A11.0.5'}, {'cell': 'A11.0.6'}], {1: {}, 2: {}}, v, {'test': 0.5})
+        self.assertIn('2.50x shrink (95% CI 1.90x–3.10x)', text)
+        self.assertIn('cells affected: A11.0.5, A11.0.6', text)
+
+    def test_report_json_and_out_flags(self):
+        import contextlib
+        import io
+        import tempfile
+        import jobs
+        import s3_queue
+        k = ('B', 10, 1, 4)
+        job = {'proof': False, 'shared': True, 'queue': 's3://b/q', 'id': 'cut-json', 'state': 'done',
+               'cells': ['B10.1.4'], 'created_ts': 1797933600, 'started_ts': 1797933600}
+
+        class Store:
+            uri = 's3://b/queue/jobs'
+            def __init__(self, uri): pass
+            def get(self, i): return job
+
+        saved = (jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows)
+        jobs.JobStore, jobs.queue_of = Store, lambda uri, j: 's3://b/queue/test-runs/cut-json'
+        s3_queue.S3WorkQueue = lambda uri: FakeQueue({k: row(k, nodes=50)})
+        ev.jobcmd_uri, ev.ledger_rows = lambda a: 's3://b/queue/jobs', lambda: {k: row(k, nodes=100)}
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as td:
+            vpath = os.path.join(td, 'verdict.json')
+            try:
+                with contextlib.redirect_stdout(out):
+                    code = ev.main(['report', 'cut-json', '--json', '--out', vpath])
+            finally:
+                jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows = saved
+            self.assertEqual(code, 0)
+            stdout_doc = json.loads(out.getvalue())
+            with open(vpath, encoding='utf-8') as f:
+                file_doc = json.load(f)
+        self.assertEqual(stdout_doc, file_doc)
+        self.assertEqual(file_doc['verdict'], 'PASS')
+        self.assertAlmostEqual(file_doc['shrink_factor'], 2.0)
+
+    def test_quote_cost_uses_reference_cells_and_fleet(self):
+        ref_cells = [c['cell'] for c in ev.load_reference()]
+        q = ev.quote_cost(ref_cells)
+        self.assertEqual(len(q['known_cells']), len(ref_cells))
+        self.assertEqual(q['unknown_cells'], [])
+        self.assertGreater(q['core_seconds'], 0)
+        self.assertIsNotNone(q['node'])
+        self.assertGreater(q['est_cost_usd'], 0)
+        self.assertIn('cost quote:', ev.format_quote(q))
+        q_unknown = ev.quote_cost(['B17.1.9'], rows={})
+        self.assertEqual(q_unknown['known_cells'], [])
+        self.assertEqual(q_unknown['unknown_cells'], ['B17.1.9'])
+        self.assertIn('no prior ledger timing', ev.format_quote(q_unknown))
+
+
 if __name__ == '__main__':
     unittest.main()

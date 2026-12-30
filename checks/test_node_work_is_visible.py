@@ -189,9 +189,14 @@ class RunnersRefuseUndescribedRuns(unittest.TestCase):
 class NoOpenDoorsAreLeft(unittest.TestCase):
     def test_the_list_of_open_doors_is_empty(self):
         self.assertEqual(OUTSIDE_THE_HARNESS, {}, (
-            'OUTSIDE_THE_HARNESS stays empty. A script that runs a command on a node is a job '
-            '(job.py start <id> --program ... --code ..., docs/JOBS.md); one that only starts, stops or '
-            'copies joins HARNESS with its reason, in a pull request that Drew reads.'))
+            'OUTSIDE_THE_HARNESS stays empty. Run node work through the cluster job system so you get '
+            'dashboard visibility, answer checks, cost tracking, and verdict.json:\n'
+            '  - test a cut:      job.py measure-cut <id> --searcher <ref> --what ... --learn ... --series ...\n'
+            '  - check parity:    job.py check-parity <id> --searcher <ref> --what ... --learn ... --series ...\n'
+            '  - estimate cost:   job.py estimate-cost <id> --t <14..17> --what ... --learn ... --series ...\n'
+            '  - custom program:  job.py start <id> --program ... --code ... --what ... --learn ... --series ...\n'
+            'See docs/JOBS.md. A script that only starts, stops or copies joins HARNESS with its reason, '
+            'in a pull request that Drew reads.'))
 
 
 class OnlyTheOpsFolderLoadsTheLibrary(unittest.TestCase):
@@ -371,10 +376,15 @@ class NoUnlistedWayToRunOnANode(unittest.TestCase):
         new = sorted(found - known)
         self.assertEqual(new, [], (
             'A script can run commands on a node (or hand one a script), and is on neither list: ' + ', '.join(new) + '.\n'
-            'Do the work as a job (job.py start ... --program, docs/JOBS.md) so the dashboard '
-            'shows it with a description. A script that only starts, stops or copies may join HARNESS, '
-            'with its reason, in a pull request that Drew reads. This catches the usual ways in (ssh, scp, '
-            'rsync, node_ssh, gcloud compute ssh, --user-data); it cannot catch every possible one.'))
+            'Use a cluster intent recipe or program job so the dashboard shows it with answer checks, '
+            'cost tracking, and verdict.json:\n'
+            '  - test a cut:      job.py measure-cut <id> --searcher <ref> --what ... --learn ... --series ...\n'
+            '  - check parity:    job.py check-parity <id> --searcher <ref> --what ... --learn ... --series ...\n'
+            '  - estimate cost:   job.py estimate-cost <id> --t <14..17> --what ... --learn ... --series ...\n'
+            '  - custom program:  job.py start <id> --program ... --code ... --what ... --learn ... --series ...\n'
+            'See docs/JOBS.md. A script that only starts, stops or copies may join HARNESS, with its reason, '
+            'in a pull request that Drew reads. This catches the usual ways in (ssh, scp, rsync, node_ssh, '
+            'gcloud compute ssh, --user-data); it cannot catch every possible one.'))
 
     def test_a_script_that_stopped_being_a_way_in_leaves_its_list(self):
         stale = sorted((set(HARNESS) | set(OUTSIDE_THE_HARNESS)) - self.found())

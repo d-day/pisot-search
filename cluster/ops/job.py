@@ -1386,6 +1386,57 @@ def parser():
     p.add_argument('--note', default='', help='set or clear: why, kept in the file')
     p.add_argument('--by', help='who asked, for the notice')
     p.add_argument('--json', action='store_true', help='show: structured JSON')
+    # Intent-named recipes: thin front-ends over standard `job.py start` (no new job types).
+    p = sub.add_parser('measure-cut', help='try a candidate cut on reference cells (default $2 budget)')
+    p.add_argument('id')
+    p.add_argument('--searcher', required=True, help='enum_q.c of this commit')
+    p.add_argument('--verifier', help='pisot_solver.py of this commit')
+    p.add_argument('--enum-q', action='append', metavar='ENUM_Q_NAME=VALUE')
+    p.add_argument('--profile', choices=('default', 'b1', 'b1-heavy'), default='default')
+    p.add_argument('--cells', nargs='+', action='append', metavar='CELL')
+    p.add_argument('--alone', action='store_true')
+    p.add_argument('--budget', type=float, default=2.0, metavar='USD')
+    p.add_argument('--pick-only', action='store_true')
+    p.add_argument('--wake', type=wake.count_arg, metavar='N|auto')
+    p.add_argument('--yes', action='store_true')
+    p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--by')
+    p.add_argument('--priority', type=int, default=0)
+    p.add_argument('--what', required=True)
+    p.add_argument('--learn', required=True)
+    p.add_argument('--series', required=True)
+    p = sub.add_parser('check-parity', help='check a searcher against the ledger on t=9 or named cells (default $1 budget)')
+    p.add_argument('id')
+    p.add_argument('--searcher', required=True, help='enum_q.c of this commit')
+    p.add_argument('--verifier', help='pisot_solver.py of this commit')
+    p.add_argument('--t', type=t_range, default=(9, 9), help='line or range (default 9)')
+    p.add_argument('--cells', nargs='+', action='append', metavar='CELL')
+    p.add_argument('--enum-q', action='append', metavar='ENUM_Q_NAME=VALUE')
+    p.add_argument('--alone', action='store_true')
+    p.add_argument('--budget', type=float, default=1.0, metavar='USD')
+    p.add_argument('--pick-only', action='store_true')
+    p.add_argument('--wake', type=wake.count_arg, metavar='N|auto')
+    p.add_argument('--yes', action='store_true')
+    p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--by')
+    p.add_argument('--priority', type=int, default=0)
+    p.add_argument('--what', required=True)
+    p.add_argument('--learn', required=True)
+    p.add_argument('--series', required=True)
+    p = sub.add_parser('estimate-cost', help='estimate runtime/cost on an open row t=14..17 (default $2 budget)')
+    p.add_argument('id')
+    p.add_argument('--t', type=t_range, required=True, help='target row (14..17)')
+    p.add_argument('--cells', nargs='+', action='append', metavar='CELL')
+    p.add_argument('--budget', type=float, default=2.0, metavar='USD')
+    p.add_argument('--pick-only', action='store_true')
+    p.add_argument('--wake', type=wake.count_arg, metavar='N|auto')
+    p.add_argument('--yes', action='store_true')
+    p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--by')
+    p.add_argument('--priority', type=int, default=0)
+    p.add_argument('--what', required=True)
+    p.add_argument('--learn', required=True)
+    p.add_argument('--series', required=True)
     return ap
 
 
@@ -1521,8 +1572,80 @@ def format_jobs_summary(doc, meta, everything=False):
     return '\n'.join(out)
 
 
+def _flatten_cells(cells_arg):
+    if not cells_arg:
+        return []
+    return [c.strip() for group in cells_arg for part in group for c in part.split(',') if c.strip()]
+
+
+def _intent_common(a, kind, default_by):
+    argv = (['--jobs', a.jobs] if a.jobs else []) + [
+        'start', a.id, '--kind', kind, '--by', a.by or default_by,
+        '--priority', str(a.priority), '--budget', str(a.budget),
+        '--what', a.what, '--learn', a.learn, '--series', a.series,
+    ]
+    if getattr(a, 'searcher', None):
+        argv += ['--searcher', a.searcher]
+    if getattr(a, 'verifier', None):
+        argv += ['--verifier', a.verifier]
+    if getattr(a, 'alone', False):
+        argv += ['--alone']
+    for kv in getattr(a, 'enum_q', None) or []:
+        argv += ['--enum-q', kv]
+    if a.pick_only:
+        argv += ['--pick-only']
+    if a.wake is not None:
+        argv += ['--wake', str(a.wake)]
+    if a.yes:
+        argv += ['--yes']
+    if a.dry_run:
+        argv += ['--dry-run']
+    return argv
+
+
+def _intent_argv(a):
+    """Build a standard `job.py start` argv and print the pre-launch cost quote for an intent recipe."""
+    ops_dir = os.path.dirname(os.path.abspath(__file__))
+    if ops_dir not in sys.path:
+        sys.path.insert(0, ops_dir)
+    import evaluate
+    if a.cmd == 'measure-cut':
+        cells = evaluate.resolve_cells(a.profile, a.cells, evaluate.REFERENCE)
+        print(evaluate.format_quote(evaluate.quote_cost(cells)))
+        return _intent_common(a, 'verification', 'measure-cut') + ['--cells', ','.join(cells)]
+    if a.cmd == 'check-parity':
+        cells = _flatten_cells(a.cells)
+        if cells:
+            print(evaluate.format_quote(evaluate.quote_cost(cells)))
+            return _intent_common(a, 'verification', 'check-parity') + ['--cells', ','.join(cells)]
+        lo, hi = a.t
+        rows = evaluate.ledger_rows()
+        t_cells = [evaluate.cell_of(k) for k in sorted(rows) if lo <= k[1] <= hi]
+        print(evaluate.format_quote(evaluate.quote_cost(t_cells, rows=rows)))
+        t_arg = str(lo) if lo == hi else f'{lo}-{hi}'
+        return _intent_common(a, 'verification', 'check-parity') + ['--t', t_arg]
+    # estimate-cost
+    lo, hi = a.t
+    cells = _flatten_cells(a.cells)
+    if cells:
+        print(evaluate.format_quote(evaluate.quote_cost(cells)))
+        extra = ['--cells', ','.join(cells)]
+    else:
+        rows = evaluate.ledger_rows()
+        t_cells = [evaluate.cell_of(k) for k in sorted(rows) if lo <= k[1] <= hi]
+        if t_cells:
+            print(evaluate.format_quote(evaluate.quote_cost(t_cells, rows=rows)))
+        else:
+            print(f'cost quote: no prior ledger timing for t={lo}' + (f'..{hi}' if hi != lo else ''))
+        t_arg = str(lo) if lo == hi else f'{lo}-{hi}'
+        extra = ['--t', t_arg]
+    return _intent_common(a, 'eta', 'estimate-cost') + ['--sub-timeout', '120'] + extra
+
+
 def main(argv=None):
     a = parser().parse_args(argv)
+    if a.cmd in ('measure-cut', 'check-parity', 'estimate-cost'):
+        return main(_intent_argv(a))
     if a.cmd == 'start' and any(
         getattr(a, name, None) is not None
         for name in ('items', 'items_from', 'batch', 'lease_min', 'item_concurrency', 'split_depth', 'big_results')
