@@ -86,6 +86,17 @@ class Format(unittest.TestCase):
         self.assertEqual(J.check(job(pin=self.SHA, **prog))['pin'], self.SHA)       # every kind of test job
         self.assertEqual(J.check(job(pin=self.SHA, survivors='s.jsonl', shared=False))['pin'], self.SHA)
 
+    def test_an_update_under_the_job_is_only_for_a_pinned_search_and_only_within_range(self):
+        want = {'PISOT_TEST_UPDATE_UNDER_JOB_SEC': '60'}
+        self.assertEqual(J.check(job(pin=self.SHA, settings=want))['settings'], want)
+        with self.assertRaisesRegex(J.BadJob, 'needs a pinned job'):    # the code would change under a job that is not pinned
+            J.check(job(settings=want))
+        for bad in ('0', '3601', '-1', '1.5', 'soon', ''):
+            with self.assertRaises(J.BadJob, msg=bad):
+                J.check(job(pin=self.SHA, settings={'PISOT_TEST_UPDATE_UNDER_JOB_SEC': bad}))
+        with self.assertRaises(J.BadJob):                               # a program job is not a search
+            J.check(job(pin=self.SHA, settings=want, program=['python3', 'x.py'], t_min=None, t_max=None))
+
     def test_pin_is_a_full_commit_id_never_a_branch_and_never_for_a_watch_or_the_proof(self):
         for bad in ('main', 'a' * 7, 'a' * 39, 'a' * 41, 'A' * 40, 'g' * 40, ' ' + 'a' * 39, 3, None, True, ['a' * 40]):
             with self.subTest(bad), self.assertRaises(J.BadJob):
@@ -1863,6 +1874,98 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.started_with(x, plain), run_sh)        # no pin: today's command
         self.assertEqual(self.started_with(x), run_sh)               # idle: the node's own run.sh
         self.assertNotIn('PISOT_SRC', self.begin(x, pinned))          # job_code.sh sets it for the checkout, not the loop
+
+    def under_job_loop(self, **kw):
+        """A loop that is running a pinned job asked to update its node 60 s in. The job's clock starts at 1000."""
+        sha = 'c' * 40
+        x = self.loop(job('p', pin=sha, settings={'PISOT_TEST_UPDATE_UNDER_JOB_SEC': '60'}, **kw))
+        x.job, x.child_since = x.store.jobs()[0]['p'], self.now[0]
+        return x
+
+    def test_a_pinned_job_has_the_node_updated_under_it_once_and_the_loop_restarts_between_jobs(self):
+        x = self.under_job_loop()
+        heads = iter(['a' * 40, 'b' * 40])
+        with mock.patch.object(x, 'head', side_effect=lambda: next(heads)), \
+                mock.patch.object(job_loop.subprocess, 'run') as run:
+            self.now[0] = 1059.0
+            x.update_under_job()
+            run.assert_not_called()                                    # not yet
+            self.now[0] = 1060.0
+            x.update_under_job()
+            # Plain update.sh with only the stray guard off: never --force, which also skips the ENUM_Q_VERSION hold.
+            self.assertEqual(run.call_args.args[0], ['bash', os.path.join(job_loop.HERE, 'update.sh')])
+            self.assertEqual(run.call_args.kwargs['env']['PISOT_STRAY_GUARD'], '0')
+            self.now[0] = 5000.0
+            x.update_under_job()
+            self.assertEqual(run.call_count, 1)                        # once, however long the job runs
+        self.assertTrue(x.restart_when_idle)
+        with open(os.path.join(x.data, 'worker.log')) as f:           # where the result copy finds it
+            line = f.read()
+        self.assertIn('fault hook: update under p', line)
+        self.assertIn('code aaaaaaa -> bbbbbbb', line)
+        self.assertTrue(os.path.exists(os.path.join(x.data, 'update_under_job_done.p')))
+        x.job = None                                                   # the job ends
+        self.assertEqual(x.step(), 'restart')                          # and the loop starts again with the new code
+
+    def test_a_resumed_job_does_not_update_the_node_a_second_time(self):
+        x = self.under_job_loop()
+        open(os.path.join(x.data, 'update_under_job_done.p'), 'w').close()    # an earlier start did it
+        self.now[0] = 5000.0
+        with mock.patch.object(job_loop.subprocess, 'run') as run:
+            x.update_under_job()
+        run.assert_not_called()
+
+    def test_an_update_that_changes_nothing_is_said_and_asks_for_no_restart(self):
+        x = self.under_job_loop()
+        self.now[0] = 1100.0
+        with mock.patch.object(x, 'head', return_value='a' * 40), mock.patch.object(job_loop.subprocess, 'run'):
+            x.update_under_job()
+        self.assertFalse(x.restart_when_idle)
+        with open(os.path.join(x.data, 'worker.log')) as f:
+            self.assertIn('no newer code, or it was held', f.read())
+
+    def test_the_loop_starts_the_clock_when_the_job_starts_and_checks_it_every_round(self):
+        x = self.loop(job('p', pin='c' * 40, settings={'PISOT_TEST_UPDATE_UNDER_JOB_SEC': '60'}))
+        self.now[0] = 4000.0
+        self.started_with(x, x.store.jobs()[0]['p'])                   # start() with Popen mocked
+        self.assertEqual(x.child_since, 4000.0)
+        x.child = mock.Mock()                                          # a running child
+        with mock.patch.object(x, 'wait', return_value=None), mock.patch.object(x, 'report'), \
+                mock.patch.object(x, 'snapshot'), mock.patch.object(job_loop.subprocess, 'run') as run, \
+                mock.patch.object(x, 'head', side_effect=['a' * 40, 'a' * 40]):
+            self.now[0] = 4059.0
+            self.assertIsNone(x.step())
+            run.assert_not_called()                                    # 59 s in
+            self.now[0] = 4060.0
+            self.assertIsNone(x.step())                                # step() reaches the hook by itself
+            self.assertEqual(run.call_count, 1)
+            self.assertIsNone(x.step())
+            self.assertEqual(run.call_count, 1)
+
+    def test_a_job_that_finishes_before_the_update_says_it_never_happened(self):
+        x = self.under_job_loop()
+        with mock.patch.object(x, 'copy_results'), mock.patch.object(x, 'note_data'), mock.patch.object(x, 'mark_done'), \
+                mock.patch.object(x, 'look_at_disk'), mock.patch.object(x, 'count_cost'), mock.patch.object(x, 'report'):
+            x.ended(0)
+        with open(os.path.join(x.data, 'worker.log')) as f:
+            self.assertIn('update under p never ran', f.read())
+        y = self.under_job_loop()                                      # one that asked to leave, or crashed, may try again
+        y.asked = True
+        with mock.patch.object(y, 'copy_results'), mock.patch.object(y, 'note_data'), mock.patch.object(y, 'look_at_disk'), \
+                mock.patch.object(y, 'count_cost'), mock.patch.object(y, 'report'):
+            y.ended(75)
+        self.assertFalse(os.path.exists(os.path.join(y.data, 'worker.log')))
+
+    def test_no_update_under_a_job_that_did_not_ask_for_one(self):
+        x = self.loop(job('q', pin='d' * 40))
+        x.job, x.child_since = x.store.jobs()[0]['q'], self.now[0]
+        self.now[0] = 9999.0
+        with mock.patch.object(job_loop.subprocess, 'run') as run:
+            x.update_under_job()
+            x.job = None
+            x.update_under_job()                                       # idle: nothing to do either
+        run.assert_not_called()
+        self.assertFalse(os.path.exists(os.path.join(x.data, 'worker.log')))
 
     def test_a_node_stays_up_for_cells_held_by_others_only_when_asked(self):
         x = self.held_loop()

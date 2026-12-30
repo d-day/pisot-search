@@ -75,6 +75,8 @@ SETTINGS = {
     # Faults for a test run (muse-resume/pipeline/fault_hooks.py): kill the worker once, and make one cell fail.
     'PISOT_TEST_CRASH_AFTER_SEC': ('([1-9][0-9]{0,2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
     'PISOT_TEST_FAIL_CELL': ('[AB][1-9][0-9]?\\.[01]\\.[1-9][0-9]?', 'search'),
+    # The node updates its own code once, this many seconds into a pinned job (cluster/node/job_loop.py).
+    'PISOT_TEST_UPDATE_UNDER_JOB_SEC': ('([1-9][0-9]{0,2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
     'PISOT_TEST_AWS_LIB': ('[01]', 'search'),
     'PISOT_TEST_WINDOW': ('([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])', 'search'),
     'PISOT_TEST_STARTUP_BENCH': ('[01]', 'search'),
@@ -370,6 +372,15 @@ def _check_settings(job, work):
     _check_survivor_choice(job, settings)
     _check_piece_queue(job, settings)
     _check_fail_cell(job, settings)
+    _check_update_under_job(job, settings)
+
+
+def _check_update_under_job(job, settings):
+    """An update under a running job changes the node's code, so only a pinned job, which runs from its own
+    checkout, may ask for one. An unpinned job would run on code that changed under it."""
+    if 'PISOT_TEST_UPDATE_UNDER_JOB_SEC' in settings and not job['pin']:
+        raise BadJob('PISOT_TEST_UPDATE_UNDER_JOB_SEC needs a pinned job (--pin): an update under a job that is not '
+                     'pinned changes the code it runs on')
 
 
 def _check_survivor_choice(job, settings):
