@@ -121,8 +121,8 @@ class Budget(unittest.TestCase):
         def post(url, headers, body):
             calls.append((url, headers, body))
             return {'usage': {'input_tokens': 1000, 'output_tokens': 2000}, 'stop_reason': 'end_turn',
-                    'content': [{'type': 'text', 'text': '<shortened_file>\n' + SLOW.replace('1000', '10') +
-                                 '</shortened_file><justifications>smaller loop</justifications>'}]}
+                    'content': [{'type': 'text', 'text': '<edit>\n<old>\n        for i in range(1000):\n</old>\n'
+                                 '<new>\n        for i in range(10):\n</new>\n</edit>\n<justifications>smaller loop</justifications>'}]}
         return post
 
     def test_a_call_counts_tokens_and_dollars_and_never_writes_the_token(self):
@@ -135,13 +135,16 @@ class Budget(unittest.TestCase):
         self.assertAlmostEqual(meta['usd'], 0.11)
         self.assertEqual(calls[0][2]['model'], 'claude-fable-5-2')
         self.assertEqual(calls[0][2]['output_config'], {'effort': 'high'})
+        self.assertEqual((meta['edits'], meta['problems']), (1, []))
+        new = open(os.path.join(out, 'analysis__test_a.py.py')).read()
+        self.assertEqual(new, SLOW.replace('range(1000)', 'range(10)'))
 
     def test_list_price_is_the_default_and_a_refusal_is_not_parsed(self):
         d, out = self._repo(), tempfile.mkdtemp()
         led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
         def post(url, headers, body):
             return {'usage': {'input_tokens': 1000000, 'output_tokens': 0}, 'stop_reason': 'refusal',
-                    'content': [{'type': 'text', 'text': '<shortened_file>\nx = 1\n</shortened_file>'}]}
+                    'content': [{'type': 'text', 'text': '<edit><old>x</old><new>y</new></edit>'}]}
         env = {'ANTHROPIC_ACCESS_TOKEN': 't'}
         self.assertEqual(S.propose(['analysis/test_a.py'], out, repo=d, ledger=led, post=post, env=env, say=lambda *_: None), 0)
         meta = json.load(open(os.path.join(out, 'analysis__test_a.py.json')))
@@ -157,9 +160,17 @@ class Budget(unittest.TestCase):
         rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=self.ENV, say=lambda *_: None)
         self.assertEqual((rc, calls), (3, []))
 
-    def test_hard_cap_counts_the_worst_case_of_the_next_call(self):
+    def test_the_approval_line_counts_the_worst_case_of_the_next_call(self):
+        # 3.00 spent + about 2.56 worst case (64,000 output tokens at 40 USD) passes the 5.00 line: no call.
         d, calls = self._repo(), []
-        led = {'approved_usd': 30.0, 'halted': '', 'entries': {'x': {'usd': 29.5}}}
+        led = {'approved_usd': 5.0, 'halted': '', 'entries': {'x': {'usd': 3.0}}}
+        rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=self.ENV, say=lambda *_: None)
+        self.assertEqual((rc, calls), (3, []))
+
+    def test_hard_cap_counts_the_worst_case_of_the_next_call(self):
+        # The approval line set above the cap still cannot pass the 30 USD hard cap.
+        d, calls = self._repo(), []
+        led = {'approved_usd': 40.0, 'halted': '', 'entries': {'x': {'usd': 29.5}}}
         rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=self.ENV, say=lambda *_: None)
         self.assertEqual((rc, calls), (4, []))
 
@@ -171,6 +182,16 @@ class Budget(unittest.TestCase):
             rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=env, say=lambda *_: None)
             self.assertEqual(rc, 5)
         self.assertEqual(calls, [])
+
+    def test_a_cut_off_answer_is_spend_but_the_file_stays_eligible_until_the_second_time(self):
+        led = S.load_ledger(os.path.join(tempfile.mkdtemp(), 'none.json'))
+        meta = {'file': 'a.py', 'tokens_in': 9, 'tokens_out': 64000, 'usd': 2.5, 'parsed': False, 'stop_reason': 'max_tokens'}
+        S.record({}, {'a.py': meta}, ledger=led, today='2026-12-30')
+        self.assertEqual((led['entries'], len(led['void_calls']), led['halted']), ({}, 1, ''))
+        self.assertAlmostEqual(S.total_spend(led), 2.5)
+        S.record({}, {'a.py': meta}, ledger=led, today='2026-12-30')
+        self.assertEqual(led['entries']['a.py']['status'], 'rejected')
+        self.assertAlmostEqual(S.total_spend(led), 5.0)
 
     def test_record_halts_when_a_batch_saves_under_ten_percent(self):
         led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
@@ -195,6 +216,43 @@ class Budget(unittest.TestCase):
         S.save_ledger(led, p)
         self.assertEqual(S.load_ledger(p), led)
         self.assertEqual(sum(1 for ln in open(p) if ln.startswith('"a.py"') or ln.startswith('"b.py"')), 2)
+
+
+class Edits(unittest.TestCase):
+    SRC = 'a = 1\nb = 2\nb = 2\n'
+
+    def test_edits_apply_in_order_when_each_old_text_occurs_once(self):
+        edits, just = S.parse_edits('<edit>\n<old>\na = 1\n</old>\n<new>\na = 3\n</new>\n</edit><justifications>x</justifications>')
+        self.assertEqual(S.apply_edits(self.SRC, edits), ('a = 3\nb = 2\nb = 2\n', []))
+        self.assertEqual(just, 'x')
+
+    def test_an_ambiguous_missing_or_incomplete_edit_rejects_the_answer(self):
+        for text in ('<edit><old>b = 2</old><new>b = 3</new></edit>', '<edit><old>zzz</old><new>y</new></edit>',
+                     '<edit><old>a = 1</old></edit>', 'no edits at all'):
+            new, problems = S.apply_edits(self.SRC, S.parse_edits(text)[0])
+            self.assertIsNone(new, text)
+            self.assertTrue(problems, text)
+
+    def test_imported_code_is_capped(self):
+        a, b = '\u2460', '\u2461'     # characters the prompt's own wording never uses
+        mods = [('m1.py', a * 70000), ('m2.py', b * 70000), ('m3.py', 'z' * 10)]
+        p = S.build_prompt('t.py', 'src', 1.0, mods)
+        self.assertEqual(p.count(a), 70000)
+        self.assertEqual(p.count(b), S.GUARDED_CHARS - 70000)
+        self.assertIn('cut at 30000 of 70000', p)
+        self.assertIn('m3.py">(left out', p)
+
+    def test_a_stream_folds_into_one_response(self):
+        lines = ['event: message_start', 'data: {"type":"message_start","message":{"usage":{"input_tokens":12}}}', '',
+                 'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":""}}',
+                 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"<edit>"}}',
+                 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"</edit>"}}',
+                 'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":34}}']
+        r = S.fold_stream(lines)
+        self.assertEqual((r['content'][0]['text'], r['stop_reason'], r['usage']['input_tokens'], r['usage']['output_tokens']),
+                         ('<edit></edit>', 'end_turn', 12, 34))
+        with self.assertRaises(RuntimeError):
+            S.fold_stream(['data: {"type":"error","error":{"message":"overloaded"}}'])
 
 
 class Tune(unittest.TestCase):

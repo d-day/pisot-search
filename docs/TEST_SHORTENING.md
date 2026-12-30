@@ -14,6 +14,8 @@ Each job holds only the permissions it needs.
    "Easiest" means sleeps, polling loops, oversized inputs, duplicated assertions and repeated fixtures, counted from the source.
    The reason is printed and copied into each pull request.
 2. **`propose`:** exchanges the run's GitHub OIDC token for an Anthropic access token, then makes one `claude-fable-5-2` call per file.
+   Fable answers with small find-and-replace edits, not the whole file; each edit's old text must occur exactly once.
+   At most `100,000` characters of imported code go into one prompt, and the call is streamed with room for `64,000` output tokens.
    It never runs what the model returns.
 3. **`gate`:** runs the model's file with no token, no secrets and read-only access.
 4. **`open-prs`:** opens one pull request per accepted file, and one ledger-only pull request for the rest.
@@ -62,7 +64,7 @@ Any failure discards the answer and records why.
 All spend comes from the Fable API credits through the Anthropic service account.
 
 - **Gate line:** `approved_usd` in `checks/shorten_ledger.json`, `5.0` to start.
-  `propose` stops once spend reaches it.
+  A call is made only if spend so far plus that call's worst case stays under it, so the line is never passed.
   Drew approves more by raising it in a pull request.
 - **Hard cap:** `30` USD in `checks/shorten_tests.py` (`HARD_CAP_USD`).
   Before each call, the script adds that call's worst case and refuses if the total would pass the cap.
@@ -70,6 +72,8 @@ All spend comes from the Fable API credits through the Anthropic service account
 - **Prices:** `8` USD per million input tokens and `40` per million output tokens, the `claude-fable-5-2` list price in `checks/shorten_tests.py`.
   The repository variables `FABLE_USD_PER_MTOK_IN` and `FABLE_USD_PER_MTOK_OUT` override them.
   Fable always thinks, and thinking is billed as output, so it counts toward the cap.
+- **Cut-off answers:** an answer stopped by the output limit is recorded in `void_calls` and counted as spend.
+  The file stays eligible; the second cut-off records it as rejected.
 - **Stop rule:** a batch in which no file saves `10%` sets `halted` in the ledger, and later runs stop.
   This is separate from the `25%` acceptance bar.
 

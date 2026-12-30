@@ -43,7 +43,9 @@ API_URL = 'https://api.anthropic.com/v1/messages'
 API_VERSION = '2026-10-21'
 HARD_CAP_USD = 30.0
 DEFAULT_APPROVED_USD = 5.0
-MAX_OUT_TOKENS = 32000        # Fable always thinks; thinking counts as output and needs room
+MAX_OUT_TOKENS = 64000        # Fable always thinks; thinking counts as output and needs room (streamed)
+GUARDED_CHARS = 100000         # at most this much imported code goes into one prompt
+MAX_VOID_CALLS = 2             # a file whose answer was cut off this many times is recorded as rejected
 PRICE_IN, PRICE_OUT = 8.0, 40.0  # USD per million tokens, claude-fable-5-2 list price (2026-12); repository variables override
 EFFORT = 'high'               # recommended starting effort for Fable 5.2
 CHARS_PER_TOKEN = 3.0          # pessimistic, for the worst-case cost before a call
@@ -69,7 +71,7 @@ def load_ledger(path=None):
     if not os.path.exists(path):
         return {'approved_usd': DEFAULT_APPROVED_USD, 'top_n': TOP_N, 'pick_m': PICK_M, 'min_saving': MIN_SAVING,
                 'min_saved_s': MIN_SAVED_S, 'tune_enabled': TUNE_ENABLED, 'tune_every_files': TUNE_EVERY_FILES,
-                'tuned_at_files': 0, 'halted': '', 'entries': {}, 'tunes': []}
+                'tuned_at_files': 0, 'halted': '', 'entries': {}, 'tunes': [], 'void_calls': []}
     with open(path, encoding='utf-8') as f:
         d = json.load(f)
     d.setdefault('approved_usd', DEFAULT_APPROVED_USD)
@@ -83,6 +85,7 @@ def load_ledger(path=None):
     d.setdefault('halted', '')
     d.setdefault('entries', {})
     d.setdefault('tunes', [])
+    d.setdefault('void_calls', [])
     return d
 
 
@@ -104,15 +107,20 @@ def save_ledger(d, path=None):
     tunes = d.get('tunes', [])
     for i, t in enumerate(tunes):
         lines.append('%s%s' % (json.dumps(t, sort_keys=True), ',' if i < len(tunes) - 1 else ''))
+    lines += ['],', '"void_calls": [']
+    voids = d.get('void_calls', [])
+    for i, t in enumerate(voids):
+        lines.append('%s%s' % (json.dumps(t, sort_keys=True), ',' if i < len(voids) - 1 else ''))
     lines += [']', '}']
     with open(path or LEDGER, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')
 
 
 def total_spend(ledger):
-    """Every dollar the loop has spent: shortening calls and tuning calls."""
+    """Every dollar the loop has spent: shortening calls, tuning calls and calls whose answer was cut off."""
     return round(sum(e.get('usd', 0.0) for e in ledger['entries'].values())
-                 + sum(t.get('usd', 0.0) for t in ledger.get('tunes', [])), 6)
+                 + sum(t.get('usd', 0.0) for t in ledger.get('tunes', []))
+                 + sum(v.get('usd', 0.0) for v in ledger.get('void_calls', [])), 6)
 
 
 def tune_due(ledger):
@@ -528,14 +536,22 @@ Rules, all binding:
 - Make it faster only by smaller or fewer inputs, shared fixtures, removing sleeps and polling, and removing
   work whose result no assertion reads.  If a file guards a proof or a certificate, every assertion stays.
 - Never change a pinned hash, a constant that an assertion compares against the code, or the guarded code.
-- Keep every test function name.  Return the COMPLETE file.
+- Keep every test function name.
 
-Answer in exactly this form and nothing else:
-<shortened_file>
-...the whole file...
-</shortened_file>
+Answer with edits, not the whole file.  Each edit replaces one piece of the file: <old> must be copied exactly
+from the file, including indentation, and must occur exactly once in it (add surrounding lines to make it
+unique).  Edits apply in order.  Answer in exactly this form and nothing else:
+<edit>
+<old>
+exact text from the file
+</old>
+<new>
+its replacement
+</new>
+</edit>
+...more <edit> blocks...
 <justifications>
-one line per change: what changed, and why no assertion lost strength
+one line per edit: what changed, and why no assertion lost strength
 </justifications>
 """
 
@@ -543,8 +559,15 @@ one line per change: what changed, and why no assertion lost strength
 def build_prompt(path, test_src, seconds, modules):
     parts = [INSTRUCTION, '\nFile: %s\nCI seconds recorded for it: %.1f\n' % (path, seconds),
              '\n<test_file>\n%s\n</test_file>\n' % test_src]
+    left = GUARDED_CHARS
     for name, src in modules:
-        parts.append('\n<guarded_code path="%s">\n%s\n</guarded_code>\n' % (name, src[:60000]))
+        if left <= 0:
+            parts.append('\n<guarded_code path="%s">(left out: imported-code budget used up)</guarded_code>\n' % name)
+            continue
+        cut = src[:left]
+        note = '' if len(cut) == len(src) else '\n... (cut at %d of %d characters)' % (len(cut), len(src))
+        parts.append('\n<guarded_code path="%s">\n%s%s\n</guarded_code>\n' % (name, cut, note))
+        left -= len(cut)
     return ''.join(parts)
 
 
@@ -553,26 +576,73 @@ def cost(tokens_in, tokens_out, price_in, price_out):
     return (tokens_in * price_in + tokens_out * price_out) / 1e6
 
 
-def parse_answer(text):
-    m = re.search(r'<shortened_file>\s*(.*?)\s*</shortened_file>', text, re.S)
+def _block(text, tag):
+    m = re.search(r'<%s>\n?(.*?)\n?</%s>' % (tag, tag), text, re.S)
+    return m.group(1) if m else None
+
+
+def parse_edits(text):
+    """([(old, new), ...], justifications).  An edit without <old> or <new> is dropped by apply_edits' count check."""
+    edits = []
+    for blk in re.findall(r'<edit>(.*?)</edit>', text, re.S):
+        old, new = _block(blk, 'old'), _block(blk, 'new')
+        edits.append((old, new))
     j = re.search(r'<justifications>\s*(.*?)\s*</justifications>', text, re.S)
-    if not m:
-        return None, ''
-    body = re.sub(r'^```(?:python)?\n|\n```$', '', m.group(1))
-    return body + '\n', (j.group(1) if j else '')
+    return edits, (j.group(1) if j else '')
 
 
-def http_post(url, headers, body, timeout=1800):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method='POST')
+def apply_edits(src, edits):
+    """(new source, problems).  Any problem rejects the answer: an edit must name text that occurs exactly once."""
+    problems = []
+    if not edits:
+        return None, ['no <edit> blocks in the answer']
+    for i, (old, new) in enumerate(edits, 1):
+        if old is None or new is None:
+            problems.append('edit %d lacks <old> or <new>' % i)
+            continue
+        n = src.count(old)
+        if n != 1:
+            problems.append('edit %d: <old> occurs %d times, not once' % (i, n))
+            continue
+        src = src.replace(old, new, 1)
+    return (None, problems) if problems else (src, [])
+
+
+def http_post(url, headers, body, timeout=600):
+    """Streamed Messages call (a long answer would time out unstreamed), folded into one response dict:
+    {'content': [{'type': 'text', 'text': ...}], 'usage': {...}, 'stop_reason': ...}.  `timeout` is per read."""
+    req = urllib.request.Request(url, data=json.dumps(dict(body, stream=True)).encode(), headers=headers, method='POST')
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read())
+            return fold_stream(line.decode('utf-8') for line in r)
     except urllib.error.HTTPError as e:
         try:
             msg = json.loads(e.read()).get('error', {}).get('message', '')
         except Exception:
             msg = ''
         raise RuntimeError('API answered HTTP %d: %s' % (e.code, msg[:200]))
+
+
+def fold_stream(lines):
+    """Fold server-sent events into one response: text deltas joined, usage and stop reason from the events."""
+    resp, text = {'usage': {}, 'stop_reason': None}, []
+    for line in lines:
+        line = line.strip()
+        if not line.startswith('data:'):
+            continue
+        ev = json.loads(line[5:].strip())
+        t = ev.get('type')
+        if t == 'message_start':
+            resp['usage'].update(ev.get('message', {}).get('usage', {}))
+        elif t == 'content_block_delta' and ev.get('delta', {}).get('type') == 'text_delta':
+            text.append(ev['delta']['text'])
+        elif t == 'message_delta':
+            resp['stop_reason'] = ev.get('delta', {}).get('stop_reason') or resp['stop_reason']
+            resp['usage'].update(ev.get('usage', {}))
+        elif t == 'error':
+            raise RuntimeError('API stream error: %s' % str(ev.get('error', {}).get('message', ''))[:200])
+    resp['content'] = [{'type': 'text', 'text': ''.join(text)}]
+    return resp
 
 
 def _prices_and_token(env, say):
@@ -595,10 +665,12 @@ def fable_call(prompt, spent, ledger, setup, post, say, what):
     """One budget-checked Fable call.  Returns (exit code, response, tokens in, tokens out, dollars);
     a non-zero code (3 awaiting approval, 4 hard cap) means no call was made."""
     p_in, p_out, token = setup
-    if spent >= ledger['approved_usd']:
-        say('STOP: spent %.2f USD >= approved %.2f USD.  Drew approves more by raising approved_usd.' % (spent, ledger['approved_usd']))
-        return 3, None, 0, 0, 0.0
     worst = cost(len(prompt) / CHARS_PER_TOKEN, MAX_OUT_TOKENS, p_in, p_out)
+    if spent + worst > ledger['approved_usd']:
+        # Strict: the call is made only if even its worst case stays under the approved line.
+        say('STOP: %.2f USD spent plus %.2f USD worst case for %s passes the approved %.2f USD.  '
+            'Drew approves more by raising approved_usd.' % (spent, worst, what, ledger['approved_usd']))
+        return 3, None, 0, 0, 0.0
     if spent + worst > HARD_CAP_USD:
         say('STOP: %.2f USD spent plus %.2f USD worst case for %s passes the %.0f USD hard cap' % (spent, worst, what, HARD_CAP_USD))
         return 4, None, 0, 0, 0.0
@@ -643,10 +715,17 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
             return rc
         spent += usd
         text = response_text(resp)
-        new_src, just = parse_answer(text) if resp.get('stop_reason') == 'end_turn' else (None, '')
+        new_src, just, problems, n_edits = None, '', [], 0
+        if resp.get('stop_reason') == 'end_turn':
+            edits, just = parse_edits(text)
+            n_edits = len(edits)
+            new_src, problems = apply_edits(src, edits)
+        else:
+            problems = ['answer stopped at %s' % resp.get('stop_reason')]
         slug = path.replace('/', '__')
         meta = {'file': path, 'tokens_in': t_in, 'tokens_out': t_out, 'usd': usd, 'model': MODEL,
-                'stop_reason': resp.get('stop_reason'), 'justifications': just, 'parsed': new_src is not None}
+                'stop_reason': resp.get('stop_reason'), 'justifications': just, 'parsed': new_src is not None,
+                'edits': n_edits, 'problems': problems}
         with open(os.path.join(out_dir, slug + '.json'), 'w', encoding='utf-8') as f:
             json.dump(meta, f, indent=1)
         if new_src is not None:
@@ -794,11 +873,19 @@ def record(results, proposals, ledger=None, today=None, batch_max_saving=None):
     ledger = ledger if ledger is not None else load_ledger()
     today = today or dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d')
     savings = []
+    ledger.setdefault('void_calls', [])
     for path, meta in sorted(proposals.items()):
         res = results.get(path)
         e = {'date': today, 'tokens_in': meta['tokens_in'], 'tokens_out': meta['tokens_out'], 'usd': meta['usd']}
+        earlier = sum(1 for v in ledger['void_calls'] if v.get('file') == path)
+        if res is None and meta.get('stop_reason') == 'max_tokens' and earlier + 1 < MAX_VOID_CALLS:
+            # Cut off by our output budget, not judged on its merits: the spend counts, the file stays eligible.
+            ledger['void_calls'].append(dict(e, file=path, status='void',
+                                             reason='answer cut off at max_tokens (try %d of %d)' % (earlier + 1, MAX_VOID_CALLS)))
+            continue
         if res is None:
-            e.update(status='rejected', reason='no usable answer from the model' if not meta.get('parsed') else 'gate did not run')
+            why = '; '.join(meta.get('problems') or []) or ('no usable answer from the model' if not meta.get('parsed') else 'gate did not run')
+            e.update(status='rejected', reason=why[:400])
             savings.append(0.0)
         else:
             e.update(status='accepted' if res['ok'] else 'rejected', before_s=res.get('before_s'), after_s=res.get('after_s'),

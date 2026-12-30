@@ -1,5 +1,5 @@
 {
-"approved_usd": 5.0,
+"approved_usd": 12.0,
 "top_n": 10,
 "pick_m": 2,
 "min_saving": 0.25,
@@ -11,5 +11,9 @@
 "entries": {
 },
 "tunes": [
+],
+"void_calls": [
+{"date": "2026-12-30", "file": "cluster/node/test_jobs.py", "reason": "answer cut off at max_tokens (try 1 of 2)", "status": "void", "tokens_in": 154641, "tokens_out": 32000, "usd": 2.517128},
+{"date": "2026-12-30", "file": "cluster/test_audit_cell.py", "reason": "answer cut off at max_tokens (try 1 of 2)", "status": "void", "tokens_in": 192859, "tokens_out": 32000, "usd": 2.822872}
 ]
 }
