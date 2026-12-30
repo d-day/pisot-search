@@ -86,7 +86,7 @@ SETTINGS = {
     'PISOT_TEST_INIT_E2_GEO': ('[01]', 'search'),
     # Umbrella flag: enables the binary / non-sweep Flowline defaults (cluster/node/run.sh); 0 is off.
     'PISOT_TEST_FLOWLINE_ENABLED': ('[01]', 'search'),
-    # Root-coordinate whole-cell closures (COORD_EXCL_L, added to worker.py by PR #870; nothing reads it before then).
+    # Root-coordinate whole-cell closures (COORD_EXCL_L in worker.py); the worker refuses it outside a test run.
     'PISOT_TEST_COORD_CAPS': ('[01]', 'search'),
     # Scheduling and splitting test settings (worker.py / q_search.py / claim_order.py).
     'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),

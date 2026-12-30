@@ -90,6 +90,15 @@ ROOT_EXCL_L = {
     (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
 }
 
+# Root-coordinate whole-cell closures: a copy of COORD_EXCL_L in worker.py, where the
+# evidence is cited (kept identical; checked by analysis/test_quickfix.py). Never applied
+# here: _l_cap defines the proof universe (certificate_by_t, cluster/certify_rows.py),
+# which these test-only closures must not change. A test run's cells come from run.json.
+COORD_EXCL_L = {
+    (14, 'B', 0): 7,  (14, 'B', 1): 7,  (14, 'A', 0): 7,  (14, 'A', 1): 7,
+    (15, 'B', 0): 8,  (15, 'B', 1): 7,  (15, 'A', 0): 8,  (15, 'A', 1): 8,
+}
+
 def _l_cap(case, t, delta, d):
     """L cap for --caps-mode certified: claimed table, then Astra exclusions,
     then the root-bound exclusions (same logic as worker.py l_cap)."""
