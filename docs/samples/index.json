@@ -14,5 +14,21 @@
   },
   "file": "2026-12-29-fleet-2000.json",
   "pinned_baseline": true
+ },
+ {
+  "id": "2026-12-29-fleet-20000",
+  "date": "2026-12-29",
+  "label": "fleet-20000",
+  "paths_per_slice": 20000,
+  "enum_q_version": null,
+  "settings": {},
+  "scope": {
+   "t_min": 14,
+   "t_max": 17,
+   "l_min": 2,
+   "l_max": 8
+  },
+  "file": "2026-12-29-fleet-20000.json",
+  "pinned_baseline": false
  }
 ]
