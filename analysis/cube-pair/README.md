@@ -273,7 +273,8 @@ python3 analysis/cube-pair/astra_a/real_units_gen.py --check    # fail if it wou
 ## The real cut in `A1B0` (on by default since v5)
 
 This is the probe above turned into a real cut: where the probe only counts a killed prefix, the cut skips it.
-It is on by default since `ENUM_Q_VERSION = 5` (#782, `PROOF-PATH` approved 2026-12-29); #786 (v6) widened the gate; v7 lets it run on AVX512-FP16 CPUs (#804, `PROOF-PATH` approved 2026-12-30).
+It is on by default since `ENUM_Q_VERSION = 5` (#782, `PROOF-PATH` approved 2026-12-29).
+#786 (v6) widened the gate. v7 lets it run on AVX512-FP16 CPUs (#804, `PROOF-PATH` approved 2026-12-30).
 `ENUM_Q_CUBE_PAIR_A=0` rolls it back, and proof work refuses that.
 
 - **Switch:** `ENUM_Q_CUBE_PAIR_A` unset, empty or exactly `1` turns it on; `0`, `01`, ` 1`, `1 ` and `yes` leave it off.
