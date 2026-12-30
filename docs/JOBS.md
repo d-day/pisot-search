@@ -735,8 +735,8 @@ It loses a whole machine in the middle of a job, then checks that the job goes o
   It gives up after `600` seconds. It never stops the job or repairs the machine by itself; it names what to check.
 * **The record:** it saves `<job>-interrupt.json` next to the results folder (the job, node, way, pin, time of the cut and old boot id).\
   It saves a `planned` copy before the cloud command, and refuses to touch the machine if that fails.\
-  It saves it again right after the command succeeds, and once more when the new boot id shows.\
-  A save that fails after the cut only warns, so the machine is still waited for and started.
+  It saves again after the command succeeds, and once more on the new boot id.
+* **Failed save:** a save that fails after the cut only warns, so the machine is still waited for and started.
 * **One cut per job:** a job that has a finished record is refused another cut. A second cut would overwrite the first record.
 * **Needs the record:** `--check` needs this file, so run it on the same computer.\
   Without the file, or with a `planned` one, or one made for another pin, `--check` stops with exit code `2` rather than pass a run that was never interrupted.
