@@ -173,6 +173,14 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn('FAIL', out)
 
+    def test_recheck_of_an_empty_folder_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, os.path.join(CUTS, 'recheck.py'), d, '1'], cwd=CUTS,
+                               capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('NOTHING CHECKED', r.stdout)
+        self.assertNotIn('all certificates passed', r.stdout)
+
     def test_refuses_to_run_with_assertions_disabled(self):
         r = subprocess.run([sys.executable, '-O', '-c', 'import certify2'], cwd=CUTS, capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)

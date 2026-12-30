@@ -133,11 +133,17 @@ class Run:
         self.finished, self.opened = set(), set()
         self.failed_groups = []
         self.disagree = 0
+        self.run_failed = None      # a failure of the whole run, kept in stages.json (see main)
         self.mode = mode
         self.path = os.path.join(run_dir, 'groups.jsonl')
         self._resume()
 
     def _resume(self):
+        try:
+            with open(os.path.join(self.dir, 'stages.json')) as f:
+                self.run_failed = json.load(f).get('run_failed')
+        except (OSError, ValueError):
+            pass
         for path, take in ((self.path, self._count), (os.path.join(self.dir, 'results.jsonl'), self._take_cell)):
             if not os.path.exists(path):
                 continue
@@ -223,7 +229,7 @@ class Run:
                 'case': cell[0], 't': cell[1], 'delta': cell[2], 'L': cell[3],
                 'subtasks_done': len(done), 'queue': [0] * (len(names) - len(done)), 'nodes_total': 0,
                 'surv_count': 0, 'dead_pisots': 0, 'valid_pisots': 0, 'stage': {'check': 1 if running else 0}})
-        _write(os.path.join(self.dir, 'stages.json'), self.totals(running, sec_now))
+        _write(os.path.join(self.dir, 'stages.json'), {**self.totals(running, sec_now), 'run_failed': self.run_failed})
 
     def totals(self, running=False, sec_now=0.0):
         gs = list(self.done.values())
@@ -444,8 +450,11 @@ def main(argv=None):
         shadow.emit('run_end', reason='failed', wall_sec=round(time.time() - t0, 3), stages=totals)
         shadow.close()
         return 2
-    run_failed = carried_failure or (f'the checker exited with {rc} although no group failed'
-                                     if rc != 0 and not stopped and not run.failed_groups else None)
+    nothing = totals['certs'] + totals['claims'] + totals['leaf_claims'] == 0
+    run_failed = carried_failure or run.run_failed or (
+        f'the checker exited with {rc} although no group failed' if rc != 0 and not stopped and not run.failed_groups
+        else 'no certificate and no claim was checked' if nothing and not stopped and not run.pending() else None)
+    run.run_failed = run_failed
     if run_failed and not stopped:
         log('LOOK: the run FAILED: ' + run_failed)
     totals['result'] = 'stopped' if stopped else (

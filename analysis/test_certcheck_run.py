@@ -39,6 +39,7 @@ FAKE = textwrap.dedent('''\
     print('CERTCHECK_GROUPS ' + json.dumps({'groups': [{'name': g, 'files': 1, 'bytes': 1000, 'claims': 1}
                                                       for g in todo], 'threads': 2}), file=sys.stderr, flush=True)
     fail = os.environ.get('FAKE_FAIL', '')
+    empty = bool(os.environ.get('FAKE_EMPTY'))     # groups that hold no certificate and no claim
     worst = float(os.environ['CERTCHECK_WORST_START']) if os.environ.get('CERTCHECK_WORST_START') else None
     for i, g in enumerate(todo):
         time.sleep(float(os.environ.get('FAKE_SLEEP', '0')))
@@ -47,8 +48,8 @@ FAKE = textwrap.dedent('''\
         bad = g == fail
         if bad:
             print('GROUP FAILED ' + g, flush=True)
-        print('CERTCHECK_GROUP ' + json.dumps({'name': g, 'failed': bad, 'certs': 10, 'certs_failed': int(bad),
-              'claims': 1, 'claims_uncovered': 0, 'claims2': 0, 'leaf_claims': 0, 'leaf_claims_uncovered': 0,
+        print('CERTCHECK_GROUP ' + json.dumps({'name': g, 'failed': bad, 'certs': 0 if empty else 10, 'certs_failed': int(bad),
+              'claims': 0 if empty else 1, 'claims_uncovered': 0, 'claims2': 0, 'leaf_claims': 0, 'leaf_claims_uncovered': 0,
               'splits': 2, 'bad_records': 0, 'messages': int(bad), 'sec': 0.01,
               'worst_so_far': '%%e' %% worst}), file=sys.stderr, flush=True)
     print('RESULT: ' + ('FAILED' if fail else 'all certificates passed, all claims covered'), flush=True)
@@ -135,6 +136,41 @@ class CertcheckRun(unittest.TestCase):
         calls = self.lines(os.path.join(self.certs, 'calls.jsonl'))
         self.assertEqual(len(calls), 2, 'the second start did run the checker')
         self.assertEqual(len(calls[1]['skip']), 4)
+
+    def test_a_failure_kept_in_stages_json_survives_a_hard_kill(self):
+        # a kill leaves the stages.json that Run.write wrote last: it has run_failed but no result
+        p = self.start(FAKE_RUNFAIL='1')
+        p.communicate(timeout=60)
+        s = self.stages()
+        del s['result']
+        with open(os.path.join(self.dir, 'stages.json'), 'w') as f:
+            json.dump(s, f)
+        p = self.start()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        self.assertEqual(self.stages()['result'], 'FAILED')
+
+    def test_every_write_of_stages_json_keeps_the_failure(self):
+        # a kill leaves whatever Run.write wrote last: it must still say the run failed
+        os.makedirs(self.dir)
+        with open(os.path.join(self.dir, 'stages.json'), 'w') as f:
+            json.dump({'result': 'FAILED', 'run_failed': 'no certificate and no claim was checked'}, f)
+        plan = [{'name': 'cell 14 A0 7 0', 'files': 1, 'bytes': 1, 'claims': 0}]
+        run = cr.Run(self.dir, plan)
+        self.assertEqual(run.run_failed, 'no certificate and no claim was checked')
+        run.write(running=True)
+        self.assertEqual(self.stages()['run_failed'], 'no certificate and no claim was checked')
+
+    def test_a_run_that_checked_nothing_fails_and_stays_failed(self):
+        p = self.start(FAKE_EMPTY='1')
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        s = self.stages()
+        self.assertEqual(s['result'], 'FAILED', 'no certificate and no claim was checked')
+        self.assertIn('no certificate and no claim', s['run_failed'])
+        p = self.start()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(self.stages()['result'], 'FAILED', 'a restart must not hide it')
 
     def test_a_run_that_passed_stays_passed_after_a_restart(self):
         p = self.start()

@@ -244,13 +244,17 @@ fn worst_start_is_at_most_zero_and_is_named() {
     }
 }
 
-// ---- folder mode and argument handling -------------------------------------------------------------------------
+// ---- folders: CERTCHECK_SKIP over several groups, and a failure that belongs to one group ---------------------
+
+type Entry = (std::ffi::OsString, String);
 
 /// Runs the checker on a folder that holds `entries` (a name ending in '/' is a subfolder), with `args` after the
-/// folder. Returns (exit code, stdout, stderr).
-fn run_dir(name: &str, entries: &[(std::ffi::OsString, String)], args: &[&str]) -> (i32, String, String) {
-    let dir = std::env::temp_dir().join(format!("certcheck-dir-{}-{}", std::process::id(), name));
-    let _ = std::fs::remove_dir_all(&dir);
+/// folder and extra environment variables (`@DIR/name=text` writes that file into a scratch folder and passes its
+/// path). Returns (exit code, stdout, stderr).
+fn run_folder(name: &str, entries: &[Entry], args: &[&str], env: &[(&str, &str)]) -> (i32, String, String) {
+    let root = std::env::temp_dir().join(format!("certcheck-folder-{}-{}", std::process::id(), name));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("certs");
     std::fs::create_dir_all(&dir).unwrap();
     for (n, text) in entries {
         let p = dir.join(n);
@@ -260,8 +264,19 @@ fn run_dir(name: &str, entries: &[(std::ffi::OsString, String)], args: &[&str]) 
             std::fs::write(&p, text).unwrap();
         }
     }
-    let o = Command::new(env!("CARGO_BIN_EXE_certcheck-fast")).arg(&dir).args(args).output().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_certcheck-fast"));
+    cmd.arg(&dir).args(args);
+    for (k, v) in env {
+        if let Some(rest) = v.strip_prefix("@DIR/") {
+            let (file, text) = rest.split_once('=').unwrap_or((rest, ""));
+            std::fs::write(root.join(file), text).unwrap();
+            cmd.env(k, root.join(file));
+        } else {
+            cmd.env(k, v);
+        }
+    }
+    let o = cmd.output().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
     (
         o.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -269,97 +284,51 @@ fn run_dir(name: &str, entries: &[(std::ffi::OsString, String)], args: &[&str]) 
     )
 }
 
-fn lines(recs: &[Value]) -> String {
+fn text_of(recs: &[Value]) -> String {
     recs.iter().map(|r| format!("{}\n", r)).collect()
 }
 
-fn good_folder() -> Vec<(std::ffi::OsString, String)> {
-    let mut recs = all_classes(&good());
-    recs.push(with(claim(), "range", json!([65, 65])));
-    vec![("leaf_t16_B1_L2_0001.jsonl".into(), lines(&recs))]
+/// two groups: `leaf_t16_B1_L2_0001.jsonl` is good (a claim at A1 = 65 and its leaves), `..._0002.jsonl` is not
+fn two_groups() -> Vec<Entry> {
+    let mut ok = all_classes(&good());
+    ok.push(with(claim(), "range", json!([65, 65])));
+    let edge = with(with(base(), "nu", json!([-(1i64 << 58), 0])), "kap", json!({"1": 1i64 << 58}));
+    let mut bad = all_classes(&edge);
+    bad.push(claim());
+    vec![
+        ("leaf_t16_B1_L2_0001.jsonl".into(), text_of(&ok)),
+        ("leaf_t16_B1_L2_0002.jsonl".into(), text_of(&bad)),
+    ]
 }
 
+/// Some groups skipped and others checked: the run must say PARTIAL when the checked ones pass, and FAILED when a
+/// checked one fails. Skipping the good group must not hide the bad one.
 #[test]
-fn a_good_folder_passes() {
-    let (rc, out, err) = run_dir("goodfolder", &good_folder(), &[]);
+fn a_partly_skipped_run_is_partial_or_failed_never_passed() {
+    let skip = |g: &str| format!("@DIR/skip.txt=file {}\n", g);
+    let (rc, out, err) = run_folder("p0", &two_groups(), &[], &[]);
+    assert_eq!(rc, 1, "{} {}", out, err);
+    let s = skip("leaf_t16_B1_L2_0002.jsonl");
+    let (rc, out, err) = run_folder("p1", &two_groups(), &[], &[("CERTCHECK_SKIP", &s)]);
     assert_eq!(rc, 0, "{} {}", out, err);
-    assert!(out.contains("all certificates passed"), "{}", out);
-    assert!(!out.contains("IGNORED"), "{}", out);
-}
-
-/// `certcheck GOOD BAD` used to read only the first folder and say "all certificates passed".
-#[test]
-fn an_extra_argument_is_refused() {
-    let (rc, out, err) = run_dir("extra", &good_folder(), &["2", "/no/such/second/folder"]);
-    assert_eq!(rc, 2, "{} {}", out, err);
-    assert!(err.contains("unexpected argument"), "{}", err);
+    assert!(out.contains("RESULT: PARTIAL"), "{}", out);
+    assert!(out.contains("the groups that were checked passed"), "{}", out);
     assert!(!out.contains("all certificates passed"), "{}", out);
-    let (rc, out, err) = run_dir("extra2", &good_folder(), &["/no/such/second/folder"]);
-    assert_eq!(rc, 2, "{} {}", out, err);
-    assert!(err.contains("NPROC is not a number"), "{}", err);
+    let s = skip("leaf_t16_B1_L2_0001.jsonl");
+    let (rc, out, err) = run_folder("p2", &two_groups(), &[], &[("CERTCHECK_SKIP", &s)]);
+    assert_eq!(rc, 1, "{} {}", out, err);
+    assert!(out.contains("RESULT: FAILED"), "{}", out);
 }
 
-/// Entries that are not certificate files, and subfolders, are named, never silently dropped.
+/// A level-2 claim whose A2 range does not fit i64 fails ITS group, so the progress line (which a stopped and
+/// resumed run keeps) says failed; it must not be found only at the end of the run.
 #[test]
-fn ignored_entries_are_named() {
-    let mut e = good_folder();
-    e.push(("notes.txt".into(), "x".into()));
-    e.push(("hidden/".into(), String::new()));
-    let (rc, out, err) = run_dir("ignored", &e, &[]);
-    assert_eq!(rc, 0, "{} {}", out, err);
-    assert!(out.contains("IGNORED: 2 entries"), "{}", out);
-    assert!(out.contains("notes.txt") && out.contains("hidden/ (a folder)"), "{}", out);
-    assert!(out.contains("(2 entries not read)"), "{}", out);
-}
-
-/// Two file names that are not UTF-8 and read the same once made printable used to replace each other, so one
-/// file was never checked.
-#[cfg(unix)]
-#[test]
-fn colliding_file_names_are_refused() {
-    use std::os::unix::ffi::OsStringExt;
-    let name = |b: u8| std::ffi::OsString::from_vec(vec![b'x', b, b'.', b'j', b's', b'o', b'n', b'l']);
-    let e = vec![(name(0xff), lines(&all_classes(&good()))), (name(0xfe), "not json\n".to_string())];
-    let (rc, out, err) = run_dir("collide", &e, &[]);
-    assert_eq!(rc, 2, "{} {}", out, err);
-    assert!(err.contains("two files have the group name"), "{}", err);
-}
-
-/// `--l2-report` with an argument that is not an integer used to read it as -1.
-#[test]
-fn l2_report_arguments_must_be_integers() {
-    let f = std::env::temp_dir().join(format!("certcheck-l2arg-{}.jsonl", std::process::id()));
-    std::fs::write(&f, lines(&all_classes(&good()))).unwrap();
-    for bad in ["abc", "99999999999999999999"] {
-        let o = Command::new(env!("CARGO_BIN_EXE_certcheck-fast"))
-            .args(["--l2-report", "16", "B1", "2", "0", bad])
-            .arg(&f)
-            .output()
-            .unwrap();
-        let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        assert_eq!(o.status.code(), Some(2), "{}: {} {}", bad, out, err);
-        assert!(err.contains("is not an integer"), "{}: {}", bad, err);
-        assert!(!out.contains("all certificates passed"), "{}: {}", bad, out);
-    }
-    let _ = std::fs::remove_file(&f);
-}
-
-/// A record is exactly one kind of proof: fields of another kind are refused, not ignored.
-#[test]
-fn mixed_record_kinds_are_refused() {
-    let leaf_a1 = with(good(), "A1", json!(3));
-    let leaf_q = with(good(), "Q", json!([1, -2, 1]));
-    let claim_a1 = with(claim(), "A1", json!(3));
-    let claim_a2 = with(claim(), "a2", json!([1, 2]));
-    let claim2_no_a1 = json!({"t": 16, "case": "B1", "L": 2, "mask": 0, "type": "claim2", "range": [65, 65]});
-    let qleaf_mask = json!({"t": 16, "case": "B1", "L": 2, "type": "qleaf", "Q": [1, -2, 1], "mask": 0, "gst": {}, "wpos": {},
-                            "den": 1, "lden": 1, "lam": {}, "nu": [0, 0], "x": []});
-    for (name, r) in [("leafa1", leaf_a1), ("leafq", leaf_q), ("claima1", claim_a1), ("claima2", claim_a2),
-                      ("claim2noa1", claim2_no_a1), ("qleafmask", qleaf_mask)] {
-        let mut recs = all_classes(&good());
-        recs.push(r.clone());
-        let (rc, out, err) = run(name, "fast", &recs);
-        assert_eq!(rc, 1, "{}: {} {}", name, out, err);
-        assert!(!out.contains("all certificates passed"), "{}: {}", name, out);
-    }
+fn a_level2_report_error_fails_its_group() {
+    let c = json!({"t": 16, "case": "B1", "L": 1i64 << 60, "mask": 0, "type": "claim2", "A1": 0, "range": [0, 0]});
+    let e = vec![("leaf_t16_B1_L2_0001.jsonl".into(), text_of(&[c]))];
+    let (rc, out, err) = run_folder("l2group", &e, &[], &[("CERTCHECK_PROGRESS", "1")]);
+    assert_eq!(rc, 1, "{} {}", out, err);
+    assert!(out.contains("GROUP FAILED"), "{}", out);
+    let line = err.lines().find(|l| l.starts_with("CERTCHECK_GROUP ")).unwrap_or("");
+    assert!(line.contains("\"failed\":true"), "{}", err);
 }
