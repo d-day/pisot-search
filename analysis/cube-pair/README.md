@@ -371,7 +371,7 @@ All are test runs, and none counts toward the proof.
 - **Native cell result:** both pass `check_test_run.py --strict`, with `757` survivors matching the ledger.\
   The cut-off reference `cp-a-off-2` has `6,555,110,420` nodes, so the cut saves about `64.6%`.
 - **Constants:** `fp16v7-consts-1` on `aws-east2` (Xeon 8488C, method `16`).\
-  Code `787e2764`: `main` at `967adce3` plus two wrapper scripts, on branch `runs/fp16-consts-1`.\
+  Code `787e2764`: `main` at `967adce3` plus two wrapper scripts, from the branch `runs/fp16-consts-1` (deleted after these runs).\
   `analysis/test_cube_pair_consts_a`: `21` tests pass.\
   The native build passed `1000/1000` start-up certifications for every `t` = 13–17, with constants within `1.2e-13` of exact.
 - **Exact replay, both evaluators:** exact rational and independent 50-digit, on cells `A13.1.4`, `A13.1.5` and `A13.1.6`, `100,000` lines each.\
