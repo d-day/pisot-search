@@ -188,7 +188,7 @@ class Budget(unittest.TestCase):
         self.assertEqual(led['halted'], '')
 
     def test_ledger_round_trip_one_entry_per_line(self):
-        led = {'approved_usd': 5.0, 'top_n': 12, 'pick_m': 3, 'halted': '', 'entries': {'b.py': {'usd': 1.0}, 'a.py': {'usd': 2.0}}}
+        led = {'approved_usd': 5.0, 'top_n': 12, 'pick_m': 3, 'min_saving': 0.3, 'min_saved_s': 8.0, 'halted': '', 'entries': {'b.py': {'usd': 1.0}, 'a.py': {'usd': 2.0}}}
         p = os.path.join(tempfile.mkdtemp(), 'l.json')
         S.save_ledger(led, p)
         self.assertEqual(S.load_ledger(p), led)
@@ -225,11 +225,19 @@ class Gate(unittest.TestCase):
 
     def test_faithful_shortening_is_accepted_and_the_tree_is_restored(self):
         before = open(self.test).read()
-        res = S.gate('analysis/test_m.py', self._new(self.TEST.replace('DELAY', '0')), repo=self.d, say=lambda *_: None)
+        # The toy file saves about 0.8 s, so the seconds floor is lowered here; the share bar stays at its default.
+        res = S.gate('analysis/test_m.py', self._new(self.TEST.replace('DELAY', '0')), repo=self.d, say=lambda *_: None,
+                     min_saved_s=0.3)
         self.assertTrue(res['ok'], res['reasons'])
         self.assertGreater(res['saving'], 0.1)
         self.assertEqual(open(self.test).read(), before)
         self.assertFalse([n for n in os.listdir(os.path.join(self.d, 'analysis')) if n.startswith('test__orig')])
+
+    def test_a_real_saving_under_the_seconds_floor_is_rejected(self):
+        res = S.gate('analysis/test_m.py', self._new(self.TEST.replace('DELAY', '0')), repo=self.d, say=lambda *_: None)
+        self.assertFalse(res['ok'])
+        self.assertGreater(res['saving'], S.MIN_SAVING)        # a large share ...
+        self.assertIn('the bar is 25% and 5.0 s', res['reasons'][0])   # ... but under 5 s
 
     def test_a_shortening_that_drops_an_assertion_is_rejected_before_running(self):
         weak = self.TEST.replace('DELAY', '0').replace('        self.assertEqual(mod.big(1), 4)\n', '')
@@ -241,7 +249,7 @@ class Gate(unittest.TestCase):
         # Same assertion count, but the compared value no longer depends on the guarded code.
         blind = (self.TEST.replace('DELAY', '0').replace('mod.big(9), 18', 'mod.big(9) * 0, 0').replace('mod.big(1), 4', 'mod.big(1) * 0, 0')
                  .replace('mod.total(300), 300 * 299 // 2', 'mod.total(300) * 0, 0'))
-        res = S.gate('analysis/test_m.py', self._new(blind), repo=self.d, say=lambda *_: None)
+        res = S.gate('analysis/test_m.py', self._new(blind), repo=self.d, say=lambda *_: None, min_saved_s=0.3)
         self.assertFalse(res['ok'])
         self.assertTrue(any('mutant survives' in r for r in res['reasons']), res['reasons'])
 

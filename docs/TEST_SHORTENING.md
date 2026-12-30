@@ -36,7 +36,7 @@ Any failure discards the answer and records why.
 - **Inventory:** no test function removed, and no assertion kind (`assertEqual`, `assert`, `assertRaises` and the rest) fewer in any function.
 - **Tests pass:** the shortened file passes on the runner.
 - **Measured seconds:** best of 2 runs before and best of 2 after, on the same runner.
-  A saving under `10%` is discarded.
+  An answer must save at least `25%` and at least `5` measured seconds (`min_saving`, `min_saved_s` in the ledger).
 - **Mutation sample:** a mutant is a deliberately broken copy of the code the test imports (a flipped comparison, `+` for `-`, a constant plus one, `return None`).
   Mutants the original test does not catch are skipped.
   The shortened test must fail on every mutant the original catches, with at least `2` such mutants.
@@ -55,6 +55,7 @@ All spend comes from the Fable API credits through the Anthropic service account
   The repository variables `FABLE_USD_PER_MTOK_IN` and `FABLE_USD_PER_MTOK_OUT` override them.
   Fable always thinks, and thinking is billed as output, so it counts toward the cap.
 - **Stop rule:** a batch in which no file saves `10%` sets `halted` in the ledger, and later runs stop.
+  This is separate from the `25%` acceptance bar.
 
 Each pull request states its tokens in, tokens out and dollars, plus the running total.
 

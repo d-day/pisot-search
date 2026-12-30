@@ -49,7 +49,9 @@ EFFORT = 'high'               # recommended starting effort for Fable 5.2
 CHARS_PER_TOKEN = 3.0          # pessimistic, for the worst-case cost before a call
 TOP_N = 10                     # n: how many of the slowest unprocessed files to look at (ledger `top_n` overrides)
 PICK_M = 2                     # m: how many of those to send to Fable per batch (ledger `pick_m` overrides)
-MIN_SAVING = 0.10              # a shortening that saves less than this is not worth a pull request
+MIN_SAVING = 0.25              # accept bar: a shortening must save at least this share of its runtime (ledger `min_saving`)
+MIN_SAVED_S = 5.0              # ... and at least this many measured seconds (ledger `min_saved_s`)
+HALT_SAVING = 0.10             # stop rule: a batch where no file saves this much halts the loop
 MUTANTS_WANTED = 3
 MUTANT_ATTEMPTS = 12
 
@@ -61,12 +63,15 @@ HEX64 = re.compile(r'\b[0-9a-f]{64}\b')
 def load_ledger(path=None):
     path = path or LEDGER
     if not os.path.exists(path):
-        return {'approved_usd': DEFAULT_APPROVED_USD, 'top_n': TOP_N, 'pick_m': PICK_M, 'halted': '', 'entries': {}}
+        return {'approved_usd': DEFAULT_APPROVED_USD, 'top_n': TOP_N, 'pick_m': PICK_M, 'min_saving': MIN_SAVING,
+                'min_saved_s': MIN_SAVED_S, 'halted': '', 'entries': {}}
     with open(path, encoding='utf-8') as f:
         d = json.load(f)
     d.setdefault('approved_usd', DEFAULT_APPROVED_USD)
     d.setdefault('top_n', TOP_N)
     d.setdefault('pick_m', PICK_M)
+    d.setdefault('min_saving', MIN_SAVING)
+    d.setdefault('min_saved_s', MIN_SAVED_S)
     d.setdefault('halted', '')
     d.setdefault('entries', {})
     return d
@@ -76,6 +81,8 @@ def save_ledger(d, path=None):
     """One entry per line, so two pull requests that add different files do not conflict."""
     lines = ['{', '"approved_usd": %s,' % json.dumps(d['approved_usd']),
              '"top_n": %s,' % json.dumps(d.get('top_n', TOP_N)), '"pick_m": %s,' % json.dumps(d.get('pick_m', PICK_M)),
+             '"min_saving": %s,' % json.dumps(d.get('min_saving', MIN_SAVING)),
+             '"min_saved_s": %s,' % json.dumps(d.get('min_saved_s', MIN_SAVED_S)),
              '"halted": %s,' % json.dumps(d['halted']),
              '"entries": {']
     items = sorted(d['entries'].items())
@@ -387,7 +394,7 @@ def best_of(test_path, repo, runs=2):
     return True, min(times), ''
 
 
-def gate(path, new_file, repo=REPO, seed_text=None, say=print):
+def gate(path, new_file, repo=REPO, seed_text=None, say=print, min_saving=MIN_SAVING, min_saved_s=MIN_SAVED_S):
     """Mechanical checks on one proposal.  Leaves the tree as it found it.  Returns the result dict."""
     full = os.path.join(repo, path)
     with open(full, encoding='utf-8') as f:
@@ -424,8 +431,10 @@ def gate(path, new_file, repo=REPO, seed_text=None, say=print):
             return res
         res['after_s'] = round(after, 2)
         res['saving'] = round(1 - after / before, 4) if before > 0 else 0.0
-        if res['saving'] < MIN_SAVING:
-            res['reasons'].append('saves %.1f%%, under the %d%% line' % (100 * res['saving'], 100 * MIN_SAVING))
+        saved = before - after
+        if res['saving'] < min_saving or saved < min_saved_s:
+            res['reasons'].append('saves %.1f%% (%.2f s); the bar is %d%% and %.1f s' % (
+                100 * res['saving'], saved, round(100 * min_saving), min_saved_s))
             return res
         res['mutants'] = mutation_gate(path, orig_copy, repo, old_src, before, say)
         bad = [m for m in res['mutants'] if m['original_fails'] and not m['shortened_fails']]
@@ -614,9 +623,9 @@ def record(results, proposals, ledger=None, today=None, batch_max_saving=None):
             savings.append(res['saving'] or 0.0)
         ledger['entries'][path] = e
     best = batch_max_saving if batch_max_saving is not None else (max(savings) if savings else None)
-    if best is not None and best < MIN_SAVING:
+    if best is not None and best < HALT_SAVING:
         ledger['halted'] = 'a batch saved under %d%% on every file (%s): the remaining seconds look inherent' % (
-            100 * MIN_SAVING, today)
+            100 * HALT_SAVING, today)
     return ledger
 
 
@@ -673,7 +682,8 @@ def main(argv=None):
     if a.cmd == 'propose':
         return propose(a.files, a.out)
     if a.cmd == 'gate':
-        res = gate(a.file, a.new)
+        led = load_ledger()
+        res = gate(a.file, a.new, min_saving=float(led['min_saving']), min_saved_s=float(led['min_saved_s']))
         with open(a.out, 'w', encoding='utf-8') as f:
             json.dump(res, f, indent=1)
         print('%s: ok=%s %s' % (a.file, res['ok'], '; '.join(res['reasons'])))
