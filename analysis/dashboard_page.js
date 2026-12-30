@@ -58,7 +58,7 @@ const winOn = {};  // what the page listens to on the window (scroll, touchstart
 const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setFableData, setDdbStatus, setJobsStatus };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, setJobsStatus };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
@@ -110,7 +110,6 @@ for (const step of steps) {
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
   for (const k of step.enable || []) page.setUserSwitch(k, true);
   if (step.fleet) page.applyConfiguredOracle(step.fleet);
-  page.setFableData(step.fable && step.fable.status, step.fable && step.fable.dossiers);   // status_fable*.json, none unless a step brings them
   page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it
   page.setJobsStatus(step.jobsStatus);   // status_jobs.json (the recent jobs strip), none unless a step brings it
   if (step.spark) page.setSparkMode(step.spark, false);
@@ -166,9 +165,6 @@ for (const step of steps) {
       pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
-    fable: { fuel: { html: el('fableFuel').innerHTML, cls: el('fableFuel').className, hidden: el('fableFuel').classList.contains('hidden'), title: el('fableFuel').title },
-      dossier: { html: el('fableDossier').innerHTML, hidden: el('fableDossier').classList.contains('hidden') },
-      spotlight: { html: el('fableSpotlight').innerHTML, hidden: el('fableSpotlight').classList.contains('hidden') } },
     recentJobs: { sum: el('recentJobsSum').innerHTML, sumTitle: el('recentJobsSum').title, html: el('recentJobsBody').innerHTML,
       hidden: el('recentJobs').classList.contains('hidden') },
     ddbCap: { html: el('ddbCap').innerHTML, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),

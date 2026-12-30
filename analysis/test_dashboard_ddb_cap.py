@@ -60,14 +60,14 @@ def test_watch_status_pieces_ddb_and_pulse():
     print('[ok] watch_status: _pieces_ddb and PULSE_FIELDS carry optional ddb')
 
 
-def test_pill_sits_left_of_fable_in_heatmap_header():
+def test_pill_sits_in_heatmap_header():
     with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
         page = f.read()
     head = page[page.index('<div class="heat-head">'):]
     head = head[:head.index('Exclusion explorer')]
     assert page.count('id="ddbCap"') == 1
-    assert head.index('id="ddbCap"') < head.index('id="fableFuel"')
-    print('[ok] ddb pill: placed directly left of fableFuel in heatmap header')
+    assert 'id="ddbCap"' in head
+    print('[ok] ddb pill: placed in heatmap header')
 
 
 def test_visible_idle_without_ddb_and_defaults_safely():

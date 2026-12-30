@@ -52,7 +52,6 @@
  "analysis/test_dashboard_ddb_cap.py": 0.7,
  "analysis/test_dashboard_debug.py": 1.2,
  "analysis/test_dashboard_eta.py": 0.5,
- "analysis/test_dashboard_fable.py": 0.7,
  "analysis/test_dashboard_foreign.py": 0.3,
  "analysis/test_dashboard_frozen.py": 1.0,
  "analysis/test_dashboard_heartbeat.py": 0.1,

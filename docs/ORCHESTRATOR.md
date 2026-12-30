@@ -288,11 +288,6 @@ Before enabling it on the orchestrator, grant these extra read/publish permissio
   The AWS identity then also needs `s3:ListBucket` (prefix `cost/*`) and `s3:GetObject` on `cost/*`, and `s3:PutObject` on `status_cost.json`.\
   The dashboard flags a summary older than 36 h on each row (`⚠ 42h old`).
 
-## Fable observatory (optional, off)
-
-`setup.sh` also installs `pisot-fable.service` and `pisot-fable.timer`, left disabled.\
-They write plain-English cell notes for the dashboard inside a weekly API budget ([FABLE_OBSERVATORY.md](FABLE_OBSERVATORY.md)).
-
 ## Tests
 
 Its rules can be tested without any cloud account.
