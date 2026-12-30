@@ -51,7 +51,6 @@
  "analysis/test_dashboard_compact.py": 0.5,
  "analysis/test_dashboard_cost.py": 0.3,
  "analysis/test_dashboard_ddb_cap.py": 0.7,
- "analysis/test_dashboard_debug.py": 1.2,
  "analysis/test_dashboard_eta.py": 0.5,
  "analysis/test_dashboard_foreign.py": 0.3,
  "analysis/test_dashboard_frozen.py": 1.0,
