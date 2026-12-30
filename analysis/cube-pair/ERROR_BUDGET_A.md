@@ -73,6 +73,8 @@ Each row names the place that stops the cut, the build or the test suite when th
 - **Build scripts:** `cluster/build_linux.sh` refuses the fast-math family in `CC`, `ARCH_FLAGS`, `EXTRA_FLAGS` and `CFLAGS` (`cluster/enum_q_flags.sh`). `replay_job.py` and `certify_consts_a.py` refuse the same in `--cflags` (`cluster/enum_q_flags.py`).
 - **No macro injection:** the same guards refuse every way of reaching the preprocessor: `@file` response files, `-D`, `-U`, `-I`, `-include`, `-imacros`, `-Wp,`, `-Xpreprocessor`, `--sysroot`, `-specs`, `-B` and `-fplugin`. A response file would otherwise slip test macros past the `#error`.
 - **Allowlists:** `ARCH_FLAGS` may hold only `-march=NAME` and `-mtune=NAME`, and `CC` only one program name. `build_linux.sh` also clears the environment variables from which GCC reads include and tool paths.
+- **Compiler environment:** every build of `enum_q` compiles with only the variables of `enum_q_flags.ENV_KEPT` (`PATH`, `HOME`, `TMPDIR`, the locale, `SOURCE_DATE_EPOCH`, `TERM`): `compiler_env()` in the Python builders, `enum_q_clean_env` (`env -i`) in `build_linux.sh` and `test_code.sh`. So `CPATH`, `LPATH` (a folder GCC reads a `specs` file from) and any name not listed yet cannot add a `cpc_allow` row. `build_linux.sh` also unsets the known names (`ENV_CLEARED`).
+- **Accepted trust:** gcc and the assembler and linker it runs are found through `PATH`. A fake `gcc` earlier in `PATH` is trusted like the machine itself; no check here can catch it.
 - **Repository check:** `checks/test_enum_q_build_flags.py` (part of `make test`) scans every build script and workflow that compiles `enum_q.c`. It runs both guards on each refused form and checks that the compiler refuses such builds.
 - **Accurate `log` and trig:** `analysis/test_cube_pair_consts_a.py` compares the running build's weights, `kappa_0`, `K_M(0)` and constants with exact rational enclosures from `astra_a/check_a.py`. It builds at `-O2` and at the node flags `-O3 -fno-math-errno -march=native` and `-march=x86-64-v3`.
 - **Exact moments:** after `cpc_cert` passes, every `vb_prepare` call of the slice runs `vb_prepare_checked`, which does each `__int128` step with `__builtin_*_overflow`. It acts on an overflow before either magnitude estimate may return early.
@@ -125,8 +127,8 @@ A resumed piece starts a new slice, in which the cut can be on again.
 
 - **Recorded everywhere:** fault counters above zero are kept in every configuration, also the default proof one: in the piece's and the row's `research_counters`, as a `CUBE_PAIR_FAULT` note in the row's `stderr` and as a `CUBE_PAIR_FAULT` log line.
 - **Not thrown away:** the result is correct, so it is kept; re-running it would only search the same cell again.
-- **Never clean:** the answer check of test runs and `cluster/ops/evaluate.py` (`check_test_run.compare_answers`) reports such a row as a problem. `q_search.cube_pair_cut_faults(counters)` returns the fault counters above zero.
-- **Diagnostic:** `cpc_ovf_nodes` counts every node where the checked moments found an overflow, the first one (which switched the cut off) included; it is not itself a fault.
+- **Never clean:** `check_test_run.fault_problem` reports such a row as a `CUT FAULT` problem, apart from the answer comparison, in the answer check of test runs, the test-run `report.md` and `cluster/ops/evaluate.py` (exit status 3). `q_search.cube_pair_cut_faults(counters)` returns the fault counters above zero.
+- **`cpc_ovf_nodes`:** counts every node where the checked moments found an overflow, the first one (which switched the cut off) included. An overflow while the cut is on always counts in `cpc_ovf` too, but `cpc_ovf_nodes` above zero is also treated as a fault on its own, so a row can never pass as clean with it alone.
 
 ## Tests
 

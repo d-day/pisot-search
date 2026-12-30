@@ -90,7 +90,7 @@ def excluded(key):
 # The A1B0 cube-pair cut's fault counters (q_search.CUBE_PAIR_CUT_FAULTS, kept here so that this
 # script needs no q_search import). A row with any of them above zero has correct answers, but the
 # cut switched itself off somewhere, so its node counts are not comparable: never a clean run.
-CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf')
+CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes')   # cpc_ovf_nodes alone is a fault too
 
 
 def cube_pair_cut_faults(row):
@@ -101,17 +101,23 @@ def cube_pair_cut_faults(row):
     return {k: rc[k] for k in CUBE_PAIR_CUT_FAULTS if isinstance(rc.get(k), int) and rc[k] > 0}
 
 
+def fault_problem(row, who='this result'):
+    """The problem text for a row with cube-pair cut faults, or None. It is about the run, not the
+    answers: the cut switched itself off (for example on a platform where it cannot certify), so
+    the answers can be right while the run is not a clean comparison."""
+    f = cube_pair_cut_faults(row)
+    if not f:
+        return None
+    return ('CUT FAULT in ' + who + ' (' + ' '.join(f'{k}={v}' for k, v in f.items())
+            + '): the cube-pair cut switched itself off, so this is not a clean run; its answers are '
+            'judged separately (analysis/cube-pair/ERROR_BUDGET_A.md)')
+
+
 def compare_answers(row, ref, one='the test', other='the ledger'):
-    """(problems, notes) between two result rows for the same cell. A cube-pair cut fault in
-    either row is a problem too (cube_pair_cut_faults)."""
+    """(problems, notes) between the answers of two result rows for the same cell. Cut faults are
+    not answers: fault_problem reports them, for every row on its own."""
     a, b = survivors(row), survivors(ref)
     problems, notes = [], []
-    for r, who in ((row, one), (ref, other)):
-        f = cube_pair_cut_faults(r)
-        if f:
-            problems.append('cube-pair cut fault in ' + who + ' (' + ' '.join(f'{k}={v}' for k, v in f.items())
-                            + '): the cut switched itself off, so this is not a clean comparison '
-                            '(analysis/cube-pair/ERROR_BUDGET_A.md)')
     for q in sorted(set(a) & set(b)):
         if {a[q], b[q]} == {'EMPTY', 'FOUND'}:
             problems.append(f'survivor {q}: {a[q]} in {one}, {b[q]} in {other}')
@@ -128,7 +134,9 @@ def compare_answers(row, ref, one='the test', other='the ledger'):
 
 def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechecks=RECHECKS):
     """(problems, summary). partial: the run may still be going, so missing
-    cells are not a problem."""
+    cells are not a problem. The problems include every cube-pair cut fault; summary['faults']
+    lists those again on their own, and summary['not_compared'] names the finished cells the
+    ledger has no row for."""
     problems, notes, runs = [], [], []
 
     def compare(key, row, ref, *names):
@@ -162,6 +170,13 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechec
     if extra:
         problems.append(f'{len(extra)} results outside the run: '
                         + ', '.join(name(k) for k in extra[:8]))
+    faults = []
+    for key in sorted(results):   # every result on its own, with or without a reference
+        for i, row in enumerate(results[key]):
+            p = fault_problem(row, 'result ' + str(i + 1) if len(results[key]) > 1 else 'the result')
+            if p:
+                faults.append(f'{name(key)}: {p}')
+    problems.extend(faults)
     repeated = sorted(k for k, rows in results.items() if len(rows) > 1)
     for key in repeated:   # done twice is allowed, two answers are not
         for row in results[key][1:]:
@@ -190,6 +205,8 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechec
     for key in sorted(ref):
         compared += 1
         compare(key, results[key][0], with_rechecks(key, ref[key][-1], resolved))
+    # Finished cells whose answers were not compared, because the ledger has no row for them.
+    not_compared = [] if rechecked else [name(k) for k in sorted(set(results) - set(ref))]
 
     beyond = sorted(k for k in results if excluded(k))
     for key in beyond:
@@ -227,7 +244,8 @@ def check(run_dirs, feeds=(), ledger=LEDGER, partial=False, strict=False, rechec
         'run_id': runs[0]['run_id'], 'nodes': len(runs), 'cells': len(cells),
         'finished': len(set(results) & cells), 'done_twice': len(repeated),
         'per_node': [len(read_rows(os.path.join(d, 'results.jsonl'))) for d in run_dirs],
-        'compared_with_ledger': compared, 'excluded_cells': len(beyond),
+        'compared_with_ledger': compared, 'not_compared': not_compared, 'faults': faults,
+        'excluded_cells': len(beyond),
         'survivors': sum(len(rows[0].get('survivors') or []) for rows in results.values()),
         'feeds': len(feeds), 'notes': notes}
 

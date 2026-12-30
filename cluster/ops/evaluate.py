@@ -11,7 +11,12 @@ copied from a node. The baseline is the committed ledger, so only the candidate 
 
 Matching answers on finished cells shows that the cut lost nothing known. It does not show the cut
 is sound: that stays with a mathematical review (docs/FABLE_REVIEW.md).
-Exit status of `report`: 0 all answers match and every cell finished, 1 an answer differs, 2 cells unfinished.
+Exit status of `report` (and `wait`), the first that applies:
+  1  an answer differs from the ledger
+  3  a cube-pair cut fault (cpc_cert_fail, cpc_ovf or cpc_ovf_nodes above zero): not a clean run
+  2  cells unfinished
+  4  every cell finished, but some had no ledger row: their answers were not compared
+  0  every cell finished, was compared with a ledger row and has the same answers, and no fault
 """
 import argparse
 import json
@@ -129,30 +134,45 @@ def read_done(queue, cells):
 
 def judge(got, base, resolved=None, reference=()):
     """The findings from comparing the candidate's rows with the ledger's.
-    Search size is summed only over cells that neither side took from the cache. Returns a dict:
-    problems, notes, missing, searched (candidate nodes), baseline (ledger nodes), counted and
-    left_out (cells in and out of the sum)."""
+    Search size is summed only over cells that neither side took from the cache and that have no
+    cube-pair cut fault. Returns a dict: problems (answers that differ), faults (rows whose cut
+    switched itself off: not a clean run, whatever the answers), notes, missing, compared (cells
+    whose answers were compared with a ledger row), uncompared (finished cells with no ledger row),
+    searched (candidate nodes), baseline (ledger nodes), counted and left_out (cells in and out of
+    the sum), fault_left_out (cells left out because of a fault)."""
     import check_test_run as ctr
     problems, notes, searched, baseline, counted, left_out = [], [], 0, 0, 0, []
+    faults, fault_left_out, compared, uncompared = [], [], 0, []
     for key in sorted(got):
+        f_got = ctr.fault_problem(got[key], 'the candidate')     # checked first, with or without a reference
+        if f_got:
+            faults.append(f'{ctr.name(key)}: {f_got}')
         ref = base.get(key)
         if ref is None:
             notes.append(f'{ctr.name(key)}: the ledger has no row to compare with')
+            uncompared.append(cell_of(key))
             continue
         ref = ctr.with_rechecks(key, ref, resolved or {})
+        f_ref = ctr.fault_problem(ref, 'the ledger')
+        if f_ref:
+            faults.append(f'{ctr.name(key)}: {f_ref}')
+        compared += 1
         bad, minor = ctr.compare_answers(got[key], ref, 'the candidate', 'the ledger')
         problems += [f'{ctr.name(key)}: {p}' for p in bad]
         notes += [f'{ctr.name(key)}: {m}' for m in minor]
         a = (got[key].get('split') or {}).get('nodes_total') or 0
         b = (ref.get('split') or {}).get('nodes_total') or 0
-        if a and b and not got[key].get('qcache_hit') and not ref.get('qcache_hit'):
+        if f_got or f_ref:
+            fault_left_out.append(cell_of(key))
+        elif a and b and not got[key].get('qcache_hit') and not ref.get('qcache_hit'):
             searched += a
             baseline += b
             counted += 1
         else:
             left_out.append(cell_of(key))
     missing = [cell_of(k) for k in reference if k not in got]
-    return {'problems': problems, 'notes': notes, 'missing': missing,
+    return {'problems': problems, 'faults': faults, 'notes': notes, 'missing': missing,
+            'compared': compared, 'uncompared': uncompared, 'fault_left_out': fault_left_out,
             'searched': searched, 'baseline': baseline, 'counted': counted, 'left_out': left_out}
 
 
@@ -176,9 +196,17 @@ def format_report(job_id, ref_cells, found, verdict, cost_by_kind, state=None):
     if verdict['problems']:
         lines.append(f'  ANSWERS DIFFER from the ledger ({len(verdict["problems"])}):')
         lines += [f'    {p}' for p in verdict['problems']]
-    elif found:
-        lines.append(f'  answers: the same as the ledger on the {len(found)} finished cell(s)'
-                     + (' (not all of them: see above)' if verdict['missing'] else ''))
+    else:
+        compared = verdict.get('compared', len(found))
+        uncompared = verdict.get('uncompared', [])
+        if compared:
+            lines.append(f'  answers: the same as the ledger on the {compared} compared cell(s)'
+                         + (' (not all of them: see above)' if verdict['missing'] else ''))
+        if uncompared:
+            lines.append(f'  answers not compared, no ledger row: {", ".join(uncompared)}')
+    if verdict.get('faults'):
+        lines.append(f'  CUT FAULTS, not a clean run ({len(verdict["faults"])}); left out of the search size:')
+        lines += [f'    {f}' for f in verdict['faults']]
     if verdict['baseline']:
         ratio = verdict['searched'] / verdict['baseline']
         lines.append(f'  search size: {verdict["searched"]:,} against the ledger\'s {verdict["baseline"]:,} '
@@ -268,7 +296,20 @@ def cmd_report(a):
     if uri:
         spent = job_cost(cost.CostStore(uri), a.id, job['created_ts'])
     print(format_report(a.id, ref_cells, found, verdict, spent, job['state']))
-    return 1 if verdict['problems'] else 2 if verdict['missing'] else 0
+    return exit_status(verdict)
+
+
+def exit_status(verdict):
+    """The exit status of `report` for a judge() verdict (see the module docstring)."""
+    if verdict['problems']:
+        return 1
+    if verdict.get('faults'):
+        return 3
+    if verdict['missing']:
+        return 2
+    if verdict.get('uncompared'):
+        return 4
+    return 0
 
 
 def jobcmd_uri(arg):

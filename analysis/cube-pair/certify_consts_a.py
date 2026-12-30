@@ -25,7 +25,14 @@ Exit status is 0 only when all of these hold:
   SKIP_NO_SLICE);
 - every (t, L) of the production gate (cpc_allow in enum_q.c, test entries excluded) was dumped
   and checked in A1B0. With --partial a smaller request is allowed, and only the production
-  (t, L) it asks for must be checked.
+  (t, L) it asks for must be checked; it prints PARTIAL: N of M production pairs checked, and a
+  partial run that checked none of them (for example --modes A0, or --t 17) is not a pass.
+
+A dump that cannot be read (a missing KAP, KAP0, ACC or E1 line, a NaN, a header key given twice),
+a run that times out and a run that fails are ERROR rows: they are recorded, --out is still
+written and the exit status is 1. An A0 run with no E_1 slice is SKIP_NO_SLICE and is not a
+coverage failure: A0 is not in cpc_allow, so production never uses its constants; the summary
+says how many A0 dumps were checked.
 
 The dump build is a test build: it prints the constants at the first E_1 slice and exits without
 searching, so it can never stand in for a search binary. ENUM_Q_TEST_BUILD is what enum_q.c asks
@@ -106,24 +113,85 @@ def run_dump(exe, t, mode, L):
                           capture_output=True, text=True, timeout=300)
 
 
+def error_record(t, mode, L, what, detail):
+    """The ERROR record of one dump: what is run, timeout, parse or header."""
+    return {'t': t, 'mode': mode, 'L': L, 'status': 'ERROR', 'ok': False,
+            'failures': [[what, str(detail)[:300]]]}
+
+
+def dump_record(exe, t, mode, L):
+    """check_dump of one run, or an ERROR record when the run times out or cannot start."""
+    try:
+        p = run_dump(exe, t, mode, L)
+    except subprocess.TimeoutExpired as exc:
+        return error_record(t, mode, L, 'timeout', f'no answer after {exc.timeout} s')
+    except OSError as exc:
+        return error_record(t, mode, L, 'run', f'{type(exc).__name__}: {exc}')
+    return check_dump(t, mode, L, p)
+
+
+# What a readable dump must have besides the header; anything else is an ERROR (parse).
+DUMP_NEEDS = ('E1', 'M0', 'F0', 'kap0', 'v0')
+DUMP_ERRORS = (AssertionError, ValueError, KeyError, IndexError, TypeError, OverflowError,
+               ZeroDivisionError)
+
+
+def _int(v):
+    """int(v), or None when v is missing or not a decimal integer."""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def check_dump(t, mode, L, p):
-    """The record of one dump run: status SKIP_NO_SLICE, ERROR, OK or FAIL."""
+    """The record of one dump run: status SKIP_NO_SLICE, ERROR, OK or FAIL.
+
+    A dump counts for (t, mode, L) only when its own header says that t, L and mode with
+    trace_k = 2 and its last line is exactly END; anything else, and a dump that cannot be read,
+    is an ERROR. An A1B0 dump must carry CERT with integer pass == reps >= 1."""
     base = {'t': t, 'mode': mode, 'L': L}
     out = p.stdout or ''
-    if p.returncode != 0 or ('CKDUMP ' in out and not out.rstrip().endswith('END')):
+
+    def error(what, detail):
+        return error_record(t, mode, L, what, detail)
+    if p.returncode != 0:
         tail = ((p.stderr or '') + out)[-300:].strip().replace('\n', ' | ')
-        return {**base, 'status': 'ERROR', 'ok': False, 'failures': [['run', f'exit {p.returncode}', tail]]}
+        return error('run', f'exit {p.returncode}: {tail}')
     if 'CKDUMP ' not in out:
         return {**base, 'status': 'SKIP_NO_SLICE'}
-    d = tc.parse(out)
-    st, fails = tc.compare(d)
-    ex_err, ex_fails = verify_exact_mass_const(d)
+    lines = out.rstrip('\n').split('\n')
+    if lines[-1] != 'END':
+        return error('run', f'the dump does not end with an END line (last line {lines[-1][:60]!r})')
+    head = [ln for ln in lines if ln.startswith('CKDUMP ')]
+    keys = re.findall(r'(\w+)=', head[0]) if len(head) == 1 else []
+    twice = sorted({k for k in keys if keys.count(k) > 1})
+    if twice:
+        return error('header', f'header key(s) given twice: {twice}')
+    try:
+        d = tc.parse(out)
+    except DUMP_ERRORS as exc:
+        return error('parse', f'{type(exc).__name__}: {exc}')
+    want = {'t': t, 'L': L, 'mode': tc.MODE_NUM[mode], 'trace_k': 2}
+    got = {k: d.get(k) for k in want}
+    if got != want:
+        return error('header', f'the dump is for {got}, not the requested {want}')
+    lacking = [k for k in DUMP_NEEDS if k not in d] + [k for k in ('kap', 'acc') if not d.get(k)]
+    if lacking:
+        return error('parse', f'the dump has no {", ".join(lacking)}')
+    try:
+        st, fails = tc.compare(d)
+        ex_err, ex_fails = verify_exact_mass_const(d)
+    except DUMP_ERRORS as exc:       # a NaN or infinity cannot be compared exactly, for example
+        return error('parse', f'{type(exc).__name__}: {exc}')
     all_fails = fails + ex_fails
     if mode == 'A1B0':
         cert = d.get('cert') or {}
-        if 'pass' not in cert or 'reps' not in cert or int(cert['pass']) != int(cert['reps']) \
-                or int(cert['reps']) < 1:
-            all_fails.append(('cert', cert.get('pass'), cert.get('reps')))
+        n_pass, n_reps = _int(cert.get('pass')), _int(cert.get('reps'))
+        if n_pass is None or n_reps is None:
+            all_fails.append(('cert', 'missing or non-integer pass/reps', cert.get('pass'), cert.get('reps')))
+        elif n_reps < 1 or n_pass != n_reps:
+            all_fails.append(('cert', n_pass, n_reps))
     ok = not all_fails
     return {**base, 'E1': d['E1'], 'M0': d['M0'], 'ok': ok, 'status': 'OK' if ok else 'FAIL',
             'cert': d.get('cert'),
@@ -136,10 +204,17 @@ def check_dump(t, mode, L, p):
             'failures': [list(map(str, f)) for f in all_fails]}
 
 
+def production_checked(rows, pairs):
+    """The production (t, L) pairs checked (status OK) in A1B0."""
+    return {(r['t'], r['L']) for r in rows if r['mode'] == 'A1B0' and r.get('status') == 'OK'} & set(pairs)
+
+
 def coverage_problems(rows, a, pairs):
     """Why the rows do not cover the production gate (empty when they do)."""
     probs = []
     wanted = pairs if not a.partial else {(t, L) for t, L in pairs if t in a.t and L in a.L}
+    if a.partial and not production_checked(rows, pairs):
+        probs.append('no production (t, L) was checked in A1B0: a partial run that checks none is not a pass')
     if not a.partial:
         if 'A1B0' not in a.modes:
             probs.append('A1B0 not requested (use --partial for a smaller check)')
@@ -178,21 +253,21 @@ def main(argv=None):
         exe = os.path.join(tmp, 'enum_q_ck_dump')
         cmd = [cc, *words, '-DENUM_Q_TEST_BUILD', '-DCK_DUMP_A=1', '-o', exe,
                os.path.join(PIPE, 'enum_q.c'), '-lm']
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=True, env=enum_q_flags.compiler_env())   # only ENV_KEPT (no CPATH, LPATH, ...)
         print(f'built with: {" ".join(cmd)}', flush=True)
         print(' t  mode  L  E1   weight     kappa_0    K_M(0)     kernel     const      exact_W    cert       status')
         for t in a.t:
             for mode in a.modes:
                 for L in a.L:
-                    rec = check_dump(t, mode, L, run_dump(exe, t, mode, L))
+                    rec = dump_record(exe, t, mode, L)
                     rows.append(rec)
                     if rec['status'] == 'SKIP_NO_SLICE':
                         print(f'{t:2d} {mode:5s} {L:2d}  --   (no E_1 slice passed level-1 prune)')
                     elif rec['status'] == 'ERROR':
-                        print(f'{t:2d} {mode:5s} {L:2d}  --   ERROR: enum_q failed: {rec["failures"][0][1:]}')
+                        print(f'{t:2d} {mode:5s} {L:2d}  --   ERROR ({rec["failures"][0][0]}): {rec["failures"][0][1]}')
                     else:
                         cert = rec.get('cert') or {}
-                        cs = f'{cert["pass"]}/{cert["reps"]}' if 'pass' in cert else '--'
+                        cs = f'{cert.get("pass")}/{cert.get("reps")}' if cert else '--'
                         print(f'{t:2d} {mode:5s} {L:2d} {rec["E1"]:3d}  '
                               f'{rec["max_weight_err"]:.2e}   {rec["max_kap0_err"]:.2e}   '
                               f'{rec["max_v0_err"]:.2e}   {rec["max_kernel_err"]:.2e}   '
@@ -201,10 +276,17 @@ def main(argv=None):
 
     checked = [r for r in rows if r.get('status') in ('OK', 'FAIL')]
     bad = [r for r in rows if r.get('ok') is False]
-    coverage = coverage_problems(rows, a, production_pairs())
+    pairs = production_pairs()
+    coverage = coverage_problems(rows, a, pairs)
+    a0 = [r for r in rows if r['mode'] == 'A0']
     summary = {
         'ok': not bad and not coverage and len(checked) > 0,
         'cflags': a.cflags,
+        'partial': a.partial,
+        'production_checked': len(production_checked(rows, pairs)),
+        'production_total': len(pairs),
+        'a0_checked': sum(1 for r in a0 if r.get('status') in ('OK', 'FAIL')),
+        'a0_requested': len(a0),
         'checked': len(checked),
         'failed': len(bad),
         'errors': sum(1 for r in rows if r.get('status') == 'ERROR'),
@@ -221,6 +303,11 @@ def main(argv=None):
             json.dump(summary, f, indent=1, sort_keys=True)
     for c in coverage:
         print(f'COVERAGE: {c}')
+    if a.partial:
+        print(f'PARTIAL: {summary["production_checked"]} of {summary["production_total"]} production pairs checked')
+    if a0:
+        print(f'A0: {summary["a0_checked"]} of {summary["a0_requested"]} dumps checked '
+              '(A0 is not in cpc_allow; a run with no E_1 slice is a skip, not a coverage failure)')
     print(f'SUMMARY: ok={summary["ok"]} checked={summary["checked"]} failed={summary["failed"]} '
           f'errors={summary["errors"]} '
           f'max_w={summary["max_weight_err"]:.2e} max_c={summary["max_const_err"]:.2e} '

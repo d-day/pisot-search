@@ -48,6 +48,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import sounding_refresh as sr  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'cluster'))
+import enum_q_flags  # noqa: E402
 from sampler_feed import SamplerFeed  # noqa: E402
 
 REPO = os.path.dirname(HERE)
@@ -73,8 +75,10 @@ def write_json(path, obj):
 
 def build_enum_q(dest_dir):
     exe = os.path.join(dest_dir, "enum_q")
+    # A test build (Sounding jobs measure, they prove nothing), compiled like the others with
+    # only enum_q_flags.ENV_KEPT (no CPATH, LPATH, ...).
     proc = subprocess.run(BUILD + ["-o", exe, ENUM_Q_C, "-lm"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=enum_q_flags.compiler_env())
     if proc.returncode:
         log("enum_q build failed:", proc.stderr[-500:])
         return None

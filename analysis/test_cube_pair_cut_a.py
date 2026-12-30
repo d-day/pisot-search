@@ -38,7 +38,9 @@ analysis/test_cube_pair_probe_a.py) and at t = 14, 15 and 16:
 - q_search keeps cpc_*; proof work refuses any switch value other than unset, empty or "1".
 - CutA needs a machine where the certification can pass (x86-64, GCC 13 or later); elsewhere it
   skips with the reason, and CutUnsupported shows the cut stays off there. CutUnsupported also
-  runs on supported machines with a -mfpmath=387 build, where CPC_FP_OK is 0.
+  runs on supported machines with a -mfpmath=387 build, where CPC_FP_OK is 0
+  (test_cube_pair_consts_a.fp_ok reads the real predicate from the preprocessor, which also
+  turns it off for -mlong-double-64).
 """
 import os
 import re
@@ -60,7 +62,7 @@ import piece_store  # noqa: E402
 import q_search  # noqa: E402
 from test_cube_pair_probe_a import (CC, PROBE, ALIVE, WA5, WA6, WA4, W05, W06,  # noqa: E402
                                     counters, per_depth_nodes)
-from test_cube_pair_consts_a import CERT_OK, CERT_WHY, X86  # noqa: E402
+from test_cube_pair_consts_a import CERT_OK, CERT_WHY, fp_ok  # noqa: E402
 
 CUT = 'ENUM_Q_CUBE_PAIR_A'
 BASE = '0c96ebf9'          # origin/main just before the cut was added
@@ -645,7 +647,10 @@ class CutA(unittest.TestCase):
         parsed = q_search.parse_research_counters(text)
         self.assertEqual(parsed, {'cpc_mode': 1, 'cpc_cuts': 5, 'cpc_cert_fail': 2, 'cpc_ovf': 1,
                                   'cpc_ovf_nodes': 7, 'cpc_cuts_3': 5})
-        self.assertEqual(q_search.cube_pair_cut_faults(parsed), {'cpc_cert_fail': 2, 'cpc_ovf': 1})
+        # Spec change (spot-check of PR 791, item 7): cpc_ovf_nodes counts as a fault too.
+        self.assertEqual(q_search.cube_pair_cut_faults(parsed), {'cpc_cert_fail': 2, 'cpc_ovf': 1,
+                                                                 'cpc_ovf_nodes': 7})
+        self.assertEqual(q_search.cube_pair_cut_faults({'cpc_ovf_nodes': 1}), {'cpc_ovf_nodes': 1})
         self.assertEqual(q_search.cube_pair_cut_faults({'cpc_ovf': 1}), {'cpc_ovf': 1})
         self.assertEqual(q_search.cube_pair_cut_faults(None), {})
         self.assertEqual(piece_store.sum_counters([{'cpc_cert_fail': 2, 'cpc_ovf': 1}] * 2),
@@ -657,14 +662,18 @@ class CutUnsupported(unittest.TestCase):
     """Where CPC_FP_OK is 0 (not x86-64, GCC older than 13, clang, or x87 evaluation) the cut must
     stay off: every slice counts cpc_cert_fail, nothing is cut, and the answers and node counts are
     those of the same binary with ENUM_Q_CUBE_PAIR_A=0. On a supported machine this is shown with
-    a -mfpmath=387 build (__FLT_EVAL_METHOD__ == 2); on an unsupported one with the plain build."""
+    a -mfpmath=387 build where the compiler takes it; on an unsupported one with the plain build."""
 
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.flags = {}
-        if X86:
+        # A flag that switches CPC_FP_OK off, only where the compiler takes it (fp_ok reads the real
+        # predicate): -mfpmath=387 makes doubles evaluate in x87. (-mlong-double-64 switches it off
+        # too, see test_predicate_sees_the_flags, but it also changes the rest of enum_q's search,
+        # so a binary built with it is no fallback to run.)
+        if fp_ok(CC, ['-mfpmath=387']) == 0:
             cls.flags['x87'] = ['-mfpmath=387']
         if not CERT_OK:
             cls.flags['plain'] = []
@@ -681,6 +690,14 @@ class CutUnsupported(unittest.TestCase):
                            timeout=600)
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout, p.stderr
+
+    def test_predicate_sees_the_flags(self):
+        if fp_ok(CC, ['-march=x86-64-v3']) is None:
+            self.skipTest(f'{CC} does not target x86-64')
+        self.assertEqual(fp_ok(CC, ['-O3', '-fno-math-errno', '-march=x86-64-v3']), 1 if CERT_OK else 0)
+        for fl in (['-mfpmath=387'], ['-mlong-double-64']):
+            if fp_ok(CC, fl) is not None:                # taken by this compiler
+                self.assertEqual(fp_ok(CC, fl), 0, fl)
 
     def test_cut_stays_off(self):
         self.assertTrue(self.exe, 'no fallback build could be made here')
