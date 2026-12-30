@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T19:29:50Z",
+ "generated_at": "2026-12-30T19:30:54Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,63 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/pin-by-default",
-   "conclusion": "failure",
-   "created": "2026-12-30T16:49:29Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "cluster (cluster-rest-1, 8)",
-    "cluster (cluster-jobs, 8)",
-    "turnstile"
-   ],
-   "id": 52795585801,
-   "jobs": 18,
-   "longest_job": 111.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 848,
-   "slowest_checkout": 7.0,
-   "start_spread": 144.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     96.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     87.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     74.0,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     72.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     63.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 54.6,
-    "changes": 4.0,
-    "checks": 4.9,
-    "cluster": 49.9,
-    "fleet": 9.6,
-    "gap": 21.0,
-    "turnstile": 4.0,
-    "wait": 7.0
-   },
-   "wall": 156.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/pin-by-default",
    "conclusion": "failure",
@@ -1681,6 +1624,30 @@
     "wait": 7.0
    },
    "wall": 29.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/root-coordinate-left-cuts",
+   "conclusion": "success",
+   "created": "2026-12-30T19:30:01Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52823848972,
+   "jobs": 9,
+   "longest_job": 15.0,
+   "longest_job_name": "checks",
+   "pr": 864,
+   "slowest_checkout": 7.0,
+   "start_spread": 22.0,
+   "suites": [],
+   "tiers": {
+    "changes": 2.5,
+    "checks": 12.5,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 6.0
+   },
+   "wall": 32.0,
    "warn_sec": 150.0
   }
  ],
