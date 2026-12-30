@@ -22,7 +22,8 @@ A certificate is a short record that proves a set of patterns cannot hold a Piso
 - `claims-t14-8` is the claims run from the stage 1a, 1b and fin searches.
 - `root_t15` is the t=15 folder of the 2026-12-23 certificate archive (`t14-cuts2`).
   It is not part of `claims-t14-8`, which has no t=15 ranges at `L = 8, 9`.
-- `t = 14` `A0` `L = 7` leaves `A_1 = 46` open; it is closed only together with the baseline.
+- `t = 14` `A0` `L = 7`: `claims-t14-8` covers `A_1 = 46` in all 8 masks, and both checkers passed its certificates.
+  The report flags it (`WATCH`): stage 1a excluded it with one thin certificate per class, and a closer look is asked for.
 
 ## Checker runs
 
