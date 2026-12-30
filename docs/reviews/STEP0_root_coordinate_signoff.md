@@ -1,0 +1,134 @@
+# Step 0: the evidence for using the root-coordinate closures
+
+This page collects, in one place, what is known about the root-coordinate certificates before Drew decides whether Step 2 of [`docs/T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md) may use them.\
+Step 2 lets the search skip whole cells that the certificates close.\
+It is a proof-path change under `PROOF-PATH` in `AGENTS.md`, so only Drew can approve it.
+
+*Written by Claude Opus 5.5, 2026-12-30.*\
+*Claim level: every run below is a test job (computed, unreviewed as proof work).*\
+*This page approves nothing.*
+
+## What Step 2 would use
+
+A cell is closed when the certificates exclude every `A_1` in its window, for all 8 masks (`0..7`).\
+A certificate is a short record that proves a set of patterns cannot hold a Pisot unit.
+
+| Trace | Closed cells | Data |
+|---|---|---|
+| `t = 14` | `L = 7`, `L = 8`, all cases | `claims-t14-8` |
+| `t = 15` | `L = 8`, `L = 9`, all cases | `root_t15` |
+| `t = 15` | `B1` `L = 7` | `root_t15` |
+
+- `claims-t14-8` is the claims run from the stage 1a, 1b and fin searches.
+- `root_t15` is the t=15 folder of the 2026-12-23 certificate archive (`t14-cuts2`).
+  It is not part of `claims-t14-8`, which has no t=15 ranges at `L = 8, 9`.
+- `t = 14` `A0` `L = 7` leaves `A_1 = 46` open; it is closed only together with the baseline.
+
+## Checker runs
+
+Two checkers written apart from each other were run on the same data.\
+The first family is ours (`certify2.py`, `rust/certcheck`, `rust/certcheck-fast`, written by Fable and hardened by Opus).\
+The second is ASTRA's independent checker from [PR #710](https://github.com/d-day/pisot-search/pull/710), written from the derivation.
+
+| Data | Our checkers | Independent |
+|---|---|---|
+| `claims-t14-8` | pass | pass |
+| `root_t15` | pass | pass |
+
+**`claims-t14-8`:**
+
+- `claims-t14-9`: the same claims run again with the hardened checkers (PRs #811, #819, #837).
+  1,296 claims, 0 uncovered.
+  12,170,024 certificates, 0 failed.
+  `certcheck-fast` in mode `both` (fast path and exact check on every record).
+  Same `claims_sha256` (`e6f8c3f3…`) as `claims-t14-8`.
+  Code `a66b403b`, checker `sha256` `fd7a21b6…`.
+- `astra-indep-5`: the independent checker on the same inputs.
+  1,296 claims agree, 0 failed certificates, 0 uncovered claims.
+  Code `cc7ff83c`.
+
+**`root_t15`:**
+
+- `cc837-t15-certcheck`, `cc837-t15-fast-exact` and `cc837-t15-fast-fast`: our three checkers.
+  436,457 certificates, 0 failed, all claims covered.
+  Code `16aee3f5` (PR #837's checker).
+- `indep-t15-1`: the independent checker through a new driver, `replay_folder.py`.
+  117 claims, 0 uncovered.
+  436,457 certificates, 0 failed, in 96 groups.
+  Code `db9e8e25`.
+
+**Windows:** in `root_t15`, the claims of every mask cover the whole `A_1` window from `table_t15.json`, for each closed t=15 cell.\
+That was a local script, not a reviewed tool.
+
+## Mathematics reviews
+
+These are the written reviews of the derivation behind both checkers (`analysis/root_coordinate_cuts/DERIVATION2.md`).
+
+| Part | Reviewer | Verdict |
+|---|---|---|
+| Theorems 1, 2 | ASTRA | pass |
+| Theorem 3 (§5) | ASTRA | pass, fixed |
+| Theorem 4 (§6) | none | not reviewed |
+| §8–10 coverage | ASTRA | pass, conditions |
+| Mirror bound | ASTRA | pass, conditions |
+| Steps 2–4 logic | ASTRA (A4) | sound, conditions |
+| Units only | ASTRA (A4b) | units only |
+| Empty boxes | ASTRA (A5) | sound |
+| t=15 windows | ASTRA (A2) | conditional |
+
+- `DERIVATION2.md` §15 says an independent re-implementation of sections 8–10 "would be the proper review".
+  PR #710 is that re-implementation.
+- ASTRA's coverage review was not blind: it had already written its checker.
+- The mirror-bound conditions were met before PR #625 merged.
+- ASTRA's [PR #710](https://github.com/d-day/pisot-search/pull/710) branch has exact algebra tests for Theorem 4 (`test_theorem4_mirror.py`), but no written review of it.
+
+## Gaps
+
+These are the things that are not done.\
+Each one is a condition of a yes, or a reason for a no.
+
+1. **Units only.**
+   The certificates exclude Pisot units only (A4b).
+   Skipping a closed cell drops its non-units unchecked, so the row's result becomes "no Pisot unit" for those cells unless non-units are handled separately.
+2. **Theorem 4 has no written review.**
+   Both checkers rely on it (the integer `n` in §8).
+3. **No outside review of the checker code.**
+   Issue #215 asks for a reviewer outside the Claude family to read `rust/certcheck` against the derivation.
+   The independent checker's agreement on every certificate is strong evidence, but it is not that review.
+4. **t=15 windows.**
+   A2 found that some windows are only reduced.
+   The docs PR that records the t=15 `L = 8, 9` cells as conditionally closed is not written.
+5. **New code, unreviewed.**
+   `replay_folder.py` (about 100 lines) is new.
+   It feeds a folder to ASTRA's checker core unchanged.
+   It was tested on one group, where it refused a broken certificate and a missing certificate file.
+6. **PR #837 is open.**
+   The runs above used its checker code.
+7. **Claim levels.**
+   All runs are test jobs.
+   They count only once imported with a reviewed PR.
+8. **Unread code.**
+   `certify2.py` lines 719–1182 and 1359 onward were not read by the Fable audit.
+   Neither the independent checker nor `rust/certcheck` depends on them.
+
+## Decision for Drew
+
+Drew can choose one of three paths.
+
+| Choice | Means |
+|---|---|
+| Approve | Step 2 for units, with gaps 2–7 as conditions |
+| Wait | close gaps 2 and 3 first |
+| Defer | no change |
+
+- **Approve:** the caps PR is written, run as a test run, and reviewed before anything counts.
+  The row result for skipped cells is stated as units only.
+- **Wait:** ASTRA reviews Theorem 4, and Gemini Neon reviews the checker code (issue #215).
+
+## Related
+
+- [`docs/T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md), Steps 0 and 2.
+- Issue #215, the outside review of the checkers.
+- [PR #710](https://github.com/d-day/pisot-search/pull/710), the independent checker and its review.
+- [`docs/reviews/B_mirror_pairs_astra.md`](B_mirror_pairs_astra.md), the mirror-bound review.
+- PR #837, the hardened checker.
