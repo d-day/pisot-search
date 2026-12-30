@@ -132,7 +132,10 @@ class Run:
         self.done = collections.OrderedDict()     # group name -> its line
         self.finished, self.opened = set(), set()
         self.failed_groups = []
-        self.disagree = 0
+        # Disagreements in mode both. The checker prints one count at its end, for the groups it checked in that
+        # session only, so the count of earlier sessions is kept in stages.json and added to this session's.
+        self.disagree_before = 0
+        self.disagree_now = 0
         self.run_failed = None      # a failure of the whole run, kept in stages.json (see main)
         self.mode = mode
         self.path = os.path.join(run_dir, 'groups.jsonl')
@@ -141,8 +144,10 @@ class Run:
     def _resume(self):
         try:
             with open(os.path.join(self.dir, 'stages.json')) as f:
-                self.run_failed = json.load(f).get('run_failed')
-        except (OSError, ValueError):
+                prev = json.load(f)
+            self.run_failed = prev.get('run_failed')
+            self.disagree_before = int(prev.get('disagree') or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
             pass
         for path, take in ((self.path, self._count), (os.path.join(self.dir, 'results.jsonl'), self._take_cell)):
             if not os.path.exists(path):
@@ -162,6 +167,11 @@ class Run:
             self.done[g['name']] = g
             if g.get('failed'):
                 self.failed_groups.append(g['name'])
+
+    @property
+    def disagree(self):
+        """All disagreements of the run: earlier sessions plus this one."""
+        return self.disagree_before + self.disagree_now
 
     def worst(self):
         """The least negative bound over the finished groups (exact; the checker carries it on)."""
@@ -331,7 +341,7 @@ def main(argv=None):
     if run and run.worst() is not None:
         env['CERTCHECK_WORST_START'] = run.worst()
     # A failure that belongs to the whole run (the checker ended with a failing exit code although no group failed,
-    # for example "Level-2 report incomplete" or "NOTHING CHECKED") is kept in stages.json. A restart skips the
+    # or a run that checked nothing, "NOTHING CHECKED") is kept in stages.json. A restart skips the
     # finished groups, so the checker would end with "PARTIAL" and exit 0 and the run would read as passed.
     prev_stages = {}
     try:
@@ -418,7 +428,8 @@ def main(argv=None):
                 m = re.search(r'disagreements \(CERTCHECK_MODE=both\): (\d+)', line)
                 if m:
                     if run:
-                        run.disagree = int(m.group(1))
+                        # this session's count: set, not added, so a line printed twice counts once
+                        run.disagree_now = int(m.group(1))
                     summary['fast_path'] = line
                 if line.startswith('FASTBUG'):
                     log('LOOK: ' + line[:300])
