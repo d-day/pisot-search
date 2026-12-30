@@ -967,31 +967,40 @@ def runs_dir():
     return os.environ.get('TEST_RUNS_DIR') or os.path.expanduser('~/pisot-test-runs')
 
 
+def is_check_job(job):
+    """True for certificate checks and rechecks (both v: 1 fields and program presets)."""
+    if J.work_of(job) in ('certs', 'recheck'):
+        return True
+    prog = job.get('program') or []
+    return bool(prog) and os.path.basename(prog[0]) in ('certcheck_run.py', 'recheck_run.py')
+
+
 def collect(store, job):
     """Copy what the nodes sent for the job into <runs_dir>/<id>/. Returns the run folders,
-    one per node (for a program job, the folder with its output and log), [] if there is nothing."""
+    one per node (or [dest] for a program job without copy=True), [] if there is nothing."""
     jid = job['id']
     if job['proof']:
         raise J.BadJob(f'{jid} is a proof job: its results are in the proof queue')
+    node_results = not job['program'] or bool(job.get('copy'))
     if not job['program'] and not J.copies_results(job):
         raise J.BadJob(f'{jid} does not copy its results: they are on the nodes that ran it'
                        + ('' if job['state'] == 'done' else
                           f'. "start {jid} --copy-results" makes the nodes copy them from now on'))
     dest = os.path.join(runs_dir(), jid)
-    src = J.test_queue(store.uri, jid) if job['program'] else J.results_of(store.uri, jid)
+    src = J.results_of(store.uri, jid) if node_results else J.test_queue(store.uri, jid)
     aws = shutil.which('aws')
     if not aws:
         raise J.BadJob('the aws command is needed to copy results; it was not found')
     os.makedirs(dest, exist_ok=True)
     for d, _, files in os.walk(dest):       # never judge by a verdict left from an earlier copy
-        for name in {'recheck_result.json', 'stages.json'} & set(files) if not job['program'] else ():
+        for name in {'recheck_result.json', 'stages.json'} & set(files) if node_results else ():
             os.remove(os.path.join(d, name))
     # --exact-timestamps: without it a newer file of the same size is not fetched again.
     p = subprocess.run([aws, 's3', 'sync', src, dest, '--exact-timestamps', '--only-show-errors', '--no-progress'],
                        capture_output=True, text=True, check=False)
     if p.returncode != 0:
         raise J.S3Transient(f'could not copy {src}: {(p.stderr or p.stdout).strip()[-300:]}')
-    if job['program']:
+    if not node_results:
         return [dest] if os.listdir(dest) else []
     return sorted(e.path for e in os.scandir(dest) if e.is_dir() and os.listdir(e.path))
 
@@ -1012,7 +1021,7 @@ def missing_nodes(store, job, folders):
     """The nodes that ran the job but have no run folder in the copy. A node uploads its run folder a few
     seconds after the job is marked done, so a copy made at once can miss it. [] for a program job (one folder,
     not one per node) and when the list of nodes cannot be read: not knowing is not a warning."""
-    if job['program']:
+    if job['program'] and not job.get('copy'):
         return []
     finder = getattr(store, 'job_nodes', None)          # a stand-in store in a test may not have it
     if finder is None:
@@ -1030,7 +1039,7 @@ def show_results(store, job):
     the job is a check and its verdict is not here: no answer is never a pass. Also False when a node
     that ran the job has no folder in the copy yet (it may still be uploading: copy again)."""
     folders = collect(store, job)
-    check = J.work_of(job) in ('certs', 'recheck')
+    check = is_check_job(job)
     if not folders:
         print(f'{job["id"]}: no node has copied anything' + (', so there is no verdict' if check else ''))
         return not check

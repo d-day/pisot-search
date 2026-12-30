@@ -361,7 +361,7 @@ class Uploader:
                 self.proc.wait()
         self.proc = None
         failed = 0
-        if not self._too_many():
+        if os.path.isdir(self.out) and os.listdir(self.out) and not self._too_many():
             ok, err = aws_run(*self._sync_cmd(), timeout=timeout)
             if not ok:
                 log(f'could not copy the output folder: {err}')
