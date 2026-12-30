@@ -1502,9 +1502,11 @@ class Nodes(unittest.TestCase):
         self.assertEqual(self.store.get('crt')['state'], 'done')
 
     def test_a_job_that_has_spent_its_budget_is_stopped_and_the_node_goes_on(self):
-        self.ok('start', 'dear', '--t', '9', '--budget', '0.01', '--priority', '1')
+        # 0.05 dollars lasts about 7 s at this price: long enough for a pinned job to finish preparing its code
+        # and start (0.01, about 1.3 s, could run out while preparing, so the job never started).
+        self.ok('start', 'dear', '--t', '9', '--budget', '0.05', '--priority', '1')
         self.ok('start', 'next', '--t', '9')
-        self.node(PISOT_HOURLY_USD='20')                # 0.01 dollars in about 1.3 s
+        self.node(PISOT_HOURLY_USD='20')
         self.until('n1 dear started')
         self.until('n1 dear stopped-SIGUSR1')           # drained: running searches save their place
         self.until('n1 next started')
@@ -1512,8 +1514,8 @@ class Nodes(unittest.TestCase):
         self.assertEqual(self.events().count('n1 dear started'), 1)
         self.assertNotIn('n1 sudo poweroff', self.events())
         out = self.ok('list')
-        self.assertIn('its budget of $0.01 is spent on this node', out)
-        self.assertIn('at most $0.01 a node', out)
+        self.assertIn('its budget of $0.05 is spent on this node', out)
+        self.assertIn('at most $0.05 a node', out)
         self.ok('start', 'dear', '--retry', '--budget', '5')            # a person allows more
         self.until('n1 dear started', 2)
 
