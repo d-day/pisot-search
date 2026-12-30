@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T00:06:54Z",
+ "generated_at": "2026-12-30T00:07:19Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,41 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T20:44:21Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52610001515,
-   "jobs": 20,
-   "longest_job": 86.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": null,
-   "slowest_checkout": 4.0,
-   "start_spread": 180.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     74.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 79.1,
-    "changes": 2.5,
-    "checks": 23.5,
-    "cluster": 27.1,
-    "enum": 2.1,
-    "fleet": 14.6,
-    "gap": 7.0,
-    "rust": 24.1,
-    "turnstile": 4.0,
-    "wait": 8.0
-   },
-   "wall": 192.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1258,6 +1223,59 @@
    },
    "wall": 250.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/astra-indep-certcheck",
+   "conclusion": "success",
+   "created": "2026-12-30T00:02:59Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52642133843,
+   "jobs": 18,
+   "longest_job": 104.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 710,
+   "slowest_checkout": 5.0,
+   "start_spread": 173.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     85.6,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     84.7,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     79.8,
+     60.0
+    ],
+    [
+     "analysis/test_biased_split.py",
+     67.2,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     65.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 116.5,
+    "changes": 2.5,
+    "checks": 10.5,
+    "cluster": 25.5,
+    "fleet": 11.0,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 50.0
+   },
+   "wall": 228.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
