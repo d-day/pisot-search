@@ -27,6 +27,9 @@ import sys
 from fractions import Fraction as Fr
 from math import gcd
 
+if not __debug__:
+    raise RuntimeError('certify2 requires assertions enabled (omit -O and -OO)')
+
 S = 192
 ONE = 1 << S
 CASES = {'A0': (1, 0), 'A1': (1, 1), 'B0': (0, 0), 'B1': (0, 1)}      # (e, delta)
@@ -329,7 +332,15 @@ def sum_points(ids, side):
 
 
 # ----------------------------------------------------------------------------- arithmetic rules
+def integer(v):
+    if type(v) is not int:       # bool is an int subclass
+        raise ValueError('expected integer')
+    return v
+
+
 def sites_of(mask):
+    if not 0 <= integer(mask) < 8:
+        raise ValueError('invalid mask')
     return [j for j in (1, 2, 3) if (mask >> (j - 1)) & 1]
 
 
@@ -477,8 +488,8 @@ class Pat:
         e, dl = CASES[case]
         J = sites_of(mask)
         gst = dict(gst)
-        cuts, counts = list(cuts), [int(c) for c in counts]
-        wpos = {str(p): int(v) for p, v in wpos.items()}
+        cuts, counts = list(cuts), [integer(c) for c in counts]
+        wpos = {str(p): integer(v) for p, v in wpos.items()}
         assert all(c in PT and c not in ('s0', 's4') for c in cuts), 'unknown cut point'
         assert all(RANK[a] < RANK[b] for a, b in zip(cuts, cuts[1:])), 'cuts are not sorted'
         assert all('s%d' % j in cuts for j in J), 'a stripped site is not a cut'
@@ -820,7 +831,7 @@ class LeafPat:
 
     def __init__(self, t, case, L, Q, gst, wpos):
         e, dl = CASES[case]
-        Q = tuple(int(c) for c in Q)
+        Q = tuple(integer(c) for c in Q)
         assert len(Q) == t + 1 and Q[0] == L >= 1
         self.t, self.case, self.L, self.e, self.dl, self.Q = t, case, L, e, dl, Q
         J = [j for j in (1, 2, 3) if pev(Q, j) == 0]
@@ -858,7 +869,7 @@ class LeafPat:
         self.rootpos = {p: k for k, p in enumerate(ent)}
         self.qroots = [p for p in ent if p not in ('s0', 's4') or p in strip]
         self.tf, self.impossible = 0, False
-        self.wpos = {str(p): int(v) for p, v in wpos.items()}
+        self.wpos = {str(p): integer(v) for p, v in wpos.items()}
         vent = [None] * m
         for g, st in sorted(gst.items()):
             if st == 'w':
@@ -992,7 +1003,7 @@ class LeafPat:
 
 def q_divisors(Q):
     """the polynomials of LEAF_GROUPS that divide Q, found as LeafPat finds them (sites 1, 2, 3 stripped first)"""
-    U = tuple(int(c) for c in Q)
+    U = tuple(integer(c) for c in Q)
     for j in (1, 2, 3):
         if pev(U, j) == 0:
             U = pdivexact(U, (1, -j))
@@ -1025,15 +1036,49 @@ def leaf_children(pat, key, by):
 
 
 # ----------------------------------------------------------------------------- the inequality
+def record_type(r):
+    """Validate the fields that determine which proof is evaluated and stored."""
+    ty = r['type']
+    if ty in ('qleaf', 'qsplit', 'qclaim'):
+        if 'Q' not in r or any(k in r for k in ('mask', 'cls', 'cuts', 'counts', 'range')):
+            raise ValueError('expected a known-Q record')
+    elif 'Q' in r or len(sites_of(r['mask'])) > r['t']:
+        raise ValueError('invalid root record')
+    if ty != 'leaf2' and any(k in r for k in ('a2', 'mu2', 'sg2')):
+        raise ValueError('second moment fields require leaf2')
+    if ('A1' in r) != (ty == 'claim2'):
+        raise ValueError('A1 belongs to claim2')
+    for k in ('t', 'L', 'A1', 'den', 'lden', 'mu2', 'sg2'):
+        if k in r:
+            integer(r[k])
+    for k in ('cls', 'counts', 'Q', 'x', 'nu'):
+        for v in r.get(k, ()):
+            integer(v)
+    for k in ('wpos', 'lam', 'kap'):
+        for v in r.get(k, {}).values():
+            integer(v)
+    for k in ('range', 'a2'):
+        if k in r:
+            lo, hi = r[k]
+            if integer(lo) > integer(hi):
+                raise ValueError('reversed ' + k)
+    if ty == 'leaf2' and ('a2' not in r or r['range'][0] != r['range'][1]):
+        raise ValueError('leaf2 needs one A_1 and an A_2 range')
+    return ty
+
+
 def leaf_bound(cert):
     """Rigorous upper bounds (at both ends of the A_1 range; for a level-2 certificate at both ends of the A_2 range)
     for  G = sum_f lam_f f + sum_c kap_c slack_c  [+ mu2 (c2 - sum y^2) + sg2 (sum chord_i(y_i) - c2)]
     on the pattern, where every f >= 0 and every slack_c > 0 at a Pisot unit.  G is concave on the convex set where the atoms keep their
     signs, so  G(x) <= G(x*) + grad G(x*).(x - x*);  the linear term is bounded over a box that
     contains the cell.  Returns (bound at range[0], bound at range[1], some kap > 0)."""
+    ty = record_type(cert)
+    if ty not in ('leaf', 'leaf2', 'qleaf'):
+        raise ValueError('expected a leaf')
     t, case, L = cert['t'], cert['case'], cert['L']
     gst = dict(cert.get('gst', {}))
-    if 'Q' in cert:                          # leaf mode: Q known
+    if ty == 'qleaf':                          # leaf mode: Q known
         pat = LeafPat(t, case, L, cert['Q'], gst, cert['wpos'])
         mask, cls = pat.mask, pat.cls
     else:
@@ -1042,17 +1087,17 @@ def leaf_bound(cert):
     rl = rules(case, mask, gst, cls)
     assert rl is not None, 'impossible parity class'
     assert not pat.impossible
-    den = int(cert['den'])
+    den = cert['den']
     assert den > 0
-    x = [Fr(int(v), den) for v in cert['x']]
+    x = [Fr(v, den) for v in cert['x']]
     assert len(x) == pat.n, 'wrong number of coordinates'
-    lden = int(cert['lden'])
+    lden = cert['lden']
     assert lden > 0
     g = [Fr(0)] * pat.n
     val = Fr(0)
     npos = 0
     for name, lv in sorted(cert['lam'].items()):
-        lam = Fr(int(lv), lden)
+        lam = Fr(lv, lden)
         assert lam >= 0, 'negative multiplier'
         if lam == 0:
             continue
@@ -1085,7 +1130,7 @@ def leaf_bound(cert):
         val += lam * Fr(ln_bounds(R)[1], ONE)
     ch, ptc, nkap = None, {}, 0
     for idx, kv in sorted(cert.get('kap', {}).items()):      # multipliers of the cell's own strict inequalities
-        kap = Fr(int(kv), lden)
+        kap = Fr(kv, lden)
         assert kap >= 0, 'negative multiplier'
         if kap == 0:
             continue
@@ -1109,9 +1154,8 @@ def leaf_bound(cert):
     for p, c in ptc.items():
         val += c * (ptab[p][1] if c >= 0 else ptab[p][0])
     two = None
-    if 'a2' in cert:                         # level 2: the second moment of the roots of Q is known
-        assert 'Q' not in cert
-        mu2, sg2 = Fr(int(cert.get('mu2', 0)), lden), Fr(int(cert.get('sg2', 0)), lden)
+    if ty == 'leaf2':                         # level 2: the second moment of the roots of Q is known
+        mu2, sg2 = Fr(cert.get('mu2', 0), lden), Fr(cert.get('sg2', 0), lden)
         assert mu2 >= 0 and sg2 >= 0, 'negative multiplier'
         # exact sum of the squares of the roots of Q that are not free: the sites of the mask and the roots of
         # the polynomials in state q (power sum  c1^2 - 2 c2  of  y^g + c1 y^(g-1) + c2 y^(g-2) + ...)
@@ -1125,7 +1169,7 @@ def leaf_bound(cert):
         npos += (mu2 > 0) + (sg2 > 0)
         two = mu2 - sg2                      # G contains  (mu2 - sg2) * c2(A_1, A_2)
     assert npos > 0, 'no multiplier'
-    nuy, nuv = (Fr(int(v), lden) for v in cert['nu'])
+    nuy, nuv = (Fr(v, lden) for v in cert['nu'])
     for i in range(pat.n):
         g[i] += nuy if i < pat.tf else nuv
     val += nuv * (sum(x[pat.tf:]) - pat.cvf)
@@ -1134,15 +1178,15 @@ def leaf_bound(cert):
         lo, hi = pat.box[i]
         assert lo < hi, 'empty box'
         lin += max(g[i] * (lo - x[i]), g[i] * (hi - x[i]))
-    if 'Q' in cert:
+    if ty == 'qleaf':
         assert nuy == 0
         return val + lin, val + lin, nkap > 0
     sy = sum(x[:pat.tf])
-    a_lo, a_hi = (int(v) for v in cert['range'])
+    a_lo, a_hi = cert['range']
     assert a_lo <= a_hi
     if two is not None:                      # affine in A_2: the two ends of the A_2 range
         assert a_lo == a_hi, 'a level-2 certificate is for one A_1'
-        b_lo, b_hi = (int(v) for v in cert['a2'])
+        b_lo, b_hi = cert['a2']
         assert b_lo <= b_hi
         base = val + lin + nuy * (sy + Fr(a_lo, L) - pat.b1)
         return tuple(base + two * c2_of(t, L, a_lo, b) for b in (b_lo, b_hi)) + (nkap > 0,)
@@ -1177,7 +1221,7 @@ def wsplit_ok(rl, by):
 
 def nodekey(r):
     return (tuple(sorted(r.get('gst', {}).items())), tuple(r['cuts']), tuple(r['counts']),
-            tuple(sorted((str(p), int(v)) for p, v in r['wpos'].items())))
+            tuple(sorted((str(p), integer(v)) for p, v in r['wpos'].items())))
 
 
 def main(paths):
@@ -1193,10 +1237,17 @@ def main(paths):
                 if not line:
                     continue
                 r = json.loads(line)
-                ty = r.get('type')
+                try:
+                    ty = record_type(r)
+                except (KeyError, ValueError, TypeError, AttributeError) as ex:
+                    if r.get('type') in ('leaf', 'leaf2', 'qleaf'):
+                        nleaf += 1
+                    nfail += 1
+                    print('FAIL %s:%d  %r' % (path, ln, ex))
+                    continue
                 if ty in ('qleaf', 'qsplit', 'qclaim'):
                     qk = (r['t'], r['case'], r['L'], tuple(r['Q']))
-                    nk = (tuple(sorted(r.get('gst', {}).items())), tuple(sorted((str(p), int(v)) for p, v in r.get('wpos', {}).items())))
+                    nk = (tuple(sorted(r.get('gst', {}).items())), tuple(sorted((str(p), integer(v)) for p, v in r.get('wpos', {}).items())))
                     if ty == 'qleaf':
                         nleaf += 1
                         try:
@@ -1222,19 +1273,18 @@ def main(paths):
                         continue
                     worst = b if worst is None else max(worst, b)
                     k = (cellkey(r), tuple(r['cls']), nodekey(r))
-                    leaves.setdefault(k, []).append((int(r['range'][0]), int(r['range'][1])))
+                    leaves.setdefault(k, []).append((r['range'][0], r['range'][1]))
                 elif ty == 'leaf2':
                     nleaf += 1
                     try:
-                        assert 'a2' in r and int(r['range'][0]) == int(r['range'][1])
                         b = check_leaf(r)
                     except (AssertionError, KeyError, ValueError, ZeroDivisionError, Incomplete) as ex:
                         nfail += 1
                         print('FAIL %s:%d  %r' % (path, ln, ex))
                         continue
                     worst = b if worst is None else max(worst, b)
-                    k = (cellkey(r), tuple(r['cls']), int(r['range'][0]), nodekey(r))
-                    leaves2.setdefault(k, []).append((int(r['a2'][0]), int(r['a2'][1])))
+                    k = (cellkey(r), tuple(r['cls']), r['range'][0], nodekey(r))
+                    leaves2.setdefault(k, []).append((r['a2'][0], r['a2'][1]))
                 elif ty == 'split':
                     k = (cellkey(r), tuple(r['cls']), nodekey(r))
                     splits.setdefault(k, set()).add((r['by'][0], str(r['by'][1])))
@@ -1251,7 +1301,7 @@ def main(paths):
     for r in claims:
         ck = cellkey(r)
         t, case, L, mask = ck
-        lo, hi = int(r['range'][0]), int(r['range'][1])
+        lo, hi = r['range'][0], r['range'][1]
         ok_all = True
         for A1 in range(lo, hi + 1):
             memo = {}
@@ -1288,8 +1338,8 @@ def main(paths):
     for r in claims2:                        # level 2: (cell, A_1) with A_2 in a range
         ck = cellkey(r)
         t, case, L, mask = ck
-        A1 = int(r['A1'])
-        lo, hi = int(r['range'][0]), int(r['range'][1])
+        A1 = r['A1']
+        lo, hi = r['range'][0], r['range'][1]
         full = [(lo, hi)]
         ok_all = lo <= hi
         memo = {}
@@ -1388,6 +1438,10 @@ def main(paths):
     print('claims: %d checked, %d uncovered pattern(s)' % (len(claims) + len(claims2), bad))
     for (t, case, L), lst in sorted(table.items()):
         print('  t=%d %s L=%d excluded: %s' % (t, case, L, ', '.join('mask %d A1 %d..%d' % x for x in sorted(lst))))
+    if nleaf + len(claims) + len(claims2) + len(qclaims) == 0:       # an empty file or folder proves nothing
+        print('NOTHING CHECKED: no certificate and no claim was read')
+        print('RESULT: FAILED')
+        return 1
     if nfail or bad:
         print('RESULT: FAILED')
         return 1
