@@ -1,7 +1,7 @@
 # Test shortening
 
 This loop makes slow tests faster without making them weaker.
-After each successful `tests` run on `main`, it asks Fable to shorten 2 slow test files.
+After each successful `tests` run on `main`, it asks Fable to shorten a few slow test files.
 It accepts an answer only if mechanical checks show that the shortened file still catches what the original caught.
 
 ## How one batch runs
@@ -10,7 +10,8 @@ Each batch is one run of `.github/workflows/shorten-tests.yml`, in four jobs.
 Each job holds only the permissions it needs.
 
 1. **`select`:** ranks test files by recorded CI seconds (`checks/shard_weights.json`).
-   It takes the top `10` not yet in the ledger and picks the `2` easiest to shorten.
+   It looks at the `n` slowest files not yet in the ledger and picks the `m` easiest to shorten.
+   `n` is `top_n` and `m` is `pick_m` in `checks/shorten_ledger.json`, `10` and `2` to start; change them in a pull request.
    "Easiest" means sleeps, polling loops, oversized inputs, duplicated assertions and repeated fixtures, counted from the source.
    The reason is printed and copied into each pull request.
 2. **`propose`:** exchanges the run's GitHub OIDC token for an Anthropic access token, then makes one `claude-fable-5-2` call per file.

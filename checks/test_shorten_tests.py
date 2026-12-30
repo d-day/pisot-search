@@ -50,6 +50,17 @@ class Selection(unittest.TestCase):
         self.assertEqual([r['path'] for r in sel['files']], ['analysis/test_d.py', 'analysis/test_e.py'])
         self.assertIn('sleep', sel['files'][0]['why'])
 
+    def test_n_and_m_come_from_the_ledger_and_m_cannot_exceed_n(self):
+        d = self._repo({'test_%s.py' % c: SLOW for c in 'abcde'})
+        w = {'analysis/test_%s.py' % c: 100 - i for i, c in enumerate('abcde')}
+        led = {'approved_usd': 5.0, 'top_n': 4, 'pick_m': 3, 'halted': '', 'entries': {}}
+        sel = S.select(repo=d, ledger=led, weights=w)
+        self.assertEqual((len(sel['considered']), len(sel['files'])), (4, 3))
+        self.assertEqual((sel['top_n'], sel['pick_m']), (4, 3))
+        self.assertEqual(len(S.select(repo=d, ledger=led, weights=w, top_n=5, pick_m=1)['files']), 1)
+        with self.assertRaises(ValueError):
+            S.select(repo=d, ledger=led, weights=w, top_n=2, pick_m=3)
+
     def test_no_selection_past_the_approval_line_or_when_halted(self):
         led = {'approved_usd': 5.0, 'halted': '', 'entries': {'x.py': {'usd': 5.0}}}
         self.assertIn('approved', S.select(ledger=led, weights={})['stop_reason'])
@@ -177,7 +188,7 @@ class Budget(unittest.TestCase):
         self.assertEqual(led['halted'], '')
 
     def test_ledger_round_trip_one_entry_per_line(self):
-        led = {'approved_usd': 5.0, 'halted': '', 'entries': {'b.py': {'usd': 1.0}, 'a.py': {'usd': 2.0}}}
+        led = {'approved_usd': 5.0, 'top_n': 12, 'pick_m': 3, 'halted': '', 'entries': {'b.py': {'usd': 1.0}, 'a.py': {'usd': 2.0}}}
         p = os.path.join(tempfile.mkdtemp(), 'l.json')
         S.save_ledger(led, p)
         self.assertEqual(S.load_ledger(p), led)

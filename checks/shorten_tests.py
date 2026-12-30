@@ -47,8 +47,8 @@ MAX_OUT_TOKENS = 32000        # Fable always thinks; thinking counts as output a
 PRICE_IN, PRICE_OUT = 8.0, 40.0  # USD per million tokens, claude-fable-5-2 list price (2026-12); repository variables override
 EFFORT = 'high'               # recommended starting effort for Fable 5.2
 CHARS_PER_TOKEN = 3.0          # pessimistic, for the worst-case cost before a call
-TOP_N = 10
-PICK_N = 2
+TOP_N = 10                     # n: how many of the slowest unprocessed files to look at (ledger `top_n` overrides)
+PICK_M = 2                     # m: how many of those to send to Fable per batch (ledger `pick_m` overrides)
 MIN_SAVING = 0.10              # a shortening that saves less than this is not worth a pull request
 MUTANTS_WANTED = 3
 MUTANT_ATTEMPTS = 12
@@ -61,10 +61,12 @@ HEX64 = re.compile(r'\b[0-9a-f]{64}\b')
 def load_ledger(path=None):
     path = path or LEDGER
     if not os.path.exists(path):
-        return {'approved_usd': DEFAULT_APPROVED_USD, 'halted': '', 'entries': {}}
+        return {'approved_usd': DEFAULT_APPROVED_USD, 'top_n': TOP_N, 'pick_m': PICK_M, 'halted': '', 'entries': {}}
     with open(path, encoding='utf-8') as f:
         d = json.load(f)
     d.setdefault('approved_usd', DEFAULT_APPROVED_USD)
+    d.setdefault('top_n', TOP_N)
+    d.setdefault('pick_m', PICK_M)
     d.setdefault('halted', '')
     d.setdefault('entries', {})
     return d
@@ -72,7 +74,9 @@ def load_ledger(path=None):
 
 def save_ledger(d, path=None):
     """One entry per line, so two pull requests that add different files do not conflict."""
-    lines = ['{', '"approved_usd": %s,' % json.dumps(d['approved_usd']), '"halted": %s,' % json.dumps(d['halted']),
+    lines = ['{', '"approved_usd": %s,' % json.dumps(d['approved_usd']),
+             '"top_n": %s,' % json.dumps(d.get('top_n', TOP_N)), '"pick_m": %s,' % json.dumps(d.get('pick_m', PICK_M)),
+             '"halted": %s,' % json.dumps(d['halted']),
              '"entries": {']
     items = sorted(d['entries'].items())
     for i, (k, v) in enumerate(items):
@@ -195,12 +199,19 @@ def why(sig):
     return ', '.join(parts) if parts else 'no strong signal; chosen for its CI seconds alone'
 
 
-def select(repo=REPO, ledger=None, weights=None, top_n=TOP_N, pick_n=PICK_N):
+def select(repo=REPO, ledger=None, weights=None, top_n=None, pick_m=None):
+    """Look at the `top_n` slowest unprocessed files and pick the `pick_m` easiest to shorten.
+    Both come from the ledger unless given here."""
     ledger = ledger if ledger is not None else load_ledger()
+    top_n = int(top_n if top_n is not None else ledger.get('top_n', TOP_N))
+    pick_m = int(pick_m if pick_m is not None else ledger.get('pick_m', PICK_M))
+    if not 1 <= pick_m <= top_n:
+        raise ValueError('need 1 <= pick_m <= top_n, got pick_m=%d top_n=%d' % (pick_m, top_n))
     if weights is None:
         with open(os.path.join(repo, 'checks', 'shard_weights.json'), encoding='utf-8') as f:
             weights = json.load(f)
-    out = {'files': [], 'considered': [], 'skipped': {}, 'stop_reason': '', 'spent_usd': total_spend(ledger)}
+    out = {'files': [], 'considered': [], 'skipped': {}, 'stop_reason': '', 'spent_usd': total_spend(ledger),
+           'top_n': top_n, 'pick_m': pick_m}
     if ledger['halted']:
         out['stop_reason'] = 'halted: ' + ledger['halted']
         return out
@@ -233,7 +244,7 @@ def select(repo=REPO, ledger=None, weights=None, top_n=TOP_N, pick_n=PICK_N):
         sig = signals(src)
         scored.append({'path': path, 'seconds': round(sec, 1), 'score': score(sig), 'signals': sig, 'why': why(sig)})
     out['considered'] = scored
-    out['files'] = sorted(scored, key=lambda r: (-r['score'], -r['seconds']))[:pick_n]
+    out['files'] = sorted(scored, key=lambda r: (-r['score'], -r['seconds']))[:pick_m]
     return out
 
 
@@ -641,6 +652,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('select'); s.add_argument('--out', required=True)
+    s.add_argument('--top-n', type=int, help='n: slowest unprocessed files to look at (default: ledger top_n)')
+    s.add_argument('--pick-m', type=int, help='m: easiest of those to send to Fable (default: ledger pick_m)')
     p = sub.add_parser('propose'); p.add_argument('--files', nargs='+', required=True); p.add_argument('--out', required=True)
     g = sub.add_parser('gate'); g.add_argument('--file', required=True); g.add_argument('--new', required=True); g.add_argument('--out', required=True)
     r = sub.add_parser('record'); r.add_argument('--results', required=True); r.add_argument('--proposals', required=True)
@@ -650,7 +663,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     slug = lambda x: x.replace('/', '__')
     if a.cmd == 'select':
-        sel = select()
+        sel = select(top_n=a.top_n, pick_m=a.pick_m)
         with open(a.out, 'w', encoding='utf-8') as f:
             json.dump(sel, f, indent=1)
         print(json.dumps({k: sel[k] for k in ('stop_reason', 'spent_usd')}))
@@ -684,7 +697,8 @@ def main(argv=None):
         with open(a.selection, encoding='utf-8') as f:
             sel = json.load(f)
         w = next((x['why'] for x in sel['considered'] if x['path'] == a.file), '')
-        print(report(a.file, res, meta, load_ledger(), 'Picked 2 of the top %d unprocessed files by recorded CI seconds: %s.' % (TOP_N, w)))
+        print(report(a.file, res, meta, load_ledger(), 'Picked %d of the %d slowest unprocessed files by recorded CI seconds: %s.' % (
+            sel.get('pick_m', PICK_M), sel.get('top_n', TOP_N), w)))
         return 0
 
 
