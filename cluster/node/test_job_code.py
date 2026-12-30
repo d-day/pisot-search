@@ -95,6 +95,16 @@ class Checkout(Case):
         self.assertIn("checkout=made fetched=yes", p.stdout)        # a shallow node had to fetch it by id
         self.assertTrue(os.path.exists(os.path.join(self.tree(self.c1), ".pin_ready")))
 
+    def test_the_pin_line_is_also_in_the_workers_log_where_the_result_copy_finds_it(self):
+        self.clone()
+        self.assertEqual(self.run_pin(self.c1).returncode, 0)
+        self.assertEqual(self.run_pin(self.c1).returncode, 0)
+        with open(os.path.join(self.data, "worker.log")) as f:
+            lines = [x for x in f.read().splitlines() if x.startswith("[pin] ready")]
+        self.assertEqual(len(lines), 2)                      # one for each start, appended, not overwritten
+        self.assertIn("checkout=made", lines[0])
+        self.assertIn("checkout=reused", lines[1])
+
     def test_a_second_start_reuses_the_checkout(self):
         self.clone()
         self.assertEqual(self.run_pin(self.c1).returncode, 0)
