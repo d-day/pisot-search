@@ -343,6 +343,9 @@ It loses a whole machine in the middle of a job, then checks that the job goes o
   * **Notes:** every `note:` line from the checker is printed.\
     Any note means the answers are not fully confirmed, and the check does not pass.\
     An example is a survivor the ledger lists that this run lacks.
+  * **Baseline:** `--baseline <job>` names a finished, uncut job of the same cells on the same pin.\
+    If its checker notes are exactly the same, the cut did not cause them, and the notes do not block the check.\
+    Any other difference, or a baseline that does not qualify, still gives `NOT CONFIRMED`.
   * **Nothing compared:** if no cell was compared, the answers were not checked, and the check does not pass.
   * **Not checked:** for `abrupt`, that a cell was taken back only after its old lease ran out. The copied files do not show it; look in `worker.log` on the node.
 * **Notice:** the machine stop sends the usual node `stop` notice, because the notice list has no kind for an interruption.\
