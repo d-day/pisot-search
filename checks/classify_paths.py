@@ -33,7 +33,7 @@ def is_plumbing(path):
 # a test names a documentation file that is neither here nor in MENTIONED_ONLY.
 READ_BY_TESTS = frozenset((
     '.gitignore',                               # analysis/test_certsearch_engine.py asks git to ignore a path
-    'AGENTS.md',                                # cluster/ops/test_wake.py
+    'AGENTS.md',                                # cluster/ops/test_wake.py, checks/test_agents_links.py
     'docs/CONTROL_SUMMARY.md',                  # cluster/ops/test_wake.py
     'docs/COST_ACCOUNTING.md',                  # analysis/test_dashboard_eta.py
     'docs/CUTS_AND_EXCLUSIONS.md',              # analysis/test_exclusion_library.py

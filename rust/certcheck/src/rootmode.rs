@@ -1406,13 +1406,34 @@ impl Bits {
         self.w.iter().map(|x| x.count_ones() as usize).sum()
     }
     pub fn set_range(&mut self, lo: i64, hi: i64, base: i64) {
-        let a = lo.max(base);
-        let b = hi.min(base + self.n as i64 - 1);
-        let mut v = a;
-        while v <= b {
-            self.set((v - base) as usize);
-            v += 1;
+        // Clip in offset space. Even hi = i64::MAX has a representable exclusive end.
+        let start = (i128::from(lo) - i128::from(base)).max(0);
+        let end = (i128::from(hi) - i128::from(base) + 1).min(self.n as i128);
+        for i in start..end {
+            self.set(i as usize);
         }
+    }
+}
+
+/// One bit per value per memoized pattern. Bound each bitset to 128 KiB
+/// and apply the same limit before enumerating a level-two report.
+#[derive(Clone, Copy, Debug)]
+pub struct ClaimRange {
+    pub lo: i64,
+    pub hi: i64,
+    len: usize,
+}
+impl ClaimRange {
+    pub fn new(lo: i64, hi: i64) -> Result<Self, String> {
+        const MAX_VALUES: i128 = 1 << 20;
+        let len = i128::from(hi) - i128::from(lo) + 1;
+        if !(1..=MAX_VALUES).contains(&len) {
+            return Err(format!("unsupported range {}..{} (expected 1..={} values)", lo, hi, MAX_VALUES));
+        }
+        Ok(Self { lo, hi, len: len as usize })
+    }
+    pub fn len(self) -> usize {
+        self.len
     }
 }
 
@@ -1430,16 +1451,15 @@ pub struct Cover<'a> {
     pub cell: &'a Cell,
     pub db: &'a Db,
     /// level 1: the universe is A1 in [lo, hi].  level 2: A2 in [lo, hi] for the fixed a1.
-    pub lo: i64,
-    pub hi: i64,
+    span: ClaimRange,
     pub a1: Option<i64>,
     pub memo: HashMap<String, Bits>,
     pub notes: Vec<String>,
     pub visited: usize,
 }
 impl<'a> Cover<'a> {
-    pub fn new(cell: &'a Cell, db: &'a Db, lo: i64, hi: i64, a1: Option<i64>) -> Cover<'a> {
-        Cover { cell, db, lo, hi, a1, memo: HashMap::new(), notes: Vec::new(), visited: 0 }
+    pub fn new(cell: &'a Cell, db: &'a Db, span: ClaimRange, a1: Option<i64>) -> Cover<'a> {
+        Cover { cell, db, span, a1, memo: HashMap::new(), notes: Vec::new(), visited: 0 }
     }
     /// The set of values (A1, or A2 at level 2) for which the pattern is shown to hold no Pisot unit.
     pub fn cover(&mut self, pat: &Pat) -> Bits {
@@ -1448,13 +1468,13 @@ impl<'a> Cover<'a> {
             return b.clone();
         }
         self.visited += 1;
-        let nb = (self.hi - self.lo + 1) as usize;
+        let nb = self.span.len();
         let mut s = Bits::none(nb);
         match self.a1 {
             None => {
                 if let Some(rs) = self.db.leaves.get(&key) {
                     for (a, b) in rs {
-                        s.set_range(*a, *b, self.lo);
+                        s.set_range(*a, *b, self.span.lo);
                     }
                 }
             }
@@ -1467,7 +1487,7 @@ impl<'a> Cover<'a> {
                 if let Some(rs) = self.db.leaves2.get(&key) {
                     for (a, lo2, hi2) in rs {
                         if *a == a1 {
-                            s.set_range(*lo2, *hi2, self.lo);
+                            s.set_range(*lo2, *hi2, self.span.lo);
                         }
                     }
                 }
@@ -1549,7 +1569,7 @@ impl<'a> Cover<'a> {
         match self.a1 {
             None => {
                 for i in 0..nb {
-                    if !s.get(i) && lay.empty_sums(self.cell, self.lo + i as i64) {
+                    if !s.get(i) && lay.empty_sums(self.cell, self.span.lo + i as i64) {
                         s.set(i);
                     }
                 }
@@ -1626,7 +1646,7 @@ pub fn a2_admissible(cell: &Cell, a1: i64, a2: i64) -> bool {
 }
 
 /// The integers A2 that are admissible for A1, as an inclusive range (None if there is none).
-pub fn a2_range(cell: &Cell, a1: i64) -> Option<(i64, i64)> {
+pub fn a2_range(cell: &Cell, a1: i64) -> Result<Option<ClaimRange>, String> {
     let t = cell.t as i64;
     let l = Integer::from(cell.l);
     let q1 = Integer::from(a1) - Integer::from(2 * t) * &l;
@@ -1642,10 +1662,38 @@ pub fn a2_range(cell: &Cell, a1: i64) -> Option<(i64, i64)> {
     let bot: Rational = Rational::from(&r1sq - &four_p1) * &half_l;
     let hi: Integer = Integer::from(top.floor_ref()) + &k;
     let lo: Integer = Integer::from(bot.floor_ref()) + &k + 1u32;
-    let (lo, hi): (i64, i64) = (lo.to_i64()?, hi.to_i64()?);
     if lo > hi {
-        return None;
+        return Ok(None);
     }
-    assert!(a2_admissible(cell, a1, lo) && a2_admissible(cell, a1, hi) && !a2_admissible(cell, a1, lo - 1) && !a2_admissible(cell, a1, hi + 1));
-    Some((lo, hi))
+    let lo = lo.to_i64().ok_or("lower endpoint outside i64")?;
+    let hi = hi.to_i64().ok_or("upper endpoint outside i64")?;
+    let span = ClaimRange::new(lo, hi)?;
+    assert!(a2_admissible(cell, a1, lo) && a2_admissible(cell, a1, hi));
+    assert!(lo == i64::MIN || !a2_admissible(cell, a1, lo - 1));
+    assert!(hi == i64::MAX || !a2_admissible(cell, a1, hi + 1));
+    Ok(Some(span))
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn claim_range_rejects_unsupported_widths() {
+        assert!(ClaimRange::new(i64::MIN, i64::MAX).is_err());
+        assert!(ClaimRange::new(6, 5).is_err());
+        assert!(ClaimRange::new(0, (1 << 20) - 1).is_ok());
+        assert!(ClaimRange::new(0, 1 << 20).is_err());
+        assert_eq!(ClaimRange::new(5, 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn set_range_at_the_integer_maximum_does_not_overflow() {
+        let mut b = Bits::none(4);
+        b.set_range(i64::MAX - 1, i64::MAX, i64::MAX - 3);
+        assert!(!b.get(0) && !b.get(1) && b.get(2) && b.get(3));
+        let mut c = Bits::none(4);
+        c.set_range(i64::MIN, i64::MAX, 0);
+        assert!(c.full());
+    }
 }

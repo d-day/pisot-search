@@ -1,6 +1,6 @@
 # certcheck-fast: the certificate checker with a fast path
 
-Status: **computed; reviewed once, not independently.**\
+Status: **computed; reviewed by a same-family model, then code-reviewed once by ASTRA (2026-12-29) with defects found; repair unreviewed.**\
 Written on 2026-12-23 by an Opus 5.5
 session, as a copy of `../certcheck` (Fable's exact checker, which is itself unreviewed).\
 `../certcheck` was not changed.
@@ -11,13 +11,15 @@ It covered `src/fast.rs`, `src/fastq.rs`, `src/jsonfast.rs`, the
 coverage enclosures in `src/rootmode.rs`, the changes to `src/table.rs` and `src/leafmode.rs`,
 and the bound logic in `src/main.rs`.
 
-- **Main result:** it found no way for the fast path to accept a certificate that the exact
-  checker rejects.
+- **Main result (superseded):** it found no way for the fast path to accept a certificate that the exact
+  checker rejects.\
+  ASTRA's later review showed otherwise: see "Independent code review" below.
 - **Output gap, now fixed:** the first way of computing the printed "least negative proved
   bound", an exact recompute of the top 16 records, was not provably identical to the original.\
   It was replaced by the per-group recompute described below.
-- **Robustness nits, now fixed:** checked i128 arithmetic in the coverage enclosures, a checked
-  `Iv::neg`, and two wrong comments.
+- **Robustness nits:** checked i128 arithmetic in the coverage enclosures and two wrong comments.\
+  The `Iv::neg` made "checked" at that time was sound (its `assert!` stays on in release builds).\
+  The wraps were the unchecked negations `-e.lo` and `-f2c.lo` in `leaf_fast` (see below).
 
 The reviewer is the same model family as the author, so this is not an independent review.\
 ASTRA
@@ -127,17 +129,62 @@ QDIR=<dir with leaf files> cargo test --release --lib -- --nocapture   # isolati
 ```
 
 The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three environment variables.\
-None of them changes a verdict.
+`CERTCHECK_PROGRESS` only writes progress. The other two change what a run proves, and the output says so.
 
 - `CERTCHECK_PROGRESS=1` writes JSON lines to stderr: `CERTCHECK_GROUPS` at the start, and
   `CERTCHECK_GROUP` after each group, with the least negative bound so far.
-- `CERTCHECK_SKIP=<file>` leaves out the groups named in the file, one per line.
+- `CERTCHECK_SKIP=<file>` leaves out the groups named in the file, one per line. The skipped groups are not checked.
+  A run that skipped any group prints `SKIPPED: n groups …` and ends with `RESULT: PARTIAL …`, never with
+  "all certificates passed". The exit code is still 0 when the checked groups pass, because the driver tracks
+  the skipped groups itself and reads the exit code. A name that is not a group is reported on stderr and skips nothing.
 - `CERTCHECK_WORST_START=<number>` starts the least negative bound there, so a resumed run ends
-  with the same bound as a run done in one go.
+  with the same bound as a run done in one go. It must be 0 or less (a recorded bound can be exactly `0e0`). The value is trusted,
+  not recomputed, and the output has a `NOTE:` line when it is used. It does not change whether a certificate or claim
+  is accepted by the exact function. In mode `fast` it can, though, stop the exact recheck of fast-accepted records
+  whose bound is below it, and that recheck is the backstop against a fault in `fast.rs`. So "it never changes a verdict"
+  holds only if `fast.rs` is correct.
+- A run that reads no certificate and no claim (an empty file or folder) ends with `NOTHING CHECKED` and `RESULT: FAILED`, in `certcheck`, `certcheck-fast` and `certify2.py`.
+  `recheck.py` calls `certify2.py` once per group, so there a group whose files hold no record fails too, while both Rust checkers fail only a whole run that read nothing. `out/hard` is known to contain empty `.jsonl` files.
+- A level-2 claim whose admissible `A_2` range cannot be read fails its own group (the progress line says `failed`), so a stopped and resumed run keeps that failure with the group.
+- The test-run driver keeps a failure that belongs to the whole run (a failing exit code with no failed group, or no certificate and no claim checked at all) in `stages.json` as `run_failed`, in every write of that file. A restart skips the finished groups, the checker ends with `PARTIAL` and exit 0, and the driver still reports `FAILED`.
+  The driver also keeps the count of disagreements in mode `both` (`disagree`) in `stages.json`, and adds each session's count to it.
+- The test-run driver has four known limits on restarts:
+  - It does not notice if the files of a finished group change between a stop and the resume (`recheck_run.py` guards against that with file hashes).
+  - After a run has ended `passed`, a restart does not run the checker again. So a bad group added to the folder later is not checked. Start a new run, with a new run id.
+  - A run whose checker was killed after its last group stays `FAILED`. A restart does not clear it; start a new run, with a new run id. This errs on the safe side.
+  - A session that is stopped before its checker ends loses its own count of disagreements in mode `both`.
+    The checker prints that count only once, at the end, and a restart skips the groups of that session.
+    The verdict does not depend on this count, because mode `both` keeps the exact result.
+    The `FASTBUG` lines of those groups stay in `worker.log`.
+
+## Independent code review (ASTRA, 2026-12-29)
+
+ASTRA (`gpt-6.3-astra`) reviewed this code and its exact twin and wrote a review report (a file of ASTRA's that is not committed to this repository).\
+It found that the promise "every overflow falls back to the exact checker" was false.
+
+- **Negation wrap:** negating the smallest `i128` with `-e.lo` or `-f2c.lo` in `leaf_fast` wrapped to the same negative value in release builds.\
+  A positive bound became negative, and the default mode `fast` accepted one invalid witness, given for each of the four classes, in a probe.\
+  Mode `both` compares the fast result with the exact one and printed `FASTBUG` for these negation wraps, so it caught them.\
+  It caught only these: the range, gzip and `A_2` defects below were in the exact path too, and mode `both` does not catch them.\
+  So whether an earlier run, such as `claims-t14-8` (mode `both`), was affected is **not established**: that needs a check of that run's input records, which I have not done.
+- **Range length:** a claim range too wide for the bit sets wrapped to a length of zero and counted as covered.
+- **Gzip:** only the first member of a concatenated gzip file was read.
+- **Large `A_2` range:** a range that did not fit `i64` was reported as "no admissible values".
+
+The repair is on branch `fix/checker-input-hardening`:
+
+- `checked_neg` in the fast path.
+- A `ClaimRange` type with a cap of 2^20 values.
+- `MultiGzDecoder` for gzip input.
+- A separate error for the `i64` case.
+
+The repair is not independently reviewed.\
+Other unchecked arithmetic in the fast path has not been searched.\
+Until that is done, use mode `both` for anything that counts.
 
 ## Not done
 
-- No independent review (see Status).
+- The repair above has no independent review, and the checker as a whole is not audited for other overflows.
 - Not run on the full corpus, or with `both` on fbx with the final build.\
   Before the cleanup,
   fbx gave 0 disagreements in both mode.\

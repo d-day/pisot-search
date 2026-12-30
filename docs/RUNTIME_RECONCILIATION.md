@@ -1,6 +1,6 @@
 # Runtime reconciliation
 
-Future home: `pisot-fleet` (primary; `PISOT_EXCLUSIONS` tuple format spans `pisot-spec`).
+*Future home: `pisot-fleet` (primary; `PISOT_EXCLUSIONS` tuple format spans `pisot-spec`)*
 
 Workers refresh completed tasks from the local ledger and S3 queue every 60 s (remote listing runs on a background thread); a reported lease loss returns to the claim gate with its checkpoint intact.
 

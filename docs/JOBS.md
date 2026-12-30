@@ -1,6 +1,6 @@
 # Jobs
 
-Future home: pisot-fleet (splits with pisot-lab: test-run fault hooks and Lean bundle experiments)
+*Future home: `pisot-fleet` (splits with `pisot-lab`: test-run fault hooks and Lean bundle experiments)*
 
 When `PISOT_JOBS` is set in `node.env` (off by default), a node pulls the highest-priority job from a shared list.
 Whether work counts toward the proof is a property of the job, not the node.
@@ -35,16 +35,33 @@ python3 cluster/ops/job.py start bench-1                 # resumes
 - **`--disk-gb 400`:** estimated added GB (plus 20% headroom; see "Disk size").
 - **`--node aws-east1`:** restricts to named node(s); repeatable.
 - **`--searcher`, `--verifier`, `--enum-q`:** code/switch overrides, test jobs only (`docs/TEST_RUNS.md`). Cuts use `docs/EVALUATE.md`.
-- **`--survivors <file>`:** checks known survivors with no search. With `--batch N --code <commit id>`, nodes share `N` survivors per item (`docs/WORK_LIST_JOBS.md`).
-- **`--certs`, `--recheck`, `--watch-unit`:** see "Certificates and watches".
+- **`--survivors <file>`:** preset over `--program` running `check_run.py` with no search.
+- **`--certs`, `--recheck`:** presets over `--program` (see "Certificates and rechecks").
 - **`--budget 2`:** per-node dollar cap (see "Budget of a job").
 - **`--workers 16`:** overrides cores (test jobs only).
 - **`--dry-run`:** checks and prints without writing. With `--wake`, still writes the job and dry-runs only the wake.
 - **`--set PISOT_TEST_...=value`:** test setting (see "Test settings").
-- **`--copy-results` / `--no-copy-results`:** default on for new search/checker test jobs; off by default for proof, program, `--disk-gb`, and `--big-results`. Applies to new jobs only.
+- **`--copy-results` / `--no-copy-results`:** default on for new search/checker test jobs; off by default for proof, program, and `--disk-gb`. Applies to new jobs only.
 - **`--snapshot-min MIN`:** with `--copy-results`, uploads snapshots every `MIN` minutes (off by default).
 - **`--program` with `--code`:** program job (see "Program jobs"). `--bundle FILE.tar.gz` adds private input (see "Bundles and Lean projects").
 - **Immutable settings:** use a new id to change settings. Only priority, nodes, note, and description can change.
+
+## Intent recipes
+
+Three one-command front-ends emit standard `job.py start` jobs with no new job type.
+Each prints a pre-launch cost quote and keeps `run_about`, `--wake` approval, and dashboard visibility on by default.
+
+| Intent | Command | Defaults |
+|---|---|---|
+| Measure cut | `job.py measure-cut <id> --searcher <ref>` | `$2`, `default` profile, `verification` |
+| Check parity | `job.py check-parity <id> --searcher <ref>` | `$1`, `--t 9`, `verification` |
+| Estimate cost | `job.py estimate-cost <id> --t <14..17>` | `$2`, `eta`, `--sub-timeout 120` |
+
+- **Worked example (warm vs cold):** `job.py measure-cut cut-7 --searcher <sha> --enum-q ENUM_Q_X=1 --pick-only --what "..." --learn "..." --series "..."` previews the node and prints the quote. With `--wake auto`, a warm node picks it up in `13 s` median; a cold node takes `84 s` median.
+- **Reference scale:** `t=8` (`104` cells on `c4-highcpu-32`) took `52` core-s in `b529d4f` (`docs/TEST_RUNS.md`). Clearing `t=11` on GCP Spot cost `$0.62` (`README.md`).
+- **Pre-launch cost quote:** shows ledger core-seconds, cheapest wakeable node, wall time, and dollar estimate before submission. Unmeasured rows (`t=14..17`) print a note instead of guessing.
+- **Payoff for every rule:** `copy=True` and the cell feed give live dashboard progress; `--what`/`--learn`/`--series` describe the run; `evaluate.py report --json --out verdict.json` outputs `shrink_factor` with a 95% CI across counted cells and `cells_affected`.
+- **Approval stays intact:** `--pick-only` writes nothing; `--wake auto` still asks before powering on a machine unless `--yes` is passed.
 
 ## Follow a job and read its results
 
@@ -70,6 +87,13 @@ Follow with `job.py wait <id> --poll 5`; never sleep minutes between looks.
 
 ![Share of jobs a node had started, by wait, for three classes of start](assets/job_start_latency.svg)
 
+Regenerate from live bucket data ([COST_LEDGER.md](COST_LEDGER.md)):
+
+```
+python3 analysis/job_start_latency.py pull latency.json        # about 15 s; needs boto3
+python3 analysis/job_start_latency.py report latency.json --svg docs/assets/job_start_latency.svg
+```
+
 Measured on `289` jobs (`2026-12-27` to `2026-12-29`) from `job.py start` to `status.ran_on`:
 
 | Class | Median | 90% by |
@@ -85,12 +109,6 @@ Measured on `289` jobs (`2026-12-27` to `2026-12-29`) from `job.py start` to `st
 - **Grace retry window:** `PISOT_IDLE_GRACE_SEC` defaults to `45` s (was `5` min until `2026-12-29`). Retries inside `45` s hit `already on`; fixes usually take longer (`powered off`, median `84 s`).
 - **Look cost:** `9` objects, `0.63 s` with pinned `boto3` (~`6,500` req/h at `5 s`, <1¢). Without `boto3`, each object spawns `aws`.
 - **No sign after 2 min:** run `job.py show <id>` (`status.waiting` names blockers).
-- **Reproduce** ([COST_LEDGER.md](COST_LEDGER.md)):
-
-```
-python3 analysis/job_start_latency.py pull latency.json        # about 15 s; needs boto3
-python3 analysis/job_start_latency.py report latency.json --svg docs/assets/job_start_latency.svg
-```
 
 ## What `job.py show` and `job.py list` say about timing and code
 
@@ -101,67 +119,76 @@ These fields show real start times, blockers, and running commits.
 - **`show`, `status.waiting`:** blockers and higher-priority waiting jobs (guide only).
 - **`list`, nodes:** ends with `code <commit>` (12 chars; old until restart; absent from public feed).
 
-## Certificates and watches
+## Certificates and rechecks
 
-Same work as `test.sh --certs`, `--recheck`, and `--watch-unit`, on job nodes (`docs/TEST_RUNS.md`).
+`--certs` and `--recheck` are presets over `--program` (running `certcheck_run.py` and `recheck_run.py` with `copy: true`; `docs/TEST_RUNS.md`).
+Legacy `v: 1` `certs`, `recheck`, and `survivors` fields stay readable for existing queued jobs.
 
 ```
 python3 cluster/ops/job.py start recheck-1 --recheck t14cuts2/out/root --node aws-west2 --budget 2 --what ...
 python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 --node aws-west2 --what ...
-python3 cluster/ops/job.py start watch-1 --watch-unit 'p1kit-runner@*.service' --node oci-big-1 --what ...
 ```
 
-- **Exactly one `--node`** (or `--same-node-as <earlier job>`), because files/units live on that machine. Always a test (no queue/cells/other code).
+- **Presets:** `job.py start --certs`, `--recheck`, or `--survivors` prints the equivalent `--program` command to stderr and submits a `program` job with `copy: true` and `--cell-feed yes`.
+- **Exactly one `--node`** (or `--same-node-as <earlier job>`), because files live on that machine. Always a test (no queue/cells/other code).
 - **Update nodes first:** older nodes refuse these and now report unreadable jobs in `list`.
-- **Watch power switch:** node stays on while the watched unit runs (even after `job.py stop`) until exit or budget cap. Watch only finite programs. `--wake` is refused for watches.
 
 ## Test settings
 
-`--set` accepts only these settings, in test jobs only (`docs/TEST_RUNS.md`).
-`PISOT_ASTRA_WALK` (proof path) is not a test setting.
+`--set` accepts only the allowlisted settings below, in test jobs only (`docs/TEST_RUNS.md`).
+`PISOT_ASTRA_WALK` (proof path) is never accepted.
 
-- **`PISOT_TEST_CERTCHECK_MODE`** (`--certs`): `fast`, `exact`, or `both`.
-- **`PISOT_TEST_RECHECK_SHA256`** (`--recheck`): required folder hash.
-- **`PISOT_TEST_FOREIGN_GAP` / `PISOT_TEST_FOREIGN_WAIT`** (`--watch-unit`): seconds without unit to end / wait to start.
-- **`PISOT_TEST_LEASE_TTL`** (searches): claim lease seconds without heartbeat.
-- **`PISOT_TEST_CRASH_AFTER_SEC`** (searches): seconds until one crash (`1`–`3600`).
-- **`PISOT_TEST_FAIL_CELL`** (searches): one cell (e.g. `B12.1.4`) that fails.
-- **`PISOT_TEST_UPDATE_UNDER_JOB_SEC`** (searches): seconds into pinned job until update (`1`–`3600`).
-- **`PISOT_TEST_AWS_LIB`** (searches): `1` pinned library; `0` `aws` CLI.
-- **`PISOT_TEST_WINDOW`** (searches): round-robin window (`1`–`128`).
-- **`PISOT_TEST_STARTUP_BENCH`** (searches): `1` run; `0` skip.
-- **`PISOT_TEST_SHARE_LONG_SEC`** (searches): seconds before idle cores split a piece (`0`–`600`; `0` off).
-- **`PISOT_TEST_SHARE_FANOUT`** (searches): in-memory fan-out splits (`0`–`16`).
-- **`PISOT_TEST_SHARE_LOW_WATER`** (searches): low-water trigger (`0`–`128`).
-- **`PISOT_TEST_DECOUPLE_CHECK`** (searches): `1` decoupled parallel check; `0` off.
-- **`PISOT_TEST_CHECK_CHUNK_LINES`** (searches): chunk lines (`1`–`100000`).
-- **`PISOT_TEST_SPLIT_BIAS_PCT`** (searches): split percentage (`10`–`90`).
-- **`PISOT_TEST_INIT_E2_GEO`** (searches): `1` geometric `E2`; `0` uniform.
-- **`PISOT_TEST_FLOWLINE_ENABLED`** (searches): `1` Flowline defaults; `0` off.
-- **`PISOT_TEST_CLAIM_ORDER`** (searches): `list`, `longest`, `balanced`, or `random`.
-- **`PISOT_TEST_SPLIT_DEPTH`** (searches): split depth (`0`–`99`).
-- **`PISOT_TEST_LAZY_CLAIM`** (searches): `1` lazy claiming; `0` off.
-- **`PISOT_TEST_PIECE_MIRROR`** (searches): `dynamo` or `0`.
-- **`PISOT_TEST_PIECE_MIRROR_DRAIN_SEC`** (searches): drain seconds (`1`–`7200`).
-- **`PISOT_TEST_PIECE_QUEUE`** (searches): `dynamo` or `0` ([PIECE_QUEUE.md](PIECE_QUEUE.md)).
-- **`PISOT_TEST_PIECE_QUEUE_LEASE_SEC`** (searches): lease seconds (`60`–`3600`).
-- **`PISOT_TEST_PIECE_QUEUE_SPILL_BYTES`** (searches): S3 spill threshold (`0`–`350000`).
-- **`PISOT_TEST_PIECE_QUEUE_SHARE_SEC`** (searches): seconds before split (`0`–`600`).
-- **`PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH`** (searches): split depth (`0`–`99`).
-- **`PISOT_TEST_PIECE_QUEUE_BURST_SEC`** (searches): token bank seconds (`1`–`300`, default `2`).
-- **`PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT`** (searches): `1` split new cell first; `0` off.
-- **`PISOT_TEST_PIECE_QUEUE_FANOUT`** (searches): halve range children (`0`–`16`; `0` off).
-- **`PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC`** (searches): paced table re-read (`0`–`30`, default `5`; `0` = every 30 s).
-- **`PISOT_TEST_PIECE_QUEUE_TABLE_UNITS`** (searches): RCU/WCU per table (`1`–`200`, default `25`; paced to 80%; raise table capacity first).
-- **`PISOT_TEST_PIECE_QUEUE_IO_WORKERS`** (searches): I/O threads (`1`–`16`).
-- **`PISOT_TEST_PIECE_MIRROR_WRITERS`** (searches): mirror writer threads (`1`–`16`).
-- **`PISOT_TEST_SURVIVORS_TIER`** (`--survivors`): `easy`, `hard`, or `all` (default; needs `.csv.gz`).
-- **`PISOT_TEST_SURVIVORS_PART`** (`--survivors`): e.g. `1/4`.
-- **`PISOT_TEST_BB` / `PISOT_TEST_BB_THREADS`** (`--survivors`): `python` or `c` / threads per survivor.
-- **`PISOT_TEST_PROGRAM_AWS_KEY`** (`--program`): `1` passes only node's S3 key (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`) for Oracle/Google nodes; `0` default (AWS uses instance role).
-- **`PISOT_TEST_WALK`** (`--survivors`): `python` or `fast` ([ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md)).
-- **`PISOT_TEST_WALK_TRACE` / `PISOT_TEST_FIRST_HIT` / `PISOT_TEST_PROFILE`** (`--survivors`): `0` or `1`.
-- **`PISOT_TEST_MAX_NODES` / `PISOT_TEST_LATE_CAP` / `PISOT_TEST_WALK_CAP_A` / `PISOT_TEST_WALK_CAP_B`** (`--survivors`): LLL budget / long cap / short caps A, B.
+| Setting | Scope | Values |
+|---|---|---|
+| `PISOT_TEST_CERTCHECK_MODE` | `--certs`/`--program` | `fast`, `exact`, `both` |
+| `PISOT_TEST_RECHECK_SHA256` | `--recheck`/`--program` | Required folder hash |
+| `PISOT_TEST_LEASE_TTL` | searches | Lease seconds |
+| `PISOT_TEST_CRASH_AFTER_SEC` | searches | `1`–`3600` s |
+| `PISOT_TEST_FAIL_CELL` | searches | One cell (`B12.1.4`) |
+| `PISOT_TEST_UPDATE_UNDER_JOB_SEC` | searches | `1`–`3600` s |
+| `PISOT_TEST_AWS_LIB` | searches | `1` lib, `0` CLI |
+| `PISOT_TEST_WINDOW` | searches | `1`–`128` |
+| `PISOT_TEST_STARTUP_BENCH` | searches | `1` run, `0` skip |
+| `PISOT_TEST_SHARE_LONG_SEC` | searches | `0`–`600` s (`0` off) |
+| `PISOT_TEST_SHARE_FANOUT` | searches | `0`–`16` splits |
+| `PISOT_TEST_SHARE_LOW_WATER` | searches | `0`–`128` queue |
+| `PISOT_TEST_DECOUPLE_CHECK` | searches | `1` on, `0` off |
+| `PISOT_TEST_CHECK_CHUNK_LINES` | searches | `1`–`100000` lines |
+| `PISOT_TEST_SPLIT_BIAS_PCT` | searches | `10`–`90`% |
+| `PISOT_TEST_INIT_E2_GEO` | searches | `1` geo, `0` uniform |
+| `PISOT_TEST_FLOWLINE_ENABLED` | searches | `1` on, `0` off |
+| `PISOT_TEST_CLAIM_ORDER` | searches | `list`/`longest`/`balanced`/`random` |
+| `PISOT_TEST_SPLIT_DEPTH` | searches | `0`–`99` |
+| `PISOT_TEST_LAZY_CLAIM` | searches | `1` on, `0` off |
+| `PISOT_TEST_PIECE_MIRROR` | searches | `dynamo` or `0` |
+| `PISOT_TEST_PIECE_MIRROR_DRAIN_SEC` | searches | `1`–`7200` s |
+| `PISOT_TEST_PIECE_MIRROR_WRITERS` | searches | `1`–`16` threads |
+| `PISOT_TEST_PIECE_QUEUE` | searches | `dynamo` or `0` |
+| `PISOT_TEST_PIECE_QUEUE_LEASE_SEC` | searches | `60`–`3600` s |
+| `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` | searches | `0`–`350000` bytes |
+| `PISOT_TEST_PIECE_QUEUE_SHARE_SEC` | searches | `0`–`600` s |
+| `PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH` | searches | `0`–`99` |
+| `PISOT_TEST_PIECE_QUEUE_BURST_SEC` | searches | `1`–`300` s (`2` def) |
+| `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | searches | `1` on, `0` off |
+| `PISOT_TEST_PIECE_QUEUE_FANOUT` | searches | `0`–`16` (`0` off) |
+| `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC` | searches | `0`–`30` s (`5` def) |
+| `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | searches | `1`–`200` (`25` def) |
+| `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | searches | `1`–`16` threads |
+| `PISOT_TEST_SURVIVORS_TIER` | `--survivors`/`--program` | `easy`, `hard`, `all` |
+| `PISOT_TEST_SURVIVORS_PART` | `--survivors`/`--program` | Slice (e.g. `1/4`) |
+| `PISOT_TEST_BB` | `--survivors`/`--program` | `python` or `c` |
+| `PISOT_TEST_BB_THREADS` | `--survivors`/`--program` | Threads per survivor |
+| `PISOT_TEST_PROGRAM_AWS_KEY` | `--program` | `1` S3 key, `0` off |
+| `PISOT_TEST_WALK` | `--survivors`/`--program` | `python` or `fast` |
+| `PISOT_TEST_WALK_TRACE` | `--survivors`/`--program` | `0` or `1` |
+| `PISOT_TEST_FIRST_HIT` | `--survivors`/`--program` | `0` or `1` |
+| `PISOT_TEST_PROFILE` | `--survivors`/`--program` | `0` or `1` |
+| `PISOT_TEST_MAX_NODES` | `--survivors`/`--program` | LLL node budget |
+| `PISOT_TEST_LATE_CAP` | `--survivors`/`--program` | Long walk cap |
+| `PISOT_TEST_WALK_CAP_A` | `--survivors`/`--program` | Short walk cap A |
+| `PISOT_TEST_WALK_CAP_B` | `--survivors`/`--program` | Short walk cap B |
+
+- **Notes:** `PISOT_TEST_PIECE_QUEUE` details in [PIECE_QUEUE.md](PIECE_QUEUE.md); `TABLE_UNITS` paces to 80% (raise table capacity first); `TABLE_REFRESH_PACED_SEC=0` re-reads every 30 s; `SURVIVORS_TIER` requires `.csv.gz`; `PISOT_TEST_WALK=fast` details in [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md); `PISOT_TEST_PROGRAM_AWS_KEY=1` passes only `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION` on Oracle/Google nodes (AWS uses instance role).
 
 ## Budget of a job
 
@@ -226,14 +253,15 @@ python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/
 aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 ```
 
-- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates program/items against commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
-- **`--program`:** `.py` or `.sh` path from `--workdir` + args. Placeholders: `{out}`, `{workers}`, `{pylib}`, `{code}`.
+- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates program against commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
+- **`--program`:** `.py` or `.sh` path from `--workdir` + args. Placeholders: `{out}`, `{workers}`, `{pylib}`, `{code}`, `{bundle}`, `{run_dir}`, `{run_id}`, `{data}` (env: `PISOT_OUT`, `PISOT_WORKERS`, `PISOT_PYLIB`, `PISOT_CODE`, `PISOT_BUNDLE`, `PISOT_RUN_DIR`, `PISOT_RUN_ID`, `PISOT_DATA`).
 - **`--cell-feed yes|no` (required, `CELL-VISIBLE`):** `yes` checks program/imports write `stages.json` and `split_` checkpoints; `no` requires `--cell-feed-reason` (20–160 chars). Warns if `no` looks like cell work. Checked at start only.
 - **`--pip`:** pinned `name==version` packages only (no transitive deps); default Python has `mpmath` and `sympy`.
 - **Output:** `{out}` synced every 5 min + end to `<bucket>/queue/test-runs/<id>/out/` with `program.log` and `program.json`. Past 100,000 files, sync stops. Write atomically (temp name + rename). Never deletes from S3.
 - **Stop/resume/crash:** `job.py stop` sends `SIGTERM`, waits 3 min, kills, copies output; `job.py start` resumes with `PISOT_RESUME=1`. After `release`, another node pulls output and resumes. Reclaim gives 30 s (+ remainder of systemd's 75 s). Process group is killed on exit (except `kill -9`).
 - **Exits:** `0` done; `3` (check failed) or `4` (incomplete) upload and set `GIVEN UP` without retry (`start <id> --retry` resumes); other exits retry 3× then `GIVEN UP`. Missing program refused immediately.
 - **Trust:** runs as node's user (AWS role available on AWS; `--set PISOT_TEST_PROGRAM_AWS_KEY=1` passes S3 key on Oracle/Google). Restricted to repo pushers (bundles widen this). Always a test.
+- **`DashboardFeed` (`cluster/job_helpers.py`):** a Python program writes the cell feed with it, as `analysis/cube-pair/replay_job.py` does. `done` and `failed` never count a step twice, `failed_cells` names the cells drawn red, and a failed cell needs both its `"ok": false` row in `results.jsonl` and its name in `failed_cells`. After a restart finished cells keep their rows, and a cell that starts again gets one new row when it ends. `DashboardFeed(sampled=True)` marks `run.json`, `stages.json` and every row `"sampled": true`, so the page draws dots, never searched coverage (`CELL-VISIBLE-KIND`).
 - **Budget & dashboard:** counts as busy (`test:<id>`). Cap gives up to 5 min to upload. Optional cell feed in run folder above `{out}`: `run.json` (`"work": "program"`, `cells`), `ckpt/split_<case>_<t>_<delta>_<L>.json`, `results.jsonl`, `stages.json` (`result`: `running`, `passed`, `FAILED`, `INCOMPLETE`, `stopped`).
 
 ## Bundles and Lean projects
@@ -259,19 +287,6 @@ python3 cluster/ops/job.py start p1-b18 --pick-only --program "run_lean_bundle.s
 - **Exit codes:** `0` done; `3` Lean/check error (`GIVEN UP`); `4` incomplete (`GIVEN UP`); `1` download/kill (retry 3×).
 - **Tests:** `python3 -m unittest analysis.test_run_lean_bundle -v` and `cluster.node.test_jobs`. Not yet run on a real node.
 
-## Work-list jobs
-
-Program job split across nodes via DynamoDB (`docs/WORK_LIST_JOBS.md`).
-
-```
-python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certsearch \
-    --program "run_item.py {item} {item_out} {workers}" --items items.jsonl --lease-min 15 \
-    --what ... --learn ... --series ...
-```
-
-- **Contract:** `{item}` and `{item_out}`; writes `{item_out}/result.json` (`"complete": true`). `--code` is a full 40-digit commit id (local refs resolved/validated).
-- **Failures & output:** item failing 3× is skipped (nodes exit `78`, `GIVEN UP`; use new id to rerun). Copies to `<node>/` with `work_list_summary.json` before recording completion. Not yet run on a real node.
-
 ## Pinned code
 
 Runs a test job on a fixed 40-digit commit via `cluster/node/job_code.sh` (off by default; `--pin none` keeps default).
@@ -284,7 +299,57 @@ Runs a test job on a fixed 40-digit commit via `cluster/node/job_code.sh` (off b
 
 ### What real runs showed
 
-First pinned test runs (`2026-12-29`–`2026-12-30`; do not count toward proof): `run.json` `git_sha` held; oldest allowed `794f93de` worked; `t=11` on `oci-s3-ad1` survived kill, stop, and node update (`checkout=reused`, all 34 cells done); `enum_q=built` took 14–18 s, `enum_q=copied` 4 s. Power-off (e.g. Spot reclaim) not tested.
+First pinned test runs (`2026-12-29`–`2026-12-30`; do not count toward proof): `run.json` `git_sha` held; oldest allowed `794f93de` worked; `t=11` on `oci-s3-ad1` survived kill, stop, and node update (`checkout=reused`, all 34 cells done); `enum_q=built` took 14–18 s, `enum_q=copied` 4 s. Power-off: see "Interrupting a machine".
+
+### Interrupting a machine
+
+`job.py interrupt` stops or resets the Spot machine that runs a pinned test job, then brings it back.\
+A Spot machine is a cheap cloud machine that the provider may take away at any time.
+
+This tests what no other test reaches.\
+It loses a whole machine in the middle of a job, then checks that the job goes on from its pinned code.
+
+* **Off by default:** nothing happens unless you add `--yes`. Without it the command only prints what it would do.
+* **Google Cloud only:** other providers are refused until their own wiring exists.
+* **Two ways:**
+  * `--how notice`: `gcloud compute instances stop`, a shutdown request like the notice before a reclaim. The node saves its place and gives its cells back. The machine stays stopped, so the command starts it.
+  * `--how abrupt`: `gcloud compute instances reset`, a power cut. Nothing is saved. The restarted node has a new session and must wait for its own old lease to run out before it takes its cells back.
+* **Not used:** `gcloud compute instances simulate-maintenance-event`. Google's guide does not say what it does to a Spot machine, so its result would prove nothing here.
+* **Refused unless all of these hold:** the message names every reason that fails.
+  * **Job:** it is on, is a `search` test job, has `--pin`, has `--copy-results`, and is not a proof job.
+  * **Machine:** exactly one node reports the job, and `docs/fleet.json` marks it `spot`, `gcp`, and a node that takes jobs.
+  * **Lease:** for `abrupt`, the job sets `PISOT_TEST_LEASE_TTL` to `600` or less (the default lease is `1800` seconds, too long to wait for).
+  * **Boot:** the command can read the node's last boot id from `queue/up/<node>.json`, and that file is named after the node. Without it a restart cannot be told from no restart.
+  * **Running:** the machine is running now. A machine that is already off is refused, with nothing touched, so no machine is started for a test that cannot happen.
+* **What it does:** it reads the boot id, runs the cloud command, starts the machine if it stays stopped, and waits for a new boot id.\
+  Starting a stopped machine costs money, and the preview says so for both ways.\
+  It gives up after `600` seconds. It never stops the job or repairs the machine by itself; it names what to check.
+* **The record:** it saves `<job>-interrupt.json` next to the results folder (the job, node, way, pin, time of the cut and old boot id).\
+  It saves a `planned` copy before the cloud command, and refuses to touch the machine if that fails.\
+  It saves again after the command succeeds, and once more on the new boot id.
+* **Failed save:** a save that fails after the cut only warns, so the machine is still waited for and started.
+* **One cut per job:** a job that has a finished record is refused another cut. A second cut would overwrite the first record.
+* **Needs the record:** `--check` needs this file, so run it on the same computer.\
+  Without the file, or with a `planned` one, or one made for another pin, `--check` stops with exit code `2` rather than pass a run that was never interrupted.
+* **Check afterwards:** `job.py interrupt <job> --how <how> --check` copies the results and checks the run folder.
+  * **Cut:** the node's `shadow_ledger.jsonl` has a worker run (a `run_id`) that began before the time of the cut and another that began after it.\
+    A resumed worker writes events under a new `run_id` but no new `run_start`, so runs are counted by their first event. Two runs that both began before the cut mean the worker restarted, not the machine.
+  * **Restart:** the node's `worker_excerpt.log` shows `[pin] ready pin=` with the pinned commit.
+  * **Code:** every `run_start` that exists has the pinned `git_sha` and no changed tracked files, and `run.json` `git_sha` is the pin.
+  * **Answers:** `analysis/check_test_run.py` passes (without `--strict`).
+  * **Counts:** it always prints how many cells were compared with the ledger and how many finished without a ledger row.
+  * **Notes:** every `note:` line from the checker is printed.\
+    Any note means the answers are not fully confirmed, and the check does not pass.\
+    An example is a survivor the ledger lists that this run lacks.
+  * **Nothing compared:** if no cell was compared, the answers were not checked, and the check does not pass.
+  * **Not checked:** for `abrupt`, that a cell was taken back only after its old lease ran out. The copied files do not show it; look in `worker.log` on the node.
+* **Notice:** the machine stop sends the usual node `stop` notice, because the notice list has no kind for an interruption.\
+  It is sent only after the cloud command succeeds.
+* **Not proven by this test:**
+  * **Notice length:** `notice` may differ from a real reclaim. The node service waits up to `75` seconds to stop, and a real notice may be shorter.
+  * **Google behavior:** Google's guide does not say what `reset`, or `stop` on a machine that is already stopped, does to a Spot machine.
+  * **Clocks:** the cut time comes from this computer and the starts from the node's clock, so a large clock gap can mislead.
+  * **Other cases:** a node that joins the job later, a `--alone` job (it has no shared queue, so the lease text does not fit), Spot capacity coming back after a real reclaim, another node taking over cells, proof-mode runs, and AWS.
 
 ## Disk size
 

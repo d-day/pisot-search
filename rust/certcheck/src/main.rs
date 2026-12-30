@@ -76,7 +76,7 @@ fn read_text(p: &Path) -> Result<String, String> {
     let mut f = std::fs::File::open(p).map_err(|e| format!("{}: {}", p.display(), e))?;
     let mut s = String::new();
     if p.extension().map_or(false, |x| x == "gz") {
-        flate2::read::GzDecoder::new(f).read_to_string(&mut s).map_err(|e| format!("{}: {}", p.display(), e))?;
+        flate2::read::MultiGzDecoder::new(f).read_to_string(&mut s).map_err(|e| format!("{}: {}", p.display(), e))?;
     } else {
         f.read_to_string(&mut s).map_err(|e| format!("{}: {}", p.display(), e))?;
     }
@@ -91,6 +91,7 @@ struct Out {
     qclaims: [usize; 2],
     splits: usize,
     bad_records: usize,
+    report_failed: bool,
     worst: Option<f64>,
     msgs: Vec<String>,
     table: Vec<String>,
@@ -108,6 +109,7 @@ impl Out {
         }
         self.splits += o.splits;
         self.bad_records += o.bad_records;
+        self.report_failed |= o.report_failed;
         self.visited += o.visited;
         if let Some(w) = o.worst {
             self.worst = Some(self.worst.map_or(w, |x| x.max(w)));
@@ -117,7 +119,7 @@ impl Out {
         self.l2.extend(o.l2);
     }
     fn failed(&self) -> bool {
-        self.leaves[1] + self.claims[1] + self.claims2[1] + self.qclaims[1] + self.bad_records > 0
+        self.report_failed || self.leaves[1] + self.claims[1] + self.claims2[1] + self.qclaims[1] + self.bad_records > 0
     }
 }
 
@@ -335,13 +337,18 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
     if let Some((cell, a1)) = report {
         // diagnostics only, no verdict: per parity class, the A2 on which every initial pattern is excluded
         match a2_range(cell, *a1) {
-            None => println!("no admissible A2"),
-            Some((lo, hi)) => {
+            Err(e) => {
+                out.report_failed = true;
+                println!("ERROR: admissible A_2 for A1 = {}: {}", a1, e);
+            }
+            Ok(None) => println!("no admissible A2"),
+            Ok(Some(span)) => {
+                let (lo, hi) = (span.lo, span.hi);
                 println!("admissible A2 for A1 = {}: {}..{}", a1, lo, hi);
                 for e in 0..2u8 {
                     for o in 0..2u8 {
-                        let mut cv = Cover::new(cell, &db, lo, hi, Some(*a1));
-                        let mut all = Bits::all((hi - lo + 1) as usize);
+                        let mut cv = Cover::new(cell, &db, span, Some(*a1));
+                        let mut all = Bits::all(span.len());
                         for p in initial_patterns(cell).into_iter().filter(|p| p.cls == [e, o]) {
                             let b = cv.cover(&p);
                             all.and(&b);
@@ -371,10 +378,7 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                     let res = (|| -> Result<(), String> {
                         let cell = cell_of(r)?;
                         let range = *need(&r.range, "range")?;
-                        if range[0] > range[1] {
-                            return Err("empty range".into());
-                        }
-                        let mut cv = Cover::new(&cell, &db, range[0], range[1], None);
+                        let mut cv = Cover::new(&cell, &db, ClaimRange::new(range[0], range[1])?, None);
                         let mut bad: Vec<String> = Vec::new();
                         let detail = std::env::var_os("CERTCHECK_DETAIL").is_some();
                         let mut open_by_class: BTreeMap<(i64, [u8; 2]), ()> = BTreeMap::new();
@@ -437,10 +441,7 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                         if r.a2.is_some() {
                             return Err("field a2 in a level-2 claim (its range of A2 is the field range)".into());
                         }
-                        if a2[0] > a2[1] {
-                            return Err("empty range of A2".into());
-                        }
-                        let mut cv = Cover::new(&cell, &db, a2[0], a2[1], Some(a1));
+                        let mut cv = Cover::new(&cell, &db, ClaimRange::new(a2[0], a2[1])?, Some(a1));
                         let mut bad: Vec<String> = Vec::new();
                         for p in initial_patterns(&cell) {
                             let b = cv.cover(&p);
@@ -453,6 +454,12 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                             o.msgs.push(format!("NOTE {}: {}", src, trunc(n)));
                         }
                         if bad.is_empty() {
+                            // the admissible A_2 range must be readable now, so that this group fails (and the
+                            // failure is saved with it), not only the report at the end of the run
+                            if let Err(e) = rootmode::a2_range(&cell, a1) {
+                                o.report_failed = true;
+                                o.msgs.push(format!("ERROR {}: admissible A_2: {}", src, trunc(&e)));
+                            }
                             o.l2.push((r.t, r.case.clone(), r.l, cell.mask as i64, a1, a2[0], a2[1]));
                             Ok(())
                         } else {
@@ -695,8 +702,15 @@ fn main() {
             };
             let mut left: Vec<String> = Vec::new();
             match rootmode::a2_range(&cell, *a1) {
-                Some((lo, hi)) => {
-                    for v in lo..=hi {
+                Err(e) => {
+                    tot.report_failed = true;
+                    table.push(format!("ERROR: t={} {} L={} mask={} A1={}: admissible A_2: {}", t, case, l, mask, a1, e));
+                    continue;
+                }
+                Ok(Some(span)) => {
+                    let (lo, hi) = (span.lo, span.hi);
+                    for i in 0..span.len() {
+                        let v = lo + i as i64;
                         adm += 1;
                         if !runs.iter().any(|(a, b)| *a <= v && v <= *b) {
                             left.push(v.to_string());
@@ -711,11 +725,11 @@ fn main() {
                         a1,
                         lo,
                         hi,
-                        hi - lo + 1,
+                        span.len(),
                         if left.is_empty() { "none".to_string() } else { left.join(",") }
                     ));
                 }
-                None => table.push(format!("  t={} {} L={} mask={} A1={}: no admissible A_2", t, case, l, mask, a1)),
+                Ok(None) => table.push(format!("  t={} {} L={} mask={} A1={}: no admissible A_2", t, case, l, mask, a1)),
             }
             open += left.len();
             if left.is_empty() {
@@ -739,7 +753,9 @@ fn main() {
         tot.qclaims[0],
         tot.qclaims[1]
     );
-    if let Some(l) = &l2line {
+    if tot.report_failed {
+        println!("Level-2 report incomplete");
+    } else if let Some(l) = &l2line {
         println!("{}", l);
     }
     println!(
@@ -757,6 +773,34 @@ fn main() {
         rc = true;
         println!("CLAIMS WITHOUT CERTIFICATE FILES: {:?}", &orphan[..orphan.len().min(5)]);
     }
+    // a run that read no certificate and no claim has proved nothing (an empty file or folder)
+    if tot.leaves[0] + tot.claims[0] + tot.claims2[0] + tot.qclaims[0] == 0 {
+        rc = true;
+        println!("NOTHING CHECKED: no certificate and no claim was read");
+    }
     println!("RESULT: {}", if rc { "FAILED" } else { "all certificates passed, all claims covered" });
     std::process::exit(if rc { 1 } else { 0 });
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn gz(s: &str) -> Vec<u8> {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(s.as_bytes()).unwrap();
+        e.finish().unwrap()
+    }
+
+    #[test]
+    fn every_member_of_a_concatenated_gzip_file_is_read() {
+        let mut bytes = gz("first\n");
+        bytes.extend(gz("second\n"));
+        let p = std::env::temp_dir().join(format!("certcheck-two-members-{}.gz", std::process::id()));
+        std::fs::write(&p, &bytes).unwrap();
+        let text = read_text(&p);
+        std::fs::remove_file(&p).ok();
+        assert_eq!(text.unwrap(), "first\nsecond\n");
+    }
 }

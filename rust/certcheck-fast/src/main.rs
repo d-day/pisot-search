@@ -80,7 +80,7 @@ fn read_text(p: &Path) -> Result<String, String> {
     let mut f = std::fs::File::open(p).map_err(|e| format!("{}: {}", p.display(), e))?;
     let mut s = String::new();
     if p.extension().map_or(false, |x| x == "gz") {
-        flate2::read::GzDecoder::new(f).read_to_string(&mut s).map_err(|e| format!("{}: {}", p.display(), e))?;
+        flate2::read::MultiGzDecoder::new(f).read_to_string(&mut s).map_err(|e| format!("{}: {}", p.display(), e))?;
     } else {
         f.read_to_string(&mut s).map_err(|e| format!("{}: {}", p.display(), e))?;
     }
@@ -102,6 +102,7 @@ struct Out {
     qclaims: [usize; 2],
     splits: usize,
     bad_records: usize,
+    report_failed: bool,
     worst: Option<f64>,
     msgs: Vec<String>,
     table: Vec<String>,
@@ -119,6 +120,7 @@ impl Out {
         }
         self.splits += o.splits;
         self.bad_records += o.bad_records;
+        self.report_failed |= o.report_failed;
         self.visited += o.visited;
         if let Some(w) = o.worst {
             self.worst = Some(self.worst.map_or(w, |x| x.max(w)));
@@ -128,7 +130,7 @@ impl Out {
         self.l2.extend(o.l2);
     }
     fn failed(&self) -> bool {
-        self.leaves[1] + self.claims[1] + self.claims2[1] + self.qclaims[1] + self.bad_records > 0
+        self.report_failed || self.leaves[1] + self.claims[1] + self.claims2[1] + self.qclaims[1] + self.bad_records > 0
     }
 }
 
@@ -186,9 +188,9 @@ enum Mode {
 }
 fn mode() -> Mode {
     static M: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
-    *M.get_or_init(|| match std::env::var("CERTCHECK_MODE").as_deref() {
-        Ok("exact") => Mode::Exact,
-        Ok("both") => Mode::Both,
+    *M.get_or_init(|| match num::cc_mode() {
+        1 => Mode::Exact,
+        2 => Mode::Both,
         _ => Mode::Fast,
     })
 }
@@ -496,13 +498,18 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
     if let Some((cell, a1)) = report {
         // diagnostics only, no verdict: per parity class, the A2 on which every initial pattern is excluded
         match a2_range(cell, *a1) {
-            None => println!("no admissible A2"),
-            Some((lo, hi)) => {
+            Err(e) => {
+                out.report_failed = true;
+                println!("ERROR: admissible A_2 for A1 = {}: {}", a1, e);
+            }
+            Ok(None) => println!("no admissible A2"),
+            Ok(Some(span)) => {
+                let (lo, hi) = (span.lo, span.hi);
                 println!("admissible A2 for A1 = {}: {}..{}", a1, lo, hi);
                 for e in 0..2u8 {
                     for o in 0..2u8 {
-                        let mut cv = Cover::new(cell, &db, lo, hi, Some(*a1));
-                        let mut all = Bits::all((hi - lo + 1) as usize);
+                        let mut cv = Cover::new(cell, &db, span, Some(*a1));
+                        let mut all = Bits::all(span.len());
                         for p in initial_patterns(cell).into_iter().filter(|p| p.cls == [e, o]) {
                             let b = cv.cover(&p);
                             all.and(&b);
@@ -532,10 +539,7 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                     let res = (|| -> Result<(), String> {
                         let cell = cell_of(r)?;
                         let range = *need(&r.range, "range")?;
-                        if range[0] > range[1] {
-                            return Err("empty range".into());
-                        }
-                        let mut cv = Cover::new(&cell, &db, range[0], range[1], None);
+                        let mut cv = Cover::new(&cell, &db, ClaimRange::new(range[0], range[1])?, None);
                         let mut bad: Vec<String> = Vec::new();
                         let detail = std::env::var_os("CERTCHECK_DETAIL").is_some();
                         let mut open_by_class: BTreeMap<(i64, [u8; 2]), ()> = BTreeMap::new();
@@ -598,10 +602,7 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                         if r.a2.is_some() {
                             return Err("field a2 in a level-2 claim (its range of A2 is the field range)".into());
                         }
-                        if a2[0] > a2[1] {
-                            return Err("empty range of A2".into());
-                        }
-                        let mut cv = Cover::new(&cell, &db, a2[0], a2[1], Some(a1));
+                        let mut cv = Cover::new(&cell, &db, ClaimRange::new(a2[0], a2[1])?, Some(a1));
                         let mut bad: Vec<String> = Vec::new();
                         for p in initial_patterns(&cell) {
                             let b = cv.cover(&p);
@@ -614,6 +615,12 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                             o.msgs.push(format!("NOTE {}: {}", src, trunc(n)));
                         }
                         if bad.is_empty() {
+                            // the admissible A_2 range must be readable now, so that this group fails (and the
+                            // failure is saved with it), not only the report at the end of the run
+                            if let Err(e) = rootmode::a2_range(&cell, a1) {
+                                o.report_failed = true;
+                                o.msgs.push(format!("ERROR {}: admissible A_2: {}", src, trunc(&e)));
+                            }
                             o.l2.push((r.t, r.case.clone(), r.l, cell.mask as i64, a1, a2[0], a2[1]));
                             Ok(())
                         } else {
@@ -725,6 +732,8 @@ fn main() {
         std::process::exit(2);
     }
     std::panic::set_hook(Box::new(|_| {}));
+    // refuse an unknown CERTCHECK_MODE before any work, and say which mode runs
+    eprintln!("certcheck-fast: CERTCHECK_MODE={}", num::mode_name(num::cc_mode()));
     if args[0] == "--selftest" {
         let ok = std::panic::catch_unwind(selftest).unwrap_or(false);
         println!("RESULT: {}", if ok { "self-test passed" } else { "SELF-TEST FAILED" });
@@ -824,12 +833,21 @@ fn main() {
     }
     // For the test-run driver (cluster/ops/test.sh --certs): CERTCHECK_SKIP names groups already done in an
     // earlier part of the run (one per line), CERTCHECK_WORST_START is the least negative bound found there.
-    // CERTCHECK_PROGRESS=1 writes one JSON line per group to stderr.  None of them changes a verdict.
+    // CERTCHECK_PROGRESS=1 writes one JSON line per group to stderr.  CERTCHECK_SKIP leaves groups unchecked,
+    // so a run that skipped any group never prints "all certificates passed" (see RESULT below).
+    let mut skipped = 0usize;
     if let Ok(p) = std::env::var("CERTCHECK_SKIP") {
         match std::fs::read_to_string(&p) {
             Ok(s) => {
                 for name in s.lines() {
-                    groups.remove(name.trim());
+                    if name.trim().is_empty() {
+                        continue;
+                    }
+                    if groups.remove(name.trim()).is_some() {
+                        skipped += 1;
+                    } else {
+                        eprintln!("CERTCHECK_SKIP {}: no such group: {}", p, name.trim());
+                    }
                 }
             }
             Err(e) => {
@@ -840,11 +858,17 @@ fn main() {
     }
     let progress = std::env::var_os("CERTCHECK_PROGRESS").is_some();
     let mut tot = Out::default();
+    let mut carried: Option<String> = None;
     if let Ok(w) = std::env::var("CERTCHECK_WORST_START") {
         match w.trim().parse::<f64>() {
-            Ok(v) if v.is_finite() => tot.worst = Some(v),
+            // a proved bound is at most 0 (a strict multiplier admits exactly 0, and recorded runs print 0e0); a
+            // carried value above 0 would stop the exact recheck of every fast-accepted record, so it is refused
+            Ok(v) if v.is_finite() && v <= 0.0 => {
+                tot.worst = Some(v);
+                carried = Some(w.trim().to_string());
+            }
             _ => {
-                eprintln!("CERTCHECK_WORST_START: not a number: {}", w);
+                eprintln!("CERTCHECK_WORST_START: not a number that is 0 or less: {}", w);
                 std::process::exit(2);
             }
         }
@@ -907,8 +931,15 @@ fn main() {
             };
             let mut left: Vec<String> = Vec::new();
             match rootmode::a2_range(&cell, *a1) {
-                Some((lo, hi)) => {
-                    for v in lo..=hi {
+                Err(e) => {
+                    tot.report_failed = true;
+                    table.push(format!("ERROR: t={} {} L={} mask={} A1={}: admissible A_2: {}", t, case, l, mask, a1, e));
+                    continue;
+                }
+                Ok(Some(span)) => {
+                    let (lo, hi) = (span.lo, span.hi);
+                    for i in 0..span.len() {
+                        let v = lo + i as i64;
                         adm += 1;
                         if !runs.iter().any(|(a, b)| *a <= v && v <= *b) {
                             left.push(v.to_string());
@@ -923,11 +954,11 @@ fn main() {
                         a1,
                         lo,
                         hi,
-                        hi - lo + 1,
+                        span.len(),
                         if left.is_empty() { "none".to_string() } else { left.join(",") }
                     ));
                 }
-                None => table.push(format!("  t={} {} L={} mask={} A1={}: no admissible A_2", t, case, l, mask, a1)),
+                Ok(None) => table.push(format!("  t={} {} L={} mask={} A1={}: no admissible A_2", t, case, l, mask, a1)),
             }
             open += left.len();
             if left.is_empty() {
@@ -951,13 +982,18 @@ fn main() {
         tot.qclaims[0],
         tot.qclaims[1]
     );
-    if let Some(l) = &l2line {
+    if tot.report_failed {
+        println!("Level-2 report incomplete");
+    } else if let Some(l) = &l2line {
         println!("{}", l);
     }
     println!(
         "of the root claims, level-2 claims: {} checked, {} uncovered; split records: {}; unusable records: {}; patterns visited by the claims: {}",
         tot.claims2[0], tot.claims2[1], tot.splits, tot.bad_records, tot.visited
     );
+    if let Some(w) = &carried {
+        println!("NOTE: the bound below starts from CERTCHECK_WORST_START={}, which was carried from an earlier part of the run and not recomputed here", w);
+    }
     println!(
         "least negative proved bound: {};  wall {:.1} s on {} threads",
         tot.worst.map_or("None".to_string(), |w| format!("{:e}", w)),
@@ -976,6 +1012,48 @@ fn main() {
         rc = true;
         println!("CLAIMS WITHOUT CERTIFICATE FILES: {:?}", &orphan[..orphan.len().min(5)]);
     }
-    println!("RESULT: {}", if rc { "FAILED" } else { "all certificates passed, all claims covered" });
+    // a run that read no certificate and no claim has proved nothing (an empty file or folder), unless every
+    // group was left out by CERTCHECK_SKIP
+    let nothing = tot.leaves[0] + tot.claims[0] + tot.claims2[0] + tot.qclaims[0] == 0;
+    if nothing && skipped == 0 {
+        rc = true;
+        println!("NOTHING CHECKED: no certificate and no claim was read");
+    }
+    if skipped > 0 {
+        println!("SKIPPED: {} groups named in CERTCHECK_SKIP were not checked in this run", skipped);
+    }
+    let result = if rc {
+        "FAILED".to_string()
+    } else if skipped > 0 && nothing {
+        format!("PARTIAL: {} groups skipped (CERTCHECK_SKIP) were not checked here; no group was checked in this run", skipped)
+    } else if skipped > 0 {
+        format!("PARTIAL: {} groups skipped (CERTCHECK_SKIP) were not checked here; the groups that were checked passed", skipped)
+    } else {
+        "all certificates passed, all claims covered".to_string()
+    };
+    println!("RESULT: {}", result);
     std::process::exit(if rc { 1 } else { 0 });
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn gz(s: &str) -> Vec<u8> {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(s.as_bytes()).unwrap();
+        e.finish().unwrap()
+    }
+
+    #[test]
+    fn every_member_of_a_concatenated_gzip_file_is_read() {
+        let mut bytes = gz("first\n");
+        bytes.extend(gz("second\n"));
+        let p = std::env::temp_dir().join(format!("certcheck-two-members-{}.gz", std::process::id()));
+        std::fs::write(&p, &bytes).unwrap();
+        let text = read_text(&p);
+        std::fs::remove_file(&p).ok();
+        assert_eq!(text.unwrap(), "first\nsecond\n");
+    }
 }

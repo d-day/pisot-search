@@ -40,7 +40,7 @@ Now it says the node is working on something it does not know about.
   Setting `PISOT_HARNESS_CGROUP` in `node.env` names the cgroup by hand.
 * **What it does not tell you:** what the program is, how far it has got, what it costs, or whether it counts toward anything.\
   It carries no program names, paths or command lines, because the feed is public.\
-  To follow such a program, give it a box with a watch-only run (`docs/TEST_RUNS.md`, "Watch a program the harness did not start").
+  Watch-only runs were removed (`#818`); start work inside the harness with `job.py start <id> --program ... --code ...` (`docs/JOBS.md`, "Program jobs").
 * **What it does not change:** when a node powers off, the budget cap, and the cost ledger's labels.\
   A node running unmanaged work can still power itself off at the end of its grace period.
 * **Tests:** `analysis/test_unmanaged_activity.py` (the measurement, with fake kernel files) and `analysis/test_dashboard_unmanaged.py` (what the page says).

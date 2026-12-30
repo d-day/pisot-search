@@ -200,12 +200,11 @@ Per-node history persists in `$DATA/jobs_*.json`.
 ### 3.3 Node runner, wind-down, program job, and self-update
 
 `cluster/node/run.sh` validates config, runs optional self-test, starts sidecars, guards against strays, and runs the worker.\
-`cluster/node/wind_down.py` delays poweroff during the idle grace period, `program_job.py` runs custom commands, `foreign_watch.py` observes external units, and `update.sh` performs detached git updates.
+`cluster/node/wind_down.py` delays poweroff during the idle grace period, `program_job.py` runs custom commands, and `update.sh` performs detached git updates.
 
 - **Runner states:** `validate`, `self_test`, `exec_job_loop`, `sidecars_up`, `hold_loop`, `job_idle`, `stray_guard`, `worker_running`, `draining`, `grace_period`, `powering_off`.
 - **Wind-down states:** `check_gate`, `staying_paused`, `counting_down`, `EXIT_GRACE_OVER(0)`, `EXIT_BUDGET_CAP(3)`, `interrupted`.
 - **Program job states:** `validate`, `prepare`, `pin_commit_s3`, `single_running`, `list_running`, `halting`, `final_upload`, `exit(0|1|2|75|78)`.
-- **Foreign watch states:** `validate`, `waiting`, `running`, `between`, `ended(0)`, `never(0)`, `stopped(75)`, `refused(2)`.
 - **Update states:** `check_enabled`, `skip_once`, `fetch`, `up_to_date`, `held`, `checked_out`, `build_enum_q`, `updated`, `rolled_back`.
 - **Invariant 1:** speculative jobs never touch proof queues, checkpoints, or ledgers.
 - **Invariant 2:** `$JOB_DONE` is written only on exit `0` and never on `75`, `76`, `78`, `79`, or crashes.

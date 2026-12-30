@@ -1,6 +1,6 @@
 # Pisot node agent
 
-Future home: pisot-fleet
+*Future home: `pisot-fleet`*
 
 One small agent runs on every compute node (cloud or local PC).
 Behaviour comes from `/etc/pisot/node.env` (`~/.pisot/node.env` for user-level nodes); see `node.env.example`.
@@ -8,31 +8,26 @@ Phone notices are listed in `docs/NOTIFICATIONS.md`.
 
 ## Files
 
-These files make up the node agent and its tests.
+These files make up the node agent and its unit tests.
 
-- **`bootstrap.sh`:** idempotent Ubuntu setup (packages, `pisot` user, build, systemd unit).
-- **`pisot-node.service`:** system unit (`ExecStartPre`: `update.sh`; `ExecStart`: `run.sh`).
-- **`pisot-node.user.service`:** user-level unit under `~/.pisot` (no sudo).
-- **`cloud_init_once.sh`:** skips cloud-init on later AWS boots (called last by `bootstrap.sh`).
-- **`update.sh`:** safe self-update; holds back if it would discard in-flight work.
-- **`run.sh`:** runs worker, status feed, and cost guard; forwards stops; reports exit.
-- **`cloud_stop.py`:** asks Oracle to stop billing right before poweroff; no-op elsewhere.
-- **`job_loop.py`:** pulls jobs when `PISOT_JOBS` is set, calling `run.sh` per job (`docs/JOBS.md`).
-- **`foreign_watch.py`:** read-only watch for an external systemd unit (`docs/TEST_RUNS.md`).
-- **`aws_lib.py`, `aws_lib.txt`:** installs pinned AWS library when `PISOT_AWS_LIB=1`.
-- **`strays.py`:** finds hand-started searches for the stray guard in `run.sh` and `update.sh`.
-- **`wind_down.py`:** idle grace countdown and power-off notice.
-- **`node_watch.py`:** sidecar for spot interruption and disk-space notices.
-- **`../cost.py`:** `cost.py watch` cost ledger when `PISOT_COST_LEDGER` is set (`docs/COST_LEDGER.md`).
-- **`fleet_done.py`:** picks one node to announce fleet completion.
-- **`test_update.py`:** `update.sh` tests with throw-away git repos.
-- **`test_strays.py`:** `strays.py` tests with a fake process table.
-- **`test_run.sh`, `test_run_budget.sh`:** `run.sh` start/exit tests with stubs.
-- **`test_foreign_watch.py`:** `foreign_watch.py` tests with fake systemctl/cgroup.
-- **`test_jobs.py`:** job format, list, and loop tests.
-- **`test_notices.py`:** phone notice, grace, and budget warning tests.
-- **`test_cloud_stop.py`:** `cloud_stop.py` tests with fake Oracle and `openssl`.
-- **`test_cloud_init_once.py`:** `cloud_init_once.sh` and `bootstrap.sh` call tests.
+| File | Role |
+|---|---|
+| `bootstrap.sh` | Idempotent Ubuntu setup |
+| `pisot-node.service` | System unit (`update.sh` → `run.sh`) |
+| `pisot-node.user.service` | User unit (`~/.pisot`, no sudo) |
+| `cloud_init_once.sh` | Disables cloud-init after AWS boot |
+| `update.sh` | Safe self-update (holds in-flight work) |
+| `run.sh` | Runs worker, feed, cost guard |
+| `cloud_stop.py` | Oracle `SOFTSTOP` before poweroff |
+| `job_loop.py` | Shared job-list loop (`docs/JOBS.md`) |
+| `aws_lib.py`, `aws_lib.txt` | Pinned in-process AWS library |
+| `strays.py` | Detects hand-started searches |
+| `wind_down.py` | Idle grace countdown and notice |
+| `node_watch.py` | Spot reclaim and disk alerts |
+| `../cost.py` | Cost ledger (`docs/COST_LEDGER.md`) |
+| `fleet_done.py` | Elects fleet-done announcer |
+
+Tests in this directory (`make test` runs all): `test_update.py`, `test_strays.py`, `test_run.sh`, `test_run_budget.sh`, `test_jobs.py`, `test_notices.py`, `test_cloud_stop.py`, `test_cloud_init_once.py`.
 
 ## Faster boots
 

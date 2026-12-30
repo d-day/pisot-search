@@ -1,6 +1,6 @@
 # Oracle Cloud (OCI)
 
-Future home: pisot-fleet
+*Future home: `pisot-fleet`*
 
 Oracle is the third cloud (`PROVIDER=oci` in a cluster file), managed with `deploy.sh`, `start.sh`, `stop.sh`, `test.sh`, and `teardown.sh`.
 Always Free Arm handles small always-on jobs; paid x86 Flex shapes run production work from 1 to 126 OCPU.
@@ -9,9 +9,13 @@ Always Free Arm handles small always-on jobs; paid x86 Flex shapes run productio
 
 Choose the Oracle shape family to match the workload.
 
-- **Always Free A1 (Arm, 2 OCPU, 12 GB):** orchestrator, smoke tests, quick tests ([ORCHESTRATOR.md](ORCHESTRATOR.md)).
-- **E5/E6 Flex (x86, paid):** proof work and large tests. 16 OCPU = 32 vCPU (~AWS `c7i.8xlarge`).
-- **Bare metal (E5.192, E6.256, A1.160):** only after quota increase, if burst pays off.
+| Family | Specs | Role |
+|---|---|---|
+| Always Free A1 | Arm, 2 OCPU, 12 GB | Orchestrator, smoke/quick tests |
+| E5 / E6 Flex | x86, paid (16 OCPU) | Proof and large tests |
+| Bare metal | E5.192, E6.256, A1.160 | Burst after quota increase |
+
+- **Links:** orchestrator setup in [ORCHESTRATOR.md](ORCHESTRATOR.md); 16 OCPU E5/E6 matches AWS `c7i.8xlarge`.
 
 ## Shapes
 

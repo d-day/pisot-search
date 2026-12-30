@@ -178,7 +178,7 @@ case "$MODE" in
       case "$PISOT_TEST_RECHECK" in
         /*|*..*|*[!A-Za-z0-9._/-]*) log "bad PISOT_TEST_RECHECK: a folder under recheck_inputs, like t14cuts2/out/root"; exit 2 ;;
       esac
-      if [ -n "${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CERTS:-}${PISOT_TEST_PROGRAM:-}${PISOT_TEST_FOREIGN:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}" ]; then
+      if [ -n "${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CERTS:-}${PISOT_TEST_PROGRAM:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}" ]; then
         log "PISOT_TEST_RECHECK cannot be combined with PISOT_TEST_SURVIVORS, _CERTS, _PROGRAM, _CELLS, _SEARCHER or _VERIFIER"; exit 2
       fi
       WORKER="${WORKER%worker.py}recheck_run.py"
@@ -191,15 +191,6 @@ case "$MODE" in
       fi
       WORKER="$(dirname "$SELF")/program_job.py"
       TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-program}"
-    fi
-    # A watch-only run: a program the harness did not start, found by its systemd unit name and
-    # shown on the dashboard. Nothing is started, signalled or stopped. One node, nothing shared.
-    if [ -n "${PISOT_TEST_FOREIGN:-}" ]; then
-      if [ -n "${PISOT_TEST_SEARCHER:-}${PISOT_TEST_VERIFIER:-}${PISOT_TEST_SURVIVORS:-}${PISOT_TEST_CELLS:-}${PISOT_TEST_CERTS:-}${PISOT_TEST_RECHECK:-}${PISOT_TEST_PROGRAM:-}" ]; then
-        log "a watch-only run cannot also swap code, name cells, check survivors or certificates, recheck them or run a program"; exit 2
-      fi
-      WORKER="$(dirname "$SELF")/foreign_watch.py"
-      TEST_QUEUE=""; export PISOT_TEST_QUEUE="" PISOT_TEST_KIND="${PISOT_TEST_KIND:-watch}"
     fi ;;
   *) log "unknown PISOT_MODE=$MODE (expected proof or speculative)"; exit 2 ;;
 esac
@@ -211,7 +202,6 @@ SIG="${PISOT_T_MIN:-1}-${PISOT_T_MAX:-0}|${PISOT_S3_QUEUE:-}|${PISOT_SHARD:-}|${
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_CELLS:-}" ] && SIG="$SIG|cells=${PISOT_TEST_CELLS}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_RECHECK:-}" ] && SIG="$SIG|recheck=${PISOT_TEST_RECHECK}"
 [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_PROGRAM:-}" ] && SIG="$SIG|program=${PISOT_TEST_CODE:-}"
-[ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ] && SIG="$SIG|foreign=${PISOT_TEST_FOREIGN}"
 # Proof work on some cells only is not the whole range done: it gets its own mark.
 [ "$MODE" = proof ] && [ -n "${PISOT_ONLY_CELLS:-}" ] && SIG="$SIG|only=${PISOT_ONLY_CELLS}"
 ALREADY_DONE=0
@@ -874,9 +864,7 @@ stray_guard() {
 }
 stray_guard
 startup_notice
-if [ -n "${PISOT_TEST_FOREIGN:-}" ]; then
-  log "starting a watch-only run at $COMMIT: units ${PISOT_TEST_FOREIGN}; nothing is started or stopped"
-elif [ -n "${PISOT_TEST_PROGRAM:-}" ]; then
+if [ -n "${PISOT_TEST_PROGRAM:-}" ]; then
   log "starting a program job at $COMMIT: $WORKERS workers, code ${PISOT_TEST_CODE:-?}"
 else
   log "starting at $COMMIT: $WORKERS workers, t=${PISOT_T_MIN:-1}..${PISOT_T_MAX:-0}, mode=$MODE"
@@ -900,21 +888,7 @@ if [ "$STOP_ASKED" = 1 ] && { [ "$rc" = 143 ] || [ "$rc" = 130 ] || [ "$rc" = 13
 
 # The sidecars keep running through a grace period; each branch stops them.
 case "$rc" in
-  0)  if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_FOREIGN:-}" ]; then
-        # The watched program is over. This node goes back to its own settings (hold) and stays
-        # up: no grace period, no poweroff. Dropping the test settings and exiting 76 makes
-        # systemd start the service again in 30 s without them. In a job there are no test
-        # settings to drop: exit 0 lets the job loop mark it done (76 would mean "cells held").
-        log "the watched program ended"
-        echo "watched program ended" > "$SPEC_DIR/ended"
-        stop_sidecars; test_report; final_status
-        notify job_done detail="$RUN_ID: $DETAIL_DONE" fleet=0 test=1
-        if [ -n "${PISOT_JOB_ID:-}" ]; then echo "$SIG" > "$JOB_DONE"; exit 0; fi
-        log "going back to the node's own settings"
-        drop_test_overlay
-        exit 76
-      fi
-      log "job finished"
+  0)  log "job finished"
       echo "$SIG" > "$JOB_DONE"
       HEAD_DONE="job done"; PRIO=default; TAGS=white_check_mark; FLEET_DONE=0
       [ "$MODE" = speculative ] && HEAD_DONE="test run done" && DETAIL_DONE="$RUN_ID: $DETAIL_DONE"

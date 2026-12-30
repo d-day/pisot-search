@@ -1,6 +1,6 @@
 # Cluster scripts (local use)
 
-Future home: pisot-fleet
+*Future home: `pisot-fleet`*
 
 Bash scripts run from your machine (WSL or Linux with `aws`, `gcloud`, or `oci` signed in) to manage compute nodes.
 One cluster file per node under `clusters/` holds its location and settings.
@@ -24,19 +24,22 @@ Common flags: `--yes` (no prompts), `--dry-run` (print commands, run nothing), `
 
 These scripts deploy, configure, run, inspect, and remove nodes.
 
-- **`deploy.sh`:** creates the machine; first boot installs the agent at `PISOT_REF`. Refuses if the node exists.
-- **`stop.sh [--now] [--skip-grace]`:** `SIGUSR1` patient drain (up to 210 s), stop service, power off. `--now` uses a 30 s drain. If SSH is down, cloud stop shuts down gracefully. Refuses during grace unless `--skip-grace`.
-- **`start.sh`:** powers on, waits until active, shows `[update]` result.
-- **`job.py config set NAME=VALUE`:** changes one of ten node settings from the bucket (five at once, five next job), globally or with `--node`. `config show` checks adoption; `config clear` undoes. Whole numbers in a fixed range; sends a phone notice (`docs/LIVE_SETTINGS.md`).
-- **`set_env.sh KEY=VALUE`:** sets one `node.env` line on a running node and restarts its service. Name: capitals, digits, `_`. Value: letters, digits, `. _ / : , @ % + = -`. Also checks `PISOT_JOBS_STAY_FOR_HELD_MIN` (0–120) and `PISOT_ASTRA_WALK` (`python` or `fast`). Drains first; refuses during grace unless `--skip-grace`; refuses stopped nodes. Add the line to the cluster file or a redeploy drops it.
-- **`update.sh [--check|--force]`:** drains and restarts so the safe updater runs; stopped nodes update on next start. `--check` only reports; `--force` restarts in-flight tasks.
-- **`test.sh <cluster> start|wait|end`:** test run on this machine or a held cloud node ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)). Leaves `node.env` alone. Cloud nodes stay on `--keep` minutes after a run. `end` refuses during grace unless `--skip-grace`.
-- **`job.py status|fleet|list|start|stop|wait|results`:** manages jobs on `PISOT_JOBS` nodes ([docs/JOBS.md](../../docs/JOBS.md)). `status` and `fleet` read public HTTPS feeds first; others use S3. Starts no machine without `--wake`. `--wake auto` picks the node; `--pick-only` previews without writing. `where <job>` shows which node holds a job's data.
-- **`config_store.py verify-privacy|push|pull|diff`:** backs up and rebuilds non-secret cluster settings and IDs in private S3 `config/<cluster>.json`. Fail-closed on unknown keys/secrets; requires anonymous HTTP `403` before upload.
-- **`disk_sizes.py [--write]`:** lists/describes frozen-disk snapshots (free) and updates `docs/fleet.json` ([docs/DASHBOARD.md](../../docs/DASHBOARD.md), "Frozen disks"). Run in WSL; needs `docs/disk_ids.local.json`; prints no IDs.
-- **`snapshot_volume.py attach|detach|status`:** makes, attaches, and removes a snapshot volume. Asks first; costs cents ([docs/SNAPSHOT_INSPECT.md](../../docs/SNAPSHOT_INSPECT.md)).
-- **`snapshot_mount_setup.sh <cluster>`:** allows one node to mount a snapshot read-only. Off by default; `--remove` undoes it.
-- **`teardown.sh [--no-archive]`:** typed confirmation; drains; archives `data/` to `$ARCHIVE_DIR` (default `~/pisot-archives`) with verified sha256; deletes. AWS also cancels the persistent Spot request.
+| Script | Purpose | Key flags |
+|---|---|---|
+| `deploy.sh` | Create node at `PISOT_REF` | `--yes`, `--dry-run` |
+| `stop.sh` | Drain and power off | `--now`, `--skip-grace` |
+| `start.sh` | Power on and wait | `--expect-commit` |
+| `set_env.sh` | Set one `node.env` line | `--skip-grace`, `--dry-run` |
+| `update.sh` | Drain and self-update | `--check`, `--force` |
+| `test.sh` | Run test on held/PC node | `start`, `wait`, `end` |
+| `job.py` | Manage shared job list | `status`, `fleet`, `start` |
+| `config_store.py` | S3 cluster config backup | `push`, `pull`, `diff` |
+| `disk_sizes.py` | Update `docs/fleet.json` disks | `--write` |
+| `snapshot_volume.py` | Attach/detach snapshot volume | `attach`, `detach` |
+| `snapshot_mount_setup.sh` | Allow read-only snapshot mount | `--remove` |
+| `teardown.sh` | Archive `data/` and delete | `--no-archive` |
+
+- **Details:** `stop.sh` sends `SIGUSR1` (210 s; `--now` 30 s) or falls back to cloud stop; `job.py config set|show|clear` edits live settings (`docs/LIVE_SETTINGS.md`); `set_env.sh` validates `PISOT_JOBS_STAY_FOR_HELD_MIN` (0–120) and `PISOT_ASTRA_WALK` (`python`/`fast`), refuses stopped nodes, and requires mirroring to the cluster file; `test.sh` leaves `node.env` untouched ([docs/TEST_RUNS.md](../../docs/TEST_RUNS.md)); `job.py` reads public feeds first and supports `--wake auto`, `--pick-only`, and `where <job>` ([docs/JOBS.md](../../docs/JOBS.md)); `config_store.py verify-privacy` requires anonymous HTTP `403` before upload; `disk_sizes.py` runs in WSL with `docs/disk_ids.local.json` ([docs/DASHBOARD.md](../../docs/DASHBOARD.md), "Frozen disks"); `snapshot_volume.py` asks first ([docs/SNAPSHOT_INSPECT.md](../../docs/SNAPSHOT_INSPECT.md)); `teardown.sh` archives to `$ARCHIVE_DIR` (`~/pisot-archives`) with verified sha256 and cancels AWS persistent Spot requests.
 
 ## The grace period guard
 
