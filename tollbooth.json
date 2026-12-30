@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T00:05:27Z",
+ "generated_at": "2026-12-30T00:05:55Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,46 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T20:08:44Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52603689645,
-   "jobs": 20,
-   "longest_job": 99.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 773,
-   "slowest_checkout": 6.0,
-   "start_spread": 147.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     86.2,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_probe.py",
-     84.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 58.1,
-    "changes": 3.0,
-    "checks": 15.6,
-    "cluster": 33.1,
-    "enum": 1.7,
-    "fleet": 12.8,
-    "gap": 6.0,
-    "rust": 16.8,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 156.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/replay-job-hardening",
    "conclusion": "success",
@@ -1188,6 +1148,51 @@
    },
    "wall": 118.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-30T00:01:39Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52641934341,
+   "jobs": 20,
+   "longest_job": 94.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 788,
+   "slowest_checkout": 5.0,
+   "start_spread": 213.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     82.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_probe.py",
+     62.5,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     62.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 67.1,
+    "changes": 3.5,
+    "checks": 17.6,
+    "cluster": 37.7,
+    "enum": 1.4,
+    "fleet": 23.3,
+    "gap": 38.0,
+    "rust": 24.4,
+    "turnstile": 3.0,
+    "wait": 5.0
+   },
+   "wall": 222.0,
+   "warn_sec": 300.0
   },
   {
    "branch": "feat/replay-job-dashboard-feed",
