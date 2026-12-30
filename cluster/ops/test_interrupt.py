@@ -353,23 +353,30 @@ BEFORE = '2023-11-14T22:00:00.000Z'      # 13 minutes before AT (22:13:20 UTC)
 AFTER = '2023-11-14T22:20:00.000Z'       # 6 minutes after AT
 
 
+_RUNS = iter(range(10 ** 6))
+
+
 def start_line(sha, ts=BEFORE, dirty=False):
-    return json.dumps({'event': 'run_start', 'ts_wall': ts, 'git_sha': sha, 'git_dirty': dirty})
+    return json.dumps({'event': 'run_start', 'run_id': f'run{next(_RUNS)}', 'ts_wall': ts, 'git_sha': sha, 'git_dirty': dirty})
 
 
 class Folder(unittest.TestCase):
-    def folder(self, starts, run_sha=PIN, torn=False, node='gcs-cent1'):
+    def folder(self, starts, run_sha=PIN, torn=False, node='gcs-cent1', pin_lines=None, resumed=()):
         """starts: sha, or (sha, ts_wall), or (sha, ts_wall, dirty). The folder is named after the node, as `collect` does."""
         parent = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__('shutil').rmtree(parent, ignore_errors=True))
         d = os.path.join(parent, node)
         os.mkdir(d)
         lines = [start_line(*((x,) if isinstance(x, str) else x)) for x in starts] + [json.dumps({'event': 'cell_done'})]
+        # a resumed worker: events under a new run_id and no run_start, as seen on the first real run
+        lines += [json.dumps({'event': 'task_claim', 'run_id': f'resumed{i}', 'ts_wall': ts}) for i, ts in enumerate(resumed)]
         if torn:
             lines.append('{"event": "run_st')
         write(d, 'shadow_ledger.jsonl', lines)
         if run_sha is not None:
             write(d, 'run.json', [json.dumps({'git_sha': run_sha})])
+        write(d, 'worker_excerpt.log', ['# worker.log'] + [f'[pin] ready pin={x} checkout=reused'
+                                                           for x in (pin_lines if pin_lines is not None else [PIN[:7]])])
         return d
 
     CUT = {'node': 'gcs-cent1', 'at': AT}
@@ -382,35 +389,35 @@ class Folder(unittest.TestCase):
     def test_a_start_before_the_cut_and_one_after_pass(self):
         r = self.rows(self.folder(self.GOOD))
         self.assertTrue(all(r.values()), r)
-        self.assertIn('a start before the cut', r)
-        self.assertIn('a start after the cut', r)
+        self.assertIn('a worker run before the cut', r)
+        self.assertIn('a worker run after the cut', r)
 
     def test_a_worker_restart_without_the_cut_is_not_an_interruption(self):
         # both starts are before the cut: the worker crashed or the job was stopped and started, nothing else
         r = self.rows(self.folder([(PIN, BEFORE), (PIN, '2023-11-14T22:05:00Z')]))
-        self.assertTrue(r['a start before the cut'])
-        self.assertFalse(r['a start after the cut'])
+        self.assertTrue(r['a worker run before the cut'])
+        self.assertFalse(r['a worker run after the cut'])
 
     def test_one_start_only_has_no_start_after_the_cut(self):
-        self.assertFalse(self.rows(self.folder([(PIN, BEFORE)]))['a start after the cut'])
+        self.assertFalse(self.rows(self.folder([(PIN, BEFORE)]))['a worker run after the cut'])
 
     def test_starts_only_after_the_cut_have_none_before_it(self):
-        self.assertFalse(self.rows(self.folder([(PIN, AFTER), (PIN, AFTER)]))['a start before the cut'])
+        self.assertFalse(self.rows(self.folder([(PIN, AFTER), (PIN, AFTER)]))['a worker run before the cut'])
 
     def test_a_ts_wall_that_is_a_number_or_garbage(self):
         r = self.rows(self.folder([(PIN, AT - 5), (PIN, AT + 5)]))
-        self.assertTrue(r['a start before the cut'] and r['a start after the cut'])
+        self.assertTrue(r['a worker run before the cut'] and r['a worker run after the cut'])
         r = self.rows(self.folder([(PIN, 'not a time'), (PIN, None)]))
-        self.assertFalse(r['a start before the cut'] or r['a start after the cut'])
+        self.assertFalse(r['a worker run before the cut'] or r['a worker run after the cut'])
 
     def test_another_nodes_folder_needs_no_start_around_the_cut(self):
         r = self.rows(self.folder([(PIN, BEFORE)], node='aws-east1'))
-        self.assertNotIn('a start after the cut', r)
+        self.assertNotIn('a worker run after the cut', r)
         self.assertTrue(all(r.values()), r)
 
     def test_without_a_record_no_cut_rows_are_made(self):
         r = self.rows(self.folder(self.GOOD), cut=None)
-        self.assertNotIn('a start after the cut', r)
+        self.assertNotIn('a worker run after the cut', r)
 
     def test_a_start_on_other_code_fails(self):
         self.assertFalse(self.rows(self.folder([(PIN, BEFORE), (OTHER, AFTER)]))['every start on the pin'])
@@ -430,6 +437,22 @@ class Folder(unittest.TestCase):
     def test_a_missing_run_json_fails(self):
         self.assertFalse(self.rows(self.folder(self.GOOD, run_sha=None))['run.json on the pin'])
 
+    def test_a_resumed_worker_without_a_run_start_counts_as_a_run_after_the_cut(self):
+        # what the first real run showed: events under a new run_id, and no run_start for it
+        r = self.rows(self.folder([(PIN, BEFORE)], resumed=[AFTER, AFTER]))
+        self.assertTrue(all(r.values()), r)
+
+    def test_a_resumed_worker_that_began_before_the_cut_is_not_after_it(self):
+        self.assertFalse(self.rows(self.folder([(PIN, BEFORE)], resumed=[BEFORE]))['a worker run after the cut'])
+
+    def test_the_restarted_worker_must_name_the_pin(self):
+        r = self.rows(self.folder(self.GOOD, pin_lines=['bbbbbbb']))
+        self.assertFalse(r['the restarted worker is on the pin'])
+        r = self.rows(self.folder(self.GOOD, pin_lines=[PIN[:7], 'bbbbbbb']))
+        self.assertFalse(r['the restarted worker is on the pin'])
+        r = self.rows(self.folder(self.GOOD, pin_lines=[]))
+        self.assertFalse(r['the restarted worker is on the pin'])
+
     def test_a_line_torn_by_the_power_cut_is_skipped(self):
         self.assertTrue(all(self.rows(self.folder(self.GOOD, torn=True)).values()))
 
@@ -439,7 +462,7 @@ class Folder(unittest.TestCase):
         d = os.path.join(parent, 'gcs-cent1')
         os.mkdir(d)
         r = self.rows(d)
-        self.assertFalse(r['a start before the cut'] or r['a start after the cut'])
+        self.assertFalse(r['a worker run before the cut'] or r['a worker run after the cut'])
         self.assertFalse(r['every start on the pin'])
 
 
@@ -461,6 +484,23 @@ class Command(unittest.TestCase):
         return [mock.patch.object(self.cli.J, 'work_of', work_of),
                 mock.patch.object(self.cli.J, 'copies_results', copies),
                 mock.patch.object(INT, 'plan', lambda *a, **k: real_plan(*a, entry_of=lambda n: dict(ENTRY), **k))]
+
+    def cluster_name(self, files):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(d, ignore_errors=True))
+        for f in files:
+            open(os.path.join(d, f + '.env'), 'w').close()
+        with mock.patch.object(self.cli.wake.W, 'clusters_dir', lambda: d):
+            return self.cli.interrupt_cluster_name({'cluster': 'gcp-central', 'node': 'gcs-cent1'})
+
+    def test_the_fleet_file_name_is_used_when_that_file_exists(self):
+        self.assertEqual(self.cluster_name(['gcp-central', 'gcs-cent1']), 'gcp-central')
+
+    def test_the_nodes_own_file_is_used_when_only_it_exists(self):
+        self.assertEqual(self.cluster_name(['gcs-cent1']), 'gcs-cent1')
+
+    def test_no_file_at_all_keeps_the_fleet_name_so_the_refusal_names_it(self):
+        self.assertEqual(self.cluster_name([]), 'gcp-central')
 
     def run_cmd(self, **kw):
         cli = self.cli
@@ -591,6 +631,7 @@ class Check(unittest.TestCase):
         os.makedirs(d)
         write(d, 'shadow_ledger.jsonl', [start_line(*s) for s in starts])
         write(d, 'run.json', [json.dumps({'git_sha': PIN})])
+        write(d, 'worker_excerpt.log', [f'[pin] ready pin={PIN[:7]} checkout=reused'])
         return d
 
     def check(self, state='done', folders=(), rc=0, summary=None, **kw):
@@ -657,7 +698,7 @@ class Check(unittest.TestCase):
         self.record()
         code, out, err, run = self.check(folders=[self.folders([(PIN, BEFORE), (PIN, '2023-11-14T22:05:00Z')])])
         self.assertEqual(code, 1)
-        self.assertIn('FAIL  a start after the cut', out)
+        self.assertIn('FAIL  a worker run after the cut', out)
 
     def test_a_cut_never_seen_back_fails(self):
         self.record()

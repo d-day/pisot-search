@@ -741,8 +741,10 @@ It loses a whole machine in the middle of a job, then checks that the job goes o
 * **Needs the record:** `--check` needs this file, so run it on the same computer.\
   Without the file, or with a `planned` one, or one made for another pin, `--check` stops with exit code `2` rather than pass a run that was never interrupted.
 * **Check afterwards:** `job.py interrupt <job> --how <how> --check` copies the results and checks the run folder.
-  * **Cut:** the node's `shadow_ledger.jsonl` has a `run_start` before the time of the cut and another after it. Two starts that are both before it mean the worker restarted, not the machine.
-  * **Code:** every `run_start` has the pinned `git_sha` and no changed tracked files, and `run.json` `git_sha` is the pin.
+  * **Cut:** the node's `shadow_ledger.jsonl` has a worker run (a `run_id`) that began before the time of the cut and another that began after it.\
+    A resumed worker writes events under a new `run_id` but no new `run_start`, so runs are counted by their first event. Two runs that both began before the cut mean the worker restarted, not the machine.
+  * **Restart:** the node's `worker_excerpt.log` shows `[pin] ready pin=` with the pinned commit.
+  * **Code:** every `run_start` that exists has the pinned `git_sha` and no changed tracked files, and `run.json` `git_sha` is the pin.
   * **Answers:** `analysis/check_test_run.py` passes (without `--strict`).
   * **Counts:** it always prints how many cells were compared with the ledger and how many finished without a ledger row.
   * **Notes:** every `note:` line from the checker is printed.\

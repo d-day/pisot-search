@@ -10,6 +10,7 @@ run on fakes and no machine is ever touched by them.
 import datetime
 import json
 import os
+import re
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -211,21 +212,46 @@ def _epoch(v):
         return None
 
 
+def _pin_lines(path):
+    """The pins named by `[pin] ready pin=...` lines of a worker log excerpt."""
+    out = []
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                m = re.match(r'\[pin\] ready pin=([0-9a-f]+)', line)
+                if m:
+                    out.append(m.group(1))
+    except OSError:
+        pass
+    return out
+
+
 def check_folder(folder, pin, cut=None):
     """[(name, ok, detail)] for one copied run folder. Every start must be on the pin and clean. When `cut` (the
     saved record of the interruption) is given and this is the interrupted node's folder, the folder must also show a
-    start before the cut and a start after it. Times are the node's clock against this computer's, so a few seconds
-    of difference are ignored by a restart taking minutes, not by a wrongly set clock."""
-    starts = [e for e in _lines(os.path.join(folder, 'shadow_ledger.jsonl')) if e.get('event') == 'run_start']
+    worker run that began before the cut and one that began after it, and the restarted worker's `[pin] ready` line
+    in worker_excerpt.log must name the pin. A run is a `run_id` in the shadow ledger: a resumed worker writes events
+    under a new `run_id` but no new `run_start` (seen on the first real run, `intr-g-1`). Times are the node's clock
+    against this computer's, so a few seconds of difference are ignored by a restart taking minutes, not by a wrongly
+    set clock."""
+    events = list(_lines(os.path.join(folder, 'shadow_ledger.jsonl')))
+    starts = [e for e in events if e.get('event') == 'run_start']
     shas = sorted({str(e.get('git_sha') or '')[:40] for e in starts})
     rows = []
     if cut and os.path.basename(os.path.normpath(folder)) == cut.get('node'):
         at = cut.get('at')
-        times = [_epoch(e.get('ts_wall')) for e in starts]
-        before = sum(1 for t in times if t is not None and t < at)
-        after = sum(1 for t in times if t is not None and t > at)
-        rows.append(('a start before the cut', before >= 1, f'{before} `run_start` before it'))
-        rows.append(('a start after the cut', after >= 1, f'{after} `run_start` after it'))
+        first = {}
+        for e in events:
+            t = _epoch(e.get('ts_wall'))
+            if e.get('run_id') is not None and t is not None:
+                first[e['run_id']] = min(first.get(e['run_id'], t), t)
+        before = sum(1 for t in first.values() if t < at)
+        after = sum(1 for t in first.values() if t > at)
+        rows.append(('a worker run before the cut', before >= 1, f'{before} run(s) began before it'))
+        rows.append(('a worker run after the cut', after >= 1, f'{after} run(s) began after it'))
+        seen = _pin_lines(os.path.join(folder, 'worker_excerpt.log'))
+        rows.append(('the restarted worker is on the pin', bool(seen) and all(p == pin[:7] for p in seen),
+                     f'`[pin] ready` lines: {", ".join(seen) or "none"}; pin {pin[:7]}'))
     rows.append(('every start on the pin', bool(starts) and all(s == pin for s in shas),
                  f'{len(starts)} start(s); git_sha: {", ".join(s[:12] for s in shas) or "none"}; pin {pin[:12]}'))
     dirty = sum(1 for e in starts if e.get('git_dirty') is True)

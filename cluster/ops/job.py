@@ -831,6 +831,15 @@ def finished_interrupt_record(jid):
     return rec if isinstance(rec, dict) and not rec.get('planned') else None
 
 
+def interrupt_cluster_name(p):
+    """The cluster file that drives the node. docs/fleet.json names a shared one, but on a computer whose files are
+    named after the nodes (`gcs-cent1.env`) only the node's own name exists: use it then. Never invent a copy."""
+    d = wake.W.clusters_dir()
+    if os.path.exists(os.path.join(d, p['cluster'] + '.env')) or not os.path.exists(os.path.join(d, p['node'] + '.env')):
+        return p['cluster']
+    return p['node']
+
+
 def interrupt_cmd(store, a, now):
     """`interrupt`: preview (default), do it (--yes), or check the results afterwards (--check)."""
     job = store.get(a.id)
@@ -843,6 +852,7 @@ def interrupt_cmd(store, a, now):
     except INT.Refused as e:
         print(f'{a.id}: will not interrupt:\n  ' + '\n  '.join(e.reasons), file=sys.stderr)
         return 2
+    p = dict(p, cluster=interrupt_cluster_name(p))
     if not a.yes:
         print(INT.preview(p))
         return 0
