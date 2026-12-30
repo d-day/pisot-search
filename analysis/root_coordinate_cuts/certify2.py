@@ -1046,7 +1046,7 @@ def strict_lines(path):
                 yield from fh
             return
         dec, d, rest = codecs.getincrementaldecoder('utf-8')(), None, ''
-        pending = b''
+        pending, members = b'', 0
         with open(path, 'rb') as raw:
             while True:
                 if not pending:
@@ -1055,6 +1055,7 @@ def strict_lines(path):
                         break
                 if d is None:
                     d = zlib.decompressobj(31)
+                    members += 1
                 data = d.decompress(pending)
                 if d.eof:
                     pending, d = d.unused_data, None
@@ -1066,6 +1067,8 @@ def strict_lines(path):
                     yield line + '\n'
         if d is not None:
             raise ValueError('truncated gzip member')
+        if members == 0:
+            raise ValueError('no gzip member (an empty file)')
         rest += dec.decode(b'', final=True)
         if rest:
             yield rest

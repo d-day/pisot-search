@@ -141,8 +141,9 @@ fn trunc(s: &str) -> String {
     }
 }
 
-/// A record is exactly one kind of proof (the same rules as `record_type` in certify2.py): fields of another kind
-/// are an error, not ignored.
+/// The same rules as `record_type` in certify2.py: a q record has `Q` and no root field; a root record has no `Q`;
+/// only `leaf2` has `a2`, `mu2` and `sg2`; only `claim2` has `A1`. Other fields that do not belong to a record
+/// (for example `cls` on a claim) are not refused here.
 fn fields_ok(r: &Rec) -> Result<(), String> {
     if matches!(r.ty.as_str(), "qleaf" | "qsplit" | "qclaim") {
         if r.q.is_none() || r.mask.is_some() || r.cls.is_some() || r.cuts.is_some() || r.counts.is_some() || r.range.is_some() {
@@ -592,6 +593,10 @@ fn main() {
     }
     std::panic::set_hook(Box::new(|_| {}));
     if args[0] == "--selftest" {
+        if args.len() > 1 {
+            eprintln!("certcheck --selftest takes no argument: {:?}", &args[1..]);
+            std::process::exit(2);
+        }
         let ok = std::panic::catch_unwind(selftest).unwrap_or(false);
         println!("RESULT: {}", if ok { "self-test passed" } else { "SELF-TEST FAILED" });
         std::process::exit(if ok { 0 } else { 1 });
@@ -603,6 +608,8 @@ fn main() {
     let mut report: Option<(Cell, i64)> = None;
     // entries of the folder that are not certificate files: named in the output, never read
     let mut ignored: Vec<String> = Vec::new();
+    // subfolders could hold certificates: the run fails instead of passing without them
+    let mut subfolders: Vec<String> = Vec::new();
     if args[0] == "--files" {
         groups.insert("files".into(), (args[1..].iter().map(PathBuf::from).collect(), Vec::new()));
     } else if args[0] == "--l2-report" {
@@ -659,8 +666,17 @@ fn main() {
         let mut claims: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for p in names {
             let b = p.file_name().unwrap().to_string_lossy().to_string();
+            // a name with a control character (a newline) could print lines that look like the checker's own
+            if b.chars().any(|c| c.is_control()) {
+                eprintln!("certcheck: a file name has a control character: {:?}", b);
+                std::process::exit(2);
+            }
+            if p.is_dir() {
+                subfolders.push(b);
+                continue;
+            }
             if !(b.ends_with(".jsonl") || b.ends_with(".jsonl.gz")) {
-                ignored.push(if p.is_dir() { format!("{}/ (a folder)", b) } else { b });
+                ignored.push(b);
                 continue;
             }
             if let Some((t, case, l, m)) = cell_of_name(&b) {
@@ -703,10 +719,18 @@ fn main() {
             }
         }
     }
-    if nproc > 0 {
-        rayon::ThreadPoolBuilder::new().num_threads(nproc).stack_size(64 << 20).build_global().unwrap();
+    if nproc > 4096 {
+        eprintln!("certcheck: NPROC {} is too large (at most 4096)", nproc);
+        std::process::exit(2);
+    }
+    let pool = if nproc > 0 {
+        rayon::ThreadPoolBuilder::new().num_threads(nproc).stack_size(64 << 20).build_global()
     } else {
-        rayon::ThreadPoolBuilder::new().stack_size(64 << 20).build_global().unwrap();
+        rayon::ThreadPoolBuilder::new().stack_size(64 << 20).build_global()
+    };
+    if let Err(e) = pool {
+        eprintln!("certcheck: cannot start the worker threads: {}", e);
+        std::process::exit(2);
     }
     // the table is verified before anything is checked
     if std::panic::catch_unwind(|| {
@@ -829,7 +853,14 @@ fn main() {
         println!("NOTHING CHECKED: no certificate and no claim was read");
     }
     if !ignored.is_empty() {
-        println!("IGNORED: {} entries are not certificate files and were not read: {}", ignored.len(), ignored.iter().take(5).cloned().collect::<Vec<_>>().join(", "));
+        let names: Vec<String> = ignored.iter().take(50).map(|n| format!("{:?}", n)).collect();
+        let more = if ignored.len() > 50 { format!(" ... and {} more", ignored.len() - 50) } else { String::new() };
+        println!("IGNORED: {} entries are not certificate files and were not read: {}{}", ignored.len(), names.join(", "), more);
+    }
+    if !subfolders.is_empty() {
+        rc = true;
+        let names: Vec<String> = subfolders.iter().take(50).map(|n| format!("{:?}", n)).collect();
+        println!("SUBFOLDERS NOT CHECKED: {} subfolders may hold certificates and were not read: {}", subfolders.len(), names.join(", "));
     }
     let note = if ignored.is_empty() { String::new() } else { format!(" ({} entries not read)", ignored.len()) };
     println!("RESULT: {}{}", if rc { "FAILED" } else { "all certificates passed, all claims covered" }, if rc { String::new() } else { note });

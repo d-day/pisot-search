@@ -55,6 +55,8 @@ FAKE = textwrap.dedent('''\
     print('RESULT: ' + ('FAILED' if fail else 'all certificates passed, all claims covered'), flush=True)
     print('fast path: 40 accepted, 0 left to the exact function; disagreements (CERTCHECK_MODE=both): 0; '
           'largest fast-exact gap (scaled by lden): 0e0', file=sys.stderr, flush=True)
+    if os.environ.get('FAKE_IGNORED'):
+        print('IGNORED: 1 entries are not certificate files and were not read: "notes.txt"', flush=True)
     runfail = bool(os.environ.get('FAKE_RUNFAIL'))   # a failure of the whole run that no group line shows
     if runfail:
         print('Level-2 report incomplete', flush=True)
@@ -171,6 +173,15 @@ class CertcheckRun(unittest.TestCase):
         p = self.start()
         out, _ = p.communicate(timeout=60)
         self.assertEqual(self.stages()['result'], 'FAILED', 'a restart must not hide it')
+
+    def test_ignored_entries_are_kept_in_stages_json(self):
+        with open(os.path.join(self.certs, 'notes.txt'), 'w') as f:
+            f.write('x')
+        p = self.start(FAKE_IGNORED='1')
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        self.assertIn('IGNORED: 1 entries', self.stages()['ignored'])
+        self.assertIn('IGNORED', out)
 
     def test_a_run_that_passed_stays_passed_after_a_restart(self):
         p = self.start()

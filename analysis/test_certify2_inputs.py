@@ -117,14 +117,87 @@ class Reading(unittest.TestCase):
         a, b = gzip.compress(b'one\ntwo\n'), gzip.compress(b'three')
         self.assertEqual(self.lines(a), ['one\n', 'two\n'])
         self.assertEqual(self.lines(a + b), ['one\n', 'two\n', 'three'])
-        self.assertEqual(self.lines(b''), [])
 
-    def test_trailing_bytes_and_truncation_are_errors(self):
+    def test_trailing_bytes_truncation_and_an_empty_file_are_errors(self):
         a = gzip.compress(b'one\n')
         for name, data in (('zeros', a + b'\0\0\0'), ('garbage', a + b'junk'), ('truncated', a[:-5]),
-                           ('cut', gzip.compress(b'one\n' * 1000)[:20])):
+                           ('empty', b''), ('cut', gzip.compress(b'one\n' * 1000)[:20])):
             with self.assertRaises(ValueError, msg=name):
                 self.lines(data)
+
+
+class ThroughTheCheckers(unittest.TestCase):
+    """the readers are used where the files are read (not only by strict_lines itself)"""
+
+    def padded_gz(self, d, name, text):
+        p = os.path.join(d, name)
+        with open(p, 'wb') as fh:
+            fh.write(gzip.compress(text.encode()) + b'\0\0')
+        return p
+
+    def test_main_refuses_a_zero_padded_gzip_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.padded_gz(d, 'x.jsonl.gz', json.dumps(CLAIM) + '\n')
+            with self.assertRaises(ValueError):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    certify2.main([p])
+
+    def test_recheck_plan_refuses_a_zero_padded_claims_file(self):
+        import recheck
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as tmp:
+            self.padded_gz(d, 'claims_x.jsonl.gz', json.dumps(CLAIM) + '\n')
+            with self.assertRaises(ValueError):
+                recheck.plan(d, tmp)
+
+    def test_list_folder_splits_like_the_rust_checkers(self):
+        import recheck
+        with tempfile.TemporaryDirectory() as d:
+            for n in ('a.jsonl', 'b.jsonl.gz', '.hidden.jsonl', 'c.JSONL', 'notes.txt'):
+                open(os.path.join(d, n), 'w').close()
+            os.mkdir(os.path.join(d, 'sub'))
+            files, ignored, subs = recheck.list_folder(d)
+        self.assertEqual([os.path.basename(f) for f in files], ['.hidden.jsonl', 'a.jsonl', 'b.jsonl.gz'])
+        self.assertEqual(ignored, ['c.JSONL', 'notes.txt'])
+        self.assertEqual(subs, ['sub'])
+
+    def run_recheck(self, d, *args):
+        r = subprocess.run([sys.executable, os.path.join(CUTS, 'recheck.py'), d, *args], cwd=CUTS,
+                           capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_recheck_refuses_what_it_cannot_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out = self.run_recheck(os.path.join(d, 'no-such-folder'), '1')
+            self.assertEqual(rc, 1, out)          # sys.exit with a message
+            self.assertIn('recheck.py', out)
+            self.assertNotIn('all certificates passed', out)
+            rc, out = self.run_recheck(d, '1', 'extra')
+            self.assertIn('unexpected argument', out)
+            self.assertNotEqual(rc, 0)
+            rc, out = self.run_recheck(d, 'x')
+            self.assertIn('NPROC', out)
+            self.assertNotEqual(rc, 0)
+
+    def test_recheck_checks_hidden_files_and_fails_on_subfolders(self):
+        with tempfile.TemporaryDirectory() as d:
+            edge = dict(LEAF, nu=[-(1 << 58), 0], kap={'1': 1 << 58})
+            with open(os.path.join(d, '.hidden.jsonl'), 'w') as fh:
+                fh.write(json.dumps(edge) + '\n')
+            rc, out = self.run_recheck(d, '1')
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn('all certificates passed', out)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'leaf_x.jsonl'), 'w') as fh:
+                fh.write(''.join(json.dumps(r) + '\n' for r in GOOD_LEAVES + [rec(range=[65, 65])]))
+            open(os.path.join(d, 'notes.txt'), 'w').close()
+            rc, out = self.run_recheck(d, '1')
+            self.assertEqual(rc, 0, out)
+            self.assertIn('IGNORED: 1 entries', out)
+            self.assertIn('(1 entries not read)', out)
+            os.mkdir(os.path.join(d, 'sub'))
+            rc, out = self.run_recheck(d, '1')
+            self.assertEqual(rc, 1, out)
+            self.assertIn('SUBFOLDERS NOT CHECKED', out)
 
 
 class WholeRun(unittest.TestCase):
