@@ -67,8 +67,8 @@ ON_ONE_MACHINE = ('certs', 'recheck', 'watch')
 # keep test work apart, such as PISOT_TEST_QUEUE.
 _WHOLE, _WHOLE_1 = r'[0-9]{1,15}', r'[1-9][0-9]{0,14}'
 SETTINGS = {
-    'PISOT_TEST_CERTCHECK_MODE': ('fast|exact|both', 'certs'),
-    'PISOT_TEST_RECHECK_SHA256': ('[0-9a-f]{64}', 'recheck'),
+    'PISOT_TEST_CERTCHECK_MODE': ('fast|exact|both', ('certs', 'program')),
+    'PISOT_TEST_RECHECK_SHA256': ('[0-9a-f]{64}', ('recheck', 'program')),
     'PISOT_TEST_FOREIGN_GAP': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_FOREIGN_WAIT': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
@@ -117,24 +117,24 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': ('([1-9]|1[0-6])', 'search'),
     'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': ('(([0-9]|[12][0-9])(\\.[0-9]{1,3})?|30)', 'search'),
     # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).
-    'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', 'survivors'),
-    'PISOT_TEST_SURVIVORS_PART': ('[1-9][0-9]?/[1-9][0-9]?', 'survivors'),
-    'PISOT_TEST_BB': ('python|c', 'survivors'),
+    'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', ('survivors', 'program')),
+    'PISOT_TEST_SURVIVORS_PART': ('[1-9][0-9]?/[1-9][0-9]?', ('survivors', 'program')),
+    'PISOT_TEST_BB': ('python|c', ('survivors', 'program')),
     # A program job on an Oracle or Google node: pass the node's own S3 key (the AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
     # and AWS_DEFAULT_REGION it uses itself) to the program, so a program that runs `aws s3` can read its job's files.
     # AWS nodes need nothing: their access is an instance role. cluster/node/program_job.py, program_env.
     'PISOT_TEST_PROGRAM_AWS_KEY': ('[01]', 'program'),
-    'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'survivors'),
+    'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', ('survivors', 'program')),
     # Astra's walk in analysis/astra/verify_fast.py (integers, the same answers) instead of verify.py; check_run.py.
-    'PISOT_TEST_WALK': ('python|fast', 'survivors'),
+    'PISOT_TEST_WALK': ('python|fast', ('survivors', 'program')),
     # One record per walk call in each survivor's line (analysis/astra/walk_trace.py), to compare two walk engines.
-    'PISOT_TEST_WALK_TRACE': ('[01]', 'survivors'),
-    'PISOT_TEST_FIRST_HIT': ('[01]', 'survivors'),
-    'PISOT_TEST_PROFILE': ('[01]', 'survivors'),
-    'PISOT_TEST_MAX_NODES': (_WHOLE_1, 'survivors'),
-    'PISOT_TEST_LATE_CAP': (_WHOLE_1, 'survivors'),
-    'PISOT_TEST_WALK_CAP_A': (_WHOLE, 'survivors'),
-    'PISOT_TEST_WALK_CAP_B': (_WHOLE, 'survivors'),
+    'PISOT_TEST_WALK_TRACE': ('[01]', ('survivors', 'program')),
+    'PISOT_TEST_FIRST_HIT': ('[01]', ('survivors', 'program')),
+    'PISOT_TEST_PROFILE': ('[01]', ('survivors', 'program')),
+    'PISOT_TEST_MAX_NODES': (_WHOLE_1, ('survivors', 'program')),
+    'PISOT_TEST_LATE_CAP': (_WHOLE_1, ('survivors', 'program')),
+    'PISOT_TEST_WALK_CAP_A': (_WHOLE, ('survivors', 'program')),
+    'PISOT_TEST_WALK_CAP_B': (_WHOLE, ('survivors', 'program')),
 }
 DISK_MAX_GB = 100000
 DISK_HEADROOM = 1.2     # a node should have this times the job's estimate free (docs/JOBS.md, "Disk size")
@@ -286,8 +286,6 @@ def check(raw):
     t = job['table']
     if not isinstance(t, str) or (t not in ('', 'auto') and not TABLE_RE.fullmatch(t)):
         raise BadJob(f'table must be empty, "auto" or a table name, not {t!r}')
-    if job['copy'] and work == 'program':
-        raise BadJob('a program job copies its own output: leave out copy')
     _int(job, 'snapshot_min', 0, MAX_SNAPSHOT_MIN)
     if job['snapshot_min'] and not copies_results(job):
         raise BadJob('snapshot_min needs the run folder to be copied: add copy')
@@ -363,10 +361,10 @@ def _check_settings(job, work):
         if name not in SETTINGS:
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')
         pattern, kind = SETTINGS[name]
-        # the survivors' settings are read by the batch program of a survivors job (check_item.py), which is a program job
-        if kind != work and not (kind == 'survivors' and work == 'program' and job['items_gen']) \
-                and not (name == 'PISOT_TEST_WALK' and work == 'search'):
-            raise BadJob(f'{name} has no effect here: it belongs to a job of the kind "{kind}", this one is "{work}"')
+        kinds = kind if isinstance(kind, tuple) else (kind,)
+        if work not in kinds and not (name == 'PISOT_TEST_WALK' and work == 'search'):
+            shown = ' or '.join(f'"{k}"' for k in kinds)
+            raise BadJob(f'{name} has no effect here: it belongs to a job of the kind {shown}, this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             raise BadJob(f'{name}: {value!r} is not allowed (it must match {pattern})')
     _check_survivor_choice(job, settings)
@@ -389,6 +387,11 @@ def _check_survivor_choice(job, settings):
     if int(i) > int(n):
         raise BadJob(f'PISOT_TEST_SURVIVORS_PART: there is no part {i} of {n}')
     source = job['survivors'] or next((x for x in job['items_gen'][2:3]), '')
+    prog = job['program']
+    if not source and '--survivors' in prog:
+        idx = prog.index('--survivors')
+        if idx + 1 < len(prog):
+            source = prog[idx + 1]
     if settings.get('PISOT_TEST_SURVIVORS_TIER', 'all') != 'all' and not str(source).endswith('.csv.gz'):
         raise BadJob('PISOT_TEST_SURVIVORS_TIER needs a .csv.gz survivor file: a .jsonl file does not say which rows are easy')
 

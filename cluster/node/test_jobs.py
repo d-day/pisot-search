@@ -341,7 +341,7 @@ class Format(unittest.TestCase):
             with self.subTest(other=kw), self.assertRaises(J.BadJob):       # a search or an unrelated job cannot carry it
                 J.check(job(**dict(kw, items_gen=['check_item.py'])))
 
-    def test_the_verifiers_settings_are_allowed_for_a_survivors_batch_job_only(self):
+    def test_the_verifiers_settings_are_allowed_for_a_survivors_or_program_job_only(self):
         sha = 'b2' * 20
         gen = dict(program=['check_item.py', '{item}', '{item_out}'], code=sha, workdir='muse-resume/pipeline',
                    shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])
@@ -350,9 +350,14 @@ class Format(unittest.TestCase):
         self.assertEqual((env['PISOT_TEST_BB'], env['PISOT_TEST_MAX_NODES']), ('c', '1000'))
         with self.assertRaises(J.BadJob):
             J.check(job(**dict(gen, settings={'PISOT_TEST_BB': 'rust'})))   # still checked against its pattern
-        listed = dict(gen, items_gen=[], items='items.jsonl')
-        with self.assertRaises(J.BadJob):                                   # an ordinary list job has no use for them
-            J.check(job(**dict(listed, settings={'PISOT_TEST_BB': 'c'})))
+        # Preset program jobs (survivors/certs/recheck collapsed into program) also accept these settings.
+        prog = dict(program=['muse-resume/pipeline/check_run.py', '--test-run', '{run_id}', '--run-dir', '{run_dir}',
+                             '--survivors', 'a/s.jsonl', '--workers', '{workers}'],
+                    code=sha, workdir='', shared=False, t_min=None, t_max=None, copy=True)
+        J.check(job(**dict(prog, settings={'PISOT_TEST_BB': 'c', 'PISOT_TEST_MAX_NODES': '1000'})))
+        # Search jobs and proof jobs still refuse them.
+        with self.assertRaises(J.BadJob):
+            J.check(job(settings={'PISOT_TEST_BB': 'c'}))
 
     def test_job_py_start_with_survivors_and_batch_makes_the_work_list_job_of_check_item(self):
         base = ['start', 'surv-1', '--survivors', 'analysis/survivor_budgets/hard.jsonl', '--batch', '50',
@@ -3271,6 +3276,140 @@ class StateMachineRegressions(unittest.TestCase):
             loop.stop = 15
             self.assertEqual(loop.ended(75), L.EXIT_STOPPED)
             self.assertIsNone(store.nodes()['n1']['job'])
+
+
+class PresetCollapse(unittest.TestCase):
+    """PR 3 of #818: --certs, --recheck, and --survivors emit program jobs while v:1 specs stay valid."""
+
+    ABOUT = ('--what', 'Saved certificate files are checked again to confirm the preset emits a program job.',
+             '--learn', 'Whether the preset produces a valid program job with copy enabled and placeholders.',
+             '--series', 'This test stands alone and has no follow-up.')
+
+    def _mem_store(self):
+        class MemStore:
+            uri = URI
+            def __init__(self):
+                self.specs = {}
+            def get(self, jid):
+                return self.specs.get(jid)
+            def jobs(self):
+                return dict(self.specs), {}
+            def add(self, j):
+                self.specs[j['id']] = j
+                return True
+            def nodes(self):
+                return {}
+            def job_nodes(self, jid):
+                return []
+        return MemStore()
+
+    def test_start_presets_emit_valid_program_jobs_with_stderr_note(self):
+        sha = 'a1' * 20
+        cases = (
+            (['start', 'crt-1', '--certs', '/var/lib/pisot/data/certs-t15', '--node', 'n1',
+              '--set', 'PISOT_TEST_CERTCHECK_MODE=both', *self.ABOUT],
+             'muse-resume/pipeline/certcheck_run.py', '--certs', '/var/lib/pisot/data/certs-t15'),
+            (['start', 'rck-1', '--recheck', 't14cuts2/out/root', '--node', 'n1',
+              '--set', f'PISOT_TEST_RECHECK_SHA256={"b" * 64}', *self.ABOUT],
+             'muse-resume/pipeline/recheck_run.py', '--dir', '{data}/recheck_inputs/t14cuts2/out/root'),
+            (['start', 'srv-1', '--survivors', 'analysis/survivor_budgets/hard.csv.gz',
+              '--t', '12-13', '--per-cell', '5', '--verifier', sha,
+              '--set', 'PISOT_TEST_SURVIVORS_TIER=easy', '--set', 'PISOT_TEST_BB=c', *self.ABOUT],
+             'muse-resume/pipeline/check_run.py', '--survivors', 'analysis/survivor_budgets/hard.csv.gz'),
+        )
+        for argv, script, flag, val in cases:
+            with self.subTest(script=script):
+                st = self._mem_store()
+                a = cli.parser().parse_args(argv)
+                out_buf, err_buf = io.StringIO(), io.StringIO()
+                with mock.patch.object(cli, 'check_files_in_commit'), \
+                        mock.patch.object(cli, 'preflight_program'), \
+                        mock.patch.object(cli.cell_feed, 'apply'), \
+                        contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                    j, _ = cli.start(st, a, 1000)
+                self.assertEqual(J.work_of(j), 'program')
+                self.assertTrue(j['copy'])
+                self.assertFalse(j['shared'])
+                self.assertEqual(j['workdir'], '')
+                self.assertEqual(j['kind'], 'verification')
+                self.assertEqual(j['program'][0], script)
+                self.assertIn('{run_dir}', j['program'])
+                self.assertIn('{run_id}', j['program'])
+                self.assertIn(flag, j['program'])
+                self.assertIn(val, j['program'])
+                self.assertEqual(J.check(j)['id'], j['id'])
+                self.assertIn('--program', err_buf.getvalue())
+                if flag == '--survivors':
+                    self.assertEqual(j['code'], sha)
+                    self.assertIn('--per-cell', j['program'])
+                    self.assertIn('--t-min', j['program'])
+
+    def test_start_presets_enforce_single_node_and_path_validation(self):
+        for argv in (
+            ['start', 'crt-bad', '--certs', '/var/lib/pisot/data/c', *self.ABOUT],
+            ['start', 'crt-bad', '--certs', '../evil', '--node', 'n1', *self.ABOUT],
+            ['start', 'rck-bad', '--recheck', 'a/b', *self.ABOUT],
+            ['start', 'rck-bad', '--recheck', '/abs/path', '--node', 'n1', *self.ABOUT],
+            ['start', 'srv-bad', '--survivors', '../evil.jsonl', *self.ABOUT],
+        ):
+            with self.subTest(argv=argv):
+                st = self._mem_store()
+                a = cli.parser().parse_args(argv)
+                with self.assertRaises(J.BadJob):
+                    cli.start(st, a, 1000)
+
+    def test_program_env_and_placeholders_include_run_dir_run_id_data(self):
+        import program_job as PJ
+        env = {
+            'PISOT_SPECULATIVE_RUN_ID': 'job-99',
+            'PISOT_DATA': '/var/lib/pisot/data',
+            'PISOT_TEST_CERTCHECK_MODE': 'both',
+            'PISOT_TEST_RECHECK_SHA256': 'c' * 64,
+            'PISOT_TEST_SURVIVORS_TIER': 'easy',
+            'PISOT_TEST_SURVIVORS_PART': '1/2',
+            'PISOT_TEST_BB': 'c',
+            'PISOT_TEST_BB_THREADS': '4',
+            'PISOT_TEST_WALK': 'fast',
+            'PISOT_TEST_WALK_TRACE': '1',
+            'PISOT_TEST_FIRST_HIT': '1',
+            'PISOT_TEST_PROFILE': '1',
+            'PISOT_TEST_MAX_NODES': '500',
+            'PISOT_TEST_LATE_CAP': '100',
+            'PISOT_TEST_WALK_CAP_A': '10',
+            'PISOT_TEST_WALK_CAP_B': '20',
+            'AWS_SECRET_ACCESS_KEY': 'should-not-leak',
+        }
+        out = PJ.program_env(env, {
+            'PISOT_RUN_DIR': '/var/lib/pisot/data/speculative/job-99',
+            'PISOT_RUN_ID': 'job-99',
+            'PISOT_DATA': '/var/lib/pisot/data',
+        })
+        self.assertEqual(out['PISOT_RUN_DIR'], '/var/lib/pisot/data/speculative/job-99')
+        self.assertEqual(out['PISOT_RUN_ID'], 'job-99')
+        self.assertEqual(out['PISOT_DATA'], '/var/lib/pisot/data')
+        self.assertNotIn('AWS_SECRET_ACCESS_KEY', out)
+        for k, v in env.items():
+            if k.startswith('PISOT_TEST_'):
+                self.assertEqual(out[k], v)
+        with open(os.path.join(REPO, 'cluster', 'node', 'program_job.py'), encoding='utf-8') as f:
+            src = f.read()
+        for ph in ("'{run_dir}'", "'{run_id}'", "'{data}'"):
+            self.assertIn(ph, src)
+
+    def test_legacy_v1_certs_recheck_survivors_specs_still_pass_check_and_job_env(self):
+        legacy = (
+            (job(id='old-c', certs='/data/certs-t15', nodes=['n1'], shared=False, t_min=None, t_max=None,
+                 settings={'PISOT_TEST_CERTCHECK_MODE': 'both'}), 'PISOT_TEST_CERTS', '/data/certs-t15'),
+            (job(id='old-r', recheck='t14/out/root', nodes=['n1'], shared=False, t_min=None, t_max=None,
+                 settings={'PISOT_TEST_RECHECK_SHA256': 'd' * 64}), 'PISOT_TEST_RECHECK', 't14/out/root'),
+            (job(id='old-s', survivors='a/s.jsonl', shared=False, t_min=None, t_max=None,
+                 settings={'PISOT_TEST_BB': 'c'}), 'PISOT_TEST_SURVIVORS', 'a/s.jsonl'),
+        )
+        for raw, key, val in legacy:
+            with self.subTest(id=raw['id']):
+                checked = J.check(raw)
+                env = J.job_env({}, 'n1', URI, checked)
+                self.assertEqual(env[key], val)
 
 
 if __name__ == '__main__':

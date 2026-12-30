@@ -249,6 +249,86 @@ BATCH_MAX = 500          # the same as check_item.MAX_PER_ITEM (a test holds the
 BATCH_WORKDIR = 'muse-resume/pipeline'
 
 
+def _default_preset_code(repo_root):
+    """Resolve origin/main to a commit SHA for preset program jobs, falling back to 'main'."""
+    git = shutil.which('git')
+    if git and repo_root and os.path.exists(os.path.join(repo_root, '.git')):
+        try:
+            p = subprocess.run([git, '-C', repo_root, 'rev-parse', '-q', '--verify', 'origin/main'],
+                               capture_output=True, text=True, check=False, timeout=15)
+            sha = p.stdout.strip()
+            if p.returncode == 0 and re.fullmatch(r'[0-9a-f]{40}', sha):
+                return sha
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return 'main'
+
+
+def expand_preset(a, want, repo_root=REPO):
+    """Translate --certs, --recheck, or --survivors (without --batch) into a standard program job."""
+    if getattr(a, 'batch', None) is not None:
+        return
+    chosen = [k for k in ('certs', 'recheck', 'survivors') if getattr(a, k, None)]
+    if not chosen:
+        return
+    if len(chosen) > 1 or getattr(a, 'program', None) is not None or getattr(a, 'watch', None):
+        raise J.BadJob('one kind of work per job: a program, survivors, certs, recheck or watch')
+    preset = chosen[0]
+    if preset in ('certs', 'recheck'):
+        if a.proof:
+            raise J.BadJob(f'a {preset} job is never proof work')
+        if a.t:
+            raise J.BadJob(f'a {preset} job searches no lines: leave out --t')
+        for flag, val in (('cells', a.cells), ('searcher', a.searcher), ('verifier', a.verifier),
+                          ('enum_q', a.enum_q), ('queue', a.queue), ('per_cell', a.per_cell)):
+            if val:
+                raise J.BadJob(f'a {preset} job cannot have {flag}')
+        if len(want.get('nodes') or ()) != 1 and not want.get('same_node_as'):
+            raise J.BadJob(f'a {preset} job needs exactly one node (--node): what it reads is on that machine')
+        if preset == 'certs':
+            if not J.CERTS_RE.fullmatch(a.certs) or '..' in a.certs:
+                raise J.BadJob(f'bad certs {a.certs!r}: a folder on the node, like /var/lib/pisot/data/certs-t15')
+            prog = ['muse-resume/pipeline/certcheck_run.py', '--test-run', '{run_id}',
+                    '--run-dir', '{run_dir}', '--certs', a.certs, '--workers', '{workers}']
+        else:
+            if not J.RECHECK_RE.fullmatch(a.recheck) or '..' in a.recheck:
+                raise J.BadJob(f'bad recheck {a.recheck!r}: a folder under recheck_inputs on the node, '
+                               'like t14cuts2/out/root')
+            prog = ['muse-resume/pipeline/recheck_run.py', '--test-run', '{run_id}',
+                    '--run-dir', '{run_dir}', '--dir', '{data}/recheck_inputs/' + a.recheck,
+                    '--workers', '{workers}']
+        code = want.get('code') or _default_preset_code(repo_root)
+        want.pop(preset, None)
+    else:
+        if a.proof:
+            raise J.BadJob('a proof job cannot change survivors; use a test job')
+        if a.cells:
+            raise J.BadJob('a checker run takes its cells from the survivors file, not from cells')
+        if not J.PATH_RE.fullmatch(a.survivors):
+            raise J.BadJob(f'bad survivors: {a.survivors!r}')
+        prog = ['muse-resume/pipeline/check_run.py', '--test-run', '{run_id}',
+                '--run-dir', '{run_dir}', '--survivors', a.survivors, '--workers', '{workers}']
+        if a.per_cell:
+            prog += ['--per-cell', str(a.per_cell)]
+            want.pop('per_cell', None)
+        if 't_min' in want:
+            prog += ['--t-min', str(want.pop('t_min')), '--t-max', str(want.pop('t_max'))]
+        code = want.get('code') or want.pop('verifier', None) or _default_preset_code(repo_root)
+        want.pop('survivors', None)
+    want.update(
+        program=prog,
+        code=code,
+        workdir='',
+        shared=False,
+        copy=True,
+        kind=want.get('kind') or 'verification',
+    )
+    if getattr(a, 'cell_feed', None) is None:
+        a.cell_feed = 'yes'
+    print(f'note: --{preset} is a preset for --program "{shlex.join(prog)}" --code {code[:12]}',
+          file=sys.stderr)
+
+
 def survivors_on_many_nodes(a, out):
     """--survivors FILE --batch N: the survivors of FILE are checked by many nodes, N to an item.  It is a
     work-list job like any other whose program is check_item.py and whose items every node makes from FILE
@@ -459,6 +539,7 @@ def start(store, a, now):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, what to check: --survivors, --certs or --recheck, '
                      'or what to watch: --watch-unit')
+        expand_preset(a, want, REPO_ROOT)
         if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
             for name in ('searcher', 'verifier', 'code'):
                 if want.get(name):
@@ -483,7 +564,7 @@ def start(store, a, now):
                     want['nodes'] = overlap
                 else:
                     want['nodes'] = ref_nodes
-            elif any(k in want for k in J.ON_ONE_MACHINE):
+            elif any(k in want for k in J.ON_ONE_MACHINE) or a.certs or a.recheck:
                 sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
         check_files_in_commit(job)
