@@ -46,6 +46,23 @@ python3 cluster/ops/job.py start bench-1                 # resumes
 - **`--program` with `--code`:** program job (see "Program jobs"). `--bundle FILE.tar.gz` adds private input (see "Bundles and Lean projects").
 - **Immutable settings:** use a new id to change settings. Only priority, nodes, note, and description can change.
 
+## Intent recipes
+
+Three one-command front-ends emit standard `job.py start` jobs with no new job type.
+Each prints a pre-launch cost quote and keeps `run_about`, `--wake` approval, and dashboard visibility on by default.
+
+| Intent | Command | Defaults |
+|---|---|---|
+| Measure cut | `job.py measure-cut <id> --searcher <ref>` | `$2`, `default` profile, `verification` |
+| Check parity | `job.py check-parity <id> --searcher <ref>` | `$1`, `--t 9`, `verification` |
+| Estimate cost | `job.py estimate-cost <id> --t <14..17>` | `$2`, `eta`, `--sub-timeout 120` |
+
+- **Worked example (warm vs cold):** `job.py measure-cut cut-7 --searcher <sha> --enum-q ENUM_Q_X=1 --pick-only --what "..." --learn "..." --series "..."` previews the node and prints the quote. With `--wake auto`, a warm node picks it up in `13 s` median; a cold node takes `84 s` median.
+- **Reference scale:** `t=8` (`104` cells on `c4-highcpu-32`) took `52` core-s in `b529d4f` (`docs/TEST_RUNS.md`). Clearing `t=11` on GCP Spot cost `$0.62` (`README.md`).
+- **Pre-launch cost quote:** shows ledger core-seconds, cheapest wakeable node, wall time, and dollar estimate before submission. Unmeasured rows (`t=14..17`) print a note instead of guessing.
+- **Payoff for every rule:** `copy=True` and the cell feed give live dashboard progress; `--what`/`--learn`/`--series` describe the run; `evaluate.py report --json --out verdict.json` outputs `shrink_factor` with a 95% CI across counted cells and `cells_affected`.
+- **Approval stays intact:** `--pick-only` writes nothing; `--wake auto` still asks before powering on a machine unless `--yes` is passed.
+
 ## Follow a job and read its results
 
 These commands follow jobs via S3 after nodes may already be off.
