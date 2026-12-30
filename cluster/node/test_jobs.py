@@ -594,6 +594,10 @@ class Nodes(unittest.TestCase):
             sha = self.snapshot('--proof' in args)
             if '--proof' not in args:
                 args += ('--pin', sha)
+        # The simulator queues a job first and starts its nodes after, so `start` finds no node on: it says the wait is
+        # meant (docs/JOBS.md, "A job no node can take"; cluster/ops/test_start_needs_wake.py tests the refusal).
+        if args[0] == 'start' and '--wake' not in args and '--queue-only' not in args:
+            args += ('--queue-only',)
         if args[0] == 'start' and ('--t' in args or '--cells' in args) and '--proof' not in args and '--what' not in args:
             args += ('--what', f'The small rows are searched for the job called {args[1]}, to try out the job list.',
                      '--learn', 'Whether the machines take the jobs in the right order and finish every one.',
@@ -2653,7 +2657,8 @@ class LocalDataAffinity(unittest.TestCase):
         def run(st, *args):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                cli.start(st, cli.parser().parse_args(['start', *args]), 9100)
+                # --queue-only: the in-memory list has no nodes (docs/JOBS.md, "A job no node can take")
+                cli.start(st, cli.parser().parse_args(['start', *args, '--queue-only']), 9100)
             return buf.getvalue()
 
         st = MemStore()
@@ -3106,7 +3111,8 @@ class PresetCollapse(unittest.TestCase):
                 st = self._mem_store()
                 # --pin none: this test is about what the presets expand to; with a pin, the made-up --verifier and the
                 # preset's --code would have to be real commits of origin (cluster/ops/test_pin_code.py tests that).
-                a = cli.parser().parse_args(argv + ['--pin', 'none'])
+                # --queue-only: the in-memory list has no nodes (docs/JOBS.md, "A job no node can take").
+                a = cli.parser().parse_args(argv + ['--pin', 'none', '--queue-only'])
                 out_buf, err_buf = io.StringIO(), io.StringIO()
                 with mock.patch.object(cli, 'check_files_in_commit'), \
                         mock.patch.object(cli, 'preflight_program'), \
@@ -3209,6 +3215,7 @@ class PresetCollapse(unittest.TestCase):
             '--what', 'Checks the default two dollar spending limit on a new test job for the shortest search row.',
             '--learn', 'Confirms a new test job without a spending option receives a two dollar limit by default.',
             '--series', 'Part of the unit tests checking safer job defaults.',
+            '--queue-only',         # the in-memory list has no nodes (docs/JOBS.md, "A job no node can take")
         ])
         j, _ = cli.start(st, a, 1000)
         self.assertEqual(j['budget_usd'], 2)
@@ -3218,12 +3225,13 @@ class PresetCollapse(unittest.TestCase):
             '--what', 'Checks passing zero explicitly removes the per job spending limit on a new test job.',
             '--learn', 'Confirms passing zero keeps only the machine spending limit on a new test job.',
             '--series', 'Part of the unit tests checking safer job defaults.',
+            '--queue-only',
         ])
         j2, _ = cli.start(st2, a2, 1000)
         self.assertEqual(j2['budget_usd'], 0)
         st3 = self._mem_store()
         a3 = cli.parser().parse_args([
-            'start', 'proof-bud', '--t', '14', '--proof', '--queue', 's3://bucket/queue/t14',
+            'start', 'proof-bud', '--t', '14', '--proof', '--queue', 's3://bucket/queue/t14', '--queue-only',
         ])
         j3, _ = cli.start(st3, a3, 1000)
         self.assertEqual(j3['budget_usd'], 0)
