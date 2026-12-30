@@ -63,6 +63,8 @@ It applies only to a job with a `table` (`job.py start --table auto`, [JOBS.md](
 - **Same inputs, same answer:** the node reads both tables (`describe_table`) and the hold file `tables/pool.json` beside the job list, calls `choose_table`, and records the answer with a conditional write.\
   For `auto` it then writes the table name into the job, so every later node of the job uses the same table.
 - **Waiting:** a job that must wait stays `on`; the node says why in its report (`table_wait`) and looks again after 20 s.
+- **Preview:** `job.py start ... --pick-only` prints one `piece table:` line for a job with a `table`: the table a node would take now, or the run it would wait behind.\
+  It only reads; nothing is held or written.
 - **Not built yet:** a higher-priority job does not take a table from a lower-priority test, and the worker does not compare tables between nodes (they get the table from the job).
 - **Lowering and raising, in code:** the watchdog looks after every table in `PISOT_DDB_TABLES` (`name:region,...`); the escalate Lambda raises a table named in the request if it is in its own `PISOT_DDB_TABLES`; a node on a table other than `pisot-pieces` adds `table` to its `ddb` figures, and the relay then makes one raise decision per table.
   Nothing changes while nobody sets `PISOT_DDB_TABLES` and no job uses another table.
@@ -156,7 +158,7 @@ They are measurement only: they are in no piece id, identity or digest, and no r
 Which counters are kept depends on the run:
 
 - **Research run:** all of them, while a research switch has a non-default value (`ENUM_Q_CUBE_PAIR`, `ENUM_Q_CUBE_PAIR_PROBE`, `ENUM_Q_CUBE_PAIR_PROBE_A`, `ENUM_Q_CUBE_PAIR_A` or `ENUM_Q_TP_FAST`).
-- **Other runs, default proof runs included:** only the cube-pair cut's fault counters (`cpc_cert_fail`, `cpc_ovf`, `cpc_ovf_nodes`), and only when one is above zero. A clean run's records and rows do not change.
+- **Other runs, default proof runs included:** only the cube-pair cut's fault counters (`cpc_cert_fail`, `cpc_ovf`, `cpc_ovf_nodes`, `cpc_fp_unsupported`), and only when one is above zero. A clean run's records and rows do not change.
 - **Clean default rows:** they have no `cpc_mode` or `cpc_cuts`, so they cannot by themselves show that the cut was used.
 
 Each finished piece carries its counts in its record, and the cell's row in `results.jsonl` carries the sums as `research_counters`.
@@ -183,7 +185,8 @@ Before 2026-12-28 it dropped them (`cp-probe-1` lost its counts that way).
 - `cpc_cuts`, `cpc_cuts_<n>`: prefixes that cut pruned, in all and at depth `n`, per attempt; nodes below them are not counted. Pieces that enter the same killed prefix again each count it.
 - `cpc_cert_fail`: `E_1` slices where the cut's start-up check (`cpc_cert`) failed, so the cut stayed off there; per attempt. Anything but `0` means the constants disagreed with the second route, or the platform or floating-point setup is not the one the error budget assumes ([`analysis/cube-pair/ERROR_BUDGET_A.md`](../analysis/cube-pair/ERROR_BUDGET_A.md)).
 - `cpc_ovf`: `E_1` slices where the overflow-checked moments (`vb_prepare_checked`) found an overflow and switched the cut off; per attempt. It should always be `0`.
-- `cpc_ovf_nodes`: nodes where the checked moments found an overflow, the first included; per attempt. A `cpc_cert_fail`, `cpc_ovf` or `cpc_ovf_nodes` above `0` is a failure to investigate (`q_search.cube_pair_cut_faults`): node counts differ and a resumed piece can switch the cut back on. These three are kept above zero even without a research switch, and the answer check reports them.
+- `cpc_ovf_nodes`: nodes where the checked moments found an overflow, the first included; per attempt. A `cpc_cert_fail`, `cpc_ovf`, `cpc_ovf_nodes` or `cpc_fp_unsupported` above `0` is a failure to investigate (`q_search.cube_pair_cut_faults`): node counts differ and a resumed piece can switch the cut back on. These four are kept above zero even without a research switch, and the answer check reports them.
+- `cpc_fp_unsupported`: the `cpc_cert_fail` slices where the build itself was the reason: `CPC_FP_OK` is `0` because the compiler or its floating-point setup is not supported; per attempt. The log then also has a `CPC_FP_UNSUPPORTED` line with the compiler version and formats. Rows made before this counter existed do not have it.
 - `ep_fast_accept`, `ep_fast_fallback`: endpoint projections set up by the short method, and those that needed the full one.
 - `tail_nodes`, `tail_prunes`, `ep_prunes`, `lat_prunes`, `lat_quad`: work and hits of the tail, endpoint and lattice cuts.
 - `leaf_cert_calls`, `leaf_cert_none`, `leaf_cert_overturned`: certified bounds asked for at the last level, those that gave no bound, and rejections the certified bound took back.
@@ -205,8 +208,8 @@ Three things to know when reading them:
   It was added after `late-join-7`: 76% of the waiting came in the 27–30 s between the relay raising the table and the first node noticing.
   The range is `0` (off) to `30`; running nodes need an update before they know the setting.
 - **Telemetry on the 10 s heartbeat & `pieces.json`:** nodes publish `ddb: {actual, max: 200, wanted_s, paced_s, sdk_retried}`, which `watch_status.py` forwards on the 1 s pulse feed.
-- **Dashboard pill (`#ddbCap`):** sits left of `#fableFuel` in `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s >= 2`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
-- **One pill per table:** `#ddbCap` (table `pisot-pieces`, label `1 ·`) and `#ddbCap2` (`pisot-pieces-2`, label `2 ·`). Each sums only the nodes whose feed names that table (`ddb.table`; none means `pisot-pieces`) and reads its own watchdog file (`status_ddb.json`, `status_ddb_pisot-pieces-2.json`). Both are always shown; a table nothing reports yet reads `2 · no data` in grey (the first pill keeps `1 · — of ?`). A click on it asks the relay to raise `pisot-pieces-2`, not the first table.
+- **Dashboard pill (`#ddbCap`):** sits in the heatmap header of `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s >= 2`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
+- **One pill per table:** `#ddbCap` (table `pisot-pieces`, label `1 ·`) and `#ddbCap2` (`pisot-pieces-2`, label `2 ·`). Each sums only the nodes whose feed names that table (`ddb.table`; none means `pisot-pieces`) and reads its own watchdog file (`status_ddb.json`, `status_ddb_pisot-pieces-2.json`). Both are always shown; a table nothing reports yet reads `1 · no data` or `2 · no data` in grey, the same for both. A click on it asks the relay to raise `pisot-pieces-2`, not the first table.
 - **Key PRs merged:** `#585`, `#590`, `#595`, `#596`, `#603`, `#604`, `#608`, `#610`, `#612`, `#613`, `#617`, `#618`, `#619`, `#626`, `#627`.
 
 ## Proof-path status

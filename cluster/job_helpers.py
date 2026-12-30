@@ -137,9 +137,13 @@ class ProgressReporter:
 
 class DashboardFeed:
     """Write the dashboard test-run files (`run.json`, `stages.json`, `ckpt/`, `results.jsonl`)
-    next to `PISOT_OUT` when running inside a program job. Safe no-op outside a program job."""
+    next to `PISOT_OUT` when running inside a program job. Safe no-op outside a program job.
 
-    """`sampled=True` marks a program that only samples cells (e.g. a sampler, or windows of a cell):
+    `results.jsonl` holds one row per finished cell, passed or failed. A failed cell's row says `"ok": false`:
+    the page draws a cell red only when it has a row and is in `failed_cells`. A restart reads the rows back,
+    and a cell that starts again loses its old row, because the page never shows a cell with a row as active.
+
+    `sampled=True` marks a program that only samples cells (e.g. a sampler, or windows of a cell):
     `run.json`, `stages.json` and every results row say `sampled`, so the dashboard draws the cells as dots
     and never as searched coverage (AGENTS.md, `CELL-VISIBLE-KIND`)."""
 
@@ -155,6 +159,7 @@ class DashboardFeed:
         self.cells_done = set()
         self.failed_cells = set()
         self._step_times = []
+        self._rows = {}             # this run's cells with a row in results.jsonl: {cell: row}
         if run_dir is not None:
             self.run_dir = run_dir
         else:
@@ -163,6 +168,7 @@ class DashboardFeed:
             self.run_dir = cand if cand and os.path.isfile(os.path.join(cand, 'program.json')) else None
         if self.run_dir and self.cells:
             self._register_cells()
+            self._restore_rows()
 
     @property
     def enabled(self):
@@ -187,6 +193,59 @@ class DashboardFeed:
         except OSError:
             pass
 
+    def _results_path(self):
+        return os.path.join(self.run_dir, 'results.jsonl')
+
+    def _read_rows(self):
+        """[(line, cell or None, row)] of results.jsonl; a line that is not a cell's row has no cell."""
+        out = []
+        try:
+            with open(self._results_path(), encoding='utf-8') as f:
+                lines = f.read().split('\n')
+        except (OSError, ValueError):
+            return out
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                cell = (row['case'], int(row['t']), int(row['delta']), int(row['L']))
+            except (ValueError, KeyError, TypeError):
+                row = cell = None
+            out.append((line, cell, row))
+        return out
+
+    def _restore_rows(self):
+        """After a restart: the cells an earlier start finished are done or failed until they start again."""
+        mine = set(self.cells)
+        for _line, cell, row in self._read_rows():
+            if cell in mine:
+                self._note_row(cell, row)
+
+    def _note_row(self, cell, row):
+        self._rows[cell] = row
+        name = '%s|%d|%d|%d' % cell
+        if row.get('ok') is False:
+            self.cells_done.discard(cell)
+            self.failed_cells.add(name)
+        else:
+            self.failed_cells.discard(name)
+            self.cells_done.add(cell)
+
+    def _drop_row(self, cell):
+        """Take a cell's row out of results.jsonl (atomic replace; every other line is kept as it is)."""
+        if cell not in self._rows:
+            return
+        keep = [line for line, c, _row in self._read_rows() if c != cell]
+        path = self._results_path()
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(''.join(line + '\n' for line in keep))
+        os.replace(tmp, path)
+        del self._rows[cell]
+        self.cells_done.discard(cell)
+        self.failed_cells.discard('%s|%d|%d|%d' % cell)
+
     def _ckpt_path(self, cell):
         case, t, delta, L = cell
         return os.path.join(self.run_dir, 'ckpt', f'split_{case}_{t}_{delta}_{L}.json')
@@ -196,6 +255,7 @@ class DashboardFeed:
             return
         case, t, delta, L = cell
         try:
+            self._drop_row((case, int(t), int(delta), int(L)))
             atomic_write_json(self._ckpt_path(cell), {
                 'case': case, 't': int(t), 'delta': int(delta), 'L': int(L),
                 'subtasks_done': 0, 'queue': [1],
@@ -204,26 +264,28 @@ class DashboardFeed:
             pass
 
     def finish_cell(self, cell, ok=True, extra=None):
+        """The cell has ended: one row in results.jsonl (`"ok": false` if it failed), and its checkpoint goes."""
         if not self.run_dir:
             return
         case, t, delta, L = cell
+        key = (case, int(t), int(delta), int(L))
+        row = {'case': case, 't': int(t), 'delta': int(delta), 'L': int(L), 'survivors': []}
+        if self.sampled:
+            row['sampled'] = True
+        if extra:
+            row.update(extra)
+        if not ok:
+            row['ok'] = False
+        try:
+            self._drop_row(key)
+            append_jsonl(self._results_path(), row)
+        except OSError:
+            pass
+        self._note_row(key, row)
         try:
             os.remove(self._ckpt_path(cell))
         except OSError:
             pass
-        if ok:
-            self.cells_done.add(tuple(cell))
-            row = {'case': case, 't': int(t), 'delta': int(delta), 'L': int(L), 'survivors': []}
-            if self.sampled:
-                row['sampled'] = True
-            if extra:
-                row.update(extra)
-            try:
-                append_jsonl(os.path.join(self.run_dir, 'results.jsonl'), row)
-            except OSError:
-                pass
-        else:
-            self.failed_cells.add(f'{case}|{int(t)}|{int(delta)}|{int(L)}')
 
     def record_step(self, duration_sec, ok=True):
         if ok:

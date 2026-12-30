@@ -1,57 +1,36 @@
 # Runtime reconciliation
 
-Workers refresh completed tasks from the local results ledger and, when configured, the S3 queue every 60 seconds.\
-Remote listing runs in a background thread.\
-A reported lease loss goes back through the claim gate with its checkpoint intact.
+*Future home: `pisot-fleet` (primary; `PISOT_EXCLUSIONS` tuple format spans `pisot-spec`)*
 
-Deploy worker.py, reconcile.py, watch_status.py and cluster/s3_queue.py together and restart the affected processes.\
-Each worker needs exclusive access to its checkpoint directory.\
-The queue prefix and results ledger must describe the same search and trace.\
-Separate providers only see each other's completions if they share the queue or a merged ledger.
+Workers refresh completed tasks from the local ledger and S3 queue every 60 s (remote listing runs on a background thread); a reported lease loss returns to the claim gate with its checkpoint intact.
+
+Deploy `worker.py`, `reconcile.py`, `watch_status.py`, and `cluster/s3_queue.py` together and restart affected processes.
+Each worker needs exclusive access to its checkpoint dir, and the queue prefix and ledger must match the same search and trace.
+Separate providers only see each other's completions via a shared queue or merged ledger.
 
 ## Live mathematical exclusions
 
-New results can remove work while the search is running.
-
-For trace −2 in claimed or certified mode, optionally set PISOT_EXCLUSIONS to a local JSON file.\
-Set the same path on the status watcher when monitoring that search.\
-Without this file the worker still polls for completions and uses its built-in caps.
-
-Start with an empty list.
+For trace −2 in claimed or certified mode, optionally set `PISOT_EXCLUSIONS` on both the worker and status watcher.
+Without it, workers still poll completions and use built-in caps.
 
 ```json
 {"version":1,"trace_k":2,"exclude":[]}
 ```
 
-Each entry is an exact [case, t, delta, L] tuple, for example ["B", 12, 1, 8].\
-Publish only reviewed exclusions.\
-This file is trusted input and the worker does not prove them.\
-Publish via atomic replacement on each host, increasing the integer version and retaining all previous entries.\
-No remote distribution is implied.
+- **Entries:** exact `[case, t, delta, L]` tuples (e.g. `["B", 12, 1, 8]`).
+- **Trust:** trusted input, not proven by the worker; publish only reviewed exclusions.
+- **Updates:** replace atomically per host, bump integer `version`, keep all prior entries (no remote distribution).
+- **Errors:** invalid startup data aborts startup; invalid update/rollback/removal keeps the last accepted list and emits `caps_error`.
+- **Retractions:** stop workers, fix the file, restart; built-in code changes also require restart.
 
-Invalid startup data stops startup.\
-An invalid update, rollback or removal during a run leaves the last accepted list in place and emits caps_error.\
-To retract an erroneous exclusion, stop the workers, correct the file and restart with the corrected universe.\
-Built-in code changes also require restart.
+## Effect on queued and running work
 
-## What happens to work
+How exclusion or completion updates affect work in flight.
 
-This says what happens to work already queued or running when that occurs.
+- **Admission/dispatch:** checks cached eligibility; newly excluded or completed keys leave the queue. Eligible preclaimed B0 waits for its A1 twin to drain, then uses its own claim.
+- **In-flight processes:** finish, discard results before merging, and move checkpoints, survivor sidecars, and Q parts to the checkpoint dir's `archived/` tree (shared Q cache stays).
+- **Shadow ledger:** records `task_abandoned` and `subtask_discarded` (no completion written). Conditional lease expiry falls back to normal expiry if the object changed.
+- **Watcher:** reports locally completed/capped files as `inactive_checkpoints` (no independent S3 view; peer completions lag by poll interval + latency + drain time).
+- **Races:** polling reduces duplicate work but is not transactional.
 
-- The worker checks cached eligibility before admission and dispatch.\
-  Newly excluded or completed keys leave the queue.\
-  An eligible preclaimed B0 waits for its A1 twin to drain and then uses its own claim.
-- In-flight processes finish.\
-  Their results are discarded before normal merging.\
-  Checkpoints, survivor sidecars and Q parts move together under the existing checkpoint directory's archived/ tree.\
-  Shared Q cache files stay in place.
-- A worker records task_abandoned and subtask_discarded in its shadow ledger when enabled.\
-  It writes no completion for an abandoned key.\
-  Conditional lease expiration falls back to normal expiry if the object changed.
-- The watcher reports locally completed and capped files as inactive_checkpoints.\
-  It has no independent S3 view.\
-  A peer's completion can take a polling interval plus remote latency and drain time to disappear.
-- Polling reduces duplicate work but does not make result publication transactional.\
-  There can still be a race between a poll and a peer finishing.
-
-Run python analysis/test_reconcile.py for offline regression tests.
+Test offline with `python analysis/test_reconcile.py`.

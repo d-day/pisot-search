@@ -130,6 +130,9 @@ jobs:
       - name: Survivor check (fails if a saved survivor is inconsistent)
         if: (success() || failure()) && steps.ledger.outputs.ledger == 'true'
         run: make check-survivors
+      - name: Certification pin (fails if a ledger blob moved; re-verify once by hand, see checks/certify_pin.py)
+        if: success() || failure()
+        run: make check-certify-pin
       - name: Test descriptions (fails if one is not plain English)
         if: success() || failure()
         run: make check-test-notes

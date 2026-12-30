@@ -1,0 +1,4 @@
+{
+"analysis/test_astra_walk_reviewed.py": "pins reviewed code by SHA-256: an immutable-artifact test, out of scope",
+"analysis/test_astra_walk_module_pin.py": "guards the module pin of verify.py: immutable-artifact test, out of scope"
+}

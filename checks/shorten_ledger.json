@@ -1,0 +1,15 @@
+{
+"approved_usd": 5.0,
+"top_n": 10,
+"pick_m": 2,
+"min_saving": 0.25,
+"min_saved_s": 5.0,
+"tune_enabled": true,
+"tune_every_files": 6,
+"tuned_at_files": 0,
+"halted": "",
+"entries": {
+},
+"tunes": [
+]
+}

@@ -26,6 +26,8 @@ analysis/test_cube_pair_probe_a.py) and at t = 14, 15 and 16:
   pieces from _continue_specs (resumed and plain) too, with cpc_cuts_<n> counted per attempt;
 - (f) with ENUM_Q_CUBE_PAIR_A=0 the output equals that of the commit before the cut (BASE), when
   git can read it or CPC_BASE_SRC names its enum_q.c (CI checks out one commit: skipped there);
+  with the cut on, the output equals that of the commit before the counter cpc_fp_unsupported
+  (BASE_ON, or CPC_BASE_ON_SRC) but for that counter, which is 0;
 - (g) broken copies of the cut fail the checks above;
 - (h) fail closed: in a test build (CPC_TEST_HOOKS) a perturbed weight, kappa_0, padded constant,
   offset or mass makes the start-up certification fail on every slice (cpc_cert_fail), so the
@@ -40,7 +42,9 @@ analysis/test_cube_pair_probe_a.py) and at t = 14, 15 and 16:
   skips with the reason, and CutUnsupported shows the cut stays off there. CutUnsupported also
   runs on supported machines with a -mfpmath=387 build, where CPC_FP_OK is 0
   (test_cube_pair_consts_a.fp_ok reads the real predicate from the preprocessor, which also
-  turns it off for -mlong-double-64).
+  turns it off for -mlong-double-64). There every refused slice counts in cpc_fp_unsupported as
+  well as cpc_cert_fail, and each process prints one CPC_FP_UNSUPPORTED line. The run-time reasons
+  in (h) count in cpc_cert_fail only and print no such line.
 """
 import os
 import re
@@ -66,6 +70,7 @@ from test_cube_pair_consts_a import CERT_OK, CERT_WHY, fp_ok  # noqa: E402
 
 CUT = 'ENUM_Q_CUBE_PAIR_A'
 BASE = '0c96ebf9'          # origin/main just before the cut was added
+BASE_ON = '16be2cda'       # origin/main just before cpc_fp_unsupported was added (the cut is on by default)
 WA7 = ('A1B0', '13 7 41 2 140 140 1204 1204 5840 5840 17634 17634')                    # L = 7, in the gate
 IN_GATE = (WA5, WA6, WA4, WA7)
 L8 = ('A1B0', '13 8 40 2 150 150 1199 1199 5360 5360 14815 14815')                      # t = 13, L = 8: in the gate
@@ -91,6 +96,10 @@ SPLIT = (('A1B0', 13, 5, Fraction(43, 2), [[102, 102], [900, 916], [4640, 4640],
 ALIVES = (None, '', '0', '1')     # None: ENUM_Q_A1B0_ALIVE not in the environment at all
 CUT_NAME = re.compile(r' cpc_[a-z0-9_]+=\d+')
 NOTHING = re.compile(r'(?!)')
+FP_COUNTER = re.compile(r' cpc_fp_unsupported=\d+')
+FP_NOTE = re.compile(r'^CPC_FP_UNSUPPORTED .*\n', re.M)      # enum_q's diagnostic line
+# WA6 with five E_1 slices in the gate, so five refusals in one process where CPC_FP_OK is 0
+SLICES = ('A1B0', '13 6 42 2 116 120 1046 1046 5233 5233 16662 16662 35412 35412 51298 51298')
 
 
 def strip(stderr, names=CUT_NAME):
@@ -179,6 +188,17 @@ class CutA(unittest.TestCase):
                     fh.write(r.stdout)
         if cls.base_src:
             sources['base'], flags['base'] = cls.base_src, []
+        # The same for BASE_ON (CPC_BASE_ON_SRC=<file> where git cannot).
+        cls.base_on_src = os.environ.get('CPC_BASE_ON_SRC')
+        if not cls.base_on_src:
+            r = subprocess.run(['git', '-C', ROOT, 'show', f'{BASE_ON}:muse-resume/pipeline/enum_q.c'],
+                               capture_output=True)
+            if r.returncode == 0:
+                cls.base_on_src = os.path.join(cls.tmp.name, 'base_on.c')
+                with open(cls.base_on_src, 'wb') as fh:
+                    fh.write(r.stdout)
+        if cls.base_on_src:
+            sources['base_on'], flags['base_on'] = cls.base_on_src, []
         cls.exe, builds = {}, []
         for name in flags:
             cls.exe[name] = os.path.join(cls.tmp.name, 'enum_q_' + name)
@@ -569,6 +589,19 @@ class CutA(unittest.TestCase):
                 old_out, old_err = self.run_q(win, 'base', **env)
                 self.assertEqual((new_out, strip(new_err, NOTHING)), (old_out, strip(old_err, NOTHING)))
 
+    def test_f_cut_on_output_equals_commit_before_the_counter(self):
+        if not self.base_on_src:
+            self.skipTest(f'git cannot read {BASE_ON} (shallow checkout) and CPC_BASE_ON_SRC is unset')
+        for win, env in [(w, e) for w in IN_GATE + IN_GATE_NEW + (SLICES,) for e in ({}, {PROBE: '1'})] + \
+                [(w, {}) for w in (W05, B1, B0, T12)]:
+            with self.subTest(win=win, env=env):
+                new_out, new_err = self.run_q(win, **env)
+                old_out, old_err = self.run_q(win, 'base_on', **env)
+                self.assertEqual((new_out, strip(new_err, FP_COUNTER)), (old_out, strip(old_err, NOTHING)))
+                self.assertNotIn('cpc_fp_unsupported', old_err)
+                self.assertEqual(counters(new_err).get('cpc_fp_unsupported'), 0 if 'cpc_mode' in old_err else None)
+                self.assertNotIn('CPC_FP_UNSUPPORTED', new_err)
+
     def test_g_mutant_build_unbroken_by_default(self):
         # With CPC_TEST_MUTANT unset the mutant build behaves as the plain one.
         for win, env in ((WA5, {CUT: '1'}), (WA4, {CUT: '1', PROBE: '1'}), (W05, {CUT: '1'}), (WA6, {})):
@@ -612,6 +645,20 @@ class CutA(unittest.TestCase):
     def test_h_floating_point_environment(self):
         self.assertEqual(self.problems_fpenv(wins=(WA6, T14_6, T15)), [])
 
+    def test_h_run_time_reasons_are_not_fp_unsupported(self):
+        """A refused floating-point environment and a failed comparison count in cpc_cert_fail only,
+        an overflow in cpc_ovf only: cpc_fp_unsupported is for the compile-time predicate."""
+        for env, name in ((dict(CPC_TEST_FPENV='mxcsr_rc'), 'cpc_cert_fail'),
+                          (dict(CPC_TEST_FPENV='x87_pc'), 'cpc_cert_fail'),
+                          (dict(CPC_TEST_BUMP='w'), 'cpc_cert_fail'),
+                          (dict(CPC_TEST_OVF_DEPTH=OVF_DEPTH), 'cpc_ovf')):
+            with self.subTest(env=env):
+                err = self.run_q(WA6, 'hooks', **{CUT: '1', **env})[1]
+                c = counters(err)
+                got = {k for k in ('cpc_cert_fail', 'cpc_ovf', 'cpc_fp_unsupported') if c[k]}
+                self.assertEqual(got, {name})
+                self.assertNotIn('CPC_FP_UNSUPPORTED', err)
+
     def test_counters_kept_and_switch_is_research(self):
         err = self.run_q(WA5, **{CUT: '1'})[1]
         cut = {k: v for k, v in counters(err).items() if k.startswith('cpc_')}
@@ -640,7 +687,7 @@ class CutA(unittest.TestCase):
             self.assertIn(CUT, worker.check_research_env('', {CUT: bad}))
             self.assertIsNone(worker.check_research_env(True, {CUT: bad}), bad)
         self.assertEqual((cut['cpc_cert_fail'], cut['cpc_ovf']), (0, 0))
-        self.assertEqual(cut['cpc_ovf_nodes'], 0)
+        self.assertEqual((cut['cpc_ovf_nodes'], cut['cpc_fp_unsupported']), (0, 0))
         self.assertEqual(q_search.cube_pair_cut_faults(cut), {})
         text = ('cpc_mode=1 cpc_cuts=5 cpc_cert_fail=2 cpc_ovf=1 cpc_ovf_nodes=7 cpc_cuts_3=5 cpc_cuts_=1 '
                 'cpc_mode_2=1 xcpc_cuts=2 cpc_kill=3 cpc_cert_fail_3=1 cpc_ovf_nodes_2=1')
@@ -711,7 +758,32 @@ class CutUnsupported(unittest.TestCase):
                     self.assertEqual(c.get('cpc_cuts'), 0)
                     self.assertEqual(c.get('cpc_ovf', 0), 0)
                     self.assertEqual(on_out, off_out)
-                    self.assertEqual(strip(on_err), strip(off_err))
+                    self.assertEqual(strip(FP_NOTE.sub('', on_err)), strip(off_err))
+
+    def test_fp_unsupported_is_counted_and_named_once(self):
+        """Every slice the build refuses counts in both counters; the reason is printed once."""
+        self.assertTrue(self.exe, 'no fallback build could be made here')
+        for build, flags in self.flags.items():
+            macros = dict(re.findall(r'^#define (\w+) (.*)$', subprocess.run(
+                [CC, '-O2', *flags, '-dM', '-E', SRC], capture_output=True, text=True, check=True).stdout, re.M))
+            for win, slices in ((WA6, 1), (SLICES, 5)):
+                with self.subTest(build=build, win=win):
+                    err = self.run_q(build, win)[1]
+                    c = counters(err)
+                    self.assertEqual((c['cpc_fp_unsupported'], c['cpc_cert_fail'], c['cpc_cuts'], c['cpc_ovf']),
+                                     (slices, slices, 0, 0))
+                    notes = FP_NOTE.findall(err)
+                    self.assertEqual(len(notes), 1, notes)
+                    self.assertTrue(notes[0].startswith(q_search.FP_UNSUPPORTED_PREFIX))
+                    self.assertIn(f"VERSION={macros['__VERSION__']}", notes[0])
+                    self.assertIn(f" FLT_EVAL_METHOD={macros['__FLT_EVAL_METHOD__']} ", notes[0])
+                    for name in ('FLT_RADIX=', 'DBL_MANT_DIG=', 'LDBL_MANT_DIG=', 'X86_64=', 'GNUC=', 'CLANG='):
+                        self.assertRegex(notes[0], rf' {name}\d+ ')
+                    self.assertEqual(counters(notes[0]), {})            # no counter parser reads the line
+                    self.assertEqual(q_search.cube_pair_cut_faults(q_search.parse_research_counters(err)),
+                                     {'cpc_cert_fail': slices, 'cpc_fp_unsupported': slices})
+            with self.subTest(build=build, switch='0'):
+                self.assertNotRegex(self.run_q(build, SLICES, **{CUT: '0'})[1], 'cpc_|CPC_')
 
 
 if __name__ == '__main__':

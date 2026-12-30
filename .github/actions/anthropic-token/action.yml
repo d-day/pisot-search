@@ -1,0 +1,53 @@
+name: Anthropic access token over OIDC
+description: >
+  Checks the repository owner ID, then exchanges this job's GitHub OIDC token for an Anthropic access
+  token (workload identity federation) and puts it, masked, in ANTHROPIC_ACCESS_TOKEN. The job needs
+  `id-token: write`. Account IDs come in as inputs from repository SECRETS, never variables: this repository
+  is public, its Actions logs are public, and only secrets are masked in them.
+inputs:
+  expected-owner-id: {required: true, description: numeric GitHub owner ID (secrets.REPO_OWNER_ID)}
+  federation-rule-id: {required: true, description: secrets.ANTHROPIC_FEDERATION_RULE_ID}
+  organization-id: {required: true, description: secrets.ANTHROPIC_ORGANIZATION_ID}
+  service-account-id: {required: true, description: secrets.ANTHROPIC_SERVICE_ACCOUNT_ID}
+  workspace-id: {required: true, description: secrets.ANTHROPIC_WORKSPACE_ID}
+runs:
+  using: composite
+  steps:
+    - name: Refuse unless the repository owner is the expected numeric owner ID
+      shell: bash
+      env:
+        OWNER_ID: ${{ github.repository_owner_id }}
+        EXPECTED: ${{ inputs.expected-owner-id }}
+      run: |
+        [ -n "$EXPECTED" ] || { echo "::error::repository secret REPO_OWNER_ID is not set"; exit 1; }
+        [ "$OWNER_ID" = "$EXPECTED" ] || { echo "::error::owner ID does not match REPO_OWNER_ID"; exit 1; }
+    - name: Exchange the GitHub OIDC token for an Anthropic access token
+      shell: bash
+      env:
+        FEDERATION_RULE_ID: ${{ inputs.federation-rule-id }}
+        ORGANIZATION_ID: ${{ inputs.organization-id }}
+        SERVICE_ACCOUNT_ID: ${{ inputs.service-account-id }}
+        WORKSPACE_ID: ${{ inputs.workspace-id }}
+      run: |
+        set -euo pipefail
+        for v in FEDERATION_RULE_ID ORGANIZATION_ID SERVICE_ACCOUNT_ID WORKSPACE_ID; do
+          [ -n "${!v}" ] || { echo "::error::repository secret ANTHROPIC_${v} is not set"; exit 1; }
+        done
+        jwt=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" | jq -er .value)
+        echo "::add-mask::$jwt"
+        resp=$(jq -n --arg a "$jwt" --arg f "$FEDERATION_RULE_ID" --arg o "$ORGANIZATION_ID" \
+                     --arg s "$SERVICE_ACCOUNT_ID" --arg w "$WORKSPACE_ID" \
+               '{grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: $a,
+                 federation_rule_id: $f, organization_id: $o, service_account_id: $s, workspace_id: $w}' \
+             | curl -sS https://api.anthropic.com/v1/oauth/token -H "content-type: application/json" --data @-)
+        access=$(jq -r '.access_token // empty' <<<"$resp" 2>/dev/null || true)
+        if [ -z "$access" ]; then
+          # The reason only: error type and message (secrets stay masked). Never the response's other fields.
+          why=$(jq -c '{type: (.error.type // .type // .error), message: (.error.message // .error_description // .message)}' <<<"$resp" 2>/dev/null || echo '"response was not JSON"')
+          echo "::error::token exchange refused: $why"
+          echo "Claims this job presented: repo ${{ github.repository }}, ref ${{ github.ref }}, event ${{ github.event_name }}, workflow ${{ github.workflow_ref }}"
+          exit 1
+        fi
+        echo "::add-mask::$access"
+        echo "ANTHROPIC_ACCESS_TOKEN=$access" >> "$GITHUB_ENV"

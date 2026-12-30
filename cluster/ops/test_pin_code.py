@@ -199,7 +199,8 @@ class Pin(unittest.TestCase):
         self.assertIn('a proof job cannot change pin', err)
         job, _, err = self.start('--watch-unit', 'x@*.service', '--node', 'n1', *ABOUT, '--pin', self.mid)
         self.assertIsNone(job)
-        self.assertIn('a watch runs no code of its own', err)
+        self.assertIn('removed (#818)', err)
+        self.assertIn('--program', err)
 
     # ---- a job that exists ----
     def test_a_job_started_again_keeps_its_pin_and_a_different_one_is_refused(self):
