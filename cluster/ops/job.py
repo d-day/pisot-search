@@ -47,6 +47,7 @@ sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '
 sys.path.append(os.path.join(REPO, 'muse-resume', 'pipeline'))
 import jobs as J  # noqa: E402
 import pin_code  # noqa: E402  (--pin: the commit a job's own code comes from)
+import interrupt as INT  # noqa: E402  (interrupt: cut the power to the Spot machine of a pinned test job)
 import live_settings as LS  # noqa: E402  (settings changed from the bucket: docs/LIVE_SETTINGS.md)
 import pisot_ntfy  # noqa: E402
 import wake  # noqa: E402
@@ -824,6 +825,150 @@ def stop(store, a):
         print('The program itself was not touched. Its node stays on, and costs money, until the program ends.')
 
 
+def interrupt_record_path(jid):
+    """Where the record of an interruption is kept: next to the job's results folder, not inside it."""
+    return os.path.join(runs_dir(), f'{jid}-interrupt.json')
+
+
+def save_interrupt_record(rec):
+    path = interrupt_record_path(rec['job'])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(rec, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def load_interrupt_record(jid, how):
+    """The saved record for this job and mode, or None when there is none, it is unreadable or it is for another mode."""
+    try:
+        with open(interrupt_record_path(jid), encoding='utf-8') as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or rec.get('job') != jid or rec.get('how') != how or not rec.get('node') \
+            or not isinstance(rec.get('at'), (int, float)):
+        return None
+    return rec
+
+
+def finished_interrupt_record(jid):
+    """The saved record of a cut of this job that really happened (not one only planned), or None. A second cut
+    would overwrite it, and one that fails to come back would then make a good first test impossible to check."""
+    try:
+        with open(interrupt_record_path(jid), encoding='utf-8') as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) and not rec.get('planned') else None
+
+
+def interrupt_cluster_name(p):
+    """The cluster file that drives the node. docs/fleet.json names a shared one, but on a computer whose files are
+    named after the nodes (`gcs-cent1.env`) only the node's own name exists: use it then. Never invent a copy."""
+    d = wake.W.clusters_dir()
+    if os.path.exists(os.path.join(d, p['cluster'] + '.env')) or not os.path.exists(os.path.join(d, p['node'] + '.env')):
+        return p['cluster']
+    return p['node']
+
+
+def interrupt_cmd(store, a, now):
+    """`interrupt`: preview (default), do it (--yes), or check the results afterwards (--check)."""
+    job = store.get(a.id)
+    if job is None:
+        sys.exit(f'error: no job {a.id}, or it cannot be read')
+    if a.check:
+        return interrupt_check(store, job, a.how)
+    try:
+        p = INT.plan(job, a.how, store.nodes(), now, FRESH_SEC, J.work_of, J.copies_results)
+    except INT.Refused as e:
+        print(f'{a.id}: will not interrupt:\n  ' + '\n  '.join(e.reasons), file=sys.stderr)
+        return 2
+    p = dict(p, cluster=interrupt_cluster_name(p))
+    if not a.yes:
+        print(INT.preview(p))
+        return 0
+    if finished_interrupt_record(a.id):
+        print(f'{a.id}: nothing was done: this job was already interrupted once '
+              f'({interrupt_record_path(a.id)}). One cut per job; start a new job for another test.', file=sys.stderr)
+        return 2
+    try:
+        done = INT.execute(p, wake.W.ops, wake.W.s3_read, wake.start_node, save=save_interrupt_record)
+    except INT.Refused as e:
+        print(f'{a.id}: nothing was done:\n  ' + '\n  '.join(e.reasons), file=sys.stderr)
+        return 2
+    print(f'{a.id}: interrupted {p["node"]} ({a.how}); back after {done["seconds"]} s. '
+          f'When the job ends: job.py interrupt {a.id} --how {a.how} --check')
+    return 0
+
+
+def interrupt_check(store, job, how):
+    """After the job ended: copy the results and check the interruption really happened, the restarted node ran
+    the pinned code, and the answers match the committed ledger for the cells that have a row there."""
+    if job.get('state') == 'on':
+        print(f'{job["id"]}: the job is still on; check it after it ends', file=sys.stderr)
+        return 2
+    cut = load_interrupt_record(job['id'], how)
+    if cut is None:
+        print(f'{job["id"]}: there is no record of an `{how}` interruption of this job on this computer '
+              f'({interrupt_record_path(job["id"])}), so nothing can be checked: a plain restart of the worker would look the same',
+              file=sys.stderr)
+        return 2
+    if cut.get('planned'):
+        print(f'{job["id"]}: the record was only planned: the cloud command did not finish, or its result was not saved; '
+              'look at the machine with job.py fleet --live. Nothing can be checked.', file=sys.stderr)
+        return 2
+    if cut.get('pin') != (job.get('pin') or ''):
+        print(f'{job["id"]}: the record was made for another pin ({str(cut.get("pin"))[:8]}), not this job\'s '
+              f'({str(job.get("pin") or "none")[:8]}); nothing can be checked', file=sys.stderr)
+        return 2
+    if 'new_boot' not in cut:
+        print(f'{job["id"]}: the record shows the machine was cut but never seen back on a new boot; '
+              'the run is not a finished interruption test', file=sys.stderr)
+    folders = collect(store, job)
+    if not folders:
+        print(f'{job["id"]}: no node has copied anything, so nothing can be checked')
+        return 1
+    ok = 'new_boot' in cut
+    if not any(os.path.basename(os.path.normpath(d)) == cut['node'] for d in folders):
+        ok = False
+        print(f'FAIL  no run folder from {cut["node"]}, the node that was interrupted')
+    for d in folders:
+        print(f'\n{d}')
+        for name, good, detail in INT.check_folder(d, job.get('pin') or '', cut):
+            ok = ok and good
+            print(f'  {"PASS" if good else "FAIL"}  {name}: {detail}')
+    checker = os.path.join(REPO_ROOT, 'analysis', 'check_test_run.py')
+    r = subprocess.run([sys.executable, checker] + [x for d in folders for x in ('--run-dir', d)],
+                       capture_output=True, text=True, check=False)
+    try:
+        summary, _ = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index('{'):])
+    except ValueError:
+        summary = {}
+    compared, skipped = summary.get('compared_with_ledger'), summary.get('not_compared') or []
+    print(f'\ncheck_test_run.py: {"PASS" if r.returncode == 0 else "FAIL"}; cells compared with the ledger: '
+          f'{compared if compared is not None else "unknown"}; finished but not compared (no ledger row): {len(skipped)}')
+    notes = [x for x in r.stdout.splitlines() if x.startswith('note:')]
+    for x in notes:
+        print(x)
+    if r.returncode != 0:
+        ok = False
+        print((r.stdout + r.stderr).strip()[-1500:])
+    elif notes:
+        ok = False
+        print('NOT CONFIRMED: the checker left the notes above (for example survivors the ledger lists that this run '
+              'does not), so the answers are not fully confirmed. Look at them before trusting this run.')
+    elif not compared:
+        ok = False
+        print('NOT CHECKED: no cell was compared with the ledger, so the answers are not confirmed. '
+              'Use cells that the ledger has rows for.')
+    if how == INT.ABRUPT:
+        print('NOT CHECKED: that a cell was taken back only after its old lease ran out. '
+              'It is not in the copied files; look for it in worker.log on the node.')
+    print(f'{job["id"]}: ' + ('every check here passed' if ok else 'a check FAILED or could not be made'))
+    return 0 if ok else 1
+
+
 # ---- following a job, and its results ----------------------------------------
 def runs_dir():
     return os.environ.get('TEST_RUNS_DIR') or os.path.expanduser('~/pisot-test-runs')
@@ -1217,6 +1362,14 @@ def parser():
     p = sub.add_parser('where', help='which node holds the data of a job (so a follow-up can run there)')
     p.add_argument('id')
     p.add_argument('--json', action='store_true', help='emit structured JSON')
+    p = sub.add_parser('interrupt', help='cut the power to the Spot machine of a pinned test job and bring it back '
+                                         '(docs/JOBS.md, "Interrupting a machine"); Google Cloud only')
+    p.add_argument('id')
+    p.add_argument('--how', choices=INT.HOWS, required=True,
+                   help='notice: a shutdown request, as before a reclaim; abrupt: a power cut')
+    p.add_argument('--yes', action='store_true', help='do it; without this, only print what would happen')
+    p.add_argument('--check', action='store_true',
+                   help='after the job ended: copy its results and check the cut, the pinned code and the answers (needs the saved record on this computer)')
     p = sub.add_parser('stop', help='nodes save their place and move on')
     p.add_argument('id')
     p = sub.add_parser('show', help='everything about one job')
@@ -1458,6 +1611,8 @@ def main(argv=None):
             return 0 if rows else 1
         elif a.cmd == 'config':
             return config(store, a, now)
+        elif a.cmd == 'interrupt':
+            return interrupt_cmd(store, a, now)
         elif a.cmd == 'stop':
             stop(store, a)
         elif a.cmd == 'wait':
