@@ -97,6 +97,31 @@ def list_folder(d):
     return files, ignored, subfolders
 
 
+def folder_lines(ignored, subfolders):
+    """The IGNORED and SUBFOLDERS NOT CHECKED lines for the ignored names and subfolders of list_folder, '' for none."""
+    ign = 'IGNORED: %d entries are not certificate files and were not read: %s' % (
+        len(ignored), ', '.join(repr(n) for n in ignored[:50])) if ignored else ''
+    sub = 'SUBFOLDERS NOT CHECKED: %d subfolders may hold certificates and were not read: %s' % (
+        len(subfolders), ', '.join(repr(n) for n in subfolders[:50])) if subfolders else ''
+    return ign, sub
+
+
+def certificate_files(d):
+    """For the callers of plan() other than this command line (recheck_run.py, recheck_item.py): the certificate files of
+    folder d.  Prints the IGNORED line, and refuses (SystemExit) a folder with a subfolder, which may hold certificates that
+    plan() does not read, and a file name with a control character."""
+    try:
+        files, ignored, subfolders = list_folder(d)
+    except (OSError, ValueError) as ex:
+        raise SystemExit('ERROR: %s' % ex)
+    ign, sub = folder_lines(ignored, subfolders)
+    if ign:
+        print(ign, flush=True)
+    if sub:
+        raise SystemExit('ERROR: %s; refused, nothing was checked' % sub)
+    return files
+
+
 def plan(d, tmp):
     """Group the files of folder d exactly as the command line does.
     Returns ([(key, files)], orphan claim keys): key is (t, case, L, mask), or ('leaf', file name);
@@ -140,10 +165,10 @@ if __name__ == '__main__':
         sys.exit('recheck.py: unexpected argument(s) after NPROC: %r' % sys.argv[3:])
     try:
         nproc = int(sys.argv[2]) if len(sys.argv) > 2 else 4
-        if nproc < 1:
+        if not 1 <= nproc <= 4096:           # the limit of the Rust checkers
             raise ValueError
     except ValueError:
-        sys.exit('recheck.py: NPROC is not a positive number: %r' % sys.argv[2])
+        sys.exit('recheck.py: NPROC is not a number from 1 to 4096: %r' % sys.argv[2])
     try:
         _, ignored, subfolders = list_folder(d)
     except (OSError, ValueError) as ex:
@@ -171,10 +196,11 @@ if __name__ == '__main__':
         rc = 1; print('CLAIMS WITHOUT CERTIFICATE FILES:', orphan[:5])
     if tot['leaves'][0] + tot['claims'][0] + tot['qclaims'][0] == 0:     # an empty folder proves nothing
         rc = 1; print('NOTHING CHECKED: no certificate and no claim was read')
-    if ignored:
-        print('IGNORED: %d entries are not certificate files and were not read: %s' % (len(ignored), ', '.join(repr(n) for n in ignored[:50])))
-    if subfolders:                           # they may hold certificates
-        rc = 1; print('SUBFOLDERS NOT CHECKED: %d subfolders may hold certificates and were not read: %s' % (len(subfolders), ', '.join(repr(n) for n in subfolders[:50])))
+    ign, sub = folder_lines(ignored, subfolders)
+    if ign:
+        print(ign)
+    if sub:                                  # they may hold certificates
+        rc = 1; print(sub)
     if wrep:
         print('WINDOW REPORT%s' % (' (INVALID: a group failed)' if rc else ''))
         for l in wrep: print(l)

@@ -24,7 +24,6 @@ Nothing here counts toward the proof.
 import argparse
 import collections
 import concurrent.futures
-import glob
 import gzip
 import hashlib
 import json
@@ -88,9 +87,11 @@ def sha256_of(path):
 
 
 def input_hashes(folder):
-    """{path: (size, sha256)} of every certificate and claim file in the folder (what plan() reads)."""
+    """{path: (size, sha256)} of every certificate and claim file in the folder: the files plan() reads, listed by the
+    same recheck.list_folder (hidden files too, and no pattern, so a folder name with [ or * is read as it is)."""
+    import recheck
     out = {}
-    for f in sorted(glob.glob(os.path.join(folder, '*.jsonl')) + glob.glob(os.path.join(folder, '*.jsonl.gz'))):
+    for f in recheck.list_folder(folder)[0]:
         out[f] = (os.path.getsize(f), sha256_of(f))
     return out
 
@@ -315,6 +316,7 @@ def main(argv=None):
         raise SystemExit(f'ERROR: no folder {a.dir}')
     checker_sha = recheck.checker_sha256()
     recheck_sha = sha256_of(recheck.__file__)       # the grouping and the parsing of the checker's output
+    recheck.certificate_files(a.dir)                # prints the ignored names; refuses a folder with a subfolder
     planned, orphan = recheck.plan(a.dir, tempfile.mkdtemp())
     if not planned:
         raise SystemExit(f'ERROR: no certificate files in {a.dir}')

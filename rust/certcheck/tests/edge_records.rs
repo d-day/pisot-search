@@ -190,7 +190,7 @@ fn an_extra_argument_is_refused() {
     let (rc, out, err) = run_folder("extra2", &good_folder(), &["/no/such/second/folder"], &[]);
     assert_eq!(rc, 2, "{} {}", out, err);
     assert!(err.contains("NPROC is not a number"), "{}", err);
-    let (rc, out, err) = run_folder("extra3", &good_folder(), &["100000"], &[]);
+    let (rc, out, err) = run_folder("extra3", &good_folder(), &["4097"], &[]);
     assert_eq!(rc, 2, "{} {}", out, err);
     assert!(err.contains("too large"), "{}", err);
 }
@@ -316,6 +316,10 @@ fn mixed_record_kinds_are_refused() {
                              "wpos": {}, "den": 1, "lden": 1, "lam": {}, "nu": [0, 0], "x": []}), "known-Q record"),
         ("qclaimmask", json!({"t": 16, "case": "B1", "L": 2, "type": "qclaim", "Q": [1, -2, 1], "mask": 0}), "known-Q record"),
         ("qclaimnoq", json!({"t": 16, "case": "B1", "L": 2, "type": "qclaim"}), "known-Q record"),
+        ("qclaimcls", json!({"t": 16, "case": "B1", "L": 2, "type": "qclaim", "Q": [1, -2, 1], "cls": [0, 0]}), "known-Q record"),
+        ("qclaimcuts", json!({"t": 16, "case": "B1", "L": 2, "type": "qclaim", "Q": [1, -2, 1], "cuts": []}), "known-Q record"),
+        ("qclaimcounts", json!({"t": 16, "case": "B1", "L": 2, "type": "qclaim", "Q": [1, -2, 1], "counts": [16]}), "known-Q record"),
+        ("qclaimrange", json!({"t": 16, "case": "B1", "L": 2, "type": "qclaim", "Q": [1, -2, 1], "range": [65, 65]}), "known-Q record"),
     ];
     for (name, r, why) in cases {
         let mut recs = all_classes(&good());

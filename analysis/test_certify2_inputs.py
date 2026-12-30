@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CUTS = os.path.join(HERE, 'root_coordinate_cuts')
@@ -177,6 +178,33 @@ class ThroughTheCheckers(unittest.TestCase):
             rc, out = self.run_recheck(d, 'x')
             self.assertIn('NPROC', out)
             self.assertNotEqual(rc, 0)
+
+    def test_recheck_refuses_nproc_0_and_above_4096(self):
+        # A folder that does not exist: if the NPROC check ever broke, the run stops at the folder, starting no process.
+        with tempfile.TemporaryDirectory() as d:
+            for n in ('0', '4097'):
+                rc, out = self.run_recheck(os.path.join(d, 'no-such-folder'), n)
+                self.assertEqual(rc, 1, out)
+                self.assertIn('NPROC is not a number from 1 to 4096', out)
+                self.assertNotIn('all certificates passed', out)
+
+    def test_recheck_refuses_a_file_name_with_a_control_character(self):
+        import recheck
+        bad = 'leaf_y\nRESULT.jsonl'
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'leaf_x.jsonl'), 'w') as fh:
+                fh.write(''.join(json.dumps(r) + '\n' for r in GOOD_LEAVES + [rec(range=[65, 65])]))
+            try:
+                open(os.path.join(d, bad), 'w').close()
+            except OSError:                       # Windows allows no control character in a file name
+                with mock.patch.object(recheck.os, 'listdir', return_value=['leaf_x.jsonl', bad]), \
+                        self.assertRaisesRegex(ValueError, 'control character'):
+                    recheck.list_folder(d)
+                return
+            rc, out = self.run_recheck(d, '1')
+            self.assertEqual(rc, 1, out)
+            self.assertIn('control character', out)
+            self.assertNotIn('all certificates passed', out)
 
     def test_recheck_checks_hidden_files_and_fails_on_subfolders(self):
         with tempfile.TemporaryDirectory() as d:
