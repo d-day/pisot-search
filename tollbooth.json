@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T06:19:15Z",
+ "generated_at": "2026-12-30T06:24:34Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,103 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-30T02:53:43Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52666481092,
-   "jobs": 20,
-   "longest_job": 132.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": null,
-   "slowest_checkout": 6.0,
-   "start_spread": 194.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     122.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 108.3,
-    "changes": 3.5,
-    "checks": 17.1,
-    "cluster": 22.0,
-    "enum": 1.3,
-    "fleet": 11.5,
-    "gap": 14.0,
-    "rust": 16.3,
-    "turnstile": 5.0,
-    "wait": 7.0
-   },
-   "wall": 206.0,
-   "warn_sec": 300.0
-  },
-  {
-   "branch": "test/fp16-eval-method-differential",
-   "conclusion": "success",
-   "created": "2026-12-30T02:55:52Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52666764657,
-   "jobs": 16,
-   "longest_job": 144.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 796,
-   "slowest_checkout": 5.0,
-   "start_spread": 164.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     132.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     102.1,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     76.6,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     70.4,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     63.0,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     62.0,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     61.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 119.0,
-    "changes": 3.0,
-    "checks": 8.5,
-    "cluster": 25.5,
-    "gap": 8.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 174.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/cpc-fp-unsupported-counter",
    "conclusion": "success",
@@ -1510,6 +1413,129 @@
     "wait": 10.0
    },
    "wall": 211.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/tighten-agent-docs",
+   "conclusion": "success",
+   "created": "2026-12-30T06:20:58Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52693879027,
+   "jobs": 20,
+   "longest_job": 139.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 814,
+   "slowest_checkout": 8.0,
+   "start_spread": 174.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     131.1,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     92.3,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.9,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     81.0,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     73.5,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     61.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 100.0,
+    "changes": 5.0,
+    "checks": 7.9,
+    "cluster": 18.0,
+    "enum": 3.7,
+    "fleet": 6.1,
+    "gap": 22.0,
+    "rust": 11.3,
+    "turnstile": 5.0,
+    "wait": 7.0
+   },
+   "wall": 186.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/tighten-priority-group-2-docs-pr-2",
+   "conclusion": "success",
+   "created": "2026-12-30T06:21:02Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52693890518,
+   "jobs": 18,
+   "longest_job": 138.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 813,
+   "slowest_checkout": 5.0,
+   "start_spread": 185.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     129.8,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     103.8,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     92.8,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.8,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     81.8,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     80.2,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     62.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 112.3,
+    "changes": 2.5,
+    "checks": 9.2,
+    "cluster": 31.5,
+    "fleet": 22.5,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 6.0
+   },
+   "wall": 195.0,
    "warn_sec": 150.0
   }
  ],
