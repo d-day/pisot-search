@@ -138,9 +138,14 @@ The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three environ
   "all certificates passed". The exit code is still 0 when the checked groups pass, because the driver tracks
   the skipped groups itself and reads the exit code. A name that is not a group is reported on stderr and skips nothing.
 - `CERTCHECK_WORST_START=<number>` starts the least negative bound there, so a resumed run ends
-  with the same bound as a run done in one go. It must be negative. The value is trusted, not recomputed, and the
-  output has a `NOTE:` line when it is used. It never changes whether a certificate or claim passes.
+  with the same bound as a run done in one go. It must be 0 or less (a recorded bound can be exactly `0e0`). The value is trusted,
+  not recomputed, and the output has a `NOTE:` line when it is used. It does not change whether a certificate or claim
+  is accepted by the exact function. In mode `fast` it can, though, stop the exact recheck of fast-accepted records
+  whose bound is below it, and that recheck is the backstop against a fault in `fast.rs`. So "it never changes a verdict"
+  holds only if `fast.rs` is correct.
 - A run that reads no certificate and no claim (an empty file or folder) ends with `NOTHING CHECKED` and `RESULT: FAILED`, in `certcheck`, `certcheck-fast` and `certify2.py`.
+  `recheck.py` calls `certify2.py` once per group, so there a group whose files hold no record fails too, while both Rust checkers fail only a whole run that read nothing. `out/hard` is known to contain empty `.jsonl` files.
+- The test-run driver keeps a failure that belongs to the whole run (a failing exit code with no failed group, such as `Level-2 report incomplete` or `NOTHING CHECKED`) in `stages.json` as `run_failed`. A restart then skips the finished groups, the checker ends with `PARTIAL` and exit 0, and the driver still reports `FAILED`.
 
 ## Independent code review (ASTRA, 2026-12-29)
 

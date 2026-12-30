@@ -46,12 +46,44 @@ fn run(name: &str, recs: &[Value]) -> (i32, String, String) {
 
 #[test]
 fn good_control_passes() {
+    // this claim is covered by empty patterns, with or without the leaves; the test
+    // `a_claim_is_covered_because_of_its_leaves` shows a claim that needs them
     let mut recs = all_classes(&good());
     recs.push(with(claim(), "range", json!([65, 65])));
     let (rc, out, err) = run("good", &recs);
     assert_eq!(rc, 0, "{} {}", out, err);
     assert!(out.contains("all certificates passed"), "{}", out);
     assert!(!out.contains("UNCOVERED"), "{}", out);
+}
+
+
+/// 28 real records of the committed sample `analysis/root_coordinate_cuts/certs/sample_t14_L8.tgz`: the leaves and
+/// splits of the cell t = 14, A0, L = 8, mask 0, for A1 = 57..59, all four classes.
+const REAL: &str = include_str!("data/t14_A0_L8_m0_57_59.jsonl");
+
+fn real_records() -> Vec<Value> {
+    REAL.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+fn real_claim() -> Value {
+    json!({"type": "claim", "t": 14, "case": "A0", "L": 8, "mask": 0, "range": [57, 59]})
+}
+
+/// A claim that is covered only because of its leaves: with all four classes the run passes, and without the
+/// records of one class the claim is uncovered. (The claim of `good_control_passes` is covered by empty patterns.)
+#[test]
+fn a_claim_is_covered_because_of_its_leaves() {
+    let mut recs = real_records();
+    recs.push(real_claim());
+    let without: Vec<Value> = recs.iter().filter(|r| r.get("cls") != Some(&json!([1, 1]))).cloned().collect();
+    assert!(without.len() < recs.len());
+    let (rc, out, err) = run("real", &recs);
+    assert_eq!(rc, 0, "{} {}", out, err);
+    assert!(out.contains("all certificates passed"), "{}", out);
+    assert!(out.contains("26 checked, 0 failed"), "{}", out);
+    let (rc, out, _) = run("realdrop", &without);
+    assert_eq!(rc, 1, "{}", out);
+    assert!(out.contains("UNCOVERED"), "{}", out);
+    assert!(!out.contains("all certificates passed"), "{}", out);
 }
 
 /// A level-2 claim for L = 2^60 has an admissible A2 range far outside i64. It used to read as "no admissible

@@ -54,6 +54,14 @@ FAKE = textwrap.dedent('''\
     print('RESULT: ' + ('FAILED' if fail else 'all certificates passed, all claims covered'), flush=True)
     print('fast path: 40 accepted, 0 left to the exact function; disagreements (CERTCHECK_MODE=both): 0; '
           'largest fast-exact gap (scaled by lden): 0e0', file=sys.stderr, flush=True)
+    runfail = bool(os.environ.get('FAKE_RUNFAIL'))   # a failure of the whole run that no group line shows
+    if runfail:
+        print('Level-2 report incomplete', flush=True)
+        print('RESULT: FAILED', flush=True)
+        sys.exit(1)
+    if skip and not todo:
+        print('RESULT: PARTIAL: %%d groups skipped (CERTCHECK_SKIP) were not checked here' %% len(skip), flush=True)
+        sys.exit(0)
     sys.exit(1 if fail else 0)
     ''') % (GROUPS,)
 
@@ -108,6 +116,36 @@ class CertcheckRun(unittest.TestCase):
         self.assertEqual(cr.mode_from({'PISOT_TEST_CERTCHECK_MODE': 'both'}), 'both')
         with self.assertRaises(SystemExit):
             cr.mode_from({'PISOT_TEST_CERTCHECK_MODE': 'fastest'})
+
+    def test_a_failure_of_the_whole_run_survives_a_restart(self):
+        # no group failed, but the checker ended with exit 1 (as for "Level-2 report incomplete")
+        p = self.start(FAKE_RUNFAIL='1')
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        s = self.stages()
+        self.assertEqual(s['result'], 'FAILED')
+        self.assertIn('exited with 1', s['run_failed'])
+        # restart: every group is done, so the checker skips them all, prints PARTIAL and exits 0
+        p = self.start()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        s = self.stages()
+        self.assertEqual(s['result'], 'FAILED', 'a restart must not turn a failed run into a passed one')
+        self.assertIn('exited with 1', s['run_failed'])
+        calls = self.lines(os.path.join(self.certs, 'calls.jsonl'))
+        self.assertEqual(len(calls), 2, 'the second start did run the checker')
+        self.assertEqual(len(calls[1]['skip']), 4)
+
+    def test_a_run_that_passed_stays_passed_after_a_restart(self):
+        p = self.start()
+        p.communicate(timeout=60)
+        self.assertEqual(self.stages()['result'], 'passed')
+        p = self.start()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        s = self.stages()
+        self.assertEqual(s['result'], 'passed')
+        self.assertIsNone(s.get('run_failed'))
 
     def test_a_whole_run(self):
         p = self.start(PISOT_TEST_CERTCHECK_MODE='both')

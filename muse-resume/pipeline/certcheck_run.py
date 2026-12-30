@@ -324,14 +324,18 @@ def main(argv=None):
     env.pop('CERTCHECK_WORST_START', None)
     if run and run.worst() is not None:
         env['CERTCHECK_WORST_START'] = run.worst()
+    # A failure that belongs to the whole run (the checker ended with a failing exit code although no group failed,
+    # for example "Level-2 report incomplete" or "NOTHING CHECKED") is kept in stages.json. A restart skips the
+    # finished groups, so the checker would end with "PARTIAL" and exit 0 and the run would read as passed.
+    prev_stages = {}
+    try:
+        prev_stages = json.load(open(os.path.join(a.run_dir, 'stages.json')))
+    except (OSError, ValueError):
+        pass
+    carried_failure = prev_stages.get('run_failed')
     if run and not run.pending():
         for c in run.cells:
             run.close_if_done(c)
-        prev_stages = {}
-        try:
-            prev_stages = json.load(open(os.path.join(a.run_dir, 'stages.json')))
-        except (OSError, ValueError):
-            pass
         if prev_stages.get('result') == 'passed' and not prev_stages.get('orphans'):
             log('every group is already done')
             child = None
@@ -440,10 +444,16 @@ def main(argv=None):
         shadow.emit('run_end', reason='failed', wall_sec=round(time.time() - t0, 3), stages=totals)
         shadow.close()
         return 2
-    totals['result'] = 'stopped' if stopped else ('passed' if rc == 0 and not run.failed_groups else 'FAILED')
+    run_failed = carried_failure or (f'the checker exited with {rc} although no group failed'
+                                     if rc != 0 and not stopped and not run.failed_groups else None)
+    if run_failed and not stopped:
+        log('LOOK: the run FAILED: ' + run_failed)
+    totals['result'] = 'stopped' if stopped else (
+        'passed' if rc == 0 and not run.failed_groups and not run_failed else 'FAILED')
     _write(os.path.join(a.run_dir, 'stages.json'), {**run.totals(), 'result': totals['result'],
                                                     'fast_path': summary.get('fast_path'),
-                                                    'orphans': summary.get('orphans')})
+                                                    'orphans': summary.get('orphans'),
+                                                    'run_failed': run_failed})
     shadow.emit('run_end', reason='stopped' if stopped else 'done', wall_sec=round(time.time() - t0, 3),
                 stages=totals)
     shadow.close()

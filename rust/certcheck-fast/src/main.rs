@@ -855,14 +855,14 @@ fn main() {
     let mut carried: Option<String> = None;
     if let Ok(w) = std::env::var("CERTCHECK_WORST_START") {
         match w.trim().parse::<f64>() {
-            // a proved bound is negative; a carried value of 0 or more would also stop exact recomputation of
-            // every record, so it is refused
-            Ok(v) if v.is_finite() && v < 0.0 => {
+            // a proved bound is at most 0 (a strict multiplier admits exactly 0, and recorded runs print 0e0); a
+            // carried value above 0 would stop the exact recheck of every fast-accepted record, so it is refused
+            Ok(v) if v.is_finite() && v <= 0.0 => {
                 tot.worst = Some(v);
                 carried = Some(w.trim().to_string());
             }
             _ => {
-                eprintln!("CERTCHECK_WORST_START: not a negative number: {}", w);
+                eprintln!("CERTCHECK_WORST_START: not a number that is 0 or less: {}", w);
                 std::process::exit(2);
             }
         }
@@ -1018,6 +1018,8 @@ fn main() {
     }
     let result = if rc {
         "FAILED".to_string()
+    } else if skipped > 0 && nothing {
+        format!("PARTIAL: {} groups skipped (CERTCHECK_SKIP) were not checked here; no group was checked in this run", skipped)
     } else if skipped > 0 {
         format!("PARTIAL: {} groups skipped (CERTCHECK_SKIP) were not checked here; the groups that were checked passed", skipped)
     } else {

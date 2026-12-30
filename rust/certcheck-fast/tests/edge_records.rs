@@ -63,8 +63,9 @@ fn run_env<M: AsRef<std::ffi::OsStr>>(name: &str, mode: M, recs: &[Value], env: 
 
 #[test]
 fn good_control_passes() {
-    // all four classes of the good leaf, and a claim they cover: the run passes, so a refusal below is not a
-    // broken harness and "covered" is shown to be possible
+    // all four classes of the good leaf and a claim at A1 = 65: the run passes, so a refusal below is not a
+    // broken harness. This claim is covered by empty patterns, with or without the leaves; the test
+    // `a_claim_is_covered_because_of_its_leaves` shows a claim that needs them.
     let mut recs = all_classes(&good());
     recs.push(with(claim(), "range", json!([65, 65])));
     for m in ["fast", "both"] {
@@ -72,6 +73,37 @@ fn good_control_passes() {
         assert_eq!(rc, 0, "{}: {}", m, out);
         assert!(out.contains("all certificates passed"), "{}", out);
         assert!(!out.contains("UNCOVERED"), "{}: {}", m, out);
+    }
+}
+
+/// 28 real records of the committed sample `analysis/root_coordinate_cuts/certs/sample_t14_L8.tgz`: the leaves and
+/// splits of the cell t = 14, A0, L = 8, mask 0, for A1 = 57..59, all four classes.
+const REAL: &str = include_str!("data/t14_A0_L8_m0_57_59.jsonl");
+
+fn real_records() -> Vec<Value> {
+    REAL.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+fn real_claim() -> Value {
+    json!({"type": "claim", "t": 14, "case": "A0", "L": 8, "mask": 0, "range": [57, 59]})
+}
+
+/// A claim that is covered only because of its leaves: with all four classes the run passes, and without the
+/// records of one class the claim is uncovered. (The claim of `good_control_passes` is covered by empty patterns.)
+#[test]
+fn a_claim_is_covered_because_of_its_leaves() {
+    let mut recs = real_records();
+    recs.push(real_claim());
+    let without: Vec<Value> = recs.iter().filter(|r| r.get("cls") != Some(&json!([1, 1]))).cloned().collect();
+    assert!(without.len() < recs.len());
+    for m in ["fast", "both"] {
+        let (rc, out, err) = run("real", m, &recs);
+        assert_eq!(rc, 0, "{}: {} {}", m, out, err);
+        assert!(out.contains("all certificates passed"), "{}: {}", m, out);
+        assert!(out.contains("26 checked, 0 failed"), "{}: {}", m, out);
+        let (rc, out, _) = run("realdrop", m, &without);
+        assert_eq!(rc, 1, "{}: {}", m, out);
+        assert!(out.contains("UNCOVERED"), "{}: {}", m, out);
+        assert!(!out.contains("all certificates passed"), "{}: {}", m, out);
     }
 }
 
@@ -177,6 +209,7 @@ fn a_skipped_group_is_never_reported_as_passed() {
         assert!(!out.contains("all certificates passed"), "{}: {}", m, out);
         assert!(out.contains("SKIPPED: 1 groups"), "{}: {}", m, out);
         assert!(out.contains("RESULT: PARTIAL"), "{}: {}", m, out);
+        assert!(out.contains("no group was checked in this run"), "{}: {}", m, out);
         assert_eq!(rc, 0, "{}: {}", m, out); // the test-run driver reads the exit code of the groups it asked for
     }
     // the same records without the skip fail
@@ -193,17 +226,20 @@ fn skip_of_an_unknown_group_changes_nothing() {
     assert_eq!(rc == 0, out.contains("all certificates passed"), "{} {}", out, err);
 }
 
-/// CERTCHECK_WORST_START must be a negative number; a value that is carried over is named in the output.
+/// CERTCHECK_WORST_START must be 0 or less (recorded runs print a bound of exactly 0e0, and the test-run driver
+/// carries it over when it resumes); a value that is carried over is named in the output.
 #[test]
-fn worst_start_must_be_negative_and_is_named() {
-    for bad in ["0", "5", "x", "NaN"] {
+fn worst_start_is_at_most_zero_and_is_named() {
+    for bad in ["0.5", "5", "x", "NaN", "inf"] {
         let (rc, out, err) = run_env("ws", "fast", &[good()], &[("CERTCHECK_WORST_START", bad)]);
         assert_eq!(rc, 2, "{}: {} {}", bad, out, err);
-        assert!(err.contains("not a negative number"), "{}: {}", bad, err);
+        assert!(err.contains("not a number that is 0 or less"), "{}: {}", bad, err);
     }
     let mut recs = all_classes(&good());
     recs.push(with(claim(), "range", json!([65, 65])));
-    let (rc, out, _) = run_env("wsok", "fast", &recs, &[("CERTCHECK_WORST_START", "-3")]);
-    assert_eq!(rc, 0, "{}", out);
-    assert!(out.contains("NOTE: the bound below starts from CERTCHECK_WORST_START=-3"), "{}", out);
+    for ok in ["-3", "0", "0e0", "-0.0"] {
+        let (rc, out, _) = run_env("wsok", "fast", &recs, &[("CERTCHECK_WORST_START", ok)]);
+        assert_eq!(rc, 0, "{}: {}", ok, out);
+        assert!(out.contains(&format!("NOTE: the bound below starts from CERTCHECK_WORST_START={}", ok)), "{}: {}", ok, out);
+    }
 }
