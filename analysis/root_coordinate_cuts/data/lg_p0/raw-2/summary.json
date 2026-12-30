@@ -1,0 +1,13 @@
+{
+ "verdict": "DONE",
+ "arm": "raw",
+ "seed_base": 500000,
+ "merged": false,
+ "cells": 7,
+ "paths": 1974000,
+ "paths_per_slice": 2000,
+ "workers": 6,
+ "wall_sec": 206,
+ "commit": "",
+ "enum_q_sha256": "2ad9de1cc404e3a7163eeb55f143aa8f41eb9986deff9a6ba95c5b5cd8ae5b7c"
+}

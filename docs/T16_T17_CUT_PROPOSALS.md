@@ -19,6 +19,8 @@ This page ranks what could make them feasible, and says what each idea rests on.
   Its leading coefficient is `2` in every cell, so its tree should not grow with `L`.
 - **Modelled gain of that idea:** `10^3.2` at `t = 14` rising to `10^5.6` at `t = 17`.
   The identity behind it is proved below; the gain is a model and needs one sampler run to confirm or kill.
+- **Measured at `t = 14`, the model fails (2026-12-30):** the companion tree is `10^3.5` below the raw Q tree but `10^2.6` above production on case-B cells.
+  The model priced a companion cell as a production cell, so it counted production's cuts as free; see [LOOKING_GLASS_P0.md](../analysis/root_coordinate_cuts/LOOKING_GLASS_P0.md).
 
 ## Words used here
 
@@ -165,7 +167,8 @@ Four exact consequences, each used by the search below:
 
 - **D1, the trace:** $w_1=L+2k-4m-2(e-\delta)$, from (5).
   It does not depend on `A_1`.
-- **D2, the roots:** $v_1,\dots,v_{m-1}\in(0,4)$ and $\tilde y_m<v_m<4+A/L$.
+- **D2, the roots:** $v_1,\dots,v_{m-1}\in(0,4)$ and $\tilde y_m<v_m\le4+A/L$.
+  The upper bound is strict when $m>1$; equality needs a single pole at `4` ([ASTRA review](../analysis/root_coordinate_cuts/ASTRA_LG_REVIEW.md)).
 - **D3, the poles:** if $\delta=1$ then $\sum_k\tau_k/v_k=L/2$; if $e=1$ then $\sum_k\tau_k/(v_k-4)=L/2$.
 - **D4, the energy bound:** $|\mathrm{disc}\,\tilde W|\ \ge\ 2^{t'-2}\,n\,|\tilde W(0)|^\delta|\tilde W(4)|^e\,(2m/A)^m$, with $n\ge1$ the integer of Theorem 4.
 
@@ -174,6 +177,7 @@ Four exact consequences, each used by the search below:
 - **Checked so far:** at all 27 saved points of `certs/witness_points_t14_L6.jsonl`, the corollary and D2 to D4 hold: $\sum\tau_k=A/2$ to 4 decimals, every $\tau_k>0$, both pole sums equal `3.0`.
   That is arithmetic on stored points, run on the laptop in a second; it is not a search and not a proof.
 - **Checked on real units:** all 937 units of `data/units1.json` (traces `−2` to `3`, degree up to 38) pass, with 0 failures.
+  Only one of the 937 has trace `−2` (`A1`, `L = 1`, `t = 17`); the identities do not depend on the trace, but the check is not a sample of the target row.
   D1 and $\sum\tau_k=A/2$ were compared in exact integers; positivity, D2, D3 and D4 in floating point (laptop, `0.3 s`).
 - **Not checked:** positivity and D2 to D4 in exact arithmetic, and the script is not in the repository yet.
 
@@ -205,6 +209,9 @@ The companion search needs an upper bound for the budget `A` in each cell.
 
 ### Modelled gain
 
+**Superseded by measurement at `t = 14`:** see [LOOKING_GLASS_P0.md](../analysis/root_coordinate_cuts/LOOKING_GLASS_P0.md).\
+The figures below are kept as the record of the model and should not be quoted as a gain.
+
 This is a model, labelled as such.\
 It replaces each sampled cell by the sampled `L = 2` cell of the same row and case, raised by the measured growth per degree for the `e + δ` extra coefficients.
 
@@ -220,6 +227,8 @@ It replaces each sampled cell by the sampled `L = 2` cell of the same row and ca
 - **Error bar:** I cannot give a measured one.
   My judgement is a factor `30` either way; even `1,000` times worse leaves `t = 17` under `$5,000`.
 - **Why it could be worse:** the top root may lie up to $A/L\le4$ above `4`; the budget is known only as a bound; none of `enum_q`'s special cuts has a companion form yet.
+- **The flaw found later:** the sampled `L = 2` cell already includes every production cut.
+  At `t = 14`, case B, those cuts are worth about `10^6.6` at `L = 2`, so the error was about `10^6`, not a factor `30`.
 - **Why it could be better:** a companion cell is one trace value, while an `L = 2` cell sums about 15 of them.
 
 ### Evidence needed before it counts
