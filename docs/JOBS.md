@@ -35,8 +35,8 @@ python3 cluster/ops/job.py start bench-1                 # resumes
 - **`--disk-gb 400`:** estimated added GB (plus 20% headroom; see "Disk size").
 - **`--node aws-east1`:** restricts to named node(s); repeatable.
 - **`--searcher`, `--verifier`, `--enum-q`:** code/switch overrides, test jobs only (`docs/TEST_RUNS.md`). Cuts use `docs/EVALUATE.md`.
-- **`--survivors <file>`:** checks known survivors with no search.
-- **`--certs`, `--recheck`:** see "Certificates and rechecks".
+- **`--survivors <file>`:** preset over `--program` running `check_run.py` with no search.
+- **`--certs`, `--recheck`:** presets over `--program` (see "Certificates and rechecks").
 - **`--budget 2`:** per-node dollar cap (see "Budget of a job").
 - **`--workers 16`:** overrides cores (test jobs only).
 - **`--dry-run`:** checks and prints without writing. With `--wake`, still writes the job and dry-runs only the wake.
@@ -104,13 +104,15 @@ These fields show real start times, blockers, and running commits.
 
 ## Certificates and rechecks
 
-Same work as `test.sh --certs` and `--recheck`, on job nodes (`docs/TEST_RUNS.md`).
+`--certs` and `--recheck` are presets over `--program` (running `certcheck_run.py` and `recheck_run.py` with `copy: true`; `docs/TEST_RUNS.md`).
+Legacy `v: 1` `certs`, `recheck`, and `survivors` fields stay readable for existing queued jobs.
 
 ```
 python3 cluster/ops/job.py start recheck-1 --recheck t14cuts2/out/root --node aws-west2 --budget 2 --what ...
 python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 --node aws-west2 --what ...
 ```
 
+- **Presets:** `job.py start --certs`, `--recheck`, or `--survivors` prints the equivalent `--program` command to stderr and submits a `program` job with `copy: true` and `--cell-feed yes`.
 - **Exactly one `--node`** (or `--same-node-as <earlier job>`), because files live on that machine. Always a test (no queue/cells/other code).
 - **Update nodes first:** older nodes refuse these and now report unreadable jobs in `list`.
 
@@ -121,8 +123,8 @@ python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 -
 
 | Setting | Scope | Values |
 |---|---|---|
-| `PISOT_TEST_CERTCHECK_MODE` | `--certs` | `fast`, `exact`, `both` |
-| `PISOT_TEST_RECHECK_SHA256` | `--recheck` | Required folder hash |
+| `PISOT_TEST_CERTCHECK_MODE` | `--certs`/`--program` | `fast`, `exact`, `both` |
+| `PISOT_TEST_RECHECK_SHA256` | `--recheck`/`--program` | Required folder hash |
 | `PISOT_TEST_LEASE_TTL` | searches | Lease seconds |
 | `PISOT_TEST_CRASH_AFTER_SEC` | searches | `1`–`3600` s |
 | `PISOT_TEST_FAIL_CELL` | searches | One cell (`B12.1.4`) |
@@ -155,19 +157,19 @@ python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 -
 | `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC` | searches | `0`–`30` s (`5` def) |
 | `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | searches | `1`–`200` (`25` def) |
 | `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | searches | `1`–`16` threads |
-| `PISOT_TEST_SURVIVORS_TIER` | `--survivors` | `easy`, `hard`, `all` |
-| `PISOT_TEST_SURVIVORS_PART` | `--survivors` | Slice (e.g. `1/4`) |
-| `PISOT_TEST_BB` | `--survivors` | `python` or `c` |
-| `PISOT_TEST_BB_THREADS` | `--survivors` | Threads per survivor |
+| `PISOT_TEST_SURVIVORS_TIER` | `--survivors`/`--program` | `easy`, `hard`, `all` |
+| `PISOT_TEST_SURVIVORS_PART` | `--survivors`/`--program` | Slice (e.g. `1/4`) |
+| `PISOT_TEST_BB` | `--survivors`/`--program` | `python` or `c` |
+| `PISOT_TEST_BB_THREADS` | `--survivors`/`--program` | Threads per survivor |
 | `PISOT_TEST_PROGRAM_AWS_KEY` | `--program` | `1` S3 key, `0` off |
-| `PISOT_TEST_WALK` | `--survivors` | `python` or `fast` |
-| `PISOT_TEST_WALK_TRACE` | `--survivors` | `0` or `1` |
-| `PISOT_TEST_FIRST_HIT` | `--survivors` | `0` or `1` |
-| `PISOT_TEST_PROFILE` | `--survivors` | `0` or `1` |
-| `PISOT_TEST_MAX_NODES` | `--survivors` | LLL node budget |
-| `PISOT_TEST_LATE_CAP` | `--survivors` | Long walk cap |
-| `PISOT_TEST_WALK_CAP_A` | `--survivors` | Short walk cap A |
-| `PISOT_TEST_WALK_CAP_B` | `--survivors` | Short walk cap B |
+| `PISOT_TEST_WALK` | `--survivors`/`--program` | `python` or `fast` |
+| `PISOT_TEST_WALK_TRACE` | `--survivors`/`--program` | `0` or `1` |
+| `PISOT_TEST_FIRST_HIT` | `--survivors`/`--program` | `0` or `1` |
+| `PISOT_TEST_PROFILE` | `--survivors`/`--program` | `0` or `1` |
+| `PISOT_TEST_MAX_NODES` | `--survivors`/`--program` | LLL node budget |
+| `PISOT_TEST_LATE_CAP` | `--survivors`/`--program` | Long walk cap |
+| `PISOT_TEST_WALK_CAP_A` | `--survivors`/`--program` | Short walk cap A |
+| `PISOT_TEST_WALK_CAP_B` | `--survivors`/`--program` | Short walk cap B |
 
 - **Notes:** `PISOT_TEST_PIECE_QUEUE` details in [PIECE_QUEUE.md](PIECE_QUEUE.md); `TABLE_UNITS` paces to 80% (raise table capacity first); `TABLE_REFRESH_PACED_SEC=0` re-reads every 30 s; `SURVIVORS_TIER` requires `.csv.gz`; `PISOT_TEST_WALK=fast` details in [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md); `PISOT_TEST_PROGRAM_AWS_KEY=1` passes only `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION` on Oracle/Google nodes (AWS uses instance role).
 
@@ -234,8 +236,8 @@ python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/
 aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 ```
 
-- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates the program path against the commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
-- **`--program`:** `.py` or `.sh` path from `--workdir` + args. Placeholders: `{out}`, `{workers}`, `{pylib}`, `{code}`.
+- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates program against commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
+- **`--program`:** `.py` or `.sh` path from `--workdir` + args. Placeholders: `{out}`, `{workers}`, `{pylib}`, `{code}`, `{bundle}`, `{run_dir}`, `{run_id}`, `{data}` (env: `PISOT_OUT`, `PISOT_WORKERS`, `PISOT_PYLIB`, `PISOT_CODE`, `PISOT_BUNDLE`, `PISOT_RUN_DIR`, `PISOT_RUN_ID`, `PISOT_DATA`).
 - **`--cell-feed yes|no` (required, `CELL-VISIBLE`):** `yes` checks program/imports write `stages.json` and `split_` checkpoints; `no` requires `--cell-feed-reason` (20–160 chars). Warns if `no` looks like cell work. Checked at start only.
 - **`--pip`:** pinned `name==version` packages only (no transitive deps); default Python has `mpmath` and `sympy`.
 - **Output:** `{out}` synced every 5 min + end to `<bucket>/queue/test-runs/<id>/out/` with `program.log` and `program.json`. Past 100,000 files, sync stops. Write atomically (temp name + rename). Never deletes from S3.

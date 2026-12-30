@@ -230,6 +230,85 @@ def upload_bundle(store, job, path):
     print(f'{job["id"]}: bundle uploaded ({job["bundle"][:12]}), private to the job, not in the output folder')
 
 
+def _default_preset_code(repo_root):
+    """Resolve origin/main to a commit SHA for preset program jobs, falling back to 'main'."""
+    git = shutil.which('git')
+    if git and repo_root and os.path.exists(os.path.join(repo_root, '.git')):
+        try:
+            p = subprocess.run([git, '-C', repo_root, 'rev-parse', '-q', '--verify', 'origin/main'],
+                               capture_output=True, text=True, check=False, timeout=15)
+            sha = p.stdout.strip()
+            if p.returncode == 0 and re.fullmatch(r'[0-9a-f]{40}', sha):
+                return sha
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return 'main'
+
+
+def expand_preset(a, want, repo_root=REPO):
+    """Translate --certs, --recheck, or --survivors into a standard program job."""
+    chosen = [k for k in ('certs', 'recheck', 'survivors') if getattr(a, k, None)]
+    if not chosen:
+        return
+    if len(chosen) > 1 or getattr(a, 'program', None) is not None:
+        raise J.BadJob('one kind of work per job: a program, survivors, certs or recheck')
+    preset = chosen[0]
+    if preset in ('certs', 'recheck'):
+        if a.proof:
+            raise J.BadJob(f'a {preset} job is never proof work')
+        if a.t:
+            raise J.BadJob(f'a {preset} job searches no lines: leave out --t')
+        for flag, val in (('cells', a.cells), ('searcher', a.searcher), ('verifier', a.verifier),
+                          ('enum_q', a.enum_q), ('queue', a.queue), ('per_cell', a.per_cell)):
+            if val:
+                raise J.BadJob(f'a {preset} job cannot have {flag}')
+        if len(want.get('nodes') or ()) != 1 and not want.get('same_node_as'):
+            raise J.BadJob(f'a {preset} job needs exactly one node (--node): what it reads is on that machine')
+        if preset == 'certs':
+            if not J.CERTS_RE.fullmatch(a.certs) or '..' in a.certs:
+                raise J.BadJob(f'bad certs {a.certs!r}: a folder on the node, like /var/lib/pisot/data/certs-t15')
+            prog = ['muse-resume/pipeline/certcheck_run.py', '--test-run', '{run_id}',
+                    '--run-dir', '{run_dir}', '--certs', a.certs, '--workers', '{workers}']
+        else:
+            if not J.RECHECK_RE.fullmatch(a.recheck) or '..' in a.recheck:
+                raise J.BadJob(f'bad recheck {a.recheck!r}: a folder under recheck_inputs on the node, '
+                               'like t14cuts2/out/root')
+            prog = ['muse-resume/pipeline/recheck_run.py', '--test-run', '{run_id}',
+                    '--run-dir', '{run_dir}', '--dir', '{data}/recheck_inputs/' + a.recheck,
+                    '--workers', '{workers}']
+        code = want.get('code') or _default_preset_code(repo_root)
+        want.pop(preset, None)
+    else:
+        if a.proof:
+            raise J.BadJob('a proof job cannot change survivors; use a test job')
+        if a.cells:
+            raise J.BadJob('a checker run takes its cells from the survivors file, not from cells')
+        if not J.PATH_RE.fullmatch(a.survivors):
+            raise J.BadJob(f'bad survivors: {a.survivors!r}')
+        prog = ['muse-resume/pipeline/check_run.py', '--test-run', '{run_id}',
+                '--run-dir', '{run_dir}', '--survivors', a.survivors, '--workers', '{workers}']
+        if a.per_cell:
+            prog += ['--per-cell', str(a.per_cell)]
+            want.pop('per_cell', None)
+        if 't_min' in want:
+            prog += ['--t-min', str(want.pop('t_min')), '--t-max', str(want.pop('t_max'))]
+        code = want.get('code') or want.pop('verifier', None) or _default_preset_code(repo_root)
+        want.pop('survivors', None)
+    want.update(
+        program=prog,
+        code=code,
+        workdir='',
+        shared=False,
+        copy=True,
+        kind=want.get('kind') or 'verification',
+    )
+    if getattr(a, 'cell_feed', None) is None:
+        a.cell_feed = 'yes'
+    print(f'note: --{preset} is a preset for --program "{shlex.join(prog)}" --code {code[:12]}',
+          file=sys.stderr)
+
+
+
 def preflight_program(want, repo=REPO, say=print):
     """Validate --program against local git when --code is present locally."""
     if not want.get('program') or not want.get('code'):
@@ -376,6 +455,7 @@ def start(store, a, now):
         if 't_min' not in want and not any(k in want for k in J.NO_SEARCH + ('survivors',)):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, or what to check: --survivors, --certs or --recheck')
+        expand_preset(a, want, REPO_ROOT)
         if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
             for name in ('searcher', 'verifier', 'code'):
                 if want.get(name):
@@ -400,7 +480,7 @@ def start(store, a, now):
                     want['nodes'] = overlap
                 else:
                     want['nodes'] = ref_nodes
-            elif any(k in want for k in J.ON_ONE_MACHINE):
+            elif any(k in want for k in J.ON_ONE_MACHINE) or a.certs or a.recheck:
                 sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
         check_files_in_commit(job)
@@ -887,31 +967,40 @@ def runs_dir():
     return os.environ.get('TEST_RUNS_DIR') or os.path.expanduser('~/pisot-test-runs')
 
 
+def is_check_job(job):
+    """True for certificate checks and rechecks (both v: 1 fields and program presets)."""
+    if J.work_of(job) in ('certs', 'recheck'):
+        return True
+    prog = job.get('program') or []
+    return bool(prog) and os.path.basename(prog[0]) in ('certcheck_run.py', 'recheck_run.py')
+
+
 def collect(store, job):
     """Copy what the nodes sent for the job into <runs_dir>/<id>/. Returns the run folders,
-    one per node (for a program job, the folder with its output and log), [] if there is nothing."""
+    one per node (or [dest] for a program job without copy=True), [] if there is nothing."""
     jid = job['id']
     if job['proof']:
         raise J.BadJob(f'{jid} is a proof job: its results are in the proof queue')
+    node_results = not job['program'] or bool(job.get('copy'))
     if not job['program'] and not J.copies_results(job):
         raise J.BadJob(f'{jid} does not copy its results: they are on the nodes that ran it'
                        + ('' if job['state'] == 'done' else
                           f'. "start {jid} --copy-results" makes the nodes copy them from now on'))
     dest = os.path.join(runs_dir(), jid)
-    src = J.test_queue(store.uri, jid) if job['program'] else J.results_of(store.uri, jid)
+    src = J.results_of(store.uri, jid) if node_results else J.test_queue(store.uri, jid)
     aws = shutil.which('aws')
     if not aws:
         raise J.BadJob('the aws command is needed to copy results; it was not found')
     os.makedirs(dest, exist_ok=True)
     for d, _, files in os.walk(dest):       # never judge by a verdict left from an earlier copy
-        for name in {'recheck_result.json', 'stages.json'} & set(files) if not job['program'] else ():
+        for name in {'recheck_result.json', 'stages.json'} & set(files) if node_results else ():
             os.remove(os.path.join(d, name))
     # --exact-timestamps: without it a newer file of the same size is not fetched again.
     p = subprocess.run([aws, 's3', 'sync', src, dest, '--exact-timestamps', '--only-show-errors', '--no-progress'],
                        capture_output=True, text=True, check=False)
     if p.returncode != 0:
         raise J.S3Transient(f'could not copy {src}: {(p.stderr or p.stdout).strip()[-300:]}')
-    if job['program']:
+    if not node_results:
         return [dest] if os.listdir(dest) else []
     return sorted(e.path for e in os.scandir(dest) if e.is_dir() and os.listdir(e.path))
 
@@ -932,7 +1021,7 @@ def missing_nodes(store, job, folders):
     """The nodes that ran the job but have no run folder in the copy. A node uploads its run folder a few
     seconds after the job is marked done, so a copy made at once can miss it. [] for a program job (one folder,
     not one per node) and when the list of nodes cannot be read: not knowing is not a warning."""
-    if job['program']:
+    if job['program'] and not job.get('copy'):
         return []
     finder = getattr(store, 'job_nodes', None)          # a stand-in store in a test may not have it
     if finder is None:
@@ -950,7 +1039,7 @@ def show_results(store, job):
     the job is a check and its verdict is not here: no answer is never a pass. Also False when a node
     that ran the job has no folder in the copy yet (it may still be uploading: copy again)."""
     folders = collect(store, job)
-    check = J.work_of(job) in ('certs', 'recheck')
+    check = is_check_job(job)
     if not folders:
         print(f'{job["id"]}: no node has copied anything' + (', so there is no verdict' if check else ''))
         return not check

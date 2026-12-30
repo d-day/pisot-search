@@ -15,9 +15,11 @@ job, through the environment:
   PISOT_TEST_UPLOAD    s3://... where the output folder is copied ('' for nowhere)
 
 In the arguments, {out} is the job's output folder, {workers} the number of cores to use,
-{pylib} the folder the packages went to, {code} the top of the checked-out commit and {bundle}
-the folder the private input was unpacked to.
-The program also finds them as PISOT_OUT, PISOT_WORKERS, PISOT_PYLIB, PISOT_CODE and PISOT_BUNDLE.
+{pylib} the folder the packages went to, {code} the top of the checked-out commit, {bundle}
+the folder the private input was unpacked to, {run_dir} the job's run folder (parent of {out},
+where run.json and stages.json live), {run_id} the job's run id and {data} the node's data folder.
+The program also finds them as PISOT_OUT, PISOT_WORKERS, PISOT_PYLIB, PISOT_CODE, PISOT_BUNDLE,
+PISOT_RUN_DIR, PISOT_RUN_ID and PISOT_DATA.
 PISOT_RESUME=1 says the output folder already holds files from an earlier start: a program
 that is stopped and started again should skip the work it finds done there.
 
@@ -359,7 +361,7 @@ class Uploader:
                 self.proc.wait()
         self.proc = None
         failed = 0
-        if not self._too_many():
+        if os.path.isdir(self.out) and os.listdir(self.out) and not self._too_many():
             ok, err = aws_run(*self._sync_cmd(), timeout=timeout)
             if not ok:
                 log(f'could not copy the output folder: {err}')
@@ -504,11 +506,15 @@ class Run:
 
         resume = any(files for _, _, files in os.walk(out))
         item_workers = a.workers
+        run_id = (self.env.get('PISOT_SPECULATIVE_RUN_ID') or self.env.get('PISOT_TEST_RUN_ID')
+                  or os.path.basename(run_dir))
+        data_dir = self.env.get('PISOT_DATA') or os.path.dirname(os.path.dirname(run_dir))
         values = {'PISOT_OUT': out, 'PISOT_WORKERS': str(item_workers), 'PISOT_CODE': code,
                   'PISOT_PYLIB': pylib if pip else '', 'PISOT_BUNDLE': bundle, 'PISOT_RESUME': '1' if resume else '0',
-                  'PISOT_JOB_ID': self.env.get('PISOT_JOB_ID', '')}
+                  'PISOT_JOB_ID': self.env.get('PISOT_JOB_ID', ''),
+                  'PISOT_RUN_DIR': run_dir, 'PISOT_RUN_ID': run_id, 'PISOT_DATA': data_dir}
         subst = {'{out}': out, '{workers}': str(item_workers), '{pylib}': pylib, '{code}': code,
-                 '{bundle}': bundle}
+                 '{bundle}': bundle, '{run_dir}': run_dir, '{run_id}': run_id, '{data}': data_dir}
 
         def fill(arg):
             for k, v in subst.items():
@@ -625,7 +631,8 @@ class Run:
         started it, the commit and the plain-English description (PISOT_TEST_ABOUT). A program job has no
         cells, so the list is empty. A restart keeps the first start time. Never fails the job."""
         path = os.path.join(run_dir, 'run.json')
-        run_id = self.env.get('PISOT_TEST_RUN_ID') or os.path.basename(run_dir)
+        run_id = (self.env.get('PISOT_SPECULATIVE_RUN_ID') or self.env.get('PISOT_TEST_RUN_ID')
+                  or os.path.basename(run_dir))
         info = {'v': 1, 'run_id': run_id, 'work': 'program', 'shared': bool(shared), 'cells': [], 't_min': 1, 't_max': 0,
                 'git_sha': sha, 'program': ' '.join(program), 'started_ts': int(time.time())}
         for key, name in (('kind', 'PISOT_TEST_KIND'), ('by', 'PISOT_TEST_BY')):
