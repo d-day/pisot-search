@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T14:50:56Z",
+ "generated_at": "2026-12-30T14:53:05Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,60 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "chore/fp16-guard-followups",
-   "conclusion": "success",
-   "created": "2026-12-30T09:03:40Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52717336867,
-   "jobs": 18,
-   "longest_job": 121.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 825,
-   "slowest_checkout": 7.0,
-   "start_spread": 154.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     111.5,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     101.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     96.1,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     65.5,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     63.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 82.0,
-    "changes": 3.5,
-    "checks": 11.0,
-    "cluster": 28.5,
-    "enum": 4.5,
-    "fleet": 13.5,
-    "gap": 11.0,
-    "turnstile": 5.0,
-    "wait": 7.0
-   },
-   "wall": 166.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "t3/pr-3-collapse-certs-recheck-survivors",
    "conclusion": "failure",
@@ -1718,6 +1664,71 @@
    },
    "wall": 153.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-30T14:47:58Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52773590003,
+   "jobs": 20,
+   "longest_job": 139.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 830,
+   "slowest_checkout": 5.0,
+   "start_spread": 267.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     127.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     93.4,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     90.1,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     87.1,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     78.7,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     71.8,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     65.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 120.9,
+    "changes": 4.0,
+    "checks": 17.6,
+    "cluster": 39.3,
+    "enum": 1.9,
+    "fleet": 17.5,
+    "gap": 45.0,
+    "rust": 20.8,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 278.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
