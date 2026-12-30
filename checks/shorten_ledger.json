@@ -7,12 +7,13 @@
 "tune_enabled": true,
 "tune_every_files": 6,
 "tuned_at_files": 0,
-"halted": "",
+"halted": "a batch saved under 10% on every file (2026-12-30): the remaining seconds look inherent",
 "model": "claude-fable-5-2",
 "effort": "high",
 "batch": true,
 "precheck": true,
 "entries": {
+"analysis/test_certsearch_sweep.py": {"after_s": 75.82, "before_s": 79.31, "date": "2026-12-30", "reason": "saves 4.4% (3.49 s); the bar is 25% and 5.0 s", "status": "rejected", "tokens_in": 38549, "tokens_out": 17248, "usd": 0.499156},
 "cluster/node/test_jobs.py": {"after_s": 225.17, "before_s": 227.66, "date": "2026-12-30", "reason": "saves 1.1% (2.49 s); the bar is 25% and 5.0 s", "status": "rejected", "tokens_in": 114996, "tokens_out": 28680, "usd": 2.067168},
 "cluster/test_audit_cell.py": {"after_s": 119.18, "before_s": 128.07, "date": "2026-12-30", "reason": "saves 6.9% (8.89 s); the bar is 25% and 5.0 s", "status": "rejected", "tokens_in": 106821, "tokens_out": 35503, "usd": 2.274688}
 },
