@@ -30,9 +30,12 @@ delta = 1 is the A1B0 tree, delta = 0 the A0 tree):
      as soon as it has enough lines.
 
 Dashboard feed: inside a program job (program.json in the folder above OUT, or --feed DIR) it
-also writes run.json, ckpt/, results.jsonl (marked cell_kind="sampled") and stages.json so the
-dashboard shows each cell active when started and done when finished, clearly distinct from proof
-coverage.
+also writes run.json, ckpt/, results.jsonl and stages.json through DashboardFeed
+(cluster/job_helpers.py). A cell is active from its start to its end and then has one results row.
+run.json, stages.json and every row say `"sampled": true`, the flag the page reads: only windows of a
+cell are replayed, so it is drawn as dots, never as searched coverage. A cell with a bad window is
+failed (red), not done: its row says `"ok": false` and names up to 20 of the bad windows. A restart replaces a
+cell's row, and a crash leaves the running cell's checkpoint, so the cell stays active on the page.
 
 It writes to OUT: manifest.json, windows.jsonl (one record per window, so a restart skips finished
 windows), traces/ (one file per window), summary.json and report.txt. Exit status 0 only when
@@ -456,10 +459,12 @@ def main(argv=None):
             rc, st, errtail = second_eval(os.path.join(out, 'traces', r['name'] + '.trace'))
             r['second'] = dict(rc=rc, stats=st, err=errtail)
         cell_recs = [r for r in done.values() if r['cell'] == label]
-        cell_ok = not any(window_bad(r, a.no_second_eval) for r in cell_recs)
-        feed.finish_cell(cell, ok=cell_ok, extra={'lines': have, 'windows': len(cell_recs),
-                                                  'elapsed': round(time.time() - cell_t0, 3)})
-        feed.record_step(time.time() - cell_t0)
+        cell_bad = sorted(r['name'] for r in cell_recs if window_bad(r, a.no_second_eval))
+        extra = {'lines': have, 'windows': len(cell_recs), 'elapsed': round(time.time() - cell_t0, 3)}
+        if cell_bad:
+            extra.update(failed_window_count=len(cell_bad), failed_windows=cell_bad[:20])
+        feed.finish_cell(cell, ok=not cell_bad, extra=extra)
+        feed.record_step(time.time() - cell_t0, ok=not cell_bad)
         feed.update(now='')
     pool.shutdown()
 

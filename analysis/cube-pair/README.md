@@ -164,7 +164,7 @@ python3 analysis/cube-pair/replay_a.py /tmp/cpa.txt
 It never prunes and proves nothing by itself; it produces the evidence for step 1 of "Before any cut".
 
 - **Start:** `job.py start ID --code runs/ID --workdir analysis/cube-pair --program "replay_job.py {out} {workers} --cells A13.1.4 A13.0.5 --lines 200000" --cell-feed yes`, with the usual `--what`, `--learn` and `--series`.
-- **Dashboard:** each cell shows as active while its windows run and as done when its replay ends ([`AGENTS.md`](../../AGENTS.md), `CELL-VISIBLE`). Only windows of a cell are replayed, so the page draws the cells as sampled (dots), never as searched coverage. A cell whose replay fails is not marked done.
+- **Dashboard:** each cell shows as active while its windows run and as done when its replay ends ([`AGENTS.md`](../../AGENTS.md), `CELL-VISIBLE`). Only windows of a cell are replayed, so the page draws the cells as sampled (dots), never as searched coverage. A cell whose replay fails is drawn red, and its row in `results.jsonl` says `"ok": false` and names the bad windows. The files are described in [`docs/JOBS.md`](../../docs/JOBS.md), "The cell feed".
 - **Build:** `enum_q` is built once with the flags the nodes use, `-O3 -fno-math-errno -march=native`, and runs with the settings of `RESEARCH_DEFAULTS`.
 - **Windows:** each window fixes `E_1` and gives `E_2` one of 64 ranges, in a fixed order that spreads over the cell. The trace goes through a named pipe, and the window stops after `--window-lines` lines.
 - **Replay:** every window's trace goes through `replay_a.py`, `{workers}` at a time. Per-bit and per-pick kill counts are added up in `summary.json`.

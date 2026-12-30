@@ -10,6 +10,8 @@ trace, and replays every window's trace in exact arithmetic. Checked here on one
 - a window whose replay fails makes the whole run fail, and the driver says which window;
 - the independent second evaluator (second_eval.py) runs on every A1B0 window, agrees with the
   exact replay, can be turned off, and a window it rejects fails the run;
+- the dashboard feed, read by the dashboard's own reader (watch_status.py): clean, failed, crashed and
+  restarted runs, and stages.json always agrees with results.jsonl;
 - the per-pick counters that replay_a.py now adds are consistent: no pick decides more kills than
   its bit has, and every sole decider is also a decider.
 """
@@ -27,6 +29,7 @@ sys.path.insert(0, CUBE)
 sys.path.insert(0, os.path.join(ROOT, 'muse-resume', 'pipeline'))
 
 import replay_job  # noqa: E402
+import watch_status  # noqa: E402  (the dashboard's reader of the feed)
 
 CC = shutil.which('gcc')
 ARGS = ['--cells', 'A13.1.5', '--lines', '120', '--window-lines', '80', '--max-windows', '60',
@@ -256,6 +259,124 @@ class MinDepth(unittest.TestCase):
         self.assertTrue(depths)
         self.assertGreaterEqual(min(depths), 5)
         self.assertEqual(sum(depths.values()), summary['total']['lines'])
+
+
+@unittest.skipUnless(hasattr(os, 'mkfifo'), 'replay_job.py needs Linux')
+class CellFeed(unittest.TestCase):
+    """The cell feed of whole runs, read back by the dashboard's own reader. enum_q and the two evaluators
+    are stand-ins, so these say nothing about the mathematics, only about what the page is told."""
+    CELLS = ('A13.1.4', 'A13.1.5')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.run_dir = os.path.join(tmp.name, 'job')
+        self.out = os.path.join(self.run_dir, 'out')
+        os.makedirs(self.out)
+        with open(os.path.join(self.run_dir, 'program.json'), 'w') as f:
+            json.dump({'sha': 'a' * 40}, f)
+        self.during = []                    # what the page showed while each window ran
+
+    def page(self):
+        """(the letters of the two cells on the page, the labels of the active cells). d done, f failed, p pending."""
+        with mock.patch.multiple(watch_status, TEST_DIR=self.run_dir, TEST_RUN_ID='r', TEST_QUEUE=''):
+            got = watch_status._test_run_state()
+        row = got['run']['rows'][0]['cells']['A1']
+        active = ['%s%d.%d.%d' % (a['case'], a['t'], a['delta'], a['L']) for a in got['work']['active_tasks']]
+        return row[2:4], active             # the grid starts at L = 2
+
+    def replay_run(self, bad='', crash='', lines=5):
+        def window(exe, out, name, *_a, **_k):
+            self.during.append((name.split('_')[0],) + self.page())
+            self.agree()
+            if crash and name.startswith(crash):
+                raise RuntimeError('crash')
+            with open(os.path.join(out, 'traces', name + '.trace'), 'w') as f:
+                f.write('x\n')
+            return 5, 0, 0.1, 'eof'
+
+        def replayed(trace):
+            return 0, dict(lines=5, unconfirmed_kills=int(bool(bad) and os.path.basename(trace).startswith(bad))), ''
+
+        def second(_trace):
+            return 0, dict(dict.fromkeys(replay_job.SECOND_SUM, 0), ok=True, lines=5), ''
+        with mock.patch.object(replay_job, 'build', return_value='unused'), \
+                mock.patch.object(replay_job, 'run_window', side_effect=window), \
+                mock.patch.object(replay_job, 'replay', side_effect=replayed), \
+                mock.patch.object(replay_job, 'second_eval', side_effect=second):
+            return replay_job.main([self.out, '1', '--cells', *self.CELLS, '--lines', str(lines)])
+
+    def files(self):
+        with open(os.path.join(self.run_dir, 'stages.json')) as f:
+            st = json.load(f)
+        try:
+            with open(os.path.join(self.run_dir, 'results.jsonl')) as f:
+                rows = [json.loads(ln) for ln in f]
+        except FileNotFoundError:
+            rows = []
+        return st, rows
+
+    def agree(self):
+        """stages.json and results.jsonl tell the same story, at any moment of a run."""
+        st, rows = self.files()
+        names = ['%s|%d|%d|%d' % (r['case'], r['t'], r['delta'], r['L']) for r in rows]
+        self.assertEqual(len(names), len(set(names)), 'a cell has two rows')
+        failed = [n for n, r in zip(names, rows) if r.get('ok') is False]
+        self.assertEqual(st['failed_cells'], sorted(failed))
+        self.assertEqual(st['cells_done'], len(rows) - len(failed))
+        for part in [st, *rows]:
+            self.assertIs(part['sampled'], True)
+        return st, rows
+
+    def ended(self, done, failed, result):
+        st, rows = self.agree()
+        self.assertEqual((st['done'], st['failed'], st['result']), (done, failed, result))
+        self.assertEqual((st['total'], len(rows)), (done + failed, done + failed))
+        self.assertEqual(os.listdir(os.path.join(self.run_dir, 'ckpt')), [])
+        return rows
+
+    def test_clean_run(self):
+        self.assertEqual(self.replay_run(), 0)
+        self.assertEqual(self.during, [('A13.1.4', 'pp', ['A13.1.4']), ('A13.1.5', 'dp', ['A13.1.5'])])
+        self.assertEqual(self.page(), ('dd', []))
+        for row in self.ended(2, 0, 'PASSED'):
+            self.assertNotIn('ok', row)
+            self.assertNotIn('failed_windows', row)
+
+    def test_a_failed_cell_is_red_and_counted_as_failed(self):
+        self.assertEqual(self.replay_run(bad='A13.1.4'), 1)
+        self.assertEqual(self.page(), ('fd', []))
+        bad = self.ended(1, 1, 'FAILED')[0]
+        self.assertEqual((bad['L'], bad['ok'], bad['failed_window_count']), (4, False, 1))
+        self.assertTrue(bad['failed_windows'][0].startswith('A13.1.4_'))
+
+    def test_a_crash_leaves_the_running_cell_active(self):
+        with self.assertRaises(RuntimeError):
+            self.replay_run(crash='A13.1.5')
+        self.assertEqual(os.listdir(os.path.join(self.run_dir, 'ckpt')), ['split_A_13_1_5.json'])
+        self.assertEqual(self.page(), ('dp', ['A13.1.5']))
+        st, rows = self.agree()
+        self.assertEqual((st['now'], st['result'], len(rows)), ('A13.1.5', 'running', 1))
+        self.assertEqual(self.replay_run(), 0)                  # and a restart finishes the run
+        self.assertEqual(self.page(), ('dd', []))
+        self.ended(2, 0, 'PASSED')
+
+    def test_a_restart_writes_one_row_per_cell(self):
+        self.assertEqual(self.replay_run(), 0)
+        self.during.clear()
+        self.assertEqual(self.replay_run(), 0)
+        self.assertEqual(self.during, [])                       # every window was already there
+        self.assertEqual([r['L'] for r in self.ended(2, 0, 'PASSED')], [4, 5])
+        # Asked for more lines, a finished cell runs again: active, not done, and its row is replaced.
+        self.assertEqual(self.replay_run(lines=10), 0)
+        self.assertEqual(self.during, [('A13.1.4', 'pd', ['A13.1.4']), ('A13.1.5', 'dp', ['A13.1.5'])])
+        self.assertEqual([r['lines'] for r in self.ended(2, 0, 'PASSED')], [10, 10])
+
+    def test_a_restart_keeps_a_failed_cell_failed(self):
+        self.assertEqual(self.replay_run(bad='A13.1.4'), 1)
+        self.assertEqual(self.replay_run(), 1)                  # the bad window is on record
+        self.assertEqual(self.page(), ('fd', []))
+        self.ended(1, 1, 'FAILED')
 
 
 class SeedLoading(unittest.TestCase):

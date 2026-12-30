@@ -491,6 +491,15 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1     # the result
 * **A `no` that looks like cell work gets a warning,** when the program, its arguments or the job's `--t` or `--cells` mention `enum_q`, a range of `t`, the Sounding or a per-cell results file.\
   It does not block: a person reads the reason. Nothing is declared for you, including a `--survivors --batch` job.
 * **The check runs when the job starts, not when it ends.** The feed is written on the node and is not copied back with the program's output, so a finished run cannot be checked for it.
+* **The cell feed** is four files in the run folder, the folder above `{out}`. The dashboard draws the job's cells from them.\
+  A Python program can write them with `DashboardFeed` in `cluster/job_helpers.py`, as `analysis/cube-pair/replay_job.py` does.
+  * **`run.json`:** the list of cells, written at the start.
+  * **`ckpt/split_<case>_<t>_<delta>_<L>.json`:** there while a cell is active. A crash leaves it, so the page still shows which cell was running.
+  * **`results.jsonl`:** one row per finished cell. `DashboardFeed` marks a failed cell's row with `"ok": false`.
+  * **`stages.json`:** the counts and the verdict. With `DashboardFeed`, `done` and `failed` never count the same step twice, and `failed_cells` names the cells to draw red.
+* **A failed cell needs both** its row in `results.jsonl` and its name in `failed_cells`. Without the row the page shows it as not finished.
+* **After a restart** `DashboardFeed` keeps the rows of finished cells. A cell that starts again loses its old row and gets a new one when it ends, so there is one row per cell.
+* **Sampled cells:** `DashboardFeed(sampled=True)` writes `"sampled": true` in `run.json`, `stages.json` and every row. The page then draws finished cells as dots, never as searched coverage (`CELL-VISIBLE-KIND`).
 * **`--pip`** installs packages for this job only.\
   Pin every one as `name==version`, dependencies
   too: nothing else is pulled in.\
