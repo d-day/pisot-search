@@ -426,11 +426,21 @@ def check_same_code(store, nodes, now):
         print('note: --same-code: no node has reported a commit in the last 15 minutes, so none was compared.')
 
 
+def pin_repo():
+    """The clone in which pins are looked up: this one. PISOT_TEST_PIN_REPO names another, for the node tests
+    (cluster/node/test_jobs.py), whose nodes run a throwaway repository; it is said each time, never silent."""
+    other = os.environ.get('PISOT_TEST_PIN_REPO')
+    if other:
+        print(f'note: pins are looked up in {other} (PISOT_TEST_PIN_REPO), not in this clone', file=sys.stderr)
+        return other
+    return REPO_ROOT
+
+
 def wanted_pin(a):
     """The full commit id for --pin, '' for --pin none, or None when --pin was not given (docs/JOBS.md, "Pinned code")."""
     if a.pin is None:
         return None
-    return '' if a.pin == pin_code.NONE else pin_code.pin_for(a.pin, REPO_ROOT)
+    return '' if a.pin == pin_code.NONE else pin_code.pin_for(a.pin, pin_repo())
 
 
 def check_proof_pin(pin):
@@ -439,7 +449,7 @@ def check_proof_pin(pin):
     if not pin:
         sys.exit(f'error: a proof job must be pinned: --pin {pin_code.NONE} (the node\'s own code) is only for test jobs, '
                  'which run in speculative mode. Leave out --pin. Nothing was added.')
-    main = pin_code.full_commit(pin_code.DEFAULT, REPO_ROOT)
+    main = pin_code.full_commit(pin_code.DEFAULT, pin_repo())
     if pin != main:
         sys.exit(f'error: a proof job runs only on origin/{pin_code.DEFAULT} ({str(main)[:12]} here), not {pin[:12]}: '
                  'other code would change how the proof is searched (PROOF-PATH). Leave out --pin, or run '
@@ -449,7 +459,7 @@ def check_proof_pin(pin):
 def default_pin():
     """The pin of a new test job started without --pin: origin's main as this clone last fetched it, so an update
     of the nodes cannot change the job's code halfway (docs/JOBS.md, "Pinned code")."""
-    sha = pin_code.pin_for(pin_code.DEFAULT, REPO_ROOT, say=lambda *_: None)
+    sha = pin_code.pin_for(pin_code.DEFAULT, pin_repo(), say=lambda *_: None)
     print(f'pinned by default to origin/{pin_code.DEFAULT} {sha[:12]} '
           f'(--pin <commit> for other code, --pin {pin_code.NONE} for the node\'s own code)')
     return sha
@@ -494,7 +504,7 @@ def start(store, a, now):
         if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
             for name in ('searcher', 'verifier', 'code'):
                 if want.get(name):
-                    want[name] = pin_code.commit_for(f'--{name}', want[name], REPO_ROOT)
+                    want[name] = pin_code.commit_for(f'--{name}', want[name], pin_repo())
         preflight_program(want)
         try:
             cell_feed.apply(a, want, REPO_ROOT)

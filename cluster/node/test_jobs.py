@@ -515,9 +515,18 @@ class Nodes(unittest.TestCase):
         self.write('home/.local/bin/systemctl', '#!/bin/sh\necho running\n', 0o755)
         self.write('events', '')
         subprocess.run(['git', 'init', '-q', os.path.join(t, 'src')], check=True)
+        # Every job is pinned (docs/JOBS.md, "Pinned code"), so these nodes run each job from a checkout of a commit of
+        # this throwaway repository, through the real job_code.sh. The commit has what job_code.sh needs: its own name
+        # (the mark of code that knows test jobs), a build that builds nothing, and a run.sh that starts the real one
+        # with the checkout as its source, as the idle node runs the real one with src.
+        self.write('src/.gitignore', 'q_search_checkpoint\n__pycache__\nenum_q\nenum_q.prev\n')
+        self.write('src/cluster/node/job_code.sh', '#!/bin/sh\n# the mark: this code knows test jobs\n', 0o755)
+        self.write('src/cluster/build_linux.sh', '#!/bin/sh\nexit 0\n', 0o755)
+        self.write('src/cluster/node/run.sh', f'#!/bin/bash\nexec bash "{HERE}/run.sh" "$@"\n', 0o755)
+        self.snapshots = 0
         self.env = dict({k: v for k, v in os.environ.items() if not k.startswith(('PISOT_', 'ENUM_Q_'))},
                         T=t, HOME=os.path.join(t, 'home'), PATH=f'{t}/home/.local/bin:{os.environ["PATH"]}',
-                        FAKE_AWS_ROOT=os.path.join(t, 's3'))
+                        FAKE_AWS_ROOT=os.path.join(t, 's3'), PISOT_TEST_PIN_REPO=os.path.join(t, 'src'))
         # The CLI transport everywhere, as on nodes whose boto3 is too old.
         real_boto, J.s3_queue.boto3 = J.s3_queue.boto3, None
         self.addCleanup(setattr, J.s3_queue, 'boto3', real_boto)
@@ -559,7 +568,32 @@ class Nodes(unittest.TestCase):
         self.procs.append(p)
         return p
 
+    def snapshot(self, proof):
+        """Commit what src holds now and push it to the throwaway origin, where a node's job_code.sh finds it: a
+        proof job's commit as main (a proof job runs only on origin/main), a test job's on a branch of its own.
+        Returns the commit."""
+        src = os.path.join(self.t, 'src')
+
+        def git(*args):
+            return subprocess.run(['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        if not git('remote'):
+            origin = os.path.join(self.t, 'pins.git')
+            subprocess.run(['git', 'init', '-q', '--bare', origin], check=True)
+            git('remote', 'add', 'origin', origin)
+        git('add', '-A')
+        if git('status', '--porcelain'):
+            git('commit', '-q', '-m', 'what the next job runs')
+        self.snapshots += 1
+        git('push', '-q', '--force', 'origin', 'HEAD:refs/heads/' + ('main' if proof else f'pins/{self.snapshots}'))
+        return git('rev-parse', 'HEAD')
+
     def job(self, *args):
+        # A new job runs on what src holds now: a test job is pinned to that commit, a proof job gets it as main.
+        if args[0] == 'start' and '--pin' not in args and self.store.get(args[1]) is None:
+            sha = self.snapshot('--proof' in args)
+            if '--proof' not in args:
+                args += ('--pin', sha)
         if args[0] == 'start' and ('--t' in args or '--cells' in args) and '--proof' not in args and '--what' not in args:
             args += ('--what', f'The small rows are searched for the job called {args[1]}, to try out the job list.',
                      '--learn', 'Whether the machines take the jobs in the right order and finish every one.',
@@ -2665,7 +2699,7 @@ class LocalDataAffinity(unittest.TestCase):
             def jobs(self): return {}, {}
             def nodes(self): return {}
         a = cli.parser().parse_args(['start', 'new-1', '--program', 'nope.py {out}', '--code', sha, '--workdir',
-                                     'smoke', '--dry-run',
+                                     'smoke', '--dry-run', '--pin', 'none',    # this test is about the program's name
                                      '--cell-feed', 'no', '--cell-feed-reason', 'A test program that visits no cells.'])
         with mock.patch.object(cli, 'REPO_ROOT', repo), self.assertRaises(SystemExit) as cm:
             cli.start(MemStore(), a, 9100)
@@ -3065,7 +3099,9 @@ class PresetCollapse(unittest.TestCase):
         for argv, script, flag, val in cases:
             with self.subTest(script=script):
                 st = self._mem_store()
-                a = cli.parser().parse_args(argv)
+                # --pin none: this test is about what the presets expand to; with a pin, the made-up --verifier and the
+                # preset's --code would have to be real commits of origin (cluster/ops/test_pin_code.py tests that).
+                a = cli.parser().parse_args(argv + ['--pin', 'none'])
                 out_buf, err_buf = io.StringIO(), io.StringIO()
                 with mock.patch.object(cli, 'check_files_in_commit'), \
                         mock.patch.object(cli, 'preflight_program'), \
