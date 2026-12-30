@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T10:06:52Z",
+ "generated_at": "2026-12-30T10:14:11Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/job-interrupt",
-   "conclusion": "success",
-   "created": "2026-12-30T08:21:13Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52710861017,
-   "jobs": 20,
-   "longest_job": 123.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 809,
-   "slowest_checkout": 5.0,
-   "start_spread": 157.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     114.0,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     96.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     66.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 82.6,
-    "changes": 4.0,
-    "checks": 27.6,
-    "cluster": 13.4,
-    "enum": 2.7,
-    "fleet": 5.1,
-    "gap": 9.0,
-    "rust": 12.6,
-    "turnstile": 4.0,
-    "wait": 7.0
-   },
-   "wall": 169.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/job-interrupt",
    "conclusion": "success",
@@ -1660,6 +1615,71 @@
    },
    "wall": 168.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-30T10:09:06Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52727830878,
+   "jobs": 20,
+   "longest_job": 146.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 831,
+   "slowest_checkout": 5.0,
+   "start_spread": 272.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     134.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     128.8,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     100.5,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     92.5,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.8,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     64.2,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     63.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 177.7,
+    "changes": 3.0,
+    "checks": 15.3,
+    "cluster": 39.3,
+    "enum": 1.4,
+    "fleet": 12.5,
+    "gap": 6.0,
+    "rust": 16.8,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 282.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
