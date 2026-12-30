@@ -4,6 +4,7 @@
   python3 sounding_job.py OUT [--workers N] [--paths-per-slice P] [--t-min 8 --t-max 17]
                           [--l-min 2 --l-max 8] [--shadow cube-pair,endpoint-dual]
                           [--limit-min 60] [--enum-q BIN] [--where fleet] [--dry-run]
+                          [--arm prod|raw|companion] [--seed-base 1000]
 
 Builds enum_q from this checkout (unless --enum-q names a binary), then samples one (t, L)
 cell at a time with analysis/sounding_refresh.sample_unit, `--workers` slices at once.
@@ -20,6 +21,12 @@ Dashboard: inside a program job (the runner leaves program.json in the folder ab
 it writes the cell files the dashboard reads, with `sampled: true`: each quadrant (case, t, delta, L) is
 active while it is sampled and done when it ends, drawn as dots, never as a searched cell
 (analysis/sampler_feed.py). A failure to write them never fails the run.
+
+--arm picks the tree (analysis/sounding_run.py, ARMS; looking-glass phase 0, PR 865): prod is the
+production tree and the default; raw and companion are comparison trees. A raw or companion run
+writes its cells and summary.json but never sampler_data.json, so it cannot be merged as if it
+were the production sample. --seed-base moves every slice's seed (seed = base + E1), for the
+second seed half of an A/B comparison.
 
 Merging into the repository's docs/sampler_data.json is a separate step, by hand, after the
 numbers are read: this program never edits the checkout.
@@ -116,7 +123,14 @@ def load_done(out, units):
 
 
 def finish(out, args, done, wall, commit, exe_sha):
-    """Merge the finished cells into a copy of docs/sampler_data.json under OUT."""
+    """Merge the finished cells into a copy of docs/sampler_data.json under OUT (prod arm only)."""
+    if args.arm != "prod":
+        write_json(os.path.join(out, "summary.json"), {
+            "verdict": "DONE", "arm": args.arm, "seed_base": args.seed_base, "merged": False,
+            "cells": len(done), "paths": sum(v["sampled"]["paths"] for v in done.values()),
+            "paths_per_slice": args.paths_per_slice, "workers": args.workers,
+            "wall_sec": round(wall), "commit": commit, "enum_q_sha256": exe_sha})
+        return
     with open(sr.DEFAULT_DATA) as f:
         data = json.load(f)
     sampled = {k: v["sampled"] for k, v in done.items()}
@@ -134,7 +148,7 @@ def finish(out, args, done, wall, commit, exe_sha):
         "verdict": "DONE", "cells": len(done), "paths": meta["paths"],
         "paths_per_slice": args.paths_per_slice, "workers": args.workers,
         "wall_sec": meta["wall_sec"], "commit": commit, "enum_q_sha256": exe_sha,
-        "shadow": args.shadow})
+        "shadow": args.shadow, "arm": args.arm, "seed_base": args.seed_base})
 
 
 def main(argv=None):
@@ -158,6 +172,9 @@ def main(argv=None):
     ap.add_argument("--feed", help="the run folder for the dashboard's cell files (default: the folder "
                     "above OUT, when the program runner left program.json there)")
     ap.add_argument("--dry-run", action="store_true", help="print the plan, run nothing")
+    ap.add_argument("--arm", choices=sr.sounding_run.ARMS, default="prod",
+                    help="which tree to sample (default prod); raw and companion runs merge nothing")
+    ap.add_argument("--seed-base", type=int, default=1000, help="seed of a slice = this + E1")
     try:
         args = ap.parse_args(argv)
     except SystemExit:
@@ -168,7 +185,7 @@ def main(argv=None):
 
     p = sr.plan(args.t_min, args.t_max, args.l_min, args.l_max,
                 args.paths_per_slice, args.shadow)
-    log("plan", json.dumps(p))
+    log("plan", json.dumps(p), "arm", args.arm, "seed_base", args.seed_base)
     if args.dry_run:
         log("dry-run: nothing built, nothing sampled, nothing written")
         return 0
@@ -231,7 +248,8 @@ def main(argv=None):
                 hooks = {"on_begin": lambda c, d, t=t, L=L: feed.begin(t, L, c, d),
                          "on_done": lambda c, d, sec, t=t, L=L: feed.done(t, L, c, d, sec)}
             sampled, row = sr.sample_unit(exe, t, L, args.paths_per_slice,
-                                          args.shadow, args.workers, **hooks)
+                                          args.shadow, args.workers, **hooks,
+                                          arm=args.arm, seed_base=args.seed_base)
             done[(t, L)] = {"t": t, "L": L, "sampled": sampled, "shadow": row,
                             "sec": time.time() - began}
             write_json(cell_path(out, t, L), done[(t, L)])
@@ -245,7 +263,8 @@ def main(argv=None):
                 f"+-{sampled['se'] / sampled['mean']:.1%} "
                 f"{done[(t, L)]['sec']:.0f}s, about {eta / 60:.1f} min left")
         finish(out, args, done, time.time() - start, commit, exe_sha)
-        log("DONE:", len(done), "cells merged into", os.path.join(out, "sampler_data.json"))
+        log("DONE:", len(done), "cells", "merged into " + os.path.join(out, "sampler_data.json")
+            if args.arm == "prod" else f"of arm {args.arm}, not merged")
         if feed:
             feed.finish("passed")
         return 0
