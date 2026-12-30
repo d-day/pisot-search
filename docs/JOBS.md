@@ -712,9 +712,11 @@ They are test runs, so none of them counts toward the proof.
 
 ### Interrupting a machine
 
-`job.py interrupt` cuts the power to the Spot machine that runs a pinned test job, then brings the machine back.\
-A Spot machine is a cheap cloud machine that the provider may take away at any time.\
-This tests what no other test reaches: a whole machine lost in the middle of a job, and the job going on from its pinned code.
+`job.py interrupt` stops or resets the Spot machine that runs a pinned test job, then brings it back.\
+A Spot machine is a cheap cloud machine that the provider may take away at any time.
+
+This tests what no other test reaches.\
+It loses a whole machine in the middle of a job, then checks that the job goes on from its pinned code.
 
 * **Off by default:** nothing happens unless you add `--yes`. Without it the command only prints what it would do.
 * **Google Cloud only:** other providers are refused until their own wiring exists.
