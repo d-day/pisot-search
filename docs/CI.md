@@ -54,7 +54,7 @@ The results guard and survivor check join them when the pull request touches the
 A change to the dashboard page should not wait for the whole suite.\\
 The `pages` tier runs `make test-pages` instead of `analysis`, `fleet` and `cluster` when every changed path is one of these (docs-only prose may come along):
 
-- **Page files:** `docs/dashboard.html`, `docs/dashboard_sim.js`, `docs/dashboard_debug.js`, `docs/exclusion_library.html`, `docs/intro.html`, `docs/tollbooth.html`, `analysis/dashboard_page.js`.
+- **Page files:** `docs/dashboard.html`, `docs/dashboard_sim.js`, `docs/exclusion_library.html`, `docs/intro.html`, `docs/tollbooth.html`, `analysis/dashboard_page.js`.
 - **Page tests:** `analysis/test_dashboard_*.py`, `analysis/test_exclusion_library.py`, `analysis/test_watch_speed.py`.
 
 `make test-pages` runs every test that reads those files:\\
