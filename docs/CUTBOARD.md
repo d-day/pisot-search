@@ -35,7 +35,7 @@ It is not: `L=5-6` waits on prefix thinning, `L=7-8` on certificates.\\
 
 | Cut | Status | Next owner |
 |---|---|---|
-| Cube-pair | active, on Dec 28 | nobody |
+| Cube-pair | active, `B1`+`A1B0` (`v6`) | nobody |
 | Double tail penalty | active, on Dec 28 | nobody |
 | Endpoint-dual / first | active, reviewed | nobody |
 | Mass-moment prune | active at `L>=7` | nobody |
