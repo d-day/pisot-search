@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Sounding (tree sampler) as one program job (docs/JOBS.md, "Program jobs").
 
-  python3 sounding_job.py OUT [--workers N] [--paths-per-slice P] [--t-min 14 --t-max 17]
+  python3 sounding_job.py OUT [--workers N] [--paths-per-slice P] [--t-min 8 --t-max 17]
                           [--l-min 2 --l-max 8] [--shadow cube-pair,endpoint-dual]
                           [--limit-min 60] [--enum-q BIN] [--where fleet] [--dry-run]
 
@@ -48,6 +48,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import sounding_refresh as sr  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'cluster'))
+import enum_q_flags  # noqa: E402
 from sampler_feed import SamplerFeed  # noqa: E402
 
 REPO = os.path.dirname(HERE)
@@ -73,8 +75,10 @@ def write_json(path, obj):
 
 def build_enum_q(dest_dir):
     exe = os.path.join(dest_dir, "enum_q")
+    # A test build (Sounding jobs measure, they prove nothing), compiled like the others with
+    # only enum_q_flags.ENV_KEPT (no CPATH, LPATH, ...).
     proc = subprocess.run(BUILD + ["-o", exe, ENUM_Q_C, "-lm"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=enum_q_flags.compiler_env())
     if proc.returncode:
         log("enum_q build failed:", proc.stderr[-500:])
         return None
@@ -124,7 +128,7 @@ def finish(out, args, done, wall, commit, exe_sha):
             "paths_per_slice": args.paths_per_slice, "wall_sec": round(wall),
             "t_min": args.t_min, "t_max": args.t_max,
             "l_min": args.l_min, "l_max": args.l_max}
-    sr.merge(data, sampled, shadow, meta)
+    sr.merge(data, sampled, shadow, meta, sr.load_exact_overlay())
     write_json(os.path.join(out, "sampler_data.json"), data)
     write_json(os.path.join(out, "summary.json"), {
         "verdict": "DONE", "cells": len(done), "paths": meta["paths"],
@@ -140,7 +144,8 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 4,
                     help="slices sampled at once ({workers} in a program job)")
     ap.add_argument("--paths-per-slice", type=int, default=2000)
-    ap.add_argument("--t-min", type=int, default=14)
+    ap.add_argument("--t-min", type=int, default=8,
+                    help="first row sampled (default 8: closed rows too)")
     ap.add_argument("--t-max", type=int, default=17)
     ap.add_argument("--l-min", type=int, default=2)
     ap.add_argument("--l-max", type=int, default=8)

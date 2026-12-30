@@ -163,7 +163,8 @@ python3 analysis/cube-pair/replay_a.py /tmp/cpa.txt
 `replay_job.py` runs that exact replay on slices of real cells, as a program job ([`docs/JOBS.md`](../../docs/JOBS.md), "Program jobs").
 It never prunes and proves nothing by itself; it produces the evidence for step 1 of "Before any cut".
 
-- **Start:** `job.py start ID --code runs/ID --workdir analysis/cube-pair --program "replay_job.py {out} {workers} --cells A13.1.4 A13.0.5 --lines 200000"`, with the usual `--what`, `--learn` and `--series`.
+- **Start:** `job.py start ID --code runs/ID --workdir analysis/cube-pair --program "replay_job.py {out} {workers} --cells A13.1.4 A13.0.5 --lines 200000" --cell-feed yes`, with the usual `--what`, `--learn` and `--series`.
+- **Dashboard:** each cell shows as active while its windows run and as done when its replay ends ([`AGENTS.md`](../../AGENTS.md), `CELL-VISIBLE`). Only windows of a cell are replayed, so the page draws the cells as sampled (dots), never as searched coverage. A cell whose replay fails is not marked done.
 - **Build:** `enum_q` is built once with the flags the nodes use, `-O3 -fno-math-errno -march=native`, and runs with the settings of `RESEARCH_DEFAULTS`.
 - **Windows:** each window fixes `E_1` and gives `E_2` one of 64 ranges, in a fixed order that spreads over the cell. The trace goes through a named pipe, and the window stops after `--window-lines` lines.
 - **Replay:** every window's trace goes through `replay_a.py`, `{workers}` at a time. Per-bit and per-pick kill counts are added up in `summary.json`.
@@ -272,7 +273,7 @@ python3 analysis/cube-pair/astra_a/real_units_gen.py --check    # fail if it wou
 ## The real cut in `A1B0` (on by default since v5)
 
 This is the probe above turned into a real cut: where the probe only counts a killed prefix, the cut skips it.
-It is on by default since `ENUM_Q_VERSION = 5` (#782, `PROOF-PATH` approved 2026-12-29); #786 (v6) widened the gate.
+It is on by default since `ENUM_Q_VERSION = 5` (#782, `PROOF-PATH` approved 2026-12-29); #786 (v6) widened the gate; v7 lets it run on AVX512-FP16 CPUs (#804, `PROOF-PATH` approved 2026-12-30).
 `ENUM_Q_CUBE_PAIR_A=0` rolls it back, and proof work refuses that.
 
 - **Switch:** `ENUM_Q_CUBE_PAIR_A` unset, empty or exactly `1` turns it on; `0`, `01`, ` 1`, `1 ` and `yes` leave it off.
@@ -324,15 +325,17 @@ They are explained in [`docs/PIECE_QUEUE.md`](../../docs/PIECE_QUEUE.md) under "
 - **`cpc_cuts`, `cpc_cuts_<n>`:** prefixes pruned, in all and at depth `n`. Each is also one node skipped at that depth.
 - **`cpc_cert_fail`:** slices where the start-up check failed, so the cut stayed off there. It should always be `0`.
 - **`cpc_ovf`:** slices where the overflow-checked moments found an overflow and switched the cut off. It should always be `0`.
-- **`cpc_ovf_nodes`:** nodes where the checked moments found an overflow, the first one included. A diagnostic, not a fault.
-- **Faults:** `cpc_cert_fail > 0` or `cpc_ovf > 0` is a failure to investigate in any parity check or proof review (`q_search.cube_pair_cut_faults`). Node counts then differ, and a resumed run can switch the cut back on.
+- **`cpc_ovf_nodes`:** nodes where the checked moments found an overflow, the first one included. Above zero it is a fault too, even without `cpc_ovf`.
+- **`cpc_fp_unsupported`:** the `cpc_cert_fail` slices where the build itself was the reason: the compiler or its floating-point setup is not supported (`CPC_FP_OK` is `0`). `enum_q` then prints one `CPC_FP_UNSUPPORTED` line per process with the compiler version and formats. It should always be `0`.
+- **Faults:** any of these four counters above zero is a failure to investigate in any parity check or proof review (`q_search.cube_pair_cut_faults`). Node counts then differ, and a resumed run can switch the cut back on.
+- **Default rows:** a default (proof) row keeps the fault counters when they are above zero, but not `cpc_mode` or `cpc_cuts`. So a clean default row cannot by itself show that the cut was used.
 - **Per attempt:** each `enum_q` run counts the kills it meets. A piece that enters a killed prefix again, at or above the level where it was split, counts that kill again. So sums over pieces can exceed a whole run's count at those depths, and add up exactly below them.
 - **Below a cut:** a cut run cannot count the nodes it never visits. A run with only the probe on counts them as `cpa_shadow`.
 - **Probe on too:** with `ENUM_Q_CUBE_PAIR_PROBE_A=1` also set, the probe counts as before. Inside the gate, on slices where the cut was on, its `cpa_kill_<n>` equals `cpc_cuts_<n>` and its `cpa_shadow` is `0`.
 
 ### What the tests show
 
-`analysis/test_cube_pair_cut_a.py` checks the cut on small `t = 13` windows, mostly those of the probe's test, and on `t = 14` windows with `L` = 4–7 and one `t = 15`, `L = 5` window. No `t = 16` window is tested yet; the consts test covers its constants.
+`analysis/test_cube_pair_cut_a.py` checks the cut on small `t = 13` windows, mostly those of the probe's test, and on `t = 14` windows with `L` = 4–7, plus one `t = 15`, `L = 5` window and one `t = 16`, `L = 8` window.
 
 - **Answers:** the same with the cut on and off, with `ENUM_Q_A1B0_ALIVE` not set at all, empty, `0` and `1` (`t = 14`, `t = 15` and `t = 13`, `L = 8`: not set and `0`). Every counter but `cpc_*` equals the test-only cut build's (`-DCPA_TEST_CUT=1`).
 - **Nodes:** at each depth, the cut-off count minus the probe's `cpa_shadow_<n>`; `cpc_cuts_<n>` equals the probe's `cpa_kill_<n>`.

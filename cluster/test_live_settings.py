@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -73,9 +74,36 @@ class Values(unittest.TestCase):
         for name in ('PISOT_BUDGET_USD', 'PISOT_REF', 'PISOT_T_MAX', 'PISOT_NTFY_TOPIC', 'PISOT_POWEROFF_WHEN_IDLE', 'nope'):
             self.assertEqual(LS.parse_value(name, 1), (False, 'not a live setting'))
 
-    def test_the_list_is_the_five_phase_one_settings(self):
-        self.assertEqual(sorted(LS.SCHEMA), ['PISOT_BARK_TTL_SEC', 'PISOT_DISK_WARN_PCT', 'PISOT_IDLE_GRACE_SEC',
-                                              'PISOT_JOBS_STAY_FOR_HELD_MIN', 'PISOT_STATUS_FULL_SEC'])
+    def test_the_list_is_the_ten_settings_of_phases_one_and_two(self):
+        self.assertEqual(sorted(LS.SCHEMA), ['PISOT_AWS_LIB', 'PISOT_BARK_TTL_SEC', 'PISOT_DISK_WARN_PCT', 'PISOT_IDLE_GRACE_SEC',
+                                              'PISOT_JOBS_STAY_FOR_HELD_MIN', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_SHARE_LONG_SEC',
+                                              'PISOT_STATUS_FULL_SEC', 'PISOT_WINDOW', 'PISOT_WORKERS'])
+
+    def test_the_walk_engine_is_not_a_live_setting(self):
+        # Switching it needs a drained queue and clean local progress on every node (docs/ASTRA_WALK_FAST.md, "One walk per
+        # queue"), which a value read at each node's own next job cannot give.
+        self.assertEqual(LS.parse_value('PISOT_ASTRA_WALK', 'python'), (False, 'not a live setting'))
+        self.assertEqual(LS.parse_value('PISOT_ASTRA_WALK', 'fast'), (False, 'not a live setting'))
+
+    def test_the_job_start_settings_are_in_the_list_and_the_others_are_not_among_them(self):
+        self.assertEqual(sorted(LS.AT_JOB_START), ['PISOT_AWS_LIB', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_SHARE_LONG_SEC',
+                                                    'PISOT_WINDOW', 'PISOT_WORKERS'])
+        self.assertLessEqual(LS.AT_JOB_START, set(LS.SCHEMA))
+        # the phase 1 settings apply while the node runs
+        self.assertFalse(LS.AT_JOB_START & {'PISOT_IDLE_GRACE_SEC', 'PISOT_DISK_WARN_PCT', 'PISOT_BARK_TTL_SEC'})
+        self.assertLessEqual(LS.NODE_ONLY, LS.AT_JOB_START)
+        self.assertLessEqual(set(LS.TEST_OVERRIDES), LS.AT_JOB_START)
+
+    def test_the_performance_ranges_are_the_bounds_the_code_already_uses(self):
+        with open(os.path.join(HERE, 'node', 'run.sh')) as f:
+            run_sh = f.read()
+        with open(os.path.join(REPO, 'muse-resume', 'pipeline', 'piece_worker.py')) as f:
+            piece = f.read()
+        self.assertIn('-gt 128', run_sh)                 # PISOT_TEST_WINDOW: 1 to 128
+        self.assertIn('v + 0 > 600', run_sh)             # PISOT_TEST_SHARE_LONG_SEC: 0 to 600 s
+        self.assertIn('0.0, 600.0', piece)               # the piece queue's share timer: 0 to 600 s
+        self.assertEqual([LS.SCHEMA[n][1:3] for n in ('PISOT_WINDOW', 'PISOT_SHARE_LONG_SEC', 'PISOT_PIECE_QUEUE_SHARE_SEC')],
+                         [(1, 128), (0, 600), (0, 600)])
 
     def test_no_money_code_or_proof_setting_is_in_the_list(self):
         forbidden = re.compile(r'BUDGET|HOURLY|REPO|REF$|TOKEN|KEY|TOPIC|T_MIN|T_MAX|CAPS|SUB_TIMEOUT|ONLY_CELLS|MODE|S3_QUEUE|SHARD'
@@ -91,6 +119,48 @@ class Values(unittest.TestCase):
         run_sh = open(os.path.join(HERE, 'node', 'run.sh')).read()
         margin = int(re.search(r'IDLE=\$\(\(GRACE / 60 \+ (\d+)\)\)', run_sh).group(1))
         self.assertLess(hi / 60, margin)       # with the node's own grace under a minute, the backstop (margin minutes) outlasts the live maximum
+
+
+class StartEnv(Tmp):
+    def test_only_the_job_start_settings_are_given_and_as_text(self):
+        self.put_local({'PISOT_WORKERS': 8, 'PISOT_AWS_LIB': 0, 'PISOT_IDLE_GRACE_SEC': 90, 'PISOT_PIECE_QUEUE_SHARE_SEC': 7})
+        self.assertEqual(LS.start_env(env=self.env, path=self.path),
+                         {'PISOT_AWS_LIB': '0', 'PISOT_PIECE_QUEUE_SHARE_SEC': '7', 'PISOT_WORKERS': '8'})
+
+    def test_nothing_applies_without_a_fresh_file_or_in_a_test_run_or_when_opted_out(self):
+        self.assertEqual(LS.start_env(env=self.env, path=self.path), {})
+        self.put_local({'PISOT_WORKERS': 8}, age=LS.MAX_AGE_SEC + 5)
+        self.assertEqual(LS.start_env(env=self.env, path=self.path), {})
+        self.put_local({'PISOT_WORKERS': 8})
+        for extra in ({'PISOT_TEST_OVERLAY': '/x'}, {'PISOT_LIVE_SETTINGS': '0'}):
+            self.assertEqual(LS.start_env(env=dict(self.env, **extra), path=self.path), {}, extra)
+
+    def test_a_value_edited_by_hand_out_of_range_is_not_given(self):
+        self.put_local({'PISOT_WORKERS': 9999, 'PISOT_ASTRA_WALK': 'python', 'PISOT_WINDOW': 4})
+        self.assertEqual(LS.start_env(env=self.env, path=self.path), {'PISOT_WINDOW': '4'})
+
+    def test_a_test_runs_own_setting_counts_as_overriding(self):
+        self.assertFalse(LS.overridden('PISOT_WINDOW', {}))
+        self.assertFalse(LS.overridden('PISOT_WINDOW', {'PISOT_TEST_WINDOW': ' '}))
+        self.assertTrue(LS.overridden('PISOT_WINDOW', {'PISOT_TEST_WINDOW': '9'}))
+        self.assertTrue(LS.overridden('PISOT_SHARE_LONG_SEC', {'PISOT_TEST_FLOWLINE_ENABLED': '1'}))
+        self.assertTrue(LS.overridden('PISOT_PIECE_QUEUE_SHARE_SEC', {'PISOT_TEST_FLOWLINE_ENABLED': '0'}))
+        self.assertTrue(LS.overridden('PISOT_AWS_LIB', {'PISOT_TEST_AWS_LIB': '0'}))
+        self.assertFalse(LS.overridden('PISOT_WORKERS', {'PISOT_TEST_WINDOW': '9'}))
+
+    def test_the_test_overrides_are_the_ones_run_sh_really_applies(self):
+        with open(os.path.join(HERE, 'node', 'run.sh')) as f:
+            run_sh = f.read()
+        for name, others in LS.TEST_OVERRIDES.items():
+            for other in others:
+                self.assertIn(other, run_sh, (name, other))
+
+    def test_a_worker_count_is_only_for_one_node(self):
+        values, source, errors = LS.merge(doc(PISOT_WORKERS=16, PISOT_WINDOW=4), doc(PISOT_BARK_TTL_SEC=5))
+        self.assertEqual(values, {'PISOT_WINDOW': 4, 'PISOT_BARK_TTL_SEC': 5})
+        self.assertEqual(errors, {'fleet:PISOT_WORKERS': 'only for one node (set it with --node)'})
+        values, source, errors = LS.merge(None, doc(PISOT_WORKERS=16))
+        self.assertEqual((values, source, errors), ({'PISOT_WORKERS': 16}, {'PISOT_WORKERS': 'node'}, {}))
 
 
 class Documents(unittest.TestCase):
@@ -283,7 +353,7 @@ class FakeStore:
         return True
 
 
-class JobLoop(Tmp):
+class LoopCase(Tmp):
     def loop(self, env=None, node='n1'):
         self.store, self.now = FakeStore(), [1000.0]
         x = job_loop.Loop(self.store, node, dict(env or {}), self.dir, self.dir, clock=lambda: self.now[0])
@@ -296,6 +366,8 @@ class JobLoop(Tmp):
             x.refresh_live()
         return out.getvalue()
 
+
+class JobLoop(LoopCase):
     def test_the_loop_writes_what_applies_and_says_what_changed(self):
         x = self.loop()
         self.store.docs = {'fleet': (doc(PISOT_IDLE_GRACE_SEC=180, PISOT_BARK_TTL_SEC=0), '"e1"'),
@@ -379,6 +451,102 @@ class JobLoop(Tmp):
         x.report()
         self.assertEqual((self.store.reported[-1]['grace_sec'], self.store.reported[-1]['live']),
                          (180, {'PISOT_IDLE_GRACE_SEC': 180}))
+
+
+class JobStart(LoopCase):
+    """What run.sh is handed when the loop starts a job (nothing is really started)."""
+    PROOF_Q = 's3://bucket/queue/t12-13'
+
+    def job(self, jid='a', **kw):
+        return J.check(dict({'id': jid, 't_min': 9, 't_max': 9, 'created_ts': 1, 'started_ts': 1}, **kw))
+
+    def start(self, x, jb):
+        out = io.StringIO()
+        with mock.patch.object(job_loop.subprocess, 'Popen') as popen, mock.patch.object(x, 'report'), contextlib.redirect_stdout(out):
+            x.start(jb)
+        return dict(popen.call_args.kwargs['env']), out.getvalue()
+
+    def test_a_live_value_stands_in_for_the_node_env_line(self):
+        x = self.loop({'PISOT_WORKERS': '4', 'PISOT_WINDOW': '6'})
+        self.put_local({'PISOT_WORKERS': 12, 'PISOT_AWS_LIB': 0, 'PISOT_SHARE_LONG_SEC': 30, 'PISOT_PIECE_QUEUE_SHARE_SEC': 9})
+        env, said = self.start(x, self.job('p', proof=True, queue=self.PROOF_Q))
+        self.assertEqual([env[k] for k in ('PISOT_WORKERS', 'PISOT_AWS_LIB', 'PISOT_SHARE_LONG_SEC', 'PISOT_PIECE_QUEUE_SHARE_SEC')],
+                         ['12', '0', '30', '9'])
+        self.assertEqual(env['PISOT_WINDOW'], '6')                       # no live value: the node's own stays
+        self.assertIn('p: live settings PISOT_AWS_LIB=0, PISOT_PIECE_QUEUE_SHARE_SEC=9, PISOT_SHARE_LONG_SEC=30, PISOT_WORKERS=12', said)
+        self.assertEqual(x.job_live, {'PISOT_AWS_LIB': '0', 'PISOT_PIECE_QUEUE_SHARE_SEC': '9', 'PISOT_SHARE_LONG_SEC': '30',
+                                      'PISOT_WORKERS': '12'})
+        self.assertEqual(x.env, {'PISOT_WORKERS': '4', 'PISOT_WINDOW': '6'})     # the loop's own environment is not changed
+
+    def test_a_job_that_names_its_workers_keeps_them(self):
+        x = self.loop()
+        self.put_local({'PISOT_WORKERS': 12, 'PISOT_WINDOW': 3})
+        env, said = self.start(x, self.job('w', workers=5))
+        self.assertEqual((env['PISOT_WORKERS'], env['PISOT_WINDOW']), ('5', '3'))
+        self.assertEqual(x.job_live, {'PISOT_WINDOW': '3'})              # only what the job really got
+        self.assertNotIn('PISOT_WORKERS', said)
+
+    def test_a_test_runs_own_choice_is_not_counted_as_the_live_value(self):
+        x = self.loop()
+        self.put_local({'PISOT_WINDOW': 3, 'PISOT_SHARE_LONG_SEC': 30, 'PISOT_PIECE_QUEUE_SHARE_SEC': 9, 'PISOT_AWS_LIB': 0,
+                        'PISOT_WORKERS': 12})
+        for own in ({'PISOT_TEST_WINDOW': '9', 'PISOT_TEST_SHARE_LONG_SEC': '0', 'PISOT_TEST_AWS_LIB': '1'},
+                    {'PISOT_TEST_FLOWLINE_ENABLED': '1'}):
+            jb = self.job('t', settings=own)
+            env, said = self.start(x, jb)
+            counted = set(x.job_live)
+            self.assertEqual(counted & {'PISOT_WINDOW', 'PISOT_AWS_LIB'}, set() if 'PISOT_TEST_WINDOW' in own else {'PISOT_WINDOW', 'PISOT_AWS_LIB'}, own)
+            self.assertNotIn('PISOT_SHARE_LONG_SEC', counted)
+            self.assertNotIn('PISOT_PIECE_QUEUE_SHARE_SEC', counted if 'PISOT_TEST_FLOWLINE_ENABLED' in own else set())
+            self.assertIn('PISOT_WORKERS', counted)                      # nothing of the job's replaces it
+
+    def test_with_no_live_value_the_environment_is_what_it_was(self):
+        for own in ({}, {'PISOT_WORKERS': '4', 'PISOT_AWS_LIB': '1'}):
+            x = self.loop(own)
+            jb = self.job('p', proof=True, queue=self.PROOF_Q)
+            env, said = self.start(x, jb)
+            self.assertEqual(env, J.job_env(dict(own), 'n1', x.store.uri, jb))
+            self.assertNotIn('live settings', said)
+            self.assertEqual(x.job_live, {})
+
+    def test_a_new_job_gets_the_new_value_and_the_loops_environment_stays_clean(self):
+        x = self.loop()
+        self.put_local({'PISOT_WORKERS': 12})
+        self.assertEqual(self.start(x, self.job('a'))[0]['PISOT_WORKERS'], '12')
+        self.put_local({'PISOT_WORKERS': 3})
+        self.assertEqual(self.start(x, self.job('b'))[0]['PISOT_WORKERS'], '3')
+        self.assertNotIn('PISOT_WORKERS', x.env)
+        self.put_local({})
+        self.assertNotIn('PISOT_WORKERS', self.start(x, self.job('c'))[0])      # cleared: back to the node's own
+
+    def test_the_idle_start_and_a_test_run_get_nothing(self):
+        x = self.loop()
+        self.put_local({'PISOT_WORKERS': 12})
+        self.assertNotIn('PISOT_WORKERS', self.start(x, None)[0])
+        y = self.loop({'PISOT_TEST_OVERLAY': '/x'})
+        self.assertNotIn('PISOT_WORKERS', self.start(y, self.job('a'))[0])
+
+    def test_the_report_says_which_values_the_last_job_started_with(self):
+        x = self.loop()
+        self.put_local({'PISOT_WORKERS': 12})
+        self.start(x, self.job('a'))
+        x.reported = (None, 0.0)
+        x.report()
+        self.assertEqual(self.store.reported[-1]['live_job'], {'PISOT_WORKERS': '12'})
+
+    def test_the_saved_settings_of_a_run_show_what_the_job_got(self):
+        x = self.loop({'PISOT_WORKERS': '4', 'PISOT_WINDOW': '6'})
+        self.put_local({'PISOT_WORKERS': 12})
+        self.start(x, self.job('a'))
+        out = os.path.join(self.dir, 'run')
+        os.makedirs(out)
+        x.write_settings(out)
+        with open(os.path.join(out, job_loop.SETTINGS_FILE)) as f:
+            text = f.read()
+        self.assertIn('PISOT_WORKERS=12', text)
+        self.assertNotIn('PISOT_WORKERS=4', text)
+        self.assertIn('PISOT_WINDOW=6', text)
+        self.assertIn('# from the bucket (docs/LIVE_SETTINGS.md): PISOT_WORKERS', text)
 
 
 class MemoryStore:
@@ -530,6 +698,55 @@ class Command(unittest.TestCase):
         self.assertIn('fleet: PISOT_IDLE_GRACE_SEC=180', out)
         rc, js = self.run_cmd('show', json=True)
         self.assertEqual(json.loads(js)['nodes']['b']['should'], {'PISOT_IDLE_GRACE_SEC': 60})
+
+    def test_show_says_when_a_job_start_setting_is_used(self):
+        self.run_cmd('set', ['PISOT_WINDOW=8', 'PISOT_IDLE_GRACE_SEC=90'])
+        rep = {'PISOT_WINDOW': 8, 'PISOT_IDLE_GRACE_SEC': 90}
+        self.store.reports = {'read': {'live': rep, 'live_job': {}, 'ts': 4990},
+                              'used': {'live': rep, 'live_job': {'PISOT_WINDOW': '8'}, 'ts': 4990},
+                              'phase1': {'live': {'PISOT_IDLE_GRACE_SEC': 90}, 'ts': 4990}}
+        _, out = self.run_cmd('show')
+        lines = {l.split()[0]: l for l in out.splitlines() if l.startswith('  ') and 'should' in l}
+        self.assertIn('applied, but PISOT_WINDOW used from the next job', lines['read'])
+        self.assertIn('applied, report', lines['used'])
+        self.assertNotIn('next job', lines['used'])
+        self.assertIn('old code (no job-start settings yet)', lines['phase1'])
+        _, js = self.run_cmd('show', json=True)
+        self.assertEqual(json.loads(js)['nodes']['used']['job_started_with'], {'PISOT_WINDOW': '8'})
+
+    def test_show_says_read_when_only_job_start_settings_are_waiting(self):
+        self.run_cmd('set', ['PISOT_WINDOW=8'])
+        self.store.reports = {'a': {'live': {'PISOT_WINDOW': 8}, 'live_job': {}, 'ts': 4990}}
+        _, out = self.run_cmd('show')
+        self.assertIn('read; PISOT_WINDOW used from the next job', out)
+
+    def test_show_after_a_clear_names_what_the_last_job_still_has(self):
+        self.run_cmd('set', ['PISOT_WINDOW=8'])
+        self.run_cmd('clear', ['PISOT_WINDOW'])
+        self.store.reports = {'a': {'live': {}, 'live_job': {'PISOT_WINDOW': '8'}, 'ts': 4990}}
+        _, out = self.run_cmd('show')
+        self.assertIn('nothing set (the last job started with PISOT_WINDOW=8)', out)
+
+    def test_set_says_that_a_job_start_setting_waits_for_the_next_job(self):
+        _, out = self.run_cmd('set', ['PISOT_WINDOW=8'])
+        self.assertIn('PISOT_WINDOW: used when the next job starts', out)
+        _, out = self.run_cmd('set', ['PISOT_BARK_TTL_SEC=8'])
+        self.assertNotIn('next job starts', out)
+
+    def test_a_worker_count_needs_one_node(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.run_cmd('set', ['PISOT_WORKERS=8'])
+        self.assertIn('add --node NAME', str(cm.exception))
+        self.assertNotIn('fleet', self.store.objs)
+        self.store.reports = {'a': {}}
+        self.run_cmd('set', ['PISOT_WORKERS=8'], node='a')
+        self.assertEqual(json.loads(self.store.objs['node-a'])['settings'], {'PISOT_WORKERS': 8})
+
+    def test_the_walk_engine_cannot_be_set_and_the_error_lists_what_can(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.run_cmd('set', ['PISOT_ASTRA_WALK=python'])
+        self.assertIn('PISOT_ASTRA_WALK: not a live setting', str(cm.exception))
+        self.assertIn('PISOT_WORKERS 1-128', str(cm.exception))
 
     def test_the_phone_notice_names_the_settings_not_a_job(self):
         n = pisot_ntfy.job_action('config', 'fleet', 'every node: PISOT_IDLE_GRACE_SEC 45 -> 180', 'me')

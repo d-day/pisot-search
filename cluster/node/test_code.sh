@@ -41,8 +41,11 @@ if [ -n "$VERIFIER" ]; then
 fi
 echo "PISOT_TEST_GIT_SHA=$(git rev-parse HEAD)" >> "$DEST/swap.env"
 # A swapped searcher is built without the profiling step of build_linux.sh, whose
-# training run would take an old searcher very long.
+# training run would take an old searcher very long. This is a test build (run.sh calls this only
+# for a run with PISOT_TEST_SEARCHER or PISOT_TEST_VERIFIER; proof builds go through build_linux.sh),
+# but it compiles with the same clean environment (enum_q_clean_env: no CPATH, LPATH, ...).
+. "$(dirname "$0")/../enum_q_flags.sh"
 if [ -n "$SEARCHER" ] || [ ! -x "$SRC/$P/enum_q" ]; then
-  gcc -O3 -fno-math-errno -march=native -o "$DEST/$P/enum_q" "$DEST/$P/enum_q.c" -lm
+  enum_q_clean_env gcc -O3 -fno-math-errno -march=native -o "$DEST/$P/enum_q" "$DEST/$P/enum_q.c" -lm
 else cp -p "$SRC/$P/enum_q" "$DEST/$P/enum_q"; fi
 echo "test code ready: $(tr '\n' ' ' < "$DEST/swap.env")"

@@ -1854,6 +1854,59 @@ class AuditThroughDynamo(Base):
                              self.results_file({}), '--table', 't2', '--region', 'r-2'])
         self.assertEqual(seen, [(RUN, 't-env', 'eu-west-1'), (RUN, 't2', 'r-2')])
 
+    def test_proof_queue_namespace_is_the_one_the_worker_writes(self):
+        import piece_worker
+
+        class Q:
+            def __init__(self, prefix):
+                self.prefix = prefix
+        for given, prefix in (('q/t14', 'q/t14'), ('s3://some-bucket/q/t14', 'q/t14'),
+                              ('/q/t14/', 'q/t14'), ('s3://b/a/b-c_d.e/', 'a/b-c_d.e')):
+            self.assertEqual(audit_cell.proof_namespace(given),
+                             piece_worker.run_namespace(Q(prefix), ''), given)
+        self.assertNotIn('some-bucket', audit_cell.proof_namespace('s3://some-bucket/q/t14'))
+
+    def test_proof_queue_refuses_what_names_no_path(self):
+        for bad in ('', '   ', '/', 's3://bucket', 's3://bucket/', '../x', 'q/../x', 'q//t14',
+                    'a b', 'q/t14?x', './q'):
+            with self.assertRaises(audit_cell.CouldNotCheck, msg=repr(bad)):
+                audit_cell.proof_namespace(bad)
+
+    def test_proof_queue_opens_the_store_in_the_proof_namespace(self):
+        _, table, _ = make_store()
+        mods, made = fake_botocore(table)
+        with mock.patch.dict(sys.modules, mods):
+            store = audit_cell.open_store('', 't-2', 'us-east-2', proof_queue='s3://b/q/t14')
+            other = audit_cell.open_store(RUN, 't-2', 'us-east-2')
+        self.assertEqual((store.namespace, store.table, store.region),
+                         ('proof/q/t14', 't-2', 'us-east-2'))
+        self.assertEqual(other.namespace, NS)
+
+    def test_proof_queue_goes_through_main_and_test_run_is_unchanged(self):
+        seen = []
+        store, _, _ = make_store()
+
+        def fake_open(run, table, region, **kw):
+            seen.append((run, table, region, kw))
+            return store
+        import contextlib, io as _io
+        with mock.patch.object(audit_cell, 'open_store', fake_open), \
+                contextlib.redirect_stdout(_io.StringIO()):
+            audit_cell.main(['--proof-queue', 'q/t14', '--cell', 'A5.0.2', '--results',
+                             self.results_file({}), '--table', 't2', '--region', 'r-2'])
+            audit_cell.main(['--test-run', RUN, '--cell', 'A5.0.2', '--results',
+                             self.results_file({})])
+        self.assertEqual(seen[0], (None, 't2', 'r-2', {'proof_queue': 'q/t14'}))
+        self.assertEqual(seen[1][0], RUN)
+        self.assertEqual(seen[1][3], {})
+
+    def test_exactly_one_of_test_run_and_proof_queue(self):
+        import contextlib, io as _io
+        for argv in ([], ['--test-run', RUN, '--proof-queue', 'q/t14']):
+            with contextlib.redirect_stderr(_io.StringIO()), self.assertRaises(SystemExit) as cm:
+                audit_cell.main([*argv, '--cell', 'A5.0.2', '--results', self.results_file({})])
+            self.assertEqual(cm.exception.code, 2, argv)
+
     def test_missing_botocore_exits_2_with_a_plain_message(self):
         import contextlib, io as _io
         out = _io.StringIO()

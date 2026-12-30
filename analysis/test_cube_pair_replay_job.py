@@ -216,28 +216,28 @@ class ReplayJob(unittest.TestCase):
         self.assertEqual(summary['failed_windows'], [name])
 
     def test_sampled_feed_writes_dashboard_files(self):
-        feed_dir = os.path.join(self.tmp.name, 'feed')
-        feed = replay_job.SampledFeed(feed_dir, ['A13.1.5'], 0.0)
-        feed.start()
-        with open(os.path.join(feed_dir, 'run.json')) as f:
+        run_dir = os.path.join(self.tmp.name, 'feedjob')
+        out = os.path.join(run_dir, 'out')
+        os.makedirs(out)
+        with open(os.path.join(run_dir, 'program.json'), 'w') as f:
+            json.dump({'sha': 'a' * 40}, f)
+        with mock.patch.object(replay_job, 'build', return_value='unused'):
+            rc = replay_job.main([out, '1', '--cells', 'A13.1.5', '--lines', '1', '--max-windows', '0',
+                                  '--cflags=-O2'])
+        self.assertEqual(rc, 1)  # 0 lines from 0 windows
+        with open(os.path.join(run_dir, 'run.json')) as f:
             rj = json.load(f)
-        self.assertEqual(rj['cell_kind'], 'sampled')
+        self.assertIs(rj['sampled'], True)
         self.assertEqual(rj['cells'], [['A', 13, 1, 5]])
-        feed.begin_cell('A13.1.5')
-        ckpt = os.path.join(feed_dir, 'ckpt', 'split_A_13_1_5.json')
-        self.assertTrue(os.path.exists(ckpt))
-        feed.end_cell('A13.1.5', True, 12, 1.5, 2)
-        self.assertFalse(os.path.exists(ckpt))
-        with open(os.path.join(feed_dir, 'results.jsonl')) as f:
+        with open(os.path.join(run_dir, 'results.jsonl')) as f:
             row = json.loads(f.read().strip())
-        self.assertEqual(row['cell_kind'], 'sampled')
-        self.assertEqual(row['program']['lines'], 12)
-        feed.finish('PASSED')
-        with open(os.path.join(feed_dir, 'stages.json')) as f:
+        self.assertIs(row['sampled'], True)
+        self.assertEqual((row['case'], row['t'], row['delta'], row['L']), ('A', 13, 1, 5))
+        with open(os.path.join(run_dir, 'stages.json')) as f:
             st = json.load(f)
-        self.assertEqual(st['shows'], 'sampled')
+        self.assertIs(st['sampled'], True)
         self.assertEqual(st['cells_done'], 1)
-        self.assertEqual(st['result'], 'PASSED')
+        self.assertEqual(st['result'], 'FAILED')
 
 
 @unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
@@ -286,7 +286,6 @@ class SeedLoading(unittest.TestCase):
         self.assertEqual(got, [('A14.1.5_s90-886-5012', [(90, 90), (886, 886), (5012, 5012)])])
 
 
-@unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
 class BuildFlags(unittest.TestCase):
     """build() splits --cflags once, checks the words (allowlist and FORBIDDEN, cluster/enum_q_flags.py)
     and passes exactly those words to gcc, so a word hidden from the check cannot reach gcc."""
@@ -309,7 +308,19 @@ class BuildFlags(unittest.TestCase):
         self.assertEqual(cmd[1:4], ['-O3', '-fno-math-errno', '-march=native'])
         self.assertEqual(cmd[4], '-o')
 
+    def test_compiles_without_include_paths_from_the_environment(self):
+        dirty = {'CPATH': '/tmp/evil', 'C_INCLUDE_PATH': '/tmp/evil', 'GCC_EXEC_PREFIX': '/tmp/evil',
+                 'LPATH': '/tmp/evil', 'SOME_FUTURE_GCC_PATH': '/tmp/evil'}
+        with tempfile.TemporaryDirectory() as out, mock.patch.dict(os.environ, dirty), \
+                mock.patch.object(replay_job.subprocess, 'run') as run:
+            replay_job.build(out, '-O3 -fno-math-errno')
+        env = run.call_args[1]['env']
+        self.assertFalse(set(dirty) & set(env), env.keys())
+        self.assertLessEqual(set(env), set(replay_job.enum_q_flags.ENV_KEPT))   # an allowlist, not a deny-list
+        self.assertEqual(run.call_args[0][0][1:3], ['-O3', '-fno-math-errno'])   # the words are unchanged
 
+
+@unittest.skipUnless(CC and hasattr(os, 'mkfifo'), 'needs gcc and named pipes (Linux)')
 class SeededRun(unittest.TestCase):
     """A seeded window fixes E_1..E_K, runs below it, and replays like any other window."""
 

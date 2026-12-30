@@ -12,6 +12,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, 'node'))
 import jobs as J  # noqa: E402
 import job_loop  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, 'ops'))
 import table_pool_io as tio  # noqa: E402
 
 A, B = 'pisot-pieces', 'pisot-pieces-2'
@@ -230,6 +231,70 @@ class NodeLoop(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(x.take_table(x.jobs['a']))
         self.assertIn('cannot read', x.table_wait['a'])
+
+
+class Preview(Take):
+    def test_a_new_job_previews_the_warm_table_and_writes_nothing(self):
+        j = job('a', table='auto')
+        st = FakeStore([j])
+        name, why, behind = self.pool(st).preview(j, st.specs, {})
+        self.assertEqual((name, behind), (A, []))
+        self.assertIsNone(st.doc)
+        self.assertEqual(st.specs['a']['table'], 'auto')
+
+    def test_a_job_behind_a_held_hot_table_names_the_holder(self):
+        a, b = job('a', table='auto'), job('b', table='auto')
+        st = FakeStore([a, b])
+        self.pool(st, facts(hot=[A])).take(a, 'n1', st.specs, {})
+        before = (st.doc, st.tag)
+        name, why, behind = self.pool(st, facts(hot=[A])).preview(b, st.specs, {'n1': {'job': 'a', 'ts': 1000}})
+        self.assertIsNone(name)
+        self.assertEqual(behind, ['a'])
+        self.assertEqual((st.doc, st.tag), before)
+
+    def test_a_joining_job_previews_its_own_table(self):
+        a = job('a', table='auto')
+        st = FakeStore([a])
+        self.pool(st).take(a, 'n1', st.specs, {})
+        name, _, behind = self.pool(st, facts(hot=[B])).preview(st.specs['a'], st.specs, {'n1': {'job': 'a', 'ts': 1000}})
+        self.assertEqual((name, behind), (A, []))
+
+
+class FakePool:
+    def __init__(self, answer=None, error=None):
+        self.answer, self.error = answer, error
+
+    def preview(self, job, jobs, reports):
+        if self.error:
+            raise self.error
+        return self.answer
+
+
+class TableNotes(unittest.TestCase):
+    def notes(self, pool, **kw):
+        import job as cli
+        j = job('a', **kw)
+        return cli.table_notes(FakeStore([j]), j, {}, 1000, pool=pool)
+
+    def test_a_job_without_a_table_prints_nothing(self):
+        self.assertEqual(self.notes(FakePool(('x', 'y', []))), [])
+
+    def test_a_table_is_named(self):
+        self.assertEqual(self.notes(FakePool((A, 'warm', [])), table='auto'),
+                         [f'piece table: a node would take {A} now (warm)'])
+
+    def test_a_wait_names_the_run_it_is_behind(self):
+        out = self.notes(FakePool((None, 'hot table held', ['x1', 'x2'])), table='auto')
+        self.assertEqual(len(out), 1)
+        self.assertIn('waits behind x1, x2', out[0])
+
+    def test_a_wait_with_no_holder_still_says_waits(self):
+        self.assertIn('piece table: waits (', self.notes(FakePool((None, 'why', [])), table='auto')[0])
+
+    def test_an_error_becomes_a_note(self):
+        out = self.notes(FakePool(error=RuntimeError('boom')), table='auto')
+        self.assertTrue(out[0].startswith('note: the piece table was not previewed'))
+
 
 
 if __name__ == '__main__':

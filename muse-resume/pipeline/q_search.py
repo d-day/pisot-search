@@ -30,8 +30,10 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 6
-# Defaults built into enum_q.c at ENUM_Q_VERSION = 6.
+ENUM_Q_VERSION = 7
+# v7: the A1B0 cube-pair cut also runs on CPUs whose compiler reports __FLT_EVAL_METHOD__ 16
+# (AVX512-FP16 with -march=native); until v6 it was silently off there. Same answers, other tree.
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 7.
 # Passing a non-default value (for example ENUM_Q_CUBE_PAIR_A=0, ENUM_Q_LAT_U=3,
 # ENUM_Q_A1B0_ALIVE=0, ENUM_Q_CUBE_PAIR=0/1, or ENUM_Q_TP_FAST=0) changes the search tree,
 # so worker.py refuses proof work with one set and ckpt_sync keeps those checkpoints separate.
@@ -40,7 +42,7 @@ ENUM_Q_VERSION = 6
 # ENUM_Q_CUBE_PAIR_PROBE_A=1 (default off) is the same for the A1B0 and A0 trees (cpa_*
 # counters); enum_q.c activates it only on exact raw "1", unlike ENUM_Q_A1B0_ALIVE below.
 # ENUM_Q_CUBE_PAIR_A=1 (default on in v5, PROOF-PATH approved 2026-12-29) is the real
-# cube-pair cut in the A1B0 tree (cpc_* counters, gate in enum_q.c cpc_allow: t=13, L=4..7).
+# cube-pair cut in the A1B0 tree (cpc_* counters, gate in enum_q.c cpc_allow: 18 (t, L) pairs).
 # Any nonempty raw value other than exact "1" (including "0" rollback or whitespace) is
 # refused on proof work and isolated in checkpoints.
 # ENUM_Q_A1B0_ALIVE=1 (default on since v3) narrows MODE_A1B0 subtrees once A1 or B0 is
@@ -92,7 +94,7 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
     r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
     r'|cpa_(?:mode|(?:kill|shadow|dead_(?:a1|b0)|hits_(?:a1|b0|a0)f[01])(?:_\d+)?)'
-    r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?)'
+    r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?|fp_unsupported)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 
@@ -110,7 +112,9 @@ def research_counter_fields(stderr, env=None):
     (research_settings). Otherwise only the cube-pair cut's fault counters that are above zero
     (CUBE_PAIR_FAULT_COUNTERS), which the default (proof) configuration must keep too; a clean
     ordinary run's outcome and row stay as they were. A fault also prints a CUBE_PAIR_FAULT line
-    to stderr (cube_pair_cut_faults explains what a fault means)."""
+    to stderr (cube_pair_cut_faults explains what a fault means), then enum_q's own
+    CPC_FP_UNSUPPORTED line when it printed one: enum_q's stderr is captured, so without this
+    the compiler and formats would never reach the node's log."""
     c = parse_research_counters(stderr)
     out = {}
     if 'cube_pair_mode' in c and 'cube_pair_cuts' in c:
@@ -125,23 +129,31 @@ def research_counter_fields(stderr, env=None):
         print('CUBE_PAIR_FAULT' + cube_pair_fault_text(c) + ': the A1B0 cube-pair cut switched itself '
               'off in some slice; the answers are kept, but the run is not a clean comparison '
               '(analysis/cube-pair/ERROR_BUDGET_A.md)', file=sys.stderr, flush=True)
+        for line in (stderr or '').splitlines():
+            if line.startswith(FP_UNSUPPORTED_PREFIX):
+                print(line, file=sys.stderr, flush=True)
     return out
 
 
 # Counters of the A1B0 cube-pair cut (ENUM_Q_CUBE_PAIR_A) that mean it switched itself off in some
 # slice: a failed start-up certification (cpc_cert_fail) or an overflow in the checked moments
-# (cpc_ovf). The answers stay right, but node counts then differ from a run where the cut stayed
+# (cpc_ovf, and cpc_ovf_nodes, the nodes where one was found; any of them above zero is a
+# fault, so a row with cpc_ovf_nodes alone cannot pass as clean). cpc_fp_unsupported counts the
+# cpc_cert_fail slices where the build itself was the reason (CPC_FP_OK is 0 in enum_q.c). The answers stay right, but node counts then differ from a run where the cut stayed
 # on, and a resumed piece starts a new slice in which the cut can be on again. A parity check or
 # a proof review must treat either as a failure to investigate (analysis/cube-pair/ERROR_BUDGET_A.md).
 # What a fault does: the result is correct and is kept (throwing it away would only re-run a
 # correct search). The fault is recorded instead, in every configuration: the outcome's and the
 # row's research_counters keep the counters, the row's stderr gets a CUBE_PAIR_FAULT note, a
-# CUBE_PAIR_FAULT line goes to the log, and analysis/check_test_run.compare_answers (the answer
-# check of test runs and of cluster/ops/evaluate.py) reports a problem, so such a run never
-# passes as a clean parity or proof-comparison run.
-CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf')
-# Kept even without a research switch: the faults and the overflow nodes that go with them.
-CUBE_PAIR_FAULT_COUNTERS = CUBE_PAIR_CUT_FAULTS + ('cpc_ovf_nodes',)
+# CUBE_PAIR_FAULT line goes to the log, and analysis/check_test_run.fault_problem (used by the
+# answer check of test runs, the test-run report and cluster/ops/evaluate.py, apart from the
+# answer comparison) reports a problem, so such a run never passes as a clean parity or
+# proof-comparison run.
+CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes', 'cpc_fp_unsupported')
+# Kept even without a research switch: all of the fault counters.
+CUBE_PAIR_FAULT_COUNTERS = CUBE_PAIR_CUT_FAULTS
+# Start of the line enum_q prints once per process when cpc_fp_unsupported begins to count.
+FP_UNSUPPORTED_PREFIX = 'CPC_FP_UNSUPPORTED '
 
 
 def cube_pair_cut_faults(counters):
@@ -171,10 +183,11 @@ def merge_research_counters(state, counters, env=None):
     It touches the state only while a research switch is on or the attempt brought counters
     (an ordinary run brings only cube-pair fault counters, and only above zero), so an ordinary
     clean run's state,
-    checkpoint and row stay as they were. The first time it does, it records how many nodes
+    checkpoint and row stay as they were. Once it has begun, every later attempt counts as
+    searched, clean or not, so pieces_searched stays right. The first time it does, it records how many nodes
     the cell had already searched without counts (a run resumed from older progress)."""
-    if not counters and not research_settings(env):
-        return
+    if not counters and not research_settings(env) and 'research_counters' not in state:
+        return              # once counting has begun (a fault, say), every later attempt is counted as searched
     if 'research_counters' not in state:
         state['research_counters'] = {}
         state['research_pieces_counted'] = 0

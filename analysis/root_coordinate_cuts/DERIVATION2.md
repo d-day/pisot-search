@@ -22,7 +22,7 @@ Both have integer coefficients, $S-D=2sP$, and
 $D^*=-sD$, $S^*=sS$ (where $F^*(z)=z^dF(1/z)$). $D(0)=0$ and $\deg D\le d-1$; $S$ has degree
 $d$ and leading coefficient $2s$.
 
-## 2. Theorem 1: roots on the circle, positive residues
+## 2. Theorem 1: roots on the circle, positive weights
 
 Let $g=sP/P^*$ and $\Phi=S/D=(1+g)/(1-g)$.
 
@@ -142,18 +142,18 @@ Consequences at an integer $j$ (used by `rules()` in the checker):
 
 So: (i) at odd integer sites in all four cases, and at even integer sites in A0 and B1,
 $Q(j)$ odd implies $\tilde W(j)$ odd, hence $|\tilde W(j)|\ge1$
-(not at even sites in A1, where $\tilde W(j)$ is even and can be $0$); (ii) at a root $j$ of $Q$, $\tilde W(j)$ is a non-zero integer
+(not at even sites in A1, where $\tilde W(j)$ is even and, away from the poles, can be $0$); (ii) at a root $j$ of $Q$, $\tilde W(j)$ is a non-zero integer
 (Theorem 2) and it is even, hence $|\tilde W(j)|\ge2$ — except in B0 at $j=2$, where only
 $|\tilde W(2)|\ge1$ follows; (iii) in B0, $Q(0)$ is even.
 
 (ii) is about roots of $Q$ itself, not about the two extra roots of $\tilde Q$ at the
-endpoint poles $0$ (when $\delta=1$) and $4$ (when $e=1$). There $Q(j)\ne0$ in general, and
+endpoint poles $0$ (when $\delta=1$) and $4$ (when $e=1$). There $Q(j)\ne0$, and
 the table gives: A1, $\tilde W(j)$ even, hence $|\tilde W(j)|\ge2$; A0 (pole $4$) and B1
 (pole $0$), $\tilde W(j)\equiv Q(j)\pmod 2$, hence $|\tilde W(j)|\ge1$ if $Q(j)$ is odd and
 $\ge2$ if it is even. B0 has no endpoint pole.
 
 **Correction.** An earlier version of (ii) said "at a root $j$ of $\tilde Q$", which includes
-the poles, and claimed $|\tilde W(j)|\ge2$ there. That is false in A0 and B1 when $Q(j)$ is odd.
+the poles, and claimed $|\tilde W(j)|\ge2$ there. That can fail in A0 and B1 when $Q(j)$ is odd.
 Example: $P=z^3-2z^2-z+1$ is A0 with $t=0$, $L=1$, $Q=1$ and pole $4$; then
 $\tilde W=2y-9$ and $\tilde W(4)=-1$ is odd. `rules()` in `certify2.py` already uses the
 weaker bound at the poles (`wmin[4] = 1 if qodd[4] else 2`, and `2` in A1), so no certificate
@@ -231,7 +231,11 @@ $\tilde W$ that are not fixed by a state **w**. A **pattern** fixes the order of
 - for some points $p$, the number of roots of $\tilde W$ below $p$ (by (3) only one root is
   ever in doubt).
 
-On a pattern every difference below has a fixed sign. Each of the following is $\ge0$ at every
+A leaf certificate must verify the sign of every difference it uses with a positive log weight.
+An initial pattern alone does not always fix those signs. Example (ASTRA's review): $P_b=z^4-z^3+bz^2-2z-1$
+for $b=-2,-1$ (both Pisot units of trace $+1$; B0, $t=1$, $L=3$, mask 0, class `01`) have the same
+initial pattern, with a root on opposite sides of 1.
+Each of the following is $\ge0$ at every
 Pisot unit in the pattern, and each is a **concave** function of the coordinates on the convex
 set where the signs hold, because $\log|x-c|$ and $\log|x-x'|$ are concave on a half-space:
 
@@ -243,7 +247,8 @@ set where the signs hold, because $\log|x-c|$ and $\log|x-x'|$ are concave on a 
 | `XG`$q$ | $\log\bigl(L^{\deg q}\prod_i\lvert q(y_i)\rvert\bigr)$ | section 7, states n and w |
 | `WG`$q$ | $\log\bigl(2^{\deg q}\prod_{k'}\lvert q(v_{k'})\rvert\bigr)$ | section 7, states n and q |
 
-Products run over all roots; roots fixed at known points contribute exact rational factors
+Products run over the roots of the relevant polynomial: $U$ for `X` and `XG`, $Q$ for `n`, and the full
+companion polynomial for `W` and `WG`. Roots fixed at known points contribute exact rational factors
 (values $q(j)$ or resultants of two auxiliary polynomials). The two equalities (4) and (5) are
 linear. **No kernel or majorant appears**: the sampled-majorant gap of the baseline's $K_M$
 does not arise in this inequality.
@@ -306,7 +311,10 @@ A certificate with all $\lambda_f=0$ is a Farkas certificate that the pattern is
 
 ## 10. Coverage
 
-A **claim** says: no Pisot unit of $(t,\text{case},L,\text{mask})$ has $A_1$ in a range. The
+A **claim** says: no Pisot unit of trace $-2$ (the search has $k=2$) and $(t,\text{case},L,\text{mask})$
+has $A_1$ in a range. The restriction is needed because the checker does not test the trace: it accepts
+a claim record for $t=2$, B0, $L=4$, mask 0, $A_1=A_2=4$, although the trace $+2$ unit
+$z^6-2(z^5+z^4+z^3+z^2+z)-1$ lies there. The
 checker verifies, for every integer $A_1$ in the range and every parity class, that every
 initial pattern (all distributions of the free roots over the intervals between the mask's
 sites) is **covered**. A pattern is covered if
@@ -317,8 +325,11 @@ sites) is **covered**. A pattern is covered if
 4. it has a declared **split** all of whose children are covered. The checker enumerates the
    children itself:
    - `cut` at a point $p$: all ways to distribute the free roots of the interval. Complete
-     because $Q(p)\ne0$: for an integer by the mask, for a root of an auxiliary polynomial by
-     its state.
+     because $U(p)\ne0$, where $U$ is the polynomial of the free roots in the current state:
+     for an integer by the mask, for a root of an auxiliary polynomial by its state.
+     A root already fixed by a declaration in state q is a root of $Q$ but not of $U$, and no
+     count of free roots includes it (so $Q(p)\ne0$ would be false there; 688 cuts in the
+     `t=14` `A0` `L=8` sample are of this kind).
    - `w` at a point $p$: the doubtful root of $\tilde W$ is below or above $p$. Accepted only
      where $\tilde W(p)\ne0$ is forced (`W`$j$ available, or $p$ a root of a polynomial not in
      state w).
@@ -440,7 +451,7 @@ theorem a root $N/D$ of $Q$ forces $D\mid L$. The checker requires $L\bmod D\ne0
 rational cut and uses rational cuts for nothing else (no constraint is attached to them; a `w`
 split at a rational point is refused).
 
-**Coverage.** A `claim2` says: no Pisot unit of $(t,\text{case},L,\text{mask})$ has this $A_1$
+**Coverage.** A `claim2` says: no Pisot unit of trace $-2$ and $(t,\text{case},L,\text{mask})$ has this $A_1$
 and $A_2$ in a range. For every parity class and every initial pattern the checker computes the
 set of $A_2$ on which the pattern is excluded: everything, if a level-1 certificate of section 9
 contains $A_1$, if `rules` forbids the class, or if the pattern is empty; otherwise the union of
