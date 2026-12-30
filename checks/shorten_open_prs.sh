@@ -6,6 +6,7 @@
 # Never runs model output: it copies files and runs checks/shorten_tests.py from main.
 # Usage: bash checks/shorten_open_prs.sh ARTIFACT_DIR   (selection/, proposals/, result-*/, tune/ inside)
 set -euo pipefail
+shopt -s nullglob     # a batch where no file reached the gate has no results/*.json
 A=$1
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/stdout}
 git config user.name "github-actions[bot]"
@@ -38,7 +39,11 @@ for d in "$A"/result-*/; do [ -d "$d" ] && cp "$d"*.json "$A/results/" 2>/dev/nu
 base=$(git rev-parse HEAD)
 
 # Best saving of the whole batch: the halt rule needs it even when one call records only part of the batch.
-best=$(jq -s '[.[].saving // 0] | max // 0' "$A"/results/*.json 2>/dev/null || echo 0)
+results=("$A"/results/*.json)
+best_flag=()
+if [ ${#results[@]} -gt 0 ]; then
+  best_flag=(--batch-max-saving "$(jq -s '[.[].saving // 0] | max // 0' "${results[@]}")")
+fi
 
 accepted=(); rest=()
 for meta in "$A"/proposals/*.json; do
@@ -78,7 +83,7 @@ for file in "${accepted[@]}"; do
   python3 checks/shorten_tests.py report --file "$file" --results "$tmp/r" --proposals "$tmp/p" \
     --selection "$A/selection/selection.json" > "$tmp/body.md"
   printf '\nOpened by `.github/workflows/shorten-tests.yml`. Merge only after the `tests` checks pass.\n' >> "$tmp/body.md"
-  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p" --batch-max-saving "$best"
+  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p" "${best_flag[@]}"
   b=$(jq -r .before_s "$tmp/r/$slug.json"); a=$(jq -r .after_s "$tmp/r/$slug.json")
   git add "$file" checks/shorten_ledger.json
   git commit -q -m "tests: shorten $file (${b} s -> ${a} s)"
@@ -93,12 +98,12 @@ if [ ${#rest[@]} -gt 0 ]; then
   run=${GITHUB_RUN_ID:-local}; br="shorten/ledger-$run"; tmp=$(mktemp -d)
   subset "$tmp" "${rest[@]}"
   git checkout -q -B "$br" "$base"
-  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p" --batch-max-saving "$best"
+  python3 checks/shorten_tests.py record --results "$tmp/r" --proposals "$tmp/p" "${best_flag[@]}"
   {
     echo "Test-shortening batch: files that did not pass the gate. Ledger only; no test changes."
     echo
     for f in "${rest[@]}"; do
-      echo "- \`$f\`: $(jq -r --arg f "$f" '.entries[$f] | "\(.status), \(.tokens_in) tokens in, \(.tokens_out) out, \(.usd) USD: \(.reason)"' checks/shorten_ledger.json)"
+      echo "- \`$f\`: $(jq -r --arg f "$f" '(.entries[$f] // ([.void_calls[] | select(.file == $f)] | last)) | "\(.status), \(.tokens_in) tokens in, \(.tokens_out) out, \(.usd) USD: \(.reason)"' checks/shorten_ledger.json)"
     done
     echo
     echo "Halted: $(jq -r '.halted // ""' checks/shorten_ledger.json)"
@@ -115,7 +120,8 @@ fi
 
 spent=$(jq -r '[.entries[].usd] | add // 0' checks/shorten_ledger.json)
 batch=$(jq -s 'map(.usd) | add // 0' "$A"/proposals/*.json)
-fails=$(jq -s '[.[] | select(.ok != true)] | length' "$A"/results/*.json 2>/dev/null || echo 0)
+fails=0
+[ ${#results[@]} -eq 0 ] || fails=$(jq -s '[.[] | select(.ok != true)] | length' "${results[@]}")
 {
   echo
   echo '### Totals'
