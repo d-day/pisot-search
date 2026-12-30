@@ -66,7 +66,7 @@ Unit test: `checks/test_ci_run_time.py` (runs in `make test`, not `make check`).
 `make test-analysis-1` to `make test-analysis-6` balance `analysis/` tests across 6 CI jobs (`run_parallel.py --shard K/6 --weights checks/shard_weights.json`, longest-first greedy; `--list` previews).
 
 - **Defaults:** unlisted files weigh `5` s (`--default-weight`) and still run once.
-- **Refresh:** download logs via `gh api --allow-escape-sequences repos/OWNER/NAME/actions/jobs/JOB_ID/logs > x.log`, then run `python3 checks/run_parallel.py --update-weights checks/shard_weights.json x.log ...` (writes median seconds).
+- **Refresh:** automatic after each successful `tests` run on `main`: `.github/workflows/shard-weights.yml` runs `checks/update_shard_weights.py` on that run's log and opens a pull request only when the file moves (one weight at most 2x per refresh, unmentioned suites keep their weight). By hand: download logs via `gh api --allow-escape-sequences repos/OWNER/NAME/actions/jobs/JOB_ID/logs > x.log`, then run `python3 checks/run_parallel.py --update-weights checks/shard_weights.json x.log ...` (writes median seconds).
 - **Pins:** `checks/shard_weights_pinned.json` preserves manual weights across refreshes.
   `analysis/test_decouple_check.py` and `analysis.test_share_long [2/3]` are pinned at `160` (~12–14 CPU s, ~49–54 s solo vs 83.5 s shared).
   Change pins only after measuring the slowest job (`[parallel] ... suites passed in`).
