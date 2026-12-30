@@ -53,11 +53,14 @@ Never ask Drew which node; the job system knows which nodes are up, wakeable, an
 - **Node-bound work:** `--certs`, `--recheck`, and follow-ups run where their files live; find the machine with `job.py where <earlier job>` and pass `--same-node-as <earlier job>` (or `--node` for manually staged files).
 - **Other entrypoints:** `test.sh` takes a named node (`local-pc` or held nodes); `evaluate.py run ... --wake auto` uses the same picker; if Drew names a node, pass `--node`.
 
-### What runs locally without a proposal
+### What needs no proposal
 
-Only non-grid checks run locally without a proposal.
+Only non-grid checks skip the proposal.
+Skipping the proposal does not move heavy compute onto the laptop: `HEAVY-COMPUTE` in `AGENTS.md` wins.
 
-- **`make test` and `make check`:** including unit tests that build and run `enum_q` for a few seconds.
+- **`make test`:** no proposal, but run it in CI or as a program job on a node (`cluster/ops/job.py`), never on the laptop.\
+  A full run there took about 50 minutes, froze WSL and failed two timing tests (`docs/DEV_ENVIRONMENT.md`).
+- **`make check` and single quick test files:** may run locally, including unit tests that build and run `enum_q` for a few seconds.
 - **Non-grid scripts:** e.g. a Python script checking one inequality; any script applying a cut or check across cells or survivors is a test run.
 - **Benchmarks:** record finished benchmarks in `analysis/bench_history.py`.
 
