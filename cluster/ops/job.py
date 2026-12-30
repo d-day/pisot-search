@@ -426,11 +426,43 @@ def check_same_code(store, nodes, now):
         print('note: --same-code: no node has reported a commit in the last 15 minutes, so none was compared.')
 
 
+def pin_repo():
+    """The clone in which pins are looked up: this one. PISOT_TEST_PIN_REPO names another, for the node tests
+    (cluster/node/test_jobs.py), whose nodes run a throwaway repository; it is said each time, never silent."""
+    other = os.environ.get('PISOT_TEST_PIN_REPO')
+    if other:
+        print(f'note: pins are looked up in {other} (PISOT_TEST_PIN_REPO), not in this clone', file=sys.stderr)
+        return other
+    return REPO_ROOT
+
+
 def wanted_pin(a):
     """The full commit id for --pin, '' for --pin none, or None when --pin was not given (docs/JOBS.md, "Pinned code")."""
     if a.pin is None:
         return None
-    return '' if a.pin == pin_code.NONE else pin_code.pin_for(a.pin, REPO_ROOT)
+    return '' if a.pin == pin_code.NONE else pin_code.pin_for(a.pin, pin_repo())
+
+
+def check_proof_pin(pin):
+    """A proof job runs only on origin/main as this clone last fetched it: merged, reviewed code, the same code
+    an updated node would have run. --pin none (the node's own code) is for test jobs, which run in speculative mode."""
+    if not pin:
+        sys.exit(f'error: a proof job must be pinned: --pin {pin_code.NONE} (the node\'s own code) is only for test jobs, '
+                 'which run in speculative mode. Leave out --pin. Nothing was added.')
+    main = pin_code.full_commit(pin_code.DEFAULT, pin_repo())
+    if pin != main:
+        sys.exit(f'error: a proof job runs only on origin/{pin_code.DEFAULT} ({str(main)[:12]} here), not {pin[:12]}: '
+                 'other code would change how the proof is searched (PROOF-PATH). Leave out --pin, or run '
+                 '"git fetch origin" if main has moved. Nothing was added.')
+
+
+def default_pin():
+    """The pin of a new test job started without --pin: origin's main as this clone last fetched it, so an update
+    of the nodes cannot change the job's code halfway (docs/JOBS.md, "Pinned code")."""
+    sha = pin_code.pin_for(pin_code.DEFAULT, pin_repo(), say=lambda *_: None)
+    print(f'pinned by default to origin/{pin_code.DEFAULT} {sha[:12]} '
+          f'(--pin <commit> for other code, --pin {pin_code.NONE} for the node\'s own code)')
+    return sha
 
 
 def pinned_note(job):
@@ -461,10 +493,18 @@ def start(store, a, now):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, or what to check: --survivors, --certs or --recheck')
         expand_preset(a, want, REPO_ROOT)
+        if 'pin' not in want:       # every new job is pinned (docs/JOBS.md, "Pinned code")
+            try:
+                want['pin'] = default_pin()
+            except J.BadJob as e:
+                sys.exit(f'error: {e}. A new job is pinned to origin/{pin_code.DEFAULT} unless --pin says '
+                         f'otherwise; run "git fetch origin", or name the code with --pin.')
+        if want.get('proof'):
+            check_proof_pin(want['pin'])
         if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
             for name in ('searcher', 'verifier', 'code'):
                 if want.get(name):
-                    want[name] = pin_code.commit_for(f'--{name}', want[name], REPO_ROOT)
+                    want[name] = pin_code.commit_for(f'--{name}', want[name], pin_repo())
         preflight_program(want)
         try:
             cell_feed.apply(a, want, REPO_ROOT)
@@ -1332,8 +1372,9 @@ def parser():
     p.add_argument('--series', help='a new test: the larger set of tests it belongs to, or that it stands alone')
     p.add_argument('--pin', metavar='COMMIT|none',
                    help='a new test job: run it from its own checkout of this commit (a commit, short id or branch '
-                        'of origin; stored in full), so an update of the nodes cannot change its code. Test jobs only. '
-                        'none, or leaving it out: the node\'s own code (docs/JOBS.md, "Pinned code")')
+                        'of origin; stored in full), so an update of the nodes cannot change its code. '
+                        'Left out: origin/main as this clone last fetched it. none: the node\'s own code, test jobs '
+                        'only. A proof job runs only on origin/main (docs/JOBS.md, "Pinned code")')
     p.add_argument('--searcher', help='enum_q.c of this commit')
     p.add_argument('--verifier', help='pisot_solver.py of this commit')
     p.add_argument('--survivors', help='checker run: give the survivors in this file (path in the repository) '

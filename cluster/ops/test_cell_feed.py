@@ -201,7 +201,8 @@ class StartRefuses(unittest.TestCase):
         def nodes(self): return {}
 
     def start(self, *extra):
-        a = cli.parser().parse_args(['start', 'cells-1', '--program', 'run.py {out}', '--code', 'b2' * 20, '--dry-run',
+        # --pin none: these tests are about the cell-feed flag, and a pinned job would need --code to be a real commit.
+        a = cli.parser().parse_args(['start', 'cells-1', '--program', 'run.py {out}', '--code', 'b2' * 20, '--dry-run', '--pin', 'none',
                                      '--what', 'A small program is run as a new job, to try the check on cell declarations.',
                                      '--learn', 'Whether a program job that does not say about cells is refused.',
                                      '--series', 'This test stands alone and has no follow-up.', *extra])
