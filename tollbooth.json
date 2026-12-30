@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T00:19:46Z",
+ "generated_at": "2026-12-30T00:23:15Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,41 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T21:04:42Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52613514726,
-   "jobs": 20,
-   "longest_job": 86.0,
-   "longest_job_name": "analysis (analysis-5, 4)",
-   "pr": null,
-   "slowest_checkout": 6.0,
-   "start_spread": 172.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_replay_job.py",
-     60.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 79.8,
-    "changes": 2.5,
-    "checks": 17.0,
-    "cluster": 31.9,
-    "enum": 1.5,
-    "fleet": 10.5,
-    "gap": 6.0,
-    "rust": 22.8,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 182.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "hanna/sounding-cutboard-ab",
    "conclusion": "success",
@@ -1297,6 +1262,30 @@
     "wait": 7.0
    },
    "wall": 137.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "docs/dev-env-traps-2026-12-29",
+   "conclusion": "success",
+   "created": "2026-12-30T00:22:26Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52645126503,
+   "jobs": 9,
+   "longest_job": 10.0,
+   "longest_job_name": "checks",
+   "pr": 792,
+   "slowest_checkout": 5.0,
+   "start_spread": 19.0,
+   "suites": [],
+   "tiers": {
+    "changes": 4.0,
+    "checks": 8.0,
+    "gap": 7.0,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 29.0,
    "warn_sec": 150.0
   }
  ],
