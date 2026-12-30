@@ -877,8 +877,11 @@ def interrupt_cmd(store, a, now):
     job = store.get(a.id)
     if job is None:
         sys.exit(f'error: no job {a.id}, or it cannot be read')
+    if a.baseline and not a.check:
+        print('--baseline is used only with --check', file=sys.stderr)
+        return 2
     if a.check:
-        return interrupt_check(store, job, a.how)
+        return interrupt_check(store, job, a.how, a.baseline)
     try:
         p = INT.plan(job, a.how, store.nodes(), now, FRESH_SEC, J.work_of, J.copies_results)
     except INT.Refused as e:
@@ -902,9 +905,66 @@ def interrupt_cmd(store, a, now):
     return 0
 
 
-def interrupt_check(store, job, how):
+def answer_check(folders):
+    """Run analysis/check_test_run.py on the run folders: (return code, output, summary, note lines)."""
+    checker = os.path.join(REPO_ROOT, 'analysis', 'check_test_run.py')
+    r = subprocess.run([sys.executable, checker] + [x for d in folders for x in ('--run-dir', d)],
+                       capture_output=True, text=True, check=False)
+    try:
+        summary, _ = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index('{'):])
+    except ValueError:
+        summary = {}
+    notes = [x for x in r.stdout.splitlines() if x.startswith('note:')]
+    return r.returncode, (r.stdout + r.stderr).strip(), summary, notes
+
+
+def run_cells(folders):
+    """The cells the run folders cover, from their run.json files; None if one cannot be read."""
+    cells = set()
+    for d in folders:
+        try:
+            with open(os.path.join(d, 'run.json'), encoding='utf-8') as f:
+                cells |= {tuple(c) for c in json.load(f)['cells']}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    return cells
+
+
+def baseline_notes(store, base_id, job, folders):
+    """The checker's notes on a clean run of the same cells on the same pin: (notes, None), or (None, why not).
+    Notes that a run with no cut also prints cannot have been caused by the cut."""
+    base = store.get(base_id)
+    if base is None:
+        return None, f'no job {base_id}, or it cannot be read'
+    if base['id'] == job['id']:
+        return None, 'it is the interrupted job itself'
+    if base.get('state') == 'on':
+        return None, f'{base_id} is still on'
+    if base.get('proof') or base.get('program') or J.work_of(base) != 'search':
+        return None, f'{base_id} is not a search test job'
+    if (base.get('pin') or '') != (job.get('pin') or '') or not base.get('pin'):
+        return None, (f'{base_id} ran on another pin ({str(base.get("pin") or "none")[:8]}), not this job\'s '
+                      f'({str(job.get("pin") or "none")[:8]})')
+    if finished_interrupt_record(base_id):
+        return None, f'{base_id} was interrupted itself ({interrupt_record_path(base_id)})'
+    base_folders = collect(store, base)
+    if not base_folders:
+        return None, f'no node has copied anything for {base_id}'
+    mine, theirs = run_cells(folders), run_cells(base_folders)
+    if mine is None or theirs is None:
+        return None, 'the cells of one of the runs cannot be read from run.json'
+    if mine != theirs:
+        return None, f'{base_id} covers other cells ({len(theirs)}, this job {len(mine)})'
+    rc, _, _, notes = answer_check(base_folders)
+    if rc != 0:
+        return None, f'check_test_run.py fails on {base_id} itself'
+    return notes, None
+
+
+def interrupt_check(store, job, how, baseline=None):
     """After the job ended: copy the results and check the interruption really happened, the restarted node ran
-    the pinned code, and the answers match the committed ledger for the cells that have a row there."""
+    the pinned code, and the answers match the committed ledger for the cells that have a row there.
+    baseline: a clean job of the same cells on the same pin; checker notes it shares do not block the check."""
     if job.get('state') == 'on':
         print(f'{job["id"]}: the job is still on; check it after it ends', file=sys.stderr)
         return 2
@@ -938,26 +998,35 @@ def interrupt_check(store, job, how):
         for name, good, detail in INT.check_folder(d, job.get('pin') or '', cut):
             ok = ok and good
             print(f'  {"PASS" if good else "FAIL"}  {name}: {detail}')
-    checker = os.path.join(REPO_ROOT, 'analysis', 'check_test_run.py')
-    r = subprocess.run([sys.executable, checker] + [x for d in folders for x in ('--run-dir', d)],
-                       capture_output=True, text=True, check=False)
-    try:
-        summary, _ = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index('{'):])
-    except ValueError:
-        summary = {}
+    rc, output, summary, notes = answer_check(folders)
     compared, skipped = summary.get('compared_with_ledger'), summary.get('not_compared') or []
-    print(f'\ncheck_test_run.py: {"PASS" if r.returncode == 0 else "FAIL"}; cells compared with the ledger: '
+    print(f'\ncheck_test_run.py: {"PASS" if rc == 0 else "FAIL"}; cells compared with the ledger: '
           f'{compared if compared is not None else "unknown"}; finished but not compared (no ledger row): {len(skipped)}')
-    notes = [x for x in r.stdout.splitlines() if x.startswith('note:')]
     for x in notes:
         print(x)
-    if r.returncode != 0:
+    if rc != 0:
         ok = False
-        print((r.stdout + r.stderr).strip()[-1500:])
+        print(output[-1500:])
+    elif notes and baseline:
+        known, why = baseline_notes(store, baseline, job, folders)
+        if known is None:
+            ok = False
+            print(f'NOT CONFIRMED: the notes above could not be compared with {baseline}: {why}.')
+        elif sorted(known) == sorted(notes):
+            print(f'PASS  the {len(notes)} notes above are the same as on the clean run {baseline} '
+                  '(same pin, same cells, no cut), so the cut did not cause them')
+        else:
+            ok = False
+            print(f'NOT CONFIRMED: the notes differ from the clean run {baseline}:')
+            for x in sorted(set(notes) - set(known)):
+                print(f'  only here:     {x}')
+            for x in sorted(set(known) - set(notes)):
+                print(f'  only in {baseline}: {x}')
     elif notes:
         ok = False
         print('NOT CONFIRMED: the checker left the notes above (for example survivors the ledger lists that this run '
-              'does not), so the answers are not fully confirmed. Look at them before trusting this run.')
+              'does not), so the answers are not fully confirmed. Look at them before trusting this run, '
+              'or compare them with a clean run of the same cells on the same pin (--baseline <job>).')
     elif not compared:
         ok = False
         print('NOT CHECKED: no cell was compared with the ledger, so the answers are not confirmed. '
@@ -1375,6 +1444,9 @@ def parser():
     p.add_argument('--yes', action='store_true', help='do it; without this, only print what would happen')
     p.add_argument('--check', action='store_true',
                    help='after the job ended: copy its results and check the cut, the pinned code and the answers (needs the saved record on this computer)')
+    p.add_argument('--baseline', metavar='JOB',
+                   help='with --check: a finished job of the same cells on the same pin, with no cut; '
+                        'checker notes that it prints too do not block the check')
     p = sub.add_parser('stop', help='nodes save their place and move on')
     p.add_argument('id')
     p = sub.add_parser('show', help='everything about one job')
