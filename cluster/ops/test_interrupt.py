@@ -521,7 +521,7 @@ class Command(unittest.TestCase):
                 return kw.get('nodes', reports(ts=now))
 
         class A:
-            id, how, yes, check = 'int-1', kw.get('how', 'notice'), kw.get('yes', False), False
+            id, how, yes, check, baseline = 'int-1', kw.get('how', 'notice'), kw.get('yes', False), False, None
 
         called = []
         patches = self.patched() + [mock.patch.object(
@@ -580,7 +580,7 @@ class Command(unittest.TestCase):
                 return reports(ts=now)
 
         class A:
-            id, how, yes, check = 'int-1', 'notice', True, False
+            id, how, yes, check, baseline = 'int-1', 'notice', True, False, None
 
         patches = self.patched() + [mock.patch.object(INT, 'execute', refuse)]
         for pt in patches:
@@ -740,6 +740,126 @@ class Check(unittest.TestCase):
     def test_abrupt_says_what_it_did_not_check(self):
         self.record()
         self.assertIn('NOT CHECKED: that a cell was taken back only after its old lease', self.check(folders=[self.folders(self.GOOD)])[1])
+
+
+
+class Baseline(unittest.TestCase):
+    """`--check --baseline <job>`: checker notes a clean run of the same cells on the same pin also prints do not block."""
+
+    CELLS = [['B', 11, 1, 2], ['B', 11, 1, 3]]
+    SUMMARY = {'compared_with_ledger': 2, 'not_compared': [], 'faults': 0}
+    NOTE = 'note: B11 d1 L3: 326 EMPTY survivors in the ledger are not listed by the test'
+
+    def setUp(self):
+        import job as cli
+        self.cli = cli
+        self.runs = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(self.runs, ignore_errors=True))
+        env = mock.patch.dict(os.environ, {'TEST_RUNS_DIR': self.runs})
+        env.start()
+        self.addCleanup(env.stop)
+        self.cli.save_interrupt_record({'job': 'int-1', 'node': 'gcs-cent1', 'how': 'abrupt', 'pin': PIN, 'at': AT,
+                                        'old_boot': 'a', 'new_boot': 'b'})
+        self.jobs = {'int-1': job(state='done'), 'base-1': job(id='base-1', state='done')}
+        self.dirs = {'int-1': [self.folder('int-1', [(PIN, BEFORE), (PIN, AFTER)])],
+                     'base-1': [self.folder('base-1', [(PIN, BEFORE)])]}
+        self.notes = {'int-1': [self.NOTE], 'base-1': [self.NOTE]}
+        self.rc = {'int-1': 0, 'base-1': 0}
+
+    def folder(self, jid, starts, cells=None):
+        d = os.path.join(self.runs, jid, 'gcs-cent1')
+        os.makedirs(d)
+        write(d, 'shadow_ledger.jsonl', [start_line(*s) for s in starts])
+        write(d, 'run.json', [json.dumps({'git_sha': PIN, 'cells': self.CELLS if cells is None else cells})])
+        write(d, 'worker_excerpt.log', [f'[pin] ready pin={PIN[:7]} checkout=reused'])
+        return d
+
+    def run_checker(self, args, **kw):
+        jid = 'base-1' if any(os.sep + 'base-1' + os.sep in x for x in args) else 'int-1'
+        out = json.dumps(self.SUMMARY) + '\n' + ''.join(n + '\n' for n in self.notes[jid]) + 'PASS\n'
+        return mock.Mock(returncode=self.rc[jid], stdout=out, stderr='')
+
+    def check(self, baseline='base-1'):
+        store = mock.Mock()
+        store.get.side_effect = self.jobs.get
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(self.cli, 'collect', lambda st, j: list(self.dirs[j['id']])), \
+                mock.patch.object(self.cli.subprocess, 'run', side_effect=self.run_checker), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.cli.interrupt_check(store, self.jobs['int-1'], 'abrupt', baseline)
+        return code, out.getvalue()
+
+    def test_the_same_notes_as_the_clean_run_pass(self):
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn('the 1 notes above are the same as on the clean run base-1', out)
+        self.assertNotIn('NOT CONFIRMED', out)
+
+    def test_without_a_baseline_the_notes_still_block(self):
+        code, out = self.check(baseline=None)
+        self.assertEqual(code, 1)
+        self.assertIn('NOT CONFIRMED', out)
+        self.assertIn('--baseline', out)
+
+    def test_a_note_only_the_interrupted_run_has_blocks(self):
+        self.notes['int-1'] = [self.NOTE, 'note: B11 d1 L2: 2 EMPTY survivors in the ledger are not listed by the test']
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('only here:     note: B11 d1 L2', out)
+
+    def test_a_note_only_the_clean_run_has_blocks(self):
+        self.notes['int-1'] = []
+        self.notes['int-1'] = ['note: B11 d1 L3: 325 EMPTY survivors in the ledger are not listed by the test']
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('only in base-1: ' + self.NOTE, out)
+
+    def test_a_baseline_on_another_pin_does_not_count(self):
+        self.jobs['base-1']['pin'] = OTHER
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('could not be compared with base-1: base-1 ran on another pin', out)
+
+    def test_a_baseline_with_other_cells_does_not_count(self):
+        self.dirs['base-1'] = [self.folder('base-2', [(PIN, BEFORE)], cells=self.CELLS[:1])]
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('covers other cells', out)
+
+    def test_a_baseline_that_was_interrupted_does_not_count(self):
+        self.cli.save_interrupt_record({'job': 'base-1', 'node': 'gcs-cent1', 'how': 'notice', 'pin': PIN, 'at': AT,
+                                        'old_boot': 'a', 'new_boot': 'b'})
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('was interrupted itself', out)
+
+    def test_a_baseline_still_on_missing_or_itself_does_not_count(self):
+        self.jobs['base-1']['state'] = 'on'
+        self.assertIn('base-1 is still on', self.check()[1])
+        self.assertIn('no job nope', self.check(baseline='nope')[1])
+        self.assertIn('the interrupted job itself', self.check(baseline='int-1')[1])
+
+    def test_a_baseline_the_checker_fails_on_does_not_count(self):
+        self.rc['base-1'] = 1
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('check_test_run.py fails on base-1', out)
+
+    def test_a_failing_answer_check_is_not_rescued_by_a_baseline(self):
+        self.rc['int-1'] = 1
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertNotIn('same as on the clean run', out)
+
+    def test_baseline_without_check_is_refused(self):
+        import argparse
+        store = mock.Mock()
+        store.get.return_value = self.jobs['int-1']
+        a = argparse.Namespace(id='int-1', how='abrupt', yes=False, check=False, baseline='base-1')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.cli.interrupt_cmd(store, a, 0), 2)
+        self.assertIn('only with --check', err.getvalue())
 
 
 if __name__ == '__main__':
