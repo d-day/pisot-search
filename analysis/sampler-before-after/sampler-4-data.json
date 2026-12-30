@@ -1,0 +1,4178 @@
+{
+ "generated": "2026-12-30 sounding-job",
+ "honesty": "Cut names/statuses/owners real from audit docs. t=8-17 L=2-8 sampled (172,580,000 paths, 20000/E1 slice, all 4 cases); L>=9 from real caps, not sampled. exact_* on t=8-13 is ledger nodes visited by the proof runs, not the sampled quantity (see exact_overlay.comparability). Proposed shrink not-yet-measured unless rows say sampled/measured.",
+ "validation": {
+  "cell": "B1 t=8 L=4 E1=46",
+  "paths": 2000,
+  "seed": 7,
+  "exact_nodes": 11015,
+  "sampled_nodes_mean": 10925,
+  "sampled_nodes_se": 570,
+  "shadow": "endpoint-dual",
+  "shadow_saved_frac": 0.368,
+  "shadow_implied_nodes": 10985,
+  "eval_ns_per_call": 66
+ },
+ "t14_verdict": {
+  "ready": false,
+  "headline": "t=14 not ready to run whole",
+  "ready_cells": "L=2-4 ready; L>=9 excluded/capped",
+  "waiting": "L=5-6 prefix thinning; L=7-8 certs unreviewed",
+  "blockers": [
+   "root-coord certs review + wire caps",
+   "prefix exclusion in enum path",
+   "AWALK extend-or-kill decision"
+  ]
+ },
+ "boxes": [
+  {
+   "name": "Cube-pair",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B1 t14-17 L4-7",
+    "shadow median -74.5% sampled",
+    "range -48..-90% B1"
+   ],
+   "note": "2,000 paths/slice, fleet run",
+   "cells": "B1 t=14 L=4-7",
+   "proposer": "Astra",
+   "shrink_frac": 0.745
+  },
+  {
+   "name": "Double tail penalty",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "every non-RAW mode",
+    "-9% wall measured",
+    "on since Dec 28"
+   ],
+   "note": "reviewed Opus 5.5",
+   "cells": "all t=14",
+   "proposer": "Hanna",
+   "shrink_frac": 0.09,
+   "line_end_log10": 11.1
+  },
+  {
+   "name": "Endpoint-dual",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B1 only, reviewed A.3",
+    "shadow median -40.6% sampled",
+    "range -28..-55% B1"
+   ],
+   "note": "2,000 paths/slice, fleet run",
+   "cells": "B1 t=14",
+   "proposer": "Astra",
+   "shrink_frac": 0.406
+  },
+  {
+   "name": "Endpoint-first",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B1 only, reviewed A.11",
+    "parity rule included"
+   ],
+   "note": "margins measured",
+   "cells": "B1 t=14",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Phi3 forced Q(1)=0",
+   "status": "active",
+   "owner": "Drew",
+   "rows": [
+    "B1 depth 1, gap fixed",
+    "2 t=13 cells rerun"
+   ],
+   "note": "fix unreviewed, #349",
+   "cells": "B1 t=14",
+   "proposer": "Hanna"
+  },
+  {
+   "name": "Mass-moment prune",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "L>=7, reviewed A.8",
+    "auto-on at L>=7"
+   ],
+   "note": "24,325 exact replays",
+   "cells": "t=14 L=7+",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Integer-lattice tail",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "every non-RAW mode",
+    "-39% nodes at t=10"
+   ],
+   "note": "reviewed A.5, needs A.6",
+   "cells": "all t=14",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Energy-LP + Toeplitz",
+   "status": "active",
+   "owner": "Fable",
+   "rows": [
+    "every non-RAW mode",
+    "never reviewed A.6",
+    "#347 non-Fable review"
+   ],
+   "note": "biggest unreviewed risk",
+   "cells": "all t=14",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Base derivative chain",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "every mode, exact",
+    "not reviewed A.14"
+   ],
+   "note": "float guards unproved",
+   "cells": "all t=14",
+   "proposer": "Neon"
+  },
+  {
+   "name": "Leaf tests",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "discriminant + AM-GM",
+    "certified bound v0.9"
+   ],
+   "note": "A.12 reviewed, A.15 not",
+   "cells": "all t=14 leaves",
+   "proposer": "Opus"
+  },
+  {
+   "name": "Mod-2 parity par_B0",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "B0 only, math proved",
+    "code unreviewed A.16"
+   ],
+   "note": "",
+   "cells": "B0 t=14",
+   "proposer": ""
+  },
+  {
+   "name": "Shared A1B0 tree",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "A1 tree serves B0",
+    "not reviewed A.17"
+   ],
+   "note": "",
+   "cells": "A1/B0 t=14",
+   "proposer": ""
+  },
+  {
+   "name": "ASTRA branch caps",
+   "status": "active",
+   "owner": "nobody",
+   "rows": [
+    "78 of 263 tasks t12-17",
+    "reviewed A.1"
+   ],
+   "note": "whole cells excluded",
+   "cells": "t=14 high L",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Root-bound caps",
+   "status": "waiting-astra",
+   "owner": "Astra",
+   "rows": [
+    "15 tasks t14-17, live",
+    "review A.13 requested",
+    "~1/3 of t=14 compute"
+   ],
+   "note": "extrapolated, not measured",
+   "cells": "t=14",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Root-coord certs",
+   "status": "waiting-verify",
+   "owner": "Drew",
+   "rows": [
+    "closes t14 L7-8",
+    "1,296 claims, 12.2M certs",
+    "replay pending"
+   ],
+   "note": "unreviewed; wire caps?",
+   "cells": "t=14 L=7-8",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Prefix exclusion L2",
+   "status": "shadow-evaluated",
+   "owner": "Astra",
+   "rows": [
+    "-93-95% (A1,A2) pairs",
+    "t14 L5-6 level 2",
+    "shrink not-yet-measured"
+   ],
+   "note": "thin first, then enum",
+   "cells": "t=14 L=5-6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Root-coord level 3",
+   "status": "waiting-astra",
+   "owner": "Astra",
+   "rows": [
+    "third power sum",
+    "not started, #185",
+    "shrink not-yet-measured"
+   ],
+   "note": "derive relaxation first",
+   "cells": "t=14 L=5-6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Congruence lattice",
+   "status": "waiting-astra",
+   "owner": "Astra",
+   "rows": [
+    "152 patterns untouched",
+    "full lattice untested",
+    "shrink not-yet-measured"
+   ],
+   "note": "pair relations cut 0/25",
+   "cells": "t=14 L=6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Soft Phi charges",
+   "status": "proposed",
+   "owner": "Astra",
+   "rows": [
+    "Phi3/4/6 at depth",
+    "est 0.5-0.7 log D",
+    "shrink not-yet-measured"
+   ],
+   "note": "prototype behind flag",
+   "cells": "t=14-17",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Joint Q0-Q4 cap",
+   "status": "proposed",
+   "owner": "Astra",
+   "rows": [
+    "cheap offline check",
+    "may not beat ck1"
+   ],
+   "note": "check saved prefixes",
+   "cells": "t=14-17",
+   "proposer": "Fable"
+  },
+  {
+   "name": "ASTRA walk AWALK",
+   "status": "waiting-verify",
+   "owner": "Drew",
+   "rows": [
+    "-30 to -70% nodes t10-13",
+    "breaks t14 L>=7",
+    "extend or kill, #345"
+   ],
+   "note": "2^72 arithmetic limit",
+   "cells": "t=14 L=2-6",
+   "proposer": "Astra",
+   "shrink_frac": 0.5
+  },
+  {
+   "name": "Basis-change tree",
+   "status": "proposed",
+   "owner": "Fable",
+   "rows": [
+    "(Q0,Q1,Q2) + lattice",
+    "research, high value",
+    "Factor-100 prompt"
+   ],
+   "note": "attacks projection wall",
+   "cells": "t=15-17",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Non-unit branch",
+   "status": "proposed",
+   "owner": "Drew",
+   "rows": [
+    "|c0|>=2, scope decision",
+    "needed for D(2)=38",
+    "#295"
+   ],
+   "note": "new enumerator needed",
+   "cells": "all t",
+   "proposer": "Hanna"
+  },
+  {
+   "name": "bb_walk C loop",
+   "status": "merged-off",
+   "owner": "Drew",
+   "rows": [
+    "LLL survivor certifier",
+    "opt-in, test runs only",
+    "892s on 110 hard"
+   ],
+   "note": "outer loop unreviewed",
+   "cells": "survivors",
+   "proposer": "Opus"
+  },
+  {
+   "name": "S-mode fixed factor",
+   "status": "merged-off",
+   "owner": "nobody",
+   "rows": [
+    "ENUM_Q_F/S in enum",
+    "worse nodes measured",
+    "8.43M to 11.14M"
+   ],
+   "note": "do not enable",
+   "cells": "-",
+   "proposer": "Fable"
+  },
+  {
+   "name": "Pair congruences m3",
+   "status": "merged-off",
+   "owner": "nobody",
+   "rows": [
+    "T14CUTS_M3=1, off",
+    "0 of 25 cut at L6"
+   ],
+   "note": "sound but too weak",
+   "cells": "t=14 L=6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Sampler + shadow",
+   "status": "merged-off",
+   "owner": "Drew",
+   "rows": [
+    "this PR, off by default",
+    "validated vs exact cell",
+    "local sounding filled grid"
+   ],
+   "note": "turn on to fill grid",
+   "cells": "all cells",
+   "proposer": "Hanna"
+  },
+  {
+   "name": "Mass-moment L<7",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "-0.6% nodes, +4% wall",
+    "measured dead end"
+   ],
+   "note": "do not retry",
+   "cells": "L=2-6",
+   "proposer": "Astra"
+  },
+  {
+   "name": "A0 endpoint-dual",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "0 prunes measured"
+   ],
+   "note": "roots pushed from +1",
+   "cells": "A0",
+   "proposer": "Astra"
+  },
+  {
+   "name": "Congruence on Q alone",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "mathematically impossible",
+    "except B0 parity"
+   ],
+   "note": "do not retry",
+   "cells": "-",
+   "proposer": "Fable"
+  },
+  {
+   "name": "SPOTLIGHT ordering",
+   "status": "failed",
+   "owner": "nobody",
+   "rows": [
+    "heuristic only",
+    "cannot certify"
+   ],
+   "note": "proposed to kill",
+   "cells": "-",
+   "proposer": "Astra"
+  }
+ ],
+ "cells": [
+  {
+   "t": 8,
+   "L": 2,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 9257251,
+   "exact_log10": 6.97,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 236545,
+     "log10": 5.37,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 1444876,
+     "log10": 6.16,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 1444876,
+     "log10": 6.16,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 6130954,
+     "log10": 6.79,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 3.94,
+   "sampled_rel_se": 0.003,
+   "paths": 660000,
+   "width_log10": [
+    1.46,
+    2.38,
+    3.1,
+    3.61,
+    3.25,
+    2.77,
+    2.89,
+    null
+   ],
+   "quadrants": {
+    "A0": 2.85,
+    "A1": 3.56,
+    "B0": 3.13,
+    "B1": 3.48
+   }
+  },
+  {
+   "t": 8,
+   "L": 3,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 73856023,
+   "exact_log10": 7.87,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1649104,
+     "log10": 6.22,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 11024006,
+     "log10": 7.04,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 11024006,
+     "log10": 7.04,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 50158907,
+     "log10": 7.7,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 4.87,
+   "sampled_rel_se": 0.004,
+   "paths": 960000,
+   "width_log10": [
+    1.62,
+    2.77,
+    3.7,
+    4.4,
+    4.44,
+    3.88,
+    3.91,
+    null
+   ],
+   "quadrants": {
+    "A0": 3.7,
+    "A1": 4.5,
+    "B0": 4.04,
+    "B1": 4.41
+   }
+  },
+  {
+   "t": 8,
+   "L": 4,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 162710319,
+   "exact_log10": 8.21,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 2508449,
+     "log10": 6.4,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 20639748,
+     "log10": 7.31,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 20639748,
+     "log10": 7.31,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 118922374,
+     "log10": 8.08,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 5.28,
+   "sampled_rel_se": 0.004,
+   "paths": 1200000,
+   "width_log10": [
+    1.73,
+    2.99,
+    4.02,
+    4.8,
+    4.97,
+    4.11,
+    4.03,
+    null
+   ],
+   "quadrants": {
+    "A0": 4.16,
+    "A1": 4.91,
+    "B0": 4.55,
+    "B1": 4.77
+   }
+  },
+  {
+   "t": 8,
+   "L": 5,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 341391011,
+   "exact_log10": 8.53,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 4199497,
+     "log10": 6.62,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 39065980,
+     "log10": 7.59,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 39065980,
+     "log10": 7.59,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 259059554,
+     "log10": 8.41,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 5.32,
+   "sampled_rel_se": 0.003,
+   "paths": 1460000,
+   "width_log10": [
+    1.77,
+    3.1,
+    4.18,
+    4.95,
+    4.99,
+    3.41,
+    2.97,
+    null
+   ],
+   "quadrants": {
+    "A0": 4.29,
+    "A1": 4.93,
+    "B0": 4.75,
+    "B1": 4.67
+   }
+  },
+  {
+   "t": 8,
+   "L": 6,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 356512133,
+   "exact_log10": 8.55,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 3131189,
+     "log10": 6.5,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 34484549,
+     "log10": 7.54,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 34484549,
+     "log10": 7.54,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 284411846,
+     "log10": 8.45,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 5.04,
+   "sampled_rel_se": 0.003,
+   "paths": 1600000,
+   "width_log10": [
+    1.79,
+    3.13,
+    4.19,
+    4.83,
+    4.4,
+    0.91,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 4.14,
+    "A1": 4.57,
+    "B0": 4.69,
+    "B1": 4.0
+   }
+  },
+  {
+   "t": 8,
+   "L": 7,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 400138544,
+   "exact_log10": 8.6,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 2762930,
+     "log10": 6.44,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 34457687,
+     "log10": 7.54,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 34457687,
+     "log10": 7.54,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 328460240,
+     "log10": 8.52,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 4.4,
+   "sampled_rel_se": 0.003,
+   "paths": 1840000,
+   "width_log10": [
+    1.72,
+    3.04,
+    3.97,
+    4.14,
+    2.88,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 3.48,
+    "A1": 3.67,
+    "B0": 4.24
+   }
+  },
+  {
+   "t": 8,
+   "L": 8,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 266221057,
+   "exact_log10": 8.43,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1340783,
+     "log10": 6.13,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 19838860,
+     "log10": 7.3,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 19838860,
+     "log10": 7.3,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 225202554,
+     "log10": 8.35,
+     "from": "stderr"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 3.51,
+   "sampled_rel_se": 0.002,
+   "paths": 1940000,
+   "width_log10": [
+    1.63,
+    2.81,
+    3.31,
+    2.71,
+    null,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 2.21,
+    "A1": 2.57,
+    "B0": 3.43
+   }
+  },
+  {
+   "t": 8,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 8,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 2,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 117655711,
+   "exact_log10": 8.07,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 5175048,
+     "log10": 6.71,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 32010282,
+     "log10": 7.51,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 32010282,
+     "log10": 7.51,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 48460099,
+     "log10": 7.69,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 4.73,
+   "sampled_rel_se": 0.004,
+   "paths": 740000,
+   "width_log10": [
+    1.52,
+    2.5,
+    3.32,
+    3.97,
+    4.45,
+    3.83,
+    3.51,
+    3.58,
+    null
+   ],
+   "quadrants": {
+    "A0": 3.7,
+    "A1": 4.35,
+    "B0": 3.98,
+    "B1": 4.23
+   }
+  },
+  {
+   "t": 9,
+   "L": 3,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 856210910,
+   "exact_log10": 8.93,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 47996829,
+     "log10": 7.68,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 322497836,
+     "log10": 8.51,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 322497836,
+     "log10": 8.51,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 163218409,
+     "log10": 8.21,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 5.77,
+   "sampled_rel_se": 0.005,
+   "paths": 1120000,
+   "width_log10": [
+    1.69,
+    2.9,
+    3.94,
+    4.77,
+    5.45,
+    5.06,
+    4.79,
+    4.82,
+    0.92
+   ],
+   "quadrants": {
+    "A0": 4.7,
+    "A1": 5.38,
+    "B0": 5.02,
+    "B1": 5.29
+   }
+  },
+  {
+   "t": 9,
+   "L": 4,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 1909493990,
+   "exact_log10": 9.28,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 88197346,
+     "log10": 7.95,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 738574514,
+     "log10": 8.87,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 738574514,
+     "log10": 8.87,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 344147616,
+     "log10": 8.54,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 6.29,
+   "sampled_rel_se": 0.005,
+   "paths": 1360000,
+   "width_log10": [
+    1.79,
+    3.13,
+    4.29,
+    5.23,
+    5.99,
+    5.64,
+    5.25,
+    5.19,
+    null
+   ],
+   "quadrants": {
+    "A0": 5.22,
+    "A1": 5.9,
+    "B0": 5.6,
+    "B1": 5.76
+   }
+  },
+  {
+   "t": 9,
+   "L": 5,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 1323027626,
+   "exact_log10": 9.12,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 171442313,
+     "log10": 8.23,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 362252219,
+     "log10": 8.56,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 362252219,
+     "log10": 8.56,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 427080875,
+     "log10": 8.63,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 6.47,
+   "sampled_rel_se": 0.004,
+   "paths": 1700000,
+   "width_log10": [
+    1.86,
+    3.28,
+    4.5,
+    5.49,
+    6.27,
+    5.74,
+    5.06,
+    4.84,
+    null
+   ],
+   "quadrants": {
+    "A0": 5.48,
+    "A1": 6.07,
+    "B0": 5.88,
+    "B1": 5.84
+   }
+  },
+  {
+   "t": 9,
+   "L": 6,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 1217994340,
+   "exact_log10": 9.09,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 142527988,
+     "log10": 8.15,
+     "from": "stderr"
+    },
+    "A1": {
+     "nodes": 362714922,
+     "log10": 8.56,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 362714922,
+     "log10": 8.56,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 350036508,
+     "log10": 8.54,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 6.43,
+   "sampled_rel_se": 0.003,
+   "paths": 1920000,
+   "width_log10": [
+    1.9,
+    3.35,
+    4.61,
+    5.59,
+    6.31,
+    5.28,
+    3.98,
+    3.17,
+    null
+   ],
+   "quadrants": {
+    "A0": 5.53,
+    "A1": 5.99,
+    "B0": 5.96,
+    "B1": 5.64
+   }
+  },
+  {
+   "t": 9,
+   "L": 7,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": null,
+   "exact_log10": null,
+   "exact_complete": false,
+   "exact_missing": [
+    "A1"
+   ],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 139263362,
+     "log10": 8.14,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 124422120,
+     "log10": 8.09,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 210027028,
+     "log10": 8.32,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 6.07,
+   "sampled_rel_se": 0.003,
+   "paths": 2160000,
+   "width_log10": [
+    1.89,
+    3.34,
+    4.59,
+    5.46,
+    5.93,
+    3.92,
+    1.84,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 5.21,
+    "A1": 5.48,
+    "B0": 5.8,
+    "B1": 4.97
+   }
+  },
+  {
+   "t": 9,
+   "L": 8,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": null,
+   "exact_log10": null,
+   "exact_complete": false,
+   "exact_missing": [
+    "A1"
+   ],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 74472572,
+     "log10": 7.87,
+     "from": "stderr"
+    },
+    "B0": {
+     "nodes": 73937192,
+     "log10": 7.87,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 86645191,
+     "log10": 7.94,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 5.5,
+   "sampled_rel_se": 0.004,
+   "paths": 2340000,
+   "width_log10": [
+    1.81,
+    3.26,
+    4.46,
+    5.11,
+    5.2,
+    null,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 4.49,
+    "A1": 4.6,
+    "B0": 5.39
+   }
+  },
+  {
+   "t": 9,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 9,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 2,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 1210033268,
+   "exact_log10": 9.08,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 34527360,
+     "log10": 7.54,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 231007826,
+     "log10": 8.36,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 231007826,
+     "log10": 8.36,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 713490256,
+     "log10": 8.85,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 5.4,
+   "sampled_rel_se": 0.006,
+   "paths": 860000,
+   "width_log10": [
+    1.59,
+    2.6,
+    3.48,
+    4.23,
+    4.83,
+    5.0,
+    4.48,
+    4.17,
+    4.23,
+    null
+   ],
+   "quadrants": {
+    "A0": 4.39,
+    "A1": 5.03,
+    "B0": 4.64,
+    "B1": 4.87
+   }
+  },
+  {
+   "t": 10,
+   "L": 3,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 2178417872,
+   "exact_log10": 9.34,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 402696884,
+     "log10": 8.6,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 568068114,
+     "log10": 8.75,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 568068114,
+     "log10": 8.75,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 639584760,
+     "log10": 8.81,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 6.63,
+   "sampled_rel_se": 0.008,
+   "paths": 1280000,
+   "width_log10": [
+    1.76,
+    3.01,
+    4.1,
+    5.04,
+    5.83,
+    6.25,
+    5.9,
+    5.66,
+    5.67,
+    null
+   ],
+   "quadrants": {
+    "A0": 5.57,
+    "A1": 6.27,
+    "B0": 5.88,
+    "B1": 6.11
+   }
+  },
+  {
+   "t": 10,
+   "L": 4,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 2245880166,
+   "exact_log10": 9.35,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 915434780,
+     "log10": 8.96,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 609163747,
+     "log10": 8.78,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 609163747,
+     "log10": 8.78,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 112117892,
+     "log10": 8.05,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 7.3,
+   "sampled_rel_se": 0.008,
+   "paths": 1580000,
+   "width_log10": [
+    1.86,
+    3.24,
+    4.47,
+    5.52,
+    6.43,
+    6.94,
+    6.64,
+    6.35,
+    6.26,
+    null
+   ],
+   "quadrants": {
+    "A0": 6.25,
+    "A1": 6.94,
+    "B0": 6.61,
+    "B1": 6.75
+   }
+  },
+  {
+   "t": 10,
+   "L": 5,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 1783728230,
+   "exact_log10": 9.25,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 16171507,
+     "log10": 7.21,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 585061669,
+     "log10": 8.77,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 585061669,
+     "log10": 8.77,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 597433385,
+     "log10": 8.78,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 7.61,
+   "sampled_rel_se": 0.006,
+   "paths": 1940000,
+   "width_log10": [
+    1.93,
+    3.4,
+    4.71,
+    5.83,
+    6.79,
+    7.33,
+    6.91,
+    6.41,
+    6.18,
+    null
+   ],
+   "quadrants": {
+    "A0": 6.61,
+    "A1": 7.23,
+    "B0": 7.01,
+    "B1": 6.96
+   }
+  },
+  {
+   "t": 10,
+   "L": 6,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 1704376027,
+   "exact_log10": 9.23,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 18672752,
+     "log10": 7.27,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 713556243,
+     "log10": 8.85,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 713556243,
+     "log10": 8.85,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 258590789,
+     "log10": 8.41,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 7.68,
+   "sampled_rel_se": 0.004,
+   "paths": 2220000,
+   "width_log10": [
+    1.97,
+    3.49,
+    4.86,
+    6.02,
+    6.99,
+    7.49,
+    6.73,
+    5.82,
+    5.4,
+    null
+   ],
+   "quadrants": {
+    "A0": 6.77,
+    "A1": 7.27,
+    "B0": 7.19,
+    "B1": 6.9
+   }
+  },
+  {
+   "t": 10,
+   "L": 7,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 303385351,
+   "exact_log10": 8.48,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 11513844,
+     "log10": 7.06,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 80604861,
+     "log10": 7.91,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 80604861,
+     "log10": 7.91,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 130661785,
+     "log10": 8.12,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 7.51,
+   "sampled_rel_se": 0.004,
+   "paths": 2500000,
+   "width_log10": [
+    1.99,
+    3.53,
+    4.92,
+    6.06,
+    6.97,
+    7.32,
+    5.94,
+    4.53,
+    2.15,
+    null
+   ],
+   "quadrants": {
+    "A0": 6.65,
+    "A1": 6.98,
+    "B0": 7.15,
+    "B1": 6.61
+   }
+  },
+  {
+   "t": 10,
+   "L": 8,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 83325174,
+   "exact_log10": 7.92,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 3639385,
+     "log10": 6.56,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 27109672,
+     "log10": 7.43,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 27109672,
+     "log10": 7.43,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 25466445,
+     "log10": 7.41,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 7.12,
+   "sampled_rel_se": 0.004,
+   "paths": 2720000,
+   "width_log10": [
+    1.97,
+    3.51,
+    4.9,
+    5.99,
+    6.76,
+    6.81,
+    4.27,
+    null,
+    null,
+    null
+   ],
+   "quadrants": {
+    "A0": 6.27,
+    "A1": 6.4,
+    "B0": 6.93,
+    "B1": 5.46
+   }
+  },
+  {
+   "t": 10,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 10,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 2,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 1216427678,
+   "exact_log10": 9.09,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 266490136,
+     "log10": 8.43,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 304755213,
+     "log10": 8.48,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 304755213,
+     "log10": 8.48,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 340427116,
+     "log10": 8.53,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 6.06,
+   "sampled_rel_se": 0.008,
+   "paths": 940000,
+   "width_log10": [
+    1.63,
+    2.68,
+    3.61,
+    4.42,
+    5.1,
+    5.66,
+    5.43,
+    5.09,
+    4.8,
+    4.83,
+    null
+   ],
+   "quadrants": {
+    "A0": 5.07,
+    "A1": 5.69,
+    "B0": 5.34,
+    "B1": 5.51
+   }
+  },
+  {
+   "t": 11,
+   "L": 3,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 392166817,
+   "exact_log10": 8.59,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 14025316,
+     "log10": 7.15,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 88944317,
+     "log10": 7.95,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 88944317,
+     "log10": 7.95,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 200252867,
+     "log10": 8.3,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 7.47,
+   "sampled_rel_se": 0.014,
+   "paths": 1440000,
+   "width_log10": [
+    1.8,
+    3.08,
+    4.22,
+    5.23,
+    6.11,
+    6.87,
+    6.96,
+    6.73,
+    6.5,
+    6.5,
+    3.65
+   ],
+   "quadrants": {
+    "A0": 6.41,
+    "A1": 7.11,
+    "B0": 6.74,
+    "B1": 6.93
+   }
+  },
+  {
+   "t": 11,
+   "L": 4,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 2805935994,
+   "exact_log10": 9.45,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 101581005,
+     "log10": 8.01,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 650679841,
+     "log10": 8.81,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 650679841,
+     "log10": 8.81,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 1402995307,
+     "log10": 9.15,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 8.29,
+   "sampled_rel_se": 0.013,
+   "paths": 1760000,
+   "width_log10": [
+    1.91,
+    3.33,
+    4.6,
+    5.74,
+    6.74,
+    7.6,
+    7.82,
+    7.62,
+    7.38,
+    7.25,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.22,
+    "A1": 7.95,
+    "B0": 7.6,
+    "B1": 7.7
+   }
+  },
+  {
+   "t": 11,
+   "L": 5,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 8161132423,
+   "exact_log10": 9.91,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 300548903,
+     "log10": 8.48,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 1870954766,
+     "log10": 9.27,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 1870954766,
+     "log10": 9.27,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 4118673988,
+     "log10": 9.61,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 8.72,
+   "sampled_rel_se": 0.01,
+   "paths": 2180000,
+   "width_log10": [
+    1.98,
+    3.5,
+    4.86,
+    6.07,
+    7.15,
+    8.07,
+    8.33,
+    8.07,
+    7.61,
+    7.4,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.7,
+    "A1": 8.36,
+    "B0": 8.12,
+    "B1": 8.06
+   }
+  },
+  {
+   "t": 11,
+   "L": 6,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 12696927179,
+   "exact_log10": 10.1,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 466539390,
+     "log10": 8.67,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 3010428538,
+     "log10": 9.48,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 3010428538,
+     "log10": 9.48,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 6209530713,
+     "log10": 9.79,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 8.89,
+   "sampled_rel_se": 0.008,
+   "paths": 2480000,
+   "width_log10": [
+    2.03,
+    3.6,
+    5.03,
+    6.3,
+    7.41,
+    8.36,
+    8.57,
+    8.09,
+    7.42,
+    6.98,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.95,
+    "A1": 8.52,
+    "B0": 8.4,
+    "B1": 8.06
+   }
+  },
+  {
+   "t": 11,
+   "L": 7,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 10709543390,
+   "exact_log10": 10.03,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 407587923,
+     "log10": 8.61,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 2690623488,
+     "log10": 9.43,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 2690623488,
+     "log10": 9.43,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 4920708491,
+     "log10": 9.69,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 8.84,
+   "sampled_rel_se": 0.006,
+   "paths": 2880000,
+   "width_log10": [
+    2.06,
+    3.66,
+    5.13,
+    6.41,
+    7.53,
+    8.43,
+    8.53,
+    7.6,
+    6.53,
+    5.76,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.97,
+    "A1": 8.38,
+    "B0": 8.46,
+    "B1": 7.81
+   }
+  },
+  {
+   "t": 11,
+   "L": 8,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 4740549644,
+   "exact_log10": 9.68,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 198933562,
+     "log10": 8.3,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 1397086182,
+     "log10": 9.15,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 1397086182,
+     "log10": 9.15,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 1747443718,
+     "log10": 9.24,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 8.63,
+   "sampled_rel_se": 0.005,
+   "paths": 3100000,
+   "width_log10": [
+    2.06,
+    3.68,
+    5.16,
+    6.45,
+    7.53,
+    8.35,
+    8.21,
+    6.55,
+    5.09,
+    3.32,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.8,
+    "A1": 8.04,
+    "B0": 8.37,
+    "B1": 7.33
+   }
+  },
+  {
+   "t": 11,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 11,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 2,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 300254066,
+   "exact_log10": 8.48,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 289565641,
+     "log10": 8.46,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 4303967,
+     "log10": 6.63,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 4303967,
+     "log10": 6.63,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 2080491,
+     "log10": 6.32,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 6.7,
+   "sampled_rel_se": 0.01,
+   "paths": 1040000,
+   "width_log10": [
+    1.65,
+    2.75,
+    3.71,
+    4.57,
+    5.31,
+    5.95,
+    6.31,
+    5.94,
+    5.69,
+    5.35,
+    5.36,
+    null
+   ],
+   "quadrants": {
+    "A0": 5.74,
+    "A1": 6.31,
+    "B0": 6.0,
+    "B1": 6.15
+   }
+  },
+  {
+   "t": 12,
+   "L": 3,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 425934543,
+   "exact_log10": 8.63,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 33325500,
+     "log10": 7.52,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 160797977,
+     "log10": 8.21,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 160797977,
+     "log10": 8.21,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 71013089,
+     "log10": 7.85,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 8.27,
+   "sampled_rel_se": 0.018,
+   "paths": 1540000,
+   "width_log10": [
+    1.83,
+    3.15,
+    4.33,
+    5.39,
+    6.33,
+    7.16,
+    7.71,
+    7.69,
+    7.53,
+    7.28,
+    7.22,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.21,
+    "A1": 7.91,
+    "B0": 7.56,
+    "B1": 7.72
+   }
+  },
+  {
+   "t": 12,
+   "L": 4,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 3757272153,
+   "exact_log10": 9.57,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 280494263,
+     "log10": 8.45,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 1460586223,
+     "log10": 9.16,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 1460586223,
+     "log10": 9.16,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 555605444,
+     "log10": 8.74,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 9.22,
+   "sampled_rel_se": 0.02,
+   "paths": 1940000,
+   "width_log10": [
+    1.95,
+    3.4,
+    4.71,
+    5.9,
+    6.97,
+    7.92,
+    8.57,
+    8.69,
+    8.58,
+    8.27,
+    8.12,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.13,
+    "A1": 8.87,
+    "B0": 8.53,
+    "B1": 8.64
+   }
+  },
+  {
+   "t": 12,
+   "L": 5,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 10942983333,
+   "exact_log10": 10.04,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1033208953,
+     "log10": 9.01,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 5486106146,
+     "log10": 9.74,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 2723156408,
+     "log10": 9.44,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 1700511826,
+     "log10": 9.23,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 9.76,
+   "sampled_rel_se": 0.017,
+   "paths": 2420000,
+   "width_log10": [
+    2.03,
+    3.58,
+    4.98,
+    6.25,
+    7.41,
+    8.43,
+    9.14,
+    9.32,
+    9.11,
+    8.67,
+    8.42,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.72,
+    "A1": 9.41,
+    "B0": 9.15,
+    "B1": 9.11
+   }
+  },
+  {
+   "t": 12,
+   "L": 6,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 23374419775,
+   "exact_log10": 10.37,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 2102649434,
+     "log10": 9.32,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 11502191208,
+     "log10": 10.06,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 7181444429,
+     "log10": 9.86,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 2588134704,
+     "log10": 9.41,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 10.06,
+   "sampled_rel_se": 0.013,
+   "paths": 2780000,
+   "width_log10": [
+    2.08,
+    3.69,
+    5.16,
+    6.5,
+    7.71,
+    8.78,
+    9.52,
+    9.67,
+    9.31,
+    8.69,
+    8.32,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.05,
+    "A1": 9.69,
+    "B0": 9.52,
+    "B1": 9.29
+   }
+  },
+  {
+   "t": 12,
+   "L": 7,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 5348460780,
+   "exact_log10": 9.73,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 2302909742,
+     "log10": 9.36,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 1,
+     "log10": 0.0,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 648888230,
+     "log10": 8.81,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 2396662807,
+     "log10": 9.38,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 10.1,
+   "sampled_rel_se": 0.01,
+   "paths": 3200000,
+   "width_log10": [
+    2.11,
+    3.77,
+    5.28,
+    6.65,
+    7.89,
+    8.97,
+    9.69,
+    9.72,
+    9.08,
+    8.16,
+    7.58,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.16,
+    "A1": 9.69,
+    "B0": 9.66,
+    "B1": 9.22
+   }
+  },
+  {
+   "t": 12,
+   "L": 8,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": null,
+   "exact_log10": null,
+   "exact_complete": false,
+   "exact_missing": [
+    "A1",
+    "B1"
+   ],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1813070342,
+     "log10": 9.26,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 7578360836,
+     "log10": 9.88,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 9.99,
+   "sampled_rel_se": 0.008,
+   "paths": 3500000,
+   "width_log10": [
+    2.12,
+    3.8,
+    5.35,
+    6.75,
+    7.99,
+    9.05,
+    9.7,
+    9.52,
+    8.38,
+    7.02,
+    5.96,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.11,
+    "A1": 9.46,
+    "B0": 9.67,
+    "B1": 8.96
+   }
+  },
+  {
+   "t": 12,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 12,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 2,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 40394871,
+   "exact_log10": 7.61,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 4547160,
+     "log10": 6.66,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 18141903,
+     "log10": 7.26,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 8992341,
+     "log10": 6.95,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 8713467,
+     "log10": 6.94,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 7.39,
+   "sampled_rel_se": 0.015,
+   "paths": 1140000,
+   "width_log10": [
+    1.69,
+    2.82,
+    3.8,
+    4.69,
+    5.48,
+    6.18,
+    6.78,
+    6.97,
+    6.52,
+    6.34,
+    6.01,
+    5.82,
+    null
+   ],
+   "quadrants": {
+    "A0": 6.44,
+    "A1": 7.0,
+    "B0": 6.7,
+    "B1": 6.82
+   }
+  },
+  {
+   "t": 13,
+   "L": 3,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 1923262934,
+   "exact_log10": 9.28,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 214759295,
+     "log10": 8.33,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 957957175,
+     "log10": 8.98,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 332296299,
+     "log10": 8.52,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 418250165,
+     "log10": 8.62,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 9.11,
+   "sampled_rel_se": 0.035,
+   "paths": 1680000,
+   "width_log10": [
+    1.87,
+    3.21,
+    4.41,
+    5.51,
+    6.5,
+    7.4,
+    8.19,
+    8.55,
+    8.44,
+    8.35,
+    8.12,
+    8.11,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.04,
+    "A1": 8.72,
+    "B0": 8.38,
+    "B1": 8.62
+   }
+  },
+  {
+   "t": 13,
+   "L": 4,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 18613975344,
+   "exact_log10": 10.27,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 1638149569,
+     "log10": 9.21,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 8625931617,
+     "log10": 9.94,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 3946081909,
+     "log10": 9.6,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 4403812249,
+     "log10": 9.64,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 10.11,
+   "sampled_rel_se": 0.035,
+   "paths": 2160000,
+   "width_log10": [
+    1.99,
+    3.47,
+    4.79,
+    6.02,
+    7.13,
+    8.14,
+    9.04,
+    9.48,
+    9.54,
+    9.46,
+    9.12,
+    8.97,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.09,
+    "A1": 9.81,
+    "B0": 9.49,
+    "B1": 9.32
+   }
+  },
+  {
+   "t": 13,
+   "L": 5,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 86304349307,
+   "exact_log10": 10.94,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 7554452370,
+     "log10": 9.88,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 42754797981,
+     "log10": 10.63,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 19770718022,
+     "log10": 10.3,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 16224380934,
+     "log10": 10.21,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 10.75,
+   "sampled_rel_se": 0.031,
+   "paths": 2660000,
+   "width_log10": [
+    2.07,
+    3.64,
+    5.06,
+    6.38,
+    7.59,
+    8.68,
+    9.65,
+    10.14,
+    10.24,
+    10.08,
+    9.7,
+    9.33,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.74,
+    "A1": 10.44,
+    "B0": 10.22,
+    "B1": 9.78
+   }
+  },
+  {
+   "t": 13,
+   "L": 6,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 221458513494,
+   "exact_log10": 11.35,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 19475084192,
+     "log10": 10.29,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 113482998337,
+     "log10": 11.05,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 56185483690,
+     "log10": 10.75,
+     "from": "split"
+    },
+    "B1": {
+     "nodes": 32314947275,
+     "log10": 10.51,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": false,
+   "sampled_log10": 11.12,
+   "sampled_rel_se": 0.024,
+   "paths": 3040000,
+   "width_log10": [
+    2.12,
+    3.77,
+    5.26,
+    6.64,
+    7.91,
+    9.06,
+    10.09,
+    10.58,
+    10.68,
+    10.35,
+    9.8,
+    9.33,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.14,
+    "A1": 10.79,
+    "B0": 10.66,
+    "B1": 9.97
+   }
+  },
+  {
+   "t": 13,
+   "L": 7,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 409143138856,
+   "exact_log10": 11.61,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 30208495138,
+     "log10": 10.48,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 170345829853,
+     "log10": 11.23,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 170345829853,
+     "log10": 11.23,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 38242984012,
+     "log10": 10.58,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 11.28,
+   "sampled_rel_se": 0.018,
+   "paths": 3520000,
+   "width_log10": [
+    2.16,
+    3.85,
+    5.39,
+    6.82,
+    8.13,
+    9.31,
+    10.35,
+    10.85,
+    10.85,
+    10.33,
+    9.57,
+    8.82,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.35,
+    "A1": 10.92,
+    "B0": 10.88,
+    "B1": 9.94
+   }
+  },
+  {
+   "t": 13,
+   "L": 8,
+   "state": "measured",
+   "provenance": "sampled-fleet",
+   "exact_nodes": 404949838884,
+   "exact_log10": 11.61,
+   "exact_complete": true,
+   "exact_missing": [],
+   "exact_quadrants": {
+    "A0": {
+     "nodes": 31782304712,
+     "log10": 10.5,
+     "from": "split"
+    },
+    "A1": {
+     "nodes": 171250884753,
+     "log10": 11.23,
+     "from": "split"
+    },
+    "B0": {
+     "nodes": 171250884753,
+     "log10": 11.23,
+     "from": "shared A1/B0 tree (qcache_hit)"
+    },
+    "B1": {
+     "nodes": 30665764666,
+     "log10": 10.49,
+     "from": "split"
+    }
+   },
+   "exact_b0_shared": true,
+   "sampled_log10": 11.32,
+   "sampled_rel_se": 0.012,
+   "paths": 3860000,
+   "width_log10": [
+    2.18,
+    3.9,
+    5.49,
+    6.96,
+    8.3,
+    9.5,
+    10.55,
+    11.01,
+    10.78,
+    9.84,
+    8.72,
+    8.16,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.37,
+    "A1": 10.82,
+    "B0": 10.95,
+    "B1": 10.47
+   }
+  },
+  {
+   "t": 13,
+   "L": 9,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 10,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 11,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 12,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 13,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 14,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 13,
+   "L": 15,
+   "state": "measured",
+   "provenance": "measured-row"
+  },
+  {
+   "t": 14,
+   "L": 2,
+   "state": "ready",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 8.02,
+   "sampled_rel_se": 0.019,
+   "paths": 1220000,
+   "width_log10": [
+    1.72,
+    2.88,
+    3.88,
+    4.79,
+    5.62,
+    6.36,
+    7.02,
+    7.41,
+    7.59,
+    7.1,
+    6.87,
+    6.48,
+    6.4,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.1,
+    "A1": 7.62,
+    "B0": 7.34,
+    "B1": 7.45
+   }
+  },
+  {
+   "t": 14,
+   "L": 3,
+   "state": "ready",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 9.86,
+   "sampled_rel_se": 0.039,
+   "paths": 1840000,
+   "width_log10": [
+    1.9,
+    3.27,
+    4.49,
+    5.62,
+    6.64,
+    7.58,
+    8.44,
+    9.01,
+    9.36,
+    9.16,
+    9.08,
+    8.74,
+    8.61,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.84,
+    "A1": 9.51,
+    "B0": 9.16,
+    "B1": 9.27
+   }
+  },
+  {
+   "t": 14,
+   "L": 4,
+   "state": "ready",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 11.02,
+   "sampled_rel_se": 0.065,
+   "paths": 2320000,
+   "width_log10": [
+    2.02,
+    3.53,
+    4.88,
+    6.13,
+    7.28,
+    8.34,
+    9.31,
+    9.99,
+    10.42,
+    10.41,
+    10.33,
+    10.07,
+    9.9,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.97,
+    "A1": 10.7,
+    "B0": 10.44,
+    "B1": 10.26
+   }
+  },
+  {
+   "t": 14,
+   "L": 5,
+   "state": "waiting-cut",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 11.76,
+   "sampled_rel_se": 0.047,
+   "paths": 2900000,
+   "width_log10": [
+    2.1,
+    3.7,
+    5.15,
+    6.5,
+    7.75,
+    8.9,
+    9.95,
+    10.71,
+    11.19,
+    11.25,
+    11.07,
+    10.64,
+    10.18,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.73,
+    "A1": 11.45,
+    "B0": 11.25,
+    "B1": 10.77
+   }
+  },
+  {
+   "t": 14,
+   "L": 6,
+   "state": "waiting-cut",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.26,
+   "sampled_rel_se": 0.041,
+   "paths": 3360000,
+   "width_log10": [
+    2.16,
+    3.83,
+    5.35,
+    6.77,
+    8.09,
+    9.31,
+    10.42,
+    11.22,
+    11.72,
+    11.78,
+    11.59,
+    11.02,
+    10.37,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.23,
+    "A1": 11.97,
+    "B0": 11.76,
+    "B1": 11.23
+   }
+  },
+  {
+   "t": 14,
+   "L": 7,
+   "state": "waiting-verify",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.48,
+   "sampled_rel_se": 0.027,
+   "paths": 3840000,
+   "width_log10": [
+    2.2,
+    3.92,
+    5.49,
+    6.96,
+    8.33,
+    9.59,
+    10.74,
+    11.56,
+    12.06,
+    12.03,
+    11.53,
+    10.77,
+    9.8,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.52,
+    "A1": 12.12,
+    "B0": 12.09,
+    "B1": 11.22
+   }
+  },
+  {
+   "t": 14,
+   "L": 8,
+   "state": "waiting-verify",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.62,
+   "sampled_rel_se": 0.021,
+   "paths": 4260000,
+   "width_log10": [
+    2.22,
+    3.99,
+    5.61,
+    7.12,
+    8.53,
+    9.83,
+    10.99,
+    11.83,
+    12.31,
+    12.04,
+    11.3,
+    10.49,
+    9.52,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.63,
+    "A1": 12.14,
+    "B0": 12.21,
+    "B1": 11.87
+   }
+  },
+  {
+   "t": 14,
+   "L": 9,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 10,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 11,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 12,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 14,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 2,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 8.68,
+   "sampled_rel_se": 0.031,
+   "paths": 1340000,
+   "width_log10": [
+    1.74,
+    2.92,
+    3.96,
+    4.89,
+    5.74,
+    6.51,
+    7.22,
+    7.84,
+    8.06,
+    8.22,
+    7.68,
+    7.51,
+    7.19,
+    7.13,
+    null
+   ],
+   "quadrants": {
+    "A0": 7.74,
+    "A1": 8.28,
+    "B0": 7.99,
+    "B1": 8.13
+   }
+  },
+  {
+   "t": 15,
+   "L": 3,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 10.65,
+   "sampled_rel_se": 0.048,
+   "paths": 2000000,
+   "width_log10": [
+    1.93,
+    3.32,
+    4.57,
+    5.71,
+    6.76,
+    7.74,
+    8.64,
+    9.45,
+    9.85,
+    10.16,
+    9.87,
+    9.82,
+    9.57,
+    9.38,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.6,
+    "A1": 10.27,
+    "B0": 9.96,
+    "B1": 10.13
+   }
+  },
+  {
+   "t": 15,
+   "L": 4,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 11.91,
+   "sampled_rel_se": 0.057,
+   "paths": 2540000,
+   "width_log10": [
+    2.05,
+    3.58,
+    4.95,
+    6.23,
+    7.41,
+    8.51,
+    9.53,
+    10.46,
+    10.95,
+    11.36,
+    11.32,
+    11.16,
+    10.84,
+    10.5,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.95,
+    "A1": 11.55,
+    "B0": 11.37,
+    "B1": 11.11
+   }
+  },
+  {
+   "t": 15,
+   "L": 5,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.79,
+   "sampled_rel_se": 0.075,
+   "paths": 3140000,
+   "width_log10": [
+    2.13,
+    3.76,
+    5.23,
+    6.61,
+    7.89,
+    9.07,
+    10.19,
+    11.2,
+    11.76,
+    12.23,
+    12.21,
+    12.12,
+    11.81,
+    11.01,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.82,
+    "A1": 12.46,
+    "B0": 12.28,
+    "B1": 11.82
+   }
+  },
+  {
+   "t": 15,
+   "L": 6,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.37,
+   "sampled_rel_se": 0.053,
+   "paths": 3620000,
+   "width_log10": [
+    2.19,
+    3.89,
+    5.44,
+    6.89,
+    8.24,
+    9.5,
+    10.68,
+    11.75,
+    12.35,
+    12.85,
+    12.84,
+    12.69,
+    12.19,
+    11.29,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.34,
+    "A1": 13.02,
+    "B0": 12.95,
+    "B1": 12.3
+   }
+  },
+  {
+   "t": 15,
+   "L": 7,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.71,
+   "sampled_rel_se": 0.047,
+   "paths": 4180000,
+   "width_log10": [
+    2.23,
+    3.99,
+    5.59,
+    7.09,
+    8.5,
+    9.81,
+    11.03,
+    12.14,
+    12.77,
+    13.27,
+    13.25,
+    12.82,
+    12.01,
+    11.19,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.75,
+    "A1": 13.35,
+    "B0": 13.3,
+    "B1": 12.55
+   }
+  },
+  {
+   "t": 15,
+   "L": 8,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.9,
+   "sampled_rel_se": 0.031,
+   "paths": 4640000,
+   "width_log10": [
+    2.26,
+    4.06,
+    5.71,
+    7.26,
+    8.71,
+    10.07,
+    11.33,
+    12.46,
+    13.1,
+    13.59,
+    13.28,
+    12.68,
+    11.45,
+    10.7,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.9,
+    "A1": 13.42,
+    "B0": 13.46,
+    "B1": 13.2
+   }
+  },
+  {
+   "t": 15,
+   "L": 9,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 2
+  },
+  {
+   "t": 15,
+   "L": 10,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 11,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 12,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 15,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 2,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 9.27,
+   "sampled_rel_se": 0.032,
+   "paths": 1420000,
+   "width_log10": [
+    1.76,
+    2.97,
+    4.02,
+    4.97,
+    5.85,
+    6.65,
+    7.38,
+    8.05,
+    8.46,
+    8.68,
+    8.82,
+    8.19,
+    7.89,
+    7.57,
+    7.41,
+    null
+   ],
+   "quadrants": {
+    "A0": 8.37,
+    "A1": 8.86,
+    "B0": 8.62,
+    "B1": 8.71
+   }
+  },
+  {
+   "t": 16,
+   "L": 3,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 11.46,
+   "sampled_rel_se": 0.073,
+   "paths": 2160000,
+   "width_log10": [
+    1.95,
+    3.37,
+    4.63,
+    5.8,
+    6.87,
+    7.87,
+    8.81,
+    9.67,
+    10.26,
+    10.65,
+    10.96,
+    10.69,
+    10.69,
+    10.32,
+    9.99,
+    null
+   ],
+   "quadrants": {
+    "A0": 10.44,
+    "A1": 11.1,
+    "B0": 10.74,
+    "B1": 10.91
+   }
+  },
+  {
+   "t": 16,
+   "L": 4,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.79,
+   "sampled_rel_se": 0.075,
+   "paths": 2720000,
+   "width_log10": [
+    2.08,
+    3.62,
+    5.02,
+    6.32,
+    7.53,
+    8.65,
+    9.71,
+    10.69,
+    11.4,
+    11.89,
+    12.29,
+    12.19,
+    12.01,
+    11.52,
+    11.3,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.9,
+    "A1": 12.41,
+    "B0": 12.22,
+    "B1": 12.06
+   }
+  },
+  {
+   "t": 16,
+   "L": 5,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.83,
+   "sampled_rel_se": 0.119,
+   "paths": 3380000,
+   "width_log10": [
+    2.16,
+    3.81,
+    5.3,
+    6.7,
+    8.01,
+    9.23,
+    10.38,
+    11.45,
+    12.25,
+    12.81,
+    13.26,
+    13.21,
+    13.28,
+    12.62,
+    12.32,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.81,
+    "A1": 13.51,
+    "B0": 13.26,
+    "B1": 13.04
+   }
+  },
+  {
+   "t": 16,
+   "L": 6,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 14.39,
+   "sampled_rel_se": 0.054,
+   "paths": 3920000,
+   "width_log10": [
+    2.22,
+    3.94,
+    5.51,
+    6.99,
+    8.37,
+    9.66,
+    10.89,
+    12.03,
+    12.88,
+    13.48,
+    13.97,
+    13.87,
+    13.51,
+    12.8,
+    11.85,
+    null
+   ],
+   "quadrants": {
+    "A0": 13.48,
+    "A1": 14.06,
+    "B0": 13.89,
+    "B1": 13.39
+   }
+  },
+  {
+   "t": 16,
+   "L": 7,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 14.89,
+   "sampled_rel_se": 0.1,
+   "paths": 4560000,
+   "width_log10": [
+    2.26,
+    4.04,
+    5.67,
+    7.2,
+    8.63,
+    9.99,
+    11.26,
+    12.44,
+    13.34,
+    13.96,
+    14.46,
+    14.34,
+    14.16,
+    13.17,
+    11.63,
+    null
+   ],
+   "quadrants": {
+    "A0": 13.99,
+    "A1": 14.46,
+    "B0": 14.53,
+    "B1": 13.75
+   }
+  },
+  {
+   "t": 16,
+   "L": 8,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 15.18,
+   "sampled_rel_se": 0.055,
+   "paths": 5020000,
+   "width_log10": [
+    2.29,
+    4.12,
+    5.8,
+    7.38,
+    8.86,
+    10.27,
+    11.59,
+    12.8,
+    13.72,
+    14.36,
+    14.87,
+    14.53,
+    14.18,
+    12.69,
+    12.49,
+    null
+   ],
+   "quadrants": {
+    "A0": 14.25,
+    "A1": 14.68,
+    "B0": 14.71,
+    "B1": 14.55
+   }
+  },
+  {
+   "t": 16,
+   "L": 9,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 0
+  },
+  {
+   "t": 16,
+   "L": 10,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 16,
+   "L": 11,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 12,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 13,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 14,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 16,
+   "L": 15,
+   "state": "excluded",
+   "provenance": "caps-real",
+   "capped_quadrants": 4
+  },
+  {
+   "t": 17,
+   "L": 2,
+   "state": "probed",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 9.9,
+   "sampled_rel_se": 0.034,
+   "paths": 1520000,
+   "width_log10": [
+    1.79,
+    3.01,
+    4.08,
+    5.06,
+    5.95,
+    6.76,
+    7.53,
+    8.23,
+    8.86,
+    9.1,
+    9.32,
+    9.44,
+    8.76,
+    8.23,
+    7.83,
+    7.39,
+    null
+   ],
+   "quadrants": {
+    "A0": 9.04,
+    "A1": 9.48,
+    "B0": 9.27,
+    "B1": 9.29
+   }
+  },
+  {
+   "t": 17,
+   "L": 3,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 12.35,
+   "sampled_rel_se": 0.219,
+   "paths": 2260000,
+   "width_log10": [
+    1.97,
+    3.41,
+    4.69,
+    5.88,
+    6.97,
+    7.99,
+    8.95,
+    9.85,
+    10.67,
+    11.09,
+    11.48,
+    11.79,
+    11.53,
+    11.57,
+    11.56,
+    10.9,
+    null
+   ],
+   "quadrants": {
+    "A0": 11.2,
+    "A1": 12.04,
+    "B0": 11.52,
+    "B1": 11.82
+   }
+  },
+  {
+   "t": 17,
+   "L": 4,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 13.75,
+   "sampled_rel_se": 0.1,
+   "paths": 2900000,
+   "width_log10": [
+    2.1,
+    3.67,
+    5.08,
+    6.4,
+    7.63,
+    8.78,
+    9.86,
+    10.89,
+    11.83,
+    12.36,
+    12.86,
+    13.26,
+    13.2,
+    12.97,
+    12.26,
+    11.67,
+    null
+   ],
+   "quadrants": {
+    "A0": 12.73,
+    "A1": 13.51,
+    "B0": 13.01,
+    "B1": 12.9
+   }
+  },
+  {
+   "t": 17,
+   "L": 5,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 14.76,
+   "sampled_rel_se": 0.091,
+   "paths": 3620000,
+   "width_log10": [
+    2.18,
+    3.85,
+    5.37,
+    6.79,
+    8.11,
+    9.36,
+    10.54,
+    11.66,
+    12.69,
+    13.3,
+    13.86,
+    14.3,
+    14.19,
+    14.02,
+    12.96,
+    12.57,
+    null
+   ],
+   "quadrants": {
+    "A0": 14.11,
+    "A1": 14.32,
+    "B0": 14.19,
+    "B1": 13.89
+   }
+  },
+  {
+   "t": 17,
+   "L": 6,
+   "state": "expensive",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 15.59,
+   "sampled_rel_se": 0.096,
+   "paths": 4240000,
+   "width_log10": [
+    2.25,
+    3.99,
+    5.58,
+    7.08,
+    8.48,
+    9.8,
+    11.06,
+    12.25,
+    13.35,
+    14.02,
+    14.61,
+    15.09,
+    15.08,
+    14.86,
+    14.2,
+    12.5,
+    null
+   ],
+   "quadrants": {
+    "A0": 14.71,
+    "A1": 15.2,
+    "B0": 15.08,
+    "B1": 14.74
+   }
+  },
+  {
+   "t": 17,
+   "L": 7,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 16.14,
+   "sampled_rel_se": 0.081,
+   "paths": 4880000,
+   "width_log10": [
+    2.29,
+    4.1,
+    5.74,
+    7.3,
+    8.76,
+    10.14,
+    11.45,
+    12.69,
+    13.84,
+    14.55,
+    15.2,
+    15.7,
+    15.63,
+    15.37,
+    14.03,
+    13.48,
+    null
+   ],
+   "quadrants": {
+    "A0": 15.32,
+    "A1": 15.81,
+    "B0": 15.61,
+    "B1": 15.06
+   }
+  },
+  {
+   "t": 17,
+   "L": 8,
+   "state": "wide",
+   "provenance": "sampled-fleet",
+   "sampled_log10": 16.68,
+   "sampled_rel_se": 0.095,
+   "paths": 5420000,
+   "width_log10": [
+    2.33,
+    4.18,
+    5.89,
+    7.49,
+    9.0,
+    10.43,
+    11.79,
+    13.07,
+    14.26,
+    15.0,
+    15.68,
+    16.25,
+    16.16,
+    15.95,
+    14.95,
+    13.97,
+    null
+   ],
+   "quadrants": {
+    "A0": 15.78,
+    "A1": 16.2,
+    "B0": 16.26,
+    "B1": 15.92
+   }
+  },
+  {
+   "t": 17,
+   "L": 9,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 0
+  },
+  {
+   "t": 17,
+   "L": 10,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 1
+  },
+  {
+   "t": 17,
+   "L": 11,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 17,
+   "L": 12,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 17,
+   "L": 13,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 17,
+   "L": 14,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  },
+  {
+   "t": 17,
+   "L": 15,
+   "state": "probed",
+   "provenance": "caps-real",
+   "capped_quadrants": 3
+  }
+ ],
+ "progress": [
+  {
+   "t": 14,
+   "baseline_log10": 13.19,
+   "current_log10": 12.99,
+   "verified_log10": 12.99,
+   "proposed_log10": 13.0,
+   "provenance": "sampled-fleet L2-8",
+   "verdict": "not ready: L5-8 waiting",
+   "paths": 19740000,
+   "rel_se": 0.015
+  },
+  {
+   "t": 15,
+   "baseline_log10": 14.31,
+   "current_log10": 14.21,
+   "verified_log10": 14.21,
+   "proposed_log10": 14.26,
+   "provenance": "sampled-fleet L2-8",
+   "verdict": "campaign open",
+   "paths": 21460000,
+   "rel_se": 0.023
+  },
+  {
+   "t": 16,
+   "baseline_log10": 15.42,
+   "current_log10": 15.42,
+   "verified_log10": 15.42,
+   "proposed_log10": 15.38,
+   "provenance": "sampled-fleet L2-8",
+   "verdict": "campaign open",
+   "paths": 23180000,
+   "rel_se": 0.044
+  },
+  {
+   "t": 17,
+   "baseline_log10": 16.96,
+   "current_log10": 16.82,
+   "verified_log10": 16.82,
+   "proposed_log10": 16.93,
+   "provenance": "sampled-fleet L2-8",
+   "verdict": "witness row, campaign open",
+   "paths": 24840000,
+   "rel_se": 0.071
+  }
+ ],
+ "sounding": {
+  "where": "fleet",
+  "paths": 172580000,
+  "paths_per_slice": 20000,
+  "wall_sec": 2151,
+  "label": "sampled-fleet",
+  "generated": "2026-12-30 sounding-job"
+ },
+ "exact_overlay": {
+  "source": "ledger nodes_total: muse-resume/pipeline/q_search_results.jsonl + muse-resume/pipeline/ledger/ archive, rows CERTIFIED in docs/certified_rows.json",
+  "comparability": "exact_* is nodes visited by the historical proof runs: whole cell (all E1), cuts/version as run then, split runs recount shared prefixes, B0 often the shared A1/B0 tree. Sampled is the E1 band [0.70,1.00)*ceiling*L under current cuts with shadow cuts excluded. Read exact vs sampled as order-of-magnitude calibration, not a ratio verdict on the sampler.",
+  "certified_rows": [
+   8,
+   9,
+   10,
+   11,
+   12,
+   13
+  ],
+  "rows": [
+   {
+    "t": 8,
+    "exact_nodes": 1610086338,
+    "exact_log10": 9.21,
+    "exact_complete": true,
+    "exact_missing_cells": []
+   },
+   {
+    "t": 9,
+    "exact_nodes": null,
+    "exact_log10": null,
+    "exact_complete": false,
+    "exact_missing_cells": [
+     [
+      9,
+      7
+     ],
+     [
+      9,
+      8
+     ]
+    ]
+   },
+   {
+    "t": 10,
+    "exact_nodes": 9509146088,
+    "exact_log10": 9.98,
+    "exact_complete": true,
+    "exact_missing_cells": []
+   },
+   {
+    "t": 11,
+    "exact_nodes": 40722683125,
+    "exact_log10": 10.61,
+    "exact_complete": true,
+    "exact_missing_cells": []
+   },
+   {
+    "t": 12,
+    "exact_nodes": null,
+    "exact_log10": null,
+    "exact_complete": false,
+    "exact_missing_cells": [
+     [
+      12,
+      8
+     ]
+    ]
+   },
+   {
+    "t": 13,
+    "exact_nodes": 1142433473690,
+    "exact_log10": 12.06,
+    "exact_complete": true,
+    "exact_missing_cells": []
+   }
+  ]
+ }
+}

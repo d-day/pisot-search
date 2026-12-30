@@ -1,0 +1,11 @@
+{
+ "verdict": "DONE",
+ "cells": 70,
+ "paths": 172580000,
+ "paths_per_slice": 20000,
+ "workers": 32,
+ "wall_sec": 2259,
+ "commit": "",
+ "enum_q_sha256": "4aaf6f1c47193744fe9cf12efc2743883d68f9fdc1fe476ea7c045ca4a9f26d4",
+ "shadow": ""
+}
