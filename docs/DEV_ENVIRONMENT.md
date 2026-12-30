@@ -1,6 +1,6 @@
-Future home: pisot-fleet (splits with pisot-lab: git, testing, and pipeline traps)
-
 # Development environment: known traps
+
+*Future home: `pisot-fleet` (splits with `pisot-lab`: git, testing, and pipeline traps)*
 
 Operational traps that have bitten agents on this project, with fixes.\
 Read before running commands on cloud nodes or changing test setups; add new traps in **symptom / cause / fix** form.\
@@ -61,7 +61,7 @@ Traps when running commands, starting nodes, or reading fleet state.
   Run writes (`start.sh`, `stop.sh`, `job.py start`) and `--live` from WSL; stopped nodes' job reports stay hours old by design.
 - **Stale `~/pisot-ops-main` clone:** `remote.origin.fetch` tracks only `node-agent`, so `git fetch origin` never updates `origin/main` and `git checkout --detach origin/main` moves backwards.\
   Fix: note `git rev-parse --short HEAD`, run `git fetch origin main`, verify `git merge-base --is-ancestor HEAD FETCH_HEAD`, then `git checkout --detach FETCH_HEAD` (gitignored `clusters/*.env` stay intact).
-- **Oracle guest powered off while `RUNNING`:** Oracle bills self-powered-off guests as `RUNNING` (SSH times out, job report hours old).\
+- **Oracle guest powered off while `RUNNING`:** Oracle bills self-powered-off guests until stopped via API (`docs/ORACLE.md`, "Prices"; `cluster/node/README.md`, "Cloud stop").\
   Fix: check `s3://<status bucket>/parked/<node>.json` (`"by":"node"`); `start.sh <node>` stops-then-starts when parked or when `guest_silent_off` (`cluster/ops/lib.sh`) sees feed age > 15 min (`PISOT_GUEST_SILENT_SEC`) and 12 failed SSH probes (`PISOT_SILENT_SSH_TRIES`); `stop.sh <node>` ends billing; `job.py fleet` flags any `running` node silent > 15 min.
 - **Oracle HTTP 429 tenant rate limit:** starting several Oracle nodes at once can fail with `"status": 429` / `"Too many requests for the tenant"` (`did not reach running` after 90 s).\
   Fix: queue the job first, start Oracle nodes one at a time or a few seconds apart (AWS is unaffected), and retry a refused `stopped` node alone; note in proposals if simultaneous start is required.

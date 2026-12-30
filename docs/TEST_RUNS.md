@@ -1,6 +1,6 @@
-Future home: pisot-fleet (splits with pisot-lab: benchmark history, survivor checks, and readiness findings)
-
 # Test runs
+
+*Future home: `pisot-fleet` (splits with `pisot-lab`: benchmark history, survivor checks, and readiness findings)*
 
 A test run does real work on real nodes and counts toward nothing (`speculative` mode of `cluster/node/run.sh`; there is no third mode).\
 Use one to test a changed enumerator or verifier, work stealing, the subtask timer, or the dashboard.\
@@ -20,15 +20,14 @@ Anything that searches, verifies, or cuts over the Pisot search grid (cells, sli
 - **Harness only:** run via `cluster/ops/test.sh` or `cluster/ops/job.py` on `local-pc` or cluster nodes (see `docs/FLEET.md` / `job.py status`), never one-off shell scripts, manual `test.env`, systemd drop-ins, or custom drivers (those skip answer checks, `report.md`, and result copies).
 - **Missing harness:** if the harness cannot run a tool yet, stop, tell Drew what is missing, and propose wiring as its own small PR; do not fall back to a script.
 - **Side-door guard:** `checks/test_node_work_is_visible.py` enforces `OUTSIDE_THE_HARNESS = {}` and fails on new scripts using `ssh`, `scp`, `rsync`, `node_ssh`, `gcloud compute ssh`, or `--user-data`; hand-typed commands show only as `unmanaged activity`.
-- **Poll fast:** an already-on node starts a job in median `13 s`; run `job.py wait <id> --poll 5` straight after `start` (never sleep minutes). Over 2 minutes: run `job.py show <id>`. Grace period is `45 s`, so a fixed job usually needs a power-on (median `84 s`; see `docs/JOBS.md`, "How fast a job starts").
+- **Poll fast:** run `job.py wait <id> --poll 5` straight after `start` (median `13 s` warm, `84 s` cold; over 2 min, run `job.py show <id>`); full figures in `docs/JOBS.md`, "How fast a job starts".
 - **Re-read before every new test** (including continuations); an old driver script never justifies skipping the harness.
 - **No description, no run:** nodes refuse any active test job lacking `--what`, `--learn`, and `--series` (including program jobs, watches, and jobs merely named `post-...`); only the node's own power-on self-test (`post-...` with no program/job) is exempt.
 - **Watch wrapper:** `job.py start <id> --watch-unit PATTERN --node <node> --what ... --learn ... --series ...` wraps an existing systemd unit; propose a wrapper before running anything by hand.
-- **Grace before power-off:** nodes stay up for `PISOT_IDLE_GRACE_SEC` seconds (default `45`) after running out of work (`cluster/node/README.md`, "Running out of work").\
-  `test.sh start` warns if `node.env` overrides it (`--keep` applies only during the run).\
-  `stop.sh`, `teardown.sh`, and `test.sh <node> end` refuse a node in grace unless `--skip-grace` is passed (only at a budget cap or abandon rule, noted in the report).
+- **Grace before power-off:** nodes honour `PISOT_IDLE_GRACE_SEC` (default `45 s`; canonical commitment in `cluster/node/README.md`, "Running out of work", and guard in `cluster/ops/README.md`, "The grace period guard").\
+  `test.sh start` warns if `node.env` overrides it (`--keep` applies only during the run); pass `--skip-grace` only at a budget cap or abandon rule and record it in the report.
 - **Collect before off:** collect journal, `worker.log`, `post.log`, run folder, and settings during grace (`--copy-results` copies run folder, journal, and settings automatically; collect `post.log` and non-copied runs by hand); never reboot a node to read leftover files.
-- **Stops, restarts, and visuals:** stop with `test.sh <node> end` and resume with `test.sh <node> start --run-id <same>`; record notable dashboard runs into `docs/assets/` (like `checker-run.gif`).
+- **Stops and restarts:** stop with `test.sh <node> end` and resume with `test.sh <node> start --run-id <same>`.
 
 ### Before you start: propose, then wait
 
@@ -203,8 +202,6 @@ python3 muse-resume/pipeline/check_run.py --test-run check-1 --run-dir <folder>/
   - Baseline (`c4-highcpu-32`, 2026-12-22, 1,167 survivors): all `EMPTY` including all `105` previously over-budget (`5,437` core-s / `2 min 53 s` wall vs `14,070` core-s prior; second run `8,236` core-s / `4 min 21 s`; compare seconds only within one session).
   - `PISOT_TEST_WALK_CAP_B=0` back-to-back on same node: `2,720` core-s / `1 min 55 s` vs `8,243` core-s / `4 min 21 s`, all `1,167` `EMPTY` (proof caps unchanged).
 
-![The checker run's box on the dashboard, 8 times real speed](assets/checker-run.gif)
-
 ## Check a folder of certificates (`--certs`)
 
 Runs the Rust checker (`rust/certcheck-fast`, built on-node from the run's commit via `rust/build.sh`) over root-coordinate certificates (`analysis/root_coordinate_cuts`, PR #184).
@@ -269,15 +266,20 @@ Every test run shows a `TEST` grid row, fractional row percentage (`>= 1%` while
 
 ### The kinds of run
 
-Every kind of run, how it starts, its `work` field in `run.json`, and its `RUN_MARKS` flags (`job.py` starts all kinds; `test.sh` has no `--program`):
+Every kind of run, its `work` value in `run.json`, and its `RUN_MARKS` dashboard flags (`job.py` starts all kinds; `test.sh` has no `--program`):
 
-- **Search test (`smoke`/`benchmark`/`verification`/`eta`)** — `test.sh ... --t`, `job.py start ... --alone`; `work`: none; marks: node, events, frozen, survivors.
-- **Checker run** — `test.sh`/`job.py` `--survivors`; `work`: `survivors`; marks: node, events, frozen, survivors.
-- **Certificate check** — `test.sh`/`job.py` `--certs`; `work`: `certs`; marks: node, events, survivors (no frozen).
-- **Recheck** — `test.sh`/`job.py` `--recheck`; `work`: `recheck`; marks: node, events, survivors (no frozen).
-- **Power-on self-test (POST)** — node boot (`PISOT_POST`); `work`: none; marks: node, events, frozen, survivors.
-- **Program run** — `job.py start ... --program ... --code ...`; `work`: `program`; marks: none.
-- **Watched program** — `test.sh`/`job.py` `--watch-unit`; `work`: `foreign`; marks: none.
+| Kind | `work` | Dashboard marks |
+|---|---|---|
+| Search test | none | node, events, frozen, survivors |
+| Checker run | `survivors` | node, events, frozen, survivors |
+| Certificate check | `certs` | node, events, survivors |
+| Recheck | `recheck` | node, events, survivors |
+| Power-on self-test | none | node, events, frozen, survivors |
+| Program run | `program` | none |
+| Watched program | `foreign` | none |
+
+- **Start commands:** search (`test.sh --t`, `job.py --alone`), checker (`--survivors`), certs (`--certs`), recheck (`--recheck`), POST (node boot `PISOT_POST`), program (`job.py --program --code`), watch (`--watch-unit`).
+- **Frozen mark:** omitted for `certs`, `recheck`, `program`, and `foreign`.
 
 ## What was shown about stops and crashes
 

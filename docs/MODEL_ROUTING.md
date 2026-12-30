@@ -1,6 +1,6 @@
-Future home: pisot-lab
-
 # Model routing
+
+*Future home: `pisot-lab`*
 
 Use a routine model for everyday work to save credits.\
 This page maps roles across Claude, ChatGPT, and Antigravity, and sets delegation and report rules.

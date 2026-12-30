@@ -1,6 +1,6 @@
 # Orchestrator
 
-Future home: pisot-fleet
+*Future home: `pisot-fleet`*
 
 The orchestrator is an always-on host (intended: Always Free Oracle A1 VM, [ORACLE.md](ORACLE.md)) that watches compute nodes.
 It replaces the removed laptop watchdog (`cluster/all_shards_watchdog.sh`, tag `archive-2026-12`).
