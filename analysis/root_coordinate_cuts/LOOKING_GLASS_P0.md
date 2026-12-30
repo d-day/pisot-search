@@ -73,6 +73,8 @@ These rules were set before the run, in the proposal Drew approved.
 
 ## Claim levels
 
+This section keeps what is proved apart from what is measured or still open.
+
 - **Proved:** the dual corollary and D1 to D4, with the exact check on `937` units.
 - **Measured:** the companion switch is worth `10^3.5` like for like at `t = 14`, case B, and is worth nothing over production without companion cuts.
 - **Not measured:** `t = 15` to `t = 17`, the outer loop over `A_1`, and the case-A tree above `4`.
