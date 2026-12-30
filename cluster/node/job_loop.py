@@ -40,7 +40,6 @@ from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
-import foreign_watch  # noqa: E402
 import grace_state  # noqa: E402  (the countdown file wind_down.py writes while this node waits to power off)
 import gcp_budget_guard  # noqa: E402  (what an hour of this machine costs)
 import jobs as J  # noqa: E402
@@ -229,18 +228,7 @@ class Loop:
                 self.started_at = {str(k): float(v) for k, v in json.load(f).items()}
         except (OSError, ValueError, AttributeError, TypeError):
             self.started_at = {}    # job id -> when this node first started it (kept on disk across restarts)
-        self.sd = foreign_watch.Systemd()
-        # Programs this node was asked to watch, kept on disk: a node that starts while the
-        # list cannot be read must not power off under one.
-        self.watched_path = os.path.join(data, 'jobs_watched.json')
-        try:
-            with open(self.watched_path) as f:
-                self.watched = {str(k): [str(v[0]), int(v[1])] for k, v in json.load(f).items()}
-        except (OSError, ValueError, AttributeError, TypeError, IndexError, KeyError):
-            self.watched = {}       # job id -> [unit pattern, seconds without it that mean it ended]
-        self.unit_seen = {}         # job id -> (clock time, unit) when it was last running
-        self.idle_up = False        # is the idle run.sh one that never powers off?
-        self.idle_stay = False      # ... because held cells of a job it ran may soon be free (stay_reason)?
+        self.idle_stay = False      # idle run.sh is staying on because held cells of a job it ran may soon be free (stay_reason)
         self.stay_until = {}        # job id -> clock time until which its held cells keep this node up
         self.first_refresh = True
         self.live_path = os.path.join(data, LS.NAME)
@@ -327,14 +315,6 @@ class Loop:
         for name in sorted(set(bad) - set(self.bad)):
             log(f'job {name} refused: {bad[name]}')
         self.bad = bad
-        watched = {j['id']: [j['watch'], int(j['settings'].get('PISOT_TEST_FOREIGN_GAP', 120))]
-                   for j in self.jobs.values() if j['watch'] and j['state'] != 'done' and self.node in j['nodes']}
-        for jid, kept in self.watched.items():
-            if jid in bad:          # refused (say, no description): its program is running all the same
-                watched.setdefault(jid, kept)
-        if watched != self.watched:
-            self.watched = watched
-            self.save(self.watched_path, watched)
         for jid in list(self.skipped_disk):
             if self.jobs.get(jid, {}).get('state') != 'on':
                 del self.skipped_disk[jid]
@@ -527,21 +507,6 @@ class Loop:
         s = self.spent.get(job['id'])
         return bool(job['budget_usd'] and s and s['started_ts'] == job['started_ts']
                     and s['usd'] >= job['budget_usd'])
-
-    # ---- a program this node was asked to watch --------------------------
-    def watched_running(self):
-        """The unit of a watched program that is still running here, or None. Its watch may be
-        stopped, or be waiting while another job runs: the program goes on all the same. A
-        pause between its steps, as long as the watch itself allows, is not its end."""
-        now = self.clock()
-        for jid, (pattern, gap) in self.watched.items():
-            units = self.sd.active(pattern)
-            if units:
-                self.unit_seen[jid] = (now, units[0])
-            at, unit = self.unit_seen.get(jid, (None, None))
-            if at is not None and now - at < gap:
-                return unit
-        return None
 
     # ---- results ---------------------------------------------------------
     def run_dir(self, job):
@@ -801,17 +766,15 @@ class Loop:
         """Start run.sh for the job, or without work when job is None."""
         if job is None:
             env = J.child_env(self.env, self.node, 'idle')
-            unit = self.watched_running()
-            stay = None if unit else self.stay_reason()
-            self.idle_up = unit is not None
+            stay = self.stay_reason()
             self.idle_stay = stay is not None
-            if self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1' and not unit and not stay:
+            if self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1' and not stay:
                 env['PISOT_JOB_IDLE'] = '1'
                 env['PISOT_JOB_IDLE_WHY'] = ('no job for this node' if self.readable
                                              else 'the job list cannot be read')
             else:
                 env['PISOT_HOLD'] = '1'
-            log('no job to run' + (f'; staying on, because {unit} is still running' if unit else '')
+            log('no job to run'
                 + (f'; staying on for at most {(self.stay_until[stay] - self.clock()) / 60:.0f} more min, because '
                    f'other nodes hold cells of {stay} that may be free by then' if stay else ''))
         else:
@@ -1074,7 +1037,7 @@ class Loop:
                 # for `job.py wake`: will this node power itself off when it has no job?
                 'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
                                  and self.env.get('PISOT_HOLD', '0') != '1'
-                                 and not (self.job is None and (self.idle_up or self.idle_stay)),
+                                 and not (self.job is None and self.idle_stay),
                 'grace_sec': _int_or(LS.effective('PISOT_IDLE_GRACE_SEC', 45, env=self.env, path=self.live_path), 45),
                 'job': self.job['id'] if self.job else None,
                 'given_up': {k: v['why'] for k, v in self.given_up.items()
@@ -1154,11 +1117,7 @@ class Loop:
                     log(f'{job["id"]} is waiting')
                     self.asked = True
                     self.send(signal.SIGTERM)
-                elif (self.watched_running() is not None) != self.idle_up:
-                    log('a watched program ' + ('ended' if self.idle_up else 'is running') + ': idling again')
-                    self.asked = True       # started again at the next round, as this node should idle now
-                    self.send(signal.SIGTERM)
-                elif not self.idle_up and (self.stay_reason() is not None) != self.idle_stay:
+                elif (self.stay_reason() is not None) != self.idle_stay:
                     log('the wait for held cells is over: idling as usual')
                     self.asked = True       # started again at the next round, now with the usual power-off
                     self.send(signal.SIGTERM)

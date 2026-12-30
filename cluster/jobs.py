@@ -25,7 +25,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'node'))
-import foreign_watch  # noqa: E402  (what a watch may name)
 import run_about  # noqa: E402
 import s3_queue  # noqa: E402
 import table_pool  # noqa: E402
@@ -54,10 +53,10 @@ RECHECK_RE = re.compile(r'[A-Za-z0-9._-][A-Za-z0-9._/-]{0,300}')     # under $DA
 MAX_WORKERS = 4096
 MAX_BUDGET = 30         # dollars, as for test.sh --budget
 MAX_SNAPSHOT_MIN = 1440   # a snapshot of the run folder at least once a day
-# Work that is no search: the job names a program, a folder or a unit instead of lines.
-NO_SEARCH = ('program', 'certs', 'recheck', 'watch')
+# Work that is no search: the job names a program or a folder instead of lines.
+NO_SEARCH = ('program', 'certs', 'recheck')
 # These read what is on one machine's disk, so the job has to name that machine.
-ON_ONE_MACHINE = ('certs', 'recheck', 'watch')
+ON_ONE_MACHINE = ('certs', 'recheck')
 # Test settings a job may carry (test.sh's --set), with the values allowed and the kind of
 # work that reads them. A list, not a pattern: a job must not be able to set the names that
 # keep test work apart, such as PISOT_TEST_QUEUE.
@@ -65,8 +64,6 @@ _WHOLE, _WHOLE_1 = r'[0-9]{1,15}', r'[1-9][0-9]{0,14}'
 SETTINGS = {
     'PISOT_TEST_CERTCHECK_MODE': ('fast|exact|both', 'certs'),
     'PISOT_TEST_RECHECK_SHA256': ('[0-9a-f]{64}', 'recheck'),
-    'PISOT_TEST_FOREIGN_GAP': ('[1-9][0-9]{0,6}', 'watch'),
-    'PISOT_TEST_FOREIGN_WAIT': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
     # Faults for a test run (muse-resume/pipeline/fault_hooks.py): kill the worker once, and make one cell fail.
     'PISOT_TEST_CRASH_AFTER_SEC': ('([1-9][0-9]{0,2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
@@ -170,7 +167,7 @@ DEFAULTS = {
     'disk_gb': 0,
     # Run on the node that ran this earlier job, so large local data stays on that machine.
     'same_node_as': '',
-    # Work on one machine's own files or programs (docs/JOBS.md, "Certificates and watches").
+    # Work on one machine's own files (docs/JOBS.md, "Certificates and rechecks").
     'certs': '',        # a folder of certificates for the Rust checker
     'recheck': '',      # a folder under $DATA/recheck_inputs for the exact checker
     'watch': '',        # systemd unit pattern of a program to show, never to touch
@@ -231,11 +228,14 @@ def check(raw):
     for name in ('proof', 'shared'):
         if not isinstance(job[name], bool):
             raise BadJob(f'{name} must be true or false')
-    for name in ON_ONE_MACHINE + ('watch_log',):
+    for name in ON_ONE_MACHINE + ('watch', 'watch_log'):
         if not isinstance(job[name], str):
             raise BadJob(f'{name} must be text')
+    if job['watch'] or job['watch_log']:
+        raise BadJob("watch (--watch-unit / --watch-log) was removed (#818): "
+                     "start all work inside the harness with 'job.py start <id> --program ... --code ...'")
     if sum(bool(job[k]) for k in NO_SEARCH + ('survivors',)) > 1:
-        raise BadJob('one kind of work per job: a program, survivors, certs, recheck or watch')
+        raise BadJob('one kind of work per job: a program, survivors, certs or recheck')
     work = work_of(job)
     if not isinstance(job['items'], str):
         raise BadJob('items must be text')
@@ -251,12 +251,8 @@ def check(raw):
         for name in ('code', 'workdir', 'pip', 'bundle'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
-    if job['watch_log'] and work != 'watch':
-        raise BadJob('watch_log goes with watch')
     if not isinstance(job['pin'], str) or (job['pin'] and not PIN_RE.fullmatch(job['pin'])):
         raise BadJob(f'pin must be a full 40-digit commit id, not {job["pin"]!r}')
-    if job['pin'] and work == 'watch':
-        raise BadJob('a watch runs no code of its own: leave out pin')
     if work == 'program':
         _check_program(job)
     elif work in ON_ONE_MACHINE:
@@ -438,15 +434,6 @@ def _check_one_machine(job, work):
     if work == 'recheck' and (not RECHECK_RE.fullmatch(job['recheck']) or '..' in job['recheck']):
         raise BadJob(f'bad recheck {job["recheck"]!r}: a folder under recheck_inputs on the node, '
                      'like t14cuts2/out/root')
-    if work == 'watch':
-        try:
-            foreign_watch.check_pattern(job['watch'])
-        except foreign_watch.Refused as e:
-            raise BadJob(f'bad watch: {e}')
-        if job['workers']:
-            raise BadJob('a watch job runs nothing: leave out workers')
-        if job['watch_log'] and (not foreign_watch.LOG_RE.fullmatch(job['watch_log']) or '..' in job['watch_log']):
-            raise BadJob('bad watch_log: an absolute path on the node (letters, digits, . _ / -; no ..)')
 
 
 def _check_program(job):
@@ -640,12 +627,7 @@ def job_env(env, node, jobs_uri, job):
         out.update(PISOT_MODE='speculative', PISOT_SPECULATIVE_RUN_ID=job['id'], PISOT_TEST_SHARED='0',
                    PISOT_TEST_QUEUE='', PISOT_TEST_KIND=job['kind'], PISOT_TEST_BY=job['by'],
                    PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0', **job['settings'])
-        out[{'certs': 'PISOT_TEST_CERTS', 'recheck': 'PISOT_TEST_RECHECK',
-             'watch': 'PISOT_TEST_FOREIGN'}[work]] = job[work]
-        if work == 'watch':     # started again, it watches again, though an earlier watch ended
-            out['PISOT_JOB_STARTED'] = str(job['started_ts'])
-        if job['watch_log']:
-            out['PISOT_TEST_FOREIGN_LOG'] = job['watch_log']
+        out[{'certs': 'PISOT_TEST_CERTS', 'recheck': 'PISOT_TEST_RECHECK'}[work]] = job[work]
         if job['about']:
             out[run_about.ENV] = run_about.encode(job['about'])
         return out

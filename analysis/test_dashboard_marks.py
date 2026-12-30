@@ -12,8 +12,9 @@ import re
 REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Where a run writes its `work`: the drivers of each kind of run.
 EMITTERS = ['muse-resume/pipeline/check_run.py', 'muse-resume/pipeline/certcheck_run.py',
-            'muse-resume/pipeline/recheck_run.py', 'rust/certsearch/suite.py', 'cluster/node/program_job.py',
-            'cluster/node/foreign_watch.py']
+            'muse-resume/pipeline/recheck_run.py', 'rust/certsearch/suite.py', 'cluster/node/program_job.py']
+# Historical work kinds kept in RUN_MARKS for archived runs after their driver was removed (#818).
+HISTORICAL = {'foreign'}
 
 
 def page():
@@ -49,9 +50,10 @@ def emitted():
 def test_every_kind_of_run_has_an_entry_and_every_entry_a_kind():
     keys, _fields, _inline = table(page())
     written = emitted()
-    assert set(keys) == set(written), (
+    expected = set(written) | HISTORICAL
+    assert set(keys) == expected, (
         'RUN_MARKS in docs/dashboard.html and the work values the drivers write differ: only in the table %s, '
-        'only written by a driver %s' % (sorted(set(keys) - set(written)), {k: sorted(v) for k, v in written.items() if k not in keys}))
+        'only written by a driver %s' % (sorted(set(keys) - expected), {k: sorted(v) for k, v in written.items() if k not in keys}))
     print('[ok] dashboard: RUN_MARKS has an entry for each work value a driver writes (%s)' % ', '.join(sorted(keys)))
 
 

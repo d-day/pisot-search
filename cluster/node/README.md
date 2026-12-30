@@ -20,7 +20,6 @@ These files make up the node agent and its unit tests.
 | `run.sh` | Runs worker, feed, cost guard |
 | `cloud_stop.py` | Oracle `SOFTSTOP` before poweroff |
 | `job_loop.py` | Shared job-list loop (`docs/JOBS.md`) |
-| `foreign_watch.py` | Read-only external unit watch |
 | `aws_lib.py`, `aws_lib.txt` | Pinned in-process AWS library |
 | `strays.py` | Detects hand-started searches |
 | `wind_down.py` | Idle grace countdown and notice |
@@ -28,7 +27,7 @@ These files make up the node agent and its unit tests.
 | `../cost.py` | Cost ledger (`docs/COST_LEDGER.md`) |
 | `fleet_done.py` | Elects fleet-done announcer |
 
-Tests in this directory (`make test` runs all): `test_update.py`, `test_strays.py`, `test_run.sh`, `test_run_budget.sh`, `test_foreign_watch.py`, `test_jobs.py`, `test_notices.py`, `test_cloud_stop.py`, `test_cloud_init_once.py`.
+Tests in this directory (`make test` runs all): `test_update.py`, `test_strays.py`, `test_run.sh`, `test_run_budget.sh`, `test_jobs.py`, `test_notices.py`, `test_cloud_stop.py`, `test_cloud_init_once.py`.
 
 ## Faster boots
 
