@@ -13,8 +13,9 @@ What it checks:
     existing caps; the table closes exactly 7 new cells at t=14 and 7 at t=15.
   * watch_status never applies the table (its _l_cap is the proof universe), whatever
     PISOT_TEST_COORD_CAPS says.
-  * worker.py refuses PISOT_TEST_COORD_CAPS=1 outside a test run (skipped when the
-    worker's libraries, sympy and mpmath, are missing).
+  * worker.py refuses PISOT_TEST_COORD_CAPS=1 outside a test run, and a shared or
+    resumed test run refuses a node with the other value (skipped when the worker's
+    libraries, sympy and mpmath, are missing).
 """
 import importlib, os, re, subprocess, sys, tempfile
 
@@ -137,6 +138,46 @@ def test_worker_refuses_outside_test_run():
             assert r.returncode != 0 and 'PISOT_TEST_COORD_CAPS=1 needs --test-run' in out, \
                 (extra, r.returncode, out[-500:])
     print('[ok] worker.py refuses PISOT_TEST_COORD_CAPS=1 without a test run and with caps mode none')
+
+
+def test_worker_runs_keep_one_switch_value():
+    try:
+        import worker
+    except ImportError as e:   # sympy / mpmath missing
+        print(f'[skip] shared and resumed runs: {e}')
+        return
+    import json
+
+    class FakeQ:
+        def __init__(self):
+            self.blobs = {}
+        def put_blob_once(self, name, body):
+            if name in self.blobs:
+                return False
+            self.blobs[name] = body
+            return True
+        def get_blob(self, name):
+            return self.blobs.get(name)
+
+    on, off = {'PISOT_TEST_COORD_CAPS': '1'}, {}
+    for first, second in ((on, off), (off, on)):
+        fq = FakeQ()
+        assert worker.check_shared_run_env(fq, 'r1', env=first) is None
+        assert worker.check_shared_run_env(fq, 'r1', env=first) is None
+        err = worker.check_shared_run_env(fq, 'r1', env=second)
+        assert err and 'PISOT_TEST_COORD_CAPS' in err, err
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'run.json')
+        for started in (False, True):
+            rec = {'run_id': 'r1', 'enum_q_env': worker.enum_q_env({})}
+            if started:
+                rec['coord_caps'] = True
+            with open(path, 'w') as f:
+                json.dump(rec, f)
+            assert worker.check_resume_env(path, 'r1', env={}, coord_caps=started) is None
+            err = worker.check_resume_env(path, 'r1', env={}, coord_caps=not started)
+            assert err and 'PISOT_TEST_COORD_CAPS' in err, err
+    print('[ok] shared and resumed test runs refuse a node with the other switch value')
 
 
 if __name__ == '__main__':
