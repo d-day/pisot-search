@@ -139,6 +139,8 @@ if __name__ == '__main__':
     print('least negative proved bound: %s;  wall %.0f s, CPU %.0f s on %d processes' % (worst, time.time() - t0, cpu, nproc))
     if orphan:
         rc = 1; print('CLAIMS WITHOUT CERTIFICATE FILES:', orphan[:5])
+    if tot['leaves'][0] + tot['claims'][0] + tot['qclaims'][0] == 0:     # an empty folder proves nothing
+        rc = 1; print('NOTHING CHECKED: no certificate and no claim was read')
     if wrep:
         print('WINDOW REPORT%s' % (' (INVALID: a group failed)' if rc else ''))
         for l in wrep: print(l)

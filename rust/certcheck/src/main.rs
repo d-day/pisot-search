@@ -454,6 +454,12 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                             o.msgs.push(format!("NOTE {}: {}", src, trunc(n)));
                         }
                         if bad.is_empty() {
+                            // the admissible A_2 range must be readable now, so that this group fails (and the
+                            // failure is saved with it), not only the report at the end of the run
+                            if let Err(e) = rootmode::a2_range(&cell, a1) {
+                                o.report_failed = true;
+                                o.msgs.push(format!("ERROR {}: admissible A_2: {}", src, trunc(&e)));
+                            }
                             o.l2.push((r.t, r.case.clone(), r.l, cell.mask as i64, a1, a2[0], a2[1]));
                             Ok(())
                         } else {

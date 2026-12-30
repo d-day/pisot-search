@@ -243,3 +243,92 @@ fn worst_start_is_at_most_zero_and_is_named() {
         assert!(out.contains(&format!("NOTE: the bound below starts from CERTCHECK_WORST_START={}", ok)), "{}: {}", ok, out);
     }
 }
+
+// ---- folders: CERTCHECK_SKIP over several groups, and a failure that belongs to one group ---------------------
+
+type Entry = (std::ffi::OsString, String);
+
+/// Runs the checker on a folder that holds `entries` (a name ending in '/' is a subfolder), with `args` after the
+/// folder and extra environment variables (`@DIR/name=text` writes that file into a scratch folder and passes its
+/// path). Returns (exit code, stdout, stderr).
+fn run_folder(name: &str, entries: &[Entry], args: &[&str], env: &[(&str, &str)]) -> (i32, String, String) {
+    let root = std::env::temp_dir().join(format!("certcheck-folder-{}-{}", std::process::id(), name));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("certs");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (n, text) in entries {
+        let p = dir.join(n);
+        if n.to_string_lossy().ends_with('/') {
+            std::fs::create_dir_all(&p).unwrap();
+        } else {
+            std::fs::write(&p, text).unwrap();
+        }
+    }
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_certcheck-fast"));
+    cmd.arg(&dir).args(args);
+    for (k, v) in env {
+        if let Some(rest) = v.strip_prefix("@DIR/") {
+            let (file, text) = rest.split_once('=').unwrap_or((rest, ""));
+            std::fs::write(root.join(file), text).unwrap();
+            cmd.env(k, root.join(file));
+        } else {
+            cmd.env(k, v);
+        }
+    }
+    let o = cmd.output().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+fn text_of(recs: &[Value]) -> String {
+    recs.iter().map(|r| format!("{}\n", r)).collect()
+}
+
+/// two groups: `leaf_t16_B1_L2_0001.jsonl` is good (a claim at A1 = 65 and its leaves), `..._0002.jsonl` is not
+fn two_groups() -> Vec<Entry> {
+    let mut ok = all_classes(&good());
+    ok.push(with(claim(), "range", json!([65, 65])));
+    let edge = with(with(base(), "nu", json!([-(1i64 << 58), 0])), "kap", json!({"1": 1i64 << 58}));
+    let mut bad = all_classes(&edge);
+    bad.push(claim());
+    vec![
+        ("leaf_t16_B1_L2_0001.jsonl".into(), text_of(&ok)),
+        ("leaf_t16_B1_L2_0002.jsonl".into(), text_of(&bad)),
+    ]
+}
+
+/// Some groups skipped and others checked: the run must say PARTIAL when the checked ones pass, and FAILED when a
+/// checked one fails. Skipping the good group must not hide the bad one.
+#[test]
+fn a_partly_skipped_run_is_partial_or_failed_never_passed() {
+    let skip = |g: &str| format!("@DIR/skip.txt=file {}\n", g);
+    let (rc, out, err) = run_folder("p0", &two_groups(), &[], &[]);
+    assert_eq!(rc, 1, "{} {}", out, err);
+    let s = skip("leaf_t16_B1_L2_0002.jsonl");
+    let (rc, out, err) = run_folder("p1", &two_groups(), &[], &[("CERTCHECK_SKIP", &s)]);
+    assert_eq!(rc, 0, "{} {}", out, err);
+    assert!(out.contains("RESULT: PARTIAL"), "{}", out);
+    assert!(out.contains("the groups that were checked passed"), "{}", out);
+    assert!(!out.contains("all certificates passed"), "{}", out);
+    let s = skip("leaf_t16_B1_L2_0001.jsonl");
+    let (rc, out, err) = run_folder("p2", &two_groups(), &[], &[("CERTCHECK_SKIP", &s)]);
+    assert_eq!(rc, 1, "{} {}", out, err);
+    assert!(out.contains("RESULT: FAILED"), "{}", out);
+}
+
+/// A level-2 claim whose A2 range does not fit i64 fails ITS group, so the progress line (which a stopped and
+/// resumed run keeps) says failed; it must not be found only at the end of the run.
+#[test]
+fn a_level2_report_error_fails_its_group() {
+    let c = json!({"t": 16, "case": "B1", "L": 1i64 << 60, "mask": 0, "type": "claim2", "A1": 0, "range": [0, 0]});
+    let e = vec![("leaf_t16_B1_L2_0001.jsonl".into(), text_of(&[c]))];
+    let (rc, out, err) = run_folder("l2group", &e, &[], &[("CERTCHECK_PROGRESS", "1")]);
+    assert_eq!(rc, 1, "{} {}", out, err);
+    assert!(out.contains("GROUP FAILED"), "{}", out);
+    let line = err.lines().find(|l| l.starts_with("CERTCHECK_GROUP ")).unwrap_or("");
+    assert!(line.contains("\"failed\":true"), "{}", err);
+}

@@ -145,7 +145,8 @@ The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three environ
   holds only if `fast.rs` is correct.
 - A run that reads no certificate and no claim (an empty file or folder) ends with `NOTHING CHECKED` and `RESULT: FAILED`, in `certcheck`, `certcheck-fast` and `certify2.py`.
   `recheck.py` calls `certify2.py` once per group, so there a group whose files hold no record fails too, while both Rust checkers fail only a whole run that read nothing. `out/hard` is known to contain empty `.jsonl` files.
-- The test-run driver keeps a failure that belongs to the whole run (a failing exit code with no failed group, such as `Level-2 report incomplete` or `NOTHING CHECKED`) in `stages.json` as `run_failed`. A restart then skips the finished groups, the checker ends with `PARTIAL` and exit 0, and the driver still reports `FAILED`.
+- A level-2 claim whose admissible `A_2` range cannot be read fails its own group (the progress line says `failed`), so a stopped and resumed run keeps that failure with the group.
+- The test-run driver keeps a failure that belongs to the whole run (a failing exit code with no failed group, or no certificate and no claim checked at all) in `stages.json` as `run_failed`, in every write of that file. A restart skips the finished groups, the checker ends with `PARTIAL` and exit 0, and the driver still reports `FAILED`. The driver does not notice if the files of a finished group change between a stop and the resume (`recheck_run.py` guards against that with file hashes).
 
 ## Independent code review (ASTRA, 2026-12-29)
 
