@@ -272,8 +272,11 @@ def test_queue_claim_vs_steal():
     body['ts'] = int(time.time()) - 3600
     fake.objects[key] = (json.dumps(body).encode(), 'etag-old')
     info = other.try_claim_info('B_13_d1_L5')
-    assert info == {'claimed': True, 'kind': 'steal',
-                    'previous_host': 'new'}, info
+    assert {k: info[k] for k in ('claimed', 'kind', 'previous_host')} == {
+        'claimed': True, 'kind': 'steal', 'previous_host': 'new'}, info
+    # ...and it says how old the lease it took was (claim logging, docs/JOBS.md "Interrupting a machine").
+    assert info['previous_age_sec'] > 60 and info['lease_ttl'] == 60, info
+    assert not info['previous_released'] and not info['previous_same_session'], info
     print('[ok] S3 queue distinguishes fresh claim from stale-lease steal')
 
 

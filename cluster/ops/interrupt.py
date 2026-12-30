@@ -226,6 +226,69 @@ def _pin_lines(path):
     return out
 
 
+def _cell(e):
+    return (e.get('case'), e.get('t'), e.get('delta'), e.get('L'))
+
+
+def _name(c):
+    return f'{c[0]}{c[1]}.{c[2]}.{c[3]}'
+
+
+def lease_check(folder, cut):
+    """After a power cut: were the cells the lost run held taken back only once their lease had run out?
+    Returns (rows, None), or ([], why it cannot be told). It reads the claim facts that worker.py writes with each
+    `task_claim` steal (prev_age_sec, prev_released, prev_same_session, lease_ttl) and its `task_held` events; a run
+    from before that logging has none, and then it cannot be told."""
+    if os.path.basename(os.path.normpath(folder)) != cut.get('node'):
+        return [], None
+    at = cut.get('at')
+    timed = [(t, e) for e in _lines(os.path.join(folder, 'shadow_ledger.jsonl'))
+             for t in [_epoch(e.get('ts_wall'))] if t is not None]
+    timed.sort(key=lambda x: x[0])
+    open_cells = set()
+    for t, e in timed:
+        if t >= at:
+            break
+        ev = e.get('event')
+        if ev == 'task_claim':
+            open_cells.add(_cell(e))
+        elif ev in ('task_finish', 'task_abandoned', 'task_quarantined'):
+            open_cells.discard(_cell(e))
+    after = [e for t, e in timed if t > at]
+    claims = {}
+    for e in after:
+        if e.get('event') == 'task_claim':
+            claims.setdefault(_cell(e), e)
+    held = sum(1 for e in after if e.get('event') == 'task_held' and _cell(e) in open_cells)
+    if not open_cells:
+        return [], 'no cell was claimed and unfinished at the cut, so no lease had to run out'
+    if not any('lease_ttl' in e for e in after if e.get('event') in ('task_claim', 'task_held')):
+        return [], 'the claims after the cut do not say how old the lease was (code from before claim logging)'
+    bad, ages = [], []
+    for c in sorted(open_cells, key=str):
+        e = claims.get(c)
+        if e is None:
+            bad.append(f'{_name(c)}: not claimed again after the cut')
+        elif e.get('claim_kind') != 'steal':
+            bad.append(f'{_name(c)}: claimed fresh after the cut; the lost lease was not there to wait for')
+        elif e.get('prev_same_session'):
+            bad.append(f'{_name(c)}: taken back by the same session, which a machine that lost power cannot be')
+        elif e.get('prev_released'):
+            bad.append(f'{_name(c)}: its lease had been released, so nothing had to run out')
+        elif not isinstance(e.get('prev_age_sec'), (int, float)) or not isinstance(e.get('lease_ttl'), (int, float)):
+            bad.append(f'{_name(c)}: the claim does not say how old the lease was')
+        elif e['prev_age_sec'] <= e['lease_ttl']:
+            bad.append(f'{_name(c)}: taken when its lease was {e["prev_age_sec"]:g} s old, inside {e["lease_ttl"]} s')
+        else:
+            ages.append(f'{_name(c)} {e["prev_age_sec"]:g} s')
+    ttl = next((e['lease_ttl'] for e in after if 'lease_ttl' in e), None)
+    detail = (f'{len(open_cells)} cell(s) open at the cut, lease {ttl} s; taken back at lease age '
+              f'{", ".join(ages) or "none"}; {held} held report(s) while waiting')
+    rows = [('cells taken back only after their lease ran out', not bad, detail)]
+    rows += [('  ' + b, False, '') for b in bad]
+    return rows, None
+
+
 def check_folder(folder, pin, cut=None):
     """[(name, ok, detail)] for one copied run folder. Every start must be on the pin and clean. When `cut` (the
     saved record of the interruption) is given and this is the interrupted node's folder, the folder must also show a
