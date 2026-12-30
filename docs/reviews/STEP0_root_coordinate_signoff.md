@@ -94,10 +94,10 @@ Each one is a condition of a yes, or a reason for a no.
    Skipping a closed cell drops its non-units unchecked, so the row's result becomes "no Pisot unit" for those cells unless non-units are handled separately.
 2. **Theorem 4: closed.**
    ASTRA passed it on 2026-12-30 (PR #869, not yet merged).
-3. **No outside review of the checker code yet.**
-   Issue #215 asks for a reviewer outside the Claude family to read `rust/certcheck` against the derivation.
-   Gemini Neon is doing that review now.
-   The independent checker's agreement on every certificate is strong evidence, but it is not that review.
+3. **Outside review of the checker code: closed.**
+   Gemini Neon read `rust/certcheck` and `rust/certcheck-fast` against the derivation (PR #872, not yet merged).
+   It found no way for either checker to accept a bad certificate or claim.
+   Its worst finding refuses some sound certificates (an empty-pattern test mismatch from PR #837); the full corpus still passed.
 4. **t=15 windows.**
    A2 found that some windows are only reduced.
    The docs PR that records the t=15 `L = 8, 9` cells as conditionally closed is not written.
@@ -107,6 +107,7 @@ Each one is a condition of a yes, or a reason for a no.
    It was tested on one group, where it refused a broken certificate and a missing certificate file.
 6. **PR #837 is open.**
    The runs above used its checker code.
+   Neon's finding 1 is in code that PR added; it can refuse, never accept.
 7. **Claim levels.**
    All runs are test jobs.
    They count only once imported with a reviewed PR.
@@ -116,22 +117,20 @@ Each one is a condition of a yes, or a reason for a no.
 
 ## Decision for Drew
 
-Drew can choose one of three paths.
+Drew can choose one of two paths.
 
 | Choice | Means |
 |---|---|
-| Approve | Step 2 for units, with gaps 3–7 as conditions |
-| Wait | close gap 3 first |
+| Approve | Step 2 for units, with gaps 4–7 as conditions |
 | Defer | no change |
 
 - **Approve:** the caps PR is written, run as a test run, and reviewed before anything counts.
   The row result for skipped cells is stated as units only.
-- **Wait:** Gemini Neon finishes its review of the checker code (issue #215, running since 2026-12-30).
 
 ## Related
 
 - [`docs/T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md), Steps 0 and 2.
-- Issue #215, the outside review of the checkers.
+- Issue #215, the outside review of the checkers; Neon's review is PR #872.
 - [PR #710](https://github.com/d-day/pisot-search/pull/710), the independent checker and its review.
 - [`docs/reviews/B_mirror_pairs_astra.md`](B_mirror_pairs_astra.md), the mirror-bound review.
 - PR #837, the hardened checker.
