@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T18:51:07Z",
+ "generated_at": "2026-12-30T18:53:44Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/shorten-bark",
-   "conclusion": "success",
-   "created": "2026-12-30T16:36:14Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52793224706,
-   "jobs": 20,
-   "longest_job": 142.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 850,
-   "slowest_checkout": 5.0,
-   "start_spread": 160.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     135.0,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     87.9,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     67.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 71.7,
-    "changes": 2.0,
-    "checks": 8.0,
-    "cluster": 45.2,
-    "enum": 1.8,
-    "fleet": 8.1,
-    "gap": 6.0,
-    "rust": 17.2,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 170.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "t3/evaluate-actual-cost-fallback",
    "conclusion": "success",
@@ -1769,6 +1724,59 @@
     "wait": 5.0
    },
    "wall": 158.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "docs/ten-second-rule",
+   "conclusion": "success",
+   "created": "2026-12-30T18:50:48Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52817106336,
+   "jobs": 18,
+   "longest_job": 122.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 862,
+   "slowest_checkout": 6.0,
+   "start_spread": 140.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     108.5,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     92.2,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     76.1,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     73.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 63.9,
+    "changes": 3.5,
+    "checks": 9.1,
+    "cluster": 46.6,
+    "fleet": 10.9,
+    "gap": 6.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 151.0,
    "warn_sec": 150.0
   }
  ],
