@@ -552,7 +552,39 @@ def start(store, a, now):
           'starts one (job.py wake ' + job['id'] + ' --wake auto does the same for this job)')
     for line in disk_notes(job, reports, now):
         print(line)
+    if a.pick_only:
+        for line in table_notes(store, job, reports, now):
+            print(line)
     return job, reports
+
+
+def table_notes(store, job, reports, now, pool=None):
+    """Lines for --pick-only about the DynamoDB piece table of a job that sets `table` (docs/PIECE_QUEUE.md,
+    "The table pool"): the one a node would take now, or which run it would wait behind. Reads only.
+    `pool` is for tests; otherwise it is built from the real tables (read-only describe_table calls)."""
+    if not job['table']:
+        return []
+    try:
+        if pool is None:
+            import boto3
+            import table_pool
+            import table_pool_io
+            tables = table_pool.known_tables(os.environ)
+            clients = {}
+
+            def client_for(region):
+                if region not in clients:
+                    clients[region] = boto3.client('dynamodb', region_name=region)
+                return clients[region]
+            pool = table_pool_io.Pool(store, tables, lambda: table_pool_io.describe_state(tables, client_for),
+                                      wall=lambda: now)
+        name, why, behind = pool.preview(job, store.jobs()[0], reports)
+    except Exception as e:      # a preview must never stop the pick
+        return [f'note: the piece table was not previewed: {e!r}'[:200]]
+    if name is not None:
+        return [f'piece table: a node would take {name} now ({why})']
+    who = f'waits behind {", ".join(behind)}' if behind else 'waits'
+    return [f'piece table: {who} ({why}); it starts when a table is free']
 
 
 def disk_notes(job, reports, now):

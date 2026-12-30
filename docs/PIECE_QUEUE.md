@@ -63,6 +63,8 @@ It applies only to a job with a `table` (`job.py start --table auto`, [JOBS.md](
 - **Same inputs, same answer:** the node reads both tables (`describe_table`) and the hold file `tables/pool.json` beside the job list, calls `choose_table`, and records the answer with a conditional write.\
   For `auto` it then writes the table name into the job, so every later node of the job uses the same table.
 - **Waiting:** a job that must wait stays `on`; the node says why in its report (`table_wait`) and looks again after 20 s.
+- **Preview:** `job.py start ... --pick-only` prints one `piece table:` line for a job with a `table`: the table a node would take now, or the run it would wait behind.\
+  It only reads; nothing is held or written.
 - **Not built yet:** a higher-priority job does not take a table from a lower-priority test, and the worker does not compare tables between nodes (they get the table from the job).
 - **Lowering and raising, in code:** the watchdog looks after every table in `PISOT_DDB_TABLES` (`name:region,...`); the escalate Lambda raises a table named in the request if it is in its own `PISOT_DDB_TABLES`; a node on a table other than `pisot-pieces` adds `table` to its `ddb` figures, and the relay then makes one raise decision per table.
   Nothing changes while nobody sets `PISOT_DDB_TABLES` and no job uses another table.
