@@ -44,6 +44,8 @@ Traps that cause false passes, skips, or unrelated CI failures.
   Point `--s3-queue` at a throwaway prefix under `test/` in the status bucket, never a live queue, and delete it afterwards.
 - **Unrelated CI failures:** a PR's `test` job can fail on an untouched flaky test (e.g. `test_jobs`) already fixed on `main`.\
   Fix: merge `origin/main` and push before debugging.
+- **`make test` on the operator laptop:** about 50 minutes on 6 cores under WSL, which froze for several minutes; `analysis/test_shadow_ledger.py` hit a worker run's 600 s timeout (990 s vs 14 s in CI), `cluster.test_dynamo_soak` `Burst` saw no throttled write, and `analysis/test_decouple_check.py` alone took 1,128 s.\
+  Cause: load, not code (CI passed both suites on the same code). Fix: run `make test` in CI or as a program job on a node (`cluster/ops/job.py`), per `HEAVY-COMPUTE` in `AGENTS.md`.
 
 ## Cloud nodes and ops
 
