@@ -33,7 +33,7 @@ These are the bounds and measurements behind the budget.
 | Guard, `t = 14` | ≈ `3.8e-5` |
 | Guard, `t = 15` | ≈ `4.0e-5` |
 | Guard, `t = 16` | ≈ `4.2e-5` |
-| Error, review 1 | < `5.94e-7` |
+| Error, review 1 | < `5.99e-7` |
 | Error, review 2 | < `1e-10` |
 | Weights, measured | ≤ `6e-17` |
 | Constants, measured | ≤ `1.2e-13` |
@@ -42,7 +42,7 @@ These are the bounds and measurements behind the budget.
 | `__int128` limit | ≈ `1.7e38` |
 
 - **Guard:** `1e-5 + 2t log(1 + 1e-6)` at the smallest `J`: `3.5999987e-5` at `t = 13`, `3.7999986e-5` at `t = 14`, `3.9999985e-5` at `t = 15` and `4.1999984e-5` at `t = 16` (the gate's largest `t`). The padding part alone is about `26e-6` to `32e-6`.
-- **Review 1:** `1e-7 + 16 (55^2 1e-11 + 2 * 110 * 1e-12) + 48/(2^53 - 48) (1e6 + 16 * 3 * 55^2) < 5.94e-7`. It allows `1e-7` for the padded constant, `1e-11` for each weight and `1e-12` for each charged moment, over at most 16 steps with charged values under 55 in size.
+- **Review 1:** `1e-7 + 16 (55^2 1e-11 + 2 * 110 * 1e-12) + 48/(2^53 - 48) (1e6 + 16 * 3 * 55^2) < 5.94e-7`. It allows `1e-7` for the padded constant, `1e-11` for each weight and `1e-12` for each charged moment, over at most 16 steps with charged values under 55 in size. The `5.94e-7` is review 1's own bound; adding the reference's error gives `5.99e-7` ([below](#the-references-own-error)).
 - **Review 2:** a separate estimate for genuine completions with `t <= 20` and `L <= 40`; it found the constants within `5.3e-17` (weights) and `1.7e-16` (`K_M(0)`) of 50-digit values.
 - **Measured:** the gap between the running build's values and `cpc_cert`'s reference values (below). These are far smaller than the reviews' allowances.
 - **Moments:** the scaled integer Newton sums stay below `(n + 34) 6^t L^n`, under `7.15e35` up to `L = 17`, on every path that can still be completed. Paths that cannot be completed are covered by the overflow check below.
@@ -97,11 +97,12 @@ GCC gives `16` for CPUs with AVX512-FP16, for example with `-march=sapphirerapid
 | `0` | `float` | as `double` |
 | `16` | `_Float16` | as `double` |
 
-- **Definition (proven, from the standards):** C23 Annex H.3 and TS 18661-3 say which types each method widens. Method `0` widens only types narrower than `float`, and method `16` only types narrower than `_Float16`. Under both, `float`, `double` and `long double` are evaluated in their own type.
+- **Definition (proven, from the standards):** C23 Annex H.3 and TS 18661-3 say which types each method widens. Method `0` widens only types narrower than `float`, and method `16` only types narrower than `_Float16`. Under both, `float`, `double` and `long double` are evaluated in their own type. This covers the definition only.
+- **GCC obeys it (computer-assisted):** that GCC follows the definition for `enum_q.c` rests on checks, not on a proof. `-march=sapphirerapids` and `-march=sapphirerapids -mno-avx512fp16` give byte-identical objects after normalisation, on GCC 15.2 and GCC 13.4, and `analysis/test_cube_pair_fp16_eval.py` passes on both.
 - **SSE needed (proven, from the budget's assumptions):** the budget needs `double` arithmetic in the x86-64 SSE unit, and `long double` in the x87 unit at 64-bit precision. `cpc_fpenv_ok` checks the control registers of both on every slice.
-- **Same bound (proven, given review 1):** no term of the score bound depends on the evaluation method. `-ffp-contract=fast` is GCC's default for GNU C, so GCC may fuse `a*b + c`. The bound covers both forms, because a correctly rounded fused operation has one rounding where the unfused form has two.
-- **Same code (computer-assisted):** `analysis/test_cube_pair_fp16_eval.py` compares a method `16` build with `x86-64-v3` on small windows for all 18 `(t, L)` of the gate, and the constants on 20 slices. It is evidence for those cases and that compiler, not a proof.
-- **Real FP16 nodes (inferred):** that a `-march=native` build on an AVX512-FP16 CPU behaves the same follows from the points above. It has not been measured on such a CPU.
+- **Same bound (proven, given review 1):** no term of the score bound depends on the evaluation method. `-ffp-contract=fast` is GCC's default for GNU C, so GCC may fuse `a*b + c`. Review 1 charges `48 = 16 * 3` roundings, which matches the fused form. The unfused form has 4 roundings a step, so no term passes through more than 20 roundings, and `20 < 48`. The bound therefore covers both forms.
+- **Same results (computer-assisted):** the method `16` object and the `x86-64-v3` object are not the same code. `analysis/test_cube_pair_fp16_eval.py` compares their results on small windows for all 18 `(t, L)` of the gate, and the constants on 20 slices. It is evidence for those cases and that compiler, not a proof.
+- **Real FP16 nodes (computer-assisted):** the native test `test_native_build_is_compared` ran, not skipped, on `gcs-cent1` and `aws-west2` (Xeon Platinum 8581C and 8488C), and the cell `A13.1.4` with the cut on matched the committed ledger on both (`cpa-fp16-gcs-1`, `cpa-fp16-aws-1`, 2026-12-30). The exact replay of those builds' prunes with both evaluators has not been run.
 
 ### Why `-mfpmath` stays forbidden
 
