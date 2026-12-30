@@ -86,8 +86,8 @@ This says which test files the loop may touch.
 
 ## Setup
 
-These repository variables must exist.
-The account IDs live here, never in the repository, because the repository is public.
+These repository secrets must exist.
+They are secrets, not variables, because the repository and its Actions logs are public, and only secrets are masked in logs.
 
 - `ANTHROPIC_FEDERATION_RULE_ID`
 - `ANTHROPIC_ORGANIZATION_ID`
