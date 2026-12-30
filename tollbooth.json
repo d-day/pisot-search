@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T02:22:22Z",
+ "generated_at": "2026-12-30T02:39:33Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,59 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "failure",
-   "created": "2026-12-30T00:02:22Z",
-   "event": "push",
-   "failed_jobs": [
-    "analysis (analysis-3, 4)",
-    "turnstile"
-   ],
-   "id": 52642040566,
-   "jobs": 20,
-   "longest_job": 88.0,
-   "longest_job_name": "analysis (analysis-4, 4)",
-   "pr": null,
-   "slowest_checkout": 5.0,
-   "start_spread": 240.0,
-   "suites": [
-    [
-     "analysis.test_fast_drain [3/3]",
-     70.7,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     68.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     65.3,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     63.1,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 94.8,
-    "changes": 2.5,
-    "checks": 32.8,
-    "cluster": 41.8,
-    "enum": 5.5,
-    "fleet": 20.5,
-    "gap": 16.0,
-    "rust": 26.2,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 250.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/astra-indep-certcheck",
    "conclusion": "success",
@@ -1360,6 +1307,56 @@
     "wait": 6.0
    },
    "wall": 140.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "chore/remove-fable-observatory",
+   "conclusion": "success",
+   "created": "2026-12-30T02:37:00Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52664256993,
+   "jobs": 20,
+   "longest_job": 104.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 800,
+   "slowest_checkout": 7.0,
+   "start_spread": 121.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     94.9,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     71.8,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     68.3,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     62.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 62.6,
+    "changes": 2.5,
+    "checks": 16.6,
+    "cluster": 16.0,
+    "enum": 1.7,
+    "fleet": 6.5,
+    "gap": 6.0,
+    "rust": 9.1,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 129.0,
    "warn_sec": 150.0
   }
  ],
