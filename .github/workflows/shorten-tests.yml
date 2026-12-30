@@ -102,11 +102,11 @@ jobs:
             !/analysis/survivor_stats/data/
       - uses: ./.github/actions/anthropic-token
         with:
-          expected-owner-id: ${{ vars.REPO_OWNER_ID }}
-          federation-rule-id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          service-account-id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          workspace-id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          expected-owner-id: ${{ secrets.REPO_OWNER_ID }}
+          federation-rule-id: ${{ secrets.ANTHROPIC_FEDERATION_RULE_ID }}
+          organization-id: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
+          service-account-id: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          workspace-id: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
       - name: Ask Fable (stops at the approval line in checks/shorten_ledger.json; hard cap 30 USD)
         env:
           FILES: ${{ needs.select.outputs.files }}
@@ -147,11 +147,11 @@ jobs:
             !/analysis/survivor_stats/data/
       - uses: ./.github/actions/anthropic-token
         with:
-          expected-owner-id: ${{ vars.REPO_OWNER_ID }}
-          federation-rule-id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          service-account-id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          workspace-id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          expected-owner-id: ${{ secrets.REPO_OWNER_ID }}
+          federation-rule-id: ${{ secrets.ANTHROPIC_FEDERATION_RULE_ID }}
+          organization-id: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
+          service-account-id: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          workspace-id: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
       - name: Ask Fable for new loop settings (same budget gate and hard cap as propose)
         env:
           FABLE_USD_PER_MTOK_IN: ${{ vars.FABLE_USD_PER_MTOK_IN }}
