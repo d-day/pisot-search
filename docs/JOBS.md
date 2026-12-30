@@ -296,7 +296,7 @@ Runs a test job on a fixed 40-digit commit via `cluster/node/job_code.sh` (off b
 
 ### What real runs showed
 
-First pinned test runs (`2026-12-29`–`2026-12-30`; do not count toward proof): `run.json` `git_sha` held; oldest allowed `794f93de` worked; `t=11` on `oci-s3-ad1` survived kill, stop, and node update (`checkout=reused`, all 34 cells done); `enum_q=built` took 14–18 s, `enum_q=copied` 4 s. Power-off (e.g. Spot reclaim) was not in these runs; `job.py interrupt` tests it ("Interrupting a machine").
+First pinned test runs (`2026-12-29`–`2026-12-30`; do not count toward proof): `run.json` `git_sha` held; oldest allowed `794f93de` worked; `t=11` on `oci-s3-ad1` survived kill, stop, and node update (`checkout=reused`, all 34 cells done); `enum_q=built` took 14–18 s, `enum_q=copied` 4 s. Power-off: see "Interrupting a machine".
 
 ### Interrupting a machine
 
