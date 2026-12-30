@@ -745,7 +745,9 @@ It loses a whole machine in the middle of a job, then checks that the job goes o
   * **Code:** every `run_start` has the pinned `git_sha` and no changed tracked files, and `run.json` `git_sha` is the pin.
   * **Answers:** `analysis/check_test_run.py` passes (without `--strict`).
   * **Counts:** it always prints how many cells were compared with the ledger and how many finished without a ledger row.
-  * **Notes:** every `note:` line from the checker is printed. Any note, such as survivors the ledger lists that this run lacks, means the answers are not fully confirmed, and the check does not pass.
+  * **Notes:** every `note:` line from the checker is printed.\
+    Any note means the answers are not fully confirmed, and the check does not pass.\
+    An example is a survivor the ledger lists that this run lacks.
   * **Nothing compared:** if no cell was compared, the answers were not checked, and the check does not pass.
   * **Not checked:** for `abrupt`, that a cell was taken back only after its old lease ran out. The copied files do not show it; look in `worker.log` on the node.
 * **Notice:** the machine stop sends the usual node `stop` notice, because the notice list has no kind for an interruption.\
