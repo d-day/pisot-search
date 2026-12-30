@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T03:32:20Z",
+ "generated_at": "2026-12-30T03:36:32Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,63 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "fix/replay-feed-failed-restart",
-   "conclusion": "failure",
-   "created": "2026-12-30T00:44:24Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "analysis (analysis-3, 4)",
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 52648392359,
-   "jobs": 18,
-   "longest_job": 94.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 794,
-   "slowest_checkout": 5.0,
-   "start_spread": 122.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     85.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     81.6,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     68.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     65.5,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     60.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 66.2,
-    "changes": 3.5,
-    "checks": 7.5,
-    "cluster": 22.7,
-    "fleet": 9.2,
-    "gap": 13.0,
-    "turnstile": 5.0,
-    "wait": 6.0
-   },
-   "wall": 133.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/astra-indep-certcheck",
    "conclusion": "success",
@@ -1411,6 +1354,31 @@
    },
    "wall": 165.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "feat/pill-one-no-data",
+   "conclusion": "success",
+   "created": "2026-12-30T03:34:57Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52672104135,
+   "jobs": 9,
+   "longest_job": 23.0,
+   "longest_job_name": "pages",
+   "pr": 807,
+   "slowest_checkout": 4.0,
+   "start_spread": 51.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 8.5,
+    "gap": 17.0,
+    "pages": 22.5,
+    "turnstile": 5.0,
+    "wait": 6.0
+   },
+   "wall": 62.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
