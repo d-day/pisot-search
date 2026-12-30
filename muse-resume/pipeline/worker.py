@@ -838,11 +838,11 @@ def main():
             f'use --caps-mode none for --trace-k {trace_k} (unconditional).'
         )
     # Root-coordinate whole-cell closures (Step 2 of docs/T14_FABLE_PLAN.md), off unless
-    # PISOT_COORD_CAPS=1. Not approved for proof work: a test run only, and trace -2 only.
-    coord_caps = os.environ.get('PISOT_COORD_CAPS') == '1'
+    # PISOT_TEST_COORD_CAPS=1. Not approved for proof work: a test run only, and trace -2 only.
+    coord_caps = os.environ.get('PISOT_TEST_COORD_CAPS') == '1'
     if coord_caps and (not args.test_run or trace_k != 2
                        or caps_mode not in ('claimed', 'certified')):
-        raise SystemExit('ERROR: PISOT_COORD_CAPS=1 needs --test-run, trace -2 and '
+        raise SystemExit('ERROR: PISOT_TEST_COORD_CAPS=1 needs --test-run, trace -2 and '
                          '--caps-mode claimed or certified (not approved for proof work).')
     # degree-dependent L caps by dmax row: (A,B); apply row with smallest dmax>=d
     CLAIMED = [(22,6,9),(25,9,10),(28,9,12),(30,11,13),(32,11,13),
@@ -870,7 +870,7 @@ def main():
         (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
     }
     # Root-coordinate whole-cell closures (first excluded L, inclusive), used only with
-    # PISOT_COORD_CAPS=1. Each entry lowers the thresholds above: the certificates of
+    # PISOT_TEST_COORD_CAPS=1. Each entry lowers the thresholds above: the certificates of
     # analysis/root_coordinate_cuts exclude every A_1 of the window in all eight masks
     # for each L from this value up to ROOT_EXCL_L, for Pisot UNITS only (review A4b).
     # Evidence: docs/reviews/STEP0_root_coordinate_signoff.md (claims-t14-8 for t=14,
@@ -952,7 +952,7 @@ def main():
                            if caps_mode in ('certified', 'claimed') and trace_k == 2 else None)
     live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
-          f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
+          f'coord_caps={int(coord_caps)} shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
     hb_note = q_search.heartbeat_note()
     if hb_note:
         print(hb_note, flush=True)

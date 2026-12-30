@@ -1,4 +1,4 @@
-"""Checks for COORD_EXCL_L, the root-coordinate whole-cell closures (PISOT_COORD_CAPS=1).
+"""Checks for COORD_EXCL_L, the root-coordinate whole-cell closures (PISOT_TEST_COORD_CAPS=1).
 
 Run:  python3 analysis/test_coord_caps.py   (standard library only)
 
@@ -10,7 +10,7 @@ What it checks:
     table is compared with the recorded windows and closures only; see
     docs/reviews/STEP0_root_coordinate_signoff.md.
   * every COORD_EXCL_L entry lowers a threshold and leaves no L between it and the
-    existing caps; watch_status uses the table only when PISOT_COORD_CAPS=1.
+    existing caps; watch_status uses the table only when PISOT_TEST_COORD_CAPS=1.
 """
 import importlib, os, re, sys
 
@@ -36,7 +36,7 @@ WINDOWS = {
 
 
 def _ws(coord):
-    os.environ['PISOT_COORD_CAPS'] = '1' if coord else '0'
+    os.environ['PISOT_TEST_COORD_CAPS'] = '1' if coord else '0'
     import watch_status
     return importlib.reload(watch_status)
 
@@ -94,7 +94,7 @@ def test_watch_status_uses_table_only_when_on():
             want = first - 1 if coord else min(_existing(ws, key) - 1, cap)
             assert cap == want, (coord, key, cap, want)
     _ws(False)
-    print('[ok] watch_status applies COORD_EXCL_L only with PISOT_COORD_CAPS=1')
+    print('[ok] watch_status applies COORD_EXCL_L only with PISOT_TEST_COORD_CAPS=1')
 
 
 if __name__ == '__main__':
