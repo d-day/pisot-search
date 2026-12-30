@@ -164,7 +164,7 @@ python3 analysis/cube-pair/replay_a.py /tmp/cpa.txt
 It never prunes and proves nothing by itself; it produces the evidence for step 1 of "Before any cut".
 
 - **Start:** `job.py start ID --code runs/ID --workdir analysis/cube-pair --program "replay_job.py {out} {workers} --cells A13.1.4 A13.0.5 --lines 200000" --cell-feed yes`, with the usual `--what`, `--learn` and `--series`.
-- **Dashboard:** each cell shows as active while its windows run and as done when its replay ends ([`AGENTS.md`](../../AGENTS.md), `CELL-VISIBLE`). Only windows of a cell are replayed, so the page draws the cells as sampled (dots), never as searched coverage. A cell whose replay fails is not marked done.
+- **Dashboard:** each cell shows as active while its windows run and as done when its replay ends ([`AGENTS.md`](../../AGENTS.md), `CELL-VISIBLE`). Only windows of a cell are replayed, so the page draws the cells as sampled (dots), never as searched coverage. A cell whose replay fails is drawn red, and its row in `results.jsonl` says `"ok": false` and names the bad windows. The files are described in [`docs/JOBS.md`](../../docs/JOBS.md), "The cell feed".
 - **Build:** `enum_q` is built once with the flags the nodes use, `-O3 -fno-math-errno -march=native`, and runs with the settings of `RESEARCH_DEFAULTS`.
 - **Windows:** each window fixes `E_1` and gives `E_2` one of 64 ranges, in a fixed order that spreads over the cell. The trace goes through a named pipe, and the window stops after `--window-lines` lines.
 - **Replay:** every window's trace goes through `replay_a.py`, `{workers}` at a time. Per-bit and per-pick kill counts are added up in `summary.json`.
@@ -273,7 +273,8 @@ python3 analysis/cube-pair/astra_a/real_units_gen.py --check    # fail if it wou
 ## The real cut in `A1B0` (on by default since v5)
 
 This is the probe above turned into a real cut: where the probe only counts a killed prefix, the cut skips it.
-It is on by default since `ENUM_Q_VERSION = 5` (#782, `PROOF-PATH` approved 2026-12-29); #786 (v6) widened the gate; v7 lets it run on AVX512-FP16 CPUs (#804, `PROOF-PATH` approved 2026-12-30).
+It is on by default since `ENUM_Q_VERSION = 5` (#782, `PROOF-PATH` approved 2026-12-29).
+#786 (v6) widened the gate. v7 lets it run on AVX512-FP16 CPUs (#804, `PROOF-PATH` approved 2026-12-30).
 `ENUM_Q_CUBE_PAIR_A=0` rolls it back, and proof work refuses that.
 
 - **Switch:** `ENUM_Q_CUBE_PAIR_A` unset, empty or exactly `1` turns it on; `0`, `01`, ` 1`, `1 ` and `yes` leave it off.

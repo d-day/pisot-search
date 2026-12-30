@@ -35,13 +35,13 @@ python3 cluster/ops/job.py start bench-1                 # resumes
 - **`--disk-gb 400`:** estimated added GB (plus 20% headroom; see "Disk size").
 - **`--node aws-east1`:** restricts to named node(s); repeatable.
 - **`--searcher`, `--verifier`, `--enum-q`:** code/switch overrides, test jobs only (`docs/TEST_RUNS.md`). Cuts use `docs/EVALUATE.md`.
-- **`--survivors <file>`:** preset over `--program` running `check_run.py` with no search. With `--batch N --code <commit id>`, nodes share `N` survivors per item (`docs/WORK_LIST_JOBS.md`).
-- **`--certs`, `--recheck`, `--watch-unit`:** `--certs` and `--recheck` are presets over `--program`; `--watch-unit` watches an external unit (see "Certificates and watches").
+- **`--survivors <file>`:** preset over `--program` running `check_run.py` with no search.
+- **`--certs`, `--recheck`:** presets over `--program` (see "Certificates and rechecks").
 - **`--budget 2`:** per-node dollar cap (see "Budget of a job").
 - **`--workers 16`:** overrides cores (test jobs only).
 - **`--dry-run`:** checks and prints without writing. With `--wake`, still writes the job and dry-runs only the wake.
 - **`--set PISOT_TEST_...=value`:** test setting (see "Test settings").
-- **`--copy-results` / `--no-copy-results`:** default on for new search/checker test jobs; off by default for proof, program, `--disk-gb`, and `--big-results`. Applies to new jobs only.
+- **`--copy-results` / `--no-copy-results`:** default on for new search/checker test jobs; off by default for proof, program, and `--disk-gb`. Applies to new jobs only.
 - **`--snapshot-min MIN`:** with `--copy-results`, uploads snapshots every `MIN` minutes (off by default).
 - **`--program` with `--code`:** program job (see "Program jobs"). `--bundle FILE.tar.gz` adds private input (see "Bundles and Lean projects").
 - **Immutable settings:** use a new id to change settings. Only priority, nodes, note, and description can change.
@@ -102,20 +102,19 @@ These fields show real start times, blockers, and running commits.
 - **`show`, `status.waiting`:** blockers and higher-priority waiting jobs (guide only).
 - **`list`, nodes:** ends with `code <commit>` (12 chars; old until restart; absent from public feed).
 
-## Certificates and watches
+## Certificates and rechecks
 
-`--certs` and `--recheck` are presets over `--program` (running `certcheck_run.py` and `recheck_run.py` with `copy: true`); `--watch-unit` watches a running unit (`docs/TEST_RUNS.md`).
+`--certs` and `--recheck` are presets over `--program` (running `certcheck_run.py` and `recheck_run.py` with `copy: true`; `docs/TEST_RUNS.md`).
 Legacy `v: 1` `certs`, `recheck`, and `survivors` fields stay readable for existing queued jobs.
 
 ```
 python3 cluster/ops/job.py start recheck-1 --recheck t14cuts2/out/root --node aws-west2 --budget 2 --what ...
 python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 --node aws-west2 --what ...
-python3 cluster/ops/job.py start watch-1 --watch-unit 'p1kit-runner@*.service' --node oci-big-1 --what ...
 ```
 
-- **Presets:** `job.py start --certs`, `--recheck`, or `--survivors` (without `--batch`) prints the equivalent `--program` command to stderr and submits a `program` job with `copy: true` and `--cell-feed yes`.
-- **Exactly one `--node`** (or `--same-node-as <earlier job>`), because files/units live on that machine. Always a test (no queue/cells/other code).
-- **Watch power switch:** node stays on while the watched unit runs (even after `job.py stop`) until exit or budget cap. Watch only finite programs. `--wake` is refused for watches.
+- **Presets:** `job.py start --certs`, `--recheck`, or `--survivors` prints the equivalent `--program` command to stderr and submits a `program` job with `copy: true` and `--cell-feed yes`.
+- **Exactly one `--node`** (or `--same-node-as <earlier job>`), because files live on that machine. Always a test (no queue/cells/other code).
+- **Update nodes first:** older nodes refuse these and now report unreadable jobs in `list`.
 
 ## Test settings
 
@@ -126,8 +125,6 @@ python3 cluster/ops/job.py start watch-1 --watch-unit 'p1kit-runner@*.service' -
 |---|---|---|
 | `PISOT_TEST_CERTCHECK_MODE` | `--certs`/`--program` | `fast`, `exact`, `both` |
 | `PISOT_TEST_RECHECK_SHA256` | `--recheck`/`--program` | Required folder hash |
-| `PISOT_TEST_FOREIGN_GAP` | `--watch-unit` | Gap seconds to end |
-| `PISOT_TEST_FOREIGN_WAIT` | `--watch-unit` | Wait seconds to start |
 | `PISOT_TEST_LEASE_TTL` | searches | Lease seconds |
 | `PISOT_TEST_CRASH_AFTER_SEC` | searches | `1`–`3600` s |
 | `PISOT_TEST_FAIL_CELL` | searches | One cell (`B12.1.4`) |
@@ -239,7 +236,7 @@ python3 cluster/ops/job.py start roots-1 --code runs/roots-1 --workdir analysis/
 aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 ```
 
-- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates program/items against commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
+- **Code from git:** push to `runs/<id>` (never merge or force-push). First start pins commit in `program.json`. `job.py start` validates program against commit if fetched. Example building Rust: `rust/certsearch/suite.py`.
 - **`--program`:** `.py` or `.sh` path from `--workdir` + args. Placeholders: `{out}`, `{workers}`, `{pylib}`, `{code}`, `{bundle}`, `{run_dir}`, `{run_id}`, `{data}` (env: `PISOT_OUT`, `PISOT_WORKERS`, `PISOT_PYLIB`, `PISOT_CODE`, `PISOT_BUNDLE`, `PISOT_RUN_DIR`, `PISOT_RUN_ID`, `PISOT_DATA`).
 - **`--cell-feed yes|no` (required, `CELL-VISIBLE`):** `yes` checks program/imports write `stages.json` and `split_` checkpoints; `no` requires `--cell-feed-reason` (20–160 chars). Warns if `no` looks like cell work. Checked at start only.
 - **`--pip`:** pinned `name==version` packages only (no transitive deps); default Python has `mpmath` and `sympy`.
@@ -247,6 +244,7 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 - **Stop/resume/crash:** `job.py stop` sends `SIGTERM`, waits 3 min, kills, copies output; `job.py start` resumes with `PISOT_RESUME=1`. After `release`, another node pulls output and resumes. Reclaim gives 30 s (+ remainder of systemd's 75 s). Process group is killed on exit (except `kill -9`).
 - **Exits:** `0` done; `3` (check failed) or `4` (incomplete) upload and set `GIVEN UP` without retry (`start <id> --retry` resumes); other exits retry 3× then `GIVEN UP`. Missing program refused immediately.
 - **Trust:** runs as node's user (AWS role available on AWS; `--set PISOT_TEST_PROGRAM_AWS_KEY=1` passes S3 key on Oracle/Google). Restricted to repo pushers (bundles widen this). Always a test.
+- **`DashboardFeed` (`cluster/job_helpers.py`):** a Python program writes the cell feed with it, as `analysis/cube-pair/replay_job.py` does. `done` and `failed` never count a step twice, `failed_cells` names the cells drawn red, and a failed cell needs both its `"ok": false` row in `results.jsonl` and its name in `failed_cells`. After a restart finished cells keep their rows, and a cell that starts again gets one new row when it ends. `DashboardFeed(sampled=True)` marks `run.json`, `stages.json` and every row `"sampled": true`, so the page draws dots, never searched coverage (`CELL-VISIBLE-KIND`).
 - **Budget & dashboard:** counts as busy (`test:<id>`). Cap gives up to 5 min to upload. Optional cell feed in run folder above `{out}`: `run.json` (`"work": "program"`, `cells`), `ckpt/split_<case>_<t>_<delta>_<L>.json`, `results.jsonl`, `stages.json` (`result`: `running`, `passed`, `FAILED`, `INCOMPLETE`, `stopped`).
 
 ## Bundles and Lean projects
@@ -271,19 +269,6 @@ python3 cluster/ops/job.py start p1-b18 --pick-only --program "run_lean_bundle.s
 - **Output:** `build.log`, `progress.log`, `result.json`, `toolchain.log`, `cache.log` (`.lake` stays local). Optional `PROJECT_DIR/job_check.sh` runs with `OUT`.
 - **Exit codes:** `0` done; `3` Lean/check error (`GIVEN UP`); `4` incomplete (`GIVEN UP`); `1` download/kill (retry 3×).
 - **Tests:** `python3 -m unittest analysis.test_run_lean_bundle -v` and `cluster.node.test_jobs`. Not yet run on a real node.
-
-## Work-list jobs
-
-Program job split across nodes via DynamoDB (`docs/WORK_LIST_JOBS.md`).
-
-```
-python3 cluster/ops/job.py start sweep-1 --code <commit id> --workdir rust/certsearch \
-    --program "run_item.py {item} {item_out} {workers}" --items items.jsonl --lease-min 15 \
-    --what ... --learn ... --series ...
-```
-
-- **Contract:** `{item}` and `{item_out}`; writes `{item_out}/result.json` (`"complete": true`). `--code` is a full 40-digit commit id (local refs resolved/validated).
-- **Failures & output:** item failing 3× is skipped (nodes exit `78`, `GIVEN UP`; use new id to rerun). Copies to `<node>/` with `work_list_summary.json` before recording completion. Not yet run on a real node.
 
 ## Pinned code
 

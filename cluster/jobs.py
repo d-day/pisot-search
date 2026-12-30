@@ -25,7 +25,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'node'))
-import foreign_watch  # noqa: E402  (what a watch may name)
 import run_about  # noqa: E402
 import s3_queue  # noqa: E402
 import table_pool  # noqa: E402
@@ -39,7 +38,6 @@ TABLE_RE = re.compile(r'[A-Za-z0-9._-]{3,255}')     # a DynamoDB table name
 COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
 PIN_RE = re.compile(r'[0-9a-f]{40}')       # a pinned job names its code by the full commit id, never a branch
 QUEUE_RE = re.compile(r's3://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+')
-LEASE_MIN_S = 600     # a work-list lease must outlast the longest wait with no renewal (a stop drains for up to 180 s)
 PATH_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*')
 ENUM_Q_RE = re.compile(r'ENUM_Q_[A-Z0-9_]{1,40}')
 CELL_RE = re.compile(r'([AB])([1-9][0-9]?)\.([01])\.([1-9][0-9]?)')
@@ -53,15 +51,12 @@ MAX_ARGS = 64
 CERTS_RE = re.compile(r'(/|~/)[A-Za-z0-9._/-]{1,300}')      # a folder on the node
 RECHECK_RE = re.compile(r'[A-Za-z0-9._-][A-Za-z0-9._/-]{0,300}')     # under $DATA/recheck_inputs
 MAX_WORKERS = 4096
-MAX_ITEM_CONCURRENCY = 64
-MAX_SPLIT_DEPTH = 4
-GENERATED = '@generated'        # PISOT_TEST_ITEMS of a job whose items a script makes (items_gen)
 MAX_BUDGET = 30         # dollars, as for test.sh --budget
 MAX_SNAPSHOT_MIN = 1440   # a snapshot of the run folder at least once a day
-# Work that is no search: the job names a program, a folder or a unit instead of lines.
-NO_SEARCH = ('program', 'certs', 'recheck', 'watch')
+# Work that is no search: the job names a program or a folder instead of lines.
+NO_SEARCH = ('program', 'certs', 'recheck')
 # These read what is on one machine's disk, so the job has to name that machine.
-ON_ONE_MACHINE = ('certs', 'recheck', 'watch')
+ON_ONE_MACHINE = ('certs', 'recheck')
 # Test settings a job may carry (test.sh's --set), with the values allowed and the kind of
 # work that reads them. A list, not a pattern: a job must not be able to set the names that
 # keep test work apart, such as PISOT_TEST_QUEUE.
@@ -69,8 +64,6 @@ _WHOLE, _WHOLE_1 = r'[0-9]{1,15}', r'[1-9][0-9]{0,14}'
 SETTINGS = {
     'PISOT_TEST_CERTCHECK_MODE': ('fast|exact|both', ('certs', 'program')),
     'PISOT_TEST_RECHECK_SHA256': ('[0-9a-f]{64}', ('recheck', 'program')),
-    'PISOT_TEST_FOREIGN_GAP': ('[1-9][0-9]{0,6}', 'watch'),
-    'PISOT_TEST_FOREIGN_WAIT': ('[1-9][0-9]{0,6}', 'watch'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
     # Faults for a test run (muse-resume/pipeline/fault_hooks.py): kill the worker once, and make one cell fail.
     'PISOT_TEST_CRASH_AFTER_SEC': ('([1-9][0-9]{0,2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
@@ -174,7 +167,7 @@ DEFAULTS = {
     'disk_gb': 0,
     # Run on the node that ran this earlier job, so large local data stays on that machine.
     'same_node_as': '',
-    # Work on one machine's own files or programs (docs/JOBS.md, "Certificates and watches").
+    # Work on one machine's own files (docs/JOBS.md, "Certificates and rechecks").
     'certs': '',        # a folder of certificates for the Rust checker
     'recheck': '',      # a folder under $DATA/recheck_inputs for the exact checker
     'watch': '',        # systemd unit pattern of a program to show, never to touch
@@ -235,33 +228,31 @@ def check(raw):
     for name in ('proof', 'shared'):
         if not isinstance(job[name], bool):
             raise BadJob(f'{name} must be true or false')
-    for name in ON_ONE_MACHINE + ('watch_log',):
+    for name in ON_ONE_MACHINE + ('watch', 'watch_log'):
         if not isinstance(job[name], str):
             raise BadJob(f'{name} must be text')
+    if job['watch'] or job['watch_log']:
+        raise BadJob("watch (--watch-unit / --watch-log) was removed (#818): "
+                     "start all work inside the harness with 'job.py start <id> --program ... --code ...'")
     if sum(bool(job[k]) for k in NO_SEARCH + ('survivors',)) > 1:
-        raise BadJob('one kind of work per job: a program, survivors, certs, recheck or watch')
+        raise BadJob('one kind of work per job: a program, survivors, certs or recheck')
     work = work_of(job)
     if not isinstance(job['items'], str):
         raise BadJob('items must be text')
     if not isinstance(job['items_gen'], list):
         raise BadJob('items_gen must be a list of words')
+    if (job['items'] or job['items_gen']
+            or job['lease_s'] != DEFAULTS['lease_s']
+            or job['item_concurrency'] != DEFAULTS['item_concurrency']
+            or job['split_depth'] != DEFAULTS['split_depth']
+            or job['list_results'] != DEFAULTS['list_results']):
+        raise BadJob('work-list jobs were removed (#818): use a standard program job (--program --code)')
     if work != 'program':
-        for name in ('code', 'workdir', 'pip', 'items', 'items_gen', 'bundle'):
+        for name in ('code', 'workdir', 'pip', 'bundle'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
-        if job['lease_s'] != DEFAULTS['lease_s']:
-            raise BadJob('lease_s belongs to a work-list job')
-        if job['item_concurrency'] != DEFAULTS['item_concurrency']:
-            raise BadJob('item_concurrency belongs to a work-list job')
-        for name in ('split_depth', 'list_results'):
-            if job[name] != DEFAULTS[name]:
-                raise BadJob(f'{name} belongs to a work-list job')
-    if job['watch_log'] and work != 'watch':
-        raise BadJob('watch_log goes with watch')
     if not isinstance(job['pin'], str) or (job['pin'] and not PIN_RE.fullmatch(job['pin'])):
         raise BadJob(f'pin must be a full 40-digit commit id, not {job["pin"]!r}')
-    if job['pin'] and work == 'watch':
-        raise BadJob('a watch runs no code of its own: leave out pin')
     if work == 'program':
         _check_program(job)
     elif work in ON_ONE_MACHINE:
@@ -386,7 +377,7 @@ def _check_survivor_choice(job, settings):
     i, _, n = settings.get('PISOT_TEST_SURVIVORS_PART', '1/1').partition('/')
     if int(i) > int(n):
         raise BadJob(f'PISOT_TEST_SURVIVORS_PART: there is no part {i} of {n}')
-    source = job['survivors'] or next((x for x in job['items_gen'][2:3]), '')
+    source = job['survivors']
     prog = job['program']
     if not source and '--survivors' in prog:
         idx = prog.index('--survivors')
@@ -448,15 +439,6 @@ def _check_one_machine(job, work):
     if work == 'recheck' and (not RECHECK_RE.fullmatch(job['recheck']) or '..' in job['recheck']):
         raise BadJob(f'bad recheck {job["recheck"]!r}: a folder under recheck_inputs on the node, '
                      'like t14cuts2/out/root')
-    if work == 'watch':
-        try:
-            foreign_watch.check_pattern(job['watch'])
-        except foreign_watch.Refused as e:
-            raise BadJob(f'bad watch: {e}')
-        if job['workers']:
-            raise BadJob('a watch job runs nothing: leave out workers')
-        if job['watch_log'] and (not foreign_watch.LOG_RE.fullmatch(job['watch_log']) or '..' in job['watch_log']):
-            raise BadJob('bad watch_log: an absolute path on the node (letters, digits, . _ / -; no ..)')
 
 
 def _check_program(job):
@@ -486,41 +468,8 @@ def _check_program(job):
         raise BadJob('a program job searches no lines: leave out --t')
     if job['proof']:
         raise BadJob('a program job is never proof work')
-    if job['items'] and job['items_gen']:
-        raise BadJob('items or items_gen, not both: the list is a file of the commit, or made by a script of it')
-    if job['items_gen']:
-        gen = job['items_gen']
-        if len(gen) > MAX_ARGS or not all(
-                isinstance(x, str) and 0 < len(x) <= 300 and not any(ord(c) < 32 or ord(c) == 127 for c in x)
-                for x in gen):
-            raise BadJob(f'items_gen must be a list of 1 to {MAX_ARGS} short plain-text words: a script, then its arguments')
-        if not PATH_RE.fullmatch(gen[0]) or not gen[0].endswith('.py'):
-            raise BadJob(f'items_gen {gen[0]!r}: a .py file, as a path in the commit (from the work folder)')
-    if job['items'] or job['items_gen']:
-        if job['items'] and (not isinstance(job['items'], str) or not PATH_RE.fullmatch(job['items'])
-                             or not job['items'].endswith('.jsonl')):
-            raise BadJob(f'items {job["items"]!r}: a .jsonl file, as a path in the commit (from the work folder)')
-        _int(job, 'lease_s', LEASE_MIN_S, 3600)
-        _int(job, 'item_concurrency', 1, MAX_ITEM_CONCURRENCY)
-        _int(job, 'split_depth', 0, MAX_SPLIT_DEPTH)
-        if job['list_results'] not in ('', 's3'):
-            raise BadJob(f'list_results must be empty or "s3", not {job["list_results"]!r}')
-        if not re.fullmatch(r'[0-9a-f]{40}', job['code']):
-            raise BadJob('a work-list job needs --code as a full commit id (40 hex digits): every node must '
-                         'run the same code, and a branch can move while the job runs')
-        if not job['shared']:
-            raise BadJob('a work-list job is done by many nodes: it needs "shared": true')
-    else:
-        if job['shared']:
-            raise BadJob('a program job is done by one node: it needs "shared": false '
-                         '(or items, to be a work-list job)')
-        if job['lease_s'] != DEFAULTS['lease_s']:
-            raise BadJob('lease_s belongs to a work-list job: give items too')
-        if job['item_concurrency'] != DEFAULTS['item_concurrency']:
-            raise BadJob('item_concurrency belongs to a work-list job: give items too')
-        for name in ('split_depth', 'list_results'):
-            if job[name] != DEFAULTS[name]:
-                raise BadJob(f'{name} belongs to a work-list job: give items too')
+    if job['shared']:
+        raise BadJob('a program job is done by one node: it needs "shared": false')
     for name, empty in (('cells', []), ('survivors', ''), ('searcher', ''), ('verifier', ''),
                         ('enum_q', {}), ('queue', '')):
         if job[name] != empty:
@@ -633,7 +582,7 @@ def copy_by_default(want):
     large output (--disk-gb, --big-results) and the work that always copies anyway. `want` is the job's settings
     as the command line gave them.
     """
-    return not (want.get('proof') or want.get('program') or want.get('disk_gb') or want.get('list_results')
+    return not (want.get('proof') or want.get('program') or want.get('disk_gb')
                 or any(want.get(k) for k in ON_ONE_MACHINE))
 
 
@@ -683,12 +632,7 @@ def job_env(env, node, jobs_uri, job):
         out.update(PISOT_MODE='speculative', PISOT_SPECULATIVE_RUN_ID=job['id'], PISOT_TEST_SHARED='0',
                    PISOT_TEST_QUEUE='', PISOT_TEST_KIND=job['kind'], PISOT_TEST_BY=job['by'],
                    PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0', **job['settings'])
-        out[{'certs': 'PISOT_TEST_CERTS', 'recheck': 'PISOT_TEST_RECHECK',
-             'watch': 'PISOT_TEST_FOREIGN'}[work]] = job[work]
-        if work == 'watch':     # started again, it watches again, though an earlier watch ended
-            out['PISOT_JOB_STARTED'] = str(job['started_ts'])
-        if job['watch_log']:
-            out['PISOT_TEST_FOREIGN_LOG'] = job['watch_log']
+        out[{'certs': 'PISOT_TEST_CERTS', 'recheck': 'PISOT_TEST_RECHECK'}[work]] = job[work]
         if job['about']:
             out[run_about.ENV] = run_about.encode(job['about'])
         return out
@@ -702,16 +646,6 @@ def job_env(env, node, jobs_uri, job):
         if job['bundle']:
             out.update(PISOT_TEST_BUNDLE=program_bundle(jobs_uri, job['id'], job['bundle']),
                        PISOT_TEST_BUNDLE_SHA=job['bundle'])
-        if job['items'] or job['items_gen']:
-            out.update(PISOT_TEST_ITEMS=job['items'] or GENERATED, PISOT_TEST_LEASE_S=str(job['lease_s']))
-            if job['items_gen']:
-                out['PISOT_TEST_ITEMS_GEN'] = json.dumps(job['items_gen'])
-            if job['item_concurrency'] > 1:
-                out['PISOT_TEST_ITEM_CONCURRENCY'] = str(job['item_concurrency'])
-            if job['split_depth']:
-                out['PISOT_TEST_ITEM_SPLIT_DEPTH'] = str(job['split_depth'])
-            if job['list_results']:
-                out['PISOT_TEST_LIST_RESULTS'] = job['list_results']
         if job['about']:
             out[run_about.ENV] = run_about.encode(job['about'])
         return out

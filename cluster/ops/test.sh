@@ -84,17 +84,9 @@ PY
 # the overlay is rendered from. Sets RUN, LO, HI.
 prepare() {
   local n kv k v
-  if [ -n "$WATCH_UNIT" ]; then
-    [ "$PROVIDER" != local ] || die "--watch-unit is for cloud nodes; the PC's own node starts its own work"
-    { [ -z "$SURVIVORS$CERTS$CELLS$PER_CELL$T_RANGE$RECHECK$WORKERS$SUB_TIMEOUT" ] && [ "$SHARED" = 0 ]; } \
-      || die "--watch-unit cannot be combined with --t, --cells, --survivors, --certs, --recheck, --per-cell, --workers, --sub-timeout or --shared"
-    [[ "$WATCH_UNIT" =~ ^[A-Za-z0-9][A-Za-z0-9@._:*?-]{0,78}\.service$ ]] \
-      || die "--watch-unit: a systemd unit name pattern ending in .service, like 'p1kit-runner@*.service' (letters, digits, @ . _ : - and * ?)"
-    [[ "$WATCH_UNIT" != pisot* && "$WATCH_UNIT" != [*?]* ]] || die "--watch-unit: not the node's own units (a pattern may not start with pisot, * or ?)"
-    [ -z "$WATCH_LOG" ] || { [[ "$WATCH_LOG" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$WATCH_LOG" != *..* ]] \
-      || die "--watch-log: an absolute path on the node (letters, digits, . _ / -; no ..)"; }
-    T_RANGE="1-0"
-  elif [ -n "$WATCH_LOG" ]; then die "--watch-log goes with --watch-unit"; fi
+  if [ -n "$WATCH_UNIT" ] || [ -n "$WATCH_LOG" ]; then
+    die "--watch-unit / --watch-log were removed (#818): start all work inside the harness with 'job.py start <id> --program ... --code ...'"
+  fi
   if [ -n "$RECHECK" ]; then
     [ -z "$SURVIVORS$CERTS$CELLS$PER_CELL$T_RANGE" ] || die "--recheck cannot be combined with --t, --cells, --survivors, --certs or --per-cell"
     [[ "$RECHECK" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$RECHECK" != /* ]] && [[ "$RECHECK" != *..* ]] \

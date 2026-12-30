@@ -920,6 +920,7 @@ class Parallel(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 job.main(['--jobs', 's3://b/queue/jobs', 'start', 'x', '--watch-unit', 'u@*.service', '--wake', '1'])
         self.assertIn('--watch-unit', str(cm.exception.code))
+        self.assertIn('removed (#818)', str(cm.exception.code))
 
     def test_a_failing_prefetch_surfaces_like_the_old_read(self):
         def boom(name, script, dry_run=False, timeout=180):

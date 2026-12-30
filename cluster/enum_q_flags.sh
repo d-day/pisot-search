@@ -4,7 +4,7 @@
 #   enum_q_check_cc "$CC" && enum_q_check_arch "$ARCH_FLAGS" &&
 #     enum_q_check_flags "$EXTRA_FLAGS" "${CFLAGS:-}" || exit 2
 #   enum_q_clean_env "$CC" $EXTRA_FLAGS -o enum_q enum_q.c -lm    # compile with only ENUM_Q_ENV_KEPT
-ENUM_Q_FORBIDDEN_FLAGS='@* -D* -U* -I* -i* -Wp,* -Xpreprocessor* --define-macro* --undefine-macro* --include* --imacros* --sysroot* -nostdinc* -specs* --specs* -B* -fplugin* -ffast-math* -Ofast* -funsafe-math-optimizations* -ffinite-math-only* -fassociative-math* -freciprocal-math* -mpc32 -mpc64 -mpc80 -mfpmath* -mno-sse* -m32 *CPA_TEST_CUT* *CPA_KILL_BELOW* *CPC_TEST_* *CK_DUMP_A* *ENUM_Q_TEST_BUILD*'
+ENUM_Q_FORBIDDEN_FLAGS='@* -D* -U* -I* -i* -Wp,* -Xpreprocessor* --define-macro* --undefine-macro* --include* --imacros* --sysroot* -nostdinc* -specs* --specs* -B* -fplugin* -ffast-math* -Ofast* -funsafe-math-optimizations* -ffinite-math-only* -fassociative-math* -freciprocal-math* -mpc32 -mpc64 -mpc80 -mfpmath* --machine-fpmath* --optimize=fast* -mlong-double-64 -fsingle-precision-constant* -mrecip* -mno-sse* -m32 *CPA_TEST_CUT* *CPA_KILL_BELOW* *CPC_TEST_* *CK_DUMP_A* *ENUM_Q_TEST_BUILD*'
 
 # The only variables a compile passes on to gcc (= enum_q_flags.ENV_KEPT, which says why each is
 # kept). Anything else, such as CPATH or LPATH (a folder GCC reads a specs file from), is dropped.
