@@ -141,8 +141,28 @@ fn trunc(s: &str) -> String {
     }
 }
 
+/// A record is exactly one kind of proof (the same rules as `record_type` in certify2.py): fields of another kind
+/// are an error, not ignored.
+fn fields_ok(r: &Rec) -> Result<(), String> {
+    if matches!(r.ty.as_str(), "qleaf" | "qsplit" | "qclaim") {
+        if r.q.is_none() || r.mask.is_some() || r.cls.is_some() || r.cuts.is_some() || r.counts.is_some() || r.range.is_some() {
+            return Err("expected a known-Q record".into());
+        }
+    } else if r.q.is_some() {
+        return Err("invalid root record: it has a Q field".into());
+    }
+    if r.ty != "leaf2" && (r.a2.is_some() || r.mu2.is_some() || r.sg2.is_some()) {
+        return Err("second moment fields require leaf2".into());
+    }
+    if r.a1.is_some() != (r.ty == "claim2") {
+        return Err("A1 belongs to claim2".into());
+    }
+    Ok(())
+}
+
 fn do_record(r: &Rec, qinfos: &HashMap<(i64, String, i64, Vec<i64>), Result<Arc<QInfo>, String>>) -> Item {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Item, String> {
+        fields_ok(r)?;
         match r.ty.as_str() {
             "leaf" | "leaf2" => {
                 let cell = cell_of(r)?;
@@ -575,6 +595,8 @@ fn main() {
     let mut orphan: Vec<String> = Vec::new();
     let mut nproc = 0usize;
     let mut report: Option<(Cell, i64)> = None;
+    // entries of the folder that are not certificate files: named in the output, never read
+    let mut ignored: Vec<String> = Vec::new();
     if args[0] == "--files" {
         groups.insert("files".into(), (args[1..].iter().map(PathBuf::from).collect(), Vec::new()));
     } else if args[0] == "--l2-report" {
@@ -583,7 +605,13 @@ fn main() {
             eprintln!("usage: certcheck --l2-report T CASE L MASK A1 FILE [FILE ...]");
             std::process::exit(2);
         }
-        let num = |i: usize| -> i64 { args[i].parse().unwrap_or(-1) };
+        // an argument that is not an integer is an error, not -1
+        let num = |i: usize| -> i64 {
+            args[i].parse().unwrap_or_else(|_| {
+                eprintln!("certcheck --l2-report: argument {} is not an integer: {}", i, args[i]);
+                std::process::exit(2)
+            })
+        };
         match Cell::new(num(1), &args[2], num(3), num(4)) {
             Ok(c) => report = Some((c, num(5))),
             Err(e) => {
@@ -594,11 +622,28 @@ fn main() {
         groups.insert("files".into(), (args[6..].iter().map(PathBuf::from).collect(), Vec::new()));
     } else {
         let dir = PathBuf::from(&args[0]);
+        // a second folder (or any other extra argument) would be ignored and its files never checked
+        if args.len() > 2 {
+            eprintln!("certcheck: unexpected argument(s) after NPROC: {:?}", &args[2..]);
+            std::process::exit(2);
+        }
         if args.len() > 1 {
-            nproc = args[1].parse().unwrap_or(0);
+            nproc = args[1].parse().unwrap_or_else(|_| {
+                eprintln!("certcheck: NPROC is not a number: {}", args[1]);
+                std::process::exit(2)
+            });
         }
         let mut names: Vec<PathBuf> = match std::fs::read_dir(&dir) {
-            Ok(rd) => rd.filter_map(|e| e.ok().map(|e| e.path())).collect(),
+            // an entry that cannot be read is an error, not a file that is not there
+            Ok(rd) => rd
+                .map(|e| match e {
+                    Ok(e) => e.path(),
+                    Err(e) => {
+                        eprintln!("{}: {}", dir.display(), e);
+                        std::process::exit(2)
+                    }
+                })
+                .collect(),
             Err(e) => {
                 eprintln!("{}: {}", dir.display(), e);
                 std::process::exit(2);
@@ -609,6 +654,7 @@ fn main() {
         for p in names {
             let b = p.file_name().unwrap().to_string_lossy().to_string();
             if !(b.ends_with(".jsonl") || b.ends_with(".jsonl.gz")) {
+                ignored.push(if p.is_dir() { format!("{}/ (a folder)", b) } else { b });
                 continue;
             }
             if let Some((t, case, l, m)) = cell_of_name(&b) {
@@ -637,7 +683,11 @@ fn main() {
                     Err(e) => orphan.push(e),
                 }
             } else {
-                groups.insert(format!("file {}", b), (vec![p], Vec::new()));
+                // two file names that read the same once made printable (not UTF-8) must not replace each other
+                if groups.insert(format!("file {}", b), (vec![p], Vec::new())).is_some() {
+                    eprintln!("certcheck: two files have the group name {:?}; one would not be checked", b);
+                    std::process::exit(2);
+                }
             }
         }
         for (k, v) in claims {
@@ -772,7 +822,11 @@ fn main() {
         rc = true;
         println!("NOTHING CHECKED: no certificate and no claim was read");
     }
-    println!("RESULT: {}", if rc { "FAILED" } else { "all certificates passed, all claims covered" });
+    if !ignored.is_empty() {
+        println!("IGNORED: {} entries are not certificate files and were not read: {}", ignored.len(), ignored.iter().take(5).cloned().collect::<Vec<_>>().join(", "));
+    }
+    let note = if ignored.is_empty() { String::new() } else { format!(" ({} entries not read)", ignored.len()) };
+    println!("RESULT: {}{}", if rc { "FAILED" } else { "all certificates passed, all claims covered" }, if rc { String::new() } else { note });
     std::process::exit(if rc { 1 } else { 0 });
 }
 

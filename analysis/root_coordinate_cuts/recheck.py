@@ -84,7 +84,8 @@ def plan(d, tmp):
     """Group the files of folder d exactly as the command line does.
     Returns ([(key, files)], orphan claim keys): key is (t, case, L, mask), or ('leaf', file name);
     a group's claims are written to a file in tmp and added to its files."""
-    op = lambda p: gzip.open(p, 'rt') if p.endswith('.gz') else open(p)
+    import certify2
+    op = certify2.strict_lines
     groups, claims = {}, {}
     for f in sorted(glob.glob(os.path.join(d, '*.jsonl')) + glob.glob(os.path.join(d, '*.jsonl.gz'))):
         b = os.path.basename(f)

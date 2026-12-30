@@ -145,6 +145,8 @@ The test-run driver (`muse-resume/pipeline/certcheck_run.py`) sets three environ
   holds only if `fast.rs` is correct.
 - A run that reads no certificate and no claim (an empty file or folder) ends with `NOTHING CHECKED` and `RESULT: FAILED`, in `certcheck`, `certcheck-fast` and `certify2.py`.
   `recheck.py` calls `certify2.py` once per group, so there a group whose files hold no record fails too, while both Rust checkers fail only a whole run that read nothing. `out/hard` is known to contain empty `.jsonl` files.
+- Folder mode: a second folder or any argument after `NPROC` is refused (exit 2), and so is an `NPROC` that is not a number. Entries that are not `.jsonl` or `.jsonl.gz` files (and subfolders) are never read: the output has an `IGNORED:` line that names them, and the `RESULT:` line ends with `(n entries not read)`. Two file names that are not UTF-8 and read the same once made printable are refused (exit 2). `--l2-report` arguments must be integers.
+- A record is exactly one kind of proof: a `leaf` with `A1` or `Q`, a `claim` with `A1` or `a2`, a `claim2` without `A1`, or a `qleaf`, `qsplit` or `qclaim` with root fields is an unusable record, as in `certify2.py` (which also refuses unknown fields, as the Rust checkers did).
 - The test-run driver keeps a failure that belongs to the whole run (a failing exit code with no failed group, such as `Level-2 report incomplete` or `NOTHING CHECKED`) in `stages.json` as `run_failed`. A restart then skips the finished groups, the checker ends with `PARTIAL` and exit 0, and the driver still reports `FAILED`.
 
 ## Independent code review (ASTRA, 2026-12-29)

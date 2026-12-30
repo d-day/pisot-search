@@ -5,6 +5,7 @@ Regression tests for the input defects found in ASTRA's checker-code review
 Run: python3 -m unittest analysis.test_certify2_inputs
 """
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -85,6 +86,47 @@ class RecordTypes(unittest.TestCase):
             certify2.record_type(rec(mask=8))
 
 
+class Fields(unittest.TestCase):
+    def test_unknown_fields_are_refused(self):
+        for k in ('kapp', 'foo', 'Mask'):
+            with self.assertRaisesRegex(ValueError, 'unknown field', msg=k):
+                certify2.record_type(rec(**{k: 1}))
+
+    def test_every_integer_in_lists_and_dicts_is_checked(self):
+        for k, bad in (('cls', [0.0, 0]), ('cls', [False, False]), ('counts', [1.5]), ('x', [None]), ('nu', ['1', 0])):
+            with self.assertRaisesRegex(ValueError, 'expected integer', msg=k):
+                certify2.record_type(rec(type='leaf', **{k: bad}))
+        for k in ('wpos', 'lam', 'kap'):
+            with self.assertRaisesRegex(ValueError, 'expected integer', msg=k):
+                certify2.record_type(rec(type='leaf', **{k: {'1': 1.0}}))
+        with self.assertRaisesRegex(ValueError, 'expected integer'):
+            certify2.record_type({'type': 'qleaf', 'Q': [1, 1.5], 't': 2})
+
+
+class Reading(unittest.TestCase):
+    """gzip files are read as the Rust checkers read them: whole members only."""
+
+    def lines(self, data, name='x.jsonl.gz'):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, name)
+            with open(p, 'wb') as fh:
+                fh.write(data)
+            return list(certify2.strict_lines(p))
+
+    def test_plain_and_concatenated_members_are_read(self):
+        a, b = gzip.compress(b'one\ntwo\n'), gzip.compress(b'three')
+        self.assertEqual(self.lines(a), ['one\n', 'two\n'])
+        self.assertEqual(self.lines(a + b), ['one\n', 'two\n', 'three'])
+        self.assertEqual(self.lines(b''), [])
+
+    def test_trailing_bytes_and_truncation_are_errors(self):
+        a = gzip.compress(b'one\n')
+        for name, data in (('zeros', a + b'\0\0\0'), ('garbage', a + b'junk'), ('truncated', a[:-5]),
+                           ('cut', gzip.compress(b'one\n' * 1000)[:20])):
+            with self.assertRaises(ValueError, msg=name):
+                self.lines(data)
+
+
 class WholeRun(unittest.TestCase):
     def run_main(self, rows):
         with tempfile.TemporaryDirectory() as d:
@@ -120,6 +162,11 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn('NOTHING CHECKED', out)
         self.assertNotIn('all certificates passed', out)
+
+    def test_a_leaf_with_an_unknown_field_fails_the_run(self):
+        rc, out = self.run_main(GOOD_LEAVES + [dict(LEAF, cls=[0, 0], kapp={'0': 1}), rec(range=[65, 65])])
+        self.assertEqual(rc, 1, out)
+        self.assertIn('unknown field', out)
 
     def test_leaf_with_float_field_fails_the_run(self):
         rc, out = self.run_main([dict(LEAF, den=1.0)])
