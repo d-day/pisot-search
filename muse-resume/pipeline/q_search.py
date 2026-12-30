@@ -40,7 +40,7 @@ ENUM_Q_VERSION = 6
 # ENUM_Q_CUBE_PAIR_PROBE_A=1 (default off) is the same for the A1B0 and A0 trees (cpa_*
 # counters); enum_q.c activates it only on exact raw "1", unlike ENUM_Q_A1B0_ALIVE below.
 # ENUM_Q_CUBE_PAIR_A=1 (default on in v5, PROOF-PATH approved 2026-12-29) is the real
-# cube-pair cut in the A1B0 tree (cpc_* counters, gate in enum_q.c cpc_allow: t=13, L=4..7).
+# cube-pair cut in the A1B0 tree (cpc_* counters, gate in enum_q.c cpc_allow: 18 (t, L) pairs).
 # Any nonempty raw value other than exact "1" (including "0" rollback or whitespace) is
 # refused on proof work and isolated in checkpoints.
 # ENUM_Q_A1B0_ALIVE=1 (default on since v3) narrows MODE_A1B0 subtrees once A1 or B0 is

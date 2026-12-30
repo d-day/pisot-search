@@ -65,7 +65,7 @@ Each row names the place that stops the cut, the build or the test suite when th
 | No test macros | `#error`, build scripts |
 | Right constants at run time | `cpc_cert` |
 
-- **binary64, double evaluation:** `CPC_FP_OK` in `enum_q.c` is `1` only when `FLT_RADIX == 2`, `DBL_MANT_DIG == 53`, `DBL_MAX_EXP == 1024`, the `long double` mantissa has 64 bits and `__FLT_EVAL_METHOD__ == 0`. Otherwise `cpc_cert` fails, counts `cpc_cert_fail` and the cut never acts.
+- **binary64, double evaluation:** `CPC_FP_OK` in `enum_q.c` is `1` only when `FLT_RADIX == 2`, `DBL_MANT_DIG == 53`, `DBL_MAX_EXP == 1024`, the `long double` mantissa has 64 bits and `__FLT_EVAL_METHOD__` is `0` or `16` ([below](#evaluation-methods-0-and-16)). Otherwise `cpc_cert` fails, counts `cpc_cert_fail` and the cut never acts.
 - **Rounding and flush:** `cpc_fpenv_ok` runs on every slice. It needs `fegetround() == FE_TONEAREST`, the SSE control register `MXCSR` with rounding to nearest and flush-to-zero and denormals-are-zero off, and the x87 control word rounding to nearest. Any other setting fails `cpc_cert` (`cpc_cert_fail`).
 - **x87 precision:** the x87 precision bits must say 64-bit mantissa, which `long double` needs. A process switched to 53- or 24-bit precision fails the same way. The build scripts also refuse `-mpc32`, `-mpc64`, `-mpc80`, `-mfpmath=` and `-mno-sse`.
 - **No fast-math:** `enum_q.c` stops with `#error` when the compiler defines `__FAST_MATH__`, `__FINITE_MATH_ONLY__`, `__ASSOCIATIVE_MATH__` or `__RECIPROCAL_MATH__`. GCC 15.2 sets these for `-ffast-math`, `-Ofast`, `-funsafe-math-optimizations` and `-ffinite-math-only` (checked on the laptop only).
@@ -85,6 +85,53 @@ Each row names the place that stops the cut, the build or the test suite when th
 - **Who sets `ENUM_Q_TEST_BUILD`:** the unit tests, and `certify_consts_a.py`, whose `CK_DUMP_A` build prints the constants and exits without searching. That script is the one documented exception in the repository scan.
 - **Right constants:** `cpc_cert` re-derives the cut's constants on every `E_1` slice where the gate holds, as the next section explains. A failure counts `cpc_cert_fail`.
 - **Fused multiply-add:** `-march=native` and `-march=x86-64-v3` let GCC fuse `a*b + c` into one instruction with one rounding instead of two. That never adds a rounding, and the consts test runs at both settings.
+
+## Evaluation methods 0 and 16
+
+GCC reports in `__FLT_EVAL_METHOD__` how much precision it may use inside an expression.
+The cut accepts two values, `0` and `16`, because both evaluate `double` as `double`.
+GCC gives `16` for CPUs with AVX512-FP16, for example with `-march=sapphirerapids`, or `-march=native` on such a CPU.
+
+| Method | Smallest format | `double` |
+|---|---|---|
+| `0` | `float` | as `double` |
+| `16` | `_Float16` | as `double` |
+
+- **Definition (proven, from the standards):** C23 Annex H.3 and TS 18661-3 say which types each method widens. Method `0` widens only types narrower than `float`, and method `16` only types narrower than `_Float16`. Under both, `float`, `double` and `long double` are evaluated in their own type.
+- **SSE needed (proven, from the budget's assumptions):** the budget needs `double` arithmetic in the x86-64 SSE unit, and `long double` in the x87 unit at 64-bit precision. `cpc_fpenv_ok` checks the control registers of both on every slice.
+- **Same bound (proven, given review 1):** no term of the score bound depends on the evaluation method. `-ffp-contract=fast` is GCC's default for GNU C, so GCC may fuse `a*b + c`. The bound covers both forms, because a correctly rounded fused operation has one rounding where the unfused form has two.
+- **Same code (computer-assisted):** `analysis/test_cube_pair_fp16_eval.py` compares a method `16` build with `x86-64-v3` on small windows for all 18 `(t, L)` of the gate, and the constants on 20 slices. It is evidence for those cases and that compiler, not a proof.
+- **Real FP16 nodes (inferred):** that a `-march=native` build on an AVX512-FP16 CPU behaves the same follows from the points above. It has not been measured on such a CPU.
+
+### Why `-mfpmath` stays forbidden
+
+Method `16` alone does not show that the build uses only SSE for `double`.
+With GCC 15.2, `-march=sapphirerapids -mfpmath=both` also reports `16`, while the same flag on `x86-64-v3` reports `-1` (computer-assisted: read from the preprocessor on the laptop).
+
+That flag lets GCC mix SSE and x87 arithmetic, so the precision of a `double` operation is unpredictable and the budget does not cover it.
+`CPC_FP_OK` cannot see this. The bans in the build scripts are the only barrier, and the supported build is exactly what they accept.
+
+- **`cluster/build_linux.sh`:** `ARCH_FLAGS` may hold only `-march=NAME` and `-mtune=NAME`; the other flags are fixed in the script.
+- **`replay_job.py`, `certify_consts_a.py`:** `--cflags` may hold only the words in `enum_q_flags.ALLOWED`.
+- **Not covered:** an `enum_q` compiled by hand with other flags.
+
+### The reference's own error
+
+`cpc_cert` compares with a reference that is itself rounded, so a passed check bounds the true error by the tolerance plus the reference's error.
+For the weights that error is at most `1e-13` (computer-assisted: the consts test compares the reference with exact enclosures).
+
+Review 1 allows `1e-11` for each weight. Adding `1e-13` to that raises its bound by `16 * 55^2 * 1e-13`, about `4.9e-9`:
+
+`5.937e-7 + 0.049e-7 < 5.99e-7`
+
+That is still about 60 times smaller than the guard, `3.6e-5` (proven, given review 1 and the `1e-13`).
+
+### How often the check runs
+
+The search and the tests call `cpc_cert` a different number of times.
+
+- **In the search:** `cpa_prepare` calls `cpc_cert` once for each `E_1` slice where the gate holds.
+- **In the diagnostic dump:** `ck_dump_a` calls it 1,000 times on one slice, to time it and to show that the verdict is stable. The `pass=1000 reps=1000` in the tests comes from there, not from the search.
 
 ## The start-up certification
 
