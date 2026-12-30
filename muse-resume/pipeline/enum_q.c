@@ -566,8 +566,14 @@ static int cpc_gate(void){
 // that NaN fails. A failure switches the cut off for this slice; the search goes on uncut.
 // CPC_FP_OK: binary64 doubles (radix 2, 53-bit mantissa, max exponent 1024) evaluated as doubles,
 // the 80-bit x87 long double, x86-64, GCC 13 or newer. Anything else fails cpc_cert (cut off).
-#if defined(__x86_64__) && FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && \
-    LDBL_MANT_DIG == 64 && defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ == 0 && \
+// GCC's TS 18661-3 method 16 (AVX512-FP16 targets) uses _Float16 as the minimum evaluation
+// format. Like method 0, it evaluates double and long double at their own precision on the
+// supported x86-64 SSE build. Mixed x87/SSE (-mfpmath=both can report 16 too) and unsafe math
+// flags remain forbidden (cluster/enum_q_flags.sh). See analysis/cube-pair/ERROR_BUDGET_A.md.
+#if defined(__x86_64__) && FLT_RADIX == 2 && \
+    DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && \
+    LDBL_MANT_DIG == 64 && defined(__FLT_EVAL_METHOD__) && \
+    (__FLT_EVAL_METHOD__ == 0 || __FLT_EVAL_METHOD__ == 16) && \
     defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
 #define CPC_FP_OK 1
 #else
