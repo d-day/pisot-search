@@ -167,7 +167,8 @@ Four exact consequences, each used by the search below:
 
 - **D1, the trace:** $w_1=L+2k-4m-2(e-\delta)$, from (5).
   It does not depend on `A_1`.
-- **D2, the roots:** $v_1,\dots,v_{m-1}\in(0,4)$ and $\tilde y_m<v_m<4+A/L$.
+- **D2, the roots:** $v_1,\dots,v_{m-1}\in(0,4)$ and $\tilde y_m<v_m\le4+A/L$.
+  The upper bound is strict when $m>1$; equality needs a single pole at `4` ([ASTRA review](../analysis/root_coordinate_cuts/ASTRA_LG_REVIEW.md)).
 - **D3, the poles:** if $\delta=1$ then $\sum_k\tau_k/v_k=L/2$; if $e=1$ then $\sum_k\tau_k/(v_k-4)=L/2$.
 - **D4, the energy bound:** $|\mathrm{disc}\,\tilde W|\ \ge\ 2^{t'-2}\,n\,|\tilde W(0)|^\delta|\tilde W(4)|^e\,(2m/A)^m$, with $n\ge1$ the integer of Theorem 4.
 
@@ -176,6 +177,7 @@ Four exact consequences, each used by the search below:
 - **Checked so far:** at all 27 saved points of `certs/witness_points_t14_L6.jsonl`, the corollary and D2 to D4 hold: $\sum\tau_k=A/2$ to 4 decimals, every $\tau_k>0$, both pole sums equal `3.0`.
   That is arithmetic on stored points, run on the laptop in a second; it is not a search and not a proof.
 - **Checked on real units:** all 937 units of `data/units1.json` (traces `−2` to `3`, degree up to 38) pass, with 0 failures.
+  Only one of the 937 has trace `−2` (`A1`, `L = 1`, `t = 17`); the identities do not depend on the trace, but the check is not a sample of the target row.
   D1 and $\sum\tau_k=A/2$ were compared in exact integers; positivity, D2, D3 and D4 in floating point (laptop, `0.3 s`).
 - **Not checked:** positivity and D2 to D4 in exact arithmetic, and the script is not in the repository yet.
 

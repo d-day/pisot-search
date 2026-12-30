@@ -16,6 +16,7 @@ The idea was to search a related polynomial, the companion, whose leading coeffi
 - **Why the model missed it:** it priced a companion cell as a production `L = 2` cell.
   A production cell already includes every production cut, so the model gave the companion those cuts for free.
 - **What stays true:** the dual corollary, D1 to D4 and the root-sum formula are proved and checked on `937` units ([dual_check.py](gen/dual_check.py)).
+  Only one of those units has trace `−2`; the identities do not depend on the trace.
 
 ## What ran
 
@@ -80,6 +81,17 @@ This section keeps what is proved apart from what is measured or still open.
 - **Not measured:** `t = 15` to `t = 17`, the outer loop over `A_1`, and the case-A tree above `4`.
 - **Open question:** whether strong cuts can be rebuilt on the companion side.
   That is mathematics, not measurement, and needs a mathematician before any new code.
+
+## Independent review
+
+ASTRA (`gpt-6.3-astra`, high effort) reviewed this result and the corollary on 2026-12-30; the full report is [ASTRA_LG_REVIEW.md](ASTRA_LG_REVIEW.md).\
+It is one review, read but not rechecked line by line here.
+
+- **Companion cuts:** all seven production cuts have companion forms as inequalities; their strength is unmeasured, and about `3,700` times is needed in case B.
+- **Companion facts as extra cuts on Q:** D2 and D4 reject nothing more in the real relaxation; only integrality and parity can add.
+  One production bound, `calc_whole_lb`, could tighten by about `1.18` on one term at `t = 14`, a tail item.
+- **Corollary:** holds in scope; D2's upper bound is `≤`, not `<`, and case B has no general ceiling of `4`.
+- **Checked here:** the `A0` counterexample of trace `+2` and the count of trace `−2` units.
 
 ## Reproduce
 
