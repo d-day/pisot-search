@@ -140,10 +140,27 @@ Consequences at an integer $j$ (used by `rules()` in the checker):
 | A1 | $\tilde W(j)\equiv Q(j)$ | $\tilde W(j)$ even |
 | B0 | $\tilde W(j)\equiv Q(j)$ | $Q(j)$ even |
 
-So: (i) where $Q(j)$ is odd in the first three cells, $\tilde W(j)$ is odd, hence
-$|\tilde W(j)|\ge1$; (ii) at a root $j$ of $\tilde Q$, $\tilde W(j)$ is a non-zero integer
+So: (i) at odd integer sites in all four cases, and at even integer sites in A0 and B1,
+$Q(j)$ odd implies $\tilde W(j)$ odd, hence $|\tilde W(j)|\ge1$
+(not at even sites in A1, where $\tilde W(j)$ is even and can be $0$); (ii) at a root $j$ of $Q$, $\tilde W(j)$ is a non-zero integer
 (Theorem 2) and it is even, hence $|\tilde W(j)|\ge2$ — except in B0 at $j=2$, where only
 $|\tilde W(2)|\ge1$ follows; (iii) in B0, $Q(0)$ is even.
+
+(ii) is about roots of $Q$ itself, not about the two extra roots of $\tilde Q$ at the
+endpoint poles $0$ (when $\delta=1$) and $4$ (when $e=1$). There $Q(j)\ne0$ in general, and
+the table gives: A1, $\tilde W(j)$ even, hence $|\tilde W(j)|\ge2$; A0 (pole $4$) and B1
+(pole $0$), $\tilde W(j)\equiv Q(j)\pmod 2$, hence $|\tilde W(j)|\ge1$ if $Q(j)$ is odd and
+$\ge2$ if it is even. B0 has no endpoint pole.
+
+**Correction.** An earlier version of (ii) said "at a root $j$ of $\tilde Q$", which includes
+the poles, and claimed $|\tilde W(j)|\ge2$ there. That is false in A0 and B1 when $Q(j)$ is odd.
+Example: $P=z^3-2z^2-z+1$ is A0 with $t=0$, $L=1$, $Q=1$ and pole $4$; then
+$\tilde W=2y-9$ and $\tilde W(4)=-1$ is odd. `rules()` in `certify2.py` already uses the
+weaker bound at the poles (`wmin[4] = 1 if qodd[4] else 2`, and `2` in A1), so no certificate
+depends on the false statement. Found in the independent re-implementation review by ASTRA.
+The same review found that (i) must not be read at even sites in A1 (there $\tilde W(j)$ is even).
+Example: $P=z^4-3z^3+2z^2-2z+1$ (A1) has $Q=1$ and $\tilde W(2)=0$.
+`rules()` already omits that site.
 
 ## 6. Theorem 4: the integer $n$
 
