@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T01:27:30Z",
+ "generated_at": "2026-12-30T01:29:27Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,46 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-29T21:38:47Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52619382178,
-   "jobs": 20,
-   "longest_job": 81.0,
-   "longest_job_name": "analysis (analysis-4, 4)",
-   "pr": null,
-   "slowest_checkout": 6.0,
-   "start_spread": 143.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     72.7,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     64.8,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 54.3,
-    "changes": 3.5,
-    "checks": 16.8,
-    "cluster": 27.1,
-    "enum": 2.5,
-    "fleet": 11.3,
-    "gap": 7.0,
-    "rust": 20.3,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 153.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "feat/widen-cpc-allow-v6",
    "conclusion": "success",
@@ -1328,6 +1288,30 @@
     "wait": 5.0
    },
    "wall": 148.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "docs/derivation2-review-conditions",
+   "conclusion": "success",
+   "created": "2026-12-30T01:28:36Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52654804823,
+   "jobs": 9,
+   "longest_job": 16.0,
+   "longest_job_name": "checks",
+   "pr": 795,
+   "slowest_checkout": 8.0,
+   "start_spread": 23.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 14.0,
+    "gap": 6.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 34.0,
    "warn_sec": 150.0
   }
  ],
