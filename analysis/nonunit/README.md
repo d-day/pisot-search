@@ -65,6 +65,26 @@ python3 cluster/ops/job.py start nonunit-size-1 --pick-only --pin <branch> --wor
     --what "..." --learn "..." --series "nonunit-size"
 ```
 
+## First run: `nonunit-size-1`, 2026-12-30
+
+This section records what the first run measured.\
+It ran on `oci-s3-ad1` from code `f14d3e2`: 120 cells, `1,000,000` paths each, `124 s` wall, `718` core-seconds.
+
+| Cell | Nodes | Leaves |
+|---|---|---|
+| `m = 7`, `k = 1` | `10^11.7` | `10^10.6` |
+| `m = 9`, `k = 1` | `10^15.5` | 1 path |
+| `m = 18`, `k = 1` | `10^28` to `10^32` | none seen |
+| `m = 18`, `k = 10` | `10^36` to `10^40` | none seen |
+
+- **Size:** the raw tree at the top degrees is about `10^28` (`|c0| = 2`) to `10^37` (`|c0| = 11`) nodes per cell, using the median of 6 seed chunks.
+- **Compared with units:** the raw unit tree at `t = 14` was `10^18.7`; production at `t = 17` is `10^16.8`.
+- **Sample size:** from `m = 10` on, almost no path reaches a leaf and the standard error is 60–100%.
+  Plain uniform paths would need more than `10^8` per cell and would still be dominated by rare paths.
+- **Leaves:** measurable only up to `m = 8`; past that the leaf count is unknown.
+- **Total:** the sum over all cells reads `10^42.8`, but one cell (`m = 18`, `k = 8`) sets it, so treat it as noise.
+- **Data:** `job.py results nonunit-size-1`.
+
 ## What it cannot show
 
 The numbers are a ceiling on a search that does not exist yet.\
