@@ -324,6 +324,9 @@ Do not spend compute or researcher time retrying any item here without a genuine
 | Non-unit sign choice / `\|c_0\| = 2` | No saving | `CLAUDE_PRUNING_PROPOSALS.md` |
 | `SPOTLIGHT` ordering mode | Heuristic | `PR #140`, `PR #161` |
 | Trace −3 piggyback (`#296`) | Out of scope | `PR #60`, `#345` |
+| θ lower bound (`θ ≥ 2`) | `L = 2` only | `OUTSIDE_PRUNING_NOTE.md` |
+| Meet-in-the-middle on `P` | No reversal bound | `OUTSIDE_PRUNING_NOTE.md` |
+| Irreducibility filter | Cannot change results | `OUTSIDE_PRUNING_NOTE.md` |
 
 Measured results and exact reasons for failure:
 
@@ -373,6 +376,8 @@ Measured results and exact reasons for failure:
   Cannot certify emptiness; proposed to kill.
 - **Trace −3 piggyback (closed `PR #60`, `#296`):** branch `hanna/trace3-piggyback-doc`, proposed to kill in `#345`.\
   Not proof-grade as-is (`B1` cuts and caps are `k = 2`-specific) and reaches only `d ≤ 37` against `D(3) = 72`.
+- **Outside note, 2026-12-31 (three rows above):** triaged in [`reviews/OUTSIDE_PRUNING_NOTE.md`](reviews/OUTSIDE_PRUNING_NOTE.md).\
+  A θ bound is implied above `L = 2`; the reversal of `P` has no power-sum bound; every Pisot polynomial is already irreducible.
 
 ### 5.2 Root-coordinate barriers
 
