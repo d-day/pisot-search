@@ -15,7 +15,7 @@ BASE ?=
 SCRIPT_TESTS = dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_ddb_cap dashboard_eta dashboard_flex dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_hold dashboard_jobs dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_ora dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_poweringoff dashboard_providers dashboard_sampled dashboard_scrollhold dashboard_sim dashboard_spark dashboard_spent dashboard_tollbooth dashboard_tour dashboard_unmanaged coord_caps quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-pages test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-certify-pin check-test-notes check-fleet check-docs audit-secrets
+.PHONY: test test-analysis test-analysis-nightly test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-pages test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-certify-pin check-test-notes check-fleet check-docs audit-secrets
 # With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
 # so all local cores stay busy without waiting at suite boundaries.
 test:
@@ -42,15 +42,27 @@ ANALYSIS_ARGS = --python "$(PYTHON)" --discover-dir analysis \
   --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY)
 
 ANALYSIS_SLOW_SKIP = test_certsearch_sweep.py test_certsearch_claims.py test_certsearch_suite.py test_fast_drain.py test_share_long.py test_walk_evidence.py test_classic_research_counters.py
+# Nightly only (2026-12-31, Drew): the two cube-pair files take ~156 s and ~106 s in CI and set the
+# floor for the whole run, while the exact constants and FP16 builds they check change rarely.
+# The six shards skip them; the nightly schedule runs `test-analysis-nightly` instead (tests.yml).
+# `make test-analysis` still runs them, so a local full run loses nothing.
+ANALYSIS_NIGHTLY = test_cube_pair_consts_a.py test_cube_pair_fp16_eval.py
 # Expected seconds per analysis test file, so `--shard K/6` balances the six CI jobs by time instead of by position.
 # Refresh it from CI logs: `python3 checks/run_parallel.py --update-weights checks/shard_weights.json LOG...` (checks/README.md).
 ANALYSIS_WEIGHTS = checks/shard_weights.json
 ANALYSIS_FAST_ARGS = --python "$(PYTHON)" --discover-dir analysis \
-  --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(ANALYSIS_SLOW_SKIP) $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
+  --skip $(ANALYSIS_PULLED) test_test_runs.py test_v04_bounds.py test_run_report.py $(ANALYSIS_SLOW_SKIP) $(ANALYSIS_NIGHTLY) $(addprefix test_,$(addsuffix .py,$(SCRIPT_TESTS))) \
   --scripts $(SCRIPT_TESTS) --priority $(ANALYSIS_PRIORITY) --weights $(ANALYSIS_WEIGHTS)
 
 test-analysis:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) $(ANALYSIS_ARGS)
+
+# The nightly-only files above, in parallel (the two together are the longest pole of a full run).
+test-analysis-nightly:
+	@printf '%s\n' \
+	  "$(PYTHON) -m unittest analysis.test_cube_pair_consts_a" \
+	  "$(PYTHON) -m unittest analysis.test_cube_pair_fp16_eval" \
+	| $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --stdin
 
 # The slow modules that run as pieces. A piece is `module [k/n]`: the module's test ids dealt round-robin into n parts.
 # They go through the same balancer as the plain files, so a heavy piece can land in any job.

@@ -67,6 +67,16 @@ The `pages` tier runs `make test-pages` instead of `analysis`, `fleet` and `clus
 `docs/fleet.json`, `docs/certified_rows.json` and `docs/exclusion_library.json` are not page files: cluster and frontier tests read them too.\\
 A full run never uses the `pages` tier; `analysis`, `fleet` and `cluster` cover it.
 
+## Nightly-only analysis tests
+
+Two analysis files run only on the nightly schedule: `analysis/test_cube_pair_consts_a.py` (~156 s) and `analysis/test_cube_pair_fp16_eval.py` (~106 s).
+They were the longest pole of every full run, and the exact constants and FP16 builds they check change rarely.
+
+- **Shards:** the six `analysis-*` jobs skip both files (`ANALYSIS_NIGHTLY` in the `Makefile`).
+- **Nightly:** the `analysis-nightly` job runs `make test-analysis-nightly` on the schedule event only, both files in parallel.
+- **By hand:** `make test-analysis` still runs them, and `make test-analysis-nightly` runs just the pair.
+- **Guard:** `checks/test_shard_coverage.py` fails if either file re-enters a shard or leaves the nightly recipe.
+
 ## What blocks a merge
 
 The single `turnstile` summary check is required in branch protection on `main`.\\
