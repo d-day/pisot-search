@@ -89,7 +89,7 @@ Each row is one time an exclusion was produced.\
 | 4 | 2026-12-20 | ASTRA's whole-branch caps, `t` = 12–17 (PR #7) | `Certified, reviewed once` | yes | 78 | `ASTRA_EXCL_L` in `worker.py` |
 | 5 | 2026-12-22 | 81 certificates for `t` = 2–11 (PR #117) | `Certified, not reviewed` | no | 50 | `analysis/astra/caps_low_witnesses.json` |
 | 6 | 2026-12-22 | Root-bound caps, `t` = 14–17 (PR #146) | `Certified, reviewed once` | yes | 15 | `ROOT_EXCL_L` in `worker.py` |
-| 7 | 2026-12-23 | Root-coordinate certificates, `t` = 14–17 (PR #184) | `Proposed` | no | 19 | `analysis/root_coordinate_cuts/certs/summary.json` |
+| 7 | 2026-12-23 | Root-coordinate certificates, `t` = 14–17 (PR #184) | `Proposed` | no | 20 | `analysis/root_coordinate_cuts/certs/summary.json` |
 
 The page gives each row's author, its commits, its check command and its review history.\
 Each row has a small map on its card, with the squares it added ringed, and a picture below.
@@ -130,10 +130,10 @@ A square counts under the strongest exclusion that covers it.
 |---|---|---|
 | `Certified, reviewed once` | 152 | 32 |
 | `Certified, not reviewed` | 155 | 38 |
-| `Proposed` | 19 | 4 |
+| `Proposed` | 20 | 5 |
 | `Claimed, unproven` | 0 | 0 |
 | `Outside the search` | 14 | 6 |
-| All | 340 | 80 |
+| All | 341 | 81 |
 
 Four things stand out.
 
@@ -141,7 +141,7 @@ Four things stand out.
   Rows 4 and 5 back every square that row 3 covers, but workers still read row 3 for `t` ≤ 11.
 - **One square is outside the search and proposed at once.**\
   The root-coordinate run covers `17|A1|11`, which is degree 38, above the search's limit of 37.\
-  The map counts it as `Outside the search`, so the proposed row stays at the 19 squares the dashboard outlines.
+  The map counts it as `Outside the search`, so the proposed row stays at the 20 squares the dashboard outlines.
 - **Row 6 gained a reviewer.**\
   ASTRA replayed all 140 certificates and found no gap (item `A.13`, 2026-12-26), so its 15 squares moved from amber to blue.
 - **Row 5 proves more than the search skips.**\

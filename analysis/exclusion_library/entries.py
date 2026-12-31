@@ -173,7 +173,7 @@ EVENTS = [
         'plain': 'A new kind of cut: for a block whose every admissible first coefficient is covered by an '
                  'exactly checked certificate, the block holds no candidate. '
                  'The dashboard outlines the blocks this closes beyond today\'s caps; no worker reads them.',
-        'where': 'analysis/root_coordinate_cuts/certs/summary.json; outline in HEAT_ROOT_COORD in dashboard.html',
+        'where': 'analysis/root_coordinate_cuts/certs/summary.json and certs/claims-t14-8/; outline in HEAT_ROOT_COORD in dashboard.html',
         'source': [('PR #184', GH + '/pull/184'),
                    ('analysis/root_coordinate_cuts/', BLOB + 'analysis/root_coordinate_cuts/README.md'),
                    ('dashboard outline, PR #214', GH + '/pull/214'),

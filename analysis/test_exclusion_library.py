@@ -57,7 +57,7 @@ class ExclusionLibrary(unittest.TestCase):
     def test_counts_match_the_repository_text(self):
         self.assertEqual(self.events['astra-pr7']['grid_new_quadrants'], 78)    # "78 of 263 tasks"
         self.assertEqual(self.events['root-caps']['grid_new_quadrants'], 15)    # "15 more tasks"
-        self.assertEqual(self.events['root-coord']['grid_new_quadrants'], 19)   # "19 quadrants"
+        self.assertEqual(self.events['root-coord']['grid_new_quadrants'], 20)   # "20 quadrants"
         self.assertEqual(len(self.events['astra-pr7']['thresholds']), 23)       # "the 23 cells"
         self.assertEqual(len(self.events['low-t-certs']['thresholds']), 40)     # "all 40 cells"
 
