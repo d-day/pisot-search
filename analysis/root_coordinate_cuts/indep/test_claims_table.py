@@ -42,6 +42,12 @@ class Table(unittest.TestCase):
             with open(path, encoding='utf-8') as f:
                 self.assertEqual(json.load(f), ct.rows(ct.CLOSED_T15))
 
+    def test_committed_table_is_the_rows(self):
+        """claims_table_t15.json in the repository is exactly what the generator writes."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, 'claims_table_t15.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f), ct.rows(ct.CLOSED_T15))
+
     def test_a_wrong_window_stops_the_write(self):
         saved = dict(ct.ASTRA)
         try:
