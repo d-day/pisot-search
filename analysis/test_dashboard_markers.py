@@ -62,32 +62,27 @@ def test_only_live_nodes_get_a_marker():
     assert counts(seven) == [7], counts(seven)
 
 
-def test_every_visible_node_has_a_marker_on_every_row():
-    """The same markers sit on every row, lit only for nodes working for that row (Drew, 2026-12-24)."""
+def test_only_online_nodes_have_a_marker():
+    """A row draws a mark for each node that is online, lit if it works for the row; offline nodes get none (Drew, 2026-12-31)."""
     cells = tr._universe(11)
     with tr.ProofDir() as tmp:
+        idle = tr._as_feed(ws.collect_state(), NOW)          # online, but not part of the test run
         node = tr.Node(tmp, 'n1', cells)
         node.finish(cells[0])
         node.working(cells[1])
-        proof = node.feed(NOW, current_nps=4e5, cum_usd=0.0, history=HIST, cpu_pct=50.0,
-                          action_feed={'counts': {}, 'since_ts': NOW // 1000, 'recent': []})
-    # a run on aws-east1 alone, while the other nodes are live too (here: all as the same run's feeds)
-    alone = dict(_step(proof, aws=('AWS-E1',), gcp=False))
+        run = node.feed(NOW, current_nps=4e5, cum_usd=0.0, history=HIST, cpu_pct=50.0,
+                        action_feed={'counts': {}, 'since_ts': NOW // 1000, 'recent': []})
+    stale = dict(idle, updated_ms=NOW - 3600_000, updated_ts=(NOW - 3600_000) // 1000)
+    page = lambda **kw: dict({'now': NOW, 'gcp': None, 'aws': {'AWS-E1': run}, 'ora': {}}, **kw)  # noqa: E731
     pages = tr.render(
-        alone,                                                              # ORA starts off
-        dict(alone, enable=['ora']),                                        # ORA switched on: all nine
-        dict(alone, disable=['ora', 'local']),
-        dict(alone, disable=['gcp']))
+        page(),                                                             # one node online
+        page(enable=['ora']),                                               # Oracle switched on, but nothing there is online
+        page(aws={'AWS-E1': run, 'AWS-E2': idle, 'AWS-W2': stale}),         # one works, one is online elsewhere, one went silent
+        page(ora={'ORA-E3': idle, 'ORA-E5': stale}))
     if pages is None:
         return
-    default, every, no_ora, no_gcp = pages
-    row = lambda page: _marker_rows(page)[0]  # noqa: E731
-    # GCP, AWS-E1/E2/W2 and LOCAL; only AWS-E1 is working for the row.
-    assert (row(default)['markers'], row(default)['lit']) == (5, 1), row(default)
-    # GCP, AWS-E1/E2/W2, LOCAL and the four Oracle nodes.
-    assert (row(every)['markers'], row(every)['lit']) == (9, 1), row(every)
-    assert row(no_ora)['markers'] == 4 and row(no_ora)['lit'] == 1      # switched-off boxes lose theirs
-    assert row(no_gcp)['slots'] == ['+AWS-E1', '-AWS-E2', '-AWS-W2'], row(no_gcp)['slots']  # a box switched off loses its marker
+    slots = [_marker_rows(p)[0]['slots'] for p in pages]
+    assert slots == [['+AWS-E1'], ['+AWS-E1'], ['+AWS-E1', '-AWS-E2'], ['+AWS-E1', '-ORA-E3']], slots
 
 
 def test_markers_name_their_node_and_use_the_oracle_colors():
@@ -121,7 +116,7 @@ def test_layout_for_any_count():
 
 if __name__ == '__main__':
     test_only_live_nodes_get_a_marker()
-    test_every_visible_node_has_a_marker_on_every_row()
+    test_only_online_nodes_have_a_marker()
     test_markers_name_their_node_and_use_the_oracle_colors()
     test_layout_for_any_count()
     print('[ok] dashboard markers: live nodes only, Oracle colors, layout')
