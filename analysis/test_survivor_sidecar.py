@@ -119,6 +119,69 @@ class Sidecar(unittest.TestCase):
         st = self.saved(n_counted=2, n_lines=4)
         self.assertEqual(len(qs._load_all_survivors(st)), 2)
 
+    def test_a_torn_counted_line_starts_the_cell_fresh(self):
+        self.saved(n_counted=3, n_lines=2)
+        with open(qs._surv_path(*KEY), 'a') as f:
+            f.write('{"Q": [5, -9')                 # the power went mid-line
+        self.assertEqual(qs.load_or_init_split(*KEY)['subtasks_done'], 0)
+        self.assertEqual(len([d for d in self.archived() if '_survivors_lost_' in d]), 1)
+
+    def test_a_torn_line_past_the_count_is_dropped(self):
+        self.saved(n_counted=2, n_lines=2)
+        with open(qs._surv_path(*KEY), 'a') as f:
+            f.write('{"Q": [5, -9')
+        self.assertEqual(qs.load_or_init_split(*KEY)['subtasks_done'], 7)
+        self.assertEqual(len(self.lines()), 2)
+        self.assertTrue(open(qs._surv_path(*KEY)).read().endswith('\n'))
+
+    def test_a_last_line_without_its_newline_is_ended_on_resume(self):
+        # Otherwise the next append joins two survivors on one line.
+        self.saved(n_counted=2, n_lines=2)
+        with open(qs._surv_path(*KEY)) as f:
+            text = f.read()
+        with open(qs._surv_path(*KEY), 'w') as f:
+            f.write(text.rstrip('\n'))
+        st = qs.load_or_init_split(*KEY)
+        qs._append_survivors(st, [surv(50)])
+        self.assertEqual([json.loads(x)['Q'] for x in self.lines()], [surv(0)['Q'], surv(1)['Q'], surv(50)['Q']])
+
+    def test_an_orphan_sidecar_is_set_aside_before_a_fresh_start(self):
+        # A sidecar with no split state (a move cut short): a fresh run would append after its lines, and the
+        # result, which keeps the first surv_count lines, would list the old ones in place of the new.
+        self.saved(n_counted=2, n_lines=2)
+        os.remove(qs._split_state_path(*KEY))
+        st = qs.load_or_init_split(*KEY)
+        self.assertFalse(os.path.exists(qs._surv_path(*KEY)))
+        self.assertEqual(len([d for d in self.archived() if '_orphan_' in d]), 1)
+        qs._append_survivors(st, [surv(10), surv(11), surv(12)])
+        qs._save_split(st)
+        self.assertEqual([s['Q'] for s in qs._load_all_survivors(st)], [surv(i)['Q'] for i in (10, 11, 12)])
+
+    def test_orphan_q_parts_are_set_aside_too(self):
+        os.remove(qs._split_state_path(*KEY))
+        os.makedirs(qs._parts_dir(*KEY))
+        open(os.path.join(qs._parts_dir(*KEY), 'p.txt'), 'w').write('1 2 3\n')
+        qs.load_or_init_split(*KEY)
+        self.assertFalse(os.path.exists(qs._parts_dir(*KEY)))
+        self.assertEqual(len([d for d in self.archived() if '_orphan_' in d]), 1)
+
+    def test_an_archive_cut_short_after_its_first_move_is_restarted_safely(self):
+        # The sidecar moves first, so a cut after one move leaves a split state with a short sidecar.
+        self.saved(n_counted=2, n_lines=2)
+        real, calls = qs.shutil.move, []
+        def move(src, dst):
+            calls.append(src)
+            if len(calls) > 1:
+                raise OSError('power cut')
+            return real(src, dst)
+        with mock.patch.object(qs.shutil, 'move', side_effect=move):
+            with self.assertRaises(OSError):
+                qs._archive_split(*KEY, 'superseded_by_remote')
+        self.assertEqual(calls[0], qs._surv_path(*KEY))
+        self.assertTrue(os.path.exists(qs._split_state_path(*KEY)))
+        st = qs.load_or_init_split(*KEY)
+        self.assertEqual((st['subtasks_done'], st['surv_count']), (0, 0))
+
     def test_the_result_refuses_a_short_sidecar(self):
         st = self.saved(n_counted=4, n_lines=1)
         with self.assertRaises(qs.SurvivorsLost):

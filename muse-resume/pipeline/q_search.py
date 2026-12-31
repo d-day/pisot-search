@@ -1334,27 +1334,36 @@ class SurvivorsLost(OSError):
     """The survivor sidecar holds fewer lines than the split state counts."""
 
 
-def _sidecar_lines(state):
-    """The sidecar lines the split state counts (surv_count less the legacy in-JSON ones), in order. Lines past
-    that count belong to pieces the state does not count as done (written, then the power went before the split
-    state was saved); those pieces run again, so the extra lines are left out. Raises SurvivorsLost if the sidecar
-    has fewer lines than counted."""
+def _sidecar_read(state):
+    """(lines, exact): the sidecar lines the split state counts (surv_count less the legacy in-JSON ones), in
+    order, each parsed once and ending in a newline; exact is whether the file holds nothing else. Lines past the
+    count belong to pieces the state does not count as done (written, then the power went before the split state
+    was saved); those pieces run again, so the extra lines are left out. Raises SurvivorsLost if the sidecar has
+    fewer whole lines than counted, a torn one among them included."""
     legacy = len(state.get('survivors', []) or [])
     want = int(state.get('surv_count', legacy)) - legacy
-    if want <= 0:
-        return []
-    lines = []
     sp = _surv_path(state['case'], state['t'], state['delta'], state['L'])
+    lines, raw = [], ''
     if os.path.exists(sp):
         with open(sp) as f:
-            for ln in f:
-                if ln.strip():
-                    lines.append(ln if ln.endswith('\n') else ln + '\n')
-                    if len(lines) == want:
-                        break
+            raw = f.read()
+    for ln in raw.splitlines(keepends=True):
+        if len(lines) == max(want, 0):
+            break
+        if not ln.strip():
+            continue
+        try:
+            json.loads(ln)
+        except ValueError:
+            raise SurvivorsLost(f'{sp}: survivor line {len(lines) + 1} of {want} is torn') from None
+        lines.append(ln if ln.endswith('\n') else ln + '\n')
     if len(lines) < want:
         raise SurvivorsLost(f'{sp}: {len(lines)} survivor line(s), the split state counts {want}')
-    return lines
+    return lines, raw == ''.join(lines)
+
+
+def _sidecar_lines(state):
+    return _sidecar_read(state)[0]
 
 
 def _load_all_survivors(state):
@@ -1368,8 +1377,10 @@ def _archive_split(case, t, delta, L, reason):
     None if there was nothing to move.  Raises if a move fails, so a fresh
     run never starts on top of state that could not be set aside."""
     keep_evidence(case, t, delta, L, saved_evidence(case, t, delta, L))
-    srcs = [p for p in (_split_state_path(case, t, delta, L),
-                        _surv_path(case, t, delta, L),
+    # The sidecar goes first: a move cut short then leaves a split state with a short sidecar, which
+    # load_or_init_split restarts, or Q parts with no split state, which it sets aside as an orphan.
+    srcs = [p for p in (_surv_path(case, t, delta, L),
+                        _split_state_path(case, t, delta, L),
                         _parts_dir(case, t, delta, L)) if os.path.exists(p)]
     if not srcs:
         return None
@@ -1403,7 +1414,7 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
                     st.get('trace_k', trace_k) == trace_k and \
                     st.get('mode', _enum_q_mode(case, delta)) == _enum_q_mode(case, delta):
                 try:
-                    keep = _sidecar_lines(st)
+                    keep, exact = _sidecar_read(st)
                 except SurvivorsLost as e:
                     # Lines the split state counts were lost (a power cut before the sidecar reached the disk).
                     # The pieces that found them are marked done, so resuming would finish the cell without them:
@@ -1411,9 +1422,8 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
                     print(f'{case}{t} d{delta} L{L}: {e}; starting the cell fresh', flush=True)
                     reason = 'survivors_lost'
                 else:
-                    sp = _surv_path(case, t, delta, L)
-                    if os.path.exists(sp) and len(keep) != sum(1 for ln in open(sp) if ln.strip()):
-                        _atomic_write(sp, ''.join(keep))     # drop lines of pieces that will run again
+                    if not exact:       # drop lines of pieces that will run again, end the last line
+                        _atomic_write(_surv_path(case, t, delta, L), ''.join(keep))
                     return st
             else:
                 reason = 'incompatible'
@@ -1426,6 +1436,10 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
         # and an unreadable split file left stale survivors/parts behind to
         # be mixed into the fresh run.)
         _archive_split(case, t, delta, L, reason)
+    elif os.path.exists(_surv_path(case, t, delta, L)) or os.path.exists(_parts_dir(case, t, delta, L)):
+        # Survivors or Q parts with no split state (a move cut short): a fresh run appends after them, and the
+        # result keeps the first surv_count lines, so old lines would push out new survivors. Set them aside.
+        _archive_split(case, t, delta, L, 'orphan')
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     e1max = _emax(t, L, ceil, 1) - 1  # E1/L < ceiling strictly
     # Elementary AM-GM lower bound: sum y_j >= t * (q_floor / L)^(1/t)
