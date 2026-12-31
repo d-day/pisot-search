@@ -127,7 +127,8 @@ test-fleet-share:
 	$(PYTHON) analysis/test_test_runs.py --only test_two_nodes_share_a_run
 
 # Slowest cluster suites first so parallel workers stay balanced.
-# test_run.sh runs in 3 parts (sections 1-3h, 4-6, 7-13; most of its time is `sleep`), one part in this list and two in the next.
+# test_run.sh runs in 3 parts (sections 1-3h, 4-6, 7-13; its dead `sleep`s are shortened by
+# the stub in test_run.sh itself), one part in this list and two in the next.
 CLUSTER_REST_1 = \
 	"bash cluster/node/test_run.sh 1" \
 	"bash cluster/ops/test_ops.sh" \
