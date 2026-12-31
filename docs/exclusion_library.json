@@ -487,7 +487,7 @@
    "title": "Root-coordinate certificates, t = 14 to 17",
    "who": "Fable (PR #184)",
    "plain": "A new kind of cut: for a block whose every admissible first coefficient is covered by an exactly checked certificate, the block holds no candidate. The dashboard outlines the blocks this closes beyond today's caps; no worker reads them.",
-   "where": "analysis/root_coordinate_cuts/certs/summary.json; outline in HEAT_ROOT_COORD in dashboard.html",
+   "where": "analysis/root_coordinate_cuts/certs/summary.json and certs/claims-t14-8/; outline in HEAT_ROOT_COORD in dashboard.html",
    "check": "python3 analysis/root_coordinate_cuts/recheck.py (see its README)",
    "review": "Reviewed 2026-12-23 by hard-opus, the same vendor as the author: sound as far as checked. An independent non-Anthropic review is still needed (issue #215). The review request for ASTRA is docs/ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md; ASTRA has so far reviewed only the mirror-image change of PR #625.",
    "history": [
@@ -543,6 +543,7 @@
     }
    ],
    "cells": [
+    "14|A0|7",
     "14|A0|8",
     "14|A0|9",
     "14|A1|7",
@@ -579,8 +580,8 @@
     "17|B0|11",
     "17|B1|11"
    ],
-   "grid_quadrants": 35,
-   "grid_new_quadrants": 19
+   "grid_quadrants": 36,
+   "grid_new_quadrants": 20
   }
  ],
  "progress": [
@@ -618,7 +619,6 @@
     "14|A0|4",
     "14|A0|5",
     "14|A0|6",
-    "14|A0|7",
     "14|A1|2",
     "14|A1|3",
     "14|A1|4",
@@ -677,7 +677,6 @@
     "14|A0|4": "9 of 91 first coefficients left (14 branches)",
     "14|A0|5": "7 of 112 first coefficients left (12 branches)",
     "14|A0|6": "5 of 131 first coefficients left (5 branches)",
-    "14|A0|7": "1 of 150 first coefficients left (1 branches)",
     "14|A1|2": "6 of 49 first coefficients left (26 branches)",
     "14|A1|3": "11 of 73 first coefficients left (48 branches)",
     "14|A1|4": "14 of 95 first coefficients left (54 branches)",
@@ -694,7 +693,7 @@
     "14|B1|5": "7 of 122 first coefficients left (13 branches)",
     "14|B1|6": "2 of 143 first coefficients left (2 branches)"
    },
-   "grid_quadrants": 39
+   "grid_quadrants": 38
   },
   {
    "id": "sweep-1a",
