@@ -10,7 +10,7 @@
 # and is created by the ordinary deploy.sh: job-list (PISOT_JOBS) nodes start ready for jobs (PISOT_HOLD=0),
 # while non-job nodes are created held (PISOT_HOLD=1) until you release them.
 # BURST_GROUP names a set of nodes (the dashboard shows every Oracle node as one group, ORA): plan, status and teardown see
-# only their own group, and the trial allowance fits one group at a time (docs/ORACLE.md).
+# only their own group. Any mix of groups may exist at once (docs/ORACLE.md).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
@@ -81,7 +81,7 @@ burst_files() { local n; for n in $(all_burst_files); do [ "$(node_group "$n")" 
 other_burst_files() { local n; for n in $(all_burst_files); do [ "$(node_group "$n")" = "$BURST_GROUP" ] || echo "$n"; done; }
 fnum() { awk -v x="$1" 'BEGIN { printf "%.2f", x }'; }
 
-# Write a hint saying which burst group exists. The trial allowance fits one group at a time. The
+# Write a hint saying which burst groups exist. The
 # dashboard no longer reads it (it shows every Oracle node as one group, ORA); the hint is kept as it was. It is
 # status_oci_config.json in the status bucket: {"group": small|big|none|both, "nodes": [...],
 # "updated_ts": N}. It is read from the generated cluster files, so it says what exists now; any
