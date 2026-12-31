@@ -116,7 +116,7 @@ Each one is a condition of a yes, or a reason for a no.
    - Both are merged, and reached `main` through PR #710 (`32a7706b`).
 6. **PR #837: closed.**
    Merged on 2026-12-31, with Neon's finding 1 fixed and the fix reviewed by Neon (pass).
-7. **The proof import** (was "claim levels"; [proposal](PROOF_IMPORT_closed_cells.md)).
+7. **The proof import, gap 7 (cellblock)** (was "claim levels"; [proposal](CELLBLOCK.md)).
    Drew approved it on 2026-12-31.
    The import pull request is open ([PR #920](https://github.com/d-day/pisot-search/pull/920)), awaiting code review.
    The runs are test jobs; they count only once that PR is merged.

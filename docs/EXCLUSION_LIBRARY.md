@@ -90,7 +90,7 @@ Each row is one time an exclusion was produced.\
 | 5 | 2026-12-22 | 81 certificates for `t` = 2–11 (PR #117) | `Certified, not reviewed` | no | 50 | `analysis/astra/caps_low_witnesses.json` |
 | 6 | 2026-12-22 | Root-bound caps, `t` = 14–17 (PR #146) | `Certified, reviewed once` | yes | 15 | `ROOT_EXCL_L` in `worker.py` |
 | 7 | 2026-12-23 | Root-coordinate certificates, `t` = 14–17 (PR #184) | `Proposed` | no | 20 | `analysis/root_coordinate_cuts/certs/summary.json` |
-| 8 | 2026-12-31 | Root-coordinate closures, `t` = 14–15 | `Certified, reviewed once` | yes | 0 | `COORD_EXCL_L` in `worker.py` |
+| 8 | 2026-12-31 | cellblock: root-coordinate closures, `t` = 14–15 | `Certified, reviewed once` | yes | 0 | `COORD_EXCL_L` in `worker.py` |
 
 The page gives each row's author, its commits, its check command and its review history.\
 Each row has a small map on its card, with the squares it added ringed, and a picture below.
