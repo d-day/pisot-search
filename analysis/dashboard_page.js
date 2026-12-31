@@ -17,6 +17,7 @@
 //     "fleetFeed": status_fleet.json as the watchdog writes it (nodes, flex fields), read before this render; the page adds
 //       the nodes it names to its feed lists, and words each flex node's row of the Nodes list ("orch".nodes) from it,
 //     "flexClick": a flex node's name, to press that name in the Nodes list after this render,
+//     "ddbHeard": a size change as the relay sends it, {table, actual, at},
 //     "ddbAim": "up" or "down" to point the mouse at that half of the first capacity pill after this render,
 //     "hold": [ops] instead of a render: drive the page's own poll and redraw timing (see the loop below), print {hold: [...]}}, ...]}
 // hover: the mouse goes onto that run's about button after the render
@@ -62,7 +63,7 @@ const winOn = {};  // what the page listens to on the window (scroll, touchstart
 const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, setJobsStatus, setFleetFeed, FEED_NODE_NAME, N_INSTANCES, setWidth: w => { innerWidth = w; }, HEAT_CLUSTER, HEAT_SLOT_COLORS, FLEX_PALETTE };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, ddbHeard, setJobsStatus, setFleetFeed, FEED_NODE_NAME, N_INSTANCES, setWidth: w => { innerWidth = w; }, HEAT_CLUSTER, HEAT_SLOT_COLORS, FLEX_PALETTE };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
@@ -122,6 +123,7 @@ for (const step of steps) {
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
+  if (step.ddbHeard) page.ddbHeard(step.ddbHeard);
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
                  page.mergeOraFeeds(ora), step.orch || null, step.orchNode || null);

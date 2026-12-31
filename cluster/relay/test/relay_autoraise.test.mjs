@@ -199,3 +199,20 @@ test('after a lowering the relay forgets the last raise of that table only', asy
   assert.equal(r.stateFor('pisot-pieces-2').lastTarget, 0);
   assert.equal(r.stateFor('').lastTarget, 500);
 });
+
+test('every open dashboard hears a new size, and it is kept for pages opened later', async () => {
+  const sent = [], store = new Map();
+  const dead = { send() { throw new Error('gone'); } };
+  const r = new Relay({ getWebSockets: tag => (tag === 'viewer' ? [dead, { send: t => sent.push(JSON.parse(t)) }] : []),
+    storage: { get: async k => store.get(k), put: async (k, v) => { store.set(k, v); } } }, { DDB_UPDATE_URL: URL_, DDB_UPDATE_TOKEN: 't', DDB_AUTO_RAISE: '1' });
+  const post = b => r.fetch(new Request('https://r.test/internal/ddb-raised', { method: 'POST', body: JSON.stringify(b) }));
+  await post({ target: 25, at: 5, lowered: true, table: 'pisot-pieces-2' });
+  await post({ target: 200, at: 6 });
+  assert.deepEqual(sent, [{ ddb_set: { table: 'pisot-pieces-2', actual: 25, at: 5 } }, { ddb_set: { table: 'pisot-pieces', actual: 200, at: 6 } }]);
+  assert.equal(JSON.parse(store.get('ddb:size:pisot-pieces-2')).ddb_set.actual, 25);
+  r.auto.state.lastRaiseAt = r.auto.state.lastTarget = 0;
+  const f = stubFetch(ok);
+  try { feed(r, 'a', 90); r.maybeRaise(Date.now()); await tick(); await tick(); } finally { f.restore(); }
+  assert.equal(sent.at(-1).ddb_set.actual, 200);
+  assert.equal(sent.length, 3);
+});

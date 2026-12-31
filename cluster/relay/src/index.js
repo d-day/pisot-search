@@ -283,6 +283,14 @@ export class Relay {
 
   viewers() { return this.ctx.getWebSockets('viewer'); }
 
+  // Tell every open dashboard a table's new size, and keep it for pages opened later: with no job
+  // running, their only other source is the idle watchdog's file, written every 10 minutes.
+  async tellSize(table, actual, at) {
+    const text = JSON.stringify({ ddb_set: { table: table || 'pisot-pieces', actual, at } });
+    for (const v of this.viewers()) { try { v.send(text); } catch (e) {} }
+    if (this.ctx.storage) await this.ctx.storage.put('ddb:size:' + (table || 'pisot-pieces'), text);
+  }
+
   async fetch(req) {
     const url = new URL(req.url);
     const box = /^\/internal\/(ci-limits|ddb-lower)\/(.*)$/.exec(url.pathname);
@@ -312,6 +320,7 @@ export class Relay {
           st.lastRaiseAt = Math.max(st.lastRaiseAt || 0, at);
           this._saveAutoState();
         }
+        if (target > 0) await this.tellSize(typeof body.table === 'string' && TABLE_RE.test(body.table) ? body.table : '', target, at);
       } catch (e) {}
       return json({ ok: true });
     }
@@ -351,6 +360,7 @@ export class Relay {
       for (const text of this.latest.values()) {
         try { server.send(text); this.counts.delivered++; this.counts.delivered_bytes += text.length; } catch (e) {}
       }
+      for (const text of (await this.ctx.storage.list({ prefix: 'ddb:size:' })).values()) { try { server.send(text); } catch (e) {} }
       this.counts.peak_viewers = Math.max(this.counts.peak_viewers, this.viewers().length);
     }
     await this.flush(false);
@@ -431,6 +441,7 @@ export class Relay {
         this.auto.last_raise = { from: d.cap, to: d.target, demand: d.demand, paced: d.paced,
                                  nodes: d.nodes, reason: d.reason, at: Date.now(), ...(table ? { table } : {}) };
         this._saveAutoState();
+        return this.tellSize(table, d.target, st.lastRaiseAt).catch(() => {});
       })
       .catch(e => {
         this.auto.errors++;
