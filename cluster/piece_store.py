@@ -79,7 +79,7 @@ IDENTITY_KEYS = ('enum_q_version', 'code_id', 'mode', 'trace_k', 'split_depth',
 # Measurement only: outside the identity, the pid and every hash. All are summed over a cell's
 # pieces except these, which name a setting and take the maximum.
 COUNTER_MAX_KEYS = ('a1b0_alive_mode', 'cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2',
-                    'cpa_mode', 'cpc_mode')
+                    'cpa_mode', 'cpc_mode', 'tz_exact')
 _COUNTER_NAME = re.compile(r'^[a-z][a-z0-9_]{0,39}$')
 _HEX12 = re.compile(r'^[0-9a-f]{12}$')
 _HEX16 = re.compile(r'^[0-9a-f]{16}$')
