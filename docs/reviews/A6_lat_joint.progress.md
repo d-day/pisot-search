@@ -1,0 +1,9 @@
+# A6 lattice joint bound: progress log
+
+- 2026-12-31 step 1: read `enum_q.c` 1570-1850, 1980-2181, 2711-3030 (capture, `tp_pen`, `lat_dfs`, `lat_prune`, call sites). Nothing else read yet.
+- 2026-12-31 step 2: own derivation, before reading ASTRA or the older notes. Result: the lattice budget `S = M - pen + slack` is sound if and only if the `u+1` unit directions (`Qd` rows and the normalised dual vector `rho`) have Gram matrix with largest eigenvalue <= 1 + (what the slack absorbs). The code never measures that Gram matrix. Box-corrected `pen` bounds `(rho.r)^2/|rho|^2` on the box, not the orthogonal-complement energy.
+- 2026-12-31 step 3: read `A6_astra_review.md` (section "2. Lattice pruning"), `A5_integer_lattice_tail.md`, `INTEGER_LATTICE_TAIL.md`, `FABLE_REVIEW.md` item 5 + log row, `lat_check.py` (exact re-decision, `gap`, `latd_oq`), PR #695 body via `gh`. ASTRA's example matches my derivation. PR #695 changed three guards only; the joint premise sits in A5's table row "Search radius", justified there by measurement plus a wrong pointer to item 6.
+- 2026-12-31 step 4: found second lemma: if the real least-squares minimiser lies in the coefficient box, the boxed dual value cannot exceed the unrestricted minimum, whatever vector is used.
+- 2026-12-31 step 5: writing `analysis/astra/lat_joint_check.py` (pure Python, exact fractions, no grid).
+- 2026-12-31 step 6: ran `python analysis/astra/lat_joint_check.py` (3.8 s, exit 0). Part 1 reproduces ASTRA's numbers (2, 1, budget 2.1, rule rejects). Part 2: 4,000 exact trials of Lemma A, none fail. Part 3: Lemma B 0 of 4,000 fail inside the box, 552 of 4,000 outside. Part 4 (model, synthetic): slow 63/400 wrong rejections, fast 0/400, fast at scale 1e27 140/400. Output saved to `analysis/astra/lat_joint_check_run.txt`.
+- 2026-12-31 step 7: wrote `docs/reviews/A6_lat_joint.md`. Not run: `lat_check.py`, `make check`, any node job. Replay is a proposal only.
