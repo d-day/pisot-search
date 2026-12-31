@@ -47,10 +47,16 @@ for src in certsearch-stage1a-1/out/sweep/cells certsearch-fin-1/out/fin/results
     aws s3 cp "s3://$bucket/$base/$src/" "$stage/t14/$job/" --recursive --only-show-errors \
         --exclude '*' --include '*_t14_A0_L[78]_m*' --include '*_t14_A1_L[78]_m*' \
         --include '*_t14_B0_L[78]_m*' --include '*_t14_B1_L[78]_m*'
-    n=$(find "$stage/t14/$job" -type f 2>/dev/null | wc -l)
-    [ "$n" -gt 0 ] || { echo "no closed-cell files in $job" >&2; exit 3; }
-    echo "t14 $job: $n files"
+    echo "t14 $job: $(find "$stage/t14/$job" -type f 2>/dev/null | wc -l) files"   # a source may hold none
 done
+# Every closed t = 14 group (4 cases x L = 7, 8 x 8 masks) must have files from some source.
+missing=0
+for c in A0 A1 B0 B1; do for L in 7 8; do for m in 0 1 2 3 4 5 6 7; do
+    [ -n "$(find "$stage/t14" -type f -name "*_t14_${c}_L${L}_m${m}_*" 2>/dev/null | head -1)" ] ||
+        { echo "no files for t=14 $c L=$L mask $m" >&2; missing=$((missing + 1)); }
+done; done; done
+[ "$missing" -eq 0 ] || { echo "$missing closed t=14 groups have no files" >&2; exit 3; }
+echo "t14: all 64 closed groups have files"
 aws s3 cp "s3://$bucket/$base/claims-t14-8/out/claims/" "$stage/t14/claims-t14-8/claims/" \
     --recursive --only-show-errors
 for f in claims_report.json claims_report.txt; do
