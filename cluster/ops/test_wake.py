@@ -203,9 +203,10 @@ class Plan(unittest.TestCase):
         got = self.actions(cs, 2)
         self.assertEqual((got['a'], got['b'], got['c']), ('up', 'start', 'skip'))
 
-    def test_never_more_than_wake_max_and_an_alone_job_gets_one(self):
+    def test_starts_as_many_as_asked_for_and_an_alone_job_gets_one(self):
         cs = [node(n) for n in 'abcd']
-        self.assertEqual(list(self.actions(cs, 9).values()).count('start'), wake.WAKE_MAX)
+        self.assertEqual(list(self.actions(cs, 3).values()).count('start'), 3)
+        self.assertEqual(list(self.actions(cs, 9).values()).count('start'), 4)
         self.assertEqual(list(self.actions(cs, 9, dict(JOB, shared=False)).values()).count('start'), 1)
 
     def test_not_more_nodes_than_unfinished_cells(self):
