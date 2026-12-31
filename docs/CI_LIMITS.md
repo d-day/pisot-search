@@ -38,7 +38,7 @@ The two whole-run lines of the CI time warning (pull requests, and `main`/nightl
 
 1. **Relay:** `npx wrangler@4 secret put CI_LIMITS_TOKEN` (a new random value, for example `openssl rand -hex 24`), then `npx wrangler@4 deploy` with the same `--var` flags as today (`DDB_AUTO_RAISE`, `DDB_AUTO_MAX`; a plain deploy turns them off, see `cluster/relay/README.md`).
 2. **Orchestrator:** in `~/.config/pisot/orchestrator.env` set `ORCH_CI_LIMITS=1`, `ORCH_CI_LIMITS_TOKEN` (the same value), and `ORCH_CI_LIMITS_PAGE_URL` (the tollbooth page URL with `?relay=<relay https URL>`), then restart the orchestrator. It also needs `ORCH_PULSE_URL`, `PISOT_BARK_KEY` and `ORCH_STATUS_S3_URI`. It already has the S3 right to write `status_*.json`.
-3. **CI:** a later pull request passes `--limits-url` to `ci-run-time.yml` and `tollbooth.yml`. Until then the object is written but CI still uses the constants.
+3. **CI:** `ci-run-time.yml` and `tollbooth.yml` pass `--limits-url` (the public bucket URL). If the object is missing or refused, both fall back to the built-in lines and say so in the log.
 
 ## Checking it
 
