@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T06:55:42Z",
+ "generated_at": "2026-12-31T06:57:28Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/joint-dual-original-search",
-   "conclusion": "success",
-   "created": "2026-12-31T03:17:00Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52892637038,
-   "jobs": 9,
-   "longest_job": 12.0,
-   "longest_job_name": "checks",
-   "pr": 885,
-   "slowest_checkout": 5.0,
-   "start_spread": 22.0,
-   "suites": [],
-   "tiers": {
-    "changes": 4.0,
-    "checks": 11.0,
-    "gap": 7.0,
-    "turnstile": 2.0,
-    "wait": 5.0
-   },
-   "wall": 30.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/claims-table-t15",
    "conclusion": "success",
@@ -1452,6 +1428,66 @@
     "wait": 6.0
    },
    "wall": 152.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/drawbridge-step-2-shape-finder-sonnet-5",
+   "conclusion": "success",
+   "created": "2026-12-31T06:53:44Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52919188389,
+   "jobs": 20,
+   "longest_job": 136.0,
+   "longest_job_name": "rust (certcheck)",
+   "pr": 899,
+   "slowest_checkout": 7.0,
+   "start_spread": 189.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     120.6,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     93.2,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     87.4,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     86.5,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     62.2,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     61.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 63.2,
+    "changes": 4.0,
+    "checks": 29.5,
+    "cluster": 33.2,
+    "enum": 2.5,
+    "fleet": 8.5,
+    "gap": 5.0,
+    "rust": 43.2,
+    "turnstile": 3.0,
+    "wait": 8.0
+   },
+   "wall": 201.0,
    "warn_sec": 150.0
   }
  ],
