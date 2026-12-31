@@ -1,7 +1,7 @@
 # Changing the CI limits from the tollbooth page
 
 > [!NOTE]
-> **TL;DR:** Drag the two lines on the tollbooth page, press **Update limits**, tap the Bark notice on your phone, press **Confirm**. The new lines are written to the status bucket. Everything here is off until the switches under "Switching it on" are set.
+> **TL;DR:** Drag the two lines on the tollbooth page, press **Update**, tap the Bark notice on your phone, press **Confirm**. The new lines are written to the status bucket. Everything here is off until the switches under "Switching it on" are set.
 
 ## What it does
 
@@ -16,7 +16,7 @@ The two whole-run lines of the CI time warning (pull requests, and `main`/nightl
 
 | Step | Who | What happens |
 |---|---|---|
-| 1 | Page | **Update limits** posts `{pr, full}` to `/ci-limits/request`. |
+| 1 | Page | **Update** posts `{pr, full}` to `/ci-limits/request`. |
 | 2 | Orchestrator | Keeps the numbers and the token's SHA-256, sends Bark with a link `PAGE#confirm=<id>.<token>`. |
 | 3 | Page (phone) | The link opens the page, which shows the numbers and **Confirm**. |
 | 4 | Orchestrator | Checks id, expiry and token. Writes the object with the numbers it kept. |
