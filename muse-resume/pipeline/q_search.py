@@ -54,12 +54,16 @@ ENUM_Q_VERSION = 7
 # ENUM_Q_TZ_EXACT=1 (default off; docs/reviews/A6_tz_exact_design.md) makes a Toeplitz rejection
 # wait for an exact integer certificate and keeps the node without one (tz_exact_* counters);
 # enum_q.c activates it only on exact raw "1".
+# ENUM_Q_LF_EXACT=1 (default off) makes the leaf factored rejection (A.15) a proposal that integer
+# arithmetic must confirm; unconfirmed leaves are kept (lf_exact_* counters, design in
+# docs/reviews/A15_lf_exact_design.md). enum_q.c activates it only on exact raw "1".
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U',
-                'ENUM_Q_TZ_EXACT')
+                'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
                      'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1'}
-RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1',
+                         'ENUM_Q_LF_EXACT': '1'}
 RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A')
 
 
@@ -102,7 +106,8 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?|fp_unsupported)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned)'
-    r'|tz_exact(?:_(?:calls|confirm|keep|nonneg|guard|mismatch))?)=(\d+)(?!\S)')
+    r'|tz_exact(?:_(?:calls|confirm|keep|nonneg|guard|mismatch))?'
+    r'|lf_exact(?:_(?:proposed|confirmed|refused|undecided|guard|table_diff|div))?)=(\d+)(?!\S)')
 
 
 def parse_research_counters(stderr):
@@ -178,7 +183,7 @@ def cube_pair_fault_text(counters):
 # Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
 # The same names as cluster/piece_store.py COUNTER_MAX_KEYS (a test keeps them equal).
 RESEARCH_MAX_COUNTERS = ('a1b0_alive_mode', 'cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2',
-                         'cpa_mode', 'cpc_mode', 'tz_exact')
+                         'cpa_mode', 'cpc_mode', 'tz_exact', 'lf_exact')
 
 
 def merge_research_counters(state, counters, env=None):

@@ -72,6 +72,10 @@ Traps when running commands, starting nodes, or reading fleet state.
   Fix: queue the job first, start Oracle nodes one at a time or a few seconds apart (AWS is unaffected), and retry a refused `stopped` node alone; note in proposals if simultaneous start is required.
 - **Orchestrator `ntfy` 404 or silent:** `load_conf` in `watchdog.py` reads plain `KEY=value` without shell expansion (`NTFY_TOPIC=${NTFY_TOPIC:-...}` becomes a literal topic; checked for `orchestrator.env.example` by `checks/test_agents_links.py`).\
   Fix: write plain `NTFY_TOPIC=<topic>`, restart `pisot-orchestrator`, and verify via `printf %s "$t" | sha256sum | cut -c1-8`.
+- **Oracle retention rule refused (`BucketVersioningEnabled`, 403):** Oracle Object Storage cannot hold a retention rule and versioning on the same bucket.\
+  Fix: create the bucket with `--versioning Disabled`, then `oci os retention-rule create` (leave `--time-rule-locked` out, or the rule becomes permanent after 14 days).
+- **S3 `ChecksumSHA256` ends in `-N`:** `aws s3 cp` uploads files over 8 MiB in parts, so the stored value is a hash of the part hashes, not the file's SHA-256.\
+  Fix: compare against a local composite (SHA-256 of the concatenated 8 MiB part digests, base64, plus `-N`).
 - **Wake skips parked node:** `stop.sh` parks a node and `job.py wake` / `--wake auto` never starts parked nodes ("no node can take it right now").\
   Fix: `cluster/ops/start.sh <node>` clears the parked marker.
 - **`load_cluster` leaks IDs across nodes:** calling `load_cluster` twice in one shell leaves `OCI_NODE_ID` or `AWS_NODE_ID` from the first node set, sending SSH to the wrong node.\
