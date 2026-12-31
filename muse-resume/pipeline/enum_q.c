@@ -73,6 +73,13 @@
     defined(__ASSOCIATIVE_MATH__) || defined(__RECIPROCAL_MATH__)
 #error "enum_q must not be built with -ffast-math, -Ofast, -funsafe-math-optimizations or similar"
 #endif
+// The tail penalty (tp_node_prepare: slow gam = 256*2^-63; tp_pen: denominator pad 2.7755575615628914e-17)
+// and the long double bound estimates use constants sized for a 64-bit mantissa (x87 80-bit). With
+// a binary64 long double (-mlong-double-64, MSVC) the slow penalty can overstate and prune a
+// feasible prefix (docs/reviews/A6_astra_review.md, finding 4). No such platform is supported.
+#if LDBL_MANT_DIG < 64
+#error "enum_q needs a long double with a 64-bit mantissa (x87 80-bit); its tail-penalty constants are not valid for LDBL_MANT_DIG < 64"
+#endif
 // The cube-pair test macros change what the A1B0 cut prunes or perturb its constants. They are
 // for the unit tests only, which also define ENUM_Q_TEST_BUILD; any other build that sets one fails.
 #if !defined(ENUM_Q_TEST_BUILD) && (defined(CPA_TEST_CUT) || defined(CPA_KILL_BELOW) || \
