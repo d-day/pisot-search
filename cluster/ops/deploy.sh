@@ -110,7 +110,8 @@ deploy_oci() {
   ud="$(mktemp)"; chmod 600 "$ud"; make_userdata > "$ud"
   [ "$pre" = 1 ] && preopt=(--preemptible-instance-config "{\"preemptionAction\":{\"type\":\"TERMINATE\",\"preserveBootVolume\":$(oci_keep_disk)}}")
   if [ -n "$disk" ]; then src=(--source-boot-volume-id "$disk"); else src=(--image-id "$img" --boot-volume-size-in-gbs "$boot"); fi
-  id="$(run oci_cli compute instance launch --compartment-id "$OCI_COMPARTMENT_ID" --availability-domain "$ad" \
+  # --no-retry: the CLI otherwise repeats an "Out of host capacity" refusal for about two minutes before saying so.
+  id="$(run oci_cli --no-retry compute instance launch --compartment-id "$OCI_COMPARTMENT_ID" --availability-domain "$ad" \
         --shape "$OCI_SHAPE" "${shapecfg[@]}" --subnet-id "$OCI_SUBNET_ID" --assign-public-ip true \
         "${src[@]}" --display-name "$OCI_INSTANCE" \
         --ssh-authorized-keys-file "$pub" --user-data-file "$ud" \
