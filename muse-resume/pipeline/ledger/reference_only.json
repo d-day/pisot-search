@@ -1,0 +1,12 @@
+{
+ "about": "Committed cell files kept for reference only. They stay in git unchanged, but no tool counts them, shows them as done, or treats their cell as run; the cell's proof record is a new file (<cell>.r2.json.gz). Read through muse-resume/pipeline/committed_ledger.py; checks/check_results.py checks each line_sha256.",
+ "files": [
+  {
+   "file": "t14/B_14_d1_L5.json.gz",
+   "line_sha256": "866500949bc3bcd04553c1e0b226b0b68e7f714839a06baaadf15f64df2a1aca",
+   "date": "2026-12-31",
+   "decided_by": "Drew",
+   "reason": "Written by test run e1prof-b14-1 (2026-12-27) before rows carried an origin stamp (PR #944) and before ENUM_Q_VERSION 2-7. Kept to check and verify against later; the cell is rerun for the proof. See docs/t14-readiness/certification-problems.md."
+  }
+ ]
+}

@@ -9,7 +9,9 @@ so cells that do not fit go here instead:
 
 Each file is gzip of exactly one ledger line (json.dumps of the record, then a
 newline), the same record a node writes to S3 queue done/<cell>.json. The
-committed ledger is q_search_results.jsonl plus every file here. A cell is in
+committed ledger is q_search_results.jsonl plus every file here except those
+ledger/reference_only.json lists (kept for checking, never counted; a cell whose
+file is listed there is archived again as <cell>.r2.json.gz). A cell is in
 one place only, and archived files are never changed or removed
 (checks/check_results.py enforces both).
 
@@ -49,8 +51,8 @@ def cell_name(case, t, delta, L):
 
 
 def archive_path(key, archive=ARCHIVE):
-    case, t, delta, L = key
-    return os.path.join(archive, f't{t}', cell_name(*key) + '.json.gz')
+    """Where the cell's committed record is or goes (committed_ledger.cell_file: past reference-only files)."""
+    return _committed().cell_file(key, archive)
 
 
 def archive_files(archive=ARCHIVE):
@@ -158,9 +160,9 @@ def compact_rows(archive=ARCHIVE):
     return _committed().compact_rows(archive)
 
 
-def write_compact(record, archive=ARCHIVE):
+def write_compact(record, archive=ARCHIVE, out=None):
     key = (record['case'], record['t'], record['delta'], record['L'])
-    out = compact_path(key, archive)
+    out = out or compact_path(key, archive)
     tmp = out + '.tmp'
     with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(compact_doc(record), f, separators=(',', ':'), sort_keys=True)
@@ -171,16 +173,17 @@ def write_compact(record, archive=ARCHIVE):
 
 def summarize(archive=ARCHIVE, check=False):
     """Write the summary file of each archived cell that lacks one. With check=True write
-    nothing, and also compare each summary with the cell file. Returns the number of problems."""
+    nothing, and also compare each summary with the cell file. Returns the number of problems.
+    Reference-only cell files (committed_ledger.reference_files) are covered too."""
     problems = 0
-    for p in archive_files(archive):
+    for p in _committed().list_files(archive, reference=True):
         key = _committed().key_of_name(p)
         if key is None:
             continue
-        out = compact_path(key, archive)
+        out = _committed().summary_of(p)
         have = os.path.exists(out)
         if not have and not check:
-            write_compact(read_record(p), archive)
+            write_compact(read_record(p), archive, out)
             print(f'{cell_name(*key)}: summary written')
             continue
         if not have:

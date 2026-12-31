@@ -234,7 +234,7 @@ def archived_rows(archive=None):
     import committed_ledger as la
     root = ARCHIVE_DIR if archive is None else archive
     out = []
-    for p in sorted(glob.glob(os.path.join(root, 't*', '*' + la.COMPACT_SUFFIX))):
+    for p in la.summary_files(root):        # not reference-only files (ledger/reference_only.json)
         try:
             st = os.stat(p)
         except OSError:
