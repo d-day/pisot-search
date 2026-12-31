@@ -336,8 +336,8 @@ class CheckpointSync:
                     or progress(st) != progress(rm):
                 return 'bad_blob'
             # Set the local copy aside (never delete), then move the remote in.
-            # The split file goes last: an interrupted move can then only leave
-            # extra survivor rows (rechecked, harmless), never lose any.
+            # The split file goes last: an interrupted move then leaves a sidecar or Q
+            # parts with no split file, which load_or_init_split sets aside as an orphan.
             if any(os.path.exists(p) for p in (split_p, surv_p, parts_d)):
                 self.qs._archive_split(*key, 'superseded_by_remote')
             for name in (os.path.basename(surv_p), pbase, os.path.basename(split_p)):
