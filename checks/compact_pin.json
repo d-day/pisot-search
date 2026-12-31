@@ -1,0 +1,183 @@
+{
+ "pin_for": "compact",
+ "date_verified": "2026-12-31",
+ "verifier": {
+  "path": "cluster/ledger_archive.py",
+  "blob_sha": "5fc64328f875b6aa6ec92e528954206ab52d25ee",
+  "command": "python3 cluster/ledger_archive.py summarize --check"
+ },
+ "inputs": [
+  {
+   "path": "checks/ledger_pin.py",
+   "blob_sha": "fec2e9edd8c904574e3085996e831c2e76ef3c62"
+  },
+  {
+   "path": "cluster/ledger_archive.py",
+   "blob_sha": "5fc64328f875b6aa6ec92e528954206ab52d25ee"
+  },
+  {
+   "path": "muse-resume/pipeline/committed_ledger.py",
+   "blob_sha": "8b74b0fad570a54fa0552c13467f56d3c72e4260"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/reference_only.json",
+   "blob_sha": "b2c778707ce99d889de735af776cd291913e60a3"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L5.compact.json",
+   "blob_sha": "f708935e40b2ac9d06b22336c0128cafbc9750ae"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L5.json.gz",
+   "blob_sha": "6139f7f57797c00690e700e635355def74c9b235"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L6.compact.json",
+   "blob_sha": "03076581021db1b1c32715d98f5c8f068ea16352"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L6.json.gz",
+   "blob_sha": "28ddd8264e3c3cd0475a12dd5172e9ead81f3f3c"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L7.compact.json",
+   "blob_sha": "475b00f9f212b54bdf5c8bfb1b4c3fe6b447479c"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L7.json.gz",
+   "blob_sha": "ab8f65786d1dfb970860dfc00ff16a988de08db7"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L8.compact.json",
+   "blob_sha": "3b367cde722c423048de7b5ec12703c1bf6dd428"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L8.json.gz",
+   "blob_sha": "250a40de532d20bcf68ab2e92aed267df9cce508"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L4.compact.json",
+   "blob_sha": "2901eee2f6a15c55b7119e44f4e3a271e4250e49"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L4.json.gz",
+   "blob_sha": "9a6b5f47ad1ac7adc93d1011199ceccf4b6c46df"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L5.compact.json",
+   "blob_sha": "d2fd5f24e0462ab66c51e2de52bbad23e3d2fa3e"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L5.json.gz",
+   "blob_sha": "ad592ca6a69af48fb6cb8fa62a6110a01a608193"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L6.compact.json",
+   "blob_sha": "b3e720564c5a96a2583f17647cca50a5f4399bd4"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L6.json.gz",
+   "blob_sha": "8c73a5783395f4c51ba6508c331eea17e81bb404"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L7.compact.json",
+   "blob_sha": "1bd8b6782743b766eba509d88679d08c4654c3f9"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L7.json.gz",
+   "blob_sha": "d41835250ee05386b70188351af53ac5a4c12922"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L8.compact.json",
+   "blob_sha": "5dd53b907c4a22bfec3d15bacbf001228734df0f"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/A_13_d1_L8.json.gz",
+   "blob_sha": "13403e81819b1f37e5c41365730069b20b2cb488"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L4.compact.json",
+   "blob_sha": "637b5c7eceb8431b84ac73a1ca888bd63c9548ee"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L4.json.gz",
+   "blob_sha": "02791a6e2c3ce12200ac0ed28294bbd4153e6707"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L5.compact.json",
+   "blob_sha": "85215444e5c698b5501160c867e7854ae44ef22e"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L5.json.gz",
+   "blob_sha": "179f73e1084e7fe3d2690d50d0a4b1dbdc062832"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L6.compact.json",
+   "blob_sha": "326bfdfb39a5a50af49b72784011ede267625c39"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L6.json.gz",
+   "blob_sha": "202cfb0f7a434a0c8c66fb65a05dc7bfa6d6a30b"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L7.compact.json",
+   "blob_sha": "bb72e0afcf7d79ac0fb09ea050eafdc59962eba8"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L7.json.gz",
+   "blob_sha": "80a9a26cc9c188788f1baeefab7b93797e581ae3"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L8.compact.json",
+   "blob_sha": "1d8a1bd5c9aad5e4a0163f70d2d3666718f5231e"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d0_L8.json.gz",
+   "blob_sha": "bcbfb21d412a0122bed62772ab228839f7902514"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L5.compact.json",
+   "blob_sha": "08d1514ec93adb56e3f62d0c46eb123dbd9aee10"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L5.json.gz",
+   "blob_sha": "1cd6884fcb0a56897bd3a0d5a8127867a91abfd0"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L6.compact.json",
+   "blob_sha": "83737a4a9a3db7416b15fabd5ba9cca47b5291f3"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L6.json.gz",
+   "blob_sha": "3b336b10c5a7b59434337428a0c4982db5461d2e"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L7.compact.json",
+   "blob_sha": "294d3d8f86cfcbf280e5bcb182f5aaf0d60df8c8"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L7.json.gz",
+   "blob_sha": "5f217fe4641f9425bdb4a37b43b67b2a042fef6e"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L8.compact.json",
+   "blob_sha": "61538bfe4de0819a2a77c4a095c588cdcd21feb2"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t13/B_13_d1_L8.json.gz",
+   "blob_sha": "2e1242b6c24cfad3a489bddeef7bf4ebf6b31938"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t14/B_14_d1_L5.compact.json",
+   "blob_sha": "6c4b89c6af2a728ed38af9684a18c7252eee4949"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/t14/B_14_d1_L5.json.gz",
+   "blob_sha": "bbd86f1c3d9db8ae74d68f903c37ab0bf020f95f"
+  },
+  {
+   "path": "muse-resume/pipeline/watch_status.py",
+   "blob_sha": "82fd366cd92689dd65ffd6fe33f16f8bde400b7a"
+  }
+ ]
+}

@@ -45,7 +45,7 @@ It is the byte-compile of the Python trees, the secret scan, the test-notes chec
 The results guard and survivor check join them when the pull request touches the ledger or the code that reads it.
 
 - **Ledger paths:** `muse-resume/pipeline/q_search_results.jsonl`, `muse-resume/pipeline/ledger/`, `muse-resume/pipeline/evidence.py`.
-- **Check code:** `checks/check_results.py`, `checks/check_survivors.py`, `checks/gitdiff.py`, the `Makefile` and `.github/workflows/tests.yml`.
+- **Check code:** `checks/check_results.py`, `checks/check_survivors.py`, `checks/gitdiff.py`, `checks/ledger_pin.py` and its two pin files, the `Makefile` and `.github/workflows/tests.yml`.
 - **Always:** pushes to `main`, the nightly run and manual runs check the whole ledger.
 - **Skipped:** a pull request elsewhere does not re-check ledger data it did not change.
 
