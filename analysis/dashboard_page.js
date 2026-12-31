@@ -15,7 +15,8 @@
 //     "counts": true to read back how many times the two big blocks were written or left alone (the "htmlWrites" field, else null),
 //     "proposed": true to press the Proposed exclusions toggle before this render,
 //     "fleetFeed": status_fleet.json as the watchdog writes it (nodes, flex fields), read before this render; the page adds
-//       the nodes it names to its feed lists, and draws a card for each flex node (the "flex" field of the output),
+//       the nodes it names to its feed lists, and words each flex node's row of the Nodes list ("orch".nodes) from it,
+//     "flexClick": a flex node's name, to press that name in the Nodes list after this render,
 //     "hold": [ops] instead of a render: drive the page's own poll and redraw timing (see the loop below), print {hold: [...]}}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
@@ -113,7 +114,7 @@ for (const step of steps) {
   for (const k of step.enable || []) page.setUserSwitch(k, true);
   if (step.fleet) page.applyConfiguredOracle(step.fleet);
   if (step.width) page.setWidth(step.width);   // the window's width in px (default 1400), before this step's render
-  if (step.fleetFeed) page.setFleetFeed(step.fleetFeed);   // status_fleet.json: adopts unknown nodes, feeds the flex cards
+  if (step.fleetFeed) page.setFleetFeed(step.fleetFeed);   // status_fleet.json: adopts unknown nodes, feeds the flex rows
   page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it
   page.setDdbStatus(step.ddbStatus2, 'pisot-pieces-2');   // status_ddb_pisot-pieces-2.json, likewise
   page.setJobsStatus(step.jobsStatus);   // status_jobs.json (the recent jobs strip), none unless a step brings it
@@ -123,9 +124,9 @@ for (const step of steps) {
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
                  page.mergeOraFeeds(ora), step.orch || null, step.orchNode || null);
-  if (step.flexClick) {  // press the summary of a flex card's last tries: {name, open: whether it is open now}
-    const sum = { closest: () => sum, parentElement: { dataset: { flexTries: step.flexClick.name }, open: step.flexClick.open } };
-    for (const fn of el('flexNodes').__listeners.click || []) fn({ target: sum });
+  if (step.flexClick) {  // press a flex node's name in the Nodes list
+    const btn = { closest: () => btn, dataset: { flex: step.flexClick } };
+    for (const fn of el('orchNodes').__listeners.click || []) fn({ target: btn });
   }
   if (step.orchClick) {  // press an orchestrator-bar button, as a click would
     const btn = el('orchExpand');
@@ -199,8 +200,7 @@ for (const step of steps) {
     beat: !step.beats ? null : { ring: el('heartbeat').classList.contains('beat'), age: el('heartbeat-age').textContent,
       dots: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Local'].map(k => [k, { cls: el('dot' + k).className,
         beat: el('dot' + k).classList.contains('beat'), delay: el('dot' + k).style['--beat-delay'] ?? null }])) },
-    flex: { html: el('flexNodes').innerHTML, hidden: el('flexNodes').classList.contains('hidden'),
-      lists: { ora: page.DEFAULT_ORA_LIST.map(x => x.tag), aws: page.DEFAULT_AWS_LIST.map(x => x.tag), order: [...page.HEAT_NODE_ORDER],
+    flex: { lists: { ora: page.DEFAULT_ORA_LIST.map(x => x.tag), aws: page.DEFAULT_AWS_LIST.map(x => x.tag), order: [...page.HEAT_NODE_ORDER],
         colours: Object.fromEntries(page.HEAT_NODE_ORDER.map((t, i) => [t, [page.HEAT_CLUSTER[t] && page.HEAT_CLUSTER[t].color, page.HEAT_SLOT_COLORS[i], page.HEAT_CLUSTER[t] && page.HEAT_CLUSTER[t].cls]])), names: { ...page.FEED_NODE_NAME }, counts: { ...page.N_INSTANCES } } },
     short: (step.short || []).map(page.fmtShort),
     leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
