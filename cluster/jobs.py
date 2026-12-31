@@ -104,7 +104,7 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_BURST_SEC': ('([1-9][0-9]?|[12][0-9]{2}|300)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]?|[1-4][0-9]{2}|500)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]?|[1-6][0-9]{2}|700)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': ('([1-9]|1[0-6])', 'search'),
     'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': ('(([0-9]|[12][0-9])(\\.[0-9]{1,3})?|30)', 'search'),
     # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).

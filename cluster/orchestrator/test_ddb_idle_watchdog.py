@@ -106,7 +106,7 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(puts[0]['Bucket'], 'example-status')
         self.assertEqual(puts[0]['Key'], 'status_ddb.json')
         self.assertEqual(doc['actual'], 25)
-        self.assertEqual(doc['max'], 500)
+        self.assertEqual(doc['max'], 700)
         self.assertEqual(doc['action'], 'lowered')
 
     def test_skip_when_recently_raised_during_cloudwatch_lag(self):

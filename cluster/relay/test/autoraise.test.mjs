@@ -14,7 +14,7 @@ test('settings: off by default, max 200, util 0.7', () => {
   assert.deepEqual(settings({}), { on: false, max: 200, util: 0.7 });
   assert.equal(settings({ DDB_AUTO_RAISE: '1' }).on, true);
   assert.equal(settings({ DDB_AUTO_RAISE: 'yes' }).on, false);
-  assert.equal(settings({ DDB_AUTO_MAX: '9999' }).max, 500);
+  assert.equal(settings({ DDB_AUTO_MAX: '9999' }).max, 700);
   assert.equal(settings({ DDB_AUTO_MAX: 'x' }).max, 200);
 });
 
@@ -44,6 +44,9 @@ test('the jump is sized in one step to the smallest rung that leaves room', () =
   assert.equal(pickRung(70, 25, 0.7, 500), 100);     // exactly 100
   assert.equal(pickRung(71, 25, 0.7, 500), 200);
   assert.equal(pickRung(900, 25, 0.7, 500), 500);    // more than the top: the top
+  assert.equal(pickRung(400, 25, 0.7, 700), 600);    // 571
+  assert.equal(pickRung(900, 500, 0.7, 700), 700);
+  assert.equal(pickRung(900, 500, 0.7, 500), null);  // DDB_AUTO_MAX still holds below the top rung
 });
 
 test('never above the maximum, and says so at it', () => {

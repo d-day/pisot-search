@@ -211,10 +211,10 @@ class History(unittest.TestCase):
         self.assertEqual([x['path'] for x in tree], ['tollbooth.json', 'main-history.json'])
 
 
-def main_with(fake, *extra):
+def main_with(fake, *extra, reader=None):
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = T.main(['--repo', 'o/r'] + list(extra), runner=fake)
+        rc = T.main(['--repo', 'o/r'] + list(extra), runner=fake, reader=reader)
     return rc, buf.getvalue()
 
 
@@ -262,6 +262,31 @@ class Main(unittest.TestCase):
         self.assertEqual(data['v'], 1)
         self.assertEqual(len(data['runs']), 1)
         self.assertIn('dry run', out)
+
+    def limits_in_file(self, *extra, reader):
+        f = Fake([run_obj(1, 100)])
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, 'x.json')
+            main_with(f, '--dry-run', '--out', p, *extra, reader=reader)
+            return json.load(open(p, encoding='utf-8'))['limits']
+
+    def test_limits_url_draws_the_saved_lines(self):
+        got = self.limits_in_file('--limits-url', 'https://x/status_ci_limits.json',
+                                  reader=lambda url: '{"pr": 240, "full": 400}')
+        self.assertEqual((got['pr'], got['full']), (240, 400))
+
+    def test_limits_url_missing_or_refused_keeps_the_built_in_lines(self):
+        def gone(url):
+            raise RuntimeError('404')
+        for reader in (gone, lambda url: '{"pr": 5, "full": 400}'):
+            got = self.limits_in_file('--limits-url', 'https://x/status_ci_limits.json', reader=reader)
+            self.assertEqual((got['pr'], got['full']), (T.C.WARN_SEC, T.C.WARN_SEC_FULL))
+
+    def test_without_limits_url_nothing_is_read(self):
+        def boom(url):
+            raise AssertionError('must not read')
+        got = self.limits_in_file(reader=boom)
+        self.assertEqual((got['pr'], got['full']), (T.C.WARN_SEC, T.C.WARN_SEC_FULL))
 
 
 if __name__ == '__main__':

@@ -113,7 +113,7 @@ JSON
 fi
 ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}"
 
-ENV_JSON="$(python3 -c "import json; print(json.dumps({'Variables':{'PISOT_DDB_TABLE':'$TABLE_NAME','PISOT_DDB_REGION':'$REGION','BASE_UNITS':'25','IDLE_MINUTES':'20','ACTIVE_SUM_THRESHOLD':'5.0','STATUS_S3_BUCKET':'$STATUS_BUCKET','STATUS_S3_KEY':'$STATUS_KEY','STATUS_S3_REGION':'$STATUS_REGION','HARD_MAX_UNITS':'500'}}))")"
+ENV_JSON="$(python3 -c "import json; print(json.dumps({'Variables':{'PISOT_DDB_TABLE':'$TABLE_NAME','PISOT_DDB_REGION':'$REGION','BASE_UNITS':'25','IDLE_MINUTES':'20','ACTIVE_SUM_THRESHOLD':'5.0','STATUS_S3_BUCKET':'$STATUS_BUCKET','STATUS_S3_KEY':'$STATUS_KEY','STATUS_S3_REGION':'$STATUS_REGION','HARD_MAX_UNITS':'700'}}))")"
 if [ -n "$POOL_TABLES" ]; then
   ENV_JSON="$(ENV_JSON="$ENV_JSON" POOL="$POOL_TABLES" python3 -c "import json, os; d = json.loads(os.environ['ENV_JSON']); d['Variables']['PISOT_DDB_TABLES'] = os.environ['POOL']; print(json.dumps(d))")"
 fi

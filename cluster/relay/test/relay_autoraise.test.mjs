@@ -1,8 +1,10 @@
 // The Durable Object's use of autoraise.js, with a stubbed fetch: no network, no Worker runtime.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Relay, postUpdater } from '../src/index.js';
+import { Relay, postUpdater, handleDdbEscalate } from '../src/index.js';
 
+// Cloudflare's runtime has crypto.subtle.timingSafeEqual (used by tokenOk); Node does not.
+crypto.subtle.timingSafeEqual ??= (a, b) => Buffer.from(a).equals(Buffer.from(b));
 const URL_ = 'https://updater.invalid/x';
 const mk = (env = {}) => new Relay({ getWebSockets: () => [] }, { DDB_UPDATE_URL: URL_, DDB_UPDATE_TOKEN: 't', ...env });
 const feed = (r, host, wanted, actual = 25, paced = 0, ms = Date.now()) =>
@@ -160,4 +162,57 @@ test('postUpdater sends the table only when one is given', async () => {
   } finally { f.restore(); }
   assert.equal('table' in f.calls[0].body, false);
   assert.equal(f.calls[1].body.table, 'pisot-pieces-2');
+});
+
+const lowerReq = (body, auth) => new Request('https://r.test/ddb/lower', {
+  method: 'POST', headers: { 'content-type': 'application/json', ...(auth ? { Authorization: auth } : { Origin: 'https://ok.test' }) }, body: JSON.stringify(body) });
+const lowerEnv = extra => ({ DDB_UPDATE_URL: URL_, DDB_UPDATE_TOKEN: 't', ALLOWED_ORIGINS: 'https://ok.test', DDB_PUBLIC_ORIGIN_OK: '1',
+  DDB_ESCALATE_TOKEN: 'raise', CI_LIMITS_TOKEN: 'orch', ...extra });
+
+test('lowering is for the orchestrator only: a page or the raise token cannot do it', async () => {
+  const f = stubFetch(ok); const body = { target: 100, current: 500 };
+  try {
+    assert.equal((await handleDdbEscalate(lowerReq(body), lowerEnv(), fetch, true)).status, 401);
+    assert.equal((await handleDdbEscalate(lowerReq(body, 'Bearer raise'), lowerEnv(), fetch, true)).status, 401);
+    assert.equal((await handleDdbEscalate(lowerReq(body, 'Bearer orch'), lowerEnv({ CI_LIMITS_TOKEN: undefined }), fetch, true)).status, 503);
+  } finally { f.restore(); }
+  assert.equal(f.calls.length, 0);
+});
+
+test('lowering: only to 100 or 25, below current, sent on as its own action', async () => {
+  const f = stubFetch(ok); const env = lowerEnv();
+  try {
+    for (const b of [{ target: 200, current: 500 }, { target: 100, current: 100 }, { target: 25 }]) {
+      assert.equal((await handleDdbEscalate(lowerReq(b, 'Bearer orch'), env, fetch, true)).status, 400);
+    }
+    assert.equal(f.calls.length, 0);
+    assert.equal((await handleDdbEscalate(lowerReq({ target: 25, current: 500, table: 'pisot-pieces-2' }, 'Bearer orch'), env, fetch, true)).status, 200);
+  } finally { f.restore(); }
+  assert.equal(f.calls[0].body.action, 'lower');
+  assert.equal(f.calls[0].body.table, 'pisot-pieces-2');
+});
+
+test('after a lowering the relay forgets the last raise of that table only', async () => {
+  const r = mk(); r._autoLoaded = true;
+  for (const t of ['', 'pisot-pieces-2']) Object.assign(r.stateFor(t), { lastTarget: 500, lastRaiseAt: Date.now() });
+  await r.fetch(new Request('https://r.test/internal/ddb-raised', { method: 'POST', body: JSON.stringify({ target: 100, lowered: true, table: 'pisot-pieces-2' }) }));
+  assert.equal(r.stateFor('pisot-pieces-2').lastTarget, 0);
+  assert.equal(r.stateFor('').lastTarget, 500);
+});
+
+test('every open dashboard hears a new size, and it is kept for pages opened later', async () => {
+  const sent = [], store = new Map();
+  const dead = { send() { throw new Error('gone'); } };
+  const r = new Relay({ getWebSockets: tag => (tag === 'viewer' ? [dead, { send: t => sent.push(JSON.parse(t)) }] : []),
+    storage: { get: async k => store.get(k), put: async (k, v) => { store.set(k, v); } } }, { DDB_UPDATE_URL: URL_, DDB_UPDATE_TOKEN: 't', DDB_AUTO_RAISE: '1' });
+  const post = b => r.fetch(new Request('https://r.test/internal/ddb-raised', { method: 'POST', body: JSON.stringify(b) }));
+  await post({ target: 25, at: 5, lowered: true, table: 'pisot-pieces-2' });
+  await post({ target: 200, at: 6 });
+  assert.deepEqual(sent, [{ ddb_set: { table: 'pisot-pieces-2', actual: 25, at: 5 } }, { ddb_set: { table: 'pisot-pieces', actual: 200, at: 6 } }]);
+  assert.equal(JSON.parse(store.get('ddb:size:pisot-pieces-2')).ddb_set.actual, 25);
+  r.auto.state.lastRaiseAt = r.auto.state.lastTarget = 0;
+  const f = stubFetch(ok);
+  try { feed(r, 'a', 90); r.maybeRaise(Date.now()); await tick(); await tick(); } finally { f.restore(); }
+  assert.equal(sent.at(-1).ddb_set.actual, 200);
+  assert.equal(sent.length, 3);
 });

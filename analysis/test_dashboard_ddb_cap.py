@@ -83,7 +83,7 @@ def test_visible_idle_without_ddb_and_defaults_safely():
     assert not absent['hidden'], absent
     assert '1 · no data' in absent['html'] and 'unknown' in absent['title'], absent
     assert 'ddb-unk' in absent['cls'] and 'ddb-free' not in absent['cls'] and 'throttled' not in absent['cls'], absent
-    assert absent['role'] == 'status', absent
+    assert absent['up'] is None and absent['down'] is None, absent      # size unknown: nowhere to go
 
     assert not empty['hidden'], empty
     assert '0 of 25' in empty['html'] and '/' not in empty['html'].split('</span>')[0].split('<span>')[-1], empty
@@ -114,7 +114,7 @@ def test_three_visual_tiers_and_of_wording():
 
     assert '420 of 500' in mx['html'] and 'ddb-max' in mx['cls'] and 'ddb-flame' in mx['html'], mx
     assert 'throttled' not in mx['cls'] and 'ddb-alert' not in mx['html'], mx
-    assert mx['role'] == 'status', mx
+    assert mx['up'] is None and mx['down'] == 'Lower 500 → 100', mx
     print('[ok] ddb pill: three tiers (25 blue, 100-300 amber, 400-500 fiery + flame) and hard ceiling')
 
 
@@ -124,18 +124,70 @@ def test_throttling_triggers_on_demand_paced_or_retried():
         {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 80, 'paced_s': 5.0, 'sdk_retried': 0})},
         {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 80, 'paced_s': 0, 'sdk_retried': 1})},
         {'now': NOW, 'gcp': _feed(ddb={'actual': 200, 'max': 500, 'wanted_s': 150, 'paced_s': 2.5, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 500, 'max': 700, 'wanted_s': 560, 'paced_s': 0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 600, 'max': 700, 'wanted_s': 690, 'paced_s': 0, 'sdk_retried': 0})},
     )
     if pages is None:
         return
-    by_demand, by_paced, by_retry, mild = (p['ddbCap'] for p in pages)
-    for pill, expected in ((by_demand, '25 → 100'), (by_paced, '100 → 200'), (by_retry, '100 → 200')):
+    by_demand, by_paced, by_retry, mild, at_500, at_600 = (p['ddbCap'] for p in pages)
+    for pill, expected in ((by_demand, '25 → 100'), (by_paced, '100 → 200'), (by_retry, '100 → 200'),
+                           (at_500, '500 → 600'), (at_600, '600 → 700')):
         assert 'throttled' in pill['cls'], pill
-        assert 'ddb-alert' in pill['html'] and 'ddb-up' in pill['html'], pill
-        assert pill['role'] == 'button', pill
-        assert expected in pill['title'], pill
+        assert 'ddb-alert' in pill['html'], pill
+        assert pill['up'] == 'Raise ' + expected and expected in pill['title'], pill
     assert 'throttled' not in mild['cls'] and 'ddb-mid' in mild['cls'], mild
-    assert mild['role'] == 'status', mild
+    assert mild['up'] == 'Raise 200 → 300', mild      # raising is open below the maximum, short of capacity or not
     print('[ok] ddb pill: throttled alert scales paced threshold by node count (5*nodes)')
+
+
+def test_on_fire_from_500():
+    caps = (25, 300, 400, 499, 500, 600, 700)
+    pages = tr.render(*({'now': NOW, 'gcp': _feed(ddb={'actual': c, 'max': 700, 'wanted_s': 10, 'paced_s': 0,
+                                                       'sdk_retried': 0})} for c in caps))
+    if pages is None:
+        return
+    pills = [p['ddbCap'] for p in pages]
+    assert ['ddb-flame' in p['html'] for p in pills] == [False, False, True, True, True, True, True], pills
+    assert ['ddb-peak' in p['cls'] for p in pills] == [False, False, False, False, True, True, True], pills
+    print('[ok] ddb pill: flame icon from 400, on fire from 500')
+
+
+def test_arrows_lead_up_a_step_and_down_to_100_or_25():
+    def at(cap, wanted):
+        return {'now': NOW, 'gcp': _feed(ddb={'actual': cap, 'max': 700, 'wanted_s': wanted, 'paced_s': 0, 'sdk_retried': 0})}
+    want = ((500, 60, 'Lower 500 → 100', 'Raise 500 → 600'), (300, 0, 'Lower 300 → 25', 'Raise 300 → 400'),
+            (100, 5, None, 'Raise 100 → 200'), (100, 0, 'Lower 100 → 25', 'Raise 100 → 200'),
+            (300, 0.4, 'Lower 300 → 100', 'Raise 300 → 400'),       # shown as 0, but not zero
+            (25, 0, None, 'Raise 25 → 100'), (700, 60, 'Lower 700 → 100', None))
+    pages = tr.render(*(at(c, w) for c, w, _, _ in want),
+                      {'now': NOW, 'gcp': _feed(), 'ddbStatus': {'actual': 400, 'max': 700, 'ts': TS - 30}},
+                      dict(at(300, 212), ddbAim='down'), dict(at(300, 212), ddbAim='up'), dict(at(700, 212), ddbAim='up'))
+    if pages is None:
+        return
+    pills = [p['ddbCap'] for p in pages]
+    for pill, (cap, wanted, down, up) in zip(pills, want):
+        assert (pill['down'], pill['up']) == (down, up), (cap, wanted, pill)
+    idle, aim_down, aim_up, aim_none = pills[len(want):]
+    assert (idle['down'], idle['up']) == ('Lower 400 → 25', 'Raise 400 → 500'), idle
+    assert aim_down['aim'] == 'down' and 'Lower to 100' in aim_down['html'], aim_down
+    assert aim_up['aim'] == 'up' and 'Raise to 400' in aim_up['html'], aim_up
+    assert aim_none['aim'] is None and '212 of 700' in aim_none['html'], aim_none
+    print('[ok] ddb pill: up one step, down to 100, to 25 only at zero demand; the aimed half says so')
+
+
+def test_a_size_change_heard_from_the_relay_beats_the_older_status_file():
+    """2026-12-31: a lowering confirmed on the phone left the desktop at 100 until the next 10-minute status file."""
+    def at(ts, heard=None):
+        s = {'now': NOW, 'gcp': _feed(), 'ddbStatus': {'actual': 100, 'max': 700, 'ts': ts}}
+        return dict(s, ddbHeard=heard) if heard else s
+    pages = tr.render(at(TS - 60), at(TS - 60, {'table': 'pisot-pieces', 'actual': 25, 'at': (TS - 30) * 1000}),
+                      at(TS - 60, {'table': 'pisot-pieces', 'actual': 300, 'at': (TS - 50) * 1000}), at(TS - 10))
+    if pages is None:
+        return
+    got = [p['ddbCap']['html'] for p in pages]
+    for html, want in zip(got, ('0 of 100', '0 of 25', '0 of 25', '0 of 100')):   # an older message and a newer file
+        assert want in html, (want, got)
+    print('[ok] ddb pill: a change made elsewhere shows at once')
 
 
 def test_pulse_updates_ddb_pill():
@@ -206,8 +258,17 @@ def test_throttled_second_table_steps_up_itself():
         return
     one, two = pages[0]['ddbCap'], pages[0]['ddbCap2']
     assert 'throttled' not in one['cls'], one      # the first table is fine; only the second is short
-    assert 'throttled' in two['cls'] and two['role'] == 'button' and '100 → 200' in two['title'], two
+    assert 'throttled' in two['cls'] and two['up'] == 'Raise 100 → 200', two
     print('[ok] ddb pills: a short table raises its own alert, not its neighbour\'s')
+
+
+def test_phone_link_waits_for_the_page():
+    """The notice's link opens the page cold. Started inside the script, it met `relayUrl` and #ddbNote before
+    they existed and the phone showed nothing."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'dashboard.html'), encoding='utf-8').read()
+    assert "addEventListener('DOMContentLoaded', ddbConfirmFromLink)" in src
+    assert '\nddbConfirmFromLink();' not in src
+    print('[ok] ddb lowering: the phone link starts once the page is parsed')
 
 
 if __name__ == '__main__':

@@ -107,6 +107,16 @@ Lessons that have caused lost nodes, duplicate runs, or idle bills.
   ```
 
   Verify with `sudo runuser -u pisot -- bash /opt/pisot/src/cluster/node/update.sh --check` (only needed on micro; A1 layout uses admin-owned clone).
+- **Orchestrator stays on old code (`oci-free-micro`):** the log says `[update] HOLD: tracked files were modified on this node` at every restart, and restoring the file fails with `unable to unlink ... Permission denied`.\
+  Cause: `cluster/ops/clusters/` belonged to `ubuntu` (it holds the private cluster files), but the updater runs as `pisot` and could not replace the `*.env.example` files there.\
+  Fix (applied 2026-12-31; repeat if the host is rebuilt): let the `pisot` group write to the folder. The private `*.env` files stay `ubuntu`, mode `600`.
+
+  ```bash
+  sudo chgrp pisot /opt/pisot/src/cluster/ops/clusters
+  sudo chmod 2775 /opt/pisot/src/cluster/ops/clusters
+  ```
+
+  If a file is already held, look at `git diff` first, then restore it as `pisot` with `git checkout -- <file>`.
 - **Dashboard settings lag:** `watchdog.py` builds the public feed from cluster files on `oci-free-micro` (`/opt/pisot/src/cluster/ops/clusters/`), so `job.py status` lags `job.py fleet --live` after `set_env.sh`.\
   Fix: copy changed cluster files to micro (omit `PISOT_BARK_KEY`) and restart `pisot-orchestrator`.
 - **Cluster file vs live `node.env`:** cluster files are read at deploy time only; `set_env.sh` does not edit them.\

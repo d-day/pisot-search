@@ -168,9 +168,15 @@ Grant each cloud only what the orchestrator uses.
   Allow dynamic-group pisot-orchestrator to manage instances in compartment <compartment> where all {request.permission = 'INSTANCE_DELETE', target.resource.tag.pisot-ops.node-delete = 'allowed'}
   Allow dynamic-group pisot-orchestrator to use vnics in compartment <compartment> where any {request.permission = 'VNIC_DELETE', request.permission = 'VNIC_DETACH'}
   Allow dynamic-group pisot-orchestrator to use subnets in compartment <compartment> where request.permission = 'SUBNET_DETACH'
+  Allow dynamic-group pisot-orchestrator to use instances in compartment <compartment> where all {request.permission = 'INSTANCE_DETACH_VOLUME', target.resource.tag.pisot-ops.node-delete = 'allowed'}
+  Allow dynamic-group pisot-orchestrator to manage volume-attachments in compartment <compartment> where request.permission = 'VOLUME_ATTACHMENT_DELETE'
+  Allow dynamic-group pisot-orchestrator to use volumes in compartment <compartment> where request.permission = 'VOLUME_WRITE'
   ```
 
-  Only machines tagged `pisot-ops.node-delete = allowed` can be deleted. `deploy.sh` sets the tag on preemptible machines when the cluster file has `OCI_DELETE_TAG=pisot-ops.node-delete`. Not yet proven with a real delete by the orchestrator.
+  Only machines tagged `pisot-ops.node-delete = allowed` can be deleted. `deploy.sh` sets the tag on preemptible machines when the cluster file has `OCI_DELETE_TAG=pisot-ops.node-delete`.
+
+  - **Proven once, on 2026-12-31 (UTC):** a 2-OCPU E3 node powered itself off about 07:36, the orchestrator sent the delete at 07:40, and Oracle said `TERMINATED` by 07:41.
+  - **If the delete is refused:** without the last three lines Oracle answers `400 InvalidParameter`, which does not mention permissions.
 
   Oracle cannot allow start without stop; `test_watchdog.py` checks only the off-guest `STOP` call exists.
 - **Nodes:** each node's S3 key needs `s3:PutObject` on `parked/*`.

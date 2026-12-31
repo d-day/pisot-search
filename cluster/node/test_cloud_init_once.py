@@ -147,5 +147,64 @@ class Bootstrap(unittest.TestCase):
             self.assertRegex(t, rf"apt-get install[^\n]*\b{pkg}\b")
 
 
+APT = r"""#!/bin/bash
+echo "$*" >> "$T/calls"
+n=$(grep -c "^$1" "$T/calls")
+case "$*" in
+  update*) [ "$HANG" = always ] || [ "$HANG:$n" = update:1 ] && exec sleep 30 ;;
+  *--download-only*) [ "$HANG:$n" = download:1 ] && exec sleep 30 ;;
+esac
+exit 0
+"""
+
+
+class Packages(unittest.TestCase):
+    """The package step of bootstrap.sh with a stand-in apt-get: a dead mirror connection must not hang a node."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        with open(BOOTSTRAP, encoding="utf-8") as f:
+            t = f.read()
+        a = t.index("if [ ! -f /var/lib/pisot/.packages ]")
+        block = t[a:t.index("\nfi\n", a) + 4].replace("/var/lib/pisot", self.tmp + "/lib")
+        for name, body in (("apt-get", APT), ("aws", "#!/bin/bash\n"), ("step.sh", "set -eu\n" + block)):
+            p = os.path.join(self.tmp, name)
+            with open(p, "w", newline="\n") as f:
+                f.write(body)
+            os.chmod(p, 0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_step(self, hang, total="60"):
+        e = dict(os.environ, T=self.tmp, HANG=hang, PATH=self.tmp + os.pathsep + os.environ["PATH"],
+                 PISOT_APT_TRY_SEC="1", PISOT_APT_TOTAL_SEC=total)
+        p = subprocess.run(["bash", os.path.join(self.tmp, "step.sh")], env=e, capture_output=True, text=True, timeout=25)
+        with open(os.path.join(self.tmp, "calls")) as f:
+            return p, f.read().splitlines()
+
+    def test_a_good_network_downloads_once_and_then_installs(self):
+        p, calls = self.run_step("no")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([c.split()[0] for c in calls], ["update", "install", "install"])
+        self.assertIn("--download-only", calls[1])
+        self.assertNotIn("--download-only", calls[2])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "lib", ".packages")))
+
+    def test_a_hung_update_or_download_is_stopped_and_tried_again(self):
+        for hang in ("update", "download"):
+            open(os.path.join(self.tmp, "calls"), "w").close()
+            shutil.rmtree(os.path.join(self.tmp, "lib"), ignore_errors=True)
+            p, calls = self.run_step(hang)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(len(calls), 4, calls)
+            self.assertIn("trying again", p.stderr)
+
+    def test_a_mirror_that_never_answers_ends_the_setup(self):
+        p, calls = self.run_step("always", total="0")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "lib", ".packages")))
+        self.assertTrue(all(c.startswith("update") for c in calls), calls)
+
+
 if __name__ == "__main__":
     unittest.main()
