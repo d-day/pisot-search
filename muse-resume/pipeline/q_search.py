@@ -51,15 +51,22 @@ ENUM_Q_VERSION = 7
 # ENUM_Q_LAT_U=4 (default on in v4) runs the integer-lattice tail at up to four unknown
 # coefficients; any nonempty raw value other than exact "4" (including "3" rollback or
 # whitespace-padded values) is refused for proof work and isolated in checkpoints.
-# ENUM_Q_TZ_EXACT=1 (default off; docs/reviews/A6_tz_exact_design.md) makes a Toeplitz rejection
-# wait for an exact integer certificate and keeps the node without one (tz_exact_* counters);
-# enum_q.c activates it only on exact raw "1".
+# ENUM_Q_TZ_EXACT=1 (default off; docs/reviews/A6_tz_exact_design.md) certifies one decision: the
+# direct power-sum infeasibility test in vb_levinson rejects only on an exact integer certificate
+# (tz_exact_* counters); enum_q.c activates it only on exact raw "1".
+# ENUM_Q_EN_EXACT=1, ENUM_Q_TZP_EXACT=1, ENUM_Q_LAT_EXACT=1 and ENUM_Q_AM_EXACT=1 (default off;
+# docs/reviews/A6_fix_first_design.md) make the energy/tail, Toeplitz-product, lattice and
+# moment-search rejections wait for a certified re-check and keep the node or case without one
+# (en_exact_*, tzp_exact_*, lat_exact_*, am_exact_* counters); each activates only on exact raw "1".
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U',
-                'ENUM_Q_TZ_EXACT')
+                'ENUM_Q_TZ_EXACT', 'ENUM_Q_EN_EXACT', 'ENUM_Q_TZP_EXACT', 'ENUM_Q_LAT_EXACT',
+                'ENUM_Q_AM_EXACT')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
                      'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1'}
-RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1',
+                         'ENUM_Q_EN_EXACT': '1', 'ENUM_Q_TZP_EXACT': '1', 'ENUM_Q_LAT_EXACT': '1',
+                         'ENUM_Q_AM_EXACT': '1'}
 RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A')
 
 
@@ -102,7 +109,11 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?|fp_unsupported)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned)'
-    r'|tz_exact(?:_(?:calls|confirm|keep|nonneg|guard|mismatch))?)=(\d+)(?!\S)')
+    r'|tz_exact(?:_(?:calls|confirm|keep|nonneg|guard|mismatch))?'
+    r'|en_exact(?:_(?:(?:pt_|rng_|tail_)?(?:calls|confirm)|refuse|guard))?'
+    r'|tzp_exact(?:_(?:calls|confirm|refuse|guard|energy|split|joint))?'
+    r'|lat_exact(?:_(?:calls|confirm|refuse|guard|budget|tail|ep_refuse|gram_max_ppm))?'
+    r'|am_exact(?:_(?:calls|confirm|refuse|guard))?|rec_sat_hits)=(\d+)(?!\S)')
 
 
 def parse_research_counters(stderr):
@@ -178,7 +189,8 @@ def cube_pair_fault_text(counters):
 # Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
 # The same names as cluster/piece_store.py COUNTER_MAX_KEYS (a test keeps them equal).
 RESEARCH_MAX_COUNTERS = ('a1b0_alive_mode', 'cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2',
-                         'cpa_mode', 'cpc_mode', 'tz_exact')
+                         'cpa_mode', 'cpc_mode', 'tz_exact', 'en_exact', 'tzp_exact', 'lat_exact',
+                         'am_exact', 'lat_exact_gram_max_ppm')
 
 
 def merge_research_counters(state, counters, env=None):
