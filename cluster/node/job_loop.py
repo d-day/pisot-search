@@ -180,6 +180,7 @@ class Loop:
         self.updated_at = clock()   # run.sh's service updated the code at this start
         self._owner_checked_at = 0.0
         self.reported = (None, 0.0)
+        self.meminfo_path = '/proc/meminfo'
         self.disk_total = self.disk_used = None     # GB of the data disk, last looked at
         self.disk_seen = None                       # clock time of that look
         self.disk_base = None                       # (job id, GB used when it started)
@@ -319,8 +320,35 @@ class Loop:
             if self.jobs.get(jid, {}).get('state') != 'on':
                 del self.skipped_disk[jid]
 
+    def memory_gb(self):
+        """This machine's memory in GB, rounded UP to a multiple of 4 (the kernel keeps a few percent of a "64 GB"
+        machine, so MemTotal reads about 62), or None when it cannot be read. For `job.py start --memory-gb`."""
+        try:
+            with open(self.meminfo_path) as f:
+                for line in f:
+                    if line.startswith('MemTotal:'):
+                        return int(math.ceil(int(line.split()[1]) / (1 << 20) / 4.0) * 4)
+        except (OSError, ValueError, IndexError):
+            pass
+        return None
+
+    def memory_short_reason(self, job):
+        """Plain-English reason this node has too little memory for `job` (or cannot say), or None."""
+        if not job.get('memory_gb'):
+            return None
+        have = self.memory_gb()
+        fits, need = J.memory_ok(job, have)
+        if fits:
+            return None
+        return (f'memory is {have} GB, the job needs {need} GB' if have is not None
+                else f'memory cannot be read here, the job needs {need} GB')
+
     def disk_short_reason(self, job):
-        """Plain-English reason this node does not have enough free disk for `job`, or None."""
+        """Plain-English reason this node does not have enough free disk (or memory) for `job`, or None.
+        Memory is judged here too so a short node skips and reports the job exactly as for disk (`skipped_disk`)."""
+        mem = self.memory_short_reason(job)
+        if mem:
+            return mem
         if not job.get('disk_gb'):
             return None
         self.look_at_disk()
@@ -850,10 +878,12 @@ class Loop:
             self.save(self.disk_path, self.disk_growth)
 
     def disk_fields(self):
-        """The disk part of the report, in whole GB, so it changes only when it matters."""
+        """The disk part of the report, in whole GB, so it changes only when it matters. Also this machine's memory."""
+        mem = self.memory_gb()
+        extra = {} if mem is None else {'memory_gb': mem}
         if self.disk_total is None:
-            return {}
-        return {'disk_total_gb': round(self.disk_total),
+            return extra
+        return {**extra, 'disk_total_gb': round(self.disk_total),
                 'disk_free_gb': int((self.disk_total - self.disk_used) // 5 * 5),
                 'disk_job_growth_gb': {k: math.ceil(v) for k, v in self.disk_growth.items()}}
 

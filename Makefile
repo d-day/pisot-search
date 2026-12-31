@@ -123,6 +123,9 @@ CLUSTER_REST_1 = \
 	"bash cluster/ops/test_oci_burst.sh" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_flex_wake -v" \
+	"$(PYTHON) -m unittest cluster.test_flex_budget -v" \
+	"$(PYTHON) -m unittest cluster.test_job_memory -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_where -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_results_missing -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_same_code -v" \

@@ -123,6 +123,7 @@ SETTINGS = {
     'PISOT_TEST_WALK_CAP_B': (_WHOLE, 'program'),
 }
 DISK_MAX_GB = 100000
+MEMORY_MAX_GB = 4096
 DISK_HEADROOM = 1.2     # a node should have this times the job's estimate free (docs/JOBS.md, "Disk size")
 
 # Everything a job may contain, with the value used when it is left out.
@@ -158,6 +159,9 @@ DEFAULTS = {
     # Rough GB of disk the job adds on a node (its output, checkpoints and scratch files),
     # not counting the system and the code. 0 means nobody said.
     'disk_gb': 0,
+    # The least memory (GB) a node must have to take the job; 0 means no requirement. A node that does not
+    # report its memory does not take a job that states one (docs/JOBS.md, "Memory").
+    'memory_gb': 0,
     # Run on the node that ran this earlier job, so large local data stays on that machine.
     'same_node_as': '',
     # Work on one machine's own files (docs/JOBS.md, "Certificates and rechecks").
@@ -264,6 +268,7 @@ def check(raw):
     _int(job, 'priority', -100, 100)
     _int(job, 'per_cell', 0, 10 ** 6)
     _int(job, 'disk_gb', 0, DISK_MAX_GB)
+    _int(job, 'memory_gb', 0, MEMORY_MAX_GB)
     _int(job, 'workers', 0, MAX_WORKERS)
     b = job['budget_usd']
     if isinstance(b, bool) or not isinstance(b, (int, float)) or not 0 <= b <= MAX_BUDGET:
@@ -462,7 +467,7 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 's3_read', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 's3_read', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'memory_gb', 'same_node_as', 'certs', 'recheck',
                 'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min',
                 'expedite', 'table', 'pin')
 
@@ -498,6 +503,38 @@ def disk_ok(job, free_gb, grown_gb=0):
         return True, 0
     need = job['disk_gb'] * DISK_HEADROOM
     return free_gb + (grown_gb or 0) >= need, math.ceil(need)
+
+
+def memory_ok(job, node_gb):
+    """(fits, need_gb): does a node that reports `node_gb` of memory have what the job states? A job that states
+    nothing fits anywhere. A node that does not report its memory (None, or not a number) never takes a job that
+    states a need: unknown is not enough."""
+    need = job.get('memory_gb') or 0
+    if not need:
+        return True, 0
+    if isinstance(node_gb, bool) or not isinstance(node_gb, (int, float)):
+        return False, need
+    return node_gb >= need, need
+
+
+def memory_fit(job, nodes, now, fresh=900):
+    """Which nodes that could take `job` do not have the memory it states, like disk_fit.
+    Returns (short, unknown): short lists (node, GB it has, GB needed); unknown the nodes that reported lately but
+    did not say how much memory they have (older code: they never take such a job). Both are empty when the job states none."""
+    short, unknown = [], []
+    if not job.get('memory_gb'):
+        return short, unknown
+    for name, r in sorted(nodes.items()):
+        if now - r.get('ts', 0) >= fresh or (job['nodes'] and name not in job['nodes']):
+            continue
+        fits, need = memory_ok(job, r.get('memory_gb'))
+        if fits:
+            continue
+        if isinstance(r.get('memory_gb'), (int, float)) and not isinstance(r.get('memory_gb'), bool):
+            short.append((name, r['memory_gb'], need))
+        else:
+            unknown.append(name)
+    return short, unknown
 
 
 def disk_fit(job, nodes, now, fresh=900):
@@ -935,5 +972,5 @@ def queue_state(queue_uri, lease_ttl=1800, client=None, now=None):
 
 
 __all__ = ['BadJob', 'JobStore', 'S3Transient', 'cell_key', 'check', 'child_env', 'copies_results', 'disk_fit',
-           'disk_growth', 'disk_ok', 'job_env', 'lease_args', 'order', 'program_output', 'queue_of', 'queue_state',
+           'disk_growth', 'disk_ok', 'memory_ok', 'memory_fit', 'job_env', 'lease_args', 'order', 'program_output', 'queue_of', 'queue_state',
            'results_of', 's3_queue', 'test_queue', 'work_of']
