@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T17:43:53Z",
+ "generated_at": "2026-12-31T17:48:11Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,66 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-31T10:16:33Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52946475981,
-   "jobs": 20,
-   "longest_job": 111.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 930,
-   "slowest_checkout": 5.0,
-   "start_spread": 229.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     103.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     94.9,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     91.2,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     79.7,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     73.3,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     61.8,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 122.0,
-    "changes": 2.5,
-    "checks": 15.8,
-    "cluster": 26.0,
-    "enum": 2.0,
-    "fleet": 10.8,
-    "gap": 6.0,
-    "rust": 44.0,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 240.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "t3/qcache-reuse-off",
    "conclusion": "failure",
@@ -1698,6 +1638,30 @@
     "wait": 3.0
    },
    "wall": 224.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "review/940-astra-a15-951",
+   "conclusion": "success",
+   "created": "2026-12-31T17:47:28Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53011222088,
+   "jobs": 9,
+   "longest_job": 16.0,
+   "longest_job_name": "checks",
+   "pr": 952,
+   "slowest_checkout": 6.0,
+   "start_spread": 22.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 13.0,
+    "gap": 6.0,
+    "turnstile": 2.0,
+    "wait": 3.0
+   },
+   "wall": 28.0,
    "warn_sec": 200.0
   }
  ],
