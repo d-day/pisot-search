@@ -6,9 +6,14 @@
   exact Sturm sequences in Fractions: an independent check of the interlacing and the "at most one
   root <= 0" rule.
 - The sampler's estimate is within 4 standard errors of the exact node and leaf counts.
+- The weighted sampler nu_is.c is within 4 standard errors of the exact count at every depth, with no
+  table, a model table from nu_table.py and a random table (any table keeps it unbiased); it refuses a
+  zero floor, and with a zero floor and a table that misses most children it reads low (the check can fail).
 """
 import json
 import os
+import random
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -125,6 +130,67 @@ class NuSample(unittest.TestCase):
         for key in ("nodes", "leaves"):
             self.assertLess(abs(sa[key] - ex[key]), 4 * sa[key + "_se"], key)
         self.assertEqual(sa["width"][0], ex["width"][0])   # the first level is exact in every path
+
+
+@unittest.skipUnless(GCC, "needs gcc")
+class NuIs(unittest.TestCase):
+    M, K, Y = 4, 1, -5
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.exact_exe = os.path.join(cls.tmp, "nu")
+        cls.exe = os.path.join(cls.tmp, "nu_is")
+        subprocess.run([GCC, "-O2", "-o", cls.exact_exe, os.path.join(HERE, "nu_sample.c"), "-lm"], check=True)
+        subprocess.run([GCC, "-O2", "-o", cls.exe, os.path.join(HERE, "nu_is.c"), "-lm"], check=True)
+        out = subprocess.run([cls.exact_exe, str(cls.M), str(cls.K), str(cls.Y), "0", "0"],
+                             capture_output=True, text=True, check=True).stdout
+        cls.width = json.loads(out)["width"]
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def table(self, name, J, rows):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w") as f:
+            f.write("%d 128\n" % J)
+            for r in rows:
+                f.write(" ".join("%g" % x for x in r) + "\n")
+        return path
+
+    def run_is(self, J, table="-", seed=3, env=None, check=True):
+        p = subprocess.run([self.exe, str(self.M), str(self.K), str(self.Y), "500", "30", str(seed), str(J), table],
+                           capture_output=True, text=True, env=dict(os.environ, **(env or {})))
+        if check:
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return json.loads(p.stdout)
+        return p
+
+    def test_unbiased_with_any_table(self):
+        rnd = random.Random(5)
+        for J in range(1, self.M + 1):
+            exact = self.width[J - 1]
+            tables = {"plain": "-",
+                      "random": self.table("rn%d" % J, J, [[rnd.random() ** 4 for _ in range(128)] for _ in range(J)])}
+            if J >= 2:
+                tables["model"] = os.path.join(self.tmp, "model%d" % J)
+                subprocess.run([sys.executable, os.path.join(HERE, "nu_table.py"), str(self.Y), str(J), "100", "1",
+                                tables["model"]], check=True)
+            for name, t in tables.items():
+                d = self.run_is(J, t)
+                self.assertEqual(len(d["reps_W"]), 30)
+                if J == 1:
+                    self.assertEqual(d["mean"], exact)   # one interval at the root: exact
+                    continue
+                self.assertLess(abs(d["mean"] - exact), 4 * d["se"], (J, name, d["mean"], d["se"], exact))
+
+    def test_zero_floor_refused_and_reads_low(self):
+        J = self.M
+        shifted = self.table("sh", J, [[1 if b < 8 else 0 for b in range(128)] for _ in range(J)])
+        self.assertEqual(self.run_is(J, shifted, env={"NU_FLOOR": "0"}, check=False).returncode, 2)
+        d = self.run_is(J, shifted, env={"NU_FLOOR": "0", "NU_ALLOW_ZERO_FLOOR": "1"})
+        self.assertLess(d["mean"], 0.5 * self.width[J - 1])
 
 
 if __name__ == "__main__":
