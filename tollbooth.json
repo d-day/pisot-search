@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T18:52:19Z",
+ "generated_at": "2026-12-31T18:52:55Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,58 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "fix/certify-pin-deps",
-   "conclusion": "success",
-   "created": "2026-12-31T18:10:17Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53014478819,
-   "jobs": 16,
-   "longest_job": 133.0,
-   "longest_job_name": "cluster (cluster-rest-1, 8)",
-   "pr": 953,
-   "slowest_checkout": 5.0,
-   "start_spread": 140.0,
-   "suites": [
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     99.7,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     97.7,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.ops.test_job_status -v",
-     66.4,
-     60.0
-    ],
-    [
-     "bash cluster/ops/test_ops.sh",
-     64.9,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     60.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 61.8,
-    "changes": 2.0,
-    "checks": 5.3,
-    "cluster": 69.8,
-    "gap": 1.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 150.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/evaluate-high-degree-pruning-cuts",
    "conclusion": "success",
@@ -1614,6 +1562,57 @@
     "wait": 3.0
    },
    "wall": 212.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/caps-check-no-assert",
+   "conclusion": "success",
+   "created": "2026-12-31T18:48:42Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53019927418,
+   "jobs": 14,
+   "longest_job": 165.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 966,
+   "slowest_checkout": 5.0,
+   "start_spread": 203.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     154.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     94.8,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     77.8,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     65.4,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     64.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 166.0,
+    "changes": 5.0,
+    "checks": 8.0,
+    "gap": 24.0,
+    "turnstile": 3.0,
+    "wait": 8.0
+   },
+   "wall": 215.0,
    "warn_sec": 200.0
   },
   {
