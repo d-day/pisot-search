@@ -24,6 +24,7 @@ from math import comb, exp, gcd, log
 import mpmath as mp
 from sympy import Poly, symbols, ZZ
 import evidence
+import qcache_reuse
 import walk_selection
 
 z, y = symbols('z y')
@@ -943,7 +944,9 @@ def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2, name=None
     qp = _qcache_path(t, L, ceil, mode=mode or 'RAW', trace_k=trace_k)
     if use_cache:
         os.makedirs(CKPT_DIR, exist_ok=True)
-        if os.path.exists(qp):
+        # With reuse off no A1 or B0 cache file is read: not the shared A1B0 file (A1 included) and not B0's own
+        # `_B0_` file that _assemble_qcache also writes. Other modes keep their own cache. Files are still written below.
+        if os.path.exists(qp) and not (mode in ('A1B0', 'B0') and qcache_reuse.blocked(f't{t}.L{L}.{mode}', qp)):
             with open(qp) as f:
                 lines = [ln for ln in f.read().splitlines() if ln.strip()]
             return lines, 'qcache_hit', True
@@ -1053,7 +1056,7 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
             'ceiling': float(ceil), 'Q_count': len(lines),
             'survivors': survivors, 'stderr': stderr,
             'elapsed': time.time() - t0, 'stats': stats,
-            'resumed_from': start, 'qcache_hit': from_cache}
+            'resumed_from': start, 'qcache_hit': from_cache, **qcache_reuse.row_fields()}
 
 # ---------- split / checkpointed subtask enumeration ----------
 # A spec is [[e1lo,e1hi],[e2lo,e2hi],[e3lo,e3hi],...] (3 ranges classically,
@@ -1411,9 +1414,12 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     if os.path.exists(path):
         try:
             st = json.load(open(path))
+            # With reuse off a saved state that finished from the shared qcache (or only checked it) is
+            # not trusted: it is set aside and the cell enumerates its own tree.
+            distrust = not qcache_reuse.enabled() and bool(st.get('qcache_hit') or st.get('cache_checked'))
             # Backward-compatible version check: legacy v0.7 checkpoints without
             # enum_version default to 1 so live cluster progress is preserved.
-            if (st.get('case'), st.get('t'), st.get('delta'), st.get('L')) == \
+            if not distrust and (st.get('case'), st.get('t'), st.get('delta'), st.get('L')) == \
                     (case, t, delta, L) and \
                     st.get('enum_version', 1) == ENUM_Q_VERSION and \
                     st.get('trace_k', trace_k) == trace_k and \
@@ -1430,6 +1436,10 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
                     if not exact:       # drop lines of pieces that will run again, end the last line
                         _atomic_write(_surv_path(case, t, delta, L), ''.join(keep))
                     return st
+            elif distrust:
+                print(f'qcache_reuse_off {case}{t}.{delta}.{L}: the saved state finished from the shared '
+                      'qcache; starting the cell fresh', flush=True)
+                reason = 'qcache_reuse_off'
             else:
                 reason = 'incompatible'
         except (ValueError, OSError, AttributeError):
@@ -1509,7 +1519,8 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     qp = _qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k)
     if (case, delta) in (('A', 1), ('B', 0)) and \
             state['subtasks_done'] == 0 and state['Q_count'] == 0 and \
-            os.path.exists(qp) and not state.get('cache_checked'):
+            os.path.exists(qp) and not state.get('cache_checked') and \
+            not qcache_reuse.blocked(f'{case}{t}.{delta}.{L}', qp):
         lines = [ln for ln in open(qp).read().splitlines() if ln.strip()]
         t0 = time.time()
         # This checks a whole cell's Q lines in one go, often the longest
@@ -1988,6 +1999,7 @@ def _split_row(state, case, t, delta, L, survivors, trace_k):
             'elapsed': state['elapsed'], 'stats': state['stats'],
             'resumed_from': 0,
             'qcache_hit': bool(state.get('qcache_hit')),
+            **qcache_reuse.row_fields(),
             'split': {'subtasks_done': state['subtasks_done'],
                       'splits': state['splits'],
                       'timeouts': state['timeouts'],

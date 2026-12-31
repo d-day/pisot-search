@@ -57,7 +57,7 @@ DEFAULT_SKEW_LIMIT_S = 30      # clock skew guard (same as work_list.py)
 DEFAULT_SPILL_BYTES = 3_000    # a piece whose gzipped data is above this spills its big files to S3
 KEEP_INLINE_BYTES = 1_024      # a spilled piece still keeps files this small inside its record
 TABLE_UNITS = 25               # the always-free table: 25 read and 25 write units per second, whole fleet
-MAX_TABLE_UNITS = 500          # hard system-wide cap for symmetric table capacity
+MAX_TABLE_UNITS = 700          # hard system-wide cap for symmetric table capacity
 FLEET_SHARE = 0.8              # the part of them this queue may use (the rest: other jobs, mirror)
 DEFAULT_SCAN_S = 8.0           # a node re-reads a cell's pieces and leases at most this often
 DEFAULT_HEARTBEAT_TTL_S = 45   # fleet idle-demand heartbeat lifetime
@@ -522,7 +522,7 @@ class DynamoPieceQueue:
     def refresh_table_units(self, *, log=None, local_cores=None, total_cores=None):
         """Update table_units and BudgetedClient rates from live describe_table.
 
-        Caps the live capacity at MAX_TABLE_UNITS (200) and falls back to the
+        Caps the live capacity at MAX_TABLE_UNITS and falls back to the
         existing/configured capacity if describe_table returns None."""
         raw = self.read_table_units()
         if raw is None:

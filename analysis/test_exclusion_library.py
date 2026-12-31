@@ -57,7 +57,7 @@ class ExclusionLibrary(unittest.TestCase):
     def test_counts_match_the_repository_text(self):
         self.assertEqual(self.events['astra-pr7']['grid_new_quadrants'], 78)    # "78 of 263 tasks"
         self.assertEqual(self.events['root-caps']['grid_new_quadrants'], 15)    # "15 more tasks"
-        self.assertEqual(self.events['root-coord']['grid_new_quadrants'], 19)   # "19 quadrants"
+        self.assertEqual(self.events['root-coord']['grid_new_quadrants'], 20)   # "20 quadrants"
         self.assertEqual(len(self.events['astra-pr7']['thresholds']), 23)       # "the 23 cells"
         self.assertEqual(len(self.events['low-t-certs']['thresholds']), 40)     # "all 40 cells"
 
@@ -372,15 +372,19 @@ class IntroPage(unittest.TestCase):
         self.assertGreater(self.story['burn_usd_h'], 0)
 
     def test_the_root_caps_scale_the_t14_to_t17_rows(self):
-        """The dashboard multiplies those rows by ROOT_CAP_KEEP; the story must do the same."""
+        """The dashboard multiplies those rows by ROOT_CAP_KEEP, and t = 14, 15 by COORD_CAP_KEEP too;
+        the story must do the same."""
         with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
             page = f.read()
         raw = {int(t): float(a) for t, a in re.findall(r'rootKept\((\d+), ([\d.]+e\d+), 0\)', page)}
         keep = {int(t): float(a) for t, a, _ in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]',
                                                           re.search(r'const ROOT_CAP_KEEP = \{(.*?)\};', page, re.S).group(1))}
         self.assertEqual(sorted(raw), [14, 15, 16, 17])
+        coord = {int(t): float(a) for t, a, _ in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]',
+                                                           re.search(r'const COORD_CAP_KEEP = \{(.*?)\};', page, re.S).group(1))}
+        self.assertEqual(sorted(coord), [14, 15])          # root-coordinate closures in the search
         for t, nodes in raw.items():
-            self.assertAlmostEqual(self.story['today'][str(t)][0] / (nodes * keep[t]), 1.0, places=9)
+            self.assertAlmostEqual(self.story['today'][str(t)][0] / (nodes * keep[t] * coord.get(t, 1)), 1.0, places=9)
 
     def test_the_roots_on_step_one_are_the_pisot_polynomials_own(self):
         roots = self.story['roots']

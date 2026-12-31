@@ -7,7 +7,7 @@ This page explains the parts that decide what is shown for each cloud provider, 
 
 A pill is a small rounded label.\
 
-* **Status pill:** one per provider, drawn as a small ringed initial in the orchestrator bar at the top right: `G`, `A`, `OS` (ORA-SMALL), `OB` (ORA-BIG) and `L` (LOCAL).\
+* **Status pill:** one per provider, drawn as a small ringed initial in the orchestrator bar at the top right: `G`, `A`, `O` (ORA, every Oracle node) and `L` (LOCAL).\
   Its corner dot shows whether the provider's feed is live.\
   Its ring is a CPU gauge: a dim track in the provider's colour, with a bright arc from 12 o'clock clockwise that is that provider's `cpu_pct` (a full circle is 100%).\
   A stale or offline feed shows a bare track.\
@@ -54,10 +54,11 @@ A switch hides the provider's status pill.
 * **One visit only:** `?disable=ora,aws` hides those providers for that visit and saves nothing.
 * **Totals still count:** the totals, the heat map and its work marks include every provider, switched on or not.\
   The sparkline draws the nodes of the providers switched on.
-* **Oracle starts on for the configured group:** the page reads `docs/fleet.json` and switches on the box for `oracle.active_group`.\
-  `small` is ORA-SMALL and `big` is ORA-BIG; the other box starts off.
-  * **No file:** if it cannot be read, or names no group, both boxes start off.
-  * **Running:** a box also switches itself on, with no banner, once one of its nodes runs, and stays on for the visit.\
+* **Oracle starts on when an Oracle node exists:** there is one Oracle switch, ORA, for every Oracle node.\
+  The page reads `docs/fleet.json` and switches ORA on if a node of group `oracle` has state `exists`.
+  * **No file:** if it cannot be read, or lists no such node, ORA starts off.
+  * **Old names:** `oracle`, `oci`, `ora-small`, `ora-big`, `big` and a saved `orb` all mean ORA, in a `?disable=` link and in a saved setting.
+  * **Running:** ORA also switches itself on, with no banner, once any Oracle node runs, and stays on for the visit.\
     Switching one on by hand also keeps it on.
   * **Never saved:** this default is not written down; only your own switch changes are.
 
@@ -68,7 +69,7 @@ So the page does not let a running provider stay hidden.
 
 * **What happens:** if a provider is switched off while it is running, the page switches it back on.\
   If you switched it off by hand during this visit, a red banner names the provider and says why, and stays until you press Dismiss.\
-  A provider that was off from the start (the unconfigured Oracle box, or a choice saved earlier) comes back on quietly.
+  A provider that was off from the start (ORA with no Oracle node in `docs/fleet.json`, or a choice saved earlier) comes back on quietly.
 * **What counts as running:** a live feed, or a node that a fresh orchestrator file lists as `running` ([ORCHESTRATOR.md](ORCHESTRATOR.md)).\
   A stale feed or an old orchestrator file does not count.
 * **When a switch works again:** once the provider has stopped, switching it off sticks.
@@ -157,6 +158,15 @@ They are only as new as the day they were read, which the hover shows.
   It only warns about a disk whose data has not been read.
 * **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_fleet.py`.
 
+## Flex node colours
+
+Each Oracle flex node has one colour, picked from `FLEX_PALETTE` by its name, so it stays the same across reloads.
+
+* **Where it shows:** the heat-map squares, the marks under a row, the job rows of a test, the activity chart and the Nodes list tags.
+* **Legend:** a square with the node's number, such as `1` for `O-FLEX-1`, dimmed while the node is not live. Entries appear as `status_fleet.json` names the nodes.
+* **More than seven flex nodes:** the palette has seven colours, so some would repeat; the number still tells them apart.
+* **Tests:** `analysis/test_dashboard_flex.py`.
+
 ## Node activity sparkline
 
 The sparkline draws one line per node over its last 60 samples.\
@@ -188,7 +198,7 @@ The proof's rows and each test run's rows are drawn by the same function, so a c
 * **Where it lives:** `heatRowHtml` in `docs/dashboard.html` puts a row together: label, 14 cells, percentage.
 * **A view:** each kind of row has a view that says which cells it shows, which nodes are working for it, and its own marks.\
   The proof is one view and each test run is another.
-* **Node marks:** one per node whose box is on, in a fixed order, lit only for nodes working for that row's view.\
+* **Node marks:** one per node that is online and whose box is on, in a fixed order, lit only for nodes working for that row's view.\
   The tick box "only working nodes' marks" draws only the lit ones (kept in `localStorage`).\
   The rule for test runs is in [TEST_RUNS.md](TEST_RUNS.md), "The shared visuals".
 * **A new kind of row:** add a view and call `heatRowHtml`; do not copy the row markup.
@@ -343,6 +353,7 @@ The explorer has no header tab; the heat-map box links to it.
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
 * **Oracle default:** `python3 analysis/test_dashboard_oradefault.py`.
+* **ORA group and totals:** `python3 analysis/test_dashboard_ora.py` (also run by `make test-scripts`).
 * **Orchestrator bar and Nodes list:** `python3 analysis/test_dashboard_orchbar.py`.
 * **Recent jobs strip:** `python3 analysis/test_dashboard_jobs.py`.
 * **ORCH list:** `python3 analysis/test_dashboard_orchnode.py` (also run by `make test-scripts`).

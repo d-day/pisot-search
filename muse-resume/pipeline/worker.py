@@ -21,6 +21,7 @@ L caps modes (--caps-mode):
 import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
 import piece_worker
+import qcache_reuse
 import row_origin
 import walk_selection
 import fault_hooks
@@ -499,32 +500,69 @@ def test_run_details(path, run_id, env=None):
     return out
 
 
-def check_resume_env(path, run_id, env=None, coord_caps=False):
+def caps_mismatch(old, caps_version):
+    """What differs when a test run's record `old` was made under other caps than
+    caps_version, or None. A record without caps_version predates COORD_EXCL_L being
+    always applied: it covers the same cells only if the old closed-cell test switch was on
+    (coord_caps: true)."""
+    if caps_version is None:
+        return None
+    if 'caps_version' in old:
+        if old['caps_version'] == caps_version:
+            return None
+        return f'caps_version {old["caps_version"]}, not {caps_version}'
+    if old.get('coord_caps') is True:
+        return None
+    return f'no caps_version (older code, without the root-coordinate closures), not {caps_version}'
+
+
+def check_resume_env(path, run_id, env=None, caps_version=None):
     """Refusal message when this test run was started with other ENUM_Q_*
-    settings or another PISOT_TEST_COORD_CAPS, or None: its checkpoints hold a tree
-    searched one way, and finishing it another way would mix the two."""
+    settings or under other caps, or None: its checkpoints hold a tree searched
+    one way, and finishing it another way would mix the two."""
     try:
         with open(path) as f:
             old = json.load(f)
     except (OSError, ValueError):
         return None
-    if not isinstance(old, dict) or old.get('run_id') != run_id or 'enum_q_env' not in old:
+    if not isinstance(old, dict) or old.get('run_id') != run_id:
+        return None
+    differs = caps_mismatch(old, caps_version)
+    if differs:
+        return (f'test run {run_id} was started with {differs}: it covers other cells. '
+                'Finish it with the code and --caps-mode that started it, or use a new run id.')
+    if 'enum_q_env' not in old:
         return None
     now = enum_q_env(env)
     if old['enum_q_env'] != now:
         return (f'test run {run_id} was started with ENUM_Q settings '
                 f'{old["enum_q_env"]}, not {now}. Use the same settings, or a '
                 'new run id.')
-    if bool(old.get('coord_caps', False)) != bool(coord_caps):
-        return (f'test run {run_id} was started with PISOT_TEST_COORD_CAPS='
-                f'{int(bool(old.get("coord_caps", False)))}, not {int(bool(coord_caps))}. '
-                'Use the same setting, or a new run id.')
     return None
 
 
-def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
-    """Refusal message when this node's ENUM_Q_* settings differ from the ones
-    the shared test run was started with, or None. The first node to start
+def _check_done_at_start(cells, results_path, archive_dir, s3q, log=print):
+    """PISOT_QCACHE_REUSE off: every in-range A1/B0 cell already done (a row in the results file, a committed
+    ledger file, an S3 done marker) must say it was enumerated with reuse off. Prints one line with the count
+    and one per refused cell; exits with an error naming them if any fails. Returns the cells that passed.
+    Fatal rather than 'search it again': the old row, file and marker stay, and the results file only grows, so
+    a second search of the cell could not replace them (and would cost its whole search for nothing)."""
+    verdicts = qcache_reuse.verify_done_cells(cells, results_path, archive_dir, s3q)
+    bad = {k: v for k, v in verdicts.items() if v is not None}
+    log(f'qcache_reuse start check: {len(verdicts)} done A1/B0 cell(s) checked (results file, committed ledger, '
+        f'S3 markers), {len(bad)} refused', flush=True)
+    for k, (kind, why) in sorted(bad.items()):
+        log(f'qcache_reuse refused {qcache_reuse.cell_label(k)}: {why}', flush=True)
+    if bad:
+        k, (kind, why) = sorted(bad.items())[0]
+        more = f' ({len(bad) - 1} more cell(s): see the lines above.)' if len(bad) > 1 else ''
+        raise SystemExit('ERROR: ' + qcache_reuse.refusal_text(k, why, kind) + more)
+    return {k for k, v in verdicts.items() if v is None}
+
+
+def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0, caps_version=None):
+    """Refusal message when this node's ENUM_Q_* settings or caps differ from the
+    ones the shared test run was started with, or None. The first node to start
     writes them to the run's queue folder (create-only, so two first nodes
     cannot both win); every later node, including one added partway, compares."""
     now = enum_q_env(env)
@@ -543,9 +581,10 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
         rec['split_bias_pct'] = bias
     if geo:
         rec['init_e2_geo'] = True
-    coord = env_.get('PISOT_TEST_COORD_CAPS', '') == '1'
-    if coord:       # recorded only when on, as above
-        rec['coord_caps'] = True
+    reuse = qcache_reuse.enabled(env_)
+    rec.update(qcache_reuse.row_fields(env_))    # recorded only when off: a default run is recorded as before
+    if caps_version is not None:
+        rec['caps_version'] = caps_version
     body = json.dumps(rec, sort_keys=True).encode()
     for attempt in range(tries):
         if queue.put_blob_once(RUN_SETTINGS, body):
@@ -574,10 +613,17 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
                         f'split_bias_pct={old.get("split_bias_pct", 50)}, '
                         f'init_e2_geo={bool(old.get("init_e2_geo", False))}; this node has '
                         f'{bias}, {geo}. Use the same settings on every node of a run, or a new run id.')
-            if bool(old.get('coord_caps', False)) != coord:
+            if (old.get('qcache_reuse') is not False) != reuse:
+                # A record without the field comes from a node with reuse on, or code older than the switch.
                 return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
-                        f'PISOT_TEST_COORD_CAPS={int(bool(old.get("coord_caps", False)))}, this node has '
-                        f'{int(coord)}. Use the same setting on every node of a run, or a new run id.')
+                        f'PISOT_QCACHE_REUSE={"off" if old.get("qcache_reuse") is False else "on"}, this node has '
+                        f'{"on" if reuse else "off"}. A node with reuse on can finish B0 from the shared Q-cache '
+                        'and the others would count it. Use the same setting (and current code) on every node '
+                        'of a run, or a new run id.')
+            differs = caps_mismatch(old, caps_version)
+            if differs:
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with {differs}. '
+                        'Use the same code and --caps-mode on every node of a run, or a new run id.')
             return None
         time.sleep(wait * (attempt + 1))
     return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
@@ -772,6 +818,9 @@ def main():
                     default=float(os.environ.get('PISOT_PATIENT_DRAIN_SECONDS', '180')),
                     help='same, for SIGUSR1 (planned stops; default 180)')
     args = ap.parse_args()
+    if 'PISOT_TEST_COORD_CAPS' in os.environ:   # removed (#930); refused so that =0 is not silently ignored
+        raise SystemExit('ERROR: PISOT_TEST_COORD_CAPS was removed (#930): the root-coordinate closures '
+                         'always apply, so it can neither turn them on nor off. Unset it.')
     _STOP['short'], _STOP['patient'] = args.drain_seconds, args.patient_drain_seconds
     for _name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
         if hasattr(signal, _name):
@@ -848,13 +897,6 @@ def main():
             f'ERROR: --caps-mode {caps_mode} is specific to trace -2; '
             f'use --caps-mode none for --trace-k {trace_k} (unconditional).'
         )
-    # Root-coordinate whole-cell closures (Step 2 of docs/T14_FABLE_PLAN.md), off unless
-    # PISOT_TEST_COORD_CAPS=1. Not approved for proof work: a test run only, and trace -2 only.
-    coord_caps = os.environ.get('PISOT_TEST_COORD_CAPS') == '1'
-    if coord_caps and (not args.test_run or trace_k != 2
-                       or caps_mode not in ('claimed', 'certified')):
-        raise SystemExit('ERROR: PISOT_TEST_COORD_CAPS=1 needs --test-run, trace -2 and '
-                         '--caps-mode claimed or certified (not approved for proof work).')
     # degree-dependent L caps by dmax row: (A,B); apply row with smallest dmax>=d
     CLAIMED = [(22,6,9),(25,9,10),(28,9,12),(30,11,13),(32,11,13),
                (34,12,14),(35,13,14),(36,13,15),(37,14,15)]
@@ -880,17 +922,26 @@ def main():
         (16, 'B', 1): 10, (16, 'A', 0): 10, (16, 'A', 1): 10,
         (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
     }
-    # Root-coordinate whole-cell closures (first excluded L, inclusive), used only with
-    # PISOT_TEST_COORD_CAPS=1. Each entry lowers the thresholds above: the certificates of
-    # analysis/root_coordinate_cuts exclude every A_1 of the window in all eight masks
-    # for each L from this value up to ROOT_EXCL_L, for Pisot UNITS only (review A4b).
-    # Evidence: docs/reviews/STEP0_root_coordinate_signoff.md (claims-t14-8 for t=14,
-    # the archive folder root_t15 for t=15). Checked by analysis/test_coord_caps.py.
+    # Root-coordinate whole-cell closures (first excluded L, inclusive). Each entry lowers
+    # the thresholds above: the certificates of analysis/root_coordinate_cuts exclude every
+    # A_1 of the window in all eight masks for each L from this value up to ROOT_EXCL_L,
+    # for Pisot UNITS only (review A4b). Approved for proof work by Drew, 2026-12-31
+    # (docs/reviews/CELLBLOCK.md). Evidence:
+    # docs/reviews/STEP0_root_coordinate_signoff.md (claims-t14-8 for t=14, the archive
+    # folder root_t15 for t=15). Checked by analysis/test_coord_caps.py.
     COORD_EXCL_L = {
         (14, 'B', 0): 7,  (14, 'B', 1): 7,  (14, 'A', 0): 7,  (14, 'A', 1): 7,
         (15, 'B', 0): 8,  (15, 'B', 1): 7,  (15, 'A', 0): 8,  (15, 'A', 1): 8,
     }
-    def l_cap(case, t, delta, d, root=True):
+    # Which cells this run covers. Recorded with a test run, so one started under other caps
+    # is not finished under these (check_resume_env, check_shared_run_env).
+    caps_version = hashlib.sha256(json.dumps(
+        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
+         sorted((list(k), v) for k, v in ROOT_EXCL_L.items()),
+         sorted((list(k), v) for k, v in COORD_EXCL_L.items())],
+        sort_keys=True).encode()).hexdigest()[:12]
+    def l_cap(case, t, delta, d, upto=3):
+        # upto: how many exclusion tables apply (ASTRA, root-bound, root-coordinate).
         if caps_mode == 'none': return 60
         if caps_mode == 'large': return 16 if case=='A' else 19
         table = CLAIMED if caps_mode in ('claimed', 'certified') else WEAKER
@@ -900,8 +951,7 @@ def main():
                 cap = ca if case=='A' else cb
                 break
         if caps_mode in ('claimed', 'certified'):
-            tables = (ASTRA_EXCL_L, ROOT_EXCL_L) + ((COORD_EXCL_L,) if coord_caps else ())
-            for excl_table in tables if root else (ASTRA_EXCL_L,):
+            for excl_table in (ASTRA_EXCL_L, ROOT_EXCL_L, COORD_EXCL_L)[:upto]:
                 excl = excl_table.get((t, case, delta))
                 if excl is not None and excl - 1 < cap:
                     cap = excl - 1
@@ -923,7 +973,7 @@ def main():
         init_phases['verify_access_sec'] = round(time.perf_counter() - _tp, 4)
         if args.test_run:
             _tp = time.perf_counter()
-            refusal = check_shared_run_env(s3q, args.test_run)
+            refusal = check_shared_run_env(s3q, args.test_run, caps_version=caps_version)
             init_phases['shared_env_sec'] = round(time.perf_counter() - _tp, 4)
             if refusal:
                 raise SystemExit('ERROR: ' + refusal)
@@ -963,7 +1013,7 @@ def main():
                            if caps_mode in ('certified', 'claimed') and trace_k == 2 else None)
     live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
-          f'coord_caps={int(coord_caps)} shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
+          f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
     hb_note = q_search.heartbeat_note()
     if hb_note:
         print(hb_note, flush=True)
@@ -976,7 +1026,8 @@ def main():
     only = parse_only_cells(args.only_cells)
     pending = []
     skipped = []
-    root_capped = []   # cells only ROOT_EXCL_L (or COORD_EXCL_L) removes: reported once, below
+    root_capped = []   # cells only ROOT_EXCL_L removes: reported once, below
+    coord_capped = []  # cells only COORD_EXCL_L removes on top of that: reported once, below
     universe = []      # every cell this run covers, done or not (test runs)
     if args.interleave_t:
         outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
@@ -994,9 +1045,9 @@ def main():
             if only is not None and key not in only:
                 continue        # not this worker's: left pending for other nodes
             if L > l_cap(case, t, delta, degree_d(case, t, delta)) or key in live_caps.keys:
-                if key not in live_caps.keys and \
-                        L <= l_cap(case, t, delta, degree_d(case, t, delta), root=False):
-                    root_capped.append(key)
+                d = degree_d(case, t, delta)
+                if key not in live_caps.keys and L <= l_cap(case, t, delta, d, upto=1):
+                    (coord_capped if L <= l_cap(case, t, delta, d, upto=2) else root_capped).append(key)
                 skipped.append((key, 'capped'))
                 continue
             universe.append(key)
@@ -1029,6 +1080,14 @@ def main():
         print(f'FATAL: PISOT_FAIL_CELL={fault_cell} is not a cell this worker will search (outside the t range, '
               'not a cell of this search, in another shard or capped); the fault could not happen', flush=True)
         raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    # With PISOT_QCACHE_REUSE off, a cell that is already done must have been enumerated with reuse off
+    # (review A17, N1/G4): checked here, before any work, for the classic and the piece-queue path alike.
+    reuse_off = not qcache_reuse.enabled()
+    reuse_ok = set()        # in-scope cells whose records passed; a cell outside it is never counted
+    reuse_scope = {k for k in universe if qcache_reuse.in_scope(k)}
+    if reuse_off:
+        start_done = sorted(k for k, why in skipped if why == 'done_elsewhere' and k in reuse_scope)
+        reuse_ok.update(_check_done_at_start(start_done, results_path, ledger.archive_dir, s3q))
     order_name = os.environ.get('PISOT_CLAIM_ORDER', '').strip()
     if order_name and order_name != 'list':
         pending[:] = claim_order_for(pending, order_name, args.interleave_t)
@@ -1045,6 +1104,9 @@ def main():
     print(f'root_caps_skipped={len(root_capped)}'
           + (' ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in sorted(root_capped)) if root_capped else ''),
           flush=True)
+    print(f'coord_caps_skipped={len(coord_capped)}'
+          + (' ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in sorted(coord_capped)) if coord_capped else ''),
+          flush=True)
     shadow_path = os.environ.get('PISOT_SHADOW_LEDGER_PATH') or \
         os.path.join(os.path.dirname(os.path.abspath(results_path)), 'shadow_ledger.jsonl')
     shadow = ShadowLedger(shadow_path,
@@ -1056,15 +1118,10 @@ def main():
     # Written into every row this run finishes: proof or test, which run, which commit
     # (muse-resume/pipeline/row_origin.py; the piece queue adds its table below).
     origin = row_origin.build(args.test_run, git_sha or '')
-    caps_version = hashlib.sha256(json.dumps(
-        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
-         sorted((list(k), v) for k, v in ROOT_EXCL_L.items())]
-        + ([sorted((list(k), v) for k, v in COORD_EXCL_L.items())] if coord_caps else []),
-        sort_keys=True).encode()).hexdigest()[:12]
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
-        refusal = check_resume_env(run_file, args.test_run, coord_caps=coord_caps) \
+        refusal = check_resume_env(run_file, args.test_run, caps_version=caps_version) \
             or _run_about().refusal(run_file, args.test_run)
         if refusal:
             raise SystemExit('ERROR: ' + refusal)
@@ -1079,11 +1136,12 @@ def main():
             'exclusions_version': live_caps.version, 'sub_timeout': args.sub_timeout,
             'workers': workers, 'window': window, 'git_sha': git_sha,
             'git_dirty': git_dirty, 'shared': bool(args.s3_queue),
-            'enum_q_env': enum_q_env(), **({'coord_caps': True} if coord_caps else {}),
+            'enum_q_env': enum_q_env(),
             'cells': [list(k) for k in universe if k not in live_caps.keys]})
     _write_run_file()
     init_phases['plan_sec'] = round(time.perf_counter() - _t_plan_start, 4)
     init_phases['total_init_sec'] = round(time.perf_counter() - t_proc_start, 4)
+    qcache_reuse.announce()
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
@@ -1096,6 +1154,7 @@ def main():
                 max_subtasks=args.max_subtasks or None,
                 inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
                 lazy_claim=lazy_claim,
+                **qcache_reuse.row_fields(),
                 **({'astra_walk': walk_engine} if walk_engine != 'python' else {}),
                 init_phases=init_phases)
     submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
@@ -1184,6 +1243,8 @@ def main():
             # A saved file of the cell cannot be read, and a solution may be in it: store and delete nothing.
             _quarantine_task(key, f'saved progress cannot be read: {e!r}')
             return
+        if reuse_off:
+            _reuse_vet([key], own_row=r)        # a row that took the cache is never written or marked done
         if s3q is not None:
             _wait_for_uploads(key)
             tname = f'{case}_{t}_d{delta}_L{L}'
@@ -1301,10 +1362,81 @@ def main():
         if not in_flight_specs.get(key):
             _retire(key)
 
+    pool_ref = {}            # the process pool, for _reuse_fatal
+    reuse_held = set()       # done-looking cells whose records could not be read yet: kept out of `done`
+    reuse_held_since = {}    # cell -> when it was first held; qcache_reuse.HOLD_GIVE_UP_SEC ends the wait (N5)
+    reuse_retry = [0.0]
+
+    def _reuse_fatal(message):
+        """Stop the worker for a done cell that cannot stand with reuse off: no new work, in-flight searches
+        are killed (they would not be used), leases are given back, and the run ends with exit 1."""
+        print(f'ERROR: {message}', flush=True)
+        shadow.emit('run_end', reason='error', error=message[:500], tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _kill_pool_children()
+        if pool_ref.get('ex') is not None:
+            pool_ref['ex'].shutdown(wait=False, cancel_futures=True)
+        _release_leases()
+        raise SystemExit(1)
+
+    def _reuse_vet(keys, own_row=None):
+        """Reuse off: the keys of `keys` that may be counted as done. An A1/B0 cell in range that is not yet
+        verified has its records read now (results rows, committed ledger, S3 marker); a record that fails
+        stops the worker (`_reuse_fatal`), one that cannot be read leaves the cell out and held for a retry.
+        `own_row`: the row this node just built for the one key, checked before it is written anywhere."""
+        if not reuse_off:
+            return set(keys)
+        ok = set()
+        todo = []
+        for k in keys:
+            if k in reuse_ok or k not in reuse_scope:
+                ok.add(k)
+            else:
+                todo.append(k)
+        if not todo:
+            return ok
+        if own_row is not None:
+            verdicts = {k: (('bad', why) if (why := qcache_reuse.reused_done_problem(
+                qcache_reuse.fields_of(own_row), 'the row this node built')) else None) for k in todo}
+        else:
+            verdicts = qcache_reuse.verify_done_cells(todo, results_path, ledger.archive_dir, s3q)
+        for k, v in verdicts.items():
+            if v is None:
+                reuse_ok.add(k)
+                reuse_held.discard(k)
+                ok.add(k)
+            elif v[0] == 'bad':
+                print(f'qcache_reuse refused {qcache_reuse.cell_label(k)}: {v[1]}', flush=True)
+                _reuse_fatal(qcache_reuse.refusal_text(k, v[1], 'bad'))
+            else:
+                now = time.monotonic()
+                since = reuse_held_since.setdefault(k, now)
+                if now - since > qcache_reuse.HOLD_GIVE_UP_SEC:     # N5: not a bad moment any more
+                    print(f'qcache_reuse refused {qcache_reuse.cell_label(k)}: {v[1]} (held {now - since:.0f}s)',
+                          flush=True)
+                    _reuse_fatal(qcache_reuse.hold_text(qcache_reuse.cell_label(k), now - since, v[1]))
+                if k not in reuse_held:
+                    print(f'qcache_reuse waiting on {qcache_reuse.cell_label(k)}: {v[1]}', flush=True)
+                reuse_held.add(k)
+        return ok
+
     def _reconcile():
         nonlocal tasks_done
         before = len(done), live_caps.version
         poll.update(done, _report)
+        if reuse_off:
+            # Cells another node finished since the last look (the results file, S3 markers): counted only
+            # once their records pass. Held cells are asked again every 10 s; Poll adds them back each time.
+            fresh = {k for k in done if k not in reuse_ok and k in reuse_scope}
+            cand = fresh | reuse_held
+            if cand and (fresh - reuse_held or time.monotonic() >= reuse_retry[0]):
+                reuse_retry[0] = time.monotonic() + qcache_reuse.HOLD_RETRY_SEC
+                ok = _reuse_vet(sorted(cand))
+                done.difference_update(cand - ok)
+                done.update(ok & cand)
+            else:
+                done.difference_update(cand)
         tasks_done = len(done)
         if before[1] != live_caps.version:
             _write_run_file()
@@ -1481,8 +1613,8 @@ def main():
         standalone B0 tree, which is a valid, harder-pruned alternative with
         the same results).  A B0 task that already started standalone (a
         resumed checkpoint) keeps that path."""
-        if not (k[0] == 'B' and k[2] == 0):
-            return False
+        if not (k[0] == 'B' and k[2] == 0) or not qcache_reuse.enabled():
+            return False        # with PISOT_QCACHE_REUSE off there is nothing to wait for: B0 enumerates its own tree
         twin = ('A', k[1], 1, k[3])
         if twin in done or twin in quarantined or twin in live_caps.keys:
             return False
@@ -1508,7 +1640,8 @@ def main():
             held_seen.pop(key, None)
             return True
         if info.get('reason') == 'done':
-            done.add(key)
+            if key in _reuse_vet([key]):        # reuse off: counted only once its records pass
+                done.add(key)
         elif 'lease_ttl' in info and held_seen.get(key) != info.get('previous_host'):
             # Diagnostics for the lease wait: who held the cell and how old its lease was, once per holder.
             held_seen[key] = info.get('previous_host')
@@ -1530,6 +1663,8 @@ def main():
         standalone B0 checkpoint would force the slow path. Its saved answers are
         still taken over (_ckpt_pull without body)."""
         case, t, delta, L = k
+        if not qcache_reuse.enabled():      # PISOT_QCACHE_REUSE off: B0 never filters the cache, so it pulls its own body
+            return False
         return (case, delta) == ('B', 0) and os.path.exists(_qcache_path(
             t, L, ceiling(case, t, delta, L, trace_k=trace_k), mode='A1B0', trace_k=trace_k))
 
@@ -1625,7 +1760,8 @@ def main():
                 if (case, delta) in (('A', 1), ('B', 0)) and \
                         st['subtasks_done'] == 0 and st['Q_count'] == 0 and \
                         not st.get('pending_checks') and \
-                        os.path.exists(qp) and not st.get('cache_checked'):
+                        os.path.exists(qp) and not st.get('cache_checked') and \
+                        not qcache_reuse.blocked(f'{case}{t}.{delta}.{L}', qp):
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'qcache', None
                 if not st['queue'] and st.get('pending_atomic'):
@@ -1718,6 +1854,7 @@ def main():
             notify=lambda k, why: __import__('pisot_ntfy').send_notice(
                 __import__('pisot_ntfy').task_quarantined(k, why)),
             progress_path=os.path.join(os.path.dirname(os.path.abspath(results_path)), 'pieces.json'),
+            **({'start_done': sorted(reuse_ok)} if reuse_off else {}),
         )
         write_progress({0: 'pipeline_done', 75: 'pipeline_paused_signal'}.get(
                            pq_res['exit_code'], 'pipeline_failed'),
@@ -1771,6 +1908,7 @@ def main():
                 max_workers=workers, initializer=_pool_init,
                 initargs=(q_search.CKPT_DIR, filter_stop)) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
+        pool_ref['ex'] = ex
         while pending or active or in_flight or held_elsewhere:
             _reconcile()
             _ckpt_push_due()

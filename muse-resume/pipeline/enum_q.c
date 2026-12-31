@@ -76,6 +76,13 @@
     defined(__ASSOCIATIVE_MATH__) || defined(__RECIPROCAL_MATH__)
 #error "enum_q must not be built with -ffast-math, -Ofast, -funsafe-math-optimizations or similar"
 #endif
+// The tail penalty (tp_node_prepare: slow gam = 256*2^-63; tp_pen: denominator pad 2.7755575615628914e-17)
+// and the long double bound estimates use constants sized for a 64-bit mantissa (x87 80-bit). With
+// a binary64 long double (-mlong-double-64, MSVC) the slow penalty can overstate and prune a
+// feasible prefix (docs/reviews/A6_astra_review.md, finding 4). No such platform is supported.
+#if LDBL_MANT_DIG < 64
+#error "enum_q needs a long double with a 64-bit mantissa (x87 80-bit); its tail-penalty constants are not valid for LDBL_MANT_DIG < 64"
+#endif
 // The cube-pair test macros change what the A1B0 cut prunes or perturb its constants. They are
 // for the unit tests only, which also define ENUM_Q_TEST_BUILD; any other build that sets one fails.
 #if !defined(ENUM_Q_TEST_BUILD) && (defined(CPA_TEST_CUT) || defined(CPA_KILL_BELOW) || \
@@ -992,25 +999,43 @@ static int __attribute__((noinline)) vb_prepare_checked(int n, long long Ecap, _
 
 // Exact per-node base values with E_n = 0:  A_n = azb + (-1)^n E,  S_n = sb - (-1)^n n L^{n-1} E.
 // Returns 1 if usable (no overflow risk for the E range up to Ecap), else 0.
+// Order (A.6 review, finding 5): both long double magnitude estimates run first and reject exactly as
+// before, because they read no integer product. Only then does the integer arithmetic run, every
+// __int128 step overflow-checked; an overflow that the estimates did not foresee (a negative E_[i]
+// lowers azm) fails open: return 0, as for a rejecting estimate, so no wrapped value is read and nothing
+// is pruned. The AZ_*SZ_ product comes before the ipowL_ factor, so a zero SZ_ cannot overflow it.
+// Results are the same whenever nothing overflows. (The vb_chk path above counts an overflow and
+// switches the A1B0 cut off instead.)
 static inline int vb_prepare(int n, long long Ecap, __int128 *azb, __int128 *sb){
   if(__builtin_expect(vb_chk,0)) return vb_prepare_checked(n, Ecap, azb, sb);
   if(!vb_ok_[n-1] || ipowL_[n] == 0) return 0;
-  __int128 az=0; long double azm=(long double)Ecap;
-  for(int i=0;i<n;i++){
-    __int128 term = ibinom_[2*(t-i)][n-i] * (__int128)E_[i];
-    azm += (long double)binom_[2*(t-i)][n-i] * (long double)E_[i];
-    if(i&1) az -= term; else az += term;
-  }
+  long double azm=(long double)Ecap;
+  for(int i=0;i<n;i++) azm += (long double)binom_[2*(t-i)][n-i] * (long double)E_[i];
   if(azm > 1e30L) return 0;
   long double sm = (long double)n * azm * ipowL_ld_[n-1];
-  __int128 s = (__int128)n * az * ipowL_[n-1];
-  for(int i=1;i<n;i++){
-    long double mg = fabsl(az_ld_[i]) * ipowL_ld_[i-1] * fabsl(sz_ld_[n-i]);
-    sm += mg;
-    s += AZ_[i] * ipowL_[i-1] * SZ_[n-i];
-  }
+  for(int i=1;i<n;i++) sm += fabsl(az_ld_[i]) * ipowL_ld_[i-1] * fabsl(sz_ld_[n-i]);
   if(sm > 1e36L) return 0;
-  *azb = az; *sb = -s;
+  int ovf=0;
+  __int128 az=0, term, x, s, nsb, se, e=(Ecap<0) ? -(__int128)Ecap : (__int128)Ecap, y;
+  for(int i=0;i<n;i++){
+    ovf |= __builtin_mul_overflow(ibinom_[2*(t-i)][n-i], (__int128)E_[i], &term);
+    if(i&1) ovf |= __builtin_sub_overflow(az, term, &az); else ovf |= __builtin_add_overflow(az, term, &az);
+  }
+  ovf |= __builtin_mul_overflow((__int128)n, az, &x);
+  ovf |= __builtin_mul_overflow(x, ipowL_[n-1], &s);
+  for(int i=1;i<n;i++){
+    ovf |= __builtin_mul_overflow(AZ_[i], SZ_[n-i], &x);     // |x| <= the estimate's term unless a factor is 0
+    ovf |= __builtin_mul_overflow(x, ipowL_[i-1], &x);
+    ovf |= __builtin_add_overflow(s, x, &s);
+  }
+  // What vb_set_moment will do for any |E| <= |Ecap| (the checks of vb_prepare_checked).
+  ovf |= __builtin_sub_overflow((__int128)0, s, &nsb);
+  ovf |= __builtin_mul_overflow((__int128)n, ipowL_[n-1], &se);
+  ovf |= __builtin_mul_overflow(se, e, &se);
+  ovf |= __builtin_add_overflow(az, e, &y) | __builtin_sub_overflow(az, e, &y);
+  ovf |= __builtin_add_overflow(nsb, se, &y) | __builtin_sub_overflow(nsb, se, &y);
+  if(ovf) return 0;
+  *azb = az; *sb = nsb;
   return 1;
 }
 

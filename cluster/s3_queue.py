@@ -567,6 +567,12 @@ class S3WorkQueue:
     def list_done(self):
         return set(self._list_keys('done').keys())
 
+    def get_done(self, task_key):
+        """The record a node wrote to done/<task_key>.json (the cell's result row), or None when there is
+        none. Raises S3Transient when it cannot be read. Only a reuse-off worker reads it, to check how a
+        cell was finished (muse-resume/pipeline/qcache_reuse.py); nothing else calls it."""
+        return self._get_json_with_etag(self._k('done', task_key))[0]
+
     def claim_ages(self):
         """{task_key: seconds since its claim object was last written, or None
         if unknown}, from ONE listing call. Lets a worker skip retrying cells

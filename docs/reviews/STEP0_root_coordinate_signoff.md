@@ -1,6 +1,6 @@
 # Step 0: the evidence for using the root-coordinate closures
 
-This page collects, in one place, what is known about the root-coordinate certificates before Drew decides whether Step 2 of [`docs/T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md) may use them.\
+This page collects what is known about the root-coordinate certificates before Drew decides whether Step 2 of [`docs/T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md) may use them.\
 Step 2 lets the search skip whole cells that the certificates close.\
 It is a proof-path change under `PROOF-PATH` in `AGENTS.md`, so only Drew can approve it.
 
@@ -13,11 +13,11 @@ It is a proof-path change under `PROOF-PATH` in `AGENTS.md`, so only Drew can ap
 A cell is closed when the certificates exclude every `A_1` in its window, for all 8 masks (`0..7`).\
 A certificate is a short record that proves a set of patterns cannot hold a Pisot unit.
 
-| Trace | Closed cells | Data |
+| Trace, cases | Closed cells | Data |
 |---|---|---|
-| `t = 14` | `L = 7`, `L = 8`, all cases | `claims-t14-8` |
-| `t = 15` | `L = 8`, `L = 9`, all cases | `root_t15` |
-| `t = 15` | `B1` `L = 7` | `root_t15` |
+| `t = 14`, all cases | `L = 7`, `L = 8` | `claims-t14-8` |
+| `t = 15`, all cases | `L = 8`, `L = 9` | `root_t15` |
+| `t = 15`, `B1` | `L = 7` | `root_t15` |
 
 - `claims-t14-8` is the claims run from the stage 1a, 1b and fin searches.
 - `root_t15` is the t=15 folder of the 2026-12-23 certificate archive (`t14-cuts2`).
@@ -39,11 +39,11 @@ The second is ASTRA's independent checker from [PR #710](https://github.com/d-da
 **`claims-t14-8`:**
 
 - `claims-t14-9`: the same claims run again with the hardened checkers (PRs #811, #819, #837).
-  1,296 claims, 0 uncovered.
-  12,170,024 certificates, 0 failed.
-  `certcheck-fast` in mode `both` (fast path and exact check on every record).
-  Same `claims_sha256` (`e6f8c3f3…`) as `claims-t14-8`.
-  Code `a66b403b`, checker `sha256` `fd7a21b6…`.
+  - 1,296 claims, 0 uncovered.
+  - 12,170,024 certificates, 0 failed.
+  - `certcheck-fast` in mode `both` (fast path and exact check on every record).
+  - Same `claims_sha256` (`e6f8c3f3…`) as `claims-t14-8`.
+  - Code `a66b403b`, checker `sha256` `fd7a21b6…`.
 - `astra-indep-5`: the independent checker on the same inputs.
   1,296 claims agree, 0 failed certificates, 0 uncovered claims.
   Code `cc7ff83c`.
@@ -94,9 +94,9 @@ Each one is a condition of a yes, or a reason for a no.
    The certificates exclude Pisot units only (A4b).
    Skipping a closed cell drops its non-units unchecked, so the row's result becomes "no Pisot unit" for those cells unless non-units are handled separately.
 2. **Theorem 4: closed.**
-   ASTRA passed it on 2026-12-30 (PR #869, not yet merged).
+   ASTRA passed it on 2026-12-30 (PR #869, merged).
 3. **Outside review of the checker code: closed.**
-   Gemini Neon read `rust/certcheck` and `rust/certcheck-fast` against the derivation (PR #872, not yet merged).
+   Gemini Neon read `rust/certcheck` and `rust/certcheck-fast` against the derivation (PR #872, merged).
    It found no way for either checker to accept a bad certificate or claim.
    Its worst finding refuses some sound certificates (an empty-pattern test mismatch from PR #837); the full corpus still passed.
 4. **t=15 windows: recorded.**
@@ -105,7 +105,7 @@ Each one is a condition of a yes, or a reason for a no.
    - [`T15_windows_astra.md`](T15_windows_astra.md) records both replies.
      The cells stay closed under conditions: gap 5, and a reviewed window check for all 8 masks.
    - The replay against a reviewed claims table (PR #883) now passes (`indep-t15-closed-3`, a test run).
-   - Still to do: merge PRs #882 and #883, and make a proof-level run if one is required.
+   - PRs #882 and #883 reached `main` through PR #710; still to do: a proof-level run, if one is required.
 5. **`replay_folder.py`: outputs checked.**
    - Gemini Neon failed the driver on 2026-12-31.
    - Its saved `indep-t15-1` outputs were then checked against the folder (`indep-t15-check-1`, pass).
@@ -113,12 +113,13 @@ Each one is a condition of a yes, or a reason for a no.
      Its reviewed claims table is PR #883 (Neon: pass with notes).
    - With both, test job `indep-t15-closed-3` passed on the closed cells.
      72 claims, 0 uncovered; 157,139 certificates, 0 failed.
-   - Both PRs are still unmerged drafts.
+   - Both are merged, and reached `main` through PR #710 (`32a7706b`).
 6. **PR #837: closed.**
    Merged on 2026-12-31, with Neon's finding 1 fixed and the fix reviewed by Neon (pass).
-7. **Claim levels.**
-   All runs are test jobs.
-   They count only once imported with a reviewed PR.
+7. **The proof import, gap 7 (cellblock)** (was "claim levels"; [proposal](CELLBLOCK.md)).
+   Drew approved it on 2026-12-31.
+   The import pull request is open ([PR #920](https://github.com/d-day/pisot-search/pull/920)), awaiting code review.
+   The runs are test jobs; they count only once that PR is merged.
 8. **Unread code.**
    `certify2.py` lines 719–1182 and 1359 onward were not read by the Fable audit.
    Neither the independent checker nor `rust/certcheck` depends on them.
@@ -128,11 +129,13 @@ Each one is a condition of a yes, or a reason for a no.
 **Drew approved Step 2 for units on 2026-12-30, with gaps 4–7 as conditions.**
 
 - **Done under it:** the test-only caps (PR #870, merged as `44227c33`), smoke run `coordcaps-2` passed.
-- **Still test-only:** the caps run only behind `PISOT_TEST_COORD_CAPS=1` in a test run.
-  Using them in a proof run is a separate `PROOF-PATH` decision, after gaps 4, 5 and 7 close.
+- **Proof use:** Drew approved it on 2026-12-31 as a separate `PROOF-PATH` decision.
+  The import pull request ([PR #920](https://github.com/d-day/pisot-search/pull/920)) applies the caps in proof work and removes `PISOT_TEST_COORD_CAPS`.
 - **Row result for skipped cells:** units only (gap 1).
 
 ## Related
+
+These are the plan, issue, pull requests and reviews behind this page.
 
 - [`docs/T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md), Steps 0 and 2.
 - Issue #215, the outside review of the checkers; Neon's review is PR #872.

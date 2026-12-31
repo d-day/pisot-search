@@ -33,6 +33,7 @@ code_file() {
   case "$1" in
     PISOT_JOBS_STAY_FOR_HELD_MIN) echo cluster/node/job_loop.py ;;
     PISOT_ASTRA_WALK) echo muse-resume/pipeline/walk_selection.py ;;
+    PISOT_QCACHE_REUSE) echo muse-resume/pipeline/qcache_reuse.py ;;
   esac
 }
 

@@ -75,19 +75,28 @@ HTTP and WebSocket routes exposed by the relay.
 | `GET /stats` | Anyone | UTC day counters |
 | `GET /health` | Anyone | Returns `ok` |
 | `POST /ddb/escalate` | Dashboard | Bearer `DDB_ESCALATE_TOKEN` |
+| `POST /ddb/lower` | Orchestrator | Bearer `CI_LIMITS_TOKEN` |
+| `/ddb-lower/*` | Dashboard, orchestrator | As `/ci-limits/*` |
+| `/ci-limits/*` | Tollbooth page, orchestrator | Off (`503`) unless `CI_LIMITS_TOKEN` is set; [docs/CI_LIMITS.md](../../docs/CI_LIMITS.md) |
 
 Route details:
 
 - **`GET /node?feed=ID`:** WebSocket; newer connection replaces old one for the same feed.
 - **`GET /ws`:** sends newest pulse per feed immediately, then live pulses; accepts only `ALLOWED_ORIGINS` (or empty).
 - **`GET /stats`:** `pulses_in`, `pulse_bytes_in`, `delivered`, `delivered_bytes`, `node_connects`, `viewer_connects`, `viewers_rejected`, `peak_viewers`, `dropped_rate`, `dropped_size`.
-- **`POST /ddb/escalate`:** steps DynamoDB `pisot-pieces` up (`25 → 100` or `100 → 200`); requires allowed `Origin`, `target ∈ {100, 200}`, `current < target ≤ 200`.
+- **`POST /ddb/escalate`:** raises a piece table; requires allowed `Origin`, a `target` from `100` to `700` in steps of `100`, and `current < target`.
+- **`POST /ddb/lower`:** lowers a piece table to `100` or `25`. Only the orchestrator can call it, after the phone has confirmed.
+- **`/ddb-lower/*`:** the mailbox behind the dashboard's `↓`, with the same steps and safeguards as [docs/CI_LIMITS.md](../../docs/CI_LIMITS.md): the page asks, the orchestrator (`ddb_lower.py`, off unless `ORCH_DDB_LOWER=1`) sends a Bark notice with a one-time link, and only that link lowers the table.
+- **Lowering limit:** AWS allows 4 lowerings at the start of a UTC day, then one more each hour.
 
 ## DynamoDB capacity escalation
 
-Dashboard `#ddbCap` reads optional `ddb` (`{actual, max, wanted_s, paced_s, sdk_retried}`) from the 1 s pulse (`watch_status.py`) and displays `<demand> of <cap>` (`25` blue, `100` yellow, `200` red).
+Dashboard `#ddbCap` reads optional `ddb` (`{actual, max, wanted_s, paced_s, sdk_retried}`) from the 1 s pulse (`watch_status.py`) and displays `<demand> of <cap>`, from blue at `25` to red, on fire from `500`.
+
+After a size change the relay sends every open dashboard `{"ddb_set": {table, actual, at}}`, and sends it again to pages opened later.
+
 Workers never hold `dynamodb:UpdateTable`.
-Clicking calls `POST /ddb/escalate` → Lambda Function URL `pisot-ddb-escalate` (IAM scoped strictly to `dynamodb:UpdateTable` on `pisot-pieces`).
+The right half (`↑`) calls `POST /ddb/escalate`, the left half (`↓`) asks your phone first; both end at Lambda Function URL `pisot-ddb-escalate` (its role can only describe and update the two piece tables).
 
 Secrets (via `wrangler secret put`, never in git):
 
@@ -101,11 +110,11 @@ Secrets (via `wrangler secret put`, never in git):
 
 - **Sum:** `wanted_s` across nodes pulsing in the last 60 s (one entry per host).
 - **Trigger:** `sum ≥ DDB_AUTO_UTIL × cap` (default `0.7`) or ≥2 s waiting in one sample.
-- **Size:** smallest rung `R ∈ {100, 200, 300, 400, 500}` above cap with `R ≥ sum / 0.7`, capped at `DDB_AUTO_MAX` (default `200`).
+- **Size:** smallest rung `R ∈ {100, 200, 300, 400, 500, 600, 700}` above cap with `R ≥ sum / 0.7`, capped at `DDB_AUTO_MAX` (default `200`).
 - **Cooldown:** 45 s, then wait until every node reports the raised cap (re-read every 30 s, or 5 s while waiting), max 2 min; wait time counts only from nodes on the current cap. Failed call waits 30 s.
 - **Lowering:** handled by `cluster/orchestrator/ddb_idle_watchdog.py` (10-min EventBridge rule `pisot-ddb-idle-watchdog-10m`, deployed via `cluster/orchestrator/deploy_ddb_watchdog.sh`), dropping back to `25` after `20 min` idle (respects AWS 4-decreases/UTC-day + 1-hour cooldown).
 - **Decisions:** `GET /stats` exposes `ddb_auto` (omits `DDB_AUTO_MAX`).
-- **Live setting (since 2026-12-29):** `npx wrangler deploy --var DDB_AUTO_RAISE:1 --var DDB_AUTO_MAX:500` (plain `wrangler deploy` turns it off).
+- **Live setting (since 2026-12-29):** `npx wrangler deploy --var DDB_AUTO_RAISE:1 --var DDB_AUTO_MAX:700` (plain `wrangler deploy` turns it off).
 
 Workers poll `describe_table` at startup and every `30 s` in `LeaseKeeper.tick()`, so running nodes pick up escalations without restarting.
 

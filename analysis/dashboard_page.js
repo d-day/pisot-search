@@ -14,6 +14,11 @@
 //     "beats": true to read back the heartbeat ring and the provider dots (the "beat" field, else null),
 //     "counts": true to read back how many times the two big blocks were written or left alone (the "htmlWrites" field, else null),
 //     "proposed": true to press the Proposed exclusions toggle before this render,
+//     "fleetFeed": status_fleet.json as the watchdog writes it (nodes, flex fields), read before this render; the page adds
+//       the nodes it names to its feed lists, and words each flex node's row of the Nodes list ("orch".nodes) from it,
+//     "flexClick": a flex node's name, to press that name in the Nodes list after this render,
+//     "ddbHeard": a size change as the relay sends it, {table, actual, at},
+//     "ddbAim": "up" or "down" to point the mouse at that half of the first capacity pill after this render,
 //     "hold": [ops] instead of a render: drive the page's own poll and redraw timing (see the loop below), print {hold: [...]}}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
@@ -58,7 +63,7 @@ const winOn = {};  // what the page listens to on the window (scroll, touchstart
 const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, setJobsStatus };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, ddbHeard, setJobsStatus, setFleetFeed, FEED_NODE_NAME, N_INSTANCES, setWidth: w => { innerWidth = w; }, HEAT_CLUSTER, HEAT_SLOT_COLORS, FLEX_PALETTE };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
@@ -100,7 +105,7 @@ for (const step of steps) {
   if (step.hold) { console.log(JSON.stringify({ hold: await playHold(step.hold) })); continue; }
   fetchLog.length = 0;
   el('heartbeat').classList.remove('beat');  // the ring beats again only on a newer publish
-  for (const k of ['Gcp', 'Aws', 'Ora', 'Orb', 'Local']) el('dot' + k).classList.remove('beat');  // a redraw clears it, as setting className does
+  for (const k of ['Gcp', 'Aws', 'Ora', 'Local']) el('dot' + k).classList.remove('beat');  // a redraw clears it, as setting className does
   for (const k of Object.keys(stored)) delete stored[k];  // stored: this step's writes only
   page.setTestNotes(step.notes);
   if ('billed' in step) page.setBilledData(step.billed);
@@ -110,15 +115,22 @@ for (const step of steps) {
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
   for (const k of step.enable || []) page.setUserSwitch(k, true);
   if (step.fleet) page.applyConfiguredOracle(step.fleet);
+  if (step.width) page.setWidth(step.width);   // the window's width in px (default 1400), before this step's render
+  if (step.fleetFeed) page.setFleetFeed(step.fleetFeed);   // status_fleet.json: adopts unknown nodes, feeds the flex rows
   page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it
   page.setDdbStatus(step.ddbStatus2, 'pisot-pieces-2');   // status_ddb_pisot-pieces-2.json, likewise
   page.setJobsStatus(step.jobsStatus);   // status_jobs.json (the recent jobs strip), none unless a step brings it
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
+  if (step.ddbHeard) page.ddbHeard(step.ddbHeard);
   const ora = page.DEFAULT_ORA_LIST.map(x => ({ tag: x.tag, data: (step.ora || {})[x.tag] || null }));
   page.renderAll(step.gcp || null, page.mergeAwsFeeds(aws), step.local || null,
                  page.mergeOraFeeds(ora), step.orch || null, step.orchNode || null);
+  if (step.flexClick) {  // press a flex node's name in the Nodes list
+    const btn = { closest: () => btn, dataset: { flex: step.flexClick } };
+    for (const fn of el('orchNodes').__listeners.click || []) fn({ target: btn });
+  }
   if (step.orchClick) {  // press an orchestrator-bar button, as a click would
     const btn = el('orchExpand');
     for (const fn of btn.__listeners.click || []) fn({ target: btn, currentTarget: btn });
@@ -131,6 +143,13 @@ for (const step of steps) {
     const target = { dataset: { testAbout: step.hover }, closest: () => target,
       getBoundingClientRect: () => ({ left: 50, top: 100, right: 100, bottom: 120 }) };
     docOn.mouseover({ target });
+  }
+  if (step.ddbAim) {  // the mouse goes onto one half of the first capacity pill (the stand-in pill is 900 px wide), then off
+    const at = { target: {}, clientX: step.ddbAim === 'down' ? 100 : 800, pointerType: 'mouse' };
+    const pill = el('ddbCap');
+    pill.getBoundingClientRect = () => ({ left: 0, width: 900 });
+    for (const fn of pill.__listeners.pointerleave || []) fn(at);
+    for (const fn of pill.__listeners.pointermove || []) fn(at);
   }
   const rows = [];
   for (const part of el('heatGrid').innerHTML.split('<div class="heat-row').slice(1)) {
@@ -161,23 +180,23 @@ for (const step of steps) {
     kpi: { done: el('kpiDone').textContent, surv: el('kpiSurv').title, speed: el('kpiNps').textContent },
     eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
       t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent), foot: el('etaFoot').innerHTML },
-    switches: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(k => [k, {
+    switches: Object.fromEntries(['gcp', 'aws', 'ora', 'local'].map(k => [k, {
       on: !page.disabledProviders.has(k) && !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
       pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
     recentJobs: { sum: el('recentJobsSum').innerHTML, sumTitle: el('recentJobsSum').title, html: el('recentJobsBody').innerHTML,
       hidden: el('recentJobs').classList.contains('hidden') },
-    ddbCap: { html: el('ddbCap').innerHTML, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
+    ddbCap: { html: el('ddbCapText').innerHTML, aim: el('ddbCap').dataset.aim || null, down: el('ddbCapDown').disabled ? null : el('ddbCapDown').title, up: el('ddbCapUp').disabled ? null : el('ddbCapUp').title, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
       title: el('ddbCap').title, role: el('ddbCap').getAttribute('role') },
-    ddbCap2: { html: el('ddbCap2').innerHTML, cls: el('ddbCap2').className, hidden: el('ddbCap2').classList.contains('hidden'),
+    ddbCap2: { html: el('ddbCap2Text').innerHTML, aim: el('ddbCap2').dataset.aim || null, down: el('ddbCap2Down').disabled ? null : el('ddbCap2Down').title, up: el('ddbCap2Up').disabled ? null : el('ddbCap2Up').title, cls: el('ddbCap2').className, hidden: el('ddbCap2').classList.contains('hidden'),
       title: el('ddbCap2').title, role: el('ddbCap2').getAttribute('role') },
     local: Object.fromEntries(['pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
-    status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent, orb: el('statusOrb').textContent,
-      pills: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).title])),
+    status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent,
+      pills: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Local'].map(k => [k, el('pill' + k).title])),
       // the arc length of each ring: the --cpu value renderServicePill sets on its pill (0 to 100)
-      pillCpu: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).style['--cpu'] ?? null])) },
+      pillCpu: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Local'].map(k => [k, el('pill' + k).style['--cpu'] ?? null])) },
     orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
       billedPill: { cls: el('pillBilled').className, dot: el('dotBilled').className,
         title: el('pillBilled').title, sr: el('statusBilled').textContent },
@@ -189,9 +208,12 @@ for (const step of steps) {
       fetches: [...fetchLog] },
     // the heartbeat ring, and each provider pill's corner dot (class, whether it pulses, how far into the pulse)
     beat: !step.beats ? null : { ring: el('heartbeat').classList.contains('beat'), age: el('heartbeat-age').textContent,
-      dots: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, { cls: el('dot' + k).className,
+      dots: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Local'].map(k => [k, { cls: el('dot' + k).className,
         beat: el('dot' + k).classList.contains('beat'), delay: el('dot' + k).style['--beat-delay'] ?? null }])) },
+    flex: { legend: el('heatLegFlex').innerHTML, lists: { ora: page.DEFAULT_ORA_LIST.map(x => x.tag), aws: page.DEFAULT_AWS_LIST.map(x => x.tag), order: [...page.HEAT_NODE_ORDER],
+        colours: Object.fromEntries(page.HEAT_NODE_ORDER.map((t, i) => [t, [page.HEAT_CLUSTER[t] && page.HEAT_CLUSTER[t].color, page.HEAT_SLOT_COLORS[i], page.HEAT_CLUSTER[t] && page.HEAT_CLUSTER[t].cls]])), names: { ...page.FEED_NODE_NAME }, counts: { ...page.N_INSTANCES } } },
     short: (step.short || []).map(page.fmtShort),
+    sparkLegHtml: el('sparkLeg').innerHTML,
     leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
     legTags: [...el('sparkLeg').innerHTML.matchAll(/class="svc-tag [^"]*">([^<]*)</g)].map(m => m[1]),
     spark: el('spark').innerHTML, sparkQuiet: el('sparkCard').classList.contains('spark-quiet'), bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']

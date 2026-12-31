@@ -45,7 +45,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           FORCE: ${{ inputs.force }}
+          LIMITS_URL: https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_ci_limits.json
         run: |
           extra=""
           if [ "$FORCE" = "true" ]; then extra="--force"; fi
-          python3 checks/tollbooth.py --repo "$REPO" --min-merges 0 $extra
+          python3 checks/tollbooth.py --repo "$REPO" --min-merges 0 --limits-url "$LIMITS_URL" $extra

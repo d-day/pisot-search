@@ -62,7 +62,7 @@
  "analysis/test_dashboard_local.py": 0.6,
  "analysis/test_dashboard_markers.py": 2.0,
  "analysis/test_dashboard_marks.py": 0.0,
- "analysis/test_dashboard_orabig.py": 0.5,
+ "analysis/test_dashboard_ora.py": 0.5,
  "analysis/test_dashboard_oradefault.py": 1.9,
  "analysis/test_dashboard_orchbar.py": 2.3,
  "analysis/test_dashboard_orchcpu.py": 0.1,

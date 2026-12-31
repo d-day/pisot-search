@@ -362,13 +362,13 @@ def cluster_info(cluster):
     fmt = (
         'printf "%s\\n" "$PROVIDER" "${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" '
         '"${PISOT_NODE_NAME:-}" "${WAKE:-}" "${PISOT_HOURLY_USD:-}" "${PISOT_WORKERS:-}" '
-        '"${PISOT_JOBS:+1}" "${PISOT_S3_QUEUE:+1}"'
+        '"${PISOT_JOBS:+1}" "${PISOT_S3_QUEUE:+1}" "${NODE_SHAPE:-}"'
     )
     rc, out = ops(cluster, fmt)
     if rc:
         return None
-    parts = (out.splitlines() + [''] * 9)[:9]
-    provider, status, budget, node_name, wake, hourly, workers, has_jobs, has_queue = parts
+    parts = (out.splitlines() + [''] * 10)[:10]
+    provider, status, budget, node_name, wake, hourly, workers, has_jobs, has_queue, node_shape = parts
     try:
         budget = float(budget or 0)
     except ValueError:
@@ -395,6 +395,7 @@ def cluster_info(cluster):
         'workers': workers_n,
         'jobs_enabled': bool(has_jobs),
         'queue_enabled': bool(has_queue),
+        'node_shape': 'flex' if node_shape.strip().lower() == 'flex' else 'fixed',
     }
 
 
@@ -517,6 +518,84 @@ def parked_uri(status_uri, cluster):
     return f's3://{bucket}/parked/{cluster}.json'
 
 
+FLEX_STATES = ('searching', 'created', 'no_capacity', 'account_limit', 'released', 'error')
+FLEX_OUTCOMES = ('created', 'no_capacity', 'limit', 'account_limit', 'error')
+FLEX_SHOWN_ATTEMPTS = 5
+_FLEX_SHAPE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9.\-]{0,39}$')
+
+
+def flex_status_uri(status_uri, cluster):
+    """The step-2 status file of a flex node, in the folder of the node's own status feed (Interface C)."""
+    if not status_uri or not status_uri.startswith('s3://') or '/' not in status_uri[len('s3://'):]:
+        return ''
+    return f"{status_uri.rsplit('/', 1)[0]}/status_flex_{cluster}.json"
+
+
+def _num(v, lo=0, hi=1e6):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def clean_flex(doc):
+    """Keep only the plain facts of a status_flex_<cluster>.json, or None if it is not a v1 file.
+    Everything is re-checked here: the page treats this as data, and the public file must stay free of ids."""
+    if not isinstance(doc, dict) or doc.get('v') != 1 or doc.get('state') not in FLEX_STATES:
+        return None
+    shape = doc.get('shape')
+    out = {
+        'state': doc['state'],
+        'ts': int(doc['updated_ts']) if _num(doc.get('updated_ts'), 1, 4e9) is not None else None,
+        'shape': shape if isinstance(shape, str) and _FLEX_SHAPE_RE.match(shape) else None,
+        'vcpus': int(doc['vcpus']) if _num(doc.get('vcpus'), 1, 4096) is not None else None,
+        'memory_gb': round(float(doc['memory_gb']), 1) if _num(doc.get('memory_gb'), 1, 65536) is not None else None,
+        'market': 'preemptible' if doc.get('market') == 'preemptible' else None,
+        'hourly_usd': round(float(doc['hourly_usd']), 4) if _num(doc.get('hourly_usd'), 0, 10000) is not None else None,
+        'attempts': [],
+    }
+    tries = doc.get('attempts')
+    for a in (tries if isinstance(tries, list) else []):
+        if not isinstance(a, dict) or a.get('outcome') not in FLEX_OUTCOMES:
+            continue
+        sh = a.get('shape')
+        out['attempts'].append({
+            'ts': int(a['ts']) if _num(a.get('ts'), 1, 4e9) is not None else None,
+            'shape': sh if isinstance(sh, str) and _FLEX_SHAPE_RE.match(sh) else None,
+            'vcpus': int(a['vcpus']) if _num(a.get('vcpus'), 1, 4096) is not None else None,
+            'memory_gb': round(float(a['memory_gb']), 1) if _num(a.get('memory_gb'), 1, 65536) is not None else None,
+            'ad': int(a['ad']) if _num(a.get('ad'), 1, 99) is not None else None,
+            'hourly_usd': round(float(a['hourly_usd']), 4) if _num(a.get('hourly_usd'), 0, 10000) is not None else None,
+            'outcome': a['outcome'],
+        })
+    out['attempts'] = out['attempts'][-FLEX_SHOWN_ATTEMPTS:]
+    return out
+
+
+def flex_state_of(cloud_state, hold, flex):
+    """Interface D flex_state, from what the cloud says and what the flex file says, or None when it cannot be told.
+    The cloud is the truth about whether a machine exists; the file is only a hint (Interface C).
+    `flex` is None when the file is missing, False when it could not be read."""
+    if cloud_state in ('running', 'pending'):
+        return 'running'
+    if flex is False:
+        return None                      # unreadable is never "no machine" or "reclaimed"
+    if cloud_state in ('none', 'terminated'):
+        if flex is None:
+            return 'off'
+        if flex['state'] == 'searching':
+            return 'searching'
+        if flex['state'] == 'no_capacity':
+            return 'no_capacity'
+        if flex['state'] == 'account_limit':
+            return 'account_limit'   # not "nothing can be created": a smaller size may still be accepted
+        if flex['state'] == 'created':
+            return 'off' if hold else 'reclaimed'
+        return 'off'
+    if cloud_state == 'unknown':
+        return None                      # the cloud could not be asked: say nothing rather than guess
+    if flex is not None and flex['state'] == 'searching':
+        return 'searching'
+    return 'off'
+
+
 def feed_verdict(feed, budget):
     """Why a stopped node should stay off, or None to start it."""
     usd = float(feed.get('cum_usd', feed.get('est_usd', 0.0)) or 0.0)
@@ -606,6 +685,7 @@ class Watchdog:
         self.fleet_meta_static = load_fleet_meta()
         self.last_fleet_meta = {}
         self.last_feeds = {}
+        self.last_flex = {}         # flex node -> cleaned status_flex file, None (missing) or False (unreadable)
         self.last_reports = {}
         self.last_rows = []
         self.last_jobs_doc = None
@@ -632,6 +712,14 @@ class Watchdog:
         self.bark_state_checked = {}     # cluster -> ts of the last fresh provider check
         self.bark_stop = None
         self.bark_thread = None
+        # CI limits desk (docs/CI_LIMITS.md): off unless ORCH_CI_LIMITS=1.
+        self.ci_desk = None
+        self.ci_stop = None
+        self.ci_thread = None
+        # Lowering a piece table from the dashboard (ddb_lower.py): off unless ORCH_DDB_LOWER=1.
+        self.lower_desk = None
+        self.lower_stop = None
+        self.lower_thread = None
 
     def notify(self, title, body, key=None):
         """One alert per key until it clears. Kept for the bar either way."""
@@ -850,6 +938,97 @@ class Watchdog:
             self.bark_stop.set()
             self.bark_thread.join(timeout=3)
 
+    def start_ci_limits(self):
+        """The CI limits desk (ci_limits.py) on its own thread, polling the relay every 5 s.
+        Off unless ORCH_CI_LIMITS=1 with a relay, its token, a Bark key and the page URL."""
+        c = self.conf
+        if self.dry_run or not is_truthy(c.get('ORCH_CI_LIMITS')):
+            return False
+        need = ('ORCH_PULSE_URL', 'ORCH_CI_LIMITS_TOKEN', 'ORCH_CI_LIMITS_PAGE_URL', 'PISOT_BARK_KEY',
+                'ORCH_STATUS_S3_URI')
+        missing = [k for k in need if not c.get(k)]
+        if missing:
+            log(f'ci limits desk off: missing {", ".join(missing)}')
+            return False
+        import ci_limits
+        uri = sibling_s3_uri(c['ORCH_STATUS_S3_URI'], ci_limits.OBJECT_NAME)
+        server = (c.get('PISOT_BARK_SERVER') or 'https://api.day.app').rstrip('/')
+        key = c['PISOT_BARK_KEY']
+
+        def write(text):
+            client = _s3_client()
+            bucket, k = _split_s3_uri(uri)
+            if client is None:
+                raise RuntimeError('boto3 is not installed')
+            client.put_object(Bucket=bucket, Key=k, Body=text.encode('utf-8'),
+                              ContentType='application/json', CacheControl='no-cache, max-age=0')
+
+        state = os.path.expanduser(c.get('ORCH_CI_LIMITS_STATE') or '~/.cache/pisot/ci_limits_pending.json')
+        self.ci_desk = ci_limits.Desk(
+            c['ORCH_PULSE_URL'], c['ORCH_CI_LIMITS_TOKEN'], c['ORCH_CI_LIMITS_PAGE_URL'], write,
+            lambda title, body, url: ci_limits.bark_post(server, key, title, body, url), state, log=log)
+        self.ci_stop = threading.Event()
+        self.ci_thread = threading.Thread(target=self._ci_loop, daemon=True, name='orch-ci-limits')
+        self.ci_thread.start()
+        log(f'ci limits desk on: writes {uri}')
+        return True
+
+    def _ci_loop(self):
+        while not self.ci_stop.wait(5):
+            if self.role != 'active':
+                continue
+            try:
+                self.ci_desk.tick()
+            except Exception as exc:                     # this thread must not die
+                log(f'ci limits desk failed (will retry): {exc!r}')
+
+    def stop_ci_limits(self):
+        if self.ci_stop is not None:
+            self.ci_stop.set()
+            self.ci_thread.join(timeout=3)
+
+    def start_ddb_lower(self):
+        """The desk that lowers a piece table after a Bark tap (ddb_lower.py), polling the relay every 5 s.
+        Off unless ORCH_DDB_LOWER=1 with a relay, the token shared with it and a Bark key."""
+        c = self.conf
+        if self.dry_run or not is_truthy(c.get('ORCH_DDB_LOWER')):
+            return False
+        need = ('ORCH_PULSE_URL', 'ORCH_CI_LIMITS_TOKEN', 'PISOT_BARK_KEY')
+        missing = [k for k in need if not c.get(k)]
+        if missing:
+            log(f'ddb lower desk off: missing {", ".join(missing)}')
+            return False
+        import ci_limits
+        import ddb_lower
+        server = (c.get('PISOT_BARK_SERVER') or 'https://api.day.app').rstrip('/')
+        key = c['PISOT_BARK_KEY']
+        page = c.get('ORCH_DDB_LOWER_PAGE_URL') or 'https://d-day.github.io/pisot-search/dashboard.html'
+        state = os.path.expanduser(c.get('ORCH_DDB_LOWER_STATE') or '~/.cache/pisot/ddb_lower_pending.json')
+
+        def bark(title, body, url):
+            ci_limits.bark_post(server, key, title, body, url, group='ddb-lower', icon=ddb_lower.ICON)
+
+        self.lower_desk = ddb_lower.Desk(c['ORCH_PULSE_URL'], c['ORCH_CI_LIMITS_TOKEN'], page, None, bark, state, log=log)
+        self.lower_stop = threading.Event()
+        self.lower_thread = threading.Thread(target=self._lower_loop, daemon=True, name='orch-ddb-lower')
+        self.lower_thread.start()
+        log('ddb lower desk on')
+        return True
+
+    def _lower_loop(self):
+        while not self.lower_stop.wait(5):
+            if self.role != 'active':
+                continue
+            try:
+                self.lower_desk.tick()
+            except Exception as exc:                     # this thread must not die
+                log(f'ddb lower desk failed (will retry): {exc!r}')
+
+    def stop_ddb_lower(self):
+        if self.lower_stop is not None:
+            self.lower_stop.set()
+            self.lower_thread.join(timeout=3)
+
     def check(self, name, mode):
         """One cluster: returns its row for the status file."""
         row = {'name': name, 'mode': mode}
@@ -860,6 +1039,7 @@ class Watchdog:
                                           'hourly_usd': None, 'workers': None,
                                           'jobs_enabled': False, 'queue_enabled': False, 'hold_by': None}
             self.last_feeds.pop(name, None)
+            self.last_flex.pop(name, None)
             self.notify('Orchestrator: bad cluster file', f'{name}: cannot load clusters/{name}.env', key=('conf', name))
             return row
         self.alerted.discard(('conf', name))
@@ -897,6 +1077,7 @@ class Watchdog:
                 row['note'] = f'parked marker unreadable: {raw}'
                 marker_error = True
         self.last_fleet_meta[name] = dict(info, hold_by=hold_by)
+        self.read_flex(name, info)
         if feed is not None:
             self.last_feeds[name] = feed
         else:
@@ -961,16 +1142,38 @@ class Watchdog:
                             key=('start', name))
         return row
 
+    def read_flex(self, name, info):
+        """Flex nodes only (fixed nodes make no extra read): fetch the step-2 status file for the page.
+        A missing file is remembered as None, an unreadable or malformed one as False; neither stops a round."""
+        if info.get('node_shape') != 'flex' or not info.get('status_uri'):
+            self.last_flex.pop(name, None)
+            return
+        uri = flex_status_uri(info['status_uri'], name)
+        kind, raw = s3_read(uri) if uri else ('error', 'no folder')
+        if kind == 'missing':
+            self.last_flex[name] = None
+            return
+        doc = None
+        if kind == 'ok':
+            try:
+                doc = clean_flex(parse_json(raw))
+            except (ValueError, OSError):
+                doc = None
+        if doc is None:
+            log(f'{name}: flex status file unreadable or not v1 ({raw if kind == "error" else "bad content"}): fields left out')
+        self.last_flex[name] = doc if doc is not None else False
+
     def stop_off_guest(self, name, row):
         """Oracle bills an instance whose guest powered itself off for as long as Oracle lists it RUNNING.
         `node_state` reports such a node as stopped, so this asks lib.sh's node_stop_off_guest, which sends
         STOP only after Oracle itself says RUNNING and the guest is proven off (parked marker by the node,
         no feed update since). Anything unreadable means "do nothing"."""
-        rc, _ = ops(name, 'OPS_ACTION_BY=orchestrator node_stop_off_guest', dry_run=self.dry_run, timeout=120)
+        rc, out = ops(name, 'OPS_ACTION_BY=orchestrator node_stop_off_guest', dry_run=self.dry_run, timeout=120)
         if rc == 0:
             self.guest_stops['stopped'] += 1
-            row['note'] = 'stopped an Oracle guest that was off but still billed' + (' (dry run)' if self.dry_run else '')
-            log(f'{name}: guest powered off but Oracle still bills it: sent STOP')
+            deleted = 'guest-off: deleted' in out.splitlines()       # a preemptible machine cannot be stopped
+            row['note'] = f'{"deleted" if deleted else "stopped"} an Oracle guest that was off but still billed' + (' (dry run)' if self.dry_run else '')
+            log(f'{name}: guest powered off but Oracle still bills it: ' + ('deleted the machine' if deleted else 'sent STOP'))
             self.alerted.discard(('guest-stop', name))
         elif rc != 1:
             self.guest_stops['failed'] += 1
@@ -1337,6 +1540,21 @@ class Watchdog:
             note = r.get('note')
             if note and has_private_leak(str(note)):
                 note = 'note redacted'
+            flex_fields = {}
+            if cluster in self.last_flex:        # only flex nodes are ever in last_flex
+                flex = self.last_flex[cluster]
+                fstate = flex_state_of(r.get('state') or 'unknown', hold, flex)
+                flex_fields = {'node_shape': 'flex'}
+                if fstate is not None:
+                    flex_fields['flex_state'] = fstate
+                if flex:
+                    flex_fields.update(shape=flex['shape'], memory_gb=flex['memory_gb'], market=flex['market'],
+                                       flex_ts=flex['ts'], flex_attempts=flex['attempts'])
+                    if fstate == 'running':      # the machine that exists, not the cluster file's default
+                        if flex['vcpus'] and not (isinstance(feed.get('vcpus'), int) and feed.get('vcpus') > 0):
+                            vcpus = flex['vcpus']
+                        if flex['hourly_usd'] is not None:
+                            hourly = flex['hourly_usd']
             nodes.append({
                 'name': node_name,
                 'cluster': cluster,
@@ -1371,6 +1589,7 @@ class Watchdog:
                 'grace_until': grace_until,
                 'grace_stay': grace_stay or None,
                 'note': note,
+                **flex_fields,
             })
         nodes.sort(key=lambda n: (n['hourly_usd'] or 0.0, n['name']))
         with self.cpu_lock:
@@ -1745,6 +1964,8 @@ class Watchdog:
             self.start_cpu()
             self.start_pulse()
             self.start_bark_reaper()
+            self.start_ci_limits()
+            self.start_ddb_lower()
         prev_sigterm = None
         if not once and hasattr(signal, 'SIGTERM') and threading.current_thread() is threading.main_thread():
             def _on_term(_signum, _frame):
@@ -1778,6 +1999,8 @@ class Watchdog:
                     self.lease.release()
                 self.publish_host_feed()
             self.stop_bark_reaper()
+            self.stop_ci_limits()
+            self.stop_ddb_lower()
             self.stop_pulse()
             self.stop_cpu()
         return 0

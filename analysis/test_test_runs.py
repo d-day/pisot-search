@@ -1097,26 +1097,42 @@ def test_excluded_cells_show_excluded():
 def test_root_coordinate_overlay_is_only_an_outline():
     """The quadrants that the root-coordinate certificates close are outlined on the proof row, and nothing else
     about them changes. The table is rebuilt here from analysis/root_coordinate_cuts/certs/summary.json by one rule:
-    every first coefficient covered and checked, and not already past the page's cap. No worker reads the table."""
+    every first coefficient covered and checked, and not already past the page's cap. A first coefficient the first
+    run left counts as covered when the saved report of claims-t14-8 accepts it for all 8 masks. The 14 quadrants at
+    t = 14, 15 left the outline on 2026-12-31: they are past the cap now (COORD_EXCL_L, test_coord_caps.py).
+    No worker reads this table."""
     html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
     caps = {k: int(n) for k, n in re.findall(
         r"'(\d+\|[AB][01])':(\d+)", re.search(r'const HEAT_ASTRA_EXCL = \{(.*?)\};', html, re.S).group(1))}
     with open(os.path.join(REPO, 'analysis', 'root_coordinate_cuts', 'certs', 'summary.json')) as f:
         summary = json.load(f)
-    want = {}
+    with open(os.path.join(REPO, 'analysis', 'root_coordinate_cuts', 'certs', 'claims-t14-8', 'claims_report.txt'),
+              encoding='utf-8') as f:
+        report = {(t, q, L, mask): [tuple(map(int, r.split('..'))) for r in ranges.split(', ')] for t, q, L, mask, ranges
+                  in re.findall(r'^    (\d+) ([AB][01]) L=(\d+) mask=(\d): ([\d., ]+)$', f.read(), re.M)}
+    want, by_claims = {}, []
     for t, cases in summary['squares'].items():
         for q, ls in cases.items():
             for L, d in ls.items():
-                if d['a1_after'] == 0 and d.get('checked') and not d.get('not_finished') and int(L) < caps[f'{t}|{q}']:
+                claimed = bool(d.get('a1_left')) and all(
+                    any(a <= v <= b for a, b in report.get((t, q, L, str(m)), ())) for m in range(8) for v in d['a1_left'])
+                closed = d['a1_after'] == 0 and d.get('checked') or claimed
+                if closed and not d.get('not_finished') and int(L) < caps[f'{t}|{q}']:
+                    if claimed:
+                        by_claims.append((int(t), q, int(L)))
                     want.setdefault((int(t), q), set()).add(int(L))
     table = re.search(r'const HEAT_ROOT_COORD = \{(.*?)\};', html, re.S).group(1)
     page = {(int(t), q): set(map(int, ls.split(','))) for t, q, ls in
             re.findall(r"'(\d+)\|([AB][01])': \[([\d, ]+)\]", table)}
     assert page == want, (sorted(page.items()), sorted(want.items()))
-    assert sum(len(v) for v in want.values()) == 19, want
+    # was [(14, 'A0', 7)]: that cell is at the cap now, so it is no longer outlined
+    assert by_claims == [], by_claims
+    # was 20: the 14 at t = 14, 15 are excluded now
+    assert sum(len(v) for v in want.values()) == 6, want
+    assert not {t for t, _ in want} & {14, 15}, want
     for name in ('worker.py', 'watch_status.py'):
         text = open(os.path.join(REPO, 'muse-resume', 'pipeline', name), encoding='utf-8').read()
-        # A comment may cite the evidence (COORD_EXCL_L in worker.py does); no code may read the table or its source.
+        # A comment may cite the evidence (COORD_EXCL_L, a separate table, does); no code may read the table or its source.
         code = '\n'.join(line.split('#', 1)[0] for line in text.splitlines())
         assert 'HEAT_ROOT_COORD' not in text and 'summary.json' not in code and 'root_coordinate' not in code, name
     with ProofDir():
@@ -1134,7 +1150,7 @@ def test_root_coordinate_overlay_is_only_an_outline():
                 assert (marks[qi] == '1') == (L in want.get((t, q), ())), (t, L, q, marks)
                 if marks[qi] == '1':
                     assert classes[qi] != 'excluded', (t, L, q, classes)
-    print('[ok] dashboard: 19 quadrants closed by root-coordinate certificates are outlined, none of them excluded, '
+    print('[ok] dashboard: 6 quadrants closed by root-coordinate certificates are outlined, none of them excluded, '
           'and no worker reads the table')
 
 

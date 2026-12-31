@@ -172,8 +172,9 @@ EVENTS = [
         'who': 'Fable (PR #184)',
         'plain': 'A new kind of cut: for a block whose every admissible first coefficient is covered by an '
                  'exactly checked certificate, the block holds no candidate. '
-                 'The dashboard outlines the blocks this closes beyond today\'s caps; no worker reads them.',
-        'where': 'analysis/root_coordinate_cuts/certs/summary.json; outline in HEAT_ROOT_COORD in dashboard.html',
+                 'The t = 14 and 15 blocks entered the search on 2026-12-31 (entry below). '
+                 'The dashboard outlines the rest, at t = 16 and 17; no worker reads them.',
+        'where': 'analysis/root_coordinate_cuts/certs/summary.json and certs/claims-t14-8/; outline in HEAT_ROOT_COORD in dashboard.html',
         'source': [('PR #184', GH + '/pull/184'),
                    ('analysis/root_coordinate_cuts/', BLOB + 'analysis/root_coordinate_cuts/README.md'),
                    ('dashboard outline, PR #214', GH + '/pull/214'),
@@ -182,8 +183,9 @@ EVENTS = [
                    ('review request for ASTRA', BLOB + 'docs/ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md')],
         'check': 'python3 analysis/root_coordinate_cuts/recheck.py (see its README)',
         'review': 'Reviewed 2026-12-23 by hard-opus, the same vendor as the author: sound as far as checked. '
-                  'An independent non-Anthropic review is still needed (issue #215). The review request for ASTRA is '
-                  'docs/ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md; ASTRA has so far reviewed only the mirror-image change of PR #625.',
+                  'Since then ASTRA reviewed the mathematics of the derivation (the "Mathematics reviews" table of '
+                  'docs/reviews/STEP0_root_coordinate_signoff.md, some rows with conditions), and Gemini Neon reviewed the '
+                  'code of the Rust checkers (PR #872). The certificates exclude Pisot units only.',
         'history': [('2026-12-23', 'Certificates and README merged as PR #184; outlined on the dashboard (#214).'),
                     ('2026-12-24', 'Dashboard toggle "Proposed exclusions" counts them in the ETA rows (PRs #218 and #243).'),
                     ('2026-12-24', 'The saved t = 15, 16 and 17 certificates were checked again with both checkers: '
@@ -196,6 +198,30 @@ EVENTS = [
                     ('2026-12-28', 'The checker learned the mirror images of its auxiliary polynomials (PR #625, reviewed by ASTRA). '
                                    'claims-t14-8 then passed: 1,296 claims at t = 14 and 15, 12,170,024 certificates, 0 failed, 0 uncovered. '
                                    'It says which claims the checker accepted, not that a new window is closed.')],
+    },
+    {
+        'id': 'root-coord-import', 'date': '2026-12-31', 'status': 'reviewed', 'wired': True,
+        'review_items': ['B.Root-coordinate certs'],
+        'title': 'cellblock: root-coordinate closures in the search, t = 14 and 15',
+        'who': 'Fable (certificates)',
+        'plain': 'cellblock (the closed-cells proof import): the closed cells of the root-coordinate certificates, t = 14 at L = 7 and 8, t = 15 at L = 8 and 9 '
+                 'and B1 at L = 7, now leave the search: 14 more blocks. Pisot units only. Workers skip them now.',
+        'where': 'COORD_EXCL_L in worker.py',
+        'source': [('proposal', BLOB + 'docs/reviews/CELLBLOCK.md'),
+                   ('evidence, Step 0 page', BLOB + 'docs/reviews/STEP0_root_coordinate_signoff.md'),
+                   ('stored certificate hashes', BLOB + 'analysis/root_coordinate_cuts/certs/cellblock.sha256')],
+        'check': 'python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_cellblock.sh as a program job',
+        'review': 'The derivation was reviewed by ASTRA and the checker code by Gemini Neon (Step 0 page). '
+                  'Import code review of PR #920 by Gemini Neon, 2026-12-31: pass with notes, 0 blockers. '
+                  'ASTRA reviewed PR #920, 2026-12-31: pass with notes; its finding (a test run could be resumed '
+                  'under other caps) is fixed.',
+        'history': [('2026-12-31', 'Stored-set replays passed (test runs); the import was approved; import pull request opened.'),
+                    ('2026-12-31', 'Gemini Neon reviewed the code of PR #920 independently: PASS WITH NOTES, 0 blockers.'),
+                    ('2026-12-31', 'Replays on merged main 7147a622: replay-stored-t14-2 (64 groups, 77,270 certificates, '
+                                   '0 failed, 0 uncovered) and replay-stored-t15-2 (72 groups, 157,139 certificates, '
+                                   '0 failed, 0 uncovered).'),
+                    ('2026-12-31', 'ASTRA reviewed PR #920: PASS WITH NOTES; the finding on resuming a test run '
+                                   'across caps versions is fixed.')],
     },
 ]
 
@@ -228,8 +254,8 @@ PROGRESS = [
                     ('PR #258, claims.py (merged)', GH + '/pull/258'),
                    ('review request for ASTRA', BLOB + 'docs/ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md')],
         'review': 'Computed, unreviewed. claims-t14-8 passed (12,170,024 certificates, 0 failed, 0 uncovered); it says which '
-                  'claims the checker accepted, not that a window is closed. Open: ASTRA review of PR #184 (#215). '
-                  'claims-t14-2 covered the watched cell t = 14, A0, L = 7, A_1 = 46, which a reviewer should still inspect.',
+                  'claims the checker accepted, not that a window is closed. ASTRA reviewed the mathematics and Gemini Neon the Rust checkers '
+                  '(PR #872), as recorded on the Step 0 page. claims-t14-2 covered the watched cell t = 14, A0, L = 7, A_1 = 46, which a reviewer should still inspect.',
         'history': [('2026-12-24', 'Stage 1 gate passed on gcs-cent1 and aws-west2 (33 steps, 0 failed); the pilots passed '
                                    '(28,996 certificates, no claims).'),
                     ('2026-12-24', 'Ran on aws-west2; the certificate check passed.'),

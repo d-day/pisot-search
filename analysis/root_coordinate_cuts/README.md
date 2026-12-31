@@ -44,14 +44,19 @@ run it and to prove it was run correctly.
 caps today. Green with a number: reduced, with that many branches left.*
 
 **On the dashboard.**
-The coverage heat map outlines the quadrants that these certificates close beyond the production caps (a pink outline, with a tick box in the legend to hide it).
-It is a drawing only: no worker reads it, nothing is skipped, and the certificates are not reviewed.
-The table in `docs/dashboard.html` (`HEAT_ROOT_COORD`) has 19 quadrants: a quadrant counts when every first coefficient is covered and checked, and the page's caps do not already exclude it.
-The README's count of 21 also holds t = 14, L = 7, A0 (one branch left, closed only together with the baseline) and t = 17, A1, L = 11 (the page already hatches the whole of t = 17, A1).
+
+- The coverage heat map outlines the quadrants that these certificates close beyond the production caps (a pink outline, with a tick box in the legend to hide it).
+- The outline is a drawing only: no worker reads it, and nothing outlined is skipped.
+- Since 2026-12-31 the closed `t = 14, 15` cells are production caps (`COORD_EXCL_L`, units only) through **cellblock**, the closed-cells proof import.
+  They are no longer outlined.
+- The table in `docs/dashboard.html` (`HEAT_ROOT_COORD`) has 6 quadrants, at `t = 16, 17`: a quadrant counts when every first coefficient is covered and checked, and the page's caps do not already exclude it.
+- Before cellblock it had 20; the 14 at `t = 14, 15` moved into the caps.
+- Those 20 included t = 14, L = 7, A0: the first run left A_1 = 46 there, which the claims check `claims-t14-8` covers for all eight masks (replayed by test run `replay-stored-t14-1`, PR #902).
+- The README's count of 21 also holds t = 17, A1, L = 11 (the page already hatches the whole of t = 17, A1).
 
 ![The dashboard heat map with the quadrants closed by root-coordinate certificates outlined](../../docs/assets/dashboard-root-coordinate-overlay.png)
 
-*The page's own drawing with no live data (every quadrant pending).
+*The page's own drawing from before the import, with no live data (every quadrant pending).
 Pink outline: closed by the certificates, unreviewed.*
 
 On the exclusion map ([EXCLUSION_LIBRARY.md](../../docs/EXCLUSION_LIBRARY.md)), purple squares are the blocks this run closes beyond today's caps, and pink stripes are the blocks it cut down without closing:
@@ -106,7 +111,7 @@ One picture per t, columns L = 6 to 11, every square labelled with its case. Gol
 
 21 squares are newly closed and 6 cells gain a ✕. Two of them need a qualification:
 
-- **t = 14, L = 7, A0.** The full-range run leaves one first coefficient, A_1 = 46 (one branch). The baseline's own certificate excludes it, so this square is closed only together with the baseline.
+- **t = 14, L = 7, A0.** The full-range run leaves one first coefficient, A_1 = 46 (one branch). In that run only the baseline's own certificate excluded it. The later claims check `claims-t14-8` covers A_1 = 46 for all eight masks, so the square no longer depends on the baseline.
 - **t = 17.** A1 is degree 38, outside the range the production tables and the search cover; the dashboard hatches it and draws its ✕ without it, and the picture does the same. At L = 11 the A1 square is closed here. At L = 10 the ✕ rests on A0 and B0 (new here) and on the production cap for B1, where this search leaves 4 branches; A1 has 1 branch left.
 
 "Closed" means: for all eight masks and every admissible first coefficient A_1, the exact checker

@@ -48,7 +48,7 @@ def _disk(alias, provider, node, size, stored=None, place='us-east-1', keep='The
 
 
 # Made-up rates and sizes, chosen so no figure sits on a rounding edge.
-FLEET = {'oracle': {'active_group': 'small'}, 'disks': {
+FLEET = {'disks': {
     'rates': {'aws': {'usd_per_gb_month': 0.04, 'upper_bound': True, 'basis': 'b', 'read_on': '2026-12-25'},
               'gcp': {'usd_per_gb_month': 0.10, 'upper_bound': False, 'basis': 'b', 'read_on': '2026-12-25'}},
     'frozen': [
@@ -87,7 +87,7 @@ def test_empty_cells_until_the_file_is_read():
     assert set(cells) == {'oci-free-micro'} | {n['name'] for n in NODES}, cells
     assert all(c == '<span class="orch-frozen"></span>' for c in cells.values()), cells
     # a file with no disk section changes nothing either
-    cells = _cells({'oracle': {'active_group': 'small'}})
+    cells = _cells({'nodes': []})
     assert all(c == '<span class="orch-frozen"></span>' for c in cells.values()), cells
     print('[ok] every row keeps an empty last cell until fleet.json has disks')
 

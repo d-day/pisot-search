@@ -18,8 +18,9 @@ survivor the ledger does not list blocks the row too: one of the two is wrong.
 
 The universe is the one the workers and dashboard use (watch_status
 ._expected_keys): d <= 37, 2 <= L <= 60, positive ceiling, L at most the
-certified cap table, the ASTRA exclusions and, at t = 14-17, the root-bound
-exclusions (analysis/root_caps/).
+certified cap table, the ASTRA exclusions, at t = 14-17 the root-bound
+exclusions (analysis/root_caps/) and, at t = 14-15, the root-coordinate
+closures (analysis/root_coordinate_cuts/).
 
 Output is docs/certified_rows.json, which the dashboard reads for its
 CERTIFIED lock. It is deterministic (no timestamps) and pins the input files
@@ -50,7 +51,8 @@ UNRESOLVED = evidence.HELD_METHOD    # pisot_solver.ASTRA_UNRESOLVED
 
 SCOPE = ('trace -2, units (|c0| = 1), d <= 37, caps_mode=certified '
          '(claimed L-cap table + ASTRA exclusions + root-bound exclusions at '
-         't = 14-17, which are not reviewed yet), double-precision enum_q '
+         't = 14-17, which are not reviewed yet + root-coordinate closures at '
+         't = 14-15, for units only), double-precision enum_q '
          'with conservative margins. Same scope as '
          'certificates/trace2_partial_certificate.json. '
          'Open: two cells of row t = 13 (B13 delta=1 L=7, E1 slice 125; '
