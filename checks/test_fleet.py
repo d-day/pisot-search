@@ -55,21 +55,33 @@ class Fleet(unittest.TestCase):
         err, _ = broken(go)
         self.assertTrue(any('ORA-S3' in e for e in err), err)
 
-    def test_small_and_big_cannot_both_exist(self):
+    def test_every_oracle_node_can_exist_at_once(self):
+        # There is one `oracle` group, and no rule that one part of it excludes another.
         def go(f):
-            node(f, 'oci-big-1')['state'] = 'exists'
-        err, _ = broken(go)
-        self.assertTrue(any('oci-big-1' in e and 'cannot both exist' in e for e in err), err)
-
-    def test_switching_group_is_allowed_when_the_other_is_gone(self):
-        def go(f):
-            f['oracle']['active_group'] = 'big'
-            node(f, 'oci-big-1')['state'] = 'exists'
             for n in f['nodes']:
-                if n['group'] == 'oracle-small':
-                    n['state'] = 'terminated'
+                if n['group'] == 'oracle':
+                    n['state'] = 'exists'
         err, _ = broken(go)
         self.assertEqual(err, [])
+
+    def test_oracle_is_one_group(self):
+        fleet = cf.load()
+        self.assertEqual({n['name'] for n in fleet['nodes'] if n['group'] == 'oracle'},
+                         {'oci-e5-ad1', 'oci-e3-ad2', 'oci-s3-ad1', 'oci-big-1'})
+        self.assertEqual(fleet['plan']['oracle'], 4)
+        for gone in ('oracle_small', 'oracle_big'):
+            self.assertNotIn(gone, fleet['plan'])
+        for gone in ('groups_are_exclusive', 'active_group', 'why_exclusive'):
+            self.assertNotIn(gone, fleet['oracle'])
+
+    def test_the_old_group_names_are_not_groups(self):
+        for old in ('oracle-small', 'oracle-big'):
+            err, _ = broken(lambda f: node(f, 'oci-s3-ad1').update(group=old))
+            self.assertTrue(any('unknown group' in e and old in e for e in err), err)
+
+    def test_the_oracle_plan_count_is_enforced(self):
+        err, _ = broken(lambda f: f['nodes'].remove(node(f, 'oci-big-1')))
+        self.assertTrue(any('plan says 4' in e and '`oracle`' in e for e in err), err)
 
     def test_free_arm_allowance_is_not_oversubscribed(self):
         def go(f):
@@ -101,11 +113,15 @@ class Fleet(unittest.TestCase):
         err, _ = broken(go)
         self.assertTrue(any('free micro' in e for e in err), err)
 
-    def test_page_states_the_oracle_rule(self):
+    def test_page_lists_the_oracle_nodes_without_an_either_or_rule(self):
         text = cf.render(cf.load())
-        self.assertIn('either** the Oracle small group **or** the Oracle big node, **but not both', text)
+        self.assertNotIn('The Oracle rule', text)
+        self.assertNotIn('but not both', text)
+        self.assertNotIn('Active Oracle group', text)
+        section = text.split('## Oracle\n')[1].split('## Oracle Always Free Arm')[0]
         for name in ('oci-e5-ad1', 'oci-e3-ad2', 'oci-s3-ad1', 'oci-big-1'):
-            self.assertIn(f'`{name}`', text.split('## The plan')[0])
+            self.assertIn(f'`{name}`', section)
+        self.assertIn('| Oracle | 4 | `oracle` |', text.split('## The plan')[1].split('## Spending caps')[0])
 
     def test_page_says_oracle_first(self):
         text = cf.render(cf.load())

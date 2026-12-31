@@ -74,18 +74,16 @@ def test_every_visible_node_has_a_marker_on_every_row():
     # a run on aws-east1 alone, while the other nodes are live too (here: all as the same run's feeds)
     alone = dict(_step(proof, aws=('AWS-E1',), gcp=False))
     pages = tr.render(
-        alone,                                                              # the Oracle boxes start off
-        dict(alone, enable=['orb']),                                        # the big node's box switched on
-        dict(alone, enable=['ora']),                                        # and the small group's: all nine
-        dict(alone, disable=['ora', 'orb', 'local']),
+        alone,                                                              # ORA starts off
+        dict(alone, enable=['ora']),                                        # ORA switched on: all nine
+        dict(alone, disable=['ora', 'local']),
         dict(alone, disable=['gcp']))
     if pages is None:
         return
-    default, big, every, no_ora, no_gcp = pages
+    default, every, no_ora, no_gcp = pages
     row = lambda page: _marker_rows(page)[0]  # noqa: E731
     # GCP, AWS-E1/E2/W2 and LOCAL; only AWS-E1 is working for the row.
     assert (row(default)['markers'], row(default)['lit']) == (5, 1), row(default)
-    assert row(big)['markers'] == 6                                     # plus ORA-BIG
     # GCP, AWS-E1/E2/W2, LOCAL and the four Oracle nodes.
     assert (row(every)['markers'], row(every)['lit']) == (9, 1), row(every)
     assert row(no_ora)['markers'] == 4 and row(no_ora)['lit'] == 1      # switched-off boxes lose theirs
@@ -95,10 +93,10 @@ def test_every_visible_node_has_a_marker_on_every_row():
 def test_markers_name_their_node_and_use_the_oracle_colors():
     html = open(HTML, encoding='utf-8').read()
     # Each Oracle burst node has its own cell class and marker color.
-    for cls in ('active-ora', 'active-ora-e3', 'active-ora-s3', 'active-ora-big'):
+    for cls in ('active-ora', 'active-ora-e3', 'active-ora-s3', 'active-ora-e5-12'):
         assert f'.hquad.{cls}{{' in html, cls
-    marks = dict(re.findall(r"'(ORA-[A-Z0-9]+)': \{ cls: '[a-z0-9-]+', color: '(#[0-9a-f]{6})' \}", html))
-    assert marks == {'ORA-E5': '#fb7185', 'ORA-E3': '#e879f9', 'ORA-S3': '#e11d48', 'ORA-BIG': '#fecdd3'}, marks
+    marks = dict(re.findall(r"'(ORA-[A-Z0-9-]+)': \{ cls: '[a-z0-9-]+', color: '(#[0-9a-f]{6})' \}", html))
+    assert marks == {'ORA-E5': '#fb7185', 'ORA-E3': '#e879f9', 'ORA-S3': '#e11d48', 'ORA-E5-12': '#fecdd3'}, marks
     assert len(set(marks.values())) == 4
     # None of them is a color another cluster or a test run already uses.
     others = {'#38bdf8', '#fbbf24', '#f5a623', '#ea580c', '#a78bfa',
@@ -108,7 +106,7 @@ def test_markers_name_their_node_and_use_the_oracle_colors():
     assert 'data-node="${tag}"' in html and 'title="${tag}: ${actionTip(ev)}"' in html
     assert '.action-slots.many{' in html
     # The legend always lists the Oracle nodes; an entry is dimmed (class off) until its node is live.
-    for leg in ('heatLegOraE5', 'heatLegOraE3', 'heatLegOraS3', 'heatLegOraBig'):
+    for leg in ('heatLegOraE5', 'heatLegOraE3', 'heatLegOraS3', 'heatLegOraE512'):
         assert f'id="{leg}" class="li off"' in html, leg
 
 

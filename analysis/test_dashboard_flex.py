@@ -57,8 +57,9 @@ def test_no_flex_nodes_page_is_as_before():
         for key in ('status', 'kpi', 'orch', 'switches', 'legTags'):
             assert p[key] == base[key], key
     lists = base['flex']['lists']
-    assert lists['ora'] == ['ORA-E5', 'ORA-E3', 'ORA-S3', 'ORA-BIG'] and lists['aws'] == ['AWS-E1', 'AWS-E2', 'AWS-W2']
-    assert lists['big'] == ['ORA-BIG']
+    assert lists['ora'] == ['ORA-E5', 'ORA-E3', 'ORA-S3', 'ORA-E5-12'] and lists['aws'] == ['AWS-E1', 'AWS-E2', 'AWS-W2']
+    assert 'big' not in lists, 'there is no separate list of big Oracle nodes'
+    assert lists['counts']['ora'] == 4, lists['counts']
 
 
 def test_each_flex_state_has_a_badge_with_words():
@@ -107,22 +108,25 @@ def test_missing_fields_do_not_break_a_card():
     assert 'undefined' not in p['flex']['html'] and 'NaN' not in p['flex']['html'] and 'null' not in p['flex']['html']
 
 
-def test_six_flex_nodes_join_the_big_group_without_moving_known_nodes():
+def test_six_flex_nodes_join_the_oracle_group_without_moving_known_nodes():
     f = fleet(*[flex(f'oci-flex-{i}', 'searching', flex_ts=NOW_S - 10) for i in range(1, 7)], fixed('oci-newbox'), fixed('aws-extra', 'aws'))
     base, got = page(None, f)
     if got is None:
         return
     lists = got['flex']['lists']
     assert len(cards(got)) == 6
-    assert lists['ora'][:4] == ['ORA-E5', 'ORA-E3', 'ORA-S3', 'ORA-BIG'], 'known nodes keep their place'
+    assert lists['ora'][:4] == ['ORA-E5', 'ORA-E3', 'ORA-S3', 'ORA-E5-12'], 'known nodes keep their place'
     assert lists['ora'][4:] == [f'ORA-FLEX-{i}' for i in range(1, 7)] + ['ORA-NEWBOX']
     assert lists['aws'] == ['AWS-E1', 'AWS-E2', 'AWS-W2', 'AWS-EXTRA']
-    assert set(lists['big']) == {'ORA-BIG'} | {f'ORA-FLEX-{i}' for i in range(1, 7)}, 'flex is big, a fixed oci node is small'
-    assert lists['counts']['orb'] == 7 and lists['counts']['ora'] == 4 and lists['counts']['aws'] == 4, lists['counts']
+    assert lists['counts']['ora'] == 11 and lists['counts']['aws'] == 4 and 'orb' not in lists['counts'], lists['counts']   # 4 known + 6 flex + 1 fixed
+    # each node keeps its own colour: flex nodes the 12-OCPU E5 node's pale rose, a fixed oci node the E5 rose
+    col = lists['colours']
+    assert col['ORA-E5-12'][0] == '#fecdd3' and col['ORA-E5'][0] == '#fb7185' and col['ORA-E3'][0] == '#e879f9' and col['ORA-S3'][0] == '#e11d48', col
+    assert col['ORA-NEWBOX'][0] == '#fb7185' and col['ORA-NEWBOX'][2] == 'active-ora', col['ORA-NEWBOX']
     assert lists['names']['ORA-FLEX-3'] == 'oci-flex-3' and lists['names']['ORA-E5'] == 'oci-e5-ad1'
     assert lists['order'][:5] == ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2', 'LOCAL'], 'known heat-map slots keep their order'
     assert lists['order'][-1] == 'AWS-EXTRA' or 'AWS-EXTRA' in lists['order']
-    assert got['status']['pills']['Orb'].endswith(' · 0/7 up (0 vCPUs)'), got['status']['pills']
+    assert got['status']['pills']['Ora'].endswith(' · 0/11 up (0 vCPUs)'), got['status']['pills']
     # the same file twice adds nothing twice
     again = page(f, f)[1]
     assert again['flex']['lists']['ora'] == lists['ora']
@@ -270,7 +274,7 @@ def test_a_fixed_node_in_the_feed_is_adopted_without_a_card():
     if got is None:
         return
     p = got[0]
-    assert 'ORA-E4-AD3' in p['flex']['lists']['ora'] and 'ORA-E4-AD3' not in p['flex']['lists']['big'], 'small group'
+    assert 'ORA-E4-AD3' in p['flex']['lists']['ora'] and p['flex']['lists']['colours']['ORA-E4-AD3'][0] == '#fb7185', 'in the Oracle list, with the fixed-node colour'
     assert [n for _, n in cards(p)] == ['oci-flex-1'], 'a fixed node has no flex card'
     assert p['flex']['lists']['names']['ORA-E4-AD3'] == 'oci-e4-ad3'
 
@@ -298,7 +302,7 @@ if __name__ == '__main__':
     test_no_flex_nodes_page_is_as_before()
     test_each_flex_state_has_a_badge_with_words()
     test_missing_fields_do_not_break_a_card()
-    test_six_flex_nodes_join_the_big_group_without_moving_known_nodes()
+    test_six_flex_nodes_join_the_oracle_group_without_moving_known_nodes()
     test_old_data_looks_old()
     test_feed_text_is_data_not_markup()
     test_page_source_wiring()

@@ -1,9 +1,9 @@
-"""The configured Oracle box starts on, the other off, and a running box switches itself on, quietly.
+"""ORA starts on when fleet.json lists an Oracle node that exists, and a running node switches it on, quietly.
 
-Oracle's trial allowance fits one group at a time: the small group of nodes (ORA-SMALL) or the one
-big node (ORA-BIG). docs/fleet.json says which is configured (oracle.active_group), and the page
-switches that box on. Until the file has been read, or when it names no group, both boxes are off.
-A box also switches itself on, with no banner, once one of its nodes runs, and stays on for the visit.
+There is one Oracle group and one switch (ORA). docs/fleet.json lists the nodes; if any node of group
+`oracle` has state `exists`, the page switches ORA on. Until the file has been read, or when no Oracle
+node exists, ORA is off. ORA also switches itself on, with no banner, once any Oracle node runs, and stays
+on for the visit.
 The red banner is kept for one case only: the user switched a provider off by hand while it ran.
 The default is never written down; only the user's own switch changes are.
 
@@ -51,76 +51,84 @@ def _fresh(step):
     return got[0] if got else None
 
 
-def test_both_boxes_start_off():
-    page = _fresh({'now': NOW})   # no fleet.json read: the page cannot know which group is configured
+def test_ora_starts_off():
+    page = _fresh({'now': NOW})   # no fleet.json read: the page cannot know whether an Oracle node exists
     if page is None:
         return
-    assert _shown(page, 'ora') == False and _shown(page, 'orb') == False, page['switches']
+    assert _shown(page, 'ora') == False, page['switches']
+    assert 'orb' not in page['switches'], 'there is one Oracle switch'
     for k in ('gcp', 'aws', 'local'):
         assert _shown(page, k) == True, (k, page['switches'])
     assert page['warn']['html'] == '', page['warn']
     assert STORE not in page['stored'], 'the default is never written down'
-    print('[ok] ORA-SMALL and ORA-BIG start off; the other providers start on; nothing is saved')
+    print('[ok] ORA starts off; the other providers start on; nothing is saved')
 
 
-def test_the_configured_group_starts_on():
-    def group(g):
-        return {'oracle': {'active_group': g}}
+def test_ora_starts_on_when_an_oracle_node_exists():
+    def fleet(*states, group='oracle'):
+        return {'nodes': [{'name': f'oci-x{i}', 'group': group, 'state': st} for i, st in enumerate(states)]}
     on, off = True, False
-    small, big, none_, by_hand = (_fresh({'now': NOW, 'fleet': group(g), **extra})
-                                  for g, extra in (('small', {}), ('big', {}), ('none', {}),
-                                                   ('small', {'disable': ['ora']})))
-    if None in (small, big, none_, by_hand):
+    one, many, gone, free_only, empty, by_hand = (_fresh({'now': NOW, 'fleet': f, **extra})
+                                                  for f, extra in ((fleet('exists'), {}),
+                                                                   (fleet('terminated', 'exists', 'terminated'), {}),
+                                                                   (fleet('terminated', 'absent'), {}),
+                                                                   (fleet('exists', group='oracle-free'), {}),
+                                                                   ({'nodes': []}, {}),
+                                                                   (fleet('exists'), {'disable': ['ora']})))
+    if None in (one, many, gone, free_only, empty, by_hand):
         return
-    assert (_shown(small, 'ora'), _shown(small, 'orb')) == (on, off), small['switches']
-    assert (_shown(big, 'ora'), _shown(big, 'orb')) == (off, on), big['switches']
-    assert (_shown(none_, 'ora'), _shown(none_, 'orb')) == (off, off), none_['switches']
-    assert (_shown(by_hand, 'ora'), _shown(by_hand, 'orb')) == (off, off), 'switched off by hand: stays off'
-    for page in (small, big, none_, by_hand):
+    assert _shown(one, 'ora') == on and _shown(many, 'ora') == on, (one['switches'], many['switches'])
+    assert _shown(gone, 'ora') == off, 'every Oracle node deleted: ORA stays off'
+    assert _shown(free_only, 'ora') == off, 'a free-allowance node is not an `oracle` group node'
+    assert _shown(empty, 'ora') == off
+    assert _shown(by_hand, 'ora') == off, 'switched off by hand: stays off'
+    for page in (one, many, gone, free_only, empty, by_hand):
         for k in ('gcp', 'aws', 'local'):
             assert _shown(page, k) == on, (k, page['switches'])
-    for page in (small, big):
+    for page in (one, many):
         assert page['warn']['html'] == '' and STORE not in page['stored'], (page['warn'], page['stored'])
-    print('[ok] the group fleet.json configures starts on, the other off; nothing saved, no banner')
+    print('[ok] ORA starts on when fleet.json lists an Oracle node that exists; nothing saved, no banner')
 
 
-def test_the_page_reads_fleet_json_and_the_fleet_list_names_a_group():
+def test_the_page_reads_fleet_json_and_the_fleet_list_names_the_group():
     html = open(HTML, encoding='utf-8').read()
     assert "applyConfiguredOracle(await fetchOpt('fleet.json'))" in html
     with open(os.path.join(tr.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-        group = json.load(f)['oracle']['active_group']
-    assert group in ('small', 'big', 'none'), group   # the three values the page maps to a box
-    print('[ok] the page reads fleet.json; its oracle.active_group is one the page understands')
+        fleet = json.load(f)
+    assert 'active_group' not in fleet['oracle'] and 'groups_are_exclusive' not in fleet['oracle']
+    groups = {n['group'] for n in fleet['nodes']}
+    assert 'oracle' in groups and not groups & {'oracle-small', 'oracle-big'}, groups
+    print('[ok] the page reads fleet.json; its Oracle nodes are in the one group `oracle`')
 
 
-def test_a_running_box_comes_on_quietly():
+def test_a_running_node_comes_on_quietly():
     small = _fresh({'now': NOW, 'ora': {'ORA-E5': _feed(vcpus=8)}})
-    big = _fresh({'now': NOW, 'ora': {'ORA-BIG': _feed()}})
+    e5_12 = _fresh({'now': NOW, 'ora': {'ORA-E5-12': _feed()}})
     by_orch = _fresh({'now': NOW, 'orch': _orch([{'name': 'oci-big-1', 'provider': 'oci', 'state': 'running'}])})
     stopped = _fresh({'now': NOW, 'orch': _orch([{'name': 'oci-big-1', 'provider': 'oci', 'state': 'stopped'}])})
-    if None in (small, big, by_orch, stopped):
+    if None in (small, e5_12, by_orch, stopped):
         return
-    assert _shown(small, 'ora') == True and _shown(small, 'orb') == False, small['switches']
-    assert _shown(big, 'orb') == True and _shown(big, 'ora') == False, big['switches']
-    assert _shown(by_orch, 'orb') == True and _shown(by_orch, 'ora') == False, by_orch['switches']
-    assert _shown(stopped, 'orb') == False, stopped['switches']
-    for page in (small, big, by_orch, stopped):
+    assert _shown(small, 'ora') == True, small['switches']
+    assert _shown(e5_12, 'ora') == True, e5_12['switches']
+    assert _shown(by_orch, 'ora') == True, by_orch['switches']
+    assert _shown(stopped, 'ora') == False, stopped['switches']
+    for page in (small, e5_12, by_orch, stopped):
         assert page['warn']['html'] == '', page['warn']
         assert STORE not in page['stored'], page['stored']
-    print('[ok] a running Oracle box switches itself on with no banner; a stopped one stays off')
+    print('[ok] a running Oracle node switches ORA on with no banner; a stopped one leaves it off')
 
 
 def test_it_stays_on_for_the_visit():
     pages = tr.render(
-        {'now': NOW, 'ora': {'ORA-BIG': _feed()}},
-        {'now': NOW + 3_600_000},                         # the big node stopped an hour ago
-        {'now': NOW + 3_600_000, 'enable': ['ora']},      # the user switches the small group on by hand
+        {'now': NOW, 'ora': {'ORA-E5-12': _feed()}},
+        {'now': NOW + 3_600_000},                         # the node stopped an hour ago
+        {'now': NOW + 3_600_000, 'enable': ['ora']},      # the user switches ORA on by hand
         {'now': NOW + 3_601_000})
     if pages is None:
         return
     running, later, by_hand, after = pages
-    assert _shown(running, 'orb') == True
-    assert _shown(later, 'orb') == True, 'once on, the box stays on for the visit'
+    assert _shown(running, 'ora') == True
+    assert _shown(later, 'ora') == True, 'once on, the box stays on for the visit'
     assert _shown(by_hand, 'ora') == True and _shown(after, 'ora') == True, after['switches']
     print('[ok] a box switched on, by its node or by hand, stays on for the visit')
 
@@ -134,14 +142,14 @@ def test_only_a_switch_off_by_hand_warns():
         return
     assert _shown(saved, 'gcp') == True and saved['warn']['html'] == '', saved['warn']
     assert _shown(hand, 'gcp') == True and 'GCP was hidden while running' in hand['warn']['html'], hand['warn']
-    # An Oracle box that came on by itself and is then switched off by hand while it runs: banner.
+    # ORA came on by itself and is then switched off by hand while a node runs: banner.
     pages = tr.render(
-        {'now': NOW, 'ora': {'ORA-BIG': _feed()}},
-        {'now': NOW + 1000, 'ora': {'ORA-BIG': _feed(updated_ms=NOW - 1000)}, 'disable': ['orb']})
+        {'now': NOW, 'ora': {'ORA-E5-12': _feed()}},
+        {'now': NOW + 1000, 'ora': {'ORA-E5-12': _feed(updated_ms=NOW - 1000)}, 'disable': ['ora']})
     if pages is None:
         return
     assert pages[0]['warn']['html'] == '', pages[0]['warn']
-    assert _shown(pages[1], 'orb') == True and 'ORA-BIG was hidden while running' in pages[1]['warn']['html']
+    assert _shown(pages[1], 'ora') == True and 'ORA was hidden while running' in pages[1]['warn']['html']
     print('[ok] the banner shows only when the user switched off a running provider by hand')
 
 
@@ -152,10 +160,10 @@ def test_no_oracle_config_label():
 
 
 if __name__ == '__main__':
-    test_both_boxes_start_off()
-    test_the_configured_group_starts_on()
-    test_the_page_reads_fleet_json_and_the_fleet_list_names_a_group()
-    test_a_running_box_comes_on_quietly()
+    test_ora_starts_off()
+    test_ora_starts_on_when_an_oracle_node_exists()
+    test_the_page_reads_fleet_json_and_the_fleet_list_names_the_group()
+    test_a_running_node_comes_on_quietly()
     test_it_stays_on_for_the_visit()
     test_only_a_switch_off_by_hand_warns()
     test_no_oracle_config_label()

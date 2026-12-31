@@ -57,7 +57,7 @@ def test_the_micro_has_a_list_of_its_own():
     assert compute.count('orch-node-row') == len(COMPUTE), compute
     assert own.count('<div class="orch-node-row">') == 1, own
     assert '<span class="svc-tag orch">ORCH</span>' in own, own
-    assert 'ORA-SMALL' not in own and 'ORA-BIG' not in own, 'neither Oracle group'
+    assert '>ORA<' not in own, 'not an Oracle row'
     assert 'class="orch-name">oci-free-micro<' in own, own
     assert 'running' in own and 'watchdog running' not in own, own
     assert 'watchdog' in own and '(upd. 10s ago)' in own, own

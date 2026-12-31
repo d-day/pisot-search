@@ -36,8 +36,8 @@ STALE_DAYS = 30
 
 STATES = {'exists', 'terminated', 'absent', 'planned'}
 EXISTS = {'exists'}                              # the machine, or its share of the allowance, is in use
-GROUPS = {'gcp', 'aws', 'oracle-small', 'oracle-big', 'oracle-free', 'oracle-free-micro', 'local'}
-PLAN_KEY = {'gcp': 'gcp', 'aws': 'aws', 'oracle-small': 'oracle_small', 'oracle-big': 'oracle_big',
+GROUPS = {'gcp', 'aws', 'oracle', 'oracle-free', 'oracle-free-micro', 'local'}
+PLAN_KEY = {'gcp': 'gcp', 'aws': 'aws', 'oracle': 'oracle',
             'oracle-free': 'oracle_free_a1', 'oracle-free-micro': 'oracle_free_micro', 'local': 'local'}
 REQUIRED = ('name', 'group', 'provider', 'status_feed', 'place', 'shape', 'state', 'state_note',
             'hourly_usd', 'hourly_basis')
@@ -306,18 +306,8 @@ def problems(fleet, clusters_dir=CLUSTERS, html=None, today=None, ids=False):
         if not n.get('dashboard_tag') and not n.get('dashboard_note'):
             err.append(f"node {n['name']}: no dashboard tag and no `dashboard_note` saying why")
 
-    # 5. Oracle small and big never exist together.
+    # 5. The Oracle settings the checks below read.
     ora = fleet.get('oracle', {})
-    active = ora.get('active_group')
-    if active not in ('small', 'big', 'none'):
-        err.append("oracle.active_group must be small, big or none")
-    if ora.get('groups_are_exclusive'):
-        for group, name in (('oracle-small', 'small'), ('oracle-big', 'big')):
-            if name != active:
-                for n in nodes:
-                    if n.get('group') == group and n.get('state') in EXISTS:
-                        err.append(f"node {n['name']} is {n['state']} but the active Oracle group is `{active}`; "
-                                   "the small and big groups cannot both exist")
 
     # 6. The free Arm allowance.
     allow = ora.get('free_allowance', {})
@@ -480,24 +470,15 @@ def render(fleet):
            'We prefer to use the clouds in this order.\n\n'
            + '\n'.join(f"{i}. **{o['cloud'].capitalize() if o['cloud'] != 'aws' else 'AWS'}.** {o['why']}" for i, o in enumerate(fleet['preference']['order'], 1)) + '\n'
            '* **Other credits:** ' + fleet['preference']['other_credits'] + '\n',
-           '## The Oracle rule\n',
-           'You can have **either** the Oracle small group **or** the Oracle big node, **but not both**.\n\n'
-           '* **Small group:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-small')) + f" ({len(g('oracle-small'))} nodes).\n"
-           '* **Big node:** ' + ', '.join(f"`{n['name']}`" for n in g('oracle-big')) + f" ({len(g('oracle-big'))} node).\n"
-           '* **Why:** ' + ora['why_exclusive'] + '\n'
-           '* **Free nodes:** outside this rule, but each still has to fit inside the trial credit cap.\n'
-           '* **Enforced:** `make check` fails if a node of the inactive group exists.\n',
            '## The plan\n',
            'These counts are what the fleet is meant to be.\n'
            '`make check` fails if the nodes below, the cluster files or the dashboard disagree with them.\n',
            table([('Google cluster', plan['gcp'], '`gcp`'), ('AWS cluster', plan['aws'], '`aws`'),
-                  ('Oracle, small group', plan['oracle_small'], '`oracle-small`'),
-                  ('Oracle, big group', plan['oracle_big'], '`oracle-big`'),
+                  ('Oracle', plan['oracle'], '`oracle`'),
                   ('Oracle, Always Free Arm', plan['oracle_free_a1'], '`oracle-free`'),
                   ('Oracle, Always Free x86 micro', plan['oracle_free_micro'], '`oracle-free-micro`'),
                   ('Local', plan['local'], '`local`')],
                  [('Group', lambda r: r[0]), ('Nodes', lambda r: r[1]), ('Name in `fleet.json`', lambda r: r[2])]),
-           f"Active Oracle group: `{ora['active_group']}`.\n",
            '## Spending caps\n',
            'Each node has two caps, and both are set per node.\n',
            '* **Pacing cap:** `pacing_cap_usd` on the node in `docs/fleet.json`. The most it may have spent over its life before auto-wake stops starting it.',
@@ -506,11 +487,10 @@ def render(fleet):
            '* **Auto-wake:** uses the smaller of the two.\n',
            table([n for n in nodes if n.get('pacing_cap_usd') is not None],
                  [('Node', lambda n: f"`{n['name']}`"), ('Pacing cap', lambda n: f"${n['pacing_cap_usd']:g}")])]
-    sections = [('Google', 'gcp'), ('AWS', 'aws'), ('Oracle small group', 'oracle-small'),
-                ('Oracle big group', 'oracle-big'), ('Oracle Always Free Arm', 'oracle-free'),
+    sections = [('Google', 'gcp'), ('AWS', 'aws'), ('Oracle', 'oracle'),
+                ('Oracle Always Free Arm', 'oracle-free'),
                 ('Oracle Always Free x86 micro', 'oracle-free-micro'), ('Local', 'local')]
-    intro = {'oracle-small': 'Either this group or the big node, never both (see "The Oracle rule" above).\n',
-             'oracle-big': 'Either this node or the small group, never both (see "The Oracle rule" above). One node, as much compute as the allowance fits.\n',
+    intro = {'oracle': 'Every Oracle node that is not an Always Free one, whatever its size.\n',
              'oracle-free': 'Always Free allowance: ' + f"{ora['free_allowance']['a1_ocpus']} OCPU and "
                             f"{ora['free_allowance']['a1_memory_gb']} GB of A1 in total.\n"
                             + ora['free_allowance']['source'] + '\n',
@@ -532,7 +512,6 @@ def render(fleet):
             '* **Counts:** `plan` must equal the nodes listed.',
             '* **Cluster files:** each `cluster/ops/clusters/*.env.example` is a node or a template, and its shape, place, disk, workers and cost match.',
             '* **Dashboard:** each tag and status feed in `docs/dashboard.html` is a node here, and the other way round.',
-            '* **Exclusive groups:** the small and big Oracle groups cannot both exist.',
             '* **Free Arm:** the A1 nodes together stay inside the free allowance.',
             '* **Disk sizes:** each node\'s disk is between its smallest and largest, and a largest that differs from the provider\'s has a reason.',
             '* **Frozen disks:** each has an alias, size, date, source node and a keep-until; the file holds no cloud id (the secret scan rules apply to it).',
