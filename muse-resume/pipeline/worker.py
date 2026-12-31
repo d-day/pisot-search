@@ -1365,6 +1365,7 @@ def main():
 
     pool_ref = {}            # the process pool, for _reuse_fatal
     reuse_held = set()       # done-looking cells whose records could not be read yet: kept out of `done`
+    reuse_held_since = {}    # cell -> when it was first held; qcache_reuse.HOLD_GIVE_UP_SEC ends the wait (N5)
     reuse_retry = [0.0]
 
     def _reuse_fatal(message):
@@ -1410,6 +1411,12 @@ def main():
                 print(f'qcache_reuse refused {qcache_reuse.cell_label(k)}: {v[1]}', flush=True)
                 _reuse_fatal(qcache_reuse.refusal_text(k, v[1], 'bad'))
             else:
+                now = time.monotonic()
+                since = reuse_held_since.setdefault(k, now)
+                if now - since > qcache_reuse.HOLD_GIVE_UP_SEC:     # N5: not a bad moment any more
+                    print(f'qcache_reuse refused {qcache_reuse.cell_label(k)}: {v[1]} (held {now - since:.0f}s)',
+                          flush=True)
+                    _reuse_fatal(qcache_reuse.hold_text(qcache_reuse.cell_label(k), now - since, v[1]))
                 if k not in reuse_held:
                     print(f'qcache_reuse waiting on {qcache_reuse.cell_label(k)}: {v[1]}', flush=True)
                 reuse_held.add(k)
@@ -1425,7 +1432,7 @@ def main():
             fresh = {k for k in done if k not in reuse_ok and k in reuse_scope}
             cand = fresh | reuse_held
             if cand and (fresh - reuse_held or time.monotonic() >= reuse_retry[0]):
-                reuse_retry[0] = time.monotonic() + 10.0
+                reuse_retry[0] = time.monotonic() + qcache_reuse.HOLD_RETRY_SEC
                 ok = _reuse_vet(sorted(cand))
                 done.difference_update(cand - ok)
                 done.update(ok & cand)

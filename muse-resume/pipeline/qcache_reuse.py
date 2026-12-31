@@ -12,6 +12,14 @@ import os
 
 ENV = 'PISOT_QCACHE_REUSE'
 _LOGGED = set()
+# Reuse off: a done A1/B0 cell whose record cannot be read right now is held out of `done` and asked again
+# every HOLD_RETRY_SEC. After HOLD_GIVE_UP_SEC of that the run stops with an error naming the cell (review
+# A17, N5). 900 s is piece_worker.TRANSIENT_GIVE_UP_SEC, the limit the same run already gives the table or S3
+# being unreachable (an unreadable record is that outage seen from one cell), so a run that survives that outage
+# survives this one, and a record that is still unreadable after 15 minutes is not a bad moment. The stop is
+# safe to repeat: nothing was counted, and a restart reads the record afresh.
+HOLD_GIVE_UP_SEC = 900.0
+HOLD_RETRY_SEC = 10.0      # how often a held cell is asked again (classic worker; the piece queue has its own pace)
 
 
 def enabled(env=None):
@@ -202,3 +210,9 @@ def refusal_text(key, why, kind='bad'):
                 'It was not counted. Start the run again when the record can be read.')
     return (f'PISOT_QCACHE_REUSE is off here, but {cell_label(key)} is already done and {why}. Not counting it. '
             "Use a new results file and queue path (so it is enumerated here), or keep it out of this run's t range.")
+
+
+def hold_text(label, held_sec, why):
+    """The fatal message for a done cell whose record stayed unreadable for HOLD_GIVE_UP_SEC (reuse off)."""
+    return (f'PISOT_QCACHE_REUSE is off here, but {label} is already done and its record could not be read for '
+            f'{held_sec:.0f}s ({why}). It was not counted. Start the run again when the record can be read.')

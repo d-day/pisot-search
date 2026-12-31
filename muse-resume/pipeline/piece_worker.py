@@ -772,7 +772,18 @@ def run_piece_queue(
 
     refresh_at = [0.0]
     reuse_checked = set()       # A1/B0 cells whose records passed (reuse off only)
+    reuse_held_since = {}       # cell -> when its done summary first could not be read (reuse off only; N5)
     _UNREAD = object()
+
+    def _hold(cell_str, why):
+        """Reuse off: this cell's done summary cannot be read right now, so it is not counted and the caller asks
+        again. The wait ends after qcache_reuse.HOLD_GIVE_UP_SEC (review A17, N5): a record unreadable that long
+        is not a bad moment. Returns False (not counted)."""
+        held = mono() - reuse_held_since.setdefault(cell_str, mono())
+        if held > qcache_reuse.HOLD_GIVE_UP_SEC:
+            log(f'qcache_reuse refused {cell_str}: {why} (held {held:.0f}s)', flush=True)
+            raise PieceQueueFatal(qcache_reuse.hold_text(cell_str, held, why))
+        return False
 
     def _accept(k, cell_str, summary=_UNREAD):
         """Every place that counts a cell as done asks this first. With reuse off, an A1 or B0 cell that
@@ -785,10 +796,10 @@ def run_piece_queue(
         if summary is _UNREAD:
             try:
                 summary = pq.get_cell_done(cell_str)
-            except S3Transient:
-                return False
+            except S3Transient as exc:
+                return _hold(cell_str, f'the table or S3 said {exc!r}')
             if summary is None:
-                return False
+                return _hold(cell_str, 'its done summary is not in the table')
         why = qcache_reuse.reused_done_problem(summary)
         if why:
             by = summary.get('assembled_by', 'another node') if isinstance(summary, dict) else 'another node'
@@ -1451,8 +1462,8 @@ def run_piece_queue(
                 try:
                     _record_finished_cell(pend['k'], pend['row'], pend['lease'],
                                           qcache_blob=pend['qcache'], cov=pend['cov'])
-                except (DynamoPermanent, ResultStoreError):
-                    raise
+                except (DynamoPermanent, ResultStoreError, PieceQueueFatal):
+                    raise                # PieceQueueFatal: reuse off and the row or its twin cannot stand (N4): stop
                 except LeaseLost:
                     pending_finish.pop(cell_str, None)      # taken over: the normal path decides now
                     _release_quietly(pend['lease'])

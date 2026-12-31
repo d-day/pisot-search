@@ -845,6 +845,67 @@ class DoneAtStartPieceQueue(unittest.TestCase):
         self.assertLess(self.clock() - start, 60, 'the refusal was retried as a bad moment instead of stopping at once')
 
 
+    # ---- the final round: N4 and N5 in the piece queue -----------------------------------------------------
+
+    def test_n4_a_fatal_error_in_the_pending_finish_retry_stops_the_run_at_once(self):
+        """The row is written, a later step has a bad moment, and the retry meets the own-row refusal: the
+        run must stop on it, not count it as a bad moment and retry for 15 minutes."""
+        from piece_queue_dynamo import DynamoPieceQueue as Q
+        from piece_store import S3Transient
+        armed, real_finish, real_problem = [False], Q.finish_assemble, qcache_reuse.reused_done_problem
+
+        def finish(self, *a, **kw):
+            if not armed[0]:
+                armed[0] = True
+                raise S3Transient('bad moment after the row was written')
+            return real_finish(self, *a, **kw)
+
+        def problem(fields, what='the done summary'):
+            if armed[0] and what == 'the row this node built':
+                return 'did not say it enumerated'          # the retry meets a refusal
+            return real_problem(fields, what)
+        start = self.clock()
+        with mock.patch.object(Q, 'finish_assemble', finish), \
+                mock.patch.object(qcache_reuse, 'reused_done_problem', problem):
+            res = self.finish('0', [tpw.CELL_KEY], 'n1', bounded=True)
+        self.assertTrue(armed[0], 'the retry path was not reached')
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('was assembled here', res['error'])
+        self.assertNotIn('could not be finished', res['error'])
+        self.assertLess(self.clock() - start, 120, 'the refusal was retried as a bad moment instead of stopping')
+
+    def test_n5_a_summary_that_stays_unreadable_stops_the_run_naming_the_cell(self):
+        from piece_store import S3Transient
+        from piece_queue_dynamo import DynamoPieceQueue as Q
+        self.reused_summary()
+
+        def down(self, cell):
+            raise S3Transient('table down')
+        with mock.patch.object(Q, 'get_cell_done', down), mock.patch.object(qcache_reuse, 'HOLD_GIVE_UP_SEC', 60.0):
+            res = self.finish('0', [tpw.CELL_KEY], 'n2', bounded=True)
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn(f'{tpw.CELL} is already done and its record could not be read for', res['error'])
+        self.assertNotIn(tpw.CELL_KEY, res['done'])
+
+    def test_n5_a_summary_that_is_back_in_time_is_counted_and_the_run_is_not_stopped(self):
+        """Unreadable for a while (well inside the limit), then readable: an all-off run is not stopped."""
+        from piece_store import S3Transient
+        from piece_queue_dynamo import DynamoPieceQueue as Q
+        self.assertEqual(self.finish('0', [tpw.CELL_KEY], 'n1')['exit_code'], 0)
+        real, calls = Q.get_cell_done, []
+
+        def flaky(self, cell):
+            calls.append(cell)
+            if len(calls) <= 3:
+                raise S3Transient('bad moment')
+            return real(self, cell)
+        with mock.patch.object(Q, 'get_cell_done', flaky):
+            res = self.finish('0', [tpw.CELL_KEY], 'n2', bounded=True, done=set())
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        self.assertIn(tpw.CELL_KEY, res['done'])
+        self.assertGreater(len(calls), 3)
+
+
 @unittest.skipUnless(HAVE and HAVE_WORKER, 'needs the maths packages and the scheduler test harness')
 class DoneAtStartClassic(unittest.TestCase):
     """N1, classic (non-piece-queue) worker: through the fake queue of analysis/test_reconcile.py."""
@@ -940,6 +1001,80 @@ class DoneAtStartClassic(unittest.TestCase):
         self.assertIn('the row this node built', out)
         self.assertEqual([e for e in events if e[0] == 'mark_done'], [])
         self.assertFalse(self.r.path.exists() and self.r.path.read_text().strip())
+
+
+    # ---- the final round (review A17 section 10): S14, S17, N5 --------------------------------------------
+
+    def hold_run(self, markers, wait='0.3', **kw):
+        """A1 shows up as done from the 3rd listing; `markers` is what its S3 marker answers. B0 is claimable
+        at once (with reuse off it does not wait for A1) and A1 never is, so the run can end with exit 0 only
+        if A1 was counted as done."""
+        return self.run_off(done_at=3, wait=wait, markers=markers, a1_free_at=10 ** 9, **kw)
+
+    def test_s17_a_cell_with_an_unreadable_marker_is_not_counted_while_it_is_held(self):
+        """A held cell must be out of `done`: B0 is finished, so exit 0 would mean A1 was counted."""
+        events, code, out = self.hold_run({'A_13_d1_L2': OSError('S3 down')})
+        self.assertEqual(code, 76, 'A1 was counted as done while its marker could not be read')
+        self.assertIn('qcache_reuse waiting on A_13_d1_L2', out)
+        self.assertEqual([e[1] for e in events if e[0] == 'mark_done'], ['B_13_d0_L2'])
+
+    def test_s17_a_held_cell_stays_out_of_done_at_every_retry(self):
+        """The same with the retry every 0.01 s: the vet path, not only the between-retries strip, keeps it out."""
+        with mock.patch.object(qcache_reuse, 'HOLD_RETRY_SEC', 0.01):
+            events, code, out = self.hold_run({'A_13_d1_L2': OSError('S3 down')}, wait='0.5')
+        self.assertEqual(code, 76, 'A1 was counted as done while its marker could not be read')
+        self.assertIn('qcache_reuse waiting on A_13_d1_L2', out)
+
+    def test_n5_a_marker_that_stays_unreadable_stops_the_worker_naming_the_cell(self):
+        with mock.patch.object(qcache_reuse, 'HOLD_RETRY_SEC', 0.01), \
+                mock.patch.object(qcache_reuse, 'HOLD_GIVE_UP_SEC', 0.05):
+            events, code, out = self.hold_run({'A_13_d1_L2': OSError('S3 down')}, wait='30')
+        self.assertEqual(code, 1)
+        self.assertIn('A_13_d1_L2 is already done and its record could not be read for', out)
+        self.assertNotIn('A_13_d1_L2', [e[1] for e in events if e[0] == 'mark_done'])
+
+    def test_n5_a_marker_that_becomes_readable_in_time_is_counted_and_the_run_goes_on(self):
+        class Flaky(dict):
+            calls = 0           # not empty: the fake queue treats an empty `markers` as none
+
+            def get(self, name, default=None):
+                if name == 'A_13_d1_L2':
+                    Flaky.calls += 1
+                    if Flaky.calls <= 3:
+                        return OSError('S3 down')
+                return {'qcache_hit': False, 'qcache_reuse': False}
+        with mock.patch.object(qcache_reuse, 'HOLD_RETRY_SEC', 0.01):
+            events, code, out = self.hold_run(Flaky(x=1), wait='0.5')
+        self.assertEqual(code, 0)            # the default limit (900 s) is far off: A1 counted after 3 misses, run done
+        self.assertGreater(Flaky.calls, 3)
+        self.assertNotIn('qcache_reuse refused', out)
+
+    def test_the_hold_limit_is_the_tables_own_outage_limit(self):
+        self.assertEqual(qcache_reuse.HOLD_GIVE_UP_SEC, pw.TRANSIENT_GIVE_UP_SEC)
+        self.assertEqual(qcache_reuse.HOLD_RETRY_SEC, 10.0)
+
+    def pq_hand_off(self, value, **flags):
+        """Run the classic worker with the piece queue asked for; return what run_piece_queue was given."""
+        got = {}
+
+        def fake_run(**kw):
+            got.update(kw)
+            return dict(exit_code=0, tasks_done=0, subtasks_run=0, pieces_shared=0, counters={}, error='')
+        self.put_row(**flags)
+        with mock.patch.object(pw, 'requested', lambda env=None: True), \
+                mock.patch.object(pw, 'build_queue', lambda *a, **k: (mock.MagicMock(), {})), \
+                mock.patch.object(pw, 'run_piece_queue', fake_run):
+            self.run_off(value=value, a1_free_at=1)
+        return got
+
+    def test_s14_the_cells_checked_at_start_are_handed_to_the_piece_queue_with_reuse_off(self):
+        got = self.pq_hand_off('0', qcache_hit=False, qcache_reuse=False)
+        self.assertEqual(got.get('start_done'), [self.r.A1])
+
+    def test_s14_nothing_is_handed_over_with_reuse_on(self):
+        got = self.pq_hand_off(None, qcache_hit=True)
+        self.assertTrue(got, 'run_piece_queue was not reached')
+        self.assertNotIn('start_done', got)
 
 
 if __name__ == '__main__':
