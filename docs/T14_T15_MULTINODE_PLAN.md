@@ -156,7 +156,7 @@ Sizes, prices and states are in `docs/FLEET.md`, which is made from `docs/fleet.
   `gcs-cent1` has `PISOT_HOLD=1` and sets `PISOT_JOBS`, the work queue and the status feed.\
   The others were not read again, and a cluster file can be out of date, so the live node settings are checked first.
 * **Budgets:** $30 per node, $200 for AWS in total and $300 for Google in total.\
-  `job.py wake` refuses to start nodes if the fleet's modelled spend plus their remaining budgets would pass $200.
+  `job.py wake` refuses to start nodes if the fleet's modelled spend plus their remaining budgets would pass $450.
 
 ## The stages
 

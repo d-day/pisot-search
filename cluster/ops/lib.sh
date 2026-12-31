@@ -113,7 +113,10 @@ load_cluster() {
     aws) : "${AWS_REGION:?set AWS_REGION in $f}" "${AWS_INSTANCE_TYPE:?set AWS_INSTANCE_TYPE in $f}" ;;
     gcp) : "${GCP_PROJECT:?set GCP_PROJECT in $f}" "${GCP_ZONE:?set GCP_ZONE in $f}" \
            "${GCP_INSTANCE:?set GCP_INSTANCE in $f}" "${GCP_MACHINE_TYPE:?set GCP_MACHINE_TYPE in $f}" ;;
-    oci) : "${OCI_COMPARTMENT_ID:?set OCI_COMPARTMENT_ID in $f}" "${OCI_SHAPE:?set OCI_SHAPE in $f}"
+    oci) : "${OCI_COMPARTMENT_ID:?set OCI_COMPARTMENT_ID in $f}"
+         # A flex node picks its shape from FLEX_SHAPES each time; OCI_SHAPE then only names the first one.
+         if [ "${NODE_SHAPE:-fixed}" = flex ] && [ -n "${FLEX_SHAPES:-}" ]; then : "${OCI_SHAPE:=${FLEX_SHAPES%% *}}"
+         else : "${OCI_SHAPE:?set OCI_SHAPE in $f}"; fi
          : "${OCI_INSTANCE:=pisot-$CLUSTER}"
          # What the node asks Oracle for right before it powers itself off (cluster/node/cloud_stop.py).
          if oci_preemptible; then
@@ -442,6 +445,23 @@ node_state() {
          case "$st" in "") echo none ;; RUNNING) echo running ;; TERMINATED) echo stopped ;;
                        PROVISIONING|STAGING) echo pending ;; STOPPING|SUSPENDING) echo stopping ;; *) echo "$st" ;; esac ;;
   esac
+}
+# node_state says "none" both when Oracle has no such machine and when the question failed. Before anything is
+# created, ask again and tell them apart: none | terminating | unknown | exists.
+oci_absence() {
+  local st
+  st="$(oci_cli compute instance list --compartment-id "$OCI_COMPARTMENT_ID" --display-name "$OCI_INSTANCE" --all \
+        --query 'data[?"lifecycle-state"!=`TERMINATED`]."lifecycle-state" | [0]' --raw-output 2>/dev/null)" || { echo unknown; return; }
+  case "$st" in ''|null) echo none ;; TERMINATING) echo terminating ;; *) echo exists ;; esac
+}
+# What node_state prints, except that for an Oracle node reading none or terminated it asks again: none (really no
+# machine), terminating, or unknown (a failed read, or a machine the first read missed). Only "none" means "no machine".
+node_state_checked() {
+  local st; st="$(node_state)"
+  if [ "$PROVIDER" = oci ]; then
+    case "$st" in none|terminated) st="$(oci_absence)"; [ "$st" != exists ] || st=unknown ;; esac
+  fi
+  echo "$st"
 }
 node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0 ;; esac; }
 

@@ -51,7 +51,7 @@ def test_a_node_feed_beats_the_ring_and_its_own_dots():
     assert first['beat']['ring'] is True, first['beat']
     g = first['beat']['dots']['Gcp']
     assert g['beat'] is True and g['delay'] == '-0ms', g
-    for k in ('Aws', 'Ora', 'Orb', 'Local'):       # no feed there: nothing pulses
+    for k in ('Aws', 'Ora', 'Local'):       # no feed there: nothing pulses
         assert first['beat']['dots'][k]['beat'] is False, (k, first['beat']['dots'][k])
 
     # Redrawn 0.4 s later with nothing new: the ring stays quiet, the dot's pulse carries on from 0.4 s.

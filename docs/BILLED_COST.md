@@ -104,7 +104,7 @@ These are the ways the billed figure can mislead.
   As of 2026-12-22 credits covered the whole AWS bill.
 - **Whole account:** a Cost Explorer total covers the AWS account, not only Pisot nodes.
 - **Not a guard:** budget guards and `--wake` still use modelled dollars.\
-  `--wake` therefore undercounts AWS spend against its $200 fleet limit. A later pull request should feed it the billed figure.
+  `--wake` therefore undercounts AWS spend against its $450 limit for all clouds together. A later pull request should feed it the billed figure.
 - **Time zones:** AWS days are UTC.\
   Google's day boundary is not stated on the pages read, so the first real figures must be compared with the console.
 - **Cost Explorer is not free:** $0.01 a request. The sync makes one call per run and refuses to run more than once an hour.

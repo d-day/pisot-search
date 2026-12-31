@@ -35,7 +35,7 @@ Each check targets a distinct failure mode.
   Repeated survivors are only noted.
   Does not prove search completeness or re-run LLL.
 - **Test descriptions:** validates `docs/test_notes.json` per `cluster/run_about.py` rules (three answers, short sentences, no code words, no copied text).
-- **Fleet list:** validates `docs/fleet.json` ([FLEET.md](../docs/FLEET.md)) against plan counts, cluster example files, dashboard, mutually exclusive small/big Oracle groups, disk min/max bounds, and frozen disks by alias (no cloud IDs).
+- **Fleet list:** validates `docs/fleet.json` ([FLEET.md](../docs/FLEET.md)) against plan counts, cluster example files, dashboard, disk min/max bounds, and frozen disks by alias (no cloud IDs).
   Compares aliases with private `docs/disk_ids.local.json` on the laptop.
   Offline only; `verified_on` >30 days only warns.
   Tracks existence, not running state; `python3 checks/check_fleet.py --refresh` (read-only, WSL) diffs against clouds.
@@ -53,7 +53,7 @@ Dry-run: `python3 checks/tollbooth.py --repo OWNER/NAME --dry-run --out x.json`.
 `checks/ci_run_time.py` runs via `.github/workflows/ci-run-time.yml` after `tests` ends so it adds no wait.
 Unit test: `checks/test_ci_run_time.py` (runs in `make test`, not `make check`).
 
-- **Thresholds:** `WARN_SEC` 150 s (PR), `WARN_SEC_FULL` 300 s (`main` push, nightly, manual).
+- **Thresholds:** `WARN_SEC` 200 s (PR), `WARN_SEC_FULL` 320 s (`main` push, nightly, manual).
 - **Suite line:** suites >60 s (`checks/run_parallel.py`) are listed in the note and annotations; alone they post no note.
 - **Output:** PR or `main` commit comment, `::warning` line, and run summary.
 - **Cause order:** checkout >60 s, job-start gap >45 s (runner queue), or single job >90 s.

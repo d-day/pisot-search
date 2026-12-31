@@ -10,7 +10,7 @@
   :root {
     --bg: #0b1020; --card: #121a2f; --border: #1e2a4a;
     --text: #e6edf7; --muted: #8ea0c2;
-    --gcp: #38bdf8; --aws: #f59e0b; --ora: #fb7185; --orb: #fecdd3; --local: #a78bfa;
+    --gcp: #38bdf8; --aws: #f59e0b; --ora: #fb7185; --local: #a78bfa;
     --green: #34d399; --amber: #fbbf24; --red: #f87171;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -33,7 +33,6 @@
   .pill.gcp { border-color: rgba(56, 189, 248, 0.45); }
   .pill.aws { border-color: rgba(245, 158, 11, 0.45); }
   .pill.ora { border-color: rgba(251, 113, 133, 0.45); }
-  .pill.orb { border-color: rgba(254, 205, 211, 0.45); }
   .pill.local { border-color: rgba(167, 139, 250, 0.5); }
   .feed-pills { display: inline-flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
   .feed-pills .pill { position: relative; width: 24px; height: 24px; padding: 0; justify-content: center; gap: 0;
@@ -41,7 +40,6 @@
   .feed-pills .pill.gcp { color: var(--gcp); border-color: var(--gcp); }
   .feed-pills .pill.aws { color: var(--aws); border-color: var(--aws); }
   .feed-pills .pill.ora { color: var(--ora); border-color: var(--ora); }
-  .feed-pills .pill.orb { color: var(--orb); border-color: var(--orb); }
   .feed-pills .pill.local { color: var(--local); border-color: var(--local); }
   @property --cpu { syntax: '<number>'; inherits: true; initial-value: 0; }
   .feed-pills .pill:not(.billed) { --arc: currentColor; --cpu: 0; transition: --cpu .6s ease-out;
@@ -110,13 +108,15 @@
   .dot.beat:after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--muted);
     pointer-events: none; animation: pingRing .9s ease-out var(--beat-delay, 0s) both; }
   .dot.live.beat:after { border-color: var(--green); }
+  .hquad[class*="active-flex-"]{background:var(--ac);box-shadow:0 0 9px color-mix(in srgb,var(--ac) 65%,transparent);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-flex-0{--ac:#f2bd88}.hquad.active-flex-1{--ac:#a1e619}.hquad.active-flex-2{--ac:#88f2f2}.hquad.active-flex-3{--ac:#6969d3}.hquad.active-flex-4{--ac:#e619e5}.hquad.active-flex-5{--ac:#2563eb}.hquad.active-flex-6{--ac:#7800ff}
   .dot.stale.beat:after { border-color: var(--amber); }
   .dot.err.beat:after { border-color: var(--red); }
   #orchState .dot, .orch-state .dot { position: relative; }
   .kpis {
-    display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px;
   }
-  @media (min-width: 580px) { .kpis { grid-template-columns: repeat(4, 1fr); } }
+  @media (min-width: 580px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   .provider-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
     margin-bottom: 10px; font-size: 0.74rem; color: var(--muted); }
   .provider-switches .ps-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.68rem; }
@@ -134,7 +134,7 @@
     background: var(--card); border: 1px solid var(--border);
     border-radius: 12px; padding: 12px 14px; margin-bottom: 12px;
   }
-  .kpi { margin-bottom: 0; }
+  .kpi { margin-bottom: 0; min-width: 0; }
   .kpi-label { font-size: 0.70rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
   .kpi-val { font-size: 1.32rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .kpi-sub { font-size: 0.73rem; color: var(--muted); margin-top: 2px; }
@@ -181,7 +181,15 @@
   .orch-node-row .orch-why{color:var(--amber);white-space:nowrap}
   .orch-node-row .orch-disk{color:var(--muted);white-space:nowrap}
   .orch-node-row .orch-disk.low{color:var(--amber)}
+  .svc-tag { display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; }
+  .svc-tag.gcp { background: rgba(56, 189, 248, 0.18); color: var(--gcp); }
+  .svc-tag.aws { background: rgba(245, 158, 11, 0.20); color: var(--aws); }
+  .svc-tag.ora { background: rgba(251, 113, 133, 0.18); color: var(--ora); }
+  .svc-tag.local { background: rgba(167, 139, 250, 0.20); color: var(--local); }
+  .svc-tag.orch { background: rgba(148, 163, 184, 0.18); color: var(--text); }
   .orch-node-row .svc-tag{white-space:nowrap;font-size:0.64rem;padding:1px 5px}
+  .orch-node-row .orch-tags{display:inline-flex;align-items:center;gap:1px;white-space:nowrap}
+  .orch-node-row .svc-tag.vc{font-family:ui-monospace,Consolas,monospace;font-size:0.58rem;letter-spacing:0;padding:1px 3px;opacity:.8}
   .orch-node-row .orch-frozen{display:flex;align-items:center;gap:.35em;white-space:nowrap;min-width:0}
   .orch-frozen .fz-n{flex:none;color:#7dd3fc;font-weight:700}
   .orch-frozen .fz-gb{flex:none}
@@ -199,7 +207,7 @@
     .orch-node-row .orch-facts > *{white-space:nowrap}
     .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty{display:block}
     .orch-node-row .orch-name{min-width:0}
-    .orch-node-row .svc-tag{justify-self:start}
+    .orch-node-row .orch-tags{justify-self:start}
     .orch-node-row .orch-spent{text-align:right}
     .orch-node-row .orch-frozen{width:100%}
   }
@@ -207,10 +215,11 @@
   @media (max-width:480px){.orch-node-row .orch-name{min-width:0}}
   @media (max-width:640px){
     .orch-rows{display:grid;column-gap:6px;
-      grid-template-columns:max-content max-content max-content minmax(0,1fr)}
+      grid-template-columns:max-content max-content max-content max-content minmax(0,1fr)}
     .orch-node-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center}
     .orch-node-row .orch-facts{display:contents}
-    .orch-node-row .svc-tag,
+    .orch-node-row .svc-tag{font-size:0.56rem;padding:1px 3px;letter-spacing:0}
+    .orch-node-row .svc-tag.vc{font-size:0.54rem}
     .orch-node-row .orch-facts > :nth-child(2),
     .orch-node-row .orch-spent,
     .orch-node-row .orch-frozen{display:none}
@@ -378,7 +387,7 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;font-size:11.5px;color:#8d9cbd;margin-bottom:9px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .heat-legend .sw{width:12px;height:12px;border-radius:3px;display:inline-block;text-align:center;font-size:9px;font-weight:700;line-height:12px;flex:none}
-  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}.sw.ora{background:#fb7185}.sw.ora3{background:#e879f9}.sw.oras3{background:#e11d48}.sw.orabig{background:#fecdd3}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}.sw.ora{background:#fb7185}.sw.ora3{background:#e879f9}.sw.oras3{background:#e11d48}.sw.orae512{background:#fecdd3}
   .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:12px;min-width:12px;max-width:12px;text-align:center;overflow:hidden}
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;padding-bottom:4px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
@@ -428,8 +437,8 @@
   .hquad.sampled{background:radial-gradient(circle,#3df0b4 1.1px,transparent 1.5px) 0 0/5px 5px,#0f2b2a;box-shadow:inset 0 0 0 1px #1db982}
   .hquad.sampled[class*="active-"]{background:radial-gradient(circle,var(--ac) 1.1px,transparent 1.5px) 0 0/5px 5px,color-mix(in srgb,var(--ac) 18%,#0b1120);box-shadow:inset 0 0 0 1px var(--ac),0 0 9px color-mix(in srgb,var(--ac) 65%,transparent)}
   .hquad.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
-  .hquad.active-gcp,.hquad.active-aws1,.hquad.active-aws2,.hquad.active-aws3,.hquad.active-ora,.hquad.active-ora-e3,.hquad.active-ora-big,.hquad.active-ora-s3,.hquad.active-local{background:var(--ac);box-shadow:0 0 9px color-mix(in srgb,var(--ac) 65%,transparent);animation:heatPulse 3.4s ease-in-out infinite}
-  .hquad.active-gcp{--ac:#38bdf8}.hquad.active-aws1{--ac:#fbbf24}.hquad.active-aws2{--ac:#f5a623}.hquad.active-aws3{--ac:#ea580c}.hquad.active-ora{--ac:#fb7185}.hquad.active-ora-e3{--ac:#e879f9}.hquad.active-ora-big{--ac:#fecdd3}.hquad.active-ora-s3{--ac:#e11d48}.hquad.active-local{--ac:#a78bfa}
+  .hquad.active-gcp,.hquad.active-aws1,.hquad.active-aws2,.hquad.active-aws3,.hquad.active-ora,.hquad.active-ora-e3,.hquad.active-ora-e5-12,.hquad.active-ora-s3,.hquad.active-local{background:var(--ac);box-shadow:0 0 9px color-mix(in srgb,var(--ac) 65%,transparent);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-gcp{--ac:#38bdf8}.hquad.active-aws1{--ac:#fbbf24}.hquad.active-aws2{--ac:#f5a623}.hquad.active-aws3{--ac:#ea580c}.hquad.active-ora{--ac:#fb7185}.hquad.active-ora-e3{--ac:#e879f9}.hquad.active-ora-e5-12{--ac:#fecdd3}.hquad.active-ora-s3{--ac:#e11d48}.hquad.active-local{--ac:#a78bfa}
   .action-slots.five{grid-template-columns:repeat(5,13px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:13px;min-width:13px;max-width:13px}.action-slots.five .action-slot{font-size:10.5px}
   @media(max-width:640px){.action-slots.five{grid-template-columns:repeat(5,11px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:11px;min-width:11px;max-width:11px}.action-slots.five .action-slot{font-size:9px}}
   .action-slots.many{grid-template-columns:repeat(var(--cols,4),17px);width:auto;min-width:0;max-width:none}
@@ -437,7 +446,7 @@
   @keyframes heatPulse{50%{opacity:.55}}
   .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
   .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
-  .cell-detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
+  .cell-detail{display:flow-root;background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
   @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.heat-row.certified::before{width:5px;box-shadow:0 0 7px rgba(34,197,94,.85)}.rowlabel{font-size:11px;padding-left:8px}.rowlabel small{display:none}.rowlabel .cert-word{display:none}.rowlabel .cert{margin-top:1px}.rowlabel .cert .emoji-fixed{width:16px;min-width:16px;max-width:16px;font-size:14px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,10px);gap:1px;width:43px;min-width:43px;max-width:43px}.action-slot{width:10px;min-width:10px;max-width:10px;height:13px;font-size:9px}.action-slot span{width:10px;min-width:10px;max-width:10px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.rowlabel{white-space:nowrap}.exp-star{display:inline}.heat-legend{gap:3px 8px;font-size:10px;margin-bottom:7px}.heat-legend .li{gap:3px}.heat-legend .sw{width:10px;height:10px;border-radius:3px;font-size:7.5px;line-height:10px}.heat-legend .emoji-fixed{width:10px;min-width:10px;max-width:10px;font-size:9px}}
   .eta-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
@@ -490,6 +499,64 @@
   .ping-ring.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid #2ee6a8;animation:pingRing .9s ease-out}
   @keyframes pingRing{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.9);opacity:0}}
   @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after,.dot.beat:after{animation:none}}
+  /* DRAWBRIDGE step 4: flex Oracle node cards, and a page that reflows at 390, 768 and 1440 px */
+  .flex-nodes { margin-bottom: 12px; padding: 12px; }
+  .flex-nodes.hidden { display: none; }
+  .flex-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 10px; }
+  .flex-head h2 { font-size: 0.8rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  .flex-head .flex-note { font-size: 0.7rem; color: var(--muted); overflow-wrap: anywhere; }
+  .flex-head .flex-note.old { color: var(--amber); }
+  .flex-grid { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 10px; }
+  .flex-card { min-width: 0; border: 1px solid var(--border); border-left-width: 4px; border-radius: 10px; padding: 10px 12px; background: #0f1830; font-size: 0.76rem; }
+  .flex-card.old { opacity: .62; border-style: dashed; border-left-style: solid; }
+  .flex-card.flex-running { border-left-color: var(--green); }
+  .flex-card.flex-searching { border-left-color: #38bdf8; }
+  .flex-card.flex-no_capacity { border-left-color: var(--amber); }
+  .flex-card.flex-account_limit { border-left-color: var(--amber); }
+  .flex-card.flex-reclaimed { border-left-color: var(--red); }
+  .flex-card.flex-off, .flex-card.flex-unknown { border-left-color: #475569; }
+  .flex-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+  .flex-name { font-weight: 700; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+  .flex-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+  .flex-badge.flex-running { color: var(--green); }
+  .flex-badge.flex-searching { color: #7dd3fc; }
+  .flex-badge.flex-no_capacity { color: var(--amber); }
+  .flex-badge.flex-account_limit { color: var(--amber); }
+  .flex-badge.flex-reclaimed { color: var(--red); }
+  .flex-badge.flex-off, .flex-badge.flex-unknown { color: var(--muted); }
+  .flex-facts { margin-top: 6px; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .flex-facts.none { color: var(--muted); }
+  .flex-age { margin-top: 2px; font-size: 0.68rem; color: var(--muted); }
+  .flex-age.old { color: var(--amber); }
+  .flex-tries { list-style: none; margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(30,42,74,.8); display: grid; gap: 3px; }
+  .flex-tries li { display: flex; flex-wrap: wrap; gap: 0 6px; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+  .flex-tries-box { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(30,42,74,.8); }
+  .flex-tries-box > summary { cursor: pointer; min-height: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 0.7rem; color: var(--muted); }
+  .flex-tries-box > summary .newest { color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+  .flex-tries-box[open] > summary .newest { display: none; }
+  .flex-tries-box > .flex-tries { margin-top: 2px; padding-top: 0; border-top: 0; }
+  .flex-tries li small { color: var(--muted); font-size: 0.66rem; }
+  .flex-tries li.bad b { color: var(--amber); }
+  .flex-tries li.good b { color: var(--green); }
+  .flex-tries-title { margin-top: 8px; font-size: 0.66rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  html { -webkit-text-size-adjust: 100%; }
+  img, svg, canvas { max-width: 100%; }
+  @media (min-width: 1100px) { body { max-width: 1080px; } }
+  @media (min-width: 1500px) { body { max-width: 1280px; } .flex-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); } }
+  @media (max-width: 768px), (pointer: coarse) {
+    .tab-btn, .orch-btn, .cull-btn, .copy-cell, .test-info button, button[data-dismiss-warn], #tollClose, .fleet-btns button, [data-fleet] { min-height: 40px; min-width: 40px; }
+    .provider-switches label, .heat-legend label.li { min-height: 40px; }
+    .provider-switches { gap: 0 14px; }
+    a.icon-tab { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; min-width: 40px; }
+  }
+  @media (max-width: 640px) {
+    #orchExpand { width: 40px; height: 40px; border-radius: 50%; border-color: transparent; background: transparent; position: relative; }
+    #orchExpand:after { content: '?'; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 50%; background: #16223d; }
+    .flex-nodes { padding: 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+  }
 </style>
 </head>
 <body>
@@ -514,8 +581,7 @@
           <span class="pills feed-pills" id="feedPills">
             <span class="pill gcp" id="pillGcp" title="GCP feed">G<span id="dotGcp" class="dot"></span><span id="statusGcp" class="sr-only">GCP: Loading</span></span>
             <span class="pill aws" id="pillAws" title="AWS feed">A<span id="dotAws" class="dot"></span><span id="statusAws" class="sr-only">AWS: Loading</span></span>
-            <span class="pill ora" id="pillOra" title="Oracle feed">OS<span id="dotOra" class="dot"></span><span id="statusOra" class="sr-only">ORA-SMALL: Loading</span></span>
-            <span class="pill orb" id="pillOrb" title="Oracle ORA-BIG feed">OB<span id="dotOrb" class="dot"></span><span id="statusOrb" class="sr-only">ORA-BIG: Loading</span></span>
+            <span class="pill ora" id="pillOra" title="Oracle feed">O<span id="dotOra" class="dot"></span><span id="statusOra" class="sr-only">ORA: Loading</span></span>
             <span class="pill local" id="pillLocal" title="Local PC feed">L<span id="dotLocal" class="dot"></span><span id="statusLocal" class="sr-only">LOCAL</span></span>
             <span class="pill billed" id="pillBilled" title="Billing sync: loading">$<span id="dotBilled" class="dot"></span><span id="statusBilled" class="sr-only">Billing: Loading</span></span>
           </span>
@@ -525,6 +591,7 @@
       </section>
     </div>
   </header>
+  <section id="flexNodes" class="card flex-nodes hidden" aria-label="Flex Oracle nodes"></section>
   <div class="nodes-slot" id="nodesSlot">
   <div id="orchNodes" class="card orch-nodes hidden"></div>
   <section class="card" id="sparkCard">
@@ -579,7 +646,7 @@
           <span id="heatLegOraE5" class="li off" title="Active: running on the Oracle E5 node now (dimmed while it is not)"><span class="sw ora"></span>O-E5</span>
           <span id="heatLegOraE3" class="li off" title="Active: running on the Oracle E3 node now (dimmed while it is not)"><span class="sw ora3"></span>O-E3</span>
           <span id="heatLegOraS3" class="li off" title="Active: running on the Oracle Standard3 node now (dimmed while it is not)"><span class="sw oras3"></span>O-S3</span>
-          <span id="heatLegOraBig" class="li off" title="Active: running on the big Oracle node now (dimmed while it is not)"><span class="sw orabig"></span>O-BIG</span>
+          <span id="heatLegOraE512" class="li off" title="Active: running on the 12-OCPU Oracle E5 node now (dimmed while it is not)"><span class="sw orae512"></span>O-E5-12</span>
         </div>
       </div>
     </div>
@@ -623,8 +690,7 @@
     <span class="ps-label">Providers</span>
     <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
     <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
-    <label data-provider="ora" title="The Oracle small group. Off when the page opens; it switches itself on while one of its nodes runs."><input type="checkbox" id="swOra">ORA-SMALL</label>
-    <label data-provider="orb" title="The one big Oracle node. Off when the page opens; it switches itself on while it runs. The trial allowance fits either the small group or this node, not both: switching is done with oci_burst.sh (docs/ORACLE.md); this switch only shows or hides the pill."><input type="checkbox" id="swOrb">ORA-BIG</label>
+    <label data-provider="ora" title="Every Oracle node. Off when the page opens unless docs/fleet.json lists an Oracle node that exists; it switches itself on while one of its nodes runs."><input type="checkbox" id="swOra">ORA</label>
     <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
   </div>
   <div id="testBoxes"></div>
@@ -744,24 +810,25 @@ const DEFAULT_ORA_LIST = [
   { tag: 'ORA-E5', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e5_ad1.json' },
   { tag: 'ORA-E3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e3_ad2.json' },
   { tag: 'ORA-S3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_s3_ad1.json' },
-  { tag: 'ORA-BIG', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_big_1.json' },
+  { tag: 'ORA-E5-12', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_big_1.json' },
 ];
 const FEED_NODE_NAME = { GCP: 'gcs-cent1', 'AWS-E1': 'aws-east1', 'AWS-E2': 'aws-east2', 'AWS-W2': 'aws-west2',
-  'ORA-E5': 'oci-e5-ad1', 'ORA-E3': 'oci-e3-ad2', 'ORA-S3': 'oci-s3-ad1', 'ORA-BIG': 'oci-big-1', LOCAL: 'local-pc' };
-const ORA_BIG_TAGS = new Set(['ORA-BIG']);
-const oraIsBig = x => ORA_BIG_TAGS.has(x.tag);
+  'ORA-E5': 'oci-e5-ad1', 'ORA-E3': 'oci-e3-ad2', 'ORA-S3': 'oci-s3-ad1', 'ORA-E5-12': 'oci-big-1', LOCAL: 'local-pc' };
+const FLEET_FEED_NAME = 'status_fleet.json';
 const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_orchestrator.json';
 const DEFAULT_ORCH_NODE = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_free_micro.json';
 const params = new URLSearchParams(location.search);
+const FLEET_FEED = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, FLEET_FEED_NAME);
 const COST_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_cost.json');
 const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_billed.json');
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 const PROVIDERS = [
   { key: 'gcp', prefix: 'Gcp' }, { key: 'aws', prefix: 'Aws' },
-  { key: 'ora', prefix: 'Ora' }, { key: 'orb', prefix: 'Orb' }, { key: 'local', prefix: 'Local' },
+  { key: 'ora', prefix: 'Ora' }, { key: 'local', prefix: 'Local' },
 ];
-const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', 'ora-small': 'ora', 'ora-big': 'orb', big: 'orb', google: 'gcp',
-  amazon: 'aws', pc: 'local' };
+// Older links and saved settings: Oracle once had two switches, `ora` (small group) and `orb` (the big node).
+const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', 'ora-small': 'ora', 'ora-big': 'ora', big: 'ora', orb: 'ora',
+  google: 'gcp', amazon: 'aws', pc: 'local' };
 function parseDisabledProviders(raw) {
   const out = new Set();
   for (const tok of String(raw || '').split(',')) {
@@ -778,17 +845,14 @@ if (params.get('disable') != null) {
     JSON.parse(localStorage.getItem('pisotDisabledProviders') || '[]').join(',')); }
   catch (e) { disabledProviders = new Set(); }
 }
-const DEFAULT_OFF = ['ora', 'orb'];
+const DEFAULT_OFF = ['ora'];
 const configOff = new Set(DEFAULT_OFF);
-let fleetOracle = null;   // 'ora' or 'orb': the box docs/fleet.json says is configured, once that file has been read
+// ORA starts on once docs/fleet.json lists an Oracle node that exists; until then, or when none does, it starts off.
 function applyConfiguredOracle(doc) {
   applyFrozenDisks(doc);
-  const group = doc && doc.oracle ? doc.oracle.active_group : null;
-  const key = group === 'small' ? 'ora' : group === 'big' ? 'orb' : null;
-  if (!key || key === fleetOracle) return false;
-  fleetOracle = key;
-  configOff.delete(key);
-  return true;
+  const nodes = doc && Array.isArray(doc.nodes) ? doc.nodes : [];
+  const hasOracle = nodes.some(n => n && n.group === 'oracle' && n.state === 'exists');
+  return hasOracle && configOff.delete('ora');
 }
 const userHid = new Set();
 function setUserSwitch(key, on) {
@@ -828,7 +892,7 @@ for (const p of PROVIDERS) {
   });
 }
 applyProviderSwitches();
-const providerName = k => ({ ora: 'ORA-SMALL', orb: 'ORA-BIG' })[k] || k.toUpperCase();
+const providerName = k => k.toUpperCase();
 const hiddenWarnings = new Map();
 function orchRunning(o) {
   const out = new Set();
@@ -840,7 +904,7 @@ function orchRunning(o) {
     if (n.state !== 'running') continue;
     const k = String(n.provider || '').toLowerCase();
     const key = PROVIDER_ALIASES[k] || k;
-    out.add(key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key);
+    out.add(key);
   }
   return out;
 }
@@ -1117,8 +1181,11 @@ setInterval(() => {
     el.textContent = until * 1000 > Date.now() ? `grace ${graceClock(until)}` : 'powering off';
   });
 }, 1000);
-const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length,
-  orb: DEFAULT_ORA_LIST.filter(oraIsBig).length, local: 1 };
+const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.length, local: 1 };
+function refreshInstanceCounts() {
+  N_INSTANCES.aws = DEFAULT_AWS_LIST.length;
+  N_INSTANCES.ora = DEFAULT_ORA_LIST.length;
+}
 function runningText(svc, d) {
   const live = isLive(d);
   const n = live ? (d.live_count ?? 1) : 0;
@@ -1492,11 +1559,10 @@ function renderDdbCap(feeds) {
     });
   }
 })();
-const SVC_LABEL = { Ora: 'ORA-SMALL', Orb: 'ORA-BIG' };
 function renderServicePill(prefix, d) {
   const dot = $('dot' + prefix);
   const stEl = $('status' + prefix);
-  const label = SVC_LABEL[prefix] || prefix.toUpperCase();
+  const label = prefix.toUpperCase();
   if (!d) {
     dot.className = 'dot';
     stEl.textContent = `${label}: Offline`;
@@ -1540,10 +1606,10 @@ function setSparkMode(mode, save = true) {
     b.setAttribute('aria-pressed', String(sparkMode === m));
   }
 }
-const SVC_COLOR = { gcp: '#38bdf8', aws: '#f59e0b', ora: '#fb7185', orb: '#fecdd3', local: '#a78bfa' };
+const SVC_COLOR = { gcp: '#38bdf8', aws: '#f59e0b', ora: '#fb7185', local: '#a78bfa' };
 const SPARK_DASH = ['', '6,3', '2,3', '8,2,2,2'];
 const SPARK_LINE_STYLE = ['solid', 'dashed', 'dotted', 'dashed'];
-const SVC_NODE_PREFIX = { gcp: 'gcs-', aws: 'aws-', ora: 'oci-', orb: 'oci-', local: 'local-' };
+const SVC_NODE_PREFIX = { gcp: 'gcs-', aws: 'aws-', ora: 'oci-', local: 'local-' };
 const sparkShortName = (svc, name) => {
   const p = SVC_NODE_PREFIX[svc] || '';
   return p && name.startsWith(p) && name.length > p.length ? name.slice(p.length) : name;
@@ -2040,10 +2106,163 @@ function checkpointRows(tasks, marks = SEARCH_MARKS, shared = new Set()) {
     </div>`;
   }).join('');
 }
+// ---- DRAWBRIDGE step 4: nodes from status_fleet.json, and the flex cards -------------------------------------------
+// status_fleet.json (written by the watchdog) lists every node it watches. A node the page does not know is added to the
+// feed lists at run time, with a feed file named after it (status_<name with _>.json, next to the other feeds). The
+// hard-coded lists above stay as the start and the fallback: with no status_fleet.json the page is what it was.
+// Everything read from the file is data: names are matched against a strict pattern, numbers are checked, and every
+// string that reaches the page goes through orchEsc.
+const FLEET_NAME_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
+const FLEX_OLD_SEC = 15 * 60;                   // a flex file older than this is shown as old
+const FLEX_STATES_SHOWN = {
+  running:     { icon: '✅', word: 'running' },
+  searching:   { icon: '🔎', word: 'searching' },
+  no_capacity: { icon: '⛔', word: 'no capacity' },
+  account_limit: { icon: '🚧', word: 'account limit' },
+  reclaimed:   { icon: '⚠️', word: 'reclaimed' },
+  off:         { icon: '⏸', word: 'off' },
+};
+const FLEX_OUTCOME_WORD = { created: 'created', no_capacity: 'no capacity', limit: 'over a limit', error: 'error',
+  account_limit: 'account limit' };
+// One heat-map colour per flex node: a slot of this palette picked from the node's name (stable across reloads), then
+// moved on to the next free slot in name order, so it does not depend on the order of the file. Kept in step with the
+// .active-flex-N rules in the style above, and away from the colours of the known nodes.
+const FLEX_PALETTE = ["#f2bd88", "#a1e619", "#88f2f2", "#6969d3", "#e619e5", "#2563eb", "#7800ff"];
+function nameHash(str) { let h = 2166136261; for (const c of str) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function flexSlots(names) {
+  const out = {}, taken = new Set();
+  for (const name of [...new Set(names)].sort()) {
+    let i = nameHash(name) % FLEX_PALETTE.length;
+    for (let k = 0; k < FLEX_PALETTE.length && taken.has(i); k++) i = (i + 1) % FLEX_PALETTE.length;
+    taken.add(i); out[name] = i;
+  }
+  return out;
+}
+const FLEET_FETCH_MS = 4000;                     // the fleet file gets this long; the other feeds never wait longer for it
+const flexOpen = new Map();                      // node name -> whether the visitor left its last tries open (true) or shut
+const flexNarrow = () => innerWidth <= 640;
+function recolourFlex() {
+  const slots = flexSlots([...flexNodeNames]);
+  for (const name of Object.keys(slots)) {
+    const tag = flexTagOf.get(name), i = slots[name];
+    HEAT_CLUSTER[tag] = { name: tag, cls: 'active-flex-' + i, color: FLEX_PALETTE[i] };
+    const at = HEAT_NODE_ORDER.indexOf(tag);
+    if (at >= 0) HEAT_SLOT_COLORS[at] = FLEX_PALETTE[i];
+  }
+}
+const flexNodeNames = new Set(), flexTagOf = new Map();
+let fleetFeed = null;                           // the last good status_fleet.json
+const adoptedNodes = new Set();
+function knownNodeName(name) { return Object.values(FEED_NODE_NAME).includes(name) || adoptedNodes.has(name); }
+function feedUrlOfNode(name) {
+  return DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_' + name.replace(/-/g, '_') + '.json');
+}
+function adoptFleetNodes(doc) {
+  let added = false;
+  for (const n of (doc && Array.isArray(doc.nodes) ? doc.nodes : [])) {
+    const name = n && typeof n.name === 'string' ? n.name : '';
+    if (!FLEET_NAME_RE.test(name) || knownNodeName(name)) continue;
+    const provider = String(n.provider || '').toLowerCase();
+    if (provider !== 'oci' && provider !== 'aws') continue;
+    const ora = provider === 'oci';
+    const tag = (ora ? 'ORA-' : 'AWS-') + name.replace(/^(oci|aws)-/, '').toUpperCase();
+    if (HEAT_CLUSTER[tag] || DEFAULT_ORA_LIST.concat(DEFAULT_AWS_LIST).some(x => x.tag === tag)) continue;
+    const big = ora && n.node_shape === 'flex';           // flex nodes are the big preemptible ones: they get the 12-OCPU E5 node's colour
+    const item = { tag, url: feedUrlOfNode(name) };
+    (ora ? DEFAULT_ORA_LIST : DEFAULT_AWS_LIST).push(item);
+    (ora ? lastFull.ora : lastFull.aws).push({ tag, data: null });
+    FEED_NODE_NAME[tag] = name;
+    adoptedNodes.add(name);
+    const mark = ora ? (big ? ORA_MARK['ORA-E5-12'] : ORA_MARK['ORA-E5']) : { cls: 'active-aws1', color: '#fbbf24' };
+    HEAT_CLUSTER[tag] = { name: tag, ...mark };
+    HEAT_NODE_ORDER.push(tag);
+    HEAT_SLOT_COLORS.push(mark.color);
+    if (big) { flexNodeNames.add(name); flexTagOf.set(name, tag); }
+    added = true;
+  }
+  if (added) { refreshInstanceCounts(); recolourFlex(); }
+  return added;
+}
+function setFleetFeed(doc) {
+  if (!doc || !Array.isArray(doc.nodes)) return false;   // a failed read keeps the last good file; its age shows
+  fleetFeed = doc;
+  adoptFleetNodes(doc);
+  return true;
+}
+function flexShapeShort(shape) { return typeof shape === 'string' ? shape.replace(/^VM\.Standard\./, '') : ''; }
+function flexUsd(v) { return Number.isFinite(v) && v >= 0 ? '$' + v.toFixed(2) + '/h' : ''; }
+function flexTryText(a) {
+  const v = Number.isFinite(a.vcpus) ? `${a.vcpus} vCPU` : 'a size';
+  return `${v}${Number.isFinite(a.ad) ? ` in domain ${a.ad}` : ''}: ${FLEX_OUTCOME_WORD[a.outcome] || 'unknown'}`;
+}
+function flexTryLine(a, nowS) {
+  const v = Number.isFinite(a.vcpus) ? `${a.vcpus} vCPU` : 'a size';
+  const where = Number.isFinite(a.ad) ? ` in domain ${a.ad}` : '';
+  const word = FLEX_OUTCOME_WORD[a.outcome] || 'unknown';
+  const cls = a.outcome === 'created' ? 'good' : 'bad';
+  const bits = [flexShapeShort(a.shape), Number.isFinite(a.memory_gb) ? `${a.memory_gb} GB` : '', flexUsd(a.hourly_usd),
+    Number.isFinite(a.ts) ? fmtDur(Math.max(0, nowS - a.ts)) + ' ago' : ''].filter(Boolean).join(' · ');
+  return `<li class="${cls}"><span>${orchEsc(v + where)}: <b>${orchEsc(word)}</b></span>${bits ? `<small>${orchEsc(bits)}</small>` : ''}</li>`;
+}
+function flexCardHtml(n, nowS, fleetOld) {
+  const state = FLEX_STATES_SHOWN[n.flex_state] ? n.flex_state : 'unknown';
+  const shown = FLEX_STATES_SHOWN[state] || { icon: '?', word: 'state unknown' };
+  const ts = Number.isFinite(n.flex_ts) ? n.flex_ts : null;
+  const ageS = ts != null ? Math.max(0, nowS - ts) : null;
+  // Only a search that stopped reporting is "old" by the age of its file. For the other states the time is when the file
+  // was last written (a running or reclaimed machine was made some time ago), so it is shown, not judged.
+  const stopped = state === 'searching' && ageS != null && ageS > FLEX_OLD_SEC;
+  const old = fleetOld || stopped;
+  const vcpus = Number.isFinite(n.vcpus) ? `${n.vcpus} vCPU` : '';
+  const mem = Number.isFinite(n.memory_gb) ? `${n.memory_gb} GB` : '';
+  const price = flexUsd(Number.isFinite(n.hourly_usd) ? n.hourly_usd : NaN);
+  const machine = [flexShapeShort(n.shape), vcpus, mem, price, n.market === 'preemptible' ? 'preemptible' : ''].filter(Boolean);
+  const hasMachine = state === 'running' || state === 'reclaimed';
+  const noMachine = state === 'off' || state === 'searching' || state === 'no_capacity' || state === 'account_limit';   // only these say there is none
+  const facts = hasMachine && machine.length ? machine.join(' · ')
+    : hasMachine ? 'machine details not reported'
+    : noMachine ? 'no machine now' : 'could not tell whether a machine exists';
+  const tries = (Array.isArray(n.flex_attempts) ? n.flex_attempts : []).filter(a => a && typeof a === 'object').slice(-5).reverse();
+  const ageTxt = ageS != null ? `${old ? '⏳ old: ' : ''}status written ${fmtDur(ageS)} ago` : 'no status file read';
+  const title = state === 'reclaimed' ? 'The status file says a machine was created, but the cloud now has none and nobody released it: Oracle took it back.' : '';
+  const open = flexOpen.has(n.name) ? flexOpen.get(n.name) : !flexNarrow();
+  const newest = tries.length ? flexTryText(tries[0]) : '';
+  return `<li class="flex-card flex-${state}${old ? ' old' : ''}" data-flex="${orchEsc(n.name)}"${title ? ` title="${orchEsc(title)}"` : ''}>` +
+    `<div class="flex-top"><span class="flex-name">${orchEsc(n.name)}</span>` +
+    `<span class="flex-badge flex-${state}">${shown.icon} ${orchEsc(shown.word)}</span></div>` +
+    `<div class="flex-facts${hasMachine && machine.length ? '' : ' none'}">${orchEsc(facts)}</div>` +
+    `<div class="flex-age${old ? ' old' : ''}">${orchEsc(ageTxt)}</div>` +
+    (tries.length ? `<details class="flex-tries-box" data-flex-tries="${orchEsc(n.name)}"${open ? ' open' : ''}>` +
+      `<summary>last tries (${tries.length})<span class="newest">${orchEsc(newest)}</span></summary>` +
+      `<ul class="flex-tries">${tries.map(a => flexTryLine(a, nowS)).join('')}</ul></details>` : '') +
+    `</li>`;
+}
+{
+  const box = $('flexNodes');       // only a real click or key press on a summary is the visitor's choice. A redraw sets `open` by
+  if (box) box.addEventListener('click', e => {   // itself, which fires `toggle` too, so that event is not used. Enter and Space click it.
+    const sum = e.target && e.target.closest ? e.target.closest('summary') : null;
+    const d = sum && sum.parentElement;
+    if (d && d.dataset && d.dataset.flexTries) flexOpen.set(d.dataset.flexTries, !d.open);   // runs before the browser flips it
+  });
+}
+function renderFlexCards() {
+  const box = $('flexNodes');
+  if (!box) return;
+  const nodes = fleetFeed && Array.isArray(fleetFeed.nodes) ? fleetFeed.nodes.filter(n => n && n.node_shape === 'flex' && FLEET_NAME_RE.test(String(n.name || ''))) : [];
+  if (!nodes.length) { box.classList.add('hidden'); patchHtml(box, ''); return; }
+  const nowS = Date.now() / 1000;
+  const upd = Number.isFinite(fleetFeed.updated_ts) ? fleetFeed.updated_ts : null;
+  const staleAfter = Number.isFinite(fleetFeed.stale_after_sec) && fleetFeed.stale_after_sec > 0 ? fleetFeed.stale_after_sec : 300;
+  const fleetOld = upd == null || nowS - upd > 3 * staleAfter;
+  const note = upd == null ? 'fleet file has no time' : `fleet file ${fmtDur(Math.max(0, nowS - upd))} old`;
+  box.classList.remove('hidden');
+  patchHtml(box, `<div class="flex-head"><h2>Flex nodes (${nodes.length})</h2>` +
+    `<span class="flex-note${fleetOld ? ' old' : ''}">${fleetOld ? '⏳ old data · ' : ''}${orchEsc(note)}</span></div>` +
+    `<ul class="flex-grid">${nodes.map(n => flexCardHtml(n, nowS, fleetOld)).join('')}</ul>`);
+}
 function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode = null) {
   const local = runningLocal(localFeed);
-  const oraGroups = (ora && ora._groups) || { small: ora, big: null };
-  unhideRunningProviders({ gcp, aws, ora: oraGroups.small, orb: oraGroups.big, local }, orch);
+  unhideRunningProviders({ gcp, aws, ora, local }, orch);
   $('heatLegLocal').classList.toggle('off', !local);
   if (!providerOn('local')) $('pillLocal').classList.add('hidden');
   applyProviderSwitches();
@@ -2051,14 +2270,14 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
   const allNodes = [
     { name: FEED_NODE_NAME.GCP, svc: 'gcp', d: gcp },
     ...DEFAULT_AWS_LIST.map(x => ({ name: FEED_NODE_NAME[x.tag] || x.tag, svc: 'aws', d: (feedOf(aws, x.tag) || {}).data || null })),
-    ...DEFAULT_ORA_LIST.map(x => ({ name: FEED_NODE_NAME[x.tag] || x.tag, svc: oraIsBig(x) ? 'orb' : 'ora', d: (feedOf(ora, x.tag) || {}).data || null })),
+    ...DEFAULT_ORA_LIST.map(x => ({ name: FEED_NODE_NAME[x.tag] || x.tag, svc: 'ora', d: (feedOf(ora, x.tag) || {}).data || null })),
     { name: FEED_NODE_NAME.LOCAL, svc: 'local', d: local },
   ];
   renderOrch(orch, Object.fromEntries(allNodes.filter(n => n.d).map(n => [n.name, n.d])), orchNode);
+  renderFlexCards();
   renderServicePill('Gcp', gcp);
   renderServicePill('Aws', aws);
-  renderServicePill('Ora', oraGroups.small);
-  renderServicePill('Orb', oraGroups.big);
+  renderServicePill('Ora', ora);
   renderServicePill('Local', local);
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
@@ -2229,7 +2448,7 @@ const HEAT_ASTRA_EXCL = {
   '17|B0':11,'17|B1':10,'17|A0':11,'17|A1':2,
 };
 const HEAT_ROOT_COORD = {
-  '14|A0': [8],
+  '14|A0': [7, 8],
   '14|A1': [7],
   '14|B0': [7, 8],
   '14|B1': [7, 8],
@@ -2283,8 +2502,8 @@ heatWorkOnlyBox.addEventListener('change', e => {
 const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
   'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
   'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },
-  'ORA-BIG': { cls: 'active-ora-big', color: '#fecdd3' } };
-const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3'], ['heatLegOraBig', 'ORA-BIG']];
+  'ORA-E5-12': { cls: 'active-ora-e5-12', color: '#fecdd3' } };
+const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3'], ['heatLegOraE512', 'ORA-E5-12']];
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
@@ -2599,7 +2818,7 @@ function heatSlotLayout(n) {
   return n <= 4 ? { cls: '', cols: 4 } : n === 5 ? { cls: ' five', cols: 5 } : { cls: ' many', cols: Math.min(4, Math.ceil(n / 2)) };
 }
 const heatProviderOf = tag => tag === 'GCP' ? 'gcp' : tag === 'LOCAL' ? 'local'
-  : tag === 'ORA-BIG' ? 'orb' : tag.startsWith('ORA') ? 'ora' : 'aws';
+  : tag.startsWith('ORA') ? 'ora' : 'aws';
 function heatActionSlotHtml(mode, t, active) {
   const nodes = HEAT_NODE_ORDER.map((tag, node) => ({ tag, node, color: HEAT_SLOT_COLORS[node] }))
     .filter(x => providerOn(heatProviderOf(x.tag)) || active.has(x.tag) || heatActionActive.has(`${mode}|${t}|${x.node}`));
@@ -3256,12 +3475,7 @@ async function fetchOpt(url) {
   }
 }
 function mergeAwsFeeds(feeds) { return mergeFeeds(feeds, 'aws', 'AWS-'); }
-function mergeOraFeeds(feeds) {
-  const small = mergeFeeds(feeds.filter(x => !oraIsBig(x)), 'ora', 'ORA-');
-  const big = mergeFeeds(feeds.filter(oraIsBig), 'orb', 'ORA-');
-  const all = mergeFeeds(feeds, 'ora', 'ORA-');
-  return all && { ...all, _groups: { small, big } };
-}
+function mergeOraFeeds(feeds) { return mergeFeeds(feeds, 'ora', 'ORA-'); }
 function mergeFeeds(feeds, svc, tagPrefix) {
   const valid = feeds.filter(x => x.data);
   if (!valid.length) return null;
@@ -3324,7 +3538,7 @@ const orchEsc = v => String(v ?? '').replace(/[&<>"]/g,
 function orchProviderKey(n) {
   const k = String(n.provider || '').toLowerCase();
   const key = PROVIDER_ALIASES[k] || k;
-  return key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key;
+  return key;
 }
 function orchHoldShort(hold) {
   const h = String(hold || '');
@@ -3461,13 +3675,16 @@ function orchNodeRow(n, d) {
     slotTask = slotTask ? `<span>${slotTask} · ${why}</span>` : why;
   }
   const spent = orchSpentSpan(n);
+  const vc = d && Number(d.vcpus) > 0 ? Number(d.vcpus) : Number(n.vcpus) > 0 ? Number(n.vcpus) : 0;
+  const cls = known ? key : n.tagClass || '';
+  const vcTag = vc ? `<span class="svc-tag vc ${cls}" title="${vc} vCPUs">V${vc}</span>` : '';
   const active = n.state === 'running' || n.state === 'pending';
   const diskOrFrozen = active
     ? `<span class="orch-frozen">${orchDiskSpan(d)}</span>`
     : orchFrozenCell(n.name);
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
-    `<span class="svc-tag ${known ? key : n.tagClass || ''}">${orchEsc(tag)}</span>` +
+    `<span class="orch-tags"><span class="svc-tag ${cls}">${orchEsc(tag)}</span>${vcTag}</span>` +
     `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : grace ? graceSpan(grace) : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
@@ -3544,7 +3761,7 @@ function orchSelfRow(o, d) {
   const wdState = wd.state || 'unknown';
   const updTs = wd.last_check_ts || o.updated_ts;
   const updAgo = updTs ? fmtDur(Math.max(0, nowS - updTs)) + ' ago' : '—';
-  const n = { name: o.host, provider: 'orch', tagText: 'ORCH', tagClass: 'orch', free: true,
+  const n = { name: o.host, provider: 'orch', tagText: 'ORCH', tagClass: 'orch', free: true, vcpus: Number(o.vcpus) > 0 ? Number(o.vcpus) : (d && d.vcpus) || 0,
     state: fresh || (d && isLive(d)) ? 'running' : 'unknown',
     task: wdState === 'running' ? 'watchdog' : `watchdog ${wdState}`,
     taskSub: `(upd. ${updAgo})` };
@@ -3559,7 +3776,10 @@ function syncNodesSlot() {
   box.classList.toggle('hidden', !open);
   chart.classList.toggle('hidden', open || bench);
   if (bench && !open) { slot.style.height = ''; return; }
-  // Measure the Nodes list even while hidden, then pin the slot to that
+  // The open list is as tall as its rows: no fixed height, so no inner scrollbar. Clear the height BEFORE measuring:
+  // the list fills the slot, so a pinned slot would only measure itself and the list could never grow.
+  if (open) slot.style.height = '';
+  // Measure the Nodes list even while hidden, then give the chart that
   // height: chart and dropdown swap in place, the page does not jump.
   if (box.innerHTML) {
     let h = open ? box.offsetHeight : 0;
@@ -3575,8 +3795,9 @@ function syncNodesSlot() {
     if (h > 0) nodesSlotH = h;
   }
   const quiet = chart.classList.contains('spark-quiet');
-  if (nodesSlotH > 0 && (open || !quiet)) slot.style.height = nodesSlotH + 'px';
-  else if (quiet && !open) slot.style.height = '';   // the chart card is gone, so the slot holds no empty space
+  if (open) return;
+  if (nodesSlotH > 0 && !quiet) slot.style.height = nodesSlotH + 'px';
+  else if (quiet) slot.style.height = '';   // the chart card is gone, so the slot holds no empty space
 }
 function renderOrch(o, nodeFeeds, orchNodeFeed) {
   const bar = $('orchBar'), st = $('orchState');
@@ -3721,17 +3942,21 @@ async function pollFull() {
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
     tourButton();
   }
-  const nAws = DEFAULT_AWS_LIST.length;
-  const [gcp, local, orch, orchNode, ddbDoc, ddbDoc2, ...rest] = await Promise.all([
+  // The lists are copied once: the fetches below and the slices after them use the same lists, whatever the fleet file adds
+  // meanwhile. The fleet file is fetched with the others, with its own short time limit, and read after them.
+  const awsList = DEFAULT_AWS_LIST.slice(), oraList = DEFAULT_ORA_LIST.slice();
+  const nAws = awsList.length;
+  const [gcp, local, orch, orchNode, ddbDoc, ddbDoc2, fleet, ...rest] = await Promise.all([
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
     fetchOpt(DEFAULT_ORCH_NODE),
     fetchOpt(DDB_STATUS),
     fetchOpt(DDB_POOL[1].url),
-    ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
+    Promise.race([fetchOpt(FLEET_FEED), new Promise(done => setTimeout(() => done(null), FLEET_FETCH_MS))]),
+    ...awsList.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
-    ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
+    ...oraList.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
   ]);
   setDdbStatus(ddbDoc);
@@ -3739,6 +3964,7 @@ async function pollFull() {
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   if (simOn()) { realFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes }; return; }
   lastFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes };
+  if (fleet) setFleetFeed(fleet);               // a node it adds is fetched from the next poll on
   fullAt = Date.now();
   ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), ...oraRes.map(x => x.data), local, orch]));
 }

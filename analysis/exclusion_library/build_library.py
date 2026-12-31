@@ -18,6 +18,7 @@ of the repository, never typed in here:
     CLAIMED, ASTRA_EXCL_L, ROOT_EXCL_L   muse-resume/pipeline/worker.py (what workers skip)
     81 certificates for t = 2..11        analysis/astra/caps_check_run.txt
     root-coordinate certificates         analysis/root_coordinate_cuts/certs/summary.json
+    cells the claims check closed        analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt
     the sweep branches' target squares   analysis/exclusion_library/sweep_snapshot.json
     the intro's cost figures             docs/dashboard.html (ETA_ROWS, ROOT_CAP_KEEP, etaSpeed, etaBurn)
     the intro's first-design figure      muse-resume/pipeline/README.md (the pilot's extrapolation)
@@ -104,14 +105,30 @@ def low_t_thresholds():
     return out
 
 
+def claims_ranges():
+    """The A_1 ranges claims-t14-8 accepted, by (t, quadrant, L, mask), all as written in its report."""
+    text = read('analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt')
+    return {m.group(1, 2, 3, 4): [tuple(map(int, r.split('..'))) for r in m[5].split(', ')]
+            for m in re.finditer(r'^    (\d+) ([AB][01]) L=(\d+) mask=(\d): ([\d., ]+)$', text, re.M)}
+
+
+def claims_close(ranges, t, q, L, d):
+    """The first run left first coefficients, and claims-t14-8 covers every one of them for all 8 masks."""
+    left = d.get('a1_left')
+    return bool(left) and all(any(a <= v <= b for a, b in ranges.get((t, q, L, str(mask)), ()))
+                              for mask in range(8) for v in left)
+
+
 def root_coord_cells():
-    """Every quadrant whose first coefficients the root-coordinate run covered and checked."""
-    summary = json.loads(read('analysis/root_coordinate_cuts/certs/summary.json'))
+    """Every quadrant whose first coefficients the root-coordinate run covered and checked, plus those it left
+    open that the claims check then closed."""
+    ranges = claims_ranges()
     cells = []
-    for t, cases in summary['squares'].items():
+    for t, cases in summary_squares().items():
         for q, by_l in cases.items():
             for L, d in by_l.items():
-                if d['a1_after'] == 0 and d.get('checked') and not d.get('not_finished'):
+                if not d.get('not_finished') and (d['a1_after'] == 0 and d.get('checked')
+                                                  or claims_close(ranges, t, q, L, d)):
                     if degree_d(q[0], int(t), int(q[1])) > D_MAX:
                         continue      # degree 38 is outside the search; "outside" outranks "proposed"
                     cells.append(f'{t}|{q}|{L}')
@@ -132,10 +149,12 @@ def summary_squares():
 def partial_cells():
     """Squares the root-coordinate run cut down without closing: some first coefficients A_1 left."""
     cells, left = [], {}
+    closed = set(root_coord_cells())
     for t, cases in summary_squares().items():
         for q, by_l in cases.items():
             for L, d in by_l.items():
-                if 0 < d['a1_after'] < d['a1_before'] and not d.get('not_finished'):
+                if (0 < d['a1_after'] < d['a1_before'] and not d.get('not_finished')
+                        and f'{t}|{q}|{L}' not in closed):
                     key = f'{t}|{q}|{L}'
                     cells.append(key)
                     left[key] = f"{d['a1_after']} of {d['a1_before']} first coefficients left ({d['branches_after']} branches)"

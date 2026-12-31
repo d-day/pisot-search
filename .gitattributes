@@ -7,3 +7,6 @@
 # Certification inputs and output are pinned by SHA-256 (cluster/certify_rows.py).
 *.jsonl text eol=lf
 docs/certified_rows.json text eol=lf
+analysis/root_coordinate_cuts/indep/claims_table_t14.json text eol=lf
+analysis/root_coordinate_cuts/indep/claims_table_t15.json text eol=lf
+analysis/root_coordinate_cuts/certs/closed_cells.sha256 text eol=lf

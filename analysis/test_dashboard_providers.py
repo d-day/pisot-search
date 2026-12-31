@@ -18,12 +18,12 @@ HTML = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
 
 
 def test_static_wiring():
-    # One switch per provider: GCP, AWS and LOCAL default on, the two Oracle groups off.
+    # One switch per provider: GCP, AWS and LOCAL default on, Oracle (one switch) off until fleet.json lists an Oracle node.
     for sw in ('swGcp', 'swAws', 'swLocal'):
         assert f'id="{sw}" checked' in HTML, sw
-    for sw in ('swOra', 'swOrb'):
-        assert f'id="{sw}">' in HTML, sw
-    assert "const DEFAULT_OFF = ['ora', 'orb'];" in HTML
+    assert 'id="swOra">' in HTML
+    assert 'swOrb' not in HTML and 'pillOrb' not in HTML, 'there is no second Oracle switch or pill'
+    assert "const DEFAULT_OFF = ['ora'];" in HTML
     # No provider cards: the switches hide only the status pill.
     assert 'svc-card' not in HTML and 'svcGrid' not in HTML
     assert "['pill' + p.prefix]" in HTML
@@ -45,9 +45,13 @@ assert.deepStrictEqual([...parseDisabledProviders('oracle,aws')].sort(),
   ['aws', 'ora']);
 assert.deepStrictEqual([...parseDisabledProviders('OCI, google, pc')].sort(),
   ['gcp', 'local', 'ora']);
-// ORA-BIG has its own switch; 'oracle' and 'oci' still mean the ORA-SMALL group only.
-assert.deepStrictEqual([...parseDisabledProviders('ora-big')], ['orb']);
-assert.deepStrictEqual([...parseDisabledProviders('big,ora-small')].sort(), ['ora', 'orb']);
+// Oracle has one switch. Every name it ever had (a saved setting or an old link) means it.
+for (const old of ['oracle', 'oci', 'ora-small', 'ora-big', 'big', 'orb', 'ORB', ' Ora-Big '])
+  assert.deepStrictEqual([...parseDisabledProviders(old)], ['ora'], old);
+assert.deepStrictEqual([...parseDisabledProviders('big,ora-small,orb')], ['ora']);
+assert.deepStrictEqual([...parseDisabledProviders('orb,aws')].sort(), ['aws', 'ora']);
+// What an earlier visit saved: the old two-key list, as the page joins and parses it.
+assert.deepStrictEqual([...parseDisabledProviders(['ora', 'orb'].join(','))], ['ora']);
 assert.deepStrictEqual([...parseDisabledProviders('')], []);
 assert.deepStrictEqual([...parseDisabledProviders('bogus,,')], []);
 assert.deepStrictEqual([...parseDisabledProviders(null)], []);

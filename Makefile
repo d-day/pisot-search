@@ -12,7 +12,7 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_test_runs (slow, has its own target),
 # test_v04_bounds (needs a built enum_q and numpy).
-SCRIPT_TESTS = dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_ddb_cap dashboard_eta dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_hold dashboard_jobs dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_poweringoff dashboard_providers dashboard_sampled dashboard_scrollhold dashboard_sim dashboard_spark dashboard_spent dashboard_tollbooth dashboard_tour dashboard_unmanaged coord_caps quickfix recertify \
+SCRIPT_TESTS = dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_ddb_cap dashboard_eta dashboard_flex dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_hold dashboard_jobs dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_ora dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_poweringoff dashboard_providers dashboard_sampled dashboard_scrollhold dashboard_sim dashboard_spark dashboard_spent dashboard_tollbooth dashboard_tour dashboard_unmanaged coord_caps quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
 .PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-pages test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-certify-pin check-test-notes check-fleet check-docs audit-secrets
@@ -119,9 +119,13 @@ test-fleet-share:
 CLUSTER_REST_1 = \
 	"bash cluster/node/test_run.sh 1" \
 	"bash cluster/ops/test_ops.sh" \
+	"bash cluster/ops/test_node.sh" \
 	"bash cluster/ops/test_oci_burst.sh" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_flex_wake -v" \
+	"$(PYTHON) -m unittest cluster.test_flex_budget -v" \
+	"$(PYTHON) -m unittest cluster.test_job_memory -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_where -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_results_missing -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_same_code -v" \
@@ -161,6 +165,8 @@ CLUSTER_REST_2 = \
 	"$(PYTHON) -m unittest cluster.node.test_strays -v" \
 	"$(PYTHON) -m unittest cluster.test_work_list_s3 -v" \
 	"$(PYTHON) -m unittest cluster.node.test_notices -v" \
+	"$(PYTHON) -m unittest cluster.node.test_restore_cost_state -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_flex_status -v" \
 	"$(PYTHON) -m unittest cluster.node.test_grace_commitment -v" \
 	"$(PYTHON) -m unittest cluster.test_grace_state -v" \
 	"$(PYTHON) -m unittest cluster.test_live_settings -v" \
@@ -216,6 +222,7 @@ test-scripts:
 test-shell:
 	@printf '%s\n' \
 	  "bash cluster/ops/test_ops.sh" \
+	  "bash cluster/ops/test_node.sh" \
 	  "bash cluster/ops/test_oci_burst.sh" \
 	  "bash cluster/node/test_run.sh" \
 	  "bash cluster/node/test_run_budget.sh" \

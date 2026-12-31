@@ -64,6 +64,7 @@ Public via `status_*.json`; contains no secrets or URIs.
 - **Per-node:** `name`, `cluster`, `provider`, `mode`, `state`, `availability`, `hold`, `hold_by`, `vcpus`, `cpu_pct`, `hourly_usd`, `budget_usd`, `spend_usd`, `remaining_usd`, `wake`, `jobs_enabled`, `queue_enabled`, `disk_free_gb`, `disk_total_gb`, `disk_source`, `last_report_ts`, `report_age_sec`, `feed_updated_ts`, `job`, `idle_poweroff`, `note`.
 - **Leak guard:** blocks upload and alerts if JSON matches `s3://`, `gs://`, `ntfy.sh/`, `ocid1.`, `arn:aws`, `i-<17hex>`, `AKIA`/`ASIA`, or `-----BEGIN`.
 - **IAM:** add `arn:aws:s3:::BUCKET/status_fleet.json` to `s3:PutObject`.
+- **Flex nodes:** for a cluster file with `NODE_SHAPE=flex`, each round also reads `status_flex_<cluster>.json` (next to the node's own feed; needs `s3:GetObject`) and adds `node_shape`, `shape`, `memory_gb`, `market`, `flex_state` (`off`, `searching`, `no_capacity`, `running`, `reclaimed`), `flex_ts` and `flex_attempts` (last 5). The cloud decides `running`/`reclaimed`; the file is only a hint. A missing or unreadable file leaves the fields out. Fixed nodes add no field and no read. The dashboard reads this file, adds nodes it does not know, and draws a card per flex node.
 
 ## Job summary feed (`status_jobs.json`, off by default)
 

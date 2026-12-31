@@ -77,6 +77,30 @@ STAY="$DATA/stay_up"
 GRACE_FILE="$DATA/grace_until"
 rm -f "$GRACE_FILE"
 
+# Lifetime spend lives in $DATA/cost_state.json. A flex node (PISOT_RESTORE_SPEND=1, set by deploy.sh) is made again
+# on a FRESH disk, where that file is missing: it starts from cum_usd and cum_elapsed_sec in the node's own last status
+# feed, read BEFORE the status sidecar below overwrites it (cluster/node/restore_cost_state.py). A node that has the
+# file reads nothing and is unchanged. A feed that cannot be read is not "$0": the read is retried for
+# PISOT_RESTORE_WAIT_SEC (default 600 s, every PISOT_RESTORE_RETRY_SEC = 30 s). If it still fails, the node sends the usual
+# alert and powers off through the normal path (power_off_after_grace, cloud_stop) rather than run unseen: it starts no
+# worker, publishes no status feed (so the old feed, the only record of the spend, is not overwritten with a smaller
+# one), and its budget guard counts in a side file. An operator's own PISOT_HOLD=1 and the stay_up file keep their meaning.
+COST_STATE="$DATA/cost_state.json"; COST_UNRESTORED=0
+if [ "${PISOT_RESTORE_SPEND:-0}" = 1 ] && [ ! -f "$COST_STATE" ]; then
+  RS_END=$(( $(date +%s) + ${PISOT_RESTORE_WAIT_SEC:-600} )); RS_RETRY="${PISOT_RESTORE_RETRY_SEC:-30}"
+  while :; do
+    RS_OUT="$(python3 "$SRC/cluster/node/restore_cost_state.py" --uri "${PISOT_STATUS_S3_URI:-}" --cost-state "$COST_STATE" 2>&1)"; RS_RC=$?
+    log "$RS_OUT"
+    [ "$RS_RC" = 0 ] && break
+    if [ $(( $(date +%s) + RS_RETRY )) -gt "$RS_END" ]; then
+      log "its earlier spending could not be read for ${PISOT_RESTORE_WAIT_SEC:-600} s; it will say so and power off instead of running unseen"
+      COST_STATE="$DATA/cost_state.unrestored.json"; COST_UNRESTORED=1
+      break
+    fi
+    sleep "$RS_RETRY"
+  done
+fi
+
 # PISOT_JOBS: this node takes jobs from a shared list (job_loop.py, docs/JOBS.md). What to
 # search comes with each job, so the mode and range in node.env are not used.
 JOBS="${PISOT_JOBS:-}"; [ "${PISOT_HOLD:-0}" = 1 ] && JOBS=""
@@ -558,11 +582,11 @@ SIDECARS=()
 # The job loop may stop this run at any moment and start another at once, so nothing it
 # started may be left behind. Replaced below once there is a worker or a grace period.
 [ -n "${PISOT_JOB_ID:-}" ] && trap 'kill $(jobs -p) 2>/dev/null; wait; exit 75' TERM INT USR1
-if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ]; then
+if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ] && [ "$COST_UNRESTORED" = 0 ]; then
   FEED=(--s3-uri "${PISOT_STATUS_S3_URI:-}"); [ -n "${PISOT_STATUS_GCS_URI:-}" ] && FEED=(--gcs-uri "$PISOT_STATUS_GCS_URI")
   # --ntfy-alerts-only unconditionally: periodic status snapshots are off
   # entirely, and an old watch_status sidecar must not bring them back.
-  python3 -u watch_status.py -i "${PISOT_STATUS_INTERVAL:-1}" "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
+  python3 -u watch_status.py -i "${PISOT_STATUS_INTERVAL:-1}" "${FEED[@]}" --cost-state "$COST_STATE" \
     --grace-file "$GRACE_FILE" --hourly-usd "${PISOT_HOURLY_USD:-0}" --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --ntfy-alerts-only \
     </dev/null >>"$DATA/status.log" 2>&1 &
   SIDECARS+=($!)
@@ -575,7 +599,7 @@ if [ -n "${PISOT_BUDGET_USD:-}" ] && [ -n "${PISOT_MACHINE_TYPE:-}" ]; then
   IDLE=$((GRACE / 60 + 10)); [ "${PISOT_HOLD:-0}" = 1 ] && IDLE=0
   python3 -u "$SRC/cluster/gcp_budget_guard.py" --watch --machine-type "$PISOT_MACHINE_TYPE" --idle-kill-min "$IDLE" \
     --hourly-usd "${PISOT_HOURLY_USD:-0}" --budget-usd "$PISOT_BUDGET_USD" \
-    --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --cost-state "$DATA/cost_state.json" --hit-file "$BUDGET_HIT" \
+    --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --cost-state "$COST_STATE" --hit-file "$BUDGET_HIT" \
     --alert-state "$DATA/budget_alerts.json" --est-file "$DATA/budget_est.json" --stay-file "$STAY" \
     </dev/null >>"$DATA/budget.log" 2>&1 &
   SIDECARS+=($!)
@@ -600,11 +624,11 @@ if [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ]; then
 fi
 stop_sidecars() { [ "${#SIDECARS[@]}" -gt 0 ] && kill "${SIDECARS[@]}" 2>/dev/null; return 0; }
 final_status() {  # [powering-off]: one last status upload, so the dashboard shows how the node ended
-  [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ] || return 0
+  [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ] && [ "$COST_UNRESTORED" = 0 ] || return 0
   # `final_status powering-off` marks the upload as the last before the machine powers itself off; the dashboard then
   # shows "powering off" at once instead of the cloud's "running", which can lag by minutes.
   local off=(); [ "${1:-}" = powering-off ] && off=(--powering-off)
-  python3 -u watch_status.py --once ${off[@]+"${off[@]}"} "${FEED[@]}" --cost-state "$DATA/cost_state.json" \
+  python3 -u watch_status.py --once ${off[@]+"${off[@]}"} "${FEED[@]}" --cost-state "$COST_STATE" \
     --hourly-usd "${PISOT_HOURLY_USD:-0}" </dev/null >/dev/null 2>&1
   return 0
 }
@@ -619,7 +643,7 @@ end_test() {  # reason
 # A test run's report (analysis/test_run_report.py) in its folder, when it ends.
 test_report() {
   [ "$MODE" = speculative ] || return 0
-  timeout 120 python3 "$SRC/analysis/test_run_report.py" --run-dir "$SPEC_DIR" --cost-now "$DATA/cost_state.json" \
+  timeout 120 python3 "$SRC/analysis/test_run_report.py" --run-dir "$SPEC_DIR" --cost-now "$COST_STATE" \
     </dev/null > "$SPEC_DIR/report.md.tmp" 2>>"$DATA/worker.log" && mv "$SPEC_DIR/report.md.tmp" "$SPEC_DIR/report.md"
   return 0
 }
@@ -690,7 +714,7 @@ power_off_after_grace() {  # headline detail [priority] [tags]
     python3 -u "$SRC/cluster/node/wind_down.py" --headline "$1" --detail "$2" --grace-sec "$GRACE" \
       --priority "${3:-default}" --tags "${4:-hourglass}" \
       --hourly-usd "${PISOT_HOURLY_USD:-0}" --budget-usd "${PISOT_BUDGET_USD:-0}" \
-      --budget-est "$DATA/budget_est.json" --cost-state "$DATA/cost_state.json" \
+      --budget-est "$DATA/budget_est.json" --cost-state "$COST_STATE" \
       --stay-file "$STAY" --hit-file "$BUDGET_HIT" --until-file "$GRACE_FILE" </dev/null >>"$DATA/wind_down.log" 2>&1 &
     GPID=$!; STOP_ASKED=0; GRC=0
     trap 'STOP_ASKED=1; kill -TERM "$GPID" 2>/dev/null' TERM INT USR1
@@ -785,6 +809,12 @@ startup_notice() {
   NOTIFY_PID=$!
   startup_log notify_started "$_t_ntfy" queued
 }
+
+# The spend of the old machine could not be read (above): no paid work, one alert, then the normal power-off.
+if [ "$COST_UNRESTORED" = 1 ]; then
+  power_off_after_grace "spend unreadable" "its earlier spending could not be read, so it is powering off instead of running unseen" high warning || exit 75
+  exit 0
+fi
 
 if [ -n "$POST_FAIL" ]; then
   if [ "${PISOT_HOLD:-0}" = 1 ]; then

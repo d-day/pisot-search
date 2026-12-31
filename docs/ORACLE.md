@@ -166,16 +166,16 @@ Quota (`oci limits resource-availability get`) showed 13 E5, 16 E3, 10 Standard3
 
 ### Small group and big node
 
-Two ways to spend the allowance, one group at a time (stopped nodes still hold share).
+Two burst-script settings; the trial allowance fits one of them at a time (stopped nodes still hold share). `docs/fleet.json` and the dashboard call every one of these nodes one group, `oracle` (ORA).
 
-- **Small group (`oci-burst.conf`, no `BURST_GROUP`):** `oci-<family>-ad<N>`, `status_oci_<family>_ad<N>.json`, dashboard `ORA-SMALL`.
-- **Big node (`oci-burst.big.conf`, `BURST_GROUP=big`):** `oci-big-1`, `status_oci_big_1.json`, dashboard `ORA-BIG` ([example](../cluster/ops/oci-burst.big.conf.example)).
+- **Small group (`oci-burst.conf`, no `BURST_GROUP`):** `oci-<family>-ad<N>`, `status_oci_<family>_ad<N>.json`, dashboard `ORA-<FAMILY>`.
+- **Big node (`oci-burst.big.conf`, `BURST_GROUP=big`):** `oci-big-1`, `status_oci_big_1.json`, dashboard `ORA-E5-12` ([example](../cluster/ops/oci-burst.big.conf.example)).
 - **Switching:** `bash cluster/ops/oci_burst.sh teardown`, then `bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf go`. Teardown archives only `/var/lib/pisot/data` to `~/pisot-archives`, then deletes machine and boot disk (`--preserve-boot-volume false`). Other disk files (e.g. `/var/lib/p1kit`) must be rebuilt.
-- **Hint file:** `go` and `teardown` write `status_oci_config.json` (`group`, `nodes`, `updated_ts`) from generated cluster files. Dashboard uses `oracle.active_group` in `docs/fleet.json` instead ([DASHBOARD.md](DASHBOARD.md), "Provider switches").
+- **Hint file:** `go` and `teardown` write `status_oci_config.json` (`group`, `nodes`, `updated_ts`) from generated cluster files. Dashboard starts ORA on from the Oracle nodes in `docs/fleet.json` instead ([DASHBOARD.md](DASHBOARD.md), "Provider switches").
 
 ### `oracle-small-3`
 
-Three on-demand, held nodes (E5, E3, Standard3) that fit the trial cap (`ORA-SMALL`).
+Three on-demand, held nodes (E5, E3, Standard3) that fit the trial cap.
 Create one settings file per shape (`BURST_PREFS`, `BURST_MAX_NODES=1`, `BURST_PREEMPTIBLE=0`, single `BURST_SHRINK_STEPS`), and run `oci_burst.sh --conf <file> go` with pauses to avoid `TooManyRequests`.
 
 - **2026-12-24:** `oci-e5-ad1` (E5 4 OCPU, 8 vCPU, 8 GB, ~$0.136/h) and `oci-s3-ad1` (Std3 3 OCPU, 6 vCPU, 6 GB, ~$0.129/h) created. `oci-e3-ad1` (E3 4 OCPU) hit "out of host capacity" in AD1.
@@ -184,17 +184,83 @@ Create one settings file per shape (`BURST_PREFS`, `BURST_MAX_NODES=1`, `BURST_P
 
 ## Dashboard
 
-Two Oracle boxes appear in the dashboard Providers bar (show/hide switches only; running boxes switch back on).
+One Oracle box, ORA, appears in the dashboard Providers bar for every Oracle node (a show/hide switch only; it switches back on while a node runs).
 
-- **ORA-SMALL:** pills `E5`, `E3`, `S3` reading `status_oci_e5_ad1.json`, `status_oci_e3_ad2.json`, `status_oci_s3_ad1.json`. Add new nodes to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
-- **ORA-BIG:** pill `BIG` reading `status_oci_big_1.json`.
-- **Colors:** E5 rose (`#fb7185`), E3 fuchsia (`#e879f9`), Standard3 crimson (`#e11d48`), big pale rose (`#fecdd3`).
+- **Nodes:** pills `E5`, `E3`, `S3` reading `status_oci_e5_ad1.json`, `status_oci_e3_ad2.json`, `status_oci_s3_ad1.json`. Add new nodes to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
+- **`ORA-E5-12`:** the 12-OCPU E5 node, reading `status_oci_big_1.json`.
+- **Colors:** E5 rose (`#fb7185`), E3 fuchsia (`#e879f9`), Standard3 crimson (`#e11d48`), `ORA-E5-12` pale rose (`#fecdd3`).
 - **Markers & cost:** up to 4 per row (5 narrower, 6–8 wrap to two rows of four). Cost is modelled from hourly rate. Orchestrator bar sits above provider columns.
+
+## Flex nodes
+
+`cluster/ops/node.sh` treats every provider the same way: `describe`, `acquire`, `release`.
+
+- **Fixed (default):** the node is made once. `acquire` is `start.sh` and `release` is `stop.sh`, unchanged.
+- **Flex (`NODE_SHAPE=flex`, off by default):** `acquire` may also make a new machine, one choice at a time (the shape finder, below). Needs `OCI_PREEMPTIBLE=1` and `FLEX_MAX_HOURLY_USD`; other providers refuse the setting for now. With no `NODE_SHAPE=flex` in a cluster file nothing here applies.
+- **Kept disk:** a flex `acquire` never boots an old disk and never deletes one. It makes the machine on a fresh disk and says that the old disks were left alone. A fixed preemptible node still boots its kept disk (`start.sh`), as before.
+- **Safety:** if Oracle does not answer, or the old machine is still being deleted, a flex `acquire` creates nothing. A failed launch that is not a clear refusal stops the search: it asks Oracle whether a machine exists and says the answer; it never starts a second launch for one node.
+- **`describe`:** one JSON line per node with state, size, price and what `acquire` and `release` would do. For a flex node that exists, `shape`, `vcpus`, `memory_gb` and `hourly_usd` are read from the live machine (null when Oracle does not answer), and `flex_vcpus`, `flex_memory_gb` and `max_hourly_usd` show the file's settings. For AWS and Google, `none` can also mean the question failed.
+
+### The shape finder
+
+Cluster file settings (all optional except the price limit):
+
+| Setting | Meaning |
+|---|---|
+| `FLEX_SHAPES` | shapes in the order to try, e.g. `"VM.Standard.E4.Flex VM.Standard.E5.Flex"` (Arm shapes are left out) |
+| `FLEX_VCPUS` | sizes in vCPU in the order to try, e.g. `"64 32"` (1 OCPU = 2 vCPU) |
+| `FLEX_MEMORY_GB` | memory; at least 1 GB per OCPU and at most 64 GB per OCPU (E3 to E6; not checked against Oracle's live docs) |
+| `FLEX_MAX_HOURLY_USD` | **required**; anything dearer is never tried |
+| `FLEX_ADS` | domain numbers to try; empty means all, in Oracle's order |
+
+`node.sh acquire <cluster> --yes --no-wait [--memory-gb N] [--vcpus "64 32"] [--max-hourly USD]` narrows the file: `--vcpus` keeps only sizes the file lists, `--memory-gb` can raise the memory, `--max-hourly` can only lower the limit. A fixed node ignores all three and says so.
+
+Order: size, then shape, then domain. A choice over the price limit, over the memory a shape allows, or with free quota known to be too low is skipped. An unreadable quota is "unknown", never zero.
+
+| Exit | Meaning |
+|---|---|
+| 0 | machine running, already running, or created |
+| 3 | every choice was refused for capacity or quota; nothing created |
+| 4 | the account limit refused even the smallest size in every domain tried; nothing created |
+| 1 | anything else, including "could not tell" (a machine may exist: use `describe`) |
+
+Only a clear refusal goes on to the next choice (`launch-result: capacity|limit|account_limit` from `deploy.sh`). The account limit is two Oracle messages, matched by text before any code: `You have reached your daily resource creation limit` and `Your resource creation has been temporarily reduced`. After one at size S, every choice of S or larger is skipped; at the smallest size each domain not yet tried gets one try with the first shape, then the search stops. Live launches showed a smaller size can be accepted after larger ones were refused (E4, 32 OCPU / 128 GB preemptible, domain 3, 2026-12-31), and quota reads did not predict the refusals. The best guess, unproven, is a cap on the account's total OCPU.
+
+### What the node sees
+
+`deploy.sh` sets `PISOT_MACHINE_TYPE`, `PISOT_HOURLY_USD` (and `PISOT_WORKERS` if the file set it) to the machine that was made; the cluster file is not rewritten. A fresh disk has no `cost_state.json`, so `PISOT_RESTORE_SPEND=1` makes `run.sh` copy `cum_usd` and `cum_elapsed_sec` from the node's own last status feed first (`cluster/node/restore_cost_state.py`). No feed at all is spend 0. A feed that cannot be read is not 0: after 3 tries the node sets `PISOT_HOLD=1` (no paid work, status and cost guard still run) and keeps the old feed untouched. Nodes that already have the file are unchanged.
+
+### Public status file
+
+`status_flex_<cluster>.json` sits next to the node's own status object (`cluster/ops/flex_status.py`): `v`, `cluster`, `state` (`searching`, `created`, `no_capacity`, `account_limit`, `released`, `error`), `updated_ts`, `shape`, `vcpus`, `memory_gb`, `market`, `hourly_usd` (null with no machine) and up to 20 `attempts` (`ts`, `shape`, `vcpus`, `memory_gb`, `ad`, `hourly_usd`, `outcome`: `created`, `no_capacity`, `limit`, `account_limit`, `error`). It holds no cloud IDs and no domain names, only the domain number. A failed write only warns.
+
+### Rules that stay fixed
+
+- After an unclear launch failure the finder stops (exit 1), even when Oracle then says "no machine": that answer can lag behind a launch in progress. It never goes on to the next choice.
+- A flex node needs `PISOT_STATUS_S3_URI` (its old spend is read back from that feed); without it `acquire` creates nothing.
+- `start.sh` never starts a flex node that has no machine; it names `node.sh acquire`. `node_state_checked` (`cluster/ops/lib.sh`) is the state read to trust: `none` means no machine, a failed read or a machine the first read missed is `unknown`.
+- A node that cannot read its old spend retries for `PISOT_RESTORE_WAIT_SEC` (600 s), then sends one alert and powers off through the normal path (the machine is ended at Oracle). It starts no worker and does not overwrite its old status feed. An operator's `PISOT_HOLD=1` and the `stay_up` file keep their meaning.
+- `--dry-run` only lists the choices ("would try 1: ..."); it launches nothing and writes no status file.
+
+### Unverified until the live trial
+
+- The Oracle error texts the finder reads (`out of host capacity`, `LimitExceeded`, the two account-limit messages).
+- The quota limit names (`standard-e4-core-count` and so on) and whether preemptible machines draw on the same quota. A wrong quota reading could skip a choice Oracle would accept, so each skip prints a `skipped ... quota` line, and `FLEX_QUOTA_CHECK=0` turns the quota skip off (quota reads have not predicted Oracle's answers so far).
+- The limit of 64 GB per OCPU on the E-series, and the `--connection-timeout` and `--read-timeout` options.
+- The lock against two acquires covers one host only; other hosts are covered by the "no machine" check before every launch.
+
+```
+./node.sh describe all
+./node.sh acquire oci-flex-1     # asks before it creates
+./node.sh release oci-flex-1     # deletes the machine, keeps its disk
+```
 
 ## Tests
 
 Run these without an Oracle account.
 
 - `bash cluster/ops/test_ops.sh` (stub `oci`).
+- `bash cluster/ops/test_node.sh` (`node.sh`, with stub clouds; the shape finder, exit codes, status file).
+- `python3 -m unittest cluster.node.test_restore_cost_state cluster.ops.test_flex_status`.
 - `bash cluster/ops/test_oci_burst.sh` (stub quota, capacity failures, teardown).
 - `cluster/node/test_run.sh` (Arm refusal with stub `uname`).

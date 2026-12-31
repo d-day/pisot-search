@@ -4,9 +4,10 @@
 # On every start the node runs its safe updater first (it holds back an update that
 # would invalidate in-flight checkpoints), then resumes from its checkpoints.
 # An Oracle preemptible node that is gone is made again from its kept disk (deploy.sh --from-disk).
+# A flex node (NODE_SHAPE=flex) with no machine is never started here: node.sh acquire makes it on a fresh disk.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 # --expect-commit=SHA|main (or START_EXPECT_COMMIT): the started node must run that commit (a prefix of the sha, or
 # `main` for the head of origin/main). A node on other code has every piece it finishes refused ("identity differs
@@ -33,6 +34,7 @@ do_start() {
   if oci_preemptible; then
     case "$st" in
       none|terminated)
+        [ "${NODE_SHAPE:-fixed}" != flex ] || die "$CLUSTER: a flex node with no machine is not started from a kept disk (that breaks its fresh-disk rule); make one with: node.sh acquire $CLUSTER --yes"
         local kept; kept="$(oci_kept_disks)" || die "$CLUSTER: could not list its kept disks; not starting"
         [ -n "$kept" ] || die "$CLUSTER: no node and no kept disk (deploy it first: deploy.sh $CLUSTER)"
         say "$CLUSTER: its machine is gone; making a new one from its kept disk"

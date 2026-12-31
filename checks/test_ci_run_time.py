@@ -58,16 +58,16 @@ class Analyse(unittest.TestCase):
         self.assertIn('one job was slow', a['cause'])
 
     def test_fast_jobs_but_slow_run_still_says_so(self):
-        a = C.analyse(run(160, 'pull_request'), NORMAL, '')
+        a = C.analyse(run(210, 'pull_request'), NORMAL, '')
         self.assertTrue(a['over'])
         self.assertIn('no single cause', a['cause'])
 
     def test_pull_requests_and_full_runs_have_their_own_line(self):
-        self.assertEqual((C.WARN_SEC, C.WARN_SEC_FULL), (150.0, 300.0))
-        for event, wall, over in [('pull_request', 140, False), ('pull_request', 160, True),
-                                  ('push', 160, False), ('push', 310, True),
-                                  ('schedule', 160, False), ('schedule', 310, True),
-                                  ('workflow_dispatch', 310, True)]:
+        self.assertEqual((C.WARN_SEC, C.WARN_SEC_FULL), (200.0, 320.0))
+        for event, wall, over in [('pull_request', 190, False), ('pull_request', 210, True),
+                                  ('push', 190, False), ('push', 330, True),
+                                  ('schedule', 190, False), ('schedule', 330, True),
+                                  ('workflow_dispatch', 330, True)]:
             a = C.analyse(run(wall, event), NORMAL, '')
             self.assertEqual(a['over'], over, (event, wall))
             self.assertEqual(a['warn_sec'], C.WARN_SEC if event == 'pull_request' else C.WARN_SEC_FULL)
@@ -89,7 +89,7 @@ class Analyse(unittest.TestCase):
         self.assertEqual(a['suites'], [('analysis/test_decouple_check.py', 83.1, 60.0)])
 
     def test_a_slow_suite_in_an_over_line_run_still_posts_and_is_listed(self):
-        a = C.analyse(run(160, 'pull_request'), NORMAL, 'slow suite (>60s): s.py (61.5s)')
+        a = C.analyse(run(210, 'pull_request'), NORMAL, 'slow suite (>60s): s.py (61.5s)')
         self.assertTrue(a['notify'])
         self.assertEqual(a['suites'], [('s.py', 61.5, 60.0)])
 
@@ -97,16 +97,16 @@ class Analyse(unittest.TestCase):
 class Render(unittest.TestCase):
     def test_note_has_marker_numbers_and_link(self):
         jobs = [job('test (a)', 5, 60), job('test (b)', 100, 158)]
-        body = C.render(C.analyse(run(160, 'pull_request'), jobs, 'slow suite (>60s): s.py (61.5s)'), 99,
+        body = C.render(C.analyse(run(210, 'pull_request'), jobs, 'slow suite (>60s): s.py (61.5s)'), 99,
                         'https://example.test/run/1')
         self.assertTrue(body.startswith('<!-- ci-run-time:99 -->\n'))
-        self.assertIn('CI took 2:40, over the 2:30 warning line.', body)
+        self.assertIn('CI took 3:30, over the 3:20 warning line.', body)
         self.assertIn('`slow suite`: `s.py` took 61.5 s', body)
         self.assertIn('https://example.test/run/1', body)
 
     def test_suite_only_note_says_the_run_was_inside_the_line(self):
         body = C.render(C.analyse(run(72, 'pull_request'), NORMAL, 'slow suite (>60s): s.py (61.5s)'), 1, 'u')
-        self.assertIn('inside the 2:30 line, but a test suite went over', body)
+        self.assertIn('inside the 3:20 line, but a test suite went over', body)
 
 
 class Fake:
@@ -144,12 +144,12 @@ class Main(unittest.TestCase):
 
     def test_slow_pull_request_run_comments_on_the_pull_request(self):
         jobs = [job('test (a)', 5, 60), job('test (b)', 100, 158)]
-        f = Fake(run(160, 'pull_request'), jobs, '')
+        f = Fake(run(210, 'pull_request'), jobs, '')
         rc, out = main_with(f)
         self.assertEqual(rc, 0)
         self.assertEqual(len(f.writes), 1)
         self.assertEqual(f.writes[0][:3], ['pr', 'comment', '7'])
-        self.assertIn('::warning::CI took 2:40', out)
+        self.assertIn('::warning::CI took 3:30', out)
 
     def test_slow_push_run_comments_on_the_commit(self):
         jobs = [job('test (a)', 5, 400, checkout=367)]
