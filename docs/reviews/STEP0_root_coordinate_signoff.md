@@ -94,9 +94,9 @@ Each one is a condition of a yes, or a reason for a no.
    The certificates exclude Pisot units only (A4b).
    Skipping a closed cell drops its non-units unchecked, so the row's result becomes "no Pisot unit" for those cells unless non-units are handled separately.
 2. **Theorem 4: closed.**
-   ASTRA passed it on 2026-12-30 (PR #869, not yet merged).
+   ASTRA passed it on 2026-12-30 (PR #869, merged).
 3. **Outside review of the checker code: closed.**
-   Gemini Neon read `rust/certcheck` and `rust/certcheck-fast` against the derivation (PR #872, not yet merged).
+   Gemini Neon read `rust/certcheck` and `rust/certcheck-fast` against the derivation (PR #872, merged).
    It found no way for either checker to accept a bad certificate or claim.
    Its worst finding refuses some sound certificates (an empty-pattern test mismatch from PR #837); the full corpus still passed.
 4. **t=15 windows: recorded.**
