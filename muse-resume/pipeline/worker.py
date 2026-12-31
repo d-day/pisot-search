@@ -21,6 +21,7 @@ L caps modes (--caps-mode):
 import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
 import piece_worker
+import qcache_reuse
 import row_origin
 import walk_selection
 import fault_hooks
@@ -1502,8 +1503,8 @@ def main():
         standalone B0 tree, which is a valid, harder-pruned alternative with
         the same results).  A B0 task that already started standalone (a
         resumed checkpoint) keeps that path."""
-        if not (k[0] == 'B' and k[2] == 0):
-            return False
+        if not (k[0] == 'B' and k[2] == 0) or not qcache_reuse.enabled():
+            return False        # with PISOT_QCACHE_REUSE off there is nothing to wait for: B0 enumerates its own tree
         twin = ('A', k[1], 1, k[3])
         if twin in done or twin in quarantined or twin in live_caps.keys:
             return False
@@ -1551,6 +1552,8 @@ def main():
         standalone B0 checkpoint would force the slow path. Its saved answers are
         still taken over (_ckpt_pull without body)."""
         case, t, delta, L = k
+        if not qcache_reuse.enabled():      # PISOT_QCACHE_REUSE off: B0 never filters the cache, so it pulls its own body
+            return False
         return (case, delta) == ('B', 0) and os.path.exists(_qcache_path(
             t, L, ceiling(case, t, delta, L, trace_k=trace_k), mode='A1B0', trace_k=trace_k))
 
@@ -1646,7 +1649,8 @@ def main():
                 if (case, delta) in (('A', 1), ('B', 0)) and \
                         st['subtasks_done'] == 0 and st['Q_count'] == 0 and \
                         not st.get('pending_checks') and \
-                        os.path.exists(qp) and not st.get('cache_checked'):
+                        os.path.exists(qp) and not st.get('cache_checked') and \
+                        not qcache_reuse.blocked(f'{case}{t}.{delta}.{L}', qp):
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'qcache', None
                 if not st['queue'] and st.get('pending_atomic'):

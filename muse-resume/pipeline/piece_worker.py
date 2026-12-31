@@ -48,6 +48,7 @@ import uuid
 
 import evidence
 import q_search
+import qcache_reuse
 import row_origin
 from reconcile import label
 
@@ -758,8 +759,8 @@ def run_piece_queue(
         return inner
 
     def _b0_waits_pq(k):
-        if not (k[0] == 'B' and k[2] == 0):
-            return False
+        if not (k[0] == 'B' and k[2] == 0) or not qcache_reuse.enabled():
+            return False        # with PISOT_QCACHE_REUSE off there is nothing to wait for: B0 enumerates its own tree
         twin = ('A', k[1], 1, k[3])
         if twin in done or label(twin) in assembled_done or twin in live_caps.keys:
             return False
@@ -939,8 +940,11 @@ def run_piece_queue(
                     local_actions['waiting'] += 1
                 continue
             # Fast B0 qcache path: A1's assembled qcache, if it is the one A1's summary names.
+            # (Never with PISOT_QCACHE_REUSE off: the cell is seeded and searched below, like A1.)
             if (k[0], k[2]) == ('B', 0) and s3q is not None \
                     and b0_fails.get(cell_str, 0) < B0_QCACHE_TRIES \
+                    and not qcache_reuse.blocked(cell_str, exists=(('A', k[1], 1, k[3]) in done or
+                                                                   label(('A', k[1], 1, k[3])) in assembled_done)) \
                     and pq.get_roots(cell_str) is None:
                 qblob = s3q.get_blob(_qcache_blob_name(k[1], k[3], trace_k))
                 twin = label(('A', k[1], 1, k[3]))
@@ -1222,7 +1226,7 @@ def run_piece_queue(
                 'stats': dict(data.get('stats') or {'prefilter_rejected': 0,
                                                     'mod2_rejected': 0,
                                                     'exact_checked': 0}),
-                'resumed_from': 0, 'qcache_hit': False,
+                'resumed_from': 0, 'qcache_hit': False, **qcache_reuse.row_fields(),
                 'split': {'subtasks_done': data['leaves'], 'splits': data['splits'],
                           'timeouts': 0, 'nodes_total': data['nodes_total']},
                 'coverage': {'roots_sha256': roots['roots_sha256'],

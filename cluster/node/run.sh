@@ -392,6 +392,15 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_LAZY_CLAIM:-}" ]; then
   esac
   export PISOT_LAZY_CLAIM="$PISOT_TEST_LAZY_CLAIM"
 fi
+# 0 stops A1 and B0 from using the shared A1B0 Q-cache in place of enumerating (muse-resume/pipeline/qcache_reuse.py).
+# Test runs only: a proof run never reads PISOT_TEST_*, and one asked for it at the node keeps its own PISOT_QCACHE_REUSE.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_QCACHE_REUSE:-}" ]; then
+  case "$PISOT_TEST_QCACHE_REUSE" in
+    0|1) ;;
+    *) log "bad PISOT_TEST_QCACHE_REUSE=$PISOT_TEST_QCACHE_REUSE (expected 0 or 1)"; exit 2 ;;
+  esac
+  export PISOT_QCACHE_REUSE="$PISOT_TEST_QCACHE_REUSE"
+fi
 if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WALK:-}" ]; then
   case "$PISOT_TEST_WALK" in
     python|fast) ;;

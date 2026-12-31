@@ -2084,6 +2084,7 @@ class OneWay(unittest.TestCase):
                 ('PISOT_TEST_CLAIM_ORDER', ('list', 'longest', 'balanced', 'random'), ('bogus', 'LIST', '')),
                 ('PISOT_TEST_SPLIT_DEPTH', ('0', '6', '99'), ('100', '-1', 'abc', '')),
                 ('PISOT_TEST_LAZY_CLAIM', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_QCACHE_REUSE', ('0', '1'), ('2', '-1', 'off', '')),
                 ('PISOT_TEST_WALK', ('python', 'fast'), ('slow', 'FAST', ''))):
             for v in good:
                 with self.subTest(name=name, good=v):

@@ -93,6 +93,8 @@ SETTINGS = {
     'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),
     'PISOT_TEST_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_LAZY_CLAIM': ('[01]', 'search'),
+    # 0: neither A1 nor B0 uses the shared A1B0 Q-cache in place of enumerating (muse-resume/pipeline/qcache_reuse.py).
+    'PISOT_TEST_QCACHE_REUSE': ('[01]', 'search'),
     # The piece queue (muse-resume/pipeline/piece_worker.py, cluster/piece_queue_dynamo.py). The worker
     # refuses it outside a shared test run and checks the ranges before anything starts.
     'PISOT_TEST_PIECE_QUEUE': ('dynamo|0', 'search'),
