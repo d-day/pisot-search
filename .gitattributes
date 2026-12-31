@@ -9,4 +9,4 @@
 docs/certified_rows.json text eol=lf
 analysis/root_coordinate_cuts/indep/claims_table_t14.json text eol=lf
 analysis/root_coordinate_cuts/indep/claims_table_t15.json text eol=lf
-analysis/root_coordinate_cuts/certs/closed_cells.sha256 text eol=lf
+analysis/root_coordinate_cuts/certs/cellblock.sha256 text eol=lf

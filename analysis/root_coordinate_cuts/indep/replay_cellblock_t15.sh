@@ -8,9 +8,9 @@
 # allowed, and the claim files keep only rows of those cells.  Which rows are kept does not decide the result:
 # the table says what each mask must cover.
 #
-# Program job:  replay_closed_t15.sh {out} {workers} DATA_DIR
+# Program job:  replay_cellblock_t15.sh {out} {workers} DATA_DIR
 set -eu
-[ $# -eq 3 ] || { echo "usage: replay_closed_t15.sh OUT WORKERS DATA_DIR" >&2; exit 2; }
+[ $# -eq 3 ] || { echo "usage: replay_cellblock_t15.sh OUT WORKERS DATA_DIR" >&2; exit 2; }
 [ -d "$3" ] || { echo "DATA_DIR $3 is not a folder" >&2; exit 2; }
 mkdir -p "$1"
 out=$(cd "$1" && pwd)               # absolute: the replay runs after cd "$here"

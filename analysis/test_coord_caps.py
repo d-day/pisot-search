@@ -6,7 +6,7 @@ What it checks:
   * the closed cells are exactly the 17 approved ones: t=14 L=7,8 and t=15 L=8,9 in all four
     cases, and t=15 B1 L=7. They equal the cells of indep/claims_table_t14.json and
     claims_table_t15.json (all 8 masks, the whole A_1 window of claims_table.window), and each is
-    in the stored hash list certs/closed_cells.sha256 with all 8 masks;
+    in the stored hash list certs/cellblock.sha256 with all 8 masks;
   * each COORD_EXCL_L entry lowers a threshold, leaves no L between it and the caps before it,
     and closes nothing without a claim: 7 new cells at t=14 and 7 at t=15 (A1 L=8 at t=14, and
     A1 and B1 L=9 at t=15, are already past ROOT_EXCL_L);
@@ -120,7 +120,7 @@ def _claims_rows():
 
 
 def _hash_names():
-    with open(os.path.join(CUTS, 'certs', 'closed_cells.sha256'), encoding='utf-8') as f:
+    with open(os.path.join(CUTS, 'certs', 'cellblock.sha256'), encoding='utf-8') as f:
         return [line.split()[1] for line in f if line.strip()]
 
 
