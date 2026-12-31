@@ -158,6 +158,7 @@ Allowlisted `--set` settings for test jobs (`docs/TEST_RUNS.md`); `PISOT_ASTRA_W
 | `PISOT_TEST_CLAIM_ORDER` | search | `list`/`longest`/`balanced`/`random` |
 | `PISOT_TEST_SPLIT_DEPTH` | search | `0`–`99` |
 | `PISOT_TEST_LAZY_CLAIM` | search | `1`/`0` |
+| `PISOT_TEST_QCACHE_REUSE` | search | `0` = A1 and B0 never use the shared A1B0 Q-cache in place of enumerating; `1` or unset = as before |
 | `PISOT_TEST_PIECE_QUEUE` | search | `dynamo`/`0` |
 | `PISOT_TEST_PIECE_QUEUE_LEASE_SEC` | search | `60`–`3600` s |
 | `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` | search | `0`–`350000` B |

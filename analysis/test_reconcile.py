@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 ROOT = Path(__file__).resolve().parents[1]
 PIPE = ROOT / 'muse-resume' / 'pipeline'
 sys.path[:0] = [str(PIPE), str(ROOT / 'cluster')]
+import qcache_reuse
 import reconcile
 import run_about
 import s3_queue
@@ -217,7 +218,8 @@ class ReconcileTest(unittest.TestCase):
 
     A1, B0 = ('A', 13, 1, 2), ('B', 13, 0, 2)
 
-    def run_twins(self, done_at=None, a1_free_at=None, qcache=False, sync=None, wait='0.3'):
+    def run_twins(self, done_at=None, a1_free_at=None, qcache=False, sync=None, wait='0.3', markers=None,
+                  claim_done=()):
         """Run the worker over one A1/B0 pair on a fake queue. A1 is held by
         another node; it appears in done/ at the done_at-th listing, or its lease
         lapses at the a1_free_at-th claim attempt. Returns (events, exit code, q)."""
@@ -235,6 +237,12 @@ class ReconcileTest(unittest.TestCase):
                 events.append(('list_done', tuple(done)))
                 return done
             def claim_ages(self): return {}
+            def get_done(self, name):
+                # a done marker's record, as S3WorkQueue.get_done gives it (an Exception is raised, as a bad S3 read)
+                rec = (markers or {}).get(name)
+                if isinstance(rec, Exception):
+                    raise rec
+                return rec
             def try_claim(self, name):
                 events.append(('claim', name))
                 if name.startswith('A'):
@@ -252,17 +260,26 @@ class ReconcileTest(unittest.TestCase):
             def release_all(self): events.append(('release_all',))
             def close(self): pass
 
+        if claim_done:          # the claim of these cells answers 'done' (a marker written since the listing)
+            def try_claim_info(self, name):
+                events.append(('claim', name))
+                if name in claim_done:
+                    return {'claimed': False, 'kind': None, 'previous_host': None, 'reason': 'done'}
+                ok = self.try_claim(name)
+                return {'claimed': ok, 'kind': 'claim' if ok else None, 'previous_host': None}
+            FakeQueue.try_claim_info = try_claim_info
         q = MagicMock()
         q.ENUM_Q = str(self.base / 'missing')
         q.ENUM_Q_VERSION = 1
         q.degree_d.return_value = 29
         q.ceiling.side_effect = lambda *args, **kw: int(args[:4] in (self.A1, self.B0))
         q._qcache_path.return_value = str(cache)
+        q._split_state_path.return_value = str(self.base / 'no-split-state')   # a MagicMock path is read as fd 1
         q.load_or_init_split.side_effect = lambda case, t, delta, L, **kw: dict(
             case=case, t=t, delta=delta, L=L, queue=[], complete=True)
         q.split_result.side_effect = lambda st, **kw: dict(
             case=st['case'], t=st['t'], delta=st['delta'], L=st['L'],
-            survivors=[], Q_count=0, stderr='')
+            survivors=[], Q_count=0, stderr='', **qcache_reuse.row_fields())    # as q_search's rows do
         spec = importlib.util.spec_from_file_location('test_worker_b0', PIPE / 'worker.py')
         worker = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, q_search=q, stage1=MagicMock()):
@@ -347,7 +364,7 @@ class ReconcileTest(unittest.TestCase):
         q._qcache_path.return_value = str(cache)
         q.load_or_init_split.side_effect = lambda *a, **kw: state(False)
         q.split_result.side_effect = lambda st, **kw: dict(
-            case='B', t=13, delta=0, L=2, survivors=[], Q_count=0, stderr='')
+            case='B', t=13, delta=0, L=2, survivors=[], Q_count=0, stderr='', **qcache_reuse.row_fields())
         spec = importlib.util.spec_from_file_location('test_worker_qc', PIPE / 'worker.py')
         worker = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, q_search=q, stage1=MagicMock()):

@@ -21,6 +21,7 @@ L caps modes (--caps-mode):
 import argparse, concurrent.futures, datetime, hashlib, json, multiprocessing, os, re, signal, socket, subprocess, sys, threading, time, uuid
 import q_search
 import piece_worker
+import qcache_reuse
 import row_origin
 import walk_selection
 import fault_hooks
@@ -540,6 +541,25 @@ def check_resume_env(path, run_id, env=None, caps_version=None):
     return None
 
 
+def _check_done_at_start(cells, results_path, archive_dir, s3q, log=print):
+    """PISOT_QCACHE_REUSE off: every in-range A1/B0 cell already done (a row in the results file, a committed
+    ledger file, an S3 done marker) must say it was enumerated with reuse off. Prints one line with the count
+    and one per refused cell; exits with an error naming them if any fails. Returns the cells that passed.
+    Fatal rather than 'search it again': the old row, file and marker stay, and the results file only grows, so
+    a second search of the cell could not replace them (and would cost its whole search for nothing)."""
+    verdicts = qcache_reuse.verify_done_cells(cells, results_path, archive_dir, s3q)
+    bad = {k: v for k, v in verdicts.items() if v is not None}
+    log(f'qcache_reuse start check: {len(verdicts)} done A1/B0 cell(s) checked (results file, committed ledger, '
+        f'S3 markers), {len(bad)} refused', flush=True)
+    for k, (kind, why) in sorted(bad.items()):
+        log(f'qcache_reuse refused {qcache_reuse.cell_label(k)}: {why}', flush=True)
+    if bad:
+        k, (kind, why) = sorted(bad.items())[0]
+        more = f' ({len(bad) - 1} more cell(s): see the lines above.)' if len(bad) > 1 else ''
+        raise SystemExit('ERROR: ' + qcache_reuse.refusal_text(k, why, kind) + more)
+    return {k for k, v in verdicts.items() if v is None}
+
+
 def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0, caps_version=None):
     """Refusal message when this node's ENUM_Q_* settings or caps differ from the
     ones the shared test run was started with, or None. The first node to start
@@ -561,6 +581,8 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0, caps_versio
         rec['split_bias_pct'] = bias
     if geo:
         rec['init_e2_geo'] = True
+    reuse = qcache_reuse.enabled(env_)
+    rec.update(qcache_reuse.row_fields(env_))    # recorded only when off: a default run is recorded as before
     if caps_version is not None:
         rec['caps_version'] = caps_version
     body = json.dumps(rec, sort_keys=True).encode()
@@ -591,6 +613,13 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0, caps_versio
                         f'split_bias_pct={old.get("split_bias_pct", 50)}, '
                         f'init_e2_geo={bool(old.get("init_e2_geo", False))}; this node has '
                         f'{bias}, {geo}. Use the same settings on every node of a run, or a new run id.')
+            if (old.get('qcache_reuse') is not False) != reuse:
+                # A record without the field comes from a node with reuse on, or code older than the switch.
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
+                        f'PISOT_QCACHE_REUSE={"off" if old.get("qcache_reuse") is False else "on"}, this node has '
+                        f'{"on" if reuse else "off"}. A node with reuse on can finish B0 from the shared Q-cache '
+                        'and the others would count it. Use the same setting (and current code) on every node '
+                        'of a run, or a new run id.')
             differs = caps_mismatch(old, caps_version)
             if differs:
                 return (f'test run {run_id} was started (on {old.get("host", "?")}) with {differs}. '
@@ -1051,6 +1080,14 @@ def main():
         print(f'FATAL: PISOT_FAIL_CELL={fault_cell} is not a cell this worker will search (outside the t range, '
               'not a cell of this search, in another shard or capped); the fault could not happen', flush=True)
         raise SystemExit(fault_hooks.EXIT_BAD_SETTING)
+    # With PISOT_QCACHE_REUSE off, a cell that is already done must have been enumerated with reuse off
+    # (review A17, N1/G4): checked here, before any work, for the classic and the piece-queue path alike.
+    reuse_off = not qcache_reuse.enabled()
+    reuse_ok = set()        # in-scope cells whose records passed; a cell outside it is never counted
+    reuse_scope = {k for k in universe if qcache_reuse.in_scope(k)}
+    if reuse_off:
+        start_done = sorted(k for k, why in skipped if why == 'done_elsewhere' and k in reuse_scope)
+        reuse_ok.update(_check_done_at_start(start_done, results_path, ledger.archive_dir, s3q))
     order_name = os.environ.get('PISOT_CLAIM_ORDER', '').strip()
     if order_name and order_name != 'list':
         pending[:] = claim_order_for(pending, order_name, args.interleave_t)
@@ -1104,6 +1141,7 @@ def main():
     _write_run_file()
     init_phases['plan_sec'] = round(time.perf_counter() - _t_plan_start, 4)
     init_phases['total_init_sec'] = round(time.perf_counter() - t_proc_start, 4)
+    qcache_reuse.announce()
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
@@ -1116,6 +1154,7 @@ def main():
                 max_subtasks=args.max_subtasks or None,
                 inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
                 lazy_claim=lazy_claim,
+                **qcache_reuse.row_fields(),
                 **({'astra_walk': walk_engine} if walk_engine != 'python' else {}),
                 init_phases=init_phases)
     submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
@@ -1204,6 +1243,8 @@ def main():
             # A saved file of the cell cannot be read, and a solution may be in it: store and delete nothing.
             _quarantine_task(key, f'saved progress cannot be read: {e!r}')
             return
+        if reuse_off:
+            _reuse_vet([key], own_row=r)        # a row that took the cache is never written or marked done
         if s3q is not None:
             _wait_for_uploads(key)
             tname = f'{case}_{t}_d{delta}_L{L}'
@@ -1321,10 +1362,81 @@ def main():
         if not in_flight_specs.get(key):
             _retire(key)
 
+    pool_ref = {}            # the process pool, for _reuse_fatal
+    reuse_held = set()       # done-looking cells whose records could not be read yet: kept out of `done`
+    reuse_held_since = {}    # cell -> when it was first held; qcache_reuse.HOLD_GIVE_UP_SEC ends the wait (N5)
+    reuse_retry = [0.0]
+
+    def _reuse_fatal(message):
+        """Stop the worker for a done cell that cannot stand with reuse off: no new work, in-flight searches
+        are killed (they would not be used), leases are given back, and the run ends with exit 1."""
+        print(f'ERROR: {message}', flush=True)
+        shadow.emit('run_end', reason='error', error=message[:500], tasks_done=tasks_done,
+                    wall_sec=round(time.time() - t0, 3))
+        shadow.close()
+        _kill_pool_children()
+        if pool_ref.get('ex') is not None:
+            pool_ref['ex'].shutdown(wait=False, cancel_futures=True)
+        _release_leases()
+        raise SystemExit(1)
+
+    def _reuse_vet(keys, own_row=None):
+        """Reuse off: the keys of `keys` that may be counted as done. An A1/B0 cell in range that is not yet
+        verified has its records read now (results rows, committed ledger, S3 marker); a record that fails
+        stops the worker (`_reuse_fatal`), one that cannot be read leaves the cell out and held for a retry.
+        `own_row`: the row this node just built for the one key, checked before it is written anywhere."""
+        if not reuse_off:
+            return set(keys)
+        ok = set()
+        todo = []
+        for k in keys:
+            if k in reuse_ok or k not in reuse_scope:
+                ok.add(k)
+            else:
+                todo.append(k)
+        if not todo:
+            return ok
+        if own_row is not None:
+            verdicts = {k: (('bad', why) if (why := qcache_reuse.reused_done_problem(
+                qcache_reuse.fields_of(own_row), 'the row this node built')) else None) for k in todo}
+        else:
+            verdicts = qcache_reuse.verify_done_cells(todo, results_path, ledger.archive_dir, s3q)
+        for k, v in verdicts.items():
+            if v is None:
+                reuse_ok.add(k)
+                reuse_held.discard(k)
+                ok.add(k)
+            elif v[0] == 'bad':
+                print(f'qcache_reuse refused {qcache_reuse.cell_label(k)}: {v[1]}', flush=True)
+                _reuse_fatal(qcache_reuse.refusal_text(k, v[1], 'bad'))
+            else:
+                now = time.monotonic()
+                since = reuse_held_since.setdefault(k, now)
+                if now - since > qcache_reuse.HOLD_GIVE_UP_SEC:     # N5: not a bad moment any more
+                    print(f'qcache_reuse refused {qcache_reuse.cell_label(k)}: {v[1]} (held {now - since:.0f}s)',
+                          flush=True)
+                    _reuse_fatal(qcache_reuse.hold_text(qcache_reuse.cell_label(k), now - since, v[1]))
+                if k not in reuse_held:
+                    print(f'qcache_reuse waiting on {qcache_reuse.cell_label(k)}: {v[1]}', flush=True)
+                reuse_held.add(k)
+        return ok
+
     def _reconcile():
         nonlocal tasks_done
         before = len(done), live_caps.version
         poll.update(done, _report)
+        if reuse_off:
+            # Cells another node finished since the last look (the results file, S3 markers): counted only
+            # once their records pass. Held cells are asked again every 10 s; Poll adds them back each time.
+            fresh = {k for k in done if k not in reuse_ok and k in reuse_scope}
+            cand = fresh | reuse_held
+            if cand and (fresh - reuse_held or time.monotonic() >= reuse_retry[0]):
+                reuse_retry[0] = time.monotonic() + qcache_reuse.HOLD_RETRY_SEC
+                ok = _reuse_vet(sorted(cand))
+                done.difference_update(cand - ok)
+                done.update(ok & cand)
+            else:
+                done.difference_update(cand)
         tasks_done = len(done)
         if before[1] != live_caps.version:
             _write_run_file()
@@ -1501,8 +1613,8 @@ def main():
         standalone B0 tree, which is a valid, harder-pruned alternative with
         the same results).  A B0 task that already started standalone (a
         resumed checkpoint) keeps that path."""
-        if not (k[0] == 'B' and k[2] == 0):
-            return False
+        if not (k[0] == 'B' and k[2] == 0) or not qcache_reuse.enabled():
+            return False        # with PISOT_QCACHE_REUSE off there is nothing to wait for: B0 enumerates its own tree
         twin = ('A', k[1], 1, k[3])
         if twin in done or twin in quarantined or twin in live_caps.keys:
             return False
@@ -1528,7 +1640,8 @@ def main():
             held_seen.pop(key, None)
             return True
         if info.get('reason') == 'done':
-            done.add(key)
+            if key in _reuse_vet([key]):        # reuse off: counted only once its records pass
+                done.add(key)
         elif 'lease_ttl' in info and held_seen.get(key) != info.get('previous_host'):
             # Diagnostics for the lease wait: who held the cell and how old its lease was, once per holder.
             held_seen[key] = info.get('previous_host')
@@ -1550,6 +1663,8 @@ def main():
         standalone B0 checkpoint would force the slow path. Its saved answers are
         still taken over (_ckpt_pull without body)."""
         case, t, delta, L = k
+        if not qcache_reuse.enabled():      # PISOT_QCACHE_REUSE off: B0 never filters the cache, so it pulls its own body
+            return False
         return (case, delta) == ('B', 0) and os.path.exists(_qcache_path(
             t, L, ceiling(case, t, delta, L, trace_k=trace_k), mode='A1B0', trace_k=trace_k))
 
@@ -1645,7 +1760,8 @@ def main():
                 if (case, delta) in (('A', 1), ('B', 0)) and \
                         st['subtasks_done'] == 0 and st['Q_count'] == 0 and \
                         not st.get('pending_checks') and \
-                        os.path.exists(qp) and not st.get('cache_checked'):
+                        os.path.exists(qp) and not st.get('cache_checked') and \
+                        not qcache_reuse.blocked(f'{case}{t}.{delta}.{L}', qp):
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'qcache', None
                 if not st['queue'] and st.get('pending_atomic'):
@@ -1738,6 +1854,7 @@ def main():
             notify=lambda k, why: __import__('pisot_ntfy').send_notice(
                 __import__('pisot_ntfy').task_quarantined(k, why)),
             progress_path=os.path.join(os.path.dirname(os.path.abspath(results_path)), 'pieces.json'),
+            **({'start_done': sorted(reuse_ok)} if reuse_off else {}),
         )
         write_progress({0: 'pipeline_done', 75: 'pipeline_paused_signal'}.get(
                            pq_res['exit_code'], 'pipeline_failed'),
@@ -1791,6 +1908,7 @@ def main():
                 max_workers=workers, initializer=_pool_init,
                 initargs=(q_search.CKPT_DIR, filter_stop)) as ex:
         poll = Poll(ledger, s3q, live_caps, io)
+        pool_ref['ex'] = ex
         while pending or active or in_flight or held_elsewhere:
             _reconcile()
             _ckpt_push_due()
