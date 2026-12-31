@@ -748,7 +748,9 @@ pub fn c2_of(cell: &Cell, a1: i64, a2: i64) -> Rational {
 /// checkers refuse it too.  A cap equal to the lower end (v_m fixed at one point) is not refused: the bound stays
 /// valid there, and in real patterns this equality is exact (`certify2.py` passes it through the width of its
 /// enclosures).  Refused only when proved: an upper bound of cv - (sum of the lower ends of all free roots of
-/// W~) is negative.
+/// W~) is negative.  The bound is `upper_plain`, the same one `Layout::empty_v` uses, so a refused pattern is
+/// always one that claim coverage counts as empty (Neon's review of #837, finding 1).  The mirrored bound
+/// `upper` is tighter and could refuse a pattern that coverage still needs a certificate for.
 pub fn last_root_cap_is_empty(lay: &Layout) -> bool {
     match lay.vt.last() {
         Some(T::X(_)) => {}
@@ -760,7 +762,7 @@ pub fn last_root_cap_is_empty(lay: &Layout) -> bool {
         f.add(lo, &minus_one);
     }
     f.c += &lay.cv;
-    sgnr(&f.upper()) < 0
+    sgnr(&f.upper_plain()) < 0
 }
 
 /// Checks a leaf certificate (DERIVATION2 sections 9 and 13).  Ok(bound): the proved upper bound of G on the

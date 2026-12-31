@@ -514,3 +514,20 @@ fn an_empty_cap_on_the_last_root_of_w_is_refused() {
         assert!(format!("{}{}", out, err).contains("cap from (5)"), "{}: {} {}", m, out, err);
     }
 }
+
+/// Neon's review of #837, finding 1: a pattern whose cap from (5) is below its lower end only by the mirrored
+/// bound (by about 5e-31), while the plain bound that claim coverage uses does not make it empty.  The leaf
+/// must not be refused for its cap, or the pattern could never be certified.
+#[test]
+fn a_cap_empty_only_by_the_mirrored_bound_is_not_refused() {
+    for m in ["fast", "both", "exact"] {
+        let r = json!({"type": "leaf", "t": 4, "case": "B0", "L": 1, "mask": 0, "cls": [0, 0], "gst": {"c7": "n", "c14": "n"},
+                    "cuts": ["r625000000000002/1000000000000003", "c14.0", "r875000000000006/1000000000000007", "c7.2"],
+                    "counts": [0, 1, 1, 1, 1], "wpos": {}, "range": [1, 1], "den": 1, "lden": 1, "lam": {},
+                    "kap": {"0": 1, "2": 1, "4": 1, "6": 1, "8": 1, "10": 1, "12": 1, "14": 1}, "nu": [0, -1],
+                    "x": [1, 1, 2, 3, 1, 2, 3, 4]});
+        let (rc, out, err) = run("mirrorcap", m, &[r]);
+        assert!(!format!("{}{}", out, err).contains("cap from (5)"), "{}: {} {}", m, out, err);
+        assert_eq!(rc, 0, "{}: {} {}", m, out, err);
+    }
+}
