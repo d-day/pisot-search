@@ -37,7 +37,7 @@ The two whole-run lines of the CI time warning (pull requests, and `main`/nightl
 > Each switch needs a deploy. Do them in this order, and only after the code is merged.
 
 1. **Relay:** `npx wrangler@4 secret put CI_LIMITS_TOKEN` (a new random value, for example `openssl rand -hex 24`), then `npx wrangler@4 deploy` with the same `--var` flags as today (`DDB_AUTO_RAISE`, `DDB_AUTO_MAX`; a plain deploy turns them off, see `cluster/relay/README.md`).
-2. **Orchestrator:** in `~/.config/pisot/orchestrator.env` set `ORCH_CI_LIMITS=1`, `ORCH_CI_LIMITS_TOKEN` (the same value), and `ORCH_CI_LIMITS_PAGE_URL` (the tollbooth page URL with `?relay=<relay https URL>`), then restart the orchestrator. It also needs `ORCH_PULSE_URL`, `PISOT_BARK_KEY` and `ORCH_STATUS_S3_URI`. It already has the S3 right to write `status_*.json`.
+2. **Orchestrator:** in `~/.config/pisot/orchestrator.env` set `ORCH_CI_LIMITS=1`, `ORCH_CI_LIMITS_TOKEN` (the same value), and `ORCH_CI_LIMITS_PAGE_URL` (the tollbooth page URL with `?relay=<relay https URL>`), then restart the orchestrator. It also needs `ORCH_PULSE_URL`, `PISOT_BARK_KEY` and `ORCH_STATUS_S3_URI`. Its AWS user (inline policy `pisot-orchestrator`) lists the files it may write one by one, so `s3:PutObject` on `status_ci_limits.json` must be added to that list. Without it a correct Confirm fails with `AccessDenied` in the journal and nothing is saved.
 3. **CI:** `ci-run-time.yml` and `tollbooth.yml` pass `--limits-url` (the public bucket URL). If the object is missing or refused, both fall back to the built-in lines and say so in the log.
 
 ## Checking it
