@@ -28,7 +28,7 @@ The two whole-run lines of the CI time warning (pull requests, and `main`/nightl
 - **The orchestrator writes its own copy of the numbers**, never the relay's, so a hijacked relay cannot change them after the notice.
 - **Wrong token:** nothing is written; five tries per request, then it is refused.
 - **Range:** whole seconds, 60 to 1800, checked on the page, the relay and the orchestrator.
-- **Spam:** anyone can ask the relay for a request, but the worst outcome is one Bark notice a minute. Nothing is applied without the token.
+- **Spam:** anyone can ask the relay for a request, but the worst outcome is one Bark notice every 20 seconds. Nothing is applied without the token.
 - **Ordering:** the Bark key and the relay token never reach the page.
 
 ## Switching it on

@@ -403,8 +403,9 @@ function dirty() { return state.pr !== TODAY.pr || state.main !== TODAY.main; }
 function syncUpdate() {
   document.getElementById('updBar').classList.toggle('hidden', !RELAY);
   const bad = state.pr < 60 || state.main < 60;
-  bUpdate.disabled = !dirty() || bad || !!pending;
+  bUpdate.disabled = !dirty() || bad || !!(pending && pending.state !== 'notified');   // once the phone is told, pressing again sends a fresh notice
   document.getElementById('updHint').textContent = bad ? 'Each line must be at least 60 s to be sent.'
+    : pending && pending.state === 'notified' ? 'No notice? Press Update again for a fresh one.'
     : dirty() ? 'Will ask for ' + lineText(state.pr, state.main) + '.' : 'Drag the yellow lines, then press this.';
 }
 const draw0 = draw;
@@ -417,6 +418,7 @@ function watch(id) {
   const started = Date.now();
   const tick = async () => {
     let st; try { st = (await relay('status', null, id)).body; } catch (e) { return; }
+    if (pending && pending.id === id) { pending.state = st.state; syncUpdate(); }
     if (st.state === 'new') {
       say('Sending to your phone…');
       if (Date.now() - started > 90000) { say('The phone was not notified. Is the orchestrator running? Nothing changed.', 'err'); stopPending(); }
@@ -431,7 +433,7 @@ function watch(id) {
       say('Not applied (' + (st.state === 'none' ? 'the request is gone' : st.state) + '). Nothing changed.', 'err'); stopPending();
     }
   };
-  pending = {id, timer: setInterval(tick, 3000)};
+  pending = {id, state: 'new', timer: setInterval(tick, 3000)};
   tick(); syncUpdate();
 }
 bUpdate.onclick = async () => {
@@ -439,15 +441,15 @@ bUpdate.onclick = async () => {
   try {
     const r = await relay('request', {pr: state.pr, full: state.main});
     if (r.status === 503) say('Remote changes are not switched on yet (the relay has no CI limits token).', 'err');
-    else if (r.status === 429) say('A request was just sent. Wait a minute and try again.', 'err');
+    else if (r.status === 429) say('A request was just sent. Wait 20 seconds and try again.', 'err');
     else if (!r.body.ok) say('Refused: ' + (r.body.error || 'HTTP ' + r.status), 'err');
-    else watch(r.body.id);
+    else { stopPending(); watch(r.body.id); }          // a fresh request replaces the old one; the old link stops working
   } catch (e) { say('Could not reach the relay: ' + String(e.message || e), 'err'); }
   syncUpdate();
 };
 
 // Opened from the phone's notice: PAGE#confirm=<id>.<token>
-(async function confirmFromLink() {
+async function confirmFromLink() {
   const m = /^#confirm=([0-9a-f]{16})\.([A-Za-z0-9_-]{16,64})$/.exec(location.hash);
   if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);   // the secret leaves the address bar at once
@@ -465,12 +467,14 @@ bUpdate.onclick = async () => {
       await new Promise(r => setTimeout(r, 1500));
       const s2 = (await relay('status', null, id)).body;
       if (s2.state === 'applied') { say('<b>Applied.</b> CI will use ' + lineText(s2.pr, s2.full) + '.', 'done'); return; }
-      if (s2.state === 'notified') { say('That link did not match. Nothing changed.', 'err'); return; }
+      if (s2.state === 'notified') { say('Not saved (the link did not match, or the save failed). Nothing changed. Press Update on the main page for a fresh notice.', 'err'); return; }
       if (s2.state !== 'confirming') { say('Not applied (' + s2.state + '). Nothing changed.', 'err'); return; }
     }
     say('No answer yet. Check again in a minute; nothing changes unless it says Applied.', 'err');
   };
-})();
+}
+confirmFromLink();
+window.addEventListener('hashchange', confirmFromLink);   // a second notice tapped while the page is already open (iOS keeps it, only the # changes)
 syncUpdate();
 
 if (window.TOLLBOOTH_DATA) start(window.TOLLBOOTH_DATA);
