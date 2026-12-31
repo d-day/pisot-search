@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T18:12:34Z",
+ "generated_at": "2026-12-31T18:13:19Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,56 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/oracle-flex-cpu-colors",
-   "conclusion": "success",
-   "created": "2026-12-31T10:25:26Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52947721681,
-   "jobs": 9,
-   "longest_job": 22.0,
-   "longest_job_name": "pages",
-   "pr": 939,
-   "slowest_checkout": 7.0,
-   "start_spread": 38.0,
-   "suites": [],
-   "tiers": {
-    "changes": 5.0,
-    "checks": 9.5,
-    "gap": 9.0,
-    "pages": 14.5,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 47.0,
-   "warn_sec": 200.0
-  },
-  {
-   "branch": "t3/oracle-flex-cpu-colors",
-   "conclusion": "success",
-   "created": "2026-12-31T10:29:15Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52948233053,
-   "jobs": 9,
-   "longest_job": 35.0,
-   "longest_job_name": "pages",
-   "pr": 939,
-   "slowest_checkout": 5.0,
-   "start_spread": 66.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.0,
-    "checks": 8.0,
-    "gap": 22.0,
-    "pages": 33.0,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 77.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1663,6 +1613,82 @@
     "wait": 2.0
    },
    "wall": 219.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "fix/certify-pin-deps",
+   "conclusion": "success",
+   "created": "2026-12-31T18:10:17Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53014478819,
+   "jobs": 16,
+   "longest_job": 133.0,
+   "longest_job_name": "cluster (cluster-rest-1, 8)",
+   "pr": 953,
+   "slowest_checkout": 5.0,
+   "start_spread": 140.0,
+   "suites": [
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     99.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     97.7,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.ops.test_job_status -v",
+     66.4,
+     60.0
+    ],
+    [
+     "bash cluster/ops/test_ops.sh",
+     64.9,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     60.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 61.8,
+    "changes": 2.0,
+    "checks": 5.3,
+    "cluster": 69.8,
+    "gap": 1.0,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 150.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/evaluate-high-degree-pruning-cuts",
+   "conclusion": "success",
+   "created": "2026-12-31T18:11:45Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53014691441,
+   "jobs": 9,
+   "longest_job": 12.0,
+   "longest_job_name": "checks",
+   "pr": 954,
+   "slowest_checkout": 5.0,
+   "start_spread": 26.0,
+   "suites": [],
+   "tiers": {
+    "changes": 2.5,
+    "checks": 9.5,
+    "gap": 14.0,
+    "turnstile": 5.0,
+    "wait": 6.0
+   },
+   "wall": 38.0,
    "warn_sec": 200.0
   }
  ],
