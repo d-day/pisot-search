@@ -3,7 +3,7 @@
  "date_verified": "2026-12-31",
  "verifier": {
   "path": "cluster/certify_rows.py",
-  "blob_sha": "fc005c489a4d81a66ea71a9a76db8e091a25da51",
+  "blob_sha": "99e04029486b2616a9ed74de82b93fb844c8bf05",
   "command": "python3 cluster/certify_rows.py --check"
  },
  "inputs": [
@@ -13,11 +13,11 @@
   },
   {
    "path": "cluster/certify_rows.py",
-   "blob_sha": "fc005c489a4d81a66ea71a9a76db8e091a25da51"
+   "blob_sha": "99e04029486b2616a9ed74de82b93fb844c8bf05"
   },
   {
    "path": "docs/certified_rows.json",
-   "blob_sha": "c380c82912c3c3a6be1ea64d51bc5d43992644e0"
+   "blob_sha": "900aaec2a3c240cb13fd5781d581536f0ffa743b"
   },
   {
    "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L5.compact.json",
