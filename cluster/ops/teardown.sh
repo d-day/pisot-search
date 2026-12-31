@@ -4,11 +4,12 @@
 # Saves /var/lib/pisot/data (results, cost state, checkpoints, logs) to
 #   $ARCHIVE_DIR (default ~/pisot-archives) as <cluster>-<UTC time>.tgz with a sha256,
 #   verifies the copy, and only then deletes. A stopped node is started briefly to read it.
+# An Oracle preemptible node that is off cannot be started to read it: stop.sh it (keeps the disk), then start.sh.
 # AWS: also cancels the persistent Spot request so it cannot relaunch.
 # local: removes the service and ~/.pisot (your own repo checkout is not touched).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 archive_node() {
   local dir="${ARCHIVE_DIR:-$HOME/pisot-archives}" stamp name sum remote_sum
@@ -29,13 +30,14 @@ archive_node() {
 
 do_teardown() {
   local st; st="$(node_state)"
-  [ "$st" = none ] || [ "$st" = terminated ] && { say "$CLUSTER: no node"; return 0; }
+  [ "$st" = none ] || [ "$st" = terminated ] && { say "$CLUSTER: no node"; ! oci_preemptible || oci_say_kept; return 0; }
   say "Teardown of $CLUSTER (state: $st): this DELETES the machine and its disk."
   [ "$NO_ARCHIVE" = 1 ] && say "  --no-archive: its data will NOT be saved."
   confirm_typed "" || die "aborted"
   [ "$st" = running ] && grace_guard "delete it"   # a node in its grace period is not deleted before its data is collected
   if [ "$NO_ARCHIVE" != 1 ]; then
     if [ "$st" = stopped ]; then
+      oci_preemptible && die "$CLUSTER: its guest is off and a preemptible machine cannot be started; nothing deleted. Use stop.sh $CLUSTER, then start.sh $CLUSTER (a new machine on the same disk), or --no-archive"
       say "$CLUSTER: starting briefly to read its data"; node_start || die "$CLUSTER: not started; nothing deleted"
       wait_state running 300 || die "$CLUSTER: did not start"
     fi

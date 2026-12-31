@@ -61,12 +61,18 @@ case "\$*" in
   *"compute instance list"*'."lifecycle-state" | [0]'*)
     case "\$(cat "$T/state")" in none) echo null ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
   *"compute instance list"*) [ "\$(cat "$T/state")" = none ] && echo null || echo ocid1.instance.test ;;
-  *"compute instance get"*) case "\$(cat "$T/state")" in none) exit 1 ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
-  *"compute instance launch"*) echo running > "$T/state"; echo ocid1.instance.test ;;
+  *"compute instance get"*preemption-action*) [ -f "$T/not_preemptible" ] && echo null || echo TERMINATE ;;
+  *"boot-volume list"*) [ -f "$T/bv_down" ] && exit 1; cat "$T/kept" 2>/dev/null ;;
+  *"boot-volume-attachment list"*) case "\$*" in *vol.inuse*) echo ocid1.att ;; *) echo null ;; esac ;;
+  *"boot-volume delete"*) rm -f "$T/kept" ;;
+  *"compute instance get"*)   # a deleted machine still answers TERMINATED for a while
+    case "\$(cat "$T/state")" in none) [ -f "$T/ended" ] && echo TERMINATED || exit 1 ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
+  *"compute instance launch"*) rm -f "$T/ended"; echo running > "$T/state"; echo ocid1.instance.test ;;
   *"--action START"*) echo running > "$T/state" ;;
   *"--action SOFTSTOP"*) echo stopped > "$T/state" ;;
   *"--action STOP"*) echo stopped > "$T/state" ;;
-  *"compute instance terminate"*) echo none > "$T/state" ;;
+  *"compute instance terminate"*) echo none > "$T/state"; : > "$T/ended"
+    case "\$*" in *"preserve-boot-volume true"*) echo "ocid1.vol.kept AD-TEST-2 50 2026-12-30T01:00:00Z" > "$T/kept" ;; esac ;;
   *"availability-domain list"*) echo AD-TEST-1 ;;
   *"compute image list"*) echo ocid1.image.test ;;
 esac
@@ -715,6 +721,49 @@ check "oci preemptible needs the shared queue"      grep -q 'needs PISOT_S3_QUEU
 echo PISOT_S3_QUEUE=s3://bucket/queue >> "$T/ops/clusters/t-ocip.env"
 out="$(ops deploy.sh t-ocip --yes --dry-run)"
 check "oci preemptible: deleted when reclaimed, half price" bash -c "grep -q 'preemptionAction' <<<'$out' && grep -q 'DELETED when reclaimed' <<<'$out' && grep -q '0.272/h' <<<'$out'"
+check "oci preemptible: the disk is kept by default"  bash -c "grep -q 'preserveBootVolume.*true' <<<'$out' && grep -q 'disk kept' <<<'$out'"
+{ cat "$T/ops/clusters/t-ocip.env"; echo OCI_KEEP_DISK=0; } > "$T/ops/clusters/t-ocid.env"
+out="$(ops deploy.sh t-ocid --yes --dry-run)"
+check "oci preemptible: OCI_KEEP_DISK=0 deletes the disk too" bash -c "grep -q 'preserveBootVolume.*false' <<<'$out' && grep -q 'disk deleted too' <<<'$out'"
+check "oci preemptible: no delete tag unless asked"  bash -c "! grep -q 'defined-tags' <<<'$out'"
+{ cat "$T/ops/clusters/t-ocip.env"; echo OCI_DELETE_TAG=ops.node-delete; } > "$T/ops/clusters/t-ocit.env"
+ops deploy.sh t-ocit --yes --dry-run > "$T/tag.out" 2>&1
+check "oci preemptible: OCI_DELETE_TAG marks the machine" bash -c "tr -d '\\\\' < '$T/tag.out' | grep -q 'defined-tags.*\"ops\":{\"node-delete\":\"allowed\"}'"
+echo OCI_PREEMPTIBLE=0 >> "$T/ops/clusters/t-ocit.env"
+ops deploy.sh t-ocit --yes --dry-run > "$T/tag.out" 2>&1
+check "oci on demand: never gets the delete tag"    bash -c "grep -q 'instance launch' '$T/tag.out' && ! grep -q 'defined-tags' '$T/tag.out'"
+rm -f "$T/ended" "$T/kept"; echo running > "$T/state"; reset
+out="$(ops stop.sh t-ocip)"
+check "preemptible stop: drains first"              logged 'USR1'
+check "preemptible stop: deletes, keeps the disk"   logged 'instance terminate .*--preserve-boot-volume true --force'
+check "preemptible stop: sends no STOP or SOFTSTOP" not_logged '--action'
+check "preemptible stop: names the kept disk"       grep -q '1 kept disk' <<<"$out"
+reset; out="$(ops start.sh t-ocip --yes)"; echo "$out" | tail -3
+check "preemptible start: a new machine on the kept disk" logged 'instance launch --compartment-id ocid1.compartment.test --availability-domain AD-TEST-2 .*--source-boot-volume-id ocid1.vol.kept'
+check "preemptible start: asks for no image or size" bash -c "! grep 'instance launch' '$LOG' | grep -qE 'image-id|boot-volume-size'"
+check "preemptible start: no START"                 not_logged '--action'
+reset; echo none > "$T/state"; : > "$T/bv_down"
+out="$(ops start.sh t-ocip --yes 2>&1)"
+check "preemptible start: unreadable disk list is not 'no disk'" grep -q 'could not list' <<<"$out"
+rm -f "$T/bv_down"; echo "ocid1.vol.inuse AD-TEST-2 50 2026-12-30T02:00:00Z" > "$T/kept"
+out="$(ops start.sh t-ocip --yes 2>&1)"
+check "preemptible start: a disk in use is not taken" grep -q 'no kept disk' <<<"$out"
+check "preemptible start: neither launched"         not_logged 'instance launch'
+echo running > "$T/state"; rm -f "$T/ended"; : > "$T/not_preemptible"; reset
+out="$(ops stop.sh t-ocip 2>&1)"
+check "preemptible stop: an on-demand machine is never deleted" not_logged 'instance terminate'
+check "preemptible stop: says why"                  grep -q 'does not say this machine is preemptible' <<<"$out"
+rm -f "$T/not_preemptible"; reset
+out="$(ops stop.sh t-ocid)"
+check "preemptible stop, OCI_KEEP_DISK=0: disk deleted" logged 'instance terminate .*--preserve-boot-volume false'
+printf '%s|%s\n' "ocid1.vol.kept AD-TEST-2 50 2026-12-30T01:00:00Z" "ocid1.vol.inuse AD-TEST-2 50 2026-12-30T02:00:00Z" > "$T/kept"; reset
+out="$(ops oci_disks.sh t-ocip)"
+check "oci_disks: lists the free disk only"         bash -c "grep -q '1 kept disk' <<<'$out' && ! grep -q '02:00:00' <<<'$out'"
+check "oci_disks: prints no disk id"                bash -c "! grep -q ocid1 <<<'$out'"
+check "oci_disks: listing deletes nothing"          not_logged 'boot-volume delete'
+out="$(ops oci_disks.sh t-ocip --delete --yes)"
+check "oci_disks --delete: only the free disk"      bash -c "grep -q 'boot-volume delete --boot-volume-id ocid1.vol.kept' '$LOG' && ! grep -q 'boot-volume delete.*inuse' '$LOG'"
+rm -f "$T/ended" "$T/kept"; echo none > "$T/state"
 out="$(ops deploy.sh t-arm --yes --dry-run)"
 check "oci Arm node held by default may deploy"     bash -c "grep -q 'aarch64' <<<'$out' && grep -q 'test runs only' <<<'$out' && grep -q 'Always Free' <<<'$out'"
 check "oci Arm counts cores, not vCPU pairs"        grep -q '2 OCPU (2 vCPU, aarch64)' <<<"$out"

@@ -10,8 +10,10 @@ SRC=/opt/pisot/src; DATA=/var/lib/pisot/data
 export DEBIAN_FRONTEND=noninteractive
 
 if [ ! -f /var/lib/pisot/.packages ]; then
-  apt-get update -qq
-  apt-get install -y -qq gcc m4 make git python3 python3-pip python3-mpmath python3-sympy curl ca-certificates >/dev/null
+  # Ubuntu's own first-boot apt run can hold the lock on the package lists, and `apt-get update` does not wait
+  # for it (seen on an Oracle node, 2026-12-31): try again for up to 5 minutes.
+  for i in $(seq 60); do apt-get update -qq && break; [ "$i" -lt 60 ] || exit 1; sleep 5; done
+  apt-get install -o DPkg::Lock::Timeout=300 -y -qq gcc m4 make git python3 python3-pip python3-mpmath python3-sympy curl ca-certificates >/dev/null
   command -v aws >/dev/null 2>&1 || pip3 install --break-system-packages -q awscli
   mkdir -p /var/lib/pisot && touch /var/lib/pisot/.packages
 fi
