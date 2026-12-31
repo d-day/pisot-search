@@ -163,26 +163,26 @@ Quota (`oci limits resource-availability get`) showed 13 E5, 16 E3, 10 Standard3
 | E5 4 / 2 (Std3 8) | rejected / accepted |
 | E3 1 (with both) | rejected |
 
-- **Inferred cap:** ~$0.41–$0.43/h total list price (~$300 / 30 days = $0.4167/h), including stopped nodes. Delete to free share.
+- **Inferred cap (2026-12-24 and 2026-12-25 only):** ~$0.41–$0.43/h total list price (~$300 / 30 days = $0.4167/h), including stopped nodes. It no longer held on 2026-12-31: Oracle accepted a preemptible 32 OCPU E3 machine beside the three small nodes (44 OCPU in all). A second 32 OCPU launch was refused with `LimitExceeded`, so there is still some limit; its size is not known.
 - **Do not run 9-node default:** `oci-burst.conf.example` needs ~$2/h (requires pay-as-you-go upgrade). Use `oracle-small-3` below.
 
 ### Small group and big node
 
-Two burst-script settings; the trial allowance fits one of them at a time (stopped nodes still hold share). `docs/fleet.json` and the dashboard call every one of these nodes one group, `oracle` (ORA).
+**Any mix of Oracle nodes is allowed** (Drew, 2026-12-31). The old "small or big, never both" rule is gone; only Oracle's own limits decide what fits, and stopped nodes count toward them. These are two burst-script settings. `docs/fleet.json` and the dashboard call every one of these nodes one group, `oracle` (ORA).
 
 - **Small group (`oci-burst.conf`, no `BURST_GROUP`):** `oci-<family>-ad<N>`, `status_oci_<family>_ad<N>.json`, dashboard `ORA-<FAMILY>`.
 - **Big node (`oci-burst.big.conf`, `BURST_GROUP=big`):** `oci-big-1`, `status_oci_big_1.json`, dashboard `ORA-E5-12` ([example](../cluster/ops/oci-burst.big.conf.example)).
-- **Switching:** `bash cluster/ops/oci_burst.sh teardown`, then `bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf go`. Teardown archives only `/var/lib/pisot/data` to `~/pisot-archives`, then deletes machine and boot disk (`--preserve-boot-volume false`). Other disk files (e.g. `/var/lib/p1kit`) must be rebuilt.
+- **Replacing the small group with the big node (optional):** `bash cluster/ops/oci_burst.sh teardown`, then `bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf go`. Teardown archives only `/var/lib/pisot/data` to `~/pisot-archives`, then deletes machine and boot disk (`--preserve-boot-volume false`). Other disk files (e.g. `/var/lib/p1kit`) must be rebuilt.
 - **Hint file:** `go` and `teardown` write `status_oci_config.json` (`group`, `nodes`, `updated_ts`) from generated cluster files. Dashboard starts ORA on from the Oracle nodes in `docs/fleet.json` instead ([DASHBOARD.md](DASHBOARD.md), "Provider switches").
 
 ### `oracle-small-3`
 
-Three on-demand, held nodes (E5, E3, Standard3) that fit the trial cap.
+Three on-demand, held nodes (E5, E3, Standard3), sized for the trial cap seen on 2026-12-24 and 2026-12-25.
 Create one settings file per shape (`BURST_PREFS`, `BURST_MAX_NODES=1`, `BURST_PREEMPTIBLE=0`, single `BURST_SHRINK_STEPS`), and run `oci_burst.sh --conf <file> go` with pauses to avoid `TooManyRequests`.
 
 - **2026-12-24:** `oci-e5-ad1` (E5 4 OCPU, 8 vCPU, 8 GB, ~$0.136/h) and `oci-s3-ad1` (Std3 3 OCPU, 6 vCPU, 6 GB, ~$0.129/h) created. `oci-e3-ad1` (E3 4 OCPU) hit "out of host capacity" in AD1.
 - **2026-12-25:** `oci-e3-ad1` hit capacity again; `oci-e3-ad2` (E3 5 OCPU, 10 vCPU, 10 GB, ~$0.14/h) created with `BURST_ADS="2"` and `--yes` (Oracle rejected 16, accepted 5).
-- **Group total:** ~$0.405/h at unverified list price, billed from creation even while stopped. Release with `release.sh <node>`.
+- **Group total:** ~$0.405/h at unverified list price, billed while running. Stopped through the API they bill no compute, and their disks fit the 200 GB of free storage (Oracle billing records, 2026-12-31). Release with `release.sh <node>`.
 
 ## Dashboard
 
