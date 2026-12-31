@@ -499,46 +499,18 @@
   .ping-ring.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid #2ee6a8;animation:pingRing .9s ease-out}
   @keyframes pingRing{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.9);opacity:0}}
   @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after,.dot.beat:after{animation:none}}
-  /* DRAWBRIDGE step 4: flex Oracle node cards, and a page that reflows at 390, 768 and 1440 px */
-  .flex-nodes { margin-bottom: 12px; padding: 12px; }
-  .flex-nodes.hidden { display: none; }
-  .flex-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 10px; }
-  .flex-head h2 { font-size: 0.8rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
-  .flex-head .flex-note { font-size: 0.7rem; color: var(--muted); overflow-wrap: anywhere; }
-  .flex-head .flex-note.old { color: var(--amber); }
-  .flex-grid { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 10px; }
-  .flex-card { min-width: 0; border: 1px solid var(--border); border-left-width: 4px; border-radius: 10px; padding: 10px 12px; background: #0f1830; font-size: 0.76rem; }
-  .flex-card.old { opacity: .62; border-style: dashed; border-left-style: solid; }
-  .flex-card.flex-running { border-left-color: var(--green); }
-  .flex-card.flex-searching { border-left-color: #38bdf8; }
-  .flex-card.flex-no_capacity { border-left-color: var(--amber); }
-  .flex-card.flex-account_limit { border-left-color: var(--amber); }
-  .flex-card.flex-reclaimed { border-left-color: var(--red); }
-  .flex-card.flex-off, .flex-card.flex-unknown { border-left-color: #475569; }
-  .flex-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
-  .flex-name { font-weight: 700; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
-  .flex-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
-  .flex-badge.flex-running { color: var(--green); }
-  .flex-badge.flex-searching { color: #7dd3fc; }
-  .flex-badge.flex-no_capacity { color: var(--amber); }
-  .flex-badge.flex-account_limit { color: var(--amber); }
-  .flex-badge.flex-reclaimed { color: var(--red); }
-  .flex-badge.flex-off, .flex-badge.flex-unknown { color: var(--muted); }
-  .flex-facts { margin-top: 6px; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .flex-facts.none { color: var(--muted); }
-  .flex-age { margin-top: 2px; font-size: 0.68rem; color: var(--muted); }
-  .flex-age.old { color: var(--amber); }
-  .flex-tries { list-style: none; margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(30,42,74,.8); display: grid; gap: 3px; }
-  .flex-tries li { display: flex; flex-wrap: wrap; gap: 0 6px; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
-  .flex-tries-box { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(30,42,74,.8); }
-  .flex-tries-box > summary { cursor: pointer; min-height: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 0.7rem; color: var(--muted); }
-  .flex-tries-box > summary .newest { color: var(--text); overflow-wrap: anywhere; min-width: 0; }
-  .flex-tries-box[open] > summary .newest { display: none; }
-  .flex-tries-box > .flex-tries { margin-top: 2px; padding-top: 0; border-top: 0; }
-  .flex-tries li small { color: var(--muted); font-size: 0.66rem; }
-  .flex-tries li.bad b { color: var(--amber); }
-  .flex-tries li.good b { color: var(--green); }
-  .flex-tries-title { margin-top: 8px; font-size: 0.66rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  /* flex Oracle nodes: ordinary rows of the Nodes list, with the machine and the last tries folded behind the name */
+  .flex-more-btn { all: unset; cursor: pointer; color: var(--text); font-weight: 600; }
+  .flex-more-btn:focus-visible { outline: 2px solid #38bdf8; border-radius: 4px; }
+  .flex-more-btn:after { content: '\00a0▸'; color: var(--muted); }
+  .flex-more-btn[aria-expanded="true"]:after { content: '\00a0▾'; }
+  .flex-word { font-weight: 600; }
+  .flex-word.flex-searching { color: #7dd3fc; }
+  .flex-word.flex-no_capacity, .flex-word.flex-account_limit, .flex-old { color: var(--amber); }
+  .flex-word.flex-reclaimed { color: var(--red); }
+  .flex-word-phone { display: none; }
+  .flex-more { grid-column: 1/-1; flex-basis: 100%; margin: 2px 0 4px; padding: 4px 0 4px 12px; border-left: 2px solid var(--border); line-height: 1.6; overflow-wrap: anywhere; }
+  .flex-more b { color: var(--text); }
   html { -webkit-text-size-adjust: 100%; }
   img, svg, canvas { max-width: 100%; }
   @media (max-width: 768px), (pointer: coarse) {
@@ -550,7 +522,8 @@
   @media (max-width: 640px) {
     #orchExpand { width: 40px; height: 40px; border-radius: 50%; border-color: transparent; background: transparent; position: relative; }
     #orchExpand:after { content: '?'; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 50%; background: #16223d; }
-    .flex-nodes { padding: 10px; }
+    .flex-more-btn { display: inline-flex; align-items: center; min-height: 40px; margin: -4px 0; white-space: nowrap; }
+    .flex-word-phone { display: inline; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
@@ -589,7 +562,6 @@
       </section>
     </div>
   </header>
-  <section id="flexNodes" class="card flex-nodes hidden" aria-label="Flex Oracle nodes"></section>
   <div class="nodes-slot" id="nodesSlot">
   <div id="orchNodes" class="card orch-nodes hidden"></div>
   <section class="card" id="sparkCard">
@@ -2104,7 +2076,7 @@ function checkpointRows(tasks, marks = SEARCH_MARKS, shared = new Set()) {
     </div>`;
   }).join('');
 }
-// ---- DRAWBRIDGE step 4: nodes from status_fleet.json, and the flex cards -------------------------------------------
+// ---- DRAWBRIDGE step 4: nodes from status_fleet.json, and the flex rows of the Nodes list --------------------
 // status_fleet.json (written by the watchdog) lists every node it watches. A node the page does not know is added to the
 // feed lists at run time, with a feed file named after it (status_<name with _>.json, next to the other feeds). The
 // hard-coded lists above stay as the start and the fallback: with no status_fleet.json the page is what it was.
@@ -2112,14 +2084,9 @@ function checkpointRows(tasks, marks = SEARCH_MARKS, shared = new Set()) {
 // string that reaches the page goes through orchEsc.
 const FLEET_NAME_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
 const FLEX_OLD_SEC = 15 * 60;                   // a flex file older than this is shown as old
-const FLEX_STATES_SHOWN = {
-  running:     { icon: '✅', word: 'running' },
-  searching:   { icon: '🔎', word: 'searching' },
-  no_capacity: { icon: '⛔', word: 'no capacity' },
-  account_limit: { icon: '🚧', word: 'account limit' },
-  reclaimed:   { icon: '⚠️', word: 'reclaimed' },
-  off:         { icon: '⏸', word: 'off' },
-};
+const FLEX_TRIES_SHOWN = 5;                      // the newest tries, in a row's details
+const FLEX_STATE_WORD = { running: 'running', searching: 'searching', no_capacity: 'no capacity',
+  account_limit: 'account limit', reclaimed: 'reclaimed', off: 'off' };
 const FLEX_OUTCOME_WORD = { created: 'created', no_capacity: 'no capacity', limit: 'over a limit', error: 'error',
   account_limit: 'account limit' };
 // One heat-map colour per flex node: a slot of this palette picked from the node's name (stable across reloads), then
@@ -2137,8 +2104,7 @@ function flexSlots(names) {
   return out;
 }
 const FLEET_FETCH_MS = 4000;                     // the fleet file gets this long; the other feeds never wait longer for it
-const flexOpen = new Map();                      // node name -> whether the visitor left its last tries open (true) or shut
-const flexNarrow = () => innerWidth <= 640;
+const flexOpen = new Set();                      // names of the flex nodes whose details the visitor opened in the Nodes list
 function recolourFlex() {
   const slots = flexSlots([...flexNodeNames]);
   for (const name of Object.keys(slots)) {
@@ -2193,70 +2159,41 @@ function flexTryText(a) {
   const v = Number.isFinite(a.vcpus) ? `${a.vcpus} vCPU` : 'a size';
   return `${v}${Number.isFinite(a.ad) ? ` in domain ${a.ad}` : ''}: ${FLEX_OUTCOME_WORD[a.outcome] || 'unknown'}`;
 }
-function flexTryLine(a, nowS) {
-  const v = Number.isFinite(a.vcpus) ? `${a.vcpus} vCPU` : 'a size';
-  const where = Number.isFinite(a.ad) ? ` in domain ${a.ad}` : '';
-  const word = FLEX_OUTCOME_WORD[a.outcome] || 'unknown';
-  const cls = a.outcome === 'created' ? 'good' : 'bad';
-  const bits = [flexShapeShort(a.shape), Number.isFinite(a.memory_gb) ? `${a.memory_gb} GB` : '', flexUsd(a.hourly_usd),
-    Number.isFinite(a.ts) ? fmtDur(Math.max(0, nowS - a.ts)) + ' ago' : ''].filter(Boolean).join(' · ');
-  return `<li class="${cls}"><span>${orchEsc(v + where)}: <b>${orchEsc(word)}</b></span>${bits ? `<small>${orchEsc(bits)}</small>` : ''}</li>`;
+// The flex entry of status_fleet.json behind a row of the Nodes list, or null for any other node.
+function flexNodeOf(name) {
+  if (!FLEET_NAME_RE.test(String(name || ''))) return null;
+  return (fleetFeed && Array.isArray(fleetFeed.nodes) ? fleetFeed.nodes : []).find(n => n && n.node_shape === 'flex' && n.name === name) || null;
 }
-function flexCardHtml(n, nowS, fleetOld) {
-  const state = FLEX_STATES_SHOWN[n.flex_state] ? n.flex_state : 'unknown';
-  const shown = FLEX_STATES_SHOWN[state] || { icon: '?', word: 'state unknown' };
-  const ts = Number.isFinite(n.flex_ts) ? n.flex_ts : null;
-  const ageS = ts != null ? Math.max(0, nowS - ts) : null;
-  // Only a search that stopped reporting is "old" by the age of its file. For the other states the time is when the file
-  // was last written (a running or reclaimed machine was made some time ago), so it is shown, not judged.
-  const stopped = state === 'searching' && ageS != null && ageS > FLEX_OLD_SEC;
-  const old = fleetOld || stopped;
-  const vcpus = Number.isFinite(n.vcpus) ? `${n.vcpus} vCPU` : '';
-  const mem = Number.isFinite(n.memory_gb) ? `${n.memory_gb} GB` : '';
-  const price = flexUsd(Number.isFinite(n.hourly_usd) ? n.hourly_usd : NaN);
-  const machine = [flexShapeShort(n.shape), vcpus, mem, price, n.market === 'preemptible' ? 'preemptible' : ''].filter(Boolean);
-  const hasMachine = state === 'running' || state === 'reclaimed';
-  const noMachine = state === 'off' || state === 'searching' || state === 'no_capacity' || state === 'account_limit';   // only these say there is none
-  const facts = hasMachine && machine.length ? machine.join(' · ')
-    : hasMachine ? 'machine details not reported'
-    : noMachine ? 'no machine now' : 'could not tell whether a machine exists';
-  const tries = (Array.isArray(n.flex_attempts) ? n.flex_attempts : []).filter(a => a && typeof a === 'object').slice(-5).reverse();
-  const ageTxt = ageS != null ? `${old ? '⏳ old: ' : ''}status written ${fmtDur(ageS)} ago` : 'no status file read';
-  const title = state === 'reclaimed' ? 'The status file says a machine was created, but the cloud now has none and nobody released it: Oracle took it back.' : '';
-  const open = flexOpen.has(n.name) ? flexOpen.get(n.name) : !flexNarrow();
-  const newest = tries.length ? flexTryText(tries[0]) : '';
-  return `<li class="flex-card flex-${state}${old ? ' old' : ''}" data-flex="${orchEsc(n.name)}"${title ? ` title="${orchEsc(title)}"` : ''}>` +
-    `<div class="flex-top"><span class="flex-name">${orchEsc(n.name)}</span>` +
-    `<span class="flex-badge flex-${state}">${shown.icon} ${orchEsc(shown.word)}</span></div>` +
-    `<div class="flex-facts${hasMachine && machine.length ? '' : ' none'}">${orchEsc(facts)}</div>` +
-    `<div class="flex-age${old ? ' old' : ''}">${orchEsc(ageTxt)}</div>` +
-    (tries.length ? `<details class="flex-tries-box" data-flex-tries="${orchEsc(n.name)}"${open ? ' open' : ''}>` +
-      `<summary>last tries (${tries.length})<span class="newest">${orchEsc(newest)}</span></summary>` +
-      `<ul class="flex-tries">${tries.map(a => flexTryLine(a, nowS)).join('')}</ul></details>` : '') +
-    `</li>`;
-}
-{
-  const box = $('flexNodes');       // only a real click or key press on a summary is the visitor's choice. A redraw sets `open` by
-  if (box) box.addEventListener('click', e => {   // itself, which fires `toggle` too, so that event is not used. Enter and Space click it.
-    const sum = e.target && e.target.closest ? e.target.closest('summary') : null;
-    const d = sum && sum.parentElement;
-    if (d && d.dataset && d.dataset.flexTries) flexOpen.set(d.dataset.flexTries, !d.open);   // runs before the browser flips it
-  });
-}
-function renderFlexCards() {
-  const box = $('flexNodes');
-  if (!box) return;
-  const nodes = fleetFeed && Array.isArray(fleetFeed.nodes) ? fleetFeed.nodes.filter(n => n && n.node_shape === 'flex' && FLEET_NAME_RE.test(String(n.name || ''))) : [];
-  if (!nodes.length) { box.classList.add('hidden'); patchHtml(box, ''); return; }
+// What a flex node's row says: the state's word, a few words on why there is no machine, and the folded details.
+function flexRowParts(fx, hold) {
   const nowS = Date.now() / 1000;
+  const state = Object.hasOwn(FLEX_STATE_WORD, fx.flex_state) ? fx.flex_state : 'unknown';
+  const ageS = Number.isFinite(fx.flex_ts) ? Math.max(0, nowS - fx.flex_ts) : null;
   const upd = Number.isFinite(fleetFeed.updated_ts) ? fleetFeed.updated_ts : null;
   const staleAfter = Number.isFinite(fleetFeed.stale_after_sec) && fleetFeed.stale_after_sec > 0 ? fleetFeed.stale_after_sec : 300;
-  const fleetOld = upd == null || nowS - upd > 3 * staleAfter;
-  const note = upd == null ? 'fleet file has no time' : `fleet file ${fmtDur(Math.max(0, nowS - upd))} old`;
-  box.classList.remove('hidden');
-  patchHtml(box, `<div class="flex-head"><h2>Flex nodes (${nodes.length})</h2>` +
-    `<span class="flex-note${fleetOld ? ' old' : ''}">${fleetOld ? '⏳ old data · ' : ''}${orchEsc(note)}</span></div>` +
-    `<ul class="flex-grid">${nodes.map(n => flexCardHtml(n, nowS, fleetOld)).join('')}</ul>`);
+  // Only a search that stopped reporting is "old" by the age of its own file. For the other states that time is when the
+  // file was last written, so it is shown in the details, not judged. An old fleet file makes every state old.
+  const old = upd == null || nowS - upd > 3 * staleAfter || (state === 'searching' && ageS != null && ageS > FLEX_OLD_SEC);
+  const tries = (Array.isArray(fx.flex_attempts) ? fx.flex_attempts : []).filter(a => a && typeof a === 'object').slice(-FLEX_TRIES_SHOWN).reverse();
+  const refused = tries.filter(a => a.outcome !== 'created').length;
+  const why = state === 'unknown' ? 'could not tell whether a machine exists'
+    : state === 'reclaimed' ? 'Oracle took it back'
+    : refused ? `${refused} ${refused === 1 ? 'try' : 'tries'} refused` : 'no machine';
+  const word = `<span class="flex-word flex-${state}">${FLEX_STATE_WORD[state] || 'state unknown'}</span>`;
+  const machine = state === 'running' || state === 'reclaimed'
+    ? [flexShapeShort(fx.shape), Number.isFinite(fx.vcpus) ? `${fx.vcpus} vCPU` : '', Number.isFinite(fx.memory_gb) ? `${fx.memory_gb} GB` : '',
+      flexUsd(fx.hourly_usd), fx.market === 'preemptible' ? 'preemptible' : ''].filter(Boolean).join(' · ') || 'details not reported' : '';
+  const lines = [
+    machine ? `<b>${state === 'reclaimed' ? 'Oracle took back' : 'Machine'}:</b> ${orchEsc(machine)}` : '',
+    ...tries.map(a => orchEsc([flexTryText(a), flexShapeShort(a.shape), Number.isFinite(a.memory_gb) ? `${a.memory_gb} GB` : '', flexUsd(a.hourly_usd),
+      Number.isFinite(a.ts) ? fmtDur(Math.max(0, nowS - a.ts)) + ' ago' : ''].filter(Boolean).join(' · '))),
+    tries.length ? '' : 'no tries reported',
+    orchEsc(ageS != null ? `status written ${fmtDur(ageS)} ago` : 'no status file read'),
+  ].filter(Boolean);
+  return { state, word, open: flexOpen.has(fx.name),
+    oldHtml: old ? '<span class="flex-old" title="The status of this node has not been updated for a while">old data</span>' : '',
+    why: `<span${hold ? ` title="${orchEsc(hold)}"` : ''}>${why}</span>`,
+    more: `<div class="flex-more">${lines.map(l => `<div>${l}</div>`).join('')}</div>` };
 }
 function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode = null) {
   const local = runningLocal(localFeed);
@@ -2272,7 +2209,6 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
     { name: FEED_NODE_NAME.LOCAL, svc: 'local', d: local },
   ];
   renderOrch(orch, Object.fromEntries(allNodes.filter(n => n.d).map(n => [n.name, n.d])), orchNode);
-  renderFlexCards();
   renderServicePill('Gcp', gcp);
   renderServicePill('Aws', aws);
   renderServicePill('Ora', ora);
@@ -3672,6 +3608,15 @@ function orchNodeRow(n, d) {
     const why = `<span class="orch-why" title="${orchEsc(n.hold)}">parked: ${orchEsc(orchHoldShort(n.hold))}</span>`;
     slotTask = slotTask ? `<span>${slotTask} · ${why}</span>` : why;
   }
+  const fx = flexNodeOf(n.name), fp = fx ? flexRowParts(fx, n.hold) : null;
+  const noMachine = !!fp && fp.state !== 'running';
+  if (noMachine) {
+    slotCpu = `<span><span class="flex-word-phone">${fp.word}</span></span>`;   // a phone hides the state column's words
+    slotHourly = '';
+    slotTask = fp.why;
+  }
+  if (fp && fp.oldHtml) slotTask = `<span>${slotTask ? slotTask + ' · ' : ''}${fp.oldHtml}</span>`;
+  const nameHtml = fp ? `<button type="button" class="flex-more-btn" data-flex="${orchEsc(n.name)}" aria-expanded="${fp.open}" title="The machine, and what Oracle answered to the last tries">${orchEsc(n.name)}</button>` : orchEsc(n.name);
   const spent = orchSpentSpan(n);
   const vc = d && Number(d.vcpus) > 0 ? Number(d.vcpus) : Number(n.vcpus) > 0 ? Number(n.vcpus) : 0;
   const cls = known ? key : n.tagClass || '';
@@ -3681,12 +3626,12 @@ function orchNodeRow(n, d) {
     ? `<span class="orch-frozen">${orchDiskSpan(d)}</span>`
     : orchFrozenCell(n.name);
   return `<div class="orch-node-row">` +
-    `<span class="orch-name">${orchEsc(n.name)}</span>` +
+    `<span class="orch-name">${nameHtml}</span>` +
     `<span class="orch-tags"><span class="svc-tag ${cls}">${orchEsc(tag)}</span>${vcTag}</span>` +
-    `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : grace ? graceSpan(grace) : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
+    `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${noMachine ? fp.word : off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : grace ? graceSpan(grace) : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
-    diskOrFrozen +
+    diskOrFrozen + (fp && fp.open ? fp.more : '') +
     `</div>`;
 }
 let lastNodeFeeds = {};
@@ -3867,7 +3812,12 @@ function renderOrch(o, nodeFeeds, orchNodeFeed) {
       (hiddenCount ? `<div class="orch-nodes-note">${hiddenCount} node${hiddenCount > 1 ? 's' : ''} ` +
         'hidden by the provider switches</div>' : '') +
       (!shown.length && !hiddenCount && !own ? '<div class="orch-nodes-note">no nodes listed</div>' : '');
-    if (nodesBox.innerHTML !== rows) nodesBox.innerHTML = rows;
+    if (nodesBox.innerHTML !== rows) {
+      const at = document.activeElement, held = at && at.dataset && at.dataset.flex;   // a redraw must not drop the keyboard's place
+      nodesBox.innerHTML = rows;
+      const btn = held && [...nodesBox.querySelectorAll('[data-flex]')].find(b => b.dataset.flex === held);
+      if (btn) btn.focus({ preventScroll: true });
+    }
   }
   syncNodesSlot();
 }
@@ -3875,6 +3825,13 @@ function renderOrch(o, nodeFeeds, orchNodeFeed) {
   const expandBtn = $('orchExpand');
   if (expandBtn) expandBtn.addEventListener('click', () => {
     orchExpanded = !orchExpanded;
+    renderOrch(lastOrch);
+  });
+  const nodesBox = $('orchNodes');
+  if (nodesBox) nodesBox.addEventListener('click', e => {   // a flex node's name opens and shuts its details
+    const btn = e.target && e.target.closest ? e.target.closest('[data-flex]') : null;
+    if (!btn) return;
+    if (!flexOpen.delete(btn.dataset.flex)) flexOpen.add(btn.dataset.flex);
     renderOrch(lastOrch);
   });
   const sparkBox = $('orchSpark');
