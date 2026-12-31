@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T00:18:02Z",
+ "generated_at": "2026-12-31T00:20:15Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,24 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "shorten/ledger-52816628685",
-   "conclusion": "failure",
-   "created": "2026-12-30T19:00:25Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52818720895,
-   "jobs": 0,
-   "longest_job": 0.0,
-   "longest_job_name": "none",
-   "pr": null,
-   "slowest_checkout": 0.0,
-   "start_spread": 0.0,
-   "suites": [],
-   "tiers": {},
-   "wall": 577.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1470,6 +1452,83 @@
    },
    "wall": 191.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "t3/nonunit-sample-enumerator",
+   "conclusion": "failure",
+   "created": "2026-12-31T00:17:00Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52869034759,
+   "jobs": 18,
+   "longest_job": 143.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 876,
+   "slowest_checkout": 5.0,
+   "start_spread": 162.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     132.6,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     98.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     97.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     78.9,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     72.7,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     66.6,
+     60.0
+    ],
+    [
+     "analysis/test_walk_compare_harness.py",
+     63.5,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     62.1,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     61.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 85.2,
+    "changes": 2.5,
+    "checks": 6.5,
+    "cluster": 50.5,
+    "enum": 2.2,
+    "fleet": 8.2,
+    "gap": 7.0,
+    "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 172.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
