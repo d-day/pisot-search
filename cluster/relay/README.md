@@ -86,13 +86,15 @@ Route details:
 - **`GET /stats`:** `pulses_in`, `pulse_bytes_in`, `delivered`, `delivered_bytes`, `node_connects`, `viewer_connects`, `viewers_rejected`, `peak_viewers`, `dropped_rate`, `dropped_size`.
 - **`POST /ddb/escalate`:** raises a piece table; requires allowed `Origin`, a `target` from `100` to `700` in steps of `100`, and `current < target`.
 - **`POST /ddb/lower`:** lowers a piece table to `100` or `25`. Only the orchestrator can call it, after the phone has confirmed.
-- **`/ddb-lower/*`:** the mailbox behind the dashboard's `↓`, with the same steps and safeguards as [docs/CI_LIMITS.md](../../docs/CI_LIMITS.md): the page asks, the orchestrator (`ddb_lower.py`, off unless `ORCH_DDB_LOWER=1`) sends a Bark notice with a one-time link, and only that link lowers the table. AWS allows 4 lowerings at the start of a UTC day, then one more each hour.
+- **`/ddb-lower/*`:** the mailbox behind the dashboard's `↓`, with the same steps and safeguards as [docs/CI_LIMITS.md](../../docs/CI_LIMITS.md): the page asks, the orchestrator (`ddb_lower.py`, off unless `ORCH_DDB_LOWER=1`) sends a Bark notice with a one-time link, and only that link lowers the table.
+- **Lowering limit:** AWS allows 4 lowerings at the start of a UTC day, then one more each hour.
 
 ## DynamoDB capacity escalation
 
 Dashboard `#ddbCap` reads optional `ddb` (`{actual, max, wanted_s, paced_s, sdk_retried}`) from the 1 s pulse (`watch_status.py`) and displays `<demand> of <cap>`, from blue at `25` to red, on fire from `500`.
+
 Workers never hold `dynamodb:UpdateTable`.
-The right half (`↑`) calls `POST /ddb/escalate`, the left half (`↓`) asks your phone first; both end at Lambda Function URL `pisot-ddb-escalate` (IAM scoped strictly to `dynamodb:UpdateTable` on `pisot-pieces`).
+The right half (`↑`) calls `POST /ddb/escalate`, the left half (`↓`) asks your phone first; both end at Lambda Function URL `pisot-ddb-escalate` (its role can only describe and update the two piece tables).
 
 Secrets (via `wrangler secret put`, never in git):
 
