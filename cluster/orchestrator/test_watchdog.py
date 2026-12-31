@@ -50,6 +50,7 @@ esac
 OCI = r'''#!/bin/bash
 echo "oci $*" >> "$T/calls.log"
 case "$*" in
+  *"compute instance get"*preemption-action*) echo TERMINATE ;;
   *"compute instance get"*) case "$(cat "$T/state_oci")" in running) echo RUNNING ;; stopped) echo STOPPED ;; *) exit 1 ;; esac ;;
   *"--action START"*) echo running > "$T/state_oci" ;;
   *"--action STOP"*) [ -f "$T/stop_fail" ] && { echo "ServiceError: 403 NotAuthorizedOrNotFound" >&2; exit 1; }; echo stopped > "$T/state_oci" ;;
@@ -286,6 +287,17 @@ class WatchdogTest(unittest.TestCase):
         calls, status, _ = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')   # Oracle now says STOPPED
         self.assertNotIn('--action STOP', calls)
         self.assertEqual(status['stop_off_guests'], {'stopped': 0, 'failed': 0})
+
+    def test_an_off_preemptible_guest_is_deleted_and_the_log_says_so(self):
+        with open(os.path.join(self.t, 'ops', 'clusters', 'o1.env'), 'a', newline='\n') as f:
+            f.write('OCI_PREEMPTIBLE=1\n')
+        self.guest_off()
+        calls, status, out = self.run_once('o1', ORCH_STOP_OFF_GUESTS='1')
+        self.assertIn('compute instance terminate', calls)
+        self.assertNotIn('--action STOP', calls)
+        self.assertEqual(self.row(status, 'o1')['note'], 'deleted an Oracle guest that was off but still billed')
+        self.assertIn('deleted the machine', out)
+        self.assertNotIn('sent STOP', out)
 
     def test_a_working_oracle_node_is_never_stopped(self):
         for kw in (dict(fed_ago=30), dict(parked_ago=30, fed_ago=30), dict(by='alice')):

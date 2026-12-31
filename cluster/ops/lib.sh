@@ -399,6 +399,7 @@ node_stop_off_guest() {
   if oci_preemptible; then   # there is no STOP for these: delete the machine, its disk as OCI_KEEP_DISK says
     oci_end_preemptible || return 2
     notify node_action action=delete by="$(ops_by)"
+    echo "guest-off: deleted"   # read by watchdog.py, so its log says what was done
     return 0
   fi
   run oci_cli compute instance action --instance-id "$(oci_id)" --action STOP >/dev/null || return 2
