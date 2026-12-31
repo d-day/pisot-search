@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 WARN_SEC = 200.0          # pull request run, from the first job queued to the last job finished
 WARN_SEC_FULL = 320.0     # push to main, nightly and manual runs: every tier runs, and the runner cap queues jobs
@@ -25,8 +26,7 @@ CHECKOUT_STALL_SEC = 60.0  # one checkout step longer than this is a stall
 QUEUE_SPREAD_SEC = 45.0    # first job start to last job start longer than this is runner queueing
 SLOW_JOB_SEC = 90.0        # one job longer than this is a slow job
 
-LIMITS_BRANCH = 'tollbooth-data'    # the orphan branch tollbooth.json is published to
-LIMITS_FILE = 'ci_limits.json'      # {"pr": seconds, "full": seconds}; the page's "Update limits" button writes it
+LIMITS_FILE = 'ci_limits.json'      # {"pr": seconds, "full": seconds}, a public object in the status bucket
 LIMIT_RANGE = (60.0, 1800.0)        # seconds; a value outside this is refused, never clamped
 
 SLOW_SUITE = re.compile(r'slow suite \(>(\d+(?:\.\d+)?)s\): (.+?) \((\d+(?:\.\d+)?)s\)')
@@ -74,16 +74,23 @@ def parse_limits(text):
     return out
 
 
-def data_limits(repo, runner=None):
-    """The run lines from ci_limits.json on the tollbooth-data branch, or the constants above.
+def fetch_url(url, timeout=15):
+    """The text at `url`; RuntimeError on any failure (404 included)."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.read().decode('utf-8')
+    except Exception as e:
+        raise RuntimeError('%s: %s' % (url.split('?')[0].rsplit('/', 1)[-1], e))
+
+
+def data_limits(url, reader=None):
+    """The run lines from the ci_limits.json object at `url`, or the constants above.
     A missing file, an unreadable one or a refused value falls back to the constants and says so."""
-    runner = runner or gh
     defaults = {'pr': WARN_SEC, 'full': WARN_SEC_FULL}
     try:
-        text = runner(['api', 'repos/%s/contents/%s?ref=%s' % (repo, LIMITS_FILE, LIMITS_BRANCH),
-                       '-H', 'Accept: application/vnd.github.raw'])
+        text = (reader or fetch_url)(url)
     except RuntimeError as e:
-        print('::notice::no %s on %s, using the built-in lines: %s' % (LIMITS_FILE, LIMITS_BRANCH, e))
+        print('::notice::no %s, using the built-in lines: %s' % (LIMITS_FILE, e))
         return defaults, 'built-in (no file)'
     try:
         got = parse_limits(text)
@@ -184,16 +191,16 @@ def post(repo, run, body, runner=gh):
         os.unlink(path)
 
 
-def main(argv=None, runner=gh):
+def main(argv=None, runner=gh, reader=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--repo', required=True, help='owner/name')
     ap.add_argument('--run-id', required=True)
     ap.add_argument('--warn-sec', type=float, default=None,
                     help='whole-run line in seconds (default: %g for a pull request, %g otherwise)'
                     % (WARN_SEC, WARN_SEC_FULL))
-    ap.add_argument('--data-limits', action='store_true',
-                    help='read the run lines from %s on the %s branch (off by default; built-in lines if it is '
-                    'missing or refused)' % (LIMITS_FILE, LIMITS_BRANCH))
+    ap.add_argument('--limits-url', default=None,
+                    help='read the run lines from the %s object at this URL (off by default; built-in lines if '
+                    'it is missing or refused)' % LIMITS_FILE)
     ap.add_argument('--dry-run', action='store_true', help='print the note; post nothing')
     args = ap.parse_args(argv)
     run, jobs, log = fetch(args.repo, args.run_id, runner)
@@ -201,8 +208,8 @@ def main(argv=None, runner=gh):
         print('run was cancelled (a newer push replaced it): nothing to report')
         return 0
     warn_sec, source = args.warn_sec, 'built-in'
-    if warn_sec is None and args.data_limits:
-        lines, source = data_limits(args.repo, runner)
+    if warn_sec is None and args.limits_url:
+        lines, source = data_limits(args.limits_url, reader)
         warn_sec = lines['pr'] if run.get('event') == 'pull_request' else lines['full']
     a = analyse(run, jobs, log, warn_sec)
     print('[ci-run-time] line %s, from %s' % (mmss(a['warn_sec']), 'flag' if args.warn_sec else source), flush=True)

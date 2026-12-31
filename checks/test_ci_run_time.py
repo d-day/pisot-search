@@ -199,23 +199,24 @@ class DataLimits(unittest.TestCase):
                 C.parse_limits(text)
 
     def test_off_by_default(self):
-        class Spy(Fake):
-            def __call__(self, args, stdin=None):
-                assert 'contents' not in args[1], 'read the limits file without --data-limits'
-                return super().__call__(args, stdin)
-        rc, out = main_with(Spy(run(190, 'pull_request'), NORMAL, ''))
-        self.assertIn('line 3:20, from built-in', out)
+        def never(url):
+            raise AssertionError('read the limits file without --limits-url')
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            C.main(['--repo', 'o/r', '--run-id', '5'], runner=Fake(run(190, 'pull_request'), NORMAL, ''), reader=never)
+        self.assertIn('line 3:20, from built-in', buf.getvalue())
 
-    def _with_file(self, text, ev, wall):
-        class WithFile(Fake):
-            def __call__(self, args, stdin=None):
-                if args[0] == 'api' and 'contents' in args[1]:
-                    if text is None:
-                        raise RuntimeError('404')
-                    return text
-                return super().__call__(args, stdin)
-        f = WithFile(run(wall, ev), NORMAL, '')
-        return f, main_with(f, '--data-limits')[1]
+    def _with_file(self, text, ev, wall, *extra):
+        def reader(url):
+            if text is None:
+                raise RuntimeError('404')
+            return text
+        f = Fake(run(wall, ev), NORMAL, '')
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            C.main(['--repo', 'o/r', '--run-id', '5', '--limits-url', 'https://x.test/ci_limits.json'] + list(extra),
+                   runner=f, reader=reader)
+        return f, buf.getvalue()
 
     def test_file_sets_each_kind_of_run_its_own_line(self):
         f, out = self._with_file('{"pr": 100, "full": 400}', 'pull_request', 130)
@@ -232,11 +233,7 @@ class DataLimits(unittest.TestCase):
             self.assertEqual(f.writes, [])
 
     def test_flag_beats_the_file(self):
-        class WithFile(Fake):
-            def __call__(self, args, stdin=None):
-                assert 'contents' not in args[1]
-                return super().__call__(args, stdin)
-        rc, out = main_with(WithFile(run(190, 'pull_request'), NORMAL, ''), '--data-limits', '--warn-sec', '100')
+        f, out = self._with_file('{"pr": 400, "full": 400}', 'pull_request', 190, '--warn-sec', '100')
         self.assertIn('line 1:40, from flag', out)
 
 
