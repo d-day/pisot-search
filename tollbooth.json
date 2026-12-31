@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T08:11:17Z",
+ "generated_at": "2026-12-31T08:11:43Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 320.0,
@@ -9,78 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/a-6-track-1-exact-toeplitz-re-check-off",
-   "conclusion": "failure",
-   "created": "2026-12-31T07:26:11Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 52923371482,
-   "jobs": 18,
-   "longest_job": 150.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 906,
-   "slowest_checkout": 7.0,
-   "start_spread": 219.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     137.2,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     109.7,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     67.9,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.ops.test_job_status -v",
-     67.2,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     62.9,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     62.7,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     61.5,
-     60.0
-    ],
-    [
-     "bash cluster/ops/test_ops.sh",
-     60.1,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 69.7,
-    "changes": 2.5,
-    "checks": 14.5,
-    "cluster": 101.7,
-    "enum": 4.5,
-    "fleet": 12.2,
-    "gap": 14.0,
-    "turnstile": 3.0,
-    "wait": 65.0
-   },
-   "wall": 288.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/ci-limits-data-file",
    "conclusion": "success",
@@ -1752,6 +1680,31 @@
    },
    "wall": 197.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/dashboard-width-820",
+   "conclusion": "success",
+   "created": "2026-12-31T08:10:31Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52929051475,
+   "jobs": 9,
+   "longest_job": 21.0,
+   "longest_job_name": "pages",
+   "pr": 918,
+   "slowest_checkout": 5.0,
+   "start_spread": 39.0,
+   "suites": [],
+   "tiers": {
+    "changes": 6.0,
+    "checks": 9.5,
+    "gap": 6.0,
+    "pages": 17.5,
+    "turnstile": 2.0,
+    "wait": 2.0
+   },
+   "wall": 44.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
