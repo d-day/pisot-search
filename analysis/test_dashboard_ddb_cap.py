@@ -141,16 +141,16 @@ def test_throttling_triggers_on_demand_paced_or_retried():
     print('[ok] ddb pill: throttled alert scales paced threshold by node count (5*nodes)')
 
 
-def test_only_the_top_step_is_on_fire():
-    caps = (25, 300, 400, 600, 700)
+def test_on_fire_from_500():
+    caps = (25, 300, 400, 499, 500, 600, 700)
     pages = tr.render(*({'now': NOW, 'gcp': _feed(ddb={'actual': c, 'max': 700, 'wanted_s': 10, 'paced_s': 0,
                                                        'sdk_retried': 0})} for c in caps))
     if pages is None:
         return
     pills = [p['ddbCap'] for p in pages]
-    assert ['ddb-flame' in p['html'] for p in pills] == [False, False, True, True, True], pills
-    assert ['ddb-peak' in p['cls'] for p in pills] == [False, False, False, False, True], pills
-    print('[ok] ddb pill: flame icon from 400, on fire only at the maximum')
+    assert ['ddb-flame' in p['html'] for p in pills] == [False, False, True, True, True, True, True], pills
+    assert ['ddb-peak' in p['cls'] for p in pills] == [False, False, False, False, True, True, True], pills
+    print('[ok] ddb pill: flame icon from 400, on fire from 500')
 
 
 def test_pulse_updates_ddb_pill():
