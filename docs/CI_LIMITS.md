@@ -1,7 +1,7 @@
 # Changing the CI limits from the tollbooth page
 
 > [!NOTE]
-> **TL;DR:** Drag the two lines on the tollbooth page, press **Update limits**, tap the Bark notice on your phone, press **Confirm**. The new lines are written to the status bucket. Everything here is off until the switches under "Switching it on" are set.
+> **TL;DR:** Drag the two lines on the tollbooth page, press **Update**, tap the Bark notice on your phone, press **Confirm**. The new lines are written to the status bucket. Everything here is off until the switches under "Switching it on" are set.
 
 ## What it does
 
@@ -16,7 +16,7 @@ The two whole-run lines of the CI time warning (pull requests, and `main`/nightl
 
 | Step | Who | What happens |
 |---|---|---|
-| 1 | Page | **Update limits** posts `{pr, full}` to `/ci-limits/request`. |
+| 1 | Page | **Update** posts `{pr, full}` to `/ci-limits/request`. |
 | 2 | Orchestrator | Keeps the numbers and the token's SHA-256, sends Bark with a link `PAGE#confirm=<id>.<token>`. |
 | 3 | Page (phone) | The link opens the page, which shows the numbers and **Confirm**. |
 | 4 | Orchestrator | Checks id, expiry and token. Writes the object with the numbers it kept. |
@@ -28,7 +28,7 @@ The two whole-run lines of the CI time warning (pull requests, and `main`/nightl
 - **The orchestrator writes its own copy of the numbers**, never the relay's, so a hijacked relay cannot change them after the notice.
 - **Wrong token:** nothing is written; five tries per request, then it is refused.
 - **Range:** whole seconds, 60 to 1800, checked on the page, the relay and the orchestrator.
-- **Spam:** anyone can ask the relay for a request, but the worst outcome is one Bark notice a minute. Nothing is applied without the token.
+- **Spam:** anyone can ask the relay for a request, but the worst outcome is one Bark notice every 20 seconds. Nothing is applied without the token.
 - **Ordering:** the Bark key and the relay token never reach the page.
 
 ## Switching it on
