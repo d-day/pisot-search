@@ -44,18 +44,31 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Testing and benchmarking
 
-- DASHBOARD-TESTS: Every test or benchmark the dashboard can show runs where the dashboard shows it — only Drew makes exceptions. This covers anything that searches, verifies or cuts over the Pisot search grid (`enum_q`, `worker.py`, new cuts, certificate searches, prototypes, ports), plus benchmarks, output comparisons and fleet behaviour. Jobs that touch cells also follow `CELL-VISIBLE`.
-- HARNESS-ONLY: Run tests via `cluster/ops/test.sh` or jobs via `cluster/ops/job.py`. Never use a one-off script or set test mode yourself (`test.env`, systemd drop-in, custom driver): that skips the answer check, `report.md` and result copy.
-- MISSING-HARNESS: If the harness cannot run a tool yet, stop, tell Drew what is missing and propose wiring as its own small PR. Do not fall back to a script.
-- CELL-VISIBLE: Any job that enumerates, samples, verifies or cuts over cells must emit the dashboard cell feed (`run.json`, `ckpt/`, `results.jsonl`, `stages.json`) with distinct cell kinds (sampled vs searched vs verified). Declare `--cell-feed yes` or `--cell-feed no --cell-feed-reason "..."` on `job.py start --program`; if unsupported, treat as `MISSING-HARNESS`.
-- NODE-PLACEMENT: The node system chooses where work runs; never ask Drew which node. Preview the pick with `job.py start ... --pick-only` (writes and starts nothing). Run with `--wake auto`: a node that is already up first, else the cheapest that fits. The only question left is the cost of powering a machine on, as one go/defer with the pick and its price ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "The system picks the node"). Name a node yourself only when the files are on one machine (find it with `job.py where <job>`, then `--same-node-as` or `--node`) or Drew names one.
-- PROPOSE-FIRST: Before running, give Drew one proposal: where the system will place it (from `--pick-only`), time estimates, cost, what the result shows and a recommendation. His go approves that one test; a larger or longer one needs a new proposal. The proposal is never a list of nodes to choose from.
-- LONG-RUNS: Runs over ~10 minutes report partial results as they go and state an abandon rule. Rows from an abandoned run count for nothing toward the proof.
-- POLL-FAST: A node that is on takes a job in about `13 s`. After `job.py start`, run `job.py wait <id> --poll 5` at once (nodes read the list every `5 s`); never sleep minutes between looks. No sign after 2 minutes: run `job.py show <id>`. The grace period is `45 s`, so a fixed job after a failed run usually needs a power-on (median `84 s`). Figures and chart: [docs/JOBS.md](docs/JOBS.md) ("How fast a job starts").
-- NO-PROPOSAL: `make check`, CI runs and node test runs under $0.10 need no proposal. Scripts that do not run over the grid need none either; they run on the laptop unless heavy (`HEAVY-COMPUTE`). Test runs follow `TEN-SECOND-RULE`.
-- TEN-SECOND-RULE: Local test runs only for a single targeted test file, ≤10s wall time. Suites, make test, and anything slower run in CI or on a node — CI needs no proposal; node test runs under $0.10 need no proposal. Proposal otherwise.
-- BENCH-RECORDS: Record benchmarks in `analysis/bench_history.py`.
-- READ-TEST-DOCS: Read [docs/TEST_RUNS.md](docs/TEST_RUNS.md) ("Rules for agents") before every new test, including continuations.
+> [!NOTE]
+> **TL;DR:** Every grid job runs on the dashboard through `job.py` or `test.sh` with a live cell feed. Keep local test runs to a single file under 10 seconds.
+
+### Visibility and harness
+
+- **DASHBOARD-TESTS:** Every test or benchmark the dashboard can show runs where the dashboard shows it — only Drew makes exceptions. This covers anything that searches, verifies or cuts over the Pisot search grid (`enum_q`, `worker.py`, new cuts, certificate searches, prototypes, ports), plus benchmarks, output comparisons and fleet behaviour. Jobs that touch cells also follow `CELL-VISIBLE`.
+- **HARNESS-ONLY:** Run tests via `cluster/ops/test.sh` or jobs via `cluster/ops/job.py`. Never use a one-off script or set test mode yourself (`test.env`, systemd drop-in, custom driver): that skips the answer check, `report.md` and result copy.
+- **CELL-VISIBLE:** Any job that enumerates, samples, verifies or cuts over cells must emit the dashboard cell feed (`run.json`, `ckpt/`, `results.jsonl`, `stages.json`) with distinct cell kinds (sampled vs searched vs verified). Declare `--cell-feed yes` or `--cell-feed no --cell-feed-reason "..."` on `job.py start --program`; if unsupported, treat as `MISSING-HARNESS`.
+- **MISSING-HARNESS:** If the harness cannot run a tool yet, stop, tell Drew what is missing and propose wiring as its own small PR. Do not fall back to a script.
+
+### Placement and proposals
+
+- **NODE-PLACEMENT:** The node system chooses where work runs; never ask Drew which node. Preview the pick with `job.py start ... --pick-only` (writes and starts nothing) and run with `--wake auto` ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "The system picks the node"). Name a node yourself only when the files are on one machine (`job.py where <job>`, then `--same-node-as` or `--node`) or Drew names one.
+- **PROPOSE-FIRST:** Before running, give Drew one proposal with where the system will place it (`--pick-only`), time estimates, cost, what the result shows and a recommendation. His go approves that one test; a larger or longer one needs a new proposal.
+- **NO-PROPOSAL:** `make check`, CI runs and node test runs under $0.10 need no proposal. Scripts that do not run over the grid need none either; they run on the laptop unless heavy (`HEAVY-COMPUTE`). Test runs follow `TEN-SECOND-RULE`.
+
+### Timing and records
+
+- **TEN-SECOND-RULE:** Local test runs only for a single targeted test file, ≤10s wall time. Suites, `make test`, and anything slower run in CI or on a node — CI needs no proposal; node test runs under $0.10 need no proposal. Proposal otherwise.
+- **POLL-FAST:** A node that is on takes a job in about `13 s`. After `job.py start`, run `job.py wait <id> --poll 5` at once; never sleep minutes between looks. No sign after 2 minutes: run `job.py show <id>` ([docs/JOBS.md](docs/JOBS.md), "How fast a job starts").
+- **LONG-RUNS:** Runs over ~10 minutes report partial results as they go and state an abandon rule. Rows from an abandoned run count for nothing toward the proof.
+- **BENCH-RECORDS:** Record benchmarks in `analysis/bench_history.py`.
+
+> [!IMPORTANT]
+> **READ-TEST-DOCS:** Read [docs/TEST_RUNS.md](docs/TEST_RUNS.md) ("Rules for agents") before every new test, including continuations.
 
 ## Human approval
 
