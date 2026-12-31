@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T05:59:21Z",
+ "generated_at": "2026-12-31T05:59:53Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,64 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "failure",
-   "created": "2026-12-31T02:03:33Z",
-   "event": "push",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 52883328117,
-   "jobs": 20,
-   "longest_job": 101.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 877,
-   "slowest_checkout": 6.0,
-   "start_spread": 222.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     91.5,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     89.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     81.1,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     73.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     62.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 126.9,
-    "changes": 2.0,
-    "checks": 18.3,
-    "cluster": 30.3,
-    "enum": 2.3,
-    "fleet": 13.7,
-    "gap": 7.0,
-    "rust": 21.6,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 230.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "fix/checker-hardening-3",
    "conclusion": "failure",
@@ -1419,6 +1361,47 @@
     "wait": 7.0
    },
    "wall": 157.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/claims-table-t15",
+   "conclusion": "success",
+   "created": "2026-12-31T05:57:16Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52912162793,
+   "jobs": 14,
+   "longest_job": 91.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 883,
+   "slowest_checkout": 6.0,
+   "start_spread": 116.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     82.3,
+     60.0
+    ],
+    [
+     "analysis.test_certsearch_claims [3/3]",
+     82.1,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     75.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 98.0,
+    "changes": 4.0,
+    "checks": 12.0,
+    "gap": 2.0,
+    "turnstile": 3.0,
+    "wait": 16.0
+   },
+   "wall": 136.0,
    "warn_sec": 150.0
   }
  ],
