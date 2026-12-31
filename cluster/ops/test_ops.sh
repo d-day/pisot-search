@@ -65,8 +65,8 @@ case "\$*" in
   *"boot-volume list"*) [ -f "$T/bv_down" ] && exit 1; cat "$T/kept" 2>/dev/null ;;
   *"boot-volume-attachment list"*) case "\$*" in *vol.inuse*) echo ocid1.att ;; *) echo null ;; esac ;;
   *"boot-volume delete"*) rm -f "$T/kept" ;;
-  *"compute instance get"*) [ -f "$T/ended" ] && { echo TERMINATED; exit 0; }
-    case "\$(cat "$T/state")" in none) exit 1 ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
+  *"compute instance get"*)   # a deleted machine still answers TERMINATED for a while
+    case "\$(cat "$T/state")" in none) [ -f "$T/ended" ] && echo TERMINATED || exit 1 ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
   *"compute instance launch"*) rm -f "$T/ended"; echo running > "$T/state"; echo ocid1.instance.test ;;
   *"--action START"*) echo running > "$T/state" ;;
   *"--action SOFTSTOP"*) echo stopped > "$T/state" ;;
