@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T19:12:54Z",
+ "generated_at": "2026-12-31T19:14:05Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/t14-readiness-docs",
-   "conclusion": "success",
-   "created": "2026-12-31T18:33:57Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53017869594,
-   "jobs": 9,
-   "longest_job": 11.0,
-   "longest_job_name": "checks",
-   "pr": 943,
-   "slowest_checkout": 5.0,
-   "start_spread": 34.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.0,
-    "checks": 10.0,
-    "gap": 21.0,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 44.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/940-step-4b-a-14-exact-re-check",
    "conclusion": "success",
@@ -1618,6 +1594,64 @@
     "wait": 2.0
    },
    "wall": 190.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/942-part-2-certifier-refuses-mixed",
+   "conclusion": "failure",
+   "created": "2026-12-31T19:09:38Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "analysis (analysis-5, 4)",
+    "turnstile"
+   ],
+   "id": 53022849302,
+   "jobs": 20,
+   "longest_job": 174.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 971,
+   "slowest_checkout": 4.0,
+   "start_spread": 227.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     166.6,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     96.2,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     85.9,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     77.3,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     68.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 118.5,
+    "changes": 3.0,
+    "checks": 10.0,
+    "cluster": 39.0,
+    "enum": 2.0,
+    "fleet": 13.5,
+    "gap": 9.0,
+    "rust": 32.0,
+    "turnstile": 3.0,
+    "wait": 16.0
+   },
+   "wall": 247.0,
    "warn_sec": 200.0
   }
  ],
