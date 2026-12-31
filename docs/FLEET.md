@@ -44,10 +44,10 @@ Each node has two caps, and both are set per node.
 
 | Node | Pacing cap |
 |---|---|
-| `gcs-cent1` | $30 |
-| `aws-east1` | $50 |
-| `aws-east2` | $50 |
-| `aws-west2` | $50 |
+| `gcs-cent1` | $65 |
+| `aws-east1` | $90 |
+| `aws-east2` | $70 |
+| `aws-west2` | $60 |
 | `oci-e5-ad1` | $30 |
 | `oci-e3-ad2` | $30 |
 | `oci-s3-ad1` | $30 |
