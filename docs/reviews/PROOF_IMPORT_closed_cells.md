@@ -87,7 +87,35 @@ The `t = 14` evidence is listed here.
 - **Hardened rerun:** `claims-t14-9`, same claims, passed.
 - **Independent replay:** `astra-indep-5` agreed on all 1,296 claims, on PR #710's code.
 - **Windows:** `analysis/test_coord_caps.py` checks them against the saved `claims-t14-8` report.
-- **Missing:** no `t = 14` replay with the fail-closed `replay_folder.py` and a separate claims table.
+- **Fail-closed replay:** `replay-stored-t14-1` ran `replay_folder.py` with a separate claims table (next section).
+
+### Stored-set replay
+
+PR #902 (`ea20c4d8`, merged 2026-12-31) added `analysis/root_coordinate_cuts/indep/replay_stored.sh`.\
+It replays the closed cells from the S3 set saved by PR #896.
+
+It first checks every download against `analysis/root_coordinate_cuts/certs/closed_cells.sha256`: same names, same bytes, nothing extra or missing.
+
+It then runs `replay_folder.py` with the committed claims table.\
+The PR added `indep/claims_table_t14.json` (64 rows).
+
+| Result | `t=14` | `t=15` |
+|---|---|---|
+| Test run | `replay-stored-t14-1` | `replay-stored-t15-1` |
+| Files matched | 701 of 701 | 791 of 791 |
+| Groups | 64 | 72 |
+| Claims | 64 | 72 |
+| Certificates | 77,270 | 157,139 |
+| `failed` | 0 | 0 |
+| `uncovered` | 0 | 0 |
+| Refused | 0 | 0 |
+| Time | 146 s | 427 s |
+
+- **Complete:** both runs finished complete; the `t = 15` totals equal those of `indep-t15-closed-4`.
+- **Review:** Gemini Neon passed PR #902 with notes, 0 blockers; its 6 notes were fixed in `749151eb` before merge.
+- **Code run:** both used `d05c60aa`, before those fixes, which only harden checks; Drew chose to merge without a rerun.
+- **Level-2 rows:** the claim filter leaves out 716 at `t = 14` and 18 at `t = 15`; Neon confirmed all belong to non-closed cells.
+- **Claim level:** these are test runs, so under `CLAIM-LEVELS` they do not count toward the proof; a reviewed import PR would make them count.
 
 ## Precedent: PR #146
 
@@ -139,7 +167,7 @@ One question is open and one is decided.
    - The Step 0 page says runs count "once imported with a reviewed PR".
    - `docs/TEST_RUNS.md` says test runs count toward nothing.
    - Neither says whether a reviewed test run is enough to import.
-   - *Recommended:* a reviewed test run plus a reviewed PR, after a `t = 14` replay like the `t = 15` one.
+   - *Recommended:* a reviewed test run plus a reviewed PR, after a `t = 14` replay like the `t = 15` one (now run: `replay-stored-t14-1`).
 2. **Where are the certificates kept for good?**
    - Git holds text reports, not the certificates of these runs.
    - The `t = 14` sources are in S3 ([review request](../ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md)).
@@ -155,6 +183,7 @@ The work goes in this order.
 
 1. ~~Land PR #710 and the replay commits on `main`.~~ Done: `32a7706b`.
 2. ~~Save the certificates to one S3 folder and commit the hash list.~~ Done: PR #896 (`fa4bdc1c`), 1,492 files, list in `analysis/root_coordinate_cuts/certs/closed_cells.sha256`.
-3. Drew makes the `PROOF-PATH` decision.
-4. Open a code PR like #146, with a code review.
-5. Rebuild `docs/certified_rows.json` in that PR.
+3. ~~Replay the stored S3 set, checked against the hash list.~~ Done: PR #902 (`ea20c4d8`), test runs only.
+4. Drew makes the `PROOF-PATH` decision.
+5. Open a code PR like #146, with a code review.
+6. Rebuild `docs/certified_rows.json` in that PR.
