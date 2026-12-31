@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T20:30:52Z",
+ "generated_at": "2026-12-31T20:34:25Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,68 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/942-part-2-certifier-refuses-mixed",
-   "conclusion": "failure",
-   "created": "2026-12-31T18:59:04Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "analysis (analysis-5, 4)",
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 53021335348,
-   "jobs": 18,
-   "longest_job": 165.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 971,
-   "slowest_checkout": 4.0,
-   "start_spread": 197.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     154.0,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     91.0,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     72.4,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     67.2,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     63.6,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     61.1,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 107.3,
-    "changes": 3.0,
-    "checks": 6.0,
-    "cluster": 39.8,
-    "fleet": 22.8,
-    "gap": 18.0,
-    "turnstile": 4.0,
-    "wait": 312.0
-   },
-   "wall": 514.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "failure",
@@ -1616,6 +1554,41 @@
    },
    "wall": 132.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-31T20:30:59Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53033748902,
+   "jobs": 21,
+   "longest_job": 87.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 982,
+   "slowest_checkout": 6.0,
+   "start_spread": 175.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     74.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 93.0,
+    "changes": 2.0,
+    "checks": 6.5,
+    "cluster": 29.1,
+    "enum": 1.7,
+    "fleet": 15.7,
+    "gap": 3.0,
+    "rust": 24.1,
+    "turnstile": 3.0,
+    "wait": 3.0
+   },
+   "wall": 182.0,
+   "warn_sec": 320.0
   }
  ],
  "v": 1
