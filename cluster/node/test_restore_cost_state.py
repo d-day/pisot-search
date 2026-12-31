@@ -28,7 +28,8 @@ class FakeAws:
         self.path = os.path.join(tmp, 'aws')
         self.calls = os.path.join(tmp, 'calls')
         with open(self.path, 'w') as f:
-            f.write('#!/bin/sh\necho "$*" >> "%s"\n'
+            f.write('#!/bin/sh\nif [ "$2" = head-bucket ]; then [ -f "' + tmp + '/bucket_ok" ]; exit; fi\n'
+                    'echo "$*" >> "%s"\n'
                     'n=$(wc -l < "%s")\n'
                     'if [ -f "%s/err.$n" ]; then cat "%s/err.$n" >&2; exit 1; fi\n'
                     'if [ -f "%s/err" ]; then cat "%s/err" >&2; exit 1; fi\n'
@@ -66,6 +67,22 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(self.run_restore()[0], 0)
         self.assertEqual(self.aws.n_calls(), 0)
         self.assertEqual(json.load(open(self.cs)), {'cum_usd': 1.5})
+
+    # What aws-cli 2.44.5 really prints, for a missing object AND for a missing bucket.
+    BARE_404 = ('download failed: s3://b/status_x.json to - An error occurred (404) when calling the HeadObject '
+                'operation: Not Found')
+
+    def test_a_new_node_starts_at_zero_when_the_bucket_is_there(self):
+        self.aws.err(self.BARE_404)
+        open(os.path.join(self.tmp, 'bucket_ok'), 'w').close()
+        rc, msg = self.run_restore()
+        self.assertEqual(rc, 0, msg)
+        self.assertIn('none', msg)
+        self.assertFalse(os.path.exists(self.cs))
+
+    def test_the_same_404_without_the_bucket_is_not_zero(self):
+        self.aws.err(self.BARE_404)
+        self.assertEqual(self.run_restore()[0], 4)
 
     def test_feed_missing_is_zero(self):
         self.aws.err('An error occurred (404) when calling the HeadObject operation: Key does not exist')

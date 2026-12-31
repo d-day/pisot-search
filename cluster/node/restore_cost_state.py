@@ -27,9 +27,19 @@ AWS = os.environ.get('PISOT_AWS_BIN', 'aws')
 
 
 
+def bucket_exists(uri):
+    """True only when S3 confirms the bucket is there. `aws s3 cp` prints the same "(404) ... Not Found" for a missing
+    object and a missing bucket (seen with aws-cli 2.44.5, 2026-12-31), so a new node's first start needs this question."""
+    bucket = uri.split('://', 1)[-1].split('/', 1)[0]
+    try:
+        return subprocess.run([AWS, 's3api', 'head-bucket', '--bucket', bucket], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def is_missing_object(err):
     """True only for "this OBJECT is not there". A missing bucket ("The specified bucket does not exist", NoSuchBucket),
-    a bare "(404) Not Found" (which a missing bucket also gives) and every other failure are errors, never "spent nothing"."""
+    a bare "(404) Not Found" (a missing bucket gives it too: fetch asks bucket_exists) and every other failure are errors, never "spent nothing"."""
     low = err.lower()
     if 'nosuchbucket' in low or 'bucket' in low:
         return False
@@ -47,7 +57,7 @@ def fetch(uri):
     if r.returncode == 0:
         return 'ok', r.stdout
     err = r.stderr.decode('utf-8', 'replace')
-    if is_missing_object(err):
+    if is_missing_object(err) or ('(404)' in err and bucket_exists(uri)):
         return 'missing', None
     return 'error', f'aws exit {r.returncode}'
 
