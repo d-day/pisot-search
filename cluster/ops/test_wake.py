@@ -156,12 +156,12 @@ class Judge(unittest.TestCase):
     def test_the_fleet_total_counts_what_is_left_under_the_cap_or_the_job_limit(self):
         oracle = [node(n, budget=90.0, feed={'cum_usd': 0.7}, hourly=h) for n, h in (('o1', 0.13), ('o2', 0.14))]
         job = dict(JOB, budget_usd=0.5, shared=True)
-        got = wake.plan(job, oracle, 2, fleet_spent=190.0)
-        self.assertEqual([a for _, a, _ in got], ['start', 'start'])                     # 190 + 0.5 + 0.5: under $200
-        none = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=190.0)
-        self.assertEqual([a for _, a, _ in none], ['skip', 'skip'])                      # no job limit: $29.30 each is over $200
-        open_room = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=100.0)
-        self.assertEqual([a for _, a, _ in open_room], ['start', 'start'])               # 100 + 29.3 + 29.3
+        got = wake.plan(job, oracle, 2, fleet_spent=290.0)
+        self.assertEqual([a for _, a, _ in got], ['start', 'start'])                     # 290 + 0.5 + 0.5: under $300
+        none = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=290.0)
+        self.assertEqual([a for _, a, _ in none], ['skip', 'skip'])                      # no job limit: $29.30 each is over $300
+        open_room = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=200.0)
+        self.assertEqual([a for _, a, _ in open_room], ['start', 'start'])               # 200 + 29.3 + 29.3
 
     def test_at_risk_is_what_is_left_under_the_cap_not_under_the_budget(self):
         c = node('o', budget=90.0)
@@ -232,7 +232,7 @@ class Plan(unittest.TestCase):
         with fleet_json(body):
             got = {n: a for n, a, _ in wake.plan(JOB, [node('a', state='running'), node('b')], 1, prefer=wake.FASTEST)}
             self.assertEqual(got, {'b': 'skip', 'a': 'up'})             # one node is wanted and it is already up
-            capped = wake.plan(JOB, [node('b')], 1, fleet_spent=195.0, prefer=wake.FASTEST)
+            capped = wake.plan(JOB, [node('b')], 1, fleet_spent=295.0, prefer=wake.FASTEST)
             self.assertEqual(capped[0][1], 'skip')                      # the fleet cap still applies
 
     def test_node_vcpus_reads_fleet_json_and_gives_none_when_unknown(self):
@@ -244,12 +244,12 @@ class Plan(unittest.TestCase):
             self.assertIsNone(wake.node_vcpus(node('a')))
 
     def test_the_fleet_cap_stops_a_start(self):
-        got = wake.plan(JOB, [node('a')], 1, fleet_spent=195.0)
+        got = wake.plan(JOB, [node('a')], 1, fleet_spent=295.0)
         self.assertEqual(got[0][1], 'skip')
-        self.assertIn('pass $200', got[0][2])
+        self.assertIn('pass $300', got[0][2])
 
-    def test_a_start_that_takes_the_fleet_past_160_carries_a_warning(self):
-        got = wake.plan(JOB, [node('a')], 1, fleet_spent=155.0)
+    def test_a_start_that_takes_the_fleet_past_240_carries_a_warning(self):
+        got = wake.plan(JOB, [node('a')], 1, fleet_spent=235.0)
         self.assertEqual(got[0][1], 'start')
         self.assertIn('WARNING', got[0][2])
 
