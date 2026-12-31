@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T20:18:50Z",
+ "generated_at": "2026-12-31T20:19:43Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,82 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/caps-check-no-assert",
-   "conclusion": "success",
-   "created": "2026-12-31T18:48:42Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53019927418,
-   "jobs": 14,
-   "longest_job": 165.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 966,
-   "slowest_checkout": 5.0,
-   "start_spread": 203.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     154.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     94.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     77.8,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     65.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     64.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 166.0,
-    "changes": 5.0,
-    "checks": 8.0,
-    "gap": 24.0,
-    "turnstile": 3.0,
-    "wait": 8.0
-   },
-   "wall": 215.0,
-   "warn_sec": 200.0
-  },
-  {
-   "branch": "t3/dashboard-codename-tooltips",
-   "conclusion": "success",
-   "created": "2026-12-31T18:49:23Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53020019056,
-   "jobs": 9,
-   "longest_job": 22.0,
-   "longest_job_name": "pages",
-   "pr": 967,
-   "slowest_checkout": 6.0,
-   "start_spread": 38.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.0,
-    "checks": 9.0,
-    "gap": 4.0,
-    "pages": 22.0,
-    "turnstile": 3.0,
-    "wait": 23.0
-   },
-   "wall": 64.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "failure",
@@ -1632,6 +1556,106 @@
    },
    "wall": 184.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-31T20:14:45Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53031602494,
+   "jobs": 21,
+   "longest_job": 95.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 945,
+   "slowest_checkout": 4.0,
+   "start_spread": 252.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     84.3,
+     60.0
+    ],
+    [
+     "analysis.test_certsearch_claims [1/3]",
+     69.4,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     68.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     68.2,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     67.6,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     66.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 104.2,
+    "changes": 4.5,
+    "checks": 11.5,
+    "cluster": 37.1,
+    "enum": 2.7,
+    "fleet": 23.1,
+    "gap": 45.0,
+    "rust": 23.9,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 258.0,
+   "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/ci-speedup-flag4",
+   "conclusion": "success",
+   "created": "2026-12-31T20:16:18Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53031820375,
+   "jobs": 21,
+   "longest_job": 97.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 981,
+   "slowest_checkout": 6.0,
+   "start_spread": 127.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     89.3,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     69.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 44.1,
+    "changes": 2.0,
+    "checks": 15.0,
+    "cluster": 17.2,
+    "enum": 5.1,
+    "fleet": 12.9,
+    "gap": 9.0,
+    "rust": 21.6,
+    "turnstile": 4.0,
+    "wait": 11.0
+   },
+   "wall": 142.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
