@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T19:03:25Z",
+ "generated_at": "2026-12-31T19:03:45Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,79 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "failure",
-   "created": "2026-12-31T18:13:48Z",
-   "event": "push",
-   "failed_jobs": [
-    "cluster (cluster-rest-1, 8)",
-    "turnstile"
-   ],
-   "id": 53014983548,
-   "jobs": 20,
-   "longest_job": 135.0,
-   "longest_job_name": "rust (certcheck)",
-   "pr": 954,
-   "slowest_checkout": 5.0,
-   "start_spread": 219.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     97.3,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     95.4,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     92.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     89.5,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     87.4,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     75.0,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     72.2,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     60.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 95.6,
-    "changes": 3.0,
-    "checks": 19.5,
-    "cluster": 29.6,
-    "enum": 1.7,
-    "fleet": 13.0,
-    "gap": 13.0,
-    "rust": 43.6,
-    "turnstile": 5.0,
-    "wait": 3.0
-   },
-   "wall": 228.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "review/940-astra-a15-951",
    "conclusion": "success",
@@ -1684,6 +1611,30 @@
    },
    "wall": 291.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "review/a6-fix-first-astra-958",
+   "conclusion": "success",
+   "created": "2026-12-31T19:02:38Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53021861967,
+   "jobs": 9,
+   "longest_job": 9.0,
+   "longest_job_name": "checks",
+   "pr": 972,
+   "slowest_checkout": 3.0,
+   "start_spread": 33.0,
+   "suites": [],
+   "tiers": {
+    "changes": 7.0,
+    "checks": 8.0,
+    "gap": 18.0,
+    "turnstile": 5.0,
+    "wait": 13.0
+   },
+   "wall": 52.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
