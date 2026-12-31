@@ -6,9 +6,12 @@
 # nothing but the cluster's .env settings is copied to it.
 # --from-disk (Oracle): boot the new machine from the node's newest kept disk, with the data, code and
 #   settings already on it (start.sh does this for a preemptible node that is gone).
+# A flex node (NODE_SHAPE=flex) is made by node.sh acquire, one choice at a time: it sets FLEX_PICK_SHAPE, _OCPUS,
+#   _MEM, _AD and _HOURLY, and this script makes THAT machine on a fresh disk. On a failed launch it prints
+#   "launch-result: capacity|limit|account_limit|other" so node.sh can tell a clear refusal from an unclear failure.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 aws_price() {
   aws_cli ec2 describe-spot-price-history --instance-types "$AWS_INSTANCE_TYPE" \
@@ -66,6 +69,15 @@ deploy_oci() {
   local pub="${OCI_SSH_PUBKEY:-$OCI_SSH_KEY.pub}" ocpus="${OCI_OCPUS:-}" mem="${OCI_MEMORY_GB:-}" boot="${OCI_BOOT_GB:-100}"
   local pre="${OCI_PREEMPTIBLE:-0}" ad="${OCI_AD:-}" img="${OCI_IMAGE_ID:-}" ud id shapecfg=() preopt=() arch=x86_64
   local disk="" disk_ad disk_gb made src=() kept
+  # One choice made by node.sh (the shape finder). The node's own settings must describe the machine that is made,
+  # not the cluster file's defaults; the cluster file itself is not rewritten.
+  if [ -n "${FLEX_PICK_SHAPE:-}" ]; then
+    [ "${FROM_DISK:-0}" != 1 ] || die "a flex choice is made on a fresh disk; --from-disk does not apply"
+    OCI_SHAPE="$FLEX_PICK_SHAPE"; ocpus="$FLEX_PICK_OCPUS"; mem="$FLEX_PICK_MEM"; ad="$FLEX_PICK_AD"
+    PISOT_MACHINE_TYPE="$OCI_SHAPE"; PISOT_HOURLY_USD="$FLEX_PICK_HOURLY"; PISOT_RESTORE_SPEND=1
+    [ -z "${PISOT_WORKERS:-}" ] || PISOT_WORKERS=$(( ocpus * 2 ))
+    say "flex choice: $OCI_SHAPE, $ocpus OCPU ($(( ocpus * 2 )) vCPU), $mem GB, about \$$PISOT_HOURLY_USD/h"
+  fi
   [ -r "$pub" ] || [ "$DRY_RUN" = 1 ] || die "public key not readable: $pub (set OCI_SSH_PUBKEY)"
   oci_is_arm && arch=aarch64
   # Proof work on Arm waits for the parity test; a held node, a job-list node, or a test run is fine.
@@ -116,12 +128,28 @@ deploy_oci() {
   fi
   if [ -n "$disk" ]; then src=(--source-boot-volume-id "$disk"); else src=(--image-id "$img" --boot-volume-size-in-gbs "$boot"); fi
   # --no-retry: the CLI otherwise repeats an "Out of host capacity" refusal for about two minutes before saying so.
-  id="$(run oci_cli --no-retry compute instance launch --compartment-id "$OCI_COMPARTMENT_ID" --availability-domain "$ad" \
+  local launch=(--no-retry)
+  # A flex choice must never hang: a launch that times out is not known to have failed (node.sh then asks Oracle).
+  [ -z "${FLEX_PICK_SHAPE:-}" ] || launch+=(--connection-timeout 10 --read-timeout "${FLEX_READ_TIMEOUT:-180}")
+  local errf=""; [ -z "${FLEX_PICK_SHAPE:-}" ] || errf="$(mktemp)"
+  id="$(run oci_cli "${launch[@]}" compute instance launch --compartment-id "$OCI_COMPARTMENT_ID" --availability-domain "$ad" \
         --shape "$OCI_SHAPE" "${shapecfg[@]}" --subnet-id "$OCI_SUBNET_ID" --assign-public-ip true \
         "${src[@]}" --display-name "$OCI_INSTANCE" \
         --ssh-authorized-keys-file "$pub" --user-data-file "$ud" \
         --freeform-tags "{\"pisot-cluster\":\"$CLUSTER\"}" "${preopt[@]}" \
-        --query 'data.id' --raw-output)" || { rm -f "$ud"; die "instance launch failed"; }
+        --query 'data.id' --raw-output 2>"${errf:-/dev/stderr}")" || {
+    rm -f "$ud"
+    if [ -n "$errf" ]; then   # only a clear capacity or limit refusal is reported as one; anything else is "other"
+      cat "$errf" >&2
+      # An account-wide refusal (every launch is refused for a while) is matched by its message first: another choice cannot help.
+      if grep -q -i -E 'daily resource creation limit|resource creation has been temporarily reduced' "$errf"; then say "launch-result: account_limit"
+      elif grep -q -i -E 'LimitExceeded|QuotaExceeded' "$errf"; then say "launch-result: limit"
+      elif grep -q -i -E 'out of (host )?capacity|OutOfHostCapacity' "$errf"; then say "launch-result: capacity"
+      else say "launch-result: other"; fi
+      rm -f "$errf"
+    fi
+    die "instance launch failed"; }
+  [ -z "$errf" ] || rm -f "$errf"
   rm -f "$ud"
   say "$CLUSTER: created ${id:-<dry-run>}"
 }

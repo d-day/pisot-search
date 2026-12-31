@@ -162,6 +162,8 @@ CLUSTER_REST_2 = \
 	"$(PYTHON) -m unittest cluster.node.test_strays -v" \
 	"$(PYTHON) -m unittest cluster.test_work_list_s3 -v" \
 	"$(PYTHON) -m unittest cluster.node.test_notices -v" \
+	"$(PYTHON) -m unittest cluster.node.test_restore_cost_state -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_flex_status -v" \
 	"$(PYTHON) -m unittest cluster.node.test_grace_commitment -v" \
 	"$(PYTHON) -m unittest cluster.test_grace_state -v" \
 	"$(PYTHON) -m unittest cluster.test_live_settings -v" \

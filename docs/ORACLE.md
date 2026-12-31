@@ -196,10 +196,49 @@ Two Oracle boxes appear in the dashboard Providers bar (show/hide switches only;
 `cluster/ops/node.sh` treats every provider the same way: `describe`, `acquire`, `release`.
 
 - **Fixed (default):** the node is made once. `acquire` is `start.sh` and `release` is `stop.sh`, unchanged.
-- **Flex (`NODE_SHAPE=flex`, off by default):** `acquire` may also make a new machine with `deploy.sh`, which shows the plan and asks unless `--yes`. Needs `OCI_PREEMPTIBLE=1`; other providers refuse the setting for now.
-- **Kept disk:** if one exists, `acquire` boots it (`start.sh`) instead of making a new disk.
-- **Safety:** if Oracle does not answer, or the old machine is still being deleted, a flex `acquire` creates nothing.
-- **`describe`:** one JSON line per node with state, size, price and what `acquire` and `release` would do. Size and price come from the cluster file, not the running machine. For AWS and Google, `none` can also mean the question failed.
+- **Flex (`NODE_SHAPE=flex`, off by default):** `acquire` may also make a new machine, one choice at a time (the shape finder, below). Needs `OCI_PREEMPTIBLE=1` and `FLEX_MAX_HOURLY_USD`; other providers refuse the setting for now. With no `NODE_SHAPE=flex` in a cluster file nothing here applies.
+- **Kept disk:** a flex `acquire` never boots an old disk and never deletes one. It makes the machine on a fresh disk and says that the old disks were left alone. A fixed preemptible node still boots its kept disk (`start.sh`), as before.
+- **Safety:** if Oracle does not answer, or the old machine is still being deleted, a flex `acquire` creates nothing. A failed launch that is not a clear refusal stops the search: it asks Oracle whether a machine exists and says the answer; it never starts a second launch for one node.
+- **`describe`:** one JSON line per node with state, size, price and what `acquire` and `release` would do. For a flex node that exists, `shape`, `vcpus`, `memory_gb` and `hourly_usd` are read from the live machine (null when Oracle does not answer), and `flex_vcpus`, `flex_memory_gb` and `max_hourly_usd` show the file's settings. For AWS and Google, `none` can also mean the question failed.
+
+### The shape finder
+
+Cluster file settings (all optional except the price limit):
+
+| Setting | Meaning |
+|---|---|
+| `FLEX_SHAPES` | shapes in the order to try, e.g. `"VM.Standard.E4.Flex VM.Standard.E5.Flex"` (Arm shapes are left out) |
+| `FLEX_VCPUS` | sizes in vCPU in the order to try, e.g. `"64 32"` (1 OCPU = 2 vCPU) |
+| `FLEX_MEMORY_GB` | memory; at least 1 GB per OCPU and at most 64 GB per OCPU (E3 to E6; not checked against Oracle's live docs) |
+| `FLEX_MAX_HOURLY_USD` | **required**; anything dearer is never tried |
+| `FLEX_ADS` | domain numbers to try; empty means all, in Oracle's order |
+
+`node.sh acquire <cluster> --yes --no-wait [--memory-gb N] [--vcpus "64 32"] [--max-hourly USD]` narrows the file: `--vcpus` keeps only sizes the file lists, `--memory-gb` can raise the memory, `--max-hourly` can only lower the limit. A fixed node ignores all three and says so.
+
+Order: size, then shape, then domain. A choice over the price limit, over the memory a shape allows, or with free quota known to be too low is skipped. An unreadable quota is "unknown", never zero.
+
+| Exit | Meaning |
+|---|---|
+| 0 | machine running, already running, or created |
+| 3 | every choice was refused for capacity or quota; nothing created |
+| 4 | the account limit refused even the smallest size in every domain tried; nothing created |
+| 1 | anything else, including "could not tell" (a machine may exist: use `describe`) |
+
+Only a clear refusal goes on to the next choice (`launch-result: capacity|limit|account_limit` from `deploy.sh`). The account limit is two Oracle messages, matched by text before any code: `You have reached your daily resource creation limit` and `Your resource creation has been temporarily reduced`. After one at size S, every choice of S or larger is skipped; at the smallest size each domain not yet tried gets one try with the first shape, then the search stops. Live launches showed a smaller size can be accepted after larger ones were refused (E4, 32 OCPU / 128 GB preemptible, domain 3, 2026-12-31), and quota reads did not predict the refusals. The best guess, unproven, is a cap on the account's total OCPU.
+
+### What the node sees
+
+`deploy.sh` sets `PISOT_MACHINE_TYPE`, `PISOT_HOURLY_USD` (and `PISOT_WORKERS` if the file set it) to the machine that was made; the cluster file is not rewritten. A fresh disk has no `cost_state.json`, so `PISOT_RESTORE_SPEND=1` makes `run.sh` copy `cum_usd` and `cum_elapsed_sec` from the node's own last status feed first (`cluster/node/restore_cost_state.py`). No feed at all is spend 0. A feed that cannot be read is not 0: after 3 tries the node sets `PISOT_HOLD=1` (no paid work, status and cost guard still run) and keeps the old feed untouched. Nodes that already have the file are unchanged.
+
+### Public status file
+
+`status_flex_<cluster>.json` sits next to the node's own status object (`cluster/ops/flex_status.py`): `v`, `cluster`, `state` (`searching`, `created`, `no_capacity`, `account_limit`, `released`, `error`), `updated_ts`, `shape`, `vcpus`, `memory_gb`, `market`, `hourly_usd` (null with no machine) and up to 20 `attempts` (`ts`, `shape`, `vcpus`, `memory_gb`, `ad`, `hourly_usd`, `outcome`: `created`, `no_capacity`, `limit`, `account_limit`, `error`). It holds no cloud IDs and no domain names, only the domain number. A failed write only warns.
+
+### Open questions for Drew
+
+- After an unclear launch failure when Oracle then says "no machine", the finder stops (exit 1). Should it go on to the next choice? Stopping is the safer default.
+- The memory limit (64 GB per OCPU), the quota limit names and the error texts are unverified against Oracle's docs.
+- The lock against two acquires covers one host only; other hosts are covered by the "no machine" check before every launch.
 
 ```
 ./node.sh describe all
@@ -212,6 +251,7 @@ Two Oracle boxes appear in the dashboard Providers bar (show/hide switches only;
 Run these without an Oracle account.
 
 - `bash cluster/ops/test_ops.sh` (stub `oci`).
-- `bash cluster/ops/test_node.sh` (`node.sh`, with stub clouds).
+- `bash cluster/ops/test_node.sh` (`node.sh`, with stub clouds; the shape finder, exit codes, status file).
+- `python3 -m unittest cluster.node.test_restore_cost_state cluster.ops.test_flex_status`.
 - `bash cluster/ops/test_oci_burst.sh` (stub quota, capacity failures, teardown).
 - `cluster/node/test_run.sh` (Arm refusal with stub `uname`).

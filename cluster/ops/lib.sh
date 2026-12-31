@@ -113,7 +113,10 @@ load_cluster() {
     aws) : "${AWS_REGION:?set AWS_REGION in $f}" "${AWS_INSTANCE_TYPE:?set AWS_INSTANCE_TYPE in $f}" ;;
     gcp) : "${GCP_PROJECT:?set GCP_PROJECT in $f}" "${GCP_ZONE:?set GCP_ZONE in $f}" \
            "${GCP_INSTANCE:?set GCP_INSTANCE in $f}" "${GCP_MACHINE_TYPE:?set GCP_MACHINE_TYPE in $f}" ;;
-    oci) : "${OCI_COMPARTMENT_ID:?set OCI_COMPARTMENT_ID in $f}" "${OCI_SHAPE:?set OCI_SHAPE in $f}"
+    oci) : "${OCI_COMPARTMENT_ID:?set OCI_COMPARTMENT_ID in $f}"
+         # A flex node picks its shape from FLEX_SHAPES each time; OCI_SHAPE then only names the first one.
+         if [ "${NODE_SHAPE:-fixed}" = flex ] && [ -n "${FLEX_SHAPES:-}" ]; then : "${OCI_SHAPE:=${FLEX_SHAPES%% *}}"
+         else : "${OCI_SHAPE:?set OCI_SHAPE in $f}"; fi
          : "${OCI_INSTANCE:=pisot-$CLUSTER}"
          # What the node asks Oracle for right before it powers itself off (cluster/node/cloud_stop.py).
          if oci_preemptible; then

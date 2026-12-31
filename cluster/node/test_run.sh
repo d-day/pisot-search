@@ -28,6 +28,7 @@ case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*)
     echo "pid=99 uid=1 worker.py --test-run ${PISOT_SPECULATIVE_RUN_ID:-x}"; exit 1
   fi
   exit "${STUB_STRAYS_RC:-0}" ;;
+*restore_cost_state.py*) echo "restore $*" >> "$STUB_ARGS_LOG.restore"; echo "[restore-spend] stub"; exit "${STUB_RESTORE_RC:-0}" ;;
 *aws_lib.py*) echo "$*" >> "$STUB_ARGS_LOG.awslib"; [ -n "${STUB_LIB:-}" ] || exit 1; echo "$STUB_LIB" ;;
 *wind_down.py*) echo "wind_down $*" >> "$STUB_ARGS_LOG.runs" ;;
 *startup_bench.py*) echo "bench $*" >> "$STUB_ARGS_LOG.bench"; echo "Bench: 1.0M nodes/s" ;;
@@ -285,6 +286,25 @@ fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_JOB_ID=bench-1 | gr
 [ "$(cat "$TMP/data/activity")" = "proof:bench-1" ] || fail "a proof job must be labelled proof:<job>"
 fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=run-a | grep -q 'exit=0' || fail "ledger on, test: node did not finish"
 [ "$(cat "$TMP/data/activity")" = "test:run-a" ] || fail "a test run must be labelled test:<run>, not $(cat "$TMP/data/activity")"
+
+# 7b. Spend on a fresh disk (docs/ORACLE.md, "Flex nodes"): only with PISOT_RESTORE_SPEND=1 and no cost_state.json is the
+#     node's own last status feed read, BEFORE the status sidecar starts. A node that has the file, or is not flex, reads nothing.
+URI=s3://bucket/status_x.json; CS="$TMP/data/cost_state.json"; REST="$STUB_ARGS_LOG.restore"
+fresh; rm -f "$CS" "$REST"; run_node PISOT_POST=off PISOT_STATUS_S3_URI=$URI | grep -q 'exit=0' || fail "restore off: node did not finish"
+[ -e "$REST" ] && fail "the spend was looked up without PISOT_RESTORE_SPEND"
+fresh; echo '{"cum_usd": 3}' > "$CS"; rm -f "$REST"; run_node PISOT_POST=off PISOT_STATUS_S3_URI=$URI PISOT_RESTORE_SPEND=1 | grep -q 'exit=0' || fail "restore, file there: node did not finish"
+[ -e "$REST" ] && fail "a node that has cost_state.json looked up its spend again"
+fresh; rm -f "$CS" "$REST"; run_node PISOT_POST=off PISOT_STATUS_S3_URI=$URI PISOT_RESTORE_SPEND=1 | grep -q 'exit=0' || fail "restore, file missing: node did not finish"
+grep -q -- "--uri $URI --cost-state $CS" "$REST" || fail "the spend was not looked up from the node's own feed: $(cat "$REST" 2>/dev/null)"
+grep -q 'watch_status.py' "$STUB_ARGS_LOG" || fail "after a restored spend the status feed must start"
+# the feed cannot be read: held, no worker, no feed overwritten, and the real cost file stays missing
+fresh; rm -f "$CS" "$REST" "$TMP/data/cost_state.unrestored.json"; : > "$STUB_ARGS_LOG"; rm -f "$STUB_ARGS_LOG.order"
+env STUB_RESTORE_RC=4 PISOT_STATUS_S3_URI=$URI PISOT_RESTORE_SPEND=1 PISOT_BUDGET_USD=5 PISOT_MACHINE_TYPE=x timeout -s TERM 4 bash "$ROOT/cluster/node/run.sh" >"$TMP/run.log" 2>&1
+grep -q 'earlier spending could not be read' "$TMP/run.log" || fail "an unreadable feed was not reported"
+grep -q 'worker_start' "$STUB_ARGS_LOG.order" 2>/dev/null && fail "a node whose spend could not be read started a worker"
+grep -q 'watch_status.py' "$STUB_ARGS_LOG" && fail "a node whose spend could not be read published a status feed over the old one"
+[ -e "$CS" ] && fail "the real cost file was written although the spend was unknown"
+grep -q -- 'cost_state.unrestored.json' "$STUB_ARGS_LOG" || fail "the budget guard must use the side file while the spend is unknown"
 
 # 8. Stray guard: a test run does not start a second worker on top of a copy started by hand.
 #    Test runs only; on by default; PISOT_STRAY_GUARD=0 turns it off. A check that fails lets
