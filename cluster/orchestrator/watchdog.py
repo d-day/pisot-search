@@ -362,13 +362,13 @@ def cluster_info(cluster):
     fmt = (
         'printf "%s\\n" "$PROVIDER" "${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" '
         '"${PISOT_NODE_NAME:-}" "${WAKE:-}" "${PISOT_HOURLY_USD:-}" "${PISOT_WORKERS:-}" '
-        '"${PISOT_JOBS:+1}" "${PISOT_S3_QUEUE:+1}"'
+        '"${PISOT_JOBS:+1}" "${PISOT_S3_QUEUE:+1}" "${NODE_SHAPE:-}"'
     )
     rc, out = ops(cluster, fmt)
     if rc:
         return None
-    parts = (out.splitlines() + [''] * 9)[:9]
-    provider, status, budget, node_name, wake, hourly, workers, has_jobs, has_queue = parts
+    parts = (out.splitlines() + [''] * 10)[:10]
+    provider, status, budget, node_name, wake, hourly, workers, has_jobs, has_queue, node_shape = parts
     try:
         budget = float(budget or 0)
     except ValueError:
@@ -395,6 +395,7 @@ def cluster_info(cluster):
         'workers': workers_n,
         'jobs_enabled': bool(has_jobs),
         'queue_enabled': bool(has_queue),
+        'node_shape': 'flex' if node_shape.strip().lower() == 'flex' else 'fixed',
     }
 
 
@@ -517,6 +518,84 @@ def parked_uri(status_uri, cluster):
     return f's3://{bucket}/parked/{cluster}.json'
 
 
+FLEX_STATES = ('searching', 'created', 'no_capacity', 'account_limit', 'released', 'error')
+FLEX_OUTCOMES = ('created', 'no_capacity', 'limit', 'account_limit', 'error')
+FLEX_SHOWN_ATTEMPTS = 5
+_FLEX_SHAPE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9.\-]{0,39}$')
+
+
+def flex_status_uri(status_uri, cluster):
+    """The step-2 status file of a flex node, in the folder of the node's own status feed (Interface C)."""
+    if not status_uri or not status_uri.startswith('s3://') or '/' not in status_uri[len('s3://'):]:
+        return ''
+    return f"{status_uri.rsplit('/', 1)[0]}/status_flex_{cluster}.json"
+
+
+def _num(v, lo=0, hi=1e6):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def clean_flex(doc):
+    """Keep only the plain facts of a status_flex_<cluster>.json, or None if it is not a v1 file.
+    Everything is re-checked here: the page treats this as data, and the public file must stay free of ids."""
+    if not isinstance(doc, dict) or doc.get('v') != 1 or doc.get('state') not in FLEX_STATES:
+        return None
+    shape = doc.get('shape')
+    out = {
+        'state': doc['state'],
+        'ts': int(doc['updated_ts']) if _num(doc.get('updated_ts'), 1, 4e9) is not None else None,
+        'shape': shape if isinstance(shape, str) and _FLEX_SHAPE_RE.match(shape) else None,
+        'vcpus': int(doc['vcpus']) if _num(doc.get('vcpus'), 1, 4096) is not None else None,
+        'memory_gb': round(float(doc['memory_gb']), 1) if _num(doc.get('memory_gb'), 1, 65536) is not None else None,
+        'market': 'preemptible' if doc.get('market') == 'preemptible' else None,
+        'hourly_usd': round(float(doc['hourly_usd']), 4) if _num(doc.get('hourly_usd'), 0, 10000) is not None else None,
+        'attempts': [],
+    }
+    tries = doc.get('attempts')
+    for a in (tries if isinstance(tries, list) else []):
+        if not isinstance(a, dict) or a.get('outcome') not in FLEX_OUTCOMES:
+            continue
+        sh = a.get('shape')
+        out['attempts'].append({
+            'ts': int(a['ts']) if _num(a.get('ts'), 1, 4e9) is not None else None,
+            'shape': sh if isinstance(sh, str) and _FLEX_SHAPE_RE.match(sh) else None,
+            'vcpus': int(a['vcpus']) if _num(a.get('vcpus'), 1, 4096) is not None else None,
+            'memory_gb': round(float(a['memory_gb']), 1) if _num(a.get('memory_gb'), 1, 65536) is not None else None,
+            'ad': int(a['ad']) if _num(a.get('ad'), 1, 99) is not None else None,
+            'hourly_usd': round(float(a['hourly_usd']), 4) if _num(a.get('hourly_usd'), 0, 10000) is not None else None,
+            'outcome': a['outcome'],
+        })
+    out['attempts'] = out['attempts'][-FLEX_SHOWN_ATTEMPTS:]
+    return out
+
+
+def flex_state_of(cloud_state, hold, flex):
+    """Interface D flex_state, from what the cloud says and what the flex file says, or None when it cannot be told.
+    The cloud is the truth about whether a machine exists; the file is only a hint (Interface C).
+    `flex` is None when the file is missing, False when it could not be read."""
+    if cloud_state in ('running', 'pending'):
+        return 'running'
+    if flex is False:
+        return None                      # unreadable is never "no machine" or "reclaimed"
+    if cloud_state in ('none', 'terminated'):
+        if flex is None:
+            return 'off'
+        if flex['state'] == 'searching':
+            return 'searching'
+        if flex['state'] == 'no_capacity':
+            return 'no_capacity'
+        if flex['state'] == 'account_limit':
+            return 'account_limit'   # not "nothing can be created": a smaller size may still be accepted
+        if flex['state'] == 'created':
+            return 'off' if hold else 'reclaimed'
+        return 'off'
+    if cloud_state == 'unknown':
+        return None                      # the cloud could not be asked: say nothing rather than guess
+    if flex is not None and flex['state'] == 'searching':
+        return 'searching'
+    return 'off'
+
+
 def feed_verdict(feed, budget):
     """Why a stopped node should stay off, or None to start it."""
     usd = float(feed.get('cum_usd', feed.get('est_usd', 0.0)) or 0.0)
@@ -606,6 +685,7 @@ class Watchdog:
         self.fleet_meta_static = load_fleet_meta()
         self.last_fleet_meta = {}
         self.last_feeds = {}
+        self.last_flex = {}         # flex node -> cleaned status_flex file, None (missing) or False (unreadable)
         self.last_reports = {}
         self.last_rows = []
         self.last_jobs_doc = None
@@ -860,6 +940,7 @@ class Watchdog:
                                           'hourly_usd': None, 'workers': None,
                                           'jobs_enabled': False, 'queue_enabled': False, 'hold_by': None}
             self.last_feeds.pop(name, None)
+            self.last_flex.pop(name, None)
             self.notify('Orchestrator: bad cluster file', f'{name}: cannot load clusters/{name}.env', key=('conf', name))
             return row
         self.alerted.discard(('conf', name))
@@ -897,6 +978,7 @@ class Watchdog:
                 row['note'] = f'parked marker unreadable: {raw}'
                 marker_error = True
         self.last_fleet_meta[name] = dict(info, hold_by=hold_by)
+        self.read_flex(name, info)
         if feed is not None:
             self.last_feeds[name] = feed
         else:
@@ -960,6 +1042,27 @@ class Watchdog:
                 self.notify(f'Orchestrator: start failed ({name})', f'{name}: {self.fails[name]} failed starts in a row',
                             key=('start', name))
         return row
+
+    def read_flex(self, name, info):
+        """Flex nodes only (fixed nodes make no extra read): fetch the step-2 status file for the page.
+        A missing file is remembered as None, an unreadable or malformed one as False; neither stops a round."""
+        if info.get('node_shape') != 'flex' or not info.get('status_uri'):
+            self.last_flex.pop(name, None)
+            return
+        uri = flex_status_uri(info['status_uri'], name)
+        kind, raw = s3_read(uri) if uri else ('error', 'no folder')
+        if kind == 'missing':
+            self.last_flex[name] = None
+            return
+        doc = None
+        if kind == 'ok':
+            try:
+                doc = clean_flex(parse_json(raw))
+            except (ValueError, OSError):
+                doc = None
+        if doc is None:
+            log(f'{name}: flex status file unreadable or not v1 ({raw if kind == "error" else "bad content"}): fields left out')
+        self.last_flex[name] = doc if doc is not None else False
 
     def stop_off_guest(self, name, row):
         """Oracle bills an instance whose guest powered itself off for as long as Oracle lists it RUNNING.
@@ -1337,6 +1440,21 @@ class Watchdog:
             note = r.get('note')
             if note and has_private_leak(str(note)):
                 note = 'note redacted'
+            flex_fields = {}
+            if cluster in self.last_flex:        # only flex nodes are ever in last_flex
+                flex = self.last_flex[cluster]
+                fstate = flex_state_of(r.get('state') or 'unknown', hold, flex)
+                flex_fields = {'node_shape': 'flex'}
+                if fstate is not None:
+                    flex_fields['flex_state'] = fstate
+                if flex:
+                    flex_fields.update(shape=flex['shape'], memory_gb=flex['memory_gb'], market=flex['market'],
+                                       flex_ts=flex['ts'], flex_attempts=flex['attempts'])
+                    if fstate == 'running':      # the machine that exists, not the cluster file's default
+                        if flex['vcpus'] and not (isinstance(feed.get('vcpus'), int) and feed.get('vcpus') > 0):
+                            vcpus = flex['vcpus']
+                        if flex['hourly_usd'] is not None:
+                            hourly = flex['hourly_usd']
             nodes.append({
                 'name': node_name,
                 'cluster': cluster,
@@ -1371,6 +1489,7 @@ class Watchdog:
                 'grace_until': grace_until,
                 'grace_stay': grace_stay or None,
                 'note': note,
+                **flex_fields,
             })
         nodes.sort(key=lambda n: (n['hourly_usd'] or 0.0, n['name']))
         with self.cpu_lock:
