@@ -1,6 +1,6 @@
 # Step 0: the evidence for using the root-coordinate closures
 
-This page collects, in one place, what is known about the root-coordinate certificates before Drew decides whether Step 2 of [`docs/T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md) may use them.\
+This page collects what is known about the root-coordinate certificates before Drew decides whether Step 2 of [`docs/T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md) may use them.\
 Step 2 lets the search skip whole cells that the certificates close.\
 It is a proof-path change under `PROOF-PATH` in `AGENTS.md`, so only Drew can approve it.
 
@@ -13,11 +13,11 @@ It is a proof-path change under `PROOF-PATH` in `AGENTS.md`, so only Drew can ap
 A cell is closed when the certificates exclude every `A_1` in its window, for all 8 masks (`0..7`).\
 A certificate is a short record that proves a set of patterns cannot hold a Pisot unit.
 
-| Trace | Closed cells | Data |
+| Trace, cases | Closed cells | Data |
 |---|---|---|
-| `t = 14` | `L = 7`, `L = 8`, all cases | `claims-t14-8` |
-| `t = 15` | `L = 8`, `L = 9`, all cases | `root_t15` |
-| `t = 15` | `B1` `L = 7` | `root_t15` |
+| `t = 14`, all cases | `L = 7`, `L = 8` | `claims-t14-8` |
+| `t = 15`, all cases | `L = 8`, `L = 9` | `root_t15` |
+| `t = 15`, `B1` | `L = 7` | `root_t15` |
 
 - `claims-t14-8` is the claims run from the stage 1a, 1b and fin searches.
 - `root_t15` is the t=15 folder of the 2026-12-23 certificate archive (`t14-cuts2`).
@@ -39,11 +39,11 @@ The second is ASTRA's independent checker from [PR #710](https://github.com/d-da
 **`claims-t14-8`:**
 
 - `claims-t14-9`: the same claims run again with the hardened checkers (PRs #811, #819, #837).
-  1,296 claims, 0 uncovered.
-  12,170,024 certificates, 0 failed.
-  `certcheck-fast` in mode `both` (fast path and exact check on every record).
-  Same `claims_sha256` (`e6f8c3f3…`) as `claims-t14-8`.
-  Code `a66b403b`, checker `sha256` `fd7a21b6…`.
+  - 1,296 claims, 0 uncovered.
+  - 12,170,024 certificates, 0 failed.
+  - `certcheck-fast` in mode `both` (fast path and exact check on every record).
+  - Same `claims_sha256` (`e6f8c3f3…`) as `claims-t14-8`.
+  - Code `a66b403b`, checker `sha256` `fd7a21b6…`.
 - `astra-indep-5`: the independent checker on the same inputs.
   1,296 claims agree, 0 failed certificates, 0 uncovered claims.
   Code `cc7ff83c`.
@@ -133,6 +133,8 @@ Each one is a condition of a yes, or a reason for a no.
 - **Row result for skipped cells:** units only (gap 1).
 
 ## Related
+
+These are the plan, issue, pull requests and reviews behind this page.
 
 - [`docs/T14_FABLE_PLAN.md`](../T14_FABLE_PLAN.md), Steps 0 and 2.
 - Issue #215, the outside review of the checkers; Neon's review is PR #872.

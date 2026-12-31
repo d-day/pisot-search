@@ -11,6 +11,8 @@
 
 ## Terms
 
+These words are used below.
+
 - **Cell:** one trace `t`, one case (`A0`, `A1`, `B0`, `B1`) and one `L`.
 - **Closed cell:** certificates exclude every `A_1` in its window, for all 8 masks (`0..7`).
 - **Proof universe:** the list of cells a row needs ledger records for.
@@ -31,7 +33,7 @@ The [Step 0 page](STEP0_root_coordinate_signoff.md) listed this as gap 7, "claim
 Each `COORD_EXCL_L` entry is the first excluded `L`.\
 The cell at that `L` and every higher one is skipped (`worker.py` lines 904–907).
 
-| Case | `t = 14` new | `t = 15` new |
+| Case | New `t=14` | New `t=15` |
 |---|---|---|
 | `A0` | `L = 7, 8` | `L = 8, 9` |
 | `A1` | `L = 7` | `L = 8` |
@@ -45,7 +47,11 @@ The cell at that `L` and every higher one is skipped (`worker.py` lines 904–90
 
 ## Evidence so far
 
+This is what has been run and checked so far.
+
 ### Approval and checkers
+
+The approval and the checker work stand like this.
 
 - **Step 2:** Drew approved it for units on 2026-12-30, with conditions ([Step 0](STEP0_root_coordinate_signoff.md), line 128).
 - **Our checkers:** hardened in PR #837, merged.
@@ -75,6 +81,8 @@ Its results are in S3 under `queue/test-runs/indep-t15-closed-4/`, not in this r
 
 ### `t = 14`
 
+The `t = 14` evidence is listed here.
+
 - **Claims run:** `claims-t14-8` passed; 1,296 claims (both traces), 0 uncovered, 0 failed certificates.
 - **Hardened rerun:** `claims-t14-9`, same claims, passed.
 - **Independent replay:** `astra-indep-5` agreed on all 1,296 claims, on PR #710's code.
@@ -100,6 +108,8 @@ The change would follow PR #146.
 
 ### Code and tests
 
+These code and test files would change.
+
 - **`worker.py`:** apply `COORD_EXCL_L` without the test setting.
 - **`watch_status.py`:** apply it in `_l_cap`, which `cluster/certify_rows.py` and `analysis/frontier.py` use.
 - **`cluster/certify_rows.py`:** name the closures in `SCOPE`, which already says units only.
@@ -107,11 +117,15 @@ The change would follow PR #146.
 
 ### Outputs and docs
 
+These outputs and pages would be brought up to date.
+
 - **Ledger summary:** rebuild `docs/certified_rows.json`, then refresh `checks/certify_pin.json`.
 - **Dashboard:** show these cells as excluded in `docs/dashboard.html`.
 - **Docs:** update `README.md`, `docs/CUTS_AND_EXCLUSIONS.md` and the Step 0 page.
 
 ## What it would and would not certify
+
+The import has a narrow reach.
 
 - **It would:** remove these cells from what the search must cover.
 - **It would not certify `t = 14` or `t = 15`:** every other cell in the row still needs a ledger record.
@@ -119,21 +133,25 @@ The change would follow PR #146.
 
 ## Questions for Drew
 
+One question is open and one is decided.
+
 1. **Is a proof-level replay needed?**
-   The Step 0 page says runs count "once imported with a reviewed PR".
-   `docs/TEST_RUNS.md` says test runs count toward nothing.
-   Neither says whether a reviewed test run is enough to import.
-   *Recommended:* a reviewed test run plus a reviewed PR, after a `t = 14` replay like the `t = 15` one.
+   - The Step 0 page says runs count "once imported with a reviewed PR".
+   - `docs/TEST_RUNS.md` says test runs count toward nothing.
+   - Neither says whether a reviewed test run is enough to import.
+   - *Recommended:* a reviewed test run plus a reviewed PR, after a `t = 14` replay like the `t = 15` one.
 2. **Where are the certificates kept for good?**
-   Git holds text reports, not the certificates of these runs.
-   The `t = 14` sources are in S3 ([review request](../ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md)).
-   The `t = 15` replay read a node folder, `/var/lib/pisot/data/certs837/t15`; an older [archive](../../analysis/root_coordinate_cuts/README.md) exists off the nodes.
-   **Decided by Drew, 2026-12-31:** one S3 folder with a committed hash list.
+   - Git holds text reports, not the certificates of these runs.
+   - The `t = 14` sources are in S3 ([review request](../ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md)).
+   - The `t = 15` replay read a node folder, `/var/lib/pisot/data/certs837/t15`; an older [archive](../../analysis/root_coordinate_cuts/README.md) exists off the nodes.
+   - **Decided by Drew, 2026-12-31:** one S3 folder with a committed hash list.
 
 The maths is not an open question: ASTRA has reviewed every part of the derivation, and Gemini Neon reviewed the checker code (Step 0 page, "Mathematics reviews" and gaps 2–3).
 The import PR itself gets an ordinary code review.
 
 ## Order of steps
+
+The work goes in this order.
 
 1. ~~Land PR #710 and the replay commits on `main`.~~ Done: `32a7706b`.
 2. ~~Save the certificates to one S3 folder and commit the hash list.~~ Done: PR #896 (`fa4bdc1c`), 1,492 files, list in `analysis/root_coordinate_cuts/certs/closed_cells.sha256`.
