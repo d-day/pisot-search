@@ -68,10 +68,37 @@ Drew ruled that no more result data goes into GitHub (Git LFS included). Git kee
 - **Cell file:** `ledger/t14/B_14_d1_L5.json.gz` in both stores; checksums match the committed file.
 - **Run folder:** the `e1prof-b14-1` results (749 MB, including the 706 MB `results.jsonl`), copied inside S3.
 - **Undo:** an admin login can lift governance locks or delete the Oracle rule; node logins have no access yet.
-- **Compact encoding:** a delta-coded survivor list shrinks this cell from 51.1 MB to about 3.7 MB, round trip verified on this cell. Adopting it needs a `math-fable` or ASTRA review.
+- **Compact encoding:** deferred until after `t = 14` (#957). ASTRA rejected the first design as the certified form; see below.
 - **Splitting:** not needed once records are off GitHub.
 - **Long term:** one Zenodo record with a DOI per finished `t`.
 - **Still to do:** one PR that moves readers, checks and pins to a manifest, then deletes the committed cell file (needs Drew's go).
+
+### Compact encoding review (ASTRA, 2026-12-31)
+
+ASTRA reviewed whether a much smaller encoding could replace the stored cell records.
+
+> [!WARNING]
+> **Verdict: reject** as a replacement for certified records. Usable only as a derived copy kept beside the original. Reviewer `gpt-6.3-astra` (high), at `0c1d00ac`; full text on #957.
+
+The design stored sorted `Q` vectors as zigzag-varint deltas plus xz, kept non-default survivors in a separate exceptions list, and dropped `F0`, `LB`, `lll_sec` and default `lll_nodes`.
+
+| Objection | Level |
+|---|---|
+| Sorting loses survivor order | Proven |
+| Original line hash breaks | Proven |
+| `F0`, `LB` still read | Proven |
+| Timings lost | Computed |
+| Exceptions loss hidden | Proven |
+
+- **Order:** `watch_status.py` records undecided survivors by position, and `.compact.json` summaries store those positions. Sorting reorders them; duplicates (none in this cell) would also need keeping.
+- **Line hash:** `certify_rows.py` pins the SHA-256 of each archived JSON line, and `certify_pin.py` only selects `.json.gz` and `.json` files. `check_results.py` forbids changing archived records.
+- **Bounds:** `check_survivors.py` needs `F0` and `LB` and checks `LB <= F0 + 1e-9`. They come from exact rationals rounded to floats, so recomputing is likely exact, but this is unverified across machines.
+- **Timings:** `lll_nodes` and `lll_sec` have thousands of distinct values and feed `build_dataset.py`; no proof step reads them.
+- **Hidden loss:** if the exceptions file went missing, 76 `BUDGET_EXCEEDED` survivors would read as `EMPTY` while the `Q` digest still matched.
+
+**What passed:** the `Q` digest formula matches `certify_rows.py`; the exceptions rule kept all 12,340 non-default survivors; coefficients are below `60·5^17 < 2^46`, so the codec cannot overflow.
+
+**To reconsider:** keep existing records byte-for-byte (or a separately approved migration with new pins); keep order and multiplicity; version and hash every part in a manifest with strict decoding; update every reader and guard in one PR; check decoded records against originals on every proof decision and summary.
 
 ## Scope that stays open after the row
 
