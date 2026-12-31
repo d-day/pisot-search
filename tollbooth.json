@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T18:35:24Z",
+ "generated_at": "2026-12-31T18:37:38Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/qcache-design",
-   "conclusion": "success",
-   "created": "2026-12-31T16:44:01Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53001981801,
-   "jobs": 9,
-   "longest_job": 13.0,
-   "longest_job_name": "checks",
-   "pr": 936,
-   "slowest_checkout": 6.0,
-   "start_spread": 20.0,
-   "suites": [],
-   "tiers": {
-    "changes": 2.5,
-    "checks": 10.5,
-    "gap": 7.0,
-    "turnstile": 2.0,
-    "wait": 3.0
-   },
-   "wall": 26.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/a17-qcache-complete",
    "conclusion": "failure",
@@ -1588,6 +1564,56 @@
     "wait": 5.0
    },
    "wall": 189.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/a-6-track-1-exact-toeplitz-re-check-off",
+   "conclusion": "success",
+   "created": "2026-12-31T18:32:44Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53017697929,
+   "jobs": 20,
+   "longest_job": 148.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 906,
+   "slowest_checkout": 6.0,
+   "start_spread": 215.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     140.6,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     89.4,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     76.8,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     60.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 77.3,
+    "changes": 6.0,
+    "checks": 4.5,
+    "cluster": 35.9,
+    "enum": 4.1,
+    "fleet": 15.2,
+    "gap": 22.0,
+    "rust": 49.9,
+    "turnstile": 4.0,
+    "wait": 14.0
+   },
+   "wall": 234.0,
    "warn_sec": 200.0
   },
   {
