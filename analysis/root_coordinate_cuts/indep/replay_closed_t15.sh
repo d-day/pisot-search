@@ -10,24 +10,33 @@
 #
 # Program job:  replay_closed_t15.sh {out} {workers} DATA_DIR
 set -eu
-out=$1
+[ $# -eq 3 ] || { echo "usage: replay_closed_t15.sh OUT WORKERS DATA_DIR" >&2; exit 2; }
+[ -d "$3" ] || { echo "DATA_DIR $3 is not a folder" >&2; exit 2; }
+mkdir -p "$1"
+out=$(cd "$1" && pwd)               # absolute: the replay runs after cd "$here"
 workers=$2
-data=$3
+data=$(cd "$3" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
-stage=$(dirname "$out")/stage-closed-t15     # beside {out}, so it is not uploaded
-rm -rf "$stage"
-mkdir -p "$stage"
+rm -f "$out/result.json"            # a run that stops early leaves no old result behind
+# Beside {out}, so it is not uploaded; a fresh name per run, so two runs never share it.
+stage=$(mktemp -d "$(dirname "$out")/stage-closed-t15.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
+trap 'exit 143' TERM                # exit runs the EXIT trap; a bare signal would not
+trap 'exit 130' INT
+
+echo "DATA_DIR $data"
+sha256sum "$data"/claims*.jsonl     # the source claim files, before filtering
 
 n=0
 for f in "$data"/*_t15_*; do        # root_, fb_ and l2_ files alike
     name=$(basename "$f")
     case "$name" in
+        claims*) ;;                 # never linked: the filter below writes fresh copies
         *_t15_A0_L[89]_m*|*_t15_A1_L[89]_m*|*_t15_B0_L[89]_m*|*_t15_B1_L[789]_m*)
             ln "$f" "$stage/$name" 2>/dev/null || cp -p "$f" "$stage/$name"; n=$((n + 1)) ;;
     esac
 done
-echo "linked $n files of the 9 closed cells into $stage"
+echo "staged $n files of the 9 closed cells into $stage"
 
 python3 - "$data" "$stage" <<'EOF'
 import json, os, sys

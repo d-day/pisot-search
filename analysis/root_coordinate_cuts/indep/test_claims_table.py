@@ -45,8 +45,14 @@ class Table(unittest.TestCase):
     def test_committed_table_is_the_rows(self):
         """claims_table_t15.json in the repository is exactly what the generator writes."""
         here = os.path.dirname(os.path.abspath(__file__))
-        with open(os.path.join(here, 'claims_table_t15.json'), encoding='utf-8') as f:
-            self.assertEqual(json.load(f), ct.rows(ct.CLOSED_T15))
+        with open(os.path.join(here, 'claims_table_t15.json'), 'rb') as f:
+            committed = f.read()
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'table.json')
+            ct.main(['claims_table.py', path])
+            with open(path, 'rb') as f:
+                written = f.read()
+        self.assertEqual(committed, written)    # byte for byte: line endings and layout too
 
     def test_a_wrong_window_stops_the_write(self):
         saved = dict(ct.ASTRA)
