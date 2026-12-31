@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > **TL;DR:** The search can stop covering 14 cells at `t = 14` and `t = 15`, for Pisot units.
-> Drew approved the import on 2026-12-31; the code is in an import pull request (IMPORT_PR).
+> Drew approved the import on 2026-12-31; the code is in an import pull request ([PR #920](https://github.com/d-day/pisot-search/pull/920)).
 > It still needs an independent code review and a replay on `main` before merge.
 
 *Written by Claude, 2026-12-31.*\
@@ -186,5 +186,5 @@ The work goes in this order.
 2. ~~Save the certificates to one S3 folder and commit the hash list.~~ Done: PR #896 (`fa4bdc1c`), 1,492 files, list in `analysis/root_coordinate_cuts/certs/closed_cells.sha256`.
 3. ~~Replay the stored S3 set, checked against the hash list.~~ Done: PR #902 (`ea20c4d8`), test runs only.
 4. ~~Drew makes the `PROOF-PATH` decision.~~ Done: approved on 2026-12-31.
-5. Code PR like #146: open (IMPORT_PR), awaiting code review and a replay on `main`.
+5. Code PR like #146: open ([PR #920](https://github.com/d-day/pisot-search/pull/920)), awaiting code review and a replay on `main`.
 6. Rebuild `docs/certified_rows.json` in that PR: done there; no row changes status.

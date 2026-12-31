@@ -118,7 +118,7 @@ Each one is a condition of a yes, or a reason for a no.
    Merged on 2026-12-31, with Neon's finding 1 fixed and the fix reviewed by Neon (pass).
 7. **The proof import** (was "claim levels"; [proposal](PROOF_IMPORT_closed_cells.md)).
    Drew approved it on 2026-12-31.
-   The import pull request is open (IMPORT_PR), awaiting code review.
+   The import pull request is open ([PR #920](https://github.com/d-day/pisot-search/pull/920)), awaiting code review.
    The runs are test jobs; they count only once that PR is merged.
 8. **Unread code.**
    `certify2.py` lines 719–1182 and 1359 onward were not read by the Fable audit.
@@ -130,7 +130,7 @@ Each one is a condition of a yes, or a reason for a no.
 
 - **Done under it:** the test-only caps (PR #870, merged as `44227c33`), smoke run `coordcaps-2` passed.
 - **Proof use:** Drew approved it on 2026-12-31 as a separate `PROOF-PATH` decision.
-  The import pull request (IMPORT_PR) applies the caps in proof work and removes `PISOT_TEST_COORD_CAPS`.
+  The import pull request ([PR #920](https://github.com/d-day/pisot-search/pull/920)) applies the caps in proof work and removes `PISOT_TEST_COORD_CAPS`.
 - **Row result for skipped cells:** units only (gap 1).
 
 ## Related
