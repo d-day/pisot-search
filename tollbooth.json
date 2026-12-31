@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T19:30:34Z",
+ "generated_at": "2026-12-31T19:34:23Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,61 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-31T18:43:46Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 53019242219,
-   "jobs": 20,
-   "longest_job": 166.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 955,
-   "slowest_checkout": 5.0,
-   "start_spread": 250.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     153.3,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     91.9,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     83.7,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     77.5,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     76.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 133.5,
-    "changes": 2.5,
-    "checks": 19.2,
-    "cluster": 33.5,
-    "enum": 2.2,
-    "fleet": 14.7,
-    "gap": 3.0,
-    "rust": 41.5,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 255.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1652,6 +1597,81 @@
    },
    "wall": 209.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/ci-speedup-audit",
+   "conclusion": "success",
+   "created": "2026-12-31T19:31:16Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53025811262,
+   "jobs": 21,
+   "longest_job": 130.0,
+   "longest_job_name": "cluster (cluster-rest-1, 8)",
+   "pr": 978,
+   "slowest_checkout": 11.0,
+   "start_spread": 159.0,
+   "suites": [
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     98.1,
+     60.0
+    ],
+    [
+     "analysis.test_classic_research_counters [2/2]",
+     77.5,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     77.4,
+     60.0
+    ],
+    [
+     "analysis.test_certsearch_claims [3/3]",
+     76.8,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     75.9,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     73.2,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.ops.test_job_status -v",
+     66.3,
+     60.0
+    ],
+    [
+     "bash cluster/ops/test_ops.sh",
+     65.9,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     62.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 25.6,
+    "changes": 4.0,
+    "checks": 26.0,
+    "cluster": 56.6,
+    "enum": 2.4,
+    "fleet": 12.7,
+    "gap": 2.0,
+    "rust": 29.6,
+    "turnstile": 3.0,
+    "wait": 3.0
+   },
+   "wall": 165.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
