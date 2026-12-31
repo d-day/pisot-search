@@ -23,6 +23,10 @@ RUN_PARALLEL = os.path.join(HERE, 'run_parallel.py')
 # file that is not in a job and not here fails the test. Each entry says why, and the test also
 # fails when an entry is no longer unrun, so the list cannot go stale.
 # Moving a file out of this list means giving it a job in the `Makefile` (a decision for Drew).
+# Nightly only (ANALYSIS_NIGHTLY in the Makefile): no shard runs these; the nightly schedule
+# runs them through `test-analysis-nightly`, and `make test-analysis` still runs them locally.
+NIGHTLY = {'analysis/test_cube_pair_consts_a.py', 'analysis/test_cube_pair_fp16_eval.py'}
+
 KNOWN_UNRUN = {
     'analysis/test_certify_rows.py': 'pulled from CI on 2026-12-27 on purpose (ANALYSIS_PULLED in the Makefile)',
     'analysis/test_v04_bounds.py': 'needs a built enum_q and numpy; run by hand (docs/FABLE_REVIEW.md)',
@@ -86,7 +90,14 @@ class ShardCoverage(unittest.TestCase):
         self.assertEqual(len(labels), len(set(labels)), 'a suite is in two jobs')
         flat = _files_of(labels)       # also checks every piece of a split module is there, once
         self.assertGreater(len(self.whole), 40)
-        self.assertEqual(sorted(set(flat)), sorted(self.whole))
+        self.assertEqual(sorted(set(flat) | NIGHTLY), sorted(self.whole))
+        self.assertFalse(set(flat) & NIGHTLY, 'a nightly-only file is back in a shard')
+
+    def test_the_nightly_target_runs_the_nightly_files(self):
+        recipe = _make_n('test-analysis-nightly')
+        for rel in NIGHTLY:
+            dotted = rel[:-3].replace('/', '.')
+            self.assertIn(dotted, recipe, f'{rel} is not in the test-analysis-nightly recipe')
 
     def test_no_job_is_empty_or_far_heavier_than_the_rest(self):
         import json
@@ -102,7 +113,7 @@ class ShardCoverage(unittest.TestCase):
     def test_every_analysis_test_file_is_in_a_job_or_known_unrun(self):
         on_disk = {p.replace('\\', '/') for p in
                    (os.path.relpath(x, REPO) for x in glob.glob(os.path.join(REPO, 'analysis', 'test_*.py')))}
-        in_jobs = {f for shard in self.shards for f in shard}
+        in_jobs = {f for shard in self.shards for f in shard} | NIGHTLY
         # test_test_runs.py is the fleet tier's (FLEET_SHARDS), not an analysis job's.
         in_jobs |= {f for f in on_disk if f in self.other or f'{f} ' in self.other}
         unrun = on_disk - in_jobs

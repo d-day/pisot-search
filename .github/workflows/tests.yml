@@ -181,6 +181,29 @@ jobs:
       - name: Run the ${{ matrix.suite }} tests
         run: make test-${{ matrix.suite }} TEST_JOBS=${{ matrix.jobs }}
 
+  # Nightly only: the two cube-pair files the six analysis shards skip (ANALYSIS_NIGHTLY in the
+  # Makefile, ~156 s and ~106 s). They run on the nightly schedule, in parallel, and nowhere else
+  # in CI; `make test-analysis` and `make test-analysis-nightly` still run them by hand.
+  analysis-nightly:
+    needs: changes
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8   # the two files in parallel; the longer one took 156 s in the shards
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 1   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
+      - uses: ./.github/actions/python-deps
+      - name: Run the nightly-only analysis tests
+        run: make test-analysis-nightly TEST_JOBS=4
+
   # Pages tier: when a pull request changes only the dashboard page and the
   # tests that read it (checks/classify_paths.py, PAGES_FILES), these tests
   # stand in for the analysis, fleet and cluster tiers. A full run never
@@ -376,7 +399,7 @@ jobs:
   # Single summary check to require in branch protection. Skipped tiers
   # count as passing; failed or cancelled tiers fail the gate.
   turnstile:
-    needs: [changes, checks, pages, analysis, fleet, cluster, enum, rust]
+    needs: [changes, checks, pages, analysis, analysis-nightly, fleet, cluster, enum, rust]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5   # longest 4 s
