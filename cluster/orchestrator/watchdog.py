@@ -712,6 +712,10 @@ class Watchdog:
         self.bark_state_checked = {}     # cluster -> ts of the last fresh provider check
         self.bark_stop = None
         self.bark_thread = None
+        # CI limits desk (docs/CI_LIMITS.md): off unless ORCH_CI_LIMITS=1.
+        self.ci_desk = None
+        self.ci_stop = None
+        self.ci_thread = None
 
     def notify(self, title, body, key=None):
         """One alert per key until it clears. Kept for the bar either way."""
@@ -929,6 +933,55 @@ class Watchdog:
         if self.bark_stop is not None:
             self.bark_stop.set()
             self.bark_thread.join(timeout=3)
+
+    def start_ci_limits(self):
+        """The CI limits desk (ci_limits.py) on its own thread, polling the relay every 5 s.
+        Off unless ORCH_CI_LIMITS=1 with a relay, its token, a Bark key and the page URL."""
+        c = self.conf
+        if self.dry_run or not is_truthy(c.get('ORCH_CI_LIMITS')):
+            return False
+        need = ('ORCH_PULSE_URL', 'ORCH_CI_LIMITS_TOKEN', 'ORCH_CI_LIMITS_PAGE_URL', 'PISOT_BARK_KEY',
+                'ORCH_STATUS_S3_URI')
+        missing = [k for k in need if not c.get(k)]
+        if missing:
+            log(f'ci limits desk off: missing {", ".join(missing)}')
+            return False
+        import ci_limits
+        uri = sibling_s3_uri(c['ORCH_STATUS_S3_URI'], ci_limits.OBJECT_NAME)
+        server = (c.get('PISOT_BARK_SERVER') or 'https://api.day.app').rstrip('/')
+        key = c['PISOT_BARK_KEY']
+
+        def write(text):
+            client = _s3_client()
+            bucket, k = _split_s3_uri(uri)
+            if client is None:
+                raise RuntimeError('boto3 is not installed')
+            client.put_object(Bucket=bucket, Key=k, Body=text.encode('utf-8'),
+                              ContentType='application/json', CacheControl='no-cache, max-age=0')
+
+        state = os.path.expanduser(c.get('ORCH_CI_LIMITS_STATE') or '~/.cache/pisot/ci_limits_pending.json')
+        self.ci_desk = ci_limits.Desk(
+            c['ORCH_PULSE_URL'], c['ORCH_CI_LIMITS_TOKEN'], c['ORCH_CI_LIMITS_PAGE_URL'], write,
+            lambda title, body, url: ci_limits.bark_post(server, key, title, body, url), state, log=log)
+        self.ci_stop = threading.Event()
+        self.ci_thread = threading.Thread(target=self._ci_loop, daemon=True, name='orch-ci-limits')
+        self.ci_thread.start()
+        log(f'ci limits desk on: writes {uri}')
+        return True
+
+    def _ci_loop(self):
+        while not self.ci_stop.wait(5):
+            if self.role != 'active':
+                continue
+            try:
+                self.ci_desk.tick()
+            except Exception as exc:                     # this thread must not die
+                log(f'ci limits desk failed (will retry): {exc!r}')
+
+    def stop_ci_limits(self):
+        if self.ci_stop is not None:
+            self.ci_stop.set()
+            self.ci_thread.join(timeout=3)
 
     def check(self, name, mode):
         """One cluster: returns its row for the status file."""
@@ -1864,6 +1917,7 @@ class Watchdog:
             self.start_cpu()
             self.start_pulse()
             self.start_bark_reaper()
+            self.start_ci_limits()
         prev_sigterm = None
         if not once and hasattr(signal, 'SIGTERM') and threading.current_thread() is threading.main_thread():
             def _on_term(_signum, _frame):
@@ -1897,6 +1951,7 @@ class Watchdog:
                     self.lease.release()
                 self.publish_host_feed()
             self.stop_bark_reaper()
+            self.stop_ci_limits()
             self.stop_pulse()
             self.stop_cpu()
         return 0
