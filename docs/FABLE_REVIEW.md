@@ -47,7 +47,7 @@ If one is wrong, the search may have skipped a real Pisot polynomial.
 
 ![Where ASTRA's whole-branch caps sit on the exclusion map (ringed: the squares they added)](images/exclusions/astra-pr7.png)
 
-### 2. ASTRA exact residue-simplex verifier — PR [#3](https://github.com/d-day/pisot-search/pull/3)
+### 2. deadlift: ASTRA exact residue-simplex verifier — PR [#3](https://github.com/d-day/pisot-search/pull/3)
 
 This is the main check that rules out candidates the search could not discard quickly.
 
@@ -142,7 +142,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the mass-moment prune acts: L = 7 and above (lit)](images/exclusions/cut-l7.png)
 
-### 9. Direct test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
+### 9. bordercontrol: direct test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
 
 - **Claim:** when the walk of item 2 runs to full depth, the polynomials it leaves are the only ones in the simplex that can be Pisot, and each is decided by a Schur–Cohn count of its roots outside the unit circle.\
   The count is exact integer arithmetic; when it ties (a root on the unit circle), the candidate is decided by a 60-digit numerical root test instead.
@@ -299,7 +299,7 @@ This is the main check that rules out candidates the search could not discard qu
   - `A12.1.7` is a 0.025 s cache replay, not a search, and the run that wrote that cache is not recorded.
   - Rerunning them through the harness would settle it. It could only confirm or remove exclusions already counted, never add one.
 
-### 18. Stage-2 Python AM–GM prefilter and factored filter — commit `e480efc`, PR [#696](https://github.com/d-day/pisot-search/pull/696)
+### 18. bouncer: Stage-2 Python AM–GM prefilter and factored filter — commit `e480efc`, PR [#696](https://github.com/d-day/pisot-search/pull/696)
 
 - **Claim:** `prefilter_rejects` (exact Bareiss discriminant plus exact `Fraction` in the `1e-9` margin zone) and `amgm_filter` (exact SymPy `ZZ` factorization, `Z[ω]` Φ₃ integrality `2/gcd(a,b)`, and `B1` parity `2/res`) reject only `Q` that cannot come from a Pisot unit.
 - **Used:** every emitted `Q` in `muse-resume/pipeline/q_search.py`.
@@ -308,7 +308,7 @@ This is the main check that rules out candidates the search could not discard qu
   [PR #696](https://github.com/d-day/pisot-search/pull/696) (`bd683d27`) replaced rounded `mp.mpf`/float arithmetic with exact pure-integer `_int_nth_root_floor` and `Fraction` comparisons and fixed the docstring sign; round-2 **Approve** (high confidence).
   Historical impact on pre-`#696` exclusions remains undecided; prefilter float margin remains conditional on ordinary math-library accuracy.
 
-### 19. LLL survivor certifier and C branch-and-bound loop — commit `e480efc`, `PR`s [#148](https://github.com/d-day/pisot-search/pull/148), [#150](https://github.com/d-day/pisot-search/pull/150), [#156](https://github.com/d-day/pisot-search/pull/156), [#682](https://github.com/d-day/pisot-search/pull/682)
+### 19. shrinkwrap: LLL survivor certifier and C branch-and-bound loop — commit `e480efc`, `PR`s [#148](https://github.com/d-day/pisot-search/pull/148), [#150](https://github.com/d-day/pisot-search/pull/150), [#156](https://github.com/d-day/pisot-search/pull/156), [#682](https://github.com/d-day/pisot-search/pull/682)
 
 - **Claim:** the LLL-reduced interval branch-and-bound search in `pisot_solver.py` (and its opt-in C loop `bb_walk.c`) returns `EMPTY` only when no Pisot polynomial lies in the survivor's residue simplex.
 - **Used:** fallback survivor certifier in `muse-resume/pipeline/pisot_solver.py` (`method='lll'`); `bb_engine='c'` is opt-in for test runs only.

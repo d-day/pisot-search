@@ -5,6 +5,7 @@ For the full audit — including proposed cuts, dead ends, certified coverage an
 
 The claims behind them, and their review status, are tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md).\
 Every exclusion in date order, with an interactive map, is in [EXCLUSION_LIBRARY.md](EXCLUSION_LIBRARY.md).\
+Codenames for features are listed in [CODENAMES.md](CODENAMES.md).\
 Dead ends are summarized in [CUTS_AUDIT.md](CUTS_AUDIT.md) §5 and kept in full in git tag `archive-2026-12` (`docs/archive/README.md`).
 
 ## Whole cells excluded before the search
@@ -84,10 +85,10 @@ All are on by default.
 | **Shared `A1B0` tree rule** | `A1` and `B0` | Not reviewed (`A.17`) |
 | **Cube-pair cut** (`ENUM_Q_VERSION = 2`) | `B1`, `t` = 13–17, `L` = 4–7 | Replay reviewed by Claude Opus 5.5; approved 2026-12-28 |
 | **Double-precision tail penalty** (`ENUM_Q_VERSION = 2`) | Every non-`RAW` mode | Reviewed by Claude Opus 5.5; approved 2026-12-28 |
-| **Stage-2 Python AM-GM & Φ₃ filters** (`q_search.py`) | Settling candidates | Not reviewed (`A.18`) |
-| **ASTRA exact verifier** | Settling survivors | Reviewed by Fable (`A.2`; second wanted) |
-| **Direct test of the walk's leftovers** | Settling survivors | Not reviewed (`A.9`) |
-| **LLL survivor certifier & opt-in C loop** | Settling survivors | C loop reviewed (`V1`); outer unreviewed (`A.19`) |
+| **bouncer:** Stage-2 Python AM-GM & Φ₃ filters (`q_search.py`) | Settling candidates | Not reviewed (`A.18`) |
+| **deadlift:** ASTRA exact verifier | Settling survivors | Reviewed by Fable (`A.2`; second wanted) |
+| **bordercontrol:** exact test of walk leftovers | Settling survivors | Not reviewed (`A.9`) |
+| **shrinkwrap:** LLL survivor certifier & opt-in C loop | Settling survivors | C loop reviewed (`V1`); outer unreviewed (`A.19`) |
 
 ### Where the cuts act
 
