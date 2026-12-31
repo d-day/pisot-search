@@ -17,6 +17,7 @@
 //     "fleetFeed": status_fleet.json as the watchdog writes it (nodes, flex fields), read before this render; the page adds
 //       the nodes it names to its feed lists, and words each flex node's row of the Nodes list ("orch".nodes) from it,
 //     "flexClick": a flex node's name, to press that name in the Nodes list after this render,
+//     "ddbAim": "up" or "down" to point the mouse at that half of the first capacity pill after this render,
 //     "hold": [ops] instead of a render: drive the page's own poll and redraw timing (see the loop below), print {hold: [...]}}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
@@ -141,6 +142,13 @@ for (const step of steps) {
       getBoundingClientRect: () => ({ left: 50, top: 100, right: 100, bottom: 120 }) };
     docOn.mouseover({ target });
   }
+  if (step.ddbAim) {  // the mouse goes onto one half of the first capacity pill (the stand-in pill is 900 px wide), then off
+    const at = { target: {}, clientX: step.ddbAim === 'down' ? 100 : 800, pointerType: 'mouse' };
+    const pill = el('ddbCap');
+    pill.getBoundingClientRect = () => ({ left: 0, width: 900 });
+    for (const fn of pill.__listeners.pointerleave || []) fn(at);
+    for (const fn of pill.__listeners.pointermove || []) fn(at);
+  }
   const rows = [];
   for (const part of el('heatGrid').innerHTML.split('<div class="heat-row').slice(1)) {
     const label = /<div class="rowlabel" title="([^"]*)"/.exec(part);
@@ -177,9 +185,9 @@ for (const step of steps) {
     stored: { ...stored },
     recentJobs: { sum: el('recentJobsSum').innerHTML, sumTitle: el('recentJobsSum').title, html: el('recentJobsBody').innerHTML,
       hidden: el('recentJobs').classList.contains('hidden') },
-    ddbCap: { html: el('ddbCap').innerHTML, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
+    ddbCap: { html: el('ddbCapText').innerHTML, aim: el('ddbCap').dataset.aim || null, down: el('ddbCapDown').disabled ? null : el('ddbCapDown').title, up: el('ddbCapUp').disabled ? null : el('ddbCapUp').title, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
       title: el('ddbCap').title, role: el('ddbCap').getAttribute('role') },
-    ddbCap2: { html: el('ddbCap2').innerHTML, cls: el('ddbCap2').className, hidden: el('ddbCap2').classList.contains('hidden'),
+    ddbCap2: { html: el('ddbCap2Text').innerHTML, aim: el('ddbCap2').dataset.aim || null, down: el('ddbCap2Down').disabled ? null : el('ddbCap2Down').title, up: el('ddbCap2Up').disabled ? null : el('ddbCap2Up').title, cls: el('ddbCap2').className, hidden: el('ddbCap2').classList.contains('hidden'),
       title: el('ddbCap2').title, role: el('ddbCap2').getAttribute('role') },
     local: Object.fromEntries(['pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
