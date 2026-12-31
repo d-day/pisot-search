@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T07:12:09Z",
+ "generated_at": "2026-12-31T07:13:09Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,69 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/format-agents-and-routing",
-   "conclusion": "success",
-   "created": "2026-12-31T05:48:45Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52911166226,
-   "jobs": 18,
-   "longest_job": 142.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 892,
-   "slowest_checkout": 6.0,
-   "start_spread": 165.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     134.6,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     82.6,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     76.1,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     69.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     66.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     64.0,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     62.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 87.3,
-    "changes": 3.0,
-    "checks": 10.0,
-    "cluster": 48.3,
-    "fleet": 10.3,
-    "gap": 6.0,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 171.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1587,6 +1524,62 @@
     "wait": 2.0
    },
    "wall": 186.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/a-6-track-2-lat_prune-joint-projection",
+   "conclusion": "success",
+   "created": "2026-12-31T07:09:22Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52921178325,
+   "jobs": 14,
+   "longest_job": 147.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 905,
+   "slowest_checkout": 6.0,
+   "start_spread": 179.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     139.0,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     95.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     81.3,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     68.3,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     62.3,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     62.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 149.0,
+    "changes": 3.0,
+    "checks": 6.0,
+    "gap": 21.0,
+    "turnstile": 4.0,
+    "wait": 5.0
+   },
+   "wall": 188.0,
    "warn_sec": 150.0
   }
  ],
