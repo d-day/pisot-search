@@ -395,7 +395,7 @@ def test_dashboard_contract():
     for tip in ('Enumerated; not yet certified',
                 'Survivor neither EMPTY nor FOUND; blocks certification',
                 'Certified caps: excluded cells need no enumeration',
-                'Live nodes/sec, GCP + AWS',
+                'Live nodes/sec, seven V32 fleet (OCI flex + AWS + GCP)',
                 'Survivors / proven EMPTY; valid = FOUND',
                 'flat at 0 = offline',
                 'Assume a new cut halves remaining nodes',

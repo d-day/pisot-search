@@ -3462,7 +3462,7 @@ const coordKept = (t, nodes, i) => nodes * ((COORD_CAP_KEEP[t] || [1, 1])[i]);
 const ETA_ROWS = [
   { t:12, totalTasks:26, nodes:[25e9, 55e9],   verdict:'On track',            cls:'v-ok' },
   { t:13, totalTasks:28, nodes:[250e9, 550e9], verdict:'Feasible',            cls:'v-mid' },
-  { t:14, totalTasks:20, nodes:[3.62e12, 3.62e12], verdict:'Cellblock active', cls:'v-mid' }, // sampler Dec29 2000 paths/slice predates v7; 8.74e12 without Cellblock; 3350-4020 core-h, 15-18h, $40-47 modelled excl survivor/reuse-off/tail
+  { t:14, totalTasks:20, nodes:[3.47e12, 3.77e12], verdict:'Cellblock active', cls:'v-mid' }, // sampler Dec29 2000 paths/slice predates v7, 3.62e12 +-4% row SE with Cellblock; 8.74e12 without Cellblock; 3350-4020 core-h, 15-18h, $40-47 modelled excl survivor/reuse-off/tail
   { t:15, totalTasks:23, nodes:[coordKept(15, rootKept(15, 25e12, 0), 0), coordKept(15, rootKept(15, 55e12, 1), 1)], verdict:'Needs new culls',   cls:'v-warn' },
   { t:16, totalTasks:33, nodes:[rootKept(16, 250e12, 0), rootKept(16, 550e12, 1)], verdict:'Needs breakthrough',cls:'v-bad' },
   { t:17, totalTasks:26, nodes:[rootKept(17, 2.5e15, 0), rootKept(17, 5.5e15, 1)], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
