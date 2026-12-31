@@ -15,11 +15,10 @@
  },
  "t14_verdict": {
   "ready": false,
-  "headline": "t=14 not ready to run whole",
-  "ready_cells": "L=2-4 ready; L>=9 excluded/capped",
-  "waiting": "L=5-6 prefix thinning; L=7-8 certs unreviewed",
+  "headline": "t=14 Cellblock active; L=5-6 remain",
+  "ready_cells": "L=2-4 ready; L=7-8 Cellblock-closed (A1 L=8 remains); L>=9 excluded/capped",
+  "waiting": "L=5-6 prefix thinning",
   "blockers": [
-   "root-coord certs review + wire caps",
    "prefix exclusion in enum path",
    "AWALK extend-or-kill decision"
   ]
@@ -217,16 +216,16 @@
    "proposer": "Fable"
   },
   {
-   "name": "Root-coord certs",
+   "name": "Cellblock certs",
    "codename": "cellblock-warden",
-   "status": "waiting-verify",
-   "owner": "Drew",
+   "status": "active",
+   "owner": "nobody",
    "rows": [
     "closes t14 L7-8",
-    "1,296 claims, 12.2M certs",
-    "replay pending"
+    "reviewed, in proof #920",
+    "3.62e12 nodes remain"
    ],
-   "note": "unreviewed; wire caps?",
+   "note": "was 8.74e12 pre-Cellblock",
    "cells": "t=14 L=7-8",
    "proposer": "Astra"
   },
@@ -2218,7 +2217,7 @@
   {
    "t": 14,
    "L": 7,
-   "state": "waiting-verify",
+   "state": "excluded",
    "provenance": "sampled-fleet",
    "sampled_log10": 12.43,
    "sampled_rel_se": 0.071,
@@ -2249,7 +2248,7 @@
   {
    "t": 14,
    "L": 8,
-   "state": "waiting-verify",
+   "state": "measured",
    "provenance": "sampled-fleet",
    "sampled_log10": 12.56,
    "sampled_rel_se": 0.05,
@@ -3171,11 +3170,11 @@
   {
    "t": 14,
    "baseline_log10": 13.19,
-   "current_log10": 12.94,
-   "verified_log10": 12.94,
+   "current_log10": 12.56,
+   "verified_log10": 12.56,
    "proposed_log10": 13.0,
    "provenance": "sampled-fleet L2-8",
-   "verdict": "not ready: L5-8 waiting",
+   "verdict": "Cellblock active; L5-6 remain",
    "paths": 1974000,
    "rel_se": 0.039
   },

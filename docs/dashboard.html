@@ -673,7 +673,7 @@
     <div class="heat-foot">
       <div class="heat-legend heat-options" role="group" aria-label="Show">
         <span class="leg-k">Show</span>
-        <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
+        <label class="li" title="Quadrants Cellblock (root-coordinate certificates, merged #920, reviewed, in proof) closes: t=14 A0/B0/B1 L=7,8 and A1 L=7. Workers skip these cells."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by Cellblock, reviewed (#920)</label>
         <label class="li" title="Each row's little node marks: one for every node that is online (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
       </div>
       <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7: peak-cost band</div>
@@ -684,7 +684,7 @@
   </section>
   <div id="heatTooltip"></div>
   <section class="kpis">
-    <div class="card kpi" title="Live nodes/sec, GCP + AWS">
+    <div class="card kpi" title="Live nodes/sec, seven V32 fleet (OCI flex + AWS + GCP)">
       <div class="kpi-label">Combined Speed</div>
       <div id="kpiNps" class="kpi-val">—</div>
       <div id="kpiNodes" class="kpi-sub">0 nodes active</div>
@@ -730,13 +730,14 @@
       </div>
       <div class="eta-top">
         <div class="burn-stats">
-          <div><div class="burn-label">Combined speed</div><div class="burn-val"><span id="eSpeed">6.62</span> <small>M nodes/s</small></div></div>
-          <div><div class="burn-label">Burn rate</div><div class="burn-val" id="eBurn">$1.88<small>/hr</small></div></div>
+          <div><div class="burn-label">Combined speed</div><div class="burn-val"><span id="eSpeed">56.0</span> <small>M nodes/s</small></div></div>
+          <div><div class="burn-label">Burn rate</div><div class="burn-val" id="eBurn">$2.64<small>/hr</small></div></div>
           <div><div class="burn-label">Proof work done</div><div class="burn-val">~18% <small>by predicted nodes</small></div></div>
         </div>
         <div class="faceoff">
           <div class="fo-label">Efficiency face-off · nodes per $</div>
           <div class="fo-row"><span style="color:#38bdf8">GCP</span><div class="fo-track"><div class="fo-fill" id="foGcpFill" style="width:56%;background:#38bdf8"></div></div><span id="foGcpVal">8.4B/$</span></div>
+          <div class="fo-row"><span style="color:#e879f9">OCI</span><div class="fo-track"><div class="fo-fill" id="foOraFill" style="width:0%;background:#e879f9"></div></div><span id="foOraVal">—</span></div>
           <div class="fo-row"><span style="color:#f5a623">AWS</span><div class="fo-track"><div class="fo-fill" id="foAwsFill" style="width:100%;background:#f5a623"></div></div><span id="foAwsVal" style="color:#2ee6a8;font-weight:700">14.8B/$ ✓</span></div>
         </div>
       </div>
@@ -749,7 +750,7 @@
           <button type="button" data-fleet="8" title="Fleet 8×: ETA ÷8, cost unchanged" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
         </div>
         <button type="button" class="cull-btn" id="cullToggle" title="Assume a new cut halves remaining nodes" aria-pressed="false">+ assume a new 2× cull</button>
-        <button type="button" class="cull-btn" id="propToggle" title="Show the ETA table (t=16 and t=17) and the heat map as if the proposed, unreviewed exclusions were adopted. Workers do not skip these cells." aria-pressed="false">Proposed exclusions: off</button>
+        <button type="button" class="cull-btn" id="propToggle" title="Show t=16 and t=17 as if proposed, unreviewed exclusions were adopted. Workers do not skip those cells. Cellblock t=14-15 closures are reviewed/active (#920) and already counted." aria-pressed="false">Proposed exclusions: off</button>
       </div>
       <div id="etaRows"></div>
       <div class="eta-foot" id="etaFoot"></div>
@@ -770,35 +771,35 @@
         <div id="bT12Core" class="kpi-val">—</div>
         <div id="bT12Cost" class="kpi-sub">—</div>
       </div>
-      <div class="card kpi" title="Enumeration engine; speedup vs v0.5">
-        <div class="kpi-label">Engine Version</div>
-        <div class="kpi-val" style="color:var(--green)">v0.6.1</div>
-        <div class="kpi-sub">~5× over v0.5 (B1)</div>
+      <div class="card kpi" title="ETA basis: Dec 29 sampler, 2,000 paths/slice, predates ENUM_Q_VERSION 7">
+        <div class="kpi-label">ETA Basis</div>
+        <div class="kpi-val" style="color:var(--green)">Sampler Dec 29</div>
+        <div class="kpi-sub">2,000 paths/slice · predates v7</div>
       </div>
     </section>
     <section class="card">
       <div class="sec-title">
-        <span>Projected Compute &amp; Wall Clock (v0.6.1 @ Current Fleet)</span>
+        <span>Projected Compute &amp; Wall Clock (sampler Dec 29 @ seven V32s)</span>
         <span id="bFleetMeta" class="mono">—</span>
       </div>
       <table class="eta-table mono">
         <thead>
-          <tr><th>Half-deg t</th><th>Est Nodes (v0.6.1)</th><th>Core-Hours</th><th>Wall ETA</th><th>Est Spot $</th></tr>
+          <tr><th>Half-deg t</th><th>Est Nodes (sampler)</th><th>Core-Hours</th><th>Wall ETA</th><th>Est Spot $</th></tr>
         </thead>
         <tbody id="bEtaBody"></tbody>
       </table>
       <div style="font-size:0.71rem;color:var(--muted);margin-top:8px;">
-        Based on v0.6.1 calibrated B1 speedup (4.3×–6.4× over v0.5) + Astra PR #7 rational L-caps (78/263 tasks removed for t=12..17) + root-bound caps from PR #146 (15 more tasks) + root-coordinate closures at t=14–15 (14 more tasks; both scaled by estimates from the t=13 ledger).
+        t=14: Dec 29 sampler (2,000 paths/slice, predates ENUM_Q_VERSION 7) 8.74e12 nodes without Cellblock, 3.62e12 with Cellblock (#920, reviewed/active; closes A0/B0/B1 L=7,8 + A1 L=7) = 3,350–4,020 core-hours, 15–18 h wall and $40–47 modelled on the seven V32s (224 vCPU, $2.64/hr), excluding survivor checking, reuse-off cost and idle/tail. Other rows: older calibrated estimates, not re-sounded.
       </div>
     </section>
     <section class="card">
       <div class="sec-title">
-        <span>Verified Engine Benchmarks (v0.5 → v0.6.1)</span>
+        <span>Verified Engine Benchmarks (v0.5 → v0.6.1, historical)</span>
         <span class="mono">100% exact Q parity</span>
       </div>
       <table class="eta-table mono">
         <thead>
-          <tr><th>Benchmark Case</th><th>v0.5 Nodes</th><th>v0.6.1 Nodes</th><th>Node Cut</th><th>Wall Cut</th></tr>
+          <tr><th>Benchmark Case</th><th>v0.5 Nodes</th><th>v0.6.1 Nodes (hist.)</th><th>Node Cut</th><th>Wall Cut</th></tr>
         </thead>
         <tbody>
           <tr><td>B9 d1 L=4</td><td>4.26M</td><td>0.86M</td><td style="color:var(--green)">4.96×</td><td style="color:var(--green)">5.25×</td></tr>
@@ -2487,11 +2488,11 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
   const production = tagged.filter(x => !x.test_run);
   setText($('actMeta'), checkpointMeta(production));
   patchHtml($('actList'), checkpointRows(production));
-  const cloudLive = [gcp, aws].filter(isLive);
+  const cloudLive = [gcp, aws, ora].filter(isLive); // seven V32s: OCI flex + AWS + GCP
   const cloudNps = cloudLive.reduce((s, d) => s + (d.current_nps || 0), 0);
-  const liveVcpus = cloudLive.reduce((s, d) => s + Math.max(0, (d.vcpus || 0) - (unmanagedOf(d) ? unmanagedOf(d).cores : 0)), 0) || 128;
+  const liveVcpus = cloudLive.reduce((s, d) => s + Math.max(0, (d.vcpus || 0) - (unmanagedOf(d) ? unmanagedOf(d).cores : 0)), 0) || 224; // seven V32s default when nothing live
   const effNps = Math.max(cloudNps, liveVcpus * 0.25e6);
-  const hourlyFleetUsd = (gcp && isLive(gcp) ? 0.32 : 0) + (aws && isLive(aws) ? Math.round((aws.vcpus || 32) / 32) * 0.40 : 0) || 1.52;
+  const hourlyFleetUsd = (gcp && isLive(gcp) ? 0.45 : 0) + (aws && isLive(aws) ? Math.round((aws.vcpus || 32) / 32) * 0.48 : 0) + (ora && isLive(ora) ? Math.round((ora.vcpus || 32) / 32) * 0.248 : 0) || 2.64; // 3xOCI flex $0.248 + aws-east1 $0.65/east2 $0.40/west2 $0.40 (avg $0.48) + gcs-cent1 $0.45 = $2.64/hr
   $('bVcpus').textContent = `${liveVcpus} vCPUs`;
   $('bRatePerCore').textContent = `${(effNps / 1e6).toFixed(1)}M/s (${(effNps / 1e6 / liveVcpus).toFixed(2)}M/c)`;
   $('bFleetMeta').textContent = `${liveVcpus} vCPUs · ~$${hourlyFleetUsd.toFixed(2)}/hr`;
@@ -2500,8 +2501,10 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
     etaSpeed = cloudNps / 1e6; etaBurn = hourlyFleetUsd;
     setText($('eSpeed'), etaSpeed.toFixed(2));
     patchHtml($('eBurn'), `$${etaBurn.toFixed(2)}<small>/hr</small>`);
-    const gB = (gcp && isLive(gcp)) ? (gcp.current_nps || 0) * 3600 / 0.32 / 1e9 : 0;
-    const aB = (aws && isLive(aws)) ? (aws.current_nps || 0) * 3600 / Math.max(0.40, Math.round((aws.vcpus || 32) / 32) * 0.40) / 1e9 : 0;
+    const gB = (gcp && isLive(gcp)) ? (gcp.current_nps || 0) * 3600 / 0.45 / 1e9 : 0;
+    const aB = (aws && isLive(aws)) ? (aws.current_nps || 0) * 3600 / Math.max(0.48, Math.round((aws.vcpus || 32) / 32) * 0.48) / 1e9 : 0;
+    const oB = (ora && isLive(ora)) ? (ora.current_nps || 0) * 3600 / Math.max(0.248, Math.round((ora.vcpus || 32) / 32) * 0.248) / 1e9 : 0;
+    if (oB > 0) { $('foOraFill').style.width = (100 * oB / Math.max(gB, aB, oB)).toFixed(0) + '%'; $('foOraVal').textContent = oB.toFixed(1) + 'B/$'; }
     if (gB > 0 && aB > 0) {
       const mx = Math.max(gB, aB);
       $('foGcpFill').style.width = (100 * gB / mx).toFixed(0) + '%';
@@ -2517,7 +2520,7 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
   const v061Nodes = [
     { t: 12, deg: '26–28', nodes: 35e9 },
     { t: 13, deg: '28–30', nodes: 350e9 },
-    { t: 14, deg: '30–32', nodes: 1.0e12 },
+    { t: 14, deg: '30–32', nodes: 3.62e12 }, // sampler Dec29 with Cellblock; 8.74e12 without
     { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) * COORD_CAP_KEEP[15][0] },
   ];
   const t12Row = cov.find(r => r.t === 12);
@@ -3198,7 +3201,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     return `<span style="color:#8d9cbd">${s.st === 'faint' ? faint : 'pending'}</span>`;
   };
   const rcNote = (mode, t, L, q) => mode === 'proof' && proofView.stateOf(t, L, q).st !== 'excluded' && rootCoordClosed(t, L, q)
-    ? ' <span style="color:#e879f9" title="Every first coefficient is covered by certificates that the exact checker accepted. Not a cap, not reviewed.">· closed by certificates, unreviewed</span>' : '';
+    ? ' <span style="color:#e879f9" title="Cellblock: certificates reviewed and in proof (#920); workers skip this cell.">· closed by Cellblock, reviewed</span>' : '';
   const detailHtml = (mode, t, L) =>
     `<b style="color:#e7edf9">${viewOf(mode).tag}t=${t} (d=${2*t+3}) · L=${L}</b> · ` +
     quads.map(q => `${qLabel(q)} ${statusHtml(viewOf(mode), t, L, q)}${rcNote(mode, t, L, q)}`).join(' · ');
@@ -3459,12 +3462,12 @@ const coordKept = (t, nodes, i) => nodes * ((COORD_CAP_KEEP[t] || [1, 1])[i]);
 const ETA_ROWS = [
   { t:12, totalTasks:26, nodes:[25e9, 55e9],   verdict:'On track',            cls:'v-ok' },
   { t:13, totalTasks:28, nodes:[250e9, 550e9], verdict:'Feasible',            cls:'v-mid' },
-  { t:14, totalTasks:20, nodes:[coordKept(14, rootKept(14, 2.5e12, 0), 0), coordKept(14, rootKept(14, 5.5e12, 1), 1)], verdict:'Expensive',         cls:'v-warn' },
+  { t:14, totalTasks:20, nodes:[3.47e12, 3.77e12], verdict:'Cellblock active', cls:'v-mid' }, // sampler Dec29 2000 paths/slice predates v7, 3.62e12 +-4% row SE with Cellblock; 8.74e12 without Cellblock; 3350-4020 core-h, 15-18h, $40-47 modelled excl survivor/reuse-off/tail
   { t:15, totalTasks:23, nodes:[coordKept(15, rootKept(15, 25e12, 0), 0), coordKept(15, rootKept(15, 55e12, 1), 1)], verdict:'Needs new culls',   cls:'v-warn' },
   { t:16, totalTasks:33, nodes:[rootKept(16, 250e12, 0), rootKept(16, 550e12, 1)], verdict:'Needs breakthrough',cls:'v-bad' },
   { t:17, totalTasks:26, nodes:[rootKept(17, 2.5e15, 0), rootKept(17, 5.5e15, 1)], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
 ];
-let etaFleet = 1, etaCull = false, etaSpeed = 5.0, etaBurn = 1.52, etaCovMap = new Map();
+let etaFleet = 1, etaCull = false, etaSpeed = 56.0, etaBurn = 2.64, etaCovMap = new Map();
 let proposedExclusions = false;
 function fmtDays(d) {
   if (d < 1/24) return Math.max(1, Math.round(d * 1440)) + 'm';
@@ -3531,16 +3534,16 @@ function renderEta() {
   }
   patchHtml($('etaRows'), html);
   patchHtml($('etaFoot'),
-    `ETA = calibrated v0.6.1 remaining nodes ÷ live combined speed; cost = ETA × live burn. ` +
+    `ETA = remaining nodes ÷ speed (default seven V32s: 224 vCPU, 56M nodes/s floor, $2.64/hr); cost = ETA × burn, modelled. ` +
     `<b>Root-bound caps:</b> t=14–17 nodes cut to 62–85% for the 15 cells PR #146 removes (estimated from the t=13 ledger, not measured). ` +
-    `<b>Root-coordinate closures:</b> the 14 more cells they remove at t=14 and 15 are counted too: t=14 keeps 24–41% (planning 1,500–3,500 core-hours), ` +
+    `<b>Cellblock (reviewed/active, #920):</b> closes t=14 A0/B0/B1 L=7,8 + A1 L=7; sampler Dec 29 (2,000 paths/slice, predates v7) t=14 8.74e12 nodes without, 3.62e12 with = 3,350–4,020 core-hours, 15–18 h, $40–47 modelled excl. survivor/reuse-off/tail. ` +
     `t=15 at most 62% (a ceiling, not a bracket: open cells are not thinned). Estimates, not measured. ` +
     (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost unchanged. ` : '') +
     (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve. ` : '') +
     (proposedExclusions ? `<b>Proposed exclusions on (unreviewed):</b> the outlined heat-map cells read as excluded and every row from t=16 loses them. ` +
       `<b>t=16–17</b> are a ceiling, not a bracket: each closed cell is credited at what the cell at the same depth below its cap cost at t=13, and open cells are not thinned, so ` +
       [16, 17].map(t => `t=${t} keeps ${Math.round(100 * proposedKeep(t).keep)}%`).join(', ') + ` of its nodes. ` +
-      `A B0 cell that closes without its A1 partner is credited nothing, because the t=13 ledger books that tree on A1. Workers do not skip any of these cells. ` : `<b>Proposed exclusions off:</b> every row uses the production caps only; the outlined root-coordinate cells are still enumerated. `) +
+      `A B0 cell that closes without its A1 partner is credited nothing, because the t=13 ledger books that tree on A1. Workers do not skip any of these cells. ` : `<b>Proposed exclusions off:</b> t=16-17 use production caps only; Cellblock t=14-15 closures are active and counted either way. `) +
     `<b>Cost is modelled, so read it as a floor:</b> it is nodes ÷ live speed × live burn. On 2026-12-22 the same kind of model said $25.32 for AWS while AWS billed $38.35 (1.51×), mostly node-hours the model never counted (docs/COST_ACCOUNTING.md). ` +
     `<b>t=17 is the wall:</b> closing the full proof needs better mathematics, not just more cloud.`);
 }

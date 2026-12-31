@@ -372,14 +372,15 @@ class IntroPage(unittest.TestCase):
         self.assertGreater(self.story['burn_usd_h'], 0)
 
     def test_the_root_caps_scale_the_t14_to_t17_rows(self):
-        """The dashboard multiplies those rows by ROOT_CAP_KEEP, and t = 14, 15 by COORD_CAP_KEEP too;
-        the story must do the same."""
+        """The dashboard multiplies t = 15..17 by ROOT_CAP_KEEP, and t = 15 by COORD_CAP_KEEP too;
+        t = 14 is sampler-direct (Cellblock already counted), so no keep factor applies. The story
+        must do the same."""
         with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
             page = f.read()
         raw = {int(t): float(a) for t, a in re.findall(r'rootKept\((\d+), ([\d.]+e\d+), 0\)', page)}
         keep = {int(t): float(a) for t, a, _ in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]',
                                                           re.search(r'const ROOT_CAP_KEEP = \{(.*?)\};', page, re.S).group(1))}
-        self.assertEqual(sorted(raw), [14, 15, 16, 17])
+        self.assertEqual(sorted(raw), [15, 16, 17])
         coord = {int(t): float(a) for t, a, _ in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]',
                                                            re.search(r'const COORD_CAP_KEEP = \{(.*?)\};', page, re.S).group(1))}
         self.assertEqual(sorted(coord), [14, 15])          # root-coordinate closures in the search
