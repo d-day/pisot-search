@@ -23,6 +23,7 @@ These rules are specific to this list.
 - **`A.10`:** done. Reviewed by ASTRA on 2026-12-31, approved: [reviews/A10_astra_review.md](reviews/A10_astra_review.md). Two small checker findings in `caps_check.py`.
 - **`A.9`:** wanted. See below.
 - **Items 15–17:** reviewed by ASTRA on 2026-12-31: 15 approve with conditions, 16 approve, 17 reject cache reuse as it stands: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).
+- **Item 15, exact re-check:** wanted. Fable wrote the integer decision behind `ENUM_Q_LF_EXACT` (off by default) to meet the conditions: [reviews/A15_lf_exact_design.md](reviews/A15_lf_exact_design.md). Review the derivation and `lfx_decide` in `enum_q.c` before any proof use.
 
 ## C.1: the degree-9 conditions
 

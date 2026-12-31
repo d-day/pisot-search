@@ -66,6 +66,7 @@ MENTIONED_ONLY = frozenset((
     'docs/reviews/A6_tz_exact_design.md',   # docstring in analysis/test_tz_exact.py
     'docs/reviews/A6_fix_first_design.md',  # docstring in analysis/test_a6_fix_first.py
     'docs/reviews/A6_astra_review.md',   # docstring in analysis/test_enum_q_vb_prepare.py
+    'docs/reviews/A15_lf_exact_design.md',   # docstring in analysis/test_lf_exact.py
     'docs/reviews/STEP0_root_coordinate_signoff.md',   # docstring in analysis/test_coord_caps.py
     'cluster/node/README.md',         # docstring in cluster/node/test_grace_commitment.py
     'analysis/cube-pair/astra_a/kernel_a.md',   # docstrings in analysis/test_cube_pair_probe_a.py, test_cube_pair_real_units_a.py
