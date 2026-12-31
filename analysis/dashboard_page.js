@@ -14,6 +14,8 @@
 //     "beats": true to read back the heartbeat ring and the provider dots (the "beat" field, else null),
 //     "counts": true to read back how many times the two big blocks were written or left alone (the "htmlWrites" field, else null),
 //     "proposed": true to press the Proposed exclusions toggle before this render,
+//     "fleetFeed": status_fleet.json as the watchdog writes it (nodes, flex fields), read before this render; the page adds
+//       the nodes it names to its feed lists, and draws a card for each flex node (the "flex" field of the output),
 //     "hold": [ops] instead of a render: drive the page's own poll and redraw timing (see the loop below), print {hold: [...]}}, ...]}
 // hover: the mouse goes onto that run's about button after the render
 // pulse: laid over the gcp feed, as from the relay
@@ -58,7 +60,7 @@ const winOn = {};  // what the page listens to on the window (scroll, touchstart
 const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, setJobsStatus };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, setJobsStatus, setFleetFeed, FEED_NODE_NAME, ORA_BIG_TAGS, N_INSTANCES };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
@@ -110,6 +112,7 @@ for (const step of steps) {
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
   for (const k of step.enable || []) page.setUserSwitch(k, true);
   if (step.fleet) page.applyConfiguredOracle(step.fleet);
+  if (step.fleetFeed) page.setFleetFeed(step.fleetFeed);   // status_fleet.json: adopts unknown nodes, feeds the flex cards
   page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it
   page.setDdbStatus(step.ddbStatus2, 'pisot-pieces-2');   // status_ddb_pisot-pieces-2.json, likewise
   page.setJobsStatus(step.jobsStatus);   // status_jobs.json (the recent jobs strip), none unless a step brings it
@@ -191,6 +194,9 @@ for (const step of steps) {
     beat: !step.beats ? null : { ring: el('heartbeat').classList.contains('beat'), age: el('heartbeat-age').textContent,
       dots: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, { cls: el('dot' + k).className,
         beat: el('dot' + k).classList.contains('beat'), delay: el('dot' + k).style['--beat-delay'] ?? null }])) },
+    flex: { html: el('flexNodes').innerHTML, hidden: el('flexNodes').classList.contains('hidden'),
+      lists: { ora: page.DEFAULT_ORA_LIST.map(x => x.tag), aws: page.DEFAULT_AWS_LIST.map(x => x.tag), order: [...page.HEAT_NODE_ORDER],
+        big: [...page.ORA_BIG_TAGS], names: { ...page.FEED_NODE_NAME }, counts: { ...page.N_INSTANCES } } },
     short: (step.short || []).map(page.fmtShort),
     leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
     legTags: [...el('sparkLeg').innerHTML.matchAll(/class="svc-tag [^"]*">([^<]*)</g)].map(m => m[1]),

@@ -1,0 +1,181 @@
+"""DRAWBRIDGE step 4: nodes from status_fleet.json, and the flex cards.
+
+Run: python3 analysis/test_dashboard_flex.py
+
+Renders the real docs/dashboard.html in node (analysis/dashboard_page.js) with fixture status_fleet.json files.
+Skipped, and says so, where node is missing.
+"""
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import test_test_runs as tr  # noqa: E402
+
+NOW = tr.NOW
+NOW_S = NOW // 1000
+HTML = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'docs', 'dashboard.html')
+
+
+def fixed(name, provider='oci'):
+    return {'name': name, 'cluster': name, 'provider': provider, 'state': 'stopped'}
+
+
+def flex(name, state=None, **kw):
+    n = {'name': name, 'cluster': name, 'provider': 'oci', 'state': 'stopped', 'node_shape': 'flex'}
+    if state:
+        n['flex_state'] = state
+    n.update(kw)
+    return n
+
+
+def try_(vcpus, ad, outcome, ago=60, shape='VM.Standard.E4.Flex', memory_gb=64, usd=0.448):
+    return {'ts': NOW_S - ago, 'shape': shape, 'vcpus': vcpus, 'memory_gb': memory_gb, 'ad': ad, 'hourly_usd': usd, 'outcome': outcome}
+
+
+def fleet(*nodes, age=30):
+    return {'v': 1, 'updated_ts': NOW_S - age, 'stale_after_sec': 300, 'nodes': list(nodes)}
+
+
+def page(*fleets):
+    steps = [{'now': NOW, **({'fleetFeed': f} if f is not None else {})} for f in fleets]
+    return tr.render(*steps)
+
+
+def cards(p):
+    return re.findall(r'<li class="flex-card ([^"]*)" data-flex="([^"]*)"', p['flex']['html'])
+
+
+def test_no_flex_nodes_page_is_as_before():
+    base, plain, known = page(None, fleet(), fleet(fixed('oci-e5-ad1'), fixed('aws-east1', 'aws')))
+    if base is None:
+        return
+    for p in (plain, known):
+        assert p['flex']['hidden'] and p['flex']['html'] == '', 'no flex card without a flex node'
+        assert p['flex']['lists'] == base['flex']['lists'], 'known nodes add nothing to the lists'
+        for key in ('status', 'kpi', 'orch', 'switches', 'legTags'):
+            assert p[key] == base[key], key
+    lists = base['flex']['lists']
+    assert lists['ora'] == ['ORA-E5', 'ORA-E3', 'ORA-S3', 'ORA-BIG'] and lists['aws'] == ['AWS-E1', 'AWS-E2', 'AWS-W2']
+    assert lists['big'] == ['ORA-BIG']
+
+
+def test_each_flex_state_has_a_badge_with_words():
+    f = fleet(
+        flex('oci-flex-1', 'running', shape='VM.Standard.E4.Flex', vcpus=32, memory_gb=64.0, hourly_usd=0.248, market='preemptible',
+             flex_ts=NOW_S - 20, flex_attempts=[try_(32, 2, 'created', 100, usd=0.248)]),
+        flex('oci-flex-2', 'searching', flex_ts=NOW_S - 5, flex_attempts=[try_(64, 1, 'no_capacity'), try_(32, 1, 'no_capacity', 30)]),
+        flex('oci-flex-3', 'no_capacity', flex_ts=NOW_S - 40, flex_attempts=[try_(64, 3, 'limit', 90)]),
+        flex('oci-flex-4', 'reclaimed', shape='VM.Standard.E5.Flex', vcpus=64, memory_gb=64.0, hourly_usd=0.51, market='preemptible',
+             flex_ts=NOW_S - 50),
+        flex('oci-flex-5', 'off', flex_ts=NOW_S - 70, flex_attempts=[try_(32, 1, 'error', 600)]))
+    got = page(f)
+    if got is None:
+        return
+    p = got[0]
+    assert not p['flex']['hidden']
+    html = p['flex']['html']
+    for word in ('running', 'searching', 'no capacity', 'reclaimed', 'off'):
+        assert f'</span>' in html and re.search(r'class="flex-badge flex-\w+">\S+ ' + word + '<', html), word
+    by = dict((n, c) for c, n in cards(p))
+    assert by['oci-flex-1'].startswith('flex-running') and by['oci-flex-4'].startswith('flex-reclaimed'), by
+    # the real machine, never the cluster file's default
+    assert 'E4.Flex · 32 vCPU · 64 GB · $0.25/h · preemptible' in html, html
+    assert 'E5.Flex · 64 vCPU · 64 GB · $0.51/h' in html
+    # the last tries, in plain English, newest first
+    assert '64 vCPU in domain 1: <b>no capacity</b>' in html
+    assert '64 vCPU in domain 3: <b>over a limit</b>' in html
+    assert '32 vCPU in domain 1: <b>error</b>' in html
+    assert html.index('32 vCPU in domain 1: <b>no capacity</b>') < html.index('64 vCPU in domain 1: <b>no capacity</b>'), 'newest try first'
+    assert 'no machine now' in html
+    assert 'Oracle took it back' in html
+
+
+def test_missing_fields_do_not_break_a_card():
+    f = fleet(flex('oci-flex-1'), flex('oci-flex-2', 'running'), flex('oci-flex-3', 'reclaimed', flex_attempts=[{'outcome': 'no_capacity'}, 'junk', None]),
+              flex('oci-flex-4', 'bogus_state', vcpus='many', hourly_usd=None, flex_attempts='no'))
+    got = page(f)
+    if got is None:
+        return
+    p = got[0]
+    assert len(cards(p)) == 4, cards(p)
+    assert 'state unknown' in p['flex']['html']
+    assert 'machine details not reported' in p['flex']['html']
+    assert 'no status file read' in p['flex']['html']
+    assert 'a size: <b>no capacity</b>' in p['flex']['html'], 'a try with no size still reads as a sentence'
+    assert 'undefined' not in p['flex']['html'] and 'NaN' not in p['flex']['html'] and 'null' not in p['flex']['html']
+
+
+def test_six_flex_nodes_join_the_big_group_without_moving_known_nodes():
+    f = fleet(*[flex(f'oci-flex-{i}', 'searching', flex_ts=NOW_S - 10) for i in range(1, 7)], fixed('oci-newbox'), fixed('aws-extra', 'aws'))
+    base, got = page(None, f)
+    if got is None:
+        return
+    lists = got['flex']['lists']
+    assert len(cards(got)) == 6
+    assert lists['ora'][:4] == ['ORA-E5', 'ORA-E3', 'ORA-S3', 'ORA-BIG'], 'known nodes keep their place'
+    assert lists['ora'][4:] == [f'ORA-FLEX-{i}' for i in range(1, 7)] + ['ORA-NEWBOX']
+    assert lists['aws'] == ['AWS-E1', 'AWS-E2', 'AWS-W2', 'AWS-EXTRA']
+    assert set(lists['big']) == {'ORA-BIG'} | {f'ORA-FLEX-{i}' for i in range(1, 7)}, 'flex is big, a fixed oci node is small'
+    assert lists['counts']['orb'] == 7 and lists['counts']['ora'] == 4 and lists['counts']['aws'] == 4, lists['counts']
+    assert lists['names']['ORA-FLEX-3'] == 'oci-flex-3' and lists['names']['ORA-E5'] == 'oci-e5-ad1'
+    assert lists['order'][:5] == ['GCP', 'AWS-E1', 'AWS-E2', 'AWS-W2', 'LOCAL'], 'known heat-map slots keep their order'
+    assert lists['order'][-1] == 'AWS-EXTRA' or 'AWS-EXTRA' in lists['order']
+    assert got['status']['pills']['Orb'].endswith(' · 0/7 up (0 vCPUs)'), got['status']['pills']
+    # the same file twice adds nothing twice
+    again = page(f, f)[1]
+    assert again['flex']['lists']['ora'] == lists['ora']
+
+
+def test_old_data_looks_old():
+    f_old_file = fleet(flex('oci-flex-1', 'searching', flex_ts=NOW_S - 3600), flex('oci-flex-2', 'running', flex_ts=NOW_S - 3600,
+                       shape='VM.Standard.E4.Flex', vcpus=32, memory_gb=64.0, hourly_usd=0.25))
+    f_old_fleet = fleet(flex('oci-flex-1', 'searching', flex_ts=NOW_S - 10), age=7200)
+    a, b = page(f_old_file, f_old_fleet)
+    if a is None:
+        return
+    by = dict((n, c) for c, n in cards(a))
+    assert ' old' in by['oci-flex-1'] and 'old' not in by['oci-flex-2'].split(), 'a running machine is the cloud\'s word, not the file\'s age'
+    assert '⏳ old: status written 1.00h ago' in a['flex']['html']
+    assert 'old data' in b['flex']['html'] and ' old' in cards(b)[0][0], 'a stale fleet file makes every card old'
+
+
+def test_feed_text_is_data_not_markup():
+    evil = '<img src=x onerror=alert(1)>'
+    f = fleet(flex('oci-flex-1', 'running', shape='VM.Standard.E4.Flex', vcpus=32, memory_gb=64, flex_ts=NOW_S,
+                   flex_attempts=[dict(try_(32, 1, 'no_capacity'), shape=evil, outcome='<b>x</b>')]),
+              flex('<script>alert(1)</script>', 'running'), flex('oci-flex-2', 'searching', shape=evil, market=evil),
+              fixed('"><svg onload=1>'))
+    got = page(f)
+    if got is None:
+        return
+    p = got[0]
+    html = p['flex']['html']
+    assert '<script' not in html and '<img' not in html and '<svg' not in html and 'onerror=' not in html.replace('&lt;img src=x onerror', ''), html
+    assert [n for _, n in cards(p)] == ['oci-flex-1', 'oci-flex-2'], 'a name that is not a plain node name gets no card and no feed'
+    assert p['flex']['lists']['ora'][4:] == ['ORA-FLEX-1', 'ORA-FLEX-2'] or p['flex']['lists']['ora'][4:] == [], p['flex']['lists']
+
+
+def test_page_source_wiring():
+    html = open(HTML, encoding='utf-8').read()
+    assert 'name="viewport" content="width=device-width, initial-scale=1' in html
+    assert 'id="flexNodes"' in html and "const FLEET_FEED = DEFAULT_ORCH.replace(" in html
+    assert 'prefers-reduced-motion: reduce' in html
+    for width in ('1100px', '768px', '640px'):
+        assert f'{width})' in html, width
+    assert 'min-height: 40px; min-width: 40px' in html, 'touch targets'
+    assert 'innerHTML' not in html[html.index('function flexShapeShort'):html.index('function renderFlexCards')], 'cards are built as escaped strings'
+    ids = re.findall(r'\bid="([^"]+)"', html)
+    assert len(ids) == len(set(ids)), 'duplicate id'
+
+
+if __name__ == '__main__':
+    test_no_flex_nodes_page_is_as_before()
+    test_each_flex_state_has_a_badge_with_words()
+    test_missing_fields_do_not_break_a_card()
+    test_six_flex_nodes_join_the_big_group_without_moving_known_nodes()
+    test_old_data_looks_old()
+    test_feed_text_is_data_not_markup()
+    test_page_source_wiring()
+    print('[ok] flex cards and nodes from status_fleet.json')

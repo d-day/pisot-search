@@ -1073,6 +1073,147 @@ class FleetStatusTest(unittest.TestCase):
         self.assertEqual(ca('stopping'), 'STOPPING')
 
 
+class FlexFleetTest(unittest.TestCase):
+    """DRAWBRIDGE step 4: status_fleet.json carries the flex fields (Interface D), read from status_flex_<cluster>.json.
+    Fixed nodes are unchanged; an unreadable file only leaves the fields out."""
+
+    NOW = 1798700100
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.reads = []
+        self.files = {}          # uri -> ('ok', bytes) | ('missing', None) | ('error', 'why')
+
+        def fake_read(uri):
+            self.reads.append(uri)
+            return self.files.get(uri, ('missing', None))
+        p = mock.patch.object(self.wd, 's3_read', fake_read)
+        p.start()
+        self.addCleanup(p.stop)
+        self.state = 'none'
+        self.info = {'provider': 'oci', 'status_uri': 's3://bkt/status_oci_flex_1.json', 'budget': 30.0,
+                     'node_name': 'oci-flex-1', 'wake': 'auto', 'hourly_usd': 0.7, 'workers': 32,
+                     'jobs_enabled': True, 'queue_enabled': True, 'node_shape': 'flex'}
+
+        def fake_ops(cluster, script, dry_run=False, timeout=180):
+            fake_ops.warnings = []
+            return (0, self.state) if script == 'node_state' else (0, '')
+        fake_ops.warnings = []
+        for target, repl in (('ops', fake_ops), ('cluster_info', lambda c: dict(self.info))):
+            q = mock.patch.object(self.wd, target, repl)
+            q.start()
+            self.addCleanup(q.stop)
+        self.w = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json'}, dry_run=True)
+        self.w.notify = lambda *a, **k: None
+
+    def flex_doc(self, state='searching', **kw):
+        doc = {'v': 1, 'cluster': 'oci-flex-1', 'state': state, 'updated_ts': self.NOW - 30, 'shape': None, 'vcpus': None,
+               'memory_gb': None, 'market': 'preemptible', 'hourly_usd': None, 'attempts': [
+                   {'ts': self.NOW - 60, 'shape': 'VM.Standard.E4.Flex', 'vcpus': 64, 'memory_gb': 64, 'ad': 1,
+                    'hourly_usd': 0.448, 'outcome': 'no_capacity'}]}
+        doc.update(kw)
+        return doc
+
+    def put(self, doc, cluster='oci-flex-1'):
+        self.files[f's3://bkt/status_flex_{cluster}.json'] = ('ok', json.dumps(doc).encode())
+
+    def node(self, state=None, hold=None):
+        row = self.w.check('oci-flex-1', 'watch')
+        if state:
+            row['state'] = state
+        if hold:
+            row['hold'] = hold
+        doc = self.w.fleet_status([row], now=self.NOW)
+        return doc['nodes'][0]
+
+    def test_each_flex_state(self):
+        got = {}
+        self.state = 'none'
+        for fstate in ('searching', 'no_capacity', 'released', 'error'):
+            self.put(self.flex_doc(fstate))
+            got[fstate] = self.node()['flex_state']
+        self.assertEqual(got, {'searching': 'searching', 'no_capacity': 'no_capacity', 'released': 'off', 'error': 'off'})
+        # created while the cloud has nothing, and nobody parked it: the machine was taken back
+        self.put(self.flex_doc('created', shape='VM.Standard.E4.Flex', vcpus=32, memory_gb=64, hourly_usd=0.248))
+        self.assertEqual(self.node()['flex_state'], 'reclaimed')
+        self.assertEqual(self.node(state='terminated')['flex_state'], 'reclaimed')
+        self.assertEqual(self.node(hold='released by person')['flex_state'], 'off', 'parked on purpose is not reclaimed')
+        # the cloud says it runs
+        self.state = 'running'
+        n = self.node()
+        self.assertEqual((n['flex_state'], n['node_shape']), ('running', 'flex'))
+        self.assertEqual((n['shape'], n['memory_gb'], n['market'], n['hourly_usd'], n['vcpus']),
+                         ('VM.Standard.E4.Flex', 64.0, 'preemptible', 0.248, 32), 'the machine that exists, not the file default')
+
+    def test_cloud_unknown_never_means_reclaimed(self):
+        self.state = 'unknown'
+        self.put(self.flex_doc('created', shape='VM.Standard.E4.Flex', vcpus=32, memory_gb=64, hourly_usd=0.248))
+        n = self.node()
+        self.assertNotIn('flex_state', n)
+        self.assertEqual(n['node_shape'], 'flex')
+
+    def test_missing_file_means_off_and_unreadable_leaves_fields_out(self):
+        self.assertEqual(self.node()['flex_state'], 'off')          # no file yet and no machine
+        self.assertNotIn('flex_attempts', self.node())
+        self.files['s3://bkt/status_flex_oci-flex-1.json'] = ('error', 'AccessDenied')
+        n = self.node()
+        self.assertEqual(n['node_shape'], 'flex')
+        for key in ('flex_state', 'flex_ts', 'flex_attempts', 'shape', 'memory_gb', 'market'):
+            self.assertNotIn(key, n, key)
+        self.files['s3://bkt/status_flex_oci-flex-1.json'] = ('ok', b'{not json')
+        self.assertNotIn('flex_state', self.node())
+        self.files['s3://bkt/status_flex_oci-flex-1.json'] = ('ok', json.dumps({'v': 2, 'state': 'created'}).encode())
+        self.assertNotIn('flex_state', self.node(), 'a file of another version is not guessed at')
+        self.state = 'running'
+        self.assertEqual(self.node()['flex_state'], 'running', 'the cloud still answers when the file does not')
+
+    def test_only_the_last_five_tries_and_only_plain_fields(self):
+        tries = [{'ts': self.NOW - 600 + i, 'shape': 'VM.Standard.E4.Flex', 'vcpus': 32, 'memory_gb': 64, 'ad': 1 + i % 3,
+                  'hourly_usd': 0.25, 'outcome': 'no_capacity', 'ocid': 'ocid1.instance.oc1..secret', 'domain': 'AbCd:US-ASHBURN-AD-1'}
+                 for i in range(9)]
+        tries.append({'ts': 5, 'shape': 'not a shape!', 'vcpus': -4, 'memory_gb': 'lots', 'ad': 'x', 'hourly_usd': None, 'outcome': 'weird'})
+        self.put(self.flex_doc(attempts=tries, tenancy='ocid1.tenancy.oc1..zzz'))
+        n = self.node()
+        self.assertEqual(len(n['flex_attempts']), 5)
+        self.assertEqual(n['flex_attempts'][-1]['ts'], self.NOW - 600 + 8, 'a try with an unknown outcome is dropped, the newest stay')
+        self.assertIsNone(self.wd.has_private_leak(json.dumps(n)))
+        self.assertNotIn('ocid', json.dumps(n))
+        self.assertNotIn('AbCd', json.dumps(n))
+
+    def test_fixed_nodes_add_nothing_and_make_no_extra_read(self):
+        self.info = dict(self.info, node_shape='fixed', provider='aws', status_uri='s3://bkt/status_aws_east1.json')
+        row = self.w.check('oci-flex-1', 'watch')
+        self.assertEqual([u for u in self.reads if '/status_flex_' in u], [], 'no flex read for a fixed node')
+        doc = self.w.fleet_status([row], now=self.NOW)
+        node = doc['nodes'][0]
+        for key in ('node_shape', 'shape', 'memory_gb', 'market', 'flex_state', 'flex_ts', 'flex_attempts'):
+            self.assertNotIn(key, node, key)
+        # a cluster_info without the new field (older stubs) behaves as fixed
+        self.info.pop('node_shape')
+        self.w.check('oci-flex-1', 'watch')
+        self.assertEqual([u for u in self.reads if '/status_flex_' in u], [])
+
+    def test_six_flex_nodes(self):
+        rows = []
+        for i in range(1, 7):
+            name = f'oci-flex-{i}'
+            self.w.last_fleet_meta[name] = dict(self.info, node_name=name)
+            self.put(self.flex_doc('searching' if i % 2 else 'no_capacity'), cluster=name)
+            self.w.last_flex[name] = self.wd.clean_flex(self.flex_doc('searching' if i % 2 else 'no_capacity'))
+            rows.append({'name': name, 'mode': 'watch', 'provider': 'oci', 'state': 'none'})
+        doc = self.w.fleet_status(rows, now=self.NOW)
+        self.assertEqual(sorted(n['flex_state'] for n in doc['nodes']), ['no_capacity'] * 3 + ['searching'] * 3)
+
+    def test_the_flex_file_is_read_from_the_folder_of_the_nodes_feed(self):
+        self.info['status_uri'] = 's3://bkt/some/dir/status_oci_flex_1.json'
+        self.w.check('oci-flex-1', 'watch')
+        self.assertIn('s3://bkt/some/dir/status_flex_oci-flex-1.json', self.reads)
+        self.assertEqual(self.wd.flex_status_uri('', 'x'), '')
+        self.assertEqual(self.wd.flex_status_uri('gs://b/x.json', 'x'), '')
+
+
 class JobsStatusTest(unittest.TestCase):
     """PR 2 (FULL-ORCHESTRATION): strict-allowlist status_jobs.json, off by default."""
 
