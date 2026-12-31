@@ -10,7 +10,7 @@
   :root {
     --bg: #0b1020; --card: #121a2f; --border: #1e2a4a;
     --text: #e6edf7; --muted: #8ea0c2;
-    --gcp: #38bdf8; --aws: #f59e0b; --ora: #fb7185; --orb: #fecdd3; --local: #a78bfa;
+    --gcp: #38bdf8; --aws: #f59e0b; --ora: #fb7185; --local: #a78bfa;
     --green: #34d399; --amber: #fbbf24; --red: #f87171;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -33,7 +33,6 @@
   .pill.gcp { border-color: rgba(56, 189, 248, 0.45); }
   .pill.aws { border-color: rgba(245, 158, 11, 0.45); }
   .pill.ora { border-color: rgba(251, 113, 133, 0.45); }
-  .pill.orb { border-color: rgba(254, 205, 211, 0.45); }
   .pill.local { border-color: rgba(167, 139, 250, 0.5); }
   .feed-pills { display: inline-flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
   .feed-pills .pill { position: relative; width: 24px; height: 24px; padding: 0; justify-content: center; gap: 0;
@@ -41,7 +40,6 @@
   .feed-pills .pill.gcp { color: var(--gcp); border-color: var(--gcp); }
   .feed-pills .pill.aws { color: var(--aws); border-color: var(--aws); }
   .feed-pills .pill.ora { color: var(--ora); border-color: var(--ora); }
-  .feed-pills .pill.orb { color: var(--orb); border-color: var(--orb); }
   .feed-pills .pill.local { color: var(--local); border-color: var(--local); }
   @property --cpu { syntax: '<number>'; inherits: true; initial-value: 0; }
   .feed-pills .pill:not(.billed) { --arc: currentColor; --cpu: 0; transition: --cpu .6s ease-out;
@@ -380,7 +378,7 @@
   .heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;font-size:11.5px;color:#8d9cbd;margin-bottom:9px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .heat-legend .sw{width:12px;height:12px;border-radius:3px;display:inline-block;text-align:center;font-size:9px;font-weight:700;line-height:12px;flex:none}
-  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}.sw.ora{background:#fb7185}.sw.ora3{background:#e879f9}.sw.oras3{background:#e11d48}.sw.orabig{background:#fecdd3}
+  .sw.done{background:#2ee6a8}.sw.cert{background:#14532d;box-shadow:inset 3px 0 0 #22c55e}.sw.undspot{background:#0f766e}.sw.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}.sw.test{background:transparent;border:1px dashed #38bdf8}.sw.gcp{background:#38bdf8}.sw.aws1{background:#fbbf24}.sw.aws2{background:#f5a623}.sw.aws3{background:#ea580c}.sw.local{background:#a78bfa}.sw.ora{background:#fb7185}.sw.ora3{background:#e879f9}.sw.oras3{background:#e11d48}.sw.orae512{background:#fecdd3}
   .sw.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24;color:#fbbf24}.sw.pending{background:#1a2440;border:1px solid #2a3a66}.sw.excluded{background:#39415a;color:#aab6d3}.heat-legend .emoji-fixed{display:inline-block;width:12px;min-width:12px;max-width:12px;text-align:center;overflow:hidden}
   .heat-grid{display:grid;gap:4px}.heat-row{display:grid;grid-template-columns:80px repeat(14,minmax(0,1fr)) 46px;gap:4px;min-width:0;align-items:stretch;position:relative}.heat-row.certified::before,.heat-row.test-row::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:2px;z-index:2}.heat-row.certified::before{background:#22c55e}.heat-row.test-row{outline:1px dashed var(--rc);outline-offset:-1px;border-radius:7px;padding-bottom:4px;background:color-mix(in srgb,var(--rc) 6%,transparent)}.heat-row.test-row::before{background:var(--rc)}.heat-row.test-row .rowpct{padding-right:6px}.heat-row.idle .hcell{opacity:.68;filter:saturate(.62) brightness(.88)}
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
@@ -430,8 +428,8 @@
   .hquad.sampled{background:radial-gradient(circle,#3df0b4 1.1px,transparent 1.5px) 0 0/5px 5px,#0f2b2a;box-shadow:inset 0 0 0 1px #1db982}
   .hquad.sampled[class*="active-"]{background:radial-gradient(circle,var(--ac) 1.1px,transparent 1.5px) 0 0/5px 5px,color-mix(in srgb,var(--ac) 18%,#0b1120);box-shadow:inset 0 0 0 1px var(--ac),0 0 9px color-mix(in srgb,var(--ac) 65%,transparent)}
   .hquad.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
-  .hquad.active-gcp,.hquad.active-aws1,.hquad.active-aws2,.hquad.active-aws3,.hquad.active-ora,.hquad.active-ora-e3,.hquad.active-ora-big,.hquad.active-ora-s3,.hquad.active-local{background:var(--ac);box-shadow:0 0 9px color-mix(in srgb,var(--ac) 65%,transparent);animation:heatPulse 3.4s ease-in-out infinite}
-  .hquad.active-gcp{--ac:#38bdf8}.hquad.active-aws1{--ac:#fbbf24}.hquad.active-aws2{--ac:#f5a623}.hquad.active-aws3{--ac:#ea580c}.hquad.active-ora{--ac:#fb7185}.hquad.active-ora-e3{--ac:#e879f9}.hquad.active-ora-big{--ac:#fecdd3}.hquad.active-ora-s3{--ac:#e11d48}.hquad.active-local{--ac:#a78bfa}
+  .hquad.active-gcp,.hquad.active-aws1,.hquad.active-aws2,.hquad.active-aws3,.hquad.active-ora,.hquad.active-ora-e3,.hquad.active-ora-e5-12,.hquad.active-ora-s3,.hquad.active-local{background:var(--ac);box-shadow:0 0 9px color-mix(in srgb,var(--ac) 65%,transparent);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-gcp{--ac:#38bdf8}.hquad.active-aws1{--ac:#fbbf24}.hquad.active-aws2{--ac:#f5a623}.hquad.active-aws3{--ac:#ea580c}.hquad.active-ora{--ac:#fb7185}.hquad.active-ora-e3{--ac:#e879f9}.hquad.active-ora-e5-12{--ac:#fecdd3}.hquad.active-ora-s3{--ac:#e11d48}.hquad.active-local{--ac:#a78bfa}
   .action-slots.five{grid-template-columns:repeat(5,13px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:13px;min-width:13px;max-width:13px}.action-slots.five .action-slot{font-size:10.5px}
   @media(max-width:640px){.action-slots.five{grid-template-columns:repeat(5,11px)}.action-slots.five .action-slot,.action-slots.five .action-slot span{width:11px;min-width:11px;max-width:11px}.action-slots.five .action-slot{font-size:9px}}
   .action-slots.many{grid-template-columns:repeat(var(--cols,4),17px);width:auto;min-width:0;max-width:none}
@@ -574,8 +572,7 @@
           <span class="pills feed-pills" id="feedPills">
             <span class="pill gcp" id="pillGcp" title="GCP feed">G<span id="dotGcp" class="dot"></span><span id="statusGcp" class="sr-only">GCP: Loading</span></span>
             <span class="pill aws" id="pillAws" title="AWS feed">A<span id="dotAws" class="dot"></span><span id="statusAws" class="sr-only">AWS: Loading</span></span>
-            <span class="pill ora" id="pillOra" title="Oracle feed">OS<span id="dotOra" class="dot"></span><span id="statusOra" class="sr-only">ORA-SMALL: Loading</span></span>
-            <span class="pill orb" id="pillOrb" title="Oracle ORA-BIG feed">OB<span id="dotOrb" class="dot"></span><span id="statusOrb" class="sr-only">ORA-BIG: Loading</span></span>
+            <span class="pill ora" id="pillOra" title="Oracle feed">O<span id="dotOra" class="dot"></span><span id="statusOra" class="sr-only">ORA: Loading</span></span>
             <span class="pill local" id="pillLocal" title="Local PC feed">L<span id="dotLocal" class="dot"></span><span id="statusLocal" class="sr-only">LOCAL</span></span>
             <span class="pill billed" id="pillBilled" title="Billing sync: loading">$<span id="dotBilled" class="dot"></span><span id="statusBilled" class="sr-only">Billing: Loading</span></span>
           </span>
@@ -640,7 +637,7 @@
           <span id="heatLegOraE5" class="li off" title="Active: running on the Oracle E5 node now (dimmed while it is not)"><span class="sw ora"></span>O-E5</span>
           <span id="heatLegOraE3" class="li off" title="Active: running on the Oracle E3 node now (dimmed while it is not)"><span class="sw ora3"></span>O-E3</span>
           <span id="heatLegOraS3" class="li off" title="Active: running on the Oracle Standard3 node now (dimmed while it is not)"><span class="sw oras3"></span>O-S3</span>
-          <span id="heatLegOraBig" class="li off" title="Active: running on the big Oracle node now (dimmed while it is not)"><span class="sw orabig"></span>O-BIG</span>
+          <span id="heatLegOraE512" class="li off" title="Active: running on the 12-OCPU Oracle E5 node now (dimmed while it is not)"><span class="sw orae512"></span>O-E5-12</span>
         </div>
       </div>
     </div>
@@ -684,8 +681,7 @@
     <span class="ps-label">Providers</span>
     <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
     <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
-    <label data-provider="ora" title="The Oracle small group. Off when the page opens; it switches itself on while one of its nodes runs."><input type="checkbox" id="swOra">ORA-SMALL</label>
-    <label data-provider="orb" title="The one big Oracle node. Off when the page opens; it switches itself on while it runs. The trial allowance fits either the small group or this node, not both: switching is done with oci_burst.sh (docs/ORACLE.md); this switch only shows or hides the pill."><input type="checkbox" id="swOrb">ORA-BIG</label>
+    <label data-provider="ora" title="Every Oracle node. Off when the page opens unless docs/fleet.json lists an Oracle node that exists; it switches itself on while one of its nodes runs."><input type="checkbox" id="swOra">ORA</label>
     <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
   </div>
   <div id="testBoxes"></div>
@@ -805,12 +801,10 @@ const DEFAULT_ORA_LIST = [
   { tag: 'ORA-E5', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e5_ad1.json' },
   { tag: 'ORA-E3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_e3_ad2.json' },
   { tag: 'ORA-S3', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_s3_ad1.json' },
-  { tag: 'ORA-BIG', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_big_1.json' },
+  { tag: 'ORA-E5-12', url: 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_big_1.json' },
 ];
 const FEED_NODE_NAME = { GCP: 'gcs-cent1', 'AWS-E1': 'aws-east1', 'AWS-E2': 'aws-east2', 'AWS-W2': 'aws-west2',
-  'ORA-E5': 'oci-e5-ad1', 'ORA-E3': 'oci-e3-ad2', 'ORA-S3': 'oci-s3-ad1', 'ORA-BIG': 'oci-big-1', LOCAL: 'local-pc' };
-const ORA_BIG_TAGS = new Set(['ORA-BIG']);
-const oraIsBig = x => ORA_BIG_TAGS.has(x.tag);
+  'ORA-E5': 'oci-e5-ad1', 'ORA-E3': 'oci-e3-ad2', 'ORA-S3': 'oci-s3-ad1', 'ORA-E5-12': 'oci-big-1', LOCAL: 'local-pc' };
 const FLEET_FEED_NAME = 'status_fleet.json';
 const DEFAULT_ORCH = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_orchestrator.json';
 const DEFAULT_ORCH_NODE = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_oci_free_micro.json';
@@ -821,10 +815,11 @@ const BILLED_SUMMARY = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'statu
 const SRC_GCP = params.get('gcp') || params.get('src') || DEFAULT_GCP;
 const PROVIDERS = [
   { key: 'gcp', prefix: 'Gcp' }, { key: 'aws', prefix: 'Aws' },
-  { key: 'ora', prefix: 'Ora' }, { key: 'orb', prefix: 'Orb' }, { key: 'local', prefix: 'Local' },
+  { key: 'ora', prefix: 'Ora' }, { key: 'local', prefix: 'Local' },
 ];
-const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', 'ora-small': 'ora', 'ora-big': 'orb', big: 'orb', google: 'gcp',
-  amazon: 'aws', pc: 'local' };
+// Older links and saved settings: Oracle once had two switches, `ora` (small group) and `orb` (the big node).
+const PROVIDER_ALIASES = { oracle: 'ora', oci: 'ora', 'ora-small': 'ora', 'ora-big': 'ora', big: 'ora', orb: 'ora',
+  google: 'gcp', amazon: 'aws', pc: 'local' };
 function parseDisabledProviders(raw) {
   const out = new Set();
   for (const tok of String(raw || '').split(',')) {
@@ -841,17 +836,14 @@ if (params.get('disable') != null) {
     JSON.parse(localStorage.getItem('pisotDisabledProviders') || '[]').join(',')); }
   catch (e) { disabledProviders = new Set(); }
 }
-const DEFAULT_OFF = ['ora', 'orb'];
+const DEFAULT_OFF = ['ora'];
 const configOff = new Set(DEFAULT_OFF);
-let fleetOracle = null;   // 'ora' or 'orb': the box docs/fleet.json says is configured, once that file has been read
+// ORA starts on once docs/fleet.json lists an Oracle node that exists; until then, or when none does, it starts off.
 function applyConfiguredOracle(doc) {
   applyFrozenDisks(doc);
-  const group = doc && doc.oracle ? doc.oracle.active_group : null;
-  const key = group === 'small' ? 'ora' : group === 'big' ? 'orb' : null;
-  if (!key || key === fleetOracle) return false;
-  fleetOracle = key;
-  configOff.delete(key);
-  return true;
+  const nodes = doc && Array.isArray(doc.nodes) ? doc.nodes : [];
+  const hasOracle = nodes.some(n => n && n.group === 'oracle' && n.state === 'exists');
+  return hasOracle && configOff.delete('ora');
 }
 const userHid = new Set();
 function setUserSwitch(key, on) {
@@ -891,7 +883,7 @@ for (const p of PROVIDERS) {
   });
 }
 applyProviderSwitches();
-const providerName = k => ({ ora: 'ORA-SMALL', orb: 'ORA-BIG' })[k] || k.toUpperCase();
+const providerName = k => k.toUpperCase();
 const hiddenWarnings = new Map();
 function orchRunning(o) {
   const out = new Set();
@@ -903,7 +895,7 @@ function orchRunning(o) {
     if (n.state !== 'running') continue;
     const k = String(n.provider || '').toLowerCase();
     const key = PROVIDER_ALIASES[k] || k;
-    out.add(key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key);
+    out.add(key);
   }
   return out;
 }
@@ -1180,12 +1172,10 @@ setInterval(() => {
     el.textContent = until * 1000 > Date.now() ? `grace ${graceClock(until)}` : 'powering off';
   });
 }, 1000);
-const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length,
-  orb: DEFAULT_ORA_LIST.filter(oraIsBig).length, local: 1 };
+const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.length, local: 1 };
 function refreshInstanceCounts() {
   N_INSTANCES.aws = DEFAULT_AWS_LIST.length;
-  N_INSTANCES.ora = DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length;
-  N_INSTANCES.orb = DEFAULT_ORA_LIST.filter(oraIsBig).length;
+  N_INSTANCES.ora = DEFAULT_ORA_LIST.length;
 }
 function runningText(svc, d) {
   const live = isLive(d);
@@ -1560,11 +1550,10 @@ function renderDdbCap(feeds) {
     });
   }
 })();
-const SVC_LABEL = { Ora: 'ORA-SMALL', Orb: 'ORA-BIG' };
 function renderServicePill(prefix, d) {
   const dot = $('dot' + prefix);
   const stEl = $('status' + prefix);
-  const label = SVC_LABEL[prefix] || prefix.toUpperCase();
+  const label = prefix.toUpperCase();
   if (!d) {
     dot.className = 'dot';
     stEl.textContent = `${label}: Offline`;
@@ -1608,10 +1597,10 @@ function setSparkMode(mode, save = true) {
     b.setAttribute('aria-pressed', String(sparkMode === m));
   }
 }
-const SVC_COLOR = { gcp: '#38bdf8', aws: '#f59e0b', ora: '#fb7185', orb: '#fecdd3', local: '#a78bfa' };
+const SVC_COLOR = { gcp: '#38bdf8', aws: '#f59e0b', ora: '#fb7185', local: '#a78bfa' };
 const SPARK_DASH = ['', '6,3', '2,3', '8,2,2,2'];
 const SPARK_LINE_STYLE = ['solid', 'dashed', 'dotted', 'dashed'];
-const SVC_NODE_PREFIX = { gcp: 'gcs-', aws: 'aws-', ora: 'oci-', orb: 'oci-', local: 'local-' };
+const SVC_NODE_PREFIX = { gcp: 'gcs-', aws: 'aws-', ora: 'oci-', local: 'local-' };
 const sparkShortName = (svc, name) => {
   const p = SVC_NODE_PREFIX[svc] || '';
   return p && name.startsWith(p) && name.length > p.length ? name.slice(p.length) : name;
@@ -2169,14 +2158,13 @@ function adoptFleetNodes(doc) {
     const ora = provider === 'oci';
     const tag = (ora ? 'ORA-' : 'AWS-') + name.replace(/^(oci|aws)-/, '').toUpperCase();
     if (HEAT_CLUSTER[tag] || DEFAULT_ORA_LIST.concat(DEFAULT_AWS_LIST).some(x => x.tag === tag)) continue;
-    const big = ora && n.node_shape === 'flex';           // flex nodes are the big preemptible ones: the ORA-BIG group
+    const big = ora && n.node_shape === 'flex';           // flex nodes are the big preemptible ones: they get the 12-OCPU E5 node's colour
     const item = { tag, url: feedUrlOfNode(name) };
-    if (big) ORA_BIG_TAGS.add(tag);
     (ora ? DEFAULT_ORA_LIST : DEFAULT_AWS_LIST).push(item);
     (ora ? lastFull.ora : lastFull.aws).push({ tag, data: null });
     FEED_NODE_NAME[tag] = name;
     adoptedNodes.add(name);
-    const mark = ora ? (big ? ORA_MARK['ORA-BIG'] : ORA_MARK['ORA-E5']) : { cls: 'active-aws1', color: '#fbbf24' };
+    const mark = ora ? (big ? ORA_MARK['ORA-E5-12'] : ORA_MARK['ORA-E5']) : { cls: 'active-aws1', color: '#fbbf24' };
     HEAT_CLUSTER[tag] = { name: tag, ...mark };
     HEAT_NODE_ORDER.push(tag);
     HEAT_SLOT_COLORS.push(mark.color);
@@ -2265,8 +2253,7 @@ function renderFlexCards() {
 }
 function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode = null) {
   const local = runningLocal(localFeed);
-  const oraGroups = (ora && ora._groups) || { small: ora, big: null };
-  unhideRunningProviders({ gcp, aws, ora: oraGroups.small, orb: oraGroups.big, local }, orch);
+  unhideRunningProviders({ gcp, aws, ora, local }, orch);
   $('heatLegLocal').classList.toggle('off', !local);
   if (!providerOn('local')) $('pillLocal').classList.add('hidden');
   applyProviderSwitches();
@@ -2274,15 +2261,14 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
   const allNodes = [
     { name: FEED_NODE_NAME.GCP, svc: 'gcp', d: gcp },
     ...DEFAULT_AWS_LIST.map(x => ({ name: FEED_NODE_NAME[x.tag] || x.tag, svc: 'aws', d: (feedOf(aws, x.tag) || {}).data || null })),
-    ...DEFAULT_ORA_LIST.map(x => ({ name: FEED_NODE_NAME[x.tag] || x.tag, svc: oraIsBig(x) ? 'orb' : 'ora', d: (feedOf(ora, x.tag) || {}).data || null })),
+    ...DEFAULT_ORA_LIST.map(x => ({ name: FEED_NODE_NAME[x.tag] || x.tag, svc: 'ora', d: (feedOf(ora, x.tag) || {}).data || null })),
     { name: FEED_NODE_NAME.LOCAL, svc: 'local', d: local },
   ];
   renderOrch(orch, Object.fromEntries(allNodes.filter(n => n.d).map(n => [n.name, n.d])), orchNode);
   renderFlexCards();
   renderServicePill('Gcp', gcp);
   renderServicePill('Aws', aws);
-  renderServicePill('Ora', oraGroups.small);
-  renderServicePill('Orb', oraGroups.big);
+  renderServicePill('Ora', ora);
   renderServicePill('Local', local);
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
@@ -2507,8 +2493,8 @@ heatWorkOnlyBox.addEventListener('change', e => {
 const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
   'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
   'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },
-  'ORA-BIG': { cls: 'active-ora-big', color: '#fecdd3' } };
-const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3'], ['heatLegOraBig', 'ORA-BIG']];
+  'ORA-E5-12': { cls: 'active-ora-e5-12', color: '#fecdd3' } };
+const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3'], ['heatLegOraE512', 'ORA-E5-12']];
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
@@ -2823,7 +2809,7 @@ function heatSlotLayout(n) {
   return n <= 4 ? { cls: '', cols: 4 } : n === 5 ? { cls: ' five', cols: 5 } : { cls: ' many', cols: Math.min(4, Math.ceil(n / 2)) };
 }
 const heatProviderOf = tag => tag === 'GCP' ? 'gcp' : tag === 'LOCAL' ? 'local'
-  : ORA_BIG_TAGS.has(tag) ? 'orb' : tag.startsWith('ORA') ? 'ora' : 'aws';
+  : tag.startsWith('ORA') ? 'ora' : 'aws';
 function heatActionSlotHtml(mode, t, active) {
   const nodes = HEAT_NODE_ORDER.map((tag, node) => ({ tag, node, color: HEAT_SLOT_COLORS[node] }))
     .filter(x => providerOn(heatProviderOf(x.tag)) || active.has(x.tag) || heatActionActive.has(`${mode}|${t}|${x.node}`));
@@ -3480,12 +3466,7 @@ async function fetchOpt(url) {
   }
 }
 function mergeAwsFeeds(feeds) { return mergeFeeds(feeds, 'aws', 'AWS-'); }
-function mergeOraFeeds(feeds) {
-  const small = mergeFeeds(feeds.filter(x => !oraIsBig(x)), 'ora', 'ORA-');
-  const big = mergeFeeds(feeds.filter(oraIsBig), 'orb', 'ORA-');
-  const all = mergeFeeds(feeds, 'ora', 'ORA-');
-  return all && { ...all, _groups: { small, big } };
-}
+function mergeOraFeeds(feeds) { return mergeFeeds(feeds, 'ora', 'ORA-'); }
 function mergeFeeds(feeds, svc, tagPrefix) {
   const valid = feeds.filter(x => x.data);
   if (!valid.length) return null;
@@ -3548,7 +3529,7 @@ const orchEsc = v => String(v ?? '').replace(/[&<>"]/g,
 function orchProviderKey(n) {
   const k = String(n.provider || '').toLowerCase();
   const key = PROVIDER_ALIASES[k] || k;
-  return key === 'ora' && /^oci-big-/.test(String(n.name || '')) ? 'orb' : key;
+  return key;
 }
 function orchHoldShort(hold) {
   const h = String(hold || '');

@@ -1,4 +1,4 @@
-# Settings for the ONE BIG Oracle node (the dashboard's ORA-BIG). Copy to oci-burst.big.conf (gitignored)
+# Settings for the ONE BIG Oracle node (the dashboard's ORA-E5-12, part of the ORA group). Copy to oci-burst.big.conf (gitignored)
 # and fill in the same compartment, subnet, key and AWS key lines as your oci-burst.conf.
 #   bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf plan      (changes nothing)
 # The trial allowance fits this node OR the small group, not both: stopped nodes still count against it.
@@ -13,7 +13,7 @@ BURST_AWS_CREDENTIALS_FILE=/home/you/.config/pisot/oci-node-aws-key
 BURST_TEMPLATE=aws-east2
 #BURST_ARCHIVE_DIR=/home/you/pisot-archives
 
-# One node, named oci-big-1, publishing status_oci_big_1.json (the feed the dashboard's ORA-BIG reads).
+# One node, named oci-big-1, publishing status_oci_big_1.json (the feed the dashboard's ORA-E5-12 reads).
 BURST_GROUP=big
 BURST_MAX_NODES=1
 # E5 only: it is the family the trial account was seen to accept at 12 OCPU (24 vCPU). The plan asks for

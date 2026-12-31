@@ -166,16 +166,16 @@ Quota (`oci limits resource-availability get`) showed 13 E5, 16 E3, 10 Standard3
 
 ### Small group and big node
 
-Two ways to spend the allowance, one group at a time (stopped nodes still hold share).
+Two burst-script settings; the trial allowance fits one of them at a time (stopped nodes still hold share). `docs/fleet.json` and the dashboard call every one of these nodes one group, `oracle` (ORA).
 
-- **Small group (`oci-burst.conf`, no `BURST_GROUP`):** `oci-<family>-ad<N>`, `status_oci_<family>_ad<N>.json`, dashboard `ORA-SMALL`.
-- **Big node (`oci-burst.big.conf`, `BURST_GROUP=big`):** `oci-big-1`, `status_oci_big_1.json`, dashboard `ORA-BIG` ([example](../cluster/ops/oci-burst.big.conf.example)).
+- **Small group (`oci-burst.conf`, no `BURST_GROUP`):** `oci-<family>-ad<N>`, `status_oci_<family>_ad<N>.json`, dashboard `ORA-<FAMILY>`.
+- **Big node (`oci-burst.big.conf`, `BURST_GROUP=big`):** `oci-big-1`, `status_oci_big_1.json`, dashboard `ORA-E5-12` ([example](../cluster/ops/oci-burst.big.conf.example)).
 - **Switching:** `bash cluster/ops/oci_burst.sh teardown`, then `bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf go`. Teardown archives only `/var/lib/pisot/data` to `~/pisot-archives`, then deletes machine and boot disk (`--preserve-boot-volume false`). Other disk files (e.g. `/var/lib/p1kit`) must be rebuilt.
-- **Hint file:** `go` and `teardown` write `status_oci_config.json` (`group`, `nodes`, `updated_ts`) from generated cluster files. Dashboard uses `oracle.active_group` in `docs/fleet.json` instead ([DASHBOARD.md](DASHBOARD.md), "Provider switches").
+- **Hint file:** `go` and `teardown` write `status_oci_config.json` (`group`, `nodes`, `updated_ts`) from generated cluster files. Dashboard starts ORA on from the Oracle nodes in `docs/fleet.json` instead ([DASHBOARD.md](DASHBOARD.md), "Provider switches").
 
 ### `oracle-small-3`
 
-Three on-demand, held nodes (E5, E3, Standard3) that fit the trial cap (`ORA-SMALL`).
+Three on-demand, held nodes (E5, E3, Standard3) that fit the trial cap.
 Create one settings file per shape (`BURST_PREFS`, `BURST_MAX_NODES=1`, `BURST_PREEMPTIBLE=0`, single `BURST_SHRINK_STEPS`), and run `oci_burst.sh --conf <file> go` with pauses to avoid `TooManyRequests`.
 
 - **2026-12-24:** `oci-e5-ad1` (E5 4 OCPU, 8 vCPU, 8 GB, ~$0.136/h) and `oci-s3-ad1` (Std3 3 OCPU, 6 vCPU, 6 GB, ~$0.129/h) created. `oci-e3-ad1` (E3 4 OCPU) hit "out of host capacity" in AD1.
@@ -184,11 +184,11 @@ Create one settings file per shape (`BURST_PREFS`, `BURST_MAX_NODES=1`, `BURST_P
 
 ## Dashboard
 
-Two Oracle boxes appear in the dashboard Providers bar (show/hide switches only; running boxes switch back on).
+One Oracle box, ORA, appears in the dashboard Providers bar for every Oracle node (a show/hide switch only; it switches back on while a node runs).
 
-- **ORA-SMALL:** pills `E5`, `E3`, `S3` reading `status_oci_e5_ad1.json`, `status_oci_e3_ad2.json`, `status_oci_s3_ad1.json`. Add new nodes to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
-- **ORA-BIG:** pill `BIG` reading `status_oci_big_1.json`.
-- **Colors:** E5 rose (`#fb7185`), E3 fuchsia (`#e879f9`), Standard3 crimson (`#e11d48`), big pale rose (`#fecdd3`).
+- **Nodes:** pills `E5`, `E3`, `S3` reading `status_oci_e5_ad1.json`, `status_oci_e3_ad2.json`, `status_oci_s3_ad1.json`. Add new nodes to `DEFAULT_ORA_LIST` in `docs/dashboard.html`.
+- **`ORA-E5-12`:** the 12-OCPU E5 node, reading `status_oci_big_1.json`.
+- **Colors:** E5 rose (`#fb7185`), E3 fuchsia (`#e879f9`), Standard3 crimson (`#e11d48`), `ORA-E5-12` pale rose (`#fecdd3`).
 - **Markers & cost:** up to 4 per row (5 narrower, 6–8 wrap to two rows of four). Cost is modelled from hourly rate. Orchestrator bar sits above provider columns.
 
 ## Flex nodes

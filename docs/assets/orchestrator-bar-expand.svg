@@ -47,13 +47,13 @@
     <text x="262" y="240">not parked</text>
 
     <text x="26" y="266" fill="#e6edf7" font-weight="600">oci-e5-ad1</text>
-    <text x="150" y="266" fill="#fb7185" font-weight="700" font-size="10">ORA-SMALL</text>
+    <text x="150" y="266" fill="#fb7185" font-weight="700" font-size="10">ORA</text>
     <text x="226" y="266">stopped</text>
     <text x="292" y="266" fill="#fbbf24">parked: created held</text>
     <text x="452" y="266">no cluster file</text>
 
     <text x="26" y="292" fill="#e6edf7" font-weight="600">oci-e3-ad2</text>
-    <text x="150" y="292" fill="#fb7185" font-weight="700" font-size="10">ORA-SMALL</text>
+    <text x="150" y="292" fill="#fb7185" font-weight="700" font-size="10">ORA</text>
     <text x="226" y="292">running</text>
     <text x="292" y="292">not parked</text>
 
