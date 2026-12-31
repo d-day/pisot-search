@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T08:45:01Z",
+ "generated_at": "2026-12-31T08:47:41Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 320.0,
@@ -9,101 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/ci-limits-remote",
-   "conclusion": "success",
-   "created": "2026-12-31T07:40:25Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52925184231,
-   "jobs": 20,
-   "longest_job": 158.0,
-   "longest_job_name": "rust (certcheck)",
-   "pr": 911,
-   "slowest_checkout": 5.0,
-   "start_spread": 173.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     114.4,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     105.0,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     101.4,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     92.2,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     86.5,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.ops.test_job_status -v",
-     69.4,
-     60.0
-    ],
-    [
-     "bash cluster/ops/test_ops.sh",
-     66.7,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     63.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 34.8,
-    "changes": 3.5,
-    "checks": 16.0,
-    "cluster": 45.6,
-    "enum": 2.5,
-    "fleet": 6.8,
-    "gap": 7.0,
-    "rust": 56.8,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 182.0,
-   "warn_sec": 200.0
-  },
-  {
-   "branch": "t3/fleet-node-tags",
-   "conclusion": "success",
-   "created": "2026-12-31T07:40:55Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52925246609,
-   "jobs": 9,
-   "longest_job": 23.0,
-   "longest_job_name": "pages",
-   "pr": null,
-   "slowest_checkout": 5.0,
-   "start_spread": 43.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.0,
-    "checks": 8.0,
-    "gap": 9.0,
-    "pages": 23.0,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 54.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1645,6 +1550,76 @@
     "wait": 3.0
    },
    "wall": 26.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-31T08:44:04Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52933615745,
+   "jobs": 20,
+   "longest_job": 109.0,
+   "longest_job_name": "rust (certcheck)",
+   "pr": 923,
+   "slowest_checkout": 6.0,
+   "start_spread": 180.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     97.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     89.4,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     71.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 56.0,
+    "changes": 5.0,
+    "checks": 13.4,
+    "cluster": 32.5,
+    "enum": 2.2,
+    "fleet": 10.9,
+    "gap": 6.0,
+    "rust": 54.0,
+    "turnstile": 2.0,
+    "wait": 3.0
+   },
+   "wall": 186.0,
+   "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/tollbooth-button-range",
+   "conclusion": "success",
+   "created": "2026-12-31T08:46:32Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52933952941,
+   "jobs": 9,
+   "longest_job": 26.0,
+   "longest_job_name": "pages",
+   "pr": 924,
+   "slowest_checkout": 4.0,
+   "start_spread": 42.0,
+   "suites": [],
+   "tiers": {
+    "changes": 5.0,
+    "checks": 9.0,
+    "gap": 8.0,
+    "pages": 20.0,
+    "turnstile": 3.0,
+    "wait": 7.0
+   },
+   "wall": 53.0,
    "warn_sec": 200.0
   }
  ],
