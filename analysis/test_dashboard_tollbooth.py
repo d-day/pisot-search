@@ -86,11 +86,15 @@ const sample = __SAMPLE__;
 global.window = {TOLLBOOTH_DATA: sample, addEventListener(){}, removeEventListener(){}, innerWidth: 728};
 const els = {};
 const mk = id => els[id] || (els[id] = {id, innerHTML:'', textContent:'', style:{}, children:[], checked:true,
-  classList:{add(){}, remove(){}}, setAttribute(){}, appendChild(c){ this.children.push(c); }, addEventListener(){}, getBoundingClientRect(){ return {left:0,width:720}; }});
+  classList:{add(){}, remove(){}, toggle(){}}, setAttribute(){}, appendChild(c){ this.children.push(c); }, addEventListener(){}, getBoundingClientRect(){ return {left:0,width:720}; }});
 global.document = {getElementById: mk, createElementNS: (ns, n) => ({tag:n, attrs:{}, children:[], style:{}, classList:{add(){}}, setAttribute(k,v){ this.attrs[k]=v; },
   appendChild(c){ this.children.push(c); }, addEventListener(){}, set textContent(v){ this._t=v; }, get textContent(){ return this._t; }, setPointerCapture(){}})};
+global.location = {search: '', hash: '', pathname: '/tollbooth.html'};
+global.history = {replaceState(){}};
+global.localStorage = {getItem(){ return null; }, setItem(){}};
 global.fetch = () => { throw new Error('no fetch: the data is inline'); };
 __SCRIPT__
+if (RELAY !== null || !els.updBar) throw new Error('without a relay the update bar must stay hidden');
 // the page drew its readout from the sample: two lines, one per kind of run
 const read = els.read.innerHTML;
 if (!/Notes you'd get/.test(read)) throw new Error('no readout: ' + read);
@@ -118,6 +122,93 @@ if (!/Median, last 7 days/.test(els.hread.innerHTML) || !/Failed/.test(els.hread
 if (!/<b>\d+ s<\/b>/.test(els.hdays.innerHTML)) throw new Error('day chips: ' + els.hdays.innerHTML);
 console.log('[ok] tollbooth page logic');
 """
+
+
+FLOW_TEST = r"""
+const sample = __SAMPLE__;
+global.window = {TOLLBOOTH_DATA: sample, addEventListener(){}, removeEventListener(){}, innerWidth: 728};
+const els = {};
+const mk = id => els[id] || (els[id] = {id, innerHTML:'', textContent:'', style:{}, children:[], checked:true, disabled:false,
+  classList:{add(){}, remove(){}, toggle(c, on){ this['_' + c] = on; }}, setAttribute(){}, appendChild(c){ this.children.push(c); }, addEventListener(){}, getBoundingClientRect(){ return {left:0,width:720}; }});
+global.document = {getElementById: mk, createElementNS: (ns, n) => ({tag:n, attrs:{}, children:[], style:{}, classList:{add(){}}, setAttribute(k,v){ this.attrs[k]=v; },
+  appendChild(c){ this.children.push(c); }, addEventListener(){}, set textContent(v){ this._t=v; }, get textContent(){ return this._t; }, setPointerCapture(){}})};
+global.location = {search: '?relay=wss://r.test/ws', hash: __HASH__, pathname: '/tollbooth.html'};
+let replaced = null;
+global.history = {replaceState(a, b, url){ replaced = url; }};
+const store = {};
+global.localStorage = {getItem(k){ return store[k] || null; }, setItem(k, v){ store[k] = v; }};
+const calls = [];
+const answers = __ANSWERS__;
+global.fetch = async (url, opts) => { calls.push([url, opts && opts.body]); const a = answers.shift() || {status: 200, body: {}}; return {status: a.status, json: async () => a.body}; };
+global.setInterval = () => 1; global.clearInterval = () => {};
+const realTimeout = setTimeout; global.setTimeout = (f) => realTimeout(f, 0);
+__SCRIPT__
+(async () => {
+  await new Promise(r => realTimeout(r, 20));
+  __CHECK__
+  console.log('[ok] tollbooth update flow');
+})().catch(e => { console.error(e.message || e); process.exit(1); });
+"""
+
+
+def _flow(hash_, answers, check):
+    m = re.search(r'<script>\n// The data is written.*?</script>', PAGE, re.S)
+    script = m.group(0)[len('<script>'):-len('</script>')]
+    sample = {'v': 1, 'generated_at': '2026-12-29T04:47:00Z', 'limits': {'pr': 200, 'full': 320}, 'runs': [
+        {'id': 1, 'branch': 'a', 'event': 'pull_request', 'conclusion': 'success', 'created': '1', 'wall': 160, 'longest_job_name': 'x',
+         'longest_job': 80, 'start_spread': 10, 'slowest_checkout': 4, 'suites': [], 'failed_jobs': []}]}
+    code = (FLOW_TEST.replace('__SAMPLE__', json.dumps(sample)).replace('__HASH__', json.dumps(hash_))
+            .replace('__ANSWERS__', json.dumps(answers)).replace('__CHECK__', check).replace('__SCRIPT__', script))
+    r = subprocess.run(['node', '-e', code], capture_output=True, text=True)
+    assert r.returncode == 0, (r.stderr or r.stdout)[-1500:]
+
+
+def test_update_button_asks_the_relay_with_the_dragged_lines():
+    if not shutil.which('node'):
+        return
+    _flow('', [{'status': 200, 'body': {'ok': True, 'id': '0123456789abcdef'}}], """
+    if (els.updBar.classList._hidden !== false) throw new Error('the bar must show when a relay is known');
+    if (!els.bUpdate.disabled) throw new Error('nothing dragged: the button stays disabled');
+    state.pr = 180; state.main = 400; draw();
+    if (els.bUpdate.disabled) throw new Error('a dragged line must enable the button');
+    if (store['pisot.relay'] !== 'wss://r.test/ws') throw new Error('the relay address is kept for next time');
+    await els.bUpdate.onclick();
+    const [url, body] = calls[0];
+    if (url !== 'https://r.test/ci-limits/request') throw new Error('wrong url ' + url);
+    if (JSON.stringify(JSON.parse(body)) !== JSON.stringify({pr: 180, full: 400})) throw new Error('wrong body ' + body);
+    if (!els.bUpdate.disabled) throw new Error('one open request at a time');
+    state.pr = 30; draw();
+    if (!/at least 60/.test(els.updHint.textContent)) throw new Error('lines under 60 s must be refused on the page');
+    """)
+
+
+def test_confirm_link_shows_the_numbers_and_sends_the_token_only_on_confirm():
+    if not shutil.which('node'):
+        return
+    token = 'A' * 32
+    _flow('#confirm=0123456789abcdef.' + token, [
+        {'status': 200, 'body': {'id': '0123456789abcdef', 'state': 'notified', 'pr': 180, 'full': 400, 'exp': 9999999999999}},
+        {'status': 200, 'body': {'ok': True, 'state': 'confirming'}},
+        {'status': 200, 'body': {'id': '0123456789abcdef', 'state': 'applied', 'pr': 180, 'full': 400}}], """
+    const token = 'A'.repeat(32);
+    if (replaced !== '/tollbooth.html?relay=wss://r.test/ws') throw new Error('the secret must leave the address bar: ' + replaced);
+    if (!/180 s/.test(els.upd.innerHTML) || !/400 s/.test(els.upd.innerHTML)) throw new Error('numbers not shown: ' + els.upd.innerHTML);
+    if (calls.length !== 1) throw new Error('nothing may be sent before Confirm: ' + calls.length);
+    if (JSON.stringify(calls).includes(token)) throw new Error('the token left the page before Confirm');
+    await els.bYes.onclick();
+    const conf = calls.find(c => /ci-limits\\/confirm/.test(c[0]));
+    if (!conf || JSON.parse(conf[1]).token !== token) throw new Error('Confirm must send the token');
+    if (!/Applied/.test(els.upd.innerHTML)) throw new Error('result not shown: ' + els.upd.innerHTML);
+    """)
+
+
+def test_a_used_or_expired_link_changes_nothing():
+    if not shutil.which('node'):
+        return
+    _flow('#confirm=0123456789abcdef.' + 'B' * 32, [{'status': 200, 'body': {'id': '0123456789abcdef', 'state': 'applied', 'pr': 1, 'full': 2}}], """
+    if (!/no longer valid/.test(els.upd.innerHTML)) throw new Error(els.upd.innerHTML);
+    if (calls.length !== 1) throw new Error('an invalid link must send nothing more');
+    """)
 
 
 def test_page_logic():
@@ -152,4 +243,7 @@ if __name__ == '__main__':
     test_tabs_and_history_file()
     test_page_reads_the_data_branch()
     test_page_logic()
+    test_update_button_asks_the_relay_with_the_dragged_lines()
+    test_confirm_link_shows_the_numbers_and_sends_the_token_only_on_confirm()
+    test_a_used_or_expired_link_changes_nothing()
     print('all tollbooth button and page checks passed')

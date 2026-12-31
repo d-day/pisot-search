@@ -75,6 +75,7 @@ HTTP and WebSocket routes exposed by the relay.
 | `GET /stats` | Anyone | UTC day counters |
 | `GET /health` | Anyone | Returns `ok` |
 | `POST /ddb/escalate` | Dashboard | Bearer `DDB_ESCALATE_TOKEN` |
+| `/ci-limits/*` | Tollbooth page, orchestrator | Off (`503`) unless `CI_LIMITS_TOKEN` is set; [docs/CI_LIMITS.md](../../docs/CI_LIMITS.md) |
 
 Route details:
 

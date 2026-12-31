@@ -323,9 +323,10 @@ cache_node_ip() {
 # it to stopped. A node that powers itself off writes a parked marker with by="node" (run.sh park_self) as
 # its last act, so "that marker, and no status-feed update since" means the guest is off. Anything unreadable
 # counts as not off, so a working node is never reported stopped. PISOT_GUEST_OFF_SEC (120) lets the
-# shutdown finish before the answer changes.
+# shutdown finish before the answer changes. A node rebuilt under the same name finds the marker its previous
+# machine left, so on Oracle only a marker written after this machine was created counts.
 guest_parked_off() {
-  local u f m; u="$(parked_uri 2>/dev/null)" || return 1; f="${PISOT_STATUS_S3_URI:-}"
+  local u f m made; u="$(parked_uri 2>/dev/null)" || return 1; f="${PISOT_STATUS_S3_URI:-}"
   m="$(aws s3 cp "$u" - --only-show-errors 2>/dev/null)" || return 1
   [ -n "$m" ] || return 1
   aws s3 cp "$f" - --only-show-errors 2>/dev/null | MARKER="$m" OFF_SEC="${PISOT_GUEST_OFF_SEC:-120}" python3 -c '
@@ -338,7 +339,17 @@ try:
     off = m.get("by") == "node" and time.time() - parked > float(os.environ["OFF_SEC"]) and fed <= parked + 30
 except Exception:
     off = False
-sys.exit(0 if off else 1)'
+sys.exit(0 if off else 1)' || return 1
+  [ "${PROVIDER:-}" = oci ] || return 0
+  made="$(oci_cli compute instance get --instance-id "$(oci_id)" --query 'data."time-created"' --raw-output 2>/dev/null)" || return 1
+  MARKER="$m" MADE="$made" python3 -c '
+import datetime, json, os, sys
+try:
+    made = datetime.datetime.fromisoformat(os.environ["MADE"].strip().replace("Z", "+00:00")).timestamp()
+    ours = int(json.loads(os.environ["MARKER"])["parked_ts"]) >= made
+except Exception:
+    ours = False
+sys.exit(0 if ours else 1)'
 }
 # The other way an Oracle guest ends up RUNNING but off: it went quiet with no parked marker (the marker
 # write is best effort, or something removed it). Proof is then two things together: the node's own status
