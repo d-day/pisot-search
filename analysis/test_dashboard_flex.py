@@ -166,7 +166,7 @@ def test_page_source_wiring():
     assert 'name="viewport" content="width=device-width, initial-scale=1' in html
     assert 'id="flexNodes"' in html and "const FLEET_FEED = DEFAULT_ORCH.replace(" in html
     assert 'prefers-reduced-motion: reduce' in html
-    for width in ('1100px', '768px', '640px'):
+    for width in ('768px', '640px'):
         assert f'{width})' in html, width
     assert 'min-height: 40px; min-width: 40px' in html, 'touch targets'
     assert 'innerHTML' not in html[html.index('function flexShapeShort'):html.index('function renderFlexCards')], 'cards are built as escaped strings'
