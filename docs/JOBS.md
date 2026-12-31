@@ -167,7 +167,7 @@ Allowlisted `--set` settings for test jobs (`docs/TEST_RUNS.md`); `PISOT_ASTRA_W
 | `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | search | `1`/`0` |
 | `PISOT_TEST_PIECE_QUEUE_FANOUT` | search | `0`–`16` |
 | `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC` | search | `0`–`30` s (`5`) |
-| `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | search | `1`–`200` (`25`) |
+| `PISOT_TEST_PIECE_QUEUE_TABLE_UNITS` | search | `1`–`700` (`25`) |
 | `PISOT_TEST_PIECE_QUEUE_IO_WORKERS` | search | `1`–`16` |
 | `PISOT_TEST_SURVIVORS_TIER` | survivors | `easy`/`hard`/`all` |
 | `PISOT_TEST_SURVIVORS_PART` | survivors | Slice (`1/4`) |

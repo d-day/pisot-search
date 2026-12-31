@@ -43,11 +43,12 @@
   .grab { cursor: ew-resize; touch-action: none; }
   #tip { position: fixed; pointer-events: none; display: none; z-index: 5; background: var(--card); color: var(--text);
          border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 11px; max-width: 280px; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
-  .go { font: inherit; font-size: 15px; font-weight: 800; color: #1a1300; background: var(--amber); border: 2px solid #ffd45e;
-        border-radius: 10px; padding: 8px 22px; cursor: pointer; box-shadow: 0 0 0 3px rgba(251,191,36,.25); }
+  .go { font: inherit; font-size: 11px; font-weight: 800; color: #1a1300; background: var(--amber); border: 1px solid #ffd45e;
+        border-radius: 999px; padding: 3px 11px; cursor: pointer; box-shadow: 0 0 0 2px rgba(251,191,36,.25); }
   .go:hover:not(:disabled) { background: #ffd45e; }
   .go:disabled { opacity: .35; cursor: not-allowed; box-shadow: none; }
-  .hint { color: var(--muted); }
+  .hint { color: var(--muted); font-size: 11px; }
+  #updBar { display: inline-flex; align-items: center; gap: 8px; }
   .upd { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--amber); border-radius: 8px; background: #1b1a10; font-size: 12px; }
   .upd.err { border-color: var(--red); background: #241315; }
   .upd.done { border-color: var(--green); background: #0f2219; }
@@ -60,6 +61,10 @@
   <h1>🚧 tollbooth</h1>
   <button class="btn tab on" id="tabRuns">Last 30 runs</button>
   <button class="btn tab" id="tabHist">All of main</button>
+  <span class="hidden" id="updBar">
+    <button class="go" id="bUpdate" type="button" disabled>Update</button>
+    <span class="hint" id="updHint">Drag the yellow lines, then press this.</span>
+  </span>
   <i class="sep"></i>
   <span id="acts" class="head" style="margin:0">
     <button class="btn" id="bNow">Today</button>
@@ -67,10 +72,6 @@
     <button class="btn" id="b90">Only the slowest 10%</button>
     <button class="btn" id="bStack">Stack by tier</button>
   </span>
-</div>
-<div class="bar hidden" id="updBar">
-  <button class="go" id="bUpdate" type="button" disabled>Update limits</button>
-  <span class="hint" id="updHint">Drag the yellow lines, then press this.</span>
 </div>
 <div class="upd hidden" id="upd" role="status" aria-live="polite"></div>
 <div id="msg">Loading…</div>
@@ -115,7 +116,7 @@
 const DATA_URL = 'https://raw.githubusercontent.com/d-day/pisot-search/tollbooth-data/tollbooth.json';
 const HISTORY_URL = 'https://raw.githubusercontent.com/d-day/pisot-search/tollbooth-data/main-history.json';
 const NS = 'http://www.w3.org/2000/svg';
-const W = 720, X0 = 150, X1 = 590, MAXS = 340, TOP = 80, PITCH = 16, BAR = 10;
+const W = 720, X0 = 150, X1 = 590, MAXS = 440, TOP = 80, PITCH = 16, BAR = 10;
 const xs = s => X0 + (X1 - X0) * Math.max(0, Math.min(s, MAXS)) / MAXS;
 const grp = r => r.event === 'pull_request' ? 'pr' : 'main';        // main = push, nightly, manual: they run every tier
 let RUNS = [], LIM = {}, TODAY = {pr: 200, main: 320};
@@ -402,8 +403,9 @@ function dirty() { return state.pr !== TODAY.pr || state.main !== TODAY.main; }
 function syncUpdate() {
   document.getElementById('updBar').classList.toggle('hidden', !RELAY);
   const bad = state.pr < 60 || state.main < 60;
-  bUpdate.disabled = !dirty() || bad || !!pending;
+  bUpdate.disabled = !dirty() || bad || !!(pending && pending.state !== 'notified');   // once the phone is told, pressing again sends a fresh notice
   document.getElementById('updHint').textContent = bad ? 'Each line must be at least 60 s to be sent.'
+    : pending && pending.state === 'notified' ? 'No notice? Press Update again for a fresh one.'
     : dirty() ? 'Will ask for ' + lineText(state.pr, state.main) + '.' : 'Drag the yellow lines, then press this.';
 }
 const draw0 = draw;
@@ -416,6 +418,7 @@ function watch(id) {
   const started = Date.now();
   const tick = async () => {
     let st; try { st = (await relay('status', null, id)).body; } catch (e) { return; }
+    if (pending && pending.id === id) { pending.state = st.state; syncUpdate(); }
     if (st.state === 'new') {
       say('Sending to your phone…');
       if (Date.now() - started > 90000) { say('The phone was not notified. Is the orchestrator running? Nothing changed.', 'err'); stopPending(); }
@@ -430,7 +433,7 @@ function watch(id) {
       say('Not applied (' + (st.state === 'none' ? 'the request is gone' : st.state) + '). Nothing changed.', 'err'); stopPending();
     }
   };
-  pending = {id, timer: setInterval(tick, 3000)};
+  pending = {id, state: 'new', timer: setInterval(tick, 3000)};
   tick(); syncUpdate();
 }
 bUpdate.onclick = async () => {
@@ -438,15 +441,15 @@ bUpdate.onclick = async () => {
   try {
     const r = await relay('request', {pr: state.pr, full: state.main});
     if (r.status === 503) say('Remote changes are not switched on yet (the relay has no CI limits token).', 'err');
-    else if (r.status === 429) say('A request was just sent. Wait a minute and try again.', 'err');
+    else if (r.status === 429) say('A request was just sent. Wait 20 seconds and try again.', 'err');
     else if (!r.body.ok) say('Refused: ' + (r.body.error || 'HTTP ' + r.status), 'err');
-    else watch(r.body.id);
+    else { stopPending(); watch(r.body.id); }          // a fresh request replaces the old one; the old link stops working
   } catch (e) { say('Could not reach the relay: ' + String(e.message || e), 'err'); }
   syncUpdate();
 };
 
 // Opened from the phone's notice: PAGE#confirm=<id>.<token>
-(async function confirmFromLink() {
+async function confirmFromLink() {
   const m = /^#confirm=([0-9a-f]{16})\.([A-Za-z0-9_-]{16,64})$/.exec(location.hash);
   if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);   // the secret leaves the address bar at once
@@ -464,12 +467,14 @@ bUpdate.onclick = async () => {
       await new Promise(r => setTimeout(r, 1500));
       const s2 = (await relay('status', null, id)).body;
       if (s2.state === 'applied') { say('<b>Applied.</b> CI will use ' + lineText(s2.pr, s2.full) + '.', 'done'); return; }
-      if (s2.state === 'notified') { say('That link did not match. Nothing changed.', 'err'); return; }
+      if (s2.state === 'notified') { say('Not saved (the link did not match, or the save failed). Nothing changed. Press Update on the main page for a fresh notice.', 'err'); return; }
       if (s2.state !== 'confirming') { say('Not applied (' + s2.state + '). Nothing changed.', 'err'); return; }
     }
     say('No answer yet. Check again in a minute; nothing changes unless it says Applied.', 'err');
   };
-})();
+}
+confirmFromLink();
+window.addEventListener('hashchange', confirmFromLink);   // a second notice tapped while the page is already open (iOS keeps it, only the # changes)
 syncUpdate();
 
 if (window.TOLLBOOTH_DATA) start(window.TOLLBOOTH_DATA);

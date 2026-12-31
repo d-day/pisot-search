@@ -90,11 +90,11 @@ Every Oracle node that is not an Always Free one, whatever its size.
 | `oci-s3-ad1` | `VM.Standard3.Flex` | us-ashburn-1, availability domain 1 | 3 OCPU, 6 vCPU, 6 GB | `ORA-S3` | $0.129/h | exists |
 | `oci-big-1` | `VM.Standard.E5.Flex` | us-ashburn-1 | 12 OCPU, 24 vCPU, 24 GB | `ORA-E5-12` | $0.408/h | terminated |
 
-* **`oci-e5-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
+* **`oci-e5-ad1`:** Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
-* **`oci-e3-ad2`:** A stopped node still holds its share of the trial credit and bills until deleted. The third node of the `oracle-small-3` recipe, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap.
+* **`oci-e3-ad2`:** Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits. The third node of the `oracle-small-3` recipe, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU was the most that fit under the trial cap seen on those days.
 
-* **`oci-s3-ad1`:** A stopped node still holds its share of the trial credit. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
+* **`oci-s3-ad1`:** Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
 * **`oci-big-1`:** Deleted. 12 OCPU is the most the trial account accepted for E5. Made by cluster/ops/oci_burst.sh with BURST_GROUP=big. The trial credit did not fit this node and the other three together.
 

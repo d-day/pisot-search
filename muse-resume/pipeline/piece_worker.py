@@ -69,7 +69,7 @@ DEFAULT_SPILL_BYTES = 3_000
 DEFAULT_SHARE_SEC = 10.0
 DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
 DEFAULT_TABLE_UNITS = 25
-MAX_TABLE_UNITS = 500
+MAX_TABLE_UNITS = 700
 TABLE_UNITS_REFRESH_SEC = 30.0 # how often live describe_table capacity is re-checked
 DEFAULT_TABLE_REFRESH_PACED_SEC = 5.0   # while the node waits for the table budget; 0 = off (always 30 s)
 PACED_RECENT_SEC = 10.0        # a node counts as paced this long after it last waited for the table budget

@@ -1149,7 +1149,7 @@ class PiecesFile(unittest.TestCase):
         self.assertEqual(set(doc), {'ts', 'node', 'cells', 'cells_done', 'fleet', 'in_flight',
                                     'to_commit', 'counters', 'ddb'})
         self.assertEqual(set(doc['ddb']), {'actual', 'max', 'wanted_s', 'paced_s', 'sdk_retried'})
-        self.assertEqual(doc['ddb']['max'], 500)
+        self.assertEqual(doc['ddb']['max'], 700)
         self.assertGreaterEqual(doc['ddb']['actual'], 1)
         self.assertEqual(doc['fleet']['cores'] >= 1, True)
         for cell in doc['cells'].values():
@@ -1163,7 +1163,7 @@ class PiecesFile(unittest.TestCase):
         self.assertEqual(set(tel_rows[0]), {'ts', 'node', 'actual', 'max', 'wanted_s',
                                             'paced_s', 'sdk_retried'})
         self.assertEqual(tel_rows[0]['node'], doc['node'])
-        self.assertEqual(tel_rows[0]['max'], 500)
+        self.assertEqual(tel_rows[0]['max'], 700)
         other = tempfile.mkdtemp()
         run(FakeTable(), Clock(), Plan(), other, s3q=FakeS3Q(), workers=2, results_name='x.jsonl')
         self.assertEqual(os.listdir(other), ['x.jsonl'])               # no path, no file

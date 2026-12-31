@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { step, view, REQUEST_GAP_MS, MAX_TRIES } from '../src/cilimits.js';
-import { handleCiLimits } from '../src/index.js';
+import { handleCiLimits, Relay } from '../src/index.js';
 
 // Cloudflare's runtime has crypto.subtle.timingSafeEqual (used by tokenOk); Node does not.
 if (typeof crypto.subtle.timingSafeEqual !== 'function') {
@@ -41,7 +41,7 @@ test('request: whole seconds 60..1800 only', () => {
   assert.deepEqual([ok.status, ok.body], [200, { ok: true, id: ID, state: 'new' }]);
 });
 
-test('request: a second one within a minute is refused while one is open, then replaces it', () => {
+test('request: a second one within 20 s is refused while one is open, then replaces it', () => {
   const d = desk();
   d.call('request', { pr: 200, full: 320 });
   assert.equal(d.call('request', { pr: 100, full: 300 }, T0 + 1000).status, 429);
@@ -158,4 +158,40 @@ test('the page cannot call the orchestrator routes, nor the orchestrator the pag
   assert.equal((await call(e, 'request', { origin: null, auth: 'Bearer sekrit', body: { pr: 200, full: 320 } })).status, 403);
   assert.equal((await call(e, 'nope', { auth: 'Bearer sekrit' })).status, 404);
   assert.equal((await call(e, 'poll', { method: 'POST', origin: null, auth: 'Bearer sekrit' })).status, 405);
+});
+
+// --- the second mailbox: lowering a DynamoDB piece table ----------------------------------------
+
+const LOWER = { table: 'pisot-pieces', target: 100, current: 500 };
+const low = (rec, op, input, now = T0) => step(rec, op, input, now, mk, 'lower');
+
+test('lower: only 25 or 100, below current, a real table name', () => {
+  for (const bad of [{ target: 200 }, { target: '100' }, { current: 100 }, { current: 900 }, { table: '../x' }, { table: undefined }]) {
+    assert.equal(low(null, 'request', { ...LOWER, ...bad }).status, 400, JSON.stringify(bad));
+  }
+  assert.equal(low(null, 'request', LOWER).status, 200);
+});
+
+test('lower: the page sees why it was refused, and a new try clears it', () => {
+  let r = low(null, 'request', LOWER);
+  r = low(r.rec, 'notified', { id: ID, exp: T0 + 600_000 });
+  r = low(r.rec, 'confirm', { id: ID, token: TOKEN });
+  assert.deepEqual(low(r.rec, 'poll', {}).body, { id: ID, state: 'confirming', ...LOWER, token: TOKEN });
+  r = low(r.rec, 'result', { id: ID, ok: false, retry: true, error: 'no more lowerings' });
+  assert.deepEqual(low(r.rec, 'status', { id: ID }).body, { id: ID, state: 'notified', ...LOWER, error: 'no more lowerings', exp: T0 + 600_000 });
+  r = low(r.rec, 'confirm', { id: ID, token: TOKEN });
+  assert.equal('error' in r.rec, false);
+  r = low(r.rec, 'result', { id: ID, ok: true });
+  assert.equal(r.rec.state, 'applied');
+});
+
+test('the two mailboxes keep separate records', async () => {
+  const store = new Map();
+  const relay = new Relay({ storage: { get: async k => store.get(k), put: async (k, v) => { store.set(k, v); } } }, {});
+  const post = (path, body) => relay.fetch(new Request('https://r.test' + path, { method: 'POST', body: JSON.stringify(body) }));
+  assert.equal((await post('/internal/ci-limits/request', { pr: 200, full: 320 })).status, 200);
+  assert.equal((await post('/internal/ddb-lower/request', LOWER)).status, 200);
+  assert.deepEqual([...store.keys()].sort(), ['ci:desk', 'ddb:desk']);
+  assert.equal(store.get('ci:desk').pr, 200);
+  assert.equal(store.get('ddb:desk').target, 100);
 });

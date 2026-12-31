@@ -716,6 +716,10 @@ class Watchdog:
         self.ci_desk = None
         self.ci_stop = None
         self.ci_thread = None
+        # Lowering a piece table from the dashboard (ddb_lower.py): off unless ORCH_DDB_LOWER=1.
+        self.lower_desk = None
+        self.lower_stop = None
+        self.lower_thread = None
 
     def notify(self, title, body, key=None):
         """One alert per key until it clears. Kept for the bar either way."""
@@ -983,6 +987,48 @@ class Watchdog:
             self.ci_stop.set()
             self.ci_thread.join(timeout=3)
 
+    def start_ddb_lower(self):
+        """The desk that lowers a piece table after a Bark tap (ddb_lower.py), polling the relay every 5 s.
+        Off unless ORCH_DDB_LOWER=1 with a relay, the token shared with it and a Bark key."""
+        c = self.conf
+        if self.dry_run or not is_truthy(c.get('ORCH_DDB_LOWER')):
+            return False
+        need = ('ORCH_PULSE_URL', 'ORCH_CI_LIMITS_TOKEN', 'PISOT_BARK_KEY')
+        missing = [k for k in need if not c.get(k)]
+        if missing:
+            log(f'ddb lower desk off: missing {", ".join(missing)}')
+            return False
+        import ci_limits
+        import ddb_lower
+        server = (c.get('PISOT_BARK_SERVER') or 'https://api.day.app').rstrip('/')
+        key = c['PISOT_BARK_KEY']
+        page = c.get('ORCH_DDB_LOWER_PAGE_URL') or 'https://d-day.github.io/pisot-search/dashboard.html'
+        state = os.path.expanduser(c.get('ORCH_DDB_LOWER_STATE') or '~/.cache/pisot/ddb_lower_pending.json')
+
+        def bark(title, body, url):
+            ci_limits.bark_post(server, key, title, body, url, group='ddb-lower', icon=ddb_lower.ICON)
+
+        self.lower_desk = ddb_lower.Desk(c['ORCH_PULSE_URL'], c['ORCH_CI_LIMITS_TOKEN'], page, None, bark, state, log=log)
+        self.lower_stop = threading.Event()
+        self.lower_thread = threading.Thread(target=self._lower_loop, daemon=True, name='orch-ddb-lower')
+        self.lower_thread.start()
+        log('ddb lower desk on')
+        return True
+
+    def _lower_loop(self):
+        while not self.lower_stop.wait(5):
+            if self.role != 'active':
+                continue
+            try:
+                self.lower_desk.tick()
+            except Exception as exc:                     # this thread must not die
+                log(f'ddb lower desk failed (will retry): {exc!r}')
+
+    def stop_ddb_lower(self):
+        if self.lower_stop is not None:
+            self.lower_stop.set()
+            self.lower_thread.join(timeout=3)
+
     def check(self, name, mode):
         """One cluster: returns its row for the status file."""
         row = {'name': name, 'mode': mode}
@@ -1122,11 +1168,12 @@ class Watchdog:
         `node_state` reports such a node as stopped, so this asks lib.sh's node_stop_off_guest, which sends
         STOP only after Oracle itself says RUNNING and the guest is proven off (parked marker by the node,
         no feed update since). Anything unreadable means "do nothing"."""
-        rc, _ = ops(name, 'OPS_ACTION_BY=orchestrator node_stop_off_guest', dry_run=self.dry_run, timeout=120)
+        rc, out = ops(name, 'OPS_ACTION_BY=orchestrator node_stop_off_guest', dry_run=self.dry_run, timeout=120)
         if rc == 0:
             self.guest_stops['stopped'] += 1
-            row['note'] = 'stopped an Oracle guest that was off but still billed' + (' (dry run)' if self.dry_run else '')
-            log(f'{name}: guest powered off but Oracle still bills it: sent STOP')
+            deleted = 'guest-off: deleted' in out.splitlines()       # a preemptible machine cannot be stopped
+            row['note'] = f'{"deleted" if deleted else "stopped"} an Oracle guest that was off but still billed' + (' (dry run)' if self.dry_run else '')
+            log(f'{name}: guest powered off but Oracle still bills it: ' + ('deleted the machine' if deleted else 'sent STOP'))
             self.alerted.discard(('guest-stop', name))
         elif rc != 1:
             self.guest_stops['failed'] += 1
@@ -1918,6 +1965,7 @@ class Watchdog:
             self.start_pulse()
             self.start_bark_reaper()
             self.start_ci_limits()
+            self.start_ddb_lower()
         prev_sigterm = None
         if not once and hasattr(signal, 'SIGTERM') and threading.current_thread() is threading.main_thread():
             def _on_term(_signum, _frame):
@@ -1952,6 +2000,7 @@ class Watchdog:
                 self.publish_host_feed()
             self.stop_bark_reaper()
             self.stop_ci_limits()
+            self.stop_ddb_lower()
             self.stop_pulse()
             self.stop_cpu()
         return 0

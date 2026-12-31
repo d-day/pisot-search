@@ -19,7 +19,7 @@ What it checks:
     does worker.py without a test run (skipped when its libraries, sympy and mpmath, are missing);
   * a job can no longer carry the removed PISOT_TEST_COORD_CAPS switch.
 """
-import copy, importlib, json, os, re, subprocess, sys, tempfile
+import copy, importlib, json, os, re, shutil, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
@@ -138,7 +138,7 @@ def _check_closed(ws, table, rows, names):
         m = re.search(r'_t(14|15)_([AB][01])_L(\d+)_m(\d)[^/]*\.jsonl$', name)
         if m:
             stored.setdefault((int(m[1]), m[2], int(m[3])), set()).add(int(m[4]))
-    assert set(stored) == CLOSED | STORED_NOT_CLOSED, ('stored set', sorted(set(stored) ^ CLOSED))
+    assert set(stored) == CLOSED | STORED_NOT_CLOSED, ('stored set', sorted(set(stored) ^ (CLOSED | STORED_NOT_CLOSED)))
     assert all(stored[k] == set(range(8)) for k in CLOSED), 'a closed cell lacks a mask in the stored set'
     excluded = set()
     for (t, c, d), first in table.items():
@@ -231,6 +231,109 @@ def test_worker_skips_closed_cells_in_proof_work():
             assert f'only_cells: {name} is excluded by a cap, so not searched' in out, (name, out[-800:])
         assert r.returncode != 0 and 'names no cell this worker can search' in out, out[-800:]
     print('[ok] worker.py skips the 14 new cells without a test run')
+
+
+def test_worker_keeps_the_boundary_cells_and_versions_the_table():
+    try:
+        import sympy, mpmath  # noqa: F401  (worker.py needs them)
+    except ImportError as e:
+        print(f'[skip] worker boundary: {e}')
+        return
+    ws = _ws()
+    closed = [(q[0], t, int(q[1]), L) for t, q, L in CLOSED
+              if not (L == 9 and q in ('A1', 'B1')) and not (t == 14 and q == 'A1' and L == 8)]
+    edge = [(c, t, d, first - 1) for (t, c, d), first in ws.COORD_EXCL_L.items()]
+    assert len(edge) == 8
+    assert {('A', 15, 0, 7), ('A', 15, 1, 7), ('B', 15, 0, 7)} <= set(edge)
+    name = lambda k: f'{k[0]}{k[1]}.{k[2]}.{k[3]}'
+    with tempfile.TemporaryDirectory() as tmp:
+        def run(pipe, out_dir):
+            os.makedirs(out_dir)
+            results = os.path.join(out_dir, 'r.jsonl')
+            with open(results, 'w') as f:       # every named cell is done already: nothing is searched
+                for c, t, d, L in closed + edge:
+                    f.write(json.dumps({'case': c, 't': t, 'delta': d, 'L': L}) + '\n')
+            env = dict(os.environ)
+            for var in ('PISOT_TEST_COORD_CAPS', 'PISOT_SHADOW_LEDGER', 'PISOT_SHADOW_LEDGER_PATH'):
+                env.pop(var, None)
+            r = subprocess.run([sys.executable, 'worker.py', '--caps-mode', 'certified',
+                                '--t-min', '14', '--t-max', '15',
+                                '--only-cells', ','.join(map(name, closed + edge)),
+                                '--results-file', results, '--ckpt-dir', os.path.join(out_dir, 'ck')],
+                               cwd=pipe, env=env, capture_output=True, text=True, timeout=120)
+            out = r.stdout + r.stderr
+            assert r.returncode == 0, out[-1500:]
+            with open(os.path.join(out_dir, 'shadow_ledger.jsonl'), encoding='utf-8') as f:
+                start = [row for row in map(json.loads, f) if row['event'] == 'run_start']
+            return out, start[0]['caps_version']
+
+        out, version = run(PIPE, os.path.join(tmp, 'as_is'))
+        for key in edge:
+            assert f'only_cells: {name(key)} is ' not in out, (name(key), 'capped', out[-1500:])
+        planned = re.search(r'^only_cells=([^:]*):', out, re.M)[1].split(',')
+        assert sorted(planned) == sorted(map(name, edge)), planned
+        assert 'coord_caps_skipped=14 ' in out, out[-1500:]
+
+        # the same run from a copy of the pipeline with one table entry raised
+        copy_pipe = os.path.join(tmp, 'muse-resume', 'pipeline')
+        shutil.copytree(PIPE, copy_pipe, ignore=lambda d, names: [
+            n for n in names if not (n.endswith('.py') or (d == PIPE and n.startswith('enum_q')))])
+        path = os.path.join(copy_pipe, 'worker.py')
+        with open(path, encoding='utf-8') as f:
+            source = f.read()
+        assert source.count('(15, \'B\', 1): 7,') == 1
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(source.replace('(15, \'B\', 1): 7,', '(15, \'B\', 1): 8,'))
+        _, changed = run(copy_pipe, os.path.join(tmp, 'changed'))
+        assert changed != version, ('caps_version ignores COORD_EXCL_L', version)
+    print('[ok] worker.py keeps the 8 boundary cells, skips 14, and caps_version follows COORD_EXCL_L')
+
+
+def test_a_run_is_not_resumed_across_caps_versions():
+    try:
+        import worker
+    except ImportError as e:
+        print(f'[skip] resume guard: {e}')
+        return
+
+    class Queue:        # stand-in for S3WorkQueue's create-only blob
+        def __init__(self, rec=None):
+            self.raw = None if rec is None else json.dumps(rec).encode()
+
+        def put_blob_once(self, name, body):
+            if self.raw is not None:
+                return False
+            self.raw = body
+            return True
+
+        def get_blob(self, name):
+            return self.raw
+
+    run_id, now = 'r1', 'aaaaaaaaaaaa'
+    base = {'run_id': run_id, 'enum_q_env': {}}
+    cases = [({'caps_version': now}, True),
+             ({'caps_version': 'bbbbbbbbbbbb'}, False),
+             # before this change: no caps_version in the shared record
+             ({}, False),
+             ({'coord_caps': True}, True),
+             # a stored caps_version wins over the old switch
+             ({'coord_caps': True, 'caps_version': 'bbbbbbbbbbbb'}, False)]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'run.json')
+        for extra, accepted in cases:
+            rec = dict(base, **extra)
+            with open(path, 'w') as f:
+                json.dump(rec, f)
+            for msg in (worker.check_resume_env(path, run_id, {}, caps_version=now),
+                        worker.check_shared_run_env(Queue(rec), run_id, {}, caps_version=now)):
+                assert (msg is None) if accepted else ('new run id' in (msg or '')), (extra, msg)
+    # the first node records its version; the next one is compared with it
+    queue = Queue()
+    assert worker.check_shared_run_env(queue, run_id, {}, caps_version=now) is None
+    assert json.loads(queue.raw)['caps_version'] == now
+    assert worker.check_shared_run_env(queue, run_id, {}, caps_version=now) is None
+    assert 'caps_version' in worker.check_shared_run_env(queue, run_id, {}, caps_version='bbbbbbbbbbbb')
+    print('[ok] a test run is resumed or joined only under the caps version that started it')
 
 
 def test_jobs_refuse_the_removed_switch():

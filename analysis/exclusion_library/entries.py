@@ -183,8 +183,9 @@ EVENTS = [
                    ('review request for ASTRA', BLOB + 'docs/ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md')],
         'check': 'python3 analysis/root_coordinate_cuts/recheck.py (see its README)',
         'review': 'Reviewed 2026-12-23 by hard-opus, the same vendor as the author: sound as far as checked. '
-                  'An independent non-Anthropic review is still needed (issue #215). The review request for ASTRA is '
-                  'docs/ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md; ASTRA has so far reviewed only the mirror-image change of PR #625.',
+                  'Since then ASTRA reviewed the mathematics of the derivation (the "Mathematics reviews" table of '
+                  'docs/reviews/STEP0_root_coordinate_signoff.md, some rows with conditions), and Gemini Neon reviewed the '
+                  'code of the Rust checkers (PR #872). The certificates exclude Pisot units only.',
         'history': [('2026-12-23', 'Certificates and README merged as PR #184; outlined on the dashboard (#214).'),
                     ('2026-12-24', 'Dashboard toggle "Proposed exclusions" counts them in the ETA rows (PRs #218 and #243).'),
                     ('2026-12-24', 'The saved t = 15, 16 and 17 certificates were checked again with both checkers: '
@@ -211,8 +212,16 @@ EVENTS = [
                    ('stored certificate hashes', BLOB + 'analysis/root_coordinate_cuts/certs/closed_cells.sha256')],
         'check': 'python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_stored.sh as a program job',
         'review': 'The derivation was reviewed by ASTRA and the checker code by Gemini Neon (Step 0 page). '
-                  'The import pull request still needs its own code review.',
-        'history': [('2026-12-31', 'Stored-set replays passed (test runs); the import was approved; import pull request opened.')],
+                  'Import code review of PR #920 by Gemini Neon, 2026-12-31: pass with notes, 0 blockers. '
+                  'ASTRA reviewed PR #920, 2026-12-31: pass with notes; its finding (a test run could be resumed '
+                  'under other caps) is fixed.',
+        'history': [('2026-12-31', 'Stored-set replays passed (test runs); the import was approved; import pull request opened.'),
+                    ('2026-12-31', 'Gemini Neon reviewed the code of PR #920 independently: PASS WITH NOTES, 0 blockers.'),
+                    ('2026-12-31', 'Replays on merged main 7147a622: replay-stored-t14-2 (64 groups, 77,270 certificates, '
+                                   '0 failed, 0 uncovered) and replay-stored-t15-2 (72 groups, 157,139 certificates, '
+                                   '0 failed, 0 uncovered).'),
+                    ('2026-12-31', 'ASTRA reviewed PR #920: PASS WITH NOTES; the finding on resuming a test run '
+                                   'across caps versions is fixed.')],
     },
 ]
 
@@ -245,8 +254,8 @@ PROGRESS = [
                     ('PR #258, claims.py (merged)', GH + '/pull/258'),
                    ('review request for ASTRA', BLOB + 'docs/ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md')],
         'review': 'Computed, unreviewed. claims-t14-8 passed (12,170,024 certificates, 0 failed, 0 uncovered); it says which '
-                  'claims the checker accepted, not that a window is closed. Open: ASTRA review of PR #184 (#215). '
-                  'claims-t14-2 covered the watched cell t = 14, A0, L = 7, A_1 = 46, which a reviewer should still inspect.',
+                  'claims the checker accepted, not that a window is closed. ASTRA reviewed the mathematics and Gemini Neon the Rust checkers '
+                  '(PR #872), as recorded on the Step 0 page. claims-t14-2 covered the watched cell t = 14, A0, L = 7, A_1 = 46, which a reviewer should still inspect.',
         'history': [('2026-12-24', 'Stage 1 gate passed on gcs-cent1 and aws-west2 (33 steps, 0 failed); the pilots passed '
                                    '(28,996 certificates, no claims).'),
                     ('2026-12-24', 'Ran on aws-west2; the certificate check passed.'),

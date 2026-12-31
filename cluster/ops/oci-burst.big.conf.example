@@ -1,8 +1,8 @@
 # Settings for the ONE BIG Oracle node (the dashboard's ORA-E5-12, part of the ORA group). Copy to oci-burst.big.conf (gitignored)
 # and fill in the same compartment, subnet, key and AWS key lines as your oci-burst.conf.
 #   bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf plan      (changes nothing)
-# The trial allowance fits this node OR the small group, not both: stopped nodes still count against it.
-# So delete the small group first:  bash cluster/ops/oci_burst.sh teardown   (its settings are oci-burst.conf)
+# It may exist beside the small group: any mix of Oracle nodes is allowed. Stopped nodes still count toward
+# Oracle's account limits, so Oracle may refuse this node or accept it smaller.
 # Guide: docs/ORACLE.md ("Small group and big node").
 
 BURST_COMPARTMENT_ID=ocid1.compartment.oc1..CHANGE-ME

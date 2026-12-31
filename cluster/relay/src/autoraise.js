@@ -6,7 +6,7 @@
 // capacity it asks the existing updater for the smallest rung that leaves room. Off unless
 // DDB_AUTO_RAISE=1. Lowering stays with cluster/orchestrator/ddb_idle_watchdog.py.
 
-export const LADDER = [25, 100, 200, 300, 400, 500];
+export const LADDER = [25, 100, 200, 300, 400, 500, 600, 700];
 export const STALE_MS = 60 * 1000;      // a node silent this long no longer counts (as on the dashboard)
 export const SETTLE_MS = 45 * 1000;     // after a raise, wait this long before deciding again
 export const REMEMBER_MS = 120 * 1000;  // a raise counts as the cap this long, until nodes report it
@@ -15,7 +15,7 @@ export const PACED_TRIGGER_S = 2;       // fleet-wide seconds spent waiting for 
 
 export function settings(env) {
   const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
-  const max = Math.min(500, Math.max(25, Math.round(num(env && env.DDB_AUTO_MAX, 200))));
+  const max = Math.min(700, Math.max(25, Math.round(num(env && env.DDB_AUTO_MAX, 200))));
   const util = Math.min(0.95, Math.max(0.1, num(env && env.DDB_AUTO_UTIL, 0.7)));
   return { on: !!env && env.DDB_AUTO_RAISE === '1', max, util };
 }
