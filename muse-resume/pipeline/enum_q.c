@@ -2307,6 +2307,7 @@ static inline ld_u64 ld_red(__int128 v, ld_u64 p){
 // Res(Q, Q') mod p, Q = Q[0] x^tt + ... + Q[tt], by Euclid's algorithm over F_p:
 // res(A,B) = (-1)^(mn) lc(B)^(m - deg R) res(B,R), A = qB + R; R = 0 with n > 0 gives 0; n = 0 gives B^m.
 static ld_u64 ld_res_mod(const __int128 *Q, int tt, ld_u64 p){
+  if(tt < 1) return 0;                     // callers pass tt >= 1; keeps B[0] defined for the compiler
   ld_u64 A[64], B[64], R[64];
   int m = tt, n = tt - 1;
   for(int i=0;i<=m;i++) A[i] = ld_red(Q[i], p);
