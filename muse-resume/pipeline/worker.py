@@ -502,7 +502,7 @@ def test_run_details(path, run_id, env=None):
 def caps_mismatch(old, caps_version):
     """What differs when a test run's record `old` was made under other caps than
     caps_version, or None. A record without caps_version predates COORD_EXCL_L being
-    always applied: it covers the same cells only if it had PISOT_TEST_COORD_CAPS on
+    always applied: it covers the same cells only if the old closed-cell test switch was on
     (coord_caps: true)."""
     if caps_version is None:
         return None
@@ -789,6 +789,9 @@ def main():
                     default=float(os.environ.get('PISOT_PATIENT_DRAIN_SECONDS', '180')),
                     help='same, for SIGUSR1 (planned stops; default 180)')
     args = ap.parse_args()
+    if 'PISOT_TEST_COORD_CAPS' in os.environ:   # removed (#930); refused so that =0 is not silently ignored
+        raise SystemExit('ERROR: PISOT_TEST_COORD_CAPS was removed (#930): the root-coordinate closures '
+                         'always apply, so it can neither turn them on nor off. Unset it.')
     _STOP['short'], _STOP['patient'] = args.drain_seconds, args.patient_drain_seconds
     for _name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
         if hasattr(signal, _name):
@@ -982,10 +985,6 @@ def main():
     live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
           f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
-    # Redundant: COORD_EXCL_L is always applied, so this changes no cell. A follow-up PR removes it.
-    if os.environ.get('PISOT_TEST_COORD_CAPS'):
-        print('note: PISOT_TEST_COORD_CAPS is redundant (the root-coordinate closures are always applied); '
-              'a follow-up PR removes it', flush=True)
     hb_note = q_search.heartbeat_note()
     if hb_note:
         print(hb_note, flush=True)

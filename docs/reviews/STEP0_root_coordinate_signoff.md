@@ -130,8 +130,7 @@ Each one is a condition of a yes, or a reason for a no.
 
 - **Done under it:** the test-only caps (PR #870, merged as `44227c33`), smoke run `coordcaps-2` passed.
 - **Proof use:** Drew approved it on 2026-12-31 as a separate `PROOF-PATH` decision.
-  The import pull request ([PR #920](https://github.com/d-day/pisot-search/pull/920)) applies the caps in proof work.
-  `PISOT_TEST_COORD_CAPS` is now redundant; a follow-up pull request removes it.
+  The import pull request ([PR #920](https://github.com/d-day/pisot-search/pull/920)) applies the caps in proof work and removes `PISOT_TEST_COORD_CAPS`.
 - **Row result for skipped cells:** units only (gap 1).
 
 ## Related
