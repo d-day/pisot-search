@@ -51,7 +51,24 @@ GitHub warns above 50 MB and refuses files above 100 MB. [cluster/ledger_archive
 - **Risk:** an `L = 6` cell tree is about 3× an `L = 5` cell, so its survivor list could pass 100 MB gzipped. This is inferred, not measured.
 - **Repository growth:** the pack is already 154 MB; 20 large cells add several hundred MB more.
 - **Open plan:** PR #589 (Zenodo and the 50 MB rule) is a draft.
-- **Fix:** decide where large cell records live (split files, `--slim`, or an external store with hashes in git) before the first `L = 6` cell.
+
+### Decided 2026-12-31
+
+Drew ruled that no more result data goes into GitHub (Git LFS included). Git keeps hashes, a manifest and the `.compact.json` summaries; the records live outside.
+
+| Store | Protection | Holds |
+|---|---|---|
+| `ledger-store` S3, `us-east-2` | Object Lock, governance, 365 days | Cell file, run folder |
+| `ledger-store` Oracle | Retention rule, unlocked, 365 days | Cell file |
+
+- **Names:** the real bucket names are in the operator's private settings (`~/.config/pisot/ledger_store.env`), not in this repository.
+- **Cell file:** `ledger/t14/B_14_d1_L5.json.gz` in both stores; checksums match the committed file.
+- **Run folder:** the `e1prof-b14-1` results (749 MB, including the 706 MB `results.jsonl`), copied inside S3.
+- **Undo:** an admin login can lift governance locks or delete the Oracle rule; node logins have no access yet.
+- **Compact encoding:** a delta-coded survivor list shrinks this cell from 51.1 MB to about 3.7 MB, round trip verified on this cell. Adopting it needs a `math-fable` or ASTRA review.
+- **Splitting:** not needed once records are off GitHub.
+- **Long term:** one Zenodo record with a DOI per finished `t`.
+- **Still to do:** one PR that moves readers, checks and pins to a manifest, then deletes the committed cell file (needs Drew's go).
 
 ## Scope that stays open after the row
 
@@ -68,7 +85,7 @@ These are code and policy changes. None needs node time.
 
 1. **Stamp rows:** add `ENUM_Q_VERSION` and `caps_version` to every new row.
 2. **Refuse mixed rows:** make `certify_rows.py` check them per row.
-3. **Storage:** pick the home for large cell records and test it on `B14.1.5`.
+3. **Storage:** move readers, checks and pins to a manifest of the external store, then remove cell files from git.
 4. **B14.1.5:** decide count or rerun.
 5. **Claim text:** write the scope line for t=14 now, units only.
 
