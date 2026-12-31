@@ -1317,6 +1317,9 @@ def _append_survivors(state, surv):
         for s in surv:
             f.write(json.dumps(s) + '\n')
         f.flush()
+        # On disk before the split state that counts them is saved (_save_split fsyncs): without this a power
+        # cut kept the counts but lost the lines, and the resumed cell finished without them (intr-g-4, B11.1.5).
+        os.fsync(f.fileno())
     state['surv_count'] += len(surv)
     for s in surv:
         st = s.get('lll_status')
@@ -1327,16 +1330,37 @@ def _append_survivors(state, surv):
         else:
             state['pending_lll'] += 1
 
-def _load_all_survivors(state):
-    """Combine any legacy in-JSON survivors with the append-only JSONL sidecar."""
-    out = list(state.get('survivors', []))
+class SurvivorsLost(OSError):
+    """The survivor sidecar holds fewer lines than the split state counts."""
+
+
+def _sidecar_lines(state):
+    """The sidecar lines the split state counts (surv_count less the legacy in-JSON ones), in order. Lines past
+    that count belong to pieces the state does not count as done (written, then the power went before the split
+    state was saved); those pieces run again, so the extra lines are left out. Raises SurvivorsLost if the sidecar
+    has fewer lines than counted."""
+    legacy = len(state.get('survivors', []) or [])
+    want = int(state.get('surv_count', legacy)) - legacy
+    if want <= 0:
+        return []
+    lines = []
     sp = _surv_path(state['case'], state['t'], state['delta'], state['L'])
     if os.path.exists(sp):
         with open(sp) as f:
             for ln in f:
                 if ln.strip():
-                    out.append(json.loads(ln))
-    return out
+                    lines.append(ln if ln.endswith('\n') else ln + '\n')
+                    if len(lines) == want:
+                        break
+    if len(lines) < want:
+        raise SurvivorsLost(f'{sp}: {len(lines)} survivor line(s), the split state counts {want}')
+    return lines
+
+
+def _load_all_survivors(state):
+    """Combine any legacy in-JSON survivors with the append-only JSONL sidecar: exactly the lines the split state
+    counts. Raises SurvivorsLost (an OSError) if the sidecar is short, so the cell is never stored without them."""
+    return list(state.get('survivors', [])) + [json.loads(ln) for ln in _sidecar_lines(state)]
 
 def _archive_split(case, t, delta, L, reason):
     """Move a task's split state, survivor sidecar and qparts dir into
@@ -1378,8 +1402,21 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
                     st.get('enum_version', 1) == ENUM_Q_VERSION and \
                     st.get('trace_k', trace_k) == trace_k and \
                     st.get('mode', _enum_q_mode(case, delta)) == _enum_q_mode(case, delta):
-                return st
-            reason = 'incompatible'
+                try:
+                    keep = _sidecar_lines(st)
+                except SurvivorsLost as e:
+                    # Lines the split state counts were lost (a power cut before the sidecar reached the disk).
+                    # The pieces that found them are marked done, so resuming would finish the cell without them:
+                    # start it fresh instead.
+                    print(f'{case}{t} d{delta} L{L}: {e}; starting the cell fresh', flush=True)
+                    reason = 'survivors_lost'
+                else:
+                    sp = _surv_path(case, t, delta, L)
+                    if os.path.exists(sp) and len(keep) != sum(1 for ln in open(sp) if ln.strip()):
+                        _atomic_write(sp, ''.join(keep))     # drop lines of pieces that will run again
+                    return st
+            else:
+                reason = 'incompatible'
         except (ValueError, OSError, AttributeError):
             reason = 'unreadable'
         # Never delete in-flight state: move the split file, survivor sidecar
