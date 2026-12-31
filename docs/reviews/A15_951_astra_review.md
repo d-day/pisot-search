@@ -154,3 +154,29 @@ They give no coverage claim for a completed search row.
 > The original numerical conditions remain open for switch-off rejections.\
 > A.15 supplies no proof for fixed-factor exits, earlier mask deletions or past rows.\
 > I ran no node or reference cell and assessed no version change.
+
+## Re-check at `1b2fbd13`
+
+**2026-12-31 · Fixed-factor bypass closed.**\
+With `ENUM_Q_LF_EXACT=1`, both [step `4s` exits](https://github.com/d-day/pisot-search/blob/1b2fbd13254f6834ee75a2f9f9e6bd3e3cd53acf/muse-resume/pipeline/enum_q.c#L3506-L3514) require a floating rejection and exact confirmation.\
+A failed divisibility proposal skips the bound.
+
+**Division** (`2842–2854`). A zero remainder proves a repeated factor if the index is already in $S$.\
+Otherwise move **all** remaining divisors from $F$ into $S$ to reach the unique branch for a squarefree $Q$.
+
+The [design](https://github.com/d-day/pisot-search/blob/1b2fbd13254f6834ee75a2f9f9e6bd3e3cd53acf/docs/reviews/A15_lf_exact_design.md#L214-L220) correctly assumes complete coverage of feasible branches.\
+[The caller](https://github.com/d-day/pisot-search/blob/1b2fbd13254f6834ee75a2f9f9e6bd3e3cd53acf/muse-resume/pipeline/factor_branch2.py#L107-L134) visits every subset, skips infeasible ones and emits constant remainders directly.\
+One invocation cannot certify coverage.
+
+**Scope** (design `192–193`). Activation also requires `vb_on` (`3793–3794, 3867`).\
+The partition assumes matching sets, including the parser's eight-entry limit (`3870–3876`).
+
+**Bound** (`2855–2871, 2705–2746`). Checked multiplication supplies the full degree, endpoints and first coefficient to the ordinary decision.\
+Unknown fixed factors, excessive or inconsistent degree and repeated factors keep the leaf here.\
+An unknown member outside $S$ cannot invalidate a known divisor or the full bound.
+
+**Verification** (`analysis/test_lf_exact.py:710–857`). All 11 tests passed locally in 6.929 seconds.\
+Only forced proposals rejected the extra 7 and 5 leaves.\
+Even the stronger B1 term for even $x$ (`2778`) cannot initiate a rejection.\
+Switch-off output matched the restored exits in both fixtures after removing `elapsed`.\
+This experimental mode does not affect the $t=14$ row.
