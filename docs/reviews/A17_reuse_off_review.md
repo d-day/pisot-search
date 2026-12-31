@@ -193,3 +193,189 @@ With the G2 and G3 fixes merged, condition 2 becomes a check the code makes itse
 - **Verdict:** holds for one process on fresh paths; **gap found** for a fleet.
 - **Gaps:** G1 (CI red), G2 (a node without the switch), G3 (proof delivery and no start line), G4 (earlier rows and markers).
 - **Left unchecked:** section 7.
+
+## 9. Re-check, 2026-12-31 (head `8fce55d8`)
+
+> [!NOTE]
+> **TL;DR:** G1, G5 and G6 are closed. G2 is closed for nodes that are running when a reused cell finishes, but not for cells already finished when a node starts (new gap N1). Defaults are unchanged.
+
+I read the production diff `00a693ca..8fce55d8` in full, not any summary. I wrote the round-1 review, not the code, so I am independent of the fixes.
+
+### 9.1 Verdict per gap
+
+| Gap | Verdict | Level |
+|---|---|---|
+| G1 | Closed | measured (CI: 16 pass, 0 fail) |
+| G2 | Partly closed; see N1, N2 | reasoned from code |
+| G5 | Closed for A1 and B0 one-shot reads | measured (R9) |
+| G6 | Closed | measured (R12) |
+
+- **G1:** `analysis/test_walk_selection.py:176` now copies `qcache_reuse.py`.
+- **G5:** `muse-resume/pipeline/q_search.py:944` gates both `A1B0` and `B0`. The legacy same-count `ckpt_*.json` resume is still ungated (low, as before).
+- **G2, piece queue:** `_cell_identity` (`piece_worker.py:~241`) adds `qcache_reuse: False` only when off, so a reuse-on or old-code node cannot seed or join the same cell (`seed_cell` raises on mismatch, `cluster/piece_queue_dynamo.py:634-646`). `_refuse_reused_done` (`piece_worker.py:775-793`) stops the run on a done summary with `qcache_hit` or without `qcache_reuse: false`.
+- **G2, test runs:** `check_shared_run_env` (`worker.py:~565`, `~597-603`) records the setting and refuses a mismatch. It runs for test runs only.
+
+### 9.2 Defaults
+
+Unchanged, byte for byte (proven by reading). Every new field is `row_fields()`, which is `{}` when reuse is on; `announce` prints nothing; the new run-record comparison is false when both sides are on. Identity, run record, done summary and `run_start` event are therefore identical.
+
+### 9.3 Is the fatal stop safe?
+
+- **No false stop on an all-off run:** the done summary has one writer (`piece_worker.py:~1057`, `~1078`), and it adds the field when off. `PieceQueueFatal` is caught only by the outer handler (`~2103`), so it is not swallowed.
+- **Unreadable summary:** a non-dict summary stops the run. An `S3Transient` or a missing summary returns without a check, and the cell is still accepted in that refresh (N2).
+- **Old-code node finishes B0 first:** a running reuse-off node stops at its next refresh. A node that starts later does not (N1).
+
+### 9.4 New gaps
+
+**N1 (medium): cells already done at start are never checked.**
+
+- **Where:** `_refuse_reused_done` runs only for cells in `key_by_cell`, built from `pending` (`piece_worker.py:~703`, `807-815`). `pending` excludes every cell already in `done` (`worker.py:1036`), and `done` includes S3 done markers (`worker.py:950`) and results or ledger rows (`worker.py:859-862`).
+- **Scenario:** an old-code or reuse-on node finishes B0 from the cache and writes its marker and row. A reuse-off node starts, or restarts after the fatal stop. It sees B0 as done and never reads the summary.
+- **Effect:** the stop is an alarm for nodes running at that moment, not a fence. The identity fence still blocks the piece-queue route when the old node uses the same queue; the classic route and earlier runs are not blocked.
+- **Fix:** with reuse off, at start, check each in-range A1 and B0 cell that is already done (row and done summary) for `qcache_hit: false` and `qcache_reuse: false`; stop otherwise. This also covers the classic path and G4.
+
+**N2 (low): four acceptance points skip or defer the check.**
+
+- **Where:** transient or missing summary in `_refuse_reused_done` (`:781-786`) still falls through to `done.add` (`:811-815`); `already_done` at assembly (`:1293-1299`); another node's finish in `_record_finished_cell` (`:1033-1039`); `already_done` at seeding.
+- **Effect:** the cell is re-checked only at the next rate-limited refresh, and the run can end first.
+- **Fix:** do not add the cell while the check is outstanding, and run the check at those points or once before exit.
+
+### 9.5 Old-code nodes on the classic proof path
+
+I agree only in part. Node setup can cover it, but nothing in code does: the classic path has no identity and no run record on proof runs, and it accepts rows and done markers unchecked. Setup alone is acceptable only together with the row acceptance check below.
+
+### 9.6 Tests
+
+`analysis/test_qcache_reuse_off.py` has 32 tests (1.5 s in WSL). I removed 13 new gates one at a time in a scratch copy; all 13 were caught.
+
+| Removal | Caught |
+|---|---|
+| R1 identity field; R2 refresh call; R3-R5 summary rules | yes |
+| R6 summary field; R7-R8 run record; R9 one-shot gate | yes |
+| R10 start line; R11 `run_start` field; R12 dispatch gate; R13 A1 skipped | yes |
+
+No test covers N1 or N2, because the behaviour is absent.
+
+### 9.7 Conditions still open for t=14
+
+1. **Setting on every node (G3):** `PISOT_QCACHE_REUSE=0` in each node's `/etc/pisot/node.env`, confirmed by the `qcache_reuse=off` start line and `run_start` event on every node. A proof job does not carry the setting.
+2. **Pinned code:** every node on a commit that contains `8fce55d8`; no old-code node may write to the t=14 queue, results or markers.
+3. **Fresh paths (G4):** new queue prefix, results and checkpoint paths, or N1's start check in place.
+4. **Row acceptance check:** every t=14 A1 and B0 row has `qcache_hit: false` and `qcache_reuse: false` before it counts.
+5. **N1 fixed or covered** by conditions 3 and 4 together.
+6. **Drew's `PROOF-PATH` approval.**
+
+### 9.8 Not checked
+
+- Merge with `origin/main` `098e4e6b` (round 1 checked `77a867b6`).
+- What the job loop does after the worker exits on `PieceQueueFatal` (restart would hit N1).
+- Whether `node.env` survives a preemptible rebuild.
+- No node, queue or S3 run; all evidence is code reading and local unit tests.
+
+### 9.9 Verdict block
+
+- **Claim:** with reuse off, no A1 or B0 cell is completed from the shared cache or from saved state that records a hit.
+- **Verdict:** gap found (N1 medium, N2 low). Readers are all gated; acceptance of other nodes' finished cells is not.
+- **Unchecked:** section 9.8.
+
+## 10. Second re-check, 2026-12-31 (head `a56f58d7`)
+
+> [!NOTE]
+> **TL;DR:** N1 and N2 are closed. Every point that counts an A1 or B0 cell as done now checks its records first. Three low items and two test gaps remain; none lets a reused cell be counted silently by a reuse-off node that did not enumerate it.
+
+I read the production diff `8fce55d8..a56f58d7` in full, not any summary. I did not write the code.
+
+### 10.1 Verdict per question
+
+| Item | Verdict | Level |
+|---|---|---|
+| N1 (done at start) | Closed | reasoned from code; 8 removals caught |
+| N2 (acceptance points) | Closed | reasoned from code; 6 removals caught |
+| Fatal stop, hold and retry | Sound; two liveness notes | reasoned from code |
+| `PieceQueueFatal` re-raise | Correct; one other block swallows it (N4) | measured (S12) and read |
+| Defaults | Unchanged | proven by reading |
+| Fixture edits | None weakens a test | read |
+| `start_done` hand-off | Untested; low | measured (S14 missed) |
+
+### 10.2 N1: sources checked at start
+
+- **Classic start:** `done` is `ledger.read()` plus `remote_done(s3q)` (`worker.py:890`, `:978`). Every in-range A1 and B0 cell found done goes to `_check_done_at_start` (`worker.py:544-560`, `:1086-1091`). A failed or unreadable record ends the run before any work.
+- **Records read:** all rows of the cell in the results file, its committed ledger file, and its S3 done marker (`qcache_reuse.py`, `verify_done_cells`). A cell with no record is refused.
+- **Piece table:** a cell done only in the piece table is still pending, so `_refresh_done_cells` checks it (`piece_worker.py:842-849`). Cells done at start have their summaries read by `_check_start_summaries` (`:802-827`).
+- **Split state and own rows:** a row this node builds is checked before it is written (`worker.py:1247-1248`, `piece_worker.py:~1067-1075`).
+- **No source missed** that I can find. Cells outside this worker's range, shard or `--only-cells` are not checked, and are not counted either.
+
+### 10.3 N2: acceptance points
+
+All six `done.add` sites in `piece_worker.py` (`:849`, `:1082`, `:1128`, `:1152`, `:1167`, `:1349`) follow `_accept` or the own-row check. In `worker.py`, `_claim` (`:1636-1638`), `_reconcile` after `Poll.update` (`:1420-1433`) and `_finish_task` (`:1247-1248`) all check first. `_seed_next_cell` checks but counts nothing there.
+
+### 10.4 Is stopping sound?
+
+- **Fatal rather than redo:** sound. The old row and marker cannot be replaced, so a second search would leave the bad record in place.
+- **No false stop on an all-off run:** rows carry the field (`q_search.py:1996-1997`, `:1054`), markers are the row, and the summary adds it. A read failure at start does stop the run; that is fail-closed, and a restart clears it.
+- **Hold and retry:** a held cell stays out of `done` and stays pending, so the run cannot end while it is unchecked. It can wait without limit (N5).
+
+### 10.5 New items
+
+**N3 (low): own row passes, another node's marker is never read.**
+
+- **Where:** `_reuse_vet(..., own_row=r)` adds the cell to `reuse_ok` before the row is stored (`worker.py:~1398-1407`). `mark_done` then accepts an existing marker silently (`cluster/s3_queue.py:696-700`).
+- **Scenario:** a reuse-off node loses its lease on B0; an old-code node finishes B0 from the cache and writes the marker; the reuse-off node finishes its own search before it notices.
+- **Effect:** this node did enumerate the cell and writes a correct row. The S3 marker holds the other node's cache-hit row, unchecked. The row acceptance check (10.7) catches it.
+- **Fix:** add the cell to `reuse_ok` only after `mark_done`, and read the marker back when it already existed.
+
+**N4 (low): one retry path swallows the fatal error.**
+
+- **Where:** the pending-finish retry in `_try_assemble_cells` (`piece_worker.py:1452-1461`) catches `Exception`, so a `PieceQueueFatal` from `_record_finished_cell` becomes a soft failure retried about every 10 s.
+- **Effect:** nothing is counted (the raise comes before `done.add`), but the run does not stop. Reaching it needs a second finisher on the same piece table, which the identity fence prevents.
+- **Fix:** re-raise `PieceQueueFatal` there as in `_apply_assemble_result`.
+
+**N5 (low, liveness): an unreadable record can be waited on without limit.**
+
+- **Where:** after start, a marker that never decodes is `S3Transient` (`cluster/s3_queue.py:283-284`) and is held for retry every 10 s (`worker.py:1420-1433`). A piece summary that stays missing is asked again without the outage clock (`piece_worker.py:788-793`).
+- **Effect:** the node idles; no cell is counted.
+- **Fix:** a limit, after which the wait becomes fatal.
+
+**Notes, not gaps:**
+
+- **Ledger file tail:** `archive_fields` reads only the last 1 MiB. The flags sit after `survivors` in the row (`q_search.py:1989-1997`), so they are normally found. If a later field ever exceeds 1 MiB the cell is refused (fail-closed). Not measured on a real file.
+- **Marker size:** `get_done` downloads the whole row of each checked cell. Not measured.
+
+### 10.6 Tests
+
+`analysis/test_qcache_reuse_off.py` has 64 tests (4.1 s in WSL). I removed 18 gates one at a time in a scratch copy; 14 were caught.
+
+| Removal | Result |
+|---|---|
+| S1, S3-S8, S10-S13, S15, S16, S18 | caught |
+| S2 claim answer `done` unchecked | missed; the next `_reconcile` would still check |
+| S9 seeding check | missed; nothing is counted there |
+| S14 `start_done` hand-off | missed |
+| S17 held cell left in `done` | missed; a real gate with no test |
+
+- **S14, does it matter?** Little. Rows, ledger files and markers are checked in `worker.py` whatever happens. Only the piece summaries of cells done at start depend on the hand-off, and one finish writes row, marker and summary under one setting. One test would pin it.
+- **S17:** add a test that a cell with an unreadable marker is not in `done` after `_reconcile`.
+- **Fixtures:** `analysis/test_reconcile.py` only gains a fake `get_done`, a `claim_done` option, a real split-state path and `**row_fields()` in mock rows (`{}` by default). No assertion was removed.
+
+### 10.7 Still open for t=14
+
+1. **Setting on every node (G3):** `PISOT_QCACHE_REUSE=0` in each node's `node.env`, confirmed by the `qcache_reuse=off` start line and the `qcache_reuse start check` line on every node.
+2. **Pinned code:** every node on a commit that contains `a56f58d7`. Reuse-off nodes now stop when they meet an old node's work, but the old node keeps running and nobody checks what it finishes last.
+3. **Row acceptance check:** every t=14 A1 and B0 row and marker has `qcache_hit: false` and `qcache_reuse: false` before it counts. This is the only cover for item 2 and for N3.
+4. **Drew's `PROOF-PATH` approval.**
+
+Fresh paths (old condition 3, G4) are no longer required for soundness: the start check refuses earlier records. A fresh path is still the practical way to avoid that stop.
+
+### 10.8 Not checked
+
+- Merge with current `origin/main`.
+- What the job loop does after exit 1 from a fatal stop.
+- Whether `_reuse_fatal` can hang in the process pool's exit after its children are killed.
+- Whether `node.env` survives a preemptible rebuild.
+- No node, queue or S3 run; evidence is code reading, local unit tests and CI (16 pass, 2 skipping, 0 fail at `a56f58d7`).
+
+### 10.9 Verdict block
+
+- **Claim:** with reuse off, a node counts no A1 or B0 cell as done unless every record of it says it was enumerated with reuse off.
+- **Verdict:** holds, with low items N3, N4 and N5 and two test gaps (S14, S17).
+- **Unchecked:** section 10.8.
