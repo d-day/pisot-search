@@ -213,7 +213,8 @@ def test_last_tries_fold_and_keep_their_state():
     assert '<details class="flex-tries-box"' in html and '<summary>last tries (2)<span class="newest">64 vCPU in domain 1: account limit</span></summary>' in html, html
     assert '<details class="flex-tries-box" data-flex-tries="oci-flex-1" open>' in html, 'wide screen: open'
     src = open(HTML, encoding='utf-8').read()
-    assert "flexOpen.set(d.dataset.flexTries" in src and "flexNarrow = () => innerWidth <= 640" in src and 'flexOpen.has(n.name) ? flexOpen.get(n.name)' in src
+    assert "flexOpen.set(d.dataset.flexTries, !d.open)" in src and "addEventListener('toggle'" not in src, 'a redraw must not count as a choice'
+    assert "flexNarrow = () => innerWidth <= 640" in src and 'flexOpen.has(n.name) ? flexOpen.get(n.name)' in src
     assert '.flex-tries-box[open] > summary .newest { display: none; }' in src
 
 
@@ -227,13 +228,14 @@ def test_fleet_file_never_blocks_the_other_feeds():
     src = open(HTML, encoding='utf-8').read()
     body = src[src.index('async function pollFull'):]
     body = body[:body.index('\n}\n')]
-    assert 'await fetchOpt(FLEET_FEED' not in body, 'not awaited by itself'
-    assert 'fetchOpt(FLEET_FEED, FLEET_FETCH_MS)' in body and body.index('fetchOpt(FLEET_FEED') > body.index('const [gcp'), 'fetched with the others'
+    assert 'await fetchOpt(FLEET_FEED' not in body and 'await Promise.race' not in body, 'not awaited by itself'
+    assert 'Promise.race([fetchOpt(FLEET_FEED)' in body and body.index('fetchOpt(FLEET_FEED') > body.index('const [gcp'), 'fetched with the others'
     assert 'const awsList = DEFAULT_AWS_LIST.slice(), oraList = DEFAULT_ORA_LIST.slice();' in body
     assert 'DEFAULT_AWS_LIST' not in body.split('const [gcp')[1] and 'DEFAULT_ORA_LIST' not in body.split('const [gcp')[1], 'only the snapshots after the fetch'
     assert body.index('lastFull = {') < body.index('setFleetFeed(fleet)'), 'adopted after the lists were used'
+    assert "Promise.race([fetchOpt(FLEET_FEED), new Promise(done => setTimeout(() => done(null), FLEET_FETCH_MS))])" in body, 'its own limit, outside fetchOpt'
     fo = src[src.index('async function fetchOpt'):]
-    assert 'AbortController' in fo[:400] and 'limitMs' in fo[:400]
+    assert "fetch(url, { cache: 'no-cache' })" in fo[:200] and 'limitMs' not in fo[:300], 'fetchOpt as on main'
 
 
 def test_every_flex_node_has_its_own_colour():
@@ -274,6 +276,24 @@ def test_a_fixed_node_in_the_feed_is_adopted_without_a_card():
 
 
 
+def test_a_redraw_is_not_the_visitors_choice():
+    f = fleet(flex('oci-flex-1', 'searching', flex_ts=NOW_S, flex_attempts=[try_(32, 1, 'no_capacity')]))
+    opened = lambda p: '<details class="flex-tries-box" data-flex-tries="oci-flex-1" open>' in p['flex']['html']
+    got = tr.render({'now': NOW, 'width': 1400, 'fleetFeed': f}, {'now': NOW, 'width': 390, 'fleetFeed': f},
+                    {'now': NOW, 'width': 390, 'fleetFeed': f, 'flexClick': {'name': 'oci-flex-1', 'open': False}},
+                    {'now': NOW, 'width': 1400, 'fleetFeed': f})
+    if got is None or got[0] is None:
+        return
+    wide, narrow, clicked, wide_after = got
+    assert opened(wide), 'wide: open'
+    assert not opened(narrow), 'a redraw that opened it at 1400 px was nobody\'s choice: narrow stays folded'
+    # after a real click the choice is kept at any width
+    assert opened(wide_after) and not opened(narrow), 'unfolded by the visitor'
+    again = tr.render({'now': NOW, 'width': 390, 'fleetFeed': f}, {'now': NOW, 'width': 390, 'fleetFeed': f, 'flexClick': {'name': 'oci-flex-1', 'open': False}},
+                      {'now': NOW, 'width': 390, 'fleetFeed': f})
+    assert not opened(again[0]) and opened(again[2]), 'a click on the summary of a folded card keeps it open across redraws'
+
+
 if __name__ == '__main__':
     test_no_flex_nodes_page_is_as_before()
     test_each_flex_state_has_a_badge_with_words()
@@ -290,4 +310,5 @@ if __name__ == '__main__':
     test_fleet_file_never_blocks_the_other_feeds()
     test_every_flex_node_has_its_own_colour()
     test_a_fixed_node_in_the_feed_is_adopted_without_a_card()
+    test_a_redraw_is_not_the_visitors_choice()
     print('[ok] flex cards and nodes from status_fleet.json')
