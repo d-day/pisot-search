@@ -475,7 +475,7 @@ class LfExact(unittest.TestCase):
                 continue
             self.assertEqual(int(got, 16), abs(resultant(h, r)), (h, r))
         self.assertLess(ovf, 60)
-        # ASTRA's stress example (A15_17_astra_review.md): h_7, Q' mod h = 28957318 y^2 - 50764404 y + 8918556
+        # the stress example of ASTRA's item 15 review: h_7, Q' mod h = 28957318 y^2 - 50764404 y + 8918556
         self.assertEqual(self.drive(['N 4 28957318 -50764404 8918556'])[0], '%x' % 392)
 
     def test_b_discriminant(self):

@@ -1,8 +1,9 @@
 # Item A.15: an exact re-check of the leaf factored rejection
 
 *Design and code: Fable, 2026-12-31, for issue #940 step 5.
-It answers the conditions in [A15_17_astra_review.md](A15_17_astra_review.md), item 15.
-Fable wrote both the derivation and the code, so a review by Fable is not independent.
+It answers the conditions in [A15_17_astra_review.md](A15_17_astra_review.md), item 15.*
+
+*Fable wrote both the derivation and the code, so a review by Fable is not independent.
 ASTRA must review this file and the code before any proof use.*
 
 > [!NOTE]
@@ -29,9 +30,13 @@ When it and the certified-discriminant retry of `A.12` both reject, `lf_exact_co
 
 | Outcome | Meaning | Leaf |
 | --- | --- | --- |
-| Confirmed | Bound proven above $F_0$ in every live case | Rejected |
-| Refused | Bound proven at or below $F_0$ in some live case | Kept |
-| Undecided | A tie on the grid, or a guard fired | Kept |
+| Confirmed | Bound proven above $F_0$ | Rejected |
+| Refused | Bound proven not above $F_0$ | Kept |
+| Undecided | Tie or guard | Kept |
+
+- **Confirmed:** the bound is above $F_0$ in every live case.
+- **Refused:** the bound is at or below $F_0$ in some live case.
+- **Undecided:** the bound is too close to $F_0$ for the grid, or a guard fired.
 
 A kept leaf goes on to the later filters, as any other leaf does.
 So the switch can only add leaves to the output, never remove one.
@@ -76,12 +81,14 @@ The decision rounds each radical down to a grid of step $2^{-s}$, $s=48$, by int
 ### The quantities
 
 **Division.** For each of the eleven table entries with $\deg h_m\le t$, $Q$ is divided by the monic $h_m$ in `__int128`.
-Each multiplication and subtraction is checked for overflow.
-A zero remainder means $h_m\mid Q$ exactly.
+Each step is checked for overflow, and a zero remainder means $h_m\mid Q$ exactly.
 
 **Block resultant.** Let $r=Q'\bmod h_m$, again by checked division.
 Since $h_m$ is monic, $\operatorname{Res}(h_m,Q')=\prod_{h_m(y)=0}Q'(y)=\prod_{h_m(y)=0}r(y)$.
-Multiplication by $r$ on $\mathbb{Z}[y]/(h_m)$ has the values $r(y_j)$ as eigenvalues, so its determinant in the basis $1,y,y^2$ is that product.
+
+Multiplication by $r$ on $\mathbb{Z}[y]/(h_m)$ has the values $r(y_j)$ as eigenvalues.
+So its determinant in the basis $1,y,y^2$ is that product.
+
 The matrix is at most three by three; row $j$ holds $r\,y^j\bmod h_m$, with checked entries.
 The determinant is expanded over its permutations in wide integers, so $N_m=|\operatorname{Res}(h_m,Q')|$ is exact.
 
@@ -114,6 +121,7 @@ Then $\tau_R/2^s$ is at most the pool term, and the pool term is below $(\tau_R+
 
 The test "$\tau^e\cdot\mathrm{den}\le\mathrm{rhs}$" is true at $\tau=0$ and, once false, stays false as $\tau$ grows.
 So the largest $\tau$ is well defined.
+
 The code finds it by doubling steps and bisection from a floating-point starting value.
 The starting value changes only the number of steps, never the result.
 
@@ -166,6 +174,8 @@ If every residue is zero then $M\mid D$ and $|D|<M/2$, so $D=0$; the guard fires
 
 ## Claim levels
 
+The table keeps proven, computer-assisted and measured claims apart.
+
 | Claim | Level | Basis |
 | --- | --- | --- |
 | The bound | Proven | ASTRA's review, item 15 |
@@ -180,6 +190,8 @@ One is ASTRA's bound, including the endpoint term and the premise of simple inte
 The other is `ld_res_mod` and the prime table of `A.12`, reviewed by Opus but not by ASTRA.
 
 ## What was checked
+
+The author ran one test file and four sets of small cells; nothing ran on a node.
 
 ### The test file
 
@@ -215,6 +227,8 @@ Every leaf there that has a cyclotomic factor is rejected anyway, so the patched
 Time with the switch on was within the noise of repeated runs (for example `0.41 s` off and `0.47 s` on for 3,327 confirmations).
 
 ## Open gaps
+
+These limits hold until someone closes them.
 
 - **No independent review:** ASTRA has not seen this file or the code.
 - **Larger $t$ unmeasured:** confirmation rates and cost are measured for $t\le10$ only. The integers grow with $t$, so cost per proposal at $t=14$ is unknown.
