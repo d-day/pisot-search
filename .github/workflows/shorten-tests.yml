@@ -1,15 +1,20 @@
 name: shorten-tests
 
 # Test-shortening loop (checks/shorten_tests.py, docs/TEST_SHORTENING.md).
-# After a successful `tests` run for a push to main: pick 2 slow test files, ask Fable to shorten
-# them, gate each answer mechanically, and open one pull request per accepted file.
+# After a successful `tests` run for a push to main: rank slow test files, time them for free in CI and
+# keep 2 whose time looks cuttable, ask the model (Fable by default, batched at half price) to shorten them,
+# gate each answer mechanically, and open one pull request per accepted file.
 #
 # Trust boundaries, one job each:
 #   select   reads the repo and the open pull requests                  no model, no token
-#   propose  gets an Anthropic token by OIDC and calls Fable              never runs model output
+#   profile  runs the candidate test files from main, timing each test    no model, no token, read only
+#   propose  gets an Anthropic token by OIDC and calls the model          never runs model output
 #   tune     every few batches instead of a batch: Fable proposes settings  never runs model output
 #   gate     runs the model's file and mutants of the guarded code         no token, no secrets, read only
 #   open-prs copies files, writes the ledger, opens pull requests          never runs model output
+#
+# Every job checks out the latest main, not the commit whose `tests` run fired this run: an older commit can carry an
+# older ledger and older code (on 2026-12-30 a stale run retried a file with code from before a fix and spent 0.47 USD).
 #
 # Never runs for a fork or a pull request: `workflow_run` always runs the default branch's copy of this
 # file, and the job conditions below also require a push to main from this repository.
@@ -39,12 +44,13 @@ jobs:
       contents: read
       pull-requests: read     # to see whether an earlier shortening pull request is still open
     outputs:
-      files: ${{ steps.pick.outputs.files }}
+      sha: ${{ steps.sha.outputs.sha }}
+      candidates: ${{ steps.pick.outputs.candidates }}
       tune_due: ${{ steps.pick.outputs.tune_due }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: main               # latest code and ledger, never the older commit whose tests run fired this
           persist-credentials: false
           # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
           filter: blob:none
@@ -54,6 +60,9 @@ jobs:
             !/muse-resume/pipeline/q_search_results.jsonl
             !/muse-resume/pipeline/ledger/
             !/analysis/survivor_stats/data/
+      - name: Record which main commit this run reads
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Wait while an earlier shortening pull request is open (its spend is not in main's ledger yet)
         id: open
         env:
@@ -69,7 +78,7 @@ jobs:
         run: |
           mkdir -p out
           python3 checks/shorten_tests.py select --out out/selection.json | tee out/selection.txt
-          echo "files=$(jq -c '[.files[].path]' out/selection.json)" >> "$GITHUB_OUTPUT"
+          echo "candidates=$(jq -c '[.candidates[].path]' out/selection.json)" >> "$GITHUB_OUTPUT"
           echo "tune_due=$(jq -r .tune_due out/selection.json)" >> "$GITHUB_OUTPUT"
           reason=$(jq -r .stop_reason out/selection.json)
           [ -z "$reason" ] || echo "::notice::not running: $reason"
@@ -79,18 +88,54 @@ jobs:
           name: selection
           path: out/
 
-  propose:
+  profile:
+    # Free pre-check: time each candidate's tests (checks/shorten_profile_runner.py) and keep the first pick_m whose
+    # sleeping and computing seconds alone could meet the acceptance bar.  The rest go into the ledger as skipped.
     needs: select
-    if: needs.select.outputs.files != '' && needs.select.outputs.files != '[]'
+    if: needs.select.outputs.candidates != '' && needs.select.outputs.candidates != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
+    permissions:
+      contents: read          # runs main's own test files: no token, no secrets, no write
+    outputs:
+      files: ${{ steps.prof.outputs.files }}
+      skipped: ${{ steps.prof.outputs.skipped }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.sha }}   # the main commit select read, so the run sees one main
+          persist-credentials: false
+          # Full checkout on purpose: the tests being timed may read proof data, as CI does.
+      - uses: ./.github/actions/python-deps
+      - name: Build enum_q, as the enum job does
+        run: gcc -O2 -o muse-resume/pipeline/enum_q muse-resume/pipeline/enum_q.c -lm
+      - uses: actions/download-artifact@v4
+        with:
+          name: selection
+          path: selection
+      - name: Time the candidates
+        id: prof
+        run: |
+          python3 checks/shorten_tests.py profile --selection selection/selection.json --out profile
+          echo "files=$(jq -c .files profile/profile.json)" >> "$GITHUB_OUTPUT"
+          echo "skipped=$(jq '.skipped | length' profile/profile.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profile
+          path: profile/
+
+  propose:
+    needs: [select, profile]
+    if: needs.profile.outputs.files != '' && needs.profile.outputs.files != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330      # a Message Batch usually ends within an hour; propose gives up after 5 hours
     permissions:
       contents: read
       id-token: write         # the only job that can mint an OIDC token
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.select.outputs.sha }}   # the main commit select read, so the run sees one main
           persist-credentials: false
           # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
           filter: blob:none
@@ -107,14 +152,19 @@ jobs:
           organization-id: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
           service-account-id: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           workspace-id: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
-      - name: Ask Fable (stops at the approval line in checks/shorten_ledger.json; hard cap 30 USD)
+      - uses: actions/download-artifact@v4
+        with:
+          name: profile
+          path: profile
+      - name: Ask the model (model, effort and batching from checks/shorten_ledger.json; stops at the approval line; hard cap 30 USD)
         env:
-          FILES: ${{ needs.select.outputs.files }}
+          FILES: ${{ needs.profile.outputs.files }}
+          PISOT_BARK_KEY: ${{ secrets.PISOT_BARK_KEY }}   # batch sent, approval line reached (no-op when unset)
           FABLE_USD_PER_MTOK_IN: ${{ vars.FABLE_USD_PER_MTOK_IN }}
           FABLE_USD_PER_MTOK_OUT: ${{ vars.FABLE_USD_PER_MTOK_OUT }}
         run: |
           mapfile -t files < <(jq -r '.[]' <<<"$FILES")
-          python3 checks/shorten_tests.py propose --files "${files[@]}" --out proposals
+          python3 checks/shorten_tests.py propose --files "${files[@]}" --out proposals --profile profile/profile.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -135,7 +185,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.select.outputs.sha }}   # the main commit select read, so the run sees one main
           persist-credentials: false
           # No proof data: this job reads code and the ledger only. Excluded blobs are never downloaded.
           filter: blob:none
@@ -152,7 +202,7 @@ jobs:
           organization-id: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
           service-account-id: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           workspace-id: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
-      - name: Ask Fable for new loop settings (same budget gate and hard cap as propose)
+      - name: Ask the model for new loop settings (same switches, budget gate and hard cap as propose; never batched)
         env:
           FABLE_USD_PER_MTOK_IN: ${{ vars.FABLE_USD_PER_MTOK_IN }}
           FABLE_USD_PER_MTOK_OUT: ${{ vars.FABLE_USD_PER_MTOK_OUT }}
@@ -164,7 +214,7 @@ jobs:
           if-no-files-found: ignore
 
   gate:
-    needs: [select, propose]
+    needs: [select, profile, propose]
     runs-on: ubuntu-latest
     timeout-minutes: 120      # best of 2 before and after, plus up to 12 mutant runs of a slow file
     permissions:
@@ -172,11 +222,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        file: ${{ fromJSON(needs.select.outputs.files) }}
+        file: ${{ fromJSON(needs.profile.outputs.files) }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.select.outputs.sha }}   # the main commit select read, so the run sees one main
           persist-credentials: false
           # Full checkout on purpose: the test being shortened may read proof data, as CI does.
       - uses: ./.github/actions/python-deps
@@ -204,10 +254,11 @@ jobs:
           if-no-files-found: ignore
 
   open-prs:
-    needs: [select, propose, gate, tune]
+    needs: [select, profile, propose, gate, tune]
     if: >-
       always() && needs.select.result == 'success' &&
-      (needs.propose.result != 'skipped' || needs.tune.result != 'skipped')
+      (needs.propose.result != 'skipped' || needs.tune.result != 'skipped' ||
+       (needs.profile.result == 'success' && needs.profile.outputs.skipped != '0'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -232,4 +283,31 @@ jobs:
       - name: One pull request per accepted file, one ledger pull request for the rest, one for a tune
         env:
           GH_TOKEN: ${{ github.token }}
+          PISOT_BARK_KEY: ${{ secrets.PISOT_BARK_KEY }}   # one result notice per run (no-op when unset)
         run: bash checks/shorten_open_prs.sh art
+
+  notify-failure:
+    # One Bark notice when any job of this run failed.  A fixed id makes a repeat replace the earlier notice.
+    needs: [select, profile, propose, tune, gate, open-prs]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /checks/shorten_tests.py
+            /muse-resume/pipeline/pisot_ntfy.py
+            /cluster/live_settings.py
+      - name: Send the notice
+        env:
+          PISOT_BARK_KEY: ${{ secrets.PISOT_BARK_KEY }}
+          RUN: ${{ github.run_id }}
+        run: |
+          python3 checks/shorten_tests.py notify --text "run failed" --body "run $RUN: open it in Actions" --tags x --id shorten-tests-run-failed

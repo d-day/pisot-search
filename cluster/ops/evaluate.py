@@ -23,6 +23,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 
@@ -338,6 +339,45 @@ def format_quote(q):
     return head
 
 
+_REPORT_COST_RE = re.compile(r'About \$([0-9]+(?:\.[0-9]+)?) of node time', re.IGNORECASE)
+
+
+def default_ledger_uri(jobs_uri):
+    """Derive s3://<bucket>/cost from an s3://<bucket>/... job queue URI, else ''."""
+    if not jobs_uri or not jobs_uri.startswith('s3://'):
+        return ''
+    bucket = jobs_uri[5:].split('/', 1)[0].strip()
+    return f's3://{bucket}/cost' if bucket else ''
+
+
+def local_run_cost(job_id, runs_dir=None):
+    """Sum modelled node cost from copied report.md files under TEST_RUNS_DIR/<job_id>."""
+    base = os.path.join(runs_dir or os.environ.get('TEST_RUNS_DIR') or os.path.expanduser('~/pisot-test-runs'), job_id)
+    if not os.path.isdir(base):
+        return None
+    paths = []
+    for entry in sorted(os.listdir(base)):
+        sub = os.path.join(base, entry, 'report.md')
+        if os.path.isfile(sub):
+            paths.append(sub)
+    if not paths:
+        single = os.path.join(base, 'report.md')
+        if os.path.isfile(single):
+            paths.append(single)
+    total = 0.0
+    found = False
+    for path in paths:
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                text = f.read()
+        except OSError:
+            continue
+        for m in _REPORT_COST_RE.finditer(text):
+            total += float(m.group(1))
+            found = True
+    return {'test': round(total, 4)} if found else None
+
+
 def job_cost(store, job_id, since_ts, now=None):
     """Dollars the ledger has for the job, by what the machines were doing, or None without a ledger."""
     import cost
@@ -427,6 +467,8 @@ def cmd_run(a):
         argv += ['--budget', str(a.budget)]
     for kv in a.enum_q or []:
         argv += ['--enum-q', kv]
+    if getattr(a, 'queue_only', False):
+        argv += ['--queue-only']
     if a.wake:
         argv += ['--wake', str(a.wake)] + (['--yes'] if a.yes else []) + (['--dry-run'] if a.dry_run else [])
         if a.prefer != 'cheapest':
@@ -464,9 +506,19 @@ def cmd_report(a):
     found = read_done(S3WorkQueue(queue_uri), keys)
     verdict = judge(found, ledger_rows(), ctr.ws.recert_resolved([ctr.RECHECKS]), keys)
     spent = None
-    uri = a.ledger or os.environ.get('PISOT_COST_LEDGER', '')
+    explicit_uri = a.ledger or os.environ.get('PISOT_COST_LEDGER', '')
+    uri = explicit_uri or default_ledger_uri(store.uri)
     if uri:
-        spent = job_cost(cost.CostStore(uri), a.id, job['created_ts'])
+        try:
+            spent = job_cost(cost.CostStore(uri), a.id, job['created_ts'])
+        except Exception:
+            if explicit_uri:
+                raise
+            spent = None
+    if not spent:
+        fallback = local_run_cost(a.id)
+        if fallback is not None:
+            spent = fallback
     doc = build_verdict(a.id, ref_cells, found, verdict, spent, job['state'])
     if getattr(a, 'out', None):
         with open(a.out, 'w', encoding='utf-8') as f:
@@ -523,6 +575,9 @@ def main(argv=None):
     p.add_argument('--series', required=True)
     p.add_argument('--by')
     p.add_argument('--priority', type=int, default=0)
+    p.add_argument('--queue-only', action='store_true',
+                   help='queue it without --wake even when no node that may take it is on (docs/JOBS.md, '
+                        '"A job no node can take")')
     p.add_argument('--wake', type=wake_count, metavar='N|auto',
                    help='then start nodes: N of them, or auto to let the system pick (docs/JOBS.md)')
     p.add_argument('--prefer', choices=('cheapest', 'fastest'), default='cheapest',

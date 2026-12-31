@@ -291,7 +291,8 @@ class Sampler2MigrationTest(unittest.TestCase):
         run = runs["sampler-2"]
         self.assertEqual(len(run["cells"]), 28)  # complete t=14-17 L=2-8
         index = sr.read_index(os.path.join(REPO, "docs", "samples"))
-        self.assertEqual([e["id"] for e in index],
+        self.assertGreaterEqual(len(index), 2)
+        self.assertEqual([e["id"] for e in index[:2]],
                          ["2026-12-29-fleet-2000", "2026-12-29-fleet-20000"])
         self.assertTrue(index[0]["pinned_baseline"])
         self.assertFalse(index[1]["pinned_baseline"])

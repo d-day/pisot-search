@@ -521,7 +521,7 @@ class Command(unittest.TestCase):
                 return kw.get('nodes', reports(ts=now))
 
         class A:
-            id, how, yes, check = 'int-1', kw.get('how', 'notice'), kw.get('yes', False), False
+            id, how, yes, check, baseline = 'int-1', kw.get('how', 'notice'), kw.get('yes', False), False, None
 
         called = []
         patches = self.patched() + [mock.patch.object(
@@ -580,7 +580,7 @@ class Command(unittest.TestCase):
                 return reports(ts=now)
 
         class A:
-            id, how, yes, check = 'int-1', 'notice', True, False
+            id, how, yes, check, baseline = 'int-1', 'notice', True, False, None
 
         patches = self.patched() + [mock.patch.object(INT, 'execute', refuse)]
         for pt in patches:
@@ -740,6 +740,258 @@ class Check(unittest.TestCase):
     def test_abrupt_says_what_it_did_not_check(self):
         self.record()
         self.assertIn('NOT CHECKED: that a cell was taken back only after its old lease', self.check(folders=[self.folders(self.GOOD)])[1])
+
+
+
+class Baseline(unittest.TestCase):
+    """`--check --baseline <job>`: checker notes a clean run of the same cells on the same pin also prints do not block."""
+
+    CELLS = [['B', 11, 1, 2], ['B', 11, 1, 3]]
+    SUMMARY = {'compared_with_ledger': 2, 'not_compared': [], 'faults': 0}
+    NOTE = 'note: B11 d1 L3: 326 EMPTY survivors in the ledger are not listed by the test'
+
+    def setUp(self):
+        import job as cli
+        self.cli = cli
+        self.runs = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(self.runs, ignore_errors=True))
+        env = mock.patch.dict(os.environ, {'TEST_RUNS_DIR': self.runs})
+        env.start()
+        self.addCleanup(env.stop)
+        self.cli.save_interrupt_record({'job': 'int-1', 'node': 'gcs-cent1', 'how': 'abrupt', 'pin': PIN, 'at': AT,
+                                        'old_boot': 'a', 'new_boot': 'b'})
+        self.jobs = {'int-1': job(state='done'), 'base-1': job(id='base-1', state='done')}
+        self.dirs = {'int-1': [self.folder('int-1', [(PIN, BEFORE), (PIN, AFTER)])],
+                     'base-1': [self.folder('base-1', [(PIN, BEFORE)])]}
+        self.notes = {'int-1': [self.NOTE], 'base-1': [self.NOTE]}
+        self.rc = {'int-1': 0, 'base-1': 0}
+
+    def folder(self, jid, starts, cells=None):
+        d = os.path.join(self.runs, jid, 'gcs-cent1')
+        os.makedirs(d)
+        write(d, 'shadow_ledger.jsonl', [start_line(*s) for s in starts])
+        write(d, 'run.json', [json.dumps({'git_sha': PIN, 'cells': self.CELLS if cells is None else cells})])
+        write(d, 'worker_excerpt.log', [f'[pin] ready pin={PIN[:7]} checkout=reused'])
+        return d
+
+    def run_checker(self, args, **kw):
+        jid = 'base-1' if any(os.sep + 'base-1' + os.sep in x for x in args) else 'int-1'
+        out = json.dumps(self.SUMMARY) + '\n' + ''.join(n + '\n' for n in self.notes[jid]) + 'PASS\n'
+        return mock.Mock(returncode=self.rc[jid], stdout=out, stderr='')
+
+    def check(self, baseline='base-1'):
+        store = mock.Mock()
+        store.get.side_effect = self.jobs.get
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(self.cli, 'collect', lambda st, j: list(self.dirs[j['id']])), \
+                mock.patch.object(self.cli.subprocess, 'run', side_effect=self.run_checker), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.cli.interrupt_check(store, self.jobs['int-1'], 'abrupt', baseline)
+        return code, out.getvalue()
+
+    def test_the_same_notes_as_the_clean_run_pass(self):
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn('the 1 notes above are the same as on the clean run base-1', out)
+        self.assertNotIn('NOT CONFIRMED', out)
+
+    def test_without_a_baseline_the_notes_still_block(self):
+        code, out = self.check(baseline=None)
+        self.assertEqual(code, 1)
+        self.assertIn('NOT CONFIRMED', out)
+        self.assertIn('--baseline', out)
+
+    def test_a_note_only_the_interrupted_run_has_blocks(self):
+        self.notes['int-1'] = [self.NOTE, 'note: B11 d1 L2: 2 EMPTY survivors in the ledger are not listed by the test']
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('only here:     note: B11 d1 L2', out)
+
+    def test_a_note_only_the_clean_run_has_blocks(self):
+        self.notes['int-1'] = []
+        self.notes['int-1'] = ['note: B11 d1 L3: 325 EMPTY survivors in the ledger are not listed by the test']
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('only in base-1: ' + self.NOTE, out)
+
+    def test_a_baseline_on_another_pin_does_not_count(self):
+        self.jobs['base-1']['pin'] = OTHER
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('could not be compared with base-1: base-1 ran on another pin', out)
+
+    def test_a_baseline_with_other_cells_does_not_count(self):
+        self.dirs['base-1'] = [self.folder('base-2', [(PIN, BEFORE)], cells=self.CELLS[:1])]
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('covers other cells', out)
+
+    def test_a_baseline_that_was_interrupted_does_not_count(self):
+        self.cli.save_interrupt_record({'job': 'base-1', 'node': 'gcs-cent1', 'how': 'notice', 'pin': PIN, 'at': AT,
+                                        'old_boot': 'a', 'new_boot': 'b'})
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('was interrupted itself', out)
+
+    def test_a_baseline_still_on_missing_or_itself_does_not_count(self):
+        self.jobs['base-1']['state'] = 'on'
+        self.assertIn('base-1 is still on', self.check()[1])
+        self.assertIn('no job nope', self.check(baseline='nope')[1])
+        self.assertIn('the interrupted job itself', self.check(baseline='int-1')[1])
+
+    def test_a_baseline_the_checker_fails_on_does_not_count(self):
+        self.rc['base-1'] = 1
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('check_test_run.py fails on base-1', out)
+
+    def test_a_failing_answer_check_is_not_rescued_by_a_baseline(self):
+        self.rc['int-1'] = 1
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertNotIn('same as on the clean run', out)
+
+    def test_baseline_without_check_is_refused(self):
+        import argparse
+        store = mock.Mock()
+        store.get.return_value = self.jobs['int-1']
+        a = argparse.Namespace(id='int-1', how='abrupt', yes=False, check=False, baseline='base-1')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.cli.interrupt_cmd(store, a, 0), 2)
+        self.assertIn('only with --check', err.getvalue())
+
+
+
+def ev(event, cell, ts, **kw):
+    case, t, delta, L = cell
+    return json.dumps(dict(event=event, case=case, t=t, delta=delta, L=L, ts_wall=ts, run_id='r', **kw))
+
+
+A, B = ('A', 11, 1, 4), ('B', 11, 0, 5)
+T_BEFORE, T_AFTER = '2023-11-14T22:10:00.000Z', '2023-11-14T22:20:00.000Z'      # AT is 22:13:20 UTC
+
+
+class Lease(unittest.TestCase):
+    """The lease wait after a power cut, from the claim facts worker.py writes (prev_age_sec, lease_ttl, ...)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(self.tmp, ignore_errors=True))
+        self.cut = {'node': 'gcs-cent1', 'at': AT}
+
+    def check(self, lines, node='gcs-cent1'):
+        d = os.path.join(self.tmp, node)
+        os.makedirs(d, exist_ok=True)
+        write(d, 'shadow_ledger.jsonl', lines)
+        return INT.lease_check(d, self.cut)
+
+    def steal(self, cell, age, **kw):
+        facts = dict(claim_kind='steal', prev_host='h', prev_age_sec=age, prev_released=False, prev_same_session=False,
+                     lease_ttl=300)
+        return ev('task_claim', cell, T_AFTER, **dict(facts, **kw))
+
+    def test_cells_taken_back_after_their_lease_ran_out_pass(self):
+        rows, why = self.check([ev('task_claim', A, T_BEFORE), ev('task_claim', B, T_BEFORE),
+                                ev('task_held', A, T_AFTER, prev_host='h', prev_age_sec=120, lease_ttl=300),
+                                self.steal(A, 305.2), self.steal(B, 325)])
+        self.assertIsNone(why)
+        self.assertEqual(rows[0][:2], ('cells taken back only after their lease ran out', True))
+        self.assertIn('2 cell(s) open at the cut, lease 300 s', rows[0][2])
+        self.assertIn('A11.1.4 305.2 s', rows[0][2])
+        self.assertIn('1 held report(s)', rows[0][2])
+
+    def test_a_cell_finished_before_the_cut_is_not_open(self):
+        rows, why = self.check([ev('task_claim', A, T_BEFORE), ev('task_finish', A, T_BEFORE),
+                                ev('task_claim', B, T_BEFORE), self.steal(B, 400)])
+        self.assertTrue(rows[0][1])
+        self.assertIn('1 cell(s) open', rows[0][2])
+
+    def test_each_way_of_taking_a_cell_too_soon_or_not_at_all_fails(self):
+        for after, want in ((self.steal(A, 120), 'inside 300 s'),
+                            (self.steal(A, 400, prev_same_session=True), 'same session'),
+                            (self.steal(A, None, prev_released=True), 'released'),
+                            (ev('task_claim', A, T_AFTER, claim_kind='claim', lease_ttl=300), 'claimed fresh'),
+                            (ev('task_held', A, T_AFTER, prev_host='h', prev_age_sec=50, lease_ttl=300),
+                             'not claimed again')):
+            with self.subTest(want):
+                rows, why = self.check([ev('task_claim', A, T_BEFORE), after])
+                self.assertIsNone(why)
+                self.assertFalse(rows[0][1])
+                self.assertIn(want, rows[1][0])
+
+    def check_with_answers(self, lines, answered):
+        d = os.path.join(self.tmp, 'gcs-cent1')
+        os.makedirs(d, exist_ok=True)
+        write(d, 'results.jsonl', [json.dumps(dict(case=c[0], t=c[1], delta=c[2], L=c[3], d=24)) for c in answered])
+        return self.check(lines)
+
+    def test_a_cell_answered_at_the_cut_and_never_claimed_again_is_named_not_failed(self):
+        # intr-g-4: B11.0.4 finished as the power went; its answer was saved, its task_finish line was not.
+        rows, why = self.check_with_answers([ev('task_claim', A, T_BEFORE), ev('task_claim', B, T_BEFORE),
+                                             self.steal(A, 344.2)], [B])
+        self.assertIsNone(why)
+        self.assertEqual(rows[0][:2], ('cells taken back only after their lease ran out', True))
+        self.assertEqual(len(rows), 1)
+        self.assertIn('1 cell(s) open at the cut', rows[0][2])
+        self.assertIn('finished at the cut, answer saved but finish line lost with the power, never claimed again: '
+                      'B11.0.5', rows[0][2])
+
+    def test_an_answer_does_not_excuse_a_cell_claimed_too_soon_after_the_cut(self):
+        rows, why = self.check_with_answers([ev('task_claim', A, T_BEFORE), self.steal(A, 120)], [A])
+        self.assertFalse(rows[0][1])
+        self.assertIn('inside 300 s', rows[1][0])
+
+    def test_a_cell_with_no_answer_and_no_claim_after_the_cut_still_fails(self):
+        rows, why = self.check_with_answers([ev('task_claim', A, T_BEFORE), ev('task_claim', B, T_BEFORE),
+                                             self.steal(A, 400)], [A])
+        self.assertFalse(rows[0][1])
+        self.assertIn('B11.0.5: not claimed again', rows[1][0])
+
+    def test_only_cells_answered_at_the_cut_cannot_be_told(self):
+        rows, why = self.check_with_answers([ev('task_claim', B, T_BEFORE), self.steal(A, 400)], [B])
+        self.assertEqual(rows, [])
+        self.assertIn('no cell was claimed and unfinished', why)
+        self.assertIn('finished at the cut', why)
+
+    def test_a_run_from_before_claim_logging_cannot_be_told(self):
+        rows, why = self.check([ev('task_claim', A, T_BEFORE), ev('task_claim', A, T_AFTER, claim_kind='steal')])
+        self.assertEqual(rows, [])
+        self.assertIn('code from before claim logging', why)
+
+    def test_nothing_open_at_the_cut_cannot_be_told(self):
+        rows, why = self.check([ev('task_claim', A, T_BEFORE), ev('task_finish', A, T_BEFORE), self.steal(B, 400)])
+        self.assertEqual(rows, [])
+        self.assertIn('no cell was claimed and unfinished', why)
+
+    def test_another_nodes_folder_is_not_judged(self):
+        self.assertEqual(self.check([ev('task_claim', A, T_BEFORE), self.steal(A, 1)], node='aws-east1'), ([], None))
+
+    def test_the_check_command_prints_the_lease_rows_and_fails_on_a_bad_one(self):
+        import job as cli
+        runs = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(runs, ignore_errors=True))
+        with mock.patch.dict(os.environ, {'TEST_RUNS_DIR': runs}):
+            cli.save_interrupt_record({'job': 'int-1', 'node': 'gcs-cent1', 'how': 'abrupt', 'pin': PIN, 'at': AT,
+                                       'old_boot': 'a', 'new_boot': 'b'})
+            for age, code in ((400, 0), (100, 1)):
+                d = os.path.join(runs, f'int-{age}', 'gcs-cent1')
+                os.makedirs(d)
+                write(d, 'shadow_ledger.jsonl', [start_line(PIN, BEFORE), ev('task_claim', A, T_BEFORE),
+                                                 json.dumps({'event': 'x', 'run_id': 'r2', 'ts_wall': T_AFTER}),
+                                                 self.steal(A, age)])
+                write(d, 'run.json', [json.dumps({'git_sha': PIN})])
+                write(d, 'worker_excerpt.log', [f'[pin] ready pin={PIN[:7]} checkout=reused'])
+                summary = json.dumps({'compared_with_ledger': 1, 'not_compared': []}) + '\nPASS\n'
+                out = io.StringIO()
+                with mock.patch.object(cli, 'collect', lambda store, j, d=d: [d]), \
+                        mock.patch.object(cli.subprocess, 'run', return_value=mock.Mock(returncode=0, stdout=summary, stderr='')), \
+                        contextlib.redirect_stdout(out):
+                    got = cli.interrupt_check(None, job(state='done'), 'abrupt')
+                self.assertEqual(got, code, out.getvalue())
+                self.assertNotIn('NOT CHECKED: that a cell', out.getvalue())
+                self.assertIn(('PASS' if code == 0 else 'FAIL') + '  cells taken back only after their lease ran out',
+                              out.getvalue())
 
 
 if __name__ == '__main__':

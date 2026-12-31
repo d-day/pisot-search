@@ -86,10 +86,13 @@ class ABFunctions(unittest.TestCase):
         self.assertEqual(dates, sorted(dates, reverse=True))
 
     def test_quadrant_diff_falls_back_to_cell_when_split_missing(self):
-        # fleet-20000 (B) recorded no quadrant split: every quadrant must
+        # 2026-12-29-fleet-20000 recorded no quadrant split: every quadrant must
         # report the cell delta, labelled source "cell", sigma from rel_se.
-        out = in_node('QUADRANTS.map(q=>quadrantDiff(cellOfRun(A,14,7),cellOfRun(B,14,7),q))')
-        cell = in_node('compareCell(cellOfRun(A,14,7),cellOfRun(B,14,7))')
+        out = in_node(
+            '(() => { const F=load("2026-12-29-fleet-20000");'
+            ' return QUADRANTS.map(q=>quadrantDiff(cellOfRun(A,14,7),cellOfRun(F,14,7),q)); })()'
+        )
+        cell = in_node('compareCell(cellOfRun(A,14,7),cellOfRun(load("2026-12-29-fleet-20000"),14,7))')
         for d in out:
             self.assertEqual(d['source'], 'cell')
             self.assertEqual(d['sigma'], 'cell rel_se')

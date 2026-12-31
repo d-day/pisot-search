@@ -355,6 +355,36 @@ ENUM_Q_MODE=A1B0 ENUM_Q_TRACE=2 ENUM_Q_CUBE_PAIR_A=1 \
 python3 -m unittest analysis.test_cube_pair_cut_a
 ```
 
+### FP16 evidence runs (2026-12-30)
+
+These runs check that the cut behaves the same on CPUs with AVX512-FP16 (a CPU feature that makes GCC report floating-point evaluation method `16`).
+All are test runs, and none counts toward the proof.
+
+- **Background:** with `-march=native` on those CPUs, the old `CPC_FP_OK` accepted only method `0`, so the cut was silently off.\
+  [PR #804](https://github.com/d-day/pisot-search/pull/804) accepts `0` or `16` and set `ENUM_Q_VERSION = 7`.
+- **Reviews of `#804`:**\
+  Fable: approve with conditions.\
+  ASTRA: relax with conditions.
+- **Native cell runs:** pin `cfc15396`, cut on, cell `A13.1.4`.\
+  `cpa-fp16-gcs-1` on `gcs-cent1` (Xeon 8581C): `2,322,465,002` nodes.\
+  `cpa-fp16-aws-1` on `aws-west2` (Xeon 8488C): `2,322,465,153` nodes.
+- **Native cell result:** both pass `check_test_run.py --strict`, with `757` survivors matching the ledger.\
+  The cut-off reference `cp-a-off-2` has `6,555,110,420` nodes, so the cut saves about `64.6%`.
+- **Constants:** `fp16v7-consts-1` on `aws-east2` (Xeon 8488C, method `16`).\
+  Code `787e2764`: `main` at `967adce3` plus two wrapper scripts, from the branch `runs/fp16-consts-1` (deleted after these runs).\
+  `analysis/test_cube_pair_consts_a`: `21` tests pass.\
+  The native build passed `1000/1000` start-up certifications for every `t` = 13–17, with constants within `1.2e-13` of exact.
+- **Exact replay, both evaluators:** exact rational and independent 50-digit, on cells `A13.1.4`, `A13.1.5` and `A13.1.6`, `100,000` lines each.\
+  `fp16v7-replay-fp16-1` on `aws-east2` (method `16`): `306,649` lines, `0` failures.\
+  `fp16v7-replay-nofp16-1` on `oci-e5-ad1` (AMD EPYC 9J14, no FP16, method `0`): `302,641` lines, `0` failures.
+- **Window by window:** all `2,960` windows that both runs tried have identical line counts, exit statuses and kill counts.\
+  The FP16 run tried `16` extra windows, because parallel workers stopped at the line cap in a different order.
+- **Not done, real counters:** the real cut's own `cpc_*` counters were not compared between FP16 and non-FP16, because clean runs do not keep them.\
+  The replays compare the probe's kills.
+- **Not done, resume across versions:** `fp16v7-boundary-a-1` and `fp16v7-boundary-b-1` kept their pins (`v6` and `v7` checkpoints).\
+  Each job has its own checkpoint folder and `--same-node-as` only picks the machine, so job B started fresh.\
+  Drew chose to rely on the unit test `analysis/test_quickfix.py` instead.
+
 ## Measuring it in a test run
 
 Two test runs on the same cells, one with the cut and one without, give whole-task timings

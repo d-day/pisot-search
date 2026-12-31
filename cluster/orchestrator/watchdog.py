@@ -977,7 +977,7 @@ class Watchdog:
             row['note'] = 'could not stop an Oracle guest that is off but still billed'
             self.notify(f'Orchestrator: Oracle STOP failed ({name})',
                         f'{name}: its guest is off but Oracle still bills it, and the STOP failed '
-                        f'(the orchestrator needs INSTANCE_POWER_ACTIONS, docs/ORCHESTRATOR.md)', key=('guest-stop', name))
+                        f'(the orchestrator needs INSTANCE_POWER_ACTIONS, or INSTANCE_DELETE for a preemptible node, docs/ORCHESTRATOR.md)', key=('guest-stop', name))
 
     def status(self, rows, state='running'):
         spend = sum(r.get('spend_usd', 0) for r in rows)

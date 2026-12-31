@@ -23,7 +23,7 @@ def _worker_tables():
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and \
                 isinstance(node.targets[0], ast.Name) and \
-                node.targets[0].id in ('CLAIMED', 'ASTRA_EXCL_L', 'ROOT_EXCL_L'):
+                node.targets[0].id in ('CLAIMED', 'ASTRA_EXCL_L', 'ROOT_EXCL_L', 'COORD_EXCL_L'):
             out[node.targets[0].id] = ast.literal_eval(node.value)
     return out
 
@@ -33,6 +33,7 @@ def test_caps_tables_match_worker():
     assert wt['CLAIMED'] == ws.CLAIMED, 'CLAIMED differs between worker.py and watch_status.py'
     assert wt['ASTRA_EXCL_L'] == ws.ASTRA_EXCL_L, 'ASTRA_EXCL_L differs between worker.py and watch_status.py'
     assert wt['ROOT_EXCL_L'] == ws.ROOT_EXCL_L, 'ROOT_EXCL_L differs between worker.py and watch_status.py'
+    assert wt['COORD_EXCL_L'] == ws.COORD_EXCL_L, 'COORD_EXCL_L differs between worker.py and watch_status.py'
     print('[ok] caps tables match worker.py')
 
 

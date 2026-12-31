@@ -126,6 +126,43 @@ class Reading(unittest.TestCase):
         out = ev.job_cost(Store(), 'cut-1', 1797933600, now=1797933600 + 3600)
         self.assertEqual(out, {'test': 0.02})
 
+    def test_default_ledger_uri(self):
+        self.assertEqual(ev.default_ledger_uri('s3://my-bucket/queue/jobs'), 's3://my-bucket/cost')
+        self.assertEqual(ev.default_ledger_uri('s3://my-bucket'), 's3://my-bucket/cost')
+        self.assertEqual(ev.default_ledger_uri('s3://my-bucket/'), 's3://my-bucket/cost')
+        self.assertEqual(ev.default_ledger_uri('s3://'), '')
+        self.assertEqual(ev.default_ledger_uri('/local/queue/jobs'), '')
+        self.assertEqual(ev.default_ledger_uri(''), '')
+        self.assertEqual(ev.default_ledger_uri(None), '')
+
+    def test_local_run_cost_single_multi_and_missing(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNone(ev.local_run_cost('missing-job', runs_dir=td))
+
+            single_dir = os.path.join(td, 'single-job')
+            os.makedirs(single_dir)
+            with open(os.path.join(single_dir, 'report.md'), 'w', encoding='utf-8') as f:
+                f.write('# Run report\nAbout $0.020 of node time while it ran.\n')
+            self.assertEqual(ev.local_run_cost('single-job', runs_dir=td), {'test': 0.02})
+
+            multi_dir = os.path.join(td, 'multi-job')
+            for node, text in (
+                ('node-a', 'About $0.015 of node time while it ran.\n'),
+                ('node-b', 'about $0.0255 of node time while it ran.\n'),
+                ('node-c', 'No cost line here.\n'),
+            ):
+                os.makedirs(os.path.join(multi_dir, node))
+                with open(os.path.join(multi_dir, node, 'report.md'), 'w', encoding='utf-8') as f:
+                    f.write(text)
+            self.assertEqual(ev.local_run_cost('multi-job', runs_dir=td), {'test': 0.0405})
+
+            no_match_dir = os.path.join(td, 'empty-report')
+            os.makedirs(no_match_dir)
+            with open(os.path.join(no_match_dir, 'report.md'), 'w', encoding='utf-8') as f:
+                f.write('No cost estimate recorded.\n')
+            self.assertIsNone(ev.local_run_cost('empty-report', runs_dir=td))
+
 
 class Report(unittest.TestCase):
     def test_report_says_what_it_does_not_show(self):
@@ -225,6 +262,7 @@ class ReportCommand(unittest.TestCase):
         by default), and the first `fault` finished cells record cpc_cert_fail=1."""
         import io
         import contextlib
+        import cost
         import jobs
         import s3_queue
         cells = [ev.key_of(c['cell']) for c in ev.load_reference()]
@@ -239,7 +277,8 @@ class ReportCommand(unittest.TestCase):
 
             def get(self, i):
                 return job
-        saved = (jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows)
+        saved = (cost.CostStore, jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows, ev.job_cost, ev.local_run_cost)
+        cost.CostStore = lambda uri: object()
         jobs.JobStore, jobs.queue_of = Store, lambda uri, j: 's3://b/queue/test-runs/cut-1'
         got = {k: row(k) for k in cells[:done]}
         for k in cells[:fault]:
@@ -247,12 +286,14 @@ class ReportCommand(unittest.TestCase):
         s3_queue.S3WorkQueue = lambda uri: FakeQueue(got)
         in_ledger = cells if ledger is None else cells[:ledger]
         ev.jobcmd_uri, ev.ledger_rows = lambda a: 's3://b/queue/jobs', lambda: {k: row(k) for k in in_ledger}
+        ev.job_cost, ev.local_run_cost = lambda *args, **kw: None, lambda *args, **kw: None
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out):
                 code = ev.main(['report', 'cut-1'])
         finally:
-            jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows = saved
+            (cost.CostStore, jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue,
+             ev.jobcmd_uri, ev.ledger_rows, ev.job_cost, ev.local_run_cost) = saved
         return code, out.getvalue()
 
     def test_all_cells_finished_and_matching_exits_zero(self):
@@ -309,6 +350,7 @@ class ReportCommand(unittest.TestCase):
     def test_report_uses_the_jobs_own_cells_when_present(self):
         import io
         import contextlib
+        import cost
         import jobs
         import s3_queue
         k = ('B', 10, 1, 4)
@@ -320,16 +362,19 @@ class ReportCommand(unittest.TestCase):
             def __init__(self, uri): pass
             def get(self, i): return job
 
-        saved = (jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows)
+        saved = (cost.CostStore, jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows, ev.job_cost, ev.local_run_cost)
+        cost.CostStore = lambda uri: object()
         jobs.JobStore, jobs.queue_of = Store, lambda uri, j: 's3://b/queue/test-runs/cut-b1'
         s3_queue.S3WorkQueue = lambda uri: FakeQueue({k: row(k, nodes=50)})
         ev.jobcmd_uri, ev.ledger_rows = lambda a: 's3://b/queue/jobs', lambda: {k: row(k, nodes=100)}
+        ev.job_cost, ev.local_run_cost = lambda *args, **kw: None, lambda *args, **kw: None
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out):
                 code = ev.main(['report', 'cut-b1'])
         finally:
-            jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows = saved
+            (cost.CostStore, jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue,
+             ev.jobcmd_uri, ev.ledger_rows, ev.job_cost, ev.local_run_cost) = saved
         self.assertEqual(code, 0, out.getvalue())
         self.assertIn('1 of 1 reference cells finished', out.getvalue())
         self.assertIn('0.50x', out.getvalue())
@@ -391,6 +436,7 @@ class VerdictAndQuote(unittest.TestCase):
         import contextlib
         import io
         import tempfile
+        import cost
         import jobs
         import s3_queue
         k = ('B', 10, 1, 4)
@@ -402,10 +448,12 @@ class VerdictAndQuote(unittest.TestCase):
             def __init__(self, uri): pass
             def get(self, i): return job
 
-        saved = (jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows)
+        saved = (cost.CostStore, jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows, ev.job_cost, ev.local_run_cost)
+        cost.CostStore = lambda uri: object()
         jobs.JobStore, jobs.queue_of = Store, lambda uri, j: 's3://b/queue/test-runs/cut-json'
         s3_queue.S3WorkQueue = lambda uri: FakeQueue({k: row(k, nodes=50)})
         ev.jobcmd_uri, ev.ledger_rows = lambda a: 's3://b/queue/jobs', lambda: {k: row(k, nodes=100)}
+        ev.job_cost, ev.local_run_cost = lambda *args, **kw: None, lambda *args, **kw: None
         out = io.StringIO()
         with tempfile.TemporaryDirectory() as td:
             vpath = os.path.join(td, 'verdict.json')
@@ -413,7 +461,8 @@ class VerdictAndQuote(unittest.TestCase):
                 with contextlib.redirect_stdout(out):
                     code = ev.main(['report', 'cut-json', '--json', '--out', vpath])
             finally:
-                jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue, ev.jobcmd_uri, ev.ledger_rows = saved
+                (cost.CostStore, jobs.JobStore, jobs.queue_of, s3_queue.S3WorkQueue,
+                 ev.jobcmd_uri, ev.ledger_rows, ev.job_cost, ev.local_run_cost) = saved
             self.assertEqual(code, 0)
             stdout_doc = json.loads(out.getvalue())
             with open(vpath, encoding='utf-8') as f:
@@ -421,6 +470,20 @@ class VerdictAndQuote(unittest.TestCase):
         self.assertEqual(stdout_doc, file_doc)
         self.assertEqual(file_doc['verdict'], 'PASS')
         self.assertAlmostEqual(file_doc['shrink_factor'], 2.0)
+
+    def test_build_verdict_with_local_run_cost_fallback(self):
+        import tempfile
+        k1 = ('A', 11, 0, 5)
+        base_v = ev.judge({k1: row(k1, nodes=50)}, {k1: row(k1, nodes=100)}, reference=[k1])
+        with tempfile.TemporaryDirectory() as td:
+            jdir = os.path.join(td, 'cut-fallback', 'n1')
+            os.makedirs(jdir)
+            with open(os.path.join(jdir, 'report.md'), 'w', encoding='utf-8') as f:
+                f.write('About $0.020 of node time while it ran\n')
+            fallback = ev.local_run_cost('cut-fallback', runs_dir=td)
+        doc = ev.build_verdict('cut-fallback', [{'cell': 'A11.0.5'}], {k1: {}}, base_v, fallback, state='done')
+        self.assertEqual(doc['actual_cost_usd'], 0.02)
+        self.assertEqual(doc['cost_by_kind'], {'test': 0.02})
 
     def test_quote_cost_uses_reference_cells_and_fleet(self):
         ref_cells = [c['cell'] for c in ev.load_reference()]

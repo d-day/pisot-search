@@ -53,17 +53,17 @@ RECHECK_RE = re.compile(r'[A-Za-z0-9._-][A-Za-z0-9._/-]{0,300}')     # under $DA
 MAX_WORKERS = 4096
 MAX_BUDGET = 30         # dollars, as for test.sh --budget
 MAX_SNAPSHOT_MIN = 1440   # a snapshot of the run folder at least once a day
-# Work that is no search: the job names a program or a folder instead of lines.
-NO_SEARCH = ('program', 'certs', 'recheck')
-# These read what is on one machine's disk, so the job has to name that machine.
-ON_ONE_MACHINE = ('certs', 'recheck')
+# Work that is no search: the job names a program instead of lines.
+NO_SEARCH = ('program',)
+# Legacy v:1 one-machine job kinds (certs, recheck) were retired (#818) in favour of program presets.
+ON_ONE_MACHINE = ()
 # Test settings a job may carry (test.sh's --set), with the values allowed and the kind of
 # work that reads them. A list, not a pattern: a job must not be able to set the names that
 # keep test work apart, such as PISOT_TEST_QUEUE.
 _WHOLE, _WHOLE_1 = r'[0-9]{1,15}', r'[1-9][0-9]{0,14}'
 SETTINGS = {
-    'PISOT_TEST_CERTCHECK_MODE': ('fast|exact|both', ('certs', 'program')),
-    'PISOT_TEST_RECHECK_SHA256': ('[0-9a-f]{64}', ('recheck', 'program')),
+    'PISOT_TEST_CERTCHECK_MODE': ('fast|exact|both', 'program'),
+    'PISOT_TEST_RECHECK_SHA256': ('[0-9a-f]{64}', 'program'),
     'PISOT_TEST_LEASE_TTL': ('[1-9][0-9]{0,5}', 'search'),
     # Faults for a test run (muse-resume/pipeline/fault_hooks.py): kill the worker once, and make one cell fail.
     'PISOT_TEST_CRASH_AFTER_SEC': ('([1-9][0-9]{0,2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)', 'search'),
@@ -86,15 +86,12 @@ SETTINGS = {
     'PISOT_TEST_INIT_E2_GEO': ('[01]', 'search'),
     # Umbrella flag: enables the binary / non-sweep Flowline defaults (cluster/node/run.sh); 0 is off.
     'PISOT_TEST_FLOWLINE_ENABLED': ('[01]', 'search'),
+    # Root-coordinate whole-cell closures (COORD_EXCL_L in worker.py); the worker refuses it outside a test run.
+    'PISOT_TEST_COORD_CAPS': ('[01]', 'search'),
     # Scheduling and splitting test settings (worker.py / q_search.py / claim_order.py).
     'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),
     'PISOT_TEST_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_LAZY_CLAIM': ('[01]', 'search'),
-    # The piece mirror (muse-resume/pipeline/piece_mirror.py). The worker refuses the mirror outside a
-    # shared test run and checks the ranges (drain 1..7200, writers 1..16) before anything starts.
-    'PISOT_TEST_PIECE_MIRROR': ('dynamo|0', 'search'),
-    'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC': ('[1-9][0-9]{0,3}', 'search'),
-    'PISOT_TEST_PIECE_MIRROR_WRITERS': ('[1-9]|1[0-6]', 'search'),
     # The piece queue (muse-resume/pipeline/piece_worker.py, cluster/piece_queue_dynamo.py). The worker
     # refuses it outside a shared test run and checks the ranges before anything starts.
     'PISOT_TEST_PIECE_QUEUE': ('dynamo|0', 'search'),
@@ -110,24 +107,20 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': ('([1-9]|1[0-6])', 'search'),
     'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': ('(([0-9]|[12][0-9])(\\.[0-9]{1,3})?|30)', 'search'),
     # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).
-    'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', ('survivors', 'program')),
-    'PISOT_TEST_SURVIVORS_PART': ('[1-9][0-9]?/[1-9][0-9]?', ('survivors', 'program')),
-    'PISOT_TEST_BB': ('python|c', ('survivors', 'program')),
-    # A program job on an Oracle or Google node: pass the node's own S3 key (the AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
-    # and AWS_DEFAULT_REGION it uses itself) to the program, so a program that runs `aws s3` can read its job's files.
-    # AWS nodes need nothing: their access is an instance role. cluster/node/program_job.py, program_env.
-    'PISOT_TEST_PROGRAM_AWS_KEY': ('[01]', 'program'),
-    'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', ('survivors', 'program')),
+    'PISOT_TEST_SURVIVORS_TIER': ('all|easy|hard', 'program'),
+    'PISOT_TEST_SURVIVORS_PART': ('[1-9][0-9]?/[1-9][0-9]?', 'program'),
+    'PISOT_TEST_BB': ('python|c', 'program'),
+    'PISOT_TEST_BB_THREADS': ('[1-9][0-9]{0,3}', 'program'),
     # Astra's walk in analysis/astra/verify_fast.py (integers, the same answers) instead of verify.py; check_run.py.
-    'PISOT_TEST_WALK': ('python|fast', ('survivors', 'program')),
+    'PISOT_TEST_WALK': ('python|fast', 'program'),
     # One record per walk call in each survivor's line (analysis/astra/walk_trace.py), to compare two walk engines.
-    'PISOT_TEST_WALK_TRACE': ('[01]', ('survivors', 'program')),
-    'PISOT_TEST_FIRST_HIT': ('[01]', ('survivors', 'program')),
-    'PISOT_TEST_PROFILE': ('[01]', ('survivors', 'program')),
-    'PISOT_TEST_MAX_NODES': (_WHOLE_1, ('survivors', 'program')),
-    'PISOT_TEST_LATE_CAP': (_WHOLE_1, ('survivors', 'program')),
-    'PISOT_TEST_WALK_CAP_A': (_WHOLE, ('survivors', 'program')),
-    'PISOT_TEST_WALK_CAP_B': (_WHOLE, ('survivors', 'program')),
+    'PISOT_TEST_WALK_TRACE': ('[01]', 'program'),
+    'PISOT_TEST_FIRST_HIT': ('[01]', 'program'),
+    'PISOT_TEST_PROFILE': ('[01]', 'program'),
+    'PISOT_TEST_MAX_NODES': (_WHOLE_1, 'program'),
+    'PISOT_TEST_LATE_CAP': (_WHOLE_1, 'program'),
+    'PISOT_TEST_WALK_CAP_A': (_WHOLE, 'program'),
+    'PISOT_TEST_WALK_CAP_B': (_WHOLE, 'program'),
 }
 DISK_MAX_GB = 100000
 DISK_HEADROOM = 1.2     # a node should have this times the job's estimate free (docs/JOBS.md, "Disk size")
@@ -143,7 +136,7 @@ DEFAULTS = {
     'about': {},     # what, learn, series: run_about.py
     # A program job: the program (a path in the commit) and its arguments, the commit
     # or branch it comes from, the folder to run it in and pinned packages.
-    'program': [], 'code': '', 'workdir': '', 'pip': [],
+    'program': [], 'code': '', 'workdir': '', 'pip': [], 's3_read': False,
     # The commit the job's own code (run.sh, the worker, enum_q) comes from: a node makes a checkout of it
     # (cluster/node/job_code.sh) and runs the job there, so a later update of the node's own code cannot
     # reach a job that stops and starts again. Empty: the node's own code, as before. Test jobs only.
@@ -204,8 +197,8 @@ def _int(job, name, lo, hi):
 
 
 def work_of(job):
-    """What kind of work the job is: one of NO_SEARCH, 'survivors' or 'search'."""
-    return next((k for k in NO_SEARCH + ('survivors',) if job[k]), 'search')
+    """What kind of work the job is: 'program' or 'search'."""
+    return 'program' if job['program'] else 'search'
 
 
 def check(raw):
@@ -228,14 +221,17 @@ def check(raw):
     for name in ('proof', 'shared'):
         if not isinstance(job[name], bool):
             raise BadJob(f'{name} must be true or false')
-    for name in ON_ONE_MACHINE + ('watch', 'watch_log'):
+    for name in ('certs', 'recheck', 'watch', 'watch_log'):
         if not isinstance(job[name], str):
             raise BadJob(f'{name} must be text')
     if job['watch'] or job['watch_log']:
         raise BadJob("watch (--watch-unit / --watch-log) was removed (#818): "
                      "start all work inside the harness with 'job.py start <id> --program ... --code ...'")
-    if sum(bool(job[k]) for k in NO_SEARCH + ('survivors',)) > 1:
-        raise BadJob('one kind of work per job: a program, survivors, certs or recheck')
+    legacy = any(job[k] for k in ('certs', 'recheck', 'survivors'))
+    if legacy and job['state'] == 'on':
+        raise BadJob("legacy certs/recheck/survivors job specs were removed (#818): "
+                     "submit via 'job.py start <id> --certs|--recheck|--survivors ...' (runs as a program preset)")
+    historical_legacy = legacy and job['state'] in ('stopped', 'done')
     work = work_of(job)
     if not isinstance(job['items'], str):
         raise BadJob('items must be text')
@@ -247,18 +243,20 @@ def check(raw):
             or job['split_depth'] != DEFAULTS['split_depth']
             or job['list_results'] != DEFAULTS['list_results']):
         raise BadJob('work-list jobs were removed (#818): use a standard program job (--program --code)')
+    if not isinstance(job['s3_read'], bool):
+        raise BadJob('s3_read must be true or false')
     if work != 'program':
         for name in ('code', 'workdir', 'pip', 'bundle'):
             if job[name]:
                 raise BadJob(f'{name} belongs to a program job: give the program too')
+        if job['s3_read']:
+            raise BadJob('s3_read belongs to a program job: give the program too')
     if not isinstance(job['pin'], str) or (job['pin'] and not PIN_RE.fullmatch(job['pin'])):
         raise BadJob(f'pin must be a full 40-digit commit id, not {job["pin"]!r}')
     if work == 'program':
         _check_program(job)
-    elif work in ON_ONE_MACHINE:
-        _check_one_machine(job, work)
-    elif work == 'survivors' and job['t_min'] is None and job['t_max'] is None:
-        pass                    # every line the file has
+    elif historical_legacy and job['t_min'] is None and job['t_max'] is None:
+        pass                    # historical S3 legacy spec: keep readable
     else:
         _int(job, 't_min', 1, T_LIMIT)
         _int(job, 't_max', job['t_min'], T_LIMIT)
@@ -317,7 +315,8 @@ def check(raw):
         raise BadJob('cells names a cell twice')
     if cells and job['survivors']:
         raise BadJob('a checker run takes its cells from the survivors file, not from cells')
-    outside = [c for c, k in zip(cells, keys) if not job['t_min'] <= k[1] <= job['t_max']]
+    outside = [c for c, k in zip(cells, keys)
+               if job['t_min'] is not None and not job['t_min'] <= k[1] <= job['t_max']]
     if outside:
         raise BadJob(f'cells outside t {job["t_min"]}-{job["t_max"]}: {", ".join(outside)}')
     if cells and job['caps_mode'] not in ('certified', 'claimed'):
@@ -333,13 +332,12 @@ def check(raw):
                          'make the proof skip cells')
         for name, want in (('caps_mode', 'certified'), ('searcher', ''), ('verifier', ''),
                            ('enum_q', {}), ('survivors', ''), ('shared', True), ('workers', 0),
-                           ('settings', {}), ('budget_usd', 0), ('copy', False), ('snapshot_min', 0),
-                           ('pin', '')):
+                           ('settings', {}), ('budget_usd', 0), ('copy', False), ('snapshot_min', 0)):
             if job[name] != want:
                 raise BadJob(f'a proof job cannot change {name}; use a test job')
     elif job['queue']:
         raise BadJob('a test job has its own queue; only a proof job names one')
-    if job['survivors'] and job['shared']:
+    if not historical_legacy and job['survivors'] and job['shared']:
         raise BadJob('a checker run is done by one node: it needs "shared": false')
     return job
 
@@ -348,12 +346,23 @@ def _check_settings(job, work):
     settings = job['settings']
     if not isinstance(settings, dict):
         raise BadJob('settings must map PISOT_TEST_... names to values')
+    historical_legacy = (job['state'] in ('stopped', 'done')
+                         and any(job[k] for k in ('certs', 'recheck', 'survivors')))
     for name, value in settings.items():
+        if name == 'PISOT_TEST_PROGRAM_AWS_KEY':
+            if job['state'] == 'on':
+                raise BadJob('PISOT_TEST_PROGRAM_AWS_KEY was removed (#818): use s3_read (--s3-read) instead')
+            continue                    # historical stopped/done spec: keep readable
+        if name in ('PISOT_TEST_PIECE_MIRROR', 'PISOT_TEST_PIECE_MIRROR_DRAIN_SEC',
+                    'PISOT_TEST_PIECE_MIRROR_WRITERS'):
+            if job['state'] == 'on':
+                raise BadJob(f'{name} was removed: use PISOT_TEST_PIECE_QUEUE=dynamo instead')
+            continue                    # historical stopped/done spec: keep readable
         if name not in SETTINGS:
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')
         pattern, kind = SETTINGS[name]
         kinds = kind if isinstance(kind, tuple) else (kind,)
-        if work not in kinds and not (name == 'PISOT_TEST_WALK' and work == 'search'):
+        if not historical_legacy and work not in kinds and not (name == 'PISOT_TEST_WALK' and work == 'search'):
             shown = ' or '.join(f'"{k}"' for k in kinds)
             raise BadJob(f'{name} has no effect here: it belongs to a job of the kind {shown}, this one is "{work}"')
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
@@ -414,31 +423,6 @@ def _check_piece_queue(job, settings):
         raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo is for test runs only: a proof job never reads it')
     if not job['shared']:
         raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo hands pieces from node to node: the job needs "shared": true')
-    if settings.get('PISOT_TEST_PIECE_MIRROR', '0') != '0':
-        raise BadJob('PISOT_TEST_PIECE_QUEUE=dynamo already writes piece records to DynamoDB: '
-                     'leave out PISOT_TEST_PIECE_MIRROR')
-
-
-def _check_one_machine(job, work):
-    """A certificate check, a recheck or a watch. It is always a test, done by the one node
-    that has the files or runs the program."""
-    if job['proof']:
-        raise BadJob(f'a {work} job is never proof work')
-    if job['shared']:
-        raise BadJob(f'a {work} job is done by one node: it needs "shared": false')
-    if not isinstance(job['nodes'], list) or len(job['nodes']) != 1:
-        raise BadJob(f'a {work} job needs exactly one node (--node): what it reads is on that machine')
-    if job['t_min'] is not None or job['t_max'] is not None:
-        raise BadJob(f'a {work} job searches no lines: leave out --t')
-    for name, empty in (('cells', []), ('searcher', ''), ('verifier', ''), ('enum_q', {}), ('queue', ''),
-                        ('per_cell', 0)):
-        if job[name] != empty:
-            raise BadJob(f'a {work} job cannot have {name}')
-    if work == 'certs' and (not CERTS_RE.fullmatch(job['certs']) or '..' in job['certs']):
-        raise BadJob(f'bad certs {job["certs"]!r}: a folder on the node, like /var/lib/pisot/data/certs-t15')
-    if work == 'recheck' and (not RECHECK_RE.fullmatch(job['recheck']) or '..' in job['recheck']):
-        raise BadJob(f'bad recheck {job["recheck"]!r}: a folder under recheck_inputs on the node, '
-                     'like t14cuts2/out/root')
 
 
 def _check_program(job):
@@ -478,7 +462,7 @@ def _check_program(job):
 
 # Fields newer than some nodes' code. Left out of a job that does not use them, so a
 # node that has not updated yet still reads every other job, and then updates.
-NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
+NEWER_FIELDS = ('program', 'code', 'workdir', 'pip', 'bundle', 's3_read', 'items', 'items_gen', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'disk_gb', 'same_node_as', 'certs', 'recheck',
                 'watch', 'watch_log', 'workers', 'settings', 'budget_usd', 'copy', 'snapshot_min',
                 'expedite', 'table', 'pin')
 
@@ -569,9 +553,9 @@ def results_of(jobs_uri, job_id):
 
 
 def copies_results(job):
-    """Does a node copy its run folder to S3? Always for work whose only result is on one
-    machine's disk; for a search or a checker run, when the job asks for it."""
-    return job['copy'] or work_of(job) in ON_ONE_MACHINE
+    """Does a node copy its run folder to S3? Always for historical one-machine jobs whose
+    only result is on one machine's disk; for a search or a program job, when the job asks for it."""
+    return job['copy'] or bool(job.get('certs') or job.get('recheck'))
 
 
 def copy_by_default(want):
@@ -579,11 +563,11 @@ def copy_by_default(want):
 
     Yes for a search or a checker run, so `wait` and `results` can read what it did after the node is off. No for a
     proof job (its results are in the proof queue), a program job (it copies its own output), a job that says it has
-    large output (--disk-gb, --big-results) and the work that always copies anyway. `want` is the job's settings
+    large output (--disk-gb, --big-results) and presets that always copy anyway. `want` is the job's settings
     as the command line gave them.
     """
     return not (want.get('proof') or want.get('program') or want.get('disk_gb')
-                or any(want.get(k) for k in ON_ONE_MACHINE))
+                or want.get('certs') or want.get('recheck'))
 
 
 def lease_args(job):
@@ -627,15 +611,6 @@ def job_env(env, node, jobs_uri, job):
         region = table_pool.region_of(job['table'], env)
         if region:
             out['PISOT_PIECES_REGION'] = region
-    work = work_of(job)
-    if work in ON_ONE_MACHINE:
-        out.update(PISOT_MODE='speculative', PISOT_SPECULATIVE_RUN_ID=job['id'], PISOT_TEST_SHARED='0',
-                   PISOT_TEST_QUEUE='', PISOT_TEST_KIND=job['kind'], PISOT_TEST_BY=job['by'],
-                   PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0', **job['settings'])
-        out[{'certs': 'PISOT_TEST_CERTS', 'recheck': 'PISOT_TEST_RECHECK'}[work]] = job[work]
-        if job['about']:
-            out[run_about.ENV] = run_about.encode(job['about'])
-        return out
     if job['program']:
         out.update(PISOT_MODE='speculative', PISOT_SPECULATIVE_RUN_ID=job['id'], PISOT_TEST_SHARED='0',
                    PISOT_TEST_QUEUE='', PISOT_TEST_KIND=job['kind'] or 'program', PISOT_TEST_BY=job['by'],
@@ -643,6 +618,8 @@ def job_env(env, node, jobs_uri, job):
                    PISOT_TEST_WORKDIR=job['workdir'], PISOT_TEST_PIP=' '.join(job['pip']),
                    PISOT_TEST_UPLOAD=program_output(jobs_uri, job['id']),
                    PISOT_T_MIN='1', PISOT_T_MAX='0', PISOT_STARTUP_BENCH='0', **job['settings'])
+        if job['s3_read']:
+            out['PISOT_JOB_S3_READ'] = '1'
         if job['bundle']:
             out.update(PISOT_TEST_BUNDLE=program_bundle(jobs_uri, job['id'], job['bundle']),
                        PISOT_TEST_BUNDLE_SHA=job['bundle'])
@@ -673,7 +650,6 @@ def job_env(env, node, jobs_uri, job):
                PISOT_TEST_QUEUE=queue_of(jobs_uri, job),
                PISOT_TEST_KIND=job['kind'], PISOT_TEST_BY=job['by'],
                PISOT_TEST_SEARCHER=job['searcher'], PISOT_TEST_VERIFIER=job['verifier'],
-               PISOT_TEST_SURVIVORS=job['survivors'], PISOT_TEST_PER_CELL=str(job['per_cell']),
                PISOT_TEST_CELLS=','.join(job['cells']))
     if job['about']:
         out[run_about.ENV] = run_about.encode(job['about'])

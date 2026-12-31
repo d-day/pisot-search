@@ -729,7 +729,6 @@
     Auto-refreshes in place every 10s · <span id="pageBuilt" title="When this copy of the page was published. If it is old, hard-reload (Ctrl+Shift+R)."></span> · <a href="https://github.com/d-day/pisot-search" style="color:var(--gcp);text-decoration:none;">d-day/pisot-search</a>
   </footer>
 <script src="dashboard_sim.js"></script>
-<script src="dashboard_debug.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 function patchHtml(el, html) { if (el && el.__h !== html) el.innerHTML = el.__h = html; }
@@ -3862,7 +3861,6 @@ document.addEventListener('visibilitychange', () => {
 $('pageBuilt').textContent = 'page published ' + new Date(document.lastModified).toLocaleString();
 uiTick();
 setInterval(uiTick, POLL_MS);
-if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender, getHold: () => scrollStats, hookRender: wrap => { render = wrap(render); } });
 </script>
 <div id="tollVeil" class="toll-veil"></div>
 <div id="tollPanel" class="toll-panel" role="dialog" aria-modal="true" aria-label="tollbooth: CI times">

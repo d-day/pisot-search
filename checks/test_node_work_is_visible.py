@@ -47,9 +47,6 @@ SHA = 'a' * 40
 # job list could write it by hand: no description. `kind` is how the dashboard labels it.
 UNDESCRIBED = {
     'search':    dict(t_min=9, t_max=9, kind='benchmark'),
-    'survivors': dict(survivors='analysis/survivor_budgets/recert_results_2026-12-22.jsonl', shared=False),
-    'certs':     dict(certs='/var/lib/pisot/data/certs-x', nodes=['n1'], shared=False),
-    'recheck':   dict(recheck='t14cuts2/out/root', nodes=['n1'], shared=False),
     'program':   dict(program=['gen/drive.py', '{out}'], code=SHA, workdir='analysis/t14', shared=False),
     # The node's own power-on self-test is the one run that needs no description, and it is not a
     # job. A job that only calls itself that must get no such favour.
@@ -88,8 +85,26 @@ class NodeRefusesUndescribedJobs(unittest.TestCase):
     def test_the_table_has_every_kind_of_work(self):
         kinds = {J.work_of(J.check(dict(raw, id='k', created_ts=1, started_ts=1)))
                  for raw in UNDESCRIBED.values()}
-        self.assertEqual(kinds, set(J.NO_SEARCH) | {'survivors', 'search'},
+        self.assertEqual(kinds, set(J.NO_SEARCH) | {'search'},
                          'a new kind of work needs a line in UNDESCRIBED')
+
+    def test_legacy_v1_active_specs_are_refused(self):
+        legacy = {
+            'survivors': dict(survivors='analysis/survivor_budgets/recert_results_2026-12-22.jsonl', shared=False),
+            'certs':     dict(certs='/var/lib/pisot/data/certs-x', nodes=['n1'], shared=False),
+            'recheck':   dict(recheck='t14cuts2/out/root', nodes=['n1'], shared=False),
+        }
+        for name, raw in legacy.items():
+            with self.subTest(name):
+                spec = dict(raw, id='old', created_ts=1, started_ts=1, about=ABOUT)
+                store = J.JobStore.__new__(J.JobStore)
+                store.uri = 's3://bucket/queue/jobs'
+                store.q = FakeQueue({'old': spec})
+                store._cache = {}
+                store._list = lambda sub: {'old': 'etag-old'} if sub == 'spec' else {}
+                good, bad = store.jobs()
+                self.assertEqual(list(good), [])
+                self.assertIn('#818', bad.get('old', ''))
 
     def test_each_kind_is_refused_without_a_description(self):
         for name, raw in UNDESCRIBED.items():
@@ -298,7 +313,6 @@ HARNESS = {
     'cluster/ops/set_env.sh': 'changes one allowlisted line of a running node\'s node.env (a drain and a restart of its service); refuses every other key',
     'cluster/ops/stop.sh': 'drains a node, then powers it off',
     'cluster/ops/teardown.sh': 'drains a node, copies its data off, then deletes it',
-    'cluster/ops/test.sh': 'test runs: needs --what, --learn and --series before it writes anything',
     'cluster/ops/update.sh': 'drains a node and restarts it on newer code',
     'cluster/ops/snapshot_mount_setup.sh': 'installs, checks or removes one root-owned mount helper and its sudoers rule on a running node; runs no search and no job',
 }

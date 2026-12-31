@@ -8,7 +8,7 @@ It replaces the removed laptop watchdog (`cluster/all_shards_watchdog.sh`, tag `
 - **Restarts preempted nodes:** restarts Spot/preemptible nodes stopped by the cloud.
 - **Leaves parked nodes off:** intentionally stopped nodes stay off until `start.sh`.
 - **Publishes status:** writes `status_orchestrator.json` for the dashboard bar.
-- **Read/start only:** never deploys or deletes. Its only optional stop (`ORCH_STOP_OFF_GUESTS=1`) ends billing on an Oracle guest already powered off.
+- **Read/start only:** never deploys. Its only optional stop (`ORCH_STOP_OFF_GUESTS=1`) ends billing on an Oracle guest already powered off; for a preemptible machine that means deleting it and keeping its disk.
 
 ## Parked nodes
 
@@ -160,6 +160,16 @@ Grant each cloud only what the orchestrator uses.
   Allow dynamic-group pisot-orchestrator to read instances in compartment <compartment>
   Allow dynamic-group pisot-orchestrator to use instances in compartment <compartment> where request.permission = 'INSTANCE_POWER_ACTIONS'
   ```
+
+  For preemptible nodes, which can only be deleted, it also has (since 2026-12-31):
+
+  ```
+  Allow dynamic-group pisot-orchestrator to manage instances in compartment <compartment> where all {request.permission = 'INSTANCE_DELETE', target.resource.tag.pisot-ops.node-delete = 'allowed'}
+  Allow dynamic-group pisot-orchestrator to use vnics in compartment <compartment> where any {request.permission = 'VNIC_DELETE', request.permission = 'VNIC_DETACH'}
+  Allow dynamic-group pisot-orchestrator to use subnets in compartment <compartment> where request.permission = 'SUBNET_DETACH'
+  ```
+
+  Only machines tagged `pisot-ops.node-delete = allowed` can be deleted. `deploy.sh` sets the tag on preemptible machines when the cluster file has `OCI_DELETE_TAG=pisot-ops.node-delete`. Not yet proven with a real delete by the orchestrator.
 
   Oracle cannot allow start without stop; `test_watchdog.py` checks only the off-guest `STOP` call exists.
 - **Nodes:** each node's S3 key needs `s3:PutObject` on `parked/*`.

@@ -172,6 +172,37 @@ class LeaseRobustness(unittest.TestCase):
         self.assertGreater(ages['B_13_d1_L8'], 7000)
         self.assertNotIn('A_13_d1_L6', ages)
 
+    def test_a_steal_and_a_held_cell_say_how_old_the_lease_was(self):
+        # Claim logging (docs/JOBS.md, "Interrupting a machine"): the ledger must show a lost node's cell was taken
+        # only after its lease ran out.
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        held = self.c.try_claim_info('A_13_d0_L7')
+        self.assertFalse(held['claimed'])
+        self.assertEqual((held['previous_host'], held['previous_released'], held['previous_same_session'],
+                          held['lease_ttl']), ('a', False, False, 1800))
+        self.assertLess(held['previous_age_sec'], 60)
+        key = 'q/claims/A_13_d0_L7.json'
+        body = json.loads(self.b.objs[key][0])
+        body['ts'] -= 2000                        # the owner lost power 2000 s ago
+        self.b.objs[key] = (json.dumps(body).encode(), '"stale"')
+        stole = self.c.try_claim_info('A_13_d0_L7')
+        self.assertEqual((stole['claimed'], stole['kind'], stole['previous_host']), (True, 'steal', 'a'))
+        self.assertGreater(stole['previous_age_sec'], 1800)
+        self.assertFalse(stole['previous_released'] or stole['previous_same_session'])
+
+    def test_a_fresh_claim_has_no_lease_facts_and_a_released_one_says_released(self):
+        info = self.a.try_claim_info('A_13_d1_L8')
+        self.assertEqual(info, {'claimed': True, 'kind': 'claim', 'previous_host': None})
+        self.a.release('A_13_d1_L8')
+        stole = self.c.try_claim_info('A_13_d1_L8')
+        self.assertEqual((stole['kind'], stole['previous_released'], stole['previous_age_sec']), ('steal', True, None))
+
+    def test_own_session_take_back_says_so(self):
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        with self.a._lock:
+            self.a._owned.clear()
+        self.assertTrue(self.a.try_claim_info('A_13_d0_L7')['previous_same_session'])
+
     def test_released_claim_is_free_to_others(self):
         self.assertTrue(self.a.try_claim('A_13_d1_L8'))
         self.a.release('A_13_d1_L8')

@@ -277,6 +277,10 @@ jobs:
         if: steps.checkout.outcome != 'success'
         timeout-minutes: 2
       - uses: ./.github/actions/python-deps
+      # job.py start pins every new job to origin/main (docs/JOBS.md, "Pinned code"); the checkout above has no such ref.
+      - name: Fetch origin/main
+        timeout-minutes: 1
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       - name: Run the ${{ matrix.suite }} tests
         run: make test-${{ matrix.suite }} TEST_JOBS=${{ matrix.jobs }}
 

@@ -634,14 +634,15 @@ class TestChangesFromOutside(unittest.TestCase):
                     mock.patch.object(job.J, 'JobStore', lambda *a, **k: Store()), \
                     contextlib.redirect_stdout(io.StringIO()):
                 told.clear()
-                self.assertEqual(job.main(['start', 'a', '--by', 'drew', *extra]), 0)
+                # --queue-only: the stand-in list has no nodes (docs/JOBS.md, "A job no node can take")
+                self.assertEqual(job.main(['start', 'a', '--by', 'drew', '--queue-only', *extra]), 0)
             self.assertEqual(len(told), expected, extra)
         with mock.patch.object(job, 'tell', lambda *a, **k: told.append((a, k))), \
                 mock.patch.object(job, 'jobs_uri', lambda arg: 's3://b/queue/jobs'), \
                 mock.patch.object(job.J, 'JobStore', lambda *a, **k: Store()), \
                 contextlib.redirect_stdout(io.StringIO()):
             told.clear()
-            job.main(['start', 'a', '--by', 'drew'])
+            job.main(['start', 'a', '--by', 'drew', '--queue-only'])
         self.assertEqual(told, [(('start', 'a', 'test job, t=9'), {'by': 'drew'})])
 
 

@@ -1,6 +1,8 @@
 """checks/shorten_tests.py: selection, budget gate, assertion inventory, mutation and the mechanical gate.
 
-No network: the Fable call is a fake `post`.  The gate test builds a tiny throwaway repo.
+No network: model calls are a fake `post` (streamed) or a fake `http` (Message Batches), and the real
+network functions are replaced for the whole module so a missed fake fails instead of calling out.
+The gate and profile tests build tiny throwaway repos.
 """
 import json
 import os
@@ -11,6 +13,18 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shorten_tests as S  # noqa: E402
+
+
+def _no_network(*a, **k):
+    raise AssertionError('a test reached for the network')
+
+
+def setUpModule():
+    real = (S.http_post, S.http_request)
+    S.http_post = _no_network
+    S.http_request = _no_network
+    for fn in (S.propose, S.tune):
+        fn.__defaults__ = tuple(_no_network if any(d is r for r in real) else d for d in fn.__defaults__)
 
 SLOW = '''import time, unittest
 class T(unittest.TestCase):
@@ -127,7 +141,7 @@ class Budget(unittest.TestCase):
 
     def test_a_call_counts_tokens_and_dollars_and_never_writes_the_token(self):
         d, out, calls = self._repo(), tempfile.mkdtemp(), []
-        led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
+        led = {'batch': False, 'approved_usd': 5.0, 'halted': '', 'entries': {}}
         rc = S.propose(['analysis/test_a.py'], out, repo=d, ledger=led, post=self._post(calls), env=self.ENV, say=lambda *_: None)
         self.assertEqual(rc, 0)
         meta = json.load(open(os.path.join(out, 'analysis__test_a.py.json')))
@@ -141,7 +155,7 @@ class Budget(unittest.TestCase):
 
     def test_list_price_is_the_default_and_a_refusal_is_not_parsed(self):
         d, out = self._repo(), tempfile.mkdtemp()
-        led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
+        led = {'batch': False, 'approved_usd': 5.0, 'halted': '', 'entries': {}}
         def post(url, headers, body):
             return {'usage': {'input_tokens': 1000000, 'output_tokens': 0}, 'stop_reason': 'refusal',
                     'content': [{'type': 'text', 'text': '<edit><old>x</old><new>y</new></edit>'}]}
@@ -156,27 +170,27 @@ class Budget(unittest.TestCase):
 
     def test_stops_at_the_approval_line_without_calling(self):
         d, calls = self._repo(), []
-        led = {'approved_usd': 5.0, 'halted': '', 'entries': {'x': {'usd': 5.0}}}
+        led = {'batch': False, 'approved_usd': 5.0, 'halted': '', 'entries': {'x': {'usd': 5.0}}}
         rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=self.ENV, say=lambda *_: None)
         self.assertEqual((rc, calls), (3, []))
 
     def test_the_approval_line_counts_the_worst_case_of_the_next_call(self):
         # 3.00 spent + about 2.56 worst case (64,000 output tokens at 40 USD) passes the 5.00 line: no call.
         d, calls = self._repo(), []
-        led = {'approved_usd': 5.0, 'halted': '', 'entries': {'x': {'usd': 3.0}}}
+        led = {'batch': False, 'approved_usd': 5.0, 'halted': '', 'entries': {'x': {'usd': 3.0}}}
         rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=self.ENV, say=lambda *_: None)
         self.assertEqual((rc, calls), (3, []))
 
     def test_hard_cap_counts_the_worst_case_of_the_next_call(self):
         # The approval line set above the cap still cannot pass the 30 USD hard cap.
         d, calls = self._repo(), []
-        led = {'approved_usd': 40.0, 'halted': '', 'entries': {'x': {'usd': 29.5}}}
+        led = {'batch': False, 'approved_usd': 40.0, 'halted': '', 'entries': {'x': {'usd': 29.5}}}
         rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=self.ENV, say=lambda *_: None)
         self.assertEqual((rc, calls), (4, []))
 
     def test_missing_token_or_bad_price_fails_closed(self):
         d, calls = self._repo(), []
-        led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
+        led = {'batch': False, 'approved_usd': 5.0, 'halted': '', 'entries': {}}
         for env in ({k: v for k, v in self.ENV.items() if k != 'ANTHROPIC_ACCESS_TOKEN'},
                     dict(self.ENV, FABLE_USD_PER_MTOK_IN='abc')):
             rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=self._post(calls), env=env, say=lambda *_: None)
@@ -194,7 +208,7 @@ class Budget(unittest.TestCase):
         self.assertAlmostEqual(S.total_spend(led), 5.0)
 
     def test_record_halts_when_a_batch_saves_under_ten_percent(self):
-        led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
+        led = {'batch': False, 'approved_usd': 5.0, 'halted': '', 'entries': {}}
         meta = {'tokens_in': 1, 'tokens_out': 1, 'usd': 0.5, 'parsed': True}
         res = {'ok': False, 'reasons': ['saves 2.0%'], 'saving': 0.02, 'before_s': 10, 'after_s': 9.8}
         S.record({'a.py': res}, {'a.py': meta}, ledger=led, today='2026-12-30')
@@ -202,7 +216,7 @@ class Budget(unittest.TestCase):
         self.assertTrue(led['halted'])
 
     def test_recording_only_the_rejected_part_of_a_good_batch_does_not_halt(self):
-        led = {'approved_usd': 5.0, 'halted': '', 'entries': {}}
+        led = {'batch': False, 'approved_usd': 5.0, 'halted': '', 'entries': {}}
         meta = {'tokens_in': 1, 'tokens_out': 1, 'usd': 0.5, 'parsed': True}
         res = {'ok': False, 'reasons': ['saves 2.0%'], 'saving': 0.02, 'before_s': 10, 'after_s': 9.8}
         S.record({'a.py': res}, {'a.py': meta}, ledger=led, today='2026-12-30', batch_max_saving=0.75)
@@ -235,11 +249,12 @@ class Edits(unittest.TestCase):
 
     def test_imported_code_is_capped(self):
         a, b = '\u2460', '\u2461'     # characters the prompt's own wording never uses
-        mods = [('m1.py', a * 70000), ('m2.py', b * 70000), ('m3.py', 'z' * 10)]
+        mods = [('m1.py', a * 20000), ('m2.py', b * 20000), ('m3.py', 'z' * 10)]
         p = S.build_prompt('t.py', 'src', 1.0, mods)
-        self.assertEqual(p.count(a), 70000)
-        self.assertEqual(p.count(b), S.GUARDED_CHARS - 70000)
-        self.assertIn('cut at 30000 of 70000', p)
+        self.assertEqual(S.GUARDED_CHARS, 30000)
+        self.assertEqual(p.count(a), 20000)
+        self.assertEqual(p.count(b), 10000)
+        self.assertIn('cut at 10000 of 20000', p)
         self.assertIn('m3.py">(left out', p)
 
     def test_a_stream_folds_into_one_response(self):
@@ -253,6 +268,278 @@ class Edits(unittest.TestCase):
                          ('<edit></edit>', 'end_turn', 12, 34))
         with self.assertRaises(RuntimeError):
             S.fold_stream(['data: {"type":"error","error":{"message":"overloaded"}}'])
+
+
+FILE = """import unittest
+class A(unittest.TestCase):
+    def setUp(self):
+        self.x = 1
+
+    def test_slow(self):
+        self.assertEqual(self.x, 1)
+
+    def test_fast(self):
+        y = 2
+        self.assertEqual(y, 2)
+"""
+
+
+class Profile(unittest.TestCase):
+    def _repo(self, src):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, 'analysis'))
+        with open(os.path.join(d, 'analysis', 'test_p.py'), 'w') as f:
+            f.write(src)
+        return d
+
+    def test_the_runner_times_each_test_and_counts_sleeps(self):
+        d = self._repo('import time, unittest\nfrom time import sleep\nclass A(unittest.TestCase):\n'
+                       '    def test_sleeps(self):\n        sleep(0.3)\n        time.sleep(0.2)\n'
+                       '    def test_quick(self):\n        self.assertTrue(True)\n')
+        prof = S.run_profile('analysis/test_p.py', d)
+        self.assertTrue(prof['ok'], prof)
+        rows = {k.split('.')[-1]: v for k, v in prof['tests'].items()}
+        self.assertGreaterEqual(rows['test_sleeps']['sleep'], 0.45)
+        self.assertLess(rows['test_quick']['wall'], 0.2)
+        self.assertGreaterEqual(prof['total']['sleep'], 0.45)
+
+    def test_a_failing_file_does_not_pass(self):
+        d = self._repo('import unittest\nclass A(unittest.TestCase):\n    def test_x(self):\n        self.fail()\n')
+        ok, why, _ = S.precheck(S.run_profile('analysis/test_p.py', d))
+        self.assertFalse(ok)
+        self.assertIn('does not pass', why)
+
+    def test_precheck_needs_cuttable_seconds_to_meet_the_bar(self):
+        waiting = {'ok': True, 'total': {'wall': 100.0, 'sleep': 2.0, 'cpu': 10.0}}
+        sleepy = {'ok': True, 'total': {'wall': 100.0, 'sleep': 20.0, 'cpu': 10.0}}
+        self.assertFalse(S.precheck(waiting, 0.25, 5.0)[0])     # 12 s cuttable < 25 s bar
+        self.assertTrue(S.precheck(sleepy, 0.25, 5.0)[0])       # 30 s cuttable >= 25 s bar
+        self.assertFalse(S.precheck({'ok': True, 'total': {'wall': 8.0, 'sleep': 4.0, 'cpu': 0.0}}, 0.25, 5.0)[0])  # 5 s floor
+
+    def test_profile_keeps_the_first_m_that_pass_and_records_the_rest(self):
+        good = {'ok': True, 'total': {'wall': 60.0, 'sleep': 30.0, 'cpu': 1.0},
+                'tests': {'m.A.test_slow': {'wall': 50.0, 'sleep': 30.0, 'cpu': 1.0}, 'm.A.test_fast': {'wall': 1.0, 'sleep': 0, 'cpu': 0}}}
+        bad = {'ok': True, 'total': {'wall': 60.0, 'sleep': 0.0, 'cpu': 1.0}, 'tests': {}}
+        runs = {'a.py': bad, 'b.py': good, 'c.py': good, 'd.py': good}
+        seen = []
+        led = {'min_saving': 0.25, 'min_saved_s': 5.0, 'pick_m': 2}
+        sel = {'pick_m': 2, 'candidates': [{'path': p} for p in ('a.py', 'b.py', 'c.py', 'd.py')]}
+        res = S.profile(sel, tempfile.mkdtemp(), ledger=led, run=lambda p, r: seen.append(p) or runs[p], say=lambda *_: None)
+        self.assertEqual(res['files'], ['b.py', 'c.py'])
+        self.assertEqual(seen, ['a.py', 'b.py', 'c.py'])          # stops once m files pass
+        self.assertIn('a.py', res['skipped'])
+        self.assertEqual(res['profiles']['b.py']['slow'][0][0], 'm.A.test_slow')
+
+    def test_profile_off_passes_selection_through_without_running(self):
+        led = {'min_saving': 0.25, 'min_saved_s': 5.0, 'precheck': False}
+        sel = {'pick_m': 1, 'candidates': [{'path': 'a.py'}, {'path': 'b.py'}]}
+        res = S.profile(sel, tempfile.mkdtemp(), ledger=led, run=_no_network, say=lambda *_: None)
+        self.assertEqual((res['files'], res['skipped']), (['a.py'], {}))
+
+    def test_skipped_files_cost_nothing_and_do_not_count_toward_a_tune(self):
+        led = S.load_ledger(os.path.join(tempfile.mkdtemp(), 'none.json'))
+        led['tune_every_files'] = 1
+        S.record({}, {}, ledger=led, today='2026-12-30', skipped={'a.py': 'pre-check: waiting'})
+        self.assertEqual((led['entries']['a.py']['status'], S.total_spend(led), led['halted']), ('skipped', 0.0, ''))
+        self.assertFalse(S.tune_due(led))
+
+    def test_the_prompt_shows_slow_tests_whole_and_stubs_the_rest(self):
+        prof = {'why': 'w', 'slow': [['test_p.A.test_slow', {'wall': 9.0, 'sleep': 8.0, 'cpu': 0.5}]]}
+        p = S.build_prompt('analysis/test_p.py', FILE, 10.0, [], prof)
+        self.assertIn('self.assertEqual(self.x, 1)', p)
+        self.assertNotIn('y = 2', p)
+        self.assertIn('def test_fast(self):\n        ...  # fast test, not shown', p)
+        self.assertIn('self.x = 1', p)                          # fixtures stay
+        self.assertIn('test_p.A.test_slow: 9.0 s', p)
+        # An edit copied from the excerpt still applies to the real file.
+        new, problems = S.apply_edits(FILE, [('        self.assertEqual(self.x, 1)\n', '        self.assertEqual(self.x, 1)  # same\n')])
+        self.assertEqual(problems, [])
+
+
+class HiddenText(unittest.TestCase):
+    DUP = """import unittest
+class A(unittest.TestCase):
+    def test_slow(self):
+        x = 1
+        self.assertEqual(x, 1)
+
+    def test_fast(self):
+        x = 1
+        self.assertEqual(x, 1)
+"""
+    KEEP = {('A', 'test_slow')}
+
+    def test_text_repeated_only_inside_a_stubbed_test_still_matches_once(self):
+        # The model saw test_slow only; "x = 1" also sits inside the stubbed test_fast.
+        hidden = S.hidden_spans(self.DUP, self.KEEP)
+        new, problems = S.apply_edits(self.DUP, [('        x = 1\n', '        x = 2\n')], hidden)
+        self.assertEqual(problems, [])
+        self.assertEqual(new.count('x = 2'), 1)
+        self.assertLess(new.index('x = 2'), new.index('def test_fast'))
+        # Without the hidden ranges the same edit is ambiguous, as before.
+        self.assertIsNone(S.apply_edits(self.DUP, [('        x = 1\n', '        x = 2\n')])[0])
+
+    def test_text_repeated_in_the_shown_part_is_still_rejected(self):
+        both = self.DUP.replace('        self.assertEqual(x, 1)\n\n    def test_fast', '        x = 1\n        self.assertEqual(x, 1)\n\n    def test_fast', 1)
+        new, problems = S.apply_edits(both, [('        x = 1\n', '        x = 2\n')], S.hidden_spans(both, self.KEEP))
+        self.assertIsNone(new)
+        self.assertIn('2 times in the text shown', problems[0])
+
+    def test_hidden_ranges_move_with_earlier_edits(self):
+        hidden = S.hidden_spans(self.DUP, self.KEEP)
+        edits = [('import unittest\n', 'import unittest\nimport os  # a longer first line\n'),
+                 ('        x = 1\n', '        x = 2\n')]
+        new, problems = S.apply_edits(self.DUP, edits, hidden)
+        self.assertEqual(problems, [])
+        self.assertLess(new.index('x = 2'), new.index('def test_fast'))
+
+    def test_an_answer_whose_edits_do_not_apply_is_a_retry_and_never_halts(self):
+        led = S.load_ledger(os.path.join(tempfile.mkdtemp(), 'none.json'))
+        meta = {'file': 'a.py', 'tokens_in': 9, 'tokens_out': 99, 'usd': 0.4, 'parsed': False, 'stop_reason': 'end_turn',
+                'problems': ['edit 4: <old> occurs 2 times in the text shown, not once']}
+        S.record({}, {'a.py': meta}, ledger=led, today='2026-12-30')
+        self.assertEqual((led['entries'], len(led['void_calls']), led['halted']), ({}, 1, ''))
+        S.record({}, {'a.py': meta}, ledger=led, today='2026-12-30')
+        self.assertEqual((led['entries']['a.py']['status'], led['halted']), ('rejected', ''))
+        self.assertAlmostEqual(S.total_spend(led), 0.8)
+
+
+class Batches(unittest.TestCase):
+    ENV = {'ANTHROPIC_ACCESS_TOKEN': 'tok-for-test'}
+
+    def _repo(self):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, 'analysis'))
+        os.makedirs(os.path.join(d, 'checks'))
+        with open(os.path.join(d, 'analysis', 'test_a.py'), 'w') as f:
+            f.write(SLOW)
+        with open(os.path.join(d, 'checks', 'shard_weights.json'), 'w') as f:
+            json.dump({'analysis/test_a.py': 50}, f)
+        subprocess.run(['git', 'init', '-q'], cwd=d, check=True)
+        subprocess.run(['git', 'add', '-A'], cwd=d, check=True)
+        S._git_files = None
+        return d
+
+    ANSWER = ('<edit>\n<old>\n        for i in range(1000):\n</old>\n<new>\n        for i in range(10):\n</new>\n</edit>\n'
+              '<justifications>smaller loop</justifications>')
+
+    def _http(self, calls, polls=1):
+        state = {'n': 0}
+
+        def http(method, url, headers, body=None):
+            calls.append((method, url, body))
+            if method == 'POST':
+                return {'id': 'msgbatch_x', 'processing_status': 'in_progress'}
+            if url.endswith('/results'):
+                msg = {'usage': {'input_tokens': 1000000, 'output_tokens': 100000}, 'stop_reason': 'end_turn',
+                       'content': [{'type': 'thinking', 'thinking': ''}, {'type': 'text', 'text': self.ANSWER}]}
+                return json.dumps({'custom_id': 'f0', 'result': {'type': 'succeeded', 'message': msg}}) + '\n'
+            state['n'] += 1
+            done = state['n'] >= polls
+            return {'id': 'msgbatch_x', 'processing_status': 'ended' if done else 'in_progress',
+                    'results_url': 'https://api.anthropic.com/v1/messages/batches/msgbatch_x/results'}
+        return http
+
+    def test_a_batched_call_costs_half_and_leaves_its_batch_id(self):
+        d, out, calls, slept = self._repo(), tempfile.mkdtemp(), [], []
+        led = {'approved_usd': 30.0, 'halted': '', 'entries': {}}
+        rc = S.propose(['analysis/test_a.py'], out, repo=d, ledger=led, post=_no_network, env=self.ENV, say=lambda *_: None,
+                       http=self._http(calls, polls=2), sleep=slept.append)
+        self.assertEqual(rc, 0)
+        meta = json.load(open(os.path.join(out, 'analysis__test_a.py.json')))
+        self.assertAlmostEqual(meta['usd'], 0.5 * (8.0 + 4.0))          # 1M in at 8 USD, 100k out at 40 USD, halved
+        self.assertTrue(meta['batched'])
+        self.assertEqual((meta['edits'], meta['problems']), (1, []))
+        self.assertEqual(slept, [S.BATCH_POLL_S, S.BATCH_POLL_S])
+        body = calls[0][2]['requests'][0]['params']
+        self.assertEqual((body['model'], body['output_config'], 'stream' in body), ('claude-fable-5-2', {'effort': 'high'}, False))
+        self.assertIn('msgbatch_x', open(os.path.join(out, 'batch.txt')).read())
+        for n in os.listdir(out):
+            self.assertNotIn('tok-for-test', open(os.path.join(out, n)).read())
+
+    def test_opus_and_medium_change_the_request_and_the_price(self):
+        d, out, calls = self._repo(), tempfile.mkdtemp(), []
+        led = {'approved_usd': 30.0, 'halted': '', 'entries': {}, 'model': 'claude-opus-5-6', 'effort': 'medium'}
+        S.propose(['analysis/test_a.py'], out, repo=d, ledger=led, post=_no_network, env=self.ENV, say=lambda *_: None,
+                  http=self._http(calls), sleep=lambda s: None)
+        body = calls[0][2]['requests'][0]['params']
+        self.assertEqual((body['model'], body['output_config']), ('claude-opus-5-6', {'effort': 'medium'}))
+        meta = json.load(open(os.path.join(out, 'analysis__test_a.py.json')))
+        self.assertAlmostEqual(meta['usd'], 0.5 * (4.0 + 2.0))
+
+    def test_unknown_model_or_effort_fails_closed_without_calling(self):
+        d = self._repo()
+        for bad in ({'model': 'claude-haiku-5-5'}, {'effort': 'low'}, {'batch': 'yes'}):
+            led = dict({'approved_usd': 30.0, 'halted': '', 'entries': {}}, **bad)
+            rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=_no_network, env=self.ENV,
+                           say=lambda *_: None, http=_no_network)
+            self.assertEqual(rc, 5, bad)
+
+    def test_the_fable_price_override_does_not_reprice_opus(self):
+        env = dict(self.ENV, FABLE_USD_PER_MTOK_IN='99', FABLE_USD_PER_MTOK_OUT='99')
+        self.assertEqual(S._prices_and_token(env, lambda *_: None, 'claude-opus-5-6')[:2], (4.0, 20.0))
+        self.assertEqual(S._prices_and_token(env, lambda *_: None, 'claude-fable-5-2')[:2], (99.0, 99.0))
+
+    def test_the_approval_line_uses_the_batched_worst_case(self):
+        # 3.00 spent + about 1.28 batched worst case fits under 5.00; streamed (about 2.56) would not.
+        d = self._repo()
+        led = {'approved_usd': 5.0, 'halted': '', 'entries': {'x': {'usd': 3.0}}}
+        rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=_no_network, env=self.ENV,
+                       say=lambda *_: None, http=self._http([]), sleep=lambda s: None)
+        self.assertEqual(rc, 0)
+
+    def test_an_errored_request_is_not_recorded_as_spend(self):
+        d, out = self._repo(), tempfile.mkdtemp()
+
+        def http(method, url, headers, body=None):
+            if method == 'POST':
+                return {'id': 'b', 'processing_status': 'ended', 'results_url': 'u/results'}
+            return json.dumps({'custom_id': 'f0', 'result': {'type': 'errored', 'error': {'type': 'overloaded'}}})
+        led = {'approved_usd': 30.0, 'halted': '', 'entries': {}}
+        self.assertEqual(S.propose(['analysis/test_a.py'], out, repo=d, ledger=led, post=_no_network, env=self.ENV,
+                                   say=lambda *_: None, http=http), 0)
+        self.assertEqual(sorted(os.listdir(out)), ['batch.txt'])
+
+
+class Notices(unittest.TestCase):
+    def test_a_notice_is_one_bark_push_titled_and_grouped_shorten_tests(self):
+        sent = []
+
+        class R:
+            def read(self):
+                return b'{}'
+
+        def opener(req, timeout):
+            sent.append(json.loads(req.data))
+            return R()
+        ok = S.notify('batch sent', '1 file(s)', 'hourglass', notice_id='x1', env={'PISOT_BARK_KEY': 'k'}, opener=opener)
+        self.assertTrue(ok)
+        p = sent[0]
+        self.assertEqual((p['title'], p['group'], p['level'], p['id'], p['subtitle']),
+                         ('shorten-tests', 'node:shorten-tests', 'active', 'x1', 'BATCH SENT'))
+        self.assertTrue(p['icon'].endswith('/hourglass.png'))
+
+    def test_no_key_means_no_notice(self):
+        self.assertFalse(S.notify('x', env={}, opener=_no_network))
+
+    def test_a_failed_send_never_raises(self):
+        def opener(req, timeout):
+            raise OSError('offline')
+        self.assertFalse(S.notify('x', env={'PISOT_BARK_KEY': 'k'}, opener=opener, say=lambda *_: None))
+
+    def test_propose_notices_the_batch_and_a_stop_at_the_approval_line(self):
+        b = Batches()
+        d, seen = b._repo(), []
+        note = lambda text, body='', tags='', notice_id=None: seen.append((text, notice_id))
+        led = {'approved_usd': 30.0, 'halted': '', 'entries': {}}
+        S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=_no_network, env=b.ENV,
+                  say=lambda *_: None, http=b._http([]), sleep=lambda s: None, notice=note)
+        self.assertEqual(seen, [('batch sent', None)])
+        seen.clear()
+        led = {'approved_usd': 5.0, 'halted': '', 'entries': {'x': {'usd': 4.9}}}
+        rc = S.propose(['analysis/test_a.py'], tempfile.mkdtemp(), repo=d, ledger=led, post=_no_network, env=b.ENV,
+                       say=lambda *_: None, http=_no_network, notice=note)
+        self.assertEqual((rc, seen), (3, [('approval line reached', 'shorten-tests-budget-stop')]))
 
 
 class Tune(unittest.TestCase):

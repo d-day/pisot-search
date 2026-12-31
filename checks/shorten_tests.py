@@ -4,9 +4,12 @@
 Run by .github/workflows/shorten-tests.yml after a finished `tests` run on main.  Docs: docs/TEST_SHORTENING.md.
 Standard library only.  Subcommands, in the order the workflow runs them:
 
-  select   rank test files by recorded CI seconds, take the top 10 not yet processed, pick the 2
-           most approachable and say why                        -> JSON + Markdown
-  propose  one Fable call per picked file; counts tokens and dollars; refuses past the budget gate
+  select   rank test files by recorded CI seconds, take the top 10 not yet processed, rank them by
+           how approachable they look and say why                -> JSON + Markdown
+  profile  free pre-check in CI: time each test and its sleeps; skip files whose time cannot be cut,
+           keep the first 2 that pass, and note their slow tests (no model, no token)
+  propose  one model call per picked file, through the Message Batches API (half price) by default;
+           counts tokens and dollars; refuses past the budget gate
   gate     the mechanical checks on one proposal: tests pass, assertion inventory not smaller,
            mutants that the original kills are killed by the shortened file, measured seconds
   record   fold results into checks/shorten_ledger.json (spend per file, status, seconds)
@@ -38,16 +41,28 @@ LEDGER = os.path.join(HERE, 'shorten_ledger.json')
 WEIGHTS = os.path.join(HERE, 'shard_weights.json')
 EXCLUDED = os.path.join(HERE, 'shorten_excluded.json')
 
-MODEL = 'claude-fable-5-2'
+MODEL = 'claude-fable-5-2'     # default; the ledger's `model` switches to another entry of PRICES
 API_URL = 'https://api.anthropic.com/v1/messages'
+BATCH_URL = 'https://api.anthropic.com/v1/messages/batches'
 API_VERSION = '2026-10-21'
 HARD_CAP_USD = 30.0
 DEFAULT_APPROVED_USD = 5.0
 MAX_OUT_TOKENS = 64000        # Fable always thinks; thinking counts as output and needs room (streamed)
-GUARDED_CHARS = 100000         # at most this much imported code goes into one prompt
+GUARDED_CHARS = 30000          # at most this much imported code goes into one prompt
 MAX_VOID_CALLS = 2             # a file whose answer was cut off this many times is recorded as rejected
 PRICE_IN, PRICE_OUT = 8.0, 40.0  # USD per million tokens, claude-fable-5-2 list price (2026-12); repository variables override
-EFFORT = 'high'               # recommended starting effort for Fable 5.2
+# The models the ledger's `model` may name, with list prices in USD per million tokens (in, out), 2026-12.
+PRICES = {'claude-fable-5-2': (PRICE_IN, PRICE_OUT), 'claude-opus-5-6': (4.0, 20.0)}
+EFFORT = 'high'               # default; the ledger's `effort` may be 'high' or 'medium'
+EFFORTS = ('high', 'medium')
+BATCH = True                   # default; the ledger's `batch` sends calls through the Message Batches API
+BATCH_DISCOUNT = 0.5           # batched requests cost half, input and output
+BATCH_POLL_S = 60
+BATCH_MAX_WAIT_S = 5 * 3600    # the propose job gives up after this; the batch id is in proposals/batch.txt
+PRECHECK = True                # default; the ledger's `precheck` turns the free CI pre-check on or off
+NOTIFY_TITLE = 'shorten-tests'  # every Bark notice of this loop has this title, so they stack as one group
+SLOW_SHARE = 0.8               # the prompt shows the slowest tests that make up this share of the file's time ...
+SLOW_MAX = 15                  # ... but at most this many; the other tests are shown as one-line stubs
 CHARS_PER_TOKEN = 3.0          # pessimistic, for the worst-case cost before a call
 TOP_N = 10                     # n: how many of the slowest unprocessed files to look at (ledger `top_n` overrides)
 PICK_M = 2                     # m: how many of those to send to Fable per batch (ledger `pick_m` overrides)
@@ -71,7 +86,8 @@ def load_ledger(path=None):
     if not os.path.exists(path):
         return {'approved_usd': DEFAULT_APPROVED_USD, 'top_n': TOP_N, 'pick_m': PICK_M, 'min_saving': MIN_SAVING,
                 'min_saved_s': MIN_SAVED_S, 'tune_enabled': TUNE_ENABLED, 'tune_every_files': TUNE_EVERY_FILES,
-                'tuned_at_files': 0, 'halted': '', 'entries': {}, 'tunes': [], 'void_calls': []}
+                'tuned_at_files': 0, 'halted': '', 'model': MODEL, 'effort': EFFORT, 'batch': BATCH,
+                'precheck': PRECHECK, 'entries': {}, 'tunes': [], 'void_calls': []}
     with open(path, encoding='utf-8') as f:
         d = json.load(f)
     d.setdefault('approved_usd', DEFAULT_APPROVED_USD)
@@ -83,6 +99,10 @@ def load_ledger(path=None):
     d.setdefault('tune_every_files', TUNE_EVERY_FILES)
     d.setdefault('tuned_at_files', 0)
     d.setdefault('halted', '')
+    d.setdefault('model', MODEL)
+    d.setdefault('effort', EFFORT)
+    d.setdefault('batch', BATCH)
+    d.setdefault('precheck', PRECHECK)
     d.setdefault('entries', {})
     d.setdefault('tunes', [])
     d.setdefault('void_calls', [])
@@ -99,6 +119,10 @@ def save_ledger(d, path=None):
              '"tune_every_files": %s,' % json.dumps(d.get('tune_every_files', TUNE_EVERY_FILES)),
              '"tuned_at_files": %s,' % json.dumps(d.get('tuned_at_files', 0)),
              '"halted": %s,' % json.dumps(d['halted']),
+             '"model": %s,' % json.dumps(d.get('model', MODEL)),
+             '"effort": %s,' % json.dumps(d.get('effort', EFFORT)),
+             '"batch": %s,' % json.dumps(d.get('batch', BATCH)),
+             '"precheck": %s,' % json.dumps(d.get('precheck', PRECHECK)),
              '"entries": {']
     items = sorted(d['entries'].items())
     for i, (k, v) in enumerate(items):
@@ -126,7 +150,12 @@ def total_spend(ledger):
 def tune_due(ledger):
     """True when enough new files are in the ledger since the last tune, and tuning is on."""
     return bool(ledger.get('tune_enabled', TUNE_ENABLED)) and \
-        len(ledger['entries']) - int(ledger.get('tuned_at_files', 0)) >= int(ledger.get('tune_every_files', TUNE_EVERY_FILES))
+        files_tried(ledger) - int(ledger.get('tuned_at_files', 0)) >= int(ledger.get('tune_every_files', TUNE_EVERY_FILES))
+
+
+def files_tried(ledger):
+    """Ledger files a model call was spent on: files the free pre-check skipped do not count."""
+    return sum(1 for e in ledger['entries'].values() if e.get('status') != 'skipped')
 
 
 # ----------------------------------------------------------------------------- selection
@@ -249,7 +278,7 @@ def select(repo=REPO, ledger=None, weights=None, top_n=None, pick_m=None):
     if weights is None:
         with open(os.path.join(repo, 'checks', 'shard_weights.json'), encoding='utf-8') as f:
             weights = json.load(f)
-    out = {'files': [], 'considered': [], 'skipped': {}, 'stop_reason': '', 'spent_usd': total_spend(ledger),
+    out = {'files': [], 'candidates': [], 'considered': [], 'skipped': {}, 'stop_reason': '', 'spent_usd': total_spend(ledger),
            'top_n': top_n, 'pick_m': pick_m, 'tune_due': False}
     if ledger['halted']:
         out['stop_reason'] = 'halted: ' + ledger['halted']
@@ -288,7 +317,8 @@ def select(repo=REPO, ledger=None, weights=None, top_n=None, pick_m=None):
         sig = signals(src)
         scored.append({'path': path, 'seconds': round(sec, 1), 'score': score(sig), 'signals': sig, 'why': why(sig)})
     out['considered'] = scored
-    out['files'] = sorted(scored, key=lambda r: (-r['score'], -r['seconds']))[:pick_m]
+    out['candidates'] = sorted(scored, key=lambda r: (-r['score'], -r['seconds']))
+    out['files'] = out['candidates'][:pick_m]
     return out
 
 
@@ -421,6 +451,123 @@ def run_tests(test_path, repo=REPO, timeout=900, failfast=False):
     return p.returncode == 0 and not ran_none, secs, out[-1500:]
 
 
+def run_profile(test_path, repo=REPO, timeout=900):
+    """Per-test seconds for one file (checks/shorten_profile_runner.py), or {'ok': False, 'error': ...}."""
+    d, base = os.path.dirname(test_path) or '.', os.path.basename(test_path)
+    runner = os.path.join(HERE, 'shorten_profile_runner.py')
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'profile.json')
+        env = dict(os.environ, PYTHONPYCACHEPREFIX=os.path.join(tmp, 'pyc'), PYTHONDONTWRITEBYTECODE='1')
+        try:
+            p = subprocess.run([sys.executable, '-B', runner, d, base, out], cwd=repo, env=env,
+                               capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return {'ok': False, 'error': 'timeout after %ds' % timeout}
+        if not os.path.exists(out):
+            return {'ok': False, 'error': ((p.stdout or '') + (p.stderr or ''))[-300:]}
+        with open(out, encoding='utf-8') as f:
+            return json.load(f)
+
+
+def precheck(prof, min_saving=MIN_SAVING, min_saved_s=MIN_SAVED_S):
+    """(passes, why, cuttable seconds).  Cuttable: time in sleeps plus this process's own computing.  The rest
+    is waiting on child processes, the network or the disk, which smaller edits to the test rarely remove.
+    A file passes only if its cuttable seconds alone could meet the acceptance bar."""
+    if not prof.get('ok'):
+        return False, 'does not pass when profiled: %s' % (prof.get('error') or 'a test failed')[:200], 0.0
+    t = prof['total']
+    cut = min(t['sleep'] + t['cpu'], t['wall'])
+    bar = max(min_saved_s, min_saving * t['wall'])
+    why = '%.1f s run: %.1f s sleeping, %.1f s computing, %.1f s waiting; %.1f s cuttable against a %.1f s bar' % (
+        t['wall'], t['sleep'], t['cpu'], max(t['wall'] - t['sleep'] - t['cpu'], 0.0), cut, bar)
+    return cut >= bar, why, round(cut, 2)
+
+
+def slow_tests(prof, share=SLOW_SHARE, most=SLOW_MAX):
+    """The slowest tests that together make up `share` of the per-test time: [(test id, row), ...]."""
+    rows = sorted(prof.get('tests', {}).items(), key=lambda kv: -kv[1]['wall'])
+    total = sum(r['wall'] for _, r in rows) or 1.0
+    out, acc = [], 0.0
+    for tid, r in rows:
+        if acc >= share * total or len(out) >= most:
+            break
+        out.append((tid, r))
+        acc += r['wall']
+    return out
+
+
+def profile(selection, out_dir, repo=REPO, ledger=None, run=run_profile, say=print):
+    """Walk select's ranked candidates; keep the first `pick_m` that pass the pre-check.  Writes out_dir/profile.json:
+    {'files': [paths], 'skipped': {path: why}, 'profiles': {path: {'why', 'slow': [[test id, row], ...]}}}."""
+    ledger = ledger if ledger is not None else load_ledger()
+    pick_m = int(selection.get('pick_m', ledger.get('pick_m', PICK_M)))
+    res = {'files': [], 'skipped': {}, 'profiles': {}, 'precheck': bool(ledger.get('precheck', PRECHECK))}
+    cands = [c['path'] for c in (selection.get('candidates') or selection.get('files') or [])]
+    if not res['precheck']:
+        res['files'] = cands[:pick_m]
+    for path in cands:
+        if len(res['files']) >= pick_m:
+            break
+        prof = run(path, repo)
+        ok, why, cut = precheck(prof, float(ledger['min_saving']), float(ledger['min_saved_s']))
+        res['profiles'][path] = {'why': why, 'cuttable_s': cut,
+                                 'slow': [[t, r] for t, r in slow_tests(prof)] if prof.get('ok') else []}
+        say('%s %s: %s' % ('PICK' if ok else 'SKIP', path, why))
+        if ok:
+            res['files'].append(path)
+        else:
+            res['skipped'][path] = 'pre-check: ' + why
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, 'profile.json'), 'w', encoding='utf-8') as f:
+        json.dump(res, f, indent=1)
+    return res
+
+
+def keep_set(prof):
+    """(class, method) pairs of the slow tests in a pre-check note, or None when there is no note."""
+    if not prof or not prof.get('slow'):
+        return None
+    return set(tuple(t.split('.')[-2:]) for t, _ in prof['slow'])
+
+
+def hidden_spans(src, keep):
+    """Character ranges [start, end) of `src` that excerpt() replaces with stubs, so the model never saw them."""
+    if keep is None:
+        return []
+    starts = [0]
+    for line in src.split('\n'):
+        starts.append(starts[-1] + len(line) + 1)
+    spans = []
+    for cls in ast.parse(src).body:
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        for fn in cls.body:
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith('test') \
+                    and (cls.name, fn.name) not in keep and fn.body:
+                spans.append((starts[fn.body[0].lineno - 1], starts[fn.end_lineno]))
+    return sorted(spans)
+
+
+def excerpt(src, keep):
+    """The file with every test method not in `keep` (a set of (class, method)) cut to its `def` line and a stub.
+    Returns (text, number of tests cut).  Edits copied from the text still match the real file."""
+    tree = ast.parse(src)
+    lines = src.split('\n')
+    cuts = []
+    for cls in tree.body:
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        for fn in cls.body:
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith('test') \
+                    and (cls.name, fn.name) not in keep and fn.body:
+                first, last = fn.body[0].lineno, fn.end_lineno
+                indent = lines[first - 1][:len(lines[first - 1]) - len(lines[first - 1].lstrip())]
+                cuts.append((first, last, indent))
+    for first, last, indent in sorted(cuts, reverse=True):
+        lines[first - 1:last] = [indent + '...  # fast test, not shown: leave it alone']
+    return '\n'.join(lines), len(cuts)
+
+
 def best_of(test_path, repo, runs=2):
     times = []
     for _ in range(runs):
@@ -537,6 +684,8 @@ Rules, all binding:
   work whose result no assertion reads.  If a file guards a proof or a certificate, every assertion stays.
 - Never change a pinned hash, a constant that an assertion compares against the code, or the guarded code.
 - Keep every test function name.
+- Tests shown as `...  # fast test, not shown` were left out to save space: do not edit them, and copy every <old>
+  from the text shown.  The slow tests, with their measured seconds, are listed under the file.
 
 Answer with edits, not the whole file.  Each edit replaces one piece of the file: <old> must be copied exactly
 from the file, including indentation, and must occur exactly once in it (add surrounding lines to make it
@@ -556,9 +705,17 @@ one line per edit: what changed, and why no assertion lost strength
 """
 
 
-def build_prompt(path, test_src, seconds, modules):
-    parts = [INSTRUCTION, '\nFile: %s\nCI seconds recorded for it: %.1f\n' % (path, seconds),
-             '\n<test_file>\n%s\n</test_file>\n' % test_src]
+def build_prompt(path, test_src, seconds, modules, prof=None):
+    """`prof` is the pre-check's note for this file ({'why', 'slow'}); with it only the slow tests are shown in full."""
+    shown, note = test_src, ''
+    if prof and prof.get('slow'):
+        keep = keep_set(prof)
+        shown, cut = excerpt(test_src, keep)
+        note = '\nMeasured in CI: %s\nSlowest tests (wall s, of which sleeping, computing):\n%s\n%d faster tests are stubbed.\n' % (
+            prof.get('why', ''), '\n'.join('- %s: %.1f s (%.1f sleep, %.1f cpu)' % (t, r['wall'], r['sleep'], r['cpu'])
+                                            for t, r in prof['slow']), cut)
+    parts = [INSTRUCTION, '\nFile: %s\nCI seconds recorded for it: %.1f\n' % (path, seconds), note,
+             '\n<test_file>\n%s\n</test_file>\n' % shown]
     left = GUARDED_CHARS
     for name, src in modules:
         if left <= 0:
@@ -571,9 +728,9 @@ def build_prompt(path, test_src, seconds, modules):
     return ''.join(parts)
 
 
-def cost(tokens_in, tokens_out, price_in, price_out):
-    """Dollars, prices in USD per million tokens."""
-    return (tokens_in * price_in + tokens_out * price_out) / 1e6
+def cost(tokens_in, tokens_out, price_in, price_out, factor=1.0):
+    """Dollars, prices in USD per million tokens; `factor` 0.5 for batched requests."""
+    return factor * (tokens_in * price_in + tokens_out * price_out) / 1e6
 
 
 def _block(text, tag):
@@ -591,20 +748,32 @@ def parse_edits(text):
     return edits, (j.group(1) if j else '')
 
 
-def apply_edits(src, edits):
-    """(new source, problems).  Any problem rejects the answer: an edit must name text that occurs exactly once."""
+def apply_edits(src, edits, hidden=()):
+    """(new source, problems).  Any problem rejects the answer: an edit must name text that occurs exactly once
+    in the part of the file the model was shown.  `hidden` are [start, end) ranges stubbed out of the prompt
+    (hidden_spans); an occurrence that touches one cannot be what the model meant, so it is not counted."""
     problems = []
     if not edits:
         return None, ['no <edit> blocks in the answer']
+    spans = [list(h) for h in hidden]
     for i, (old, new) in enumerate(edits, 1):
         if old is None or new is None:
             problems.append('edit %d lacks <old> or <new>' % i)
             continue
-        n = src.count(old)
-        if n != 1:
-            problems.append('edit %d: <old> occurs %d times, not once' % (i, n))
+        hits, at = [], src.find(old) if old else -1
+        while at >= 0:
+            if not any(at < e and at + len(old) > b for b, e in spans):
+                hits.append(at)
+            at = src.find(old, at + 1)
+        if len(hits) != 1:
+            problems.append('edit %d: <old> occurs %d times in the text shown, not once' % (i, len(hits)))
             continue
-        src = src.replace(old, new, 1)
+        at, delta = hits[0], len(new) - len(old)
+        src = src[:at] + new + src[at + len(old):]
+        for sp in spans:                       # later hidden ranges move with the text
+            if sp[0] >= at + len(old):
+                sp[0] += delta
+                sp[1] += delta
     return (None, problems) if problems else (src, [])
 
 
@@ -645,12 +814,29 @@ def fold_stream(lines):
     return resp
 
 
-def _prices_and_token(env, say):
-    """(price in, price out, token) or None after saying what is missing."""
+def call_settings(ledger, say):
+    """(model, effort, batch) from the ledger, or None after saying what is wrong.  Fails closed on anything unknown."""
+    model, effort, batch = ledger.get('model', MODEL), ledger.get('effort', EFFORT), ledger.get('batch', BATCH)
+    if model not in PRICES:
+        say('setup wrong: ledger model %r is not one of %s' % (model, ', '.join(sorted(PRICES))))
+        return None
+    if effort not in EFFORTS:
+        say('setup wrong: ledger effort %r is not one of %s' % (effort, ', '.join(EFFORTS)))
+        return None
+    if not isinstance(batch, bool):
+        say('setup wrong: ledger batch must be true or false')
+        return None
+    return model, effort, batch
+
+
+def _prices_and_token(env, say, model=MODEL):
+    """(price in, price out, token) or None after saying what is missing.  The FABLE_* overrides apply to Fable only."""
     token = env.get('ANTHROPIC_ACCESS_TOKEN', '')
+    base_in, base_out = PRICES.get(model, (PRICE_IN, PRICE_OUT))
+    fable = model == MODEL
     try:
-        p_in = float(env.get('FABLE_USD_PER_MTOK_IN') or PRICE_IN)
-        p_out = float(env.get('FABLE_USD_PER_MTOK_OUT') or PRICE_OUT)
+        p_in = float((fable and env.get('FABLE_USD_PER_MTOK_IN')) or base_in)
+        p_out = float((fable and env.get('FABLE_USD_PER_MTOK_OUT')) or base_out)
     except ValueError:
         say('setup wrong: FABLE_USD_PER_MTOK_IN and FABLE_USD_PER_MTOK_OUT must be numbers when set; '
             'without a price the dollar budget cannot be enforced')
@@ -661,69 +847,167 @@ def _prices_and_token(env, say):
     return p_in, p_out, token
 
 
-def fable_call(prompt, spent, ledger, setup, post, say, what):
-    """One budget-checked Fable call.  Returns (exit code, response, tokens in, tokens out, dollars);
-    a non-zero code (3 awaiting approval, 4 hard cap) means no call was made."""
-    p_in, p_out, token = setup
-    worst = cost(len(prompt) / CHARS_PER_TOKEN, MAX_OUT_TOKENS, p_in, p_out)
+def budget_check(spent, worst, ledger, what, say):
+    """0 when a call whose worst case is `worst` dollars may be made; 3 past the approved line, 4 past the hard cap."""
     if spent + worst > ledger['approved_usd']:
         # Strict: the call is made only if even its worst case stays under the approved line.
         say('STOP: %.2f USD spent plus %.2f USD worst case for %s passes the approved %.2f USD.  '
             'Drew approves more by raising approved_usd.' % (spent, worst, what, ledger['approved_usd']))
-        return 3, None, 0, 0, 0.0
+        return 3
     if spent + worst > HARD_CAP_USD:
         say('STOP: %.2f USD spent plus %.2f USD worst case for %s passes the %.0f USD hard cap' % (spent, worst, what, HARD_CAP_USD))
-        return 4, None, 0, 0, 0.0
-    body = {'model': MODEL, 'max_tokens': MAX_OUT_TOKENS, 'output_config': {'effort': EFFORT},
+        return 4
+    return 0
+
+
+def request_body(prompt, model, effort):
+    return {'model': model, 'max_tokens': MAX_OUT_TOKENS, 'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}]}
-    headers = {'authorization': 'Bearer ' + token, 'anthropic-version': API_VERSION, 'content-type': 'application/json'}
-    resp = post(API_URL, headers, body)
+
+
+def api_headers(token):
+    return {'authorization': 'Bearer ' + token, 'anthropic-version': API_VERSION, 'content-type': 'application/json'}
+
+
+def usage_of(resp):
     u = resp.get('usage', {})
-    t_in, t_out = int(u.get('input_tokens', 0)), int(u.get('output_tokens', 0))
+    return int(u.get('input_tokens', 0)), int(u.get('output_tokens', 0))
+
+
+def fable_call(prompt, spent, ledger, setup, post, say, what, model=MODEL, effort=EFFORT):
+    """One budget-checked, streamed call.  Returns (exit code, response, tokens in, tokens out, dollars);
+    a non-zero code (3 awaiting approval, 4 hard cap) means no call was made."""
+    p_in, p_out, token = setup
+    rc = budget_check(spent, cost(len(prompt) / CHARS_PER_TOKEN, MAX_OUT_TOKENS, p_in, p_out), ledger, what, say)
+    if rc:
+        return rc, None, 0, 0, 0.0
+    resp = post(API_URL, api_headers(token), request_body(prompt, model, effort))
+    t_in, t_out = usage_of(resp)
     return 0, resp, t_in, t_out, round(cost(t_in, t_out, p_in, p_out), 6)
+
+
+def http_request(method, url, headers, body=None, timeout=120):
+    """JSON in, JSON out; a URL ending in results returns the raw JSON-lines text."""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode('utf-8')
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read()).get('error', {}).get('message', '')
+        except Exception:
+            msg = ''
+        raise RuntimeError('API answered HTTP %d: %s' % (e.code, msg[:200]))
+    return raw if url.endswith('/results') else json.loads(raw)
+
+
+def run_batch(requests, token, out_dir, http=http_request, sleep=time.sleep, say=print,
+              poll_s=BATCH_POLL_S, max_wait_s=BATCH_MAX_WAIT_S, notice=lambda *a, **k: None):
+    """Send [(custom id, body), ...] as one Message Batch and wait for it.  Returns {custom id: response or None}.
+    The batch id goes to out_dir/batch.txt first (not .json: the PR script reads every .json there as a proposal), so a run that gives up can still be collected by hand."""
+    h = api_headers(token)
+    b = http('POST', BATCH_URL, h, {'requests': [{'custom_id': c, 'params': p} for c, p in requests]})
+    with open(os.path.join(out_dir, 'batch.txt'), 'w', encoding='utf-8') as f:
+        json.dump({'id': b.get('id'), 'custom_ids': [c for c, _ in requests]}, f)
+    say('batch %s sent: %d request(s)' % (b.get('id'), len(requests)))
+    notice('batch sent', '%d file(s), results within 5 h' % len(requests), 'hourglass')
+    waited = 0
+    while b.get('processing_status') != 'ended':
+        if waited >= max_wait_s:
+            raise RuntimeError('batch %s not ended after %d s; collect it later from proposals/batch.txt' % (b.get('id'), waited))
+        sleep(poll_s)
+        waited += poll_s
+        b = http('GET', BATCH_URL + '/' + b['id'], h)
+        say('batch %s: %s after %d s %s' % (b['id'], b.get('processing_status'), waited, b.get('request_counts', {})))
+    out = {c: None for c, _ in requests}
+    for line in http('GET', b['results_url'], h).splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        r = row.get('result', {})
+        if r.get('type') == 'succeeded':
+            out[row['custom_id']] = r['message']
+        else:
+            say('batch request %s: %s %s' % (row.get('custom_id'), r.get('type'), str(r.get('error', ''))[:200]))
+    return out
 
 
 def response_text(resp):
     return ''.join(b.get('text', '') for b in resp.get('content', []) if b.get('type') == 'text')
 
 
-def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, say=print):
-    """One Fable call per file.  Returns the exit code: 0 done, 3 awaiting approval, 4 hard cap, 5 setup missing."""
+def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, say=print, profiles=None,
+            http=http_request, sleep=time.sleep, notice=None):
+    """One model call per file: all in one Message Batch when the ledger's `batch` is on, else streamed one by one.
+    `profiles` is the pre-check's per-file note (profile.json 'profiles').
+    Returns the exit code: 0 done, 3 awaiting approval, 4 hard cap, 5 setup missing."""
     env = os.environ if env is None else env
+    notice = notice or (lambda *a, **k: notify(*a, env=env, say=say, **k))
     ledger = ledger if ledger is not None else load_ledger()
-    setup = _prices_and_token(env, say)
+    settings = call_settings(ledger, say)
+    if settings is None:
+        return 5
+    model, effort, batch = settings
+    setup = _prices_and_token(env, say, model)
     if setup is None:
         return 5
+    p_in, p_out, token = setup
+    factor = BATCH_DISCOUNT if batch else 1.0
     with open(os.path.join(repo, 'checks', 'shard_weights.json'), encoding='utf-8') as f:
         secs = seconds_by_file(json.load(f))
     spent = total_spend(ledger)
     os.makedirs(out_dir, exist_ok=True)
-    code = 0
+    say('model %s, effort %s, %s' % (model, effort, 'batched (half price)' if batch else 'streamed'))
+    jobs, code, worst_sum = [], 0, 0.0
     for path in files:
-        if spent >= ledger['approved_usd']:
-            say('STOP: spent %.2f USD >= approved %.2f USD.  Drew approves more by raising approved_usd.' % (spent, ledger['approved_usd']))
-            return 3
         with open(os.path.join(repo, path), encoding='utf-8') as f:
             src = f.read()
         mods = []
         for m in guarded_modules(src, path, repo):
             with open(os.path.join(repo, m), encoding='utf-8') as f:
                 mods.append((m, f.read()))
-        prompt = build_prompt(path, src, secs.get(path, 0.0), mods)
-        rc, resp, t_in, t_out, usd = fable_call(prompt, spent, ledger, setup, post, say, path)
+        prompt = build_prompt(path, src, secs.get(path, 0.0), mods, (profiles or {}).get(path))
+        worst = cost(len(prompt) / CHARS_PER_TOKEN, MAX_OUT_TOKENS, p_in, p_out, factor)
+        rc = budget_check(spent + worst_sum, worst, ledger, path, say)
         if rc:
-            return rc
+            code = rc
+            # A fixed id: while the loop waits at the line, each push replaces this one notice.
+            notice('approval line reached' if rc == 3 else 'hard cap reached',
+                   '$%.2f spent of $%.2f; next file needs up to $%.2f' % (
+                       spent, ledger['approved_usd'] if rc == 3 else HARD_CAP_USD, worst),
+                   'heavy_dollar_sign', notice_id='shorten-tests-budget-stop')
+            break                              # every file before this one still fits, worst case and all
+        worst_sum += worst
+        jobs.append((path, src, prompt))
+    if not jobs:
+        return code
+    if batch:
+        answers = run_batch([('f%d' % i, request_body(pr, model, effort)) for i, (_, _, pr) in enumerate(jobs)],
+                            token, out_dir, http=http, sleep=sleep, say=say, notice=notice)
+        responses = [answers.get('f%d' % i) for i in range(len(jobs))]
+    else:
+        responses = [post(API_URL, api_headers(token), request_body(pr, model, effort)) for _, _, pr in jobs]
+    for (path, src, _), resp in zip(jobs, responses):
+        if resp is None:
+            say('%s: no answer from the batch (errored, expired or canceled; not billed)' % path)
+            continue
+        t_in, t_out = usage_of(resp)
+        usd = round(cost(t_in, t_out, p_in, p_out, factor), 6)
         spent += usd
         text = response_text(resp)
         new_src, just, problems, n_edits = None, '', [], 0
         if resp.get('stop_reason') == 'end_turn':
             edits, just = parse_edits(text)
             n_edits = len(edits)
-            new_src, problems = apply_edits(src, edits)
+            new_src, problems = apply_edits(src, edits, hidden_spans(src, keep_set((profiles or {}).get(path))))
         else:
             problems = ['answer stopped at %s' % resp.get('stop_reason')]
         slug = path.replace('/', '__')
-        meta = {'file': path, 'tokens_in': t_in, 'tokens_out': t_out, 'usd': usd, 'model': MODEL,
+        with open(os.path.join(out_dir, slug + '.answer.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)                      # the raw answer, so a rejected one can be checked later
+        meta = {'file': path, 'tokens_in': t_in, 'tokens_out': t_out, 'usd': usd, 'model': model, 'effort': effort,
+                'batched': batch,
                 'stop_reason': resp.get('stop_reason'), 'justifications': just, 'parsed': new_src is not None,
                 'edits': n_edits, 'problems': problems}
         with open(os.path.join(out_dir, slug + '.json'), 'w', encoding='utf-8') as f:
@@ -733,6 +1017,29 @@ def propose(files, out_dir, repo=REPO, ledger=None, post=http_post, env=None, sa
                 f.write(new_src)
         say('%s: %d tokens in, %d out, %.4f USD; cumulative %.4f USD' % (path, t_in, t_out, usd, spent))
     return code
+
+
+# ----------------------------------------------------------------------------- phone notices
+
+def notify(text, body='', tags='', notice_id=None, env=None, opener=None, say=print):
+    """One Bark notice, titled `shorten-tests` and grouped `node:shorten-tests` (docs/NOTIFICATIONS.md conventions,
+    built by muse-resume/pipeline/pisot_ntfy.py).  Always default priority, so every notice of the loop lands in one
+    stack, and never auto-deleted: these notices are the record of spend.  A fixed `notice_id` makes a repeat replace
+    the earlier notice instead of adding one.  Does nothing without PISOT_BARK_KEY; never raises."""
+    env = os.environ if env is None else env
+    key = (env.get('PISOT_BARK_KEY') or '').strip()
+    if not key:
+        return False
+    try:
+        sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
+        import pisot_ntfy
+        req = pisot_ntfy.build_bark_request(key, pisot_ntfy.bark_server(env), NOTIFY_TITLE, text, body, 'default', tags,
+                                            notice_id=notice_id)
+        (opener or urllib.request.urlopen)(req, timeout=15).read()
+        return True
+    except Exception as e:          # a notice must never stop the loop
+        say('[bark] send failed: %s' % str(e)[:200])
+        return False
 
 
 # ----------------------------------------------------------------------------- self-tuning
@@ -807,10 +1114,15 @@ def tune(out_dir, ledger=None, post=http_post, env=None, say=print):
     """One Fable call that proposes new loop settings.  Writes out_dir/tune.json.  Exit codes as propose."""
     env = os.environ if env is None else env
     ledger = ledger if ledger is not None else load_ledger()
-    setup = _prices_and_token(env, say)
+    settings = call_settings(ledger, say)
+    if settings is None:
+        return 5
+    model, effort, _ = settings                # one short call: streamed, never batched
+    setup = _prices_and_token(env, say, model)
     if setup is None:
         return 5
-    rc, resp, t_in, t_out, usd = fable_call(tune_prompt(ledger), total_spend(ledger), ledger, setup, post, say, 'the tune')
+    rc, resp, t_in, t_out, usd = fable_call(tune_prompt(ledger), total_spend(ledger), ledger, setup, post, say, 'the tune',
+                                            model, effort)
     if rc:
         return rc
     text = response_text(resp) if resp.get('stop_reason') == 'end_turn' else ''
@@ -824,7 +1136,7 @@ def tune(out_dir, ledger=None, post=http_post, env=None, say=print):
             params, problems = validate_params(json.loads(m.group(1)))
         except ValueError as e:
             problems = ['params is not valid JSON: %s' % e]
-    res = {'tokens_in': t_in, 'tokens_out': t_out, 'usd': usd, 'model': MODEL, 'stop_reason': resp.get('stop_reason'),
+    res = {'tokens_in': t_in, 'tokens_out': t_out, 'usd': usd, 'model': model, 'stop_reason': resp.get('stop_reason'),
            'current': {k: ledger[k] for k in TUNABLE}, 'proposed': params, 'problems': problems,
            'reasoning': r.group(1) if r else ''}
     os.makedirs(out_dir, exist_ok=True)
@@ -843,7 +1155,7 @@ def apply_tune(res, ledger, today=None):
     ledger.setdefault('tunes', []).append({'date': today, 'tokens_in': res['tokens_in'], 'tokens_out': res['tokens_out'],
                                            'usd': res['usd'], 'from': res['current'], 'to': res.get('proposed'),
                                            'problems': res.get('problems', [])})
-    ledger['tuned_at_files'] = len(ledger['entries'])
+    ledger['tuned_at_files'] = files_tried(ledger)
     return ledger
 
 
@@ -867,31 +1179,39 @@ def tune_report(res, spent_before):
 
 # ----------------------------------------------------------------------------- record and report
 
-def record(results, proposals, ledger=None, today=None, batch_max_saving=None):
+def record(results, proposals, ledger=None, today=None, batch_max_saving=None, skipped=None):
     """Fold gate results (and proposals that never reached the gate) into the ledger.
-    The halt rule looks at the whole batch: pass `batch_max_saving` when recording only part of it."""
+    The halt rule looks at the whole batch: pass `batch_max_saving` when recording only part of it.
+    `skipped` ({path: why}) are files the free pre-check left out: recorded at no cost, never retried."""
     ledger = ledger if ledger is not None else load_ledger()
     today = today or dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d')
+    for path, why in sorted((skipped or {}).items()):
+        ledger['entries'][path] = {'date': today, 'status': 'skipped', 'reason': why[:400], 'tokens_in': 0, 'tokens_out': 0, 'usd': 0.0}
     savings = []
     ledger.setdefault('void_calls', [])
     for path, meta in sorted(proposals.items()):
         res = results.get(path)
         e = {'date': today, 'tokens_in': meta['tokens_in'], 'tokens_out': meta['tokens_out'], 'usd': meta['usd']}
         earlier = sum(1 for v in ledger['void_calls'] if v.get('file') == path)
-        if res is None and meta.get('stop_reason') == 'max_tokens' and earlier + 1 < MAX_VOID_CALLS:
-            # Cut off by our output budget, not judged on its merits: the spend counts, the file stays eligible.
+        unusable = meta.get('stop_reason') == 'max_tokens' or (
+            meta.get('stop_reason') == 'end_turn' and not meta.get('parsed') and meta.get('problems'))
+        if res is None and unusable and earlier + 1 < MAX_VOID_CALLS:
+            # Cut off, or edits that did not apply: never judged on its merits.  The spend counts, the file stays eligible.
+            why = 'answer cut off at max_tokens' if meta.get('stop_reason') == 'max_tokens' else \
+                'edits did not apply: ' + '; '.join(meta['problems'])
             ledger['void_calls'].append(dict(e, file=path, status='void',
-                                             reason='answer cut off at max_tokens (try %d of %d)' % (earlier + 1, MAX_VOID_CALLS)))
+                                             reason=('%s (try %d of %d)' % (why, earlier + 1, MAX_VOID_CALLS))[:400]))
             continue
         if res is None:
+            # Never timed, so it says nothing about whether the seconds are inherent: it does not count toward the halt.
             why = '; '.join(meta.get('problems') or []) or ('no usable answer from the model' if not meta.get('parsed') else 'gate did not run')
             e.update(status='rejected', reason=why[:400])
-            savings.append(0.0)
         else:
             e.update(status='accepted' if res['ok'] else 'rejected', before_s=res.get('before_s'), after_s=res.get('after_s'),
                      reason='; '.join(res['reasons'])[:400])
             savings.append(res['saving'] or 0.0)
         ledger['entries'][path] = e
+    # The halt rule reads measured savings only: files that reached the gate.
     best = batch_max_saving if batch_max_saving is not None else (max(savings) if savings else None)
     if best is not None and best < HALT_SAVING:
         ledger['halted'] = 'a batch saved under %d%% on every file (%s): the remaining seconds look inherent' % (
@@ -903,7 +1223,8 @@ def report(path, res, meta, ledger, selection_why=''):
     spent = total_spend(ledger)
     inv_o, inv_n = res['inventory_old'], res['inventory_new']
     lines = ['## %s' % path, '',
-             'Shortened by `%s` through `checks/shorten_tests.py`; one file per pull request.' % MODEL, '',
+             'Shortened by `%s` (effort `%s`%s) through `checks/shorten_tests.py`; one file per pull request.' % (
+                 meta.get('model', MODEL), meta.get('effort', EFFORT), ', batched' if meta.get('batched') else ''), '',
              '### Seconds (measured on one runner, best of 2 each)', '',
              '- before: `%.2f s`' % res['before_s'], '- after: `%.2f s`' % res['after_s'],
              '- saving: `%.1f%%`' % (100 * res['saving']), '',
@@ -917,7 +1238,7 @@ def report(path, res, meta, ledger, selection_why=''):
     for m in res['mutants']:
         lines.append('- `%s`: original %s, shortened %s' % (m['mutant'], 'fails' if m['original_fails'] else 'passes (not counted)',
                      'fails' if m['shortened_fails'] else ('n/a' if m['shortened_fails'] is None else 'PASSES')))
-    lines += ['', '### Fable spend', '',
+    lines += ['', '### Model spend', '',
               '- this file: `%d` tokens in, `%d` out, `%.4f USD`' % (meta['tokens_in'], meta['tokens_out'], meta['usd']),
               '- cumulative in the ledger before this PR: `%.4f USD` of `%.0f USD` hard cap (gate at `%.2f USD`)' % (
                   spent, HARD_CAP_USD, ledger['approved_usd']), '',
@@ -933,10 +1254,16 @@ def main(argv=None):
     s = sub.add_parser('select'); s.add_argument('--out', required=True)
     s.add_argument('--top-n', type=int, help='n: slowest unprocessed files to look at (default: ledger top_n)')
     s.add_argument('--pick-m', type=int, help='m: easiest of those to send to Fable (default: ledger pick_m)')
+    nt = sub.add_parser('notify', help='one Bark notice titled shorten-tests (no-op without PISOT_BARK_KEY)')
+    nt.add_argument('--text', required=True); nt.add_argument('--body', default=''); nt.add_argument('--tags', default='')
+    nt.add_argument('--id', help='a fixed id: a repeat replaces the earlier notice')
+    pr = sub.add_parser('profile'); pr.add_argument('--selection', required=True); pr.add_argument('--out', required=True)
     p = sub.add_parser('propose'); p.add_argument('--files', nargs='+', required=True); p.add_argument('--out', required=True)
+    p.add_argument('--profile', help="the pre-check's profile.json: only the slow tests are shown in full")
     g = sub.add_parser('gate'); g.add_argument('--file', required=True); g.add_argument('--new', required=True); g.add_argument('--out', required=True)
     r = sub.add_parser('record'); r.add_argument('--results', required=True); r.add_argument('--proposals', required=True)
     r.add_argument('--batch-max-saving', type=float, help='best saving of the whole batch, when recording part of it')
+    r.add_argument('--profile', help="the pre-check's profile.json: its skipped files go into the ledger at no cost")
     b = sub.add_parser('report'); b.add_argument('--file', required=True); b.add_argument('--results', required=True)
     b.add_argument('--proposals', required=True); b.add_argument('--selection', required=True)
     t = sub.add_parser('tune'); t.add_argument('--out', required=True)
@@ -951,8 +1278,23 @@ def main(argv=None):
         for r_ in sel['files']:
             print('PICK %s (%.1f s): %s' % (r_['path'], r_['seconds'], r_['why']))
         return 0
+    if a.cmd == 'notify':
+        notify(a.text, a.body, a.tags, notice_id=a.id)
+        return 0
+    if a.cmd == 'profile':
+        with open(a.selection, encoding='utf-8') as f:
+            res = profile(json.load(f), a.out)
+        print('profile: picked %s, skipped %d' % (res['files'], len(res['skipped'])))
+        return 0
     if a.cmd == 'propose':
-        return propose(a.files, a.out)
+        profs = None
+        if a.profile and os.path.exists(a.profile):
+            with open(a.profile, encoding='utf-8') as f:
+                profs = json.load(f).get('profiles')
+        rc = propose(a.files, a.out, profiles=profs)
+        # Stopping at the approval line or the hard cap is the loop working as meant: the notice says so, and the
+        # job stays green so no failure notice repeats on every push while it waits.
+        return 0 if rc in (3, 4) else rc
     if a.cmd == 'tune':
         return tune(a.out)
     if a.cmd == 'apply-tune':
@@ -979,7 +1321,12 @@ def main(argv=None):
                 out[j['file']] = j
         return out
     if a.cmd == 'record':
-        led = record(load_dir(a.results, '.json'), load_dir(a.proposals, '.json'), batch_max_saving=a.batch_max_saving)
+        skipped = None
+        if a.profile and os.path.exists(a.profile):
+            with open(a.profile, encoding='utf-8') as f:
+                skipped = json.load(f).get('skipped')
+        led = record(load_dir(a.results, '.json'), load_dir(a.proposals, '.json'), batch_max_saving=a.batch_max_saving,
+                     skipped=skipped)
         save_ledger(led)
         print('ledger: spend %.4f USD, halted=%r' % (total_spend(led), led['halted']))
         return 0

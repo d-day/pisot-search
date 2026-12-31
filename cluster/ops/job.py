@@ -59,10 +59,60 @@ REMOVED_WORK_LIST_MSG = (
 
 URI_FILE = '~/.config/pisot/jobs_uri'
 FRESH_SEC = 900     # nodes report every 5 minutes
+NOBODY_ON_SEC = 300  # `wait` gives up when no node that may take the job has been on this long
+POWER_OFF_SLACK_SEC = 30   # after an idle node's grace: its last upload and the cloud stop
+
+
+def awake(r, now):
+    """Is the node behind report `r` on and able to take a job now? A report under FRESH_SEC old is not enough:
+    an idle node that powers itself off when idle is gone about grace_sec after it ran out of work, while its last
+    report stays fresh for 15 minutes. On 2026-12-30 `start` said "nodes that can take it: gcs-cent1" 3.5 minutes
+    after that node had powered off, and `intr-g-4` waited for 2 hours (docs/JOBS.md, "A job no node can take").
+    Errs towards "off": the cost is a needless --wake auto, which takes a node that is up first."""
+    age = now - r.get('ts', 0)
+    if age >= FRESH_SEC:
+        return False
+    if r.get('job') or r.get('state') != 'idle' or not r.get('idle_poweroff'):
+        return True
+    until = r.get('grace_until')
+    if isinstance(until, (int, float)) and not isinstance(until, bool):
+        return now < until
+    if r.get('grace_stay'):
+        return True
+    try:
+        grace = int(r.get('grace_sec', 45))
+    except (TypeError, ValueError):
+        grace = 45
+    return age <= grace + POWER_OFF_SLACK_SEC
+
+
+def awake_for(job_nodes, reports, now):
+    """The nodes that may take a job limited to `job_nodes` (empty: any) and are on now."""
+    return sorted(n for n, r in (reports or {}).items() if (not job_nodes or n in job_nodes) and awake(r, now))
+
+
+def require_wake_choice(store, a, job_nodes, now, written):
+    """A job that no node on now may take waits until someone starts one; nothing does that by itself
+    (`wake auto` in the fleet table only means a node may be started). So `start` without --wake refuses such a
+    job unless --queue-only says the wait is meant. A job list that cannot be read is not a reason to refuse."""
+    if a.wake or getattr(a, 'queue_only', False):
+        return
+    try:
+        reports = store.nodes()
+    except J.S3Transient:
+        print('note: node reports cannot be read just now, so whether a node is on to take it is not checked')
+        return
+    if awake_for(job_nodes, reports, now):
+        return
+    who = ', '.join(sorted(job_nodes)) if job_nodes else 'any node'
+    sys.exit(f'error: no node that may take {a.id} is on ({who}: off, powering off or silent by its last report), '
+             'and nothing starts one by itself. Add --wake auto to let the system start one (it shows the cost '
+             f'first), or --queue-only to leave it waiting on purpose. Nothing was {written}.')
+DEFAULT_TEST_BUDGET_USD = 2
 # Settings of a job. Changing them halfway would mix two kinds of work in one run.
 FIXED = ('t_min', 't_max', 'proof', 'queue', 'caps_mode', 'sub_timeout', 'shared',
          'kind', 'by', 'searcher', 'verifier', 'survivors', 'per_cell', 'enum_q', 'cells',
-         'program', 'code', 'workdir', 'pip', 'bundle', 'items', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'items_gen', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
+         'program', 'code', 'workdir', 'pip', 'bundle', 's3_read', 'items', 'lease_s', 'item_concurrency', 'split_depth', 'list_results', 'items_gen', 'same_node_as', 'certs', 'recheck', 'watch', 'watch_log',
          'workers', 'settings', 'table', 'pin')
 
 
@@ -173,7 +223,11 @@ def wanted(a):
         out['snapshot_min'] = a.snapshot_min
     if a.settings:
         out['settings'] = dict(a.settings)
-    if a.alone or a.survivors or any(k in out for k in J.ON_ONE_MACHINE):
+    if getattr(a, 's3_read', False):
+        out['s3_read'] = True
+    if 'PISOT_TEST_PROGRAM_AWS_KEY' in out.get('settings', {}):
+        raise J.BadJob('--set PISOT_TEST_PROGRAM_AWS_KEY was removed (#818): use --s3-read instead')
+    if a.alone or a.survivors or a.certs or a.recheck:
         out['shared'] = False
     if a.node:
         out['nodes'] = sorted(set(a.node))
@@ -421,11 +475,43 @@ def check_same_code(store, nodes, now):
         print('note: --same-code: no node has reported a commit in the last 15 minutes, so none was compared.')
 
 
+def pin_repo():
+    """The clone in which pins are looked up: this one. PISOT_TEST_PIN_REPO names another, for the node tests
+    (cluster/node/test_jobs.py), whose nodes run a throwaway repository; it is said each time, never silent."""
+    other = os.environ.get('PISOT_TEST_PIN_REPO')
+    if other:
+        print(f'note: pins are looked up in {other} (PISOT_TEST_PIN_REPO), not in this clone', file=sys.stderr)
+        return other
+    return REPO_ROOT
+
+
 def wanted_pin(a):
     """The full commit id for --pin, '' for --pin none, or None when --pin was not given (docs/JOBS.md, "Pinned code")."""
     if a.pin is None:
         return None
-    return '' if a.pin == pin_code.NONE else pin_code.pin_for(a.pin, REPO_ROOT)
+    return '' if a.pin == pin_code.NONE else pin_code.pin_for(a.pin, pin_repo())
+
+
+def check_proof_pin(pin):
+    """A proof job runs only on origin/main as this clone last fetched it: merged, reviewed code, the same code
+    an updated node would have run. --pin none (the node's own code) is for test jobs, which run in speculative mode."""
+    if not pin:
+        sys.exit(f'error: a proof job must be pinned: --pin {pin_code.NONE} (the node\'s own code) is only for test jobs, '
+                 'which run in speculative mode. Leave out --pin. Nothing was added.')
+    main = pin_code.full_commit(pin_code.DEFAULT, pin_repo())
+    if pin != main:
+        sys.exit(f'error: a proof job runs only on origin/{pin_code.DEFAULT} ({str(main)[:12]} here), not {pin[:12]}: '
+                 'other code would change how the proof is searched (PROOF-PATH). Leave out --pin, or run '
+                 '"git fetch origin" if main has moved. Nothing was added.')
+
+
+def default_pin():
+    """The pin of a new test job started without --pin: origin's main as this clone last fetched it, so an update
+    of the nodes cannot change the job's code halfway (docs/JOBS.md, "Pinned code")."""
+    sha = pin_code.pin_for(pin_code.DEFAULT, pin_repo(), say=lambda *_: None)
+    print(f'pinned by default to origin/{pin_code.DEFAULT} {sha[:12]} '
+          f'(--pin <commit> for other code, --pin {pin_code.NONE} for the node\'s own code)')
+    return sha
 
 
 def pinned_note(job):
@@ -452,20 +538,30 @@ def start(store, a, now):
                  "start all work inside the harness with 'job.py start <id> --program ... --code ...'. Nothing was added.")
     old = store.get(a.id)
     if old is None:
-        if 't_min' not in want and not any(k in want for k in J.NO_SEARCH + ('survivors',)):
+        if 't_min' not in want and not any(k in want for k in ('program', 'certs', 'recheck', 'survivors')):
             sys.exit(f'error: no job {a.id} yet; to add it, say what to search: --t 9, --t 12-13 or --cells B13.1.7, '
                      'which program to run: --program and --code, or what to check: --survivors, --certs or --recheck')
         expand_preset(a, want, REPO_ROOT)
+        if 'pin' not in want:       # every new job is pinned (docs/JOBS.md, "Pinned code")
+            try:
+                want['pin'] = default_pin()
+            except J.BadJob as e:
+                sys.exit(f'error: {e}. A new job is pinned to origin/{pin_code.DEFAULT} unless --pin says '
+                         f'otherwise; run "git fetch origin", or name the code with --pin.')
+        if want.get('proof'):
+            check_proof_pin(want['pin'])
         if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
             for name in ('searcher', 'verifier', 'code'):
                 if want.get(name):
-                    want[name] = pin_code.commit_for(f'--{name}', want[name], REPO_ROOT)
+                    want[name] = pin_code.commit_for(f'--{name}', want[name], pin_repo())
         preflight_program(want)
         try:
             cell_feed.apply(a, want, REPO_ROOT)
         except J.BadJob as e:
             sys.exit(f'error: {e}. Nothing was added.')
         with_copy_default(a, want)
+        if not want.get('proof') and 'budget_usd' not in want:
+            want['budget_usd'] = DEFAULT_TEST_BUDGET_USD
         if want.get('same_node_as'):
             ref_id = want['same_node_as']
             if store.get(ref_id) is None:
@@ -480,7 +576,7 @@ def start(store, a, now):
                     want['nodes'] = overlap
                 else:
                     want['nodes'] = ref_nodes
-            elif any(k in want for k in J.ON_ONE_MACHINE) or a.certs or a.recheck:
+            elif a.certs or a.recheck:
                 sys.exit(f'error: {ref_id} has not run on any node yet, so its files are not on a machine yet')
         job = J.check(dict(want, id=a.id, created_ts=now, started_ts=now, about={}))
         check_files_in_commit(job)
@@ -491,6 +587,7 @@ def start(store, a, now):
         if dry:
             print(f'{a.id}: dry run, nothing written; it would be added as a {kind} job' + pinned_note(job))
         else:
+            require_wake_choice(store, a, job['nodes'], now, 'added')
             if job['bundle']:
                 upload_bundle(store, job, a.bundle)
             if not store.add(job):
@@ -520,6 +617,7 @@ def start(store, a, now):
             job = edit(old)
             print(f'{a.id}: dry run, nothing written; it would be {job["state"]}, priority {job["priority"]}')
         else:
+            require_wake_choice(store, a, old['nodes'], now, 'changed')
             job = store.change(a.id, edit)
             print(f'{a.id}: {job["state"]}, priority {job["priority"]}')
     if job['budget_usd'] and job['state'] == 'on':
@@ -543,10 +641,9 @@ def start(store, a, now):
     except J.S3Transient:
         return job, None
     short_nodes = {n for n, _, _ in J.disk_fit(job, reports, now, FRESH_SEC)[0]}
-    up = [n for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC
-          and (not job['nodes'] or n in job['nodes']) and n not in short_nodes]
+    up = [n for n in awake_for(job['nodes'], reports, now) if n not in short_nodes]
     print(f'nodes that can take it: {", ".join(sorted(up))}' if up else
-          'no node that can take it has reported in the last 15 minutes; add --wake auto and the system picks and '
+          'no node that can take it is on now; add --wake auto and the system picks and '
           'starts one (job.py wake ' + job['id'] + ' --wake auto does the same for this job)')
     for line in disk_notes(job, reports, now):
         print(line)
@@ -870,8 +967,11 @@ def interrupt_cmd(store, a, now):
     job = store.get(a.id)
     if job is None:
         sys.exit(f'error: no job {a.id}, or it cannot be read')
+    if a.baseline and not a.check:
+        print('--baseline is used only with --check', file=sys.stderr)
+        return 2
     if a.check:
-        return interrupt_check(store, job, a.how)
+        return interrupt_check(store, job, a.how, a.baseline)
     try:
         p = INT.plan(job, a.how, store.nodes(), now, FRESH_SEC, J.work_of, J.copies_results)
     except INT.Refused as e:
@@ -895,9 +995,66 @@ def interrupt_cmd(store, a, now):
     return 0
 
 
-def interrupt_check(store, job, how):
+def answer_check(folders):
+    """Run analysis/check_test_run.py on the run folders: (return code, output, summary, note lines)."""
+    checker = os.path.join(REPO_ROOT, 'analysis', 'check_test_run.py')
+    r = subprocess.run([sys.executable, checker] + [x for d in folders for x in ('--run-dir', d)],
+                       capture_output=True, text=True, check=False)
+    try:
+        summary, _ = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index('{'):])
+    except ValueError:
+        summary = {}
+    notes = [x for x in r.stdout.splitlines() if x.startswith('note:')]
+    return r.returncode, (r.stdout + r.stderr).strip(), summary, notes
+
+
+def run_cells(folders):
+    """The cells the run folders cover, from their run.json files; None if one cannot be read."""
+    cells = set()
+    for d in folders:
+        try:
+            with open(os.path.join(d, 'run.json'), encoding='utf-8') as f:
+                cells |= {tuple(c) for c in json.load(f)['cells']}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    return cells
+
+
+def baseline_notes(store, base_id, job, folders):
+    """The checker's notes on a clean run of the same cells on the same pin: (notes, None), or (None, why not).
+    Notes that a run with no cut also prints cannot have been caused by the cut."""
+    base = store.get(base_id)
+    if base is None:
+        return None, f'no job {base_id}, or it cannot be read'
+    if base['id'] == job['id']:
+        return None, 'it is the interrupted job itself'
+    if base.get('state') == 'on':
+        return None, f'{base_id} is still on'
+    if base.get('proof') or base.get('program') or J.work_of(base) != 'search':
+        return None, f'{base_id} is not a search test job'
+    if (base.get('pin') or '') != (job.get('pin') or '') or not base.get('pin'):
+        return None, (f'{base_id} ran on another pin ({str(base.get("pin") or "none")[:8]}), not this job\'s '
+                      f'({str(job.get("pin") or "none")[:8]})')
+    if finished_interrupt_record(base_id):
+        return None, f'{base_id} was interrupted itself ({interrupt_record_path(base_id)})'
+    base_folders = collect(store, base)
+    if not base_folders:
+        return None, f'no node has copied anything for {base_id}'
+    mine, theirs = run_cells(folders), run_cells(base_folders)
+    if mine is None or theirs is None:
+        return None, 'the cells of one of the runs cannot be read from run.json'
+    if mine != theirs:
+        return None, f'{base_id} covers other cells ({len(theirs)}, this job {len(mine)})'
+    rc, _, _, notes = answer_check(base_folders)
+    if rc != 0:
+        return None, f'check_test_run.py fails on {base_id} itself'
+    return notes, None
+
+
+def interrupt_check(store, job, how, baseline=None):
     """After the job ended: copy the results and check the interruption really happened, the restarted node ran
-    the pinned code, and the answers match the committed ledger for the cells that have a row there."""
+    the pinned code, and the answers match the committed ledger for the cells that have a row there.
+    baseline: a clean job of the same cells on the same pin; checker notes it shares do not block the check."""
     if job.get('state') == 'on':
         print(f'{job["id"]}: the job is still on; check it after it ends', file=sys.stderr)
         return 2
@@ -931,33 +1088,50 @@ def interrupt_check(store, job, how):
         for name, good, detail in INT.check_folder(d, job.get('pin') or '', cut):
             ok = ok and good
             print(f'  {"PASS" if good else "FAIL"}  {name}: {detail}')
-    checker = os.path.join(REPO_ROOT, 'analysis', 'check_test_run.py')
-    r = subprocess.run([sys.executable, checker] + [x for d in folders for x in ('--run-dir', d)],
-                       capture_output=True, text=True, check=False)
-    try:
-        summary, _ = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index('{'):])
-    except ValueError:
-        summary = {}
+    rc, output, summary, notes = answer_check(folders)
     compared, skipped = summary.get('compared_with_ledger'), summary.get('not_compared') or []
-    print(f'\ncheck_test_run.py: {"PASS" if r.returncode == 0 else "FAIL"}; cells compared with the ledger: '
+    print(f'\ncheck_test_run.py: {"PASS" if rc == 0 else "FAIL"}; cells compared with the ledger: '
           f'{compared if compared is not None else "unknown"}; finished but not compared (no ledger row): {len(skipped)}')
-    notes = [x for x in r.stdout.splitlines() if x.startswith('note:')]
     for x in notes:
         print(x)
-    if r.returncode != 0:
+    if rc != 0:
         ok = False
-        print((r.stdout + r.stderr).strip()[-1500:])
+        print(output[-1500:])
+    elif notes and baseline:
+        known, why = baseline_notes(store, baseline, job, folders)
+        if known is None:
+            ok = False
+            print(f'NOT CONFIRMED: the notes above could not be compared with {baseline}: {why}.')
+        elif sorted(known) == sorted(notes):
+            print(f'PASS  the {len(notes)} notes above are the same as on the clean run {baseline} '
+                  '(same pin, same cells, no cut), so the cut did not cause them')
+        else:
+            ok = False
+            print(f'NOT CONFIRMED: the notes differ from the clean run {baseline}:')
+            for x in sorted(set(notes) - set(known)):
+                print(f'  only here:     {x}')
+            for x in sorted(set(known) - set(notes)):
+                print(f'  only in {baseline}: {x}')
     elif notes:
         ok = False
         print('NOT CONFIRMED: the checker left the notes above (for example survivors the ledger lists that this run '
-              'does not), so the answers are not fully confirmed. Look at them before trusting this run.')
+              'does not), so the answers are not fully confirmed. Look at them before trusting this run, '
+              'or compare them with a clean run of the same cells on the same pin (--baseline <job>).')
     elif not compared:
         ok = False
         print('NOT CHECKED: no cell was compared with the ledger, so the answers are not confirmed. '
               'Use cells that the ledger has rows for.')
     if how == INT.ABRUPT:
-        print('NOT CHECKED: that a cell was taken back only after its old lease ran out. '
-              'It is not in the copied files; look for it in worker.log on the node.')
+        rows, why = [], None
+        for d in folders:
+            found, why_here = INT.lease_check(d, cut)
+            rows += found
+            why = why or why_here
+        for name, good, detail in rows:
+            ok = ok and good
+            print(f'{"PASS" if good else "FAIL"}  {name}' + (f': {detail}' if detail else ''))
+        if not rows:
+            print(f'NOT CHECKED: that a cell was taken back only after its old lease ran out: {why or "no folder from the interrupted node"}.')
     print(f'{job["id"]}: ' + ('every check here passed' if ok else 'a check FAILED or could not be made'))
     return 0 if ok else 1
 
@@ -968,8 +1142,8 @@ def runs_dir():
 
 
 def is_check_job(job):
-    """True for certificate checks and rechecks (both v: 1 fields and program presets)."""
-    if J.work_of(job) in ('certs', 'recheck'):
+    """True for certificate checks and rechecks (both historical v: 1 fields and program presets)."""
+    if job.get('certs') or job.get('recheck'):
         return True
     prog = job.get('program') or []
     return bool(prog) and os.path.basename(prog[0]) in ('certcheck_run.py', 'recheck_run.py')
@@ -1086,8 +1260,9 @@ def who_gave_up(store, job, nodes, now):
 
 def wait(store, a, sleep=time.sleep, clock=time.time):
     """Print progress until the job is over. Returns 0 if it finished and no check failed."""
-    last, seen = None, False
+    last, seen, nobody_since = None, False, None
     while True:
+        stranded = False
         try:
             job, nodes = store.get(a.id), store.nodes()
         except J.S3Transient as e:
@@ -1111,15 +1286,26 @@ def wait(store, a, sleep=time.sleep, clock=time.time):
                 elif (r.get('skipped_disk') or {}).get(a.id):
                     short.append(f'{n}: {r["skipped_disk"][a.id]}')
             idle_msg = 'no node is working on it' + (f' (too little disk on {"; ".join(short)})' if short else '')
+            nobody_on = job['state'] == 'on' and not on and not awake_for(job['nodes'], nodes, now)
+            nobody_since = (nobody_since or now) if nobody_on else None
+            if nobody_on:
+                idle_msg = ('no node that may take it is on, and nothing starts one by itself '
+                            f'(job.py wake {a.id} --wake auto)')
             line = f'{job["state"]}: ' + (', '.join(on) or idle_msg)
             # A node reports its next step only after it has copied its results.
             over = (job['state'] != 'on' and not on) or (nobody_left and not on)
+            stranded = nobody_since is not None and now - nobody_since >= NOBODY_ON_SEC
+            over = over or stranded
         if line != last:
             print(f'{time.strftime("%H:%M:%S")} {a.id}: {line}', flush=True)
             last = line
         if nodes is not None and over:
             break
         sleep(a.poll)
+    if job['state'] == 'on' and stranded:
+        print(f'{a.id}: no node that may take it has been on for {NOBODY_ON_SEC // 60} min; stopped waiting. '
+              f'It is still on: job.py wake {a.id} --wake auto starts a node for it (it shows the cost first)')
+        return 1
     for n, why in sorted(gave_up.items()):
         print(f'{a.id}: given up by {n}: {why}')
     for n in sorted(n for n, r in nodes.items() if a.id in (r.get('not_copied') or [])):
@@ -1256,8 +1442,9 @@ def parser():
     p.add_argument('--series', help='a new test: the larger set of tests it belongs to, or that it stands alone')
     p.add_argument('--pin', metavar='COMMIT|none',
                    help='a new test job: run it from its own checkout of this commit (a commit, short id or branch '
-                        'of origin; stored in full), so an update of the nodes cannot change its code. Test jobs only. '
-                        'none, or leaving it out: the node\'s own code (docs/JOBS.md, "Pinned code")')
+                        'of origin; stored in full), so an update of the nodes cannot change its code. '
+                        'Left out: origin/main as this clone last fetched it. none: the node\'s own code, test jobs '
+                        'only. A proof job runs only on origin/main (docs/JOBS.md, "Pinned code")')
     p.add_argument('--searcher', help='enum_q.c of this commit')
     p.add_argument('--verifier', help='pisot_solver.py of this commit')
     p.add_argument('--survivors', help='checker run: give the survivors in this file (path in the repository) '
@@ -1293,6 +1480,8 @@ def parser():
     p.add_argument('--workdir', help='a program job: the folder in the commit to run it from')
     p.add_argument('--pip', nargs='+', metavar='NAME==VERSION',
                    help='a program job: packages to install for it, every one pinned (no others are pulled in)')
+    p.add_argument('--s3-read', action='store_true',
+                   help="give a program job the node's own S3 read access (replaces --set PISOT_TEST_PROGRAM_AWS_KEY=1)")
     p.add_argument('--bundle', metavar='FILE.tar.gz',
                    help='a program job: private input, a tar.gz uploaded for this job only and unpacked on the node '
                         'as {bundle} (for code that must not be in this public repository)')
@@ -1340,6 +1529,9 @@ def parser():
     p.add_argument('--pick-only', action='store_true',
                    help='write nothing and start nothing: check the job and say which node the system would '
                         'pick for it (like --wake auto --dry-run, but the job is not queued)')
+    p.add_argument('--queue-only', action='store_true',
+                   help='add or start the job without --wake even when no node that may take it is on, so it '
+                        'waits until a node is started; without this, start refuses such a job (docs/JOBS.md)')
     p.add_argument('--dry-run', action='store_true',
                    help='check the job and say what would happen, and write nothing; with --wake the job is '
                         'still written, and only the start of nodes is a dry run')
@@ -1366,6 +1558,9 @@ def parser():
     p.add_argument('--yes', action='store_true', help='do it; without this, only print what would happen')
     p.add_argument('--check', action='store_true',
                    help='after the job ended: copy its results and check the cut, the pinned code and the answers (needs the saved record on this computer)')
+    p.add_argument('--baseline', metavar='JOB',
+                   help='with --check: a finished job of the same cells on the same pin, with no cut; '
+                        'checker notes that it prints too do not block the check')
     p = sub.add_parser('stop', help='nodes save their place and move on')
     p.add_argument('id')
     p = sub.add_parser('show', help='everything about one job')
@@ -1397,6 +1592,7 @@ def parser():
     p.add_argument('--alone', action='store_true')
     p.add_argument('--budget', type=float, default=2.0, metavar='USD')
     p.add_argument('--pick-only', action='store_true')
+    p.add_argument('--queue-only', action='store_true')
     p.add_argument('--wake', type=wake.count_arg, metavar='N|auto')
     p.add_argument('--yes', action='store_true')
     p.add_argument('--dry-run', action='store_true')
@@ -1415,6 +1611,7 @@ def parser():
     p.add_argument('--alone', action='store_true')
     p.add_argument('--budget', type=float, default=1.0, metavar='USD')
     p.add_argument('--pick-only', action='store_true')
+    p.add_argument('--queue-only', action='store_true')
     p.add_argument('--wake', type=wake.count_arg, metavar='N|auto')
     p.add_argument('--yes', action='store_true')
     p.add_argument('--dry-run', action='store_true')
@@ -1429,6 +1626,7 @@ def parser():
     p.add_argument('--cells', nargs='+', action='append', metavar='CELL')
     p.add_argument('--budget', type=float, default=2.0, metavar='USD')
     p.add_argument('--pick-only', action='store_true')
+    p.add_argument('--queue-only', action='store_true')
     p.add_argument('--wake', type=wake.count_arg, metavar='N|auto')
     p.add_argument('--yes', action='store_true')
     p.add_argument('--dry-run', action='store_true')
@@ -1594,6 +1792,8 @@ def _intent_common(a, kind, default_by):
         argv += ['--enum-q', kv]
     if a.pick_only:
         argv += ['--pick-only']
+    if getattr(a, 'queue_only', False):
+        argv += ['--queue-only']
     if a.wake is not None:
         argv += ['--wake', str(a.wake)]
     if a.yes:

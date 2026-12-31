@@ -613,28 +613,36 @@ def merge(data, sampled, shadow, meta, exact=None):
     return data
 
 
-def sample_unit(enum_q, t, L, paths, shadow, workers=4, on_begin=None, on_done=None):
+def sample_unit(enum_q, t, L, paths, shadow, workers=4, on_begin=None, on_done=None,
+                arm="prod", seed_base=1000):
     """Sample one (t, L) cell: the four cases, plus the B1 shadow run at L=4-7.
 
     Returns (sampled, shadow_row). sampled is the dict merge() takes; shadow_row
     is None when no shadow run applies. on_begin(case, delta) and
     on_done(case, delta, seconds) say which quadrant is being sampled, so a
     caller can show it (analysis/sampler_feed.py); B1 is done after its shadow run.
+    arm and seed_base pick the tree and seeds (sounding_run.ARMS); the shadow run is prod only.
     """
-    shadowed = bool(shadow) and 4 <= L <= 7
+    shadowed = bool(shadow) and 4 <= L <= 7 and arm == "prod"
     quads, mean, var, total, width = {}, 0.0, 0.0, 0, [0.0] * t
+    quad_se = {}
     for case, delta in CASES:
         began = time.time()
         if on_begin:
             on_begin(case, delta)
-        r = sounding_run.cell(enum_q, case, delta, t, L, paths, workers=workers)
+        r = sounding_run.cell(enum_q, case, delta, t, L, paths, workers=workers,
+                              arm=arm, seed_base=seed_base)
         quads[f"{case}{delta}"] = r["mean"]
+        quad_se[f"{case}{delta}"] = r["se"]
         mean += r["mean"]; var += r["se"] ** 2; total += r["paths"]
-        width = [a + b for a, b in zip(width, r["width"])]
+        width += [0.0] * (len(r["width"]) - len(width))
+        width = [a + b for a, b in zip(width, r["width"] + [0.0] * (len(width) - len(r["width"])))]
         if on_done and not (shadowed and (case, delta) == CASES[-1]):
             on_done(case, delta, time.time() - began)
     sampled = {"mean": mean, "se": math.sqrt(var), "paths": total,
                "width": width, "quadrants": quads}
+    if arm != "prod" or seed_base != 1000:
+        sampled.update(arm=arm, seed_base=seed_base, quadrant_se=quad_se)
     row = None
     if shadowed:
         r = sounding_run.cell(enum_q, "B", 1, t, L, paths, shadow,

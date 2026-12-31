@@ -44,6 +44,8 @@ Traps that cause false passes, skips, or unrelated CI failures.
   Point `--s3-queue` at a throwaway prefix under `test/` in the status bucket, never a live queue, and delete it afterwards.
 - **Unrelated CI failures:** a PR's `test` job can fail on an untouched flaky test (e.g. `test_jobs`) already fixed on `main`.\
   Fix: merge `origin/main` and push before debugging.
+- **`make test` on the operator laptop:** about 50 minutes on 6 cores under WSL, which froze for several minutes; `analysis/test_shadow_ledger.py` hit a worker run's 600 s timeout (990 s vs 14 s in CI), `cluster.test_dynamo_soak` `Burst` saw no throttled write, and `analysis/test_decouple_check.py` alone took 1,128 s.\
+  Cause: load, not code (CI passed both suites on the same code). Fix: run `make test` in CI or as a program job on a node (`cluster/ops/job.py`), per `HEAVY-COMPUTE` in `AGENTS.md`.
 
 ## Cloud nodes and ops
 
@@ -114,7 +116,7 @@ Lessons that have caused lost nodes, duplicate runs, or idle bills.
 - **Stopped node holds update on `ENUM_Q_VERSION` change:** `start.sh --expect-commit=main` warns `CODE MISMATCH` when tasks are in flight.\
   Fix: after approving task restart (archived, not deleted), run `update.sh <node> --force --skip-grace --yes`.
 - **Program job S3 access on Oracle/Google:** `program_env()` strips all `AWS_*` vars, so `aws s3` fails.\
-  Fix: pass `--set PISOT_TEST_PROGRAM_AWS_KEY=1` (PR #732); AWS nodes use their instance role.
+  Fix: pass `--s3-read` (replaces deprecated `--set PISOT_TEST_PROGRAM_AWS_KEY=1`, PR #732); AWS nodes use their instance role.
 - **Spot start fails with `InsufficientInstanceCapacity`:** AWS has no Spot capacity in that zone now, not a fleet or config fault. Do not retry in a loop, let a shared job run on the nodes that did start, and ask before starting that machine again.
 
 ## Test jobs and comparison runs

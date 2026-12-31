@@ -84,7 +84,7 @@ class Format(unittest.TestCase):
         self.assertEqual(J.stored(J.check(job(pin=self.SHA)))['pin'], self.SHA)
         prog = dict(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)
         self.assertEqual(J.check(job(pin=self.SHA, **prog))['pin'], self.SHA)       # every kind of test job
-        self.assertEqual(J.check(job(pin=self.SHA, survivors='s.jsonl', shared=False))['pin'], self.SHA)
+        self.assertEqual(J.check(job(pin=self.SHA, state='done', survivors='s.jsonl', shared=False))['pin'], self.SHA)
 
     def test_an_update_under_the_job_is_only_for_a_pinned_search_and_only_within_range(self):
         want = {'PISOT_TEST_UPDATE_UNDER_JOB_SEC': '60'}
@@ -97,14 +97,19 @@ class Format(unittest.TestCase):
         with self.assertRaises(J.BadJob):                               # a program job is not a search
             J.check(job(pin=self.SHA, settings=want, program=['python3', 'x.py'], t_min=None, t_max=None))
 
-    def test_pin_is_a_full_commit_id_never_a_branch_and_never_for_a_watch_or_the_proof(self):
+    def test_pin_is_a_full_commit_id_never_a_branch_and_never_for_a_watch(self):
         for bad in ('main', 'a' * 7, 'a' * 39, 'a' * 41, 'A' * 40, 'g' * 40, ' ' + 'a' * 39, 3, None, True, ['a' * 40]):
             with self.subTest(bad), self.assertRaises(J.BadJob):
                 J.check(job(pin=bad))
+            with self.subTest(bad, proof=True), self.assertRaises(J.BadJob):
+                J.check(job(proof=True, queue=PROOF_Q, pin=bad))
         with self.assertRaises(J.BadJob):                                           # a watch runs no code of its own
             J.check(job('w', watch='x@*.service', nodes=['n1'], shared=False, t_min=None, t_max=None, pin=self.SHA))
-        with self.assertRaises(J.BadJob):                                           # an old pin could bring back old caps
-            J.check(job(proof=True, queue=PROOF_Q, pin=self.SHA))
+
+    def test_a_proof_job_may_be_pinned(self):
+        # Every job is pinned. An old pin could bring back old caps, so job.py start allows a proof job only on
+        # origin/main (cluster/ops/test_pin_code.py); the node, which cannot know where main is, checks the form.
+        self.assertEqual(J.check(job(proof=True, queue=PROOF_Q, pin=self.SHA))['pin'], self.SHA)
 
     def test_a_proof_job_cannot_carry_test_settings(self):
         good = dict(proof=True, queue=PROOF_Q)
@@ -162,13 +167,12 @@ class Format(unittest.TestCase):
             self.assertNotIn(gone, env)
         self.assertEqual((env['PISOT_JOBS'], env['PISOT_BUDGET_USD']), ('', '8'))
         left_over['ENUM_Q_OLD'] = '1'
-        env = J.job_env(left_over, 'n1', URI, J.check(job(shared=False, survivors='analysis/s.jsonl', per_cell=3)))
-        self.assertEqual((env['PISOT_TEST_SURVIVORS'], env['PISOT_TEST_PER_CELL'], env['PISOT_TEST_SHARED']),
-                         ('analysis/s.jsonl', '3', '0'))
-        self.assertNotIn('ENUM_Q_OLD', env)
         env = J.job_env(left_over, 'n1', URI, J.check(job(enum_q={'ENUM_Q_CUBE_PAIR': '1'})))
         self.assertEqual((env['PISOT_MODE'], env['PISOT_TEST_QUEUE'], env['ENUM_Q_CUBE_PAIR']),
                          ('speculative', 's3://bucket/queue/test-runs/a', '1'))
+        self.assertNotIn('ENUM_Q_OLD', env)
+        self.assertNotIn('PISOT_TEST_SURVIVORS', env)
+        self.assertNotIn('PISOT_TEST_PER_CELL', env)
 
     def test_only_a_test_job_can_ask_for_enum_q_progress_lines(self):
         on = {'ENUM_Q_HEARTBEAT_SEC': '60'}
@@ -511,9 +515,18 @@ class Nodes(unittest.TestCase):
         self.write('home/.local/bin/systemctl', '#!/bin/sh\necho running\n', 0o755)
         self.write('events', '')
         subprocess.run(['git', 'init', '-q', os.path.join(t, 'src')], check=True)
+        # Every job is pinned (docs/JOBS.md, "Pinned code"), so these nodes run each job from a checkout of a commit of
+        # this throwaway repository, through the real job_code.sh. The commit has what job_code.sh needs: its own name
+        # (the mark of code that knows test jobs), a build that builds nothing, and a run.sh that starts the real one
+        # with the checkout as its source, as the idle node runs the real one with src.
+        self.write('src/.gitignore', 'q_search_checkpoint\n__pycache__\nenum_q\nenum_q.prev\n')
+        self.write('src/cluster/node/job_code.sh', '#!/bin/sh\n# the mark: this code knows test jobs\n', 0o755)
+        self.write('src/cluster/build_linux.sh', '#!/bin/sh\nexit 0\n', 0o755)
+        self.write('src/cluster/node/run.sh', f'#!/bin/bash\nexec bash "{HERE}/run.sh" "$@"\n', 0o755)
+        self.snapshots = 0
         self.env = dict({k: v for k, v in os.environ.items() if not k.startswith(('PISOT_', 'ENUM_Q_'))},
                         T=t, HOME=os.path.join(t, 'home'), PATH=f'{t}/home/.local/bin:{os.environ["PATH"]}',
-                        FAKE_AWS_ROOT=os.path.join(t, 's3'))
+                        FAKE_AWS_ROOT=os.path.join(t, 's3'), PISOT_TEST_PIN_REPO=os.path.join(t, 'src'))
         # The CLI transport everywhere, as on nodes whose boto3 is too old.
         real_boto, J.s3_queue.boto3 = J.s3_queue.boto3, None
         self.addCleanup(setattr, J.s3_queue, 'boto3', real_boto)
@@ -555,7 +568,36 @@ class Nodes(unittest.TestCase):
         self.procs.append(p)
         return p
 
+    def snapshot(self, proof):
+        """Commit what src holds now and push it to the throwaway origin, where a node's job_code.sh finds it: a
+        proof job's commit as main (a proof job runs only on origin/main), a test job's on a branch of its own.
+        Returns the commit."""
+        src = os.path.join(self.t, 'src')
+
+        def git(*args):
+            return subprocess.run(['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        if not git('remote'):
+            origin = os.path.join(self.t, 'pins.git')
+            subprocess.run(['git', 'init', '-q', '--bare', origin], check=True)
+            git('remote', 'add', 'origin', origin)
+        git('add', '-A')
+        if git('status', '--porcelain'):
+            git('commit', '-q', '-m', 'what the next job runs')
+        self.snapshots += 1
+        git('push', '-q', '--force', 'origin', 'HEAD:refs/heads/' + ('main' if proof else f'pins/{self.snapshots}'))
+        return git('rev-parse', 'HEAD')
+
     def job(self, *args):
+        # A new job runs on what src holds now: a test job is pinned to that commit, a proof job gets it as main.
+        if args[0] == 'start' and '--pin' not in args and self.store.get(args[1]) is None:
+            sha = self.snapshot('--proof' in args)
+            if '--proof' not in args:
+                args += ('--pin', sha)
+        # The simulator queues a job first and starts its nodes after, so `start` finds no node on: it says the wait is
+        # meant (docs/JOBS.md, "A job no node can take"; cluster/ops/test_start_needs_wake.py tests the refusal).
+        if args[0] == 'start' and '--wake' not in args and '--queue-only' not in args:
+            args += ('--queue-only',)
         if args[0] == 'start' and ('--t' in args or '--cells' in args) and '--proof' not in args and '--what' not in args:
             args += ('--what', f'The small rows are searched for the job called {args[1]}, to try out the job list.',
                      '--learn', 'Whether the machines take the jobs in the right order and finish every one.',
@@ -1464,9 +1506,11 @@ class Nodes(unittest.TestCase):
         self.assertEqual(self.store.get('crt')['state'], 'done')
 
     def test_a_job_that_has_spent_its_budget_is_stopped_and_the_node_goes_on(self):
-        self.ok('start', 'dear', '--t', '9', '--budget', '0.01', '--priority', '1')
+        # 0.05 dollars lasts about 7 s at this price: long enough for a pinned job to finish preparing its code
+        # and start (0.01, about 1.3 s, could run out while preparing, so the job never started).
+        self.ok('start', 'dear', '--t', '9', '--budget', '0.05', '--priority', '1')
         self.ok('start', 'next', '--t', '9')
-        self.node(PISOT_HOURLY_USD='20')                # 0.01 dollars in about 1.3 s
+        self.node(PISOT_HOURLY_USD='20')
         self.until('n1 dear started')
         self.until('n1 dear stopped-SIGUSR1')           # drained: running searches save their place
         self.until('n1 next started')
@@ -1474,8 +1518,8 @@ class Nodes(unittest.TestCase):
         self.assertEqual(self.events().count('n1 dear started'), 1)
         self.assertNotIn('n1 sudo poweroff', self.events())
         out = self.ok('list')
-        self.assertIn('its budget of $0.01 is spent on this node', out)
-        self.assertIn('at most $0.01 a node', out)
+        self.assertIn('its budget of $0.05 is spent on this node', out)
+        self.assertIn('at most $0.05 a node', out)
         self.ok('start', 'dear', '--retry', '--budget', '5')            # a person allows more
         self.until('n1 dear started', 2)
 
@@ -1869,28 +1913,21 @@ class OneWay(unittest.TestCase):
     def one(self, kind, **kw):
         return job(**dict({kind: self.KINDS[kind], 'nodes': ['n1'], 'shared': False, 't_min': None, 't_max': None}, **kw))
 
-    def test_each_kind_needs_one_node_and_mixes_with_nothing(self):
+    def test_legacy_one_machine_specs_refused_when_on_readable_when_stopped_or_done(self):
         for kind in self.KINDS:
-            J.check(self.one(kind))
-            for kw in (dict(nodes=[]), dict(nodes=['n1', 'n2']), dict(shared=True), dict(t_min=9, t_max=9),
-                       dict(cells=['B9.1.3']), dict(searcher='main'), dict(verifier='main'), dict(per_cell=2),
-                       dict(enum_q={'ENUM_Q_A': '1'}), dict(survivors='a/s.jsonl'), dict(code='main'),
-                       dict(program=['x.py'], code='main'), dict(queue=PROOF_Q),
-                       dict(proof=True, queue=PROOF_Q), dict(proof=True, queue=PROOF_Q, shared=True)):
-                with self.subTest(kind=kind, **kw), self.assertRaises(J.BadJob):
-                    J.check(self.one(kind, **kw))
-        for a in self.KINDS:
-            for b in self.KINDS:
-                if a != b:
-                    with self.subTest(a=a, b=b), self.assertRaises(J.BadJob):
-                        J.check(self.one(a, **{b: self.KINDS[b]}))
-
-    def test_paths_and_patterns_that_are_refused(self):
-        for kind, bad in (('certs', ['certs', '/a/../b', '/a b', '/$(id)', '~x/y', 5]),
-                          ('recheck', ['/etc', 'a/../b', '../a', 'a;b', 5])):
-            for v in bad:
-                with self.subTest(kind=kind, v=v), self.assertRaises(J.BadJob):
-                    J.check(self.one(kind, **{kind: v}))
+            with self.subTest(kind=kind, state='on'):
+                with self.assertRaisesRegex(J.BadJob, r'#818'):
+                    J.check(self.one(kind, state='on'))
+            for state in ('stopped', 'done'):
+                with self.subTest(kind=kind, state=state):
+                    self.assertEqual(J.check(self.one(kind, state=state))[kind], self.KINDS[kind])
+        with self.assertRaisesRegex(J.BadJob, r'#818'):
+            J.check(job(survivors='a/s.jsonl', shared=False, t_min=None, t_max=None, state='on'))
+        for state in ('stopped', 'done'):
+            self.assertEqual(
+                J.check(job(survivors='a/s.jsonl', shared=False, t_min=None, t_max=None, state=state))['survivors'],
+                'a/s.jsonl',
+            )
 
     def test_a_proof_job_carries_none_of_it(self):
         for kw in (dict(workers=4), dict(settings={'PISOT_TEST_LEASE_TTL': '60'}), dict(budget_usd=2), dict(copy=True)):
@@ -1911,11 +1948,12 @@ class OneWay(unittest.TestCase):
                                                              'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3'})),
                 ('a job one node does alone', dict(settings=on, shared=False)),
                 ('a proof job', dict(settings=on, proof=True, queue=PROOF_Q)),
-                ('with the piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
+                ('with retired piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
                 ('a survivor check', dict(settings=on, survivors='a/s.jsonl', t_min=None, t_max=None))):
             with self.subTest(why), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
-        J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))     # the mirror explicitly off
+        with self.assertRaisesRegex(J.BadJob, 'PISOT_TEST_PIECE_QUEUE=dynamo'):
+            J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))
 
     def test_every_piece_queue_tuning_setting_needs_the_queue_fan_out_included(self):
         # PISOT_TEST_PIECE_QUEUE_FANOUT came after the rule: a new tuning setting is covered by its name
@@ -1958,16 +1996,64 @@ class OneWay(unittest.TestCase):
                 with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
                     J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
 
-    def test_program_aws_key_is_a_setting_of_program_jobs_only(self):
+    def test_program_aws_key_is_removed_when_on_and_readable_in_history(self):
         prog = dict(program=['gen/drive.py', '{out}/root'], code='main', shared=False, t_min=None, t_max=None)
-        for v in ('0', '1'):
-            ok = J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': v}, **prog))
-            self.assertEqual(J.job_env({}, 'n1', URI, ok)['PISOT_TEST_PROGRAM_AWS_KEY'], v)
-        for v in ('2', 'yes', ''):
-            with self.subTest(bad=v), self.assertRaises(J.BadJob):
+        for v in ('0', '1', '2', 'yes', ''):
+            with self.subTest(on=v), self.assertRaisesRegex(J.BadJob, r'PISOT_TEST_PROGRAM_AWS_KEY was removed \(#818\)'):
                 J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': v}, **prog))
-        with self.assertRaises(J.BadJob):       # a search has no program to hand a key to
+        with self.assertRaisesRegex(J.BadJob, r'#818'):
             J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': '1'}))
+        for state in ('stopped', 'done'):
+            with self.subTest(history=state):
+                ok = J.check(job(state=state, settings={'PISOT_TEST_PROGRAM_AWS_KEY': '1'}, **prog))
+                self.assertEqual(ok['settings']['PISOT_TEST_PROGRAM_AWS_KEY'], '1')
+
+    def test_s3_read_schema_env_and_cli(self):
+        import io
+        from contextlib import redirect_stderr
+        import program_job as PJ
+        prog = dict(program=['gen/drive.py', '{out}/root'], code='main', shared=False, t_min=None, t_max=None)
+        default_prog = J.check(job(**prog))
+        self.assertFalse(default_prog['s3_read'])
+        self.assertNotIn('s3_read', J.stored(default_prog))
+        self.assertNotIn('PISOT_JOB_S3_READ', J.job_env({}, 'n1', URI, default_prog))
+        with_s3 = J.check(job(s3_read=True, **prog))
+        self.assertTrue(with_s3['s3_read'])
+        self.assertIs(J.stored(with_s3)['s3_read'], True)
+        self.assertEqual(J.job_env({}, 'n1', URI, with_s3)['PISOT_JOB_S3_READ'], '1')
+        for bad in ('yes', 1, None):
+            with self.subTest(bad_s3_read=bad), self.assertRaises(J.BadJob):
+                J.check(job(s3_read=bad, **prog))
+        with self.assertRaises(J.BadJob):
+            J.check(job(s3_read=True))
+        base_env = {
+            'AWS_ACCESS_KEY_ID': 'AKIAEXAMPLE',
+            'AWS_SECRET_ACCESS_KEY': 'SECRETEXAMPLE',
+            'AWS_DEFAULT_REGION': 'us-east-2',
+            'AWS_SESSION_TOKEN': 'NOPE',
+            'OCI_API_KEY': 'NOPE',
+        }
+        for flag in ('PISOT_JOB_S3_READ', 'PISOT_TEST_PROGRAM_AWS_KEY'):
+            out = PJ.program_env(dict(base_env, **{flag: '1'}), {})
+            self.assertEqual(out['AWS_ACCESS_KEY_ID'], 'AKIAEXAMPLE')
+            self.assertEqual(out['AWS_SECRET_ACCESS_KEY'], 'SECRETEXAMPLE')
+            self.assertEqual(out['AWS_DEFAULT_REGION'], 'us-east-2')
+            self.assertNotIn('AWS_SESSION_TOKEN', out)
+            self.assertNotIn('OCI_API_KEY', out)
+        self.assertNotIn('AWS_ACCESS_KEY_ID', PJ.program_env(base_env, {}))
+        # CLI: --s3-read works; --set PISOT_TEST_PROGRAM_AWS_KEY is removed (#818)
+        a = cli.parser().parse_args([
+            'start', 's3-flag', '--program', 'gen/drive.py {out}', '--code', 'main',
+            '--s3-read', '--cell-feed', 'no', '--cell-feed-reason', 'Visits no cells in this unit test.',
+        ])
+        self.assertIs(cli.wanted(a)['s3_read'], True)
+        for val in ('1', '0', '2'):
+            with self.subTest(val=val), self.assertRaisesRegex(J.BadJob, r'removed \(#818\).*--s3-read'):
+                cli.wanted(cli.parser().parse_args([
+                    'start', 's3-old', '--program', 'gen/drive.py {out}', '--code', 'main',
+                    '--set', f'PISOT_TEST_PROGRAM_AWS_KEY={val}',
+                ]))
+
 
     def test_settings_are_a_list_of_known_names(self):
         ttl = J.check(job(settings={'PISOT_TEST_LEASE_TTL': '60'}))
@@ -2008,10 +2094,13 @@ class OneWay(unittest.TestCase):
                     J.check(job(settings={name: v}))
         for name, v in (('PISOT_TEST_PIECE_MIRROR', 'dynamo'), ('PISOT_TEST_PIECE_MIRROR', '0'),
                         ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '900'), ('PISOT_TEST_PIECE_MIRROR_WRITERS', '16')):
-            with self.subTest(name=name, value=v):      # the piece mirror's settings reach a search job
-                mirror = J.check(job(settings={name: v}))
-                self.assertEqual(J.job_env({}, 'n1', URI, mirror)[name], v)
-        chk = dict(survivors='a/s.jsonl', shared=False, t_min=None, t_max=None)
+            with self.subTest(name=name, value=v):      # retired mirror settings are refused on active jobs
+                with self.assertRaisesRegex(J.BadJob, 'PISOT_TEST_PIECE_QUEUE=dynamo'):
+                    J.check(job(settings={name: v}))
+                for st in ('stopped', 'done'):          # historical S3 specs stay readable
+                    J.check(job(state=st, settings={name: v}))
+        chk = dict(program=['muse-resume/pipeline/check_run.py', '--survivors', 'a/s.jsonl'],
+                   code='main', shared=False, t_min=None, t_max=None)
         env = J.job_env({}, 'n1', URI, J.check(job(settings={'PISOT_TEST_WALK_CAP_B': '0'}, workers=6, **chk)))
         self.assertEqual([env[k] for k in ('PISOT_TEST_WALK_CAP_B', 'PISOT_WORKERS', 'PISOT_T_MIN', 'PISOT_T_MAX')],
                          ['0', '6', '1', '0'])
@@ -2026,13 +2115,15 @@ class OneWay(unittest.TestCase):
             with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
                 J.check(job(settings={name: value}))
 
-    def test_which_survivors_to_check_is_a_setting_of_a_survivors_test_job_only(self):
+    def test_which_survivors_to_check_is_a_setting_of_a_program_job_only(self):
         tier, part = 'PISOT_TEST_SURVIVORS_TIER', 'PISOT_TEST_SURVIVORS_PART'
-        chk = dict(survivors='a/s.csv.gz', shared=False, t_min=None, t_max=None)
+        chk = dict(program=['muse-resume/pipeline/check_run.py', '--survivors', 'a/s.csv.gz'],
+                   code='main', shared=False, t_min=None, t_max=None)
         self.assertFalse({tier, part} & set(J.job_env({}, 'n1', URI, J.check(job(**chk)))))        # off unless asked
         env = J.job_env({}, 'n1', URI, J.check(job(settings={tier: 'easy', part: '1/4'}, **chk)))
-        self.assertEqual((env[tier], env[part], env['PISOT_TEST_SURVIVORS']), ('easy', '1/4', 'a/s.csv.gz'))
-        J.check(job(settings={part: '2/3'}, **dict(chk, survivors='a/s.jsonl')))
+        self.assertEqual((env[tier], env[part]), ('easy', '1/4'))
+        chk_jsonl = dict(chk, program=['muse-resume/pipeline/check_run.py', '--survivors', 'a/s.jsonl'])
+        J.check(job(settings={part: '2/3'}, **chk_jsonl))
         for name, value in ((tier, 'medium'), (tier, ''), (part, '5/4'), (part, '0/4'), (part, '1/0'), (part, '1/100'),
                             (part, '1'), (part, '1/4 '), (part, 14)):
             with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
@@ -2043,7 +2134,7 @@ class OneWay(unittest.TestCase):
                 with self.subTest(what=what, on=on), self.assertRaises(J.BadJob):
                     J.check(job(settings=on, **kw))
         with self.assertRaisesRegex(J.BadJob, 'csv.gz'):       # nothing there says which are easy
-            J.check(job(settings={tier: 'easy'}, **dict(chk, survivors='a/s.jsonl')))
+            J.check(job(settings={tier: 'easy'}, **chk_jsonl))
 
     def test_every_setting_test_sh_can_pass_has_a_place_in_a_job(self):
         """A new PISOT_TEST_ setting somewhere in the node's code must be given to jobs too."""
@@ -2051,7 +2142,8 @@ class OneWay(unittest.TestCase):
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
                'ITEMS', 'ITEMS_GEN', 'LEASE_S', 'ITEM_CONCURRENCY', 'BUNDLE', 'BUNDLE_SHA', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
-        made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
+        made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY',
+                'PROGRAM_AWS_KEY'}      # made on the node, or removed (#818) fallback in program_job.py
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
             for name in os.listdir(os.path.join(REPO, folder)):
@@ -2565,7 +2657,8 @@ class LocalDataAffinity(unittest.TestCase):
         def run(st, *args):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                cli.start(st, cli.parser().parse_args(['start', *args]), 9100)
+                # --queue-only: the in-memory list has no nodes (docs/JOBS.md, "A job no node can take")
+                cli.start(st, cli.parser().parse_args(['start', *args, '--queue-only']), 9100)
             return buf.getvalue()
 
         st = MemStore()
@@ -2616,7 +2709,7 @@ class LocalDataAffinity(unittest.TestCase):
             def jobs(self): return {}, {}
             def nodes(self): return {}
         a = cli.parser().parse_args(['start', 'new-1', '--program', 'nope.py {out}', '--code', sha, '--workdir',
-                                     'smoke', '--dry-run',
+                                     'smoke', '--dry-run', '--pin', 'none',    # this test is about the program's name
                                      '--cell-feed', 'no', '--cell-feed-reason', 'A test program that visits no cells.'])
         with mock.patch.object(cli, 'REPO_ROOT', repo), self.assertRaises(SystemExit) as cm:
             cli.start(MemStore(), a, 9100)
@@ -3016,7 +3109,10 @@ class PresetCollapse(unittest.TestCase):
         for argv, script, flag, val in cases:
             with self.subTest(script=script):
                 st = self._mem_store()
-                a = cli.parser().parse_args(argv)
+                # --pin none: this test is about what the presets expand to; with a pin, the made-up --verifier and the
+                # preset's --code would have to be real commits of origin (cluster/ops/test_pin_code.py tests that).
+                # --queue-only: the in-memory list has no nodes (docs/JOBS.md, "A job no node can take").
+                a = cli.parser().parse_args(argv + ['--pin', 'none', '--queue-only'])
                 out_buf, err_buf = io.StringIO(), io.StringIO()
                 with mock.patch.object(cli, 'check_files_in_commit'), \
                         mock.patch.object(cli, 'preflight_program'), \
@@ -3092,20 +3188,93 @@ class PresetCollapse(unittest.TestCase):
         for ph in ("'{run_dir}'", "'{run_id}'", "'{data}'"):
             self.assertIn(ph, src)
 
-    def test_legacy_v1_certs_recheck_survivors_specs_still_pass_check_and_job_env(self):
+    def test_legacy_v1_certs_recheck_survivors_refused_on_readable_when_done_or_stopped(self):
         legacy = (
-            (job(id='old-c', certs='/data/certs-t15', nodes=['n1'], shared=False, t_min=None, t_max=None,
-                 settings={'PISOT_TEST_CERTCHECK_MODE': 'both'}), 'PISOT_TEST_CERTS', '/data/certs-t15'),
-            (job(id='old-r', recheck='t14/out/root', nodes=['n1'], shared=False, t_min=None, t_max=None,
-                 settings={'PISOT_TEST_RECHECK_SHA256': 'd' * 64}), 'PISOT_TEST_RECHECK', 't14/out/root'),
-            (job(id='old-s', survivors='a/s.jsonl', shared=False, t_min=None, t_max=None,
-                 settings={'PISOT_TEST_BB': 'c'}), 'PISOT_TEST_SURVIVORS', 'a/s.jsonl'),
+            dict(id='old-c', certs='/data/certs-t15', nodes=['n1'], shared=False, t_min=None, t_max=None,
+                 settings={'PISOT_TEST_CERTCHECK_MODE': 'both'}),
+            dict(id='old-r', recheck='t14/out/root', nodes=['n1'], shared=False, t_min=None, t_max=None,
+                 settings={'PISOT_TEST_RECHECK_SHA256': 'd' * 64}),
+            dict(id='old-s', survivors='a/s.jsonl', shared=False, t_min=None, t_max=None,
+                 settings={'PISOT_TEST_BB': 'c'}),
         )
-        for raw, key, val in legacy:
-            with self.subTest(id=raw['id']):
-                checked = J.check(raw)
-                env = J.job_env({}, 'n1', URI, checked)
-                self.assertEqual(env[key], val)
+        for raw in legacy:
+            with self.subTest(id=raw['id'], state='on'):
+                with self.assertRaisesRegex(J.BadJob, r'#818'):
+                    J.check(job(**raw))
+            for state in ('stopped', 'done'):
+                with self.subTest(id=raw['id'], state=state):
+                    checked = J.check(job(**dict(raw, state=state)))
+                    self.assertEqual(checked['state'], state)
+                    self.assertEqual(checked['id'], raw['id'])
+
+    def test_default_test_budget_and_proof_zero(self):
+        self.assertEqual(cli.DEFAULT_TEST_BUDGET_USD, 2)
+        st = self._mem_store()
+        a = cli.parser().parse_args([
+            'start', 'def-bud', '--t', '9',
+            '--what', 'Checks the default two dollar spending limit on a new test job for the shortest search row.',
+            '--learn', 'Confirms a new test job without a spending option receives a two dollar limit by default.',
+            '--series', 'Part of the unit tests checking safer job defaults.',
+            '--queue-only',         # the in-memory list has no nodes (docs/JOBS.md, "A job no node can take")
+        ])
+        j, _ = cli.start(st, a, 1000)
+        self.assertEqual(j['budget_usd'], 2)
+        st2 = self._mem_store()
+        a2 = cli.parser().parse_args([
+            'start', 'zero-bud', '--t', '9', '--budget', '0',
+            '--what', 'Checks passing zero explicitly removes the per job spending limit on a new test job.',
+            '--learn', 'Confirms passing zero keeps only the machine spending limit on a new test job.',
+            '--series', 'Part of the unit tests checking safer job defaults.',
+            '--queue-only',
+        ])
+        j2, _ = cli.start(st2, a2, 1000)
+        self.assertEqual(j2['budget_usd'], 0)
+        st3 = self._mem_store()
+        a3 = cli.parser().parse_args([
+            'start', 'proof-bud', '--t', '14', '--proof', '--queue', 's3://bucket/queue/t14', '--queue-only',
+        ])
+        j3, _ = cli.start(st3, a3, 1000)
+        self.assertEqual(j3['budget_usd'], 0)
+
+
+class ProofParity(unittest.TestCase):
+    """PR 6 of #818: proof search runs on the single job type with all safety invariants intact."""
+
+    def test_proof_search_uses_single_job_type_and_invariants(self):
+        raw = job(id='t14-proof', t_min=14, t_max=14, proof=True, queue=PROOF_Q)
+        checked = J.check(raw)
+        self.assertEqual(J.work_of(checked), 'search')
+        self.assertTrue(checked['proof'])
+        self.assertEqual(checked['caps_mode'], 'certified')
+        self.assertEqual(checked['budget_usd'], 0)
+        self.assertTrue(checked['shared'])
+        self.assertEqual(checked['workers'], 0)
+        self.assertEqual(checked['queue'], PROOF_Q)
+
+        env = J.job_env({}, 'n1', URI, checked)
+        self.assertEqual(env['PISOT_MODE'], 'proof')
+        self.assertEqual(env['PISOT_S3_QUEUE'], PROOF_Q)
+        self.assertEqual(env['PISOT_FLOWLINE_ENABLED'], '1')
+        self.assertEqual(env['PISOT_PIECE_QUEUE'], 'dynamo')
+
+    def test_proof_search_refuses_test_overrides_and_test_queues(self):
+        base = dict(id='t14-proof', t_min=14, t_max=14, proof=True, queue=PROOF_Q)
+        for kw in (
+            dict(queue=''),
+            dict(queue='s3://bucket/queue/test-runs/t14'),
+            # a pin is allowed: every job is pinned (job.py allows a proof job only on origin/main)
+            dict(searcher='main'),
+            dict(verifier='main'),
+            dict(enum_q={'ENUM_Q_CUBE_PAIR': '1'}),
+            dict(settings={'PISOT_TEST_LEASE_TTL': '60'}),
+            dict(copy=True),
+            dict(budget_usd=1),
+            dict(caps_mode='none'),
+            dict(shared=False),
+            dict(workers=4),
+        ):
+            with self.subTest(kw=kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(base, **kw)))
 
 
 if __name__ == '__main__':

@@ -102,14 +102,24 @@ load_cluster() {
   [ -r "$f" ] || die "no cluster file clusters/$CLUSTER.env (copy clusters/$CLUSTER.env.example and fill it in)"
   set -a; . "$f"; set +a
   : "${PISOT_NODE_NAME:=$CLUSTER}" "${PISOT_REPO_URL:=https://github.com/d-day/pisot-search.git}" "${PISOT_REF:=main}"
-  : "${PISOT_HOLD:=1}"; export PISOT_HOLD   # new nodes start held; release.sh starts work
+  if [ -n "${PISOT_JOBS:-}" ]; then
+    : "${PISOT_HOLD:=0}"   # job-list nodes take jobs when asked (no release.sh needed)
+  else
+    : "${PISOT_HOLD:=1}"   # non-job nodes start held; release.sh starts work
+  fi
+  export PISOT_HOLD
   export PISOT_NODE_NAME PISOT_REPO_URL PISOT_REF
   case "${PROVIDER:-}" in
     aws) : "${AWS_REGION:?set AWS_REGION in $f}" "${AWS_INSTANCE_TYPE:?set AWS_INSTANCE_TYPE in $f}" ;;
     gcp) : "${GCP_PROJECT:?set GCP_PROJECT in $f}" "${GCP_ZONE:?set GCP_ZONE in $f}" \
            "${GCP_INSTANCE:?set GCP_INSTANCE in $f}" "${GCP_MACHINE_TYPE:?set GCP_MACHINE_TYPE in $f}" ;;
     oci) : "${OCI_COMPARTMENT_ID:?set OCI_COMPARTMENT_ID in $f}" "${OCI_SHAPE:?set OCI_SHAPE in $f}"
-         : "${OCI_INSTANCE:=pisot-$CLUSTER}" ;;
+         : "${OCI_INSTANCE:=pisot-$CLUSTER}"
+         # What the node asks Oracle for right before it powers itself off (cluster/node/cloud_stop.py).
+         if oci_preemptible; then
+           PISOT_CLOUD_STOP_HOW="$([ "$(oci_keep_disk)" = true ] && echo delete-keep-disk || echo delete-with-disk)"
+           export PISOT_CLOUD_STOP_HOW
+         fi ;;
     local) ;;
     *) die "PROVIDER must be aws, gcp, oci or local in $f" ;;
   esac
@@ -211,6 +221,59 @@ oci_id() {   # the node's instance OCID, found by its display name; empty if non
   id="$(oci_cli compute instance list --compartment-id "$OCI_COMPARTMENT_ID" --display-name "$OCI_INSTANCE" --all \
         --query 'data[?"lifecycle-state"!=`TERMINATED` && "lifecycle-state"!=`TERMINATING`].id | [0]' --raw-output 2>/dev/null)"
   [ "$id" = null ] && id=""; echo "$id"
+}
+# ---- Oracle preemptible nodes (docs/ORACLE.md, "Preemptible nodes") --------
+# Oracle's documentation says a preemptible instance cannot be stopped, started or rebooted: it exists or it
+# is deleted. So "stop" deletes the machine and keeps its boot disk, and "start" makes a new machine from
+# that disk. OCI_KEEP_DISK=0 deletes the disk with the machine, also when Oracle reclaims it.
+oci_preemptible() { [ "${PROVIDER:-}" = oci ] && [ "${OCI_PREEMPTIBLE:-0}" = 1 ]; }
+oci_keep_disk() { if [ "${OCI_KEEP_DISK:-1}" = 0 ]; then echo false; else echo true; fi; }
+# The boot disks of this cluster that no machine uses, newest first: "ID AD GB CREATED" per line. Found by the
+# pisot-cluster tag, which a boot disk copies from its machine. Returns 1 if anything could not be read,
+# so an unreadable list is never taken for "no disk".
+oci_kept_disks() {
+  local rows id ad gb made att
+  rows="$(oci_cli bv boot-volume list --compartment-id "$OCI_COMPARTMENT_ID" --all \
+          --query "data[?\"freeform-tags\".\"pisot-cluster\"=='$CLUSTER' && \"lifecycle-state\"=='AVAILABLE'].join(' ', [id, \"availability-domain\", to_string(\"size-in-gbs\"), \"time-created\"]) | join('|', @)" \
+          --raw-output 2>/dev/null)" || return 1
+  [ -n "$rows" ] && [ "$rows" != null ] || return 0
+  while read -r id ad gb made; do
+    [ -n "$id" ] || continue
+    att="$(oci_cli compute boot-volume-attachment list --compartment-id "$OCI_COMPARTMENT_ID" --availability-domain "$ad" \
+           --boot-volume-id "$id" --all --query 'data[?"lifecycle-state"!=`DETACHED`].id | [0]' --raw-output 2>/dev/null)" || return 1
+    [ -z "$att" ] || [ "$att" = null ] || continue
+    echo "$id $ad $gb $made"
+  done < <(tr '|' '\n' <<<"$rows") | sort -k4,4r
+  return "${PIPESTATUS[0]}"
+}
+# Delete the machine of a preemptible node, keeping or deleting its disk as OCI_KEEP_DISK says. Refuses when
+# Oracle does not itself call the instance preemptible, so a wrong cluster file cannot delete an on-demand node.
+oci_end_preemptible() {
+  local how
+  how="$(oci_cli compute instance get --instance-id "$(oci_id)" \
+         --query 'data."preemptible-instance-config"."preemption-action".type' --raw-output 2>/dev/null)" || how=""
+  if [ "$how" != TERMINATE ]; then
+    echo "error: $CLUSTER: OCI_PREEMPTIBLE=1, but Oracle does not say this machine is preemptible; not deleting it" >&2
+    return 1
+  fi
+  run oci_cli compute instance terminate --instance-id "$(oci_id)" --preserve-boot-volume "$(oci_keep_disk)" --force >/dev/null
+}
+# Waits until Oracle says TERMINATED (it detaches the disk before that), up to $1 seconds.
+oci_wait_terminated() {
+  [ "$DRY_RUN" = 1 ] && return 0
+  local end=$(( SECONDS + ${1:-300} ))
+  while [ "$SECONDS" -lt "$end" ]; do
+    [ "$(oci_raw_state)" = TERMINATED ] && return 0
+    sleep "$START_POLL"
+  done
+  return 1
+}
+oci_say_kept() {   # one line about the disks left behind, for stop.sh and teardown.sh
+  local rows n
+  rows="$(oci_kept_disks)" || { warn "$CLUSTER: could not list its kept disks (look with oci_disks.sh $CLUSTER)"; return 0; }
+  n="$(grep -c . <<<"$rows")"
+  [ "$n" -gt 0 ] || return 0
+  say "$CLUSTER: $n kept disk(s), billed until deleted. start.sh $CLUSTER makes a new machine from the newest; oci_disks.sh $CLUSTER --delete removes them"
 }
 oci_ip() {
   if [ -n "${_CACHED_NODE_IP:-}" ]; then echo "$_CACHED_NODE_IP"; return; fi
@@ -330,6 +393,11 @@ oci_running_but_guest_off() {
 node_stop_off_guest() {
   cache_node_id
   oci_running_but_guest_off || return 1
+  if oci_preemptible; then   # there is no STOP for these: delete the machine, its disk as OCI_KEEP_DISK says
+    oci_end_preemptible || return 2
+    notify node_action action=delete by="$(ops_by)"
+    return 0
+  fi
   run oci_cli compute instance action --instance-id "$(oci_id)" --action STOP >/dev/null || return 2
   notify node_action action=stop by="$(ops_by)"
   return 0
@@ -466,7 +534,7 @@ _node_start_machine() {
 }
 node_stop_cloud() {
   _node_stop_machine "$@" || return $?
-  notify node_action action=stop by="$(ops_by)"
+  notify node_action action="$(oci_preemptible && echo delete || echo stop)" by="$(ops_by)"
 }
 _node_stop_machine() {
   ssh_close_master
@@ -474,7 +542,9 @@ _node_stop_machine() {
   case "$PROVIDER" in
     aws) cache_node_id; run aws_cli ec2 stop-instances --instance-ids "$(aws_id)" >/dev/null ;;
     gcp) run gcloud compute instances stop "$GCP_INSTANCE" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --quiet ;;
-    oci) cache_node_id; local act=SOFTSTOP; guest_parked_off && act=STOP   # ACPI (graceful) unless the guest is already off
+    oci) cache_node_id
+         if oci_preemptible; then oci_end_preemptible; return; fi
+         local act=SOFTSTOP; guest_parked_off && act=STOP   # ACPI (graceful) unless the guest is already off
          run oci_cli compute instance action --instance-id "$(oci_id)" --action "$act" >/dev/null ;;
     local) run systemctl --user stop pisot-node ;;   # no machine to power off; the service is the node
   esac
@@ -799,6 +869,7 @@ parse_args() {
     case "$a" in
       --yes|-y) YES=1 ;;         --dry-run) DRY_RUN=1 ;;     --no-wait) NO_WAIT=1 ;;
       --now) NOW=1 ;;            --force) FORCE=1 ;;         --check) CHECK=1 ;;
+      --from-disk) FROM_DISK=1 ;;  --delete) DELETE=1 ;;
       --no-archive) NO_ARCHIVE=1 ;;  --skip-grace) SKIP_GRACE=1 ;;
       --expect-commit=*) EXPECT_COMMIT="${a#--expect-commit=}" ;;
       -h|--help) usage; exit 0 ;;
