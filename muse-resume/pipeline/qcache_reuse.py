@@ -49,17 +49,156 @@ def announce(log=print):
     return True
 
 
-def reused_done_problem(summary):
-    """With reuse off: why a piece queue's done summary of an A1 or B0 cell cannot stand, or None.
-    A summary that says `qcache_hit`, or does not say `qcache_reuse: false`, comes from a node with reuse
+def reused_done_problem(summary, what='its done summary'):
+    """With reuse off: why a record of an A1 or B0 cell's finish cannot stand, or None. The record is a piece
+    queue's done summary (the default `what`), a result row or an S3 done marker.
+    One that says `qcache_hit`, or does not say `qcache_reuse: false`, comes from a node with reuse
     on or on code older than the switch; the cell may never have been enumerated. With reuse on: None."""
     if enabled():
         return None
     if not isinstance(summary, dict):
-        return 'its done summary is unreadable'
+        return f'{what} is unreadable'
     if summary.get('qcache_hit'):
-        return 'its done summary says qcache_hit (finished from the shared Q-cache)'
+        return f'{what} says qcache_hit (finished from the shared Q-cache)'
     if summary.get('qcache_reuse') is not False:
-        return ('its done summary does not say qcache_reuse=false (written by a node with reuse on, '
+        return (f'{what} does not say qcache_reuse=false (written by a node with reuse on, '
                 'or by code older than the switch)')
     return None
+
+
+# ---- cells that are already done (review A17, gaps N1, N2, G4) -------------------------------------------------
+#
+# With reuse off, a cell the run counts as done must have been enumerated with reuse off. `reused_done_problem`
+# judges one record. The functions below gather every record a cell's "done" can come from, so that a node
+# starting late, a classic (non-piece-queue) worker and an earlier run's rows are held to the same rule as a
+# piece-queue done summary. A cell that fails is never counted and the run stops (`Refused`): its row, marker
+# and summary cannot be replaced (the results file only grows, markers are written once), so the cell could not
+# be searched again in this place anyway.
+
+import gzip
+import json
+import re
+
+SCOPE = (('A', 1), ('B', 0))      # the cells that may use the shared A1B0 Q-cache
+TAIL_BYTES = 1 << 20              # an archived row ends with its flags: only the end of it is kept
+
+
+class Refused(RuntimeError):
+    """A done A1 or B0 cell that cannot stand with reuse off (text names the cell and the fix)."""
+
+
+def in_scope(key):
+    """True for an A1 or B0 cell key (case, t, delta, L)."""
+    return (key[0], key[2]) in SCOPE
+
+
+def cell_label(key):
+    case, t, delta, L = key
+    return f'{case}_{t}_d{delta}_L{L}'
+
+
+def fields_of(row):
+    """The two fields the rule reads, from a result row, a done marker or a done summary."""
+    return {'qcache_hit': row.get('qcache_hit'), 'qcache_reuse': row.get('qcache_reuse')}
+
+
+_FLAG = re.compile(rb'"(qcache_hit|qcache_reuse)":\s*(true|false)')
+
+
+def archive_fields(path, tail_bytes=TAIL_BYTES):
+    """The flags of an archived cell file (one gzip line, tens of MB). The file is streamed and only its last
+    `tail_bytes` are kept; a flag the end does not hold is left out, so the cell then fails the rule."""
+    tail = b''
+    with gzip.open(path, 'rb') as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            tail = (tail + chunk)[-tail_bytes:]
+    return {m.group(1).decode(): m.group(2) == b'true' for m in _FLAG.finditer(tail)}
+
+
+def scan_results(path, keys):
+    """{key: [flags of each row for it]} for the wanted keys, from one pass over a results file. A row that
+    does not parse (a half-written last line) is skipped, as the results reader does."""
+    wanted, out = set(keys), {}
+    try:
+        stream = open(path, 'rb')
+    except FileNotFoundError:
+        return out
+    with stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                key = (row['case'], row['t'], row['delta'], row['L'])
+            except (ValueError, KeyError, TypeError):
+                continue
+            if key in wanted:
+                out.setdefault(key, []).append(fields_of(row))
+    return out
+
+
+def verify_done_cells(keys, results_path=None, archive_dir=None, s3q=None, summary_of=None, require_record=True):
+    """With reuse off: {key: None if every record of the cell passes, else ('bad', text) or ('wait', text)}.
+    Records looked at: the cell's rows in the results file, its archived file under ledger/, its S3 done marker
+    (`s3q.get_done`) and its piece-queue done summary (`summary_of(label)`), each judged by `reused_done_problem`.
+    'bad': a record fails, or (with `require_record`) none was found. 'wait': a record could not be read now;
+    the caller must not count the cell yet. With reuse on every cell passes (nothing is read)."""
+    keys = [k for k in keys if in_scope(k)]
+    if enabled() or not keys:
+        return {k: None for k in keys}
+    out, rows, rows_err = {}, {}, None
+    try:
+        rows = scan_results(results_path, keys) if results_path else {}
+    except OSError as exc:
+        rows_err = f'the results file cannot be read: {exc!r}'
+    for key in keys:
+        label = cell_label(key)
+        records = [('results file', r) for r in rows.get(key, [])]
+        wait = rows_err
+        if archive_dir:
+            path = os.path.join(archive_dir, f't{key[1]}', label + '.json.gz')
+            if os.path.exists(path):
+                try:
+                    records.append(('committed ledger file', archive_fields(path)))
+                except (OSError, EOFError) as exc:
+                    out[key] = ('bad', f'its committed ledger file cannot be read ({exc!r})')
+                    continue
+        if s3q is not None and callable(getattr(s3q, 'get_done', None)):
+            try:
+                marker = s3q.get_done(label)
+            except Exception as exc:       # S3Transient or any read failure: not counted until it reads
+                marker, wait = None, wait or f'its S3 done marker cannot be read now ({exc!r})'
+            if marker is not None:
+                records.append(('S3 done marker', fields_of(marker) if isinstance(marker, dict) else None))
+        if summary_of is not None:
+            try:
+                summary = summary_of(label)
+            except Exception as exc:
+                summary, wait = None, wait or f'its piece-queue done summary cannot be read now ({exc!r})'
+            if summary is not None:
+                records.append(('piece-queue done summary', summary))
+        verdict = None
+        for source, rec in records:
+            why = reused_done_problem(rec, f'the {source}')
+            if why:
+                verdict = ('bad', why)
+                break
+        if verdict is None and not records and require_record:
+            verdict = ('wait', wait) if wait else ('bad', 'no record of how it was finished was found '
+                                                           '(results file, committed ledger, S3 marker, piece table)')
+        elif verdict is None and wait:
+            verdict = ('wait', wait)
+        out[key] = verdict
+    return out
+
+
+def refusal_text(key, why, kind='bad'):
+    """The one fatal message for a done cell that cannot stand (kind 'bad') or cannot be checked now ('wait')."""
+    if kind == 'wait':
+        return (f'PISOT_QCACHE_REUSE is off here, but {cell_label(key)} is already done and {why}. '
+                'It was not counted. Start the run again when the record can be read.')
+    return (f'PISOT_QCACHE_REUSE is off here, but {cell_label(key)} is already done and {why}. Not counting it. '
+            "Use a new results file and queue path (so it is enumerated here), or keep it out of this run's t range.")

@@ -313,7 +313,8 @@ class WorkerSide(unittest.TestCase):
                 q._qcache_path.return_value = str(cache)
                 q.load_or_init_split.side_effect = lambda *a, **kw: state(False)
                 q.split_result.side_effect = lambda st, **kw: dict(
-                    case=case, t=t, delta=delta, L=L, survivors=[], Q_count=0, stderr='')
+                    case=case, t=t, delta=delta, L=L, survivors=[], Q_count=0, stderr='',
+                    **qcache_reuse.row_fields())      # as q_search's rows do
                 spec = importlib.util.spec_from_file_location('test_worker_reuse_off', trc.PIPE / 'worker.py')
                 worker = importlib.util.module_from_spec(spec)
                 with mock.patch.dict(sys.modules, q_search=q, stage1=mock.MagicMock()):
@@ -556,6 +557,389 @@ class AuditSide(unittest.TestCase):
             (lines, source), out = said(lambda: audit_cell.read_local_q(key, ckpt_dir=tmp))
         self.assertEqual((lines, source), (None, None))
         self.assertIn('qcache_reuse_off A14.1.4', out)
+
+
+class DoneCellRecords(unittest.TestCase):
+    """qcache_reuse.verify_done_cells: every record a "done" cell can come from is judged by the one rule
+    (review A17 N1/G4). No maths packages needed."""
+
+    A1K, B0K = ('A', 14, 1, 5), ('B', 14, 0, 5)
+    OK = {'qcache_hit': False, 'qcache_reuse': False}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='qcache_reuse_off_done_')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.results = os.path.join(self.tmp, 'results.jsonl')
+
+    def write_rows(self, *rows):
+        with open(self.results, 'w') as f:
+            for key, flags in rows:
+                f.write(json.dumps(dict(zip(('case', 't', 'delta', 'L'), key), survivors=[], **flags)) + '\n')
+
+    def verify(self, keys, value='0', **kw):
+        with env(value):
+            return qcache_reuse.verify_done_cells(keys, self.results, **kw)
+
+    def test_rows_in_the_results_file_are_judged(self):
+        self.write_rows((self.A1K, self.OK), (self.B0K, {'qcache_hit': True, 'qcache_reuse': False}),
+                        (('A', 14, 1, 6), {'qcache_hit': False}))             # an older worker: no flag at all
+        got = self.verify([self.A1K, self.B0K, ('A', 14, 1, 6)])
+        self.assertIsNone(got[self.A1K])
+        self.assertEqual(got[self.B0K][0], 'bad')
+        self.assertIn('qcache_hit', got[self.B0K][1])
+        self.assertIn('results file', got[self.B0K][1])
+        self.assertEqual(got[('A', 14, 1, 6)][0], 'bad')
+        self.assertIn('qcache_reuse=false', got[('A', 14, 1, 6)][1])
+
+    def test_one_failing_row_of_two_fails_the_cell(self):
+        self.write_rows((self.A1K, self.OK), (self.A1K, {'qcache_hit': True, 'qcache_reuse': False}))
+        self.assertEqual(self.verify([self.A1K])[self.A1K][0], 'bad')
+
+    def test_a_cell_with_no_record_is_not_counted(self):
+        self.write_rows((self.B0K, self.OK))
+        got = self.verify([self.A1K])
+        self.assertEqual(got[self.A1K][0], 'bad')
+        self.assertIn('no record', got[self.A1K][1])
+
+    def test_only_a1_and_b0_cells_are_looked_at(self):
+        self.write_rows()
+        self.assertEqual(self.verify([('A', 14, 0, 5), ('B', 14, 1, 5)]), {})
+
+    def test_an_archived_cell_is_judged_from_the_end_of_its_file(self):
+        import gzip
+        arch = os.path.join(self.tmp, 'ledger')
+        os.makedirs(os.path.join(arch, 't14'))
+        def put(key, tail):
+            body = '{"case": "A", "survivors": [' + '"x", ' * 200000 + '"y"], ' + tail + '}\n'
+            with gzip.open(os.path.join(arch, 't14', qcache_reuse.cell_label(key) + '.json.gz'), 'wt') as f:
+                f.write(body)
+        put(self.A1K, '"qcache_hit": false, "qcache_reuse": false, "split": {}')
+        put(self.B0K, '"qcache_hit": true, "qcache_reuse": false')
+        put(('A', 14, 1, 6), '"qcache_hit": false')
+        self.write_rows()
+        with env('0'):
+            got = qcache_reuse.verify_done_cells([self.A1K, self.B0K, ('A', 14, 1, 6)], self.results,
+                                                 archive_dir=arch, require_record=True)
+        self.assertIsNone(got[self.A1K])
+        self.assertIn('committed ledger file', got[self.B0K][1])
+        self.assertEqual(got[('A', 14, 1, 6)][0], 'bad')
+        with open(os.path.join(arch, 't14', 'A_14_d1_L5.json.gz'), 'wb') as f:
+            f.write(b'not gzip')
+        with env('0'):
+            got = qcache_reuse.verify_done_cells([self.A1K], self.results, archive_dir=arch)
+        self.assertEqual(got[self.A1K][0], 'bad')
+
+    def test_the_archive_reader_keeps_only_the_tail(self):
+        import gzip
+        path = os.path.join(self.tmp, 'c.json.gz')
+        with gzip.open(path, 'wt') as f:
+            f.write('{"qcache_hit": true, ' + '"x" ' * 5000 + ', "qcache_hit": false, "qcache_reuse": false}')
+        self.assertEqual(qcache_reuse.archive_fields(path, tail_bytes=200),
+                         {'qcache_hit': False, 'qcache_reuse': False})
+
+    class Marker:
+        def __init__(self, recs):
+            self.recs = recs
+
+        def get_done(self, name):
+            rec = self.recs.get(name)
+            if isinstance(rec, Exception):
+                raise rec
+            return rec
+
+    def test_an_s3_done_marker_is_judged_and_an_unreadable_one_waits(self):
+        self.write_rows()
+        marks = self.Marker({'A_14_d1_L5': dict(self.OK, survivors=[]),
+                             'B_14_d0_L5': {'qcache_hit': True, 'qcache_reuse': False}})
+        got = self.verify([self.A1K, self.B0K], s3q=marks)
+        self.assertIsNone(got[self.A1K])
+        self.assertIn('S3 done marker', got[self.B0K][1])
+        got = self.verify([self.A1K], s3q=self.Marker({'A_14_d1_L5': OSError('S3 down')}))
+        self.assertEqual(got[self.A1K][0], 'wait')
+        self.assertIn('S3 down', got[self.A1K][1])
+
+    def test_a_piece_summary_is_judged_and_an_unreadable_one_waits(self):
+        self.write_rows((self.A1K, self.OK))
+        got = self.verify([self.A1K], summary_of=lambda c: {'qcache_hit': True, 'qcache_reuse': False})
+        self.assertIn('piece-queue done summary', got[self.A1K][1])
+        self.assertIsNone(self.verify([self.A1K], summary_of=lambda c: dict(self.OK))[self.A1K])
+        self.assertIsNone(self.verify([self.A1K], summary_of=lambda c: None)[self.A1K])    # the row alone is enough
+
+        def boom(c):
+            raise OSError('table down')
+        self.assertEqual(self.verify([self.A1K], summary_of=boom)[self.A1K][0], 'wait')
+
+    def test_with_reuse_on_nothing_is_read_and_every_cell_passes(self):
+        def boom(*a):
+            raise AssertionError('read with reuse on')
+        marks = mock.Mock(get_done=boom)
+        for value in (None, '1'):
+            got = self.verify([self.A1K, self.B0K], value=value, s3q=marks, summary_of=boom)
+            self.assertEqual(got, {self.A1K: None, self.B0K: None})
+
+
+@unittest.skipUnless(HAVE, f'needs the maths packages q_search imports: {WHY if not HAVE else ""}')
+class DoneAtStartPieceQueue(unittest.TestCase):
+    """N1, piece queue: a node that starts after the cells were finished, with `start_done` as worker.py
+    passes it, checks their done summaries; and N2: every point that counts a cell as done checks first."""
+
+    B0 = PieceQueueSide.B0
+
+    def setUp(self):
+        self.t, self.clock, self.s3q = tpw.FakeTable(), tpw.Clock(), tpw.FakeS3Q()
+
+    def finish(self, value, pending, name, done=None, plan=None, bounded=False, **kw):
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            return [], dict(STATS)
+        runner = tpw.run_bounded if bounded else tpw.run
+        with env(value), mock.patch.object(pw, '_filter_chunk', fake_filter):
+            return runner(self.t, self.clock, plan or tpw.Plan(), tempfile.mkdtemp(), s3q=self.s3q,
+                          pending=pending, done=done, name=name, workers=2, **kw)
+
+    def test_a_cell_done_by_a_reuse_on_node_before_this_one_started_stops_it(self):
+        first = self.finish(None, [tpw.CELL_KEY], 'n1')
+        self.assertEqual(first['exit_code'], 0, first['error'])
+        res = self.finish('0', [], 'n2', done={tpw.CELL_KEY}, start_done=[tpw.CELL_KEY])
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn(tpw.CELL, res['error'])
+        self.assertIn('qcache_reuse=false', res['error'])
+
+    def test_a_b0_filtered_from_the_cache_before_this_node_started_stops_it(self):
+        self.assertEqual(self.finish(None, [tpw.CELL_KEY], 'n1')['exit_code'], 0)
+        hit = self.finish(None, [self.B0], 'n2', done={tpw.CELL_KEY})
+        self.assertTrue(hit['pq'].get_cell_done('B_6_d0_L4')['qcache_hit'])
+        res = self.finish('0', [], 'n3', done={self.B0}, start_done=[self.B0])
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('qcache_hit', res['error'])
+
+    def test_an_all_off_run_is_not_stopped_by_the_start_check(self):
+        first = self.finish('0', [tpw.CELL_KEY], 'n1')
+        self.assertEqual(first['exit_code'], 0, first['error'])
+        res = self.finish('0', [], 'n2', done={tpw.CELL_KEY}, start_done=[tpw.CELL_KEY])
+        self.assertEqual(res['exit_code'], 0, res['error'])
+
+    def test_a_done_cell_with_no_summary_in_the_table_is_left_to_its_row_check(self):
+        res = self.finish('0', [], 'n2', done={tpw.CELL_KEY}, start_done=[tpw.CELL_KEY])
+        self.assertEqual(res['exit_code'], 0, res['error'])
+
+    def test_with_reuse_on_the_start_cells_are_not_looked_at(self):
+        self.assertEqual(self.finish(None, [tpw.CELL_KEY], 'n1')['exit_code'], 0)
+        res = self.finish(None, [], 'n2', done={tpw.CELL_KEY}, start_done=[tpw.CELL_KEY])
+        self.assertEqual(res['exit_code'], 0, res['error'])
+
+    def test_an_unreadable_summary_at_start_stops_the_run_rather_than_counting_the_cell(self):
+        from piece_store import S3Transient
+        from piece_queue_dynamo import DynamoPieceQueue as Q
+        self.assertEqual(self.finish('0', [tpw.CELL_KEY], 'n1')['exit_code'], 0)
+
+        def down(self, cell):
+            raise S3Transient('table down')
+        with mock.patch.object(Q, 'get_cell_done', down):
+            res = self.finish('0', [], 'n2', done={tpw.CELL_KEY}, start_done=[tpw.CELL_KEY])
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('cannot be read', res['error'])
+
+    # ---- N2: the four acceptance points -------------------------------------------------------------------
+
+    def reused_summary(self):
+        """The done summary of A1 as a reuse-on node leaves it."""
+        first = self.finish(None, [tpw.CELL_KEY], 'n1')
+        self.assertEqual(first['exit_code'], 0, first['error'])
+        return first['pq'].get_cell_done(tpw.CELL)
+
+    def test_n2_refresh_does_not_count_a_cell_whose_summary_is_unreadable_and_then_stops_on_it(self):
+        from piece_store import S3Transient
+        from piece_queue_dynamo import DynamoPieceQueue as Q
+        self.reused_summary()
+        real, calls = Q.get_cell_done, []
+
+        def flaky(self, cell):
+            calls.append(cell)
+            if len(calls) <= 3:
+                raise S3Transient('bad moment')
+            return real(self, cell)
+        with mock.patch.object(Q, 'get_cell_done', flaky):
+            res = self.finish('0', [tpw.CELL_KEY], 'n2', bounded=True)
+        self.assertNotEqual(res['exit_code'], 0, 'the cell was counted while its summary could not be read')
+        self.assertIn('qcache_reuse=false', res['error'])
+        self.assertEqual(tpw.rows(res['results']), [])
+
+    def other_node_finishes_during_the_search(self, patch_assemble=False):
+        """n2 (reuse off) searches A1; while it does, a reuse-on node 'finishes' it: from then on the table
+        answers with the reused summary (the table itself is not changed, so n2 assembles as usual)."""
+        from piece_queue_dynamo import DynamoPieceQueue as Q
+        summary = self.reused_summary()
+        flag = {'on': False}
+        real_get, real_asm = Q.get_cell_done, Q.try_assemble
+
+        def get(self, cell):
+            # Only the readers that count a cell see the other node's summary: the table's own assembly
+            # (try_assemble) keeps its real answer, so this reaches _record_finished_cell's check.
+            caller = sys._getframe(1).f_code.co_name
+            if flag['on'] and caller in ('_record_finished_cell', '_accept'):
+                return summary
+            return real_get(self, cell)
+
+        def asm(self, cell, on_claim=None):
+            return ('already_done', None) if flag['on'] else real_asm(self, cell, on_claim=on_claim)
+
+        class SignalPlan(tpw.Plan):
+            def __call__(me, *a):
+                flag['on'] = True
+                return tpw.Plan.__call__(me, *a)
+        self.t, self.s3q = tpw.FakeTable(), tpw.FakeS3Q()          # a fresh table for n2: A1 is not done in it
+        patches = [mock.patch.object(Q, 'get_cell_done', get)]
+        if patch_assemble:
+            patches.append(mock.patch.object(Q, 'try_assemble', asm))
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            return self.finish('0', [tpw.CELL_KEY], 'n2', plan=SignalPlan(), bounded=True)
+
+    def test_n2_a_cell_another_node_finished_while_this_one_assembled_is_checked_first(self):
+        res = self.other_node_finishes_during_the_search()
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('qcache_reuse=false', res['error'])
+        self.assertNotIn(tpw.CELL_KEY, res['done'])
+
+    def test_n2_already_done_at_assembly_is_checked_before_it_is_counted(self):
+        res = self.other_node_finishes_during_the_search(patch_assemble=True)
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('qcache_reuse=false', res['error'])
+        self.assertNotIn(tpw.CELL_KEY, res['done'])
+
+    def test_n2_already_done_at_seeding_is_checked_at_once(self):
+        from piece_queue_dynamo import DynamoPieceQueue as Q
+        self.reused_summary()
+        with mock.patch.object(Q, 'list_cells', lambda self: {}):       # the refresh cannot be what stops it
+            res = self.finish('0', [tpw.CELL_KEY], 'n2', bounded=True)
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('qcache_reuse=false', res['error'])
+        self.assertNotIn(tpw.CELL_KEY, res['done'])       # refused at seeding, not counted and caught later
+
+    def test_n2_the_end_of_the_run_checks_what_the_run_counted(self):
+        """A cell in the run's list that reached `done` without a check is caught before the run can end 0."""
+        self.reused_summary()
+        done = set()
+        real_run = pw.run_piece_queue
+
+        from piece_queue_dynamo import DynamoPieceQueue as Q
+
+        def sneaky(**kw):                    # the cell is counted done by a path that skips the check
+            kw['done'].add(tpw.CELL_KEY)
+            return real_run(**kw)
+        with mock.patch.object(pw, 'run_piece_queue', sneaky), \
+                mock.patch.object(Q, 'list_cells', lambda self: {}):      # the refresh cannot be what stops it
+            res = self.finish('0', [tpw.CELL_KEY], 'n2', done=done, start_done=[])
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('qcache_reuse=false', res['error'])
+
+    def test_a_row_this_node_built_without_the_flag_is_not_written(self):
+        start = self.clock()
+        with mock.patch.object(qcache_reuse, 'row_fields', lambda env=None: {}):
+            with env('0'):
+                res = self.finish('0', [tpw.CELL_KEY], 'n1')
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('assembled here', res['error'])
+        self.assertEqual(tpw.rows(res['results']), [])
+        self.assertLess(self.clock() - start, 60, 'the refusal was retried as a bad moment instead of stopping at once')
+
+
+@unittest.skipUnless(HAVE and HAVE_WORKER, 'needs the maths packages and the scheduler test harness')
+class DoneAtStartClassic(unittest.TestCase):
+    """N1, classic (non-piece-queue) worker: through the fake queue of analysis/test_reconcile.py."""
+
+    A1_ROW = {'case': 'A', 't': 13, 'delta': 1, 'L': 2, 'survivors': []}
+
+    def setUp(self):
+        r = trc.ReconcileTest('run_twins')
+        r.setUp()
+        self.addCleanup(r.doCleanups)
+        self.r = r
+        r.path.unlink(missing_ok=True)
+
+    def put_row(self, **flags):
+        self.r.path.write_text(json.dumps(dict(self.A1_ROW, **flags)) + '\n')
+
+    def run_off(self, value='0', **kw):
+        with env(value):
+            (events, code, q), out = said(lambda: self.r.run_twins(**kw))
+        return events, code, out
+
+    def test_a_row_a_reuse_on_node_wrote_stops_the_worker_before_any_work(self):
+        self.put_row(qcache_hit=True)
+        events, code, out = self.run_off(a1_free_at=1)
+        self.assertEqual(code[:0] or 'ERROR' in str(code), True)
+        self.assertIn('A_13_d1_L2', str(code))
+        self.assertIn('qcache_reuse refused A_13_d1_L2', out)
+        self.assertIn('1 done A1/B0 cell(s) checked', out)
+        self.assertEqual([e for e in events if e[0] in ('claim', 'mark_done')], [])
+
+    def test_a_row_from_before_the_switch_stops_the_worker(self):
+        self.put_row()
+        events, code, out = self.run_off(a1_free_at=1)
+        self.assertIn('qcache_reuse=false', str(code))
+
+    def test_a_row_that_says_reuse_was_off_is_counted_and_the_run_goes_on(self):
+        self.put_row(qcache_hit=False, qcache_reuse=False)
+        events, code, out = self.run_off(a1_free_at=1)
+        self.assertEqual(code, 0)
+        self.assertIn('1 done A1/B0 cell(s) checked', out)
+        self.assertIn(', 0 refused', out)
+        self.assertEqual([e[1] for e in events if e[0] == 'mark_done'], ['B_13_d0_L2'])    # only B0 was left
+
+    def test_the_start_line_counts_nothing_when_no_cell_is_done(self):
+        events, code, out = self.run_off(a1_free_at=1)
+        self.assertEqual(code, 0)
+        self.assertIn('0 done A1/B0 cell(s) checked', out)
+        self.assertIn(', 0 refused', out)
+
+    def test_with_reuse_on_the_rows_are_not_read_and_no_line_is_printed(self):
+        self.put_row(qcache_hit=True)
+        events, code, out = self.run_off(value=None, a1_free_at=1)
+        self.assertEqual(code, 0)
+        self.assertNotIn('qcache_reuse', out)
+
+    def test_an_s3_marker_a_reuse_on_node_wrote_stops_the_worker_at_start(self):
+        events, code, out = self.run_off(done_at=1, markers={'A_13_d1_L2': {'qcache_hit': True}})
+        self.assertIn('A_13_d1_L2', str(code))
+        self.assertIn('S3 done marker', out)
+        self.assertEqual([e for e in events if e[0] == 'mark_done'], [])
+
+    def test_an_unreadable_marker_stops_the_worker_at_start_instead_of_counting_the_cell(self):
+        events, code, out = self.run_off(done_at=1, markers={'A_13_d1_L2': OSError('S3 down')})
+        self.assertIn('cannot be read', str(code))
+        self.assertEqual([e for e in events if e[0] == 'mark_done'], [])
+
+    def test_a_marker_a_reuse_on_node_writes_during_the_run_stops_the_worker(self):
+        """The poll adds cells another node finished: here A1 shows in the listing from its 3rd call."""
+        events, code, out = self.run_off(done_at=3, wait='5',
+                                         markers={'A_13_d1_L2': {'qcache_hit': True, 'qcache_reuse': False}})
+        self.assertEqual(code, 1)
+        self.assertIn('qcache_reuse refused A_13_d1_L2', out)
+        self.assertEqual([e for e in events if e[0] == 'mark_done'], [])
+
+    def test_a_marker_that_says_reuse_was_off_is_counted_during_the_run(self):
+        events, code, out = self.run_off(done_at=3, markers={'A_13_d1_L2': {'qcache_hit': False,
+                                                                           'qcache_reuse': False}})
+        self.assertEqual(code, 76)          # not stopped: A1 counted, then the run idles out as in test_reconcile
+        self.assertNotIn('qcache_reuse refused', out)
+
+    def test_a_cell_whose_claim_answers_done_is_checked_before_it_is_counted(self):
+        self.put_row()           # not in the results: A1 is not done at start
+        self.r.path.unlink()
+        events, code, out = self.run_off(a1_free_at=1, claim_done=('A_13_d1_L2',),
+                                         markers={'A_13_d1_L2': {'qcache_hit': True, 'qcache_reuse': False}})
+        self.assertEqual(code, 1)
+        self.assertIn('qcache_reuse refused A_13_d1_L2', out)
+
+    def test_a_row_this_worker_built_without_the_flag_is_not_written_or_marked_done(self):
+        with mock.patch.object(qcache_reuse, 'row_fields', lambda env=None: {}):
+            events, code, out = self.run_off(a1_free_at=1)
+        self.assertEqual(code, 1)
+        self.assertIn('the row this node built', out)
+        self.assertEqual([e for e in events if e[0] == 'mark_done'], [])
+        self.assertFalse(self.r.path.exists() and self.r.path.read_text().strip())
 
 
 if __name__ == '__main__':
