@@ -10,6 +10,10 @@ files are tiny made-up ones. One test per reader, plus saved state, result rows 
   q_search._get_Q_lines        process_one_subtask (A1 and B0)       load_or_init_split (saved hits)
   worker.py: dispatch, _b0_cache_ready, _b0_waits                    piece_worker.py: fast path, _b0_waits_pq
   cluster/audit_cell.read_local_q                                    result rows carry qcache_reuse: false
+
+A mixed fleet (review gap G2): the setting is in a piece-queue cell's identity and in a shared test run's record,
+a done A1/B0 summary must say qcache_reuse=false for an off node to count it, and a worker with reuse off says
+so at start (`qcache_reuse=off` on stdout, `qcache_reuse: false` in run_start).
 """
 import contextlib
 import io
@@ -144,11 +148,30 @@ class SearchSide(unittest.TestCase):
                 got, calls, out = self.get_lines('A1B0')
             self.assertEqual((got[0], got[1], got[2], calls, out), (['1 2 3', '4 5 6'], 'qcache_hit', True, [], ''))
 
-    def test_get_Q_lines_still_reads_a_cell_own_cache_with_reuse_off(self):
-        path = q_search._qcache_path(11, 3, q_search.ceiling(*A1), mode='B0')
+    def own_cache(self, mode):
+        path = q_search._qcache_path(11, 3, q_search.ceiling(*A1), mode=mode)
         q_search._atomic_write(path, '8 8 8\n')
+        return path
+
+    def test_get_Q_lines_does_not_read_b0_own_cache_with_reuse_off(self):
+        # G5: _assemble_qcache also writes B0's own `_B0_` file; the one-shot run_case must not finish B0 from it.
+        path = self.own_cache('B0')
         with env('0'):
-            got, calls, _ = self.get_lines('B0')
+            got, calls, out = self.get_lines('B0')
+        self.assertEqual((got[0], got[2], len(calls)), (['7 7 7'], False, 1))
+        self.assertIn('qcache_reuse_off t11.L3.B0', out)
+
+    def test_get_Q_lines_reads_b0_own_cache_when_reuse_is_unset(self):
+        self.own_cache('B0')
+        for v in (None, '1'):
+            with env(v):
+                got, calls, out = self.get_lines('B0')
+            self.assertEqual((got[0], got[2], calls, out), (['8 8 8'], True, [], ''))
+
+    def test_get_Q_lines_keeps_the_own_cache_of_other_cells_with_reuse_off(self):
+        self.own_cache('A0')                # not an A1 or B0 cell: the switch is about those two
+        with env('0'):
+            got, calls, _ = self.get_lines('A0')
         self.assertEqual((got[0], got[2], calls), (['8 8 8'], True, []))
 
     # -- process_one_subtask, A1 and B0
@@ -264,25 +287,33 @@ class WorkerSide(unittest.TestCase):
                 self.assertEqual(('mark_done', 'B_13_d0_L2') in events, claims_b0)
 
     def test_dispatch_does_not_filter_the_cache_with_reuse_off(self):
+        # G6: A1 as well as B0. Narrowing the gate at worker.py's dispatch to B0 must fail this.
+        for cell_name in ('B0', 'A1'):
+            with self.subTest(cell=cell_name):
+                self.dispatch(cell_name)
+
+    def dispatch(self, cell_name):
         import importlib.util
         import concurrent.futures as cf
         r = self.r
+        cell = getattr(r, cell_name)
+        case, t, delta, L = cell
         for value in (None, '0'):
             with self.subTest(value=value), env(value):
                 r.path.unlink(missing_ok=True)
                 r.caps(1, [])
                 cache = r.base / 'qcache'
                 cache.write_text('')
-                state = lambda complete: dict(case='B', t=13, delta=0, L=2, queue=[] if complete else [[1], [2], [3]],
+                state = lambda complete: dict(case=case, t=t, delta=delta, L=L, queue=[] if complete else [[1], [2], [3]],
                                               complete=complete, subtasks_done=0, splits=0, Q_count=0, survivors=[])
                 q = mock.MagicMock()
                 q.ENUM_Q, q.ENUM_Q_VERSION = str(r.base / 'missing'), 1
                 q.degree_d.return_value = 29
-                q.ceiling.side_effect = lambda *a, **kw: int(a[:4] == r.B0)
+                q.ceiling.side_effect = lambda *a, **kw: int(a[:4] == cell)
                 q._qcache_path.return_value = str(cache)
                 q.load_or_init_split.side_effect = lambda *a, **kw: state(False)
                 q.split_result.side_effect = lambda st, **kw: dict(
-                    case='B', t=13, delta=0, L=2, survivors=[], Q_count=0, stderr='')
+                    case=case, t=t, delta=delta, L=L, survivors=[], Q_count=0, stderr='')
                 spec = importlib.util.spec_from_file_location('test_worker_reuse_off', trc.PIPE / 'worker.py')
                 worker = importlib.util.module_from_spec(spec)
                 with mock.patch.dict(sys.modules, q_search=q, stage1=mock.MagicMock()):
@@ -297,11 +328,18 @@ class WorkerSide(unittest.TestCase):
                 q.apply_spec_outcome.side_effect = lambda st, res, **kw: ('complete', dict(st, queue=[], complete=True))
                 args = ['worker', '--workers', '1', '--t-min', '13', '--t-max', '13',
                         '--caps-mode', 'certified', '--results-file', str(r.path)]
+                ledger = str(r.base / f'shadow_{cell_name}_{value}.jsonl')
                 with mock.patch.object(sys, 'argv', args), mock.patch.dict(
-                        os.environ, PISOT_EXCLUSIONS=str(r.cfg), PISOT_SHADOW_LEDGER='0'), \
+                        os.environ, PISOT_EXCLUSIONS=str(r.cfg), PISOT_SHADOW_LEDGER='1',
+                        PISOT_SHADOW_LEDGER_PATH=ledger), \
                         mock.patch.object(cf, 'ProcessPoolExecutor', cf.ThreadPoolExecutor):
-                    worker.main()
+                    _, out = said(worker.main)
                 self.assertEqual((len(filtered), len(plain) > 0), (1, False) if value is None else (0, True))
+                # Startup log: one line when off, none otherwise; run_start carries the setting only when off.
+                self.assertEqual(out.count('qcache_reuse=off'), 0 if value is None else 1)
+                with open(ledger) as f:
+                    start = [json.loads(ln) for ln in f if '"run_start"' in ln][0]
+                self.assertEqual(start.get('qcache_reuse'), None if value is None else False)
 
 
 @unittest.skipUnless(HAVE, f'needs the maths packages q_search imports: {WHY if not HAVE else ""}')
@@ -350,6 +388,152 @@ class PieceQueueSide(unittest.TestCase):
                 self.assertEqual(rows[('B', 0)].get('qcache_reuse'), None if waits else False)
                 self.assertEqual(rows[('A', 1)].get('qcache_reuse'), None if waits else False)
                 self.assertFalse(rows[('B', 0)]['qcache_hit'] and not waits)
+
+
+@unittest.skipUnless(HAVE, f'needs the maths packages q_search imports: {WHY if not HAVE else ""}')
+class MixedFleet(unittest.TestCase):
+    """G2: a node with reuse on (or on older code) must not finish A1 or B0 from the cache for nodes with it off."""
+
+    B0 = PieceQueueSide.B0
+
+    def ident(self, value, key=None):
+        with env(value):
+            return pw._cell_identity(key or tpw.CELL_KEY, {'mode': 'x', 'version': 1}, 2, 4)
+
+    def test_the_identity_changes_only_with_reuse_off(self):
+        default = self.ident(None)
+        self.assertNotIn('qcache_reuse', default)
+        self.assertEqual(self.ident('1'), default)
+        self.assertEqual(self.ident(''), default)
+        off = self.ident('0')
+        self.assertIs(off['qcache_reuse'], False)
+        self.assertEqual({k: v for k, v in off.items() if k != 'qcache_reuse'}, default)
+        self.assertEqual(self.ident('off'), off)
+
+    def test_nodes_that_disagree_cannot_share_a_cell(self):
+        from test_piece_queue_dynamo import FakeBlobs
+        t, clock = tpw.FakeTable(), tpw.Clock()
+        pq, _ = tpw.make_queue(t, owner='n1/aaaa', clock=clock, spill_bytes=3000, blob_store=FakeBlobs())
+        roots = [list(r) for r in tpw.ROOTS]
+        for first, second in ((None, '0'), ('0', None)):
+            cell = f'A_6_d1_L4_{first}'
+            self.assertEqual(pq.seed_cell(cell, self.ident(first), roots), 'created')
+            self.assertEqual(pq.seed_cell(cell, self.ident(first), roots), 'exists_same')
+            with self.assertRaises(ValueError):
+                pq.seed_cell(cell, self.ident(second), roots)
+
+    def finish(self, value, t, clock, s3q, pending, name, done=None):
+        def fake_filter(case, t_, delta, L, lines, trace_k):
+            return [], dict(STATS)
+        with env(value), mock.patch.object(pw, '_filter_chunk', fake_filter):
+            return tpw.run(t, clock, tpw.Plan(), tempfile.mkdtemp(), s3q=s3q, pending=pending, done=done,
+                           name=name, workers=2)
+
+    def test_an_off_node_refuses_an_a1_a_reuse_on_node_finished(self):
+        t, clock, s3q = tpw.FakeTable(), tpw.Clock(), tpw.FakeS3Q()
+        first = self.finish(None, t, clock, s3q, [tpw.CELL_KEY], 'n1')
+        self.assertEqual(first['exit_code'], 0, first['error'])
+        self.assertNotIn('qcache_reuse', first['pq'].get_cell_done(tpw.CELL))
+        res = self.finish('0', t, clock, s3q, [tpw.CELL_KEY], 'n2')
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('PISOT_QCACHE_REUSE is off here', res['error'])
+        self.assertIn('qcache_reuse=false', res['error'])
+        self.assertEqual(tpw.rows(res['results']), [])      # nothing was counted from it
+
+    def test_an_off_node_refuses_a_b0_a_reuse_on_node_filtered_from_the_cache(self):
+        t, clock, s3q = tpw.FakeTable(), tpw.Clock(), tpw.FakeS3Q()
+        self.assertEqual(self.finish(None, t, clock, s3q, [tpw.CELL_KEY], 'n1')['exit_code'], 0)
+        hit = self.finish(None, t, clock, s3q, [self.B0], 'n2', done={tpw.CELL_KEY})
+        self.assertEqual(hit['exit_code'], 0, hit['error'])
+        self.assertTrue(hit['pq'].get_cell_done('B_6_d0_L4')['qcache_hit'])
+        res = self.finish('0', t, clock, s3q, [self.B0], 'n3', done={tpw.CELL_KEY})
+        self.assertNotEqual(res['exit_code'], 0)
+        self.assertIn('qcache_hit', res['error'])
+
+    def test_off_nodes_share_a_run_and_say_so_in_the_done_summary(self):
+        t, clock, s3q = tpw.FakeTable(), tpw.Clock(), tpw.FakeS3Q()
+        first = self.finish('0', t, clock, s3q, [tpw.CELL_KEY], 'n1')
+        self.assertEqual(first['exit_code'], 0, first['error'])
+        summary = first['pq'].get_cell_done(tpw.CELL)
+        self.assertIs(summary['qcache_reuse'], False)
+        self.assertFalse(summary['qcache_hit'])
+        again = self.finish('0', t, clock, s3q, [tpw.CELL_KEY], 'n2')
+        self.assertEqual(again['exit_code'], 0, again['error'])
+
+    def test_a_reuse_on_node_still_accepts_whatever_is_done(self):
+        t, clock, s3q = tpw.FakeTable(), tpw.Clock(), tpw.FakeS3Q()
+        self.assertEqual(self.finish('0', t, clock, s3q, [tpw.CELL_KEY], 'n1')['exit_code'], 0)
+        self.assertEqual(self.finish(None, t, clock, s3q, [tpw.CELL_KEY], 'n2')['exit_code'], 0)
+
+    def test_the_done_summary_rule(self):
+        ok = {'qcache_hit': False, 'qcache_reuse': False}
+        with env('0'):
+            self.assertIsNone(qcache_reuse.reused_done_problem(ok))
+            self.assertIn('qcache_hit', qcache_reuse.reused_done_problem(dict(ok, qcache_hit=True)))
+            self.assertIn('older than the switch', qcache_reuse.reused_done_problem({'qcache_hit': False}))
+            self.assertIsNotNone(qcache_reuse.reused_done_problem(None))
+        with env(None):
+            self.assertIsNone(qcache_reuse.reused_done_problem({'qcache_hit': True}))
+
+
+@unittest.skipUnless(HAVE, f'needs the maths packages q_search imports: {WHY if not HAVE else ""}')
+class SharedRunRecord(unittest.TestCase):
+    """G2, classic worker: check_shared_run_env refuses a node whose reuse setting differs from the run's."""
+
+    class Q:
+        def __init__(self):
+            self.blobs = {}
+
+        def put_blob_once(self, name, body):
+            return self.blobs.setdefault(name, body) is body
+
+        def get_blob(self, name):
+            return self.blobs.get(name)
+
+    def check(self, q, value):
+        import worker
+        e = {} if value is None else {qcache_reuse.ENV: value}
+        return worker.check_shared_run_env(q, 'r1', env=e, tries=1, wait=0)
+
+    def test_nodes_that_disagree_refuse_each_other_in_both_orders(self):
+        for first, second in (('0', None), (None, '0'), ('0', '1')):
+            with self.subTest(first=first, second=second):
+                q = self.Q()
+                self.assertIsNone(self.check(q, first))
+                self.assertIsNone(self.check(q, first))
+                err = self.check(q, second)
+                self.assertIn('PISOT_QCACHE_REUSE', err)
+
+    def test_nodes_that_agree_share_a_run(self):
+        for a, b in ((None, '1'), ('0', 'off')):
+            q = self.Q()
+            self.assertIsNone(self.check(q, a))
+            self.assertIsNone(self.check(q, b))
+
+    def test_a_default_run_is_recorded_as_before_and_an_off_run_says_so(self):
+        import worker
+        q = self.Q()
+        self.check(q, None)
+        self.assertNotIn('qcache_reuse', json.loads(q.blobs[worker.RUN_SETTINGS]))
+        q = self.Q()
+        self.check(q, '0')
+        self.assertIs(json.loads(q.blobs[worker.RUN_SETTINGS])['qcache_reuse'], False)
+
+    def test_a_run_started_by_code_older_than_the_switch_counts_as_reuse_on(self):
+        import worker
+        q = self.Q()
+        self.check(q, None)                                   # same bytes an old node writes
+        self.assertIn('PISOT_QCACHE_REUSE=on', self.check(q, '0'))
+
+
+class StartLine(unittest.TestCase):
+    def test_one_line_only_when_reuse_is_off(self):
+        for v, want in ((None, ''), ('1', ''), ('0', 'qcache_reuse=off')):
+            with self.subTest(v=v), env(v):
+                got, out = said(qcache_reuse.announce)
+                self.assertEqual(got, bool(want))
+                self.assertEqual(out.count('qcache_reuse=off'), 1 if want else 0)
+                self.assertLessEqual(out.count('\n'), 1)
 
 
 @unittest.skipUnless(HAVE, f'needs the maths packages q_search imports: {WHY if not HAVE else ""}')

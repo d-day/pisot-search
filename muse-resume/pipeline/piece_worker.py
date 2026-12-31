@@ -236,6 +236,9 @@ def _cell_identity(key, caps, trace_k, split_depth):
         enum_q_env=enum_q_env,
         walk_engine=os.environ.get('PISOT_WALK_ENGINE', '').strip() or 'default',
         inline_lll_nodes=os.environ.get('PISOT_INLINE_LLL_NODES', '').strip() or 'default',
+        # Only with reuse off (a default identity is unchanged): nodes that disagree about the cache cannot
+        # share a cell, because roots.json (written by whoever seeds it) must match every piece's identity.
+        **qcache_reuse.row_fields(),
     )
 
 
@@ -767,6 +770,27 @@ def run_piece_queue(
         return twin in remaining or label(twin) in seeded_set
 
     refresh_at = [0.0]
+    reuse_checked = set()
+
+    def _refuse_reused_done(k, cell_str):
+        """With reuse off, stop (never accept) an A1 or B0 cell that another node finished as a cache hit or
+        without saying reuse was off: that node never enumerated it. Read once per cell; an unreadable
+        summary is looked at again at the next refresh."""
+        if qcache_reuse.enabled() or (k[0], k[2]) not in (('A', 1), ('B', 0)) or cell_str in reuse_checked:
+            return
+        try:
+            summary = pq.get_cell_done(cell_str)
+        except S3Transient:
+            return
+        if summary is None:
+            return
+        reuse_checked.add(cell_str)
+        why = qcache_reuse.reused_done_problem(summary)
+        if why:
+            by = summary.get('assembled_by', 'another node') if isinstance(summary, dict) else 'another node'
+            raise PieceQueueFatal(
+                f'PISOT_QCACHE_REUSE is off here, but {cell_str} was finished by {by}: {why}. '
+                'Not counting it. Use the same setting on every node, on current code, or a new queue path.')
 
     def _refresh_done_cells(force=False):
         """Sync done cells from the DynamoDB _run index, at most every REFRESH_EVERY_SEC (a
@@ -783,8 +807,10 @@ def run_piece_queue(
             cells_map = {}
         for cell_str, st in cells_map.items():
             if st == 'done':
-                assembled_done.add(cell_str)
                 k = key_by_cell.get(cell_str)
+                if k is not None:
+                    _refuse_reused_done(k, cell_str)
+                assembled_done.add(cell_str)
                 if k is not None:
                     done.add(k)
             elif st == 'open' and cell_str in key_by_cell and cell_str not in seeded_set:
@@ -1028,6 +1054,7 @@ def run_piece_queue(
             'nodes_total': (row.get('split') or {}).get('nodes_total', 0),
             'qcache_hit': bool(row.get('qcache_hit')),
             'assembled_by': pq.owner, 'ts': time.time(),
+            **qcache_reuse.row_fields(),
         }
         cov_row = row.get('coverage') if isinstance(row.get('coverage'), dict) else {}
         qcache_sha = (hashlib.sha256(qcache_blob).hexdigest() if qcache_blob is not None

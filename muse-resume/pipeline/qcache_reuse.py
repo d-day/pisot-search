@@ -33,6 +33,33 @@ def blocked(label, path=None, exists=None):
     return True
 
 
-def row_fields():
-    """{'qcache_reuse': False} for a result row made with reuse off; {} otherwise, so a default row is unchanged."""
-    return {} if enabled() else {'qcache_reuse': False}
+def row_fields(env=None):
+    """{'qcache_reuse': False} with reuse off; {} otherwise, so a default row, done summary, run record or
+    cell identity is byte for byte what it was before the switch existed. The same field marks a result row,
+    a piece-queue done summary, the shadow ledger's run_start event and a piece-queue cell's identity."""
+    return {} if enabled(env) else {'qcache_reuse': False}
+
+
+def announce(log=print):
+    """One line `qcache_reuse=off` at worker start when reuse is off (nothing otherwise, so a default log is
+    unchanged). Returns True when it printed."""
+    if enabled():
+        return False
+    log('qcache_reuse=off (no A1 or B0 cell is finished from the shared A1B0 Q-cache)', flush=True)
+    return True
+
+
+def reused_done_problem(summary):
+    """With reuse off: why a piece queue's done summary of an A1 or B0 cell cannot stand, or None.
+    A summary that says `qcache_hit`, or does not say `qcache_reuse: false`, comes from a node with reuse
+    on or on code older than the switch; the cell may never have been enumerated. With reuse on: None."""
+    if enabled():
+        return None
+    if not isinstance(summary, dict):
+        return 'its done summary is unreadable'
+    if summary.get('qcache_hit'):
+        return 'its done summary says qcache_hit (finished from the shared Q-cache)'
+    if summary.get('qcache_reuse') is not False:
+        return ('its done summary does not say qcache_reuse=false (written by a node with reuse on, '
+                'or by code older than the switch)')
+    return None

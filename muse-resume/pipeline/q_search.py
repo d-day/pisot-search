@@ -939,8 +939,9 @@ def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2, name=None
     qp = _qcache_path(t, L, ceil, mode=mode or 'RAW', trace_k=trace_k)
     if use_cache:
         os.makedirs(CKPT_DIR, exist_ok=True)
-        # The shared A1B0 file is never read with reuse off (A1 included); it is still written below.
-        if os.path.exists(qp) and not (mode == 'A1B0' and qcache_reuse.blocked(f't{t}.L{L}.{mode}', qp)):
+        # With reuse off no A1 or B0 cache file is read: not the shared A1B0 file (A1 included) and not B0's own
+        # `_B0_` file that _assemble_qcache also writes. Other modes keep their own cache. Files are still written below.
+        if os.path.exists(qp) and not (mode in ('A1B0', 'B0') and qcache_reuse.blocked(f't{t}.L{L}.{mode}', qp)):
             with open(qp) as f:
                 lines = [ln for ln in f.read().splitlines() if ln.strip()]
             return lines, 'qcache_hit', True

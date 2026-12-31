@@ -562,6 +562,8 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0, caps_versio
         rec['split_bias_pct'] = bias
     if geo:
         rec['init_e2_geo'] = True
+    reuse = qcache_reuse.enabled(env_)
+    rec.update(qcache_reuse.row_fields(env_))    # recorded only when off: a default run is recorded as before
     if caps_version is not None:
         rec['caps_version'] = caps_version
     body = json.dumps(rec, sort_keys=True).encode()
@@ -592,6 +594,13 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0, caps_versio
                         f'split_bias_pct={old.get("split_bias_pct", 50)}, '
                         f'init_e2_geo={bool(old.get("init_e2_geo", False))}; this node has '
                         f'{bias}, {geo}. Use the same settings on every node of a run, or a new run id.')
+            if (old.get('qcache_reuse') is not False) != reuse:
+                # A record without the field comes from a node with reuse on, or code older than the switch.
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
+                        f'PISOT_QCACHE_REUSE={"off" if old.get("qcache_reuse") is False else "on"}, this node has '
+                        f'{"on" if reuse else "off"}. A node with reuse on can finish B0 from the shared Q-cache '
+                        'and the others would count it. Use the same setting (and current code) on every node '
+                        'of a run, or a new run id.')
             differs = caps_mismatch(old, caps_version)
             if differs:
                 return (f'test run {run_id} was started (on {old.get("host", "?")}) with {differs}. '
@@ -1106,6 +1115,7 @@ def main():
     _write_run_file()
     init_phases['plan_sec'] = round(time.perf_counter() - _t_plan_start, 4)
     init_phases['total_init_sec'] = round(time.perf_counter() - t_proc_start, 4)
+    qcache_reuse.announce()
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),
@@ -1118,6 +1128,7 @@ def main():
                 max_subtasks=args.max_subtasks or None,
                 inline_lll=os.environ.get('STAGE2_INLINE_LLL', '1') != '0',
                 lazy_claim=lazy_claim,
+                **qcache_reuse.row_fields(),
                 **({'astra_walk': walk_engine} if walk_engine != 'python' else {}),
                 init_phases=init_phases)
     submit_info = {}   # Future -> (submit wall time, eff_timeout, atomic_round)
