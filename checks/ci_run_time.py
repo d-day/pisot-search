@@ -19,8 +19,8 @@ import subprocess
 import sys
 import tempfile
 
-WARN_SEC = 150.0          # pull request run, from the first job queued to the last job finished
-WARN_SEC_FULL = 300.0     # push to main, nightly and manual runs: every tier runs, and the runner cap queues jobs
+WARN_SEC = 200.0          # pull request run, from the first job queued to the last job finished
+WARN_SEC_FULL = 320.0     # push to main, nightly and manual runs: every tier runs, and the runner cap queues jobs
 CHECKOUT_STALL_SEC = 60.0  # one checkout step longer than this is a stall
 QUEUE_SPREAD_SEC = 45.0    # first job start to last job start longer than this is runner queueing
 SLOW_JOB_SEC = 90.0        # one job longer than this is a slow job

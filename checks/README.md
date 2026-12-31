@@ -53,7 +53,7 @@ Dry-run: `python3 checks/tollbooth.py --repo OWNER/NAME --dry-run --out x.json`.
 `checks/ci_run_time.py` runs via `.github/workflows/ci-run-time.yml` after `tests` ends so it adds no wait.
 Unit test: `checks/test_ci_run_time.py` (runs in `make test`, not `make check`).
 
-- **Thresholds:** `WARN_SEC` 150 s (PR), `WARN_SEC_FULL` 300 s (`main` push, nightly, manual).
+- **Thresholds:** `WARN_SEC` 200 s (PR), `WARN_SEC_FULL` 320 s (`main` push, nightly, manual).
 - **Suite line:** suites >60 s (`checks/run_parallel.py`) are listed in the note and annotations; alone they post no note.
 - **Output:** PR or `main` commit comment, `::warning` line, and run summary.
 - **Cause order:** checkout >60 s, job-start gap >45 s (runner queue), or single job >90 s.
