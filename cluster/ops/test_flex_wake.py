@@ -184,7 +184,7 @@ class FlexPlan(unittest.TestCase):
         self.assertEqual(dict((n, a) for n, a, _ in got)['new'], 'skip')
 
     def test_the_fleet_limit_still_applies_on_top(self):
-        got = plan(JOB, [flex()], fleet_spent=299.0)
+        got = plan(JOB, [flex()], fleet_spent=wake.FLEET_HARD - 1.0)
         self.assertEqual(got[0][1], 'skip')
         self.assertIn('pass $', got[0][2])
 
@@ -245,11 +245,14 @@ def fixed_text(name='a', hourly='0.40'):
 
 
 class Store:
-    def __init__(self, names, busy=()):
-        self.names, self.busy = names, set(busy)
+    def __init__(self, names, busy=(), unreported=(), broken=False):
+        self.names, self.busy, self.unreported, self.broken = names, set(busy), set(unreported), broken
 
     def nodes(self):
-        return {n: dict(GOOD_REPORT, memory_gb=64, **({'job': 'other-job'} if n in self.busy else {})) for n in self.names}
+        if self.broken:
+            raise OSError('S3 timed out')
+        return {n: dict(GOOD_REPORT, memory_gb=64, **({'job': 'other-job'} if n in self.busy else {}))
+                for n in self.names if n not in self.unreported}
 
 
 class Run(unittest.TestCase):
@@ -537,6 +540,276 @@ class FixedNodesAreUnchanged(unittest.TestCase):
             return 0, fixed_text(name)
         wake.gather_facts(['a'], ops=ops, read=lambda uri: ('missing', None))
         self.assertIn('if [ "$PROVIDER" != local ] && [ "${WAKE:-}" = auto ]; then node_state', scripts[0])
+
+
+NOON = 1798804800
+
+
+class RunBase(unittest.TestCase):
+    """Run's setUp (no real ledger or lock, cleaned up properly) and go(), for the review classes below."""
+    setUp = Run.setUp
+    go = Run.go
+
+
+class ReviewFirstStart(RunBase):
+    """Review item 1: a brand-new flex node has never reported and must still be startable."""
+
+    def test_a_flex_node_with_no_machine_and_no_report_is_a_first_start_when_the_list_was_read(self):
+        got = wake.judge(flex(report=None, reports_read=True), JOB)
+        self.assertEqual(got[0], 'start')
+        self.assertIn('first start', got[1])
+
+    def test_without_proof_the_list_was_read_a_missing_report_still_refuses(self):
+        got = wake.judge(flex(report=None), JOB)
+        self.assertEqual(got[0], 'skip')
+        self.assertIn('never reported', got[1])
+
+    def test_a_report_that_says_held_still_refuses(self):
+        got = wake.judge(flex(report={'memory_gb': 64}, reports_read=True), JOB)
+        self.assertEqual(got[0], 'skip')
+        self.assertIn('powers off when idle', got[1])
+
+    def test_a_fixed_node_with_no_report_is_unchanged(self):
+        got = wake.judge(node('a', report=None, reports_read=True), JOB)
+        self.assertEqual(got[0], 'skip')
+        self.assertIn('never reported', got[1])
+
+    def test_a_stopped_flex_machine_with_no_report_is_not_a_first_start(self):
+        self.assertEqual(wake.judge(flex(state='stopped', report=None, reports_read=True), JOB)[0], 'skip')
+
+    def test_through_run_a_new_flex_node_starts(self):
+        f = Fakes({'oci-flex-1': flex_text()})
+        lines = []
+        started = wake.run(dict(JOB), Store(['oci-flex-1'], unreported=['oci-flex-1']), wake.AUTO, say=lines.append,
+                           ops=f.ops, read=f.read, names=['oci-flex-1'], all_names=['oci-flex-1'], yes=True)
+        self.assertEqual(started, ['oci-flex-1'])
+        self.assertEqual(len(f.acquires()), 1)
+        self.assertTrue(any('first start' in l for l in lines))
+
+    def test_through_run_an_unreadable_job_list_starts_nothing(self):
+        f = Fakes({'oci-flex-1': flex_text()})
+        with self.assertRaises(OSError):
+            wake.run(dict(JOB), Store(['oci-flex-1'], broken=True), wake.AUTO, say=lambda *_: None, ops=f.ops,
+                     read=f.read, names=['oci-flex-1'], all_names=['oci-flex-1'], yes=True)
+        self.assertEqual(f.acquires(), [])
+
+
+class ReviewCheckedState(unittest.TestCase):
+    """Amendment 3: flex clusters read the state with lib.sh `node_state_checked`; without it the state is `unknown`."""
+
+    def state_line(self, lib):
+        import shutil
+        import subprocess
+        bash = shutil.which('bash')
+        if not bash:
+            self.skipTest('no bash here')
+        f = Fakes({'oci-flex-1': flex_text()})
+        wake.gather_facts(['oci-flex-1'], f.ops, f.read)
+        script = f.calls[0][1]
+        env = dict(os.environ, PROVIDER='oci', NODE_SHAPE='flex', WAKE='auto', CLUSTER='c')
+        out = subprocess.run([bash, '-c', lib + '\n' + script], capture_output=True, text=True, env=env, timeout=20)
+        lines = out.stdout.splitlines()
+        return lines[6]
+
+    def test_without_the_function_the_state_is_unknown(self):
+        self.assertEqual(self.state_line('node_state() { echo none; }'), 'unknown')
+
+    def test_with_the_function_its_answer_is_used_not_node_states(self):
+        self.assertEqual(self.state_line('node_state() { echo none; }\nnode_state_checked() { echo terminating; }'),
+                         'terminating')
+
+    def test_a_fixed_node_still_calls_node_state(self):
+        f = Fakes({'a': fixed_text('a')})
+        wake.gather_facts(['a'], f.ops, f.read)
+        self.assertIn('then node_state;', f.calls[0][1])
+
+    def test_terminating_counts_as_up_and_never_starts(self):
+        s = FB.settings({FB.ENV_NODES: '1'})
+        got = plan(JOB, [flex('dying', state='terminating'), flex('new')], now=NOON, flex_settings=s)
+        self.assertEqual(dict((n, a) for n, a, _ in got)['new'], 'skip')
+        self.assertEqual(dict((n, a) for n, a, _ in got)['dying'], 'skip')
+
+    def test_unknown_and_empty_still_refuse_all_flex_starts(self):
+        for state in ('unknown', ''):
+            got = plan(JOB, [flex('odd', state=state), flex('new')], now=NOON)
+            self.assertEqual(dict((n, a) for n, a, _ in got)['new'], 'skip')
+
+    def test_only_none_and_terminated_mean_no_machine(self):
+        self.assertTrue(wake.flex_acquirable(flex(state='none')))
+        self.assertTrue(wake.flex_acquirable(flex(state='terminated')))
+        for state in ('terminating', 'unknown', '', 'running'):
+            self.assertFalse(wake.flex_acquirable(flex(state=state)), state)
+
+
+class ReviewUnclearMachines(RunBase):
+    """Review item 2: every flex machine that may exist counts; an unclear one refuses all flex starts."""
+
+    def test_unknown_and_empty_states_refuse_a_flex_start_and_name_the_cluster(self):
+        for state in ('unknown', ''):
+            got = plan(JOB, [flex('new'), flex('odd', state=state)], now=NOON)
+            verdict = {n: (a, w) for n, a, w in got}
+            self.assertEqual(verdict['new'][0], 'skip', state)
+            self.assertIn('odd', verdict['new'][1])
+            self.assertIn('cannot be told', verdict['new'][1])
+
+    def test_a_cluster_whose_file_could_not_be_loaded_refuses_and_is_named(self):
+        clusters = wake.FactList([flex('new')])
+        clusters.failed = ['broken-one']
+        got = plan(JOB, clusters, now=NOON)
+        self.assertEqual(got[0][1], 'skip')
+        self.assertIn('broken-one', got[0][2])
+
+    def test_gather_facts_remembers_the_names_that_failed(self):
+        f = Fakes({'good': flex_text('good')})
+        orig = f.ops
+        f.ops = lambda name, script, **kw: (1, '') if name == 'bad' else orig(name, script, **kw)
+        got = wake.gather_facts(['good', 'bad'], f.ops, f.read)
+        self.assertEqual(([c['name'] for c in got], got.failed), (['good'], ['bad']))
+
+    def test_every_unclear_state_counts_toward_the_node_limit(self):
+        s = FB.settings({FB.ENV_NODES: '1'})
+        for state in ('running', 'pending', 'stopping'):
+            got = plan(JOB, [flex(f'up', state=state, flex_now={'vcpus': 32}), flex('new')], now=NOON, flex_settings=s)
+            self.assertEqual(dict((n, a) for n, a, _ in got)['new'], 'skip', state)
+
+    def test_a_stopped_machine_is_not_counted_as_up(self):
+        s = FB.settings({FB.ENV_NODES: '1'})
+        got = plan(JOB, [flex('st', state='stopped'), flex('new')], now=NOON, flex_settings=s)
+        self.assertEqual(dict((n, a) for n, a, _ in got)['new'], 'start')
+
+    def test_the_state_is_read_for_a_flex_cluster_whatever_its_wake(self):
+        f = Fakes({'oci-flex-1': flex_text()})
+        wake.gather_facts(['oci-flex-1'], f.ops, f.read)
+        script = f.calls[0][1]
+        self.assertIn('[ "${NODE_SHAPE:-fixed}" = flex ]; then { type node_state_checked', script)
+        self.assertNotIn('"${WAKE:-}" = auto ]; then { type node_state_checked', script)    # not tied to WAKE
+
+    def test_a_flex_node_with_wake_unset_that_runs_counts_for_the_limits_in_a_run(self):
+        # WAKE unset: it never starts a job, but the machine runs and spends
+        texts = {'wake-off': '\n'.join(['oci', '', 'wake-off', 's3://b/status_wake-off.json', '90', '0.14', 'running',
+                                         'flex', 'VM.Standard.E4.Flex', '64 32', '64', '0.70']) + '\n',
+                 'new': flex_text('new')}
+        f = Fakes(texts)
+        r = self
+        with mock.patch.dict(os.environ, {FB.ENV_NODES: '1'}):
+            started, lines = r.go(f, ['wake-off', 'new'], yes=True, busy=['wake-off'])
+        self.assertEqual((started, f.acquires()), ([], []))
+
+    def test_a_run_limited_to_some_names_still_counts_all_flex_clusters(self):
+        texts = {'other': flex_text('other', state='running'), 'new': flex_text('new')}
+        f = Fakes(texts)
+        lines = []
+        with mock.patch.dict(os.environ, {FB.ENV_NODES: '1'}), mock.patch.object(FB, 'ledger_uri', lambda *a, **k: ''), \
+                tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {FB.ENV_LOCK: os.path.join(d, 'l')}):
+            started = wake.run(dict(JOB), Store(['new', 'other'], busy=['other']), wake.AUTO, say=lines.append,
+                               ops=f.ops, read=f.read, names=['new'], all_names=['new', 'other'], yes=True)
+        self.assertEqual((started, f.acquires()), ([], []))
+        self.assertTrue(any('at most 1' in l for l in lines))
+
+    def test_the_re_read_under_the_lock_refuses_when_another_cluster_became_unclear(self):
+        f = Fakes({'new': flex_text('new'), 'other': flex_text('other', state='running')},
+                  states_after={'other': 'unknown'})
+        with tempfile.TemporaryDirectory() as d:
+            lock = lambda: FB.start_lock(os.path.join(d, 'l'))  # noqa: E731
+            first = wake.gather_facts(['new', 'other'], f.ops, f.read)
+            how, why = wake.start_flex_checked(first[0], JOB, ['new', 'other'], f.ops, f.read, FB.settings({}),
+                                               lock=lock, now=lambda: NOON, say=lambda *_: None)
+        self.assertEqual(how, wake.REFUSED)
+        self.assertIn('other', why)
+        self.assertEqual(f.acquires(), [])
+
+
+class ReviewUnsureHalts(RunBase):
+    """Review item 3: after an unsure result no further flex node is started in the same run."""
+
+    def test_after_exit_1_the_next_flex_node_is_not_started(self):
+        r = self
+        f = Fakes({'oci-flex-1': flex_text('oci-flex-1'), 'oci-flex-2': flex_text('oci-flex-2')},
+                  acquire_rc={'oci-flex-1': 1, 'oci-flex-2': 0})
+        started, lines = r.go(f, ['oci-flex-1', 'oci-flex-2'], yes=True, wanted=2)
+        self.assertEqual(len(f.acquires()), 1)
+        self.assertEqual(started, [])
+        text = '\n'.join(lines)
+        self.assertIn('came out unsure', text)
+        self.assertIn('do NOT start it again', text)
+
+    def test_after_a_timeout_the_next_flex_node_is_not_started_either(self):
+        r = self
+        f = Fakes({'oci-flex-1': flex_text('oci-flex-1'), 'oci-flex-2': flex_text('oci-flex-2')},
+                  acquire_rc={'oci-flex-1': 124, 'oci-flex-2': 0})
+        r.go(f, ['oci-flex-1', 'oci-flex-2'], yes=True, wanted=2)
+        self.assertEqual(len(f.acquires()), 1)
+
+    def test_flex_nodes_start_one_after_another(self):
+        r = self
+        order, running = [], [0]
+        f = Fakes({'oci-flex-1': flex_text('oci-flex-1'), 'oci-flex-2': flex_text('oci-flex-2')})
+        orig = f.ops
+
+        def ops(name, script, **kw):
+            if 'acquire' in script:
+                running[0] += 1
+                order.append((name, running[0]))
+                time.sleep(0.05)
+                running[0] -= 1
+            return orig(name, script, **kw)
+        f.ops = ops
+        started, _ = r.go(f, ['oci-flex-1', 'oci-flex-2'], yes=True, wanted=2)
+        self.assertEqual(sorted(started), ['oci-flex-1', 'oci-flex-2'])
+        self.assertTrue(all(n == 1 for _, n in order), order)       # never two acquires at once
+
+
+class ReviewExposure(unittest.TestCase):
+    """Review item 6: the flex limits use the node's cap room, not the job's --budget."""
+
+    def test_a_small_job_budget_does_not_shrink_the_flex_exposure(self):
+        small = dict(JOB, budget_usd=1)
+        # 12 h x $0.70 = $8.40 can still be spent today whatever job comes next; $75 + $8.40 passes the $80 day limit
+        self.assertEqual(plan(small, [flex()], now=NOON, flex_facts=facts(today=75.0))[0][1], 'skip')
+        self.assertEqual(plan(small, [flex()], now=NOON, flex_facts=facts(today=71.6))[0][1], 'start')
+
+    def test_the_fleet_wide_check_still_uses_the_jobs_limit(self):
+        small = dict(JOB, budget_usd=1)
+        got = plan(small, [flex()], now=NOON, fleet_spent=wake.FLEET_HARD - 1.0)
+        self.assertEqual(got[0][1], 'start')
+
+    def test_the_total_limit_uses_the_cap_room_too(self):
+        small = dict(JOB, budget_usd=1)
+        self.assertEqual(plan(small, [flex()], now=NOON, flex_facts=facts(total=245.0))[0][1], 'skip')
+
+
+class ReviewStoppedMachine(RunBase):
+    """Review item 8: a stopped flex machine starts through the locked, re-read path (start.sh, not acquire)."""
+
+    def test_a_stopped_flex_machine_goes_through_start_sh_after_the_limit_check(self):
+        r = self
+        f = Fakes({'oci-flex-1': flex_text('oci-flex-1', state='stopped')})
+        started, lines = r.go(f, ['oci-flex-1'], yes=True)
+        self.assertEqual(started, ['oci-flex-1'])
+        self.assertEqual(f.acquires(), [])
+        self.assertEqual(f.started, ['oci-flex-1'])
+        self.assertTrue(any('inside the flex limits' in l for l in lines))
+
+    def test_a_stopped_flex_machine_is_refused_when_the_limits_say_no(self):
+        r = self
+        f = Fakes({'oci-flex-1': flex_text('oci-flex-1', state='stopped')})
+        with mock.patch.dict(os.environ, {FB.ENV_DAY: '0'}):
+            started, lines = r.go(f, ['oci-flex-1'], yes=True)
+        self.assertEqual((started, f.started), ([], []))
+        self.assertTrue(any('day limit' in l for l in lines))
+
+    def test_the_state_at_the_re_read_decides_the_way_to_start(self):
+        r = self
+        f = Fakes({'oci-flex-1': flex_text('oci-flex-1', state='stopped')}, states_after={'oci-flex-1': 'none'})
+        started, _ = r.go(f, ['oci-flex-1'], yes=True)
+        self.assertEqual(len(f.acquires()), 1)
+        self.assertEqual(started, ['oci-flex-1'])
+
+    def test_the_price_the_limits_checked_is_passed_to_acquire(self):
+        r = self
+        f = Fakes({'oci-flex-1': flex_text('oci-flex-1')})
+        r.go(f, ['oci-flex-1'], yes=True)
+        self.assertIn('--max-hourly 0.7', f.acquires()[0][1])
 
 
 if __name__ == '__main__':

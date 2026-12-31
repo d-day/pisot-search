@@ -101,8 +101,12 @@ OCID = 'ocid1.volume.oc1.us-ashburn-1.aaaabbbbccccdddd'
 
 
 class FakeStore:
-    def __init__(self, reports=None, specs=None, notes=(), broken=False):
-        self.reports, self.specs, self.notes, self.broken = reports or {}, specs or {}, list(notes), broken
+    """The shared store as old_disks reads it: reports, job specs, data notes (`where/<job>@<node>`) and what is in S3."""
+
+    def __init__(self, reports=None, specs=None, notes=None, copied=None, broken=False, s3_broken=False):
+        self.reports, self.specs, self.broken, self.s3_broken = reports or {}, specs or {}, broken, s3_broken
+        self.notes = notes or {}        # (job, node) -> {'state', 'first_ts', 'last_ts'}
+        self.copied = copied or {}      # (job, node) -> newest object time in S3
 
     def nodes(self):
         if self.broken:
@@ -110,10 +114,24 @@ class FakeStore:
         return self.reports
 
     def _list(self, sub, stem=''):
-        return self.notes
+        return [f'{j}@{n}' for (j, n) in self.notes]
+
+    def data_of(self, jid):
+        if self.s3_broken:
+            raise OSError('S3 timed out')
+        return {n: v for (j, n), v in self.notes.items() if j == jid}
+
+    def newest_copy(self, jid, node, program=False):
+        if self.s3_broken:
+            raise OSError('S3 timed out')
+        return self.copied.get((jid, node))
 
     def get(self, jid):
         return self.specs.get(jid)
+
+
+def ended(first=100, last=200):
+    return {'state': 'ended', 'first_ts': first, 'last_ts': last}
 
 
 def ops_for(text, rc=0):
@@ -129,19 +147,51 @@ class OldDisks(unittest.TestCase):
         code = old_disks.report('oci-flex-1', store, ops_for(text, rc), say=lines.append)
         return code, '\n'.join(lines)
 
-    def copying(self):
-        return {'a': job(copy=True)}
+    def shown(self, **kw):
+        """A node whose job `a` ended there with its results in S3, as the store itself shows it."""
+        base = dict(reports={'oci-flex-1': {'ran_jobs': ['a']}}, specs={'a': job(copy=True)},
+                    notes={('a', 'oci-flex-1'): ended()}, copied={('a', 'oci-flex-1'): 250})
+        base.update(kw)
+        return FakeStore(**base)
 
-    def test_safe_when_every_job_copies_results_and_nothing_is_uncopied(self):
-        store = FakeStore({'oci-flex-1': {'ran_jobs': ['a']}}, self.copying())
-        code, out = self.say(store)
+    def test_safe_only_when_the_store_shows_the_results_in_s3_after_the_job_ended(self):
+        code, out = self.say(self.shown())
         self.assertEqual(code, 0)
         self.assertIn('SAFE', out)
         self.assertIn('domain 2', out)
         self.assertNotIn('NOT SAFE', out)
 
+    def test_the_jobs_settings_alone_are_not_enough(self):
+        store = self.shown(notes={}, copied={})     # the job says it copies, the store shows nothing
+        self.assertIn('UNKNOWN', self.say(store)[1])
+
+    def test_a_note_that_still_says_running_is_unknown(self):
+        store = self.shown(notes={('a', 'oci-flex-1'): {'state': 'running', 'first_ts': 100, 'last_ts': 150}})
+        out = self.say(store)[1]
+        self.assertIn('UNKNOWN', out)
+        self.assertIn('still says `running`', out)
+
+    def test_results_older_than_the_run_do_not_count(self):
+        self.assertIn('UNKNOWN', self.say(self.shown(copied={('a', 'oci-flex-1'): 50}))[1])
+
+    def test_reclaim_then_a_new_machine_with_an_empty_not_copied_is_not_safe_to_call_safe(self):
+        # The old machine lost power while job `a` ran: its note stays `running` and it never said what it had not copied.
+        # The replacement reports under the same node name with nothing uncopied. The latest report alone would say SAFE.
+        store = self.shown(reports={'oci-flex-1': {'ran_jobs': ['a'], 'not_copied': []}},
+                           notes={('a', 'oci-flex-1'): {'state': 'running', 'first_ts': 100, 'last_ts': 150}},
+                           copied={})
+        out = self.say(store)[1]
+        self.assertNotIn(': SAFE', out)
+        self.assertIn('UNKNOWN', out)
+
+    def test_a_job_running_now_is_never_safe(self):
+        store = self.shown(reports={'oci-flex-1': {'ran_jobs': ['a'], 'job': 'a'}})
+        out = self.say(store)[1]
+        self.assertNotIn(': SAFE', out)
+        self.assertIn('running now', out)
+
     def test_not_safe_when_the_report_names_an_uncopied_run(self):
-        store = FakeStore({'oci-flex-1': {'ran_jobs': ['a'], 'not_copied': ['a']}}, self.copying())
+        store = self.shown(reports={'oci-flex-1': {'ran_jobs': ['a'], 'not_copied': ['a']}})
         self.assertIn('NOT SAFE', self.say(store)[1])
 
     def test_not_safe_when_a_job_keeps_its_results_only_on_the_machine(self):
@@ -158,10 +208,7 @@ class OldDisks(unittest.TestCase):
         gone = FakeStore({'oci-flex-1': {'ran_jobs': ['zz']}})
         self.assertIn('UNKNOWN', self.say(gone)[1])
         self.assertIn('UNKNOWN', self.say(FakeStore(broken=True))[1])
-
-    def test_a_data_note_counts_as_a_job_on_record(self):
-        store = FakeStore({'oci-flex-1': {}}, self.copying(), notes=['a@oci-flex-1', 'b@other'])
-        self.assertIn('SAFE', self.say(store)[1])
+        self.assertIn('UNKNOWN', self.say(self.shown(s3_broken=True))[1])
 
     def test_an_unreadable_disk_list_is_an_error_never_no_disks(self):
         code, out = self.say(FakeStore(), text='oci\nflex\noci-flex-1\nLISTFAILED\n')
@@ -181,14 +228,51 @@ class OldDisks(unittest.TestCase):
         self.assertIn('not a flex', out)
 
     def test_no_cloud_id_is_printed_and_the_file_has_no_delete_code(self):
-        _, out = self.say(FakeStore({'oci-flex-1': {'ran_jobs': ['a']}}, self.copying()))
+        _, out = self.say(self.shown())
         self.assertNotIn('ocid', out)
         self.assertNotIn(OCID, out)
-        code = inspect.getsource(old_disks)
-        body = code.split('"""', 2)[2]      # after the docstring, which says "delete" in words
+        body = inspect.getsource(old_disks).split('"""', 2)[2]      # after the docstring, which says "delete" in words
+        body = body.replace('oci_disks.sh <cluster> --delete', '').replace(
+            "f'{cluster} --delete, which asks you to type the name.)'", '')
         for word in ('--delete', 'terminate', 'oci_delete', 'os.remove', 'rmtree', 'unlink'):
-            self.assertNotIn(word, body.replace('oci_disks.sh <cluster> --delete', '').replace(
-                "f'{cluster} --delete, which asks you to type the name.)'", ''), word)
+            self.assertNotIn(word, body, word)
+
+
+class NewestCopy(unittest.TestCase):
+    """JobStore.newest_copy: what a node copied to S3 for a job (read only)."""
+
+    class S3:
+        def __init__(self, objs, fail=False):
+            self.objs, self.fail = objs, fail
+            self.prefixes = []
+
+        def list_objects_v2(self, Bucket, Prefix, **kw):
+            if self.fail:
+                raise OSError('down')
+            self.prefixes.append(Prefix)
+            return {'Contents': [{'Key': k, 'LastModified': t} for k, t in self.objs.items() if k.startswith(Prefix)],
+                    'IsTruncated': False}
+
+    def store(self, **kw):
+        import datetime
+        t = lambda n: datetime.datetime.fromtimestamp(n, datetime.timezone.utc)  # noqa: E731
+        s3 = self.S3({'queue/test-runs/a/results/n1/run.json': t(500), 'queue/test-runs/a/results/n1/x/log': t(700),
+                      'queue/test-runs/a/results/n2/run.json': t(900)}, **kw)
+        return J.JobStore('s3://bkt/queue/jobs', client=s3), s3
+
+    def test_the_newest_object_of_that_node_only(self):
+        store, s3 = self.store()
+        self.assertEqual(store.newest_copy('a', 'n1'), 700)
+        self.assertEqual(s3.prefixes, ['queue/test-runs/a/results/n1/'])
+
+    def test_nothing_there_is_none(self):
+        store, _ = self.store()
+        self.assertIsNone(store.newest_copy('a', 'n3'))
+
+    def test_an_unreadable_s3_raises_it_is_not_nothing(self):
+        store, _ = self.store(fail=True)
+        with self.assertRaises(J.S3Transient):
+            store.newest_copy('a', 'n1')
 
 
 class JobPyOptions(unittest.TestCase):

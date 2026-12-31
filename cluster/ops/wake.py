@@ -245,7 +245,7 @@ def powering_off(c, now=None):
 
 FLEX = 'flex'
 FLEX_OFF_STATES = ('none', 'terminated')    # a flex node in one of these has no machine: `acquire` may make one
-FLEX_UP_STATES = ('running', 'pending', 'stopping')   # machines that exist and cost money
+FLEX_UP_STATES = ('running', 'pending', 'stopping', 'terminating')   # machines that exist and cost money
 
 
 def is_flex(c):
@@ -489,9 +489,11 @@ def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, al
 def _gather_one(name, reports, ops, read):
     rc, text = ops(name, 'printf "%s\\n" "$PROVIDER" "${WAKE:-}" "${PISOT_NODE_NAME:-$CLUSTER}" '
                          '"${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" "${PISOT_HOURLY_USD:-0}"; '
-                         'if [ "$PROVIDER" != local ] && [ "${WAKE:-}" = auto ]; then node_state; '
-                         'elif [ "$PROVIDER" != local ] && [ "${NODE_SHAPE:-fixed}" = flex ]; then node_state; '
-                         'else echo ""; fi; '
+                         'if [ "$PROVIDER" != local ] && [ "${NODE_SHAPE:-fixed}" = flex ]; then '
+                         # flex: the checked read (lib.sh `node_state_checked`: `none` only when asked twice); without that
+                         # function the state is `unknown`, so no flex node starts. Whatever its WAKE.
+                         '{ type node_state_checked >/dev/null 2>&1 && node_state_checked || echo unknown; }; '
+                         'else if [ "$PROVIDER" != local ] && [ "${WAKE:-}" = auto ]; then node_state; else echo ""; fi; fi; '
                          'printf "%s\\n" "${NODE_SHAPE:-fixed}" "${FLEX_SHAPES:-}" "${FLEX_VCPUS:-}" '
                          '"${FLEX_MEMORY_GB:-}" "${FLEX_MAX_HOURLY_USD:-}"')
     if rc:
