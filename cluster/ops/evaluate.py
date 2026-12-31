@@ -20,6 +20,7 @@ Exit status of `report` (and `wait`), the first that applies:
   0  every cell finished, was compared with a ledger row and has the same answers, and no fault
 """
 import argparse
+import functools
 import json
 import math
 import os
@@ -62,8 +63,13 @@ def task_key(key):
     return '%s_%d_d%d_L%d' % key
 
 
+@functools.lru_cache(maxsize=None)
 def ledger_rows(root=REPO):
-    """{cell key: row} from the committed ledger and its archived cells."""
+    """{cell key: row} from the committed ledger and its archived cells.
+
+    Cached per root for the life of the process: one call reads the main ledger and every
+    archived cell (gzip), and report/run paths ask several times in one run. Callers treat
+    the result as read-only (`pick`, `judge`, `quote_cost` and job.py only read it)."""
     import glob
     import gzip
     rows = {}

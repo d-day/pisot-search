@@ -119,6 +119,7 @@ Each job that needs packages gets them from `.github/actions/python-deps`.
 - **Python packages:** the installed environment (`.venv`) is cached, keyed on `cluster/requirements.txt` and the exact Python version.\\
   A cache hit skips `pip install`.
 - **Rust:** toolchains, cargo registry, and build targets are cached as before.
+  GMP/MPFR/MPC (built from C source by `gmp-mpfr-sys`, ~65 s cold) are cached separately under `~/.cache/gmp-mpfr-sys`, keyed on `rust/*/Cargo.lock`; a hit loads the prebuilt libraries instead of recompiling them.
 - **`enum_q`:** the built binary is cached, keyed on the hash of `enum_q.c` and this workflow.\\
   A cache hit skips the compile; the solver self-test still runs.
 - **Classifier checkout:** it fetches every commit but no file contents, and checks out only `checks/`.\\

@@ -383,6 +383,17 @@ jobs:
             rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           fi
           command -v m4 || { sudo apt-get update -qq && sudo apt-get install -y -qq m4; }
+      # gmp-mpfr-sys (rug's GMP/MPFR/MPC) has its own cache of the libraries it builds from C
+      # source (~65 s on a cold runner), under ~/.cache/gmp-mpfr-sys. The .rust-target cache below
+      # did not keep them: every job rebuilt GMP from source even on a cache hit, while the Rust
+      # tests themselves take under a second. Caching that folder lets the build script load the
+      # prebuilt libraries instead. Keyed on Cargo.lock, which pins the gmp-mpfr-sys version.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/gmp-mpfr-sys
+          key: gmp-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('rust/*/Cargo.lock') }}
+          restore-keys: |
+            gmp-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-
       - uses: actions/cache@v4
         with:
           path: |
