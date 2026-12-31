@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T19:38:54Z",
+ "generated_at": "2026-12-31T19:47:11Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "review/940-astra-a14-956",
-   "conclusion": "success",
-   "created": "2026-12-31T18:44:23Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53019325724,
-   "jobs": 9,
-   "longest_job": 12.0,
-   "longest_job_name": "checks",
-   "pr": 961,
-   "slowest_checkout": 5.0,
-   "start_spread": 28.0,
-   "suites": [],
-   "tiers": {
-    "changes": 2.0,
-    "checks": 10.0,
-    "gap": 16.0,
-    "turnstile": 3.0,
-    "wait": 16.0
-   },
-   "wall": 48.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/codenames-dashes",
    "conclusion": "success",
@@ -1677,6 +1653,41 @@
    },
    "wall": 183.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/ci-speedup-flags-1-3",
+   "conclusion": "success",
+   "created": "2026-12-31T19:44:20Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53027560821,
+   "jobs": 21,
+   "longest_job": 135.0,
+   "longest_job_name": "rust (certcheck)",
+   "pr": 979,
+   "slowest_checkout": 4.0,
+   "start_spread": 148.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     73.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 24.2,
+    "changes": 4.5,
+    "checks": 9.4,
+    "cluster": 16.2,
+    "enum": 2.3,
+    "fleet": 8.2,
+    "gap": 2.0,
+    "rust": 81.2,
+    "turnstile": 2.0,
+    "wait": 3.0
+   },
+   "wall": 154.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
