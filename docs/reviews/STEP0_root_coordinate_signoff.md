@@ -116,7 +116,7 @@ Each one is a condition of a yes, or a reason for a no.
    - Both PRs are still unmerged drafts.
 6. **PR #837: closed.**
    Merged on 2026-12-31, with Neon's finding 1 fixed and the fix reviewed by Neon (pass).
-7. **Claim levels.**
+7. **The proof import** (was "claim levels"; [proposal](PROOF_IMPORT_closed_cells.md)).
    All runs are test jobs.
    They count only once imported with a reviewed PR.
 8. **Unread code.**
