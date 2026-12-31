@@ -308,6 +308,36 @@ def test_every_flex_node_has_its_own_colour():
     assert page(fleet(*[flex(n, 'searching') for n in names]))[0]['flex']['lists']['colours'] == fwd[0]['flex']['lists']['colours'], 'stable'
 
 
+def test_flex_colours_reach_the_legend_the_test_rows_and_the_nodes_list():
+    """Two flex nodes on one test run: each keeps one colour everywhere, and only the live ones are lit in the legend."""
+    cells = tr._universe(11)
+    f = fleet(*[flex(f'oci-flex-{i}', 'running', flex_ts=NOW_S) for i in (1, 2, 3)])
+    with tr.ProofDir() as tmp:
+        feeds = {}
+        for i, cell in ((1, cells[0]), (2, cells[1])):
+            node = tr.Node(tmp, f'n{i}', cells)
+            node.working(cell)
+            feeds[f'ORA-FLEX-{i}'] = node.feed(NOW, cpu_pct=50.0, history=[{'ts': NOW_S - 30 * k, 'nps': 1e6, 'cpu': 50} for k in (2, 1)])
+        got = tr.render(step(f, ora=feeds))
+    if got is None:
+        return
+    p, col = got[0], got[0]['flex']['lists']['colours']
+    ink = {i: col[f'ORA-FLEX-{i}'][0] for i in (1, 2, 3)}
+    items = re.findall(r'<span class="li( off)?" data-node="(ORA-FLEX-\d)".*?style="background:(#\w+);color:#\w+">(\d)</span>(O-FLEX-\d)</span>', p['flex']['legend'])
+    assert items == [('', 'ORA-FLEX-1', ink[1], '1', 'O-FLEX-1'), ('', 'ORA-FLEX-2', ink[2], '2', 'O-FLEX-2'),
+                     (' off', 'ORA-FLEX-3', ink[3], '3', 'O-FLEX-3')], p['flex']['legend']
+    box = '<section '.join(b['html'] for b in p['boxes'])
+    for i in (1, 2):
+        tag, cls = f'ORA-FLEX-{i}', col[f'ORA-FLEX-{i}'][2]
+        assert f'class="hquad {cls}"' in box, 'the square in the test grid'
+        assert re.search(rf'class="action-slot" style="--slot:{ink[i]}"[^>]*data-node="{tag}"', box), 'the mark under the row'
+        assert f'<span class="svc-tag ora node-ink tag-full" style="--ink:{ink[i]}">{tag}</span>' in box, 'the tag of the job row'
+        assert f'tag-short" style="--ink:{ink[i]}">OF{i}</span>' in box, 'a tag short enough for a phone'
+        assert re.search(rf'<div class="task-row ora node-ink" title="{tag} [^"]*" style="--ink:{ink[i]}">', box), 'the job row'
+        assert f'border-top-color:{ink[i]}' in p['sparkLegHtml'], 'the line of the activity chart'
+        assert f'<span class="svc-tag ora node-ink" style="--ink:{ink[i]}">' in rows(p)[f'oci-flex-{i}'], 'the tag in the Nodes list'
+
+
 def test_a_fixed_node_in_the_feed_is_adopted_with_an_ordinary_row():
     got = page(fleet(fixed('oci-e4-ad3'), flex('oci-flex-1', 'searching')))
     if got is None:
@@ -334,5 +364,6 @@ if __name__ == '__main__':
     test_a_parked_flex_node_keeps_the_reason()
     test_fleet_file_never_blocks_the_other_feeds()
     test_every_flex_node_has_its_own_colour()
+    test_flex_colours_reach_the_legend_the_test_rows_and_the_nodes_list()
     test_a_fixed_node_in_the_feed_is_adopted_with_an_ordinary_row()
     print('[ok] flex rows and nodes from status_fleet.json')

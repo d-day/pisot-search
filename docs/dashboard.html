@@ -354,6 +354,10 @@
   .task-row.gcp { border-left-color: var(--gcp); background: rgba(56, 189, 248, 0.03); }
   .task-row.aws { border-left-color: var(--aws); background: rgba(245, 158, 11, 0.045); }
   .task-row.ora { border-left-color: var(--ora); background: rgba(251, 113, 133, 0.04); }
+  /* a flex node's own colour (--ink, from FLEX_PALETTE) in place of its provider's; the text is lightened to stay readable */
+  .svc-tag.node-ink { background: color-mix(in srgb, var(--ink) 26%, transparent); color: color-mix(in srgb, var(--ink) 55%, white); }
+  .task-row.node-ink { border-left-color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
+  .bar-fill.node-ink { background: linear-gradient(90deg, color-mix(in srgb, var(--ink) 65%, black), var(--ink)); }
   .task-row.local { border-left-color: var(--local); background: rgba(167, 139, 250, 0.045); }
   .task-row.frozen .bar-fill { background: repeating-linear-gradient(45deg, #7dd3fc 0 6px, #475569 6px 12px); }
   .frozen-badge { border: 1px solid #38bdf8; background: rgba(125, 211, 252, 0.14); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
@@ -466,6 +470,7 @@
   .heat-legend .leg-items{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
   .heat-legend .li small{font-size:inherit;color:#5f6f94;margin-right:-5px}
   .heat-legend .li.off{opacity:.4}
+  .heat-legend .leg-more{display:contents}.heat-legend .sw.node{width:14px;height:14px;line-height:14px}
   .sw.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
   .heat-legend.heat-options{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;border-top:1px solid #1f2b4d;padding-top:8px;margin:10px 0 0}
   .heat-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 16px;border-top:1px solid #1f2b4d;padding-top:8px;margin-top:10px}
@@ -660,6 +665,7 @@
           <span id="heatLegOraE3" class="li off" title="Active: running on the Oracle E3 node now (dimmed while it is not)"><span class="sw ora3"></span>O-E3</span>
           <span id="heatLegOraS3" class="li off" title="Active: running on the Oracle Standard3 node now (dimmed while it is not)"><span class="sw oras3"></span>O-S3</span>
           <span id="heatLegOraE512" class="li off" title="Active: running on the 12-OCPU Oracle E5 node now (dimmed while it is not)"><span class="sw orae512"></span>O-E5-12</span>
+          <span id="heatLegFlex" class="leg-more"></span>
         </div>
       </div>
     </div>
@@ -668,7 +674,7 @@
       <div class="heat-legend heat-options" role="group" aria-label="Show">
         <span class="leg-k">Show</span>
         <label class="li" title="Quadrants that the root-coordinate certificates close beyond the caps (analysis/root_coordinate_cuts). Not a cap: nothing here skips them, and the certificates are not reviewed yet."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by certificates, unreviewed</label>
-        <label class="li" title="Each row's little node marks: one for every node on the dashboard (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
+        <label class="li" title="Each row's little node marks: one for every node that is online (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
       </div>
       <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7: peak-cost band</div>
     </div>
@@ -1775,7 +1781,7 @@ function drawSpark(nodes) {
     const pts = h.map(x => ({ ts: x.ts || 0, v: cpu ? Number(x.cpu) : (x.nps || 0) / 1e6 }))
       .filter(p => Number.isFinite(p.v));
     const i = perSvc[n.svc] = (perSvc[n.svc] ?? -1) + 1;
-    return { ...n, pts, short: sparkShortName(n.svc, n.name), color: SVC_COLOR[n.svc] || '#94a3b8',
+    return { ...n, pts, short: sparkShortName(n.svc, n.name), color: flexInk(flexTagOf.get(n.name)) || SVC_COLOR[n.svc] || '#94a3b8',
       dash: SPARK_DASH[i % SPARK_DASH.length], lineStyle: SPARK_LINE_STYLE[i % SPARK_LINE_STYLE.length] };
   });
   const legItem = x => {
@@ -2197,20 +2203,21 @@ function checkpointRows(tasks, marks = SEARCH_MARKS, shared = new Set()) {
       badge = `<span class="dead-badge" style="opacity:0.55">🟢0 · 0 dead</span>`;
     }
     const shortTag = a.svc === 'gcp'
-      ? 'G' : a.svc === 'local' ? 'PC' : a.svc === 'ora' ? 'O' + String(a.svcTag || '').replace(/^ORA-?/, '')
+      ? 'G' : a.svc === 'local' ? 'PC' : a.svc === 'ora' ? 'O' + String(a.svcTag || '').replace(/^ORA-?/, '').replace(/^FLEX-(?=\d)/, 'F')
       : (a.svcTag === 'AWS-E1' ? 'A-1' : a.svcTag === 'AWS-E2' ? 'A-2' : a.svcTag === 'AWS-W2' ? 'A-W' : 'A');
     const fullTag = a.svc === 'gcp' ? 'GCP' : (a.svcTag || 'AWS');
-    const tag = `<span class="svc-tag ${a.svc} tag-full">${fullTag}</span><span class="svc-tag ${a.svc} tag-short">${shortTag}</span>`;
+    const ink = inkOf(a.svcTag);
+    const tag = `<span class="svc-tag ${a.svc}${ink.cls} tag-full"${ink.attr}>${fullTag}</span><span class="svc-tag ${a.svc}${ink.cls} tag-short"${ink.attr}>${shortTag}</span>`;
     const frozenMins = marks.frozenMark ? a.frozenMins : 0;
     const frozenBadge = frozenMins > 0 ? ` <span class="frozen-badge">🧊 ${frozenMins}m</span>` : '';
     const waitingBadge = a.state === 'waiting_twin'
       ? ` <span class="waiting-badge">⏳ waiting on ${a.waiting_on || 'twin'}</span>` : '';
     return `
-    <div class="task-row ${a.svc}${frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${marks.countsSteps
+    <div class="task-row ${a.svc}${ink.cls}${frozenMins > 0 ? ' frozen' : ''}${a.state === 'waiting_twin' ? ' waiting' : ''}" title="${marks.countsSteps
       ? `${fullTag} · ${a.every || a.label} · ${a.done ?? '?'}/${a.total ?? '?'} steps`
-      : `${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}`}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${frozenMins > 0 ? ` · frozen ${frozenMins}m` : ''}">
+      : `${fullTag} · ${a.label} · ${a.done ?? '?'}/${a.total ?? '?'} subtasks · ${fmtNodes(a.nodes)} nodes · ${a.surv || 0} surv · ${living} pending${ckAge}`}${a.state === 'waiting_twin' ? ` · waiting on ${a.waiting_on || 'twin'}` : ''}${frozenMins > 0 ? ` · frozen ${frozenMins}m` : ''}"${ink.attr}>
       <div class="mono" style="font-weight:600">${tag} <span class="task-lbl">${a.label}</span>${stageNowHtml(a.stage)}</div>
-      <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}" style="width:${a.pct.toFixed(1)}%"></div></div>
+      <div class="bar-track ${a.svc}"><div class="bar-fill ${a.svc}${ink.cls}" style="width:${a.pct.toFixed(1)}%"></div></div>
       <div class="mono" style="text-align:right">
         ${marks.countsSteps ? `${Math.round(a.pct)}%<span class="task-subtasks"> · ${a.done ?? '?'}/${a.total ?? '?'} steps</span>` : fmtCheckpointPct(a)}${a.stage || marks.countsSteps ? '' :`<span class="task-nodes"> · ${fmtNodes(a.nodes)}</span>`} ${badge}${frozenBadge}${waitingBadge}
       </div>
@@ -2256,6 +2263,29 @@ function recolourFlex() {
   }
 }
 const flexNodeNames = new Set(), flexTagOf = new Map();
+// A flex node's own colour by its tag (ORA-FLEX-1), or null for any other node, which keeps its provider's colour.
+function flexInk(tag) {
+  const c = HEAT_CLUSTER[tag];
+  return c && c.cls.startsWith('active-flex-') ? c.color : null;
+}
+// What to add to an element's class and attributes so the .node-ink rules paint it in that colour.
+function inkOf(tag) {
+  const ink = flexInk(tag);
+  return ink ? { cls: ' node-ink', attr: ` style="--ink:${ink}"` } : { cls: '', attr: '' };
+}
+// Black or white, whichever reads better on a #rrggbb colour.
+function textOn(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 140 ? '#0b1020' : '#fff';
+}
+// The heat map's legend entries for the flex nodes: a square in the node's colour with its number, dimmed while not live.
+function flexLegendHtml(live) {
+  return [...flexNodeNames].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(name => {
+    const tag = flexTagOf.get(name), ink = flexInk(tag), num = (/(\d{1,2})$/.exec(name) || [])[1] || 'F';
+    return `<span class="li${live.has(tag) ? '' : ' off'}" data-node="${tag}" title="Active: running on the Oracle flex node ${name} now (dimmed while it is not)">` +
+      `<span class="sw node" style="background:${ink};color:${textOn(ink)}">${num}</span>${tag.replace(/^ORA-/, 'O-')}</span>`;
+  }).join('');
+}
 let fleetFeed = null;                           // the last good status_fleet.json
 const adoptedNodes = new Set();
 function knownNodeName(name) { return Object.values(FEED_NODE_NAME).includes(name) || adoptedNodes.has(name); }
@@ -2886,7 +2916,7 @@ const heatProviderOf = tag => tag === 'GCP' ? 'gcp' : tag === 'LOCAL' ? 'local'
   : tag.startsWith('ORA') ? 'ora' : 'aws';
 function heatActionSlotHtml(mode, t, active) {
   const nodes = HEAT_NODE_ORDER.map((tag, node) => ({ tag, node, color: HEAT_SLOT_COLORS[node] }))
-    .filter(x => providerOn(heatProviderOf(x.tag)) || active.has(x.tag) || heatActionActive.has(`${mode}|${t}|${x.node}`));
+    .filter(x => heatLiveTags.has(x.tag)).filter(x => providerOn(heatProviderOf(x.tag)) || active.has(x.tag) || heatActionActive.has(`${mode}|${t}|${x.node}`));
   if (!nodes.length) return '';
   const lay = heatSlotLayout(nodes.length);
   return `<span class="action-slots${lay.cls}" style="--cols:${lay.cols}" data-slots="${nodes.length}" aria-label="in-flight node actions">` +
@@ -3009,6 +3039,7 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   heatLiveTags = new Set(feeds.filter(feed => isLive(feed.data)).map(feed => feed.tag));
   for (const [id, tag] of ORA_LEGEND)
     $(id).classList.toggle('off', !heatLiveTags.has(tag));
+  patchHtml($('heatLegFlex'), flexLegendHtml(heatLiveTags));
   const expectedFound = feeds.some(feed =>
     (feed.data.valid_cells || []).some(isExpectedWitness));
   const proofFeeds = feeds.filter(feed => heatFeedMode(feed.data) === 'proof');
@@ -3756,14 +3787,15 @@ function orchNodeRow(n, d) {
   const spent = orchSpentSpan(n);
   const vc = d && Number(d.vcpus) > 0 ? Number(d.vcpus) : Number(n.vcpus) > 0 ? Number(n.vcpus) : 0;
   const cls = known ? key : n.tagClass || '';
-  const vcTag = vc ? `<span class="svc-tag vc ${cls}" title="${vc} vCPUs">V${vc}</span>` : '';
+  const ink = inkOf(flexTagOf.get(n.name));
+  const vcTag = vc ? `<span class="svc-tag vc ${cls}${ink.cls}"${ink.attr} title="${vc} vCPUs">V${vc}</span>` : '';
   const active = n.state === 'running' || n.state === 'pending';
   const diskOrFrozen = active
     ? `<span class="orch-frozen">${orchDiskSpan(d)}</span>`
     : orchFrozenCell(n.name);
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${nameHtml}</span>` +
-    `<span class="orch-tags"><span class="svc-tag ${cls}">${orchEsc(tag)}</span>${vcTag}</span>` +
+    `<span class="orch-tags"><span class="svc-tag ${cls}${ink.cls}"${ink.attr}>${orchEsc(tag)}</span>${vcTag}</span>` +
     `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${noMachine ? fp.word : off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : grace ? graceSpan(grace) : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
