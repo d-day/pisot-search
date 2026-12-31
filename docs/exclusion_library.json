@@ -486,10 +486,10 @@
    ],
    "title": "Root-coordinate certificates, t = 14 to 17",
    "who": "Fable (PR #184)",
-   "plain": "A new kind of cut: for a block whose every admissible first coefficient is covered by an exactly checked certificate, the block holds no candidate. The dashboard outlines the blocks this closes beyond today's caps; no worker reads them.",
+   "plain": "A new kind of cut: for a block whose every admissible first coefficient is covered by an exactly checked certificate, the block holds no candidate. The t = 14 and 15 blocks entered the search on 2026-12-31 (entry below). The dashboard outlines the rest, at t = 16 and 17; no worker reads them.",
    "where": "analysis/root_coordinate_cuts/certs/summary.json and certs/claims-t14-8/; outline in HEAT_ROOT_COORD in dashboard.html",
    "check": "python3 analysis/root_coordinate_cuts/recheck.py (see its README)",
-   "review": "Reviewed 2026-12-23 by hard-opus, the same vendor as the author: sound as far as checked. An independent non-Anthropic review is still needed (issue #215). The review request for ASTRA is docs/ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md; ASTRA has so far reviewed only the mirror-image change of PR #625.",
+   "review": "Reviewed 2026-12-23 by hard-opus, the same vendor as the author: sound as far as checked. Since then ASTRA reviewed the mathematics of the derivation (the \"Mathematics reviews\" table of docs/reviews/STEP0_root_coordinate_signoff.md, some rows with conditions), and Gemini Neon reviewed the code of the Rust checkers (PR #872). The certificates exclude Pisot units only.",
    "history": [
     [
      "2026-12-23",
@@ -582,6 +582,65 @@
    ],
    "grid_quadrants": 36,
    "grid_new_quadrants": 20
+  },
+  {
+   "id": "root-coord-import",
+   "date": "2026-12-31",
+   "status": "reviewed",
+   "wired": true,
+   "review_items": [
+    "B.Root-coordinate certs"
+   ],
+   "title": "cellblock: root-coordinate closures in the search, t = 14 and 15",
+   "who": "Fable (certificates)",
+   "plain": "cellblock (the closed-cells proof import): the closed cells of the root-coordinate certificates, t = 14 at L = 7 and 8, t = 15 at L = 8 and 9 and B1 at L = 7, now leave the search: 14 more blocks. Pisot units only. Workers skip them now.",
+   "where": "COORD_EXCL_L in worker.py",
+   "check": "python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_stored.sh as a program job",
+   "review": "The derivation was reviewed by ASTRA and the checker code by Gemini Neon (Step 0 page). Import code review of PR #920 by Gemini Neon, 2026-12-31: pass with notes, 0 blockers. ASTRA reviewed PR #920, 2026-12-31: pass with notes; its finding (a test run could be resumed under other caps) is fixed.",
+   "history": [
+    [
+     "2026-12-31",
+     "Stored-set replays passed (test runs); the import was approved; import pull request opened."
+    ],
+    [
+     "2026-12-31",
+     "Gemini Neon reviewed the code of PR #920 independently: PASS WITH NOTES, 0 blockers."
+    ],
+    [
+     "2026-12-31",
+     "Replays on merged main 7147a622: replay-stored-t14-2 (64 groups, 77,270 certificates, 0 failed, 0 uncovered) and replay-stored-t15-2 (72 groups, 157,139 certificates, 0 failed, 0 uncovered)."
+    ],
+    [
+     "2026-12-31",
+     "ASTRA reviewed PR #920: PASS WITH NOTES; the finding on resuming a test run across caps versions is fixed."
+    ]
+   ],
+   "source": [
+    {
+     "label": "proposal",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/CELLBLOCK.md"
+    },
+    {
+     "label": "evidence, Step 0 page",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/STEP0_root_coordinate_signoff.md"
+    },
+    {
+     "label": "stored certificate hashes",
+     "url": "https://github.com/d-day/pisot-search/blob/main/analysis/root_coordinate_cuts/certs/closed_cells.sha256"
+    }
+   ],
+   "thresholds": {
+    "14|A0": 7,
+    "14|A1": 7,
+    "14|B0": 7,
+    "14|B1": 7,
+    "15|A0": 8,
+    "15|A1": 8,
+    "15|B0": 8,
+    "15|B1": 7
+   },
+   "grid_quadrants": 69,
+   "grid_new_quadrants": 0
   }
  ],
  "progress": [
@@ -706,7 +765,7 @@
    "who": "PR #247 (merged), run by the plan of 2026-12-24",
    "plain": "One node searched the blocks the root-coordinate run left nearly closed, and level 2 of t = 14 at L = 2 to 5. 68 cells: 84,991 excluded, 4,733 survivors in 57 cells, 6,504,888 certificates checked, none failed; two jobs decided nothing (cells 006 and 008). Claims checks: claims-t14-2 passed (974 claims, 12.17M certs) with --first-wins; stricter claims-t14-5/6/7 ended INCOMPLETE; claims-t14-8 (2026-12-28, after the checker learned the mirror images) passed with 1,296 claims at t = 14 and 15.",
    "where": "branch runs/sweep-stage1a (never merged); results on the node and in S3",
-   "review": "Computed, unreviewed. claims-t14-8 passed (12,170,024 certificates, 0 failed, 0 uncovered); it says which claims the checker accepted, not that a window is closed. Open: ASTRA review of PR #184 (#215). claims-t14-2 covered the watched cell t = 14, A0, L = 7, A_1 = 46, which a reviewer should still inspect.",
+   "review": "Computed, unreviewed. claims-t14-8 passed (12,170,024 certificates, 0 failed, 0 uncovered); it says which claims the checker accepted, not that a window is closed. ASTRA reviewed the mathematics and Gemini Neon the Rust checkers (PR #872), as recorded on the Step 0 page. claims-t14-2 covered the watched cell t = 14, A0, L = 7, A_1 = 46, which a reviewer should still inspect.",
    "history": [
     [
      "2026-12-24",
@@ -2525,11 +2584,11 @@
   "not_certified": [
    {
     "t": 14,
-    "reason": "26 cells without a ledger record"
+    "reason": "19 cells without a ledger record"
    },
    {
     "t": 15,
-    "reason": "30 cells without a ledger record"
+    "reason": "23 cells without a ledger record"
    },
    {
     "t": 16,
@@ -2540,7 +2599,7 @@
     "reason": "26 cells without a ledger record"
    }
   ],
-  "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions + root-bound exclusions at t = 14-17, which are not reviewed yet), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json. Open: two cells of row t = 13 (B13 delta=1 L=7, E1 slice 125; B13 delta=1 L=8, slices 141-143) were searched before the PR #128 Phi3 fix and are not yet run again (docs/reviews/A7_rerun_cells.md, issue #349); row t = 13 is certified as the rule below reads, with that exception."
+  "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions + root-bound exclusions at t = 14-17, which are not reviewed yet + root-coordinate closures at t = 14-15, for units only), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json. Open: two cells of row t = 13 (B13 delta=1 L=7, E1 slice 125; B13 delta=1 L=8, slices 141-143) were searched before the PR #128 Phi3 fix and are not yet run again (docs/reviews/A7_rerun_cells.md, issue #349); row t = 13 is certified as the rule below reads, with that exception."
  },
  "timeline": [
   {
@@ -2586,6 +2645,10 @@
   {
    "kind": "progress",
    "id": "sweep-2"
+  },
+  {
+   "kind": "event",
+   "id": "root-coord-import"
   }
  ]
 }

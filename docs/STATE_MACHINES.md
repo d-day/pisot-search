@@ -99,12 +99,12 @@ Capacity rises via `cluster/relay/src/autoraise.js` and `cluster/orchestrator/dd
 
 ### 2.1 DynamoDB capacity escalation and idle lowering
 
-The table `pisot-pieces` scales symmetrically across `[25, 100, 200, 300, 400, 500]` RCU and WCU.\
+The table `pisot-pieces` scales symmetrically across `[25, 100, 200, 300, 400, 500, 600, 700]` RCU and WCU.\
 Raising and lowering are split between the relay or dashboard updater and a 10-minute EventBridge AWS Lambda.
 
 - **Table states:** `ACTIVE(cap)`, `UPDATING`, `PAY_PER_REQUEST`, `DECREASE_COOLDOWN`.
 - **Auto-raise states:** `off`, `no_nodes`, `inflight`, `backoff`, `settling`, `adopting`, `below`, `at_max`, `raise`.
-- **Invariant 1:** escalation strictly raises live table capacity and never exceeds `500`.
+- **Invariant 1:** escalation strictly raises live table capacity and never exceeds `700`.
 - **Invariant 2:** idle lowering respects AWS's 4 decreases per UTC day plus 1-hour cooldown and never undoes a recent raise.
 - **Invariant 3:** auto-raise waits for `SETTLE_MS` (`45 s`) and fleet adoption (`REMEMBER_MS`, `120 s`) before raising again.
 

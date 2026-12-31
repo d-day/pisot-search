@@ -8,7 +8,9 @@
 //   GET /ws               WebSocket, read-only, for dashboards
 //   GET /latest           newest pulse per feed (JSON)
 //   GET /stats            usage counters per UTC day (JSON)
-//   POST /ddb/escalate    authenticated DynamoDB symmetric cap step-up (100..500; off by default)
+//   POST /ddb/escalate    authenticated DynamoDB symmetric cap step-up (100..700; off by default)
+//   POST /ddb/lower       DynamoDB cap step-down to 100 or 25: the orchestrator only (Bearer CI_LIMITS_TOKEN), after a Bark tap
+//   /ddb-lower/*          mailbox that asks for such a step-down from the dashboard (off unless CI_LIMITS_TOKEN is set)
 //   (also, off unless DDB_AUTO_RAISE=1: the relay sums the nodes' ddb demand and raises the table itself)
 //   /ci-limits/*          mailbox for changing the CI run-time lines (off unless CI_LIMITS_TOKEN is set; docs/CI_LIMITS.md)
 //   GET /health           "ok"
@@ -32,7 +34,8 @@ const json = (obj, status = 200, extraHeaders = {}) => new Response(JSON.stringi
              'cache-control': 'no-store', ...extraHeaders },
 });
 
-const DDB_ALLOWED_TARGETS = new Set([100, 200, 300, 400, 500]);
+const DDB_ALLOWED_TARGETS = new Set([100, 200, 300, 400, 500, 600, 700]);
+const DDB_LOWER_TARGETS = new Set([25, 100]);
 const TABLE_RE = /^[A-Za-z0-9._-]{3,255}$/;   // a DynamoDB table name; the updater decides which ones it serves
 
 function validateDdbEscalate(body) {
@@ -40,13 +43,13 @@ function validateDdbEscalate(body) {
   const target = body.target;
   const current = body.current;
   if (!Number.isInteger(target) || !DDB_ALLOWED_TARGETS.has(target)) {
-    return { ok: false, status: 400, error: 'target must be 100, 200, 300, 400, or 500' };
+    return { ok: false, status: 400, error: 'target must be 100, 200, 300, 400, 500, 600, or 700' };
   }
   if (typeof current !== 'number' || !Number.isFinite(current) || current < 0) {
     return { ok: false, status: 400, error: 'current must be a non-negative number' };
   }
-  if (!(target > current && target <= 500)) {
-    return { ok: false, status: 400, error: 'target must be greater than current and at most 500' };
+  if (!(target > current && target <= 700)) {
+    return { ok: false, status: 400, error: 'target must be greater than current and at most 700' };
   }
   const table = body.table === undefined || body.table === null || body.table === '' ? '' : body.table;
   if (table !== '' && (typeof table !== 'string' || !TABLE_RE.test(table))) {
@@ -55,9 +58,23 @@ function validateDdbEscalate(body) {
   return { ok: true, target, current, table };
 }
 
+function validateDdbLower(body) {
+  if (!body || typeof body !== 'object') return { ok: false, status: 400, error: 'invalid JSON body' };
+  const { target, current } = body;
+  if (!DDB_LOWER_TARGETS.has(target)) return { ok: false, status: 400, error: 'a lowering must go to 25 or 100' };
+  if (typeof current !== 'number' || !Number.isFinite(current) || current <= target) {
+    return { ok: false, status: 400, error: 'target must be below current' };
+  }
+  const table = body.table === undefined || body.table === null ? '' : body.table;
+  if (table !== '' && (typeof table !== 'string' || !TABLE_RE.test(table))) {
+    return { ok: false, status: 400, error: 'table must be a table name' };
+  }
+  return { ok: true, target, current, table };
+}
+
 // One call to the updater Lambda (also used by the automatic raise).
 // `table` names the piece table; left out, the updater uses its own default.
-export function postUpdater(env, target, current, fetchImpl = fetch, table = '') {
+export function postUpdater(env, target, current, fetchImpl = fetch, table = '', action = '') {
   return fetchImpl(env.DDB_UPDATE_URL, {
     method: 'POST',
     headers: {
@@ -70,11 +87,13 @@ export function postUpdater(env, target, current, fetchImpl = fetch, table = '')
       read_capacity_units: target,
       write_capacity_units: target,
       ...(table ? { table } : {}),
+      ...(action ? { action } : {}),
     }),
   });
 }
 
-export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
+// `lower`: POST /ddb/lower. Only the orchestrator may call it, once the phone has confirmed (ddb_lower.py).
+export async function handleDdbEscalate(req, env, fetchImpl = fetch, lower = false) {
   if (!originOk(req, env)) return json({ ok: false, error: 'origin not allowed' }, 403);
   if (req.method === 'OPTIONS') {
     return new Response(null, {
@@ -88,21 +107,22 @@ export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
     });
   }
   if (req.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405);
-  const publicOk = env.DDB_PUBLIC_ORIGIN_OK === '1' && Boolean(req.headers.get('Origin'));
+  const secret = lower ? env.CI_LIMITS_TOKEN : env.DDB_ESCALATE_TOKEN;
+  const publicOk = !lower && env.DDB_PUBLIC_ORIGIN_OK === '1' && Boolean(req.headers.get('Origin'));
   if (!publicOk) {
-    if (!env.DDB_ESCALATE_TOKEN) return json({ ok: false, error: 'escalation disabled' }, 503);
-    if (!(await tokenOk(req.headers.get('Authorization'), env.DDB_ESCALATE_TOKEN))) {
+    if (!secret) return json({ ok: false, error: lower ? 'lowering disabled' : 'escalation disabled' }, 503);
+    if (!(await tokenOk(req.headers.get('Authorization'), secret))) {
       return json({ ok: false, error: 'unauthorized' }, 401);
     }
   }
   let body;
   try { body = await req.json(); } catch (e) { return json({ ok: false, error: 'invalid JSON body' }, 400); }
-  const v = validateDdbEscalate(body);
+  const v = lower ? validateDdbLower(body) : validateDdbEscalate(body);
   if (!v.ok) return json({ ok: false, error: v.error }, v.status);
   if (!env.DDB_UPDATE_URL) {
     return json({ ok: false, error: 'dynamodb updater not configured' }, 501);
   }
-  const res = await postUpdater(env, v.target, v.current, fetchImpl, v.table);
+  const res = await postUpdater(env, v.target, v.current, fetchImpl, v.table, lower ? 'lower' : '');
   let upstream = {};
   try { upstream = await res.json(); } catch (e) {}
   if (!res.ok) {
@@ -114,11 +134,11 @@ export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
       await stub.fetch('https://relay.internal/internal/ddb-raised', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ target: v.target, at: Date.now(), ...(v.table ? { table: v.table } : {}) }),
+        body: JSON.stringify({ target: v.target, at: Date.now(), ...(lower ? { lowered: true } : {}), ...(v.table ? { table: v.table } : {}) }),
       });
     } catch (e) {}
   }
-  return json({ ok: true, actual: v.target, max: 500, read_capacity_units: v.target, write_capacity_units: v.target }, 200);
+  return json({ ok: true, actual: v.target, max: 700, read_capacity_units: v.target, write_capacity_units: v.target }, 200);
 }
 
 async function tokenOk(header, secret) {
@@ -142,7 +162,8 @@ function originOk(req, env) {
 const CI_PAGE_OPS = { request: 'POST', confirm: 'POST', status: 'GET' };
 const CI_ORCH_OPS = { poll: 'GET', notified: 'POST', result: 'POST' };
 
-export async function handleCiLimits(req, env, op) {
+// `desk` picks the mailbox: 'ci-limits', or 'ddb-lower' for lowering a piece table (same steps, other fields).
+export async function handleCiLimits(req, env, op, desk = 'ci-limits') {
   const cors = {
     'access-control-allow-origin': req.headers.get('Origin') || '*',
     'access-control-allow-methods': 'GET, POST, OPTIONS',
@@ -150,7 +171,7 @@ export async function handleCiLimits(req, env, op) {
   };
   const out = (obj, status = 200) => json(obj, status, cors);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors, 'cache-control': 'no-store' } });
-  if (!env.CI_LIMITS_TOKEN) return out({ ok: false, error: 'ci limits disabled' }, 503);
+  if (!env.CI_LIMITS_TOKEN) return out({ ok: false, error: desk === 'ddb-lower' ? 'lowering disabled' : 'ci limits disabled' }, 503);
   const page = op in CI_PAGE_OPS;
   if (!page && !(op in CI_ORCH_OPS)) return out({ ok: false, error: 'not found' }, 404);
   if (req.method !== (page ? CI_PAGE_OPS[op] : CI_ORCH_OPS[op])) return out({ ok: false, error: 'method not allowed' }, 405);
@@ -167,7 +188,7 @@ export async function handleCiLimits(req, env, op) {
     input = { id: new URL(req.url).searchParams.get('id') || '' };
   }
   const stub = env.RELAY.get(env.RELAY.idFromName('fleet'));
-  const res = await stub.fetch('https://relay.internal/internal/ci-limits/' + op, {
+  const res = await stub.fetch(`https://relay.internal/internal/${desk}/${op}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
   });
   return out(await res.json(), res.status);
@@ -179,7 +200,9 @@ export default {
     const upgrade = (req.headers.get('Upgrade') || '').toLowerCase() === 'websocket';
     if (url.pathname === '/health') return new Response('ok');
     if (url.pathname === '/ddb/escalate') return handleDdbEscalate(req, env);
+    if (url.pathname === '/ddb/lower') return handleDdbEscalate(req, env, fetch, true);
     if (url.pathname.startsWith('/ci-limits/')) return handleCiLimits(req, env, url.pathname.slice('/ci-limits/'.length));
+    if (url.pathname.startsWith('/ddb-lower/')) return handleCiLimits(req, env, url.pathname.slice('/ddb-lower/'.length), 'ddb-lower');
     if (url.pathname === '/node') {
       if (!upgrade) return new Response('WebSocket only', { status: 426 });
       if (!FEED_RE.test(url.searchParams.get('feed') || '')) return new Response('bad feed', { status: 400 });
@@ -260,15 +283,24 @@ export class Relay {
 
   viewers() { return this.ctx.getWebSockets('viewer'); }
 
+  // Tell every open dashboard a table's new size, and keep it for pages opened later: with no job
+  // running, their only other source is the idle watchdog's file, written every 10 minutes.
+  async tellSize(table, actual, at) {
+    const text = JSON.stringify({ ddb_set: { table: table || 'pisot-pieces', actual, at } });
+    for (const v of this.viewers()) { try { v.send(text); } catch (e) {} }
+    if (this.ctx.storage) await this.ctx.storage.put('ddb:size:' + (table || 'pisot-pieces'), text);
+  }
+
   async fetch(req) {
     const url = new URL(req.url);
-    if (url.pathname.startsWith('/internal/ci-limits/') && req.method === 'POST') {
-      const op = url.pathname.slice('/internal/ci-limits/'.length);
+    const box = /^\/internal\/(ci-limits|ddb-lower)\/(.*)$/.exec(url.pathname);
+    if (box && req.method === 'POST') {
+      const [key, kind] = box[1] === 'ddb-lower' ? ['ddb:desk', 'lower'] : ['ci:desk', 'ci'];
       let input = {};
       try { input = await req.json(); } catch (e) {}
-      const rec = (await this.ctx.storage.get('ci:desk')) || null;
-      const r = ciStep(rec, op, input, Date.now());
-      if (r.rec !== rec) await this.ctx.storage.put('ci:desk', r.rec);
+      const rec = (await this.ctx.storage.get(key)) || null;
+      const r = ciStep(rec, box[2], input, Date.now(), undefined, kind);
+      if (r.rec !== rec) await this.ctx.storage.put(key, r.rec);
       return json(r.body, r.status);
     }
     if (url.pathname === '/internal/ddb-raised' && req.method === 'POST') {
@@ -278,11 +310,17 @@ export class Relay {
         const target = Number(body && body.target) || 0;
         const at = Number(body && body.at) || Date.now();
         const st = this.stateFor(body && typeof body.table === 'string' && TABLE_RE.test(body.table) ? body.table : '');
-        if (target > 0) {
+        if (body && body.lowered) {
+          // Forget the last raise, or the relay would go on believing the table is still that big.
+          st.lastTarget = 0;
+          st.lastRaiseAt = 0;
+          this._saveAutoState();
+        } else if (target > 0) {
           st.lastTarget = Math.max(st.lastTarget || 0, target);
           st.lastRaiseAt = Math.max(st.lastRaiseAt || 0, at);
           this._saveAutoState();
         }
+        if (target > 0) await this.tellSize(typeof body.table === 'string' && TABLE_RE.test(body.table) ? body.table : '', target, at);
       } catch (e) {}
       return json({ ok: true });
     }
@@ -322,6 +360,7 @@ export class Relay {
       for (const text of this.latest.values()) {
         try { server.send(text); this.counts.delivered++; this.counts.delivered_bytes += text.length; } catch (e) {}
       }
+      for (const text of (await this.ctx.storage.list({ prefix: 'ddb:size:' })).values()) { try { server.send(text); } catch (e) {} }
       this.counts.peak_viewers = Math.max(this.counts.peak_viewers, this.viewers().length);
     }
     await this.flush(false);
@@ -402,6 +441,7 @@ export class Relay {
         this.auto.last_raise = { from: d.cap, to: d.target, demand: d.demand, paced: d.paced,
                                  nodes: d.nodes, reason: d.reason, at: Date.now(), ...(table ? { table } : {}) };
         this._saveAutoState();
+        return this.tellSize(table, d.target, st.lastRaiseAt).catch(() => {});
       })
       .catch(e => {
         this.auto.errors++;

@@ -86,6 +86,7 @@ for _p in (HERE, PIPELINE):
         sys.path.insert(0, _p)
 
 import q_search                      # noqa: E402
+import qcache_reuse                  # noqa: E402
 import piece_store                   # noqa: E402
 from s3_queue import S3Transient     # noqa: E402
 
@@ -674,8 +675,10 @@ def read_local_q(key, local_q=None, ckpt_dir=None, trace_k=2):
         cand = [(q_search._parts_dir(case, t, delta, L), 'the cell\'s parts folder')]
         if (case, delta) == ('A', 1):
             ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
-            cand.append((q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k),
-                         'the A1 qcache'))
+            qp = q_search._qcache_path(t, L, ceil, mode='A1B0', trace_k=trace_k)
+            # With PISOT_QCACHE_REUSE off the shared qcache is not a source of anything (logs qcache_reuse_off).
+            if not qcache_reuse.blocked(f'{case}{t}.{delta}.{L}', qp):
+                cand.append((qp, 'the A1 qcache'))
     finally:
         q_search.CKPT_DIR = old
     for p, what in cand:

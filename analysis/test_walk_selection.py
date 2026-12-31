@@ -173,7 +173,7 @@ class ExecutingCode(Base):
         cls.pipe = os.path.join(cls.tree, 'muse-resume', 'pipeline')
         cls.astra = os.path.join(cls.tree, 'analysis', 'astra')
         os.makedirs(cls.pipe)
-        for n in ('pisot_solver.py', 'q_search.py', 'recertify.py', 'walk_selection.py', 'evidence.py'):
+        for n in ('pisot_solver.py', 'q_search.py', 'qcache_reuse.py', 'recertify.py', 'walk_selection.py', 'evidence.py'):
             shutil.copy(os.path.join(PIPE, n), cls.pipe)
 
     def setUp(self):

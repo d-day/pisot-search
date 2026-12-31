@@ -1098,8 +1098,9 @@ def test_root_coordinate_overlay_is_only_an_outline():
     """The quadrants that the root-coordinate certificates close are outlined on the proof row, and nothing else
     about them changes. The table is rebuilt here from analysis/root_coordinate_cuts/certs/summary.json by one rule:
     every first coefficient covered and checked, and not already past the page's cap. A first coefficient the first
-    run left counts as covered when the saved report of claims-t14-8 accepts it for all 8 masks (only t = 14, L = 7,
-    A0, A_1 = 46; replayed by test run replay-stored-t14-1, PR #902). No worker reads the table."""
+    run left counts as covered when the saved report of claims-t14-8 accepts it for all 8 masks. The 14 quadrants at
+    t = 14, 15 left the outline on 2026-12-31: they are past the cap now (COORD_EXCL_L, test_coord_caps.py).
+    No worker reads this table."""
     html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
     caps = {k: int(n) for k, n in re.findall(
         r"'(\d+\|[AB][01])':(\d+)", re.search(r'const HEAT_ASTRA_EXCL = \{(.*?)\};', html, re.S).group(1))}
@@ -1124,11 +1125,14 @@ def test_root_coordinate_overlay_is_only_an_outline():
     page = {(int(t), q): set(map(int, ls.split(','))) for t, q, ls in
             re.findall(r"'(\d+)\|([AB][01])': \[([\d, ]+)\]", table)}
     assert page == want, (sorted(page.items()), sorted(want.items()))
-    assert by_claims == [(14, 'A0', 7)], by_claims
-    assert sum(len(v) for v in want.values()) == 20, want
+    # was [(14, 'A0', 7)]: that cell is at the cap now, so it is no longer outlined
+    assert by_claims == [], by_claims
+    # was 20: the 14 at t = 14, 15 are excluded now
+    assert sum(len(v) for v in want.values()) == 6, want
+    assert not {t for t, _ in want} & {14, 15}, want
     for name in ('worker.py', 'watch_status.py'):
         text = open(os.path.join(REPO, 'muse-resume', 'pipeline', name), encoding='utf-8').read()
-        # A comment may cite the evidence (COORD_EXCL_L in worker.py does); no code may read the table or its source.
+        # A comment may cite the evidence (COORD_EXCL_L, a separate table, does); no code may read the table or its source.
         code = '\n'.join(line.split('#', 1)[0] for line in text.splitlines())
         assert 'HEAT_ROOT_COORD' not in text and 'summary.json' not in code and 'root_coordinate' not in code, name
     with ProofDir():
@@ -1146,7 +1150,7 @@ def test_root_coordinate_overlay_is_only_an_outline():
                 assert (marks[qi] == '1') == (L in want.get((t, q), ())), (t, L, q, marks)
                 if marks[qi] == '1':
                     assert classes[qi] != 'excluded', (t, L, q, classes)
-    print('[ok] dashboard: 20 quadrants closed by root-coordinate certificates are outlined, none of them excluded, '
+    print('[ok] dashboard: 6 quadrants closed by root-coordinate certificates are outlined, none of them excluded, '
           'and no worker reads the table')
 
 

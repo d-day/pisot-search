@@ -271,21 +271,23 @@ This is the main check that rules out candidates the search could not discard qu
 - **Note:** its discriminant input was fixed to use the certified bound of `A.12` in `PR #173`.\
   Divisibility is exact `__int128`, while `Q'(y_w)` is evaluated in `long double`.
 - **Check:** `python3 analysis/test_v04_bounds.py` (test `5`).
-- **Status:** not reviewed (added 2026-12-26).
+- **Status:** reviewed 2026-12-31 by ASTRA, approve with conditions: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).\
+  The bound is proven; the `long double` evaluation of `Q'(y_w)` is not certified and is repeated, not re-decided, when the discriminant retry runs.
 
 ### 16. Mod-2 parity rule for Case `B`, `δ = 0` — commits `e480efc`, `743bec8`
 
 - **Claim:** in Case `B` with even degree (`δ = 0`), `2 | Q(0)` and `2 | Q(4)`, so standalone `B0` may enforce `Q(0), Q(4) ≥ 2` and skip odd `E_t` and `EW_t`.
 - **Used:** `par_B0` in `muse-resume/pipeline/enum_q.c` and the mod-2 filter in `muse-resume/pipeline/q_search.py`.
 - **Read:** `muse-resume/handoff_verify2/caps/REPORT.md` §4 (proves `2 | Q(0)` and `2 | Q(4)`).
-- **Status:** proved in `muse-resume/handoff_verify2/caps/REPORT.md` §4; code implementation not independently reviewed (added 2026-12-26).
+- **Status:** proved in `muse-resume/handoff_verify2/caps/REPORT.md` §4; code reviewed 2026-12-31 by ASTRA, approved: exact parity for both traces ([reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md)).
 
 ### 17. Shared `A1B0` tree rule — `MODE_A1B0` in `enum_q.c` and `q_search.py`
 
 - **Claim:** running `A1` in `MODE_A1B0` (pruning only when both `A1` and `B0` bounds fail, and taking `q_floor = min(A1_floor, 2)`) produces a superset of every valid `Q` for both `A1` and `B0`.\
   `B0` may then filter `A1`'s `qcache` instead of searching its own tree.
 - **Used:** `MODE_A1B0` in `muse-resume/pipeline/enum_q.c` and `_enum_q_mode` / `qcache` in `muse-resume/pipeline/q_search.py`.
-- **Status:** not reviewed (added 2026-12-26).
+- **Status:** reviewed 2026-12-31 by ASTRA: the tree rule is proven, but unconditional cache reuse is **rejected** ([reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md)).\
+  A restored split with a missing raw part can publish an incomplete `qcache` that B0 accepts (`cluster/ckpt_sync.py:199-203`, `q_search.py:1936-1949`), and a one-shot run can cache partial output on exit 0 with a resume cursor (`q_search.py:935-959`).
 - **Seen in the ledger (2026-12-27):** a Fable read of an old backup disk (`gcp-t12-final`, now deleted; its data is saved on Drew's laptop) compared its rows with the committed ledger.
   - `A13.1.4` and `B13.0.4` give the same survivor sets as the ledger.
   - The old `B13.0.4` row held every survivor twice, a race where the cache filter and standalone `B0` pieces both wrote them.
@@ -317,7 +319,8 @@ This is the main check that rules out candidates the search could not discard qu
 
 ## B. Proposed, not used yet
 
-Review before any of these is switched on for proof nodes.
+Review before any of these is switched on for proof nodes.\
+One part is switched on: the closed `t = 14, 15` cells of the root-coordinate certificates ([cellblock](reviews/CELLBLOCK.md), the closed-cells proof import).
 
 | Item | What to review | Read |
 |---|---|---|
@@ -423,3 +426,4 @@ This records each review and what it found.
 | 2026-12-30 | `A1B0` cube-pair cut on AVX512-FP16 CPUs (`PR #804`, `ENUM_Q_VERSION = 7`) | Fable; ASTRA | Fable: approve with conditions.<br>ASTRA: relax with conditions.<br>Test runs after it, none counting toward the proof: see the link | [FP16 evidence runs](../analysis/cube-pair/README.md#fp16-evidence-runs-2026-12-30), [Fable review](reviews/PR804_FP16_fable.md), [ASTRA review](reviews/PR804_FP16_astra.md), [PR #804](https://github.com/d-day/pisot-search/pull/804) |
 | 2026-12-31 | `A.6` Energy-LP, Toeplitz, tail penalty | ASTRA (`gpt-6.3-astra`, high effort; not the author) | **Reject** certification of the C decisions; real-arithmetic bounds and `vb_whole_lb` premise proven.<br>High: Toeplitz tolerance not propagated, joint `lat_prune` projection unproven, energy/tail rounding not enclosed.<br>Medium: binary64 slow-penalty counterexample (`0.805` vs `0.710`), signed products before size check.<br>No lost Pisot unit found; no node runs | [reviews/A6_astra_review.md](reviews/A6_astra_review.md) |
 | 2026-12-31 | `A.10` 81 low-t L-cap certificates | ASTRA (`gpt-6.3-astra`, high effort; not the author) | **Approve.** 81 of 81 pass an independent exact checker (`analysis/astra/review_a10.py`); 40 branches and 546 skips covered.<br>Medium: `caps_check.py` relies on `assert`, which `python -O` disables.<br>Low: it accepts a negative fourth-root weight (shipped weights positive) | [reviews/A10_astra_review.md](reviews/A10_astra_review.md) |
+| 2026-12-31 | Items 15–17: leaf factored test, `B0` parity, shared `A1B0` tree | ASTRA (`gpt-6.3-astra`, high effort; not the author) | 15: approve with conditions (uncertified `Q'(y_w)`).<br>16: approve.<br>17: **reject** unconditional cache reuse; missing parts or a partial one-shot run can give B0 an incomplete cache. No lost Pisot unit found | [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md) |

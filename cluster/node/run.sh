@@ -392,6 +392,15 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_LAZY_CLAIM:-}" ]; then
   esac
   export PISOT_LAZY_CLAIM="$PISOT_TEST_LAZY_CLAIM"
 fi
+# 0 stops A1 and B0 from using the shared A1B0 Q-cache in place of enumerating (muse-resume/pipeline/qcache_reuse.py).
+# Test runs only: a proof run never reads PISOT_TEST_*, and one asked for it at the node keeps its own PISOT_QCACHE_REUSE.
+if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_QCACHE_REUSE:-}" ]; then
+  case "$PISOT_TEST_QCACHE_REUSE" in
+    0|1) ;;
+    *) log "bad PISOT_TEST_QCACHE_REUSE=$PISOT_TEST_QCACHE_REUSE (expected 0 or 1)"; exit 2 ;;
+  esac
+  export PISOT_QCACHE_REUSE="$PISOT_TEST_QCACHE_REUSE"
+fi
 if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WALK:-}" ]; then
   case "$PISOT_TEST_WALK" in
     python|fast) ;;
@@ -546,7 +555,7 @@ self_test() {
     PISOT_TEST_KIND="post-$kind" PISOT_TEST_BY="$(printf %s "$NAME" | cut -c1-24)" \
     PISOT_T_MIN=8 PISOT_T_MAX="$tmax" PISOT_CAPS_MODE="$caps" PISOT_SUB_TIMEOUT="$timer" \
     PISOT_HOLD=0 PISOT_POWEROFF_WHEN_DONE=0 PISOT_NTFY_TOPIC= PISOT_BARK_KEY= PISOT_TEST_SEARCHER= PISOT_TEST_VERIFIER= \
-    PISOT_TEST_SURVIVORS= PISOT_TEST_CERTS= PISOT_TEST_PROGRAM= PISOT_TEST_FOREIGN= PISOT_TEST_RECHECK= PISOT_TEST_ABOUT= PISOT_TEST_COORD_CAPS= \
+    PISOT_TEST_SURVIVORS= PISOT_TEST_CERTS= PISOT_TEST_PROGRAM= PISOT_TEST_FOREIGN= PISOT_TEST_RECHECK= PISOT_TEST_ABOUT= \
     bash "$SELF" >>"$DATA/post.log" 2>&1 &
   pid=$!
   trap 'stop=1; kill -TERM "$pid" 2>/dev/null' TERM INT

@@ -1,12 +1,12 @@
-# Proposal: closed cells in the proof
+# cellblock: closed cells in the proof
 
 > [!NOTE]
-> **TL;DR:** The search could stop covering 14 cells at `t = 14` and `t = 15`, for Pisot units.
-> The evidence is from test runs only.
-> One choice below is still open before any code is written; storage is decided.
+> **TL;DR:** The search no longer covers 14 cells at `t = 14` and `t = 15`, for Pisot units.
+> Drew approved cellblock (the closed-cells proof import) on 2026-12-31; the import ([PR #920](https://github.com/d-day/pisot-search/pull/920)) was merged the same day as `21f90806`.
+> Neon and ASTRA reviewed its code, and both replays passed on `main` before the merge.
 
 *Written by Claude, 2026-12-31.*\
-*Claim level: proposal; nothing here is proof yet.*\
+*Claim level: merged proof exclusions, certified and reviewed once; this page began as the proposal.*\
 *This page approves nothing; the decision is Drew's, under `PROOF-PATH` in `AGENTS.md`.*
 
 ## Terms
@@ -16,12 +16,13 @@ These words are used below.
 - **Cell:** one trace `t`, one case (`A0`, `A1`, `B0`, `B1`) and one `L`.
 - **Closed cell:** certificates exclude every `A_1` in its window, for all 8 masks (`0..7`).
 - **Proof universe:** the list of cells a row needs ledger records for.
-- **Proof import:** letting closed cells leave the proof universe.
+- **cellblock (the closed-cells proof import):** letting closed cells leave the proof universe.
 
 ## What it means
 
-Today the closures work in test runs only.\
-The proof import would let them count in the proof.
+Before the import pull request the closures worked in test runs only.\
+cellblock lets them count in the proof.\
+The next two bullets describe the code as it was then.
 
 - **Search:** `muse-resume/pipeline/worker.py` uses `COORD_EXCL_L` (line 889) only with `PISOT_TEST_COORD_CAPS=1`, and refuses it outside a test run (lines 852–857).
 - **Proof universe:** `muse-resume/pipeline/watch_status.py` keeps a copy (lines 93–100) that it never applies.
@@ -129,10 +130,10 @@ The switch is commit `a9569eea`; the merge commit is `9e878272`.
 
 It was approved and merged before its independent review, which followed on 2026-12-26.
 
-## What would change
+## What changes
 
-No code is written yet.\
-The change would follow PR #146.
+The import pull request makes these changes, following PR #146.\
+It also removes `PISOT_TEST_COORD_CAPS`: a switch that changes nothing would mislead.
 
 ### Code and tests
 
@@ -184,6 +185,6 @@ The work goes in this order.
 1. ~~Land PR #710 and the replay commits on `main`.~~ Done: `32a7706b`.
 2. ~~Save the certificates to one S3 folder and commit the hash list.~~ Done: PR #896 (`fa4bdc1c`), 1,492 files, list in `analysis/root_coordinate_cuts/certs/closed_cells.sha256`.
 3. ~~Replay the stored S3 set, checked against the hash list.~~ Done: PR #902 (`ea20c4d8`), test runs only.
-4. Drew makes the `PROOF-PATH` decision.
-5. Open a code PR like #146, with a code review.
-6. Rebuild `docs/certified_rows.json` in that PR.
+4. ~~Drew makes the `PROOF-PATH` decision.~~ Done: approved on 2026-12-31.
+5. Code PR like #146: open ([PR #920](https://github.com/d-day/pisot-search/pull/920)). Neon reviewed #920 on 2026-12-31 (pass with notes); ASTRA reviewed #920 on 2026-12-31 (pass with notes, the resume finding fixed); replays `replay-stored-t14-2` and `replay-stored-t15-2` passed on `main` `7147a622`.
+6. Rebuild `docs/certified_rows.json` in that PR: done there; no row changes status.

@@ -328,6 +328,7 @@ const WHO = {
   'low-t-certs':  { m: 'fable', by: "Fable, using ASTRA's optimiser" },
   'root-caps':    { m: 'fable', by: 'Fable' },
   'root-coord':   { m: 'fable', by: 'Fable' },
+  'root-coord-import': { m: null,  by: 'Fable' },   // closes no square that root-coord had not: left out of steps 5 and 6
 };
 const SIMPLE = {   // one plain line each; sizes and dates are filled in from the library
   'range-d37':    { title: 'Stop at degree 37', line: 'We only look for something smaller than the known degree-38 example, so the last corner of the grid is out of scope.' },
@@ -336,7 +337,8 @@ const SIMPLE = {   // one plain line each; sizes and dates are filled in from th
   'astra-pr7':    { title: 'Proved limits for the deep rows', line: 'ASTRA proved that past a certain L no polynomial can exist, in 23 branches of rows 12 to 17.' },
   'low-t-certs':  { title: 'The same proofs for the top rows', line: 'Fable extended the proofs to rows 2 to 11, replacing the earlier guess with certificates.' },
   'root-caps':    { title: 'A few more limits', line: 'Fable closed 15 more blocks just below ASTRA\'s limits, in rows 14 to 17.' },
-  'root-coord':   { title: 'A new kind of proof (not in use yet)', line: 'Fable\'s certificates close 20 more blocks in the hardest rows, but no worker skips them yet.' },
+  'root-coord':   { title: 'A new kind of proof', line: 'Fable\'s certificates close 20 more blocks in the hardest rows.' },
+  'root-coord-import': { title: 'Part of it goes into the search', line: 'cellblock: the 14 certificate blocks in rows 14 and 15 are now skipped by the workers.' },
 };
 const STATUS_PLAIN = {
   reviewed: 'Proved, and one reviewer found no gap. A second reviewer is still wanted.',
@@ -784,8 +786,7 @@ function savingText(e) {
     return `Saves about <b>${rangeText(a, b, x => fmtDur(secs(x)))}</b> and <b>${rangeText(a, b, x => fmtUSD(usd(x)))}</b>`;
   }
   if (e.id === 'root-coord') {
-    const t14 = todayNodes(14), p = STORY.proposed_t14;
-    return `Not in use yet. Could cut row t=14 from <b>${rangeText(t14[0], t14[1], x => fmtDur(secs(x)))}</b> to <b>${rangeText(p[0], p[1], x => fmtDur(secs(x)))}</b>`;
+    return 'Rows t=16 and 17 are not in use yet. No saving measured';
   }
   if (e.id === 'astra-pr7') {
     const m = plain.match(/skip (\d+) of (\d+) tasks/);

@@ -85,7 +85,9 @@ def test_proposed_toggle_present_and_off_by_default():
         page = f.read()
     assert 'id="propToggle"' in page and 'aria-pressed="false"' in page
     assert 'Proposed exclusions: off' in page
-    assert 'PROPOSED_T14_NODES = [0.37e12, 1.7e12]' in page
+    # was PROPOSED_T14_NODES = [0.37e12, 1.7e12]: those closures are in the proof universe now
+    assert 'PROPOSED_T14_NODES' not in page
+    assert 'const COORD_CAP_KEEP = { 14: [0.24, 0.41], 15: [0.62, 0.62] };' in page
     assert 'proposedExclusions = false' in page  # workers skip nothing by default
     print('[ok] proposed-exclusions toggle present and off by default')
 
@@ -122,7 +124,7 @@ def test_proposed_weights_are_the_t13_ledger():
 
 
 def test_proposed_toggle_updates_every_row():
-    """With the toggle on, each row from t=14 shows the nodes the proposal leaves, t=12 and t=13 do not move, and
+    """With the toggle on, each row from t=16 shows the nodes the proposal leaves, t=12 and t=13 do not move, and
     the heat map reads the closed cells as excluded. Off, nothing differs from the production caps."""
     if not shutil.which('node'):
         print('[skip] node unavailable; dashboard rendering skipped')
@@ -139,19 +141,17 @@ def test_proposed_toggle_updates_every_row():
         return json.loads(r.stdout.decode().splitlines()[0])
     off, on = run(False), run(True)
     a, b = rows(off['eta']), rows(on['eta'])
-    assert {t: a[t] for t in (12, 13)} == {t: b[t] for t in (12, 13)}
+    # t=14 and 15 used to follow the toggle; their closures are production caps now
+    assert {t: a[t] for t in (12, 13, 14, 15)} == {t: b[t] for t in (12, 13, 14, 15)}
+    assert not [k for k in closed if k[0] in (14, 15)], closed
     assert all('cells closed' not in a[t] for t in a)
     assert 'Proposed exclusions off' in off['eta']['foot'] and 'Proposed exclusions on' in on['eta']['foot']
 
-    for t in (14, 15, 16, 17):
+    for t in (16, 17):
         n_closed = sum(len(v) for (tt, _), v in closed.items() if tt == t)
         lo0, hi0 = _nodes(a[t])
         lo1, hi1 = _nodes(b[t])
         assert f'{n_closed} cells closed' in b[t], (t, n_closed, b[t])
-        if t == 14:
-            assert (lo1, hi1) == (0.37e12, 1.7e12), (lo1, hi1)
-            assert hi1 < hi0
-            continue
         total = kept = 0
         for q in ('A0', 'A1', 'B0', 'B1'):
             for d in range(5):
@@ -166,15 +166,15 @@ def test_proposed_toggle_updates_every_row():
         assert abs(lo1 / lo0 - keep) < 2e-3 and abs(hi1 / hi0 - keep) < 2e-3, (t, keep, lo1 / lo0, hi1 / hi0)
         assert f't={t} keeps {round(100 * keep)}%' in on['eta']['foot'], (t, keep)
 
-    # the second table: t=14 and t=15 follow the toggle, t=12 and t=13 do not
+    # the second table (t=12..15): the toggle changes nothing there any more
     def table(eta):
         return [re.sub(r'<[^>]+>', ' ', tr).split() for tr in eta['table'].split('<tr>')[1:]]
     ta, tb = table(off['eta']), table(on['eta'])
-    assert ta[:2] == tb[:2] and ta[2] != tb[2] and ta[3] != tb[3], (ta, tb)
-    assert 'proposed' in tb[2] and 'proposed' not in ta[2]
+    assert ta == tb, (ta, tb)
+    assert all('proposed' not in row for row in tb), tb
 
     # heat map: closed cells are excluded when on, and only then
-    for t in range(14, 18):
+    for t in (16, 17):
         for (tt, q), ls in closed.items():
             if tt != t:
                 continue
@@ -184,7 +184,7 @@ def test_proposed_toggle_updates_every_row():
                 qi = ('A0', 'A1', 'B0', 'B1').index(q)
                 assert row_off['cells'][L - 2].split(',')[qi] != 'excluded', (t, q, L)
                 assert row_on['cells'][L - 2].split(',')[qi] == 'excluded', (t, q, L)
-    print('[ok] proposed-exclusions toggle updates the rows t=14..17, the second table and the heat map')
+    print('[ok] proposed-exclusions toggle updates the rows t=16..17 and the heat map')
 
 
 def test_cost_is_called_a_floor():

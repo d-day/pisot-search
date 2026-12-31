@@ -87,12 +87,12 @@ SETTINGS = {
     'PISOT_TEST_INIT_E2_GEO': ('[01]', 'search'),
     # Umbrella flag: enables the binary / non-sweep Flowline defaults (cluster/node/run.sh); 0 is off.
     'PISOT_TEST_FLOWLINE_ENABLED': ('[01]', 'search'),
-    # Root-coordinate whole-cell closures (COORD_EXCL_L in worker.py); the worker refuses it outside a test run.
-    'PISOT_TEST_COORD_CAPS': ('[01]', 'search'),
     # Scheduling and splitting test settings (worker.py / q_search.py / claim_order.py).
     'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),
     'PISOT_TEST_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
     'PISOT_TEST_LAZY_CLAIM': ('[01]', 'search'),
+    # 0: neither A1 nor B0 uses the shared A1B0 Q-cache in place of enumerating (muse-resume/pipeline/qcache_reuse.py).
+    'PISOT_TEST_QCACHE_REUSE': ('[01]', 'search'),
     # The piece queue (muse-resume/pipeline/piece_worker.py, cluster/piece_queue_dynamo.py). The worker
     # refuses it outside a shared test run and checks the ranges before anything starts.
     'PISOT_TEST_PIECE_QUEUE': ('dynamo|0', 'search'),
@@ -104,7 +104,7 @@ SETTINGS = {
     'PISOT_TEST_PIECE_QUEUE_BURST_SEC': ('([1-9][0-9]?|[12][0-9]{2}|300)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': ('[01]', 'search'),
     'PISOT_TEST_PIECE_QUEUE_FANOUT': ('[0-9]|1[0-6]', 'search'),
-    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]?|[1-4][0-9]{2}|500)', 'search'),
+    'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': ('([1-9][0-9]?|[1-6][0-9]{2}|700)', 'search'),
     'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': ('([1-9]|1[0-6])', 'search'),
     'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': ('(([0-9]|[12][0-9])(\\.[0-9]{1,3})?|30)', 'search'),
     # Which rows of the survivor file to check: easy or hard ones of a .csv.gz file, and part i of n (check_run.py).
@@ -363,6 +363,10 @@ def _check_settings(job, work):
                     'PISOT_TEST_PIECE_MIRROR_WRITERS'):
             if job['state'] == 'on':
                 raise BadJob(f'{name} was removed: use PISOT_TEST_PIECE_QUEUE=dynamo instead')
+            continue                    # historical stopped/done spec: keep readable
+        if name == 'PISOT_TEST_COORD_CAPS':
+            if job['state'] == 'on':
+                raise BadJob('PISOT_TEST_COORD_CAPS was removed: the root-coordinate closures are always on')
             continue                    # historical stopped/done spec: keep readable
         if name not in SETTINGS:
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')

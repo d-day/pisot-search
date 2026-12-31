@@ -247,6 +247,18 @@ class LeaseRobustness(unittest.TestCase):
         self.assertIn(key, self.b.objs)
         self.assertEqual(json.loads(self.b.objs[key][0])['session'], self.c._session)
 
+    def test_get_done_reads_the_marker_row_and_raises_on_a_bad_read(self):
+        """get_done (read only by a PISOT_QCACHE_REUSE=0 worker to check how a cell was finished)."""
+        self.assertIsNone(self.a.get_done('A_13_d0_L12'))
+        self.assertTrue(self.a.try_claim('A_13_d0_L12'))
+        row = {'case': 'A', 't': 13, 'delta': 0, 'L': 12, 'qcache_hit': False, 'qcache_reuse': False}
+        self.a.mark_done('A_13_d0_L12', row)
+        got = self.a.get_done('A_13_d0_L12')
+        self.assertEqual({k: got[k] for k in row}, row)
+        self.a._get_json_with_etag = lambda k: (_ for _ in ()).throw(s3_queue.S3Transient('timeout'))
+        with self.assertRaises(s3_queue.S3Transient):
+            self.a.get_done('A_13_d0_L12')
+
     def test_release_all_continues_after_transient_error(self):
         """Regression (SM-BUG-13): transient error releasing one cell must not strand remaining leases."""
         self.assertTrue(self.a.try_claim('A_13_d0_L1'))

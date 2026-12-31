@@ -200,14 +200,14 @@ Three things to know when reading them:
 
 ## Symmetric capacity & live pacing
 
-`pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated **`100`**, and hard system-wide maximum **`200`**.
+`pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated in steps from **`100`**, and hard system-wide maximum **`700`**.
 
-- **Workers follow the real table:** `DynamoPieceQueue.read_table_units()` calls read-only `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, pacing `BudgetedClient` to the table's actual provisioned capacity (capped at `500`; falls back to `TABLE_UNITS` if `describe_table` fails or the table is on-demand).
+- **Workers follow the real table:** `DynamoPieceQueue.read_table_units()` calls read-only `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, pacing `BudgetedClient` to the table's actual provisioned capacity (capped at `700`; falls back to `TABLE_UNITS` if `describe_table` fails or the table is on-demand).
 - **Faster re-read while paced (on by default):** a node that is waiting for the table budget re-reads the table every `5 s` (and for `10 s` after it last waited) instead of every `30 s`. `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC=0` turns it off.\
   It was added after `late-join-7`: 76% of the waiting came in the 27–30 s between the relay raising the table and the first node noticing.
   The range is `0` (off) to `30`; running nodes need an update before they know the setting.
 - **Telemetry on the 10 s heartbeat & `pieces.json`:** nodes publish `ddb: {actual, max: 200, wanted_s, paced_s, sdk_retried}`, which `watch_status.py` forwards on the 1 s pulse feed.
-- **Dashboard pill (`#ddbCap`):** sits in the heatmap header of `docs/dashboard.html` and shows `<demand> of <cap>` (`25` calm blue, `100` yellow, `200` red with flame). When `cap < 200` and `wanted_s > cap`, `paced_s >= 2`, or `sdk_retried > 0`, it highlights (`! ↑`) and calls the relay's authenticated `POST /ddb/escalate` endpoint (see `cluster/relay/README.md`).
+- **Dashboard pill (`#ddbCap`):** sits in the heatmap header of `docs/dashboard.html` and shows `<demand> of <cap>` (blue at `25`, through green and amber to red, on fire from `500`). It shows `!` when the table is short: `wanted_s > cap`, `paced_s >= 5` per node, or `sdk_retried > 0`. The right half (`↑`) raises one step of `100`; the left half (`↓`) lowers to `100`, or to `25` when demand is zero, once you confirm on your phone (see `cluster/relay/README.md`).
 - **One pill per table:** `#ddbCap` (table `pisot-pieces`, label `1 ·`) and `#ddbCap2` (`pisot-pieces-2`, label `2 ·`). Each sums only the nodes whose feed names that table (`ddb.table`; none means `pisot-pieces`) and reads its own watchdog file (`status_ddb.json`, `status_ddb_pisot-pieces-2.json`). Both are always shown; a table nothing reports yet reads `1 · no data` or `2 · no data` in grey, the same for both. A click on it asks the relay to raise `pisot-pieces-2`, not the first table.
 - **Key PRs merged:** `#585`, `#590`, `#595`, `#596`, `#603`, `#604`, `#608`, `#610`, `#612`, `#613`, `#617`, `#618`, `#619`, `#626`, `#627`.
 
