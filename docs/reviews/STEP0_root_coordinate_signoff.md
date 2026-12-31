@@ -105,7 +105,7 @@ Each one is a condition of a yes, or a reason for a no.
    - [`T15_windows_astra.md`](T15_windows_astra.md) records both replies.
      The cells stay closed under conditions: gap 5, and a reviewed window check for all 8 masks.
    - The replay against a reviewed claims table (PR #883) now passes (`indep-t15-closed-3`, a test run).
-   - Still to do: merge PRs #882 and #883, and make a proof-level run if one is required.
+   - PRs #882 and #883 reached `main` through PR #710; still to do: a proof-level run, if one is required.
 5. **`replay_folder.py`: outputs checked.**
    - Gemini Neon failed the driver on 2026-12-31.
    - Its saved `indep-t15-1` outputs were then checked against the folder (`indep-t15-check-1`, pass).
@@ -113,7 +113,7 @@ Each one is a condition of a yes, or a reason for a no.
      Its reviewed claims table is PR #883 (Neon: pass with notes).
    - With both, test job `indep-t15-closed-3` passed on the closed cells.
      72 claims, 0 uncovered; 157,139 certificates, 0 failed.
-   - Both PRs are still unmerged drafts.
+   - Both are merged, and reached `main` through PR #710 (`32a7706b`).
 6. **PR #837: closed.**
    Merged on 2026-12-31, with Neon's finding 1 fixed and the fix reviewed by Neon (pass).
 7. **The proof import** (was "claim levels"; [proposal](PROOF_IMPORT_closed_cells.md)).
