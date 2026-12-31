@@ -26,6 +26,9 @@
 //   ENUM_Q_VB=0            disables the Toeplitz + energy-LP prunes (v0.3 tree)
 //   ENUM_Q_TAIL=0          disables the v0.5 tail penalty (v0.4 tree)
 //   ENUM_Q_LEAF_FACTORED=0 disables the leaf factored test (v0.3 leaf set)
+//   ENUM_Q_TZ_EXACT=1      (off by default) a Toeplitz rejection must be confirmed by an exact integer
+//                          certificate (tz_exact_infeasible; docs/reviews/A6_tz_exact_design.md); an
+//                          unconfirmed one keeps the node. Stderr adds tz_exact_* counters.
 // v0.9: certified leaf discriminant (docs/reviews/A12_leaf_exact_discriminant.md). The leaf test takes
 //   log|disc Q| from hv[i]+c in double precision, which loses real polynomials from t = 15. A leaf the double
 //   test would reject is now decided again with ld_x >= log|disc Q| from exact integer arithmetic
@@ -1047,6 +1050,132 @@ static inline void vb_set_moment(int n, long long E, __int128 azb, __int128 sb){
   vb_ok_[n]=1; tz_ok_[n]=0;
 }
 
+// ---- ENUM_Q_TZ_EXACT=1 (off by default): exact re-decision of the Toeplitz rejection ----
+// docs/reviews/A6_tz_exact_design.md. vb_levinson's rejection "1 - alpha^2 < -1e-9" rests on an error
+// bound that was never derived (docs/reviews/A6_astra_review.md, "Toeplitz feasibility and product").
+// With the switch on, that rejection is only a proposal. It prunes when tz_exact_infeasible finds an
+// integer vector v with v^T (L^n T_n) v < 0 in exact integer arithmetic, T_n = (c_|i-j|)_{0<=i,j<=n}:
+// then T_n is not positive semidefinite, so c_0..c_n are not the moments of any positive measure, and
+// no lift has this prefix. v is the rounded floating-point Phi_n; ANY integer v proves the claim, so no
+// floating-point value enters the proof. Everything else keeps the node (fail open).
+// The power sums are computed again here from E_0..E_n with every __int128 step overflow-checked, and
+// compared with the stored AZ_/SZ_, so the certificate does not rest on vb_prepare's unchecked sums.
+int tz_exact_on=0;
+long long tz_exact_calls=0, tz_exact_confirm=0, tz_exact_keep=0;
+long long tz_exact_nonneg=0;    // kept: the exact form was >= 0 (the proposal was not proven)
+long long tz_exact_guard=0;     // kept: out of range, overflow, or not finite (nothing was decided)
+long long tz_exact_mismatch=0;  // kept: the checked power sums differ from the stored AZ_/SZ_
+#define TZX_MAXN 31             // n <= t <= 30
+#define TZX_W 7                 // 448-bit accumulators: 32 terms, each below 2^381
+// r[0..TZX_W) += a*b*c for three unsigned 128-bit values (schoolbook, 64-bit limbs).
+static void tzx_addmul3(unsigned long long *r, unsigned __int128 a, unsigned __int128 b, unsigned __int128 c){
+  unsigned long long x[2]={(unsigned long long)a,(unsigned long long)(a>>64)};
+  unsigned long long y[2]={(unsigned long long)b,(unsigned long long)(b>>64)};
+  unsigned long long z[2]={(unsigned long long)c,(unsigned long long)(c>>64)};
+  unsigned long long p[4]={0,0,0,0}, q[6]={0,0,0,0,0,0};
+  for(int i=0;i<2;i++){
+    unsigned long long carry=0;
+    for(int j=0;j<2;j++){
+      unsigned __int128 m=(unsigned __int128)x[i]*y[j]+p[i+j]+carry;   // <= 2^128-1
+      p[i+j]=(unsigned long long)m; carry=(unsigned long long)(m>>64);
+    }
+    p[i+2]=carry;
+  }
+  for(int i=0;i<2;i++){
+    unsigned long long carry=0;
+    for(int j=0;j<4;j++){
+      unsigned __int128 m=(unsigned __int128)z[i]*p[j]+q[i+j]+carry;
+      q[i+j]=(unsigned long long)m; carry=(unsigned long long)(m>>64);
+    }
+    q[i+4]=carry;
+  }
+  unsigned long long carry=0;
+  for(int i=0;i<TZX_W;i++){
+    unsigned __int128 m=(unsigned __int128)r[i]+(i<6?q[i]:0)+carry;
+    r[i]=(unsigned long long)m; carry=(unsigned long long)(m>>64);
+  }
+}
+static inline unsigned __int128 tzx_abs(__int128 v){ return v<0 ? -(unsigned __int128)v : (unsigned __int128)v; }
+// Sign of v^T (L^n T_n) v = sum_{d=0..n} q_d S_d L^{n-d}, with q_0 = sum v_i^2 and
+// q_d = 2 sum_i v_i v_{i+d}, for integers |v_i| < 2^60 and exact S_0..S_n. Returns 1 when the form is
+// negative (proven: no positive measure has these moments), 0 when it is >= 0, -1 when undecided.
+static int tzx_form_negative(int n, const long long *v, const __int128 *S){
+  unsigned long long pos[TZX_W]={0}, neg[TZX_W]={0};
+  int nz=0;
+  for(int i=0;i<=n;i++){
+    if(v[i] <= -(1LL<<60) || v[i] >= (1LL<<60)) return -1;
+    nz |= (v[i]!=0);
+  }
+  if(!nz) return -1;
+  for(int d=0;d<=n;d++){
+    __int128 q=0;                                    // |q| < 32 * 2^120 * 2 = 2^126
+    for(int i=0;i+d<=n;i++) q += (__int128)v[i]*(__int128)v[i+d];
+    if(d) q *= 2;
+    __int128 lp=ipowL_[n-d];
+    if(lp <= 0) return -1;
+    if(q==0 || S[d]==0) continue;
+    tzx_addmul3(((q<0)!=(S[d]<0)) ? neg : pos, tzx_abs(q), tzx_abs(S[d]), (unsigned __int128)lp);
+  }
+  for(int i=TZX_W-1;i>=0;i--) if(pos[i]!=neg[i]) return pos[i] < neg[i];
+  return 0;
+}
+// Exact power sums S_0..S_n of the level-n prefix from E_0..E_n (A6_astra_review.md, "Proven - moments
+// and Toeplitz bounds"):  A_i = sum_{h<=i} (-1)^h E_h C(2(t-h), i-h),
+//   S_0 = 2t,  S_m = -m A_m L^{m-1} - sum_{i=1}^{m-1} A_i L^{i-1} S_{m-i}.   Returns 0 on any overflow.
+static int tzx_power_sums(int n, __int128 *A, __int128 *S){
+  int ovf=0;
+  A[0]=(__int128)E_[0]; S[0]=(__int128)2*t;
+  for(int m=1;m<=n;m++){
+    __int128 a=0, x, s;
+    for(int h=0;h<=m;h++){
+      ovf |= __builtin_mul_overflow(ibinom_[2*(t-h)][m-h], (__int128)E_[h], &x);
+      if(h&1) ovf |= __builtin_sub_overflow(a, x, &a); else ovf |= __builtin_add_overflow(a, x, &a);
+    }
+    A[m]=a;
+    ovf |= __builtin_mul_overflow((__int128)m, a, &x);
+    ovf |= __builtin_mul_overflow(x, ipowL_[m-1], &s);
+    for(int i=1;i<m;i++){
+      ovf |= __builtin_mul_overflow(A[i], ipowL_[i-1], &x);
+      ovf |= __builtin_mul_overflow(x, S[m-i], &x);
+      ovf |= __builtin_add_overflow(s, x, &s);
+    }
+    ovf |= __builtin_sub_overflow((__int128)0, s, &S[m]);
+    if(ovf) return 0;
+  }
+  return 1;
+}
+// Level-n proposal with trial vector w[0..n] (floating-point Phi_n). Returns 1 only when infeasibility
+// is proven; every other outcome returns 0 and counts why.
+static int __attribute__((noinline)) tz_exact_infeasible(int n, const long double *w){
+  __int128 A[TZX_MAXN+1], S[TZX_MAXN+1];
+  long long v[TZX_MAXN+1];
+  tz_exact_calls++;
+  // n > t: tzx_power_sums reads ibinom_[2*(t-h)] for h <= n, which is row -2 or lower once h > t.
+  // The recursion stops at level t, so this never happens in the search; fail open if it ever does.
+  if(n < 1 || n > TZX_MAXN || n > t || n >= 2*t || t > 30 || L < 1 || E_[0] != (long long)L || ipowL_[n] <= 0){
+    tz_exact_guard++; tz_exact_keep++; return 0; }
+  if(!tzx_power_sums(n, A, S)){ tz_exact_guard++; tz_exact_keep++; return 0; }
+  for(int i=1;i<=n;i++) if(A[i]!=AZ_[i] || S[i]!=SZ_[i]){ tz_exact_mismatch++; tz_exact_keep++; return 0; }
+  long double mx=0.0L;
+  for(int i=0;i<=n;i++){
+    if(!(fabsl(w[i]) <= LDBL_MAX)){ tz_exact_guard++; tz_exact_keep++; return 0; }   // NaN or infinity
+    if(fabsl(w[i]) > mx) mx=fabsl(w[i]);
+  }
+  if(!(mx > 0.0L)){ tz_exact_guard++; tz_exact_keep++; return 0; }
+  int sh = 58 - ilogbl(mx);                           // mx * 2^sh < 2^59
+  if(sh > 58) sh = 58;
+  for(int i=0;i<=n;i++){
+    long double y = rintl(ldexpl(w[i], sh));
+    if(!(fabsl(y) < 0x1p60L)){ tz_exact_guard++; tz_exact_keep++; return 0; }
+    v[i] = (long long)y;
+  }
+  int r = tzx_form_negative(n, v, S);
+  if(r == 1){ tz_exact_confirm++; return 1; }
+  if(r == 0) tz_exact_nonneg++; else tz_exact_guard++;
+  tz_exact_keep++;
+  return 0;
+}
+
 // Run level-n Levinson step (only called if Energy-LP did not already prune E).
 // Returns 0 ok, 1 Toeplitz-infeasible.
 static inline int vb_levinson(int n){
@@ -1060,7 +1189,16 @@ static inline int vb_levinson(int n){
   // |alpha error| < 1e-10.  alpha^2 > 1 + 1e-9 is a rigorous infeasibility certificate;
   // 1 - alpha^2 < 1e-3 (near-singular Toeplitz) switches the Levinson-based bounds off
   // for the subtree instead of trusting ill-conditioned logs.
-  if(om < -1e-9L) return 1;
+  // (docs/reviews/A6_astra_review.md: that error bound is not derived. ENUM_Q_TZ_EXACT=1 prunes
+  // here only on an exact certificate and otherwise keeps the node with the Levinson bounds off.)
+  if(om < -1e-9L){
+    if(__builtin_expect(!tz_exact_on,1)) return 1;
+    long double w[64];
+    w[0] = 0.0L;
+    for(int i=0;i<=k;i++) w[i+1] = vb_phi_[k][i];
+    for(int i=0;i<=k;i++) w[i] -= al * vb_phi_[k][k-i];
+    return tz_exact_infeasible(n, w);                 // 0: undecided, tz_ok_[n] stays 0
+  }
   if(om < 1e-3L) return 0;
   long double opl = (k&1) ? (1.0L - al) : (1.0L + al);  // 1 + (-1)^k alpha
   long double omn = 1.0L - al;
@@ -3812,6 +3950,8 @@ int main(int argc,char**argv){
     const char *tpf=getenv("ENUM_Q_TP_FAST");
     if(tpf && tpf[0]=='0') tp_fast = 0;
     else if(tpf && tpf[0]=='1') tp_fast = 1;
+    const char *tzx=getenv("ENUM_Q_TZ_EXACT");
+    if(tzx && strcmp(tzx,"1")==0) tz_exact_on = 1;
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
@@ -4316,6 +4456,7 @@ int main(int argc,char**argv){
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes[k]);
   fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
+  if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
   if(lf_exact_on && mode!=MODE_RAW && (smode || lf_on)) fprintf(stderr," lf_exact=1 lf_exact_proposed=%lld lf_exact_confirmed=%lld lf_exact_refused=%lld lf_exact_undecided=%lld lf_exact_guard=%lld lf_exact_table_diff=%d",lfx_proposed,lfx_confirmed,lfx_refused,lfx_undecided,lfx_guard,lfx_table_diff());
