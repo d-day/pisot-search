@@ -6,8 +6,11 @@ Run: python3 analysis/test_dashboard_compact.py
 Renders the real docs/dashboard.html in node (analysis/dashboard_page.js).
 Skipped, and says so, where node is missing.
 """
+import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -160,10 +163,43 @@ def test_github_button():
     print('[ok] the header has a button to the GitHub repository')
 
 
+def test_open_node_list_is_as_tall_as_its_rows():
+    """The open list was pinned to its own measured height, so a list first measured short stayed one row tall."""
+    if not shutil.which('node'):
+        print('[skip] node is not installed')
+        return
+    with open(HTML, encoding='utf-8') as f:
+        html = f.read()
+    fn = html[html.index('let nodesSlotH = 0;'):html.index('function renderOrch(')]
+    # A small layout model: the list fills a slot with a fixed height (CSS height:100%), else it is as tall as its rows.
+    js = """
+const cls = (...c) => { const s = new Set(c); return { contains: x => s.has(x), toggle: (x, on) => { on ? s.add(x) : s.delete(x); } }; };
+let rows = 1;
+const slot = { style: { height: '' }, offsetWidth: 800 };
+const box = { classList: cls('hidden'), className: 'hidden', innerHTML: 'rows', style: {},
+  get offsetHeight() { return box.style.height !== 'auto' && slot.style.height ? parseInt(slot.style.height) : rows * 30; } };
+const chart = { classList: cls() };
+const $ = id => ({ nodesSlot: slot, orchNodes: box, sparkCard: chart })[id] || null;
+let orchExpanded = true, lastOrch = {};
+""" + fn + """
+const seen = [];
+const look = () => { syncNodesSlot(); seen.push([slot.style.height, box.offsetHeight]); };
+look(); rows = 9; look(); rows = 4; look();      // open: one row, then nine, then four
+orchExpanded = false; look();                    // closed: the chart takes the list's height
+rows = 12; orchExpanded = true; look();          // open again with more rows
+console.log(JSON.stringify(seen));
+"""
+    out = subprocess.run(['node', '-e', js], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [['', 30], ['', 270], ['', 120], ['120px', 120], ['', 360]], out.stdout
+    print('[ok] the open node list is as tall as its rows, and the chart keeps that height when it closes')
+
+
 if __name__ == '__main__':
     test_short_counts()
     test_github_button()
     test_no_provider_cards()
+    test_open_node_list_is_as_tall_as_its_rows()
     test_pills_and_bar()
     test_idle_and_off()
     test_oracle_burst_nodes_have_pills()
