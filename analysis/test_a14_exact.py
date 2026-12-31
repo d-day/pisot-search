@@ -1,0 +1,568 @@
+"""ENUM_Q_A14_EXACT: the exact re-check of enum_q's derivative-chain guards (issue 940, step 4b).
+
+  python3 -m unittest analysis.test_a14_exact -v        (needs gcc; under 10 s, most of it compiling)
+
+Design and proofs: docs/reviews/A14_exact_guards_design.md. Nothing here runs over a search cell: every
+enum_q run is one polynomial with all of its coefficients pinned. What this file checks:
+
+- (a) the four inputs of ASTRA's second review of A.14 (t = 14 to 17, L = 2): level by level,
+      a proposal that drops the true coefficient is refused, the widened range equals the exact range
+      found with Sturm counts, and each status agrees with the Sturm count;
+- (b) the integer boundary: two cubics (L = 144) whose critical value is within 4e-8 of the coefficient.
+      Both have three distinct real roots in (0, 4). The default binary drops them; with the switch on
+      they are found. A level-2 case with an upper end of m + 5e-8 keeps m. Exact Newton equality, an
+      exact double root and a root exactly at 4 are excluded;
+- (c) certificates: bad double roots (all wrong, one missing, one repeated) are rebuilt by exact root
+      isolation, a parent without k real roots prunes the node, and sizes outside the worked-out limits
+      leave the double decision in place and count it as uncertified;
+- (d) the switch: unset, empty, "0", "2" and "1 " give the same bytes; "1" prints the counters;
+- (e) disagreement: in a patched copy the double code wrongly rejects at each of the sites (range, leaf
+      sign, bracket, near 4, gap). The default loses the polynomial; with the switch on every wrong
+      rejection is refused and the output equals the unpatched one. Where the processor has AVX2 and
+      FMA the patched copy is built with them, so the vector root finder runs too;
+- (f) the decision record: analysis/a14_exact_replay.py re-derives every certificate with Python
+      integers, and rejects a record with a changed bound;
+- (g) the pipeline treats the switch as a research switch (proof work refuses it) and keeps its counters.
+
+Only the Python standard library is used. Tests that need gcc skip without it.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from fractions import Fraction
+from math import ceil
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, 'muse-resume', 'pipeline', 'enum_q.c')
+CC = shutil.which('gcc')
+sys.path.insert(0, os.path.join(ROOT, 'muse-resume', 'pipeline'))
+sys.path.insert(0, os.path.join(ROOT, 'analysis'))
+import a14_exact_replay as rp  # noqa: E402
+
+SWITCH = 'ENUM_Q_A14_EXACT'
+GOOD, BAD, UND, UNCERT = 1, 2, 3, 4
+COUNTER = re.compile(r' (a14x[a-z0-9_]*)=(\d+)')
+ELAPSED = re.compile(r' elapsed=\d+')
+
+# ASTRA's inputs: (2x-1)(x-1)(x^2-3x+1)(x^3-5x^2+6x-1)(x^5-9x^4+28x^3-35x^2+15x-1) times the extra factors.
+BASE = ([2, -1], [1, -1], [1, -3, 1], [1, -5, 6, -1], [1, -9, 28, -35, 15, -1])
+EXTRA = {14: ([1, -4, 2],), 15: ([1, -6, 9, -1],), 16: ([1, -8, 20, -16, 2],), 17: ([1, -4, 2], [1, -6, 9, -1])}
+# Cubics L x^3 - E1 x^2 + E2 x - E3 found by search: (L, E1, E2, E3, side). 'lo': E3 is the smallest
+# allowed value and the local minimum is above -1e-7; 'hi': the largest, local maximum below 1e-7.
+CUBICS = ((144, 809, 1275, 377, 'lo'), (144, 487, 309, 55, 'hi'), (169, 1253, 2646, 1154, 'lo'), (169, 775, 734, 198, 'hi'))
+
+DRIVER = r'''
+#define main enum_q_main
+#include "%(src)s"
+#undef main
+static double roots_[40][64];
+int main(int argc, char **argv){
+  if(argc > 1) return enum_q_main(argc, argv);       // the unpatched enum_q itself
+  char op[8];
+  while(scanf("%%7s", op) == 1){
+    if(op[0]=='T'){                                  // T t L
+      int tt; long long LL;
+      if(scanf("%%d %%lld", &tt, &LL) != 2) return 3;
+      t = tt; L = (int)LL; E_[0] = LL;
+      for(int i=0;i<64;i++){ ibinom_[i][0]=ibinom_[i][i]=1; for(int j=1;j<i;j++) ibinom_[i][j]=ibinom_[i-1][j-1]+ibinom_[i-1][j]; }
+      memset(a14x_lv, 0, sizeof a14x_lv);
+    } else if(op[0]=='E'){                           // E m E_1 .. E_m
+      int m; if(scanf("%%d", &m) != 1) return 3;
+      for(int i=1;i<=m;i++) if(scanf("%%lld", &E_[i]) != 1) return 3;
+    } else if(op[0]=='R'){                           // R n fmin fmax root_1 .. root_(n-1)
+      int n; long long lo, hi; double hv[64];
+      if(scanf("%%d %%lld %%lld", &n, &lo, &hi) != 3) return 3;
+      for(int i=0;i<n-1;i++) if(scanf("%%lf", &roots_[n][i]) != 1) return 3;
+      for(int i=0;i<n-1;i++){                        // H(root) / L, as rec() has it
+        long double x = roots_[n][i], s = 0.0L;
+        for(int j=0;j<n;j++) s = s*x + i128_ld(a14x_coef(n, j));
+        hv[i] = (double)(s*x/(long double)L);
+      }
+      int r = a14x_range(n, roots_[n], hv, &lo, &hi);
+      printf("%%d %%lld %%lld %%d\n", r, lo, hi, a14x_lv[n].complete);
+    } else if(op[0]=='S'){                           // S n E
+      int n; long long E; a14x_cert c;
+      if(scanf("%%d %%lld", &n, &E) != 2) return 3;
+      int st = a14x_status(n, E, &c);
+      printf("%%d %%c %%d\n", st, c.kind, c.idx);
+    } else if(op[0]=='K'){                           // K n E site
+      int n, site; long long E;
+      if(scanf("%%d %%lld %%d", &n, &E, &site) != 3) return 3;
+      printf("%%d\n", a14x_keep(n, E, site));
+    } else if(op[0]=='X'){                           // X n E: the roots a14x_fix_rr gives
+      int n; long long E; double rr[64];
+      if(scanf("%%d %%lld", &n, &E) != 2) return 3;
+      a14x_fix_rr(n, E, rr);
+      for(int i=0;i<n;i++) printf("%%.17g%%c", rr[i], i<n-1 ? ' ' : '\n');
+    } else if(op[0]=='C'){ a14x_print_counters(stdout); putchar('\n'); }
+    else return 4;
+  }
+  return 0;
+}
+'''
+
+# (e) the patched copy: A14X_TEST_FAULT is a bit mask of wrong rejections by the double code.
+FAULT = (
+    ('static int a14x_on=0, a14x_log_all=0;\n', None, 'static int a14x_fault=0;\n'),
+    ('  if(a14x_on && a14x_range(n, roots, hv, &Emin, &Emax)) return;\n',
+     '  if(a14x_fault & 1) Emin = Emax + 1;\n', None),                                  # 1: an empty range
+    ('        if(!ok_leaf && a14x_on) ok_leaf = a14x_keep(n, E, A14X_LEAF);\n',
+     '        if(a14x_fault & 2) ok_leaf = 0;\n', None),                                # 2: the leaf sign test
+    ('    int a14x_brk = !ok;\n', '    if(a14x_fault & 4) ok = 0;\n',                   # 4: the bracket test
+     '    if(ok && (a14x_fault & 16)) rr[n-1] = 4.0;\n'),                               # 16: a root at 4
+    ('    if(!ok && a14x_on){\n', '    if(a14x_fault & 8) ok = 0;\n', None),            # 8: the gap test
+    ('    const char *a14e=getenv("ENUM_Q_A14_EXACT");',
+     '    { const char *fl=getenv("A14X_TEST_FAULT"); if(fl) a14x_fault = atoi(fl); }\n', None),
+)
+
+
+def mul(a, b):
+    r = [0] * (len(a) + len(b) - 1)
+    for i, x in enumerate(a):
+        for j, y in enumerate(b):
+            r[i + j] += x * y
+    return r
+
+
+def fixture(t):
+    q = [1]
+    for f in BASE + EXTRA[t]:
+        q = mul(q, f)
+    assert len(q) == t + 1 and q[0] == 2 and all((-1) ** i * c > 0 for i, c in enumerate(q))
+    return [abs(c) for c in q[1:]]                    # E_1 .. E_t, L = 2
+
+
+def chain_roots(t, L, E, kmax, bits=60):
+    """Roots of G_1 .. G_kmax as floats, by bisection with exact signs. Each G_k must have k distinct
+    real roots in (0, 4); the roots of G_(k-1) separate those of G_k."""
+    one = 1 << bits
+
+    def sign(p, num):                                 # sign of p(num / 2^bits)
+        v = 0
+        for i, c in enumerate(p):
+            v = v * num + (c << (bits * i))
+        return (v > 0) - (v < 0)
+
+    out = {1: [(E[0] * one) // (t * L)]}
+    for k in range(2, kmax + 1):
+        p = rp.coefs(t, L, E, k)
+        pts = [0] + out[k - 1] + [4 * one]
+        rs = []
+        for a, b in zip(pts, pts[1:]):
+            sa = sign(p, a)
+            assert sa and sign(p, b) == -sa, (t, k)
+            while b - a > 1:
+                m = (a + b) // 2
+                if sign(p, m) == sa:
+                    a = m
+                else:
+                    b = m
+            rs.append(a)
+        out[k] = rs
+    return {k: [v / one for v in rs] for k, rs in out.items()}
+
+
+def exact_range(t, L, pre, n, e):
+    """The integers E_n for which G_n has n distinct real roots in (0, 4): an interval around e."""
+    assert rp.valid(t, L, pre, n, e)
+    ends = []
+    for d in (-1, 1):
+        ok, step = e, 1
+        while rp.valid(t, L, pre, n, ok + d * step):
+            ok += d * step
+            step *= 2
+        bad = ok + d * step
+        while abs(bad - ok) > 1:
+            m = (ok + bad) // 2
+            if rp.valid(t, L, pre, n, m):
+                ok = m
+            else:
+                bad = m
+        ends.append(ok)
+    return ends
+
+
+def vector_flags():
+    try:
+        with open('/proc/cpuinfo') as fh:
+            flags = fh.read().split()
+    except OSError:
+        return []
+    return ['-mavx2', '-mfma'] if 'avx2' in flags and 'fma' in flags else []
+
+
+def build(src, out, extra=()):
+    return subprocess.Popen([CC, '-O0', '-fno-math-errno', *extra, '-o', out, src, '-lm'],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+@unittest.skipUnless(CC, 'gcc not found')
+class A14Exact(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        d = cls.tmp.name
+        with open(SRC, 'rb') as fh:
+            src = fh.read().decode().replace('\r\n', '\n')
+        fault = src
+        for old, before, after in FAULT:
+            assert fault.count(old) == 1, old
+            fault = fault.replace(old, (before or '') + old + (after or ''))
+        texts = {'src': src, 'fault': fault, 'plain': DRIVER % {'src': os.path.join(d, 'src.c').replace('\\', '/')}}
+        for name, text in texts.items():
+            with open(os.path.join(d, name + '.c'), 'w', newline='\n') as fh:
+                fh.write(text)
+        # two builds side by side: 'plain' is the unpatched source plus the driver, 'fault' the patched copy
+        cls.vector = vector_flags()
+        procs = {name: build(os.path.join(d, name + '.c'), os.path.join(d, name), cls.vector if name == 'fault' else ())
+                 for name in ('plain', 'fault')}
+        for name, p in procs.items():
+            err = p.communicate()[1].decode()
+            assert p.returncode == 0, err[-2000:]
+        cls.dir = d
+        cls.fix = {t: fixture(t) for t in EXTRA}
+
+    # ---- helpers ----
+    def drive(self, lines):
+        r = subprocess.run([os.path.join(self.dir, 'plain')], input='\n'.join(lines) + '\n',
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-500:])
+        return r.stdout.splitlines()
+
+    def run_q(self, exe, t, L, E, **env):
+        """One pinned polynomial, RAW mode. Returns (stdout, stderr without elapsed, counters)."""
+        full = {'PATH': os.environ.get('PATH', ''), 'ENUM_Q_MODE': 'RAW'}
+        full.update(env)
+        args = [str(t), str(L), str(4 * t), '1'] + [str(e) for e in E for _ in (0, 1)]
+        r = subprocess.run([os.path.join(self.dir, exe)] + args, capture_output=True, text=True, env=full, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-500:])
+        return r.stdout, ELAPSED.sub('', r.stderr), {k: int(v) for k, v in COUNTER.findall(r.stderr)}
+
+    @staticmethod
+    def counters(line):
+        return {k: int(v) for k, v in COUNTER.findall(line)}
+
+    # ---- (a) ASTRA's inputs, level by level ----
+    def test_a_astra_inputs(self):
+        for t, E in self.fix.items():
+            roots = chain_roots(t, 2, E, t - 1)
+            full = t in (14, 17)                      # the exact range at every level; else the last five
+            lines, want = [f'T {t} 2', f'E {t} ' + ' '.join(map(str, E))], []
+            for n in range(2, t + 1):
+                e = E[n - 1]
+                self.assertTrue(rp.valid(t, 2, E[:n - 1], n, e), (t, n))
+                lines.append(f'R {n} {e + 1} {e - 1} ' + ' '.join(repr(x) for x in roots[n - 1]))
+                probe = [e]
+                if full or n > t - 5:
+                    lo, hi = exact_range(t, 2, E[:n - 1], n, e)
+                    probe += [lo - 1, lo, hi, hi + 1]
+                else:
+                    lo = hi = None
+                    probe += [e - 1, e + 1]
+                lines += [f'S {n} {x}' for x in probe]
+                want.append((n, e, lo, hi, probe))
+            lines.append('C')
+            out = iter(self.drive(lines))
+            for n, e, lo, hi, probe in want:
+                ret, nmin, nmax, complete = map(int, next(out).split())
+                self.assertEqual((ret, complete), (0, 1), (t, n))
+                self.assertTrue(nmin <= e <= nmax, (t, n, nmin, nmax))          # the true coefficient is kept
+                if lo is not None:
+                    self.assertEqual((nmin, nmax), (lo, hi), (t, n))            # and the range is the exact one
+                for x in probe:
+                    st, kind, _ = next(out).split()
+                    ok = rp.valid(t, 2, E[:n - 1], n, x)
+                    self.assertEqual(int(st), GOOD if ok else BAD, (t, n, x, kind))
+            c = self.counters(next(out))
+            self.assertEqual(c['a14x_lo_unc'] + c['a14x_hi_unc'] + c['a14x_lo_unde'] + c['a14x_hi_unde']
+                             + c['a14x_guard'] + c['a14x_nobracket'] + c['a14x_rebuild'], 0, (t, c))
+            self.assertEqual(c['a14x_hi_refu'], t - 1, (t, c))                  # every dropped coefficient came back
+            self.assertEqual(c['a14x_hi_prop'], c['a14x_hi_conf'] + c['a14x_hi_refu'])
+            self.assertEqual(c['a14x_lo_prop'], c['a14x_lo_conf'] + c['a14x_lo_refu'])
+
+    def test_a_astra_inputs_survive(self):
+        """Each input, pinned, is found by the default binary and with the switch on (one path each)."""
+        for t, E in self.fix.items():
+            off = self.run_q('plain', t, 2, E)
+            on = self.run_q('plain', t, 2, E, **{SWITCH: '1'})
+            self.assertEqual(len(off[0].splitlines()), 1, t)
+            self.assertEqual(on[0], off[0], t)
+            c = on[2]
+            self.assertEqual(c['a14x'], 1)
+            self.assertEqual(c['a14x_hi_prop'], t - 1)
+            self.assertEqual(c['a14x_hi_conf'], t - 1, (t, c))
+            self.assertEqual(c['a14x_lo_prop'], c['a14x_lo_conf'], (t, c))
+            self.assertEqual(sum(v for k, v in c.items() if k.endswith(('_unc', '_unde', '_refu'))), 0, (t, c))
+
+    # ---- (b) the integer boundary ----
+    def test_b_boundary_cubics(self):
+        for L, e1, e2, e3, side in CUBICS:
+            p = [L, -e1, e2, -e3]
+            self.assertEqual(rp.distinct_roots_in(p, 0, 4), 3)                  # a valid cubic
+            # the critical value is inside (-1e-7, 0) or (0, 1e-7): moving the constant by 1e-7 leaves one root
+            shifted = [10 ** 7 * c for c in p]
+            shifted[3] += 1 if side == 'lo' else -1
+            self.assertEqual(rp.distinct_roots_in(shifted, 0, 4), 1, (L, e1, e2, e3))
+            off = self.run_q('plain', 3, L, (e1, e2, e3))
+            on = self.run_q('plain', 3, L, (e1, e2, e3), **{SWITCH: '1'})
+            self.assertEqual(off[0], '', (L, e1))                               # the default drops it
+            self.assertEqual(len(on[0].splitlines()), 1, (L, e1))               # the switch finds it
+            c = on[2]
+            self.assertEqual(c['a14x_restored'], 1, c)
+            self.assertEqual(c['a14x_lo_refu' if side == 'lo' else 'a14x_hi_refu'], 1, c)
+            self.assertEqual(sum(v for k, v in c.items() if k.endswith(('_unc', '_unde'))), 0, c)
+            wrong = e3 - 1 if side == 'lo' else e3 + 1                          # one step outside: no solution
+            self.assertFalse(rp.valid(3, L, (e1, e2), 3, wrong))
+            self.assertEqual(self.run_q('plain', 3, L, (e1, e2, wrong), **{SWITCH: '1'})[0], '')
+
+    def test_b_upper_end_m_plus_5e8(self):
+        """t = 4, L = 7.5e6, E_1 = 8L + 1: E_2 < 24L + 6 + 3/(8L) = m + 5e-8. The double rounding gives m - 1."""
+        t, L = 4, 7500000
+        e1 = 8 * L + 1
+        m = 24 * L + 6
+        self.assertEqual(Fraction(3 * e1 * e1, 8 * L) - m, Fraction(5, 10 ** 8))
+        self.assertTrue(rp.valid(t, L, (e1,), 2, m))
+        self.assertFalse(rp.valid(t, L, (e1,), 2, m + 1))
+        en1 = e1 / L / 4.0                                                      # rec(): Newton, then the rounding
+        high = 6.0 * en1 * en1
+        self.assertEqual(int(ceil(high * L - 1e-7)) - 1, m - 1)
+        out = self.drive([f'T {t} {L}', f'E 1 {e1}', f'R 2 1 {m - 1} {e1 / (t * L)!r}',
+                          f'S 2 {m}', f'S 2 {m + 1}', 'C'])
+        self.assertEqual(out[0].split()[:3], ['0', '1', str(m)])                # m is back
+        self.assertEqual(out[1].split()[0], str(GOOD))
+        self.assertEqual(out[2].split()[:2], [str(BAD), 'N'])
+        c = self.counters(out[3])
+        self.assertEqual((c['a14x_hi_prop'], c['a14x_hi_refu'], c['a14x_restored']), (1, 1, 1))
+
+    def test_b_equality_cases(self):
+        # Newton with equality: 18x^2 - 12x + 2 = 2(3x - 1)^2 (t = 4, L = 3, E_1 = 4, E_2 = 2)
+        out = self.drive(['T 4 3', 'E 1 4', f'R 2 1 1 {1 / 3!r}', 'S 2 2', 'S 2 1'])
+        self.assertEqual(out[0].split()[:3], ['0', '1', '1'])
+        self.assertEqual(out[1].split()[:2], [str(BAD), 'N'])
+        self.assertEqual(out[2].split()[0], str(GOOD))
+        # an exact double root on the grid: x^3 - 4x^2 + 5x - 2 = (x - 1)^2 (x - 2); no E_3 is allowed
+        self.assertTrue(rp.has_multiple_root([1, -4, 5, -2]))
+        out = self.drive(['T 3 1', 'E 2 4 5', f'R 3 2 2 1.0 {5 / 3!r}', 'S 3 1', 'S 3 2', 'S 3 3', 'K 3 2 2', 'C'])
+        self.assertEqual(out[0].split()[0], '0')
+        self.assertEqual([x.split()[0] for x in out[1:4]], [str(BAD)] * 3)
+        self.assertEqual(out[2].split()[1], 'D')
+        self.assertEqual(out[4], '0')                                           # the leaf rejection is confirmed
+        c = self.counters(out[5])
+        self.assertEqual((c['a14x_leaf_prop'], c['a14x_leaf_conf'], c['a14x_disc']), (1, 1, 2))
+        for e in (1, 2, 3):
+            self.assertFalse(rp.valid(3, 1, (4, 5), 3, e))
+
+    def test_b_root_at_4(self):
+        """G_n(4) > 0 decides: (x-1)(x-4) and (x-1)(x-2)(x-4) meet every critical-value condition."""
+        # n even: x^2 - 5x + E_2 (t = 2, L = 1) is allowed for E_2 = 5, 6 only; E_2 = 4 has the root 4
+        self.assertEqual(exact_range(2, 1, (5,), 2, 5), [5, 6])
+        out = self.drive(['T 2 1', 'E 1 5', 'R 2 6 4 2.5', 'S 2 4', 'S 2 5', 'S 2 7', 'C'])
+        self.assertEqual(out[0].split()[:3], ['0', '5', '6'])
+        self.assertEqual([x.split()[:2] for x in out[1:4]], [[str(BAD), 'E'], [str(GOOD), '-'], [str(BAD), 'N']])
+        self.assertGreater(self.counters(out[4])['a14x_end4'], 0)
+        # n odd: x^3 - 7x^2 + 14x - E_3 (t = 3, L = 1); E_3 = 8 is (x-1)(x-2)(x-4)
+        lo, hi = exact_range(3, 1, (7, 14), 3, 7)
+        self.assertEqual(hi, 7)
+        self.assertEqual(rp.horner([1, -7, 14, -8], 4), 0)
+        self.assertFalse(rp.valid(3, 1, (7, 14), 3, 8))
+        r = chain_roots(3, 1, (7, 14), 2)
+        out = self.drive(['T 3 1', 'E 2 7 14', f'R 2 14 14 {r[1][0]!r}',
+                          f'R 3 8 6 {r[2][0]!r} {r[2][1]!r}', 'S 3 8', 'S 3 7', f'S 3 {lo}', f'S 3 {lo - 1}'])
+        self.assertEqual(out[1].split()[:3], ['0', str(lo), '7'])
+        self.assertEqual(out[2].split()[:2], [str(BAD), 'E'])
+        self.assertEqual([x.split()[0] for x in out[3:6]], [str(GOOD), str(GOOD), str(BAD)])
+
+    # ---- (c) certificates when the double roots are no help ----
+    def test_c_rebuild_from_bad_roots(self):
+        t, E = 14, self.fix[14]
+        roots = chain_roots(t, 2, E, t - 1)
+        n = 9
+        junk = [0.4 * (i + 1) for i in range(n - 1)]                            # not the roots of G_8
+        lines = [f'T {t} 2', f'E {t} ' + ' '.join(map(str, E))]
+        lines += [f'R {m} {E[m - 1]} {E[m - 1]} ' + ' '.join(repr(x) for x in roots[m - 1]) for m in range(2, n)]
+        lo, hi = exact_range(t, 2, E[:n - 1], n, E[n - 1])
+        lines += [f'R {n} {E[n - 1] + 1} {E[n - 1] - 1} ' + ' '.join(repr(x) for x in junk),
+                  f'S {n} {E[n - 1]}', f'X {n} {E[n - 1]}', 'C']
+        out = self.drive(lines)[n - 2:]
+        self.assertEqual(list(map(int, out[0].split())), [0, lo, hi, 1])        # the exact range, all the same
+        self.assertEqual(out[1].split()[0], str(GOOD))
+        rr = [float(x) for x in out[2].split()]                                 # and usable roots of G_9
+        want = chain_roots(t, 2, E, n)[n]
+        self.assertTrue(all(abs(a - b) < 1e-12 for a, b in zip(rr, want)), (rr, want))
+        c = self.counters(out[3])
+        self.assertEqual((c['a14x_rebuild'], c['a14x_rebuild_fail'], c['a14x_rr_fail']), (1, 0, 0), c)
+        self.assertGreater(c['a14x_parent'], 0)
+        # nothing proposed below (fmin = 1): the upper side alone must trigger the rebuild and read it
+        self.assertGreater(rp.newton_bound(t, 2, E[:n - 1], n) - hi, 64)
+        out = self.drive(lines[:n] + [f'R {n} 1 {E[n - 1] - 1} ' + ' '.join(repr(x) for x in junk), 'C'])[n - 2:]
+        self.assertEqual(list(map(int, out[0].split())), [0, 1, hi, 1])
+        c = self.counters(out[1])
+        self.assertEqual((c['a14x_rebuild'], c['a14x_hi_refu'], c['a14x_hi_unde']), (1, n - 1, 0), c)   # one per level
+
+    def test_c_missing_or_repeated_points(self):
+        """One double root is outside (0, 4), or repeats its neighbour. The level is then not complete:
+        the brackets are rebuilt and the range is still the exact one."""
+        t, E = 14, self.fix[14]
+        roots = chain_roots(t, 2, E, t - 1)
+        n = 9
+        e = E[n - 1]
+        lo, hi = exact_range(t, 2, E[:n - 1], n, e)
+        head = [f'T {t} 2', f'E {t} ' + ' '.join(map(str, E))]
+        head += [f'R {m} {E[m - 1]} {E[m - 1]} ' + ' '.join(repr(x) for x in roots[m - 1]) for m in range(2, n)]
+        lines, cases = [], []
+        for i in range(n - 1):
+            for kind in ('gone', 'twice'):
+                if kind == 'twice' and i == 0:
+                    continue
+                r = list(roots[n - 1])
+                r[i] = -1.0 if kind == 'gone' else r[i - 1]
+                lines += head + [f'R {n} {e + 1} {e - 1} ' + ' '.join(repr(x) for x in r),
+                                 f'S {n} {lo - 1}', f'S {n} {lo}', f'S {n} {hi}', f'S {n} {hi + 1}']
+                cases.append((kind, i))
+        out = self.drive(lines)
+        per = n - 2 + 5
+        self.assertEqual(len(out), per * len(cases))
+        for j, case in enumerate(cases):
+            got = out[j * per + n - 2:(j + 1) * per]
+            self.assertEqual(list(map(int, got[0].split())), [0, lo, hi, 1], case)
+            self.assertEqual([x.split()[0] for x in got[1:]], [str(BAD), str(GOOD), str(GOOD), str(BAD)], case)
+
+    def test_c_bad_parent_prunes_the_node(self):
+        t, E = 14, list(self.fix[14])
+        roots = chain_roots(t, 2, E, t - 1)
+        n = 8
+        lo, hi = exact_range(t, 2, E[:n - 2], n - 1, E[n - 2])
+        bad = E[:n - 2] + [hi + 1]                                              # G_7 has no 7 real roots now
+        self.assertFalse(rp.valid(t, 2, bad[:n - 2], n - 1, hi + 1))
+        lines = [f'T {t} 2', f'E {n - 1} ' + ' '.join(map(str, bad))]
+        lines += [f'R {m} {bad[m - 1]} {bad[m - 1]} ' + ' '.join(repr(x) for x in roots[m - 1]) for m in range(2, n)]
+        lines += ['C', f'R {n} 5 4 ' + ' '.join(repr(x) for x in roots[n - 1]), f'S {n} {E[n - 1]}', 'C']
+        out = self.drive(lines)[n - 2:]
+        ret, nmin, nmax, _ = map(int, out[1].split())
+        self.assertEqual(ret, 1, out[1])                                        # the node goes; nothing is restored
+        st, kind, _ = out[2].split()
+        self.assertEqual(int(st), BAD)
+        self.assertIn(kind, 'PC')
+        before, c = self.counters(out[0]), self.counters(out[3])
+        for key in ('a14x_lo_unc', 'a14x_hi_unc', 'a14x_lo_refu', 'a14x_hi_refu', 'a14x_lo_unde', 'a14x_hi_unde',
+                    'a14x_restored'):
+            self.assertEqual(c[key], before[key], (key, c))
+        self.assertEqual(c['a14x_node_prune'] + c['a14x_lo_conf'] + c['a14x_hi_conf'],
+                         before['a14x_node_prune'] + before['a14x_lo_conf'] + before['a14x_hi_conf'] + 3, c)
+
+    def test_c_outside_the_limits_is_uncertified(self):
+        # t = 33 is above the size the limb counts were worked out for: nothing is certified, nothing moves
+        out = self.drive(['T 33 2', 'E 1 100', f'R 2 5 6 {100 / 66!r}', 'S 2 5', 'K 2 5 3', 'C'])
+        self.assertEqual(out[0].split()[:3], ['0', '5', '6'])
+        self.assertEqual(out[1].split()[0], str(UNCERT))
+        self.assertEqual(out[2], '0')                                           # the double rejection stands
+        c = self.counters(out[3])
+        self.assertEqual((c['a14x_lo_unc'], c['a14x_hi_unc'], c['a14x_brk_unc']), (1, 1, 1), c)
+        self.assertGreater(c['a14x_guard'], 0)
+
+    # ---- (d) the switch ----
+    def test_d_switch_values(self):
+        for t, L, E in ((14, 2, self.fix[14]), (3, 144, (809, 1275, 377))):
+            ref = self.run_q('plain', t, L, E)
+            self.assertNotIn('a14x', ref[1])
+            for off in ('', '0', '2', '1 ', '11', 'on'):
+                got = self.run_q('plain', t, L, E, **{SWITCH: off})
+                self.assertEqual(got[:2], ref[:2], repr(off))
+            on = self.run_q('plain', t, L, E, **{SWITCH: '1'})
+            self.assertIn(' a14x=1 ', on[1])
+            if t == 14:                               # same search: only the counters are added
+                self.assertEqual(COUNTER.sub('', on[1]), ref[1])
+
+    # ---- (e) wrong rejections by the double code ----
+    def test_e_wrong_rejections_are_refused(self):
+        t, E = 14, self.fix[14]
+        ref = self.run_q('plain', t, 2, E)
+        self.assertEqual(len(ref[0].splitlines()), 1)
+        same = self.run_q('fault', t, 2, E)                                     # the patch alone changes nothing
+        self.assertEqual(same[:2], ref[:2])
+        for bit, site in ((1, 'lo'), (2, 'leaf'), (4, 'brk'), (8, 'gap'), (16, 'near4')):
+            lost = self.run_q('fault', t, 2, E, A14X_TEST_FAULT=str(bit))
+            self.assertEqual(lost[0], '', bit)                                  # the default loses the polynomial
+            got = self.run_q('fault', t, 2, E, A14X_TEST_FAULT=str(bit), **{SWITCH: '1'})
+            c = got[2]
+            self.assertEqual(got[0], ref[0], (bit, c))                          # the switch keeps it
+            self.assertGreater(c[f'a14x_{site}_refu'], 0, (bit, c))
+            self.assertEqual(sum(v for k, v in c.items() if k.endswith(('_unc', '_unde'))), 0, (bit, c))
+            self.assertEqual(c['a14x_rebuild_fail'] + c['a14x_rr_fail'] + c['a14x_guard'], 0, (bit, c))
+        got = self.run_q('fault', t, 2, E, A14X_TEST_FAULT='31', **{SWITCH: '1'})   # all at once
+        self.assertEqual(got[0], ref[0], got[2])
+
+    # ---- (f) the decision record ----
+    def test_f_record_replays(self):
+        t, E = 14, self.fix[14]
+        log = os.path.join(self.dir, 'all.log')
+        self.run_q('plain', t, 2, E, **{SWITCH: '1', SWITCH + '_LOG': log, SWITCH + '_LOG_ALL': '1'})
+        self.run_q('plain', 3, 144, (809, 1275, 377), **{SWITCH: '1', SWITCH + '_LOG': log, SWITCH + '_LOG_ALL': '1'})
+        self.run_q('fault', t, 2, E, A14X_TEST_FAULT='31', **{SWITCH: '1', SWITCH + '_LOG': log})
+        with open(log) as fh:
+            lines = fh.read().splitlines()
+        got = rp.replay(lines)
+        self.assertEqual(got['failures'], [])
+        self.assertEqual(got['uncertified'], 0)
+        self.assertGreaterEqual(got['ranges'], t - 1 + 1)
+        self.assertGreater(got['sides_confirmed'], 2 * (t - 2))
+        self.assertGreater(got['sides_refused'] + got['singles_refused'], 4)   # the refusals were re-proved by Sturm
+        # a default record holds only what was not a plain confirmation
+        quiet = os.path.join(self.dir, 'quiet.log')
+        self.run_q('plain', t, 2, E, **{SWITCH: '1', SWITCH + '_LOG': quiet})
+        self.assertEqual(os.path.getsize(quiet), 0)
+        # a changed bound, a changed bracket and a kept candidate that is not valid are all caught
+        first = next(x for x in lines if x.startswith('R 3 144 3 '))
+        f = first.split()
+        self.assertEqual(f[5:9], ['378', '615', '377', '615'])
+        for i, new in ((7, '376'), (10, '377'), (13, '615')):
+            g = list(f)
+            g[i] = new
+            self.assertEqual(len(rp.replay([' '.join(g)])['failures']), 1, (i, new))
+        g = first.replace(':-1:1:376:376', ':1:1:376:376')
+        self.assertNotEqual(g, first)
+        self.assertEqual(len(rp.replay([g])['failures']), 1)
+        self.assertEqual(rp.replay([first])['failures'], [])
+
+
+class Oracle(unittest.TestCase):
+    def test_sturm_counts(self):
+        self.assertEqual(rp.distinct_roots_in([1, -6, 11, -6], 0, 4), 3)       # (x-1)(x-2)(x-3)
+        self.assertEqual(rp.distinct_roots_in([1, -4, 5, -2], 0, 4), 2)        # (x-1)^2 (x-2)
+        self.assertEqual(rp.distinct_roots_in([1, 0, 1], -5, 5), 0)
+        self.assertEqual(rp.distinct_roots_in([2, -9, 10, -3], 0, 4), 3)       # (2x-1)(x-1)(x-3)
+        self.assertEqual(rp.distinct_roots_in([1, -5, 4], 0, 3), 1)            # 1 and 4
+        self.assertFalse(rp.has_multiple_root([1, -6, 11, -6]))
+        self.assertTrue(rp.has_multiple_root([1, -4, 5, -2]))
+
+    def test_fixture_values(self):
+        self.assertEqual(fixture(14), [45, 448, 2603, 9809, 25217, 45339, 57566, 51548, 32187, 13692, 3809, 645, 58, 2])
+        self.assertEqual(fixture(17)[-4:], [1179, 76, 2][-3:] and [9964, 1179, 76, 2])
+
+
+class Pipeline(unittest.TestCase):
+    # ---- (g) research switch ----
+    def test_g_research_switch(self):
+        import q_search
+        self.assertIn(SWITCH, q_search.RESEARCH_ENV)
+        self.assertEqual(q_search.research_settings({SWITCH: '1'}), SWITCH + '=1')
+        for off in ('', '0', '2', ' 1', 'yes'):          # enum_q.c turns it on for exact "1" only
+            self.assertEqual(q_search.research_settings({SWITCH: off}), '', repr(off))
+        self.assertEqual(q_search.research_settings({}), '')
+        line = (' vb_infeasible=7 bank=19 a14x=1 a14x_lo_prop=9 a14x_lo_conf=8 a14x_lo_refu=1 a14x_near4_unc=0'
+                ' a14x_restored=1 a14x_evals=120 leaf_factored_rejects=0')
+        got = q_search.parse_research_counters(line)
+        self.assertEqual(got, {'a14x': 1, 'a14x_lo_prop': 9, 'a14x_lo_conf': 8, 'a14x_lo_refu': 1,
+                               'a14x_near4_unc': 0, 'a14x_restored': 1, 'a14x_evals': 120})
+        self.assertEqual(q_search.research_counter_fields(line, {SWITCH: '1'})['research_counters'], got)
+        self.assertNotIn('research_counters', q_search.research_counter_fields(line, {}))
+        self.assertIn('a14x', q_search.RESEARCH_MAX_COUNTERS)
+
+
+if __name__ == '__main__':
+    unittest.main()
