@@ -61,8 +61,9 @@ class Table(unittest.TestCase):
         self.assertEqual(len(keys), 64)
         for t, case, L in ct.CLOSED_T14:
             self.assertEqual({m for (tt, c, l, m) in keys if (tt, c, l) == (t, case, L)}, set(range(8)))
-            self.assertEqual(tuple(next(r['range'] for r in table if (r['case'], r['L']) == (case, L))),
-                             ct.RECORDED_T14[(t, case, L)])
+            for r in table:
+                if (r['case'], r['L']) == (case, L):
+                    self.assertEqual(tuple(r['range']), ct.RECORDED_T14[(t, case, L)], r)
 
     def test_committed_t14_table_is_the_rows(self):
         """claims_table_t14.json in the repository is exactly what the generator writes for --t 14."""

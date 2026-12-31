@@ -71,7 +71,7 @@ def check_against_astra():
     for key, want in list(ASTRA.items()) + list(RECORDED_T14.items()):
         got = window(*key)
         if got != want:
-            raise SystemExit('window %r is %r, ASTRA wrote %r' % (key, got, want))
+            raise SystemExit('window %r is %r, the recorded value is %r' % (key, got, want))
 
 
 CLOSED = {14: CLOSED_T14, 15: CLOSED_T15}

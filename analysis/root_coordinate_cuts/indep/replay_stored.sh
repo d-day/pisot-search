@@ -47,8 +47,11 @@ echo "downloaded $(find "$dl/t$T" -type f | wc -l) files"
 
 # Every file, by name and bytes, against the committed list for t$T/.
 sha256sum "$hashes"
-grep "  t$T/" "$hashes" | LC_ALL=C sort -k2 > "$work/want"
-(cd "$dl" && find "t$T" -type f -print0 | xargs -0 sha256sum) | LC_ALL=C sort -k2 > "$work/have"
+# No pipes: under sh a failed step inside a pipeline would not stop the run (no pipefail).
+grep -E "^[0-9a-f]{64}  t$T/" "$hashes" > "$work/want.raw"      # no match stops the run
+(cd "$dl" && find "t$T" -type f -print0 > "$work/files" && xargs -0 sha256sum < "$work/files" > "$work/have.raw")
+LC_ALL=C sort -k2 "$work/want.raw" > "$work/want"
+LC_ALL=C sort -k2 "$work/have.raw" > "$work/have"
 if ! cmp -s "$work/want" "$work/have"; then
     echo "the stored files differ from the committed hash list:" >&2
     diff "$work/want" "$work/have" | head -20 >&2
@@ -57,15 +60,15 @@ fi
 echo "hash list: all $(wc -l < "$work/want") files of t$T match"
 
 if [ "$T" = 14 ]; then
-    certs=$(find "$dl"/t14/certsearch-* -type f)   # any depth: stage1a keeps some in subfolders
+    find "$dl"/t14/certsearch-* -type f > "$work/certs"   # any depth: stage1a keeps some in subfolders
     claims="$dl/t14/claims-t14-8/claims"
 else
-    certs=$(find "$dl/t15" -mindepth 1 -maxdepth 1 -type f)
+    find "$dl/t15" -mindepth 1 -maxdepth 1 -type f > "$work/certs"
     claims="$dl/t15"
 fi
 
 n=0
-for f in $certs; do                 # names hold no spaces (search output)
+while IFS= read -r f; do            # one path per line; the hash list has no newlines in names
     name=$(basename "$f")
     case "$name" in
         claims*) continue ;;        # never linked: the filter below writes fresh copies
@@ -77,7 +80,7 @@ for f in $certs; do                 # names hold no spaces (search output)
     fi
     [ ! -e "$stage/$name" ] || { echo "file name occurs twice: $name" >&2; exit 3; }
     ln "$f" "$stage/$name" 2>/dev/null || cp -p "$f" "$stage/$name"; n=$((n + 1))
-done
+done < "$work/certs"
 echo "staged $n files of the closed t=$T cells"
 
 python3 - "$claims" "$stage" "$T" <<'EOF'
@@ -103,7 +106,7 @@ for name in sorted(os.listdir(src)):
             else:
                 dropped += 1
     print('%s: kept %d rows of the closed cells, left out %d' % (name, kept, dropped))
-    if rows:                        # a file with no row of t would be refused by the replay
+    if rows:                        # files with no kept row are left out of the staged inputs
         with open(os.path.join(stage, name), 'w') as dst:
             dst.writelines(rows)
         used += 1
