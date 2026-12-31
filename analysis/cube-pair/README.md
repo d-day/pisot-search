@@ -1,7 +1,8 @@
 # Cube-pair pruning for trace −2 B1 (ASTRA proposal) — evaluation
 
-**Status: experimental, for test runs only.** The cut is built into `enum_q.c` but stays off
-unless `ENUM_Q_CUBE_PAIR` is set. The worker refuses proof work while it is set.
+**Status: on by default on the proof path since `ENUM_Q_VERSION = 2`** (`ENUM_Q_CUBE_PAIR=2` in
+`RESEARCH_DEFAULTS`, `muse-resume/pipeline/q_search.py`). The `A1B0` form of the cut has been on since
+v5 (see below). The text below is the original evaluation, written when the cut was still experimental.
 
 - With it unset, `enum_q` gives byte-identical output to the build before it.
 - [Measuring it in a test run](#measuring-it-in-a-test-run) says how to compare runs.
