@@ -1,27 +1,27 @@
 #!/bin/sh
-# Replay the closed cells of one t from the stored S3 set (save_closed_cells.sh, PR #896).
+# Replay the closed cells of one t from the stored S3 set (save_cellblock.sh, PR #896).
 #
 # It downloads t$T/ of the closed-cells folder to this node, checks every file against the
-# committed hash list (certs/closed_cells.sha256): the same names, the same bytes, nothing
+# committed hash list (certs/cellblock.sha256): the same names, the same bytes, nothing
 # more or less.  Then it stages the closed cells into one flat folder and runs
 # replay_folder.py with the committed claims table (claims_table_t$T.json).
 #
 #   t = 14: L = 7, 8, all cases.  Files come from six search outputs; no file name occurs in
 #           two of them (a repeat stops the run).  Claim rows come from claims-t14-8.
-#   t = 15: L = 8, 9, all cases, and B1 L = 7, as replay_closed_t15.sh.
+#   t = 15: L = 8, 9, all cases, and B1 L = 7, as replay_cellblock_t15.sh.
 #
 # Claim files are written fresh, keeping only rows of the closed cells; the table says what
 # each mask must cover, so which rows are kept does not decide the result.
 #
-# Program job:  replay_stored.sh {out} {workers} T
+# Program job:  replay_cellblock.sh {out} {workers} T
 set -eu
-[ $# -eq 3 ] || { echo "usage: replay_stored.sh OUT WORKERS T" >&2; exit 2; }
+[ $# -eq 3 ] || { echo "usage: replay_cellblock.sh OUT WORKERS T" >&2; exit 2; }
 case "$3" in 14|15) T=$3 ;; *) echo "T must be 14 or 15" >&2; exit 2 ;; esac
 mkdir -p "$1"
 out=$(cd "$1" && pwd)               # absolute: the replay runs after cd "$here"
 workers=$2
 here=$(cd "$(dirname "$0")" && pwd)
-hashes="$here/../certs/closed_cells.sha256"
+hashes="$here/../certs/cellblock.sha256"
 table="$here/claims_table_t$T.json"
 [ -f "$hashes" ] && [ -f "$table" ] || { echo "hash list or claims table missing" >&2; exit 2; }
 rm -f "$out/result.json"            # a run that stops early leaves no old result behind
