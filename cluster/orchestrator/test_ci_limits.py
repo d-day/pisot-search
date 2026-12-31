@@ -182,5 +182,41 @@ class Desk(unittest.TestCase):
         self.assertTrue(any('poll failed' in m for m in r.logs))
 
 
+class ClientName(unittest.TestCase):
+    """Cloudflare refuses Python's default client name with a 403, so the desk must send its own."""
+
+    def sent(self, call):
+        import urllib.request
+        seen = []
+
+        class R:
+            status = 200
+
+            def read(self):
+                return b'{}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        real = urllib.request.urlopen
+        urllib.request.urlopen = lambda req, timeout=None: (seen.append(req), R())[1]
+        try:
+            call()
+        finally:
+            urllib.request.urlopen = real
+        return seen[0]
+
+    def test_relay_calls_name_the_client(self):
+        req = self.sent(lambda: L.http_json('GET', 'https://relay.test/ci-limits/poll', 'tok'))
+        self.assertEqual(req.get_header('User-agent'), L.USER_AGENT)
+
+    def test_bark_push_names_the_client(self):
+        req = self.sent(lambda: L.bark_post('https://bark.test', 'k', 't', 'b', 'https://page.test'))
+        self.assertEqual(req.get_header('User-agent'), L.USER_AGENT)
+
+
 if __name__ == '__main__':
     unittest.main()
