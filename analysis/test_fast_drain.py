@@ -191,6 +191,9 @@ class FastDrainTest(unittest.TestCase):
             self.assertTrue(origins)
             for o in origins:
                 self.assertEqual((o['v'], o['mode'], o['run']), (1, 'proof', ''))
+                # Which cuts and caps produced the row (docs/t14-readiness/certification-problems.md).
+                self.assertEqual(o['enum_q_version'], q.ENUM_Q_VERSION)
+                self.assertRegex(o['caps_version'], r'^[0-9a-f]{12}$')
         print(f'[{drains} drains, last {m}]', end=' ')
 
 
