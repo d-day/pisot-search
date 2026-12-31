@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Create a new node from scratch and start it working (PROVIDER=aws|gcp|oci|local).
-#   deploy.sh <cluster> [--yes] [--no-wait] [--dry-run]
+#   deploy.sh <cluster> [--yes] [--no-wait] [--dry-run] [--from-disk]
 # Shows what will be created (and the current Spot price on AWS) and asks first.
 # The node installs itself from the repo at PISOT_REF using cluster/node/bootstrap.sh;
 # nothing but the cluster's .env settings is copied to it.
+# --from-disk (Oracle): boot the new machine from the node's newest kept disk, with the data, code and
+#   settings already on it (start.sh does this for a preemptible node that is gone).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 aws_price() {
   aws_cli ec2 describe-spot-price-history --instance-types "$AWS_INSTANCE_TYPE" \
@@ -63,6 +65,7 @@ deploy_oci() {
   : "${OCI_SSH_KEY:?set OCI_SSH_KEY (path to the private key) in the cluster file}"
   local pub="${OCI_SSH_PUBKEY:-$OCI_SSH_KEY.pub}" ocpus="${OCI_OCPUS:-}" mem="${OCI_MEMORY_GB:-}" boot="${OCI_BOOT_GB:-100}"
   local pre="${OCI_PREEMPTIBLE:-0}" ad="${OCI_AD:-}" img="${OCI_IMAGE_ID:-}" ud id shapecfg=() preopt=() arch=x86_64
+  local disk="" disk_ad disk_gb made src=() kept
   [ -r "$pub" ] || [ "$DRY_RUN" = 1 ] || die "public key not readable: $pub (set OCI_SSH_PUBKEY)"
   oci_is_arm && arch=aarch64
   # Proof work on Arm waits for the parity test; a held node, a job-list node, or a test run is fine.
@@ -79,6 +82,12 @@ deploy_oci() {
             shapecfg=(--shape-config "{\"ocpus\":$ocpus,\"memoryInGBs\":$mem}") ;;
     *) ocpus="${ocpus:-?}"; mem="${mem:-?}" ;;
   esac
+  if [ "${FROM_DISK:-0}" = 1 ]; then   # the new machine must be in the disk's own availability domain
+    kept="$(oci_kept_disks)" || die "could not list the kept disks of $CLUSTER"
+    [ -n "$kept" ] || die "$CLUSTER has no kept disk"
+    read -r disk disk_ad disk_gb made <<<"$kept"; ad="$disk_ad"; boot="$disk_gb"; img="kept disk"
+    [ "$(grep -c . <<<"$kept")" -le 1 ] || warn "$CLUSTER has more than one kept disk; using the newest ($made)"
+  fi
   [ -n "$ad" ] || ad="$(oci_cli iam availability-domain list --compartment-id "$OCI_COMPARTMENT_ID" \
                          --query 'data[0].name' --raw-output 2>/dev/null)" || true
   [ -n "$ad" ] && [ "$ad" != null ] || die "could not find an availability domain (set OCI_AD)"
@@ -89,19 +98,27 @@ deploy_oci() {
   local vcpus="$ocpus"; [ "$arch" = x86_64 ] && [ "$ocpus" != "?" ] && vcpus=$(( ocpus * 2 ))
   say "Plan for $CLUSTER (Oracle ${OCI_REGION:-default region} / $ad)"
   say "  shape       $OCI_SHAPE   $ocpus OCPU ($vcpus vCPU, $arch), $mem GB   instance $OCI_INSTANCE"
-  say "  market      $([ "$pre" = 1 ] && echo 'preemptible: DELETED when reclaimed' || echo 'on demand: stays until stopped')"
+  say "  market      $([ "$pre" = 1 ] && echo "preemptible: machine DELETED when reclaimed, disk $([ "$(oci_keep_disk)" = true ] && echo 'kept (and billed until deleted)' || echo 'deleted too')" || echo 'on demand: stays until stopped')"
   [ "$ocpus" != "?" ] && say "  price       about \$$(oci_hourly "$ocpus" "$mem" "$pre")/h list price (unverified; check the Oracle price list)"
   case "$OCI_SHAPE" in *A1.Flex) [ "$ocpus" -le 2 ] 2>/dev/null && [ "$mem" -le 12 ] 2>/dev/null && [ "$pre" != 1 ] \
     && say "  free        within the Always Free A1 allowance (2 OCPU, 12 GB) if nothing else uses it" ;; esac
   [ "$arch" = aarch64 ] && say "  arm         test runs only until the parity test passes (docs/ORACLE.md)"
-  say "  disk        ${boot} GB boot volume   image $img"
+  if [ -n "$disk" ]; then say "  disk        the node's kept ${boot} GB boot volume, made $made"
+  else say "  disk        ${boot} GB boot volume   image $img"; fi
   say "  repo        $PISOT_REPO_URL @ $PISOT_REF"
   confirm "Create it?" || die "aborted"
   ud="$(mktemp)"; chmod 600 "$ud"; make_userdata > "$ud"
-  [ "$pre" = 1 ] && preopt=(--preemptible-instance-config '{"preemptionAction":{"type":"TERMINATE","preserveBootVolume":false}}')
-  id="$(run oci_cli compute instance launch --compartment-id "$OCI_COMPARTMENT_ID" --availability-domain "$ad" \
+  [ "$pre" = 1 ] && preopt=(--preemptible-instance-config "{\"preemptionAction\":{\"type\":\"TERMINATE\",\"preserveBootVolume\":$(oci_keep_disk)}}")
+  # The tag that lets the orchestrator delete this machine once its guest is off (docs/ORCHESTRATOR.md). Preemptible only.
+  if [ "$pre" = 1 ] && [ -n "${OCI_DELETE_TAG:-}" ]; then
+    [[ "$OCI_DELETE_TAG" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || die "OCI_DELETE_TAG must be <tag namespace>.<tag key>"
+    preopt+=(--defined-tags "{\"${OCI_DELETE_TAG%%.*}\":{\"${OCI_DELETE_TAG#*.}\":\"allowed\"}}")
+  fi
+  if [ -n "$disk" ]; then src=(--source-boot-volume-id "$disk"); else src=(--image-id "$img" --boot-volume-size-in-gbs "$boot"); fi
+  # --no-retry: the CLI otherwise repeats an "Out of host capacity" refusal for about two minutes before saying so.
+  id="$(run oci_cli --no-retry compute instance launch --compartment-id "$OCI_COMPARTMENT_ID" --availability-domain "$ad" \
         --shape "$OCI_SHAPE" "${shapecfg[@]}" --subnet-id "$OCI_SUBNET_ID" --assign-public-ip true \
-        --image-id "$img" --boot-volume-size-in-gbs "$boot" --display-name "$OCI_INSTANCE" \
+        "${src[@]}" --display-name "$OCI_INSTANCE" \
         --ssh-authorized-keys-file "$pub" --user-data-file "$ud" \
         --freeform-tags "{\"pisot-cluster\":\"$CLUSTER\"}" "${preopt[@]}" \
         --query 'data.id' --raw-output)" || { rm -f "$ud"; die "instance launch failed"; }
@@ -139,6 +156,7 @@ deploy_local() {
 }
 
 do_deploy() {
+  [ "${FROM_DISK:-0}" != 1 ] || [ "$PROVIDER" = oci ] || die "--from-disk is for Oracle nodes only"
   # The worker refuses a test without a description; say so before a machine is paid for.
   [ "${PISOT_MODE:-}" != speculative ] || [ -n "${PISOT_TEST_ABOUT:-}" ] \
     || die "a test run needs a plain-English description, PISOT_TEST_ABOUT: make the line with cluster/run_about.py (docs/TEST_RUNS.md)"

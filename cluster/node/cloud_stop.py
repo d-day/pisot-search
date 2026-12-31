@@ -20,8 +20,10 @@ means the machine is going down a few seconds sooner, with its billing ended.
 Oracle: with the machine's own identity (an "instance principal": a certificate Oracle puts in
 the metadata service), log in to Oracle's auth service for a short token, then send SOFTSTOP for
 this instance. Oracle accepts it only if a policy lets the node stop itself, otherwise the call
-is refused and the poweroff follows as before. The signing follows Oracle's published request
-signing (rsa-sha256 over date, (request-target), host and the body headers). Standard library
+is refused and the poweroff follows as before. An Oracle preemptible machine cannot be stopped, only deleted: the
+cluster file's OCI_PREEMPTIBLE=1 gives the node PISOT_CLOUD_STOP_HOW=delete-keep-disk (or
+delete-with-disk), and the request is then a DELETE, which needs its own policy (docs/ORACLE.md).
+The signing follows Oracle's published request signing (rsa-sha256 over date, (request-target), host and the body headers). Standard library
 plus the `openssl` command; nothing is installed.
 """
 import base64
@@ -101,8 +103,16 @@ def tenancy_of(subject):
     return m.group(1)
 
 
-def stop_oci(fetch=http, run=openssl, now=time.time, deadline=None):
-    """Send SOFTSTOP for this instance as itself. Returns 'ok'; raises Refused or anything else."""
+# PISOT_CLOUD_STOP_HOW -> (method, query, the answer that means yes). Any other value is the plain stop.
+OCI_STOP = ('POST', 'action=SOFTSTOP', 200)
+OCI_HOW = {'delete-keep-disk': ('DELETE', 'preserveBootVolume=true', 204),
+           'delete-with-disk': ('DELETE', 'preserveBootVolume=false', 204)}
+
+
+def stop_oci(fetch=http, run=openssl, now=time.time, deadline=None, how=None):
+    """Stop (or, for a preemptible machine, delete) this instance as itself. Returns 'ok'; raises Refused
+    or anything else."""
+    method, query, yes = OCI_HOW.get(os.environ.get('PISOT_CLOUD_STOP_HOW', '') if how is None else how, OCI_STOP)
     deadline = deadline or now() + DEADLINE_SEC
 
     def imds(path):
@@ -151,14 +161,17 @@ def stop_oci(fetch=http, run=openssl, now=time.time, deadline=None):
         if not token:
             raise Refused('login gave no token')
 
-        # 2. SOFTSTOP for this instance, signed with the session key.
-        url = f'https://iaas.{region}.{domain}/20160918/instances/{instance}?action=SOFTSTOP'
-        names = ['date', '(request-target)', 'host', 'content-length', 'content-type', 'x-content-sha256']
-        hdr = Signer(f'ST${token}', session_key, names, run).headers('POST', url, b'', now=now())
-        hdr['Content-Type'] = 'application/json'
-        st, body = fetch('POST', url, hdr, b'')
-        if st != 200:
-            raise Refused(f'stop refused: {st}')
+        # 2. The stop or delete of this instance, signed with the session key.
+        url = f'https://iaas.{region}.{domain}/20160918/instances/{instance}?{query}'
+        names = ['date', '(request-target)', 'host']
+        if method == 'POST':
+            names += ['content-length', 'content-type', 'x-content-sha256']
+        hdr = Signer(f'ST${token}', session_key, names, run).headers(method, url, b'', now=now())
+        if method == 'POST':
+            hdr['Content-Type'] = 'application/json'
+        st, body = fetch(method, url, hdr, b'' if method == 'POST' else None)
+        if st != yes:
+            raise Refused(f'{"stop" if method == "POST" else "delete"} refused: {st}')
     return 'ok'
 
 
