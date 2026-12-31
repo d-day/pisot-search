@@ -136,7 +136,7 @@ The import PR itself gets an ordinary code review.
 ## Order of steps
 
 1. ~~Land PR #710 and the replay commits on `main`.~~ Done: `32a7706b`.
-2. Save the certificates to one S3 folder and commit the hash list.
+2. ~~Save the certificates to one S3 folder and commit the hash list.~~ Done: PR #896 (`fa4bdc1c`), 1,492 files, list in `analysis/root_coordinate_cuts/certs/closed_cells.sha256`.
 3. Drew makes the `PROOF-PATH` decision.
 4. Open a code PR like #146, with a code review.
 5. Rebuild `docs/certified_rows.json` in that PR.
