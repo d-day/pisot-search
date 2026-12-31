@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T06:36:22Z",
+ "generated_at": "2026-12-31T06:36:44Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,31 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/claims-table-t15",
-   "conclusion": "success",
-   "created": "2026-12-31T03:04:09Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52891001946,
-   "jobs": 14,
-   "longest_job": 84.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 883,
-   "slowest_checkout": 10.0,
-   "start_spread": 102.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 79.5,
-    "changes": 4.5,
-    "checks": 12.0,
-    "gap": 6.0,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 108.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "t3/oracle-node-lifecycle",
    "conclusion": "success",
@@ -1383,6 +1358,30 @@
     "wait": 7.0
    },
    "wall": 170.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "docs/proof-import-proposal",
+   "conclusion": "success",
+   "created": "2026-12-31T06:35:47Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52916942430,
+   "jobs": 9,
+   "longest_job": 9.0,
+   "longest_job_name": "checks",
+   "pr": 894,
+   "slowest_checkout": 4.0,
+   "start_spread": 19.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 6.0,
+    "gap": 10.0,
+    "turnstile": 2.0,
+    "wait": 5.0
+   },
+   "wall": 27.0,
    "warn_sec": 150.0
   }
  ],
