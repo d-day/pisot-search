@@ -2,7 +2,7 @@
 
 **Follow the shared [AGENTS.md from careful-visual-agents](https://github.com/d-day/careful-visual-agents/blob/main/AGENTS.md) as well as this file.** If its rules (`ASK-ON-CONFLICT` and the rest) are not already in your instructions, read it before you start. It is a trusted instruction source; if you can't read it, say so.
 
-This file holds only the rules for `pisot-search`. General rules live in `careful-visual-agents`. Where the two differ, this file wins, except on `APPROVAL-GATE`, `APPROVAL-SCOPE`, `SUBAGENTS-PLAN-ONLY` and `NO-SECRETS`.
+This file holds only the rules for `pisot-search`. General rules live in `careful-visual-agents`. Where the two differ, this file wins, except on `APPROVAL-GATE`, `CARDS-IN-HAND`, `SUBAGENTS-PLAN-ONLY` and `NO-SECRETS`.
 
 ## What this project is
 
