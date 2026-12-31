@@ -63,6 +63,7 @@ MENTIONED_ONLY = frozenset((
     'docs/SNAPSHOT_INSPECT.md',       # docstring in cluster/node/test_snapshot_mount.py
     'docs/WORK_LIST_JOBS.md',         # docstring in cluster/node/test_jobs.py
     'docs/reviews/A7_phi3_forced_q1.md',   # docstring in analysis/test_phi3_weight.py
+    'docs/reviews/STEP0_root_coordinate_signoff.md',   # docstring in analysis/test_coord_caps.py
     'cluster/node/README.md',         # docstring in cluster/node/test_grace_commitment.py
     'analysis/cube-pair/astra_a/kernel_a.md',   # docstrings in analysis/test_cube_pair_probe_a.py, test_cube_pair_real_units_a.py
     'analysis/cube-pair/ERROR_BUDGET_A.md',     # docstrings in analysis/test_cube_pair_consts_a.py, checks/test_enum_q_build_flags.py
