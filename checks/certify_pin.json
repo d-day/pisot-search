@@ -8,6 +8,10 @@
  },
  "inputs": [
   {
+   "path": "analysis/astra/walk_reviewed.json",
+   "blob_sha": "3a8c59140b18833d7b9182de348633b60d8a7915"
+  },
+  {
    "path": "certificates/recert_results.jsonl",
    "blob_sha": "8591984bee6ee91896669217fee3b8a08d01e789"
   },
@@ -16,8 +20,20 @@
    "blob_sha": "99e04029486b2616a9ed74de82b93fb844c8bf05"
   },
   {
+   "path": "cluster/ledger_archive.py",
+   "blob_sha": "b6f5a6d5874028d9cedfe22a4cd8af5bc7cad13e"
+  },
+  {
    "path": "docs/certified_rows.json",
    "blob_sha": "900aaec2a3c240cb13fd5781d581536f0ffa743b"
+  },
+  {
+   "path": "muse-resume/pipeline/committed_ledger.py",
+   "blob_sha": "1c5f1e68105c5c8703599792e16dec5838a9aef1"
+  },
+  {
+   "path": "muse-resume/pipeline/evidence.py",
+   "blob_sha": "e26c934663bb54580b79c7f7bfae884f30dc5048"
   },
   {
    "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L5.compact.json",
@@ -174,6 +190,14 @@
   {
    "path": "muse-resume/pipeline/q_search_results.jsonl",
    "blob_sha": "9ca1e1ac07edbedfac541313cbeab7b5f31f7155"
+  },
+  {
+   "path": "muse-resume/pipeline/reconcile.py",
+   "blob_sha": "e58fe1d2da15faa80648e66972c474f641be344a"
+  },
+  {
+   "path": "muse-resume/pipeline/watch_status.py",
+   "blob_sha": "5e923705c399ef3020bf09fc756d72a273cd829c"
   }
  ]
 }
