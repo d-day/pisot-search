@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T06:24:24Z",
+ "generated_at": "2026-12-31T06:29:38Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/t15-windows-a2",
-   "conclusion": "success",
-   "created": "2026-12-31T02:57:09Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52890114288,
-   "jobs": 9,
-   "longest_job": 11.0,
-   "longest_job_name": "checks",
-   "pr": 880,
-   "slowest_checkout": 5.0,
-   "start_spread": 18.0,
-   "suites": [],
-   "tiers": {
-    "changes": 2.5,
-    "checks": 8.5,
-    "gap": 7.0,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 28.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1334,6 +1310,61 @@
    },
    "wall": 158.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-31T06:26:09Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52915742476,
+   "jobs": 20,
+   "longest_job": 120.0,
+   "longest_job_name": "cluster (cluster-rest-1, 8)",
+   "pr": 895,
+   "slowest_checkout": 6.0,
+   "start_spread": 173.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     95.6,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     93.9,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     83.5,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     75.3,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     62.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 62.1,
+    "changes": 5.0,
+    "checks": 11.0,
+    "cluster": 33.6,
+    "enum": 1.5,
+    "fleet": 10.9,
+    "gap": 8.0,
+    "rust": 40.8,
+    "turnstile": 4.0,
+    "wait": 6.0
+   },
+   "wall": 183.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
