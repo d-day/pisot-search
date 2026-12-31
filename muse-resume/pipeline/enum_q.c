@@ -1151,6 +1151,413 @@ static int __attribute__((noinline)) tz_exact_infeasible(int n, const long doubl
   return 0;
 }
 
+// ---- A.6 "fix first" (issue #940, step 3): certified re-checks of the float circle-bound rejections ----
+// docs/reviews/A6_fix_first_design.md. Three research switches, all off by default:
+//   ENUM_Q_EN_EXACT=1    energy-bank and tail-penalty rejections   (A6_astra_review.md, finding 3)
+//   ENUM_Q_TZP_EXACT=1   Toeplitz product rejections               (the open half of finding 1)
+//   ENUM_Q_LAT_EXACT=1   lattice rejections, with the joint factor (finding 2); endpoint-first is refused
+// With a switch on, the float test only PROPOSES. The rejection stands when the same inequality is
+// derived again from exact integers (E_h, L, binomials) with outward-rounded long double intervals and
+// enclosed constants. Anything else keeps the node or the case (fail open) and counts why.
+// No float table of the search enters a certified bound: ck_const_, ck_kap_T_, ck_s_, vb_c_, vb_phi_,
+// cur_reqA_ and tp_p are used only to choose which bank member or which dual vector to try.
+int en_exact_on=0, tzp_exact_on=0, lat_exact_on=0;
+static int a6x_on=0;                                   // any of the three
+long long en_exact_calls=0, en_exact_confirm=0, en_exact_refuse=0, en_exact_guard=0;
+long long en_pt_calls=0, en_pt_confirm=0, en_rng_calls=0, en_rng_confirm=0, en_tail_calls=0, en_tail_confirm=0;
+long long tzp_exact_calls=0, tzp_exact_confirm=0, tzp_exact_refuse=0, tzp_exact_guard=0;
+long long tzp_by_energy=0, tzp_by_split=0, tzp_by_joint=0;
+long long lat_exact_calls=0, lat_exact_confirm=0, lat_exact_refuse=0, lat_exact_guard=0;
+long long lat_exact_budget=0, lat_exact_ep_refuse=0, lat_exact_tail=0;
+double lat_exact_gram_max=0.0;
+
+// Closed intervals with long double end points. Every operation steps its end points outward by one
+// unit in the last place. A correctly rounded result r of an exact value x satisfies
+// pred(r) < x < succ(r) in every rounding mode, so the true value stays inside. Overflow gives an
+// infinite or LDBL_MAX end point on the safe side. A NaN makes the interval "bad"; every decision is
+// written as a comparison that is false for NaN, so a bad interval can only keep a node.
+typedef struct { long double lo, hi; } iv_t;
+static inline long double a6_dn(long double x){ return nextafterl(x, -HUGE_VALL); }
+static inline long double a6_up(long double x){ return nextafterl(x, HUGE_VALL); }
+static inline iv_t iv_mk(long double lo, long double hi){ iv_t r; r.lo=lo; r.hi=hi; return r; }
+static inline iv_t iv_pt(long double x){ return iv_mk(x, x); }              // an exactly known value
+static inline iv_t iv_bad(void){ return iv_mk((long double)NAN, (long double)NAN); }
+static inline int iv_ok(iv_t a){ return a.lo <= a.hi && a.lo >= -LDBL_MAX && a.hi <= LDBL_MAX; }
+static inline iv_t iv_neg(iv_t a){ return iv_mk(-a.hi, -a.lo); }
+static inline iv_t iv_add(iv_t a, iv_t b){ return iv_mk(a6_dn(a.lo+b.lo), a6_up(a.hi+b.hi)); }
+static inline iv_t iv_sub(iv_t a, iv_t b){ return iv_mk(a6_dn(a.lo-b.hi), a6_up(a.hi-b.lo)); }
+static inline iv_t iv_mul(iv_t a, iv_t b){
+  long double p[4]={a.lo*b.lo, a.lo*b.hi, a.hi*b.lo, a.hi*b.hi}, lo=p[0], hi=p[0];
+  for(int i=0;i<4;i++){ if(!(p[i]==p[i])) return iv_bad(); if(p[i]<lo) lo=p[i]; if(p[i]>hi) hi=p[i]; }
+  return iv_mk(a6_dn(lo), a6_up(hi));
+}
+static inline iv_t iv_sqr(iv_t a){
+  long double l=a.lo*a.lo, h=a.hi*a.hi, d;
+  if(!(l==l && h==h)) return iv_bad();
+  if(a.lo >= 0.0L){ d=a6_dn(l); return iv_mk(d<0.0L?0.0L:d, a6_up(h)); }
+  if(a.hi <= 0.0L){ d=a6_dn(h); return iv_mk(d<0.0L?0.0L:d, a6_up(l)); }
+  return iv_mk(0.0L, a6_up(l>h?l:h));
+}
+static inline iv_t iv_div_pos(iv_t a, iv_t b){             // b must be positive
+  if(!(b.lo > 0.0L)) return iv_bad();
+  long double lo = (a.lo >= 0.0L) ? a.lo/b.hi : a.lo/b.lo, hi = (a.hi >= 0.0L) ? a.hi/b.lo : a.hi/b.hi;
+  if(!(lo==lo && hi==hi)) return iv_bad();
+  return iv_mk(a6_dn(lo), a6_up(hi));
+}
+static inline long double iv_abs_lo(iv_t a){ return a.lo > 0.0L ? a.lo : (a.hi < 0.0L ? -a.hi : 0.0L); }
+static inline long double iv_abs_hi(iv_t a){ long double x=-a.lo; return x > a.hi ? x : a.hi; }   // NaN if bad
+// An integer as an interval: four 32-bit pieces, each exact in any binary long double, added outward.
+static iv_t iv_i128(__int128 v){
+  if(v > -((__int128)1<<53) && v < ((__int128)1<<53)) return iv_pt((long double)(long long)v);
+  int neg = v < 0; unsigned __int128 a = neg ? -(unsigned __int128)v : (unsigned __int128)v;
+  iv_t s = iv_pt(0.0L);
+  for(int i=3;i>=0;i--){
+    unsigned long piece = (unsigned long)((a >> (32*i)) & 0xffffffffu);
+    if(piece) s = iv_add(s, iv_pt(ldexpl((long double)piece, 32*i)));
+  }
+  return neg ? iv_neg(s) : s;
+}
+
+static iv_t a6_ln2_, a6_pi_, a6_logL_, a6_ipL_[64];
+// atanh(z) for z^2 <= 0.12:  z * (sum_{k<=K} z^(2k)/(2k+1) + rho),  0 <= rho <= z^(2K+2) / ((2K+3)(1 - z^2)).
+static iv_t iv_atanh_small(iv_t z){
+  enum { K = 24 };
+  iv_t z2 = iv_sqr(z);
+  if(!iv_ok(z2) || !(z2.hi <= 0.12L)) return iv_bad();
+  iv_t P = iv_div_pos(iv_pt(1.0L), iv_pt(2*K+1)), pw = z2;
+  for(int k=K-1;k>=0;k--) P = iv_add(iv_mul(P, z2), iv_div_pos(iv_pt(1.0L), iv_pt(2*k+1)));
+  for(int k=0;k<K;k++) pw = iv_mul(pw, z2);                 // z^(2K+2)
+  iv_t T = iv_div_pos(pw, iv_mul(iv_pt(2*K+3), iv_sub(iv_pt(1.0L), z2)));
+  if(!iv_ok(T) || !iv_ok(P)) return iv_bad();
+  P.hi = a6_up(P.hi + T.hi);
+  return iv_mul(z, P);
+}
+// log of an exactly known p > 0:  p = m 2^e with m in [0.707, 1.4143),  log p = e ln 2 + 2 atanh((m-1)/(m+1)).
+static iv_t iv_log_pt(long double p){
+  if(!(p > 0.0L) || !(p <= LDBL_MAX)) return iv_bad();
+  int e; long double m = frexpl(p, &e);                    // exact, m in [1/2, 1)
+  if(m < 0.70710678L){ m *= 2.0L; e -= 1; }                // exact
+  iv_t z = iv_div_pos(iv_sub(iv_pt(m), iv_pt(1.0L)), iv_add(iv_pt(m), iv_pt(1.0L)));
+  return iv_add(iv_mul(iv_pt((long double)e), a6_ln2_), iv_mul(iv_pt(2.0L), iv_atanh_small(z)));
+}
+static iv_t iv_log(iv_t x){                                // log is increasing
+  if(!iv_ok(x) || !(x.lo > 0.0L)) return iv_bad();
+  iv_t a = iv_log_pt(x.lo), b = iv_log_pt(x.hi);
+  return iv_mk(a.lo, b.hi);
+}
+// atan(1/q) = sum_k (-1)^k / ((2k+1) q^(2k+1)): alternating with decreasing terms, so the first
+// omitted term bounds the remainder.
+static iv_t iv_atan_inv(int q){
+  enum { K = 30 };
+  iv_t x = iv_div_pos(iv_pt(1.0L), iv_pt(q)), x2 = iv_sqr(x), pw = x, s = iv_pt(0.0L);
+  for(int k=0;k<=K;k++){
+    iv_t term = iv_div_pos(pw, iv_pt(2*k+1));
+    s = (k&1) ? iv_sub(s, term) : iv_add(s, term);
+    pw = iv_mul(pw, x2);
+  }
+  iv_t nxt = iv_div_pos(pw, iv_pt(2*K+3));
+  return iv_mk(a6_dn(s.lo - nxt.hi), a6_up(s.hi + nxt.hi));
+}
+// cos x and sin x for 0 <= x <= 0.8 by Taylor series (alternating, decreasing terms).
+static iv_t iv_cos_small(iv_t x){
+  enum { K = 14 };
+  if(!iv_ok(x) || !(x.lo >= 0.0L) || !(x.hi <= 0.8L)) return iv_bad();
+  iv_t x2 = iv_sqr(x), P = iv_pt(1.0L), r = iv_pt(1.0L);
+  for(int k=K;k>=1;k--) P = iv_sub(iv_pt(1.0L), iv_div_pos(iv_mul(x2, P), iv_pt((2*k-1)*(2*k))));
+  for(int j=1;j<=K+1;j++) r = iv_div_pos(iv_mul(r, x2), iv_pt((2*j-1)*(2*j)));
+  return iv_mk(a6_dn(P.lo - r.hi), a6_up(P.hi + r.hi));
+}
+static iv_t iv_sin_small(iv_t x){
+  enum { K = 14 };
+  if(!iv_ok(x) || !(x.lo >= 0.0L) || !(x.hi <= 0.8L)) return iv_bad();
+  iv_t x2 = iv_sqr(x), P = iv_pt(1.0L), r = x;
+  for(int k=K;k>=1;k--) P = iv_sub(iv_pt(1.0L), iv_div_pos(iv_mul(x2, P), iv_pt((2*k)*(2*k+1))));
+  for(int j=1;j<=K+1;j++) r = iv_div_pos(iv_mul(r, x2), iv_pt((2*j)*(2*j+1)));
+  iv_t S = iv_mul(x, P);
+  return iv_mk(a6_dn(S.lo - r.hi), a6_up(S.hi + r.hi));
+}
+// cos(pi p/q) for integers, q > 0: the angle is reduced to [0, pi/4] on the integers first.
+static iv_t iv_cospi(long long p, long long q){
+  int neg = 0; iv_t r;
+  p %= 2*q; if(p < 0) p += 2*q;
+  if(p > q) p = 2*q - p;                                   // cos(2 pi - x) = cos x
+  if(2*p > q){ p = q - p; neg = 1; }                       // cos(pi - x) = -cos x
+  if(p == 0) r = iv_pt(1.0L);
+  else if(2*p == q) r = iv_pt(0.0L);
+  else if(4*p > q) r = iv_sin_small(iv_div_pos(iv_mul(a6_pi_, iv_pt(q - 2*p)), iv_pt(2*q)));   // cos x = sin(pi/2 - x)
+  else r = iv_cos_small(iv_div_pos(iv_mul(a6_pi_, iv_pt(p)), iv_pt(q)));
+  return neg ? iv_neg(r) : r;
+}
+
+// Enclosed bank constants of member b (M = ck_M_[b]), built on first use. The formulas are the ones the
+// review proves ("Proven - the energy bank"): G_k = sum_{m=1}^{M-1} cos(2 pi k m / M) log(2 sin(pi m / M)),
+//   v = 1 - M/2 - G_1,   kappa_0 = (v + log M)/M,   kappa_k = (2/M^2) ((M-k)(G_k + v) + k - M/2),
+//   const(dl, ia) = kappa_0 (N+q)^2 - (N+q2) v - (dl ia / 2) K(pi),  q = (dl+ia)/2,  q2 = (dl+ia)/4,
+// with K(pi) = kappa_0 + sum_k (-1)^k kappa_k. The review also proves kappa_k <= 0 for k >= 1, so an
+// upper end point above 0 is cut to 0. Stored: upper bounds only (khi_k <= 0 and chi).
+typedef struct { int ready, ok; long double khi[64], chi[2][2]; } a6_mem_t;
+static a6_mem_t a6_mem_[CKB];
+static void a6_member_init(int b){
+  static iv_t lg[512], cs[512];
+  a6_mem_t *mm = &a6_mem_[b];
+  int M = ck_M_[b], N = 2*t;
+  mm->ready = 1; mm->ok = 0;
+  if(M < 3 || M > 500) return;
+  for(int m=1;m<M;m++) lg[m] = iv_log(iv_mul(iv_pt(2.0L), iv_cospi(M - 2*m, 2*M)));   // sin(pi m/M) = cos(pi (M-2m)/(2M))
+  for(int j=0;j<M;j++) cs[j] = iv_cospi(2*j, M);
+  iv_t G1 = iv_pt(0.0L);
+  for(int m=1;m<M;m++) G1 = iv_add(G1, iv_mul(cs[m], lg[m]));
+  iv_t v0 = iv_sub(iv_pt(1.0L - 0.5L*M), G1);
+  iv_t kap0 = iv_div_pos(iv_add(v0, iv_log_pt((long double)M)), iv_pt(M));
+  iv_t Kpi = kap0;
+  for(int k=1;k<M;k++){
+    iv_t Gk = iv_pt(0.0L);
+    for(int m=1;m<M;m++) Gk = iv_add(Gk, iv_mul(cs[(int)((long long)k*m % M)], lg[m]));
+    iv_t kk = iv_div_pos(iv_mul(iv_pt(2.0L), iv_add(iv_mul(iv_pt(M-k), iv_add(Gk, v0)), iv_pt((long double)k - 0.5L*M))),
+                         iv_pt((long double)M*M));
+    if(!iv_ok(kk) || kk.lo > 0.0L) return;                  // would contradict the proven sign: a defect here, not a bound
+    if(kk.hi > 0.0L) kk.hi = 0.0L;
+    if(k < 64) mm->khi[k] = kk.hi;
+    Kpi = (k&1) ? iv_sub(Kpi, kk) : iv_add(Kpi, kk);
+  }
+  mm->khi[0] = 0.0L;
+  for(int k=M;k<64;k++) mm->khi[k] = 0.0L;
+  for(int dl=0;dl<2;dl++) for(int ia=0;ia<2;ia++){
+    long double q = 0.5L*(dl+ia), q2 = 0.25L*(dl+ia), Nq = N + q;
+    iv_t c = iv_sub(iv_mul(kap0, iv_pt(Nq*Nq)), iv_mul(iv_pt(N + q2), v0));
+    if(dl && ia) c = iv_sub(c, iv_mul(iv_pt(0.5L), Kpi));
+    if(!iv_ok(c)) return;
+    mm->chi[dl][ia] = c.hi;
+  }
+  mm->ok = 1;
+}
+
+// Exact A_i and S_j of the level-n prefix E_0..E_n, kept for the checks of one candidate.
+static __int128 a6_A_[TZX_MAXN+1], a6_S_[TZX_MAXN+1];
+static long long a6_keyE_[TZX_MAXN+1], a6_serial_=0;
+static int a6_keyn_=-1, a6_keyok_=0;
+static int a6x_sums(int n){
+  if(a6_keyn_ == n){
+    int same = 1;
+    for(int i=0;i<=n;i++) if(a6_keyE_[i] != E_[i]){ same = 0; break; }
+    if(same) return a6_keyok_;
+  }
+  a6_keyn_ = n; a6_serial_++;
+  for(int i=0;i<=n;i++) a6_keyE_[i] = E_[i];
+  a6_keyok_ = tzx_power_sums(n, a6_A_, a6_S_);
+  return a6_keyok_;
+}
+// Twice the level-j moment with its charge offset, times L^j:  2 S_j + (dl (-1)^j + ia) L^j  (exact).
+static inline int a6x_xnum(int j, int dl, int ia, __int128 *num){
+  __int128 x; int oo = (dl ? ((j&1) ? -1 : 1) : 0) + ia;
+  if(__builtin_mul_overflow((__int128)2, a6_S_[j], num)) return 0;
+  if(__builtin_mul_overflow((__int128)oo, ipowL_[j], &x) || __builtin_add_overflow(*num, x, num)) return 0;
+  return 1;
+}
+// Upper bound of the level-n bank value of member b with half charges dl at -1 and ia at +1:
+//   chi + sum_{j=1..n} khi_j * lower((c_j + o_j)^2),   c_j + o_j = (2 S_j + (dl (-1)^j + ia) L^j) / (2 L^j).
+// It needs a6x_sums(n) first.
+static int a6x_energy_hi(int n, int b, int dl, int ia, long double *out){
+  a6_mem_t *mm = &a6_mem_[b];
+  if(b < 0 || b >= ck_nb) return 0;
+  if(!mm->ready) a6_member_init(b);
+  if(!mm->ok) return 0;
+  long double acc = mm->chi[dl][ia];
+  for(int j=1;j<=n && j<64;j++){
+    if(mm->khi[j] == 0.0L) continue;
+    __int128 num;
+    if(!a6x_xnum(j, dl, ia, &num)) return 0;
+    iv_t x2 = iv_sqr(iv_div_pos(iv_i128(num), iv_mul(iv_pt(2.0L), a6_ipL_[j])));
+    if(!iv_ok(x2)) return 0;
+    acc = a6_up(acc + a6_up(mm->khi[j] * x2.lo));           // kappa_j x_j^2 <= khi_j * lower(x_j^2): khi_j <= 0
+  }
+  if(!(acc <= LDBL_MAX)) return 0;
+  *out = acc;
+  return 1;
+}
+// The bank member the float tables like best for this candidate. Only a choice: any member gives a valid bound.
+static int a6x_best_member(int n, int vv){
+  double xn = (double)(i128_ld(a6_S_[n]) / ipowL_ld_[n]) + ck_offt_[vv][n], bv = 1e300;
+  const double *sp = ck_s_[vv][n-1], *kp = ck_kap_T_[n], *cc = ck_const_[vv];
+  int best = 0;
+  for(int m=0;m<ck_nb;m++){ double bb = cc[m] + sp[m] + kp[m]*xn*xn; if(bb < bv){ bv = bb; best = m; } }
+  return best;
+}
+
+// F0 of this E_1 slice (an exact rational, review "the whole-polynomial premise") and the log D that a
+// case needs:  F0 >= N exp((-(d+N) log L - log D)/N) + extra,  d = N + dl + (ia ? 3 : 2),  so
+//   log D >= -(d+N) log L - N log((F0 - extra)/N).
+static iv_t a6_F0_;
+static int a6_F0_ok_=0;
+static long double a6_req0_[2][2];                         // [ia][dl], extras dropped (extra = 0)
+// Lower bound of that need for extra >= extra_lo >= 0. Returns 1 with *out, 2 when extra_lo >= F0
+// (then no lift exists at all, since the N masses are positive), 0 when undecided.
+static int a6x_req_lo(int ia, int dl, long double extra_lo, long double *out){
+  int N = 2*t, d = N + dl + (ia ? 3 : 2);
+  long double yhi = a6_up(a6_F0_.hi - extra_lo);
+  if(!(yhi <= LDBL_MAX)) return 0;
+  if(yhi <= 0.0L) return 2;
+  iv_t lg = iv_log_pt(a6_up(yhi / (long double)N));
+  iv_t r = iv_sub(iv_neg(iv_mul(iv_pt(d + N), a6_logL_)), iv_mul(iv_pt(N), lg));
+  if(!iv_ok(r)) return 0;
+  *out = r.lo;
+  return 1;
+}
+static void a6x_slice(long long f0num){                    // F0 = f0num / L^2
+  a6_F0_ok_ = 0;
+  if(f0num <= 0) return;
+  a6_F0_ = iv_div_pos(iv_i128(f0num), iv_i128((__int128)L*L));
+  if(!iv_ok(a6_F0_) || !(a6_F0_.lo > 0.0L)) return;
+  for(int ia=0;ia<2;ia++) for(int dl=0;dl<2;dl++) if(a6x_req_lo(ia, dl, 0.0L, &a6_req0_[ia][dl]) != 1) return;
+  a6_F0_ok_ = 1;
+}
+// Upper bound of L e_t from the last two known levels (Newton's inequalities, review 'the whole-
+// polynomial premise'):  L e_t <= (E_n / C(t,n)) rho^(t-n),  rho = E_n C(t,n-1) / (E_{n-1} C(t,n)).
+static int a6x_newton_hi(int n, __int128 en, __int128 en1, long double *out){
+  __int128 a, b;
+  if(en <= 0 || en1 <= 0 || n < 1 || n > t) return 0;
+  if(__builtin_mul_overflow(en, ibinom_[t][n-1], &a) || __builtin_mul_overflow(en1, ibinom_[t][n], &b)) return 0;
+  iv_t rho = iv_div_pos(iv_i128(a), iv_i128(b)), q = iv_div_pos(iv_i128(en), iv_i128(ibinom_[t][n]));
+  for(int i=n;i<t;i++) q = iv_mul(q, rho);
+  if(!iv_ok(q) || !(q.hi > 0.0L)) return 0;
+  *out = q.hi;
+  return 1;
+}
+// EW_n = L e_n(4 - y) = sum_{i<=n} (-1)^i C(t-i, n-i) 4^(n-i) E_i, every step overflow-checked.
+static int a6x_ew(int n, __int128 *out){
+  __int128 s = 0, x;
+  for(int i=0;i<=n;i++){
+    if(__builtin_mul_overflow(ibinom_[t-i][n-i], ipow4_[n-i], &x) || __builtin_mul_overflow(x, (__int128)E_[i], &x)) return 0;
+    if((i&1) ? __builtin_sub_overflow(s, x, &s) : __builtin_add_overflow(s, x, &s)) return 0;
+  }
+  *out = s;
+  return 1;
+}
+static int a6x_toep_hi(int n, int ia, int dl, int have_q, long double q0, long double q4, long double *split, long double *joint);
+
+#define A6_Q    1     // the endpoint maxima of this candidate may be used (n >= 2)
+#define A6_TOEP 2     // also try the certified Toeplitz product bounds
+#define A6_BY_ENERGY 1
+#define A6_BY_SPLIT  2
+#define A6_BY_JOINT  3
+// Is case (ia, dl) PROVEN dead for the level-n prefix E_1..E_n?  mfix >= 0 pins the bank member and
+// subtracts pen_lo, a certified lower bound of that member's tail energy. *why is 0 when a guard left
+// the question open, else it is set to -1 (decided: not proven) or to the bound that proved it.
+static int a6x_case_dead(int n, int ia, int dl, int flags, int mfix, long double pen_lo, int *why){
+  int N = 2*t;
+  *why = 0;
+  if(smode || !a6_F0_ok_ || n < 1 || n > TZX_MAXN || n > t || n >= N || t > 30 || L < 1 ||
+     E_[0] != (long long)L || ipowL_[n] <= 0 || ck_nb < 1 || !(pen_lo >= 0.0L)) return 0;
+  if(!a6x_sums(n)) return 0;
+  int vv = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
+  long double U, Rex = a6_req0_[ia][dl];
+  if(!a6x_energy_hi(n, (mfix >= 0) ? mfix : a6x_best_member(n, vv), dl, ia, &U)) return 0;
+  U = a6_up(U - pen_lo);
+  *why = A6_BY_ENERGY;
+  if(U < Rex) return 1;
+  long double q0 = 0.0L, q4 = 0.0L; int hq0 = 0, hq4 = 0;
+  if((flags & A6_Q) && n >= 2){
+    __int128 ewn, ewn1;
+    if(dl) hq0 = a6x_newton_hi(n, (__int128)E_[n], (__int128)E_[n-1], &q0);
+    if(ia) hq4 = a6x_ew(n, &ewn) && a6x_ew(n-1, &ewn1) && a6x_newton_hi(n, ewn, ewn1, &q4);
+    long double ex = 0.0L;                                  // lower bound of the endpoint extras
+    if(hq0) ex = a6_dn((ia ? 0.5L : 1.0L) / q0);
+    if(hq4){ long double e4 = a6_dn((dl ? 0.5L : 1.0L) / q4); ex = (ex > 0.0L) ? a6_dn(ex + e4) : e4; }
+    if(ex > 0.0L){
+      long double R; int rr = a6x_req_lo(ia, dl, ex, &R);
+      if(rr == 2) return 1;
+      if(rr == 1 && R > Rex) Rex = R;
+      if(U < Rex) return 1;
+    }
+  }
+  int have_q = (!dl || hq0) && (!ia || hq4);
+  if(mfix < 0 && (ia || dl) && have_q){                     // plain energy plus the endpoint maxima
+    long double U0;
+    if(a6x_energy_hi(n, a6x_best_member(n, 0), 0, 0, &U0)){
+      if(dl) U0 = a6_up(U0 + a6_up(iv_log_pt(q0).hi - a6_logL_.lo));
+      if(ia) U0 = a6_up(U0 + a6_up(iv_log_pt(q4).hi - a6_logL_.lo));
+      if(U0 < Rex) return 1;
+    }
+  }
+  if((flags & A6_TOEP) && mfix < 0){
+    long double ts, tj; int got = a6x_toep_hi(n, ia, dl, have_q, q0, q4, &ts, &tj);
+    if((got & 1) && ts < Rex){ *why = A6_BY_SPLIT; return 1; }
+    if((got & 2) && tj < Rex){ *why = A6_BY_JOINT; return 1; }
+  }
+  *why = -1;
+  return 0;
+}
+// One float proposal "case (ia, dl) is dead at level n" of the energy family. site: 0 point test,
+// 1 range cut, 2 tail penalty. The last answer per case is remembered, so the two float tests that
+// a refused candidate can meet in a row count once.
+static struct { long long serial; int n, flags, mfix, res; long double pen; } a6_memo_[2][2];
+static int __attribute__((noinline)) en_confirm(int site, int n, int ia, int dl, int flags, int mfix, long double pen_lo){
+  int why, r;
+  if(a6x_sums(n) && a6_memo_[ia][dl].serial == a6_serial_ && a6_memo_[ia][dl].n == n && a6_memo_[ia][dl].flags == flags &&
+     a6_memo_[ia][dl].mfix == mfix && a6_memo_[ia][dl].pen == pen_lo) return a6_memo_[ia][dl].res;
+  r = a6x_case_dead(n, ia, dl, flags, mfix, pen_lo, &why);
+  a6_memo_[ia][dl].serial = a6_serial_; a6_memo_[ia][dl].n = n; a6_memo_[ia][dl].flags = flags;
+  a6_memo_[ia][dl].mfix = mfix; a6_memo_[ia][dl].pen = pen_lo; a6_memo_[ia][dl].res = r;
+  en_exact_calls++;
+  if(site == 0) en_pt_calls++; else if(site == 1) en_rng_calls++; else en_tail_calls++;
+  if(r){ en_exact_confirm++; if(site == 0) en_pt_confirm++; else if(site == 1) en_rng_confirm++; else en_tail_confirm++; }
+  else if(why == 0) en_exact_guard++; else en_exact_refuse++;
+  return r;
+}
+#define EN_OK(n,ia,dl,fl) (__builtin_expect(!en_exact_on,1) || en_confirm(0,(n),(ia),(dl),(fl),-1,0.0L))
+// The Toeplitz family: the same question with the certified Toeplitz bounds added.
+static int __attribute__((noinline)) tzp_confirm(int n, int ia, int dl){
+  int why, r = a6x_case_dead(n, ia, dl, A6_Q|A6_TOEP, -1, 0.0L, &why);
+  tzp_exact_calls++;
+  if(r){ tzp_exact_confirm++; if(why == A6_BY_SPLIT) tzp_by_split++; else if(why == A6_BY_JOINT) tzp_by_joint++; else tzp_by_energy++; }
+  else if(why == 0) tzp_exact_guard++; else tzp_exact_refuse++;
+  return r;
+}
+#define TZP_OK(n,ia,dl) (__builtin_expect(!tzp_exact_on,1) || tzp_confirm((n),(ia),(dl)))
+
+// Range cut of the energy bank, one side. PROVEN: case (ia, dl) is dead for every E_n <= Eb (side < 0)
+// or every E_n >= Eb (side > 0). For one member the bank value is base + kappa_n x(E)^2 with
+// kappa_n <= 0 and x(E) = c_n(E) + o_n affine in E with slope (-1)^(n+1) n/L. So it is enough that
+// (i) the case is proven dead at E_n = Eb, and (ii) |x| cannot decrease on that side of Eb, which the
+// exact sign of x(Eb) decides.
+static int a6x_range_dead(int n, int ia, int dl, long long Eb, int side, int *why){
+  long long save = E_[n];
+  int r = 0;
+  *why = 0;
+  E_[n] = Eb;
+  if(!smode && a6_F0_ok_ && n >= 1 && n <= TZX_MAXN && n <= t && t <= 30 && ipowL_[n] > 0 && a6x_sums(n)){
+    __int128 num;
+    if(a6x_xnum(n, dl, ia, &num)){
+      int sx = (num > 0) - (num < 0), ss = (n&1) ? 1 : -1;
+      if(sx * ss * side >= 0) r = a6x_case_dead(n, ia, dl, 0, -1, 0.0L, why);
+      else *why = -1;
+    }
+  }
+  E_[n] = save;
+  return r;
+}
+// EN on: prove the float range cut [*lo, *hi] inside [Emin, Emax] for the na alternatives (cases) that
+// the float hull was taken over. A side that is not proven for every alternative is given back.
+static void __attribute__((noinline)) en_range_fix(int n, int na, const int *ias, const int *dls,
+                                                   long long Emin, long long Emax, long long *lo, long long *hi){
+  if(Emax < Emin) return;
+  for(int side=-1; side<=1; side+=2){
+    long long Eb;
+    if(side < 0){ if(*lo <= Emin) continue; Eb = (*lo - 1 < Emax) ? *lo - 1 : Emax; }
+    else        { if(*hi >= Emax) continue; Eb = (*hi + 1 > Emin) ? *hi + 1 : Emin; }
+    int ok = 1, guard = 0;
+    for(int a=0;a<na && ok;a++){
+      int why, why2 = -1;
+      if(a6x_range_dead(n, ias[a], dls[a], Eb, side, &why)) continue;
+      if(n >= 2 && a6x_case_dead(n-1, ias[a], dls[a], 0, -1, 0.0L, &why2)) continue;   // dead for every E_n already
+      ok = 0; guard = (why == 0 || why2 == 0);
+    }
+    en_exact_calls++; en_rng_calls++;
+    if(ok){ en_exact_confirm++; en_rng_confirm++; }
+    else { if(guard) en_exact_guard++; else en_exact_refuse++; if(side < 0) *lo = Emin; else *hi = Emax; }
+  }
+}
+
 // Run level-n Levinson step (only called if Energy-LP did not already prune E).
 // Returns 0 ok, 1 Toeplitz-infeasible.
 static inline int vb_levinson(int n){
