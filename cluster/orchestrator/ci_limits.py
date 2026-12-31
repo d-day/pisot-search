@@ -39,11 +39,15 @@ def sha(token):
     return hashlib.sha256(token.encode('utf-8')).hexdigest()
 
 
+USER_AGENT = 'pisot-orchestrator'    # Cloudflare answers 403 to Python's default client name, so the relay never saw our polls
+
+
 def http_json(method, url, token=None, body=None, timeout=15):
     """(status, dict).  A transport error raises OSError; an HTTP error status is returned."""
     data = json.dumps(body).encode('utf-8') if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
     req.add_header('Content-Type', 'application/json')
+    req.add_header('User-Agent', USER_AGENT)
     if token:
         req.add_header('Authorization', 'Bearer ' + token)
     try:
@@ -62,7 +66,8 @@ def bark_post(server, key, title, body, url, timeout=15):
     payload = {'device_key': key, 'title': title, 'body': body, 'url': url, 'level': 'timeSensitive',
                'group': 'ci-limits', 'id': 'ci-limits-' + secrets.token_hex(4)}
     req = urllib.request.Request(server.rstrip('/') + '/push', data=json.dumps(payload).encode('utf-8'),
-                                 headers={'Content-Type': 'application/json; charset=utf-8'}, method='POST')
+                                 headers={'Content-Type': 'application/json; charset=utf-8', 'User-Agent': USER_AGENT},
+                                 method='POST')
     with urllib.request.urlopen(req, timeout=timeout) as r:
         r.read()
 
