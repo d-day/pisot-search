@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T03:17:52Z",
+ "generated_at": "2026-12-31T03:25:16Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,78 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/maximize-cluster-compute",
-   "conclusion": "failure",
-   "created": "2026-12-31T01:19:30Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "cluster (cluster-rest-1, 8)",
-    "turnstile"
-   ],
-   "id": 52877657275,
-   "jobs": 18,
-   "longest_job": 315.0,
-   "longest_job_name": "cluster (cluster-rest-1, 8)",
-   "pr": 877,
-   "slowest_checkout": 6.0,
-   "start_spread": 329.0,
-   "suites": [
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     112.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     98.8,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     93.4,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     86.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     83.9,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     76.4,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.ops.test_job_status -v",
-     68.3,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     67.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 59.4,
-    "changes": 3.5,
-    "checks": 6.6,
-    "cluster": 246.9,
-    "fleet": 10.6,
-    "gap": 2.0,
-    "turnstile": 2.0,
-    "wait": 5.0
-   },
-   "wall": 337.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "fix/survivor-sidecar-durable",
    "conclusion": "success",
@@ -1551,6 +1479,37 @@
     "wait": 5.0
    },
    "wall": 30.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/claims-table-t15",
+   "conclusion": "success",
+   "created": "2026-12-31T03:22:44Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52893362190,
+   "jobs": 14,
+   "longest_job": 75.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 883,
+   "slowest_checkout": 5.0,
+   "start_spread": 113.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     64.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 79.0,
+    "changes": 6.5,
+    "checks": 9.5,
+    "gap": 18.0,
+    "turnstile": 3.0,
+    "wait": 5.0
+   },
+   "wall": 122.0,
    "warn_sec": 150.0
   }
  ],
