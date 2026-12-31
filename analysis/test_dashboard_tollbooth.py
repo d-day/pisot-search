@@ -211,6 +211,30 @@ def test_a_used_or_expired_link_changes_nothing():
     """)
 
 
+def test_update_can_be_pressed_again_once_the_phone_was_told():
+    if not shutil.which('node'):
+        return
+    _flow('', [{'status': 200, 'body': {'ok': True, 'id': '0123456789abcdef'}},
+               {'status': 200, 'body': {'id': '0123456789abcdef', 'state': 'notified', 'pr': 180, 'full': 400, 'exp': 9999999999999}},
+               {'status': 200, 'body': {'ok': True, 'id': 'fedcba9876543210'}}], """
+    state.pr = 180; state.main = 400; draw();
+    await els.bUpdate.onclick();
+    await new Promise(r => realTimeout(r, 20));
+    if (els.bUpdate.disabled) throw new Error('after the notice went out the button must work again: ' + els.updHint.textContent);
+    if (!/Update again/.test(els.updHint.textContent)) throw new Error('hint must say so: ' + els.updHint.textContent);
+    await els.bUpdate.onclick();
+    const reqs = calls.filter(c => /ci-limits\\/request/.test(c[0]));
+    if (reqs.length !== 2) throw new Error('a second press must send a fresh request: ' + reqs.length);
+    """)
+
+
+def test_a_second_notice_tapped_while_the_page_is_open_is_read():
+    if not shutil.which('node'):
+        return
+    m = re.search(r'<script>\n// The data is written.*?</script>', PAGE, re.S)
+    assert "window.addEventListener('hashchange', confirmFromLink)" in m.group(0), 'iOS keeps the page open and only the # changes'
+
+
 def test_page_logic():
     if not shutil.which('node'):
         print('[skip] node unavailable')
@@ -246,4 +270,6 @@ if __name__ == '__main__':
     test_update_button_asks_the_relay_with_the_dragged_lines()
     test_confirm_link_shows_the_numbers_and_sends_the_token_only_on_confirm()
     test_a_used_or_expired_link_changes_nothing()
+    test_update_can_be_pressed_again_once_the_phone_was_told()
+    test_a_second_notice_tapped_while_the_page_is_open_is_read()
     print('all tollbooth button and page checks passed')
