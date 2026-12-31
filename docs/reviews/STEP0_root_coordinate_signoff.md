@@ -75,7 +75,7 @@ These are the written reviews of the derivation behind both checkers (`analysis/
 | Steps 2–4 logic | ASTRA (A4) | sound, conditions |
 | Units only | ASTRA (A4b) | units only |
 | Empty boxes | ASTRA (A5) | sound |
-| t=15 windows | ASTRA (A2) | conditional |
+| t=15 windows | ASTRA (A2) | conditional, [notes](T15_windows_astra.md) |
 
 - `DERIVATION2.md` §15 says an independent re-implementation of sections 8–10 "would be the proper review".
   PR #710 is that re-implementation.
@@ -99,9 +99,10 @@ Each one is a condition of a yes, or a reason for a no.
    Gemini Neon read `rust/certcheck` and `rust/certcheck-fast` against the derivation (PR #872, not yet merged).
    It found no way for either checker to accept a bad certificate or claim.
    Its worst finding refuses some sound certificates (an empty-pattern test mismatch from PR #837); the full corpus still passed.
-4. **t=15 windows.**
-   A2 found that some windows are only reduced.
-   The docs PR that records the t=15 `L = 8, 9` cells as conditionally closed is not written.
+4. **t=15 windows: recorded.**
+   A2 found the eight t=15 cells at `L = 8, 9` closed if the checkers are correct, and asked for a recheck with known provenance.
+   [`T15_windows_astra.md`](T15_windows_astra.md) records this and the runs since; the cells stay closed under conditions (gaps 5 and 6, and ASTRA's answer).
+   No review covers the t=15 `B1` `L = 7` window.
 5. **New code, unreviewed.**
    `replay_folder.py` (about 100 lines) is new.
    It feeds a folder to ASTRA's checker core unchanged.
