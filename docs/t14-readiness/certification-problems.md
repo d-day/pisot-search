@@ -1,0 +1,98 @@
+# t=14 readiness: certification problems
+
+> [!NOTE]
+> **TL;DR:** The row certifier cannot tell which code wrote a row, and t=14 cell records may outgrow what git can hold. Fix both before the first proof cell lands, or the row may be uncertifiable without reruns.
+
+Assessed 2026-12-31 against `origin/main` `5b5bf5fe`. Tracking issue: #942. Companion notes: [cut problems](cut-problems.md) and [work problems](work-problems.md).
+
+## How a row is certified today
+
+[cluster/certify_rows.py](../../cluster/certify_rows.py) calls a row certified when four things hold. Every universe cell has a record, duplicates agree, every survivor is EMPTY, and none is FOUND.
+
+It reads both ledger stores: `muse-resume/pipeline/q_search_results.jsonl` and the per-cell archives in `muse-resume/pipeline/ledger/`. On 2026-12-31, t=14 had one record of 20 (`B14.1.5`).
+
+## Rows do not say which code wrote them
+
+A row's `origin` stamp ([row_origin.py](../../muse-resume/pipeline/row_origin.py)) records `git_sha`, mode, run and table. It does not record what decides whether the row is valid.
+
+| Field | Recorded | Meaning |
+|---|---|---|
+| `git_sha` | yes, new rows | Code commit |
+| `ENUM_Q_VERSION` | no | Which cuts ran |
+| caps version | run record only | Which `L` caps |
+| cache reuse | only when off | `A.17` risk |
+| `qcache_hit` | yes | Cache replay |
+
+- **Caps version:** the worker computes `caps_version` and writes it to the shared run record in S3, not to the row.
+- **Cache reuse:** PR #938 writes `qcache_reuse: false` on a row only when reuse is off; a missing field means on.
+- **Consequence:** the certifier would accept a row that mixes versions, caps or reuse settings.
+- **Fix, part 1:** stamp `ENUM_Q_VERSION` and `caps_version` on every new row. This changes no search decision.
+- **Fix, part 2:** make the certifier refuse a row whose cells disagree. That is a certificate rule, so it needs a `PROOF-PATH` go and a new pin in `checks/certify_pin.json`.
+- **Old rows:** rows without `origin` carry no `git_sha` either; t=12–13 rows in the main file have none.
+
+## The B14.1.5 record
+
+The only t=14 record came from test run `e1prof-b14-1`, finished 2026-12-27. Code then was before `ENUM_Q_VERSION` 2–7 and PR #696.
+
+- **Origin:** the archived record has no `origin` stamp.
+- **Survivors:** 1,782,510, all EMPTY; 76 by recheck `recheck76-b14-1`.
+- **Decision needed:** count it under a written exception, or rerun it on the frozen version (about 449 core-hours).
+
+## Storage limits
+
+GitHub warns above 50 MB and refuses files above 100 MB. [cluster/ledger_archive.py](../../cluster/ledger_archive.py) writes one gzip file per cell and never splits it.
+
+| File | Size | Status |
+|---|---|---|
+| `B_14_d1_L5.json.gz` | 51.1 MB | Over warning |
+| `q_search_results.jsonl` | 60 MB | Over warning |
+| `L = 6` cells | unknown | May pass 100 MB |
+
+- **Risk:** an `L = 6` cell tree is about 3× an `L = 5` cell, so its survivor list could pass 100 MB gzipped. This is inferred, not measured.
+- **Repository growth:** the pack is already 154 MB; 20 large cells add several hundred MB more.
+- **Open plan:** PR #589 (Zenodo and the 50 MB rule) is a draft.
+
+### Decided 2026-12-31
+
+Drew ruled that no more result data goes into GitHub (Git LFS included). Git keeps hashes, a manifest and the `.compact.json` summaries; the records live outside.
+
+| Store | Protection | Holds |
+|---|---|---|
+| `ledger-store` S3, `us-east-2` | Object Lock, governance, 365 days | Cell file, run folder |
+| `ledger-store` Oracle | Retention rule, unlocked, 365 days | Cell file |
+
+- **Names:** the real bucket names are in the operator's private settings (`~/.config/pisot/ledger_store.env`), not in this repository.
+- **Cell file:** `ledger/t14/B_14_d1_L5.json.gz` in both stores; checksums match the committed file.
+- **Run folder:** the `e1prof-b14-1` results (749 MB, including the 706 MB `results.jsonl`), copied inside S3.
+- **Undo:** an admin login can lift governance locks or delete the Oracle rule; node logins have no access yet.
+- **Compact encoding:** a delta-coded survivor list shrinks this cell from 51.1 MB to about 3.7 MB, round trip verified on this cell. Adopting it needs a `math-fable` or ASTRA review.
+- **Splitting:** not needed once records are off GitHub.
+- **Long term:** one Zenodo record with a DOI per finished `t`.
+- **Still to do:** one PR that moves readers, checks and pins to a manifest, then deletes the committed cell file (needs Drew's go).
+
+## Scope that stays open after the row
+
+These items limit what a certified t=14 row would claim. They do not stop the run, but the claim must say them.
+
+- **Units only:** the closures (PR #920) cover units; non-units are undecided (issue #295).
+- **Row t=13:** two cells still need reruns after the `Φ₃` fix (issue #349).
+- **Older cache rows:** 41 certified rows at t=8..13 have `qcache_hit: true`; `B11.0.2` and `A12.1.7` have no recorded provenance ([FABLE_REVIEW.md](../FABLE_REVIEW.md) item 17).
+- **Doubled lists:** `B12.0.5` and `B13.0.3` hold survivors twice; distinct sets look intact but were not rechecked.
+
+## Order of work
+
+These are code and policy changes. None needs node time.
+
+1. **Stamp rows:** add `ENUM_Q_VERSION` and `caps_version` to every new row.
+2. **Refuse mixed rows:** make `certify_rows.py` check them per row.
+3. **Storage:** move readers, checks and pins to a manifest of the external store, then remove cell files from git.
+4. **B14.1.5:** decide count or rerun.
+5. **Claim text:** write the scope line for t=14 now, units only.
+
+## What this rests on
+
+Sizes and fields come from the committed ledger on 2026-12-31. Nothing in the ledger was changed.
+
+- **Read:** `certify_rows.py`, `row_origin.py`, `ledger_archive.py`, `check_results.py`, the `B14.1.5` record.
+- **Not checked:** S3 copies of run folders, Zenodo limits.
+- **Inferred:** `L = 6` record size and total repository growth.
