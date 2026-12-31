@@ -24,10 +24,87 @@ Details for each follow the table.
 | cellblock | Closed cells skipped | `COORD_EXCL_L` |
 | tollbooth | CI run-time page | `checks/tollbooth.py` |
 | looking-glass | Companion search (closed) | PRs `#864`, `#865`, `#871` |
+| backbone | Derivative-chain tree | `A.14` |
+| twin-pair | Shared `A1`/`B0` tree | `A.17` |
+| last-look | Leaf root-spacing tests | `A.12`, `A.15` |
+| elbowroom | Root-crowding energy bounds | `A.5`, `A.6` |
+| bookends | Endpoint and parity cuts | `A.3`, `A.7`, `A.11`, `A.16` |
+| weighin | Root-weight check, `L ≥ 7` | `A.8` |
+| cube-pair | Paired root-site cut | PRs `#43`, `#107` |
 | bouncer | Cheap survivor filters | `A.18` |
 | deadlift | Exact survivor walk | `A.2` |
 | bordercontrol | Exact root count | `A.9` |
 | shrinkwrap | LLL box search | `A.19` |
+
+## Building the tree
+
+These run inside `enum_q.c` while it fills in `Q` one coefficient at a time.\
+All code named here is in `muse-resume/pipeline/enum_q.c`.
+
+### backbone
+
+At each step it checks that `Q`'s derivatives could still have all their roots in the allowed range.\
+Every other tree cut is added on top of it.
+
+- **Code:** `rec()`, `mode_whole_lb()`, `cur_q0_floor` and `cur_q4_floor`; `ENUM_Q_MODE=RAW` keeps only this.
+- **History:** commits `72b0c07`, `6cda40a`, `c0ec25f`.
+- **Review:** `A.14` in [FABLE_REVIEW.md](FABLE_REVIEW.md).
+
+### twin-pair
+
+Cases `A1` and `B0` build almost the same tree, so they share one search.\
+`A1` runs the tree, and `B0` filters its output instead of searching again.
+
+- **Code:** `MODE_A1B0` in `enum_q.c` and `_enum_q_mode` in `q_search.py`.
+- **Review:** `A.17`.
+
+### last-look
+
+A final whole-polynomial check before a candidate leaves the tree.\
+It tests whether the roots are spread far enough apart to be possible.
+
+- **Code:** step 4 of `rec()`, `leaf_ld_certified` (exact discriminant bound) and `lf_reject` (factored test).
+- **Switch:** `ENUM_Q_LEAF_FACTORED=0` turns off the factored test.
+- **History:** `enum_q` v0.3, v0.4 and v0.9 (PR `#173`).
+- **Review:** `A.12` (reviewed) and `A.15` (not reviewed).
+
+### elbowroom
+
+Roots repel each other, and a fixed energy budget limits how tightly they can crowd.\
+The lattice tail asks whether any integer finish of a partial `Q` still fits the budget.
+
+- **Code:** `vb_prepare`, `ck_c_interval`, `vb_ck_mode_lb`, `vb_levinson`, `vb_toep_mode_lb`, `tp_node_prepare`, `tp_pen`; lattice tail `lat_prune`, `lat_dfs`, `lat_check_leaf`.
+- **Switches:** `ENUM_Q_VB`, `ENUM_Q_TAIL`, `ENUM_Q_LAT`, `ENUM_Q_TP_FAST`.
+- **History:** PR `#1` (v0.4/v0.5), PR `#20` (lattice tail), PR `#42` (double tail penalty, on since 2026-12-28; `ENUM_Q_TP_FAST=0` turns it off).
+- **Review:** `A.6` (not reviewed) and `A.5` (reviewed, needs `A.6`).
+
+### bookends
+
+`Q`'s values at the two ends of its range encode `P(1)` and `P(−1)`.\
+Facts about whole numbers and even or odd values there rule out branches.
+
+- **Code:** endpoint-first `ep_cf_`, `ep_ready_`; endpoint-dual `ed_init`, `ed_prepare`, `ed_cut`; Φ₃ `phi3_forces_q1_zero`, `force_q1_zero`; parity `par_B0`.
+- **Switches:** `ENUM_Q_EP_CUT`, `ENUM_Q_ENDPOINT_DUAL`.
+- **Where:** mostly case `B1`; the parity rule acts on `B0`.
+- **Review:** `A.3`, `A.7`, `A.11`, `A.16`.
+
+### weighin
+
+For `L ≥ 7` only, it checks whether the weights carried by the roots can still add up correctly.
+
+- **Code:** `astra_mode_prune`, `astra_dfs`; switch `ENUM_Q_ASTRA`.
+- **History:** commit `55702cd`.
+- **Review:** `A.8`, reviewed once.
+
+### cube-pair
+
+It tests two root sites together and cuts branches that no pair of values can satisfy.\
+It acts on `B1` and on the shared `A1B0` tree, at `t = 13–17` and `L` from 4 to 8.
+
+- **Code:** `cp_prepare`, `cp_cut` (`B1`, on since `ENUM_Q_VERSION = 2`); `A1B0` cut via `ENUM_Q_CUBE_PAIR_A`, on since version 7.
+- **Rollback:** `ENUM_Q_CUBE_PAIR_A=0` turns off the `A1B0` cut.
+- **History:** PRs `#43`, `#107`; evidence in `analysis/cube-pair/README.md`.
+- **Review:** section B of [FABLE_REVIEW.md](FABLE_REVIEW.md) and [T1_tp_fast_and_cube_pair_replay.md](reviews/T1_tp_fast_and_cube_pair_replay.md).
 
 ## Settling survivors
 

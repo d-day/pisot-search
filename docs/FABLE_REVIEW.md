@@ -60,7 +60,7 @@ This is the main check that rules out candidates the search could not discard qu
   Two assertion-dependent checks were hardened.\
   Fable is not independent here (item 9 is built on this file), so a second reviewer from another model is still wanted.
 
-### 3. ASTRA endpoint-dual cut for B1 — PR [#6](https://github.com/d-day/pisot-search/pull/6)
+### 3. bookends: ASTRA endpoint-dual cut for B1 — PR [#6](https://github.com/d-day/pisot-search/pull/6)
 
 - **Claim:** in Case B with δ = 1, charging the endpoint at −1 against the energy budget excludes whole branches from their first coefficient.
 - **Used:** `enum_q` v0.6.1 (commit `1129285`), on by default in B1 (`ed_init`, `ed_cut`; `ENUM_Q_ENDPOINT_DUAL=0` disables).
@@ -85,7 +85,7 @@ This is the main check that rules out candidates the search could not discard qu
   The worker skips L = 1 for any trace and degree it is given, which is only justified for its defaults.\
   A second reviewer from another model is still wanted.
 
-### 5. Integer-lattice tail — PR [#20](https://github.com/d-day/pisot-search/pull/20)
+### 5. elbowroom: integer-lattice tail — PR [#20](https://github.com/d-day/pisot-search/pull/20)
 
 - **Claim:** exact quadratic tail rows and a Fincke–Pohst lattice search prune nodes without losing any valid Q.
 - **Used:** `enum_q` v0.8 (commit `d83ae6f`), on by default (`lat_on`, `ENUM_Q_LAT=0` disables); `ENUM_Q_LAT_U=4` became the default at `ENUM_Q_VERSION = 4` in [PR #730](https://github.com/d-day/pisot-search/pull/730) (explicit `ENUM_Q_LAT_U=3` rolls back).
@@ -99,7 +99,7 @@ This is the main check that rules out candidates the search could not discard qu
   Activation review: **Approve with conditions** (met in [PR #730](https://github.com/d-day/pisot-search/pull/730), merged `51270749`).
   Worst-case floating-point safety under `ENUM_Q_TP_FAST=1`, `trace = -2` planted polynomials, and `t = 14..17` production candidates remain unproved.
 
-### 6. Energy-LP, Toeplitz and tail-penalty bounds (v0.4/v0.5) — PR [#1](https://github.com/d-day/pisot-search/pull/1)
+### 6. elbowroom: energy-LP, Toeplitz and tail-penalty bounds (v0.4/v0.5) — PR [#1](https://github.com/d-day/pisot-search/pull/1)
 
 - **Claim:** unit-circle moment, Toeplitz/Verblunsky and energy-LP bounds, plus the certified affine tail penalty, are valid lower bounds.
 - **Used:** on by default in every non-RAW mode.
@@ -112,7 +112,7 @@ This is the main check that rules out candidates the search could not discard qu
   The `vb_whole_lb` premise belongs to item 14 and was not checked.\
   Reviewed 2026-12-31 by ASTRA (`gpt-6.3-astra`, high effort; not the author): the bounds and the `vb_whole_lb` premise hold in real arithmetic; the C decisions are not certified (Toeplitz tolerance, joint `lat_prune` projection, energy and tail rounding, binary64 slow penalty, early signed products): [reviews/A6_astra_review.md](reviews/A6_astra_review.md).
 
-### 7. MUSE Φ₃ forced Q(1) = 0 — commit `fdc0649` (no PR)
+### 7. bookends: MUSE Φ₃ forced Q(1) = 0 — commit `fdc0649` (no PR)
 
 - **Claim:** in B1, if a charged Cohn–Kumar test shows |Q(1)| ≥ 1 is impossible at depth 1, then Q(1) = 0 throughout that subtree, which fixes E_t.
 - **Used:** `enum_q` v0.6.3, on by default in B1 (`phi3_forces_q1_zero`).
@@ -129,7 +129,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the Φ₃ cut acts: case B1 (lit)](images/exclusions/cut-b1.png)
 
-### 8. ASTRA mass-moment prefix prune — commit `55702cd` (no PR)
+### 8. weighin: ASTRA mass-moment prefix prune — commit `55702cd` (no PR)
 
 - **Claim:** a Fourier-minorant bound on mass moments excludes prefixes.
 - **Used:** `enum_q` v0.5, on automatically at L ≥ 7 (`astra_dfs`, `astra_mode_prune`; `ENUM_Q_ASTRA` controls it).
@@ -178,7 +178,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![The 81 certificates that replace them](images/exclusions/low-t-certs.png)
 
-### 11. ASTRA endpoint-first integer cut and endpoint parity rule for B1 — commit `e54d1da` (no PR)
+### 11. bookends: ASTRA endpoint-first integer cut and endpoint parity rule for B1 — commit `e54d1da` (no PR)
 
 - **Claim:** in Case B with δ = 1, with two to four coefficients unknown, every integer value of Q(0) in a certified interval is tried with its endpoint mass charged against F, and the node is rejected if none fits.\
   The mass at −1 is at least 2/|Q(0)| when Q(0) is even and 1/|Q(0)| otherwise.
@@ -197,7 +197,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the endpoint-first cut acts: case B1 (lit)](images/exclusions/cut-b1.png)
 
-### 12. Leaf test with a double-precision discriminant — commit `c0ec25f` (enum_q v0.3, no PR)
+### 12. last-look: leaf test with a double-precision discriminant — commit `c0ec25f` (enum_q v0.3, no PR)
 
 - **Claim:** at a complete Q, the whole-polynomial AM–GM bound `lb`, with the "exact" discriminant of Q, may reject Q when `lb > F0 (1 + 1e-7)`.
 - **Used:** every non-RAW mode, at every leaf (step 4 of `rec` in `enum_q.c`).\
@@ -250,7 +250,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the root-bound caps sit on the exclusion map (ringed: the 15 squares they added)](images/exclusions/root-caps.png)
 
-### 14. Base derivative chain and v0.2/v0.3 exact prunes — commits `72b0c07`, `6cda40a`, `c0ec25f`
+### 14. backbone: base derivative chain and v0.2/v0.3 exact prunes — commits `72b0c07`, `6cda40a`, `c0ec25f`
 
 - **Claim:** the derivative-chain enumeration, exact `__int128` `y`/`w`/`u` bounds, Schur–Hermite and Schur `[0, 4]` discriminant caps, `F0`-coupled `Q(0)`/`Q(4)` integer floors, and v0.6.2 lifted pre-loop bounds never drop a valid `Q`.\
   The exact `__int128` part is the `w` and `u` integers and the `Q(0)`/`Q(4)` floors; the `y` bound and the root, interval and sign tests are in double precision.
@@ -264,7 +264,7 @@ This is the main check that rules out candidates the search could not discard qu
   No real polynomial was lost in 1,424 tested (t = 11 to 17, trace ≥ 0, `L ≤ 4`).\
   A second reviewer is wanted.
 
-### 15. Leaf factored AM–GM test — `PR` [#1](https://github.com/d-day/pisot-search/pull/1), commit `743bec8`
+### 15. last-look: leaf factored AM–GM test — `PR` [#1](https://github.com/d-day/pisot-search/pull/1), commit `743bec8`
 
 - **Claim:** splitting cyclotomic factors `h_m` of degree `≤ 3` (`m ∈ {3,4,5,6,7,8,9,10,12,14,18}`) at the leaf gives a valid lower bound below or equal to the exact factored AM–GM bound.
 - **Used:** `lf_reject` in `muse-resume/pipeline/enum_q.c`, on by default (`ENUM_Q_LEAF_FACTORED=0` disables).
@@ -274,14 +274,14 @@ This is the main check that rules out candidates the search could not discard qu
 - **Status:** reviewed 2026-12-31 by ASTRA, approve with conditions: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).\
   The bound is proven; the `long double` evaluation of `Q'(y_w)` is not certified and is repeated, not re-decided, when the discriminant retry runs.
 
-### 16. Mod-2 parity rule for Case `B`, `δ = 0` — commits `e480efc`, `743bec8`
+### 16. bookends: mod-2 parity rule for Case `B`, `δ = 0` — commits `e480efc`, `743bec8`
 
 - **Claim:** in Case `B` with even degree (`δ = 0`), `2 | Q(0)` and `2 | Q(4)`, so standalone `B0` may enforce `Q(0), Q(4) ≥ 2` and skip odd `E_t` and `EW_t`.
 - **Used:** `par_B0` in `muse-resume/pipeline/enum_q.c` and the mod-2 filter in `muse-resume/pipeline/q_search.py`.
 - **Read:** `muse-resume/handoff_verify2/caps/REPORT.md` §4 (proves `2 | Q(0)` and `2 | Q(4)`).
 - **Status:** proved in `muse-resume/handoff_verify2/caps/REPORT.md` §4; code reviewed 2026-12-31 by ASTRA, approved: exact parity for both traces ([reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md)).
 
-### 17. Shared `A1B0` tree rule — `MODE_A1B0` in `enum_q.c` and `q_search.py`
+### 17. twin-pair: shared `A1B0` tree rule — `MODE_A1B0` in `enum_q.c` and `q_search.py`
 
 - **Claim:** running `A1` in `MODE_A1B0` (pruning only when both `A1` and `B0` bounds fail, and taking `q_floor = min(A1_floor, 2)`) produces a superset of every valid `Q` for both `A1` and `B0`.\
   `B0` may then filter `A1`'s `qcache` instead of searching its own tree.
