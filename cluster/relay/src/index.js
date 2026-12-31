@@ -8,7 +8,7 @@
 //   GET /ws               WebSocket, read-only, for dashboards
 //   GET /latest           newest pulse per feed (JSON)
 //   GET /stats            usage counters per UTC day (JSON)
-//   POST /ddb/escalate    authenticated DynamoDB symmetric cap step-up (100..500; off by default)
+//   POST /ddb/escalate    authenticated DynamoDB symmetric cap step-up (100..700; off by default)
 //   (also, off unless DDB_AUTO_RAISE=1: the relay sums the nodes' ddb demand and raises the table itself)
 //   /ci-limits/*          mailbox for changing the CI run-time lines (off unless CI_LIMITS_TOKEN is set; docs/CI_LIMITS.md)
 //   GET /health           "ok"
@@ -32,7 +32,7 @@ const json = (obj, status = 200, extraHeaders = {}) => new Response(JSON.stringi
              'cache-control': 'no-store', ...extraHeaders },
 });
 
-const DDB_ALLOWED_TARGETS = new Set([100, 200, 300, 400, 500]);
+const DDB_ALLOWED_TARGETS = new Set([100, 200, 300, 400, 500, 600, 700]);
 const TABLE_RE = /^[A-Za-z0-9._-]{3,255}$/;   // a DynamoDB table name; the updater decides which ones it serves
 
 function validateDdbEscalate(body) {
@@ -40,13 +40,13 @@ function validateDdbEscalate(body) {
   const target = body.target;
   const current = body.current;
   if (!Number.isInteger(target) || !DDB_ALLOWED_TARGETS.has(target)) {
-    return { ok: false, status: 400, error: 'target must be 100, 200, 300, 400, or 500' };
+    return { ok: false, status: 400, error: 'target must be 100, 200, 300, 400, 500, 600, or 700' };
   }
   if (typeof current !== 'number' || !Number.isFinite(current) || current < 0) {
     return { ok: false, status: 400, error: 'current must be a non-negative number' };
   }
-  if (!(target > current && target <= 500)) {
-    return { ok: false, status: 400, error: 'target must be greater than current and at most 500' };
+  if (!(target > current && target <= 700)) {
+    return { ok: false, status: 400, error: 'target must be greater than current and at most 700' };
   }
   const table = body.table === undefined || body.table === null || body.table === '' ? '' : body.table;
   if (table !== '' && (typeof table !== 'string' || !TABLE_RE.test(table))) {
@@ -118,7 +118,7 @@ export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
       });
     } catch (e) {}
   }
-  return json({ ok: true, actual: v.target, max: 500, read_capacity_units: v.target, write_capacity_units: v.target }, 200);
+  return json({ ok: true, actual: v.target, max: 700, read_capacity_units: v.target, write_capacity_units: v.target }, 200);
 }
 
 async function tokenOk(header, secret) {

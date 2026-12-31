@@ -102,7 +102,7 @@ Secrets (via `wrangler secret put`, never in git):
 
 - **Sum:** `wanted_s` across nodes pulsing in the last 60 s (one entry per host).
 - **Trigger:** `sum ≥ DDB_AUTO_UTIL × cap` (default `0.7`) or ≥2 s waiting in one sample.
-- **Size:** smallest rung `R ∈ {100, 200, 300, 400, 500}` above cap with `R ≥ sum / 0.7`, capped at `DDB_AUTO_MAX` (default `200`).
+- **Size:** smallest rung `R ∈ {100, 200, 300, 400, 500, 600, 700}` above cap with `R ≥ sum / 0.7`, capped at `DDB_AUTO_MAX` (default `200`).
 - **Cooldown:** 45 s, then wait until every node reports the raised cap (re-read every 30 s, or 5 s while waiting), max 2 min; wait time counts only from nodes on the current cap. Failed call waits 30 s.
 - **Lowering:** handled by `cluster/orchestrator/ddb_idle_watchdog.py` (10-min EventBridge rule `pisot-ddb-idle-watchdog-10m`, deployed via `cluster/orchestrator/deploy_ddb_watchdog.sh`), dropping back to `25` after `20 min` idle (respects AWS 4-decreases/UTC-day + 1-hour cooldown).
 - **Decisions:** `GET /stats` exposes `ddb_auto` (omits `DDB_AUTO_MAX`).

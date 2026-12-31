@@ -1,16 +1,16 @@
 """Authenticated DynamoDB symmetric capacity step-up helper (orchestrator only).
 
 Workers never hold dynamodb:UpdateTable. This helper validates that the requested
-capacity target is strictly one of (100, 200, 300, 400, 500), greater than both
+capacity target is strictly one of (100, 200, 300, 400, 500, 600, 700), greater than both
 the caller's current value and the table's live capacity (via describe_table),
-and never above 500, then applies symmetric ReadCapacityUnits = WriteCapacityUnits
+and never above 700, then applies symmetric ReadCapacityUnits = WriteCapacityUnits
 = target via boto3 update_table. Off by default when token or table config is absent.
 """
 import hmac
 import os
 
-ALLOWED_TARGETS = (100, 200, 300, 400, 500)
-MAX_CAP = 500
+ALLOWED_TARGETS = (100, 200, 300, 400, 500, 600, 700)
+MAX_CAP = 700
 
 
 class EscalationError(Exception):
@@ -22,9 +22,9 @@ class EscalationError(Exception):
 
 
 def validate_target(target, current):
-    """Validate target is strictly 100, 200, 300, 400, or 500, > current, and <= 500."""
+    """Validate target is strictly 100 to 700 in steps of 100, > current, and <= 700."""
     if isinstance(target, bool) or not isinstance(target, int) or target not in ALLOWED_TARGETS:
-        raise EscalationError('target must be 100, 200, 300, 400, or 500', status=400)
+        raise EscalationError('target must be 100, 200, 300, 400, 500, 600, or 700', status=400)
     if isinstance(current, bool) or not isinstance(current, (int, float)) or current < 0:
         raise EscalationError('current must be a non-negative number', status=400)
     if not (target > current and target <= MAX_CAP):

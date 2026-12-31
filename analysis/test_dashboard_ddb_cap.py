@@ -124,11 +124,14 @@ def test_throttling_triggers_on_demand_paced_or_retried():
         {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 80, 'paced_s': 5.0, 'sdk_retried': 0})},
         {'now': NOW, 'gcp': _feed(ddb={'actual': 100, 'max': 500, 'wanted_s': 80, 'paced_s': 0, 'sdk_retried': 1})},
         {'now': NOW, 'gcp': _feed(ddb={'actual': 200, 'max': 500, 'wanted_s': 150, 'paced_s': 2.5, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 500, 'max': 700, 'wanted_s': 560, 'paced_s': 0, 'sdk_retried': 0})},
+        {'now': NOW, 'gcp': _feed(ddb={'actual': 600, 'max': 700, 'wanted_s': 690, 'paced_s': 0, 'sdk_retried': 0})},
     )
     if pages is None:
         return
-    by_demand, by_paced, by_retry, mild = (p['ddbCap'] for p in pages)
-    for pill, expected in ((by_demand, '25 → 100'), (by_paced, '100 → 200'), (by_retry, '100 → 200')):
+    by_demand, by_paced, by_retry, mild, at_500, at_600 = (p['ddbCap'] for p in pages)
+    for pill, expected in ((by_demand, '25 → 100'), (by_paced, '100 → 200'), (by_retry, '100 → 200'),
+                           (at_500, '500 → 600'), (at_600, '600 → 700')):
         assert 'throttled' in pill['cls'], pill
         assert 'ddb-alert' in pill['html'] and 'ddb-up' in pill['html'], pill
         assert pill['role'] == 'button', pill

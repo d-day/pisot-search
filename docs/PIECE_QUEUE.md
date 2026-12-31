@@ -200,9 +200,9 @@ Three things to know when reading them:
 
 ## Symmetric capacity & live pacing
 
-`pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated **`100`**, and hard system-wide maximum **`200`**.
+`pisot-pieces` uses **one symmetric capacity number** (the same value for both read and write units): default **`25`** (free tier), escalated in steps from **`100`**, and hard system-wide maximum **`700`**.
 
-- **Workers follow the real table:** `DynamoPieceQueue.read_table_units()` calls read-only `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, pacing `BudgetedClient` to the table's actual provisioned capacity (capped at `500`; falls back to `TABLE_UNITS` if `describe_table` fails or the table is on-demand).
+- **Workers follow the real table:** `DynamoPieceQueue.read_table_units()` calls read-only `describe_table` at startup and every `30 s` inside `LeaseKeeper.tick()`, pacing `BudgetedClient` to the table's actual provisioned capacity (capped at `700`; falls back to `TABLE_UNITS` if `describe_table` fails or the table is on-demand).
 - **Faster re-read while paced (on by default):** a node that is waiting for the table budget re-reads the table every `5 s` (and for `10 s` after it last waited) instead of every `30 s`. `PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC=0` turns it off.\
   It was added after `late-join-7`: 76% of the waiting came in the 27–30 s between the relay raising the table and the first node noticing.
   The range is `0` (off) to `30`; running nodes need an update before they know the setting.
