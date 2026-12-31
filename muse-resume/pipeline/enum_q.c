@@ -1188,6 +1188,7 @@ static int __attribute__((noinline)) tz_exact_infeasible(int n, const long doubl
 // cur_reqA_ and tp_p are used only to choose which bank member or which dual vector to try.
 int en_exact_on=0, tzp_exact_on=0, lat_exact_on=0;
 static int a6x_on=0;                                   // any of the three
+static int a6_pt_on=0;                                 // en_exact_on || tzp_exact_on
 long long en_exact_calls=0, en_exact_confirm=0, en_exact_refuse=0, en_exact_guard=0;
 long long en_pt_calls=0, en_pt_confirm=0, en_rng_calls=0, en_rng_confirm=0, en_tail_calls=0, en_tail_confirm=0;
 long long tzp_exact_calls=0, tzp_exact_confirm=0, tzp_exact_refuse=0, tzp_exact_guard=0;
@@ -1561,15 +1562,52 @@ static int a6x_range_dead(int n, int ia, int dl, long long Eb, int side, int *wh
   E_[n] = save;
   return r;
 }
+// sign of x_n(E) times its slope sign, so the result is nondecreasing in E; 2 when a guard fired.
+static int a6x_xdir(int n, int ia, int dl, long long E){
+  long long save = E_[n];
+  __int128 num; int r = 2;
+  E_[n] = E;
+  if(a6x_sums(n) && a6x_xnum(n, dl, ia, &num)) r = ((num > 0) - (num < 0)) * ((n&1) ? 1 : -1);
+  E_[n] = save;
+  return r;
+}
+// PROVEN: case (ia, dl) is dead for every integer E_n in [Emin, Emax]. |x_n| has one minimum, so the
+// range is covered by one half line, or by two that meet where x_n changes sign. The split point is
+// only a choice: a6x_range_dead re-checks the sign it needs.
+static int a6x_range_all_dead(int n, int ia, int dl, long long Emin, long long Emax, int *guard){
+  int why, why2 = -1, why3 = -1, why4 = -1;
+  if(a6x_range_dead(n, ia, dl, Emax, -1, &why)) return 1;
+  if(a6x_range_dead(n, ia, dl, Emin, +1, &why2)) return 1;
+  if(n >= 2 && a6x_case_dead(n-1, ia, dl, 0, -1, 0.0L, &why3)) return 1;   // dead for every E_n already
+  if(why == -1 && why2 == -1 && Emax > Emin && a6x_xdir(n, ia, dl, Emin) <= 0 && a6x_xdir(n, ia, dl, Emax) < 2){
+    long long a = Emin, b = Emax;                           // x dir <= 0 at a
+    while(b - a > 1){
+      long long m = a + (b - a)/2; int d = a6x_xdir(n, ia, dl, m);
+      if(d == 2){ *guard = 1; return 0; }
+      if(d <= 0) a = m; else b = m;
+    }
+    if(a6x_range_dead(n, ia, dl, a, -1, &why4) && a6x_range_dead(n, ia, dl, a + 1, +1, &why4)) return 1;
+  }
+  *guard = (why == 0 || why2 == 0 || why3 == 0 || why4 == 0);
+  return 0;
+}
 // EN on: prove the float range cut [*lo, *hi] inside [Emin, Emax] for the na alternatives (cases) that
 // the float hull was taken over. A side that is not proven for every alternative is given back.
 static void __attribute__((noinline)) en_range_fix(int n, int na, const int *ias, const int *dls,
                                                    long long Emin, long long Emax, long long *lo, long long *hi){
   if(Emax < Emin) return;
+  if(*lo > *hi){                                            // the float left nothing of the range
+    int ok = 1, guard = 0;
+    for(int a=0;a<na && ok;a++) ok = a6x_range_all_dead(n, ias[a], dls[a], Emin, Emax, &guard);
+    en_exact_calls++; en_rng_calls++;
+    if(ok){ en_exact_confirm++; en_rng_confirm++; }
+    else { if(guard) en_exact_guard++; else en_exact_refuse++; *lo = Emin; *hi = Emax; }
+    return;
+  }
   for(int side=-1; side<=1; side+=2){
     long long Eb;
     if(side < 0){ if(*lo <= Emin) continue; Eb = (*lo - 1 < Emax) ? *lo - 1 : Emax; }
-    else        { if(*hi >= Emax) continue; Eb = (*hi + 1 > Emin) ? *hi + 1 : Emin; }
+    else        { if(*hi >= Emax || *lo > Emax) continue; Eb = (*hi + 1 > Emin) ? *hi + 1 : Emin; }
     int ok = 1, guard = 0;
     for(int a=0;a<na && ok;a++){
       int why, why2 = -1;
@@ -1581,6 +1619,145 @@ static void __attribute__((noinline)) en_range_fix(int n, int na, const int *ias
     if(ok){ en_exact_confirm++; en_rng_confirm++; }
     else { if(guard) en_exact_guard++; else en_exact_refuse++; if(side < 0) *lo = Emin; else *hi = Emax; }
   }
+}
+
+// Start-up: the constants, and a check that long double really carries 64 bits here (an x87 precision
+// control of 53 bits would make every "one unit outward" step too small). Returns 0 when not usable.
+static int a6x_init(void){
+  volatile long double one = 1.0L, eps = LDBL_EPSILON, x;
+  x = one + eps; x -= one;
+  if(x != eps || LDBL_MANT_DIG < 64) return 0;
+  x = one - eps/2; if(!(x < one)) return 0;
+  a6_ln2_ = iv_mul(iv_pt(2.0L), iv_atanh_small(iv_div_pos(iv_pt(1.0L), iv_pt(3.0L))));
+  a6_pi_  = iv_sub(iv_mul(iv_pt(16.0L), iv_atan_inv(5)), iv_mul(iv_pt(4.0L), iv_atan_inv(239)));
+  if(!iv_ok(a6_ln2_) || !iv_ok(a6_pi_)) return 0;
+  // the libm values must sit inside narrow enclosures (a wrong series would show here)
+  if(!(a6_ln2_.lo < 0.693147180559945309417L && 0.693147180559945309418L < a6_ln2_.hi) || !(a6_ln2_.hi - a6_ln2_.lo < 1e-17L)) return 0;
+  if(!(a6_pi_.lo < 3.14159265358979323846L && 3.14159265358979323847L < a6_pi_.hi) || !(a6_pi_.hi - a6_pi_.lo < 1e-16L)) return 0;
+  if(L < 1) return 0;
+  a6_logL_ = iv_log_pt((long double)L);
+  if(!iv_ok(a6_logL_)) return 0;
+  for(int j=0;j<64;j++) a6_ipL_[j] = (ipowL_[j] > 0) ? iv_i128(ipowL_[j]) : iv_bad();
+  for(int b=0;b<CKB;b++) a6_mem_[b].ready = 0;
+  a6_keyn_ = -1; a6_F0_ok_ = 0;
+  return 1;
+}
+
+// ---- Toeplitz product, certified (ENUM_Q_TZP_EXACT) ----
+// Upper bound of v^T (L^j T_j) v = sum_d q_d S_d L^(j-d) for integers |v_i| < 2^60 and exact S_0..S_j
+// (the 448-bit sum of tzx_form_negative, kept as a number). Returns 0 unless the form is positive.
+static int tzx_form_hi(int j, const long long *v, const __int128 *S, long double *hi){
+  unsigned long long pos[TZX_W]={0}, neg[TZX_W]={0}, df[TZX_W];
+  for(int i=0;i<=j;i++) if(v[i] <= -(1LL<<60) || v[i] >= (1LL<<60)) return 0;
+  for(int d=0;d<=j;d++){
+    __int128 q=0;
+    for(int i=0;i+d<=j;i++) q += (__int128)v[i]*(__int128)v[i+d];
+    if(d) q *= 2;
+    __int128 lp=ipowL_[j-d];
+    if(lp <= 0) return 0;
+    if(q==0 || S[d]==0) continue;
+    tzx_addmul3(((q<0)!=(S[d]<0)) ? neg : pos, tzx_abs(q), tzx_abs(S[d]), (unsigned __int128)lp);
+  }
+  unsigned long long borrow=0;
+  for(int i=0;i<TZX_W;i++){
+    unsigned __int128 a=(unsigned __int128)pos[i], b=(unsigned __int128)neg[i]+borrow;
+    df[i]=(unsigned long long)(a-b); borrow = a < b;
+  }
+  if(borrow) return 0;                                      // negative: tz_exact's business, not a bound
+  int top=TZX_W-1;
+  while(top >= 0 && df[top]==0) top--;
+  if(top < 0) return 0;
+  // the two highest limbs, plus one for everything below them
+  iv_t h = iv_pt(0.0L);
+  for(int w=top; w>=0 && w>=top-1; w--){
+    int sh = 64*(w - (top ? top-1 : 0));
+    h = iv_add(h, iv_pt(ldexpl((long double)(unsigned long)(df[w]>>32), sh+32)));
+    h = iv_add(h, iv_pt(ldexpl((long double)(unsigned long)(df[w]&0xffffffffu), sh)));
+  }
+  if(top >= 2) h = iv_add(h, iv_pt(1.0L));
+  long double r = ldexpl(h.hi, top ? 64*(top-1) : 0);      // exact scaling by a power of two
+  if(!(r > 0.0L) || !(r <= LDBL_MAX)) return 0;
+  *hi = r;
+  return 1;
+}
+// A positive measure of Ns unit atoms on the circle with real moments c_d = S_d / L^d (S_0 = Ns).
+// beta_j = det T_j / det T_(j-1) is the least value of v^T T_j v over monic v, and beta_j does not
+// increase with j. So for ANY monic trial vectors,
+//   log det T_(Ns-1) = sum_{j<Ns} log beta_j <= sum_{j<=J} log U_j + (Ns-1-J) log U_J,   U_j = v_j^T T_j v_j.
+// The trial vectors are the float Levinson polynomials, rounded to integers over 2^sh; each U_j is
+// then evaluated exactly. A bad float step only ends the sum early (smaller J).
+static int a6x_logdet_hi(int n, const __int128 *S, int Ns, long double *out){
+  long double c[TZX_MAXN+1], ph[TZX_MAXN+2], nx[TZX_MAXN+2], beta;
+  long long v[TZX_MAXN+1];
+  if(n < 1 || n > TZX_MAXN || Ns < 2 || n >= Ns) return 0;
+  for(int d=0;d<=n;d++){ if(ipowL_[d] <= 0) return 0; c[d] = i128_ld(S[d]) / ipowL_ld_[d]; }
+  iv_t l0 = iv_log_pt((long double)Ns);
+  if(!iv_ok(l0)) return 0;
+  long double acc = l0.hi, last = l0.hi;
+  int J = 0;
+  ph[0] = 1.0L; beta = c[0];
+  for(int k=0;k<n;k++){
+    int j = k+1;
+    long double num = 0.0L, mx = 0.0L, F;
+    for(int i=0;i<=k;i++) num += ph[i]*c[i+1];
+    long double al = num/beta, om = 1.0L - al*al;
+    if(!(om > 1e-9L)) break;
+    nx[0] = 0.0L;
+    for(int i=0;i<=k;i++) nx[i+1] = ph[i];
+    for(int i=0;i<=k;i++) nx[i] -= al*ph[k-i];
+    for(int i=0;i<=j;i++){ ph[i] = nx[i]; if(fabsl(ph[i]) > mx) mx = fabsl(ph[i]); }
+    beta *= om;
+    if(!(mx >= 1.0L) || !(mx <= 0x1p40L)) break;            // ph[j] = 1 exactly
+    int sh = 58 - ilogbl(mx);
+    for(int i=0;i<=j;i++) v[i] = (long long)rintl(ldexpl(ph[i], sh));
+    if(v[j] != (1LL << sh)) break;
+    if(!tzx_form_hi(j, v, S, &F)) break;
+    iv_t U = iv_div_pos(iv_pt(F), iv_mul(a6_ipL_[j], iv_pt(ldexpl(1.0L, 2*sh))));   // form / (L^j s^2)
+    if(!iv_ok(U) || !(U.hi > 0.0L)) break;
+    iv_t lg = iv_log_pt(U.hi);
+    if(!iv_ok(lg)) break;
+    acc = a6_up(acc + lg.hi); last = lg.hi; J = j;
+  }
+  if(J < 1) return 0;
+  acc = a6_up(acc + a6_up((long double)(Ns-1-J) * last));
+  if(!(acc <= LDBL_MAX)) return 0;
+  *out = acc;
+  return 1;
+}
+// Certified upper bounds of log D = log(Delta (U/L)^dl (V/L)^ia) from the Toeplitz product. Needs
+// a6x_sums(n). Returns bit 1 when *split is set, bit 2 when *joint is set.
+//   split:  log Delta + dl log(Q0_hi/L) + ia log(Q4_hi/L)
+//   joint:  add one atom at -1 (dl) and one at +1 (ia) to the measure. The Vandermonde product gives
+//           det T' = Delta (U/L)^(2 dl) (V/L)^(2 ia) 4^(dl ia), so  D = sqrt(Delta det T') / 2^(dl ia).
+static struct { long long serial; int n, ok; long double v; } a6_ld0_ = { -1, 0, 0, 0.0L };
+static int a6x_toep_hi(int n, int ia, int dl, int have_q, long double q0, long double q4, long double *split, long double *joint){
+  int got = 0, N = 2*t;
+  if(a6_ld0_.serial != a6_serial_ || a6_ld0_.n != n){
+    a6_ld0_.serial = a6_serial_; a6_ld0_.n = n;
+    a6_ld0_.ok = a6x_logdet_hi(n, a6_S_, N, &a6_ld0_.v);
+  }
+  if(!a6_ld0_.ok) return 0;
+  long double ld0 = a6_ld0_.v;
+  if(!ia && !dl){ *split = ld0; return 1; }
+  if(have_q){
+    long double s = ld0;
+    if(dl) s = a6_up(s + a6_up(iv_log_pt(q0).hi - a6_logL_.lo));
+    if(ia) s = a6_up(s + a6_up(iv_log_pt(q4).hi - a6_logL_.lo));
+    if(s <= LDBL_MAX){ *split = s; got |= 1; }
+  }
+  __int128 Sp[TZX_MAXN+1]; int ok = 1;
+  Sp[0] = (__int128)(N + dl + ia);
+  for(int d=1;d<=n && ok;d++){
+    __int128 x; int oo = (dl ? ((d&1) ? -1 : 1) : 0) + ia;
+    if(__builtin_mul_overflow((__int128)oo, ipowL_[d], &x) || __builtin_add_overflow(a6_S_[d], x, &Sp[d])) ok = 0;
+  }
+  long double ld1;
+  if(ok && a6x_logdet_hi(n, Sp, N + dl + ia, &ld1)){
+    long double jt = 0.5L * a6_up(ld0 + ld1);
+    if(dl && ia) jt = a6_up(jt - a6_ln2_.lo);
+    if(jt <= LDBL_MAX){ *joint = jt; got |= 2; }
+  }
+  return got;
 }
 
 // Run level-n Levinson step (only called if Energy-LP did not already prune E).
@@ -1781,6 +1958,93 @@ static inline int vb_toep_a1b0_alive(int n, double Q0_max, double Q4_max, double
   }
   *mask_io = cm;
   return (cm == 0);
+}
+
+// ---- A.6 fix first: the float tests above only propose when a switch is on ----
+// The cases (ia, dl) of the running mode; A1B0 has two, and the node dies only when both do.
+static inline int a6_mode_cases(int *ia, int *dl){
+  if(mode==MODE_B0){ ia[0]=0; dl[0]=0; return 1; }
+  if(mode==MODE_A0){ ia[0]=1; dl[0]=0; return 1; }
+  if(mode==MODE_A1){ ia[0]=1; dl[0]=1; return 1; }
+  if(mode==MODE_B1){ ia[0]=0; dl[0]=1; return 1; }
+  ia[0]=1; dl[0]=1; ia[1]=0; dl[1]=0; return 2;
+}
+// After a refused energy proposal the level-n running sums must be complete (the float test returns early).
+static void en_refill(int n, int need1, double *ck0, double *ck1){
+  *ck0 = ck_level(0, n);
+  *ck1 = (need1 && ck_nvar > 1) ? ck_level(1, n) : *ck0;
+}
+// Energy test of a plain mode proposed "node dead": 1 when every case of the mode is proven dead.
+static int __attribute__((noinline)) en_mode_ok(int n, double *ck0, double *ck1){
+  int ia[2], dl[2], nc = a6_mode_cases(ia, dl);
+  for(int a=0;a<nc;a++) if(!en_confirm(0, n, ia[a], dl[a], A6_Q, -1, 0.0L)){ en_refill(n, mode!=MODE_B0, ck0, ck1); return 0; }
+  return 1;
+}
+// Energy test of the A1/B0 mask proposed to clear bits: give back every bit that is not proven dead.
+static int __attribute__((noinline)) en_mask_fix(int n, int before, int *mask_io, double *ck0, double *ck1){
+  int cm = *mask_io, gone = before & ~cm, back = 0;
+  if((gone & ALIVE_A1) && !en_confirm(0, n, 1, 1, A6_Q, -1, 0.0L)) back |= ALIVE_A1;
+  if((gone & ALIVE_B0) && !en_confirm(0, n, 0, 0, A6_Q, -1, 0.0L)) back |= ALIVE_B0;
+  if(back){ cm |= back; en_refill(n, (cm & ALIVE_A1) != 0, ck0, ck1); *mask_io = cm; }
+  return (cm == 0);
+}
+// The Toeplitz test proposed "case dead" from min(energy bound, Toeplitz bound).
+//   ENUM_Q_TZP_EXACT=1: both parts must be certified.
+//   ENUM_Q_EN_EXACT=1 alone: the energy part must be certified; the Toeplitz part stays the float's.
+static int __attribute__((noinline)) a6_toep_case_ok(int n, int ia, int dl, double Q0_max, double Q4_max){
+  if(tzp_exact_on) return tzp_confirm(n, ia, dl);
+  double lD = vb_toep_logD(n, ia, dl, Q0_max, Q4_max);
+  if(lD < cur_reqA_[ia][dl] - 1e-11 || vb_whole_lb(ia, dl, lD, Q0_max, Q4_max) > cur_F0 * (1.0 + 1e-6)) return 1;
+  return en_confirm(0, n, ia, dl, A6_Q, -1, 0.0L);
+}
+static int __attribute__((noinline)) a6_toep_mode_ok(int n, double Q0_max, double Q4_max){
+  int ia[2], dl[2], nc = a6_mode_cases(ia, dl);
+  for(int a=0;a<nc;a++) if(!a6_toep_case_ok(n, ia[a], dl[a], Q0_max, Q4_max)) return 0;
+  return 1;
+}
+static int __attribute__((noinline)) a6_toep_mask_fix(int n, int before, int *mask_io, double Q0_max, double Q4_max){
+  int cm = *mask_io, gone = before & ~cm;
+  if((gone & ALIVE_A1) && !a6_toep_case_ok(n, 1, 1, Q0_max, Q4_max)) cm |= ALIVE_A1;
+  if((gone & ALIVE_B0) && !a6_toep_case_ok(n, 0, 0, Q0_max, Q4_max)) cm |= ALIVE_B0;
+  *mask_io = cm;
+  return (cm == 0);
+}
+
+// Range cut of a plain mode: every case of the mode must be proven dead on a side that is cut.
+static void __attribute__((noinline)) en_range_mode(int n, long long Emin, long long Emax, long long *lo, long long *hi){
+  int ia[2], dl[2], nc = a6_mode_cases(ia, dl);
+  en_range_fix(n, nc, ia, dl, Emin, Emax, lo, hi);
+}
+// Range cut of the A1/B0 mask: each alternative has its own window [elo[a], ehi[a]]; an alternative the
+// float dropped is given back with the whole range unless "nothing left" is proven for it.
+static void __attribute__((noinline)) en_range_mask(int n, int before, int *mask_io, long long Emin, long long Emax,
+                                                    long long *elo, long long *ehi, long long *lo, long long *hi){
+  static const int IA[2] = {1, 0}, DL[2] = {1, 0};            // alternative 0 = A1, alternative 1 = B0
+  int cm = *mask_io;
+  *lo = Emax + 1; *hi = Emin - 1;
+  for(int a=0;a<2;a++){
+    if(!(before & (1 << a))) continue;
+    if(!(cm & (1 << a))){ elo[a] = Emax + 1; ehi[a] = Emin - 1; }
+    en_range_fix(n, 1, &IA[a], &DL[a], Emin, Emax, &elo[a], &ehi[a]);
+    if(elo[a] > ehi[a] || elo[a] > Emax || ehi[a] < Emin){ cm &= ~(1 << a); continue; }
+    cm |= (1 << a);
+    if(elo[a] < *lo) *lo = elo[a];
+    if(ehi[a] > *hi) *hi = ehi[a];
+  }
+  *mask_io = cm;
+}
+// Level-1 energy test (no endpoint maxima at this level): returns 1 when the slice is proven dead.
+static int __attribute__((noinline)) en_level1_fix(int before, int *mask_io){
+  if(mode==MODE_A1B0 && a1b0_alive_on){
+    int cm = *mask_io, gone = before & ~cm;
+    if((gone & ALIVE_A1) && !en_confirm(0, 1, 1, 1, 0, -1, 0.0L)) cm |= ALIVE_A1;
+    if((gone & ALIVE_B0) && !en_confirm(0, 1, 0, 0, 0, -1, 0.0L)) cm |= ALIVE_B0;
+    *mask_io = cm;
+    return (cm == 0);
+  }
+  int ia[2], dl[2], nc = a6_mode_cases(ia, dl);
+  for(int a=0;a<nc;a++) if(!en_confirm(0, 1, ia[a], dl[a], 0, -1, 0.0L)) return 0;
+  return 1;
 }
 
 // Lazy per-m Fourier-minorant bound computation (only evaluated when DFS actually reaches level m!)
@@ -3156,7 +3420,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
       if(a1b0_alive_on){
         double alt_lo[2], alt_hi[2];
         int prev_mask = node_mask;
-        if(!ck_c_interval_a1b0(n, &node_mask, alt_lo, alt_hi)){ ck_range_cut += (Emax - Emin + 1); return; }
+        if(!ck_c_interval_a1b0(n, &node_mask, alt_lo, alt_hi) && __builtin_expect(!en_exact_on,1)){ ck_range_cut += (Emax - Emin + 1); return; }
         nd_cb = i128_ld(vb_sb) / ipowL_ld_[n];
         nd_sl = (long double)n / (long double)L;
         double cb = (double)nd_cb;
@@ -3174,6 +3438,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(lo_a < e_lo) e_lo = lo_a;
           if(hi_a > e_hi) e_hi = hi_a;
         }
+        if(__builtin_expect(en_exact_on,0)) en_range_mask(n, prev_mask, &node_mask, Emin, Emax, ck_elo, ck_ehi, &e_lo, &e_hi);
         if(node_mask == 0){ ck_range_cut += (Emax - Emin + 1); return; }
         if(prev_mask == ALIVE_BOTH && node_mask != ALIVE_BOTH){
           if(!resuming){
@@ -3193,8 +3458,9 @@ void rec(int k,double *g,double *roots,int alive_mask){
         if(cut > 0) ck_range_cut += cut;
         if(n==t && Emin < (long long)node_q0_floor) Emin = (long long)node_q0_floor;
       } else {
-        double clo, chi;
-        if(!ck_c_interval(n, &clo, &chi)){ ck_range_cut += (Emax - Emin + 1); return; }
+        double clo = 0.0, chi = 0.0;
+        int ci_ok = ck_c_interval(n, &clo, &chi);
+        if(!ci_ok && __builtin_expect(!en_exact_on,1)){ ck_range_cut += (Emax - Emin + 1); return; }
         // c_n(E) = cb - sgn (n/L) E,  sgn = (-1)^n
         nd_cb = i128_ld(vb_sb) / ipowL_ld_[n];
         nd_sl = (long double)n / (long double)L;
@@ -3205,6 +3471,11 @@ void rec(int k,double *g,double *roots,int alive_mask){
         else   { ea = (cb - chi)/sl; eb = (cb - clo)/sl; }   // c = cb - sl E
         double tol = 1e-6 * (1.0 + fabs(ea) + fabs(eb));
         long long e_lo = (long long)ceil(ea - tol), e_hi = (long long)floor(eb + tol);
+        if(__builtin_expect(en_exact_on,0)){
+          if(!ci_ok){ e_lo = Emax + 1; e_hi = Emin - 1; }
+          en_range_mode(n, Emin, Emax, &e_lo, &e_hi);
+          if(!ci_ok && e_lo > e_hi){ ck_range_cut += (Emax - Emin + 1); return; }
+        }
         long long cut = 0;
         if(e_lo > Emin){ cut += e_lo - Emin; Emin = e_lo; }
         if(e_hi < Emax){ cut += Emax - e_hi; Emax = e_hi; }
@@ -3510,7 +3781,10 @@ void rec(int k,double *g,double *roots,int alive_mask){
         } else if(a1b0_alive_on){
           if(cm & ALIVE_A1){ cur_logQ0 = log(Q0_max); have_logQ0 = 1; cur_logQ4 = log(Q4_max); have_logQ4 = 1; }
           double ck0, ck1, lbA_ck, lbB_ck;
-          if(vb_ck_a1b0_alive(n, Q0_max, Q4_max, &cm, &ck0, &ck1, &lbA_ck, &lbB_ck)){ vb_prunes++; continue; }
+          int cm_ck = cm;
+          int ck_dead = vb_ck_a1b0_alive(n, Q0_max, Q4_max, &cm, &ck0, &ck1, &lbA_ck, &lbB_ck);
+          if(__builtin_expect(en_exact_on,0) && cm != cm_ck) ck_dead = en_mask_fix(n, cm_ck, &cm, &ck0, &ck1);
+          if(ck_dead){ vb_prunes++; continue; }
           if(cpa_on && cpa_cut(n)) continue;
           if(tp_ready_[n]){
             int dead = 1;
@@ -3533,7 +3807,10 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(tp_ready_[n] && lat_ready_[n] && lat_prune(n, tp_nv, tp_vars, tp_req, tp_p, tp_X, (double)vb_c_[n], tp_cn_ld, &cm, tp_bit)) continue;
           if(vb_levinson(n)){ vb_infeasible++; continue; }
           if(tz_ok_[n]){
-            if(vb_toep_a1b0_alive(n, Q0_max, Q4_max, ck0, ck1, lbA_ck, lbB_ck, toep_gate * cur_F0, &cm)){ vb_prunes++; continue; }
+            int cm_tp = cm;
+            int tp_dead = vb_toep_a1b0_alive(n, Q0_max, Q4_max, ck0, ck1, lbA_ck, lbB_ck, toep_gate * cur_F0, &cm);
+            if(__builtin_expect(a6_pt_on,0) && cm != cm_tp) tp_dead = a6_toep_mask_fix(n, cm_tp, &cm, Q0_max, Q4_max);
+            if(tp_dead){ vb_prunes++; continue; }
           }
           if(astra_on && n >= astra_min_n && n < t){
             if(astra_mode_prune(n, Q0_max, Q4_max, ck0, ck1, &cm)){ astra_prunes++; continue; }
@@ -3544,7 +3821,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(mode==MODE_A0 || mode==MODE_A1 || mode==MODE_A1B0){ cur_logQ4 = log(Q4_max); have_logQ4 = 1; }
           double ck0, ck1;
           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
-          if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          if(lb_ck > cur_F0 * (1.0 + 1e-6) && (__builtin_expect(!en_exact_on,1) || en_mode_ok(n, &ck0, &ck1))){ vb_prunes++; continue; }
           if(cpp_on) cpp_step(n);
           if(cpa_on && cpa_cut(n)) continue;
           if(cp_mode){
@@ -3590,7 +3867,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(vb_levinson(n)){ vb_infeasible++; continue; }
           if(tz_ok_[n] && lb_ck >= toep_gate * cur_F0){
             double lb_tp = vb_toep_mode_lb(n, Q0_max, Q4_max, ck0, ck1);
-            if(lb_tp > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+            if(lb_tp > cur_F0 * (1.0 + 1e-6) && (__builtin_expect(!a6_pt_on,1) || a6_toep_mode_ok(n, Q0_max, Q4_max))){ vb_prunes++; continue; }
           }
           if(astra_on && n >= astra_min_n && n < t){
             if(astra_mode_prune(n, Q0_max, Q4_max, ck0, ck1, NULL)){ astra_prunes++; continue; }
@@ -3928,6 +4205,12 @@ int main(int argc,char**argv){
     else if(tpf && tpf[0]=='1') tp_fast = 1;
     const char *tzx=getenv("ENUM_Q_TZ_EXACT");
     if(tzx && strcmp(tzx,"1")==0) tz_exact_on = 1;
+    const char *enx=getenv("ENUM_Q_EN_EXACT");
+    if(enx && strcmp(enx,"1")==0) en_exact_on = 1;
+    const char *tzpx=getenv("ENUM_Q_TZP_EXACT");
+    if(tzpx && strcmp(tzpx,"1")==0) tzp_exact_on = 1;
+    a6_pt_on = en_exact_on || tzp_exact_on;
+    a6x_on = a6_pt_on;
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
@@ -4240,6 +4523,11 @@ int main(int argc,char**argv){
     }
     lpd_[0]=1.0; for(int i=1;i<64;i++) lpd_[i]=lpd_[i-1]*(double)L;
     for(int i=0;i<64;i++){ ipowL_ld_[i] = ipowL_[i] ? i128_ld(ipowL_[i]) : 0.0L; inv_ipowL_[i] = ipowL_[i] ? (1.0L / ipowL_ld_[i]) : 0.0L; }
+    if(a6x_on){
+      // A switch that cannot do its job must not look like a normal run: stop instead of running without it.
+      if(smode){ fprintf(stderr,"ENUM_Q_EN_EXACT / ENUM_Q_TZP_EXACT do not cover S-mode; unset them\n"); return 2; }
+      if(!a6x_init()){ fprintf(stderr,"A.6 certified arithmetic self-test failed (long double precision or constants); unset ENUM_Q_EN_EXACT / ENUM_Q_TZP_EXACT\n"); return 2; }
+    }
     for(int j=0;j<64;j++) tp_B_[j] = (j <= 2*t) ? (long double)L*(long double)binom_[2*t][j] : 0.0L;
   }
 
@@ -4271,6 +4559,7 @@ int main(int argc,char**argv){
                            : (2LL*t*L - E1 + (delta ? L : 0));
       cur_F0 = 2.0*(double)a1/((double)L*L) - (is_A ? 2.0*(trace_k+1) : 2.0*trace_k)/L - 1.0;
       if(cur_F0 <= 0.0) continue;
+      if(__builtin_expect(a6x_on,0)) a6x_slice(2*a1 - 2LL*(trace_k + is_A)*L - (long long)L*L);
       // Exact F0-coupled integer floors on |Q(0)| and |Q(4)| from extra_min < F0:
       if(smode){
         // residue at -1 is 1/(cm1 |Q_rem(0)|) < F0, residue at +1 is 1/(cp1 |Q_rem(4)|) < F0
@@ -4324,7 +4613,7 @@ int main(int argc,char**argv){
         vb_set_moment(1, E1, azb, sb);
         if(vb_levinson(1)){ vb_infeasible++; continue; }
         // minimal log D needed (extra >= 0 relaxation):  lb_pairs <= F0 (1+1e-6)
-        int dead;
+        int dead, rm_l1 = root_mask;
         if(smode){
           sm_sreq0 = sm_remc - 2.0*t*log(cur_F0*(1.0+1e-6)/(2.0*t));
           ci_nalt = 1; ci_n_[0] = 0;
@@ -4363,6 +4652,7 @@ int main(int argc,char**argv){
             ci_v_[0][0] = 1; ci_req_[0][0] = reqA[ia][dl]; dead = (ck1 < reqA[ia][dl]);
           }
         }
+        if(__builtin_expect(en_exact_on,0) && (dead || root_mask != rm_l1)) dead = en_level1_fix(rm_l1, &root_mask);
         if(dead){ vb_prunes++; continue; }
         force_q1_zero = 0;
         if(smode) cpa_on=0; else cpa_prepare(cur_F0);
@@ -4430,6 +4720,8 @@ int main(int argc,char**argv){
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes[k]);
   fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
+  if(en_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," en_exact=1 en_exact_calls=%lld en_exact_confirm=%lld en_exact_refuse=%lld en_exact_guard=%lld en_exact_pt_calls=%lld en_exact_pt_confirm=%lld en_exact_rng_calls=%lld en_exact_rng_confirm=%lld en_exact_tail_calls=%lld en_exact_tail_confirm=%lld",en_exact_calls,en_exact_confirm,en_exact_refuse,en_exact_guard,en_pt_calls,en_pt_confirm,en_rng_calls,en_rng_confirm,en_tail_calls,en_tail_confirm);
+  if(tzp_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tzp_exact=1 tzp_exact_calls=%lld tzp_exact_confirm=%lld tzp_exact_refuse=%lld tzp_exact_guard=%lld tzp_exact_energy=%lld tzp_exact_split=%lld tzp_exact_joint=%lld",tzp_exact_calls,tzp_exact_confirm,tzp_exact_refuse,tzp_exact_guard,tzp_by_energy,tzp_by_split,tzp_by_joint);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
