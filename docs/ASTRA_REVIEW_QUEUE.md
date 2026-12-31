@@ -21,6 +21,7 @@ These rules are specific to this list.
 - **`C.1`:** wanted. See below.
 - **`A.6`:** reviewed by ASTRA on 2026-12-31, gaps found: [reviews/A6_astra_review.md](reviews/A6_astra_review.md). See below.
 - **`A.9`:** wanted. See below.
+- **Items 15–17:** reviewed by ASTRA on 2026-12-31: 15 approve with conditions, 16 approve, 17 reject cache reuse as it stands: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).
 
 ## C.1: the degree-9 conditions
 
