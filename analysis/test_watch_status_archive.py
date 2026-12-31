@@ -36,7 +36,9 @@ class ArchivedKeys(unittest.TestCase):
 
     def test_the_committed_archive_is_read_by_default(self):
         got = ws.archived_keys()
-        self.assertIn(('B', 14, 1, 5), got)           # imported by PR #579
+        self.assertIn(('B', 13, 1, 5), got)
+        # B14.1.5's file (PR #579) is reference-only since 2026-12-31 (ledger/reference_only.json): not done
+        self.assertNotIn(('B', 14, 1, 5), got)
         self.assertTrue(all(len(k) == 4 and isinstance(k[1], int) for k in got))
 
 

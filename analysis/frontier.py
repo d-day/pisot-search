@@ -78,13 +78,9 @@ def load_ledger_keys(ledger_path=LEDGER, archive_dir=None, t_min=None, t_max=Non
                 if (t_min is None or t >= t_min) and (t_max is None or t <= t_max):
                     found.add((case, t, delta, L))
     arch = archive_dir if archive_dir is not None else ledger_archive.ARCHIVE
-    pat = re.compile(r'([AB])_(\d+)_d([01])_L(\d+)\.json\.gz$')
-    for path in ledger_archive.archive_files(arch):
-        m = pat.search(os.path.basename(path))
-        if m:
-            t = int(m.group(2))
-            if (t_min is None or t >= t_min) and (t_max is None or t <= t_max):
-                found.add((m.group(1), t, int(m.group(3)), int(m.group(4))))
+    for key in ledger_archive.archived_keys(arch):     # not reference-only files
+        if (t_min is None or key[1] >= t_min) and (t_max is None or key[1] <= t_max):
+            found.add(key)
     return found
 
 

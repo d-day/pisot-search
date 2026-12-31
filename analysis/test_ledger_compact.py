@@ -108,9 +108,12 @@ class CommittedLedger(unittest.TestCase):
     def test_every_committed_cell_file_has_a_current_summary(self):
         self.assertEqual(la.summarize(la.ARCHIVE, check=True), 0)
 
-    def test_the_committed_dashboard_feed_includes_the_imported_cell(self):
+    def test_the_committed_dashboard_feed_leaves_out_the_reference_only_cell(self):
+        # B14.1.5's committed file is reference-only (ledger/reference_only.json, Drew 2026-12-31): the
+        # dashboard shows the cell as open so it can be run again.
         keys = {(r['case'], r['t'], r['delta'], r['L']) for r in ws.archived_rows(la.ARCHIVE)}
-        self.assertIn(('B', 14, 1, 5), keys)
+        self.assertNotIn(('B', 14, 1, 5), keys)
+        self.assertIn(('B', 13, 1, 5), keys)
         self.assertEqual(keys, la.archived_keys(la.ARCHIVE))
 
 

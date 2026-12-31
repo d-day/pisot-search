@@ -292,6 +292,8 @@ def build(ledger=LEDGER, recert_path=RECERT, archive=ledger_archive.ARCHIVE):
             'ledger': {'path': rel(ledger), 'sha256': _sha256(ledger), 'records': len(ledger_rows)},
             # sha256 of each archived line (not of the gzip bytes, which depend on zlib)
             'ledger_archive': [{'path': rel(p), 'line_sha256': h} for p, h, _ in archived],
+            # kept in git but not read (ledger/reference_only.json, committed_ledger.reference_files)
+            'ledger_reference_only': [rel(p) for p in ledger_archive._committed().reference_files(archive)],
             'recheck': ({'path': rel(recert_path), 'sha256': _sha256(recert_path),
                          'records': len(recert_rows)} if os.path.exists(recert_path)
                         else {'path': rel(recert_path), 'sha256': None, 'records': 0}),

@@ -36,7 +36,10 @@ The only t=14 record came from test run `e1prof-b14-1`, finished 2026-12-27. Cod
 
 - **Origin:** the archived record has no `origin` stamp.
 - **Survivors:** 1,782,510, all EMPTY; 76 by recheck `recheck76-b14-1`.
-- **Decision needed:** count it under a written exception, or rerun it on the frozen version (about 449 core-hours).
+- **Decision (Drew, 2026-12-31):** keep the record for checking and verifying later, and rerun the cell for the proof (about 449 core-hours).
+- **How:** `muse-resume/pipeline/ledger/reference_only.json` lists the file with its `line_sha256`. Every reader of the committed ledger goes through `committed_ledger.py`, which leaves it out: it is not counted, not shown as done, and does not stop a rerun.
+- **Rerun record:** `ledger_archive.py add` writes it as `B_14_d1_L5.r2.json.gz`, so the kept file never changes. CI (`checks/check_results.py`) checks both.
+- **Open:** `certified_rows.json` now lists 76 recheck answers for this cell that no record matches. A rerun that lists the same survivors matches them again; any it does not list must be settled by hand.
 
 ## Storage limits
 
