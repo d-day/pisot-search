@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T04:35:39Z",
+ "generated_at": "2026-12-31T04:53:32Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/step0-signoff",
-   "conclusion": "success",
-   "created": "2026-12-31T01:58:40Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52882691572,
-   "jobs": 9,
-   "longest_job": 10.0,
-   "longest_job_name": "checks",
-   "pr": 868,
-   "slowest_checkout": 4.0,
-   "start_spread": 16.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.0,
-    "checks": 8.0,
-    "gap": 5.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 25.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1422,6 +1398,54 @@
     "wait": 6.0
    },
    "wall": 172.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/audit-agent-setup-cleanup",
+   "conclusion": "success",
+   "created": "2026-12-31T04:50:32Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52904173149,
+   "jobs": 18,
+   "longest_job": 130.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 889,
+   "slowest_checkout": 9.0,
+   "start_spread": 147.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     121.7,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     95.7,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     81.7,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     75.7,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 64.2,
+    "changes": 2.5,
+    "checks": 6.0,
+    "cluster": 55.2,
+    "fleet": 13.2,
+    "gap": 6.0,
+    "turnstile": 2.0,
+    "wait": 8.0
+   },
+   "wall": 157.0,
    "warn_sec": 150.0
   }
  ],
