@@ -234,6 +234,11 @@ def _name(c):
     return f'{c[0]}{c[1]}.{c[2]}.{c[3]}'
 
 
+def _at_cut(cells):
+    return (f'finished at the cut, answer saved but finish line lost with the power, never claimed again: '
+            f'{", ".join(_name(c) for c in cells)}')
+
+
 def lease_check(folder, cut):
     """After a power cut: were the cells the lost run held taken back only once their lease had run out?
     Returns (rows, None), or ([], why it cannot be told). It reads the claim facts that worker.py writes with each
@@ -259,9 +264,17 @@ def lease_check(folder, cut):
     for e in after:
         if e.get('event') == 'task_claim':
             claims.setdefault(_cell(e), e)
+    # A cell can finish in the last second before the power goes: its answer reaches results.jsonl but its
+    # task_finish line is lost with the power, and the restarted run finds it done and never claims it (seen on
+    # intr-g-4, B11.0.4). A worker always claims a cell before it runs it, so an answer with no claim after the cut
+    # was written before the cut. Such a cell had no lease to wait out; it is named in the detail, not hidden.
+    answered = {_cell(r) for r in _lines(os.path.join(folder, 'results.jsonl'))}
+    at_cut = sorted((c for c in open_cells if c not in claims and c in answered), key=str)
+    open_cells -= set(at_cut)
     held = sum(1 for e in after if e.get('event') == 'task_held' and _cell(e) in open_cells)
     if not open_cells:
-        return [], 'no cell was claimed and unfinished at the cut, so no lease had to run out'
+        return [], ('no cell was claimed and unfinished at the cut, so no lease had to run out'
+                    + (f' ({_at_cut(at_cut)})' if at_cut else ''))
     if not any('lease_ttl' in e for e in after if e.get('event') in ('task_claim', 'task_held')):
         return [], 'the claims after the cut do not say how old the lease was (code from before claim logging)'
     bad, ages = [], []
@@ -283,7 +296,8 @@ def lease_check(folder, cut):
             ages.append(f'{_name(c)} {e["prev_age_sec"]:g} s')
     ttl = next((e['lease_ttl'] for e in after if 'lease_ttl' in e), None)
     detail = (f'{len(open_cells)} cell(s) open at the cut, lease {ttl} s; taken back at lease age '
-              f'{", ".join(ages) or "none"}; {held} held report(s) while waiting')
+              f'{", ".join(ages) or "none"}; {held} held report(s) while waiting'
+              + (f'; {_at_cut(at_cut)}' if at_cut else ''))
     rows = [('cells taken back only after their lease ran out', not bad, detail)]
     rows += [('  ' + b, False, '') for b in bad]
     return rows, None
