@@ -33,7 +33,7 @@ class Rig:
         self.desk = self.make()
 
     def make(self):
-        return L.Desk('https://relay.test', 'rt', 'https://pages.test/tollbooth.html', self._write, self._bark,
+        return L.Desk('https://relay.test', 'rt', 'https://pages.test/page', self._write, self._bark,
                       self.state, clock=lambda: self.now, rand=lambda n: TOKEN, http=self._http, log=self.logs.append)
 
     def _http(self, method, url, token, body=None):
@@ -76,7 +76,7 @@ class Desk(unittest.TestCase):
         r = self.r
         self.assertEqual(r.request(), 'new')
         self.assertEqual(len(r.barks), 1)
-        self.assertEqual(r.barks[0][2], 'https://pages.test/tollbooth.html#confirm=%s.%s' % (ID, TOKEN))
+        self.assertEqual(r.barks[0][2], 'https://pages.test/page#confirm=%s.%s' % (ID, TOKEN))
         self.assertIn('200 s', r.barks[0][1])
         op, body = r.posts[-1]
         self.assertEqual((op, body['id'], body['exp']), ('notified', ID, int((r.now + L.TOKEN_TTL_SEC) * 1000)))
