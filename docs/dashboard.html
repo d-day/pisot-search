@@ -188,6 +188,8 @@
   .svc-tag.local { background: rgba(167, 139, 250, 0.20); color: var(--local); }
   .svc-tag.orch { background: rgba(148, 163, 184, 0.18); color: var(--text); }
   .orch-node-row .svc-tag{white-space:nowrap;font-size:0.64rem;padding:1px 5px}
+  .orch-node-row .orch-tags{display:inline-flex;align-items:center;gap:1px;white-space:nowrap}
+  .orch-node-row .svc-tag.vc{font-family:ui-monospace,Consolas,monospace;font-size:0.58rem;letter-spacing:0;padding:1px 3px;opacity:.8}
   .orch-node-row .orch-frozen{display:flex;align-items:center;gap:.35em;white-space:nowrap;min-width:0}
   .orch-frozen .fz-n{flex:none;color:#7dd3fc;font-weight:700}
   .orch-frozen .fz-gb{flex:none}
@@ -205,7 +207,7 @@
     .orch-node-row .orch-facts > *{white-space:nowrap}
     .orch-node-row .orch-facts > :empty,.orch-node-row .orch-spent:empty{display:block}
     .orch-node-row .orch-name{min-width:0}
-    .orch-node-row .svc-tag{justify-self:start}
+    .orch-node-row .orch-tags{justify-self:start}
     .orch-node-row .orch-spent{text-align:right}
     .orch-node-row .orch-frozen{width:100%}
   }
@@ -213,10 +215,11 @@
   @media (max-width:480px){.orch-node-row .orch-name{min-width:0}}
   @media (max-width:640px){
     .orch-rows{display:grid;column-gap:6px;
-      grid-template-columns:max-content max-content max-content minmax(0,1fr)}
+      grid-template-columns:max-content max-content max-content max-content minmax(0,1fr)}
     .orch-node-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center}
     .orch-node-row .orch-facts{display:contents}
-    .orch-node-row .svc-tag,
+    .orch-node-row .svc-tag{font-size:0.56rem;padding:1px 3px;letter-spacing:0}
+    .orch-node-row .svc-tag.vc{font-size:0.54rem}
     .orch-node-row .orch-facts > :nth-child(2),
     .orch-node-row .orch-spent,
     .orch-node-row .orch-frozen{display:none}
@@ -3672,13 +3675,16 @@ function orchNodeRow(n, d) {
     slotTask = slotTask ? `<span>${slotTask} · ${why}</span>` : why;
   }
   const spent = orchSpentSpan(n);
+  const vc = d && Number(d.vcpus) > 0 ? Number(d.vcpus) : Number(n.vcpus) > 0 ? Number(n.vcpus) : 0;
+  const cls = known ? key : n.tagClass || '';
+  const vcTag = vc ? `<span class="svc-tag vc ${cls}" title="${vc} vCPUs">V${vc}</span>` : '';
   const active = n.state === 'running' || n.state === 'pending';
   const diskOrFrozen = active
     ? `<span class="orch-frozen">${orchDiskSpan(d)}</span>`
     : orchFrozenCell(n.name);
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
-    `<span class="svc-tag ${known ? key : n.tagClass || ''}">${orchEsc(tag)}</span>` +
+    `<span class="orch-tags"><span class="svc-tag ${cls}">${orchEsc(tag)}</span>${vcTag}</span>` +
     `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : grace ? graceSpan(grace) : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
@@ -3755,7 +3761,7 @@ function orchSelfRow(o, d) {
   const wdState = wd.state || 'unknown';
   const updTs = wd.last_check_ts || o.updated_ts;
   const updAgo = updTs ? fmtDur(Math.max(0, nowS - updTs)) + ' ago' : '—';
-  const n = { name: o.host, provider: 'orch', tagText: 'ORCH', tagClass: 'orch', free: true,
+  const n = { name: o.host, provider: 'orch', tagText: 'ORCH', tagClass: 'orch', free: true, vcpus: Number(o.vcpus) > 0 ? Number(o.vcpus) : (d && d.vcpus) || 0,
     state: fresh || (d && isLive(d)) ? 'running' : 'unknown',
     task: wdState === 'running' ? 'watchdog' : `watchdog ${wdState}`,
     taskSub: `(upd. ${updAgo})` };
