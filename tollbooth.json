@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T02:06:18Z",
+ "generated_at": "2026-12-31T02:07:48Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/reviews-b-checkers-neon",
-   "conclusion": "success",
-   "created": "2026-12-30T21:21:39Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52842501216,
-   "jobs": 9,
-   "longest_job": 10.0,
-   "longest_job_name": "checks",
-   "pr": 872,
-   "slowest_checkout": 5.0,
-   "start_spread": 17.0,
-   "suites": [],
-   "tiers": {
-    "changes": 2.5,
-    "checks": 7.5,
-    "gap": 7.0,
-    "turnstile": 3.0,
-    "wait": 7.0
-   },
-   "wall": 28.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "docs/step0-signoff",
    "conclusion": "success",
@@ -1699,6 +1675,64 @@
    },
    "wall": 32.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "failure",
+   "created": "2026-12-31T02:03:33Z",
+   "event": "push",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52883328117,
+   "jobs": 20,
+   "longest_job": 101.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 877,
+   "slowest_checkout": 6.0,
+   "start_spread": 222.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     91.5,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     89.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     81.1,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     73.4,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     62.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 126.9,
+    "changes": 2.0,
+    "checks": 18.3,
+    "cluster": 30.3,
+    "enum": 2.3,
+    "fleet": 13.7,
+    "gap": 7.0,
+    "rust": 21.6,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 230.0,
+   "warn_sec": 300.0
   }
  ],
  "v": 1
