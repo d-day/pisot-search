@@ -2584,7 +2584,7 @@
   "not_certified": [
    {
     "t": 14,
-    "reason": "19 cells without a ledger record"
+    "reason": "19 cells without a ledger record; 1 cells without origin enum_q_version and caps_version: B_14_d1_L5"
    },
    {
     "t": 15,
