@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T08:55:16Z",
+ "generated_at": "2026-12-31T08:56:02Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 320.0,
@@ -9,64 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/oracle-delete-proven",
-   "conclusion": "success",
-   "created": "2026-12-31T07:44:31Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52925705812,
-   "jobs": 18,
-   "longest_job": 120.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 914,
-   "slowest_checkout": 6.0,
-   "start_spread": 287.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     111.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     94.3,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     66.6,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     63.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     62.0,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     61.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 137.0,
-    "changes": 2.5,
-    "checks": 8.5,
-    "cluster": 67.0,
-    "fleet": 30.0,
-    "gap": 42.0,
-    "turnstile": 2.0,
-    "wait": 3.0
-   },
-   "wall": 292.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1545,6 +1487,71 @@
    },
    "wall": 192.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-31T08:51:54Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52934669050,
+   "jobs": 20,
+   "longest_job": 148.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 924,
+   "slowest_checkout": 5.0,
+   "start_spread": 212.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     140.9,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     96.3,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     91.4,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     89.4,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     84.9,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     83.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     61.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 81.8,
+    "changes": 4.0,
+    "checks": 10.4,
+    "cluster": 33.2,
+    "enum": 2.4,
+    "fleet": 14.8,
+    "gap": 11.0,
+    "rust": 54.4,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 220.0,
+   "warn_sec": 320.0
   },
   {
    "branch": "t3/dynamodbq-600-700-steps",
