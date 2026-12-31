@@ -191,10 +191,27 @@ Two Oracle boxes appear in the dashboard Providers bar (show/hide switches only;
 - **Colors:** E5 rose (`#fb7185`), E3 fuchsia (`#e879f9`), Standard3 crimson (`#e11d48`), big pale rose (`#fecdd3`).
 - **Markers & cost:** up to 4 per row (5 narrower, 6–8 wrap to two rows of four). Cost is modelled from hourly rate. Orchestrator bar sits above provider columns.
 
+## Flex nodes
+
+`cluster/ops/node.sh` treats every provider the same way: `describe`, `acquire`, `release`.
+
+- **Fixed (default):** the node is made once. `acquire` is `start.sh` and `release` is `stop.sh`, unchanged.
+- **Flex (`NODE_SHAPE=flex`, off by default):** `acquire` may also make a new machine with `deploy.sh`, which shows the plan and asks unless `--yes`. Needs `OCI_PREEMPTIBLE=1`; other providers refuse the setting for now.
+- **Kept disk:** if one exists, `acquire` boots it (`start.sh`) instead of making a new disk.
+- **Safety:** if Oracle does not answer, or the old machine is still being deleted, a flex `acquire` creates nothing.
+- **`describe`:** one JSON line per node with state, size, price and what `acquire` and `release` would do. Size and price come from the cluster file, not the running machine. For AWS and Google, `none` can also mean the question failed.
+
+```
+./node.sh describe all
+./node.sh acquire oci-flex-1     # asks before it creates
+./node.sh release oci-flex-1     # deletes the machine, keeps its disk
+```
+
 ## Tests
 
 Run these without an Oracle account.
 
 - `bash cluster/ops/test_ops.sh` (stub `oci`).
+- `bash cluster/ops/test_node.sh` (`node.sh`, with stub clouds).
 - `bash cluster/ops/test_oci_burst.sh` (stub quota, capacity failures, teardown).
 - `cluster/node/test_run.sh` (Arm refusal with stub `uname`).

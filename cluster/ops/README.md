@@ -27,6 +27,7 @@ These scripts deploy, configure, run, inspect, and remove nodes.
 | Script | Purpose | Key flags |
 |---|---|---|
 | `deploy.sh` | Create node at `PISOT_REF` | `--yes`, `--dry-run` |
+| `node.sh` | Describe, acquire, release any node | `describe all` |
 | `stop.sh` | Drain and power off | `--now`, `--skip-grace` |
 | `start.sh` | Power on and wait | `--expect-commit` |
 | `set_env.sh` | Set one `node.env` line | `--skip-grace`, `--dry-run` |

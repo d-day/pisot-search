@@ -119,6 +119,7 @@ test-fleet-share:
 CLUSTER_REST_1 = \
 	"bash cluster/node/test_run.sh 1" \
 	"bash cluster/ops/test_ops.sh" \
+	"bash cluster/ops/test_node.sh" \
 	"bash cluster/ops/test_oci_burst.sh" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
@@ -216,6 +217,7 @@ test-scripts:
 test-shell:
 	@printf '%s\n' \
 	  "bash cluster/ops/test_ops.sh" \
+	  "bash cluster/ops/test_node.sh" \
 	  "bash cluster/ops/test_oci_burst.sh" \
 	  "bash cluster/node/test_run.sh" \
 	  "bash cluster/node/test_run_budget.sh" \
