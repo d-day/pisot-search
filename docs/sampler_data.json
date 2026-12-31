@@ -27,6 +27,7 @@
  "boxes": [
   {
    "name": "Cube-pair",
+   "codename": "cube-pair",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -41,6 +42,7 @@
   },
   {
    "name": "Double tail penalty",
+   "codename": "elbowroom",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -56,6 +58,7 @@
   },
   {
    "name": "Endpoint-dual",
+   "codename": "bookends",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -70,6 +73,7 @@
   },
   {
    "name": "Endpoint-first",
+   "codename": "bookends",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -82,6 +86,7 @@
   },
   {
    "name": "Phi3 forced Q(1)=0",
+   "codename": "bookends",
    "status": "active",
    "owner": "Drew",
    "rows": [
@@ -94,6 +99,7 @@
   },
   {
    "name": "Mass-moment prune",
+   "codename": "weigh-in",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -106,6 +112,7 @@
   },
   {
    "name": "Integer-lattice tail",
+   "codename": "elbowroom",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -118,6 +125,7 @@
   },
   {
    "name": "Energy-LP + Toeplitz",
+   "codename": "elbowroom",
    "status": "active",
    "owner": "Fable",
    "rows": [
@@ -131,6 +139,7 @@
   },
   {
    "name": "Base derivative chain",
+   "codename": "backbone",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -143,6 +152,7 @@
   },
   {
    "name": "Leaf tests",
+   "codename": "last-look",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -155,6 +165,7 @@
   },
   {
    "name": "Mod-2 parity par_B0",
+   "codename": "bookends",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -167,6 +178,7 @@
   },
   {
    "name": "Shared A1B0 tree",
+   "codename": "twin-pair",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -179,6 +191,7 @@
   },
   {
    "name": "ASTRA branch caps",
+   "codename": "no-fly-zone",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -191,6 +204,7 @@
   },
   {
    "name": "Root-bound caps",
+   "codename": "no-fly-zone",
    "status": "waiting-astra",
    "owner": "Astra",
    "rows": [
@@ -204,6 +218,7 @@
   },
   {
    "name": "Root-coord certs",
+   "codename": "cellblock-warden",
    "status": "waiting-verify",
    "owner": "Drew",
    "rows": [
@@ -321,6 +336,7 @@
   },
   {
    "name": "bb_walk C loop",
+   "codename": "shrinkwrap",
    "status": "merged-off",
    "owner": "Drew",
    "rows": [
