@@ -54,6 +54,7 @@ Dry-run: `python3 checks/tollbooth.py --repo OWNER/NAME --dry-run --out x.json`.
 Unit test: `checks/test_ci_run_time.py` (runs in `make test`, not `make check`).
 
 - **Thresholds:** `WARN_SEC` 200 s (PR), `WARN_SEC_FULL` 320 s (`main` push, nightly, manual).
+- **Data file (off by default):** `--data-limits` reads `{"pr": s, "full": s}` from `ci_limits.json` on the `tollbooth-data` branch. Each value must be 60 to 1800 s; a missing file or a refused value falls back to the constants above and says so. `--warn-sec` still wins. `ci-run-time.yml` does not pass the flag yet, so nothing changes until it does.
 - **Suite line:** suites >60 s (`checks/run_parallel.py`) are listed in the note and annotations; alone they post no note.
 - **Output:** PR or `main` commit comment, `::warning` line, and run summary.
 - **Cause order:** checkout >60 s, job-start gap >45 s (runner queue), or single job >90 s.

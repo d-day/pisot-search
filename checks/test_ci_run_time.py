@@ -188,5 +188,57 @@ class Main(unittest.TestCase):
         self.assertIn('could not post the note', out)
 
 
+class DataLimits(unittest.TestCase):
+    def test_good_file_parses(self):
+        self.assertEqual(C.parse_limits('{"pr": 180, "full": 400.5}'), {'pr': 180.0, 'full': 400.5})
+
+    def test_bad_files_are_refused(self):
+        for text in ['', 'nope', '[1, 2]', '{"pr": 180}', '{"pr": "180", "full": 300}', '{"pr": true, "full": 300}',
+                     '{"pr": 59, "full": 300}', '{"pr": 200, "full": 1801}']:
+            with self.assertRaises(ValueError, msg=text):
+                C.parse_limits(text)
+
+    def test_off_by_default(self):
+        class Spy(Fake):
+            def __call__(self, args, stdin=None):
+                assert 'contents' not in args[1], 'read the limits file without --data-limits'
+                return super().__call__(args, stdin)
+        rc, out = main_with(Spy(run(190, 'pull_request'), NORMAL, ''))
+        self.assertIn('line 3:20, from built-in', out)
+
+    def _with_file(self, text, ev, wall):
+        class WithFile(Fake):
+            def __call__(self, args, stdin=None):
+                if args[0] == 'api' and 'contents' in args[1]:
+                    if text is None:
+                        raise RuntimeError('404')
+                    return text
+                return super().__call__(args, stdin)
+        f = WithFile(run(wall, ev), NORMAL, '')
+        return f, main_with(f, '--data-limits')[1]
+
+    def test_file_sets_each_kind_of_run_its_own_line(self):
+        f, out = self._with_file('{"pr": 100, "full": 400}', 'pull_request', 130)
+        self.assertIn('line 1:40, from ci_limits.json', out)
+        self.assertEqual(len(f.writes), 1)
+        f, out = self._with_file('{"pr": 100, "full": 400}', 'push', 330)
+        self.assertEqual(f.writes, [])
+
+    def test_missing_or_refused_file_falls_back(self):
+        for text, word in [(None, '::notice::'), ('{"pr": 5, "full": 400}', '::warning::ci_limits.json refused')]:
+            f, out = self._with_file(text, 'pull_request', 190)
+            self.assertIn(word, out)
+            self.assertIn('line 3:20, from built-in', out)
+            self.assertEqual(f.writes, [])
+
+    def test_flag_beats_the_file(self):
+        class WithFile(Fake):
+            def __call__(self, args, stdin=None):
+                assert 'contents' not in args[1]
+                return super().__call__(args, stdin)
+        rc, out = main_with(WithFile(run(190, 'pull_request'), NORMAL, ''), '--data-limits', '--warn-sec', '100')
+        self.assertIn('line 1:40, from flag', out)
+
+
 if __name__ == '__main__':
     unittest.main()
