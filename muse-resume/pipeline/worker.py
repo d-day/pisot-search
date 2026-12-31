@@ -894,7 +894,7 @@ def main():
     # the thresholds above: the certificates of analysis/root_coordinate_cuts exclude every
     # A_1 of the window in all eight masks for each L from this value up to ROOT_EXCL_L,
     # for Pisot UNITS only (review A4b). Approved for proof work by Drew, 2026-12-31
-    # (docs/reviews/PROOF_IMPORT_closed_cells.md). Evidence:
+    # (docs/reviews/CELLBLOCK.md). Evidence:
     # docs/reviews/STEP0_root_coordinate_signoff.md (claims-t14-8 for t=14, the archive
     # folder root_t15 for t=15). Checked by analysis/test_coord_caps.py.
     COORD_EXCL_L = {

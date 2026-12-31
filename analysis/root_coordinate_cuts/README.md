@@ -47,9 +47,10 @@ caps today. Green with a number: reduced, with that many branches left.*
 
 - The coverage heat map outlines the quadrants that these certificates close beyond the production caps (a pink outline, with a tick box in the legend to hide it).
 - The outline is a drawing only: no worker reads it, and nothing outlined is skipped.
-- Since 2026-12-31 the closed `t = 14, 15` cells are production caps (`COORD_EXCL_L`, units only), so they are no longer outlined.
+- Since 2026-12-31 the closed `t = 14, 15` cells are production caps (`COORD_EXCL_L`, units only) through **cellblock**, the closed-cells proof import.
+  They are no longer outlined.
 - The table in `docs/dashboard.html` (`HEAT_ROOT_COORD`) has 6 quadrants, at `t = 16, 17`: a quadrant counts when every first coefficient is covered and checked, and the page's caps do not already exclude it.
-- Before the import it had 20; the 14 at `t = 14, 15` moved into the caps.
+- Before cellblock it had 20; the 14 at `t = 14, 15` moved into the caps.
 - Those 20 included t = 14, L = 7, A0: the first run left A_1 = 46 there, which the claims check `claims-t14-8` covers for all eight masks (replayed by test run `replay-stored-t14-1`, PR #902).
 - The README's count of 21 also holds t = 17, A1, L = 11 (the page already hatches the whole of t = 17, A1).
 
