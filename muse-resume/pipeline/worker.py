@@ -499,32 +499,50 @@ def test_run_details(path, run_id, env=None):
     return out
 
 
-def check_resume_env(path, run_id, env=None, coord_caps=False):
+def caps_mismatch(old, caps_version):
+    """What differs when a test run's record `old` was made under other caps than
+    caps_version, or None. A record without caps_version predates COORD_EXCL_L being
+    always applied: it covers the same cells only if it had PISOT_TEST_COORD_CAPS on
+    (coord_caps: true)."""
+    if caps_version is None:
+        return None
+    if 'caps_version' in old:
+        if old['caps_version'] == caps_version:
+            return None
+        return f'caps_version {old["caps_version"]}, not {caps_version}'
+    if old.get('coord_caps') is True:
+        return None
+    return f'no caps_version (older code, without the root-coordinate closures), not {caps_version}'
+
+
+def check_resume_env(path, run_id, env=None, caps_version=None):
     """Refusal message when this test run was started with other ENUM_Q_*
-    settings or another PISOT_TEST_COORD_CAPS, or None: its checkpoints hold a tree
-    searched one way, and finishing it another way would mix the two."""
+    settings or under other caps, or None: its checkpoints hold a tree searched
+    one way, and finishing it another way would mix the two."""
     try:
         with open(path) as f:
             old = json.load(f)
     except (OSError, ValueError):
         return None
-    if not isinstance(old, dict) or old.get('run_id') != run_id or 'enum_q_env' not in old:
+    if not isinstance(old, dict) or old.get('run_id') != run_id:
+        return None
+    differs = caps_mismatch(old, caps_version)
+    if differs:
+        return (f'test run {run_id} was started with {differs}: it covers other cells. '
+                'Finish it with the code and --caps-mode that started it, or use a new run id.')
+    if 'enum_q_env' not in old:
         return None
     now = enum_q_env(env)
     if old['enum_q_env'] != now:
         return (f'test run {run_id} was started with ENUM_Q settings '
                 f'{old["enum_q_env"]}, not {now}. Use the same settings, or a '
                 'new run id.')
-    if bool(old.get('coord_caps', False)) != bool(coord_caps):
-        return (f'test run {run_id} was started with PISOT_TEST_COORD_CAPS='
-                f'{int(bool(old.get("coord_caps", False)))}, not {int(bool(coord_caps))}. '
-                'Use the same setting, or a new run id.')
     return None
 
 
-def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
-    """Refusal message when this node's ENUM_Q_* settings differ from the ones
-    the shared test run was started with, or None. The first node to start
+def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0, caps_version=None):
+    """Refusal message when this node's ENUM_Q_* settings or caps differ from the
+    ones the shared test run was started with, or None. The first node to start
     writes them to the run's queue folder (create-only, so two first nodes
     cannot both win); every later node, including one added partway, compares."""
     now = enum_q_env(env)
@@ -543,9 +561,8 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
         rec['split_bias_pct'] = bias
     if geo:
         rec['init_e2_geo'] = True
-    coord = env_.get('PISOT_TEST_COORD_CAPS', '') == '1'
-    if coord:       # recorded only when on, as above
-        rec['coord_caps'] = True
+    if caps_version is not None:
+        rec['caps_version'] = caps_version
     body = json.dumps(rec, sort_keys=True).encode()
     for attempt in range(tries):
         if queue.put_blob_once(RUN_SETTINGS, body):
@@ -574,10 +591,10 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
                         f'split_bias_pct={old.get("split_bias_pct", 50)}, '
                         f'init_e2_geo={bool(old.get("init_e2_geo", False))}; this node has '
                         f'{bias}, {geo}. Use the same settings on every node of a run, or a new run id.')
-            if bool(old.get('coord_caps', False)) != coord:
-                return (f'test run {run_id} was started (on {old.get("host", "?")}) with '
-                        f'PISOT_TEST_COORD_CAPS={int(bool(old.get("coord_caps", False)))}, this node has '
-                        f'{int(coord)}. Use the same setting on every node of a run, or a new run id.')
+            differs = caps_mismatch(old, caps_version)
+            if differs:
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with {differs}. '
+                        'Use the same code and --caps-mode on every node of a run, or a new run id.')
             return None
         time.sleep(wait * (attempt + 1))
     return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
@@ -848,13 +865,6 @@ def main():
             f'ERROR: --caps-mode {caps_mode} is specific to trace -2; '
             f'use --caps-mode none for --trace-k {trace_k} (unconditional).'
         )
-    # Root-coordinate whole-cell closures (Step 2 of docs/T14_FABLE_PLAN.md), off unless
-    # PISOT_TEST_COORD_CAPS=1. Not approved for proof work: a test run only, and trace -2 only.
-    coord_caps = os.environ.get('PISOT_TEST_COORD_CAPS') == '1'
-    if coord_caps and (not args.test_run or trace_k != 2
-                       or caps_mode not in ('claimed', 'certified')):
-        raise SystemExit('ERROR: PISOT_TEST_COORD_CAPS=1 needs --test-run, trace -2 and '
-                         '--caps-mode claimed or certified (not approved for proof work).')
     # degree-dependent L caps by dmax row: (A,B); apply row with smallest dmax>=d
     CLAIMED = [(22,6,9),(25,9,10),(28,9,12),(30,11,13),(32,11,13),
                (34,12,14),(35,13,14),(36,13,15),(37,14,15)]
@@ -880,17 +890,26 @@ def main():
         (16, 'B', 1): 10, (16, 'A', 0): 10, (16, 'A', 1): 10,
         (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
     }
-    # Root-coordinate whole-cell closures (first excluded L, inclusive), used only with
-    # PISOT_TEST_COORD_CAPS=1. Each entry lowers the thresholds above: the certificates of
-    # analysis/root_coordinate_cuts exclude every A_1 of the window in all eight masks
-    # for each L from this value up to ROOT_EXCL_L, for Pisot UNITS only (review A4b).
-    # Evidence: docs/reviews/STEP0_root_coordinate_signoff.md (claims-t14-8 for t=14,
-    # the archive folder root_t15 for t=15). Checked by analysis/test_coord_caps.py.
+    # Root-coordinate whole-cell closures (first excluded L, inclusive). Each entry lowers
+    # the thresholds above: the certificates of analysis/root_coordinate_cuts exclude every
+    # A_1 of the window in all eight masks for each L from this value up to ROOT_EXCL_L,
+    # for Pisot UNITS only (review A4b). Approved for proof work by Drew, 2026-12-31
+    # (docs/reviews/PROOF_IMPORT_closed_cells.md). Evidence:
+    # docs/reviews/STEP0_root_coordinate_signoff.md (claims-t14-8 for t=14, the archive
+    # folder root_t15 for t=15). Checked by analysis/test_coord_caps.py.
     COORD_EXCL_L = {
         (14, 'B', 0): 7,  (14, 'B', 1): 7,  (14, 'A', 0): 7,  (14, 'A', 1): 7,
         (15, 'B', 0): 8,  (15, 'B', 1): 7,  (15, 'A', 0): 8,  (15, 'A', 1): 8,
     }
-    def l_cap(case, t, delta, d, root=True):
+    # Which cells this run covers. Recorded with a test run, so one started under other caps
+    # is not finished under these (check_resume_env, check_shared_run_env).
+    caps_version = hashlib.sha256(json.dumps(
+        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
+         sorted((list(k), v) for k, v in ROOT_EXCL_L.items()),
+         sorted((list(k), v) for k, v in COORD_EXCL_L.items())],
+        sort_keys=True).encode()).hexdigest()[:12]
+    def l_cap(case, t, delta, d, upto=3):
+        # upto: how many exclusion tables apply (ASTRA, root-bound, root-coordinate).
         if caps_mode == 'none': return 60
         if caps_mode == 'large': return 16 if case=='A' else 19
         table = CLAIMED if caps_mode in ('claimed', 'certified') else WEAKER
@@ -900,8 +919,7 @@ def main():
                 cap = ca if case=='A' else cb
                 break
         if caps_mode in ('claimed', 'certified'):
-            tables = (ASTRA_EXCL_L, ROOT_EXCL_L) + ((COORD_EXCL_L,) if coord_caps else ())
-            for excl_table in tables if root else (ASTRA_EXCL_L,):
+            for excl_table in (ASTRA_EXCL_L, ROOT_EXCL_L, COORD_EXCL_L)[:upto]:
                 excl = excl_table.get((t, case, delta))
                 if excl is not None and excl - 1 < cap:
                     cap = excl - 1
@@ -923,7 +941,7 @@ def main():
         init_phases['verify_access_sec'] = round(time.perf_counter() - _tp, 4)
         if args.test_run:
             _tp = time.perf_counter()
-            refusal = check_shared_run_env(s3q, args.test_run)
+            refusal = check_shared_run_env(s3q, args.test_run, caps_version=caps_version)
             init_phases['shared_env_sec'] = round(time.perf_counter() - _tp, 4)
             if refusal:
                 raise SystemExit('ERROR: ' + refusal)
@@ -963,7 +981,11 @@ def main():
                            if caps_mode in ('certified', 'claimed') and trace_k == 2 else None)
     live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
-          f'coord_caps={int(coord_caps)} shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
+          f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
+    # Redundant: COORD_EXCL_L is always applied, so this changes no cell. A follow-up PR removes it.
+    if os.environ.get('PISOT_TEST_COORD_CAPS'):
+        print('note: PISOT_TEST_COORD_CAPS is redundant (the root-coordinate closures are always applied); '
+              'a follow-up PR removes it', flush=True)
     hb_note = q_search.heartbeat_note()
     if hb_note:
         print(hb_note, flush=True)
@@ -976,7 +998,8 @@ def main():
     only = parse_only_cells(args.only_cells)
     pending = []
     skipped = []
-    root_capped = []   # cells only ROOT_EXCL_L (or COORD_EXCL_L) removes: reported once, below
+    root_capped = []   # cells only ROOT_EXCL_L removes: reported once, below
+    coord_capped = []  # cells only COORD_EXCL_L removes on top of that: reported once, below
     universe = []      # every cell this run covers, done or not (test runs)
     if args.interleave_t:
         outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
@@ -994,9 +1017,9 @@ def main():
             if only is not None and key not in only:
                 continue        # not this worker's: left pending for other nodes
             if L > l_cap(case, t, delta, degree_d(case, t, delta)) or key in live_caps.keys:
-                if key not in live_caps.keys and \
-                        L <= l_cap(case, t, delta, degree_d(case, t, delta), root=False):
-                    root_capped.append(key)
+                d = degree_d(case, t, delta)
+                if key not in live_caps.keys and L <= l_cap(case, t, delta, d, upto=1):
+                    (coord_capped if L <= l_cap(case, t, delta, d, upto=2) else root_capped).append(key)
                 skipped.append((key, 'capped'))
                 continue
             universe.append(key)
@@ -1045,6 +1068,9 @@ def main():
     print(f'root_caps_skipped={len(root_capped)}'
           + (' ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in sorted(root_capped)) if root_capped else ''),
           flush=True)
+    print(f'coord_caps_skipped={len(coord_capped)}'
+          + (' ' + ','.join(f'{c}{t}.{d}.{L}' for c, t, d, L in sorted(coord_capped)) if coord_capped else ''),
+          flush=True)
     shadow_path = os.environ.get('PISOT_SHADOW_LEDGER_PATH') or \
         os.path.join(os.path.dirname(os.path.abspath(results_path)), 'shadow_ledger.jsonl')
     shadow = ShadowLedger(shadow_path,
@@ -1056,15 +1082,10 @@ def main():
     # Written into every row this run finishes: proof or test, which run, which commit
     # (muse-resume/pipeline/row_origin.py; the piece queue adds its table below).
     origin = row_origin.build(args.test_run, git_sha or '')
-    caps_version = hashlib.sha256(json.dumps(
-        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
-         sorted((list(k), v) for k, v in ROOT_EXCL_L.items())]
-        + ([sorted((list(k), v) for k, v in COORD_EXCL_L.items())] if coord_caps else []),
-        sort_keys=True).encode()).hexdigest()[:12]
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
-        refusal = check_resume_env(run_file, args.test_run, coord_caps=coord_caps) \
+        refusal = check_resume_env(run_file, args.test_run, caps_version=caps_version) \
             or _run_about().refusal(run_file, args.test_run)
         if refusal:
             raise SystemExit('ERROR: ' + refusal)
@@ -1079,7 +1100,7 @@ def main():
             'exclusions_version': live_caps.version, 'sub_timeout': args.sub_timeout,
             'workers': workers, 'window': window, 'git_sha': git_sha,
             'git_dirty': git_dirty, 'shared': bool(args.s3_queue),
-            'enum_q_env': enum_q_env(), **({'coord_caps': True} if coord_caps else {}),
+            'enum_q_env': enum_q_env(),
             'cells': [list(k) for k in universe if k not in live_caps.keys]})
     _write_run_file()
     init_phases['plan_sec'] = round(time.perf_counter() - _t_plan_start, 4)

@@ -317,7 +317,8 @@ This is the main check that rules out candidates the search could not discard qu
 
 ## B. Proposed, not used yet
 
-Review before any of these is switched on for proof nodes.
+Review before any of these is switched on for proof nodes.\
+One part is switched on: the closed `t = 14, 15` cells of the root-coordinate certificates ([import](reviews/PROOF_IMPORT_closed_cells.md)).
 
 | Item | What to review | Read |
 |---|---|---|
