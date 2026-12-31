@@ -1,27 +1,33 @@
-"""Checks for COORD_EXCL_L, the root-coordinate whole-cell closures (PISOT_TEST_COORD_CAPS=1).
+"""Checks for COORD_EXCL_L, the root-coordinate whole-cell closures that leave the proof universe.
 
 Run:  python3 analysis/test_coord_caps.py   (standard library only)
 
 What it checks:
-  * t=14: every cell the table closes (each L from COORD_EXCL_L up to the first L that
-    ROOT_EXCL_L / ASTRA_EXCL_L already exclude) has one claim per mask (0..7) in the
-    saved claims report of claims-t14-8, covering the whole A_1 window of that cell.
-  * t=15: the data (the archive folder root_t15) is not in the repository, so the
-    table is compared with the recorded windows and closures only; see
-    docs/reviews/STEP0_root_coordinate_signoff.md.
-  * every COORD_EXCL_L entry lowers a threshold and leaves no L between it and the
-    existing caps; the table closes exactly 7 new cells at t=14 and 7 at t=15.
-  * watch_status never applies the table (its _l_cap is the proof universe), whatever
-    PISOT_TEST_COORD_CAPS says.
-  * worker.py refuses PISOT_TEST_COORD_CAPS=1 outside a test run, and a shared or
-    resumed test run refuses a node with the other value (skipped when the worker's
-    libraries, sympy and mpmath, are missing).
+  * the closed cells are exactly the 17 approved ones: t=14 L=7,8 and t=15 L=8,9 in all four
+    cases, and t=15 B1 L=7. They equal the cells of indep/claims_table_t14.json and
+    claims_table_t15.json (all 8 masks, the whole A_1 window of claims_table.window), and each is
+    in the stored hash list certs/closed_cells.sha256 with all 8 masks;
+  * each COORD_EXCL_L entry lowers a threshold, leaves no L between it and the caps before it,
+    and closes nothing without a claim: 7 new cells at t=14 and 7 at t=15 (A1 L=8 at t=14, and
+    A1 and B1 L=9 at t=15, are already past ROOT_EXCL_L);
+  * broken inputs (a missing mask, a narrowed window, a lowered or raised entry, a cell missing
+    from the hash list) are refused;
+  * t=14: every new cell has one claim per mask (0..7) in the saved claims report of claims-t14-8
+    that covers its whole window. t=15: that data (the archive folder root_t15) is not in the
+    repository; see docs/reviews/STEP0_root_coordinate_signoff.md;
+  * watch_status (the proof universe) applies the table, whatever the environment says, and so
+    does worker.py without a test run (skipped when its libraries, sympy and mpmath, are missing);
+  * a job can no longer carry the removed PISOT_TEST_COORD_CAPS switch.
 """
-import importlib, os, re, subprocess, sys, tempfile
+import copy, importlib, json, os, re, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPE = os.path.join(REPO, 'muse-resume', 'pipeline')
+CUTS = os.path.join(REPO, 'analysis', 'root_coordinate_cuts')
 sys.path.insert(0, PIPE)
+sys.path.insert(0, os.path.join(CUTS, 'indep'))
+sys.path.insert(0, os.path.join(REPO, 'cluster'))
+import claims_table  # noqa: E402
 REPORT = os.path.join(REPO, 'analysis', 'root_coordinate_cuts', 'certs', 'claims-t14-8',
                       'claims_report.txt')
 
@@ -40,8 +46,14 @@ WINDOWS = {
 }
 
 
-def _ws(coord):
-    os.environ['PISOT_TEST_COORD_CAPS'] = '1' if coord else '0'
+# The cells Drew approved on 2026-12-31: 8 at t=14 and 9 at t=15.
+CLOSED = ({(14, q, L) for L in (7, 8) for q in ('A0', 'A1', 'B0', 'B1')}
+          | {(15, q, L) for L in (8, 9) for q in ('A0', 'A1', 'B0', 'B1')} | {(15, 'B1', 7)})
+# Also in the stored set, but partial searches of cells that are not closed: nothing may exclude them.
+STORED_NOT_CLOSED = {(15, 'A0', 7), (15, 'A1', 7), (15, 'B0', 7)}
+
+
+def _ws():
     import watch_status
     return importlib.reload(watch_status)
 
@@ -62,7 +74,7 @@ def _report_ranges():
 
 
 def test_table_lowers_thresholds_without_gaps():
-    ws = _ws(False)
+    ws = _ws()
     for key, first in ws.COORD_EXCL_L.items():
         old = _existing(ws, key)
         assert first < old, (key, first, old)
@@ -72,7 +84,7 @@ def test_table_lowers_thresholds_without_gaps():
 
 
 def test_t14_closures_follow_from_claims_report():
-    ws = _ws(False)
+    ws = _ws()
     rep = _report_ranges()
     n = 0
     for (t, c, d), first in ws.COORD_EXCL_L.items():
@@ -91,12 +103,83 @@ def test_t14_closures_follow_from_claims_report():
 
 
 def test_new_cell_counts():
-    ws = _ws(False)
+    ws = _ws()
     n = {14: 0, 15: 0}
     for key, first in ws.COORD_EXCL_L.items():
         n[key[0]] += _existing(ws, key) - first
     assert n == {14: 7, 15: 7}, n
     print('[ok] COORD_EXCL_L closes 7 new cells at t=14 and 7 at t=15')
+
+
+def _claims_rows():
+    rows = []
+    for t in (14, 15):
+        with open(os.path.join(CUTS, 'indep', f'claims_table_t{t}.json'), encoding='utf-8') as f:
+            rows += json.load(f)
+    return rows
+
+
+def _hash_names():
+    with open(os.path.join(CUTS, 'certs', 'closed_cells.sha256'), encoding='utf-8') as f:
+        return [line.split()[1] for line in f if line.strip()]
+
+
+def _check_closed(ws, table, rows, names):
+    """Raise AssertionError unless `table` closes exactly what the claims and the stored set support."""
+    masks = {}
+    for r in rows:
+        key = (r['t'], r['case'], r['L'])
+        assert tuple(r['range']) == claims_table.window(*key), ('claim does not cover the window', r)
+        masks.setdefault(key, set()).add(r['mask'])
+    assert set(masks) == CLOSED, ('claims tables are not the approved cells', sorted(set(masks) ^ CLOSED))
+    assert all(m == set(range(8)) for m in masks.values()), ('a mask is missing', masks)
+    stored = {}
+    for name in names:
+        m = re.search(r'_t(14|15)_([AB][01])_L(\d+)_m(\d)[^/]*\.jsonl$', name)
+        if m:
+            stored.setdefault((int(m[1]), m[2], int(m[3])), set()).add(int(m[4]))
+    assert set(stored) == CLOSED | STORED_NOT_CLOSED, ('stored set', sorted(set(stored) ^ CLOSED))
+    assert all(stored[k] == set(range(8)) for k in CLOSED), 'a closed cell lacks a mask in the stored set'
+    excluded = set()
+    for (t, c, d), first in table.items():
+        q, old = f'{c}{d}', _existing(ws, (t, c, d))
+        claimed = sorted(L for tt, qq, L in CLOSED if (tt, qq) == (t, q))
+        # the table's entry starts where the claims start, and they run without a hole to the older caps
+        assert claimed and first == claimed[0], ('entry does not start at the first closed cell', t, q, first, claimed)
+        assert claimed == list(range(first, claimed[-1] + 1)) and claimed[-1] >= old - 1, (t, q, claimed, old)
+        excluded |= {(t, q, L) for L in range(first, old)}
+    assert {(t, q) for t, q, _ in CLOSED} == {(t, f'{c}{d}') for t, c, d in table}, 'a case has no entry'
+    assert excluded <= CLOSED and len(excluded) == 14, sorted(excluded)
+
+
+def test_table_is_exactly_the_approved_cells():
+    ws = _ws()
+    assert len(CLOSED) == 17
+    _check_closed(ws, ws.COORD_EXCL_L, _claims_rows(), _hash_names())
+    print('[ok] COORD_EXCL_L matches the 17 closed cells, the claims tables and the stored hash list')
+
+
+def test_broken_inputs_are_refused():
+    ws = _ws()
+    table, rows, names = ws.COORD_EXCL_L, _claims_rows(), _hash_names()
+    narrowed = copy.deepcopy(rows)
+    narrowed[0]['range'][1] -= 1
+    broken = {
+        'a missing mask': (table, rows[1:], names),
+        'a narrowed window': (table, narrowed, names),
+        'a missing cell': (table, [r for r in rows if (r['t'], r['case'], r['L']) != (15, 'B1', 7)], names),
+        'a lowered entry': ({**table, (15, 'A', 0): 7}, rows, names),
+        'a raised entry': ({**table, (14, 'B', 1): 8}, rows, names),
+        'a dropped entry': ({k: v for k, v in table.items() if k != (14, 'A', 1)}, rows, names),
+        'a cell not in the hash list': (table, rows, [n for n in names if '_t14_B1_L8_' not in n]),
+    }
+    for what, args in broken.items():
+        try:
+            _check_closed(ws, *args)
+        except AssertionError:
+            continue
+        raise AssertionError(f'{what} was accepted')
+    print(f'[ok] {len(broken)} kinds of broken input are refused')
 
 
 def _claimed_cap(ws, case, d):
@@ -106,78 +189,62 @@ def _claimed_cap(ws, case, d):
     return 60
 
 
-def test_watch_status_never_applies_table():
-    for coord in (False, True):
-        ws = _ws(coord)
-        for key in ws.COORD_EXCL_L:
-            t, c, d = key
-            deg = ws._degree_d(c, t, d)
-            want = min(_claimed_cap(ws, c, deg), _existing(ws, key) - 1)
-            cap = ws._l_cap(c, t, d, deg)
-            assert cap == want, (coord, key, cap, want)
-    _ws(False)
-    print('[ok] watch_status ignores COORD_EXCL_L with PISOT_TEST_COORD_CAPS=0 and =1')
+def test_watch_status_applies_table():
+    old = os.environ.get('PISOT_TEST_COORD_CAPS')
+    try:
+        for value in ('0', '1'):          # the removed switch has no effect either way
+            os.environ['PISOT_TEST_COORD_CAPS'] = value
+            ws = _ws()
+            for key, first in ws.COORD_EXCL_L.items():
+                t, c, d = key
+                deg = ws._degree_d(c, t, d)
+                cap = ws._l_cap(c, t, d, deg)
+                assert cap == min(_claimed_cap(ws, c, deg), first - 1), (value, key, cap, first)
+    finally:
+        if old is None:
+            os.environ.pop('PISOT_TEST_COORD_CAPS', None)
+        else:
+            os.environ['PISOT_TEST_COORD_CAPS'] = old
+    print('[ok] watch_status applies COORD_EXCL_L')
 
 
-def test_worker_refuses_outside_test_run():
+def test_worker_skips_closed_cells_in_proof_work():
     try:
         import sympy, mpmath  # noqa: F401  (worker.py needs them)
     except ImportError as e:
-        print(f'[skip] worker guard: {e}')
+        print(f'[skip] worker: {e}')
         return
+    new = sorted((q[0], t, int(q[1]), L) for t, q, L in CLOSED
+                 if not (L == 9 and q in ('A1', 'B1')) and not (t == 14 and q == 'A1' and L == 8))
+    names = [f'{c}{t}.{d}.{L}' for c, t, d, L in new]
+    assert len(names) == 14
     with tempfile.TemporaryDirectory() as tmp:
-        for extra in ([], ['--test-run', 'guardtest', '--caps-mode', 'none']):
-            folder = os.path.join(tmp, 'guardtest')
-            os.makedirs(folder, exist_ok=True)
-            env = dict(os.environ, PISOT_TEST_COORD_CAPS='1')
-            r = subprocess.run([sys.executable, 'worker.py', *extra, '--t-max', '1',
-                                '--results-file', os.path.join(folder, 'r.jsonl'),
-                                '--ckpt-dir', os.path.join(folder, 'ck')],
-                               cwd=PIPE, env=env, capture_output=True, text=True, timeout=600)
-            out = r.stdout + r.stderr
-            assert r.returncode != 0 and 'PISOT_TEST_COORD_CAPS=1 needs --test-run' in out, \
-                (extra, r.returncode, out[-500:])
-    print('[ok] worker.py refuses PISOT_TEST_COORD_CAPS=1 without a test run and with caps mode none')
+        # every named cell is excluded, so a proof run has nothing to search and ends at once
+        env = dict(os.environ)
+        env.pop('PISOT_TEST_COORD_CAPS', None)
+        r = subprocess.run([sys.executable, 'worker.py', '--caps-mode', 'certified',  # as proof jobs run it
+                            '--t-min', '14', '--t-max', '15', '--only-cells', ','.join(names),
+                            '--results-file', os.path.join(tmp, 'r.jsonl'), '--ckpt-dir', os.path.join(tmp, 'ck')],
+                           cwd=PIPE, env=env, capture_output=True, text=True, timeout=600)
+        out = r.stdout + r.stderr
+        for name in names:
+            assert f'only_cells: {name} is excluded by a cap, so not searched' in out, (name, out[-800:])
+        assert r.returncode != 0 and 'names no cell this worker can search' in out, out[-800:]
+    print('[ok] worker.py skips the 14 new cells without a test run')
 
 
-def test_worker_runs_keep_one_switch_value():
+def test_jobs_refuse_the_removed_switch():
+    import jobs
+    assert 'PISOT_TEST_COORD_CAPS' not in jobs.SETTINGS
+    job = dict(jobs.DEFAULTS, state='on', settings={'PISOT_TEST_COORD_CAPS': '1'})
     try:
-        import worker
-    except ImportError as e:   # sympy / mpmath missing
-        print(f'[skip] shared and resumed runs: {e}')
-        return
-    import json
-
-    class FakeQ:
-        def __init__(self):
-            self.blobs = {}
-        def put_blob_once(self, name, body):
-            if name in self.blobs:
-                return False
-            self.blobs[name] = body
-            return True
-        def get_blob(self, name):
-            return self.blobs.get(name)
-
-    on, off = {'PISOT_TEST_COORD_CAPS': '1'}, {}
-    for first, second in ((on, off), (off, on)):
-        fq = FakeQ()
-        assert worker.check_shared_run_env(fq, 'r1', env=first) is None
-        assert worker.check_shared_run_env(fq, 'r1', env=first) is None
-        err = worker.check_shared_run_env(fq, 'r1', env=second)
-        assert err and 'PISOT_TEST_COORD_CAPS' in err, err
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, 'run.json')
-        for started in (False, True):
-            rec = {'run_id': 'r1', 'enum_q_env': worker.enum_q_env({})}
-            if started:
-                rec['coord_caps'] = True
-            with open(path, 'w') as f:
-                json.dump(rec, f)
-            assert worker.check_resume_env(path, 'r1', env={}, coord_caps=started) is None
-            err = worker.check_resume_env(path, 'r1', env={}, coord_caps=not started)
-            assert err and 'PISOT_TEST_COORD_CAPS' in err, err
-    print('[ok] shared and resumed test runs refuse a node with the other switch value')
+        jobs._check_settings(job, 'search')
+    except jobs.BadJob as e:
+        assert 'was removed' in str(e), e
+    else:
+        raise AssertionError('a new job still carries the removed switch')
+    jobs._check_settings(dict(job, state='done'), 'search')     # an old finished job stays readable
+    print('[ok] a job cannot carry PISOT_TEST_COORD_CAPS')
 
 
 if __name__ == '__main__':

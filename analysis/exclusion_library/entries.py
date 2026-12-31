@@ -172,7 +172,8 @@ EVENTS = [
         'who': 'Fable (PR #184)',
         'plain': 'A new kind of cut: for a block whose every admissible first coefficient is covered by an '
                  'exactly checked certificate, the block holds no candidate. '
-                 'The dashboard outlines the blocks this closes beyond today\'s caps; no worker reads them.',
+                 'The t = 14 and 15 blocks entered the search on 2026-12-31 (entry below). '
+                 'The dashboard outlines the rest, at t = 16 and 17; no worker reads them.',
         'where': 'analysis/root_coordinate_cuts/certs/summary.json and certs/claims-t14-8/; outline in HEAT_ROOT_COORD in dashboard.html',
         'source': [('PR #184', GH + '/pull/184'),
                    ('analysis/root_coordinate_cuts/', BLOB + 'analysis/root_coordinate_cuts/README.md'),
@@ -196,6 +197,22 @@ EVENTS = [
                     ('2026-12-28', 'The checker learned the mirror images of its auxiliary polynomials (PR #625, reviewed by ASTRA). '
                                    'claims-t14-8 then passed: 1,296 claims at t = 14 and 15, 12,170,024 certificates, 0 failed, 0 uncovered. '
                                    'It says which claims the checker accepted, not that a new window is closed.')],
+    },
+    {
+        'id': 'root-coord-import', 'date': '2026-12-31', 'status': 'reviewed', 'wired': True,
+        'review_items': ['B.Root-coordinate certs'],
+        'title': 'Root-coordinate closures in the search, t = 14 and 15',
+        'who': 'Fable (certificates)',
+        'plain': 'The closed cells of the root-coordinate certificates, t = 14 at L = 7 and 8, t = 15 at L = 8 and 9 '
+                 'and B1 at L = 7, now leave the search: 14 more blocks. Pisot units only. Workers skip them now.',
+        'where': 'COORD_EXCL_L in worker.py',
+        'source': [('proposal', BLOB + 'docs/reviews/PROOF_IMPORT_closed_cells.md'),
+                   ('evidence, Step 0 page', BLOB + 'docs/reviews/STEP0_root_coordinate_signoff.md'),
+                   ('stored certificate hashes', BLOB + 'analysis/root_coordinate_cuts/certs/closed_cells.sha256')],
+        'check': 'python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_stored.sh as a program job',
+        'review': 'The derivation was reviewed by ASTRA and the checker code by Gemini Neon (Step 0 page). '
+                  'The import pull request still needs its own code review.',
+        'history': [('2026-12-31', 'Stored-set replays passed (test runs); the import was approved; import pull request opened.')],
     },
 ]
 

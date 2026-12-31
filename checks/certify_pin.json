@@ -1,6 +1,6 @@
 {
  "ledger": "muse-resume/pipeline/q_search_results.jsonl + muse-resume/pipeline/ledger/**",
- "date_verified": "2026-12-30",
+ "date_verified": "2026-12-31",
  "verifier": {
   "path": "cluster/certify_rows.py",
   "blob_sha": "fc005c489a4d81a66ea71a9a76db8e091a25da51",

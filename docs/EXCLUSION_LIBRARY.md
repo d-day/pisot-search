@@ -35,7 +35,7 @@ Start (nothing excluded):
 
 ![The map before any entry](images/exclusion_library_blank.png)
 
-Today (all eleven map entries):
+Today (every map entry):
 
 ![The map with every exclusion and every piece of work in progress](images/exclusion_library_full.png)
 

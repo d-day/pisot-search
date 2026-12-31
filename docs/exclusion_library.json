@@ -486,7 +486,7 @@
    ],
    "title": "Root-coordinate certificates, t = 14 to 17",
    "who": "Fable (PR #184)",
-   "plain": "A new kind of cut: for a block whose every admissible first coefficient is covered by an exactly checked certificate, the block holds no candidate. The dashboard outlines the blocks this closes beyond today's caps; no worker reads them.",
+   "plain": "A new kind of cut: for a block whose every admissible first coefficient is covered by an exactly checked certificate, the block holds no candidate. The t = 14 and 15 blocks entered the search on 2026-12-31 (entry below). The dashboard outlines the rest, at t = 16 and 17; no worker reads them.",
    "where": "analysis/root_coordinate_cuts/certs/summary.json and certs/claims-t14-8/; outline in HEAT_ROOT_COORD in dashboard.html",
    "check": "python3 analysis/root_coordinate_cuts/recheck.py (see its README)",
    "review": "Reviewed 2026-12-23 by hard-opus, the same vendor as the author: sound as far as checked. An independent non-Anthropic review is still needed (issue #215). The review request for ASTRA is docs/ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md; ASTRA has so far reviewed only the mirror-image change of PR #625.",
@@ -582,6 +582,53 @@
    ],
    "grid_quadrants": 36,
    "grid_new_quadrants": 20
+  },
+  {
+   "id": "root-coord-import",
+   "date": "2026-12-31",
+   "status": "reviewed",
+   "wired": true,
+   "review_items": [
+    "B.Root-coordinate certs"
+   ],
+   "title": "Root-coordinate closures in the search, t = 14 and 15",
+   "who": "Fable (certificates)",
+   "plain": "The closed cells of the root-coordinate certificates, t = 14 at L = 7 and 8, t = 15 at L = 8 and 9 and B1 at L = 7, now leave the search: 14 more blocks. Pisot units only. Workers skip them now.",
+   "where": "COORD_EXCL_L in worker.py",
+   "check": "python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_stored.sh as a program job",
+   "review": "The derivation was reviewed by ASTRA and the checker code by Gemini Neon (Step 0 page). The import pull request still needs its own code review.",
+   "history": [
+    [
+     "2026-12-31",
+     "Stored-set replays passed (test runs); the import was approved; import pull request opened."
+    ]
+   ],
+   "source": [
+    {
+     "label": "proposal",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/PROOF_IMPORT_closed_cells.md"
+    },
+    {
+     "label": "evidence, Step 0 page",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/STEP0_root_coordinate_signoff.md"
+    },
+    {
+     "label": "stored certificate hashes",
+     "url": "https://github.com/d-day/pisot-search/blob/main/analysis/root_coordinate_cuts/certs/closed_cells.sha256"
+    }
+   ],
+   "thresholds": {
+    "14|A0": 7,
+    "14|A1": 7,
+    "14|B0": 7,
+    "14|B1": 7,
+    "15|A0": 8,
+    "15|A1": 8,
+    "15|B0": 8,
+    "15|B1": 7
+   },
+   "grid_quadrants": 69,
+   "grid_new_quadrants": 0
   }
  ],
  "progress": [
@@ -2525,11 +2572,11 @@
   "not_certified": [
    {
     "t": 14,
-    "reason": "26 cells without a ledger record"
+    "reason": "19 cells without a ledger record"
    },
    {
     "t": 15,
-    "reason": "30 cells without a ledger record"
+    "reason": "23 cells without a ledger record"
    },
    {
     "t": 16,
@@ -2540,7 +2587,7 @@
     "reason": "26 cells without a ledger record"
    }
   ],
-  "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions + root-bound exclusions at t = 14-17, which are not reviewed yet), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json. Open: two cells of row t = 13 (B13 delta=1 L=7, E1 slice 125; B13 delta=1 L=8, slices 141-143) were searched before the PR #128 Phi3 fix and are not yet run again (docs/reviews/A7_rerun_cells.md, issue #349); row t = 13 is certified as the rule below reads, with that exception."
+  "scope": "trace -2, units (|c0| = 1), d <= 37, caps_mode=certified (claimed L-cap table + ASTRA exclusions + root-bound exclusions at t = 14-17, which are not reviewed yet + root-coordinate closures at t = 14-15, for units only), double-precision enum_q with conservative margins. Same scope as certificates/trace2_partial_certificate.json. Open: two cells of row t = 13 (B13 delta=1 L=7, E1 slice 125; B13 delta=1 L=8, slices 141-143) were searched before the PR #128 Phi3 fix and are not yet run again (docs/reviews/A7_rerun_cells.md, issue #349); row t = 13 is certified as the rule below reads, with that exception."
  },
  "timeline": [
   {
@@ -2586,6 +2633,10 @@
   {
    "kind": "progress",
    "id": "sweep-2"
+  },
+  {
+   "kind": "event",
+   "id": "root-coord-import"
   }
  ]
 }

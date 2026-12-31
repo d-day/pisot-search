@@ -730,7 +730,7 @@
           <button type="button" data-fleet="8" title="Fleet 8×: ETA ÷8, cost unchanged" aria-label="Fleet size 8 times" aria-pressed="false">8×</button>
         </div>
         <button type="button" class="cull-btn" id="cullToggle" title="Assume a new cut halves remaining nodes" aria-pressed="false">+ assume a new 2× cull</button>
-        <button type="button" class="cull-btn" id="propToggle" title="Show the ETA table (t=14 to t=17) and the heat map as if the proposed, unreviewed exclusions were adopted. Workers do not skip these cells." aria-pressed="false">Proposed exclusions: off</button>
+        <button type="button" class="cull-btn" id="propToggle" title="Show the ETA table (t=16 and t=17) and the heat map as if the proposed, unreviewed exclusions were adopted. Workers do not skip these cells." aria-pressed="false">Proposed exclusions: off</button>
       </div>
       <div id="etaRows"></div>
       <div class="eta-foot" id="etaFoot"></div>
@@ -769,7 +769,7 @@
         <tbody id="bEtaBody"></tbody>
       </table>
       <div style="font-size:0.71rem;color:var(--muted);margin-top:8px;">
-        Based on v0.6.1 calibrated B1 speedup (4.3×–6.4× over v0.5) + Astra PR #7 rational L-caps (78/263 tasks removed for t=12..17) + root-bound caps from PR #146 (15 more tasks; t=14–15 nodes scaled by an estimate from the t=13 ledger).
+        Based on v0.6.1 calibrated B1 speedup (4.3×–6.4× over v0.5) + Astra PR #7 rational L-caps (78/263 tasks removed for t=12..17) + root-bound caps from PR #146 (15 more tasks) + root-coordinate closures at t=14–15 (14 more tasks; both scaled by estimates from the t=13 ledger).
       </div>
     </section>
     <section class="card">
@@ -2405,8 +2405,8 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
   const v061Nodes = [
     { t: 12, deg: '26–28', nodes: 35e9 },
     { t: 13, deg: '28–30', nodes: 350e9 },
-    { t: 14, deg: '30–32', nodes: proposedExclusions ? 1.0e12 : 3.5e12 * rootMid(14) },
-    { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) * (proposedExclusions ? proposedKeep(15).keep : 1) },
+    { t: 14, deg: '30–32', nodes: 1.0e12 },
+    { t: 15, deg: '32–34', nodes: 35e12 * rootMid(15) * COORD_CAP_KEEP[15][0] },
   ];
   const t12Row = cov.find(r => r.t === 12);
   const t12Done = searchDone(t12Row);
@@ -2422,12 +2422,11 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
     if (searchDone(etaCovMap.get(row.t))) {
       return `<tr><td>t=${row.t} (d${row.deg})</td><td>Search done</td><td>–</td><td>–</td><td>–</td></tr>`;
     }
-    const tag = proposedExclusions && row.t >= 14 ? ' · proposed' : '';
     const sec = row.nodes / effNps;
     const coreH = (sec / 3600) * liveVcpus;
     const usd = (sec / 3600) * hourlyFleetUsd;
     return `<tr>
-      <td>t=${row.t} (d${row.deg})${tag}</td>
+      <td>t=${row.t} (d${row.deg})</td>
       <td>~${fmtNodes(row.nodes)}</td>
       <td>${coreH >= 100 ? Math.round(coreH) + 'h' : coreH.toFixed(1) + 'h'}</td>
       <td>${fmtDur(sec)}</td>
@@ -2442,20 +2441,12 @@ const HEAT_ASTRA_EXCL = {
   '11|B0':11,'11|B1':11,'11|A0':10,'11|A1':10,
   '12|B0':9,'12|B1':8,'12|A0':9,'12|A1':8,
   '13|B0':9,'13|B1':9,'13|A0':9,'13|A1':9,
-  '14|B0':9,'14|B1':9,'14|A0':9,'14|A1':8,
-  '15|B0':10,'15|B1':9,'15|A0':10,'15|A1':9,
+  '14|B0':7,'14|B1':7,'14|A0':7,'14|A1':7,
+  '15|B0':8,'15|B1':7,'15|A0':8,'15|A1':8,
   '16|B0':11,'16|B1':10,'16|A0':10,'16|A1':10,
   '17|B0':11,'17|B1':10,'17|A0':11,'17|A1':2,
 };
 const HEAT_ROOT_COORD = {
-  '14|A0': [7, 8],
-  '14|A1': [7],
-  '14|B0': [7, 8],
-  '14|B1': [7, 8],
-  '15|A0': [8, 9],
-  '15|A1': [8],
-  '15|B0': [8, 9],
-  '15|B1': [7, 8],
   '16|A0': [9],
   '16|B0': [9, 10],
   '16|B1': [8],
@@ -2485,7 +2476,6 @@ function proposedKeep(t) {
   return { keep: all ? kept / all : 1, closed };
 }
 function proposedRange(t, nodes) {
-  if (t === 14) return PROPOSED_T14_NODES;
   const k = proposedKeep(t).keep;
   return [nodes[0] * k, nodes[1] * k];
 }
@@ -3348,17 +3338,21 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTestAbout(); });
 const ROOT_CAP_KEEP = { 14: [0.62, 0.75], 15: [0.62, 0.75], 16: [0.76, 0.85], 17: [0.62, 0.75] };
 const rootKept = (t, nodes, i) => nodes * ((ROOT_CAP_KEEP[t] || [1, 1])[i]);
+// Share of each row's nodes the root-coordinate closures leave, on top of the root-bound caps (estimates, not
+// measured). t=14: the 0.37-1.7e12 bracket of the proposal. t=15: a ceiling, each closed cell credited at what
+// the cell at the same depth below its cap cost at t=13.
+const COORD_CAP_KEEP = { 14: [0.24, 0.41], 15: [0.62, 0.62] };
+const coordKept = (t, nodes, i) => nodes * ((COORD_CAP_KEEP[t] || [1, 1])[i]);
 const ETA_ROWS = [
   { t:12, totalTasks:26, nodes:[25e9, 55e9],   verdict:'On track',            cls:'v-ok' },
   { t:13, totalTasks:28, nodes:[250e9, 550e9], verdict:'Feasible',            cls:'v-mid' },
-  { t:14, totalTasks:27, nodes:[rootKept(14, 2.5e12, 0), rootKept(14, 5.5e12, 1)], verdict:'Expensive',         cls:'v-warn' },
-  { t:15, totalTasks:30, nodes:[rootKept(15, 25e12, 0), rootKept(15, 55e12, 1)],   verdict:'Needs new culls',   cls:'v-warn' },
+  { t:14, totalTasks:20, nodes:[coordKept(14, rootKept(14, 2.5e12, 0), 0), coordKept(14, rootKept(14, 5.5e12, 1), 1)], verdict:'Expensive',         cls:'v-warn' },
+  { t:15, totalTasks:23, nodes:[coordKept(15, rootKept(15, 25e12, 0), 0), coordKept(15, rootKept(15, 55e12, 1), 1)], verdict:'Needs new culls',   cls:'v-warn' },
   { t:16, totalTasks:33, nodes:[rootKept(16, 250e12, 0), rootKept(16, 550e12, 1)], verdict:'Needs breakthrough',cls:'v-bad' },
   { t:17, totalTasks:26, nodes:[rootKept(17, 2.5e15, 0), rootKept(17, 5.5e15, 1)], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
 ];
 let etaFleet = 1, etaCull = false, etaSpeed = 5.0, etaBurn = 1.52, etaCovMap = new Map();
 let proposedExclusions = false;
-const PROPOSED_T14_NODES = [0.37e12, 1.7e12];
 function fmtDays(d) {
   if (d < 1/24) return Math.max(1, Math.round(d * 1440)) + 'm';
   if (d < 2) return (d * 24).toFixed(1).replace(/\.0$/, '') + 'h';
@@ -3426,12 +3420,13 @@ function renderEta() {
   patchHtml($('etaFoot'),
     `ETA = calibrated v0.6.1 remaining nodes ÷ live combined speed; cost = ETA × live burn. ` +
     `<b>Root-bound caps:</b> t=14–17 nodes cut to 62–85% for the 15 cells PR #146 removes (estimated from the t=13 ledger, not measured). ` +
+    `<b>Root-coordinate closures:</b> the 14 more cells they remove at t=14 and 15 are counted too: t=14 keeps 24–41% (planning 1,500–3,500 core-hours), ` +
+    `t=15 at most 62% (a ceiling, not a bracket: open cells are not thinned). Estimates, not measured. ` +
     (etaFleet > 1 ? `<b>Bigger fleet:</b> ETA divides by ${etaFleet}, total cost unchanged. ` : '') +
     (etaCull ? `<b>2× cull assumed:</b> remaining nodes, ETA and cost all halve. ` : '') +
-    (proposedExclusions ? `<b>Proposed exclusions on (unreviewed):</b> the outlined heat-map cells read as excluded and every row from t=14 loses them. ` +
-      `<b>t=14</b> uses the proposal's bracket, 0.37–1.7×10¹² nodes (planning 1,500–3,500 core-hours): t=13 cell costs grown at each cell's own rate, with the open cells thinned by their certified branch counts at the low end. ` +
-      `<b>t=15–17</b> are a ceiling, not a bracket: each closed cell is credited at what the cell at the same depth below its cap cost at t=13, and open cells are not thinned, so ` +
-      [15, 16, 17].map(t => `t=${t} keeps ${Math.round(100 * proposedKeep(t).keep)}%`).join(', ') + ` of its nodes. ` +
+    (proposedExclusions ? `<b>Proposed exclusions on (unreviewed):</b> the outlined heat-map cells read as excluded and every row from t=16 loses them. ` +
+      `<b>t=16–17</b> are a ceiling, not a bracket: each closed cell is credited at what the cell at the same depth below its cap cost at t=13, and open cells are not thinned, so ` +
+      [16, 17].map(t => `t=${t} keeps ${Math.round(100 * proposedKeep(t).keep)}%`).join(', ') + ` of its nodes. ` +
       `A B0 cell that closes without its A1 partner is credited nothing, because the t=13 ledger books that tree on A1. Workers do not skip any of these cells. ` : `<b>Proposed exclusions off:</b> every row uses the production caps only; the outlined root-coordinate cells are still enumerated. `) +
     `<b>Cost is modelled, so read it as a floor:</b> it is nodes ÷ live speed × live burn. On 2026-12-22 the same kind of model said $25.32 for AWS while AWS billed $38.35 (1.51×), mostly node-hours the model never counted (docs/COST_ACCOUNTING.md). ` +
     `<b>t=17 is the wall:</b> closing the full proof needs better mathematics, not just more cloud.`);

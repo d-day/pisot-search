@@ -147,7 +147,6 @@ Allowlisted `--set` settings for test jobs (`docs/TEST_RUNS.md`); `PISOT_ASTRA_W
 | `PISOT_TEST_AWS_LIB` | search | `1`/`0` |
 | `PISOT_TEST_WINDOW` | search | `1`–`128` |
 | `PISOT_TEST_STARTUP_BENCH` | search | `1`/`0` |
-| `PISOT_TEST_COORD_CAPS` | search | `1`/`0` |
 | `PISOT_TEST_SHARE_LONG_SEC` | search | `0`–`600` s |
 | `PISOT_TEST_SHARE_FANOUT` | search | `0`–`16` |
 | `PISOT_TEST_SHARE_LOW_WATER` | search | `0`–`128` |
