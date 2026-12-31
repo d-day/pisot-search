@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T18:50:15Z",
+ "generated_at": "2026-12-31T18:50:40Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,66 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/940-step-5-a-15-conditions-certify",
-   "conclusion": "success",
-   "created": "2026-12-31T17:39:35Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53010102752,
-   "jobs": 20,
-   "longest_job": 164.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 951,
-   "slowest_checkout": 6.0,
-   "start_spread": 218.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     152.7,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     100.9,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     95.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     92.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     84.0,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.ops.test_job_status -v",
-     62.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 91.0,
-    "changes": 2.5,
-    "checks": 10.0,
-    "cluster": 52.4,
-    "enum": 3.6,
-    "fleet": 9.7,
-    "gap": 2.0,
-    "rust": 46.9,
-    "turnstile": 2.0,
-    "wait": 3.0
-   },
-   "wall": 224.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "review/940-astra-a15-951",
    "conclusion": "success",
@@ -1653,6 +1593,31 @@
     "wait": 15.0
    },
    "wall": 278.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/dashboard-codename-tooltips",
+   "conclusion": "success",
+   "created": "2026-12-31T18:49:23Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53020019056,
+   "jobs": 9,
+   "longest_job": 22.0,
+   "longest_job_name": "pages",
+   "pr": 967,
+   "slowest_checkout": 6.0,
+   "start_spread": 38.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 9.0,
+    "gap": 4.0,
+    "pages": 22.0,
+    "turnstile": 3.0,
+    "wait": 23.0
+   },
+   "wall": 64.0,
    "warn_sec": 200.0
   }
  ],
