@@ -57,7 +57,7 @@ Every `PISOT_*` line (plain values: no spaces or quotes) is written to `node.env
 
 - **`PROVIDER=aws`:** persistent Spot instance, stop on interruption, found by tag `pisot-cluster=<name>` (or `AWS_NODE_ID`). SSH as `ubuntu` with `AWS_SSH_KEY`.
 - **`PROVIDER=gcp`:** Spot instance, stop on preemption. SSH via `gcloud compute ssh`.
-- **`PROVIDER=oci`:** Oracle Cloud ([docs/ORACLE.md](../../docs/ORACLE.md)). Flex shapes take `OCI_OCPUS` and `OCI_MEMORY_GB`. On demand by default; `OCI_PREEMPTIBLE=1` halves price, deletes on reclaim, and needs `PISOT_S3_QUEUE`. Found by display name (default `pisot-<cluster>`) or `OCI_NODE_ID`. SSH as `ubuntu` with `OCI_SSH_KEY`. Arm shapes (A1, A2, A4) are test-only until parity passes.
+- **`PROVIDER=oci`:** Oracle Cloud ([docs/ORACLE.md](../../docs/ORACLE.md)). Flex shapes take `OCI_OCPUS` and `OCI_MEMORY_GB`. On demand by default; `OCI_PREEMPTIBLE=1` halves the price and needs `PISOT_S3_QUEUE`; a stop then deletes the machine and keeps its disk, and `start.sh` makes a new machine from it (`oci_disks.sh` lists and deletes kept disks). Found by display name (default `pisot-<cluster>`) or `OCI_NODE_ID`. SSH as `ubuntu` with `OCI_SSH_KEY`. Arm shapes (A1, A2, A4) are test-only until parity passes.
 - **`PROVIDER=local`:** user-level systemd unit under `~/.pisot`. No sudo, no cost, never powers off. No autostart unless `LOCAL_AUTOSTART=1` (needs `systemd=true` in WSL). Stopping WSL drains cleanly. Lowest CPU/disk priority; quarter of cores unless `PISOT_WORKERS` is set. Set `PISOT_STATUS_S3_URI` to `status_local_pc.json` to show as `LOCAL`.
 
 ## Confirming a start without SSH (`START_WAIT=node`, the default)

@@ -9,16 +9,24 @@
 # If the node cannot be reached over SSH, the cloud stop (ACPI shutdown) still lets
 # systemd stop the service gracefully. The node is then parked: the orchestrator's
 # watchdog leaves it off until start.sh.
+# An Oracle preemptible node cannot be stopped: its machine is deleted and its disk kept (OCI_KEEP_DISK=0
+#   deletes the disk too). start.sh then makes a new machine from that disk (docs/ORACLE.md).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 do_stop() {
   local st; st="$(node_state)"
+  if oci_preemptible; then
+    say "$CLUSTER: preemptible, so stopping deletes the machine and $([ "$(oci_keep_disk)" = true ] && echo 'keeps its disk' || echo 'DELETES its disk (OCI_KEEP_DISK=0)')"
+  fi
   case "$st" in
-    none|terminated) say "$CLUSTER: no node"; return 0 ;;
+    none|terminated) say "$CLUSTER: no node"; ! oci_preemptible || oci_say_kept; return 0 ;;
     stopped)
-      if [ "$PROVIDER" = oci ] && oci_running_but_guest_off; then
+      if oci_preemptible; then
+        node_stop_cloud || die "$CLUSTER: not deleted"
+        park_node "stopped by stop.sh"
+      elif [ "$PROVIDER" = oci ] && oci_running_but_guest_off; then
         say "$CLUSTER: its guest is powered off but Oracle still lists it as running, and bills it; stopping it"
         node_stop_cloud; park_node "stopped by stop.sh"
       else
@@ -34,11 +42,16 @@ do_stop() {
         warn "$CLUSTER: cannot reach the node over SSH; using the cloud stop (graceful via ACPI)"
       fi
       say "$CLUSTER: powering off"
-      node_stop_cloud
+      node_stop_cloud || { ! oci_preemptible || die "$CLUSTER: not deleted"; }
       park_node "stopped by stop.sh" ;;
     *) die "$CLUSTER: unexpected state '$st'" ;;
   esac
   [ "$NO_WAIT" = 1 ] && return 0
+  if oci_preemptible; then
+    oci_wait_terminated 600 || die "$CLUSTER: Oracle has not finished deleting it"
+    say "$CLUSTER: machine deleted"; [ "$DRY_RUN" = 1 ] || oci_say_kept
+    return 0
+  fi
   wait_state stopped 300 || die "$CLUSTER: did not reach stopped"
   say "$CLUSTER: stopped"
 }
