@@ -133,7 +133,8 @@ It was approved and merged before its independent review, which followed on 2026
 ## What changes
 
 The import pull request makes these changes, following PR #146.\
-It also removes `PISOT_TEST_COORD_CAPS`: a switch that changes nothing would mislead.
+`PISOT_TEST_COORD_CAPS` is now redundant: still accepted, with no effect on cells.\
+A follow-up pull request removes it.
 
 ### Code and tests
 
