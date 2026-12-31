@@ -85,7 +85,7 @@ This is the main check that rules out candidates the search could not discard qu
   The worker skips L = 1 for any trace and degree it is given, which is only justified for its defaults.\
   A second reviewer from another model is still wanted.
 
-### 5. elbowroom: integer-lattice tail — PR [#20](https://github.com/d-day/pisot-search/pull/20)
+### 5. elbowroom: Integer-lattice tail — PR [#20](https://github.com/d-day/pisot-search/pull/20)
 
 - **Claim:** exact quadratic tail rows and a Fincke–Pohst lattice search prune nodes without losing any valid Q.
 - **Used:** `enum_q` v0.8 (commit `d83ae6f`), on by default (`lat_on`, `ENUM_Q_LAT=0` disables); `ENUM_Q_LAT_U=4` became the default at `ENUM_Q_VERSION = 4` in [PR #730](https://github.com/d-day/pisot-search/pull/730) (explicit `ENUM_Q_LAT_U=3` rolls back).
@@ -99,7 +99,7 @@ This is the main check that rules out candidates the search could not discard qu
   Activation review: **Approve with conditions** (met in [PR #730](https://github.com/d-day/pisot-search/pull/730), merged `51270749`).
   Worst-case floating-point safety under `ENUM_Q_TP_FAST=1`, `trace = -2` planted polynomials, and `t = 14..17` production candidates remain unproved.
 
-### 6. elbowroom: energy-LP, Toeplitz and tail-penalty bounds (v0.4/v0.5) — PR [#1](https://github.com/d-day/pisot-search/pull/1)
+### 6. elbowroom: Energy-LP, Toeplitz and tail-penalty bounds (v0.4/v0.5) — PR [#1](https://github.com/d-day/pisot-search/pull/1)
 
 - **Claim:** unit-circle moment, Toeplitz/Verblunsky and energy-LP bounds, plus the certified affine tail penalty, are valid lower bounds.
 - **Used:** on by default in every non-RAW mode.
@@ -157,7 +157,7 @@ This is the main check that rules out candidates the search could not discard qu
   A tie in the count is decided by the numerical root test, which the earlier wording did not say; no tie occurred in 626 candidates rerun.\
   A reviewer from another model is still wanted.
 
-### 10. no-fly-zone: older claimed L caps, the only caps for t ≤ 11 — `CLAIMED` in `worker.py` (initial commit, no PR)
+### 10. no-fly-zone: Older claimed L caps, the only caps for t ≤ 11 — `CLAIMED` in `worker.py` (initial commit, no PR)
 
 - **Claim:** above a degree-dependent cap on L (6 to 14 in case A, 9 to 15 in case B) there is no Pisot unit of trace −2.
 - **Used:** `--caps-mode certified`, the production setting.\
@@ -197,7 +197,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the endpoint-first cut acts: case B1 (lit)](images/exclusions/cut-b1.png)
 
-### 12. last-look: leaf test with a double-precision discriminant — commit `c0ec25f` (enum_q v0.3, no PR)
+### 12. last-look: Leaf test with a double-precision discriminant — commit `c0ec25f` (enum_q v0.3, no PR)
 
 - **Claim:** at a complete Q, the whole-polynomial AM–GM bound `lb`, with the "exact" discriminant of Q, may reject Q when `lb > F0 (1 + 1e-7)`.
 - **Used:** every non-RAW mode, at every leaf (step 4 of `rec` in `enum_q.c`).\
@@ -226,7 +226,7 @@ This is the main check that rules out candidates the search could not discard qu
 - **Status:** fix made and reviewed by a second model; the gaps above are open.\
   Gap found in [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md).
 
-### 13. no-fly-zone: root-bound caps just below ASTRA's — PR [#146](https://github.com/d-day/pisot-search/pull/146)
+### 13. no-fly-zone: Root-bound caps just below ASTRA's — PR [#146](https://github.com/d-day/pisot-search/pull/146)
 
 - **Claim:** fifteen more (t, case, L) cells at t = 14–17 contain no Pisot unit of trace −2.\
   Each is excluded for every first coefficient and every vanishing pattern of Q(1), Q(2), Q(3), by 140 rational certificates.
@@ -250,7 +250,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the root-bound caps sit on the exclusion map (ringed: the 15 squares they added)](images/exclusions/root-caps.png)
 
-### 14. backbone: base derivative chain (Rolle) and v0.2/v0.3 exact prunes — commits `72b0c07`, `6cda40a`, `c0ec25f`
+### 14. backbone: Base derivative chain (Rolle) and v0.2/v0.3 exact prunes — commits `72b0c07`, `6cda40a`, `c0ec25f`
 
 - **Claim:** the derivative-chain enumeration, exact `__int128` `y`/`w`/`u` bounds, Schur–Hermite and Schur `[0, 4]` discriminant caps, `F0`-coupled `Q(0)`/`Q(4)` integer floors, and v0.6.2 lifted pre-loop bounds never drop a valid `Q`.\
   The exact `__int128` part is the `w` and `u` integers and the `Q(0)`/`Q(4)` floors; the `y` bound and the root, interval and sign tests are in double precision.
@@ -264,7 +264,7 @@ This is the main check that rules out candidates the search could not discard qu
   No real polynomial was lost in 1,424 tested (t = 11 to 17, trace ≥ 0, `L ≤ 4`).\
   A second reviewer is wanted.
 
-### 15. last-look: leaf factored AM–GM test — `PR` [#1](https://github.com/d-day/pisot-search/pull/1), commit `743bec8`
+### 15. last-look: Leaf factored AM–GM test — `PR` [#1](https://github.com/d-day/pisot-search/pull/1), commit `743bec8`
 
 - **Claim:** splitting cyclotomic factors `h_m` of degree `≤ 3` (`m ∈ {3,4,5,6,7,8,9,10,12,14,18}`) at the leaf gives a valid lower bound below or equal to the exact factored AM–GM bound.
 - **Used:** `lf_reject` in `muse-resume/pipeline/enum_q.c`, on by default (`ENUM_Q_LEAF_FACTORED=0` disables).
@@ -274,14 +274,14 @@ This is the main check that rules out candidates the search could not discard qu
 - **Status:** reviewed 2026-12-31 by ASTRA, approve with conditions: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).\
   The bound is proven; the `long double` evaluation of `Q'(y_w)` is not certified and is repeated, not re-decided, when the discriminant retry runs.
 
-### 16. bookends: mod-2 parity rule for Case `B`, `δ = 0` — commits `e480efc`, `743bec8`
+### 16. bookends: Mod-2 parity rule for Case `B`, `δ = 0` — commits `e480efc`, `743bec8`
 
 - **Claim:** in Case `B` with even degree (`δ = 0`), `2 | Q(0)` and `2 | Q(4)`, so standalone `B0` may enforce `Q(0), Q(4) ≥ 2` and skip odd `E_t` and `EW_t`.
 - **Used:** `par_B0` in `muse-resume/pipeline/enum_q.c` and the mod-2 filter in `muse-resume/pipeline/q_search.py`.
 - **Read:** `muse-resume/handoff_verify2/caps/REPORT.md` §4 (proves `2 | Q(0)` and `2 | Q(4)`).
 - **Status:** proved in `muse-resume/handoff_verify2/caps/REPORT.md` §4; code reviewed 2026-12-31 by ASTRA, approved: exact parity for both traces ([reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md)).
 
-### 17. twin-pair: shared `A1B0` tree rule — `MODE_A1B0` in `enum_q.c` and `q_search.py`
+### 17. twin-pair: Shared `A1B0` tree rule — `MODE_A1B0` in `enum_q.c` and `q_search.py`
 
 - **Claim:** running `A1` in `MODE_A1B0` (pruning only when both `A1` and `B0` bounds fail, and taking `q_floor = min(A1_floor, 2)`) produces a superset of every valid `Q` for both `A1` and `B0`.\
   `B0` may then filter `A1`'s `qcache` instead of searching its own tree.
@@ -324,13 +324,13 @@ One part is switched on: the closed `t = 14, 15` cells of the root-coordinate ce
 
 | Item | What to review | Read |
 |---|---|---|
-| **cellblock-warden:** root-coordinate certs (`#184`, `#258`, `#215`) | Independent review of `DERIVATION2.md` and `certcheck` | `analysis/root_coordinate_cuts/DERIVATION2.md` |
+| **cellblock-warden:** Root-coordinate certs (`#184`, `#258`, `#215`) | Independent review of `DERIVATION2.md` and `certcheck` | `analysis/root_coordinate_cuts/DERIVATION2.md` |
 | **ASTRA integer walk** (`#71`, `#67`, `#297`) | Premises, `+1` margin, and `L^(2t-1) > 2^72` | `feat/astra-walk-optin`: `docs/ASTRA_WALK.md` |
 | **Cube-pair cut** (`#43`, `#107`) | Whole-cell parity at `t = 13` and `-1e-5` margin | `analysis/cube-pair/README.md` |
 | **`ENUM_Q_TP_FAST`** (`#42`, `#345`) | Double-precision tail-penalty rounding validity | `enum_q.c` (`tp_pen`) |
 | **Extended Case-A walk** (`#171`, `#345`) | Conjectured walk past `d/2`; superseded by `A.9` | `analysis/survivor_stats/FABLE_ANALYSIS.md` |
 | **Trace −3 piggyback** (`#60`, `#296`, `#345`) | Trace −3 subset claim; `k = 2`-specific `B1` cuts | `hanna/trace3-piggyback-doc` |
-| **sidequest:** non-unit branch (`#295`) | Unverified `c_1` windows and `c_0 ≤ -10` kill | `muse-resume/handoff_verify2/nonunit/REPORT.md` |
+| **sidequest:** Non-unit branch (`#295`) | Unverified `c_1` windows and `c_0 ≤ -10` kill | `muse-resume/handoff_verify2/nonunit/REPORT.md` |
 | **Claude pruning proposals** (`#14`) | Draft proofs, non-unit sign/mass identity, dead ends | [docs/CLAUDE_PRUNING_PROPOSALS.md](CLAUDE_PRUNING_PROPOSALS.md) |
 | **Mirror images in `LinForm::upper`** (`PR #625`, merged 2026-12-28) | The identity `c7(4 - y) = -c14(y)` and the other pairs; that eliminating one polynomial of a pair gives another valid upper bound | `analysis/root_coordinate_cuts/DERIVATION2.md` §9; `rust/certcheck/src/table.rs` |
 
@@ -367,7 +367,7 @@ These are unrefereed results, not inputs to the search.
   The write-up calls it an experiment, but commit `e54d1da` put the cut into `enum_q`.\
   It is now item 11 in section A.
 
-### C.1 plusone: degree-16 extension of the D(1) = 16 proof: the degree-9 conditions
+### C.1 plusone: Degree-16 extension of the D(1) = 16 proof: the degree-9 conditions
 
 - **Purpose:** today P₁ is proved unique at degree 16 only among units (constant term ±1); non-units at degree 16 are not covered. The proof of D(1) = 16 in [trace-minus-1-proof/pisot-minimum.pdf](trace-minus-1-proof/pisot-minimum.pdf) pads P to degree 17, which works only for degree d ≤ 15. Padding to degree 19 instead would cover every negative trace at d ≤ 17, units and non-units together. The paper's octics a, b become nonics (degree 9). The conditions below are the degree-9 versions of the paper's Lemma 1 and Proposition 1. They need checking before any enumeration built on them counts.
 - **Setup:** P is the minimal polynomial of a Pisot number θ, with degree d ≤ 17 and trace −k, k ≥ 1, so P = x^d + k x^(d−1) + ⋯. Let F = x^(19−d) P, F\* = x^19 F(1/x) = x^d P(1/x), A = F − F\* and B = F + F\*. Then A(1) = 0 and B(−1) = 0, and with t = 2 + x + 1/x, A = (x − 1) x⁹ a(t) and B = (x + 1) x⁹ b(t) for monic a, b ∈ ℤ[t] of degree 9.
