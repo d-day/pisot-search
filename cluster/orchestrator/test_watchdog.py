@@ -50,6 +50,7 @@ esac
 OCI = r'''#!/bin/bash
 echo "oci $*" >> "$T/calls.log"
 case "$*" in
+  *"compute instance get"*time-created*) echo 2026-01-01T00:00:00.123000+00:00 ;;
   *"compute instance get"*) case "$(cat "$T/state_oci")" in running) echo RUNNING ;; stopped) echo STOPPED ;; *) exit 1 ;; esac ;;
   *"--action START"*) echo running > "$T/state_oci" ;;
   *"--action STOP"*) [ -f "$T/stop_fail" ] && { echo "ServiceError: 403 NotAuthorizedOrNotFound" >&2; exit 1; }; echo stopped > "$T/state_oci" ;;

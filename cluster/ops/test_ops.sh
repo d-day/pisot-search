@@ -61,6 +61,7 @@ case "\$*" in
   *"compute instance list"*'."lifecycle-state" | [0]'*)
     case "\$(cat "$T/state")" in none) echo null ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
   *"compute instance list"*) [ "\$(cat "$T/state")" = none ] && echo null || echo ocid1.instance.test ;;
+  *"compute instance get"*time-created*) [ -f "$T/created" ] && cat "$T/created" || echo 2026-01-01T00:00:00.123000+00:00 ;;
   *"compute instance get"*preemption-action*) [ -f "$T/not_preemptible" ] && echo null || echo TERMINATE ;;
   *"boot-volume list"*) [ -f "$T/bv_down" ] && exit 1; cat "$T/kept" 2>/dev/null ;;
   *"boot-volume-attachment list"*) case "\$*" in *vol.inuse*) echo ocid1.att ;; *) echo null ;; esac ;;
@@ -676,6 +677,17 @@ check "stop.sh of it says already stopped"                       grep -q 'alread
 feed $((NOW-100)); echo running > "$T/state"; reset; nsh node_stop_off_guest; rc=$?
 check "off-guest stop: node reported after parking: nothing"     not_logged 'action'
 check "off-guest stop: node reported after parking: returns 1"   bash -c "[ $rc = 1 ]"
+# A machine made after the marker: the marker is the previous machine's, and this one may still be installing.
+iso() { python3 -c 'import datetime,sys; print(datetime.datetime.fromtimestamp(int(sys.argv[1]), datetime.timezone.utc).isoformat())' "$1"; }
+marker $((NOW-600)) node; feed $((NOW-600)); iso $((NOW-60)) > "$T/created"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: marker from an earlier machine: nothing"  not_logged 'action'
+check "off-guest stop: marker from an earlier machine: returns 1" bash -c "[ $rc = 1 ]"
+check "node_state: marker from an earlier machine: running"      bash -c "[ '$(nstate)' = running ]"
+echo garbage > "$T/created"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: unreadable creation time: nothing"        not_logged 'action'
+iso $((NOW-3000)) > "$T/created"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: marker from this machine: sends STOP"     logged 'action STOP'
+rm -f "$T/created"; echo running > "$T/state"
 marker $((NOW-3600)) alice; feed $((NOW-3600)); reset; nsh node_stop_off_guest; rc=$?
 check "off-guest stop: parked by a person: nothing"              not_logged 'action'
 marker $((NOW-3600)) node; rm -f "$T/feed_body"; reset; nsh node_stop_off_guest; rc=$?
