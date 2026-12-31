@@ -70,6 +70,7 @@ MENTIONED_ONLY = frozenset((
     'cluster/node/README.md',         # docstring in cluster/node/test_grace_commitment.py
     'docs/t14-readiness/certification-problems.md',   # comment in analysis/test_fast_drain.py
     'analysis/cube-pair/astra_a/kernel_a.md',   # docstrings in analysis/test_cube_pair_probe_a.py, test_cube_pair_real_units_a.py
+    'docs/t14-readiness/certification-problems.md',   # comment in analysis/test_fast_drain.py
     'analysis/cube-pair/ERROR_BUDGET_A.md',     # docstrings in analysis/test_cube_pair_consts_a.py, checks/test_enum_q_build_flags.py
 ))
 
