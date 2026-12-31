@@ -11,6 +11,7 @@ import os
 
 ALLOWED_TARGETS = (100, 200, 300, 400, 500, 600, 700)
 MAX_CAP = 700
+LOWER_TARGETS = (25, 100)   # a person may lower only to the free size or to the first step
 
 
 class EscalationError(Exception):
@@ -57,20 +58,49 @@ def verify_bearer(auth_header, secret):
         raise EscalationError('unauthorized', status=401)
 
 
-def escalate_table(target, current, *, auth_header=None, secret=None,
-                   table_name=None, client=None, table=None, tables=None):
-    """Validate auth & bounds, then call DynamoDB update_table symmetrically.
+def lower_table(target, *, auth_header=None, secret=None,
+                table_name=None, client=None, table=None, tables=None):
+    """Lower one table on a person's request (the dashboard's down arrow).
 
-    `table` (from the request) names one of the pool tables in PISOT_DDB_TABLES; left out, the
-    default table PISOT_DDB_TABLE is raised, as before.  Any other name is refused.
-
-    Returns a JSON-serializable dict describing the updated capacity.
+    Kept apart from `escalate_table`, which must never lower.  The target is 25 or 100 and must be
+    below the live capacity, so the live size has to be readable: there is no fallback here.
     """
     if secret is None:
         secret = os.environ.get('PISOT_DDB_ESCALATE_TOKEN', '')
     verify_bearer(auth_header, secret)
-    cap = validate_target(target, current)
+    if isinstance(target, bool) or not isinstance(target, int) or target not in LOWER_TARGETS:
+        raise EscalationError('a lowering must go to 25 or 100', status=400)
+    table_name, client = _table_and_client(table_name, client, table, tables)
+    try:
+        info = (client.describe_table(TableName=table_name) or {}).get('Table') or {}
+    except Exception as exc:
+        raise EscalationError(f'cannot read the live size, so not lowering: {type(exc).__name__}', status=502) from exc
+    if info.get('TableStatus') != 'ACTIVE':
+        raise EscalationError(f"table is {info.get('TableStatus')}; wait until ACTIVE", status=409)
+    pt = info.get('ProvisionedThroughput') or {}
+    sizes = [int(pt.get(k) or 0) for k in ('ReadCapacityUnits', 'WriteCapacityUnits')]
+    # Both halves must be at or above the target, or this call would raise one of them.
+    if max(sizes) <= target or min(sizes) < target:
+        raise EscalationError(f'target must be below the live capacity ({max(sizes)})', status=400)
+    try:
+        client.update_table(TableName=table_name, ProvisionedThroughput={
+            'ReadCapacityUnits': target, 'WriteCapacityUnits': target})
+    except Exception as exc:
+        code = getattr(exc, 'response', {}).get('Error', {}).get('Code', '')
+        if code == 'LimitExceededException':
+            raise EscalationError('AWS allows no more lowerings of this table right now '
+                                  '(4 at the start of a UTC day, then one more each hour); try again within the hour',
+                                  status=429) from exc
+        if code == 'ResourceInUseException':
+            raise EscalationError('table is already updating', status=409) from exc
+        raise
+    return {'ok': True, 'table': table_name, 'actual': target, 'max': MAX_CAP,
+            'read_capacity_units': target, 'write_capacity_units': target,
+            'decreases_today': int(pt.get('NumberOfDecreasesToday') or 0) + 1}
 
+
+def _table_and_client(table_name, client, table, tables):
+    """The table a request is about (default PISOT_DDB_TABLE, or a pool table by name) and a client for it."""
     if table_name is None:
         table_name = os.environ.get('PISOT_DDB_TABLE', '')
     if not table_name:
@@ -91,6 +121,24 @@ def escalate_table(target, current, *, auth_header=None, secret=None,
             raise EscalationError('boto3 not installed', status=501) from exc
         region = table_region or os.environ.get('AWS_REGION') or os.environ.get('AWS_DEFAULT_REGION')
         client = boto3.client('dynamodb', region_name=region) if region else boto3.client('dynamodb')
+    return table_name, client
+
+
+def escalate_table(target, current, *, auth_header=None, secret=None,
+                   table_name=None, client=None, table=None, tables=None):
+    """Validate auth & bounds, then call DynamoDB update_table symmetrically.
+
+    `table` (from the request) names one of the pool tables in PISOT_DDB_TABLES; left out, the
+    default table PISOT_DDB_TABLE is raised, as before.  Any other name is refused.
+
+    Returns a JSON-serializable dict describing the updated capacity.
+    """
+    if secret is None:
+        secret = os.environ.get('PISOT_DDB_ESCALATE_TOKEN', '')
+    verify_bearer(auth_header, secret)
+    cap = validate_target(target, current)
+
+    table_name, client = _table_and_client(table_name, client, table, tables)
 
     if hasattr(client, 'describe_table'):
         desc = None

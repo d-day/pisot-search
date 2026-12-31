@@ -53,6 +53,12 @@ class TestHandler(unittest.TestCase):
             lambda t, c, **kw: real(t, c, client=self.ddb, table_name='pisot-pieces', **kw))
         patcher.start()
         self.addCleanup(patcher.stop)
+        lower = de.lower_table
+        low = mock.patch.object(
+            lam, 'lower_table',
+            lambda t, **kw: lower(t, client=self.ddb, table_name='pisot-pieces', **kw))
+        low.start()
+        self.addCleanup(low.stop)
         env = mock.patch.dict(os.environ, {lam.TOKEN_ENV: 'tok'})
         env.start()
         self.addCleanup(env.stop)
@@ -103,6 +109,37 @@ class TestHandler(unittest.TestCase):
         status, _ = self.call(event({'target': 100, 'current': 25}))
         self.assertEqual(status, 400)
         self.assertEqual(self.ddb.calls, [])
+
+    def test_lower_goes_to_100_or_25(self):
+        for target in (100, 25):
+            self.ddb.live = 500
+            status, body = self.call(event({'action': 'lower', 'target': target, 'current': 500}))
+            self.assertEqual((status, body['actual']), (200, target))
+        self.assertEqual([c['ProvisionedThroughput']['WriteCapacityUnits'] for c in self.ddb.calls], [100, 25])
+
+    def test_lower_refusals(self):
+        cases = ((500, 200, 'tok', 400), (500, True, 'tok', 400), (100, 100, 'tok', 400), (25, 100, 'tok', 400),
+                 (500, 100, 'wrong', 401))
+        for live, target, token, want in cases:
+            self.ddb.live = live
+            status, _ = self.call(event({'action': 'lower', 'target': target, 'current': 700}, token=token))
+            self.assertEqual(status, want, (live, target))
+        self.ddb.live, self.ddb.status = 500, 'UPDATING'
+        self.assertEqual(self.call(event({'action': 'lower', 'target': 100}))[0], 409)
+        self.assertEqual(self.call(event({'action': 'sideways', 'target': 100}))[0], 400)
+        self.assertEqual(self.ddb.calls, [])
+
+    def test_lower_never_guesses_the_live_size(self):
+        with mock.patch.object(self.ddb, 'describe_table', side_effect=RuntimeError('denied')):
+            self.assertEqual(self.call(event({'action': 'lower', 'target': 100, 'current': 500}))[0], 502)
+        self.assertEqual(self.ddb.calls, [])
+
+    def test_no_lowerings_left_is_429_in_plain_words(self):
+        self.ddb.live, self.ddb.fail = 500, RuntimeError('limit')
+        self.ddb.fail.response = {'Error': {'Code': 'LimitExceededException'}}
+        status, body = self.call(event({'action': 'lower', 'target': 100, 'current': 500}))
+        self.assertEqual(status, 429)
+        self.assertIn('no more lowerings', body['error'])
 
     def test_table_updating_is_409(self):
         self.ddb.status = 'UPDATING'

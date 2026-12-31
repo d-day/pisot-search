@@ -2,7 +2,7 @@
 
 `ddb_escalate.py` holds the rules; this file only reads the Function URL request and
 writes the reply. The relay calls it with a POST: a JSON body `{target, current, ...}` and
-an `Authorization: Bearer <token>` header. The token is the Lambda setting
+an `Authorization: Bearer <token>` header. `action: "lower"` in the body lowers instead of raising. The token is the Lambda setting
 `DDB_UPDATE_TOKEN`, the same name the relay uses. The table name comes from
 `PISOT_DDB_TABLE`; a request may name another pool table, which must be in
 `PISOT_DDB_TABLES` ("name:region,..."). In the zip this file is `lambda_function.py` (handler
@@ -12,7 +12,7 @@ import base64
 import json
 import os
 
-from ddb_escalate import EscalationError, escalate_table
+from ddb_escalate import EscalationError, escalate_table, lower_table
 
 TOKEN_ENV = 'DDB_UPDATE_TOKEN'
 
@@ -49,12 +49,16 @@ def handler(event, _context):
     if not isinstance(body, dict):
         return _reply(400, {'ok': False, 'error': 'body must be a JSON object'})
     try:
-        result = escalate_table(
-            body.get('target'), body.get('current'),
-            auth_header=headers.get('authorization'),
-            secret=os.environ.get(TOKEN_ENV, ''),
-            table=body.get('table') or None,
-        )
+        common = {'auth_header': headers.get('authorization'),
+                  'secret': os.environ.get(TOKEN_ENV, ''),
+                  'table': body.get('table') or None}
+        action = body.get('action') or 'raise'
+        if action == 'lower':
+            result = lower_table(body.get('target'), **common)
+        elif action == 'raise':
+            result = escalate_table(body.get('target'), body.get('current'), **common)
+        else:
+            raise EscalationError('action must be raise or lower', status=400)
     except EscalationError as exc:
         print(json.dumps({'ok': False, 'status': exc.status, 'error': str(exc)[:200]}))
         return _reply(exc.status, {'ok': False, 'error': str(exc)})
