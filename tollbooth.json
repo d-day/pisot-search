@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T07:41:29Z",
+ "generated_at": "2026-12-31T07:42:30Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 320.0,
@@ -9,74 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/a6-astra-review",
-   "conclusion": "success",
-   "created": "2026-12-31T06:57:05Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52919602771,
-   "jobs": 18,
-   "longest_job": 109.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 900,
-   "slowest_checkout": 5.0,
-   "start_spread": 136.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     101.7,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     93.1,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     86.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     86.2,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     72.7,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     71.5,
-     60.0
-    ],
-    [
-     "analysis/test_walk_compare_harness.py",
-     69.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     68.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 55.5,
-    "changes": 3.5,
-    "checks": 4.5,
-    "cluster": 41.5,
-    "fleet": 15.0,
-    "gap": 16.0,
-    "turnstile": 4.0,
-    "wait": 2.0
-   },
-   "wall": 143.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "docs/proof-import-proposal",
    "conclusion": "success",
@@ -1758,6 +1690,31 @@
    },
    "wall": 238.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/fleet-node-tags",
+   "conclusion": "success",
+   "created": "2026-12-31T07:40:55Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52925246609,
+   "jobs": 9,
+   "longest_job": 23.0,
+   "longest_job_name": "pages",
+   "pr": null,
+   "slowest_checkout": 5.0,
+   "start_spread": 43.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 8.0,
+    "gap": 9.0,
+    "pages": 23.0,
+    "turnstile": 4.0,
+    "wait": 6.0
+   },
+   "wall": 54.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
