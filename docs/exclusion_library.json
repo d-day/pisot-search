@@ -1171,7 +1171,7 @@
    "review_items": [
     "A.8"
    ],
-   "title": "weighin: ASTRA mass-moment prefix prune",
+   "title": "weigh-in: ASTRA mass-moment prefix prune",
    "version": "enum_q v0.5",
    "who": "ASTRA (commit 55702cd)",
    "plain": "A Fourier-minorant bound on the mass moments excludes prefixes of the coefficient list.",

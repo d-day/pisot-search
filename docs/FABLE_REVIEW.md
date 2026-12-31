@@ -129,7 +129,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the Φ₃ cut acts: case B1 (lit)](images/exclusions/cut-b1.png)
 
-### 8. weighin: ASTRA mass-moment prefix prune — commit `55702cd` (no PR)
+### 8. weigh-in: ASTRA mass-moment prefix prune — commit `55702cd` (no PR)
 
 - **Claim:** a Fourier-minorant bound on mass moments excludes prefixes.
 - **Used:** `enum_q` v0.5, on automatically at L ≥ 7 (`astra_dfs`, `astra_mode_prune`; `ENUM_Q_ASTRA` controls it).
@@ -369,7 +369,7 @@ These are unrefereed results, not inputs to the search.
   The write-up calls it an experiment, but commit `e54d1da` put the cut into `enum_q`.\
   It is now item 11 in section A.
 
-### C.1 plusone: Degree-16 extension of the D(1) = 16 proof: the degree-9 conditions
+### C.1 plus-one: Degree-16 extension of the D(1) = 16 proof: the degree-9 conditions
 
 - **Purpose:** today P₁ is proved unique at degree 16 only among units (constant term ±1); non-units at degree 16 are not covered. The proof of D(1) = 16 in [trace-minus-1-proof/pisot-minimum.pdf](trace-minus-1-proof/pisot-minimum.pdf) pads P to degree 17, which works only for degree d ≤ 15. Padding to degree 19 instead would cover every negative trace at d ≤ 17, units and non-units together. The paper's octics a, b become nonics (degree 9). The conditions below are the degree-9 versions of the paper's Lemma 1 and Proposition 1. They need checking before any enumeration built on them counts.
 - **Setup:** P is the minimal polynomial of a Pisot number θ, with degree d ≤ 17 and trace −k, k ≥ 1, so P = x^d + k x^(d−1) + ⋯. Let F = x^(19−d) P, F\* = x^19 F(1/x) = x^d P(1/x), A = F − F\* and B = F + F\*. Then A(1) = 0 and B(−1) = 0, and with t = 2 + x + 1/x, A = (x − 1) x⁹ a(t) and B = (x + 1) x⁹ b(t) for monic a, b ∈ ℤ[t] of degree 9.
