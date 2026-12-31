@@ -725,6 +725,13 @@ check "oci preemptible: the disk is kept by default"  bash -c "grep -q 'preserve
 { cat "$T/ops/clusters/t-ocip.env"; echo OCI_KEEP_DISK=0; } > "$T/ops/clusters/t-ocid.env"
 out="$(ops deploy.sh t-ocid --yes --dry-run)"
 check "oci preemptible: OCI_KEEP_DISK=0 deletes the disk too" bash -c "grep -q 'preserveBootVolume.*false' <<<'$out' && grep -q 'disk deleted too' <<<'$out'"
+check "oci preemptible: no delete tag unless asked"  bash -c "! grep -q 'defined-tags' <<<'$out'"
+{ cat "$T/ops/clusters/t-ocip.env"; echo OCI_DELETE_TAG=ops.node-delete; } > "$T/ops/clusters/t-ocit.env"
+ops deploy.sh t-ocit --yes --dry-run > "$T/tag.out" 2>&1
+check "oci preemptible: OCI_DELETE_TAG marks the machine" bash -c "tr -d '\\\\' < '$T/tag.out' | grep -q 'defined-tags.*\"ops\":{\"node-delete\":\"allowed\"}'"
+echo OCI_PREEMPTIBLE=0 >> "$T/ops/clusters/t-ocit.env"
+ops deploy.sh t-ocit --yes --dry-run > "$T/tag.out" 2>&1
+check "oci on demand: never gets the delete tag"    bash -c "grep -q 'instance launch' '$T/tag.out' && ! grep -q 'defined-tags' '$T/tag.out'"
 rm -f "$T/ended" "$T/kept"; echo running > "$T/state"; reset
 out="$(ops stop.sh t-ocip)"
 check "preemptible stop: drains first"              logged 'USR1'

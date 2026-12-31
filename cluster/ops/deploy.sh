@@ -109,6 +109,11 @@ deploy_oci() {
   confirm "Create it?" || die "aborted"
   ud="$(mktemp)"; chmod 600 "$ud"; make_userdata > "$ud"
   [ "$pre" = 1 ] && preopt=(--preemptible-instance-config "{\"preemptionAction\":{\"type\":\"TERMINATE\",\"preserveBootVolume\":$(oci_keep_disk)}}")
+  # The tag that lets the orchestrator delete this machine once its guest is off (docs/ORCHESTRATOR.md). Preemptible only.
+  if [ "$pre" = 1 ] && [ -n "${OCI_DELETE_TAG:-}" ]; then
+    [[ "$OCI_DELETE_TAG" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || die "OCI_DELETE_TAG must be <tag namespace>.<tag key>"
+    preopt+=(--defined-tags "{\"${OCI_DELETE_TAG%%.*}\":{\"${OCI_DELETE_TAG#*.}\":\"allowed\"}}")
+  fi
   if [ -n "$disk" ]; then src=(--source-boot-volume-id "$disk"); else src=(--image-id "$img" --boot-volume-size-in-gbs "$boot"); fi
   # --no-retry: the CLI otherwise repeats an "Out of host capacity" refusal for about two minutes before saying so.
   id="$(run oci_cli --no-retry compute instance launch --compartment-id "$OCI_COMPARTMENT_ID" --availability-domain "$ad" \

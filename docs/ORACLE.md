@@ -96,12 +96,15 @@ Tried on 2026-12-31, about 01:00 to 01:18 UTC, in `us-ashburn-1`:
 | E5, 8 and 16 OCPU | refused, all 3 domains |
 | E4, 16 OCPU | accepted in AD-3 |
 
-- **Large E6:** 83 OCPU had no capacity in any domain, even at full price.
+- **Not a quota problem:** the account may use 83 E5, 83 E6 and 100 E4 OCPUs per domain. Oracle has no free host that large.
+- **Largest free sizes at full price (01:52 UTC, sizes tried):** E6 16 (AD-3 only), E5 48 (all three), E4 64 (AD-1, AD-2) and 16 (AD-3). Preemptible launches can still be refused.
 - **A refused launch** changes nothing and costs nothing; `deploy.sh` reports it in seconds.
 
 ### Known gaps
 
-- **A node that shuts itself off is still billed.** Oracle kept saying `RUNNING` after `oci-pre1` powered off. The node (`PISOT_CLOUD_STOP`) and the orchestrator (`ORCH_STOP_OFF_GUESTS`) both have code to delete it, but neither has permission. Until an IAM policy grants `INSTANCE_DELETE`, run `stop.sh` when the work ends.
+Two things still need work before relying on these nodes unattended.
+
+- **A node that shuts itself off is still billed.** Oracle kept saying `RUNNING` after `oci-pre1` powered off. The node (`PISOT_CLOUD_STOP`) and the orchestrator (`ORCH_STOP_OFF_GUESTS`) both have code to delete it. Only the orchestrator has permission, and only for machines tagged through `OCI_DELETE_TAG` ([ORCHESTRATOR.md](ORCHESTRATOR.md)). Until that has worked once for real, check that the machine is gone when the work ends.
 - **The two-minute warning is not used.** Oracle sends it only through its Events service, not to the machine. Work since the last copy to the bucket (`PISOT_CKPT_SYNC_SEC`, 600 s) is then only on the kept disk.
 
 ## Always Free

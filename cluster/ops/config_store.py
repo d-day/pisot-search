@@ -76,6 +76,7 @@ PUBLIC_SAFE_KEYS = frozenset({
     'LOCAL_AUTOSTART',
     'OCI_BOOT_GB',
     'OCI_KEEP_DISK',
+    'OCI_DELETE_TAG',
     'OCI_MEMORY_GB',
     'OCI_OCPUS',
     'OCI_PREEMPTIBLE',
