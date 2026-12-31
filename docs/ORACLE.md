@@ -102,9 +102,11 @@ Tried on 2026-12-31, about 01:00 to 01:18 UTC, in `us-ashburn-1`:
 
 ### Known gaps
 
-Two things still need work before relying on these nodes unattended.
+One thing works but is young, and one still needs work.
 
-- **A node that shuts itself off is still billed.** Oracle kept saying `RUNNING` after `oci-pre1` powered off. The node (`PISOT_CLOUD_STOP`) and the orchestrator (`ORCH_STOP_OFF_GUESTS`) both have code to delete it. Only the orchestrator has permission, and only for machines tagged through `OCI_DELETE_TAG` ([ORCHESTRATOR.md](ORCHESTRATOR.md)). That worked in its one live test on 2026-12-31: gone about 5 minutes after the node powered off. The node's own delete was refused (`404`) in that test. It has had its own policy (`pisot-preemptible`, tagged machines only) since then, not yet proven, so count on the orchestrator alone for now.
+- **A node that shuts itself off is billed until its machine is deleted.** Oracle keeps saying `RUNNING` after the guest powers off, so two layers delete it. Both cover only machines tagged through `OCI_DELETE_TAG`.
+  - **The node (`PISOT_CLOUD_STOP`):** deletes itself through the dynamic group and policy `pisot-preemptible`, whose permissions match the orchestrator's delete. Worked in one live test on 2026-12-31.
+  - **The orchestrator (`ORCH_STOP_OFF_GUESTS`):** deletes it if the node did not ([ORCHESTRATOR.md](ORCHESTRATOR.md)). Also worked in one live test on 2026-12-31, about 5 minutes after the node powered off.
 - **The two-minute warning is not used.** Oracle sends it only through its Events service, not to the machine. Work since the last copy to the bucket (`PISOT_CKPT_SYNC_SEC`, 600 s) is then only on the kept disk.
 
 ## Always Free

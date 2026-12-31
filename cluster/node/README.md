@@ -18,7 +18,7 @@ These files make up the node agent and its unit tests.
 | `cloud_init_once.sh` | Disables cloud-init after AWS boot |
 | `update.sh` | Safe self-update (holds in-flight work) |
 | `run.sh` | Runs worker, feed, cost guard |
-| `cloud_stop.py` | Oracle `SOFTSTOP` before poweroff |
+| `cloud_stop.py` | Oracle stop or delete before poweroff |
 | `job_loop.py` | Shared job-list loop (`docs/JOBS.md`) |
 | `aws_lib.py`, `aws_lib.txt` | Pinned in-process AWS library |
 | `strays.py` | Detects hand-started searches |
@@ -85,7 +85,7 @@ The orchestrator sends that stop within ~4 minutes (`ORCH_STOP_OFF_GUESTS`, `doc
 
 - **Setting:** `PISOT_CLOUD_STOP` (default on; `0` disables). Uses metadata service + `HANDLERS` table; no-op on AWS/GCP.
 - **Oracle:** uses instance principal + `openssl` to call `SOFTSTOP`. Refused until an IAM policy grants it; never raises; 25 s timeout; `sudo poweroff` runs regardless (`test_grace_commitment.py` checks call placement).
-- **Oracle preemptible:** there is no stop, so it asks Oracle to delete the machine instead, and to keep or delete the disk (`PISOT_CLOUD_STOP_HOW`, written by `deploy.sh`). No IAM policy grants this yet, so it is refused ([ORACLE.md](../../docs/ORACLE.md), "Preemptible nodes").
+- **Oracle preemptible:** there is no stop, so it asks Oracle to delete the machine instead, and to keep or delete the disk (`PISOT_CLOUD_STOP_HOW`, written by `deploy.sh`). The IAM policy `pisot-preemptible` allows it for machines tagged through `OCI_DELETE_TAG` (worked live once, 2026-12-31) ([ORACLE.md](../../docs/ORACLE.md), "Preemptible nodes").
 - **Logs:** `cloud_stop:` line in `run.sh` / budget guard logs and `$DATA/cloud_stop.log`.
 
 ## Updating
