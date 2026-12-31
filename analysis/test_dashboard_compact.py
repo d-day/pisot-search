@@ -6,8 +6,11 @@ Run: python3 analysis/test_dashboard_compact.py
 Renders the real docs/dashboard.html in node (analysis/dashboard_page.js).
 Skipped, and says so, where node is missing.
 """
+import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,7 +53,7 @@ def test_no_provider_cards():
     # Chart sits in the Nodes slot above the grid; opening Nodes swaps it out at the same height.
     assert html.index('id="nodesSlot"') < html.index('id="sparkCard"') < html.index('id="heatGrid"')
     assert 'const SPARK_H = 153;' in html and 'syncNodesSlot' in html
-    order = [html.index(f'id="sw{p}"') for p in ('Gcp', 'Aws', 'Ora', 'Orb', 'Local')]
+    order = [html.index(f'id="sw{p}"') for p in ('Gcp', 'Aws', 'Ora', 'Local')]
     assert order == sorted(order), 'provider switches out of order'
     assert '/status_orchestrator.json' in html
     # The orchestrator bar's only button is dashboard-local: expand the node
@@ -84,14 +87,14 @@ def test_pills_and_bar():
     plain, full, late, alert = pages
 
     assert '☠' not in str(plain), 'no skull'
-    # The Oracle boxes start off; their status dot still carries the full status as its tooltip.
-    assert not plain['switches']['ora']['pill'] and not plain['switches']['orb']['pill'], plain['switches']
-    assert plain['status']['pills']['Ora'] == 'ORA-SMALL: offline · 0/3 up (0 vCPUs)', plain['status']['pills']
+    # ORA starts off; its status dot still carries the full status as its tooltip.
+    assert not plain['switches']['ora']['pill'], plain['switches']
+    assert plain['status']['pills']['Ora'] == 'ORA: offline · 0/4 up (0 vCPUs)', plain['status']['pills']
     assert plain['orch']['html'] == '<span class="dot"></span> watchdog not set up' and plain['orch']['cls'] == []
 
-    # A live ORA-SMALL node switches its pill on; ORA-BIG has no feed here and stays off.
-    assert full['switches']['ora']['pill'] and not full['switches']['orb']['pill'], full['switches']
-    assert full['status']['pills']['Ora'].startswith('ORA-SMALL: live · feed ') and full['status']['pills']['Ora'].endswith(' · 1/3 up (16 vCPUs)'), full['status']['pills']
+    # A live Oracle node switches the pill on; the other three have no feed here.
+    assert full['switches']['ora']['pill'], full['switches']
+    assert full['status']['pills']['Ora'].startswith('ORA: live · feed ') and full['status']['pills']['Ora'].endswith(' · 1/4 up (16 vCPUs)'), full['status']['pills']
     # The ring of each cluster pill is a CPU gauge: its arc is the feed's cpu_pct, and an offline feed is a bare track.
     assert full['status']['pillCpu']['Ora'] == 90 and 'CPU 90% · ' in full['status']['pills']['Ora'], full['status']
     assert plain['status']['pillCpu']['Ora'] == 0, plain['status']['pillCpu']
@@ -146,8 +149,8 @@ def test_oracle_burst_nodes_have_pills():
                       ('ORA-S3', 'status_oci_s3_ad1.json')):
         assert f"{{ tag: '{tag}', url: " in html and f'/{feed}' in html, tag
     assert "tag: 'ORA-1'" not in html and "tag: 'ORA-A1'" not in html, 'no node that does not exist'
-    assert html.count("{ tag: 'ORA-") == 4, 'exactly the three burst nodes and the big node'
-    assert "{ tag: 'ORA-BIG', url: " in html and '/status_oci_big_1.json' in html
+    assert html.count("{ tag: 'ORA-") == 4, 'exactly the three burst nodes and the 12-OCPU E5 node'
+    assert "{ tag: 'ORA-E5-12', url: " in html and '/status_oci_big_1.json' in html
     print('[ok] the page polls the E5, E3 and Standard3 burst nodes')
 
 
@@ -160,10 +163,43 @@ def test_github_button():
     print('[ok] the header has a button to the GitHub repository')
 
 
+def test_open_node_list_is_as_tall_as_its_rows():
+    """The open list was pinned to its own measured height, so a list first measured short stayed one row tall."""
+    if not shutil.which('node'):
+        print('[skip] node is not installed')
+        return
+    with open(HTML, encoding='utf-8') as f:
+        html = f.read()
+    fn = html[html.index('let nodesSlotH = 0;'):html.index('function renderOrch(')]
+    # A small layout model: the list fills a slot with a fixed height (CSS height:100%), else it is as tall as its rows.
+    js = """
+const cls = (...c) => { const s = new Set(c); return { contains: x => s.has(x), toggle: (x, on) => { on ? s.add(x) : s.delete(x); } }; };
+let rows = 1;
+const slot = { style: { height: '' }, offsetWidth: 800 };
+const box = { classList: cls('hidden'), className: 'hidden', innerHTML: 'rows', style: {},
+  get offsetHeight() { return box.style.height !== 'auto' && slot.style.height ? parseInt(slot.style.height) : rows * 30; } };
+const chart = { classList: cls() };
+const $ = id => ({ nodesSlot: slot, orchNodes: box, sparkCard: chart })[id] || null;
+let orchExpanded = true, lastOrch = {};
+""" + fn + """
+const seen = [];
+const look = () => { syncNodesSlot(); seen.push([slot.style.height, box.offsetHeight]); };
+look(); rows = 9; look(); rows = 4; look();      // open: one row, then nine, then four
+orchExpanded = false; look();                    // closed: the chart takes the list's height
+rows = 12; orchExpanded = true; look();          // open again with more rows
+console.log(JSON.stringify(seen));
+"""
+    out = subprocess.run(['node', '-e', js], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [['', 30], ['', 270], ['', 120], ['120px', 120], ['', 360]], out.stdout
+    print('[ok] the open node list is as tall as its rows, and the chart keeps that height when it closes')
+
+
 if __name__ == '__main__':
     test_short_counts()
     test_github_button()
     test_no_provider_cards()
+    test_open_node_list_is_as_tall_as_its_rows()
     test_pills_and_bar()
     test_idle_and_off()
     test_oracle_burst_nodes_have_pills()

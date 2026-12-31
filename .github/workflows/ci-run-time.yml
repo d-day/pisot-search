@@ -33,4 +33,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-        run: python3 checks/ci_run_time.py --repo "$REPO" --run-id "$RUN_ID"
+          LIMITS_URL: https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_ci_limits.json
+        run: python3 checks/ci_run_time.py --repo "$REPO" --run-id "$RUN_ID" --limits-url "$LIMITS_URL"

@@ -17,7 +17,7 @@ import watch_status as ws  # noqa: E402
 
 
 def _worker_tables():
-    """CLAIMED, ASTRA_EXCL_L and ROOT_EXCL_L literals from worker.py (defined inside main())."""
+    """CLAIMED and the three exclusion table literals from worker.py (defined inside main())."""
     tree = ast.parse(open(os.path.join(PIPE, 'worker.py')).read())
     out = {}
     for node in ast.walk(tree):
@@ -59,11 +59,12 @@ def _universe_size(t):
 
 def test_universe_sizes():
     got = [_universe_size(t) for t in range(12, 18)]
-    # 15 fewer than with Astra's caps alone ([26, 28, 32, 34, 36, 29]): the root-bound caps
-    # remove 5, 4, 3 and 3 cells at t = 14, 15, 16 and 17.
-    assert got == [26, 28, 27, 30, 33, 26], got
+    # 29 fewer than with Astra's caps alone ([26, 28, 32, 34, 36, 29]): the root-bound caps
+    # remove 5, 4, 3 and 3 cells at t = 14, 15, 16 and 17, and the root-coordinate closures
+    # 7 more at t = 14 and at t = 15 (proof universe changed, approved 2026-12-31; was 27, 30).
+    assert got == [26, 28, 20, 23, 33, 26], got
     # t<12 has no Astra exclusions, so earlier denominators are unchanged.
-    print('[ok] certified+Astra+root universe t=12..17 =', got)
+    print('[ok] certified+Astra+root+coordinate universe t=12..17 =', got)
 
 
 def test_collect_state_on_ledger():

@@ -28,6 +28,10 @@ case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*)
     echo "pid=99 uid=1 worker.py --test-run ${PISOT_SPECULATIVE_RUN_ID:-x}"; exit 1
   fi
   exit "${STUB_STRAYS_RC:-0}" ;;
+*restore_cost_state.py*) echo "restore $*" >> "$STUB_ARGS_LOG.restore"; echo "[restore-spend] stub"
+  # STUB_RESTORE_SEQ: a file with one exit code per call, taken in order; then STUB_RESTORE_RC.
+  if [ -s "${STUB_RESTORE_SEQ:-/nonexistent}" ]; then rc="$(head -n 1 "$STUB_RESTORE_SEQ")"; sed -i 1d "$STUB_RESTORE_SEQ"; exit "$rc"; fi
+  exit "${STUB_RESTORE_RC:-0}" ;;
 *aws_lib.py*) echo "$*" >> "$STUB_ARGS_LOG.awslib"; [ -n "${STUB_LIB:-}" ] || exit 1; echo "$STUB_LIB" ;;
 *wind_down.py*) echo "wind_down $*" >> "$STUB_ARGS_LOG.runs" ;;
 *startup_bench.py*) echo "bench $*" >> "$STUB_ARGS_LOG.bench"; echo "Bench: 1.0M nodes/s" ;;
@@ -286,6 +290,35 @@ fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_JOB_ID=bench-1 | gr
 fresh; run_node PISOT_POST=off PISOT_COST_LEDGER=local PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=run-a | grep -q 'exit=0' || fail "ledger on, test: node did not finish"
 [ "$(cat "$TMP/data/activity")" = "test:run-a" ] || fail "a test run must be labelled test:<run>, not $(cat "$TMP/data/activity")"
 
+# 7b. Spend on a fresh disk (docs/ORACLE.md, "Flex nodes"): only with PISOT_RESTORE_SPEND=1 and no cost_state.json is the
+#     node's own last status feed read, BEFORE the status sidecar starts. A node that has the file, or is not flex, reads nothing.
+URI=s3://bucket/status_x.json; CS="$TMP/data/cost_state.json"; REST="$STUB_ARGS_LOG.restore"
+fresh; rm -f "$CS" "$REST"; run_node PISOT_POST=off PISOT_STATUS_S3_URI=$URI | grep -q 'exit=0' || fail "restore off: node did not finish"
+[ -e "$REST" ] && fail "the spend was looked up without PISOT_RESTORE_SPEND"
+fresh; echo '{"cum_usd": 3}' > "$CS"; rm -f "$REST"; run_node PISOT_POST=off PISOT_STATUS_S3_URI=$URI PISOT_RESTORE_SPEND=1 | grep -q 'exit=0' || fail "restore, file there: node did not finish"
+[ -e "$REST" ] && fail "a node that has cost_state.json looked up its spend again"
+fresh; rm -f "$CS" "$REST"; run_node PISOT_POST=off PISOT_STATUS_S3_URI=$URI PISOT_RESTORE_SPEND=1 | grep -q 'exit=0' || fail "restore, file missing: node did not finish"
+grep -q -- "--uri $URI --cost-state $CS" "$REST" || fail "the spend was not looked up from the node's own feed: $(cat "$REST" 2>/dev/null)"
+grep -q 'watch_status.py' "$STUB_ARGS_LOG" || fail "after a restored spend the status feed must start"
+# the feed cannot be read at first, then can: retried, then it goes on as a node that restored its spend
+RUNS="$STUB_ARGS_LOG.runs"; SEQ="$TMP/restore.seq"
+fresh; rm -f "$CS" "$REST"; printf '4\n4\n0\n' > "$SEQ"
+run_node PISOT_POST=off PISOT_STATUS_S3_URI=$URI PISOT_RESTORE_SPEND=1 PISOT_RESTORE_RETRY_SEC=1 PISOT_RESTORE_WAIT_SEC=20 STUB_RESTORE_SEQ="$SEQ" | grep -q 'exit=0' || fail "restore, readable on the 3rd try: node did not finish"
+[ "$(grep -c . "$REST")" = 3 ] || fail "the spend should be asked for 3 times, not $(grep -c . "$REST")"
+grep -q 'watch_status.py' "$STUB_ARGS_LOG" || fail "after a later successful read the status feed must start"
+grep -q 'spend unreadable' "$RUNS" 2>/dev/null && fail "a node that could read its spend on a later try was powered off"
+# never readable: after the bounded wait, one alert and the normal power-off; no worker, no feed over the old one, no cost file
+fresh; rm -f "$CS" "$REST" "$TMP/data/cost_state.unrestored.json"; : > "$RUNS"; rm -f "$STUB_ARGS_LOG.order"
+run_node PISOT_POST=off PISOT_STATUS_S3_URI=$URI PISOT_RESTORE_SPEND=1 PISOT_RESTORE_RETRY_SEC=1 PISOT_RESTORE_WAIT_SEC=3 PISOT_BUDGET_USD=5 PISOT_MACHINE_TYPE=x STUB_RESTORE_RC=4 | grep -q 'exit=0' || fail "unreadable spend: the node did not end by itself"
+grep -q 'could not be read' "$TMP/run.log" || fail "an unreadable feed was not reported"
+[ "$(grep -c . "$REST")" -ge 2 ] || fail "an unreadable feed was not retried"
+grep -q 'headline spend unreadable' "$RUNS" || fail "an unreadable feed sent no alert"
+grep -qx 'sudo poweroff' "$RUNS" || fail "a node whose spend could not be read did not power off"
+grep -q 'worker_start' "$STUB_ARGS_LOG.order" 2>/dev/null && fail "a node whose spend could not be read started a worker"
+grep -q 'watch_status.py' "$STUB_ARGS_LOG" && fail "a node whose spend could not be read published a status feed over the old one"
+[ -e "$CS" ] && fail "the real cost file was written although the spend was unknown"
+grep -q -- 'cost_state.unrestored.json' "$STUB_ARGS_LOG" || fail "the budget guard must use the side file while the spend is unknown"
+
 # 8. Stray guard: a test run does not start a second worker on top of a copy started by hand.
 #    Test runs only; on by default; PISOT_STRAY_GUARD=0 turns it off. A check that fails lets
 #    the run start. A job node stops with 77; a service start waits for the other copy to end.
@@ -440,6 +473,11 @@ fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=f
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-badsd PISOT_TEST_SPLIT_DEPTH=100 | grep -q 'exit=2' || fail "bad PISOT_TEST_SPLIT_DEPTH must exit 2"
 fresh; run_node PISOT_POST=off PISOT_TEST_CLAIM_ORDER=balanced PISOT_TEST_SPLIT_DEPTH=99 PISOT_TEST_LAZY_CLAIM=1 | grep -q 'exit=0' || fail "proof run with scheduling settings failed"
 grep -qE '^PISOT_(CLAIM_ORDER|SPLIT_DEPTH|LAZY_CLAIM)=' "$STUB_ARGS_LOG.env" && fail "scheduling test settings must not change proof work"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-qc0 PISOT_TEST_QCACHE_REUSE=0 | grep -q 'exit=0' || fail "PISOT_TEST_QCACHE_REUSE=0 failed"
+grep -qx 'PISOT_QCACHE_REUSE=0' "$STUB_ARGS_LOG.env" || fail "missing PISOT_QCACHE_REUSE=0"
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-qc2 PISOT_TEST_QCACHE_REUSE=2 | grep -q 'exit=2' || fail "bad PISOT_TEST_QCACHE_REUSE must exit 2"
+fresh; run_node PISOT_POST=off PISOT_TEST_QCACHE_REUSE=0 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_QCACHE_REUSE failed"
+grep -qE '^PISOT_QCACHE_REUSE=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_QCACHE_REUSE must not change proof work"
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-walk PISOT_TEST_WALK=fast | grep -q 'exit=0' || fail "PISOT_TEST_WALK=fast failed"
 grep -qx 'PISOT_WALK_ENGINE=fast' "$STUB_ARGS_LOG.env" || fail "missing PISOT_WALK_ENGINE=fast"
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-badw PISOT_TEST_WALK=bogus | grep -q 'exit=2' || fail "bad PISOT_TEST_WALK must exit 2"

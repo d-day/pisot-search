@@ -9,8 +9,8 @@
 # Each node gets its own generated cluster file, clusters/oci-<family>-ad<N>.env (gitignored),
 # and is created by the ordinary deploy.sh: job-list (PISOT_JOBS) nodes start ready for jobs (PISOT_HOLD=0),
 # while non-job nodes are created held (PISOT_HOLD=1) until you release them.
-# BURST_GROUP names a set of nodes (the dashboard's ORA-SMALL and ORA-BIG): plan, status and teardown see
-# only their own group, and the trial allowance fits one group at a time (docs/ORACLE.md).
+# BURST_GROUP names a set of nodes (the dashboard shows every Oracle node as one group, ORA): plan, status and teardown see
+# only their own group. Any mix of groups may exist at once (docs/ORACLE.md).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
@@ -81,11 +81,11 @@ burst_files() { local n; for n in $(all_burst_files); do [ "$(node_group "$n")" 
 other_burst_files() { local n; for n in $(all_burst_files); do [ "$(node_group "$n")" = "$BURST_GROUP" ] || echo "$n"; done; }
 fnum() { awk -v x="$1" 'BEGIN { printf "%.2f", x }'; }
 
-# Tell the dashboard which group exists. The trial allowance fits one group at a time, so the
-# dashboard labels that group (ORA-SMALL or ORA-BIG) and switches the other box off. The hint is
+# Write a hint saying which burst groups exist. The
+# dashboard no longer reads it (it shows every Oracle node as one group, ORA); the hint is kept as it was. It is
 # status_oci_config.json in the status bucket: {"group": small|big|none|both, "nodes": [...],
 # "updated_ts": N}. It is read from the generated cluster files, so it says what exists now; any
-# group other than "big" counts as small, the only two the dashboard has. Called after go and
+# group other than "big" counts as small. Called after go and
 # after teardown. A failed write only warns: the dashboard then keeps its last hint, or none.
 publish_config() {
   local base u n small=0 big=0 names="" group body
@@ -209,7 +209,7 @@ do_go() {
     [ ! -e "$f" ] || grep -q "^$MARK" "$f" || die "$f exists and was not made by oci_burst.sh; move it away first"
   done
   local others; others="$(other_burst_files | tr '\n' ' ')"
-  [ -z "$others" ] || warn "burst nodes of another group exist ($others): stopped or running, they use part of the same trial allowance, so Oracle may refuse this group or accept it smaller. Delete them first with oci_burst.sh --conf <that group's settings file> teardown."
+  [ -z "$others" ] || warn "burst nodes of another group exist ($others): that is allowed, but stopped or running they count toward the same account limits, so Oracle may refuse this group or accept it smaller."
   if [ "$YES" != 1 ]; then
     [ -t 0 ] || die "confirmation needed but input is not interactive; pass --yes"
     local a; read -r -p "Create $PLAN_N nodes at about \$$PLAN_TOTAL/h, up to \$$(fnum "$BURST_BUDGET_USD") in all? Type 'burst' to confirm: " a

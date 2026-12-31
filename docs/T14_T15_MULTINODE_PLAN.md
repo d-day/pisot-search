@@ -144,7 +144,7 @@ Sizes, prices and states are in `docs/FLEET.md`, which is made from `docs/fleet.
 | `aws-east2` | a sweep job |
 | `aws-west2` | a sweep job |
 | `gcs-cent1` | the pilot and completion job |
-| `oci-big-1` | a sweep job, once it exists again; it is torn down, and it cannot exist while the Oracle small group does |
+| `oci-big-1` | a sweep job, once it exists again; it is torn down (since 2026-12-31 it may exist beside the other Oracle nodes) |
 | `oci-e5-ad1`, `oci-e3-ad2`, `oci-s3-ad1` | not used |
 | `oci-free-micro` | not used; the micro runs the orchestrator |
 | `local-pc` | not used, it is kept light |

@@ -36,8 +36,10 @@ def now_iso():
     return dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def limits():
-    return {'pr': C.WARN_SEC, 'full': C.WARN_SEC_FULL, 'suite_warn': 60.0, 'slow_job': C.SLOW_JOB_SEC,
+def limits(lines=None):
+    """The limits the page draws. `lines` is {'pr','full'} read from status_ci_limits.json, else the built-in ones."""
+    lines = lines or {'pr': C.WARN_SEC, 'full': C.WARN_SEC_FULL}
+    return {'pr': lines['pr'], 'full': lines['full'], 'suite_warn': 60.0, 'slow_job': C.SLOW_JOB_SEC,
             'checkout_stall': C.CHECKOUT_STALL_SEC, 'queue_spread': C.QUEUE_SPREAD_SEC}
 
 
@@ -101,7 +103,7 @@ def record(run, jobs, log):
             'tiers': tier_seconds(run, jobs)}
 
 
-def build(repo, prev, n=RUNS, runner=C.gh):
+def build(repo, prev, n=RUNS, runner=C.gh, lines=None):
     """The whole file.  Rows already in `prev` are reused; only new runs are fetched."""
     have = {r['id']: r for r in (prev or {}).get('runs', [])}
     rows, fetched = [], 0
@@ -113,7 +115,7 @@ def build(repo, prev, n=RUNS, runner=C.gh):
         rows.append(record(run, jobs, log))
         fetched += 1
     rows.sort(key=lambda x: x['created'])
-    return {'v': VERSION, 'generated_at': now_iso(), 'limits': limits(), 'runs': rows}, fetched
+    return {'v': VERSION, 'generated_at': now_iso(), 'limits': limits(lines), 'runs': rows}, fetched
 
 
 def history_rows(repo, known, runner=C.gh):
@@ -194,7 +196,7 @@ def publish(repo, text, runner=C.gh, extra=None):
     return 'created'
 
 
-def main(argv=None, runner=C.gh):
+def main(argv=None, runner=C.gh, reader=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--repo', required=True, help='owner/name')
     ap.add_argument('--runs', type=int, default=RUNS)
@@ -203,7 +205,10 @@ def main(argv=None, runner=C.gh):
     ap.add_argument('--force', action='store_true', help='ignore --min-merges')
     ap.add_argument('--out', help='also write the file here')
     ap.add_argument('--dry-run', action='store_true', help='build the file; publish nothing')
+    ap.add_argument('--limits-url', default=None,
+                    help='public URL of %s: draw its run lines instead of the built-in ones (same fallback as ci_run_time.py)' % C.LIMITS_FILE)
     args = ap.parse_args(argv)
+    lines = C.data_limits(args.limits_url, reader)[0] if args.limits_url else None
     prev = fetch_prev(args.repo, runner)
     hist_prev = fetch_prev(args.repo, runner, HISTORY_FILE, 'rows')
     new_rows = history_rows(args.repo, {r[0] for r in (hist_prev or {}).get('rows', [])}, runner)
@@ -220,10 +225,10 @@ def main(argv=None, runner=C.gh):
     if skip:
         data, fetched = prev, 0          # republished as it was, next to the new history
     else:
-        data, fetched = build(args.repo, prev, args.runs, runner)
+        data, fetched = build(args.repo, prev, args.runs, runner, lines)
     text = json.dumps(data, indent=1, sort_keys=True) + '\n'
     print('[tollbooth] %d runs (%d new), limits pr %gs / full %gs'
-          % (len(data['runs']), fetched, C.WARN_SEC, C.WARN_SEC_FULL))
+          % (len(data['runs']), fetched, limits(lines)['pr'], limits(lines)['full']))
     history = build_history(hist_prev, new_rows)
     extra = {}
     if history['rows']:

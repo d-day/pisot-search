@@ -177,6 +177,7 @@ We combine $P$ with its reversal $P^*$, fold with $y = z + 1/z + 2$ to get $Q(y)
 | Quadrant | One $(t, L)$ square (`Aδ0`..`Bδ1`) |
 | Survivor | Candidate $Q$ passing filters |
 | Certified row | Full $t$ row, all EMPTY |
+| cellblock | Closed-cells [proof import](docs/reviews/CELLBLOCK.md) |
 
 - **Case formulas:** Case A has $d = 2t + \delta + 3$; Case B has $d = 2t + \delta + 2$. Above certified $L$-caps, cells are excluded outright (✕). Example cell: **A13 δ1 L2** ($d=30$, roots at $1$ and $-1$, $L=2$). Certified rows live in `docs/certified_rows.json` (`cluster/certify_rows.py`; see [`certificates/`](certificates/README.md)).
 

@@ -15,11 +15,14 @@ square a cell of the heat map is made of.  The library has three kinds of entry 
 exclusions, work in progress, and cuts inside the search tree.  Every number is read from a file
 of the repository, never typed in here:
 
-    CLAIMED, ASTRA_EXCL_L, ROOT_EXCL_L   muse-resume/pipeline/worker.py (what workers skip)
+    CLAIMED, ASTRA_EXCL_L, ROOT_EXCL_L,
+    COORD_EXCL_L                         muse-resume/pipeline/worker.py (what workers skip)
     81 certificates for t = 2..11        analysis/astra/caps_check_run.txt
     root-coordinate certificates         analysis/root_coordinate_cuts/certs/summary.json
+    cells the claims check closed        analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt
     the sweep branches' target squares   analysis/exclusion_library/sweep_snapshot.json
-    the intro's cost figures             docs/dashboard.html (ETA_ROWS, ROOT_CAP_KEEP, etaSpeed, etaBurn)
+    the intro's cost figures             docs/dashboard.html (ETA_ROWS, ROOT_CAP_KEEP, COORD_CAP_KEEP, etaSpeed,
+                                         etaBurn)
     the intro's first-design figure      muse-resume/pipeline/README.md (the pilot's extrapolation)
     the intro's degrees 16, 38, 72 ...   README.md (the table of k and degree)
 
@@ -55,9 +58,9 @@ def read(path):
 
 
 def worker_tables():
-    """CLAIMED, ASTRA_EXCL_L and ROOT_EXCL_L as written in worker.py."""
+    """CLAIMED, ASTRA_EXCL_L, ROOT_EXCL_L and COORD_EXCL_L as written in worker.py."""
     tree = ast.parse(read('muse-resume/pipeline/worker.py'))
-    want = {'CLAIMED', 'ASTRA_EXCL_L', 'ROOT_EXCL_L'}
+    want = {'CLAIMED', 'ASTRA_EXCL_L', 'ROOT_EXCL_L', 'COORD_EXCL_L'}
     found = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and len(node.targets) == 1 \
@@ -104,14 +107,30 @@ def low_t_thresholds():
     return out
 
 
+def claims_ranges():
+    """The A_1 ranges claims-t14-8 accepted, by (t, quadrant, L, mask), all as written in its report."""
+    text = read('analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt')
+    return {m.group(1, 2, 3, 4): [tuple(map(int, r.split('..'))) for r in m[5].split(', ')]
+            for m in re.finditer(r'^    (\d+) ([AB][01]) L=(\d+) mask=(\d): ([\d., ]+)$', text, re.M)}
+
+
+def claims_close(ranges, t, q, L, d):
+    """The first run left first coefficients, and claims-t14-8 covers every one of them for all 8 masks."""
+    left = d.get('a1_left')
+    return bool(left) and all(any(a <= v <= b for a, b in ranges.get((t, q, L, str(mask)), ()))
+                              for mask in range(8) for v in left)
+
+
 def root_coord_cells():
-    """Every quadrant whose first coefficients the root-coordinate run covered and checked."""
-    summary = json.loads(read('analysis/root_coordinate_cuts/certs/summary.json'))
+    """Every quadrant whose first coefficients the root-coordinate run covered and checked, plus those it left
+    open that the claims check then closed."""
+    ranges = claims_ranges()
     cells = []
-    for t, cases in summary['squares'].items():
+    for t, cases in summary_squares().items():
         for q, by_l in cases.items():
             for L, d in by_l.items():
-                if d['a1_after'] == 0 and d.get('checked') and not d.get('not_finished'):
+                if not d.get('not_finished') and (d['a1_after'] == 0 and d.get('checked')
+                                                  or claims_close(ranges, t, q, L, d)):
                     if degree_d(q[0], int(t), int(q[1])) > D_MAX:
                         continue      # degree 38 is outside the search; "outside" outranks "proposed"
                     cells.append(f'{t}|{q}|{L}')
@@ -132,10 +151,12 @@ def summary_squares():
 def partial_cells():
     """Squares the root-coordinate run cut down without closing: some first coefficients A_1 left."""
     cells, left = [], {}
+    closed = set(root_coord_cells())
     for t, cases in summary_squares().items():
         for q, by_l in cases.items():
             for L, d in by_l.items():
-                if 0 < d['a1_after'] < d['a1_before'] and not d.get('not_finished'):
+                if (0 < d['a1_after'] < d['a1_before'] and not d.get('not_finished')
+                        and f'{t}|{q}|{L}' not in closed):
                     key = f'{t}|{q}|{L}'
                     cells.append(key)
                     left[key] = f"{d['a1_after']} of {d['a1_before']} first coefficients left ({d['branches_after']} branches)"
@@ -178,6 +199,7 @@ def build():
         'astra-pr7': astra,
         'low-t-certs': low_t_thresholds(),
         'root-caps': root,
+        'root-coord-import': table_thresholds(w['COORD_EXCL_L']),
     }
     events = []
     for meta in EVENTS:
@@ -358,13 +380,16 @@ def story():
     Nothing here is typed in: if one of those files changes shape, this raises and says which.
     """
     page = read('docs/dashboard.html')
-    # What the dashboard's Bench & ETA tab says each row costs today (nodes), after the root-bound caps.
+    # What the dashboard's Bench & ETA tab says each row costs today (nodes), after the root-bound caps and
+    # the root-coordinate closures.
     keep_src = re.search(r'const ROOT_CAP_KEEP = \{(.*?)\};', page, re.S)
     rows_src = re.search(r'const ETA_ROWS = \[(.*?)\n\];', page, re.S)
+    coord_src = re.search(r'const COORD_CAP_KEEP = \{(.*?)\};', page, re.S)
     fleet_src = re.search(r'etaSpeed = ([\d.]+), etaBurn = ([\d.]+)', page)
-    if not (keep_src and rows_src and fleet_src):
-        raise SystemExit('dashboard.html no longer has ROOT_CAP_KEEP, ETA_ROWS and etaSpeed/etaBurn in the shape intro.html reads')
+    if not (keep_src and coord_src and rows_src and fleet_src):
+        raise SystemExit('dashboard.html no longer has ROOT_CAP_KEEP, COORD_CAP_KEEP, ETA_ROWS and etaSpeed/etaBurn in the shape intro.html reads')
     keep = {int(t): (_num(a), _num(b)) for t, a, b in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]', keep_src.group(1))}
+    coord = {int(t): (_num(a), _num(b)) for t, a, b in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]', coord_src.group(1))}
     today, raw, kept = {}, {}, {}
     for line in rows_src.group(1).splitlines():
         m = re.match(r'\s*\{ t:(\d+), totalTasks:(\d+), nodes:\[(.*?)\],\s*verdict:', line)
@@ -375,7 +400,8 @@ def story():
         if len(nums) != 2:
             raise SystemExit(f'ETA_ROWS t={t}: expected two node counts, found {nums}')
         k = keep.get(t, (1, 1)) if 'rootKept' in m.group(3) else (1, 1)
-        today[t] = [nums[0] * k[0], nums[1] * k[1]]
+        c = coord.get(t, (1, 1)) if 'coordKept' in m.group(3) else (1, 1)
+        today[t] = [nums[0] * k[0] * c[0], nums[1] * k[1] * c[1]]
         raw[t] = [nums[0], nums[1]]
         kept[t] = list(k)
     if sorted(today) != list(range(12, 18)):
@@ -389,9 +415,6 @@ def story():
     degrees = [[int(k), int(d)] for k, d in re.findall(r'^\| (\d+) \| (\d+) \|$', read('README.md'), re.M)][:5]
     if [d for _, d in degrees] != [16, 38, 72, 122, 188]:
         raise SystemExit(f'README.md degree table changed: {degrees}')
-    prop = re.search(r'const PROPOSED_T14_NODES = \[([\d.e]+), ([\d.e]+)\]', page)
-    if not prop:
-        raise SystemExit('dashboard.html lost PROPOSED_T14_NODES')
     # Root-bound caps (PR #146): what the dashboard says they save, in nodes, from the raw row to the kept share.
     saved = [sum(raw[t][i] * (1 - kept[t][i]) for t in range(14, 18)) for i in (0, 1)]
     polys = pisot_polynomials()
@@ -409,7 +432,6 @@ def story():
         'roots': roots,
         'raw': {str(t): v for t, v in sorted(raw.items())},
         'root_caps_saved_nodes': saved,
-        'proposed_t14': [_num(prop.group(1)), _num(prop.group(2))],
         'degrees': degrees,
         'd_max': D_MAX,
         'speed_mnps': _num(fleet_src.group(1)),      # millions of nodes a second: the dashboard's default

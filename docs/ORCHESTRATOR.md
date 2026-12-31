@@ -64,6 +64,7 @@ Public via `status_*.json`; contains no secrets or URIs.
 - **Per-node:** `name`, `cluster`, `provider`, `mode`, `state`, `availability`, `hold`, `hold_by`, `vcpus`, `cpu_pct`, `hourly_usd`, `budget_usd`, `spend_usd`, `remaining_usd`, `wake`, `jobs_enabled`, `queue_enabled`, `disk_free_gb`, `disk_total_gb`, `disk_source`, `last_report_ts`, `report_age_sec`, `feed_updated_ts`, `job`, `idle_poweroff`, `note`.
 - **Leak guard:** blocks upload and alerts if JSON matches `s3://`, `gs://`, `ntfy.sh/`, `ocid1.`, `arn:aws`, `i-<17hex>`, `AKIA`/`ASIA`, or `-----BEGIN`.
 - **IAM:** add `arn:aws:s3:::BUCKET/status_fleet.json` to `s3:PutObject`.
+- **Flex nodes:** for a cluster file with `NODE_SHAPE=flex`, each round also reads `status_flex_<cluster>.json` (next to the node's own feed; needs `s3:GetObject`) and adds `node_shape`, `shape`, `memory_gb`, `market`, `flex_state` (`off`, `searching`, `no_capacity`, `running`, `reclaimed`), `flex_ts` and `flex_attempts` (last 5). The cloud decides `running`/`reclaimed`; the file is only a hint. A missing or unreadable file leaves the fields out. Fixed nodes add no field and no read. The dashboard reads this file, adds nodes it does not know, and draws a card per flex node.
 
 ## Job summary feed (`status_jobs.json`, off by default)
 
@@ -167,9 +168,15 @@ Grant each cloud only what the orchestrator uses.
   Allow dynamic-group pisot-orchestrator to manage instances in compartment <compartment> where all {request.permission = 'INSTANCE_DELETE', target.resource.tag.pisot-ops.node-delete = 'allowed'}
   Allow dynamic-group pisot-orchestrator to use vnics in compartment <compartment> where any {request.permission = 'VNIC_DELETE', request.permission = 'VNIC_DETACH'}
   Allow dynamic-group pisot-orchestrator to use subnets in compartment <compartment> where request.permission = 'SUBNET_DETACH'
+  Allow dynamic-group pisot-orchestrator to use instances in compartment <compartment> where all {request.permission = 'INSTANCE_DETACH_VOLUME', target.resource.tag.pisot-ops.node-delete = 'allowed'}
+  Allow dynamic-group pisot-orchestrator to manage volume-attachments in compartment <compartment> where request.permission = 'VOLUME_ATTACHMENT_DELETE'
+  Allow dynamic-group pisot-orchestrator to use volumes in compartment <compartment> where request.permission = 'VOLUME_WRITE'
   ```
 
-  Only machines tagged `pisot-ops.node-delete = allowed` can be deleted. `deploy.sh` sets the tag on preemptible machines when the cluster file has `OCI_DELETE_TAG=pisot-ops.node-delete`. Not yet proven with a real delete by the orchestrator.
+  Only machines tagged `pisot-ops.node-delete = allowed` can be deleted. `deploy.sh` sets the tag on preemptible machines when the cluster file has `OCI_DELETE_TAG=pisot-ops.node-delete`.
+
+  - **Proven once, on 2026-12-31 (UTC):** a 2-OCPU E3 node powered itself off about 07:36, the orchestrator sent the delete at 07:40, and Oracle said `TERMINATED` by 07:41.
+  - **If the delete is refused:** without the last three lines Oracle answers `400 InvalidParameter`, which does not mention permissions.
 
   Oracle cannot allow start without stop; `test_watchdog.py` checks only the off-guest `STOP` call exists.
 - **Nodes:** each node's S3 key needs `s3:PutObject` on `parked/*`.

@@ -113,7 +113,10 @@ load_cluster() {
     aws) : "${AWS_REGION:?set AWS_REGION in $f}" "${AWS_INSTANCE_TYPE:?set AWS_INSTANCE_TYPE in $f}" ;;
     gcp) : "${GCP_PROJECT:?set GCP_PROJECT in $f}" "${GCP_ZONE:?set GCP_ZONE in $f}" \
            "${GCP_INSTANCE:?set GCP_INSTANCE in $f}" "${GCP_MACHINE_TYPE:?set GCP_MACHINE_TYPE in $f}" ;;
-    oci) : "${OCI_COMPARTMENT_ID:?set OCI_COMPARTMENT_ID in $f}" "${OCI_SHAPE:?set OCI_SHAPE in $f}"
+    oci) : "${OCI_COMPARTMENT_ID:?set OCI_COMPARTMENT_ID in $f}"
+         # A flex node picks its shape from FLEX_SHAPES each time; OCI_SHAPE then only names the first one.
+         if [ "${NODE_SHAPE:-fixed}" = flex ] && [ -n "${FLEX_SHAPES:-}" ]; then : "${OCI_SHAPE:=${FLEX_SHAPES%% *}}"
+         else : "${OCI_SHAPE:?set OCI_SHAPE in $f}"; fi
          : "${OCI_INSTANCE:=pisot-$CLUSTER}"
          # What the node asks Oracle for right before it powers itself off (cluster/node/cloud_stop.py).
          if oci_preemptible; then
@@ -320,9 +323,10 @@ cache_node_ip() {
 # it to stopped. A node that powers itself off writes a parked marker with by="node" (run.sh park_self) as
 # its last act, so "that marker, and no status-feed update since" means the guest is off. Anything unreadable
 # counts as not off, so a working node is never reported stopped. PISOT_GUEST_OFF_SEC (120) lets the
-# shutdown finish before the answer changes.
+# shutdown finish before the answer changes. A node rebuilt under the same name finds the marker its previous
+# machine left, so on Oracle only a marker written after this machine was created counts.
 guest_parked_off() {
-  local u f m; u="$(parked_uri 2>/dev/null)" || return 1; f="${PISOT_STATUS_S3_URI:-}"
+  local u f m made; u="$(parked_uri 2>/dev/null)" || return 1; f="${PISOT_STATUS_S3_URI:-}"
   m="$(aws s3 cp "$u" - --only-show-errors 2>/dev/null)" || return 1
   [ -n "$m" ] || return 1
   aws s3 cp "$f" - --only-show-errors 2>/dev/null | MARKER="$m" OFF_SEC="${PISOT_GUEST_OFF_SEC:-120}" python3 -c '
@@ -335,7 +339,17 @@ try:
     off = m.get("by") == "node" and time.time() - parked > float(os.environ["OFF_SEC"]) and fed <= parked + 30
 except Exception:
     off = False
-sys.exit(0 if off else 1)'
+sys.exit(0 if off else 1)' || return 1
+  [ "${PROVIDER:-}" = oci ] || return 0
+  made="$(oci_cli compute instance get --instance-id "$(oci_id)" --query 'data."time-created"' --raw-output 2>/dev/null)" || return 1
+  MARKER="$m" MADE="$made" python3 -c '
+import datetime, json, os, sys
+try:
+    made = datetime.datetime.fromisoformat(os.environ["MADE"].strip().replace("Z", "+00:00")).timestamp()
+    ours = int(json.loads(os.environ["MARKER"])["parked_ts"]) >= made
+except Exception:
+    ours = False
+sys.exit(0 if ours else 1)'
 }
 # The other way an Oracle guest ends up RUNNING but off: it went quiet with no parked marker (the marker
 # write is best effort, or something removed it). Proof is then two things together: the node's own status
@@ -396,6 +410,7 @@ node_stop_off_guest() {
   if oci_preemptible; then   # there is no STOP for these: delete the machine, its disk as OCI_KEEP_DISK says
     oci_end_preemptible || return 2
     notify node_action action=delete by="$(ops_by)"
+    echo "guest-off: deleted"   # read by watchdog.py, so its log says what was done
     return 0
   fi
   run oci_cli compute instance action --instance-id "$(oci_id)" --action STOP >/dev/null || return 2
@@ -442,6 +457,23 @@ node_state() {
          case "$st" in "") echo none ;; RUNNING) echo running ;; TERMINATED) echo stopped ;;
                        PROVISIONING|STAGING) echo pending ;; STOPPING|SUSPENDING) echo stopping ;; *) echo "$st" ;; esac ;;
   esac
+}
+# node_state says "none" both when Oracle has no such machine and when the question failed. Before anything is
+# created, ask again and tell them apart: none | terminating | unknown | exists.
+oci_absence() {
+  local st
+  st="$(oci_cli compute instance list --compartment-id "$OCI_COMPARTMENT_ID" --display-name "$OCI_INSTANCE" --all \
+        --query 'data[?"lifecycle-state"!=`TERMINATED`]."lifecycle-state" | [0]' --raw-output 2>/dev/null)" || { echo unknown; return; }
+  case "$st" in ''|null) echo none ;; TERMINATING) echo terminating ;; *) echo exists ;; esac
+}
+# What node_state prints, except that for an Oracle node reading none or terminated it asks again: none (really no
+# machine), terminating, or unknown (a failed read, or a machine the first read missed). Only "none" means "no machine".
+node_state_checked() {
+  local st; st="$(node_state)"
+  if [ "$PROVIDER" = oci ]; then
+    case "$st" in none|terminated) st="$(oci_absence)"; [ "$st" != exists ] || st=unknown ;; esac
+  fi
+  echo "$st"
 }
 node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0 ;; esac; }
 

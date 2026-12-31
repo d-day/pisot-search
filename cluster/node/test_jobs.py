@@ -1984,7 +1984,7 @@ class OneWay(unittest.TestCase):
                 ('PISOT_TEST_PIECE_QUEUE_SHARE_SEC', ('0', '10', '2.5', '599.999', '600'),
                  ('601', '999', '600.5')),
                 ('PISOT_TEST_PIECE_QUEUE_FANOUT', ('0', '1', '9', '10', '16'), ('17', '99', '-1')),
-                ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '200', '300', '400', '500'), ('0', '501', '1000', '-1', '2000')),
+                ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '200', '300', '400', '500', '600', '700'), ('0', '701', '1000', '-1', '2000')),
                 ('PISOT_TEST_PIECE_QUEUE_IO_WORKERS', ('1', '4', '8', '16'), ('0', '17', '-1', 'abc')),
                 ('PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC', ('0', '5', '2.5', '29.999', '30'), ('31', '30.5', '-1', 'abc')),
                 ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1')),
@@ -2084,6 +2084,7 @@ class OneWay(unittest.TestCase):
                 ('PISOT_TEST_CLAIM_ORDER', ('list', 'longest', 'balanced', 'random'), ('bogus', 'LIST', '')),
                 ('PISOT_TEST_SPLIT_DEPTH', ('0', '6', '99'), ('100', '-1', 'abc', '')),
                 ('PISOT_TEST_LAZY_CLAIM', ('0', '1'), ('2', '-1', 'yes', '')),
+                ('PISOT_TEST_QCACHE_REUSE', ('0', '1'), ('2', '-1', 'off', '')),
                 ('PISOT_TEST_WALK', ('python', 'fast'), ('slow', 'FAST', ''))):
             for v in good:
                 with self.subTest(name=name, good=v):
@@ -2143,7 +2144,8 @@ class OneWay(unittest.TestCase):
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
                'ITEMS', 'ITEMS_GEN', 'LEASE_S', 'ITEM_CONCURRENCY', 'BUNDLE', 'BUNDLE_SHA', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY',
-                'PROGRAM_AWS_KEY'}      # made on the node, or removed (#818) fallback in program_job.py
+                'PROGRAM_AWS_KEY',      # made on the node, or removed (#818) fallback in program_job.py
+                'COORD_CAPS'}           # removed (#930); worker.py refuses it, and test_coord_caps.py checks that
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
             for name in os.listdir(os.path.join(REPO, folder)):

@@ -43,6 +43,16 @@
   .grab { cursor: ew-resize; touch-action: none; }
   #tip { position: fixed; pointer-events: none; display: none; z-index: 5; background: var(--card); color: var(--text);
          border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 11px; max-width: 280px; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
+  .go { font: inherit; font-size: 11px; font-weight: 800; color: #1a1300; background: var(--amber); border: 1px solid #ffd45e;
+        border-radius: 999px; padding: 3px 11px; cursor: pointer; box-shadow: 0 0 0 2px rgba(251,191,36,.25); }
+  .go:hover:not(:disabled) { background: #ffd45e; }
+  .go:disabled { opacity: .35; cursor: not-allowed; box-shadow: none; }
+  .hint { color: var(--muted); font-size: 11px; }
+  #updBar { display: inline-flex; align-items: center; gap: 8px; }
+  .upd { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--amber); border-radius: 8px; background: #1b1a10; font-size: 12px; }
+  .upd.err { border-color: var(--red); background: #241315; }
+  .upd.done { border-color: var(--green); background: #0f2219; }
+  .upd .btn { margin-left: 8px; }
   #msg { color: var(--muted); padding: 24px 0; }
   .hidden { display: none; }
 </style></head>
@@ -51,6 +61,10 @@
   <h1>🚧 tollbooth</h1>
   <button class="btn tab on" id="tabRuns">Last 30 runs</button>
   <button class="btn tab" id="tabHist">All of main</button>
+  <span class="hidden" id="updBar">
+    <button class="go" id="bUpdate" type="button" disabled>Update</button>
+    <span class="hint" id="updHint">Drag the yellow lines, then press this.</span>
+  </span>
   <i class="sep"></i>
   <span id="acts" class="head" style="margin:0">
     <button class="btn" id="bNow">Today</button>
@@ -59,6 +73,7 @@
     <button class="btn" id="bStack">Stack by tier</button>
   </span>
 </div>
+<div class="upd hidden" id="upd" role="status" aria-live="polite"></div>
 <div id="msg">Loading…</div>
 <div id="main" class="hidden">
   <svg id="chart" width="100%" role="img" aria-label="Wall time of the last 30 CI runs against the warning lines"></svg>
@@ -101,11 +116,11 @@
 const DATA_URL = 'https://raw.githubusercontent.com/d-day/pisot-search/tollbooth-data/tollbooth.json';
 const HISTORY_URL = 'https://raw.githubusercontent.com/d-day/pisot-search/tollbooth-data/main-history.json';
 const NS = 'http://www.w3.org/2000/svg';
-const W = 720, X0 = 150, X1 = 590, MAXS = 340, TOP = 80, PITCH = 16, BAR = 10;
+const W = 720, X0 = 150, X1 = 590, MAXS = 440, TOP = 80, PITCH = 16, BAR = 10;
 const xs = s => X0 + (X1 - X0) * Math.max(0, Math.min(s, MAXS)) / MAXS;
 const grp = r => r.event === 'pull_request' ? 'pr' : 'main';        // main = push, nightly, manual: they run every tier
-let RUNS = [], LIM = {}, TODAY = {pr: 150, main: 300};
-const state = {pr: 150, main: 300, stack: false};
+let RUNS = [], LIM = {}, TODAY = {pr: 200, main: 320};
+const state = {pr: 200, main: 320, stack: false};
 // Stack by tier: one colour per tier (the first word of a job name).  `wait` is time before a runner started a job.
 const TIERS = [['wait', 'waiting for a runner', '#5b6585'], ['changes', 'changes', '#9aa7d6'], ['checks', 'checks', '#f5b83d'],
   ['pages', 'pages', '#e08a3c'], ['analysis', 'analysis', '#38b6ff'], ['fleet', 'fleet', '#3c7fd9'], ['cluster', 'cluster', '#a07cf0'],
@@ -287,7 +302,7 @@ function drawHist() {
     el('line', {x1: x(d), x2: x(d), y1: T, y2: HH - B, stroke: 'var(--border)', opacity: .5}, P);
     el('text', {x: x(d), y: HH - 8, 'text-anchor': 'middle', 'font-size': 10, class: 'mut'}, P, dayOf(d).slice(5));
   }
-  const full = LIM.full || 300;
+  const full = LIM.full || 320;
   el('line', {x1: L, x2: HW - 6, y1: y(full), y2: y(full), stroke: 'var(--amber)', 'stroke-width': 1.3, 'stroke-dasharray': '2 3'}, P);
   el('text', {x: HW - 8, y: y(full) - 4, 'text-anchor': 'end', 'font-size': 10, 'font-weight': 600}, P, 'main ' + full + ' s');
   rows.forEach(r => el('circle', {cx: x(r.t), cy: y(r.wall), r: 2.2, opacity: .75, fill: !r.ok ? 'var(--red)' : (r.att > 1 ? 'var(--amber)' : 'var(--gcp)')}, P));
@@ -344,7 +359,7 @@ function setLegend() {
 
 function start(data) {
   LIM = data.limits || {};
-  TODAY = {pr: LIM.pr || 150, main: LIM.full || 300};
+  TODAY = {pr: LIM.pr || 200, main: LIM.full || 320};
   state.pr = TODAY.pr; state.main = TODAY.main;
   RUNS = (data.runs || []).map(r => Object.assign({}, r, {rerun: r.start_spread > 600}));
   if (!RUNS.length) { document.getElementById('msg').textContent = 'The data file has no runs yet.'; return; }
@@ -359,6 +374,108 @@ const both = f => { state.pr = f('pr'); state.main = f('main'); draw(); };
 document.getElementById('bStack').onclick = () => { state.stack = !state.stack; document.getElementById('bStack').classList.toggle('on', state.stack); setLegend(); draw(); };
 document.getElementById('bAll').onclick = () => both(maxOf);
 document.getElementById('b90').onclick = () => both(pct90);
+
+// ---- Update limits: ask for new lines, confirm from the phone (docs/CI_LIMITS.md) ----------------------
+// The page only asks. The relay holds the request, the orchestrator sends a Bark notice with a one-time link,
+// and nothing changes until that link is opened here and confirmed. The link's secret is after the `#`.
+const RELAY_OK = /^(https?|wss?):\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._-]+)*$/;
+function relayBase() {
+  let u = new URLSearchParams(location.search).get('relay') || '';
+  try { if (RELAY_OK.test(u)) localStorage.setItem('pisot.relay', u); else u = localStorage.getItem('pisot.relay') || ''; } catch (e) {}
+  if (!RELAY_OK.test(u)) return null;
+  const x = new URL(u);
+  x.protocol = (x.protocol === 'wss:' || x.protocol === 'https:') ? 'https:' : 'http:';
+  x.pathname = x.pathname.replace(/\/ws$/, ''); x.search = ''; x.hash = '';
+  return x.toString().replace(/\/$/, '');
+}
+const RELAY = relayBase();
+const updBox = document.getElementById('upd'), bUpdate = document.getElementById('bUpdate');
+const secs = n => n + ' s';
+const lineText = (pr, full) => 'pull requests ' + secs(pr) + ', main ' + secs(full);
+function say(html, kind) { updBox.className = 'upd' + (kind ? ' ' + kind : ''); updBox.innerHTML = html; }
+async function relay(op, body, id) {
+  const opts = body ? {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)} : {};
+  const r = await fetch(RELAY + '/ci-limits/' + op + (id ? '?id=' + encodeURIComponent(id) : ''), Object.assign({cache: 'no-store'}, opts));
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  return {status: r.status, body: j};
+}
+function dirty() { return state.pr !== TODAY.pr || state.main !== TODAY.main; }
+function syncUpdate() {
+  document.getElementById('updBar').classList.toggle('hidden', !RELAY);
+  const bad = state.pr < 60 || state.main < 60;
+  bUpdate.disabled = !dirty() || bad || !!(pending && pending.state !== 'notified');   // once the phone is told, pressing again sends a fresh notice
+  document.getElementById('updHint').textContent = bad ? 'Each line must be at least 60 s to be sent.'
+    : pending && pending.state === 'notified' ? 'No notice? Press Update again for a fresh one.'
+    : dirty() ? 'Will ask for ' + lineText(state.pr, state.main) + '.' : 'Drag the yellow lines, then press this.';
+}
+const draw0 = draw;
+draw = function () { draw0(); syncUpdate(); };
+
+let pending = null;          // {id, timer} while a request is open
+function stopPending() { if (pending) clearInterval(pending.timer); pending = null; syncUpdate(); }
+const mmss = ms => { const t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+function watch(id) {
+  const started = Date.now();
+  const tick = async () => {
+    let st; try { st = (await relay('status', null, id)).body; } catch (e) { return; }
+    if (pending && pending.id === id) { pending.state = st.state; syncUpdate(); }
+    if (st.state === 'new') {
+      say('Sending to your phone…');
+      if (Date.now() - started > 90000) { say('The phone was not notified. Is the orchestrator running? Nothing changed.', 'err'); stopPending(); }
+    } else if (st.state === 'notified') {
+      say('<b>Check your phone.</b> Tap the Bark notice to confirm ' + lineText(st.pr, st.full) + '. The link works for ' + mmss(st.exp - Date.now()) + '.');
+    } else if (st.state === 'confirming') {
+      say('Confirming…');
+    } else if (st.state === 'applied') {
+      TODAY = {pr: st.pr, main: st.full}; state.pr = st.pr; state.main = st.full; draw();
+      say('<b>Applied.</b> CI will use ' + lineText(st.pr, st.full) + '.', 'done'); stopPending();
+    } else if (st.state === 'expired' || st.state === 'refused' || st.state === 'none') {
+      say('Not applied (' + (st.state === 'none' ? 'the request is gone' : st.state) + '). Nothing changed.', 'err'); stopPending();
+    }
+  };
+  pending = {id, state: 'new', timer: setInterval(tick, 3000)};
+  tick(); syncUpdate();
+}
+bUpdate.onclick = async () => {
+  bUpdate.disabled = true; say('Asking…');
+  try {
+    const r = await relay('request', {pr: state.pr, full: state.main});
+    if (r.status === 503) say('Remote changes are not switched on yet (the relay has no CI limits token).', 'err');
+    else if (r.status === 429) say('A request was just sent. Wait 20 seconds and try again.', 'err');
+    else if (!r.body.ok) say('Refused: ' + (r.body.error || 'HTTP ' + r.status), 'err');
+    else { stopPending(); watch(r.body.id); }          // a fresh request replaces the old one; the old link stops working
+  } catch (e) { say('Could not reach the relay: ' + String(e.message || e), 'err'); }
+  syncUpdate();
+};
+
+// Opened from the phone's notice: PAGE#confirm=<id>.<token>
+async function confirmFromLink() {
+  const m = /^#confirm=([0-9a-f]{16})\.([A-Za-z0-9_-]{16,64})$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);   // the secret leaves the address bar at once
+  if (!RELAY) { say('This link needs the relay address; open it from the dashboard link in the notice.', 'err'); return; }
+  const [, id, token] = m;
+  let st; try { st = (await relay('status', null, id)).body; } catch (e) { say('Could not reach the relay.', 'err'); return; }
+  if (st.state !== 'notified') { say('This link is no longer valid (' + (st.state === 'none' ? 'unknown request' : st.state) + '). Nothing changed.', 'err'); return; }
+  say('<b>Apply these CI limits?</b> ' + lineText(st.pr, st.full) + '. <button class="go" id="bYes" type="button">Confirm</button> '
+    + '<button class="btn" id="bNo" type="button">Cancel</button>');
+  document.getElementById('bNo').onclick = () => say('Cancelled. Nothing changed.');
+  document.getElementById('bYes').onclick = async () => {
+    say('Confirming…');
+    try { await relay('confirm', {id, token}); } catch (e) { say('Could not reach the relay.', 'err'); return; }
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 1500));
+      const s2 = (await relay('status', null, id)).body;
+      if (s2.state === 'applied') { say('<b>Applied.</b> CI will use ' + lineText(s2.pr, s2.full) + '.', 'done'); return; }
+      if (s2.state === 'notified') { say('Not saved (the link did not match, or the save failed). Nothing changed. Press Update on the main page for a fresh notice.', 'err'); return; }
+      if (s2.state !== 'confirming') { say('Not applied (' + s2.state + '). Nothing changed.', 'err'); return; }
+    }
+    say('No answer yet. Check again in a minute; nothing changes unless it says Applied.', 'err');
+  };
+}
+confirmFromLink();
+window.addEventListener('hashchange', confirmFromLink);   // a second notice tapped while the page is already open (iOS keeps it, only the # changes)
+syncUpdate();
 
 if (window.TOLLBOOTH_DATA) start(window.TOLLBOOTH_DATA);
 else fetch(DATA_URL, {cache: 'no-store'}).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(start)

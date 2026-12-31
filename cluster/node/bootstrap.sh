@@ -11,9 +11,25 @@ export DEBIAN_FRONTEND=noninteractive
 
 if [ ! -f /var/lib/pisot/.packages ]; then
   # Ubuntu's own first-boot apt run can hold the lock on the package lists, and `apt-get update` does not wait
-  # for it (seen on an Oracle node, 2026-12-31): try again for up to 5 minutes.
-  for i in $(seq 60); do apt-get update -qq && break; [ "$i" -lt 60 ] || exit 1; sleep 5; done
-  apt-get install -o DPkg::Lock::Timeout=300 -y -qq gcc m4 make git python3 python3-pip python3-mpmath python3-sympy curl ca-certificates >/dev/null
+  # for it (seen on an Oracle node, 2026-12-31): try again. A mirror connection can also go dead and hang apt for
+  # 12 minutes (seen the same day), so each download try has a time limit. Stopping a download is safe; the install
+  # itself, which then needs no network, is never cut short.
+  TRY="${PISOT_APT_TRY_SEC:-180}"; END=$(( SECONDS + ${PISOT_APT_TOTAL_SEC:-900} ))
+  again() {   # again NAME COMMAND...: repeat a download until it works or the total time is up
+    local name="$1" t0=$SECONDS n=1; shift
+    until "$@"; do
+      [ "$SECONDS" -lt "$END" ] || { echo "bootstrap: $name still failing after $n tries, $((SECONDS - t0)) s" >&2; return 1; }
+      echo "bootstrap: $name failed or took over $TRY s (try $n), trying again" >&2; n=$((n + 1)); sleep 5
+    done
+    echo "bootstrap: $name done in $((SECONDS - t0)) s, $n tries"
+  }
+  packages() {   # packages [WRAPPER...] -- [APT OPTION...]
+    local wrap=(); while [ "$1" != -- ]; do wrap+=("$1"); shift; done; shift
+    "${wrap[@]}" apt-get install "$@" -o DPkg::Lock::Timeout=300 -y -qq gcc m4 make git python3 python3-pip python3-mpmath python3-sympy curl ca-certificates >/dev/null
+  }
+  again "package lists" timeout -k 10 "$TRY" apt-get update -qq || exit 1
+  again "package download" packages timeout -k 10 "$TRY" -- --download-only || exit 1
+  packages -- || exit 1
   command -v aws >/dev/null 2>&1 || pip3 install --break-system-packages -q awscli
   mkdir -p /var/lib/pisot && touch /var/lib/pisot/.packages
 fi

@@ -5,8 +5,7 @@
   "plan": {
     "gcp": 1,
     "aws": 3,
-    "oracle_small": 3,
-    "oracle_big": 1,
+    "oracle": 4,
     "oracle_free_a1": 0,
     "oracle_free_micro": 1,
     "local": 1
@@ -61,9 +60,6 @@
     }
   },
   "oracle": {
-    "groups_are_exclusive": true,
-    "active_group": "small",
-    "why_exclusive": "The trial credit fits one group at a time, because a stopped node still holds its share. Switch by deleting one group, then creating the other (docs/ORACLE.md, Small group and big node).",
     "free_allowance": {
       "a1_ocpus": 2,
       "a1_memory_gb": 12,
@@ -159,7 +155,7 @@
     },
     {
       "name": "oci-e5-ad1",
-      "group": "oracle-small",
+      "group": "oracle",
       "provider": "oci",
       "cluster_file": null,
       "dashboard_tag": "ORA-E5",
@@ -175,12 +171,12 @@
       "pacing_cap_usd": 30,
       "hourly_basis": "docs/ORACLE.md list price, unverified",
       "state": "exists",
-      "state_note": "A stopped node still holds its share of the trial credit.",
+      "state_note": "Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits.",
       "notes": "Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held."
     },
     {
       "name": "oci-e3-ad2",
-      "group": "oracle-small",
+      "group": "oracle",
       "provider": "oci",
       "cluster_file": null,
       "dashboard_tag": "ORA-E3",
@@ -196,12 +192,12 @@
       "pacing_cap_usd": 30,
       "hourly_basis": "docs/ORACLE.md list price, unverified (5 OCPU x $0.025 + 10 GB x $0.0015)",
       "state": "exists",
-      "state_note": "A stopped node still holds its share of the trial credit and bills until deleted.",
-      "notes": "The third node of the small group, made by cluster/ops/oci_burst.sh with BURST_ADS=\"2\". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap."
+      "state_note": "Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits.",
+      "notes": "The third node of the `oracle-small-3` recipe, made by cluster/ops/oci_burst.sh with BURST_ADS=\"2\". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU was the most that fit under the trial cap seen on those days."
     },
     {
       "name": "oci-s3-ad1",
-      "group": "oracle-small",
+      "group": "oracle",
       "provider": "oci",
       "cluster_file": null,
       "dashboard_tag": "ORA-S3",
@@ -217,15 +213,15 @@
       "pacing_cap_usd": 30,
       "hourly_basis": "docs/ORACLE.md list price, unverified",
       "state": "exists",
-      "state_note": "A stopped node still holds its share of the trial credit.",
+      "state_note": "Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits.",
       "notes": "Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held."
     },
     {
       "name": "oci-big-1",
-      "group": "oracle-big",
+      "group": "oracle",
       "provider": "oci",
       "cluster_file": null,
-      "dashboard_tag": "ORA-BIG",
+      "dashboard_tag": "ORA-E5-12",
       "status_feed": "status_oci_big_1.json",
       "place": "us-ashburn-1",
       "shape": "VM.Standard.E5.Flex",
@@ -239,7 +235,7 @@
       "hourly_basis": "docs/ORACLE.md list price, unverified (12 OCPU x $0.03 + 24 GB x $0.002)",
       "state": "terminated",
       "state_note": "Deleted. 12 OCPU is the most the trial account accepted for E5.",
-      "notes": "Made by cluster/ops/oci_burst.sh with BURST_GROUP=big. Cannot exist while the small group does."
+      "notes": "Made by cluster/ops/oci_burst.sh with BURST_GROUP=big. The trial credit did not fit this node and the other three together."
     },
     {
       "name": "oci-free-micro",

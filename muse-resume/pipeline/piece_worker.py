@@ -48,6 +48,7 @@ import uuid
 
 import evidence
 import q_search
+import qcache_reuse
 import row_origin
 from reconcile import label
 
@@ -69,7 +70,7 @@ DEFAULT_SPILL_BYTES = 3_000
 DEFAULT_SHARE_SEC = 10.0
 DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
 DEFAULT_TABLE_UNITS = 25
-MAX_TABLE_UNITS = 500
+MAX_TABLE_UNITS = 700
 TABLE_UNITS_REFRESH_SEC = 30.0 # how often live describe_table capacity is re-checked
 DEFAULT_TABLE_REFRESH_PACED_SEC = 5.0   # while the node waits for the table budget; 0 = off (always 30 s)
 PACED_RECENT_SEC = 10.0        # a node counts as paced this long after it last waited for the table budget
@@ -235,6 +236,9 @@ def _cell_identity(key, caps, trace_k, split_depth):
         enum_q_env=enum_q_env,
         walk_engine=os.environ.get('PISOT_WALK_ENGINE', '').strip() or 'default',
         inline_lll_nodes=os.environ.get('PISOT_INLINE_LLL_NODES', '').strip() or 'default',
+        # Only with reuse off (a default identity is unchanged): nodes that disagree about the cache cannot
+        # share a cell, because roots.json (written by whoever seeds it) must match every piece's identity.
+        **qcache_reuse.row_fields(),
     )
 
 
@@ -671,6 +675,7 @@ def run_piece_queue(
     notify=None,
     progress_path=None,
     origin=None,
+    start_done=(),
 ):
     """Main dispatch loop for DynamoDB piece-shared search.
 
@@ -758,14 +763,79 @@ def run_piece_queue(
         return inner
 
     def _b0_waits_pq(k):
-        if not (k[0] == 'B' and k[2] == 0):
-            return False
+        if not (k[0] == 'B' and k[2] == 0) or not qcache_reuse.enabled():
+            return False        # with PISOT_QCACHE_REUSE off there is nothing to wait for: B0 enumerates its own tree
         twin = ('A', k[1], 1, k[3])
         if twin in done or label(twin) in assembled_done or twin in live_caps.keys:
             return False
         return twin in remaining or label(twin) in seeded_set
 
     refresh_at = [0.0]
+    reuse_checked = set()       # A1/B0 cells whose records passed (reuse off only)
+    reuse_held_since = {}       # cell -> when its done summary first could not be read (reuse off only; N5)
+    _UNREAD = object()
+
+    def _hold(cell_str, why):
+        """Reuse off: this cell's done summary cannot be read right now, so it is not counted and the caller asks
+        again. The wait ends after qcache_reuse.HOLD_GIVE_UP_SEC (review A17, N5): a record unreadable that long
+        is not a bad moment. Returns False (not counted)."""
+        held = mono() - reuse_held_since.setdefault(cell_str, mono())
+        if held > qcache_reuse.HOLD_GIVE_UP_SEC:
+            log(f'qcache_reuse refused {cell_str}: {why} (held {held:.0f}s)', flush=True)
+            raise PieceQueueFatal(qcache_reuse.hold_text(cell_str, held, why))
+        return False
+
+    def _accept(k, cell_str, summary=_UNREAD):
+        """Every place that counts a cell as done asks this first. With reuse off, an A1 or B0 cell that
+        another node finished as a cache hit, or without saying reuse was off, never enumerated: stop (never
+        count it). Returns True when the cell may be counted: reuse on, not an A1/B0 cell, or its done summary
+        passed (read once per cell; pass `summary` when the caller holds it). False when the summary cannot be
+        read right now or is missing: the cell is not counted yet and the caller asks again later."""
+        if qcache_reuse.enabled() or not qcache_reuse.in_scope(k) or cell_str in reuse_checked:
+            return True
+        if summary is _UNREAD:
+            try:
+                summary = pq.get_cell_done(cell_str)
+            except S3Transient as exc:
+                return _hold(cell_str, f'the table or S3 said {exc!r}')
+            if summary is None:
+                return _hold(cell_str, 'its done summary is not in the table')
+        why = qcache_reuse.reused_done_problem(summary)
+        if why:
+            by = summary.get('assembled_by', 'another node') if isinstance(summary, dict) else 'another node'
+            log(f'qcache_reuse refused {cell_str}: finished by {by}: {why}', flush=True)
+            raise PieceQueueFatal(
+                f'PISOT_QCACHE_REUSE is off here, but {cell_str} was finished by {by}: {why}. '
+                'Not counting it. Use the same setting on every node, on current code, or a new queue path.')
+        reuse_checked.add(cell_str)
+        return True
+
+    def _check_start_summaries():
+        """Reuse off: the A1/B0 cells already done at start passed their rows, ledger files and S3 markers in
+        worker.py; here their piece-queue done summaries (if any) are read. One line says how many."""
+        cells = [k for k in start_done if qcache_reuse.in_scope(k)]
+        refused = 0
+        for k in cells:
+            cell_str = label(k)
+            for attempt in range(3):
+                try:
+                    summary = pq.get_cell_done(cell_str)
+                    break
+                except S3Transient as exc:
+                    if attempt == 2:
+                        raise PieceQueueFatal(f'{cell_str} is done but its done summary cannot be read to check '
+                                              f'it (PISOT_QCACHE_REUSE is off): {exc!r}. Start the run again.')
+                    sleep(2.0)
+            if summary is not None:
+                try:
+                    _accept(k, cell_str, summary)
+                except PieceQueueFatal:
+                    refused += 1
+                    raise
+            else:
+                reuse_checked.add(cell_str)
+        log(f'qcache_reuse start check (piece table): {len(cells)} done A1/B0 cell(s) checked, '
+            f'{refused} refused', flush=True)
 
     def _refresh_done_cells(force=False):
         """Sync done cells from the DynamoDB _run index, at most every REFRESH_EVERY_SEC (a
@@ -782,8 +852,10 @@ def run_piece_queue(
             cells_map = {}
         for cell_str, st in cells_map.items():
             if st == 'done':
-                assembled_done.add(cell_str)
                 k = key_by_cell.get(cell_str)
+                if k is not None and not _accept(k, cell_str):
+                    continue            # reuse off and its summary cannot be read yet: not counted, asked again
+                assembled_done.add(cell_str)
                 if k is not None:
                     done.add(k)
             elif st == 'open' and cell_str in key_by_cell and cell_str not in seeded_set:
@@ -939,8 +1011,11 @@ def run_piece_queue(
                     local_actions['waiting'] += 1
                 continue
             # Fast B0 qcache path: A1's assembled qcache, if it is the one A1's summary names.
+            # (Never with PISOT_QCACHE_REUSE off: the cell is seeded and searched below, like A1.)
             if (k[0], k[2]) == ('B', 0) and s3q is not None \
                     and b0_fails.get(cell_str, 0) < B0_QCACHE_TRIES \
+                    and not qcache_reuse.blocked(cell_str, exists=(('A', k[1], 1, k[3]) in done or
+                                                                   label(('A', k[1], 1, k[3])) in assembled_done)) \
                     and pq.get_roots(cell_str) is None:
                 qblob = s3q.get_blob(_qcache_blob_name(k[1], k[3], trace_k))
                 twin = label(('A', k[1], 1, k[3]))
@@ -973,6 +1048,8 @@ def run_piece_queue(
             ident = _ensure_identity(k)
             roots = _first_queue_for(k, trace_k)
             res = pq.seed_cell(cell_str, ident, roots)
+            if res == 'already_done':
+                _accept(k, cell_str)        # reuse off: stops on a reused summary here, not at the next refresh
             seeded.append(k)
             seeded_set.add(cell_str)
             if res == 'created':
@@ -1001,8 +1078,16 @@ def run_piece_queue(
         saved = q_search.saved_evidence(*k)
         if saved:
             row['survivors'] = evidence.reconcile(row['survivors'], saved, append=True)
-        if pq.get_cell_done(cell_str) is not None:
+        if not qcache_reuse.enabled() and qcache_reuse.in_scope(k):
+            # Reuse off: the row this node built must say it enumerated; it is not written otherwise.
+            why = qcache_reuse.reused_done_problem(qcache_reuse.fields_of(row), 'the row this node built')
+            if why:
+                log(f'qcache_reuse refused {cell_str}: {why}', flush=True)
+                raise PieceQueueFatal(f'PISOT_QCACHE_REUSE is off here, but {cell_str} was assembled here and {why}.')
+        other = pq.get_cell_done(cell_str)
+        if other is not None:
             # Another node finished it while this one worked (its lease ran out): its row stands.
+            _accept(k, cell_str, other)     # reuse off: stops if that node took the cache
             _release_quietly(asm_lease)
             pending_finish.pop(cell_str, None)
             done.add(k)
@@ -1024,6 +1109,7 @@ def run_piece_queue(
             'nodes_total': (row.get('split') or {}).get('nodes_total', 0),
             'qcache_hit': bool(row.get('qcache_hit')),
             'assembled_by': pq.owner, 'ts': time.time(),
+            **qcache_reuse.row_fields(),
         }
         cov_row = row.get('coverage') if isinstance(row.get('coverage'), dict) else {}
         qcache_sha = (hashlib.sha256(qcache_blob).hexdigest() if qcache_blob is not None
@@ -1049,6 +1135,7 @@ def run_piece_queue(
         asm_soft.pop(cell_str, None)
         pending_finish.pop(cell_str, None)
         reconcile_since.pop(cell_str, None)
+        reuse_checked.add(cell_str)         # a no-op with reuse on: the row passed the check above
         done.add(k)
         assembled_done.add(cell_str)
         if k in remaining:
@@ -1070,7 +1157,9 @@ def run_piece_queue(
         """Claim B0's assembly lease, filter A1's qcache across all cores, write done."""
         case, t, delta, L = k
         cell_str = label(k)
-        if pq.get_cell_done(cell_str) is not None:
+        existing = pq.get_cell_done(cell_str)
+        if existing is not None:
+            _accept(k, cell_str, existing)
             done.add(k)
             assembled_done.add(cell_str)
             return True
@@ -1081,7 +1170,9 @@ def run_piece_queue(
             return False
         keeper.add(asm_lease)
         try:
-            if pq.get_cell_done(cell_str) is not None:
+            existing = pq.get_cell_done(cell_str)
+            if existing is not None:
+                _accept(k, cell_str, existing)
                 pq._seal(cell_str, '__assemble__')
                 keeper.drop(asm_lease)
                 done.add(k)
@@ -1222,7 +1313,7 @@ def run_piece_queue(
                 'stats': dict(data.get('stats') or {'prefilter_rejected': 0,
                                                     'mod2_rejected': 0,
                                                     'exact_checked': 0}),
-                'resumed_from': 0, 'qcache_hit': False,
+                'resumed_from': 0, 'qcache_hit': False, **qcache_reuse.row_fields(),
                 'split': {'subtasks_done': data['leaves'], 'splits': data['splits'],
                           'timeouts': 0, 'nodes_total': data['nodes_total']},
                 'coverage': {'roots_sha256': roots['roots_sha256'],
@@ -1263,6 +1354,9 @@ def run_piece_queue(
             k, try_sec = res[2], res[3]
             dsec['assembly_try'] += try_sec
             dcnt['assembly_try'] += 1
+            if not _accept(k, cell_str):
+                asm_next_at[cell_str] = mono() + 5.0 * (0.75 + 0.5 * rng.random())
+                return                  # reuse off and its summary cannot be read yet: asked again
             done.add(k)
             assembled_done.add(cell_str)
             return
@@ -1326,8 +1420,8 @@ def run_piece_queue(
                         qtext.decode('utf-8'),
                     )
                 _record_finished_cell(k, row, asm_lease, qcache_blob=qcache_gz, cov=cov)
-            except (DynamoPermanent, ResultStoreError):
-                raise
+            except (DynamoPermanent, ResultStoreError, PieceQueueFatal):
+                raise                    # PieceQueueFatal: a reused or unflagged cell with reuse off: stop at once
             except Exception as exc:
                 if cell_str not in pending_finish or isinstance(exc, LeaseLost):
                     pending_finish.pop(cell_str, None)
@@ -1368,8 +1462,8 @@ def run_piece_queue(
                 try:
                     _record_finished_cell(pend['k'], pend['row'], pend['lease'],
                                           qcache_blob=pend['qcache'], cov=pend['cov'])
-                except (DynamoPermanent, ResultStoreError):
-                    raise
+                except (DynamoPermanent, ResultStoreError, PieceQueueFatal):
+                    raise                # PieceQueueFatal: reuse off and the row or its twin cannot stand (N4): stop
                 except LeaseLost:
                     pending_finish.pop(cell_str, None)      # taken over: the normal path decides now
                     _release_quietly(pend['lease'])
@@ -1727,6 +1821,8 @@ def run_piece_queue(
 
     keeper.start()
     try:
+        if start_done and not qcache_reuse.enabled():
+            _check_start_summaries()
         with executor_factory() as ex:
             try:
                 reconcile_checked = bool(_reconcile_finished())
@@ -2069,6 +2165,16 @@ def run_piece_queue(
                                               f'{now_m - transient_since:.0f}s: {exc!r}')
                     log(f'piece queue: {exc!r}; waiting and going on (try {transient_n})', flush=True)
                     _nap(min(30.0, 2.0 ** min(transient_n, 5)))
+            if not stop_requested and not qcache_reuse.enabled():
+                # Reuse off, last look before the run ends: every A1/B0 cell this run counts as done has passed
+                # `_accept` (or its row check). Any that did not is checked now, so no path ends the run without it.
+                left = [k for k in list(key_by_cell.values()) + list(start_done)
+                        if k in done and qcache_reuse.in_scope(k) and label(k) not in reuse_checked]
+                for k in left:
+                    if not _accept(k, label(k)):
+                        raise PieceQueueFatal(f'{label(k)} is counted as done but its done summary cannot be '
+                                              'read to check it (PISOT_QCACHE_REUSE is off).')
+                log(f'qcache_reuse end check: {len(left)} done A1/B0 cell(s) had not been checked', flush=True)
     except PieceQueueFatal as exc:
         error = str(exc)
         log(f'ERROR: piece queue: {error}', flush=True)

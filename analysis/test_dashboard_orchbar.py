@@ -73,9 +73,9 @@ def test_expand_rows_come_from_the_feed_only():
     assert 'orch-head' not in rows and 'orch-sub' not in rows, rows
     for name in ('gcs-cent1', 'aws-east1', 'aws-east2', 'oci-e5-ad1', 'oci-e3-ad2', 'local-pc'):
         assert name in rows, (name, rows)
-    # Nothing from the fleet plan leaks in: no big node beside the small group.
+    # Nothing from the fleet plan leaks in: only nodes the orchestrator file lists.
     assert 'oci-big-1' not in rows and 'oci-s3-ad1' not in rows, rows
-    assert 'ORA-SMALL' in rows and 'watch-only' in rows, rows
+    assert '>ORA</span>' in rows and 'ORA-SMALL' not in rows and 'watch-only' in rows, rows
     assert '>parked: stop.sh</span>' in rows and '>parked: created held</span>' in rows, rows
     assert 'parked: stopped by' not in rows, 'the "stopped by" lead-in is shortened away'
     assert rows.count('parked: ') == 3, rows  # only the parked nodes say so
@@ -141,7 +141,7 @@ def test_provider_switches_hide_rows():
     # which test_dashboard_hidden.py already covers.
     stopped = [dict(n, state='stopped') if n['provider'] == 'oci' else n for n in NODES]
     pages = tr.render(
-        {'now': NOW, 'orch': _orch(stopped + [big]), 'disable': ['ora', 'orb'],
+        {'now': NOW, 'orch': _orch(stopped + [big]), 'disable': ['ora'],
          'orchClick': 'expand'})
     if pages is None:
         return
@@ -152,8 +152,8 @@ def test_provider_switches_hide_rows():
     assert 'gcs-cent1' in rows and 'aws-east1' in rows, rows
     assert 'orch-jump' not in rows and 'data-card' not in rows, 'no jump buttons'
 
-    # The Oracle boxes start off, so stopped Oracle nodes are hidden with no switch touched;
-    # switching the small group on by hand shows its rows and keeps the big node hidden.
+    # ORA starts off, so stopped Oracle nodes are hidden with no switch touched;
+    # switching ORA on by hand shows the rows of every Oracle node, the 12-OCPU one too.
     pages = tr.render(
         {'now': NOW, 'orch': _orch(stopped + [big]), 'orchClick': 'expand'},
         {'now': NOW, 'orch': _orch(stopped + [big]), 'enable': ['ora']})
@@ -163,9 +163,9 @@ def test_provider_switches_hide_rows():
     assert 'oci-e5-ad1' not in rows and 'oci-big-1' not in rows, rows
     assert '3 nodes hidden by the provider switches' in rows, rows
     rows = pages[1]['orch']['nodes']
-    assert 'oci-e5-ad1' in rows and 'oci-big-1' not in rows, rows
-    assert '1 node hidden by the provider switches' in rows, rows
-    print('[ok] provider switches, and the Oracle boxes starting off, hide their rows in the expansion')
+    assert 'oci-e5-ad1' in rows and 'oci-big-1' in rows, rows
+    assert 'hidden by the provider switches' not in rows, rows
+    print('[ok] provider switches, and ORA starting off, hide their rows in the expansion')
 
 
 def _live(**extra):

@@ -35,7 +35,7 @@ Start (nothing excluded):
 
 ![The map before any entry](images/exclusion_library_blank.png)
 
-Today (all eleven map entries):
+Today (every map entry):
 
 ![The map with every exclusion and every piece of work in progress](images/exclusion_library_full.png)
 
@@ -89,7 +89,8 @@ Each row is one time an exclusion was produced.\
 | 4 | 2026-12-20 | ASTRA's whole-branch caps, `t` = 12–17 (PR #7) | `Certified, reviewed once` | yes | 78 | `ASTRA_EXCL_L` in `worker.py` |
 | 5 | 2026-12-22 | 81 certificates for `t` = 2–11 (PR #117) | `Certified, not reviewed` | no | 50 | `analysis/astra/caps_low_witnesses.json` |
 | 6 | 2026-12-22 | Root-bound caps, `t` = 14–17 (PR #146) | `Certified, reviewed once` | yes | 15 | `ROOT_EXCL_L` in `worker.py` |
-| 7 | 2026-12-23 | Root-coordinate certificates, `t` = 14–17 (PR #184) | `Proposed` | no | 19 | `analysis/root_coordinate_cuts/certs/summary.json` |
+| 7 | 2026-12-23 | Root-coordinate certificates, `t` = 14–17 (PR #184) | `Proposed` | no | 20 | `analysis/root_coordinate_cuts/certs/summary.json` |
+| 8 | 2026-12-31 | cellblock: root-coordinate closures, `t` = 14–15 | `Certified, reviewed once` | yes | 0 | `COORD_EXCL_L` in `worker.py` |
 
 The page gives each row's author, its commits, its check command and its review history.\
 Each row has a small map on its card, with the squares it added ringed, and a picture below.
@@ -128,12 +129,12 @@ A square counts under the strongest exclusion that covers it.
 
 | Status | Squares | Whole cells (✕) |
 |---|---|---|
-| `Certified, reviewed once` | 152 | 32 |
+| `Certified, reviewed once` | 166 | 36 |
 | `Certified, not reviewed` | 155 | 38 |
-| `Proposed` | 19 | 4 |
+| `Proposed` | 6 | 1 |
 | `Claimed, unproven` | 0 | 0 |
 | `Outside the search` | 14 | 6 |
-| All | 340 | 80 |
+| All | 341 | 81 |
 
 Four things stand out.
 
@@ -141,7 +142,7 @@ Four things stand out.
   Rows 4 and 5 back every square that row 3 covers, but workers still read row 3 for `t` ≤ 11.
 - **One square is outside the search and proposed at once.**\
   The root-coordinate run covers `17|A1|11`, which is degree 38, above the search's limit of 37.\
-  The map counts it as `Outside the search`, so the proposed row stays at the 19 squares the dashboard outlines.
+  The map counts it as `Outside the search`, so the proposed row stays at the 20 squares the dashboard outlines.
 - **Row 6 gained a reviewer.**\
   ASTRA replayed all 140 certificates and found no gap (item `A.13`, 2026-12-26), so its 15 squares moved from amber to blue.
 - **Row 5 proves more than the search skips.**\
@@ -176,7 +177,7 @@ The figures below come from [T14_T15_MULTINODE_PLAN.md](T14_T15_MULTINODE_PLAN.m
   `claims-t14-8` (2026-12-28, after `PR #625` taught the checker the mirror images) passed: `1,296` claims at `t` = 14 and 15, `12,170,024` certs, `0` failed, `0` uncovered.\
   It says which claims the checker accepted, not that a new window is closed.
 - **Open blockers:** `PR #258` (`claims.py`) merged on 2026-12-26.\
-  ASTRA's review of `PR #184` (`#215`) is still open; ASTRA has so far reviewed only the mirror-image change.
+  ASTRA has since reviewed the mathematics and Gemini Neon the Rust checkers (`PR #872`), as the [Step 0 page](reviews/STEP0_root_coordinate_signoff.md) records.
 - **One cell the plan flags:** `t = 14`, `A0`, `L = 7`, `A_1 = 46` was excluded with one leaf per class in `0.0` seconds.\
   `claims-t14-2` covers it, and a reviewer should still inspect it.
 
@@ -301,7 +302,7 @@ These are not on the map, on purpose.\
 The explorer lists them in its last section, `Left out on purpose` (`LEFT_OUT` in `entries.py`), so that nothing looks forgotten.
 
 - **Results kept on nodes:** the sweep's certificates are not in the repository, so only the branch shard files and the plan's figures are used.
-- **Review status of the sweep code:** `PR #247` and `PR #258` (`claims.py`) are merged; ASTRA review of `PR #184` (`#215`) is open.
+- **Review status of the sweep code:** `PR #247` and `PR #258` (`claims.py`) are merged; the reviews of the derivation and the checkers are on the [Step 0 page](reviews/STEP0_root_coordinate_signoff.md).
 - **Older ASTRA notes:** `docs/ASTRA*.md` are pinned historical files, so their pictures live here and not in them.
 - **The non-unit branch** (|c0| ≥ 2): `branch_b.py` and `subagent3_nonunit.py`.\
   Its c0 bounds are marked "NOT VERIFIED (no certificate)" in `muse-resume/handoff_verify2/nonunit/REPORT.md`, section A.

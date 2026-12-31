@@ -61,13 +61,14 @@ case "\$*" in
   *"compute instance list"*'."lifecycle-state" | [0]'*)
     case "\$(cat "$T/state")" in none) echo null ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
   *"compute instance list"*) [ "\$(cat "$T/state")" = none ] && echo null || echo ocid1.instance.test ;;
+  *"compute instance get"*time-created*) [ -f "$T/created" ] && cat "$T/created" || echo 2026-01-01T00:00:00.123000+00:00 ;;
   *"compute instance get"*preemption-action*) [ -f "$T/not_preemptible" ] && echo null || echo TERMINATE ;;
   *"boot-volume list"*) [ -f "$T/bv_down" ] && exit 1; cat "$T/kept" 2>/dev/null ;;
   *"boot-volume-attachment list"*) case "\$*" in *vol.inuse*) echo ocid1.att ;; *) echo null ;; esac ;;
   *"boot-volume delete"*) rm -f "$T/kept" ;;
   *"compute instance get"*)   # a deleted machine still answers TERMINATED for a while
     case "\$(cat "$T/state")" in none) [ -f "$T/ended" ] && echo TERMINATED || exit 1 ;; running) echo RUNNING ;; stopped) echo STOPPED ;; esac ;;
-  *"compute instance launch"*) rm -f "$T/ended"; echo running > "$T/state"; echo ocid1.instance.test ;;
+  *"compute instance launch"*) [ -f "$T/launch_err" ] && { cat "$T/launch_err" >&2; exit 1; }; rm -f "$T/ended"; echo running > "$T/state"; echo ocid1.instance.test ;;
   *"--action START"*) echo running > "$T/state" ;;
   *"--action SOFTSTOP"*) echo stopped > "$T/state" ;;
   *"--action STOP"*) echo stopped > "$T/state" ;;
@@ -676,6 +677,17 @@ check "stop.sh of it says already stopped"                       grep -q 'alread
 feed $((NOW-100)); echo running > "$T/state"; reset; nsh node_stop_off_guest; rc=$?
 check "off-guest stop: node reported after parking: nothing"     not_logged 'action'
 check "off-guest stop: node reported after parking: returns 1"   bash -c "[ $rc = 1 ]"
+# A machine made after the marker: the marker is the previous machine's, and this one may still be installing.
+iso() { python3 -c 'import datetime,sys; print(datetime.datetime.fromtimestamp(int(sys.argv[1]), datetime.timezone.utc).isoformat())' "$1"; }
+marker $((NOW-600)) node; feed $((NOW-600)); iso $((NOW-60)) > "$T/created"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: marker from an earlier machine: nothing"  not_logged 'action'
+check "off-guest stop: marker from an earlier machine: returns 1" bash -c "[ $rc = 1 ]"
+check "node_state: marker from an earlier machine: running"      bash -c "[ '$(nstate)' = running ]"
+echo garbage > "$T/created"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: unreadable creation time: nothing"        not_logged 'action'
+iso $((NOW-3000)) > "$T/created"; reset; nsh node_stop_off_guest; rc=$?
+check "off-guest stop: marker from this machine: sends STOP"     logged 'action STOP'
+rm -f "$T/created"; echo running > "$T/state"
 marker $((NOW-3600)) alice; feed $((NOW-3600)); reset; nsh node_stop_off_guest; rc=$?
 check "off-guest stop: parked by a person: nothing"              not_logged 'action'
 marker $((NOW-3600)) node; rm -f "$T/feed_body"; reset; nsh node_stop_off_guest; rc=$?
@@ -1092,5 +1104,27 @@ check "interrupt: a bad mode returns 2"                          bash -c "[ $rc 
 reset; nint t-aws notice; rc=$?
 check "interrupt: not Google Cloud touches nothing"              not_logged 'compute instances'
 check "interrupt: not Google Cloud returns 2"                    bash -c "[ $rc = 2 ]"
+
+# --- a flex node's one choice (FLEX_PICK_*, set by node.sh acquire) ---
+{ cat "$T/ops/clusters/t-ocip.env"; echo NODE_SHAPE=flex; echo FLEX_MAX_HOURLY_USD=5; } > "$T/ops/clusters/t-ocif.env"
+fpick() { FLEX_PICK_SHAPE=VM.Standard.E4.Flex FLEX_PICK_OCPUS=32 FLEX_PICK_MEM=128 FLEX_PICK_AD=AD-TEST-3 FLEX_PICK_HOURLY=0.5 ops deploy.sh t-ocif --yes; }
+rm -f "$T/ended" "$T/kept" "$T/launch_err"; echo none > "$T/state"; reset; out="$(fpick)"
+check "flex deploy launches the chosen size"        logged 'instance launch .*--availability-domain AD-TEST-3 .*--shape VM.Standard.E4.Flex --shape-config {"ocpus":32,"memoryInGBs":128}'
+check "flex deploy: no kept disk is used"           not_logged 'source-boot-volume-id'
+check "flex deploy tells the node what it is"       bash -c "grep -q 'flex choice' <<<'$out'"
+echo "kept" > /dev/null; echo "ocid1.vol.kept AD-TEST-2 50 2026-12-30T01:00:00Z" > "$T/kept"; echo none > "$T/state"; reset
+out="$(FLEX_PICK_SHAPE=VM.Standard.E4.Flex FLEX_PICK_OCPUS=32 FLEX_PICK_MEM=128 FLEX_PICK_AD=AD-TEST-3 FLEX_PICK_HOURLY=0.5 ops deploy.sh t-ocif --yes --from-disk)"
+check "flex deploy refuses --from-disk"             bash -c "! grep -q 'instance launch' '$LOG'"
+for m in "LimitExceeded: You have reached your daily resource creation limit:account_limit" \
+         "LimitExceeded: Your resource creation has been temporarily reduced:account_limit" \
+         "ServiceError: Your resource creation has been temporarily reduced:account_limit" \
+         "LimitExceeded: The service limit for standard-e4-core-count was exceeded:limit" \
+         "QuotaExceeded: quota policy:limit" \
+         "InternalError: Out of host capacity for shape:capacity" \
+         "Connection timed out:other"; do
+  echo "${m%:*}" > "$T/launch_err"; echo none > "$T/state"; reset; out="$(fpick)"
+  check "flex launch refusal '${m%:*}' reads as ${m##*:}" bash -c "grep -q '^launch-result: ${m##*:}\$' <<<\"\$1\"" _ "$out"
+done
+rm -f "$T/launch_err" "$T/kept"
 
 echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" = 0 ]
