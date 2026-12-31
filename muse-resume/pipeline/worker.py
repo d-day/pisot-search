@@ -499,16 +499,38 @@ def test_run_details(path, run_id, env=None):
     return out
 
 
-def check_resume_env(path, run_id, env=None):
+def caps_mismatch(old, caps_version):
+    """What differs when a test run's record `old` was made under other caps than
+    caps_version, or None. A record without caps_version predates COORD_EXCL_L being
+    always applied: it covers the same cells only if it had PISOT_TEST_COORD_CAPS on
+    (coord_caps: true)."""
+    if caps_version is None:
+        return None
+    if 'caps_version' in old:
+        if old['caps_version'] == caps_version:
+            return None
+        return f'caps_version {old["caps_version"]}, not {caps_version}'
+    if old.get('coord_caps') is True:
+        return None
+    return f'no caps_version (older code, without the root-coordinate closures), not {caps_version}'
+
+
+def check_resume_env(path, run_id, env=None, caps_version=None):
     """Refusal message when this test run was started with other ENUM_Q_*
-    settings, or None: its checkpoints hold a tree searched one way, and
-    finishing it another way would mix the two."""
+    settings or under other caps, or None: its checkpoints hold a tree searched
+    one way, and finishing it another way would mix the two."""
     try:
         with open(path) as f:
             old = json.load(f)
     except (OSError, ValueError):
         return None
-    if not isinstance(old, dict) or old.get('run_id') != run_id or 'enum_q_env' not in old:
+    if not isinstance(old, dict) or old.get('run_id') != run_id:
+        return None
+    differs = caps_mismatch(old, caps_version)
+    if differs:
+        return (f'test run {run_id} was started with {differs}: it covers other cells. '
+                'Finish it with the code and --caps-mode that started it, or use a new run id.')
+    if 'enum_q_env' not in old:
         return None
     now = enum_q_env(env)
     if old['enum_q_env'] != now:
@@ -518,9 +540,9 @@ def check_resume_env(path, run_id, env=None):
     return None
 
 
-def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
-    """Refusal message when this node's ENUM_Q_* settings differ from the ones
-    the shared test run was started with, or None. The first node to start
+def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0, caps_version=None):
+    """Refusal message when this node's ENUM_Q_* settings or caps differ from the
+    ones the shared test run was started with, or None. The first node to start
     writes them to the run's queue folder (create-only, so two first nodes
     cannot both win); every later node, including one added partway, compares."""
     now = enum_q_env(env)
@@ -539,6 +561,8 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
         rec['split_bias_pct'] = bias
     if geo:
         rec['init_e2_geo'] = True
+    if caps_version is not None:
+        rec['caps_version'] = caps_version
     body = json.dumps(rec, sort_keys=True).encode()
     for attempt in range(tries):
         if queue.put_blob_once(RUN_SETTINGS, body):
@@ -567,6 +591,10 @@ def check_shared_run_env(queue, run_id, env=None, tries=3, wait=2.0):
                         f'split_bias_pct={old.get("split_bias_pct", 50)}, '
                         f'init_e2_geo={bool(old.get("init_e2_geo", False))}; this node has '
                         f'{bias}, {geo}. Use the same settings on every node of a run, or a new run id.')
+            differs = caps_mismatch(old, caps_version)
+            if differs:
+                return (f'test run {run_id} was started (on {old.get("host", "?")}) with {differs}. '
+                        'Use the same code and --caps-mode on every node of a run, or a new run id.')
             return None
         time.sleep(wait * (attempt + 1))
     return (f'test run {run_id}: could not write or read {RUN_SETTINGS} in the queue, '
@@ -873,6 +901,13 @@ def main():
         (14, 'B', 0): 7,  (14, 'B', 1): 7,  (14, 'A', 0): 7,  (14, 'A', 1): 7,
         (15, 'B', 0): 8,  (15, 'B', 1): 7,  (15, 'A', 0): 8,  (15, 'A', 1): 8,
     }
+    # Which cells this run covers. Recorded with a test run, so one started under other caps
+    # is not finished under these (check_resume_env, check_shared_run_env).
+    caps_version = hashlib.sha256(json.dumps(
+        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
+         sorted((list(k), v) for k, v in ROOT_EXCL_L.items()),
+         sorted((list(k), v) for k, v in COORD_EXCL_L.items())],
+        sort_keys=True).encode()).hexdigest()[:12]
     def l_cap(case, t, delta, d, upto=3):
         # upto: how many exclusion tables apply (ASTRA, root-bound, root-coordinate).
         if caps_mode == 'none': return 60
@@ -906,7 +941,7 @@ def main():
         init_phases['verify_access_sec'] = round(time.perf_counter() - _tp, 4)
         if args.test_run:
             _tp = time.perf_counter()
-            refusal = check_shared_run_env(s3q, args.test_run)
+            refusal = check_shared_run_env(s3q, args.test_run, caps_version=caps_version)
             init_phases['shared_env_sec'] = round(time.perf_counter() - _tp, 4)
             if refusal:
                 raise SystemExit('ERROR: ' + refusal)
@@ -1047,15 +1082,10 @@ def main():
     # Written into every row this run finishes: proof or test, which run, which commit
     # (muse-resume/pipeline/row_origin.py; the piece queue adds its table below).
     origin = row_origin.build(args.test_run, git_sha or '')
-    caps_version = hashlib.sha256(json.dumps(
-        [caps_mode, CLAIMED, WEAKER, sorted((list(k), v) for k, v in ASTRA_EXCL_L.items()),
-         sorted((list(k), v) for k, v in ROOT_EXCL_L.items()),
-         sorted((list(k), v) for k, v in COORD_EXCL_L.items())],
-        sort_keys=True).encode()).hexdigest()[:12]
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
-        refusal = check_resume_env(run_file, args.test_run) \
+        refusal = check_resume_env(run_file, args.test_run, caps_version=caps_version) \
             or _run_about().refusal(run_file, args.test_run)
         if refusal:
             raise SystemExit('ERROR: ' + refusal)

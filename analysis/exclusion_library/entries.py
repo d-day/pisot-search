@@ -211,12 +211,16 @@ EVENTS = [
                    ('stored certificate hashes', BLOB + 'analysis/root_coordinate_cuts/certs/closed_cells.sha256')],
         'check': 'python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_stored.sh as a program job',
         'review': 'The derivation was reviewed by ASTRA and the checker code by Gemini Neon (Step 0 page). '
-                  'Import code review of PR #920 by Gemini Neon, 2026-12-31: pass with notes, 0 blockers.',
+                  'Import code review of PR #920 by Gemini Neon, 2026-12-31: pass with notes, 0 blockers. '
+                  'ASTRA reviewed PR #920, 2026-12-31: pass with notes; its finding (a test run could be resumed '
+                  'under other caps) is fixed.',
         'history': [('2026-12-31', 'Stored-set replays passed (test runs); the import was approved; import pull request opened.'),
                     ('2026-12-31', 'Gemini Neon reviewed the code of PR #920 independently: PASS WITH NOTES, 0 blockers.'),
                     ('2026-12-31', 'Replays on merged main 7147a622: replay-stored-t14-2 (64 groups, 77,270 certificates, '
                                    '0 failed, 0 uncovered) and replay-stored-t15-2 (72 groups, 157,139 certificates, '
-                                   '0 failed, 0 uncovered).')],
+                                   '0 failed, 0 uncovered).'),
+                    ('2026-12-31', 'ASTRA reviewed PR #920: PASS WITH NOTES; the finding on resuming a test run '
+                                   'across caps versions is fixed.')],
     },
 ]
 

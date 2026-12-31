@@ -293,6 +293,53 @@ def test_worker_keeps_the_boundary_cells_and_versions_the_table():
     print('[ok] worker.py keeps the 8 boundary cells, skips 14, and caps_version follows COORD_EXCL_L')
 
 
+def test_a_run_is_not_resumed_across_caps_versions():
+    try:
+        import worker
+    except ImportError as e:
+        print(f'[skip] resume guard: {e}')
+        return
+
+    class Queue:        # stand-in for S3WorkQueue's create-only blob
+        def __init__(self, rec=None):
+            self.raw = None if rec is None else json.dumps(rec).encode()
+
+        def put_blob_once(self, name, body):
+            if self.raw is not None:
+                return False
+            self.raw = body
+            return True
+
+        def get_blob(self, name):
+            return self.raw
+
+    run_id, now = 'r1', 'aaaaaaaaaaaa'
+    base = {'run_id': run_id, 'enum_q_env': {}}
+    cases = [({'caps_version': now}, True),
+             ({'caps_version': 'bbbbbbbbbbbb'}, False),
+             # before this change: no caps_version in the shared record
+             ({}, False),
+             ({'coord_caps': True}, True),
+             # a stored caps_version wins over the old switch
+             ({'coord_caps': True, 'caps_version': 'bbbbbbbbbbbb'}, False)]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'run.json')
+        for extra, accepted in cases:
+            rec = dict(base, **extra)
+            with open(path, 'w') as f:
+                json.dump(rec, f)
+            for msg in (worker.check_resume_env(path, run_id, {}, caps_version=now),
+                        worker.check_shared_run_env(Queue(rec), run_id, {}, caps_version=now)):
+                assert (msg is None) if accepted else ('new run id' in (msg or '')), (extra, msg)
+    # the first node records its version; the next one is compared with it
+    queue = Queue()
+    assert worker.check_shared_run_env(queue, run_id, {}, caps_version=now) is None
+    assert json.loads(queue.raw)['caps_version'] == now
+    assert worker.check_shared_run_env(queue, run_id, {}, caps_version=now) is None
+    assert 'caps_version' in worker.check_shared_run_env(queue, run_id, {}, caps_version='bbbbbbbbbbbb')
+    print('[ok] a test run is resumed or joined only under the caps version that started it')
+
+
 def test_jobs_still_accept_the_redundant_switch():
     import jobs
     assert 'PISOT_TEST_COORD_CAPS' in jobs.SETTINGS
