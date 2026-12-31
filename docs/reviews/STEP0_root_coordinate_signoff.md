@@ -75,7 +75,7 @@ These are the written reviews of the derivation behind both checkers (`analysis/
 | Steps 2–4 logic | ASTRA (A4) | sound, conditions |
 | Units only | ASTRA (A4b) | units only |
 | Empty boxes | ASTRA (A5) | sound |
-| t=15 windows | ASTRA (A2) | conditional |
+| t=15 windows | ASTRA (A2) | conditional, [notes](T15_windows_astra.md) |
 
 - `DERIVATION2.md` §15 says an independent re-implementation of sections 8–10 "would be the proper review".
   PR #710 is that re-implementation.
@@ -99,16 +99,14 @@ Each one is a condition of a yes, or a reason for a no.
    Gemini Neon read `rust/certcheck` and `rust/certcheck-fast` against the derivation (PR #872, not yet merged).
    It found no way for either checker to accept a bad certificate or claim.
    Its worst finding refuses some sound certificates (an empty-pattern test mismatch from PR #837); the full corpus still passed.
-4. **t=15 windows.**
-   A2 found that some windows are only reduced.
-   The docs PR that records the t=15 `L = 8, 9` cells as conditionally closed is not written.
-5. **New code, unreviewed.**
-   `replay_folder.py` (about 100 lines) is new.
-   It feeds a folder to ASTRA's checker core unchanged.
-   It was tested on one group, where it refused a broken certificate and a missing certificate file.
-6. **PR #837 is open.**
-   The runs above used its checker code.
-   Neon's finding 1 is in code that PR added; it can refuse, never accept.
+4. **t=15 windows: recorded.**
+   A2 found the eight t=15 cells at `L = 8, 9` closed if the checkers are correct; ASTRA's follow-up extends this to `B1` `L = 7`.
+   [`T15_windows_astra.md`](T15_windows_astra.md) records both replies; the cells stay closed under conditions: gap 5, and a reviewed window check for all 8 masks.
+5. **`replay_folder.py`: outputs checked.**
+   Gemini Neon failed the driver on 2026-12-31; its saved `indep-t15-1` outputs were then checked against the folder (`indep-t15-check-1`, pass).
+   The fixed driver is PR #882 (Neon: pass with notes); it needs a reviewed claims table.
+6. **PR #837: closed.**
+   Merged on 2026-12-31, with Neon's finding 1 fixed and the fix reviewed by Neon (pass).
 7. **Claim levels.**
    All runs are test jobs.
    They count only once imported with a reviewed PR.
@@ -122,7 +120,7 @@ Each one is a condition of a yes, or a reason for a no.
 
 - **Done under it:** the test-only caps (PR #870, merged as `44227c33`), smoke run `coordcaps-2` passed.
 - **Still test-only:** the caps run only behind `PISOT_TEST_COORD_CAPS=1` in a test run.
-  Using them in a proof run is a separate `PROOF-PATH` decision, after gaps 4–7 close.
+  Using them in a proof run is a separate `PROOF-PATH` decision, after gaps 4, 5 and 7 close.
 - **Row result for skipped cells:** units only (gap 1).
 
 ## Related
