@@ -3783,7 +3783,10 @@ function syncNodesSlot() {
   box.classList.toggle('hidden', !open);
   chart.classList.toggle('hidden', open || bench);
   if (bench && !open) { slot.style.height = ''; return; }
-  // Measure the Nodes list even while hidden, then pin the slot to that
+  // The open list is as tall as its rows: no fixed height, so no inner scrollbar. Clear the height BEFORE measuring:
+  // the list fills the slot, so a pinned slot would only measure itself and the list could never grow.
+  if (open) slot.style.height = '';
+  // Measure the Nodes list even while hidden, then give the chart that
   // height: chart and dropdown swap in place, the page does not jump.
   if (box.innerHTML) {
     let h = open ? box.offsetHeight : 0;
@@ -3799,8 +3802,9 @@ function syncNodesSlot() {
     if (h > 0) nodesSlotH = h;
   }
   const quiet = chart.classList.contains('spark-quiet');
-  if (nodesSlotH > 0 && (open || !quiet)) slot.style.height = nodesSlotH + 'px';
-  else if (quiet && !open) slot.style.height = '';   // the chart card is gone, so the slot holds no empty space
+  if (open) return;
+  if (nodesSlotH > 0 && !quiet) slot.style.height = nodesSlotH + 'px';
+  else if (quiet) slot.style.height = '';   // the chart card is gone, so the slot holds no empty space
 }
 function renderOrch(o, nodeFeeds, orchNodeFeed) {
   const bar = $('orchBar'), st = $('orchState');
