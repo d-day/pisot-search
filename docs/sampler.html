@@ -66,6 +66,7 @@ svg{width:100%;height:auto;display:block;background:#0e1528;border:1px solid #1f
 .rot-progress{position:absolute;left:0;bottom:0;height:2px;width:0;background:#2ee6a8}
 .rot-failed .rot-progress{background:#f87171}
 .cutbox.pinned{border-color:#38bdf8}
+.codename{font-size:10px;color:#6f86b8;text-transform:none;letter-spacing:0;border:1px solid #2c3a5c;border-radius:8px;padding:0 5px;margin-left:4px}
 .cutbox .name{font-size:11px;color:#8d9cbd;text-transform:uppercase;letter-spacing:.05em;display:flex;justify-content:space-between;gap:6px}
 .cutbox .rows{font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.8;margin-top:6px;color:#c4d2ee}
 .cutbox .note{font-size:11.5px;line-height:1.5;color:#8d9cbd;margin-top:4px}
@@ -453,11 +454,14 @@ function renderPicker(){
   document.querySelectorAll("#samples button[data-pick]").forEach(btn=>
     btn.addEventListener("click",()=>pick(btn.dataset.pick,btn.dataset.id)));
 }
+function codeTag(b){return b.codename?' <span class="codename" title="Feature codename (docs/CODENAMES.md)">'+esc(b.codename)+'</span>':""}
 const LIMITS = {name:24, rows:3, row:28, note:32};
+const CODENAME_MAX = 16;
 const STATUSES = ["active","waiting-verify","waiting-astra","proposed","shadow-evaluated","verified","merged-off","failed"];
 function validateBoxes(boxes){
   for(const b of boxes){
     if(!b.name || b.name.length > LIMITS.name) throw new Error("cut name over "+LIMITS.name+" chars: "+b.name);
+    if(b.codename!=null && (typeof b.codename!=="string" || b.codename.length > CODENAME_MAX)) throw new Error(b.name+": codename over "+CODENAME_MAX+" chars");
     if(!STATUSES.includes(b.status)) throw new Error(b.name+": bad status "+b.status);
     if((b.rows||[]).length > LIMITS.rows) throw new Error(b.name+": too many rows");
     for(const r of b.rows||[]) if(r.length > LIMITS.row) throw new Error(b.name+": row over "+LIMITS.row+" chars: "+r);
@@ -498,7 +502,7 @@ function buildBoxes(){
     boxesEl.innerHTML=rotBox("active","Active")+rotBox("failed","Failed")
       +permanent.map(b=>
       '<div class="cutbox'+(pinned.has(b.name)?" pinned":"")+'" data-name="'+esc(b.name)+'">'
-      +'<div class="name"><span>'+esc(b.name)+'</span><span class="badge st-'+b.status+'">'+b.status+'</span></div>'
+      +'<div class="name"><span>'+esc(b.name)+codeTag(b)+'</span><span class="badge st-'+b.status+'">'+b.status+'</span></div>'
       +'<div class="rows">'+b.rows.map(esc).join("<br>")+'</div>'
       +(b.note?'<div class="note">'+esc(b.note)+'</div>':"")
       +'<div data-shrink-for="'+esc(b.name)+'"></div>'
@@ -537,7 +541,7 @@ function makeRotator(status,phaseMs){
     body.style.opacity=0;
     setTimeout(()=>{
       const b=items[i];
-      body.innerHTML='<div class="rows"><b>'+esc(b.name)+'</b><br>'+b.rows.map(esc).join("<br>")+'</div>'
+      body.innerHTML='<div class="rows"><b>'+esc(b.name)+'</b>'+codeTag(b)+'<br>'+b.rows.map(esc).join("<br>")+'</div>'
         +(b.note?'<div class="note">'+esc(b.note)+'</div>':"")
         +shrinkLine(b)
         +'<div class="note">next: '+esc(b.owner)+(b.cells?" · "+esc(b.cells):"")+'</div>';

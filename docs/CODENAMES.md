@@ -32,7 +32,7 @@ Details for each follow the table.
 | last-look | Leaf root-spacing tests | Discriminant bound, AM–GM |
 | elbowroom | Root-crowding energy bounds | Energy-LP, Toeplitz, Verblunsky, lattice tail |
 | bookends | Endpoint and parity cuts | `P(±1)`, parity, Φ₃ forcing |
-| weighin | Root-weight check, `L ≥ 7` | Mass-moment bound, residue measure |
+| weigh-in | Root-weight check, `L ≥ 7` | Mass-moment bound, residue measure |
 | cube-pair | Endpoint pair under many bounds | Cube-root factor orders, energy bounds |
 | bouncer | Cheap survivor filters | AM–GM prefilter, Φ₃ integrality |
 | deadlift | Exact survivor walk | Residue-simplex walk, exact rationals |
@@ -40,7 +40,7 @@ Details for each follow the table.
 | shrinkwrap | LLL box search | LLL reduction, branch and bound |
 | cellblock-warden | Certificates for cellblock | Resultant certificates, Sturm sequences |
 | sidequest | Non-unit search | Non-unit Pisot, `\|c_0\| ≥ 2` |
-| plusone | Trace −1, degrees 16–17 | Winding number, coprime pairs, Sturm |
+| plus-one | Trace −1, degrees 16–17 | Winding number, coprime pairs, Sturm |
 
 The review item for each codename (`A.n`, `B`, `C.1`) is in its section below.
 
@@ -128,7 +128,7 @@ Facts about whole numbers and even or odd values there rule out branches.
 - **Where:** mostly case `B1`; the parity rule acts on `B0`.
 - **Review:** `A.3`, `A.7`, `A.11`, `A.16`.
 
-### weighin
+### weigh-in
 
 For `L ≥ 7` only, it checks whether the weights carried by the roots can still add up correctly.
 
@@ -219,7 +219,7 @@ The full theorem needs it, and it has not been started at scale.
 - **Size:** the raw tree is `10^28` to `10^37` nodes per cell (PR `#876`).
 - **Review:** section B, "Non-unit branch" (`#295`); the `c_1` windows and the `c_0 ≤ −10` kill are unverified.
 
-### plusone
+### plus-one
 
 Extends the trace −1 result from degree 15 to degrees 16 and 17, for units and non-units.\
 It pads `P` to degree 19 and tests pairs of degree-9 polynomials.

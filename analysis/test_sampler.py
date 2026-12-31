@@ -114,6 +114,11 @@ class CutBoxTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sampler.validate_cut_box(self.box(name="x" * 25))
 
+    def test_codename_is_optional_and_capped(self):
+        sampler.validate_cut_box(self.box(codename="elbowroom"))
+        with self.assertRaises(ValueError):
+            sampler.validate_cut_box(self.box(codename="x" * 17))
+
     def test_row_too_long_fails_loudly(self):
         with self.assertRaises(ValueError):
             sampler.validate_cut_box(self.box(rows=["x" * 29]))

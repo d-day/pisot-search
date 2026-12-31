@@ -344,7 +344,7 @@ CUTS = [
     },
     {
         'id': 'astra-moment', 'date': '2026-12-19', 'status': 'reviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.8'],
-        'title': 'weighin: ASTRA mass-moment prefix prune', 'version': 'enum_q v0.5',
+        'title': 'weigh-in: ASTRA mass-moment prefix prune', 'version': 'enum_q v0.5',
         'who': 'ASTRA (commit 55702cd)',
         'plain': 'A Fourier-minorant bound on the mass moments excludes prefixes of the coefficient list.',
         'acts': 'every case and t, at L = 7 and above (automatic)', 'footprint': fp(L=(7, 99)),

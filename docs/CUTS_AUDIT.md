@@ -234,7 +234,7 @@ As of 2026-12-26 (`job.py list --all`), zero cut or search jobs are running on t
 | Root-coord certs and sweeps | Stalled | High |
 | Root-coord level `3` | Not started | High |
 | Root-coord congruences | Not started | Medium |
-| `ENUM_Q_CUBE_PAIR` | Parked in C | Medium |
+| `ENUM_Q_CUBE_PAIR` | On by default (v2) | Medium |
 | Soft Φ₃ / Φ₄ / Φ₆ charges | Not started | Medium |
 | Joint `Q(0)·Q(4)` cap | Not started | Low |
 | `ENUM_Q_AWALK` integer walk | Parked (`#71`) | Decision |
@@ -263,7 +263,7 @@ Exact locations, measured or expected gains, and next steps for each proposal:
   Level `2` cut `93–95%` of `(A_1, A_2)` pairs at `t = 14 L = 5–6`; next step is deriving a piecewise concave/convex relaxation of `y^3` on sub-boxes and prototyping on `t = 14 L = 6` level-2 survivors.
 - **Root-coordinate full congruence lattice (`Δ^k U(0) ≡ 0 mod k!`):** lives in `analysis/root_coordinate_cuts/DERIVATION2.md` §14, `README.md` §5.3, and `#185`.\
   Reaches `152` of `610` surviving patterns untouched by `m3a`/`m3b`/`m4` (cannot touch `39` all-even patterns); run a cheap offline check on the `610` patterns before implementing.
-- **Cube-pair cut (`ENUM_Q_CUBE_PAIR`):** built into `enum_q.c` (`cp_prepare`, `cp_cut`), off by default, from `analysis/cube-pair/`, `PR #43`, `PR #107`, and `#345`.\
+- **Cube-pair cut (`ENUM_Q_CUBE_PAIR`):** built into `enum_q.c` (`cp_prepare`, `cp_cut`), on by default since `ENUM_Q_VERSION = 2`, from `analysis/cube-pair/`, `PR #43`, `PR #107`, and `#345`.\
   Measured `−37.2%` nodes and `−37.1%` CPU on `8` heavy `t = 13 B1` windows (`−54%` to `−61%` at `L = 7`) with identical outputs.\
   Next steps: propose a whole-cell test run on `B13.1.5` or `B13.1.6`, certify or make exact its `-1e-5` margin, and check residual value if root-coordinate cuts close `t = 14 L = 7`.
 - **Soft Φ₃ / Φ₄ / Φ₆ charge at depth and multi-site forced `Q(y_0) = 0` (`y = 2, 3`):** lives in [`docs/INTEGER_LATTICE_TAIL.md`](INTEGER_LATTICE_TAIL.md) §3, [`docs/OPTIMIZATION_REVIEW_2.md`](OPTIMIZATION_REVIEW_2.md), [`docs/DESIGN_SUMMARY.md`](DESIGN_SUMMARY.md) §4.2, and `#346`.\
