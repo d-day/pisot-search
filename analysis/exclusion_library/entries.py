@@ -201,12 +201,12 @@ EVENTS = [
     {
         'id': 'root-coord-import', 'date': '2026-12-31', 'status': 'proposed', 'wired': True,
         'review_items': ['B.Root-coordinate certs'],
-        'title': 'Root-coordinate closures in the search, t = 14 and 15',
+        'title': 'cellblock: root-coordinate closures in the search, t = 14 and 15',
         'who': 'Fable (certificates)',
-        'plain': 'The closed cells of the root-coordinate certificates, t = 14 at L = 7 and 8, t = 15 at L = 8 and 9 '
+        'plain': 'cellblock (the closed-cells proof import): the closed cells of the root-coordinate certificates, t = 14 at L = 7 and 8, t = 15 at L = 8 and 9 '
                  'and B1 at L = 7, now leave the search: 14 more blocks. Pisot units only. Workers skip them now.',
         'where': 'COORD_EXCL_L in worker.py',
-        'source': [('proposal', BLOB + 'docs/reviews/PROOF_IMPORT_closed_cells.md'),
+        'source': [('proposal', BLOB + 'docs/reviews/CELLBLOCK.md'),
                    ('evidence, Step 0 page', BLOB + 'docs/reviews/STEP0_root_coordinate_signoff.md'),
                    ('stored certificate hashes', BLOB + 'analysis/root_coordinate_cuts/certs/closed_cells.sha256')],
         'check': 'python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_stored.sh as a program job',

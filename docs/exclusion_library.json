@@ -591,9 +591,9 @@
    "review_items": [
     "B.Root-coordinate certs"
    ],
-   "title": "Root-coordinate closures in the search, t = 14 and 15",
+   "title": "cellblock: root-coordinate closures in the search, t = 14 and 15",
    "who": "Fable (certificates)",
-   "plain": "The closed cells of the root-coordinate certificates, t = 14 at L = 7 and 8, t = 15 at L = 8 and 9 and B1 at L = 7, now leave the search: 14 more blocks. Pisot units only. Workers skip them now.",
+   "plain": "cellblock (the closed-cells proof import): the closed cells of the root-coordinate certificates, t = 14 at L = 7 and 8, t = 15 at L = 8 and 9 and B1 at L = 7, now leave the search: 14 more blocks. Pisot units only. Workers skip them now.",
    "where": "COORD_EXCL_L in worker.py",
    "check": "python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_stored.sh as a program job",
    "review": "The derivation was reviewed by ASTRA and the checker code by Gemini Neon (Step 0 page). Import code review of PR #920 by Gemini Neon, 2026-12-31: pass with notes, 0 blockers.",
@@ -614,7 +614,7 @@
    "source": [
     {
      "label": "proposal",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/PROOF_IMPORT_closed_cells.md"
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/CELLBLOCK.md"
     },
     {
      "label": "evidence, Step 0 page",

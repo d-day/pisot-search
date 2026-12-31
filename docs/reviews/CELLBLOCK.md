@@ -1,8 +1,8 @@
-# Proposal: closed cells in the proof
+# cellblock: closed cells in the proof
 
 > [!NOTE]
 > **TL;DR:** The search can stop covering 14 cells at `t = 14` and `t = 15`, for Pisot units.
-> Drew approved the import on 2026-12-31; the code is in an import pull request ([PR #920](https://github.com/d-day/pisot-search/pull/920)).
+> Drew approved cellblock (the closed-cells proof import) on 2026-12-31; the code is in an import pull request ([PR #920](https://github.com/d-day/pisot-search/pull/920)).
 > It still needs an independent code review and a replay on `main` before merge.
 
 *Written by Claude, 2026-12-31.*\
@@ -16,12 +16,12 @@ These words are used below.
 - **Cell:** one trace `t`, one case (`A0`, `A1`, `B0`, `B1`) and one `L`.
 - **Closed cell:** certificates exclude every `A_1` in its window, for all 8 masks (`0..7`).
 - **Proof universe:** the list of cells a row needs ledger records for.
-- **Proof import:** letting closed cells leave the proof universe.
+- **cellblock (the closed-cells proof import):** letting closed cells leave the proof universe.
 
 ## What it means
 
 Before the import pull request the closures worked in test runs only.\
-The proof import lets them count in the proof.\
+cellblock lets them count in the proof.\
 The next two bullets describe the code as it was then.
 
 - **Search:** `muse-resume/pipeline/worker.py` uses `COORD_EXCL_L` (line 889) only with `PISOT_TEST_COORD_CAPS=1`, and refuses it outside a test run (lines 852–857).
