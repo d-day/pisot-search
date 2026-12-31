@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T20:20:05Z",
+ "generated_at": "2026-12-31T20:26:33Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,74 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "failure",
-   "created": "2026-12-31T18:54:10Z",
-   "event": "push",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 53020680895,
-   "jobs": 20,
-   "longest_job": 168.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 944,
-   "slowest_checkout": 5.0,
-   "start_spread": 206.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     159.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     88.3,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     83.0,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     74.8,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     65.8,
-     60.0
-    ],
-    [
-     "analysis/test_a1b0_alive.py",
-     62.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     61.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 98.5,
-    "changes": 3.5,
-    "checks": 14.8,
-    "cluster": 28.0,
-    "enum": 2.3,
-    "fleet": 12.7,
-    "gap": 2.0,
-    "rust": 44.2,
-    "turnstile": 3.0,
-    "wait": 3.0
-   },
-   "wall": 213.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "main",
    "conclusion": "failure",
@@ -1656,6 +1588,46 @@
    },
    "wall": 142.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-31T20:23:31Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53032776172,
+   "jobs": 21,
+   "longest_job": 97.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 981,
+   "slowest_checkout": 5.0,
+   "start_spread": 153.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     87.2,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     62.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 67.4,
+    "changes": 2.5,
+    "checks": 10.5,
+    "cluster": 32.4,
+    "enum": 2.0,
+    "fleet": 16.2,
+    "gap": 2.0,
+    "rust": 19.9,
+    "turnstile": 4.0,
+    "wait": 2.0
+   },
+   "wall": 160.0,
+   "warn_sec": 320.0
   }
  ],
  "v": 1
