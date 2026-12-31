@@ -224,7 +224,7 @@ Per-node history persists in `$DATA/jobs_*.json`.
 | `checked_out` | `build_linux.sh` fails | `rolled_back` |
 
 - **Supporting sidecars:** `cluster/node/node_watch.py` (`armed -> warned` for spot; `normal <-> alerted` for disk hysteresis) and `cluster/node/cloud_stop.py` (`oci_imds -> oci_auth -> oci_softstop`).
-- **Wake placement (`cluster/ops/wake.py`):** `judge()` classifies each cluster as `skip`, `up`, or `start`, then `plan()` enforces `WAKE_MAX` and the `$200` `FLEET_HARD` cap.
+- **Wake placement (`cluster/ops/wake.py`):** `judge()` classifies each cluster as `skip`, `up`, or `start`, then `plan()` enforces `WAKE_MAX` and the `$300` `FLEET_HARD` cap.
 
 ---
 

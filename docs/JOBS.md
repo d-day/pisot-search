@@ -225,7 +225,7 @@ Eligibility (unreadable = no):
 
 - **Opt-in/idle:** `WAKE=auto` (`local-pc` never); reports idle power-off (held/unreported skipped).
 - **Parked:** self-parked (out of work, idle, done) ok; human, budget cap, crash loop, failed self-test block (`start.sh` clears). Parked markers do not stop AWS (verify persistent Spot stop once).
-- **Budget:** <`95%` of `min(hard_cap, pacing_cap_usd)` (Oracle `$90`/`$30`; missing pacing=`$30`). Fleet refuses >`$200`, warns >`$160`.
+- **Budget:** <`95%` of `min(hard_cap, pacing_cap_usd)` (Oracle `$90`/`$30`; missing pacing=`$30`). Fleet (all clouds together) refuses >`$300`, warns >`$240`; no cloud's own limit is checked.
 - **Self-test:** `PISOT_POST` defaults `off`; proof needs `post_passed` or done `post-*` job.
 
 ### `--same-code` and `--expect-commit`: all nodes on one commit
