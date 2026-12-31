@@ -199,7 +199,7 @@ EVENTS = [
                                    'It says which claims the checker accepted, not that a new window is closed.')],
     },
     {
-        'id': 'root-coord-import', 'date': '2026-12-31', 'status': 'reviewed', 'wired': True,
+        'id': 'root-coord-import', 'date': '2026-12-31', 'status': 'proposed', 'wired': True,
         'review_items': ['B.Root-coordinate certs'],
         'title': 'Root-coordinate closures in the search, t = 14 and 15',
         'who': 'Fable (certificates)',
@@ -211,8 +211,12 @@ EVENTS = [
                    ('stored certificate hashes', BLOB + 'analysis/root_coordinate_cuts/certs/closed_cells.sha256')],
         'check': 'python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_stored.sh as a program job',
         'review': 'The derivation was reviewed by ASTRA and the checker code by Gemini Neon (Step 0 page). '
-                  'The import pull request still needs its own code review.',
-        'history': [('2026-12-31', 'Stored-set replays passed (test runs); the import was approved; import pull request opened.')],
+                  'Import code review of PR #920 by Gemini Neon, 2026-12-31: pass with notes, 0 blockers.',
+        'history': [('2026-12-31', 'Stored-set replays passed (test runs); the import was approved; import pull request opened.'),
+                    ('2026-12-31', 'Gemini Neon reviewed the code of PR #920 independently: PASS WITH NOTES, 0 blockers.'),
+                    ('2026-12-31', 'Replays on merged main 7147a622: replay-stored-t14-2 (64 groups, 77,270 certificates, '
+                                   '0 failed, 0 uncovered) and replay-stored-t15-2 (72 groups, 157,139 certificates, '
+                                   '0 failed, 0 uncovered).')],
     },
 ]
 
