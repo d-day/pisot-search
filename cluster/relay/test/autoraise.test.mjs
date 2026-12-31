@@ -1,7 +1,7 @@
 // Run with: npm test   (in cluster/relay)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, fleetDdb, pickRung, settings, STALE_MS, SETTLE_MS, REMEMBER_MS } from '../src/autoraise.js';
+import { decide, fleetDdb, pickRung, settings, STALE_MS, SETTLE_MS, REMEMBER_MS, PACED_MIN_UTIL } from '../src/autoraise.js';
 
 const NOW = 1_800_000_000_000;
 const ON = { on: true, max: 500, util: 0.7 };
@@ -142,4 +142,28 @@ test('after the remembered cap expires, nodes still on the old cap are decided o
   const st = { lastTarget: 200, lastRaiseAt: NOW - REMEMBER_MS - 1_000 };
   const d = decide(fleet(node(40, 100, 3)), NOW, ON, st);
   assert.equal(d.action, 'raise');
+});
+
+test('dynstress-1: above the free tier, waiting at low demand does not raise', () => {
+  // 2026-12-31: cap 400, demand 50, 2 s of waiting across five nodes; the relay raised to 500
+  const d = decide(fleet(...Array(5).fill(0).map(() => node(10, 400, 0.4))), NOW, ON, fresh());
+  assert.equal(d.paced, 2);
+  assert.equal(d.action, 'none');
+  assert.equal(d.reason, 'below');
+});
+
+test('above the free tier, waiting raises once demand reaches the minimum share', () => {
+  const need = PACED_MIN_UTIL * 200;                     // 80 of 200
+  assert.equal(decide(fleet(node(need - 1, 200, 3)), NOW, ON, fresh()).action, 'none');
+  const d = decide(fleet(node(need, 200, 3)), NOW, ON, fresh());
+  assert.equal(d.action, 'raise');
+  assert.equal(d.reason, 'paced');
+  assert.equal(d.target, 300);
+});
+
+test('demand alone still raises above the free tier, with no waiting', () => {
+  const d = decide(fleet(node(300, 400, 0)), NOW, ON, fresh());   // 300 >= 0.7 * 400
+  assert.equal(d.action, 'raise');
+  assert.equal(d.reason, 'demand');
+  assert.equal(d.target, 500);
 });
