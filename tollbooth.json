@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T07:52:55Z",
+ "generated_at": "2026-12-31T07:53:28Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 320.0,
@@ -9,71 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-31T07:10:31Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 52921328255,
-   "jobs": 20,
-   "longest_job": 132.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 901,
-   "slowest_checkout": 5.0,
-   "start_spread": 288.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     124.0,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     108.2,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     97.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     81.4,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     66.2,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     65.3,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     63.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 119.4,
-    "changes": 5.5,
-    "checks": 32.3,
-    "cluster": 47.2,
-    "enum": 3.8,
-    "fleet": 17.8,
-    "gap": 5.0,
-    "rust": 56.9,
-    "turnstile": 2.0,
-    "wait": 14.0
-   },
-   "wall": 304.0,
-   "warn_sec": 300.0
-  },
   {
    "branch": "t3/drawbridge-step-2-shape-finder-sonnet-5",
    "conclusion": "success",
@@ -1789,6 +1724,82 @@
    },
    "wall": 394.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/stale-parked-note",
+   "conclusion": "failure",
+   "created": "2026-12-31T07:49:52Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52926381295,
+   "jobs": 18,
+   "longest_job": 140.0,
+   "longest_job_name": "cluster (cluster-rest-1, 8)",
+   "pr": 915,
+   "slowest_checkout": 5.0,
+   "start_spread": 178.0,
+   "suites": [
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     106.8,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     102.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     90.5,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     87.6,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     86.8,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     82.0,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.ops.test_job_status -v",
+     65.7,
+     60.0
+    ],
+    [
+     "bash cluster/ops/test_ops.sh",
+     64.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     62.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 61.5,
+    "changes": 4.0,
+    "checks": 6.5,
+    "cluster": 85.5,
+    "fleet": 13.5,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 11.0
+   },
+   "wall": 193.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
