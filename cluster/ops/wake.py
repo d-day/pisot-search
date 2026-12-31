@@ -344,9 +344,15 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
     why = marker_verdict(c['marker'])
     if why:
         return 'skip', why
+    first = False
     if not rep:
-        return 'skip', 'it has never reported to the job list: start it once with start.sh'
-    if not rep.get('idle_poweroff'):
+        # A flex node with no machine has never had to report: nothing can be held on it. That holds only when the job
+        # list was really read (run() says so); otherwise a missing report is "cannot tell", and it is refused.
+        if flex_acquirable(c) and c.get('reports_read') is True:
+            first = True
+        else:
+            return 'skip', 'it has never reported to the job list: start it once with start.sh'
+    elif not rep.get('idle_poweroff'):
         return 'skip', 'its last report does not say it powers off when idle (held, or an older node)'
     budget = c['budget']
     if not budget > 0:
@@ -364,8 +370,33 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
     if flex:
         left = f'{flex_note(c)}; ${cap - spent:.2f} of its ${cap:.2f} cap left'
         if flex_acquirable(c):
-            left = 'no machine yet: ' + left
+            left = 'no machine yet' + ('; this is its first start (it has never reported)' if first else '') + ': ' + left
     return 'start', f'in its grace period, counted as off; {left}' if grace else left
+
+
+FLEX_CLEAR_STATES = FLEX_OFF_STATES + FLEX_UP_STATES + ('stopped',)
+
+
+def flex_counts_up(c):
+    """A flex machine the limits count: any state but `none`, `terminated` and `stopped` (a stopped machine spends
+    nothing and cannot take a job). That includes `unknown` and an empty state, which are counted AND refuse the start
+    (see flex_unclear)."""
+    return is_flex(c) and c.get('state') not in FLEX_OFF_STATES and c.get('state') != 'stopped'
+
+
+def flex_unclear(clusters):
+    """Names (with the reason) of flex clusters whose machine cannot be told, plus clusters whose file could not be
+    loaded at all (they may be flex). Any one of them refuses every flex start: a paid machine may be running there."""
+    bad = [f'{x["name"]} (state {x.get("state") or "empty"})' for x in clusters
+           if is_flex(x) and x.get('state') not in FLEX_CLEAR_STATES]
+    bad += [f'{n} (its cluster file or machine state could not be read)' for n in getattr(clusters, 'failed', [])]
+    return bad
+
+
+def flex_room(c, spent):
+    """What a flex node can still spend under its OWN cap, whatever job it takes next: the day and total limits use
+    this, not the job's --budget (the machine may take other jobs after this one)."""
+    return max(0.0, node_cap(c) - spent)
 
 
 def flex_up_entry(c, now, s):
@@ -390,14 +421,15 @@ def flex_gate(c, job, up_flex, facts, now, s, worst):
 
 
 def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None, prefer=CHEAPEST,
-         queued=None, flex_facts=None, flex_settings=None, now=None, refused=()):
+         queued=None, flex_facts=None, flex_settings=None, now=None, refused=(), others=()):
     """[(name, action, why)] for the clusters, in the order to try them.
     wanted: how many nodes to have working on the job (capped at WAKE_MAX, 1 for an --alone job,
     and at the cells still unfinished). fleet_spent: modelled dollars all nodes have spent so far.
     prefer: CHEAPEST (the default) or FASTEST, the order to try stopped nodes in.
     flex_facts: what flex_budget.facts() read (a callable giving it is fine, called once, only if a flex node would
     start); without it no flex node starts. flex_settings: flex_budget.settings(). refused: nodes whose `acquire`
-    said no capacity in this run; they are skipped and the next node is tried.
+    said no capacity in this run; they are skipped and the next node is tried. others: clusters that may not start in
+    this run (a run limited to some names) but still count for the flex limits.
     A flex node that starts gets `c['flex_pick'] = {'vcpus': [...], 'narrowed': bool}`: the sizes to pass on."""
     now = time.time() if now is None else now
     cap = 1 if not job['shared'] else min(wanted, WAKE_MAX)
@@ -409,6 +441,9 @@ def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, al
     out, room, budget_total = [], max(0, cap - up), fleet_spent
     flex_s = flex_settings or FB.settings()
     up_flex, facts, facts_read = None, None, False
+    counted = FactList(list(clusters) + list(others))
+    counted.failed = list(getattr(clusters, 'failed', ())) + list(getattr(others, 'failed', ()))
+    unclear = flex_unclear(counted)
     for c, action, why in verdicts:
         if action == 'start' and c['name'] in refused:
             action, why = 'skip', 'Oracle had no capacity for it a moment ago (every shape and size tried was refused)'
@@ -421,19 +456,23 @@ def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, al
                                        f'(${budget_total:.2f} spent, modelled, plus ${worst:.2f} of its budget)')
             else:
                 ok = True
-                if is_flex(c):
+                if is_flex(c) and unclear:
+                    ok, action = False, 'skip'
+                    why = 'no flex node is started: the machine of ' + ', '.join(unclear) + ' cannot be told'
+                elif is_flex(c):
                     if not facts_read:
                         facts, facts_read = (flex_facts() if callable(flex_facts) else flex_facts), True
                     if up_flex is None:
-                        up_flex = [flex_up_entry(x, now, flex_s) for x in clusters
-                                   if is_flex(x) and x.get('state') in FLEX_UP_STATES]
-                    ok, fwhy, sizes = flex_gate(c, job, up_flex, facts, now, flex_s, worst)
+                        up_flex = [flex_up_entry(x, now, flex_s) for x in counted
+                                   if flex_counts_up(x) and x['name'] != c['name']]
+                    spent_here = float((c['feed'] or {}).get('cum_usd', 0) or 0)
+                    ok, fwhy, sizes = flex_gate(c, job, up_flex, facts, now, flex_s, flex_room(c, spent_here))
                     if ok:
                         narrowed = sizes != list((c.get('flex') or {}).get('vcpus') or [None])
                         c['flex_pick'] = {'vcpus': [v for v in sizes if v], 'narrowed': narrowed}
                         up_flex.append({'name': c['name'], 'vcpus': max(sizes) if all(sizes) else None,
                                         'exposure': FB.exposure_usd((c.get('flex') or {}).get('max_hourly') or 0,
-                                                                    worst, now)})
+                                                                    flex_room(c, spent_here), now)})
                         why += f'; {fwhy}' + ('; the big sizes are full, so only the smaller ones are tried' if narrowed else '')
                     else:
                         action, why = 'skip', fwhy
@@ -450,7 +489,9 @@ def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, al
 def _gather_one(name, reports, ops, read):
     rc, text = ops(name, 'printf "%s\\n" "$PROVIDER" "${WAKE:-}" "${PISOT_NODE_NAME:-$CLUSTER}" '
                          '"${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" "${PISOT_HOURLY_USD:-0}"; '
-                         'if [ "$PROVIDER" != local ] && [ "${WAKE:-}" = auto ]; then node_state; else echo ""; fi; '
+                         'if [ "$PROVIDER" != local ] && [ "${WAKE:-}" = auto ]; then node_state; '
+                         'elif [ "$PROVIDER" != local ] && [ "${NODE_SHAPE:-fixed}" = flex ]; then node_state; '
+                         'else echo ""; fi; '
                          'printf "%s\\n" "${NODE_SHAPE:-fixed}" "${FLEX_SHAPES:-}" "${FLEX_VCPUS:-}" '
                          '"${FLEX_MEMORY_GB:-}" "${FLEX_MAX_HOURLY_USD:-}"')
     if rc:
@@ -488,7 +529,7 @@ def _gather_one(name, reports, ops, read):
         if is_flex(c):      # public status file (Interface C): size of a running machine, and the last account refusal
             info = flex_status(status, name, read)
             c['account_limit_ts'] = account_limit_ts(info)
-            if c['state'] in FLEX_UP_STATES:
+            if c['state'] not in FLEX_OFF_STATES:       # a machine (or an unclear state): its size, unknown counts as big
                 c['flex_now'] = {'vcpus': flex_now_vcpus(info)}
     return c
 
@@ -522,16 +563,26 @@ def account_limit_ts(info):
     return ts if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None
 
 
+class FactList(list):
+    """The cluster facts, plus `failed`: names whose cluster file or state could not be read. A failed cluster
+    may be a flex node with a paid machine, so the flex limits refuse while any exists (flex_unclear)."""
+    failed = ()
+
+
 def gather_facts(names, ops=W.ops, read=W.s3_read):
     """Everything about the clusters that does not depend on the job or on the job list's reports
     (cluster file, cloud state, parked marker, status feed). 'report' is left empty: see attach_reports()."""
+    out = FactList()
     if not names:
-        return []
+        return out
     if len(names) == 1:
-        one = _gather_one(names[0], {}, ops, read)
-        return [] if one is None else [one]
-    with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
-        return [c for c in pool.map(lambda n: _gather_one(n, {}, ops, read), names) if c is not None]
+        got = [_gather_one(names[0], {}, ops, read)]
+    else:
+        with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
+            got = list(pool.map(lambda n: _gather_one(n, {}, ops, read), names))
+    out.extend(c for c in got if c is not None)
+    out.failed = [n for n, c in zip(names, got) if c is None]
+    return out
 
 
 def attach_reports(clusters, reports):
@@ -625,9 +676,10 @@ def start_node(name, ops=W.ops):
 
 # What one flex start came to (the exit codes of `node.sh acquire`, docs/JOBS.md "Flex nodes").
 STARTED, NO_CAPACITY, REFUSED, UNSURE, ACCOUNT_LIMIT = 'started', 'no_capacity', 'refused', 'unsure', 'account_limit'
+START_FAILED = 'start_failed'      # `start.sh` of a stopped flex machine failed: it was already there, nothing new may exist
 
 
-def flex_acquire(name, job, sizes, ops=W.ops):
+def flex_acquire(name, job, sizes, ops=W.ops, max_hourly=None):
     """Run `node.sh acquire` for one flex cluster. Exit 0: a machine is running or was created. Exit 3: every choice
     was refused for capacity or quota and nothing was created. Exit 4: Oracle refuses every new machine on the
     account for now; nothing was created and no other node is worth trying. Anything else (1, a timeout, a crash) is UNSURE:
@@ -637,45 +689,60 @@ def flex_acquire(name, job, sizes, ops=W.ops):
         args += f' --memory-gb {int(job["memory_gb"])}'
     if sizes:
         args += ' --vcpus ' + shlex.quote(' '.join(str(v) for v in sizes))
+    if max_hourly:      # the price the limits were checked on is the one acquire enforces
+        args += f' --max-hourly {float(max_hourly):g}'
     rc, _ = ops(name, f'bash "$OPS_DIR/node.sh" acquire "$CLUSTER" --yes --no-wait{args} >&2', timeout=900)
     return STARTED if rc == 0 else NO_CAPACITY if rc == 3 else ACCOUNT_LIMIT if rc == 4 else UNSURE
 
 
 def start_flex_checked(c, job, flex_names, ops, read, settings, lock=None, now=None, say=print,
-                       halted=lambda: False):
-    """Start one flex node, safely. Under the start lock the facts are read AGAIN (another start may have made a
-    machine while this one waited), the flex limits are checked on them, and only then is `acquire` run, so two starts
-    at one moment on this computer cannot both pass on stale facts. Returns (STARTED | NO_CAPACITY | ACCOUNT_LIMIT | REFUSED | UNSURE, text)."""
+                       halted=lambda: None):
+    """Start one flex node, safely. Under the start lock the facts are read AGAIN for EVERY flex cluster (another start
+    may have made a machine while this one waited), the flex limits are checked on them, and only then does the node
+    start: `acquire` when the fresh state says there is no machine, `start.sh` when a stopped machine exists. Two starts
+    at one moment on this computer cannot both pass on stale facts.
+    halted: a callable giving a reason (text) when this run must start no further flex node (account limit, or an
+    unsure result earlier in the run), else None.
+    Returns (STARTED | NO_CAPACITY | ACCOUNT_LIMIT | START_FAILED | REFUSED | UNSURE, text)."""
     try:
         with (lock or FB.start_lock)():
-            if halted():        # an earlier start in this run came to exit 4: Oracle refuses every new machine
-                return REFUSED, 'Oracle refused every new machine on the account a moment ago (account limit)'
-            fresh = {f['name']: f for f in gather_facts(flex_names, ops, read)}
+            why = halted()
+            if why:
+                return REFUSED, why
+            fresh_list = gather_facts(flex_names, ops, read)
+            fresh = {f['name']: f for f in fresh_list}
             me = fresh.get(c['name'])
             if me is None:
                 return REFUSED, 'its cluster file or machine state could not be read again, so nothing was started'
-            if me['state'] not in FLEX_OFF_STATES:
-                return REFUSED, f'its state is now {me["state"] or "unknown"}, not "none": nothing was started'
+            unclear = flex_unclear(fresh_list)
+            if unclear:
+                return REFUSED, 'the machine of ' + ', '.join(unclear) + ' cannot be told, so nothing was started'
+            if me['state'] not in FLEX_OFF_STATES and me['state'] != 'stopped':
+                return REFUSED, f'its state is now {me["state"] or "unknown"}, not "none" or "stopped": nothing was started'
             spent = float((me.get('feed') or {}).get('cum_usd', 0) or 0)
-            worst = at_risk(me, job, spent=spent)
             t = (now or time.time)()
             facts = FB.facts(list(fresh.values()), t)
             up = [flex_up_entry(f, t, settings) for f in fresh.values()
-                  if f['name'] != c['name'] and f.get('state') in FLEX_UP_STATES]
-            ok, why, sizes = flex_gate(me, job, up, facts, t, settings, worst)
+                  if f['name'] != c['name'] and flex_counts_up(f)]
+            ok, why, sizes = flex_gate(me, job, up, facts, t, settings, flex_room(me, spent))
             if not ok:
                 return REFUSED, why
             say(f'wake: {c["name"]}: {why}')
+            if me['state'] == 'stopped':
+                return (STARTED if start_node(c['name'], ops) else START_FAILED), ''
             narrowed = sizes != list((me.get('flex') or {}).get('vcpus') or [None])
-            return flex_acquire(c['name'], job, [v for v in sizes if v] if narrowed else None, ops), ''
+            return flex_acquire(c['name'], job, [v for v in sizes if v] if narrowed else None, ops,
+                                max_hourly=(me.get('flex') or {}).get('max_hourly')), ''
     except TimeoutError as e:
         return REFUSED, str(e)
 
 
 def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=W.ops, read=W.s3_read,
-        names=None, reports=None, prefetch=None, clock=time.time, prefer=CHEAPEST):
+        names=None, reports=None, prefetch=None, clock=time.time, prefer=CHEAPEST, all_names=None):
     """Plan and (after confirmation) start nodes for the job. Returns the names started.
     prefetch: a Prefetch begun earlier; its facts replace the cloud reads done here."""
+    # If the job list cannot be read this raises and nothing is started. A flex node with NO report is a first start only
+    # because the list WAS read (`reports_read`); see judge().
     reports = store.nodes() if reports is None else reports
     owner = None if job.get('shared', True) else getattr(store, 'owner', lambda _: None)(job['id'])
     allowed_nodes = None
@@ -690,6 +757,13 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     else:
         names = names if names is not None else _list_clusters(ops)
         clusters = gather(names, reports, ops, read)
+    for c in clusters:
+        c['reports_read'] = True
+    others = FactList()
+    if prefetch is None and names is not None:     # a run limited to some names still counts EVERY flex cluster
+        rest = [n for n in (all_names if all_names is not None else _list_clusters(ops)) if n not in names]
+        if rest:
+            others = gather_facts(rest, ops, read)
     auto = wanted == AUTO
     wanted = AUTO_NODES if auto else wanted
     fleet = sum(float((c['feed'] or {}).get('cum_usd', 0) or 0) for c in clusters)
@@ -701,7 +775,7 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
             queued = queued_for_nodes(job, store.jobs()[0], reports, starting, store=store)
         except Exception as e:      # an unreadable job list must not stop a start; say that the check was skipped
             say(f'wake: could not read the job list to see what up nodes are queued for ({str(e)[:80]})')
-    flex_clusters = [c for c in clusters if is_flex(c)]
+    flex_clusters = [c for c in list(clusters) + list(others) if is_flex(c)]
     flex_s = FB.settings()
     flex_cache = []
 
@@ -713,7 +787,7 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     def make_plan(refused=()):
         return plan(job, clusters, wanted, fleet_spent=fleet, owner=owner, allowed_nodes=allowed_nodes, prefer=prefer,
                     queued=queued, flex_facts=flex_facts if flex_clusters else None, flex_settings=flex_s,
-                    refused=refused)
+                    refused=refused, others=others)
     by_name = {c['name']: c for c in clusters}
     steps = make_plan()
     for name, action, why in steps:
@@ -727,7 +801,7 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     if dry_run:
         say(f'dry run: would start {", ".join(todo)}')
         return []
-    only_flex = all(flex_acquirable(by_name[n]) for n in todo)
+    only_flex = all(is_flex(by_name[n]) for n in todo)
     if not yes and only_flex and auto and FB.auto_start_on():
         say(f'wake: {FB.ENV_AUTO} is on: starting {", ".join(todo)} without asking, inside the flex limits above')
     elif not yes:
@@ -748,20 +822,36 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     launched = clock()
     started, timing, refused, tried = [], [], set(), set()
     account_limit = False
-    flex_names = [c['name'] for c in flex_clusters]
+    flex_names = [c['name'] for c in flex_clusters] + list(getattr(clusters, 'failed', ())) + list(getattr(others, 'failed', ()))
+    halt = {'why': None}        # set when no further flex node may start in this run
 
-    def one(name):
+    def fixed_one(name):
         t = clock()
-        if flex_acquirable(by_name[name]):
-            how, why = start_flex_checked(by_name[name], job, flex_names, ops, read, flex_s, say=say,
-                                          halted=lambda: account_limit)
-            return how, why, clock() - t
         return (STARTED if start_node(name, ops) else UNSURE), '', clock() - t
+
+    def flex_one(name):
+        t = clock()
+        how, why = start_flex_checked(by_name[name], job, flex_names, ops, read, flex_s, say=say,
+                                      halted=lambda: halt['why'])
+        if how == ACCOUNT_LIMIT:
+            halt['why'] = 'Oracle refused every new machine on the account a moment ago (account limit)'
+        elif how == UNSURE:
+            halt['why'] = ('an earlier flex start in this run came out unsure (a machine may exist even though the cloud '
+                           'may still say none), so no further flex node is started')
+        return how, why, clock() - t
+
+    def flex_in_turn(batch):    # one after another: each re-reads the facts under the lock and `acquire` can take minutes
+        return [flex_one(n) for n in batch]
     while True:
         batch = [n for n in todo if n not in tried]
         say(f'wake: launching {len(batch)} start(s) together' if len(batch) > 1 else 'wake: launching the start')
-        with ThreadPoolExecutor(max_workers=len(batch)) as pool:
-            results = list(pool.map(one, batch))
+        fixed = [n for n in batch if not is_flex(by_name[n])]
+        flexes = [n for n in batch if is_flex(by_name[n])]
+        with ThreadPoolExecutor(max_workers=len(fixed) + 1) as pool:
+            pending = pool.submit(flex_in_turn, flexes) if flexes else None
+            got = dict(zip(fixed, pool.map(fixed_one, fixed)))
+            got.update(zip(flexes, pending.result() if pending else []))
+        results = [got[n] for n in batch]
         tried.update(batch)
         newly_refused = []
         for name, (how, why, took) in zip(batch, results):
@@ -779,6 +869,8 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
                 say(f'{name}: Oracle refuses ALL new machines on this account for now (account limit); nothing was created')
             elif how == REFUSED:
                 say(f'{name}: not started: {why}')
+            elif how == START_FAILED:
+                say(f'{name}: `start.sh` could not start its stopped machine; run the command again to try another node')
             elif is_flex(by_name[name]):
                 say(f'{name}: could not tell whether a machine was made; do NOT start it again until you have looked '
                     f'(job.py fleet --live); nothing more was tried for it')

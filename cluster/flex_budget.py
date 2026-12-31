@@ -230,7 +230,7 @@ def start_lock(path=None, wait=LOCK_WAIT_SEC, sleep=time.sleep, clock=time.monot
                 break
             except OSError:
                 if clock() >= end:
-                    raise TimeoutError(f'another flex start holds {path}; try again in a minute')
+                    raise TimeoutError(f'another process on this computer is starting a flex node and holds {path}; nothing was started by this run, try again in a minute')
                 sleep(1)
         yield
     finally:

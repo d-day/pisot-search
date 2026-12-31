@@ -90,8 +90,11 @@ class NodeMemory(unittest.TestCase):
         self.assertIsNone(x.disk_short_reason(job()))
 
     def test_the_report_carries_memory_only_when_known(self):
-        self.assertEqual(self.loop(16 * 1024 * 1024).disk_fields(), {'memory_gb': 16})
-        self.assertEqual(self.loop(None).disk_fields(), {})
+        self.assertEqual(self.loop(16 * 1024 * 1024).memory_fields(), {'memory_gb': 16})
+        self.assertEqual(self.loop(None).memory_fields(), {})
+
+    def test_disk_fields_stay_as_on_main_with_no_memory_in_them(self):
+        self.assertEqual(self.loop(16 * 1024 * 1024).disk_fields(), {})
 
 
 OCID = 'ocid1.volume.oc1.us-ashburn-1.aaaabbbbccccdddd'

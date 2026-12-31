@@ -878,14 +878,17 @@ class Loop:
             self.save(self.disk_path, self.disk_growth)
 
     def disk_fields(self):
-        """The disk part of the report, in whole GB, so it changes only when it matters. Also this machine's memory."""
-        mem = self.memory_gb()
-        extra = {} if mem is None else {'memory_gb': mem}
+        """The disk part of the report, in whole GB, so it changes only when it matters."""
         if self.disk_total is None:
-            return extra
-        return {**extra, 'disk_total_gb': round(self.disk_total),
+            return {}
+        return {'disk_total_gb': round(self.disk_total),
                 'disk_free_gb': int((self.disk_total - self.disk_used) // 5 * 5),
                 'disk_job_growth_gb': {k: math.ceil(v) for k, v in self.disk_growth.items()}}
+
+    def memory_fields(self):
+        """This machine's memory in GB (rounded up to a multiple of 4) for the report; empty when it cannot be read."""
+        mem = self.memory_gb()
+        return {} if mem is None else {'memory_gb': mem}
 
     def wait(self, seconds):
         """The child's exit status, or None if it is still running after `seconds`."""
@@ -1102,6 +1105,7 @@ class Loop:
         what['live'] = dict(live['values']) if live else {}     # for `job.py config show`: what this node applies from the bucket
         what['live_job'] = dict(self.job_live)                  # ... and which of those its last job was started with
         what.update(self.disk_fields())
+        what.update(self.memory_fields())
         # A change in the disk numbers alone waits for the next regular report, new progress for a
         # minute; anything else goes at once.
         last, at = self.reported

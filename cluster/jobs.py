@@ -14,6 +14,7 @@ Layout under PISOT_JOBS, e.g. s3://<bucket>/queue/jobs:
 A test job's cells are in <parent of PISOT_JOBS>/test-runs/<job id>, never in a
 proof queue. The run folders nodes copy there are in results/<node>/ below it. A proof job names its proof queue itself.
 """
+import datetime
 import json
 import math
 import os
@@ -802,6 +803,41 @@ class JobStore:
             token = r.get('NextContinuationToken') if r.get('IsTruncated') else None
             if not token:
                 return out
+
+    def newest_copy(self, job_id, node, program=False):
+        """Epoch seconds of the newest object a node copied for this job (`results/<node>/`, or a program job's output
+        folder), or None when S3 confirms there is none. Raises S3Transient when S3 cannot be read: an outage is not
+        "nothing copied". Read-only; `job.py disks` uses it to see what is already in S3."""
+        dest = program_output(self.uri, job_id) if program else f'{results_of(self.uri, job_id)}/{node}'
+        prefix = dest.split('://', 1)[-1].split('/', 1)[-1].rstrip('/') + '/'
+        newest, token = None, None
+        while True:
+            try:
+                if self.q.s3 is not None:
+                    kw = {'ContinuationToken': token} if token else {}
+                    r = self.q.s3.list_objects_v2(Bucket=self.q.bucket, Prefix=prefix, **kw)
+                else:
+                    cmd = [self.q.aws, 's3api', 'list-objects-v2', '--bucket', self.q.bucket,
+                           '--prefix', prefix, '--output', 'json']
+                    p = subprocess.run(cmd + (['--continuation-token', token] if token else []),
+                                       capture_output=True, text=True, timeout=30, check=False)
+                    if p.returncode != 0:
+                        raise S3Transient((p.stderr or '').strip()[:200] or 'list failed')
+                    r = json.loads(p.stdout) if p.stdout.strip() else {}
+            except S3Transient:
+                raise
+            except Exception as e:
+                raise S3Transient(f'list results of {job_id}: {e!r}'[:200]) from e
+            for o in r.get('Contents') or []:
+                t = o.get('LastModified')
+                if isinstance(t, str):
+                    t = datetime.datetime.fromisoformat(t.replace('Z', '+00:00'))
+                if t is not None:
+                    t = t.timestamp()
+                    newest = t if newest is None else max(newest, t)
+            token = r.get('NextContinuationToken') if r.get('IsTruncated') else None
+            if not token:
+                return newest
 
     def _key(self, sub, name):
         return f'{self.q.prefix}/{sub}/{name}.json'

@@ -8,11 +8,12 @@ disk, so disks pile up and are billed until someone deletes them. This lists the
 a cloud ID) and says for each one `safe`, `not safe` or `unknown`, with the evidence read from the shared stores:
 
   not safe  the node's last report says a run folder could not be copied to S3, or a job it ran keeps its results
-            only on the machine
+            only on the machine (and the store shows none in S3)
   unknown   anything the stores cannot prove: the job list or the node's report cannot be read, the node never
             reported, no job of its is on record, or it worked on a proof / queue job (a claim in a work queue names
             the machine by hostname, not by node name, so which cells this node had claimed cannot be matched)
-  safe      the node reported, every job it is on record for copies its results to S3, and none was left uncopied
+  safe      every job on record for the node is shown BY THE STORE to have ended here with its results in S3 (a data
+            note that says `ended`, and results in S3 newer than the run's start); nothing is running there now
 
 The verdict is about the NODE, so it is the same for each of its kept disks (a claim or a result has no disk on it).
 `safe` means "nothing the shared stores show is still only on this machine"; it is not a promise about files no store
@@ -69,6 +70,30 @@ def noted_jobs(store, node):
     return sorted(n.rsplit('@', 1)[0] for n in store._list('where') if n.rsplit('@', 1)[-1] == node)
 
 
+def shown_copied(store, jid, node, spec):
+    """(True | False | None, text): does the shared store ITSELF show this job's results are in S3 after it finished
+    here? True needs both: the data note `where/<job>@<node>` says `ended` (the node writes that after its copy), and the
+    results folder in S3 holds an object at least as new as the run's start. Not the job's settings, and not the node's
+    latest report: a replacement machine reports under the same node name and a machine that lost power never says
+    what it had not copied. None: the store cannot show it (unreadable, no note, still `running`, nothing in S3)."""
+    try:
+        note = store.data_of(jid).get(node)
+        newest = store.newest_copy(jid, node, program=bool(spec.get('program')))
+    except Exception as e:
+        return None, f'{jid}: the store cannot be read ({str(e)[:60]})'
+    if not note:
+        return None, f'{jid}: no data note for this node, so it is not shown that the job ended here'
+    if note.get('state') != 'ended':
+        return None, (f'{jid}: its data note still says `{note.get("state")}`: the machine stopped before the job ended '
+                      f'(or a newer machine is running it), so what it had not copied is not known')
+    if newest is None:
+        return None, f'{jid}: nothing from this node is in S3 for it'
+    first = note.get('first_ts')
+    if not isinstance(first, (int, float)) or newest < first:
+        return None, f'{jid}: what is in S3 is older than this run, or the run start is unknown'
+    return True, f'{jid}: ended here and its results are in S3 (newest object after the run started)'
+
+
 def judge_node(node, store, now=None):
     """(verdict, evidence, missing) for the node's kept disks, from the shared stores."""
     evidence, missing = [], []
@@ -84,6 +109,8 @@ def judge_node(node, store, now=None):
     jobs = sorted(set(noted) | {str(j) for j in (rep.get('ran_jobs') or [])} | ({rep['job']} if rep.get('job') else set()))
     if not_copied:
         evidence.append(f'its last report says the run folder of {", ".join(not_copied)} was not copied to S3')
+    if rep.get('job'):
+        missing.append(f'{node} has a job running now ({rep["job"]}): its disk is in use, so nothing can be called safe')
     if not jobs:
         missing.append('no job is on record for this node (its report keeps only the latest few, and no data note exists)')
     unsure, lone = [], []
@@ -98,10 +125,14 @@ def judge_node(node, store, now=None):
         elif spec.get('proof') or spec.get('queue'):
             unsure.append(f'{jid}: a proof/queue job; its claims name the machine by hostname, not by node name, so '
                           f'the cells {node} had claimed cannot be matched to it')
-        elif not (J.copies_results(spec) or spec.get('program')):
-            lone.append(f'{jid}: it does not copy its results to S3, so they exist only on the machine')
         else:
-            evidence.append(f'{jid}: copies its results to S3' + (' (its own output folder)' if spec.get('program') else ''))
+            ok, text = shown_copied(store, jid, node, spec)
+            if ok:
+                evidence.append(text)
+            elif not (J.copies_results(spec) or spec.get('program')):
+                lone.append(f'{jid}: it does not copy its results to S3, so they exist only on the machine')
+            else:
+                unsure.append(text)
     evidence += lone
     if not_copied or lone:
         return NOT_SAFE, evidence, missing + unsure
