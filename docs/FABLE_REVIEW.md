@@ -324,13 +324,13 @@ One part is switched on: the closed `t = 14, 15` cells of the root-coordinate ce
 
 | Item | What to review | Read |
 |---|---|---|
-| **Root-coordinate certs** (`#184`, `#258`, `#215`) | Independent review of `DERIVATION2.md` and `certcheck` | `analysis/root_coordinate_cuts/DERIVATION2.md` |
+| **cellblock-warden:** root-coordinate certs (`#184`, `#258`, `#215`) | Independent review of `DERIVATION2.md` and `certcheck` | `analysis/root_coordinate_cuts/DERIVATION2.md` |
 | **ASTRA integer walk** (`#71`, `#67`, `#297`) | Premises, `+1` margin, and `L^(2t-1) > 2^72` | `feat/astra-walk-optin`: `docs/ASTRA_WALK.md` |
 | **Cube-pair cut** (`#43`, `#107`) | Whole-cell parity at `t = 13` and `-1e-5` margin | `analysis/cube-pair/README.md` |
 | **`ENUM_Q_TP_FAST`** (`#42`, `#345`) | Double-precision tail-penalty rounding validity | `enum_q.c` (`tp_pen`) |
 | **Extended Case-A walk** (`#171`, `#345`) | Conjectured walk past `d/2`; superseded by `A.9` | `analysis/survivor_stats/FABLE_ANALYSIS.md` |
 | **Trace −3 piggyback** (`#60`, `#296`, `#345`) | Trace −3 subset claim; `k = 2`-specific `B1` cuts | `hanna/trace3-piggyback-doc` |
-| **Non-unit branch** (`#295`) | Unverified `c_1` windows and `c_0 ≤ -10` kill | `muse-resume/handoff_verify2/nonunit/REPORT.md` |
+| **sidequest:** non-unit branch (`#295`) | Unverified `c_1` windows and `c_0 ≤ -10` kill | `muse-resume/handoff_verify2/nonunit/REPORT.md` |
 | **Claude pruning proposals** (`#14`) | Draft proofs, non-unit sign/mass identity, dead ends | [docs/CLAUDE_PRUNING_PROPOSALS.md](CLAUDE_PRUNING_PROPOSALS.md) |
 | **Mirror images in `LinForm::upper`** (`PR #625`, merged 2026-12-28) | The identity `c7(4 - y) = -c14(y)` and the other pairs; that eliminating one polynomial of a pair gives another valid upper bound | `analysis/root_coordinate_cuts/DERIVATION2.md` §9; `rust/certcheck/src/table.rs` |
 
@@ -367,7 +367,7 @@ These are unrefereed results, not inputs to the search.
   The write-up calls it an experiment, but commit `e54d1da` put the cut into `enum_q`.\
   It is now item 11 in section A.
 
-### C.1 Degree-16 extension of the D(1) = 16 proof: the degree-9 conditions
+### C.1 plusone: degree-16 extension of the D(1) = 16 proof: the degree-9 conditions
 
 - **Purpose:** today P₁ is proved unique at degree 16 only among units (constant term ±1); non-units at degree 16 are not covered. The proof of D(1) = 16 in [trace-minus-1-proof/pisot-minimum.pdf](trace-minus-1-proof/pisot-minimum.pdf) pads P to degree 17, which works only for degree d ≤ 15. Padding to degree 19 instead would cover every negative trace at d ≤ 17, units and non-units together. The paper's octics a, b become nonics (degree 9). The conditions below are the degree-9 versions of the paper's Lemma 1 and Proposition 1. They need checking before any enumeration built on them counts.
 - **Setup:** P is the minimal polynomial of a Pisot number θ, with degree d ≤ 17 and trace −k, k ≥ 1, so P = x^d + k x^(d−1) + ⋯. Let F = x^(19−d) P, F\* = x^19 F(1/x) = x^d P(1/x), A = F − F\* and B = F + F\*. Then A(1) = 0 and B(−1) = 0, and with t = 2 + x + 1/x, A = (x − 1) x⁹ a(t) and B = (x + 1) x⁹ b(t) for monic a, b ∈ ℤ[t] of degree 9.

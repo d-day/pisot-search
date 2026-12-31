@@ -37,6 +37,9 @@ Details for each follow the table.
 | deadlift | Exact survivor walk | `A.2` |
 | bordercontrol | Exact root count | `A.9` |
 | shrinkwrap | LLL box search | `A.19` |
+| cellblock-warden | Certificate factory for cellblock | `B` |
+| sidequest | Non-unit search | `B`, PR `#295` |
+| plusone | Trace −1 at degrees 16, 17 | `C.1` |
 
 ## Skipping whole cells
 
@@ -175,3 +178,34 @@ LLL shrinks the box of possible integer coefficients of `P`, then a branch-and-b
 - **Switches:** `PISOT_INLINE_LLL_NODES` and `STAGE2_INLINE_LLL`, read in `worker.py` and `q_search.py`.
 - **History:** commit `e480efc`, PRs `#148`, `#150`, `#156`, `#682`.
 - **Review:** `A.19`; the C loop is reviewed ([V1_verifier_c_loop.md](reviews/V1_verifier_c_loop.md)), the outer setup is not.
+
+## Not in the proof yet
+
+These are built or proposed, but no certified row depends on them.
+
+### cellblock-warden
+
+The tools that search for and check the root-coordinate certificates behind cellblock's closures.\
+The search proposes certificates, and a separate checker confirms each one exactly.
+
+- **Code:** `rust/certsearch/` (search, with `claims.py`), `rust/certcheck/` and `rust/certcheck-fast/` (checkers); derivation in `analysis/root_coordinate_cuts/`.
+- **History:** PRs `#184`, `#258`, `#215`.
+- **Review:** section B of [FABLE_REVIEW.md](FABLE_REVIEW.md); the closures it made are imported through [cellblock](reviews/CELLBLOCK.md).
+
+### sidequest
+
+The search for polynomials whose constant term is not ±1.\
+The full theorem needs it, and it has not been started at scale.
+
+- **Code:** `muse-resume/pipeline/branch_b.py` (pilot, with conditional bounds flagged); report in `muse-resume/handoff_verify2/nonunit/REPORT.md`.
+- **Size:** the raw tree is `10^28` to `10^37` nodes per cell (PR `#876`).
+- **Review:** section B, "Non-unit branch" (`#295`); the `c_1` windows and the `c_0 ≤ −10` kill are unverified.
+
+### plusone
+
+Extends the trace −1 result from degree 15 to degrees 16 and 17, for units and non-units.\
+It pads `P` to degree 19 and tests pairs of degree-9 polynomials.
+
+- **Code:** `analysis/degree16-extension/` (`enumN.c`, `filtN.py`, `pairsN.py`).
+- **Result:** 832,197 pairs tested; 2 survive, `P₁` at degree 16 and a new trace −1 Pisot unit `P17` at degree 17.
+- **Review:** `C.1`, not reviewed; an independent replication is wanted.
