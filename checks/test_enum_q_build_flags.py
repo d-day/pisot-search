@@ -482,6 +482,29 @@ class BuildFlags(unittest.TestCase):
         self.assertTrue(ok('-DENUM_Q_TEST_BUILD', '-DCPC_TEST_ALLOW_T=15', '-DCPC_TEST_ALLOW_LMIN=5',
                            '-DCPC_TEST_ALLOW_LMAX=5'))
 
+    def test_enum_q_source_guards_long_double_width(self):
+        """The tail penalty's constants assume a 64-bit mantissa (A.6 review, finding 4): the source
+        refuses LDBL_MANT_DIG < 64 (a binary64 long double)."""
+        with open(SRC, encoding='utf-8') as fh:
+            src = fh.read()
+        self.assertIn('#if LDBL_MANT_DIG < 64', src)
+
+    @unittest.skipUnless(GCC, 'needs a C compiler')
+    def test_enum_q_refuses_a_binary64_long_double(self):
+        """-mlong-double-64 (x86 GCC) makes long double a binary64: the build stops at enum_q.c's own
+        #error, not at some other line. The normal build is the control."""
+        def run(*flags):
+            return subprocess.run([GCC, '-fsyntax-only', *flags, SRC], capture_output=True, text=True)
+        self.assertEqual(run().returncode, 0)                    # the control: the 80-bit build is accepted
+        probe = subprocess.run([GCC, '-dM', '-E', '-mlong-double-64', '-x', 'c', os.devnull],
+                               capture_output=True, text=True)
+        if probe.returncode != 0 or '#define __LDBL_MANT_DIG__ 53' not in probe.stdout:
+            self.skipTest('this gcc cannot simulate a binary64 long double (-mlong-double-64)')
+        p = run('-mlong-double-64')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('LDBL_MANT_DIG', p.stderr)
+        self.assertIn('enum_q needs a long double with a 64-bit mantissa', p.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
