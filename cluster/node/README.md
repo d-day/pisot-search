@@ -85,6 +85,7 @@ The orchestrator sends that stop within ~4 minutes (`ORCH_STOP_OFF_GUESTS`, `doc
 
 - **Setting:** `PISOT_CLOUD_STOP` (default on; `0` disables). Uses metadata service + `HANDLERS` table; no-op on AWS/GCP.
 - **Oracle:** uses instance principal + `openssl` to call `SOFTSTOP`. Refused until an IAM policy grants it; never raises; 25 s timeout; `sudo poweroff` runs regardless (`test_grace_commitment.py` checks call placement).
+- **Oracle preemptible:** there is no stop, so it asks Oracle to delete the machine instead, and to keep or delete the disk (`PISOT_CLOUD_STOP_HOW`, written by `deploy.sh`). No IAM policy grants this yet, so it is refused ([ORACLE.md](../../docs/ORACLE.md), "Preemptible nodes").
 - **Logs:** `cloud_stop:` line in `run.sh` / budget guard logs and `$DATA/cloud_stop.log`.
 
 ## Updating
