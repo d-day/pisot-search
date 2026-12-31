@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T03:05:17Z",
+ "generated_at": "2026-12-31T03:06:27Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,64 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "fix/lease-check-finished-at-cut",
-   "conclusion": "success",
-   "created": "2026-12-30T22:57:00Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52857445222,
-   "jobs": 18,
-   "longest_job": 117.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 875,
-   "slowest_checkout": 4.0,
-   "start_spread": 137.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     104.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     98.7,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     91.2,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     86.5,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     79.7,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     63.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 54.5,
-    "changes": 2.5,
-    "checks": 7.0,
-    "cluster": 52.0,
-    "fleet": 13.0,
-    "gap": 8.0,
-    "turnstile": 3.0,
-    "wait": 5.0
-   },
-   "wall": 146.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "t3/nonunit-sample-enumerator",
    "conclusion": "failure",
@@ -1684,6 +1626,31 @@
     "wait": 3.0
    },
    "wall": 101.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/claims-table-t15",
+   "conclusion": "success",
+   "created": "2026-12-31T03:04:09Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52891001946,
+   "jobs": 14,
+   "longest_job": 84.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 883,
+   "slowest_checkout": 10.0,
+   "start_spread": 102.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 79.5,
+    "changes": 4.5,
+    "checks": 12.0,
+    "gap": 6.0,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 108.0,
    "warn_sec": 150.0
   }
  ],
