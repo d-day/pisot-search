@@ -42,8 +42,7 @@
     "verified_how": "Read-only listing from the laptop: aws ec2 describe-snapshots, describe-volumes and describe-images in three regions; gcloud compute snapshots, disks and images list; oci bv boot-volume, volume, backup and boot-volume-backup list in the pisot compartment. Nothing was created, changed or deleted.",
     "ids_file": "docs/disk_ids.local.json",
     "ids_note": "This repository is public, so no cloud id is written anywhere in it.",
-    "frozen": [
-    ],
+    "frozen": [],
     "rates": {
       "aws": {
         "usd_per_gb_month": 0.05,
@@ -90,7 +89,7 @@
       "spot": true,
       "disk_gb": 100,
       "hourly_usd": 0.45,
-      "pacing_cap_usd": 65,
+      "pacing_cap_usd": 30,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
       "state": "exists",
       "state_note": "The machine and its disk exist whether or not it is running. Google calls a stopped machine TERMINATED.",
@@ -109,7 +108,7 @@
       "spot": true,
       "disk_gb": 100,
       "hourly_usd": 0.63,
-      "pacing_cap_usd": 90,
+      "pacing_cap_usd": 50,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
       "state": "exists",
       "state_note": "A Spot instance. The machine and its disk exist whether or not it is running.",
@@ -128,7 +127,7 @@
       "spot": true,
       "disk_gb": 100,
       "hourly_usd": 0.39,
-      "pacing_cap_usd": 70,
+      "pacing_cap_usd": 50,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
       "state": "exists",
       "state_note": "A Spot instance. The machine and its disk exist whether or not it is running.",
@@ -147,7 +146,7 @@
       "spot": true,
       "disk_gb": 100,
       "hourly_usd": 0.52,
-      "pacing_cap_usd": 60,
+      "pacing_cap_usd": 50,
       "hourly_basis": "PISOT_HOURLY_USD in the example cluster file",
       "state": "exists",
       "state_note": "A Spot instance. The machine and its disk exist whether or not it is running.",
@@ -296,5 +295,53 @@
       }
     ],
     "other_credits": "The end dates of the Google and AWS credits are not recorded here. Check each cloud's billing page and add them."
+  },
+  "eta_fleet": {
+    "what": "The fleet ETA/bench defaults use: seven 32-vCPU nodes (V32s).",
+    "verified_on": "2026-12-31",
+    "verified_how": "Live status_fleet.json read 2026-12-31 20:12 UTC (bench/ETA audit); all seven stopped/off at read time.",
+    "nodes": [
+      {
+        "name": "oci-flex-1",
+        "shape": "VM.Standard.E4.Flex",
+        "vcpus": 32,
+        "hourly_usd": 0.248
+      },
+      {
+        "name": "oci-flex-2",
+        "shape": "VM.Standard.E4.Flex",
+        "vcpus": 32,
+        "hourly_usd": 0.248
+      },
+      {
+        "name": "oci-flex-3",
+        "shape": "VM.Standard.E4.Flex",
+        "vcpus": 32,
+        "hourly_usd": 0.248
+      },
+      {
+        "name": "aws-east1",
+        "vcpus": 32,
+        "hourly_usd": 0.65
+      },
+      {
+        "name": "aws-east2",
+        "vcpus": 32,
+        "hourly_usd": 0.4
+      },
+      {
+        "name": "aws-west2",
+        "vcpus": 32,
+        "hourly_usd": 0.4
+      },
+      {
+        "name": "gcs-cent1",
+        "vcpus": 32,
+        "hourly_usd": 0.45
+      }
+    ],
+    "total_vcpus": 224,
+    "total_hourly_usd": 2.64,
+    "note": "oci-flex-1/2/3 are not yet in nodes[] above (no dashboard tag/status feed registered); add them there with plan counts when their feeds land. Hourly rates here are the audit's live-feed rates and may differ from cluster example files."
   }
 }
