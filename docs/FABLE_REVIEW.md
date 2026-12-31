@@ -328,7 +328,7 @@ One part is switched on: the closed `t = 14, 15` cells of the root-coordinate ce
 |---|---|---|
 | **cellblock-warden:** Root-coordinate certs (`#184`, `#258`, `#215`) | Independent review of `DERIVATION2.md` and `certcheck` | `analysis/root_coordinate_cuts/DERIVATION2.md` |
 | **ASTRA integer walk** (`#71`, `#67`, `#297`) | Premises, `+1` margin, and `L^(2t-1) > 2^72` | `feat/astra-walk-optin`: `docs/ASTRA_WALK.md` |
-| **Cube-pair cut** (`#43`, `#107`) | Whole-cell parity at `t = 13` and `-1e-5` margin | `analysis/cube-pair/README.md` |
+| **Cube-pair cut** (`#43`, `#107`; now on, v2) | Whole-cell parity at `t = 13` and `-1e-5` margin | `analysis/cube-pair/README.md` |
 | **`ENUM_Q_TP_FAST`** (`#42`, `#345`) | Double-precision tail-penalty rounding validity | `enum_q.c` (`tp_pen`) |
 | **Extended Case-A walk** (`#171`, `#345`) | Conjectured walk past `d/2`; superseded by `A.9` | `analysis/survivor_stats/FABLE_ANALYSIS.md` |
 | **Trace −3 piggyback** (`#60`, `#296`, `#345`) | Trace −3 subset claim; `k = 2`-specific `B1` cuts | `hanna/trace3-piggyback-doc` |
@@ -342,7 +342,7 @@ Details for Section B items:
   `hard-opus` reviewed `PR #184` ("sound as far as checked", same vendor); needs independent non-Anthropic review of `DERIVATION2.md` (Theorems `1–4`, §10 coverage, §15 gaps), `certify2.py`, and `rust/certcheck/` (`docs/T14_T15_MULTINODE_PLAN.md`).
 - **ASTRA integer walk and adaptive energy screen:** closed [`PR #71`](https://github.com/d-day/pisot-search/pull/71), closed [`PR #67`](https://github.com/d-day/pisot-search/pull/67) (release `archive-astra-bundles-2026-12-21`), and issue [`#297`](https://github.com/d-day/pisot-search/issues/297).\
   Check `Foundations.md`, `Methods.md`, `kernel.md` in `ASTRA-batch1.zip`, `independent.py`, the `+1` budget margin, and extending arithmetic past `L^(2t-1) ≤ 2^72` for `t ≥ 14`.
-- **Cube-pair cut:** [`PR #43`](https://github.com/d-day/pisot-search/pull/43) and [`PR #107`](https://github.com/d-day/pisot-search/pull/107) (`ENUM_Q_CUBE_PAIR`, off by default); read `analysis/cube-pair/astra/ASTRA-central.md`.\
+- **Cube-pair cut:** [`PR #43`](https://github.com/d-day/pisot-search/pull/43) and [`PR #107`](https://github.com/d-day/pisot-search/pull/107) (`ENUM_Q_CUBE_PAIR`, on by default since `ENUM_Q_VERSION = 2`); read `analysis/cube-pair/astra/ASTRA-central.md`.\
   `enum_q`'s own decisions replayed exactly on four `t = 13` windows, 0 wrong prunes: [reviews/T1_tp_fast_and_cube_pair_replay.md](reviews/T1_tp_fast_and_cube_pair_replay.md).
 - **`ENUM_Q_TP_FAST`:** [`PR #42`](https://github.com/d-day/pisot-search/pull/42) (`ENUM_Q_TP_FAST=1`, off by default; proposed to kill in `#345`).\
   Reviewed 2026-12-27 by Claude Opus 5.5 (not the author): rounding sound as far as checked, 0 of 222,530 exact checks exceeded: [reviews/T1_tp_fast_and_cube_pair_replay.md](reviews/T1_tp_fast_and_cube_pair_replay.md).\
