@@ -26,7 +26,7 @@ CHECKOUT_STALL_SEC = 60.0  # one checkout step longer than this is a stall
 QUEUE_SPREAD_SEC = 45.0    # first job start to last job start longer than this is runner queueing
 SLOW_JOB_SEC = 90.0        # one job longer than this is a slow job
 
-LIMITS_FILE = 'ci_limits.json'      # {"pr": seconds, "full": seconds}, a public object in the status bucket
+LIMITS_FILE = 'status_ci_limits.json'      # {"pr": seconds, "full": seconds}, a public object in the status bucket
 LIMIT_RANGE = (60.0, 1800.0)        # seconds; a value outside this is refused, never clamped
 
 SLOW_SUITE = re.compile(r'slow suite \(>(\d+(?:\.\d+)?)s\): (.+?) \((\d+(?:\.\d+)?)s\)')
@@ -55,7 +55,7 @@ def line_for(run):
 
 
 def parse_limits(text):
-    """The two run lines from the text of ci_limits.json: {'pr': s, 'full': s}.
+    """The two run lines from the text of status_ci_limits.json: {'pr': s, 'full': s}.
     Raises ValueError for anything that is not exactly those two numbers inside LIMIT_RANGE."""
     try:
         data = json.loads(text)
@@ -84,7 +84,7 @@ def fetch_url(url, timeout=15):
 
 
 def data_limits(url, reader=None):
-    """The run lines from the ci_limits.json object at `url`, or the constants above.
+    """The run lines from the status_ci_limits.json object at `url`, or the constants above.
     A missing file, an unreadable one or a refused value falls back to the constants and says so."""
     defaults = {'pr': WARN_SEC, 'full': WARN_SEC_FULL}
     try:

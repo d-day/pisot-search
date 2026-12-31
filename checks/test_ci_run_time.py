@@ -220,13 +220,13 @@ class DataLimits(unittest.TestCase):
 
     def test_file_sets_each_kind_of_run_its_own_line(self):
         f, out = self._with_file('{"pr": 100, "full": 400}', 'pull_request', 130)
-        self.assertIn('line 1:40, from ci_limits.json', out)
+        self.assertIn('line 1:40, from status_ci_limits.json', out)
         self.assertEqual(len(f.writes), 1)
         f, out = self._with_file('{"pr": 100, "full": 400}', 'push', 330)
         self.assertEqual(f.writes, [])
 
     def test_missing_or_refused_file_falls_back(self):
-        for text, word in [(None, '::notice::'), ('{"pr": 5, "full": 400}', '::warning::ci_limits.json refused')]:
+        for text, word in [(None, '::notice::'), ('{"pr": 5, "full": 400}', '::warning::status_ci_limits.json refused')]:
             f, out = self._with_file(text, 'pull_request', 190)
             self.assertIn(word, out)
             self.assertIn('line 3:20, from built-in', out)
