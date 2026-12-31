@@ -1,12 +1,12 @@
 # cellblock: closed cells in the proof
 
 > [!NOTE]
-> **TL;DR:** The search can stop covering 14 cells at `t = 14` and `t = 15`, for Pisot units.
-> Drew approved cellblock (the closed-cells proof import) on 2026-12-31; the code is in an import pull request ([PR #920](https://github.com/d-day/pisot-search/pull/920)).
-> It still needs an independent code review and a replay on `main` before merge.
+> **TL;DR:** The search no longer covers 14 cells at `t = 14` and `t = 15`, for Pisot units.
+> Drew approved cellblock (the closed-cells proof import) on 2026-12-31; the import ([PR #920](https://github.com/d-day/pisot-search/pull/920)) was merged the same day as `21f90806`.
+> Neon and ASTRA reviewed its code, and both replays passed on `main` before the merge.
 
 *Written by Claude, 2026-12-31.*\
-*Claim level: proposal; nothing here is proof yet.*\
+*Claim level: merged proof exclusions, certified and reviewed once; this page began as the proposal.*\
 *This page approves nothing; the decision is Drew's, under `PROOF-PATH` in `AGENTS.md`.*
 
 ## Terms
