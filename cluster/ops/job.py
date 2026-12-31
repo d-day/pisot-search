@@ -18,6 +18,7 @@
   job.py start follow-1 --same-node-as big-1 ...
                                            run on the node that ran big-1 (keeps local data there)
   job.py where big-1                       which node holds big-1's data, and what state that machine is in
+  job.py disks oci-flex-1                  report only: a flex node's kept disks, and whether each is safe to delete
   job.py stop bench-1                      nodes save their place and move on
   job.py show bench-1
   job.py wait recheck-1                    progress until it is over, then its results and report
@@ -48,6 +49,7 @@ import interrupt as INT  # noqa: E402  (interrupt: cut the power to the Spot mac
 import live_settings as LS  # noqa: E402  (settings changed from the bucket: docs/LIVE_SETTINGS.md)
 import pisot_ntfy  # noqa: E402
 import wake  # noqa: E402
+import old_disks  # noqa: E402  (disks: a report of a flex node's kept disks; deletes nothing)
 import run_about  # noqa: E402
 import program_job  # noqa: E402  (the node's rules for a bundle)
 import cell_feed  # noqa: E402  (CELL-VISIBLE: a program job says whether it visits cells)
@@ -197,7 +199,7 @@ def wanted(a):
     if a.t:
         out['t_min'], out['t_max'] = a.t
     for name in ('queue', 'caps_mode', 'sub_timeout', 'priority', 'kind', 'by',
-                 'searcher', 'verifier', 'survivors', 'per_cell', 'note', 'code', 'workdir', 'disk_gb',
+                 'searcher', 'verifier', 'survivors', 'per_cell', 'note', 'code', 'workdir', 'disk_gb', 'memory_gb',
                  'same_node_as', 'certs', 'recheck', 'watch', 'watch_log', 'workers', 'budget_usd'):
         if getattr(a, name) is not None:
             out[name] = getattr(a, name)
@@ -641,11 +643,13 @@ def start(store, a, now):
     except J.S3Transient:
         return job, None
     short_nodes = {n for n, _, _ in J.disk_fit(job, reports, now, FRESH_SEC)[0]}
+    mem_short, mem_unknown = J.memory_fit(job, reports, now, FRESH_SEC)
+    short_nodes |= {n for n, _, _ in mem_short} | set(mem_unknown)
     up = [n for n in awake_for(job['nodes'], reports, now) if n not in short_nodes]
     print(f'nodes that can take it: {", ".join(sorted(up))}' if up else
           'no node that can take it is on now; add --wake auto and the system picks and '
           'starts one (job.py wake ' + job['id'] + ' --wake auto does the same for this job)')
-    for line in disk_notes(job, reports, now):
+    for line in disk_notes(job, reports, now) + memory_notes(job, reports, now):
         print(line)
     if a.pick_only:
         for line in table_notes(store, job, reports, now):
@@ -680,6 +684,19 @@ def table_notes(store, job, reports, now, pool=None):
         return [f'piece table: a node would take {name} now ({why})']
     who = f'waits behind {", ".join(behind)}' if behind else 'waits'
     return [f'piece table: {who} ({why}); it starts when a table is free']
+
+
+def memory_notes(job, reports, now):
+    """Lines about whether the nodes that report have the memory the job states (--memory-gb)."""
+    if not job.get('memory_gb'):
+        return []
+    short, unknown = J.memory_fit(job, reports, now, FRESH_SEC)
+    out = [f'warning: {n} has {have:g} GB of memory and {job["id"]} needs {need} GB; it will skip the job '
+           '(docs/JOBS.md, "Memory")' for n, have, need in short]
+    if unknown:
+        out.append(f'note: {", ".join(unknown)} did not report their memory (older code), so they will not take '
+                   f'{job["id"]}, which needs {job["memory_gb"]} GB')
+    return out
 
 
 def disk_notes(job, reports, now):
@@ -1488,6 +1505,10 @@ def parser():
     p.add_argument('--disk-gb', type=int, metavar='GB',
                    help='roughly how many GB of disk the job adds on a node (output, checkpoints, scratch). '
                         'Nodes with less free space (plus 20% room) skip it; can be corrected later')
+    p.add_argument('--memory-gb', type=int, metavar='GB',
+                   help='the least memory (GB) a node must have to take the job. Nodes with less, or that do not '
+                        'report their memory, skip it; `--wake auto` asks a flex node for at least this much. '
+                        'Can be corrected later (docs/JOBS.md, "Memory")')
     p.add_argument('--same-node-as', metavar='JOB_ID',
                    help='run on the node that ran JOB_ID, so large local data does not have to be transferred')
     p.add_argument('--certs', metavar='DIR', help='check a folder of certificates on the node (absolute or ~/...) '
@@ -1550,6 +1571,9 @@ def parser():
     p = sub.add_parser('where', help='which node holds the data of a job (so a follow-up can run there)')
     p.add_argument('id')
     p.add_argument('--json', action='store_true', help='emit structured JSON')
+    p = sub.add_parser('disks', help="report only: a flex node's kept disks, and whether each is safe to delete "
+                                     '(never deletes anything)')
+    p.add_argument('cluster', help='the flex Oracle cluster, e.g. oci-flex-1')
     p = sub.add_parser('interrupt', help='cut the power to the Spot machine of a pinned test job and bring it back '
                                          '(docs/JOBS.md, "Interrupting a machine"); Google Cloud only')
     p.add_argument('id')
@@ -1761,6 +1785,8 @@ def format_jobs_summary(doc, meta, everything=False):
             extra.append(f"at most ${j['budget_usd']:.2f}")
         if j.get('disk_gb'):
             extra.append(f"disk: {j['disk_gb']}G")
+        if j.get('memory_gb'):
+            extra.append(f"memory: {j['memory_gb']}G")
         tail = ('  ' + '  '.join(extra)) if extra else ''
         out.append(f"{st:<8} {kind:<6} {j.get('id', ''):<28} {what:<9} priority {j.get('priority', 0):<4} {where}{tail}")
     if not shown:
@@ -1929,6 +1955,8 @@ def main(argv=None):
                 wake_for(store, a, job=job, reports=reports, prefetch=prefetch)
         elif a.cmd == 'wake':
             wake_for(store, a)
+        elif a.cmd == 'disks':
+            return old_disks.report(a.cluster, store, wake.W.ops)
         elif a.cmd == 'where':
             rows = where_rows(store, a.id, store.nodes(), fleet_states(now))
             print(json.dumps(rows, indent=1) if a.json else where_text(a.id, rows, now))

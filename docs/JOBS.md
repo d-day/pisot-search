@@ -314,6 +314,32 @@ Needs `--yes`; GCP only; `simulate-maintenance-event` unused (Spot behavior undo
 - **Real runs:** `intr-g-1` (`notice`) and `intr-g-3` (`abrupt`) resumed and pass `--check --baseline intr-base-1` (`docs/TEST_RUNS.md`, "Losing the machine mid-job").
 - **Not checked/proven:** notice vs `75 s` stop; GCP `reset`/`stop` Spot semantics; clock skew; joining nodes; `--alone`; Spot capacity; takeover; proof mode; AWS.
 
+## Memory
+
+`--memory-gb N` says how much memory the job needs (default `0`: none stated). A node with less, or one that does not report its memory, skips the job (`skipped_disk`, reason "memory is X GB, the job needs N GB") and `job.py start` lists it under the nodes that cannot take it.
+
+- **Node memory:** read from `/proc/meminfo` and rounded UP to a multiple of 4 GB, because a "64 GB" machine reads about 62.
+- **Old code:** an old node or orchestrator does not know the field. `jobs.check` refuses a job with an unknown field, so an old node lists it as `refused` and never wrongly takes it. A job that states no memory is stored without the field, so old readers still read it.
+
+## Flex nodes
+
+A flex Oracle node has no fixed size: the system makes a machine for it when a job needs one, inside money limits.
+
+> [!NOTE]
+> **TL;DR:** a `NODE_SHAPE=flex` Oracle node with `WAKE=auto` and state `none`/`terminated` can be created by `--wake auto` through `node.sh acquire`, inside money limits. Nothing is created without a go, unless the automatic setting is on.
+
+- **Pick and question:** `--pick-only` and the go/defer question show the shapes and sizes it may be made at and the HIGHEST hourly price. A node that is already up comes first. Only `none` and `terminated` mean "no machine" (the state is read with `node_state_checked` from `lib.sh`; if that function is missing it is `unknown`, so no flex node starts).
+- **First start:** a flex node with no machine and no report in the job list is a first start (nothing can be held on it), but only when the job list itself was read. A report that says it is held still refuses.
+- **Unclear machines:** every flex cluster whose state is not `none`/`terminated` counts (`stopped` too: a flex node is a preemptible Oracle machine, which cannot be stopped, so `stopped` means its guest powered off while Oracle may still bill it) for the node, size and money limits (`terminating` counts). A stopped flex machine is never started or released by `wake`: it is skipped with a note to run `node.sh release <cluster>` first. A flex cluster whose state is `unknown` or empty, or whose cluster file could not be read, refuses ALL flex starts and is named. The state is read for every flex cluster, whatever its `WAKE`. A run limited to some names still counts every flex cluster.
+- **Limits** (env, all on the computer that starts the node): `PISOT_FLEX_DAY_USD` `80`, `PISOT_FLEX_TOTAL_USD` `250`, `PISOT_FLEX_MAX_NODES` `6`, `PISOT_FLEX_MAX_BIG` `2` nodes at `PISOT_FLEX_BIG_VCPUS` `64` vCPU or more. A broken value falls back to the default; `0` means none may start.
+- **What is counted:** spend so far plus what the running flex nodes and this start could still spend before the day ends (UTC), each at its highest price, up to its node cap room (`node_cap` minus what it has spent): the job's `--budget` does not shrink it, because the machine may take other jobs afterwards. The fleet-wide check still uses the job's limit. Unreadable spend refuses. Today's spend comes from the cost ledger when one is set, else the lifetime total (stricter). The fleet limits and job `--budget` still apply.
+- **Simultaneous starts:** one lock on this computer; the facts of EVERY flex cluster are read again under it, and only `acquire` starts a flex node. Flex nodes in one run start one after another (fixed nodes still start together). A lock held by another process refuses with a message that says so. Two computers are not serialised: the overshoot is at most one start's exposure per extra computer. Limits only gate starts; running nodes are never stopped by them.
+- **Exit codes of `acquire`:** `0` started; `3` Oracle had no capacity: the next eligible node is tried, and if none is left the job stays queued, said plainly; `4` Oracle refuses ALL new machines (account limit): the placement ends, no other flex node is tried, the job stays queued; anything else (`1`, a timeout) is unsure, a machine may exist even if the cloud still says none: no further flex node is started in that run, and the node is not tried again. `acquire` is passed `--max-hourly` with the price the limits were checked on.
+- **Account limit wait:** while any flex status file (`status_flex_<cluster>.json`) has `state` = `account_limit` and `updated_ts` under 60 minutes old, no flex node is created. An `account_limit` attempt alone (a larger size refused, a smaller one accepted) starts no wait. A missing or unreadable file does not block; running and fixed nodes are unaffected.
+- **A node left running past midnight:** nothing stops a running flex node. The limits only gate starts, so a node started late on one day and left running can pass both the day and the total limit. Its worst case is its own hard budget (`PISOT_BUDGET_USD`, for example $90 per Oracle node, so up to $540 for six nodes), not `$80` or `$250`; the pacing cap (for example $30) only decides whether a new start is allowed. Check `job.py fleet --live` for flex nodes that outlive their job.
+- **Automatic launch:** `PISOT_FLEX_AUTO_START=1` (default OFF) lets `--wake auto` create a flex node without asking, only when every node to start is a flex node. It never lifts a limit.
+- **Kept disks:** `job.py disks <cluster>` lists a flex node's kept disks as `safe` / `not safe` / `unknown` with evidence. Report only; it deletes nothing. `safe` needs the shared store itself to show, for each job on record, a data note that says `ended` and results in S3 newer than the run's start; the job's settings and the node's latest report are not enough (a replacement machine reports under the same name). A job running now, an unreadable store, or a proof/queue job gives `unknown`; an uncopied run gives `not safe`.
+
 ## Disk size
 
 Skips jobs where `--disk-gb` + 20% exceeds free disk (`skipped_disk`), crediting prior growth (`jobs_disk_growth.json`).
