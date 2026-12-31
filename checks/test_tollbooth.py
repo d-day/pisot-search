@@ -150,8 +150,8 @@ class Build(unittest.TestCase):
 
     def test_the_file_states_the_limits_the_page_draws(self):
         data, _ = T.build('o/r', None, 30, Fake([run_obj(1, 100)]))
-        self.assertEqual(data['limits']['pr'], 150.0)
-        self.assertEqual(data['limits']['full'], 300.0)
+        self.assertEqual(data['limits']['pr'], 200.0)
+        self.assertEqual(data['limits']['full'], 320.0)
         self.assertEqual(data['limits']['suite_warn'], 60.0)
 
 
