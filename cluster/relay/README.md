@@ -93,6 +93,8 @@ Route details:
 
 Dashboard `#ddbCap` reads optional `ddb` (`{actual, max, wanted_s, paced_s, sdk_retried}`) from the 1 s pulse (`watch_status.py`) and displays `<demand> of <cap>`, from blue at `25` to red, on fire from `500`.
 
+After a size change the relay sends every open dashboard `{"ddb_set": {table, actual, at}}`, and sends it again to pages opened later.
+
 Workers never hold `dynamodb:UpdateTable`.
 The right half (`↑`) calls `POST /ddb/escalate`, the left half (`↓`) asks your phone first; both end at Lambda Function URL `pisot-ddb-escalate` (its role can only describe and update the two piece tables).
 

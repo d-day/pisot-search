@@ -1403,7 +1403,7 @@ const ddbLast = {};       // table -> the state its pill was last drawn from
 const ddbStatuses = {};   // table -> its status document from the idle watchdog
 const ddbPending = {};    // table -> { target, until } of a change asked for from its pill
 const ddbAim = {};        // table -> 'up' or 'down': the half of its pill the mouse or the focus is on
-const ddbSet = {};        // table -> { actual, at } of the last change made from here; stands in until the status file is newer
+const ddbSet = {};        // table -> { actual, at } of the last change made here or heard from the relay; stands in until the status file is newer
 function ddbPoolEntry(table) { return DDB_POOL.find(p => p.table === table) || DDB_POOL[0]; }
 function ddbTableOf(d) {
   const t = d && d.ddb && typeof d.ddb.table === 'string' ? d.ddb.table : '';
@@ -1470,7 +1470,7 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
       const tier = ddbTier(a, maxCap);
       const ageSec = !mine && Number.isFinite(status.ts) && status.ts > 0 ? Math.max(0, Math.round(Date.now() / 1000 - status.ts)) : null;
       const ageTxt = ageSec === null ? '' : (ageSec < 120 ? ` · checked ${ageSec}s ago` : ` · checked ${Math.round(ageSec / 60)}m ago`);
-      const why = mine ? ', changed from here' : status.reason ? ` (${status.reason})` : '';
+      const why = mine ? ', just changed' : status.reason ? ` (${status.reason})` : '';
       return {
         table, id: entry.id,
         cap: a, maxCap, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
@@ -1536,6 +1536,13 @@ async function ddbPost(url, body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || data.state || String(res.status));
   return data;
+}
+// The relay reports a size changed from any page or phone.
+function ddbHeard(m) {
+  if (!DDB_POOL.some(e => e.table === m.table) || !(m.actual > 0) || !(m.at > 0)) return;
+  if (ddbSet[m.table] && ddbSet[m.table].at >= m.at) return;
+  ddbSet[m.table] = { actual: m.actual, at: m.at };
+  scheduleRender();
 }
 function ddbChanged(table, target, down) {
   ddbSet[table] = { actual: target, at: Date.now() };
@@ -4065,6 +4072,7 @@ function ensureRelay(url) {
   relayWs.onmessage = ev => {
     let pl;
     try { pl = JSON.parse(ev.data); } catch (e) { return; }
+    if (pl && pl.ddb_set) { ddbHeard(pl.ddb_set); return; }
     if (!pl || typeof pl.feed !== 'string') return;
     const prev = pulses.get(pl.feed);
     if (!prev || feedMs(pl) >= feedMs(prev)) pulses.set(pl.feed, pl);

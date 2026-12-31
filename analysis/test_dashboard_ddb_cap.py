@@ -175,6 +175,21 @@ def test_arrows_lead_up_a_step_and_down_to_100_or_25():
     print('[ok] ddb pill: up one step, down to 100, to 25 only at zero demand; the aimed half says so')
 
 
+def test_a_size_change_heard_from_the_relay_beats_the_older_status_file():
+    """2026-12-31: a lowering confirmed on the phone left the desktop at 100 until the next 10-minute status file."""
+    def at(ts, heard=None):
+        s = {'now': NOW, 'gcp': _feed(), 'ddbStatus': {'actual': 100, 'max': 700, 'ts': ts}}
+        return dict(s, ddbHeard=heard) if heard else s
+    pages = tr.render(at(TS - 60), at(TS - 60, {'table': 'pisot-pieces', 'actual': 25, 'at': (TS - 30) * 1000}),
+                      at(TS - 60, {'table': 'pisot-pieces', 'actual': 300, 'at': (TS - 50) * 1000}), at(TS - 10))
+    if pages is None:
+        return
+    got = [p['ddbCap']['html'] for p in pages]
+    for html, want in zip(got, ('0 of 100', '0 of 25', '0 of 25', '0 of 100')):   # an older message and a newer file
+        assert want in html, (want, got)
+    print('[ok] ddb pill: a change made elsewhere shows at once')
+
+
 def test_pulse_updates_ddb_pill():
     full = _feed(ddb={'actual': 25, 'max': 200, 'wanted_s': 10, 'paced_s': 0, 'sdk_retried': 0}, ts=TS - 20)
     pulse = _feed(ddb={'actual': 100, 'max': 200, 'wanted_s': 130, 'paced_s': 0.5, 'sdk_retried': 0}, ts=TS)
