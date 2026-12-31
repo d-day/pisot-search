@@ -10,8 +10,10 @@ Design and proof: docs/reviews/A6_tz_exact_design.md. What this file checks:
 - (b) the threshold: at n = 1 with L = 2*10^9 (a synthetic L, above the command line's 100000) the
       float test keeps a prefix with alpha = 1 + 8e-12 that the exact form proves infeasible;
       alpha = 1 exactly and alpha < 1 are never proven;
-- (c) fail open: a non-finite trial vector, stored moments that differ from the checked ones, and an
-      overflowing prefix all keep the node and count why;
+- (c) fail open: a non-finite trial vector, stored moments that differ from the checked ones, an
+      overflowing prefix and n > t all keep the node and count why; the infeasible prefix with E_1 = 21
+      is confirmed with F = -54 and kept with a vector that gives F = 48; a node kept after a rejection
+      proposal leaves no Levinson state for its children (tz_ok_ cleared, no proposal, no product use);
 - (d) the switch: unset, empty, "0" and "2" give the same bytes as before; "1" gives the same
       solutions and node counts on small cells, with every rejection confirmed (measured, not proven);
 - (e) disagreement: in a patched copy whose float test rejects positive definite prefixes (as an
@@ -67,8 +69,10 @@ int main(void){
     setup(tt, LL);
     for(int i=1;i<=n;i++) if(scanf("%%lld", &E_[i]) != 1) return 3;
     __int128 A[64], S[64];
-    int ok = tzx_power_sums(n, A, S);
-    if(op[0]=='S'){                                   // checked power sums
+    // X and M call the wrapper directly, so for n > t the driver must not run tzx_power_sums first
+    // (it would read ibinom_ rows below zero); the wrapper's own guard is what is under test.
+    int ok = ((op[0]=='X' || op[0]=='M') && n > tt) ? 0 : tzx_power_sums(n, A, S);
+    if(op[0]=='S'){                                  // checked power sums
       if(!ok){ puts("OVF"); continue; }
       for(int i=0;i<=n;i++){ p128(S[i]); putchar(i<n?' ':'\n'); }
     } else if(op[0]=='F'){                            // sign of the integer form
@@ -96,6 +100,33 @@ int main(void){
       int x = tz_exact_infeasible(1, w);
       tz_ok_[0]=1; tz_exact_on = 1; int both = vb_levinson(1);
       printf("%%d %%d %%d\n", f, x, both);
+    } else if(op[0]=='T'){                            // Levinson state after a kept node (n = 2, E_[1], E_[2] read above)
+      long long sib; long double fake;                // a valid sibling's E_1; a wrong float c_1 for the kept node
+      if(scanf("%%lld %%Lf", &sib, &fake) != 2) return 3;
+      long long keepE1 = E_[1], childE2 = E_[2];
+      AZ_[0]=LL; az_ld_[0]=(long double)LL; SZ_[0]=(__int128)2*tt; sz_ld_[0]=(long double)(2*tt);
+      vb_c_[0]=2.0L*tt; vb_phi_[0][0]=1.0L; vb_beta_[0]=2.0L*tt; vb_ok_[0]=1; tz_ok_[0]=1;
+      tz_exact_on = 1;
+      __int128 azb, sb;
+      E_[1]=sib;                                      // sibling 1: the float test passes, Levinson state is stored
+      if(!vb_prepare(1, sib, &azb, &sb)){ puts("NOPREP"); continue; }
+      vb_set_moment(1, sib, azb, sb);
+      int r_sib = vb_levinson(1), ok_sib = tz_ok_[1];
+      E_[1]=keepE1;                                   // sibling 2: float rejects (wrong c_1), exact keeps
+      if(!vb_prepare(1, keepE1, &azb, &sb)){ puts("NOPREP"); continue; }
+      vb_set_moment(1, keepE1, azb, sb);
+      int ok_set = tz_ok_[1];                         // vb_set_moment must have cleared the sibling's flag
+      vb_c_[1] = fake;
+      long long k0=tz_exact_keep, z0=tz_exact_nonneg, c0=tz_exact_calls;
+      int r_keep = vb_levinson(1), ok_keep = tz_ok_[1];
+      long long kd=tz_exact_keep-k0, zd=tz_exact_nonneg-z0, cd=tz_exact_calls-c0;
+      E_[2]=childE2;                                  // child of the kept node
+      if(!vb_prepare(2, childE2, &azb, &sb)){ puts("NOPREP"); continue; }
+      vb_set_moment(2, childE2, azb, sb);
+      long long c1=tz_exact_calls;
+      int r_child = vb_levinson(2), ok_child = tz_ok_[2];
+      printf("%%d %%d %%d %%d %%d %%lld %%lld %%lld %%d %%d %%lld\n", r_sib, ok_sib, ok_set, r_keep, ok_keep,
+             cd, kd, zd, r_child, ok_child, tz_exact_calls-c1);
     } else return 4;
   }
   return 0;
@@ -106,6 +137,10 @@ int main(void){
 # rejection. Those prefixes are positive definite (and the unpatched code keeps them with the Levinson
 # bounds off), so the exact re-decision must refuse every one of them.
 BUMP_OLD = '  if(om < -1e-9L){\n    if(__builtin_expect(!tz_exact_on,1)) return 1;\n'
+# The driver build only: two zero rows sit in front of ibinom_, so that a read of ibinom_[-2] (the n > t case
+# the wrapper must refuse before it reaches tzx_power_sums) returns 0 instead of whatever precedes the array.
+PAD_OLD = '__int128 ibinom_[64][64];'
+PAD_NEW = 'struct { __int128 pad[2][64]; __int128 m[64][64]; } ibinom_pad_s_;\n#define ibinom_ (ibinom_pad_s_.m)'
 BUMP_NEW = ('  { static int b=-1; if(b<0){ const char *e=getenv("TZX_TEST_BUMP"); b=(e && e[0]=='
             "'1'); }\n"
             '    if(b && om >= 1e-6L && om < 1e-3L) om = -2e-9L; }\n') + BUMP_OLD
@@ -170,15 +205,18 @@ class TzExact(unittest.TestCase):
         d = cls.tmp.name
         with open(SRC, 'rb') as fh:
             src = fh.read().decode().replace('\r\n', '\n')
-        assert src.count(BUMP_OLD) == 1
+        assert src.count(BUMP_OLD) == 1 and src.count(PAD_OLD) == 1
         paths = {'plain': os.path.join(d, 'plain.c'), 'bump': os.path.join(d, 'bump.c'),
                  'driver': os.path.join(d, 'driver.c')}
+        padded = os.path.join(d, 'padded.c')
         with open(paths['plain'], 'w', newline='\n') as fh:
             fh.write(src)
+        with open(padded, 'w', newline='\n') as fh:
+            fh.write(src.replace(PAD_OLD, PAD_NEW))
         with open(paths['bump'], 'w', newline='\n') as fh:
             fh.write(src.replace(BUMP_OLD, BUMP_NEW))
         with open(paths['driver'], 'w', newline='\n') as fh:
-            fh.write(DRIVER % {'src': paths['plain'].replace('\\', '/')})
+            fh.write(DRIVER % {'src': padded.replace('\\', '/')})
         cls.exe, builds = {}, []
         for name, path in paths.items():
             cls.exe[name] = os.path.join(d, 'tz_' + name)
@@ -292,10 +330,23 @@ class TzExact(unittest.TestCase):
 
     # ---- (c) fail open ----
     def test_c_fail_open(self):
-        inf = '5 1 2 21 190 1 -2 1'        # E_1 = 21 > 4t = 20: infeasible, v = (1,-2,1) is no certificate
+        # E_1 = 21 > 4t = 20 makes the prefix infeasible: S = (10, 11, -13), and v = (1,-2,1) gives
+        # F = q_0 S_0 L^2 + q_1 S_1 L + q_2 S_2 = 6*10 + (-8)*11 + 2*(-13) = -54 < 0, a certificate.
+        t, L, E = 5, 1, [1, 21, 190]
+        S = power_sums(t, L, E, 2)
+        self.assertEqual(S, [10, 11, -13])
+        self.assertEqual(form(L, S, [1, -2, 1]), -54)
+        self.assertEqual(form(L, S, [1, 1, 1]), 48)      # a vector that is no certificate for the same prefix
+        inf = '5 1 2 21 190 1 -2 1'
+        notcert = '5 1 2 21 190 1 1 1'
         good = '5 1 1 21 -1 1'             # level 1, v = (-1, 1): 2*10 - 2*11 < 0
+        # t = n = 3, L = 1, E = (1, 10^15, 0, 0): every power of L is available, and the third Newton sum
+        # S_3 contains A_1 S_2 of about 10^45, past 2^127. The overflow check alone must stop this.
+        ovf = 'X 3 1 3 1000000000000000 0 0 1 -2 1 1'
         out = self.drive(['X ' + good, 'M ' + good, 'X 5 1 1 21 nan 1', 'X 5 1 1 21 inf 1', 'X 5 1 1 21 0 0',
-                          'X 5 1 1 19 -1 1', 'X 30 100000 30 ' + ' '.join(['9' * 18] * 30) + ' 1' * 31, 'X ' + inf])
+                          'X 5 1 1 19 -1 1', 'X 30 100000 30 ' + ' '.join(['9' * 18] * 30) + ' 1' * 31, 'X ' + inf,
+                          'X ' + notcert, ovf, 'X 3 1 3 1000000000000000 0 0 0 0 0 1',
+                          'X 2 1 3 1 1 1 1 1 1 1', 'M 2 1 3 1 1 1 1 1 1 1'])
         #                 r confirm keep nonneg guard mismatch
         self.assertEqual(out[0], '1 1 0 0 0 0')
         self.assertEqual(out[1], '0 0 1 0 0 1')     # stored S_n differs from the checked one
@@ -303,8 +354,23 @@ class TzExact(unittest.TestCase):
         self.assertEqual(out[3], '0 0 1 0 1 0')     # infinity
         self.assertEqual(out[4], '0 0 1 0 1 0')     # zero vector
         self.assertEqual(out[5], '0 0 1 1 0 0')     # positive definite prefix
-        self.assertEqual(out[6], '0 0 1 0 1 0')     # overflow (L^30 is not available)
-        self.assertIn(out[7], ('1 1 0 0 0 0', '0 0 1 1 0 0'))
+        self.assertEqual(out[6], '0 0 1 0 1 0')     # missing power of L: L^30 is not available
+        self.assertEqual(out[7], '1 1 0 0 0 0')     # infeasible prefix, certificate vector: F = -54
+        self.assertEqual(out[8], '0 0 1 1 0 0')     # same prefix, vector with F = 48 >= 0: kept
+        self.assertEqual(out[9], '0 0 1 0 1 0')     # arithmetic overflow in the Newton sums: one guard, no pruning
+        self.assertEqual(out[10], '0 0 1 0 1 0')    # the same overflow with another vector
+        self.assertEqual(out[11], '0 0 1 0 1 0')    # n > t (t = 2, n = 3): the wrapper's own guard, no mismatch
+        self.assertEqual(out[12], '0 0 1 0 1 0')
+
+    def test_c_no_stale_levinson_state_after_a_keep(self):
+        # t = 5, L = 1. Sibling 1 (E_1 = 12) passes the float test and stores Levinson state. Sibling 2
+        # (E_1 = 10, true c_1 = 0) gets a wrong float c_1 = 11, so the float test proposes a rejection and
+        # the exact form refuses it (kept, nonneg). A child (E_2) of the kept node must not see sibling 1's state.
+        # E_2 = 20: stale state would make a proposal (a call). E_2 = 35: stale state would set tz_ok_[2].
+        # r_sib ok_sib ok_set r_keep ok_keep | calls keep nonneg | r_child ok_child child_calls
+        out = self.drive(['T 5 1 2 10 %d 12 11.0' % e2 for e2 in (20, 35)])
+        for line in out:
+            self.assertEqual(line, '0 1 0 0 0 1 1 1 0 0 0', line)
 
     # ---- (d) the switch ----
     def test_d_switch_off_and_on(self):

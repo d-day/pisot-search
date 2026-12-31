@@ -1125,7 +1125,9 @@ static int __attribute__((noinline)) tz_exact_infeasible(int n, const long doubl
   __int128 A[TZX_MAXN+1], S[TZX_MAXN+1];
   long long v[TZX_MAXN+1];
   tz_exact_calls++;
-  if(n < 1 || n > TZX_MAXN || n >= 2*t || t > 30 || L < 1 || E_[0] != (long long)L || ipowL_[n] <= 0){
+  // n > t: tzx_power_sums reads ibinom_[2*(t-h)] for h <= n, which is row -2 or lower once h > t.
+  // The recursion stops at level t, so this never happens in the search; fail open if it ever does.
+  if(n < 1 || n > TZX_MAXN || n > t || n >= 2*t || t > 30 || L < 1 || E_[0] != (long long)L || ipowL_[n] <= 0){
     tz_exact_guard++; tz_exact_keep++; return 0; }
   if(!tzx_power_sums(n, A, S)){ tz_exact_guard++; tz_exact_keep++; return 0; }
   for(int i=1;i<=n;i++) if(A[i]!=AZ_[i] || S[i]!=SZ_[i]){ tz_exact_mismatch++; tz_exact_keep++; return 0; }
