@@ -188,5 +188,54 @@ class Main(unittest.TestCase):
         self.assertIn('could not post the note', out)
 
 
+class DataLimits(unittest.TestCase):
+    def test_good_file_parses(self):
+        self.assertEqual(C.parse_limits('{"pr": 180, "full": 400.5}'), {'pr': 180.0, 'full': 400.5})
+
+    def test_bad_files_are_refused(self):
+        for text in ['', 'nope', '[1, 2]', '{"pr": 180}', '{"pr": "180", "full": 300}', '{"pr": true, "full": 300}',
+                     '{"pr": 59, "full": 300}', '{"pr": 200, "full": 1801}']:
+            with self.assertRaises(ValueError, msg=text):
+                C.parse_limits(text)
+
+    def test_off_by_default(self):
+        def never(url):
+            raise AssertionError('read the limits file without --limits-url')
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            C.main(['--repo', 'o/r', '--run-id', '5'], runner=Fake(run(190, 'pull_request'), NORMAL, ''), reader=never)
+        self.assertIn('line 3:20, from built-in', buf.getvalue())
+
+    def _with_file(self, text, ev, wall, *extra):
+        def reader(url):
+            if text is None:
+                raise RuntimeError('404')
+            return text
+        f = Fake(run(wall, ev), NORMAL, '')
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            C.main(['--repo', 'o/r', '--run-id', '5', '--limits-url', 'https://x.test/ci_limits.json'] + list(extra),
+                   runner=f, reader=reader)
+        return f, buf.getvalue()
+
+    def test_file_sets_each_kind_of_run_its_own_line(self):
+        f, out = self._with_file('{"pr": 100, "full": 400}', 'pull_request', 130)
+        self.assertIn('line 1:40, from status_ci_limits.json', out)
+        self.assertEqual(len(f.writes), 1)
+        f, out = self._with_file('{"pr": 100, "full": 400}', 'push', 330)
+        self.assertEqual(f.writes, [])
+
+    def test_missing_or_refused_file_falls_back(self):
+        for text, word in [(None, '::notice::'), ('{"pr": 5, "full": 400}', '::warning::status_ci_limits.json refused')]:
+            f, out = self._with_file(text, 'pull_request', 190)
+            self.assertIn(word, out)
+            self.assertIn('line 3:20, from built-in', out)
+            self.assertEqual(f.writes, [])
+
+    def test_flag_beats_the_file(self):
+        f, out = self._with_file('{"pr": 400, "full": 400}', 'pull_request', 190, '--warn-sec', '100')
+        self.assertIn('line 1:40, from flag', out)
+
+
 if __name__ == '__main__':
     unittest.main()

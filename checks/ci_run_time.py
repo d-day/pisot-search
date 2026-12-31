@@ -18,12 +18,16 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 WARN_SEC = 200.0          # pull request run, from the first job queued to the last job finished
 WARN_SEC_FULL = 320.0     # push to main, nightly and manual runs: every tier runs, and the runner cap queues jobs
 CHECKOUT_STALL_SEC = 60.0  # one checkout step longer than this is a stall
 QUEUE_SPREAD_SEC = 45.0    # first job start to last job start longer than this is runner queueing
 SLOW_JOB_SEC = 90.0        # one job longer than this is a slow job
+
+LIMITS_FILE = 'status_ci_limits.json'      # {"pr": seconds, "full": seconds}, a public object in the status bucket
+LIMIT_RANGE = (60.0, 1800.0)        # seconds; a value outside this is refused, never clamped
 
 SLOW_SUITE = re.compile(r'slow suite \(>(\d+(?:\.\d+)?)s\): (.+?) \((\d+(?:\.\d+)?)s\)')
 
@@ -48,6 +52,52 @@ def slow_suites(log_text):
 def line_for(run):
     """The whole-run warning line, in seconds, for this kind of run."""
     return WARN_SEC if run.get('event') == 'pull_request' else WARN_SEC_FULL
+
+
+def parse_limits(text):
+    """The two run lines from the text of status_ci_limits.json: {'pr': s, 'full': s}.
+    Raises ValueError for anything that is not exactly those two numbers inside LIMIT_RANGE."""
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise ValueError('not valid JSON: %s' % e)
+    if not isinstance(data, dict):
+        raise ValueError('not a JSON object')
+    out = {}
+    for key in ('pr', 'full'):
+        v = data.get(key)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError('%r is missing or not a number' % key)
+        if not LIMIT_RANGE[0] <= v <= LIMIT_RANGE[1]:
+            raise ValueError('%r = %g is outside %g to %g seconds' % ((key, v) + LIMIT_RANGE))
+        out[key] = float(v)
+    return out
+
+
+def fetch_url(url, timeout=15):
+    """The text at `url`; RuntimeError on any failure (404 included)."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.read().decode('utf-8')
+    except Exception as e:
+        raise RuntimeError('%s: %s' % (url.split('?')[0].rsplit('/', 1)[-1], e))
+
+
+def data_limits(url, reader=None):
+    """The run lines from the status_ci_limits.json object at `url`, or the constants above.
+    A missing file, an unreadable one or a refused value falls back to the constants and says so."""
+    defaults = {'pr': WARN_SEC, 'full': WARN_SEC_FULL}
+    try:
+        text = (reader or fetch_url)(url)
+    except RuntimeError as e:
+        print('::notice::no %s, using the built-in lines: %s' % (LIMITS_FILE, e))
+        return defaults, 'built-in (no file)'
+    try:
+        got = parse_limits(text)
+    except ValueError as e:
+        print('::warning::%s refused, using the built-in lines: %s' % (LIMITS_FILE, e))
+        return defaults, 'built-in (file refused)'
+    return got, LIMITS_FILE
 
 
 def analyse(run, jobs, log_text, warn_sec=None):
@@ -141,20 +191,28 @@ def post(repo, run, body, runner=gh):
         os.unlink(path)
 
 
-def main(argv=None, runner=gh):
+def main(argv=None, runner=gh, reader=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--repo', required=True, help='owner/name')
     ap.add_argument('--run-id', required=True)
     ap.add_argument('--warn-sec', type=float, default=None,
                     help='whole-run line in seconds (default: %g for a pull request, %g otherwise)'
                     % (WARN_SEC, WARN_SEC_FULL))
+    ap.add_argument('--limits-url', default=None,
+                    help='read the run lines from the %s object at this URL (off by default; built-in lines if '
+                    'it is missing or refused)' % LIMITS_FILE)
     ap.add_argument('--dry-run', action='store_true', help='print the note; post nothing')
     args = ap.parse_args(argv)
     run, jobs, log = fetch(args.repo, args.run_id, runner)
     if run.get('conclusion') == 'cancelled':
         print('run was cancelled (a newer push replaced it): nothing to report')
         return 0
-    a = analyse(run, jobs, log, args.warn_sec)
+    warn_sec, source = args.warn_sec, 'built-in'
+    if warn_sec is None and args.limits_url:
+        lines, source = data_limits(args.limits_url, reader)
+        warn_sec = lines['pr'] if run.get('event') == 'pull_request' else lines['full']
+    a = analyse(run, jobs, log, warn_sec)
+    print('[ci-run-time] line %s, from %s' % (mmss(a['warn_sec']), 'flag' if args.warn_sec else source), flush=True)
     body = render(a, args.run_id, run.get('html_url', ''))
     print('[ci-run-time] wall %s, longest job %s %s, start spread %s, slowest checkout %s %s, slow suites %d, cause: %s'
           % (mmss(a['wall']), a['longest_job'][0], mmss(a['longest_job'][1]), mmss(a['start_spread']),
