@@ -74,6 +74,7 @@ PUBLIC_SAFE_KEYS = frozenset({
     'GCP_SPOT',
     'GCP_ZONE',
     'LOCAL_AUTOSTART',
+    'NODE_SHAPE',
     'OCI_BOOT_GB',
     'OCI_KEEP_DISK',
     'OCI_DELETE_TAG',
