@@ -2029,6 +2029,12 @@ function checkpointMeta(tasks, marks = SEARCH_MARKS) {
     (nFrozen ? ` · 🧊 ${nFrozen} frozen` : '');
 }
 const CHECK_STAGES = [['walk', 'Short walk'], ['lll', 'LLL'], ['late', 'Long walk'], ['check', 'Check']];
+// Hover text only: feature codenames from docs/CODENAMES.md next to the standard terms.
+const CHECK_TIPS = {
+  walk: 'deadlift: ASTRA residue-simplex walk in exact rational arithmetic',
+  lll: 'shrinkwrap: LLL lattice basis reduction with branch and bound',
+  late: 'deadlift: the same exact walk, run long after LLL ran out of budget',
+};
 const stageNum = v => Math.max(0, Math.floor(Number(v)) || 0);
 function stageNowHtml(stage) {  // "short walk 3 · LLL 2": where a cell's survivors are now
   const parts = CHECK_STAGES.filter(([k]) => stage && stageNum(stage[k]))
@@ -2049,7 +2055,8 @@ function stagesHtml(s) {
     const st = s[k];
     if (!st) continue;
     if (k === 'late') out.push(box('Over budget', n(st.entered), 'LLL ran out', 'hot'));
-    out.push(box(name, n(st.settled), `settled${stageNum(st.now) ? ` · ${n(st.now)} now` : ''}`));
+    const html = box(name, n(st.settled), `settled${stageNum(st.now) ? ` · ${n(st.now)} now` : ''}`);
+    out.push(CHECK_TIPS[k] ? html.replace('<div class="stage', `<div title="${CHECK_TIPS[k]}" class="stage`) : html);
   }
   if (stageNum(s.found)) out.push(box('Found', n(s.found), 'valid Pisot', 'hot'));
   if (stageNum(s.open)) out.push(box('Undecided', n(s.open), 'no answer', 'hot'));

@@ -74,7 +74,7 @@ All are on by default.
 |---|---|---|
 | **backbone:** Derivative chain (Rolle), v0.2/v0.3 prunes | Every mode | Not reviewed (`A.14`) |
 | **elbowroom:** Energy-LP, Toeplitz, tail penalty (v0.4/v0.5) | Every non-`RAW` mode | Not reviewed (`A.6`) |
-| **weighin:** ASTRA mass-moment prefix prune (v0.5) | `L ≥ 7` | Reviewed by Fable (`A.8`) |
+| **weigh-in:** ASTRA mass-moment prefix prune (v0.5) | `L ≥ 7` | Reviewed by Fable (`A.8`) |
 | **bookends:** ASTRA endpoint-first cut and parity (v0.6) | `B1` | Reviewed by Fable (`A.11`) |
 | **bookends:** ASTRA endpoint-dual cut (v0.6.1) | `B1` | Reviewed by Fable (`A.3`) |
 | **bookends:** MUSE Φ₃ forced `Q(1) = 0` (v0.6.3) | `B1` | Gap fixed (`A.7`); `2` cells to rerun (`#349`) |

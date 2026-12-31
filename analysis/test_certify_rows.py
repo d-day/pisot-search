@@ -261,6 +261,53 @@ def test_rules():
     print('[ok] row certification rules')
 
 
+def test_version_stamps():
+    """Issue #942 part 2: from t = 14, a row certifies only if every record carries the same
+    origin enum_q_version and caps_version. Rows t <= 13 are not checked for them."""
+    def stamped(key, v=7, caps='abc123def456'):
+        r = _row(key, [((1, 2, 3), 'EMPTY')])
+        r['origin'] = {'v': 1, 'mode': 'proof', 'enum_q_version': v, 'caps_version': caps}
+        return r
+
+    def state14(ledger):
+        rows, bad = cr.certify(ledger, {}, t_range=[14])
+        return (rows or bad)[0], bool(rows)
+
+    keys = sorted(ws._expected_keys(14, cr.capped))
+    assert len(keys) > 1
+    entry, ok = state14([stamped(k) for k in keys])
+    assert ok and entry['enum_q_version'] == 7 and entry['caps_version'] == 'abc123def456', entry
+    name = '%s_%d_d%d_L%d' % keys[0]
+    # One cell searched under another ENUM_Q_VERSION, or other caps: refused, cells named.
+    for odd in (stamped(keys[0], v=6), stamped(keys[0], caps='000000000000')):
+        entry, ok = state14([odd] + [stamped(k) for k in keys[1:]])
+        assert not ok and 'disagree on origin enum_q_version or caps_version' in entry['reason'], entry
+        assert name in entry['reason'] and len(entry['version_groups']) == 2, entry
+        assert 'enum_q_version' not in entry and 'cells_sha256' not in entry
+    # A duplicate record with other stamps counts too.
+    entry, ok = state14([stamped(k) for k in keys] + [stamped(keys[0], v=6)])
+    assert not ok and entry['version_groups'], entry
+    # A missing (or malformed) stamp: refused, cell named.
+    for bare in (_row(keys[0], [((1, 2, 3), 'EMPTY')]), stamped(keys[0], caps=''),
+                 stamped(keys[0], v='7')):
+        entry, ok = state14([bare] + [stamped(k) for k in keys[1:]])
+        assert not ok and entry['unstamped_cells'] == [name], entry
+        assert 'cells without origin enum_q_version and caps_version: ' + name in entry['reason']
+    # Records outside the universe are not checked.
+    outside = ('A', 14, 0, 60)
+    assert outside not in keys
+    entry, ok = state14([stamped(k) for k in keys] + [_row(outside, [((7,), 'EMPTY')])])
+    assert ok, entry
+    # t <= 13: unstamped and mixed rows certify exactly as before, with no new keys.
+    t9 = sorted(ws._expected_keys(T, cr.capped))
+    plain = [_row(k, [((1, 2, 3), 'EMPTY')]) for k in t9]
+    mixed = [stamped(t9[0], v=6)] + plain[1:]
+    assert cr.certify(plain, {}, t_range=[T]) == cr.certify(mixed, {}, t_range=[T])
+    entry, ok = _state(mixed)
+    assert ok and 'enum_q_version' not in entry and 'unstamped_cells' not in entry, entry
+    print('[ok] rows from t = 14 need one enum_q_version and caps_version')
+
+
 def test_check_mode_and_committed_file():
     tmp = tempfile.mkdtemp()
     try:
@@ -368,6 +415,7 @@ def test_watch_status_uses_recheck_evidence():
 if __name__ == '__main__':
     test_rules()
     test_same_answers_as_the_reference()
+    test_version_stamps()
     test_check_mode_and_committed_file()
     test_archived_cells_count_as_ledger_records()
     test_watch_status_uses_recheck_evidence()

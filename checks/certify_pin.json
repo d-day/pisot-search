@@ -3,7 +3,7 @@
  "date_verified": "2026-12-31",
  "verifier": {
   "path": "cluster/certify_rows.py",
-  "blob_sha": "abd2ec25acdfcc332a9f724413afd4ad861e7103",
+  "blob_sha": "c2a044d2a7e51e5568570796c59e079c1568abf0",
   "command": "python3 cluster/certify_rows.py --check"
  },
  "inputs": [
@@ -17,7 +17,7 @@
   },
   {
    "path": "cluster/certify_rows.py",
-   "blob_sha": "abd2ec25acdfcc332a9f724413afd4ad861e7103"
+   "blob_sha": "c2a044d2a7e51e5568570796c59e079c1568abf0"
   },
   {
    "path": "cluster/ledger_archive.py",
@@ -25,7 +25,7 @@
   },
   {
    "path": "docs/certified_rows.json",
-   "blob_sha": "fb1c61c9a36640ebca057369c8507a2c66cd31e0"
+   "blob_sha": "f6ec1c69dc8a9f6b050b537c95c1bad1daac4743"
   },
   {
    "path": "muse-resume/pipeline/committed_ledger.py",
