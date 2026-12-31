@@ -26,7 +26,7 @@ import urllib.request
 
 MIN_SEC, MAX_SEC = 60, 1800          # the same range as checks/ci_run_time.py LIMIT_RANGE (a test keeps them equal)
 TOKEN_TTL_SEC = 600                  # the link works for ten minutes
-BARK_GAP_SEC = 60                    # at most one Bark notice a minute, whatever the relay says
+BARK_GAP_SEC = 20                    # at most one Bark notice every 20 s, whatever the relay says
 BARK_TRIES = 3                       # a notice that will not send is given up on after this many tries
 OBJECT_NAME = 'status_ci_limits.json'  # the bucket's public-read rule covers status_*.json, so no policy change
 

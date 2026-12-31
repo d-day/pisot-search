@@ -8,7 +8,7 @@
 
 export const MIN = 60;                 // seconds, the same range as checks/ci_run_time.py LIMIT_RANGE
 export const MAX = 1800;
-export const REQUEST_GAP_MS = 60_000;  // a new request while one is open waits this long
+export const REQUEST_GAP_MS = 20_000;  // a new request while one is open waits this long
 export const MAX_TRIES = 5;            // token submissions per request
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
@@ -40,7 +40,7 @@ export function step(rec, op, input, now, makeId = newId) {
     }
     const open = rec && ['new', 'notified', 'confirming'].includes(rec.state) && !(rec.exp && now > rec.exp);
     if (rec && now - rec.at < REQUEST_GAP_MS && open) {
-      return say(429, { ok: false, error: 'a request was just sent; wait a minute' });
+      return say(429, { ok: false, error: 'a request was just sent; wait 20 seconds' });
     }
     const next = { id: makeId(), pr: input.pr, full: input.full, at: now, state: 'new', tries: 0 };
     return say(200, { ok: true, id: next.id, state: 'new' }, next);

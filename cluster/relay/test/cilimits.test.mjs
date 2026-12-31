@@ -41,7 +41,7 @@ test('request: whole seconds 60..1800 only', () => {
   assert.deepEqual([ok.status, ok.body], [200, { ok: true, id: ID, state: 'new' }]);
 });
 
-test('request: a second one within a minute is refused while one is open, then replaces it', () => {
+test('request: a second one within 20 s is refused while one is open, then replaces it', () => {
   const d = desk();
   d.call('request', { pr: 200, full: 320 });
   assert.equal(d.call('request', { pr: 100, full: 300 }, T0 + 1000).status, 429);

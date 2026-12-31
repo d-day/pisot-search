@@ -441,7 +441,7 @@ bUpdate.onclick = async () => {
   try {
     const r = await relay('request', {pr: state.pr, full: state.main});
     if (r.status === 503) say('Remote changes are not switched on yet (the relay has no CI limits token).', 'err');
-    else if (r.status === 429) say('A request was just sent. Wait a minute and try again.', 'err');
+    else if (r.status === 429) say('A request was just sent. Wait 20 seconds and try again.', 'err');
     else if (!r.body.ok) say('Refused: ' + (r.body.error || 'HTTP ' + r.status), 'err');
     else { stopPending(); watch(r.body.id); }          // a fresh request replaces the old one; the old link stops working
   } catch (e) { say('Could not reach the relay: ' + String(e.message || e), 'err'); }
