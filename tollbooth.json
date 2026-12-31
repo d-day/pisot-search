@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T02:07:48Z",
+ "generated_at": "2026-12-31T02:15:45Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/step0-signoff",
-   "conclusion": "success",
-   "created": "2026-12-30T21:22:08Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52842581040,
-   "jobs": 9,
-   "longest_job": 15.0,
-   "longest_job_name": "checks",
-   "pr": 868,
-   "slowest_checkout": 7.0,
-   "start_spread": 39.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.5,
-    "checks": 13.5,
-    "gap": 22.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 49.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "caps/coord-step2",
    "conclusion": "failure",
@@ -1733,6 +1709,78 @@
    },
    "wall": 230.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "fix/checker-hardening-3",
+   "conclusion": "failure",
+   "created": "2026-12-31T02:12:55Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52884533110,
+   "jobs": 20,
+   "longest_job": 115.0,
+   "longest_job_name": "rust (certcheck)",
+   "pr": 837,
+   "slowest_checkout": 5.0,
+   "start_spread": 135.0,
+   "suites": [
+    [
+     "analysis/test_ledger_compact.py",
+     91.3,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     84.8,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     80.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     76.3,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     74.1,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     63.5,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     62.7,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 31.0,
+    "changes": 2.5,
+    "checks": 7.5,
+    "cluster": 40.5,
+    "fleet": 8.0,
+    "gap": 7.0,
+    "rust": 38.5,
+    "turnstile": 4.0,
+    "wait": 7.0
+   },
+   "wall": 147.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
