@@ -92,10 +92,10 @@ The `t = 14` evidence is listed here.
 
 ### Stored-set replay
 
-PR #902 (`ea20c4d8`, merged 2026-12-31) added `analysis/root_coordinate_cuts/indep/replay_stored.sh`.\
+PR #902 (`ea20c4d8`, merged 2026-12-31) added `analysis/root_coordinate_cuts/indep/replay_stored.sh` (now `replay_cellblock.sh`).\
 It replays the closed cells from the S3 set saved by PR #896.
 
-It first checks every download against `analysis/root_coordinate_cuts/certs/closed_cells.sha256`: same names, same bytes, nothing extra or missing.
+It first checks every download against `analysis/root_coordinate_cuts/certs/cellblock.sha256`: same names, same bytes, nothing extra or missing.
 
 It then runs `replay_folder.py` with the committed claims table.\
 The PR added `indep/claims_table_t14.json` (64 rows).
@@ -183,7 +183,7 @@ The import PR itself gets an ordinary code review.
 The work goes in this order.
 
 1. ~~Land PR #710 and the replay commits on `main`.~~ Done: `32a7706b`.
-2. ~~Save the certificates to one S3 folder and commit the hash list.~~ Done: PR #896 (`fa4bdc1c`), 1,492 files, list in `analysis/root_coordinate_cuts/certs/closed_cells.sha256`.
+2. ~~Save the certificates to one S3 folder and commit the hash list.~~ Done: PR #896 (`fa4bdc1c`), 1,492 files, list in `analysis/root_coordinate_cuts/certs/cellblock.sha256`.
 3. ~~Replay the stored S3 set, checked against the hash list.~~ Done: PR #902 (`ea20c4d8`), test runs only.
 4. ~~Drew makes the `PROOF-PATH` decision.~~ Done: approved on 2026-12-31.
 5. Code PR like #146: open ([PR #920](https://github.com/d-day/pisot-search/pull/920)). Neon reviewed #920 on 2026-12-31 (pass with notes); ASTRA reviewed #920 on 2026-12-31 (pass with notes, the resume finding fixed); replays `replay-stored-t14-2` and `replay-stored-t15-2` passed on `main` `7147a622`.

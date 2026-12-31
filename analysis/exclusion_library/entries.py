@@ -209,8 +209,8 @@ EVENTS = [
         'where': 'COORD_EXCL_L in worker.py',
         'source': [('proposal', BLOB + 'docs/reviews/CELLBLOCK.md'),
                    ('evidence, Step 0 page', BLOB + 'docs/reviews/STEP0_root_coordinate_signoff.md'),
-                   ('stored certificate hashes', BLOB + 'analysis/root_coordinate_cuts/certs/closed_cells.sha256')],
-        'check': 'python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_stored.sh as a program job',
+                   ('stored certificate hashes', BLOB + 'analysis/root_coordinate_cuts/certs/cellblock.sha256')],
+        'check': 'python3 analysis/test_coord_caps.py; analysis/root_coordinate_cuts/indep/replay_cellblock.sh as a program job',
         'review': 'The derivation was reviewed by ASTRA and the checker code by Gemini Neon (Step 0 page). '
                   'Import code review of PR #920 by Gemini Neon, 2026-12-31: pass with notes, 0 blockers. '
                   'ASTRA reviewed PR #920, 2026-12-31: pass with notes; its finding (a test run could be resumed '

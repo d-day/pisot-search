@@ -4,15 +4,15 @@
 # t = 14, L = 7 and 8, all cases: the certificate and result files that claims-t14-8 read,
 #   from the six sweep outputs in the job bucket (the SOURCES of indep/cloud.py), plus the
 #   claims-t14-8 claim files and report.
-# t = 15: the whole folder replay_closed_t15.sh read (indep-t15-closed-4).
+# t = 15: the whole folder replay_cellblock_t15.sh read (indep-t15-closed-4).
 #
 # Files keep their source job in the path, so nothing is merged or renamed.  The folder
-# must not exist yet: a saved set is never overwritten.  {out}/closed_cells.sha256 lists
-# every saved file; it is also stored next to them.
+# must not exist yet: a saved set is never overwritten.  {out}/cellblock.sha256 lists
+# every saved file; it is also stored next to them, as closed_cells.sha256.
 #
-# Program job:  save_closed_cells.sh {out} T15_DIR
+# Program job:  save_cellblock.sh {out} T15_DIR
 set -eu
-[ $# -eq 2 ] || { echo "usage: save_closed_cells.sh OUT T15_DIR" >&2; exit 2; }
+[ $# -eq 2 ] || { echo "usage: save_cellblock.sh OUT T15_DIR" >&2; exit 2; }
 [ -d "$2" ] || { echo "T15_DIR $2 is not a folder" >&2; exit 2; }
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -70,13 +70,13 @@ echo "t15: $(find "$stage/t15" -type f | wc -l) files"
 
 # The hash list: one line per file, sorted, paths relative to the folder.
 (cd "$stage" && find . -type f | sed 's#^\./##' | LC_ALL=C sort | while IFS= read -r f; do
-    sha256sum "$f"; done) > "$out/closed_cells.sha256"
-files=$(wc -l < "$out/closed_cells.sha256")
+    sha256sum "$f"; done) > "$out/cellblock.sha256"
+files=$(wc -l < "$out/cellblock.sha256")
 bytes=$(cd "$stage" && find . -type f -printf '%s\n' | awk '{s += $1} END {print s}')
 echo "hash list: $files files, $bytes bytes"
 
 aws s3 cp "$stage/" "$dest/" --recursive --only-show-errors
-aws s3 cp "$out/closed_cells.sha256" "$dest/closed_cells.sha256" --only-show-errors
+aws s3 cp "$out/cellblock.sha256" "$dest/closed_cells.sha256" --only-show-errors
 
 # Read the folder back: same file count (plus the hash list) and the same bytes.
 aws s3 ls "$dest/" --recursive > "$out/listing.txt"
@@ -87,5 +87,5 @@ echo "stored: $got_files files, $got_bytes bytes"
     { echo "the stored folder does not match the staging copy" >&2; exit 4; }
 printf '{"files": %s, "bytes": %s, "folder": "%s"}\n' "$files" "$bytes" \
     "${base%/test-runs}/closed-cells" > "$out/summary.json"
-sha256sum "$out/closed_cells.sha256"
+sha256sum "$out/cellblock.sha256"
 echo "saved"
