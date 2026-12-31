@@ -4,10 +4,13 @@ The cache checks characterize the reviewed revision, not desired behaviour.
 """
 import ast
 from fractions import Fraction as F
+import hashlib
 from math import comb
 import os
 from pathlib import Path
+import re
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -18,11 +21,12 @@ SOURCE = Path(__file__).resolve().parents[2] / 'muse-resume/pipeline/q_search.py
 def functions():
     """Use the actual cache paths without loading sympy or any worker."""
     names = {'ceiling', 'degree_d', '_parts_dir', '_atomic_write', '_qcache_path',
-             '_enum_q_mode', '_assemble_qcache', 'process_one_subtask', '_get_Q_lines'}
+             '_enum_q_mode', '_assemble_qcache', 'process_one_subtask', '_get_Q_lines',
+             '_qpart_lines', '_record_qpart', 'EnumError', 'EnumTimeout'}
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
-    tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    tree.body = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
     scope = dict(os=os, Fraction=F, tempfile=tempfile, time=time, subprocess=subprocess,
-                 ENUM_Q_VERSION=7, ENUM_Q='unused')
+                 hashlib=hashlib, re=re, sys=sys, ENUM_Q_VERSION=7, ENUM_Q='unused')
     exec(compile(tree, str(SOURCE), 'exec'), scope)
     assert names <= scope.keys()
     return scope
@@ -39,30 +43,43 @@ def cache(root):
     parts = Path(s['_parts_dir']('A', 14, 1, 4))
     parts.mkdir()
     (parts / 'empty.txt').write_text('')
-    s['_assemble_qcache']('A', 14, 1, 4)
-    assert Path(s['_qcache_path'](14, 4, ceil)).read_text() == ''
+    # Before the fix (reviewed revision): the assembler took whatever parts existed ...
+    #     s['_assemble_qcache']('A', 14, 1, 4)
+    #     assert Path(s['_qcache_path'](14, 4, ceil)).read_text() == ''     # an empty cache was published
+    # Now the split state records each completed piece, and the missing part refuses publication.
+    state = dict(qparts={}, qcache_refused=0)
+    for tag, text in (('one', '1 -6 11 -6\n'), ('empty', '')):
+        s['_atomic_write'](str(parts / (tag + '.txt')), text)
+        s['_record_qpart'](state, 'A', 14, 1, 4, tag, len(text.splitlines()))
+    (parts / 'one.txt').unlink()                    # the part with the line is lost
+    qp = Path(s['_qcache_path'](14, 4, ceil))
+    qp.write_text('stale\n')
+    assert s['_assemble_qcache']('A', 14, 1, 4, state=state) is None
+    assert not qp.exists() and state['qcache_refused'] == 1, state
+    print('Missing part -> refused:', state['qcache_refused_reason'])
+    # B0 then finds no cache and enumerates its own tree. The reviewed revision did this instead:
+    #     status, st = s['process_one_subtask']('B', 14, 0, 4)       # with the empty cache above
+    #     assert status == 'cache_complete' and st['complete'] and not st['queue']
+    #     print('Missing part ->', status, 'with', st['Q_count'], 'lines')
     state = dict(complete=False, subtasks_done=0, Q_count=0, queue=['pending'], elapsed=0)
-    s['load_or_init_split'] = lambda *args, **kw: state
-    s['_check_settings'] = lambda k: {}
-    s['_save_split'] = lambda st: None
-    s['_append_survivors'] = lambda st, rows: None
-
-    def empty_filter(case, t, delta, L, lines, *args, **kw):
-        assert (case, delta, lines) == ('B', 0, [])
-        return [], {}, True, 0
-
-    s['filter_lines_resumable'] = empty_filter
-    status, st = s['process_one_subtask']('B', 14, 0, 4)
-    assert status == 'cache_complete' and st['complete'] and not st['queue']
-    print('Missing part ->', status, 'with', st['Q_count'], 'lines')
     # A successful child may still be partial. No process is launched.
     s['_run_child'] = lambda *args: SimpleNamespace(
         returncode=0, stdout='', stderr='RESUME_CURSOR 55 70\n')
     args = (14, 4, s['ceiling']('A', 14, 1, 4, trace_k=1), 1, True)
-    for hit in (False, True):
-        lines, err, cached = s['_get_Q_lines'](*args, mode='A1B0', trace_k=1)
-        assert not lines and cached == hit
-    print('Exit 0 with a cursor ->', err)
+    qp1 = Path(s['_qcache_path'](14, 4, args[2], mode='A1B0', trace_k=1))
+    # Before the fix: the first call cached the partial output, the second returned `qcache_hit`:
+    #     for hit in (False, True):
+    #         lines, err, cached = s['_get_Q_lines'](*args, mode='A1B0', trace_k=1)
+    #         assert not lines and cached == hit
+    for _ in range(2):
+        try:
+            s['_get_Q_lines'](*args, mode='A1B0', trace_k=1)
+        except s['EnumError'] as e:
+            err = e
+        else:
+            raise AssertionError('a cursor with exit 0 must raise')
+        assert not qp1.exists()
+    print('Exit 0 with a cursor -> raises, no cache:', str(err)[-60:].strip())
 
 
 def divrem(p, h):

@@ -1774,7 +1774,7 @@ def main():
                     if (case, delta) == ('A', 1):
                         # Publish the shared qcache for the B0 twin, as
                         # apply_spec_outcome does when the last spec lands.
-                        q_search._assemble_qcache(case, t, delta, L, trace_k=trace_k)
+                        q_search._assemble_qcache(case, t, delta, L, trace_k=trace_k, state=st)
                     _save_split(st)
                     rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
                     return k, 'finish', None
