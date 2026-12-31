@@ -32,7 +32,7 @@ cat > "$T/bin/oci" <<STUB
 echo "oci \$*" >> "$T/oci.log"
 case "\$*" in
   *"compute instance list"*'!=\`TERMINATING\`'*) [ -f "$T/oci_fail" ] && exit 1
-    s="\$(cat "$T/st")"; [ "\$s" = TERMINATING ] && s=null; echo "\$s" ;;
+    s="\$(cat "$T/st_first" 2>/dev/null || cat "$T/st")"; [ "\$s" = TERMINATING ] && s=null; echo "\$s" ;;
   *"compute instance list"*) [ -f "$T/oci_fail" ] && exit 1; cat "$T/st" ;;
   *"compute instance get"*) [ -f "$T/inst_fail" ] && exit 1; cat "$T/inst" 2>/dev/null ;;
   *"iam availability-domain list"*) [ -f "$T/ads_fail" ] && exit 1; echo "tenant:US-TEST-AD-1|tenant:US-TEST-AD-2|tenant:US-TEST-AD-3" ;;
@@ -65,7 +65,7 @@ check() { local n="$1"; shift; if "$@"; then PASS=$((PASS+1)); echo "ok   $n"; e
 node() { : > "$LOG"; OUT="$(PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/node.sh" "$@" 2>&1)"; RC=$?; }
 has() { grep -qF -- "$1" <<<"$OUT"; }
 calls() { [ "$(cat "$LOG")" = "$1" ]; }   # exactly these calls
-clean() { rm -f "$T/oci_fail" "$T/bv_fail" "$T/kept" "$T/rc" "$T/seq" "$T/picks.log" "$T/quota" "$T/quota_fail" "$T/ads_fail" "$T/inst" "$T/inst_fail" "$T/s3_wfail" "$T/s3/"*; echo null > "$T/st"; echo stopped > "$T/aws_st"; echo TERMINATED > "$T/gcp_st"; }
+clean() { rm -f "$T/oci_fail" "$T/bv_fail" "$T/kept" "$T/rc" "$T/seq" "$T/picks.log" "$T/quota" "$T/quota_fail" "$T/ads_fail" "$T/inst" "$T/inst_fail" "$T/s3_wfail" "$T/st_first" "$T/s3/"*; echo null > "$T/st"; echo stopped > "$T/aws_st"; echo TERMINATED > "$T/gcp_st"; }
 
 clean; node describe a
 check "aws: stopped, so acquire starts and release does nothing" has '"state":"stopped","node_shape":"fixed","shape":"c7i.8xlarge","vcpus":32,"memory_gb":null,"market":"spot","hourly_usd":0.6,"kept_disks":null,"acquire":"start","release":"nothing"'
@@ -210,6 +210,33 @@ check "...and lists the file's settings"                          has '"flex_vcp
 clean; : > "$T/inst_fail"; echo RUNNING > "$T/st"; node describe f2
 check "live machine unreadable: size stays null"                  has '"shape":null,"vcpus":null'
 clean; node describe a; check "a fixed node's describe has no flex keys" bash -c "! grep -q flex_ <<<\"\$OUT\""
+
+# Review fixes: no status URI, dry run, start.sh on a flex node, node_state_checked.
+clean; { grep -v PISOT_STATUS_S3_URI "$C/f2.env"; } > "$C/f3.env"; node acquire f3 --yes
+check "flex without PISOT_STATUS_S3_URI: nothing created"         bash -c "[ $RC = 1 ] && [ ! -s '$LOG' ] && grep -q PISOT_STATUS_S3_URI <<<\"\$1\"" _ "$OUT"
+rm -f "$C/f3.env"
+clean; node acquire f2 --yes --dry-run
+check "dry run: exit 0, no launch, no status file"                bash -c "[ $RC = 0 ] && [ ! -s '$LOG' ] && [ ! -e '$T/s3/status_flex_f2.json' ]"
+check "...says would try, lists the choices in order"             bash -c "grep -q 'would try 1: VM.Standard.E4.Flex, 64 vCPU' <<<\"\$1\" && grep -q 'would try 12:' <<<\"\$1\"" _ "$OUT"
+check "...and never says created"                                 bash -c "! grep -qi 'created' <<<\"\$1\"" _ "$OUT"
+check "usage shows the whole header"                              bash -c "bash '$T/ops/node.sh' --help | grep -q 'do not assume nothing was created'"
+clean; echo 5 > "$T/quota"; node acquire f2 --yes
+check "a quota skip says how to turn the check off"               has "FLEX_QUOTA_CHECK=0"
+# node_state_checked (lib.sh): only "none" means no machine.
+nsc() { PATH="$T/bin:$PATH" HOME="$T/home" bash -c ". '$T/ops/lib.sh'; load_cluster $1; node_state_checked" 2>/dev/null; }
+clean; check "node_state_checked: really absent is none"          test "$(nsc p)" = none
+clean; : > "$T/oci_fail"; check "...a failed read is unknown"     test "$(nsc p)" = unknown
+clean; echo TERMINATING > "$T/st"; check "...TERMINATING is terminating" test "$(nsc p)" = terminating
+clean; echo null > "$T/st_first"; echo RUNNING > "$T/st"; check "...a machine the first read missed is unknown" test "$(nsc p)" = unknown
+clean; echo RUNNING > "$T/st"; check "...a running one is running" test "$(nsc p)" = running
+check "...a fixed AWS node is read as before"                     test "$(nsc a)" = stopped
+# start.sh on a flex node with no machine (the real start.sh, with the stubbed clouds).
+cp "$HERE/start.sh" "$T/ops/start_real.sh"
+clean; echo "v AD 50 2026-12-30T01:00:00Z" > "$T/kept"; : > "$T/oci.log"
+OUT="$(PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/ops/start_real.sh" f --yes 2>&1)"; RC=$?
+check "start.sh on a flex node with no machine: refused, names acquire" bash -c "[ $RC != 0 ] && grep -q 'node.sh acquire' <<<\"\$1\"" _ "$OUT"
+check "...and launches nothing from the kept disk"                bash -c "! grep -q 'deploy' '$LOG'"
+rm -f "$T/ops/start_real.sh"
 
 # Refusals.
 clean; { cat "$C/a.env"; echo NODE_SHAPE=flex; } > "$C/x.env"

@@ -234,10 +234,19 @@ Only a clear refusal goes on to the next choice (`launch-result: capacity|limit|
 
 `status_flex_<cluster>.json` sits next to the node's own status object (`cluster/ops/flex_status.py`): `v`, `cluster`, `state` (`searching`, `created`, `no_capacity`, `account_limit`, `released`, `error`), `updated_ts`, `shape`, `vcpus`, `memory_gb`, `market`, `hourly_usd` (null with no machine) and up to 20 `attempts` (`ts`, `shape`, `vcpus`, `memory_gb`, `ad`, `hourly_usd`, `outcome`: `created`, `no_capacity`, `limit`, `account_limit`, `error`). It holds no cloud IDs and no domain names, only the domain number. A failed write only warns.
 
-### Open questions for Drew
+### Rules that stay fixed
 
-- After an unclear launch failure when Oracle then says "no machine", the finder stops (exit 1). Should it go on to the next choice? Stopping is the safer default.
-- The memory limit (64 GB per OCPU), the quota limit names and the error texts are unverified against Oracle's docs.
+- After an unclear launch failure the finder stops (exit 1), even when Oracle then says "no machine": that answer can lag behind a launch in progress. It never goes on to the next choice.
+- A flex node needs `PISOT_STATUS_S3_URI` (its old spend is read back from that feed); without it `acquire` creates nothing.
+- `start.sh` never starts a flex node that has no machine; it names `node.sh acquire`. `node_state_checked` (`cluster/ops/lib.sh`) is the state read to trust: `none` means no machine, a failed read or a machine the first read missed is `unknown`.
+- A node that cannot read its old spend retries for `PISOT_RESTORE_WAIT_SEC` (600 s), then sends one alert and powers off through the normal path (the machine is ended at Oracle). It starts no worker and does not overwrite its old status feed. An operator's `PISOT_HOLD=1` and the `stay_up` file keep their meaning.
+- `--dry-run` only lists the choices ("would try 1: ..."); it launches nothing and writes no status file.
+
+### Unverified until the live trial
+
+- The Oracle error texts the finder reads (`out of host capacity`, `LimitExceeded`, the two account-limit messages).
+- The quota limit names (`standard-e4-core-count` and so on) and whether preemptible machines draw on the same quota. A wrong quota reading could skip a choice Oracle would accept, so each skip prints a `skipped ... quota` line, and `FLEX_QUOTA_CHECK=0` turns the quota skip off (quota reads have not predicted Oracle's answers so far).
+- The limit of 64 GB per OCPU on the E-series, and the `--connection-timeout` and `--read-timeout` options.
 - The lock against two acquires covers one host only; other hosts are covered by the "no machine" check before every launch.
 
 ```

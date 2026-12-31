@@ -11,7 +11,7 @@
 #   "launch-result: capacity|limit|account_limit|other" so node.sh can tell a clear refusal from an unclear failure.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 aws_price() {
   aws_cli ec2 describe-spot-price-history --instance-types "$AWS_INSTANCE_TYPE" \

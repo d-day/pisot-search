@@ -10,9 +10,9 @@ BEFORE the status sidecar overwrites the feed with the new machine's first repor
 
 Exit 0, and what it did on one line:
   present   cost_state.json is already there: nothing is read, nothing changes (every node that has the file)
-  none      the feed does not exist (the node has never reported): spend really is 0, as for a new node
+  none      the feed OBJECT does not exist (404 / NoSuchKey; the node has never reported): spend really is 0
   restored  cost_state.json written from the feed
-Exit 4: the feed could not be read, or does not hold a spend. That is NOT zero. The caller must keep the node
+Exit 4: the feed could not be read (a missing bucket, no URI, any error), or does not hold a spend. That is NOT zero. The caller must keep the node
 from taking paid work and say why (run.sh sets PISOT_HOLD=1).
 """
 import argparse
@@ -24,7 +24,18 @@ import sys
 import time
 
 AWS = os.environ.get('PISOT_AWS_BIN', 'aws')
-MISSING_MARKERS = ('(404)', 'NoSuchKey', 'does not exist')
+
+
+
+def is_missing_object(err):
+    """True only for "this OBJECT is not there". A missing bucket ("The specified bucket does not exist", NoSuchBucket),
+    a bare "(404) Not Found" (which a missing bucket also gives) and every other failure are errors, never "spent nothing"."""
+    low = err.lower()
+    if 'nosuchbucket' in low or 'bucket' in low:
+        return False
+    if 'nosuchkey' in low or 'specified key does not exist' in low:
+        return True
+    return '(404)' in err and 'key' in low and 'does not exist' in low
 
 
 def fetch(uri):
@@ -36,7 +47,7 @@ def fetch(uri):
     if r.returncode == 0:
         return 'ok', r.stdout
     err = r.stderr.decode('utf-8', 'replace')
-    if any(m in err for m in MISSING_MARKERS):
+    if is_missing_object(err):
         return 'missing', None
     return 'error', f'aws exit {r.returncode}'
 
@@ -60,7 +71,7 @@ def restore(uri, path, tries=3, wait=5.0, sleep=time.sleep):
     if os.path.exists(path):
         return 0, 'present'
     if not uri:
-        return 0, 'none (no status URI, so no feed to read)'
+        return 4, 'unreadable: no status URI, so the old spend cannot be looked up; spend is NOT assumed to be 0'
     why = ''
     for i in range(max(1, tries)):
         if i:

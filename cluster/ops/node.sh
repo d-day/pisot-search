@@ -15,7 +15,7 @@
 # release:  stop.sh: a node that can stop is stopped; an Oracle preemptible one is deleted and its disk kept.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 # NODE_SHAPE in the cluster file: fixed (default) = the machine is made once and started and stopped;
 # flex = each acquire may make a new machine. Only Oracle preemptible nodes can be flex today.
@@ -28,23 +28,11 @@ check_shape_hint() {
 }
 is_flex() { [ "${NODE_SHAPE:-fixed}" = flex ]; }
 
-# node_state says "none" both when Oracle has no such machine and when the question failed. Before anything is
-# created, ask again and tell them apart: none | terminating | unknown | exists.
-oci_absence() {
-  local st
-  st="$(oci_cli compute instance list --compartment-id "$OCI_COMPARTMENT_ID" --display-name "$OCI_INSTANCE" --all \
-        --query 'data[?"lifecycle-state"!=`TERMINATED`]."lifecycle-state" | [0]' --raw-output 2>/dev/null)" || { echo unknown; return; }
-  case "$st" in ''|null) echo none ;; TERMINATING) echo terminating ;; *) echo exists ;; esac
-}
-
 # Sets STATE, KEPT (kept disks: a number, or null when not known or not that kind of node) and GET:
 #   nothing | wait | start | create-from-disk | create | deploy-first | release-first | unknown
 plan_acquire() {
   local rows
-  STATE="$(node_state)"; KEPT=null; GET=unknown
-  if [ "$PROVIDER" = oci ]; then
-    case "$STATE" in none|terminated) STATE="$(oci_absence)"; [ "$STATE" != exists ] || STATE=unknown ;; esac
-  fi
+  STATE="$(node_state_checked)"; KEPT=null; GET=unknown
   if oci_preemptible && rows="$(oci_kept_disks)"; then KEPT="$(grep -c . <<<"$rows")"; fi
   case "$STATE" in
     running) GET=nothing ;;
@@ -156,6 +144,7 @@ flex_settings() {
     done
     [ "${#F_SIZES[@]}" -gt 0 ] || die "$CLUSTER: none of --vcpus \"$ASK_VCPUS\" is in the cluster file's FLEX_VCPUS \"${FLEX_VCPUS:-32}\"; nothing created"
   else F_SIZES=("${filev[@]}"); fi
+  case "${PISOT_STATUS_S3_URI:-}" in s3://*/*) ;; *) die "$CLUSTER: a flex node needs PISOT_STATUS_S3_URI (its spend is read back from its own status feed); nothing created" ;; esac
   F_MEM="${FLEX_MEMORY_GB:-64}"
   flex_is_num "$F_MEM" || die "$CLUSTER: FLEX_MEMORY_GB must be a whole number"
   if [ -n "$ASK_MEM" ]; then
@@ -255,6 +244,15 @@ flex_acquire() {
   fi
   local hi=0; for d in "${CAND[@]}"; do IFS='|' read -r shape v ocpus mem num name price <<<"$d"; flex_not_above "$price" "$hi" || hi="$price"; done
   say "$CLUSTER: shape finder: ${#CAND[@]} choice(s), $(sed 's/ /, /g' <<<"${F_SIZES[*]}") vCPU, ${F_SHAPES[*]}, memory ${F_MEM} GB, at most \$$hi/h (limit \$$F_MAXH/h); preemptible"
+  if [ "$DRY_RUN" = 1 ]; then   # nothing is launched, asked or written: only the order that a real run would use
+    local i=0
+    for d in "${CAND[@]}"; do
+      IFS='|' read -r shape v ocpus mem num name price <<<"$d"; i=$((i + 1))
+      say "$CLUSTER: would try $i: $shape, $v vCPU, $mem GB, domain $num, \$$price/h"
+    done
+    say "$CLUSTER: dry run: nothing was launched and no status file was written"
+    return 0
+  fi
   confirm "Try them in this order and keep the first one Oracle accepts?" || die "aborted"
 
   flex_lock
@@ -279,7 +277,7 @@ flex_acquire() {
     fi
     flex_quota "$shape" "$name"
     if [ "$QUOTA" != unknown ] && [ "$QUOTA" -lt "$ocpus" ]; then
-      say "$CLUSTER: skipped: $shape $v vCPU in domain $num: only $QUOTA OCPU of quota is free"; continue
+      say "$CLUSTER: skipped: $shape $v vCPU in domain $num: only $QUOTA OCPU of quota is free (quota reads have not predicted Oracle's answers; FLEX_QUOTA_CHECK=0 turns this skip off)"; continue
     fi
     # Never two launches for one node: right before each one, ask Oracle again.
     ab="$(oci_absence)"
@@ -310,8 +308,8 @@ flex_acquire() {
       limit)    flex_note "$shape" "$v" "$mem" "$num" "$price" limit; refused=$((refused + 1))
                 say "$CLUSTER: Oracle refused it for a limit or quota; next choice" ;;
       *)  # Not a clear refusal (timeout, auth, network, anything else): the machine may exist. Ask Oracle, say what it
-          # answers, and stop either way. Going on to the next choice after a clear "none" is a decision for Drew
-          # (docs/ORACLE.md): a stop is the safer default.
+          # answers, and stop either way. The rule: never go on to the next choice
+          # after an unclear failure, even when Oracle then says "none" (that answer can lag behind a launch in progress).
           flex_note "$shape" "$v" "$mem" "$num" "$price" error
           ab="$(oci_absence)"
           case "$ab" in

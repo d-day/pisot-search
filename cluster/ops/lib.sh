@@ -446,6 +446,23 @@ node_state() {
                        PROVISIONING|STAGING) echo pending ;; STOPPING|SUSPENDING) echo stopping ;; *) echo "$st" ;; esac ;;
   esac
 }
+# node_state says "none" both when Oracle has no such machine and when the question failed. Before anything is
+# created, ask again and tell them apart: none | terminating | unknown | exists.
+oci_absence() {
+  local st
+  st="$(oci_cli compute instance list --compartment-id "$OCI_COMPARTMENT_ID" --display-name "$OCI_INSTANCE" --all \
+        --query 'data[?"lifecycle-state"!=`TERMINATED`]."lifecycle-state" | [0]' --raw-output 2>/dev/null)" || { echo unknown; return; }
+  case "$st" in ''|null) echo none ;; TERMINATING) echo terminating ;; *) echo exists ;; esac
+}
+# What node_state prints, except that for an Oracle node reading none or terminated it asks again: none (really no
+# machine), terminating, or unknown (a failed read, or a machine the first read missed). Only "none" means "no machine".
+node_state_checked() {
+  local st; st="$(node_state)"
+  if [ "$PROVIDER" = oci ]; then
+    case "$st" in none|terminated) st="$(oci_absence)"; [ "$st" != exists ] || st=unknown ;; esac
+  fi
+  echo "$st"
+}
 node_exists() { case "$(node_state)" in none|terminated) return 1 ;; *) return 0 ;; esac; }
 
 # A phone notice from the catalog (muse-resume/pipeline/pisot_ntfy.py) for a change an ops script, or

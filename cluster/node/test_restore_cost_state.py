@@ -114,8 +114,25 @@ class RestoreTests(unittest.TestCase):
             self.assertEqual(self.run_restore(tries=1)[0], 4, body)
             self.assertFalse(os.path.exists(self.cs))
 
-    def test_no_uri_is_a_new_node(self):
-        self.assertEqual(rcs.restore('', self.cs, sleep=lambda s: None)[0], 0)
+    def test_missing_bucket_is_an_error_not_zero(self):
+        for text in ('An error occurred (NoSuchBucket) when calling the GetObject operation: The specified bucket does not exist',
+                     'An error occurred (404) when calling the HeadObject operation: Not Found',
+                     'fatal error: The specified bucket does not exist'):
+            self.aws.err(text)
+            rc, msg = self.run_restore(tries=1)
+            self.assertEqual(rc, 4, text)
+            self.assertFalse(os.path.exists(self.cs))
+
+    def test_missing_object_forms_are_zero(self):
+        for text in ('An error occurred (404) when calling the HeadObject operation: Key "status_x.json" does not exist',
+                     'An error occurred (NoSuchKey) when calling the GetObject operation: The specified key does not exist.'):
+            self.aws.err(text)
+            self.assertEqual(self.run_restore(tries=1)[0], 0, text)
+
+    def test_no_uri_cannot_tell(self):
+        rc, msg = rcs.restore('', self.cs, sleep=lambda s: None)
+        self.assertEqual(rc, 4)
+        self.assertIn('NOT assumed to be 0', msg)
         self.assertEqual(self.aws.n_calls(), 0)
 
     def test_readers_see_the_restored_value(self):

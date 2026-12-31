@@ -80,18 +80,25 @@ rm -f "$GRACE_FILE"
 # Lifetime spend lives in $DATA/cost_state.json. A flex node (PISOT_RESTORE_SPEND=1, set by deploy.sh) is made again
 # on a FRESH disk, where that file is missing: it starts from cum_usd and cum_elapsed_sec in the node's own last status
 # feed, read BEFORE the status sidecar below overwrites it (cluster/node/restore_cost_state.py). A node that has the
-# file reads nothing and is unchanged. A feed that cannot be read is not "$0": the node is held (no paid work), and
-# the sidecars use a side file, so the real one stays missing and the next start asks again, and no status feed is
-# published, so the old feed (the only record of the spend) is not overwritten with a smaller one.
+# file reads nothing and is unchanged. A feed that cannot be read is not "$0": the read is retried for
+# PISOT_RESTORE_WAIT_SEC (default 600 s, every PISOT_RESTORE_RETRY_SEC = 30 s). If it still fails, the node sends the usual
+# alert and powers off through the normal path (power_off_after_grace, cloud_stop) rather than run unseen: it starts no
+# worker, publishes no status feed (so the old feed, the only record of the spend, is not overwritten with a smaller
+# one), and its budget guard counts in a side file. An operator's own PISOT_HOLD=1 and the stay_up file keep their meaning.
 COST_STATE="$DATA/cost_state.json"; COST_UNRESTORED=0
 if [ "${PISOT_RESTORE_SPEND:-0}" = 1 ] && [ ! -f "$COST_STATE" ]; then
-  RS_OUT="$(python3 "$SRC/cluster/node/restore_cost_state.py" --uri "${PISOT_STATUS_S3_URI:-}" --cost-state "$COST_STATE" 2>&1)"; RS_RC=$?
-  log "$RS_OUT"
-  if [ "$RS_RC" != 0 ]; then
-    log "PISOT_HOLD=1: its earlier spending could not be read, so it takes no paid work until a restart can read it"
-    export PISOT_HOLD=1
-    COST_STATE="$DATA/cost_state.unrestored.json"; COST_UNRESTORED=1
-  fi
+  RS_END=$(( $(date +%s) + ${PISOT_RESTORE_WAIT_SEC:-600} )); RS_RETRY="${PISOT_RESTORE_RETRY_SEC:-30}"
+  while :; do
+    RS_OUT="$(python3 "$SRC/cluster/node/restore_cost_state.py" --uri "${PISOT_STATUS_S3_URI:-}" --cost-state "$COST_STATE" 2>&1)"; RS_RC=$?
+    log "$RS_OUT"
+    [ "$RS_RC" = 0 ] && break
+    if [ $(( $(date +%s) + RS_RETRY )) -gt "$RS_END" ]; then
+      log "its earlier spending could not be read for ${PISOT_RESTORE_WAIT_SEC:-600} s; it will say so and power off instead of running unseen"
+      COST_STATE="$DATA/cost_state.unrestored.json"; COST_UNRESTORED=1
+      break
+    fi
+    sleep "$RS_RETRY"
+  done
 fi
 
 # PISOT_JOBS: this node takes jobs from a shared list (job_loop.py, docs/JOBS.md). What to
@@ -802,6 +809,12 @@ startup_notice() {
   NOTIFY_PID=$!
   startup_log notify_started "$_t_ntfy" queued
 }
+
+# The spend of the old machine could not be read (above): no paid work, one alert, then the normal power-off.
+if [ "$COST_UNRESTORED" = 1 ]; then
+  power_off_after_grace "spend unreadable" "its earlier spending could not be read, so it is powering off instead of running unseen" high warning || exit 75
+  exit 0
+fi
 
 if [ -n "$POST_FAIL" ]; then
   if [ "${PISOT_HOLD:-0}" = 1 ]; then
