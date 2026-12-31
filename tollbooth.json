@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T06:39:49Z",
+ "generated_at": "2026-12-31T06:51:39Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,42 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/claims-table-t15",
-   "conclusion": "success",
-   "created": "2026-12-31T03:07:27Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52891435173,
-   "jobs": 14,
-   "longest_job": 92.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 883,
-   "slowest_checkout": 5.0,
-   "start_spread": 126.0,
-   "suites": [
-    [
-     "analysis.test_certsearch_claims [3/3]",
-     79.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     79.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 94.0,
-    "changes": 8.0,
-    "checks": 10.0,
-    "gap": 14.0,
-    "turnstile": 3.0,
-    "wait": 31.0
-   },
-   "wall": 160.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/claims-table-t15",
    "conclusion": "success",
@@ -1382,6 +1346,75 @@
     "wait": 5.0
    },
    "wall": 27.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/drawbridge-step-3-jobs-start-flex-nodes-1",
+   "conclusion": "failure",
+   "created": "2026-12-31T06:48:19Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-jobs, 8)",
+    "cluster (cluster-rest-1, 8)",
+    "turnstile"
+   ],
+   "id": 52918508814,
+   "jobs": 20,
+   "longest_job": 149.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 898,
+   "slowest_checkout": 5.0,
+   "start_spread": 167.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     138.7,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     92.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     90.1,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     76.7,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     67.0,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     63.4,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     63.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 74.5,
+    "changes": 2.0,
+    "checks": 17.5,
+    "cluster": 28.5,
+    "enum": 1.7,
+    "fleet": 9.3,
+    "gap": 7.0,
+    "rust": 26.5,
+    "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 177.0,
    "warn_sec": 150.0
   }
  ],
