@@ -17,15 +17,21 @@ Code: the `a14x_*` block in [`enum_q.c`](../../muse-resume/pipeline/enum_q.c), p
 The switch covers the three sites the second review named.\
 Every other guard in `enum_q.c` behaves as before.
 
-| Site | Double-precision rule | Counter prefix |
+| Site | Double rule | Counters |
 |---|---|---|
-| Range of `E_n` | `floor(low*L + 1e-7) + 1`, `ceil(high*L - 1e-7) - 1` | `a14x_lo`, `a14x_hi` |
-| Leaf sign | `hv[i] + c` against `±1e-13` | `a14x_leaf` |
-| Root finder | bracket signs, `4 - 1e-10`, gap `1e-8` | `a14x_brk`, `a14x_near4`, `a14x_gap` |
+| Range of `E_n` | rounding by `1e-7` | `a14x_lo`, `a14x_hi` |
+| Leaf sign | threshold `1e-13` | `a14x_leaf` |
+| Root finder | three tests | `a14x_brk`, `a14x_near4`, `a14x_gap` |
+
+- **Range.** The ends are `floor(low*L + 1e-7) + 1` and `ceil(high*L - 1e-7) - 1`.
+- **Leaf sign.** `hv[i] + c` is compared with `±1e-13`.
+- **Root finder.** A bracket must change sign, the last root must be below `4 - 1e-10`, and two roots must be `1e-8` apart.
 
 With the switch unset, or set to anything but the exact text `1`, the new code does not run.
 
 ## Claim levels
+
+Each statement in this document has one of four levels.
 
 - **Proven (by the author, unreviewed).** The lemma, the enclosure, the rule for "kept with a proof" and each certificate below, with the size bounds of the integer arithmetic.
 - **Computer-assisted.** `analysis/test_a14_exact.py` compares the compiled decisions with Sturm counts in Python integers, on ASTRA's four inputs and on built edge cases. `analysis/a14_exact_mutants.py` shows that 20 wrong changes to the code each fail a test.
@@ -52,6 +58,8 @@ Then $H'=(t-k)\,G_k$, and $H$ depends only on the prefix.
 
 ## The mathematics
 
+One lemma turns a sign change of $G_k$ into a condition on $E_n$. The rest makes that condition exact.
+
 ### Lemma (critical values)
 
 Let $0\le a<b\le4$ and suppose $G_n$ has $n$ distinct real roots.\
@@ -73,7 +81,7 @@ Both ends are rational numbers with denominator $2^{61n}$, computed exactly.
 A **bracket** is a pair of grid points $a<b$ (multiples of $2^{-61}$ in $[0,4]$) where the exact integer values of $G_k$ have strictly opposite signs.\
 By the lemma, each bracket gives a necessary condition on $E_n$.
 
-| Bracket and parity | Necessary condition | Excluded integers |
+| Bracket | Condition | Excluded |
 |---|---|---|
 | maximum, $n$ even | $E_n>-\max H$ | $E_n\le\lfloor-(H(a)+R)\rfloor$ |
 | minimum, $n$ odd | $E_n>\min H$ | $E_n\le\lfloor H(a)-R\rfloor$ |
@@ -113,14 +121,20 @@ If the critical value is exactly an integer $m$, then $E_n=m$ gives a double roo
 
 ## How the code uses this
 
+The code gives each candidate a status and acts on it at the three sites.
+
 ### Statuses
+
+A candidate is a level $n$ with a prefix and one value of $E_n$.
 
 | Status | Meaning | Effect |
 |---|---|---|
-| `GOOD` | $n$ distinct real roots in $(0,4)$, proved | kept (`refu`) |
+| `GOOD` | all roots proved | kept (`refu`) |
 | `BAD` | one certificate above holds | excluded (`conf`) |
 | `UND` | neither proved | kept (`unde`) |
 | `UNC` | no certificate attempted | double decision stands (`unc`) |
+
+`GOOD` means that $G_n$ is proved to have $n$ distinct real roots in $(0,4)$.
 
 ### Site 1: the range
 
@@ -222,6 +236,8 @@ All of this is on single, fully pinned polynomials. No search cell was run.
 > They have $t=3$ and are not Pisot candidates. They show the rounding rule fails; they say nothing about a proof cell.
 
 ## Limits and open items
+
+These are the gaps a reviewer and a later change must close before proof use.
 
 - **Not reviewed.** ASTRA has not seen this design or the code.
 - **Other parts of ASTRA's repair are not done.** The first coefficient and the `RAW` ceiling, the lifted bounds, products and shifts, the whole-polynomial bound, the float reciprocals behind `cur_q0_floor`, and the `k == t` route (`roots[t-1] >= 4.0 - 1e-10`).
