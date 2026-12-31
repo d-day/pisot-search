@@ -60,7 +60,7 @@ AUTO = 'auto'           # --wake auto: the system decides which node, and how ma
 AUTO_NODES = 1          # ... and "how many" is one: the cheapest node that fits; --wake N asks for more
 CHEAPEST, FASTEST = 'cheapest', 'fastest'   # --prefer: which stopped node to start first (default CHEAPEST)
 PACING_CAP_DEFAULT = 30.0   # used only for a node with no readable `pacing_cap_usd` in docs/fleet.json
-FLEET_HARD, FLEET_WARN = 300.0, 240.0   # modelled dollars, all clouds together (Drew, 2026-12-30; was 200, 160).
+FLEET_HARD, FLEET_WARN = 450.0, 360.0   # modelled dollars, all clouds together (Drew, 2026-12-31; was 300, 240).
                                         # No cloud's own limit is checked here: Amazon's is $200 (docs/BILLED_COST.md)
 BUDGET_FRACTION = 0.95
 # What a node writes in its own marker when it powers off with nothing wrong (run.sh).
