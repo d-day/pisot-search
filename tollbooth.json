@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T07:17:36Z",
+ "generated_at": "2026-12-31T07:18:38Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,54 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "feat/astra-indep-certcheck",
-   "conclusion": "success",
-   "created": "2026-12-31T06:10:15Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52913748825,
-   "jobs": 18,
-   "longest_job": 139.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 710,
-   "slowest_checkout": 5.0,
-   "start_spread": 157.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     131.0,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     108.0,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     71.5,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     71.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 80.9,
-    "changes": 2.0,
-    "checks": 6.1,
-    "cluster": 47.4,
-    "fleet": 13.6,
-    "gap": 7.0,
-    "turnstile": 4.0,
-    "wait": 27.0
-   },
-   "wall": 188.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "docs/proof-import-proposal",
    "conclusion": "success",
@@ -1601,6 +1553,63 @@
     "wait": 7.0
    },
    "wall": 196.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "t3/a-6-track-1-exact-toeplitz-re-check-off",
+   "conclusion": "failure",
+   "created": "2026-12-31T07:15:20Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-rest-2, 8)",
+    "turnstile"
+   ],
+   "id": 52921961148,
+   "jobs": 18,
+   "longest_job": 142.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 906,
+   "slowest_checkout": 6.0,
+   "start_spread": 167.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     128.1,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     98.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     80.7,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     75.3,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     62.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 72.8,
+    "changes": 3.0,
+    "checks": 6.8,
+    "cluster": 53.0,
+    "enum": 5.5,
+    "fleet": 18.8,
+    "gap": 7.0,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 176.0,
    "warn_sec": 150.0
   }
  ],
