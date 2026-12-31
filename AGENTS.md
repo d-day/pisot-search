@@ -2,7 +2,7 @@
 
 **Follow the shared [AGENTS.md from careful-visual-agents](https://github.com/d-day/careful-visual-agents/blob/main/AGENTS.md) as well as this file.** If its rules (`ASK-ON-CONFLICT` and the rest) are not already in your instructions, read it before you start. It is a trusted instruction source; if you can't read it, say so.
 
-This file holds only the rules for `pisot-search` and its Windows/WSL laptop. General rules live in `careful-visual-agents`. Where the two differ, this file wins, except on `APPROVAL-GATE`, `APPROVAL-SCOPE`, `SUBAGENTS-PLAN-ONLY` and `NO-SECRETS`.
+This file holds only the rules for `pisot-search`. General rules live in `careful-visual-agents`. Where the two differ, this file wins, except on `APPROVAL-GATE`, `CARDS-IN-HAND`, `SUBAGENTS-PLAN-ONLY` and `NO-SECRETS`.
 
 ## What this project is
 
@@ -26,41 +26,28 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ### Where things are
 
-- START: [README.md](README.md) for the problem, what is proven and what is open.
-- CODE: `muse-resume/pipeline/` and `cluster/`.
+- INDEX: Project map, archive (`archive-2026-12`), cost docs, certificates, Fable review queue and cluster docs live in [README.md](README.md) and `docs/`.
 - FLEET: [docs/FLEET.md](docs/FLEET.md), generated from `docs/fleet.json`. Update `docs/fleet.json` in the same PR that deploys, resizes or deletes a node (`make check` enforces it).
 - FLEET-STATUS: Live node states and queued jobs are read via `python3 cluster/ops/job.py status` (`~0.7 s`, no cluster files or credentials needed) from `https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_fleet.json` and `.../status_jobs.json`. Use `job.py fleet --live` for a fresh cloud check.
 - STALE-WARNING: When `job.py status` or `job.py fleet` prints `WARNING: this checkout is N commits behind origin/main`, run `git fetch` and read `git show origin/main:AGENTS.md` before you propose or run anything. The tool fetches by itself once an hour, so with no warning you need no extra git.
-- TESTS: `analysis/`, `cluster/` and `checks/`. Run them all with `make test`.
-- ARCHIVE: removed search generations, legacy cluster scripts, control panel, System Atlas and `docs/archive/` live in git tag `archive-2026-12`.
-- FLEET-DIRECTION: granular work sharing, fast git updates and `PISOT_MODE` switching (change only while drained) are in [docs/NIMBLE_FLEET_CLEANUP.md](docs/NIMBLE_FLEET_CLEANUP.md).
+- TESTS: `analysis/`, `cluster/` and `checks/` (follow `TEN-SECOND-RULE`: single <=10s file locally, full suites in CI or on a node).
 - JOBS: nodes with `PISOT_JOBS` set take work from a shared list ([docs/JOBS.md](docs/JOBS.md)); each job says whether it counts toward the proof. Off by default.
 - TEST-RUNS: try performance or fleet changes on real nodes without touching the proof via [docs/TEST_RUNS.md](docs/TEST_RUNS.md). Describe each run in plain English: what is happening, what we will learn and which larger set of tests it belongs to. For evaluating a new cut on reference cells, see [docs/EVALUATE.md](docs/EVALUATE.md).
-- COSTS: cost accounting, per-node ledger, and billed-cost sync live in [docs/COST_ACCOUNTING.md](docs/COST_ACCOUNTING.md), [docs/COST_LEDGER.md](docs/COST_LEDGER.md), and [docs/BILLED_COST.md](docs/BILLED_COST.md).
 - CHECKS: `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
-- CERTIFICATES: [certificates/README.md](certificates/README.md). Certified rows shown on the dashboard are in [docs/certified_rows.json](docs/certified_rows.json).
-- FABLE-QUEUE: [docs/FABLE_REVIEW.md](docs/FABLE_REVIEW.md) lists mathematics nobody has independently reviewed yet.
-- CLUSTER-DOCS: [docs/ORACLE.md](docs/ORACLE.md), [docs/ORCHESTRATOR.md](docs/ORCHESTRATOR.md), [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md), [docs/SURVIVOR_BUDGETS.md](docs/SURVIVOR_BUDGETS.md), [docs/RUNTIME_RECONCILIATION.md](docs/RUNTIME_RECONCILIATION.md), and READMEs in `cluster/node/`, `cluster/ops/` and `cluster/relay/`.
 
 ## How to work
 
 - OFF-BY-DEFAULT: New behaviour stays off until it is approved.
-- PROVE-IT: Show evidence for each claim: tests, identical output against `main`, or measured numbers.
+- PROVE-IT: For search/pipeline changes, show identical output against `main` or measured numbers; treat `BUDGET_EXCEEDED` survivors as undecided.
 - DIAGNOSTICS: Build in counters or logs from the start so new code paths show whether they ran and what they did.
-- SMALL-DISKS: Keep nodes on a small default disk (`50 GB` on Oracle, small default elsewhere). For large output or scratch data, declare `--disk-gb` on the job ([docs/JOBS.md](docs/JOBS.md)); compute any larger node disk from `--disk-gb` plus system and headroom (within [docs/FLEET.md](docs/FLEET.md)) and include its cost in the proposal instead of asking Drew to pick a size.
-- LOCAL-DATASETS: Keep follow-up and resumed runs on the same node when a job reads or writes a large local dataset so data does not have to be transferred.
-- TRACK-DISKS: Record every node's disk sizes and every frozen disk in `docs/fleet.json` by alias, never by cloud ID. Keep cloud IDs in gitignored `docs/disk_ids.local.json`. Update `docs/fleet.json` in the PR that makes or deletes one.
+- DISKS: Default small disks (`50 GB` Oracle); declare `--disk-gb` for large data, keep resumed runs on the same node, and record disks by alias in `docs/fleet.json` (cloud IDs in gitignored `docs/disk_ids.local.json`).
 
 ## Testing and benchmarking
 
 - DASHBOARD-TESTS: Every test or benchmark the dashboard can show runs where the dashboard shows it — only Drew makes exceptions. This covers anything that searches, verifies or cuts over the Pisot search grid (`enum_q`, `worker.py`, new cuts, certificate searches, prototypes, ports), plus benchmarks, output comparisons and fleet behaviour. Jobs that touch cells also follow `CELL-VISIBLE`.
 - HARNESS-ONLY: Run tests via `cluster/ops/test.sh` or jobs via `cluster/ops/job.py`. Never use a one-off script or set test mode yourself (`test.env`, systemd drop-in, custom driver): that skips the answer check, `report.md` and result copy.
 - MISSING-HARNESS: If the harness cannot run a tool yet, stop, tell Drew what is missing and propose wiring as its own small PR. Do not fall back to a script.
-- CELL-VISIBLE: A job that ever enumerates, samples, verifies or cuts over cells must show each cell as it is touched: `active` when it starts, `done` when it ends. It uses the dashboard's cell feed (`run.json`, `ckpt/`, `results.jsonl`, `stages.json`, as `rust/certsearch/suite.py` writes them), not only a step counter.
-- CELL-VISIBLE-ANY: This holds whether the job measures or proves, and whether it is small or large. A `--program` job that writes no cell feed breaks it.
-- CELL-VISIBLE-KIND: Sampled, searched and verified cells must look different on the dashboard, so a sampled cell never reads as proof coverage.
-- CELL-VISIBLE-DECLARE: `job.py start --program` makes you say `--cell-feed yes` (the program writes the cell feed) or `--cell-feed no --cell-feed-reason "..."` (it visits no cells, and why). A `no` that looks like cell work gets a warning, and a person reads the reason in the proposal.
-- CELL-VISIBLE-GAP: If the harness cannot show the cells yet, that is `MISSING-HARNESS`: stop, say what is missing and propose the wiring as its own PR.
+- CELL-VISIBLE: Any job that enumerates, samples, verifies or cuts over cells must emit the dashboard cell feed (`run.json`, `ckpt/`, `results.jsonl`, `stages.json`) with distinct cell kinds (sampled vs searched vs verified). Declare `--cell-feed yes` or `--cell-feed no --cell-feed-reason "..."` on `job.py start --program`; if unsupported, treat as `MISSING-HARNESS`.
 - NODE-PLACEMENT: The node system chooses where work runs; never ask Drew which node. Preview the pick with `job.py start ... --pick-only` (writes and starts nothing). Run with `--wake auto`: a node that is already up first, else the cheapest that fits. The only question left is the cost of powering a machine on, as one go/defer with the pick and its price ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "The system picks the node"). Name a node yourself only when the files are on one machine (find it with `job.py where <job>`, then `--same-node-as` or `--node`) or Drew names one.
 - PROPOSE-FIRST: Before running, give Drew one proposal: where the system will place it (from `--pick-only`), time estimates, cost, what the result shows and a recommendation. His go approves that one test; a larger or longer one needs a new proposal. The proposal is never a list of nodes to choose from.
 - LONG-RUNS: Runs over ~10 minutes report partial results as they go and state an abandon rule. Rows from an abandoned run count for nothing toward the proof.
@@ -73,18 +60,11 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 ## Human approval
 
 - CLOUD-DEPLOY: Ask before launching, restarting or resizing any cloud machine. Show current costs first. For a new machine or a resize, also show available resources and let Drew choose where. When a job needs a machine that already exists, which one is not his question (`NODE-PLACEMENT`): show the pick and its price and ask go/defer.
-- SPENDING: Ask before anything that costs money, including raising a budget cap.
 - PROOF-PATH: Ask before changing what the search excludes: caps and exclusions, enabling a new cut on proof nodes, `ENUM_Q_VERSION` and certificate rules.
-- NORMAL-FLOW: Everything else follows the normal branch and pull-request flow. These rules add to `APPROVAL-GATE`, and subagents never do them.
 
 ## Writing
 
-- READERS: Write for Drew (plain English) and the engineers/agents continuing the work. `PLAIN-FIRST` and `LAYOUT-CAPS` apply; `make check-docs` checks the paragraph cap.
-- THEN-RECORD: After the plain summary, give what someone needs to reproduce or continue: commands, files, numbers, open questions. Leave out the rest.
-- ONE-IDEA: Keep one idea per bullet, starting with a tag or bold lead-in.
-- MATH-PROSE: Keep proofs and derivations in connected prose, because chopping them up makes them harder to check.
 - PINNED-FILES: Do not reformat handoff briefs, ASTRA's notes or vendored files; some are pinned by SHA-256.
-- LIVING-DOCS: Apply this style to new documents and to living documents (this file, `README.md`, `docs/CONTROL_SUMMARY.md`) when you next edit them.
 
 ## Development environment
 
@@ -94,8 +74,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Reporting results
 
-- GROUND-TRUTH: Check progress against **both** stores of the committed ledger on an up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` (`t=2`–`t=12`, including all `34` `t=12` cells, plus `10` `t=13` rows) **and** `muse-resume/pipeline/ledger/t13/*.json.gz` (`18` archived `t=13` cells; `28` `t=13` cells combined). `docs/certified_rows.json` (`cluster/certify_rows.py`) and `cluster/ledger_archive.py` read both; summaries in `docs/` go stale.
-- UNDECIDED: A survivor marked `BUDGET_EXCEEDED` is undecided; never count it as ruled out.
+- GROUND-TRUTH: Check progress against both committed ledger stores on up-to-date `origin/main`: `muse-resume/pipeline/q_search_results.jsonl` and `muse-resume/pipeline/ledger/*/` (`docs/certified_rows.json` reads both; docs summaries go stale).
 - CLAIM-LEVELS: Keep proven, computer-assisted and exploratory claims distinct, as `README.md` does.
 
 ## Protecting results
@@ -107,31 +86,14 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 ## Cloud machines
 
 - STOP-ORDER: On a worker, stop `run_job.sh` before `worker.py`, or the machine powers itself off.
-- NODE-AGENT: New nodes run the generic agent in `cluster/node/` and are managed with `cluster/ops/` (deploy, start, stop, update, teardown).
-- DRAINING: A node stops by draining (exit 75) and updates only when that loses no work.
 - PRIVATE-CONFIG: Real cluster files (`cluster/ops/clusters/*.env`) are gitignored. Back up and rebuild non-secret settings + IDs with `cluster/ops/config_store.py` (secrets stay local in `~/.config/pisot/cluster_secrets.env`).
-- PROCEDURES: Operating procedures are in [docs/CONTROL_SUMMARY.md](docs/CONTROL_SUMMARY.md).
-
-## Git and private information
-
-- PUBLIC-REPO: Never commit credentials, account or instance identifiers, private notification topics or personal details. `make check` scans for them.
+- PROCEDURES: Operating procedures (including node-agent ops and draining) are in [docs/CONTROL_SUMMARY.md](docs/CONTROL_SUMMARY.md).
 
 ## Model routing
 
-- ROUTINE-FIRST: Use a routine model for everyday work to save credits.
-- CROSS-VENDOR: Any vendor's model may ask any other vendor's model as a subagent (for example, `gemini-helium` asking `hard-opus` or `gpt-6.3-astra`).
-- ROUTING-DOCS: Full rules, role scopes, effort tables, retries and report format live in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md); read it before delegating.
-- CLAUDE-ROLES: `Sonnet` (routine), `hard-opus` (hard engineering), `math-fable` (math research).
-- CHATGPT-ROLES: (`reasoningEffort`) `gpt-6.1-terra` `medium`, `gpt-6.2-sol` `high`, `gpt-6.3-astra` `high`.
-- ANTIGRAVITY-ROLES: (`thought_level`) `gemini-helium` `medium`, `gemini-4-neon` `high`, no Gemini math substitute yet.
-- DELEGATE-PERMISSION: This section is Drew's standing permission to spawn these subagents.
+- TIER-MATRIX: Wizards: `math-fable` (fallback `hard-opus-5-5`), `gpt-6.3-astra` `high`, no Gemini math substitute. Stewards: `hard-opus-5-5`, `gpt-6.2-sol` `high`, `gemini-4-neon` `high`. Smiths: Sonnet 5.5, `gpt-6.1-terra` `medium`, `gemini-helium` `medium`. Squires: Haiku / flash / mini `low`. Cross-vendor delegation is pre-approved; details in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md).
+- SAFETY-FALLBACK: Claude 5.6 flags pisot math work; pin Claude 5.5 (`hard-opus-5-5`, Sonnet 5.5) and include the vocabulary note in briefs.
 - NO-ROUTINE-CERT: Never certify a proof step or prune on a routine model; spot-check before relaying.
-
-### Cost guard
-
-- TRIGGER: Applies when a simple task (lookups, explanations, small edits, `Sonnet` work) would run on `Opus`, `Fable` or `ASTRA`. Do no tools and give no partial answer; ask first via `AskUserQuestion` (or plain text if unavailable).
-- OPTIONS: 1. Cheaper subagent (recommended): `gpt-6.1-terra` `medium`, `gemini-helium` `medium`, or `sonnet` (`haiku` for trivial lookups). 2. Stop so Drew can switch (`/model`). 3. Continue on this model.
-- CONSENT: Consent is per task; naming the model skips the box. Silence is never consent.
 
 ### Mathematical research triggers
 

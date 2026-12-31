@@ -37,7 +37,7 @@ Antigravity sets effort with `thought_level`:
 
 These limits apply to every row and every subagent in [`.claude/agents/`](../.claude/agents/).
 
-- **Cost guard:** a simple task on the `hard-opus` or `math-fable` row gets an `AskUserQuestion` box first (skipped if Drew named the model; not asked for tasks on those rows).
+- **Cost guard:** follows CVA `COST-GUARD` — on Wizard or Steward tier, auto-delegate routine lookup or mechanical work to a cheaper subagent and verify its claims against source (trivial edits excepted). Ask only when no cheaper subagent is available, the task needs your judgment, or delegation failed.
 - **Approvals:** subagents never execute anything on the `APPROVAL-GATE` list.
 - **Independence:** the author never reviews their own work, and a routine agent never certifies a proof step or prune.\
   Fable wrote items 6, 9, and 10 in [`FABLE_REVIEW.md`](FABLE_REVIEW.md), so use `hard-opus` or `ASTRA` to review them.
@@ -46,9 +46,9 @@ These limits apply to every row and every subagent in [`.claude/agents/`](../.cl
   Keep follow-ups on the same subagent; keep mechanical edits, tests, and PR prep on the routine agent.
 - **Spot-check:** before relaying, verify at least one `verified` claim and the highest-stakes claim against cited evidence; send failed claims back and tell Drew what was and was not spot-checked.\
   For math, spot-checking confirms cited evidence exists, not certification; relay verdict and gaps unchanged.
-- **Safety stops:** retry once on the previous revision with the vocabulary note from `AGENTS.md` in the brief (never retry on a stronger or newer model):
+- **Safety fallback:** Claude 5.6 flags pisot math work; pin Claude 5.5 (`hard-opus-5-5`, Sonnet 5.5) and include the vocabulary note from `AGENTS.md` in briefs (never retry on a stronger or newer model):
   - Opus 5.6 -> Opus 5.5 (`hard-opus-5-5`).
-  - Sonnet 5.6 -> Sonnet 5.5 (ask Drew to switch).
+  - Sonnet 5.6 -> Sonnet 5.5.
   - Fable -> Opus 5.5.
 
 ## Subagent report format
