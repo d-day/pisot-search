@@ -1,0 +1,245 @@
+# A.6 "fix first": certified re-checks of the float rejections
+
+> [!NOTE]
+> **TL;DR:** Four new research switches make `enum_q.c` check a floating-point rejection again with exact integers and outward-rounded intervals. The rejection stands only when that check proves it. Anything else keeps the node. All four are off by default, and none may be used for proof work until ASTRA has reviewed this note and the code.
+
+> [!CAUTION]
+> The author of this note also wrote the code. Under `MATH-ROLE` the author cannot be the reviewer. Every "proven" below means "derived here, and not yet reviewed". Nothing here is approved for the proof.
+
+Issue #940, step 3. Reviews this answers: [A6_astra_review.md](A6_astra_review.md) (findings 1, 2 and 3) and `A6_903_906_astra_recheck.md` (PR #950). The first switch of this family, `ENUM_Q_TZ_EXACT`, is described in [A6_tz_exact_design.md](A6_tz_exact_design.md).
+
+## The switches
+
+| Switch | Float test it re-checks | Review finding |
+|---|---|---|
+| `ENUM_Q_EN_EXACT=1` | Energy bank: point tests, range cuts, tail penalty | High 3 |
+| `ENUM_Q_TZP_EXACT=1` | Toeplitz product bounds (`vb_sD_`, `vb_toep_logD`) | High 1, open half |
+| `ENUM_Q_LAT_EXACT=1` | Lattice tail test (`lat_prune`) | High 2 |
+| `ENUM_Q_AM_EXACT=1` | Moment search (`astra_mode_prune`) | #950, High |
+
+Each switch is read in `main` and is on only for the exact value `1`. Each is listed in `RESEARCH_ENV` in `q_search.py`, so proof work refuses it, as with `ENUM_Q_TZ_EXACT`.
+
+**The rule, for all four:** the float test only proposes. The rejection stands when the same inequality is derived again from the exact integers `E_h`, `L` and binomials, with enclosed constants. A guard, an overflow, a budget stop or an undecided comparison keeps the node or the case.
+
+No float table of the search enters a certified bound. The tables `ck_const_`, `ck_kap_T_`, `ck_s_`, `vb_c_`, `vb_phi_`, `cur_reqA_` and `tp_p` only choose which bank member or which vector to try.
+
+S-mode is not covered. With any of the four switches set, an S-mode run stops at start-up with exit code 2.
+
+## Claim levels
+
+| Level | Meaning here |
+|---|---|
+| Proven by the review | Stated and proved in ASTRA's review; used as a premise |
+| Derived here | My derivation; needs ASTRA's review |
+| Computer-assisted | Checked by `analysis/test_a6_fix_first.py` on synthetic inputs |
+
+Nothing in this note is at the level "measured on grid cells". See [What was run](#what-was-run).
+
+## Notation
+
+- `N = 2t`. A case is `(ia, dl)`: a half charge at `+1` when `ia = 1`, at `−1` when `dl = 1`. `B0 = (0,0)`, `A0 = (1,0)`, `B1 = (0,1)`, `A1 = (1,1)`.
+- `A_i = Σ_{h≤i} (−1)^h E_h C(2(t−h), i−h)`, `A_j = A_{2t−j}`, `A_0 = L`.
+- `S_k = L^k c_k`, where `c_k` is the `k`-th power sum of the lifted roots. Newton: `S_m = −m A_m L^{m−1} − Σ_{i=1}^{m−1} A_i L^{i−1} S_{m−i}`.
+- `x_k = c_k + o_k`, with `o_k = (dl·(−1)^k + ia)/2`. So `x_k = (2 S_k + (dl·(−1)^k + ia) L^k) / (2 L^k)`, a quotient of exact integers.
+
+## Interval layer
+
+**Derived here.** An interval has two `long double` end points. Every operation moves its end points outward by one unit in the last place (`nextafterl`). A correctly rounded result `r` of an exact value `x` satisfies `pred(r) < x < succ(r)` in every rounding mode, so the true value stays inside.
+
+- **Integers:** a 128-bit integer becomes an interval from four 32-bit pieces. Each piece is exact; the sum is rounded outward.
+- **Logarithm:** `log p = e·ln 2 + 2·atanh((m−1)/(m+1))` with `m` in `[0.707, 1.4143)`. The series is cut after 25 terms and the remainder bound `z^{2K+2}/((2K+3)(1−z²))` is added.
+- **π and ln 2:** Machin's formula with the alternating-series remainder, and `2·atanh(1/3)`.
+- **Cosine:** `cos(πp/q)` is reduced on the integers to `[0, π/4]`, then a Taylor series with the alternating-series remainder. `cos(π/2)` is exactly 0.
+- **Decisions:** every decision is a comparison that is false for a NaN. A bad interval can only keep a node.
+
+At start-up the code checks that `long double` carries 64 mantissa bits and that the enclosures of π and ln 2 are narrow and contain the known values. If not, the run stops with exit code 2.
+
+**Assumption to review:** the basic operations `+ − × ÷` and `sqrtl` on `long double` are correctly rounded (IEEE 754 on x87). No libm function other than `sqrtl`, `frexpl`, `ldexpl`, `floorl`, `ceill`, `rintl` and `nextafterl` enters a certified bound.
+
+## Premise: what a case needs
+
+**Proven by the review** ("the whole-polynomial premise"). For the slice, `F0 = f0num / L²` with `f0num = 2·a1 − 2(trace_k + is_A)·L − L²`, an exact rational. With `d = N + dl + (ia ? 3 : 2)`, a lift of case `(ia, dl)` needs
+
+```text
+log D  >=  need(extra) = −(d + N)·log L − N·log((F0 − extra)/N),      extra >= 0
+```
+
+`extra` is the endpoint term. The code uses a lower bound of it from the Newton maxima `q0 >= Q(0)`, `q4 >= W(4)` of the candidate: `extra >= (ia ? ½ : 1)/q0` when `dl = 1`, plus `(dl ? ½ : 1)/q4` when `ia = 1`. If `extra >= F0` there is no lift at all.
+
+The certified need `Rex` is a lower bound of `need`: the upper end of `F0`, the lower end of `extra`, the upper end of the logarithm. It is never below the need with `extra = 0`.
+
+## Energy bank (`ENUM_Q_EN_EXACT`)
+
+**Proven by the review** ("the energy bank"). For bank member `M` and level `n`, every lift of the case has
+
+```text
+log D  <=  const(dl, ia) + Σ_{j=1..n} κ_j x_j²  −  Σ_{k>n} |κ_k| x_k²,       κ_k <= 0 for k >= 1
+```
+
+with `G_k = Σ_{m=1}^{M−1} cos(2πkm/M)·log(2 sin(πm/M))`, `v = 1 − M/2 − G_1`, `κ_0 = (v + log M)/M`, `κ_k = (2/M²)((M−k)(G_k + v) + k − M/2)`, `const(dl, ia) = κ_0 (N+q)² − (N+q2)·v − (dl·ia/2)·K(π)`, `q = (dl+ia)/2`, `q2 = (dl+ia)/4`, `K(π) = κ_0 + Σ_k (−1)^k κ_k`.
+
+**Derived here.** The code encloses these constants once per member and stores upper bounds only: `khi_k >= κ_k` (cut to 0 when the interval crosses 0, which the proven sign allows) and `chi >= const`. If an enclosure of `κ_k` lies wholly above 0, the member is switched off: that would contradict the review, so it is a defect and not a bound.
+
+The certified upper bound is
+
+```text
+U_n = chi + Σ_{j=1..n} khi_j · lower(x_j²)
+```
+
+Since `khi_j <= 0`, the lower end of `x_j²` is the right one. `x_j` comes from the exact integer `2 S_j + (dl·(−1)^j + ia) L^j`, so the half-integer offset is exact. The review's input `c = −½ + 2⁻⁷⁰` with offset `½` gives `2⁻⁷⁰`, not 0.
+
+**Point test.** The case is dead when `U_n < Rex`. With the endpoint maxima there is one more form for `ia` or `dl` set: `U_n(B0) + dl·log(q0/L) + ia·log(q4/L) < Rex`, which is the split form of `log D = log Δ + dl·log(U/L) + ia·log(V/L)` with the plain bank bound for `log Δ`.
+
+**Range cut.** For fixed `E_1..E_{n−1}`, `x_n(E_n)` is affine in `E_n` with slope `(−1)^{n+1}·n/L`, and `U_n = base + khi_n·x_n²`. So `U_n` cannot rise when `|x_n|` grows. The code proves "dead for every `E_n` on this side of `Eb`" from two exact facts:
+
+1. the case is proven dead at `E_n = Eb`;
+2. the exact sign of `x_n(Eb)` shows that `|x_n|` cannot fall on that side.
+
+A whole range is covered by one half-line, or by two that meet where `x_n` changes sign, or by the level `n−1` test when that already proves the case dead for every `E_n`. A side that is not proven is given back to the search in full.
+
+> [!IMPORTANT]
+> The half-line step is an argument on true values, not on intervals. Let `T(E)` be the true bank value of the chosen member with `E_n = E`. Then `log D <= T(E) <= T(Eb) <= U_n(Eb) < Rex`, because `κ_n <= 0` and `x_n(E)² >= x_n(Eb)²` exactly. The range test uses the need without endpoint extras, so `Rex` does not depend on `E_n`.
+
+**Tail penalty.** See the next section. With the penalty `pen_lo`, the test is `U_n − pen_lo < Rex` for the same bank member.
+
+**What EN does not certify.** When the float Toeplitz bound, not the energy bound, is what rejects a case, `ENUM_Q_EN_EXACT` alone lets it stand. `ENUM_Q_TZP_EXACT` is the switch for that part.
+
+## Tail rows and the dual bound
+
+**Derived here** (rows) and **proven by the review** (dual bound).
+
+**Exact rows.** With `P_p` the truncation that keeps `A_1..A_{n−1}`, and `1/P_p = Σ h_j z^j`, the power sums of a completion are, for `n < k <= 2n−1`,
+
+```text
+c_k = c_k(P_p) − k·Σ_{j=n..k} (A_j / L)·h_{k−j}
+```
+
+This is exact for `k <= 2n−1`, because the second-order term starts at `z^{2n}`. So `L^k c_k = base_k + Σ_i g_{k,i}·A_{n+i}` with exact integers, where `A_j` for `j > t` is folded to `A_{2t−j}`. All products are overflow-checked; an overflow drops the row.
+
+**Dual bound.** For any real vector `λ` on the tail rows, any weights `w_k > 0` and every completion with `|A_j| <= B_j = L·C(2t, j)`:
+
+```text
+Σ_k w_k x_k²  >=  ( |λ·b| − Σ_i B_i·|(Gᵀλ)_i| )₊²  /  Σ_k λ_k² / w_k
+```
+
+The code takes `λ` from the float projection as an exact number, uses `w_k = −khi_k` (a lower bound of `|κ_k|`, which only lowers the left side), and rounds the numerator down and the denominator up. A row with `khi_k = 0` gets `λ_k = 0`.
+
+## Lattice (`ENUM_Q_LAT_EXACT`)
+
+**The defect** (review, finding 2). The float test deducts the boxed dual penalty and then charges the projected coordinates as if the two were orthogonal parts of one norm. They are not. The review's example: unit weights in `R³`, columns `e1, e2`, `a = (2, 0, 1)`, box `|x_j| <= 1`, dual vector `(1, 0, 1)`, budget 2.1. The point `(−1, 0)` costs exactly 2 and must survive, but the float rule leaves it only 0.1.
+
+**Derived here: the joint factor.** Take any real vectors `λ_0..λ_J` on the tail rows and the functionals `l_j(x) = λ_j·r(x)` of the exact residual rows `r`. Write `l_j = (W^{−1/2} λ_j)·(W^{1/2} r)`. Then
+
+```text
+Σ_j l_j(x)²  <=  Λ · Σ_k w_k r_k(x)²,        Λ >= λ_max( Gram ),   Gram_ij = λ_iᵀ W⁻¹ λ_j
+```
+
+`Λ` is bounded by the largest absolute row sum of the Gram matrix (Gershgorin), with interval entries rounded outward. The vectors are the float code's projection directions `sw·Q_z` and its dual vector, scaled by `σ = sqrt(dhi)`.
+
+**Slack.** Every lift of the case has `Σ_{k>n} w_k x_k² <= slack = U_n − Rex`, from the energy inequality and the need. So every completion with `Σ_j l_j(x)² > Λ·slack` is excluded.
+
+**The listing.** The dual functional satisfies `|l_*(x)| >= nl/σ` on the whole box, so the projected coordinates must fit in `S = Λ·slack − (nl/σ)²`. The code lists the integer points of the box inside that budget with outward intervals. For a coordinate not yet fixed, its largest possible contribution `Σ |γ_{z,i}|·B_i` is added to the window.
+
+**The leaf test.** A point that the listing leaves is tested with all its exact power sums `S_k`, `k = n+1..2t−1`: it is dead when `Σ w_k x_k² > slack` on those rows. The rejection stands only when no point is left.
+
+| Result | Meaning | Counter |
+|---|---|---|
+| `2` | Dual bound alone is above the slack | `lat_exact_tail` |
+| `1` | Listing proves no point is left | `lat_exact_confirm` |
+| `0`, `−1`, `−2` | A point may be left, a guard, or the budget of 4,096 points ran out: keep | `lat_exact_refuse`, `_guard`, `_budget` |
+
+On the review's example the factor is `1 + 1/√2 ≈ 1.707`, `S ≈ 1.585`, and `(−1, 0)` is left: not confirmed.
+
+**Endpoint-first.** The endpoint-first cut uses the same float lattice record. No certified form exists yet, so with `ENUM_Q_LAT_EXACT=1` that cut is refused every time and counted in `lat_exact_ep_refuse`.
+
+> [!IMPORTANT]
+> Points for the reviewer: (1) the Gram matrix uses the same lowered weights `w_k = −khi_k` as the slack inequality, which stays valid because lowering a weight lowers the left side; (2) the dual vector is one of the vectors of the Gram matrix, so its row and column are in every row sum; (3) the listing window uses `sqrt(S_rem)` rounded up.
+
+## Toeplitz product (`ENUM_Q_TZP_EXACT`)
+
+**Proven by the review** (the product structure) and **derived here** (the certified form).
+
+For a positive measure of `Ns` unit atoms with moments `c_d = S_d/L^d`, `det T_{Ns−1} = Π_{j<Ns} β_j`, where `β_j` is the least value of `vᵀ T_j v` over monic `v`, and `β_j` does not increase with `j`. So for any monic trial vectors `v_j`:
+
+```text
+log det T_{Ns−1}  <=  log Ns + Σ_{j=1..J} log U_j + (Ns − 1 − J)·log U_J,      U_j = v_jᵀ T_j v_j
+```
+
+The trial vectors are the float Levinson polynomials rounded to integers over `2^sh`. Each `U_j` is then evaluated exactly as a 448-bit integer form, the same arithmetic as `ENUM_Q_TZ_EXACT`. A bad float step only ends the sum early.
+
+Two forms bound `log D` for a case with half charges:
+
+- **Split:** `log Δ + dl·log(q0/L) + ia·log(q4/L)`, with the product bound for `log Δ`.
+- **Joint:** add one atom at `−1` (`dl`) and one at `+1` (`ia`). The Vandermonde product gives `det T′ = Δ·(U/L)^{2dl}·(V/L)^{2ia}·4^{dl·ia}`, so `log D = ½(log Δ + log det T′) − dl·ia·log 2`. Both determinants get the product bound.
+
+**Premise to review:** `Δ = det T_{N−1}` for a genuine lift equals `Π_{i<j} |z_i − z_j|²`, the quantity in the need inequality. The joint identity is new in this note.
+
+## Moment search (`ENUM_Q_AM_EXACT`), version 1
+
+The float moment search in `astra_dfs` has no certified form here. Version 1 is a fail-open wrapper: when the search says "branch infeasible", the rejection stands only if the certified energy and Toeplitz bounds prove the same case dead at that level.
+
+So this switch does not certify the moment search. In effect it turns that cut off, except where another certified bound already proves the case. A certified moment search is an open item.
+
+## Integer limits in `rec`
+
+These were unproved for every command-line input (#950, item 4). The fix is in the default path, because the old code was undefined there.
+
+- **Range conversions:** `rec_ll(x, side)` equals the cast for `|x| < 2⁶²`. Outside, it saturates at `±2⁶²`. A NaN takes the side that cuts nothing.
+- **Range top:** if the top of a candidate range is not below `2⁶²`, the range cannot be listed. The run stops with exit code 3 and writes no result row.
+- **Forced alternating sum:** uses checked 128-bit arithmetic. On overflow the whole range is kept.
+- **Loop increments:** after the checks `Emax < 2⁶²`, and the range is only narrowed afterwards. So `Emax + 1`, `E++` and the cut counts cannot overflow.
+
+`rec_sat_hits` counts saturations and is printed only when nonzero.
+
+> [!WARNING]
+> This part is not behind a switch. For every input where the old code was defined, the values are the same. It also changes one case that was undefined before: on x86 the `1e150`/`1e300` sentinels used to convert to `LLONG_MIN`. Identical output against `main` is argued from the code, not yet shown on cells.
+
+## Counters
+
+Printed on stderr only when the switch is on. All are integers and are in `_RESEARCH_COUNTER_RE`.
+
+| Family | Counters |
+|---|---|
+| `en_exact_*` | `calls`, `confirm`, `refuse`, `guard`; and `pt_`, `rng_`, `tail_` `calls`/`confirm` |
+| `tzp_exact_*` | `calls`, `confirm`, `refuse`, `guard`, `energy`, `split`, `joint` |
+| `lat_exact_*` | `calls`, `confirm`, `refuse`, `guard`, `budget`, `tail`, `ep_refuse`, `gram_max_ppm` |
+| `am_exact_*` | `calls`, `confirm`, `refuse`, `guard` |
+
+`refuse` means the check ran and did not prove the case. `guard` means it could not run (overflow, a bad interval, an unsupported size). Both keep the node. `lat_exact_gram_max_ppm` is the largest joint factor times 10⁶ and is merged by maximum.
+
+## Also in this change: `ENUM_Q_TZ_EXACT` wording
+
+Condition of #950 on #906. The description of `ENUM_Q_TZ_EXACT` now says that it certifies one decision: the direct power-sum infeasibility test in `vb_levinson`. The `vb_levinson` comment no longer calls the float threshold "rigorous". [A6_tz_exact_design.md](A6_tz_exact_design.md) no longer assumes a margin that the float proposal cannot guarantee. No code of that switch changed.
+
+## What was run
+
+**Computer-assisted, synthetic only.** `analysis/test_a6_fix_first.py`: 17 tests, about 5 s, no grid cell. It compares the C functions with exact Python fractions and 60-digit decimals.
+
+| Group | What is compared | Size |
+|---|---|---|
+| Enclosures | π, ln 2, 9 logs, 10 cosines | all inside |
+| Bank | `M = 34`: `34·log 34`, every `κ_k`, 4 constants | all inside |
+| Energy | 7 prefixes, 4 cases each, and `2⁻⁷⁰` | all inside |
+| Case dead | 328 decisions, 164 slack values | 111 claims, each exact |
+| Ranges | half-lines and whole ranges, every member | 98 and 15 claims |
+| Tail | rows vs Newton; penalty vs exact minimum | all below |
+| Lattice | two hand examples; 24 decisions on real rows | 17 confirmed, 7 kept |
+| Toeplitz | 11 levels and 12 case bounds on a real lift | all above |
+
+**Mutation check.** Twelve single defects were planted in a scratch copy of `enum_q.c` (for example: no joint factor, the box term dropped, the wrong sign of the offset at `−1`, the range side condition dropped). The tests failed on all twelve. One was missed at first and a test was added for it.
+
+**Not run.** No run over grid cells counts for this note.
+
+- **Off against `main`:** not shown through the test harness. Earlier laptop runs with a private script, before the tail, lattice, moment and integer-limit parts existed, gave identical output on 7 small cells. They broke `DASHBOARD-TESTS` and count for nothing.
+- **On against off:** not measured through the harness. The same private runs saw every energy proposal confirmed and about 4× run time on one cell. They also count for nothing.
+- **Proposed run:** see the pull request.
+
+## Open gaps
+
+- **Moment search:** no certified form; `ENUM_Q_AM_EXACT` only fails open.
+- **Endpoint-first cut:** no certified form; refused under `ENUM_Q_LAT_EXACT`.
+- **Other float rejections in `rec`:** the cube-pair cuts, the endpoint-dual cut, the `Q0_max`/`Q4_max` floors, the u-space tails and the interlacing bounds are not covered by any of these switches. S-mode is refused.
+- **Review's Toeplitz stress input** (`α₀ = √0.998999, …`): its moments are not rational, so it is not in the tests.
+- **Cost:** not measured. The lattice listing is capped at 4,096 points per call.
+- **Sizes:** `n <= 31`, `t <= 30`, at most 8 unknown coefficients, bank size `3 <= M <= 500`. Outside these the check does not run and the node is kept.
+- **Review:** this note and the code need ASTRA before any proof use.

@@ -1,7 +1,8 @@
 # A.6 track 1 — exact re-check of the Toeplitz rejection
 
 > [!NOTE]
-> **TL;DR:** `ENUM_Q_TZ_EXACT=1` (off by default) makes `enum_q` prune on a Toeplitz rejection only when an exact integer certificate proves it. Without a certificate the node is kept.\
+> **TL;DR:** `ENUM_Q_TZ_EXACT=1` (off by default) certifies one decision: the direct power-sum infeasibility test in `vb_levinson`. That test rejects only when an exact integer certificate proves it.\
+Without a certificate that test does not reject. Other float tests can still reject the node; this switch does not cover them.\
 > The decision rule is proven. The code is tested, not yet independently reviewed.\
 > On five small cells all 222,593 float rejections were confirmed, so the tree did not change.
 
@@ -46,7 +47,7 @@ The stored `AZ_`/`SZ_` come from `vb_prepare`, whose default path does signed ar
 
 ### Why the float `Phi_n` is a good trial vector
 
-This is about how often a certificate is found, not about soundness. For the exact monic orthogonal polynomial, `T_n Phi_n = beta_n e_n`, so `F = L^n beta_n = L^n beta_{n-1} (1 - alpha^2)`. A perturbation `d` with `d_n = 0` changes `v^T T_n v` only at second order, by `d^T T_n d`. With the scaled rounding error near `2^-58` this is far below the `2e-12 t` that a proposed rejection has in exact arithmetic. If the float state is too poor, the form comes out non-negative and the node is kept.
+This is about how often a certificate is found, not about soundness. For the exact monic orthogonal polynomial, `T_n Phi_n = beta_n e_n`, so `F = L^n beta_n = L^n beta_{n-1} (1 - alpha^2)`. A perturbation `d` with `d_n = 0` changes `v^T T_n v` only at second order, by `d^T T_n d`. If the float state were exact, a proposed rejection would have a margin near `2e-12 t`, far above this second-order term. The float state is not certified, so that margin is not guaranteed. When it fails, the form comes out non-negative and the test does not reject.
 
 ## Claim levels
 
@@ -58,7 +59,8 @@ This is about how often a certificate is found, not about soundness. For the exa
 
 - **Not reviewed:** I wrote both the proof and the code. Under `MATH-ROLE` an independent reviewer (`math-fable` or ASTRA) must judge it before any proof use.
 - **Not covered:** the later Toeplitz *product* bounds (`vb_sD_`, `vb_s0_`, `vb_s4_`, `vb_toep_logD`) still use uncertified logs. That is the second half of the review's item 1 and stays open.
-- **Not changed:** with the switch on, float still decides when *not* to reject. A wrong "keep" loses pruning, never a polynomial.
+- **What a keep means:** only that the direct test in `vb_levinson` did not reject. Later float tests on the same node can still reject it: the Toeplitz product bounds, the energy and tail bounds, the lattice test and the moment search in `astra_dfs`. This switch certifies none of them; [A6_fix_first_design.md](A6_fix_first_design.md) adds separate switches for them.
+- **Not changed:** with the switch on, float still decides when *not* to propose. A missed proposal loses pruning, never a polynomial.
 
 ## Diagnostics
 
