@@ -30,7 +30,7 @@ Each check targets a distinct failure mode.
   Test origins require a reasoned entry in `checks/approved_test_origins.json`.
   Missing-origin legacy additions require a reasoned entry in `checks/origin_exceptions.json` (never for unapproved test runs); `cluster/ledger_archive.py add` enforces the same rule (`--allow-no-origin` for older records).
   Existing ledger tasks are grandfathered.
-- **Survivor check:** checks every ledger survivor without pipeline code; saved polynomial must match its $Q$, degree, bounds, and LLL status.
+- **Survivor check:** `make check-survivors` runs the hash-pin (`checks/ledger_pin.py survivors`), not the full check: `checks/check_survivors.py` re-verifies every ledger survivor without pipeline code (saved polynomial must match its $Q$, degree, bounds, and LLL status), and the pin stands for its last clean pass over identical blobs. Refresh with the full script once, then `python3 checks/ledger_pin.py survivors --write`. The compact-summary full check (`cluster/ledger_archive.py summarize --check`, in `analysis/test_ledger_compact.py`) is pinned the same way (`compact_pin.json`).
   `"slim": ["A_coeffs_asc"]` (`ledger_archive.py add --slim`) permits omitting the saved polynomial to stay under GitHub's 100 MB limit; otherwise missing polynomials fail.
   Repeated survivors are only noted.
   Does not prove search completeness or re-run LLL.

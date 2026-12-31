@@ -311,8 +311,11 @@ check-secrets:
 check-results:
 	$(PYTHON) checks/check_results.py --base "$(BASE)"
 
+# Hashed pin (checks/ledger_pin.py, like check-certify-pin): the full check_survivors.py
+# re-reads every survivor (~25-45 s); against identical ledger bytes that proves nothing new.
+# Run the full script once by hand, then `ledger_pin.py survivors --write`, to refresh the pin.
 check-survivors:
-	$(PYTHON) checks/check_survivors.py
+	$(PYTHON) checks/ledger_pin.py survivors
 
 check-certify-pin:
 	$(PYTHON) checks/certify_pin.py

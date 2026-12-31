@@ -145,6 +145,7 @@ def tiers_for(path):
 LEDGER_PREFIXES = ('muse-resume/pipeline/ledger/',)
 LEDGER_FILES = ('muse-resume/pipeline/q_search_results.jsonl', 'muse-resume/pipeline/evidence.py',
                 'checks/check_results.py', 'checks/check_survivors.py', 'checks/gitdiff.py',
+                'checks/ledger_pin.py', 'checks/survivor_pin.json', 'checks/compact_pin.json',
                 'Makefile', '.github/workflows/tests.yml')
 
 

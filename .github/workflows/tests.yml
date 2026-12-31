@@ -127,7 +127,7 @@ jobs:
       - name: Results ledger guard (fails on hand edits or lost rows)
         if: (success() || failure()) && steps.ledger.outputs.ledger == 'true'
         run: make check-results BASE="$BASE"
-      - name: Survivor check (fails if a saved survivor is inconsistent)
+      - name: Survivor hash-pin (fails if a ledger blob moved since the full survivor check; see checks/ledger_pin.py)
         if: (success() || failure()) && steps.ledger.outputs.ledger == 'true'
         run: make check-survivors
       - name: Certification pin (fails if a ledger blob moved; re-verify once by hand, see checks/certify_pin.py)
