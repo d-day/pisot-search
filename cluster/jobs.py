@@ -87,8 +87,6 @@ SETTINGS = {
     'PISOT_TEST_INIT_E2_GEO': ('[01]', 'search'),
     # Umbrella flag: enables the binary / non-sweep Flowline defaults (cluster/node/run.sh); 0 is off.
     'PISOT_TEST_FLOWLINE_ENABLED': ('[01]', 'search'),
-    # Redundant: the root-coordinate closures are always applied; a follow-up PR removes this setting.
-    'PISOT_TEST_COORD_CAPS': ('[01]', 'search'),
     # Scheduling and splitting test settings (worker.py / q_search.py / claim_order.py).
     'PISOT_TEST_CLAIM_ORDER': ('list|longest|balanced|random', 'search'),
     'PISOT_TEST_SPLIT_DEPTH': ('[0-9]{1,2}', 'search'),
@@ -363,6 +361,10 @@ def _check_settings(job, work):
                     'PISOT_TEST_PIECE_MIRROR_WRITERS'):
             if job['state'] == 'on':
                 raise BadJob(f'{name} was removed: use PISOT_TEST_PIECE_QUEUE=dynamo instead')
+            continue                    # historical stopped/done spec: keep readable
+        if name == 'PISOT_TEST_COORD_CAPS':
+            if job['state'] == 'on':
+                raise BadJob('PISOT_TEST_COORD_CAPS was removed: the root-coordinate closures are always on')
             continue                    # historical stopped/done spec: keep readable
         if name not in SETTINGS:
             raise BadJob(f'{name} is not a setting a job can carry; it can be one of {", ".join(sorted(SETTINGS))}')

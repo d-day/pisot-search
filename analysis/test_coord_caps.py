@@ -17,7 +17,7 @@ What it checks:
     repository; see docs/reviews/STEP0_root_coordinate_signoff.md;
   * watch_status (the proof universe) applies the table, whatever the environment says, and so
     does worker.py without a test run (skipped when its libraries, sympy and mpmath, are missing);
-  * a job may still carry the redundant PISOT_TEST_COORD_CAPS switch, which changes no cell.
+  * a job can no longer carry the removed PISOT_TEST_COORD_CAPS switch.
 """
 import copy, importlib, json, os, re, subprocess, sys, tempfile
 
@@ -192,7 +192,7 @@ def _claimed_cap(ws, case, d):
 def test_watch_status_applies_table():
     old = os.environ.get('PISOT_TEST_COORD_CAPS')
     try:
-        for value in ('0', '1'):          # the redundant switch has no effect either way
+        for value in ('0', '1'):          # the removed switch has no effect either way
             os.environ['PISOT_TEST_COORD_CAPS'] = value
             ws = _ws()
             for key, first in ws.COORD_EXCL_L.items():
@@ -220,29 +220,31 @@ def test_worker_skips_closed_cells_in_proof_work():
     assert len(names) == 14
     with tempfile.TemporaryDirectory() as tmp:
         # every named cell is excluded, so a proof run has nothing to search and ends at once
-        for value in (None, '0', '1'):    # the redundant switch changes nothing
-            env = dict(os.environ)
-            env.pop('PISOT_TEST_COORD_CAPS', None)
-            if value is not None:
-                env['PISOT_TEST_COORD_CAPS'] = value
-            r = subprocess.run([sys.executable, 'worker.py', '--caps-mode', 'certified',  # as proof jobs run it
-                                '--t-min', '14', '--t-max', '15', '--only-cells', ','.join(names),
-                                '--results-file', os.path.join(tmp, 'r.jsonl'), '--ckpt-dir', os.path.join(tmp, 'ck')],
-                               cwd=PIPE, env=env, capture_output=True, text=True, timeout=600)
-            out = r.stdout + r.stderr
-            for name in names:
-                assert f'only_cells: {name} is excluded by a cap, so not searched' in out, (value, name, out[-800:])
-            assert r.returncode != 0 and 'names no cell this worker can search' in out, (value, out[-800:])
-            assert ('PISOT_TEST_COORD_CAPS is redundant' in out) == (value is not None), (value, out[-800:])
+        env = dict(os.environ)
+        env.pop('PISOT_TEST_COORD_CAPS', None)
+        r = subprocess.run([sys.executable, 'worker.py', '--caps-mode', 'certified',  # as proof jobs run it
+                            '--t-min', '14', '--t-max', '15', '--only-cells', ','.join(names),
+                            '--results-file', os.path.join(tmp, 'r.jsonl'), '--ckpt-dir', os.path.join(tmp, 'ck')],
+                           cwd=PIPE, env=env, capture_output=True, text=True, timeout=600)
+        out = r.stdout + r.stderr
+        for name in names:
+            assert f'only_cells: {name} is excluded by a cap, so not searched' in out, (name, out[-800:])
+        assert r.returncode != 0 and 'names no cell this worker can search' in out, out[-800:]
     print('[ok] worker.py skips the 14 new cells without a test run')
 
 
-def test_jobs_still_accept_the_redundant_switch():
+def test_jobs_refuse_the_removed_switch():
     import jobs
-    assert 'PISOT_TEST_COORD_CAPS' in jobs.SETTINGS
-    for state in ('on', 'done'):
-        jobs._check_settings(dict(jobs.DEFAULTS, state=state, settings={'PISOT_TEST_COORD_CAPS': '1'}), 'search')
-    print('[ok] a job may still carry PISOT_TEST_COORD_CAPS')
+    assert 'PISOT_TEST_COORD_CAPS' not in jobs.SETTINGS
+    job = dict(jobs.DEFAULTS, state='on', settings={'PISOT_TEST_COORD_CAPS': '1'})
+    try:
+        jobs._check_settings(job, 'search')
+    except jobs.BadJob as e:
+        assert 'was removed' in str(e), e
+    else:
+        raise AssertionError('a new job still carries the removed switch')
+    jobs._check_settings(dict(job, state='done'), 'search')     # an old finished job stays readable
+    print('[ok] a job cannot carry PISOT_TEST_COORD_CAPS')
 
 
 if __name__ == '__main__':

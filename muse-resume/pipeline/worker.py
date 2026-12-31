@@ -947,10 +947,6 @@ def main():
     live_caps.refresh()
     print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
           f'shard={args.shard or "all"} s3_queue={args.s3_queue or "none"}', flush=True)
-    # Redundant: COORD_EXCL_L is always applied, so this changes no cell. A follow-up PR removes it.
-    if os.environ.get('PISOT_TEST_COORD_CAPS'):
-        print('note: PISOT_TEST_COORD_CAPS is redundant (the root-coordinate closures are always applied); '
-              'a follow-up PR removes it', flush=True)
     hb_note = q_search.heartbeat_note()
     if hb_note:
         print(hb_note, flush=True)
