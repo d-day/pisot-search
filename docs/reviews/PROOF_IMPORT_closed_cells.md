@@ -3,7 +3,7 @@
 > [!NOTE]
 > **TL;DR:** The search could stop covering 14 cells at `t = 14` and `t = 15`, for Pisot units.
 > The evidence is from test runs only.
-> Four choices below are needed before any code is written.
+> Three choices below are needed before any code is written.
 
 *Written by Claude, 2026-12-31.*\
 *Claim level: proposal; nothing here is proof yet.*\
@@ -49,9 +49,9 @@ The cell at that `L` and every higher one is skipped (`worker.py` lines 904–90
 
 - **Step 2:** Drew approved it for units on 2026-12-30, with conditions ([Step 0](STEP0_root_coordinate_signoff.md), line 128).
 - **Our checkers:** hardened in PR #837, merged.
-- **Independent checker:** PR #710, open, not on `main`.
-- **Replay driver:** PR #882 makes `replay_folder.py` fail closed; merged into `runs/indep-t15`, not `main`.
-- **Claims table:** PR #883 builds it from the window bound; merged into `runs/indep-t15`, not `main`.
+- **Independent checker:** PR #710, merged into `main` on 2026-12-31 as `32a7706b`.
+- **Replay driver:** PR #882 makes `replay_folder.py` fail closed; on `main` through PR #710.
+- **Claims table:** PR #883 builds it from the window bound; on `main` through PR #710.
 
 ### `t = 15`
 
@@ -133,12 +133,10 @@ The change would follow PR #146.
    `MATH-ROLE` asks for `math-fable` or `ASTRA`, never the author.
    Fable wrote the derivation, and ASTRA wrote the independent checker.
    *Recommended:* ASTRA reviews the import; a different reviewer covers ASTRA's own checker.
-4. **Do PR #710 and the replay commits land on `main` first?**
-   *Recommended:* yes, so the proof can be rerun from `main`.
 
 ## Order of steps
 
-1. Land PR #710, then `runs/indep-t15` (PRs #882 and #883), on `main`.
+1. ~~Land PR #710 and the replay commits on `main`.~~ Done: `32a7706b`.
 2. Settle storage and save the certificates.
 3. Get the independent maths review.
 4. Drew makes the `PROOF-PATH` decision.
