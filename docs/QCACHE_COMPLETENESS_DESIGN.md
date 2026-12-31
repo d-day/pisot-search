@@ -326,6 +326,7 @@ Five options were weighed against this design.
 - **C. Reader re-derives coverage from parts.** B0 would read the A1 journal and parts itself. That is stronger, but it couples B0 to A1's live directory, and cleanup races A1's own finish. Rejected; the envelope carries the evidence instead.
 - **D. Piece queue only.** Run all A1/B0 pairs through the piece queue, which already has the tree. Reasonable long term, but it does not cover the classic worker in use now.
 - **E. Hash the whole cell output per piece in `enum_q`.** Not needed; Python already holds the exact stdout.
+- **F. c1: piece queue only, hardened (Fable, 2026-12-31).** Keep reuse on the piece-queue path with four fixes and turn the classic file path off: H1 producer digest in memory, H2 no publication from an unchecked tree, H3 an identity fence against old code, H4 classic readers off. H1, H2 and part of H4 match the three piece-queue gaps in section 3.5; H3 is new. Smaller than this design, but it covers only the piece queue (like D). Full text: [A17_fable_second_opinion.md](reviews/A17_fable_second_opinion.md), section 3.
 
 **Recommendation:** A now. Then build this design (writer plus reader, with C's ideas folded into the envelope).
 
@@ -356,6 +357,7 @@ These decisions are Drew's.
 - **Turn reuse off now?** PR 1 changes default node behaviour, but only toward the reference path. **OFF-BY-DEFAULT** reads as "new behaviour off", and here the existing behaviour is the risky one.
 - **Mixed binaries:** native builds differ per node (the FP16 case changed the tree under one version). Should a cache whose pieces come from more than one `enum_q_sha256` be refused, or only recorded? This design records them and does not refuse.
 - **A1 exclusion:** confirm A1 should never take the cache branch.
+- **c1 or this design (deferred, Drew 2026-12-31):** reuse is off via `PISOT_QCACHE_REUSE` (#938, the interim state A). Whether to restore the saving with c1 (option F) or with this full design is decided later; neither is needed before the t=14 run.
 
 ## 12. What was not checked
 
