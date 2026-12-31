@@ -100,15 +100,20 @@ Each one is a condition of a yes, or a reason for a no.
    It found no way for either checker to accept a bad certificate or claim.
    Its worst finding refuses some sound certificates (an empty-pattern test mismatch from PR #837); the full corpus still passed.
 4. **t=15 windows: recorded.**
-   A2 found the eight t=15 cells at `L = 8, 9` closed if the checkers are correct; ASTRA's follow-up extends this to `B1` `L = 7`.
-   [`T15_windows_astra.md`](T15_windows_astra.md) records both replies; the cells stay closed under conditions: gap 5, and a reviewed window check for all 8 masks.
-   The replay of these cells against a reviewed claims table (PR #883) now passes (`indep-t15-closed-3`, a test run).
-   What remains is merging PRs #882 and #883, and a proof-level run if one is required.
+   - A2 found the eight t=15 cells at `L = 8, 9` closed if the checkers are correct.
+   - ASTRA's follow-up extends this to `B1` `L = 7`.
+   - [`T15_windows_astra.md`](T15_windows_astra.md) records both replies.
+     The cells stay closed under conditions: gap 5, and a reviewed window check for all 8 masks.
+   - The replay against a reviewed claims table (PR #883) now passes (`indep-t15-closed-3`, a test run).
+   - Still to do: merge PRs #882 and #883, and make a proof-level run if one is required.
 5. **`replay_folder.py`: outputs checked.**
-   Gemini Neon failed the driver on 2026-12-31; its saved `indep-t15-1` outputs were then checked against the folder (`indep-t15-check-1`, pass).
-   The fixed driver is PR #882 (Neon: pass with notes), and its reviewed claims table is PR #883 (Neon: pass with notes).
-   With both, test job `indep-t15-closed-3` passed on the closed cells: 72 claims, 0 uncovered, 157,139 certificates, 0 failed.
-   Both PRs are still unmerged drafts.
+   - Gemini Neon failed the driver on 2026-12-31.
+   - Its saved `indep-t15-1` outputs were then checked against the folder (`indep-t15-check-1`, pass).
+   - The fixed driver is PR #882 (Neon: pass with notes).
+     Its reviewed claims table is PR #883 (Neon: pass with notes).
+   - With both, test job `indep-t15-closed-3` passed on the closed cells.
+     72 claims, 0 uncovered; 157,139 certificates, 0 failed.
+   - Both PRs are still unmerged drafts.
 6. **PR #837: closed.**
    Merged on 2026-12-31, with Neon's finding 1 fixed and the fix reviewed by Neon (pass).
 7. **Claim levels.**
