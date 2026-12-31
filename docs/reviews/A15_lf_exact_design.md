@@ -189,8 +189,11 @@ This section routes its two exits through the check and gives the justification 
 
 ### What the mode is
 
-A non-empty `ENUM_Q_F` with one case (A0, A1, B0 or B1) turns the mode on, also when `ENUM_Q_S` is empty.
-`muse-resume/pipeline/factor_branch2.py` runs `enum_q` this way, once for every subset $S$ of $F$.
+A non-empty `ENUM_Q_F` with one case (A0, A1, B0 or B1) turns the mode on, also when `ENUM_Q_S` is empty, but only while `vb_on` is set (`ENUM_Q_VB` not `0`; `enum_q.c` 3793–3794, 3867).
+
+`muse-resume/pipeline/factor_branch2.py` (lines 107–134) visits every subset $S$ of $F$, but it does not call `enum_q` for each one.
+It skips a subset when $t_{\rm rem}<0$ or the remaining ceiling is not positive, and it emits a constant remainder ($t_{\rm rem}=0$) directly.
+`enum_q` runs only for the remaining subsets.
 
 The polynomial of a leaf is $Q=h_S\,Q_{\rm rem}$ with $h_S=\prod_{m\in S}h_m$.
 `enum_q` enumerates $Q_{\rm rem}$, of degree $t$ and leading coefficient $L$; $Q$ has degree $t_{\rm full}=t+\deg h_S$.
