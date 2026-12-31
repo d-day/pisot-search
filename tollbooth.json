@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T07:13:55Z",
+ "generated_at": "2026-12-31T07:16:07Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,59 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/format-agents-and-routing",
-   "conclusion": "success",
-   "created": "2026-12-31T05:56:20Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52912058197,
-   "jobs": 18,
-   "longest_job": 115.0,
-   "longest_job_name": "cluster (cluster-rest-1, 8)",
-   "pr": 892,
-   "slowest_checkout": 5.0,
-   "start_spread": 147.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     102.1,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     91.2,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     83.4,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     69.1,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     62.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 48.7,
-    "changes": 6.5,
-    "checks": 12.5,
-    "cluster": 50.7,
-    "fleet": 16.7,
-    "gap": 12.0,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 157.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "feat/claims-table-t15",
    "conclusion": "success",
@@ -1511,6 +1458,71 @@
    },
    "wall": 188.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-31T07:10:31Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52921328255,
+   "jobs": 20,
+   "longest_job": 132.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 901,
+   "slowest_checkout": 5.0,
+   "start_spread": 288.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     124.0,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     108.2,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     97.4,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     81.4,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     66.2,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     65.3,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     63.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 119.4,
+    "changes": 5.5,
+    "checks": 32.3,
+    "cluster": 47.2,
+    "enum": 3.8,
+    "fleet": 17.8,
+    "gap": 5.0,
+    "rust": 56.9,
+    "turnstile": 2.0,
+    "wait": 14.0
+   },
+   "wall": 304.0,
+   "warn_sec": 300.0
   },
   {
    "branch": "t3/drawbridge-step-2-shape-finder-sonnet-5",
