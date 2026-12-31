@@ -27,7 +27,7 @@ A row's `origin` stamp ([row_origin.py](../../muse-resume/pipeline/row_origin.py
 - **Cache reuse:** PR #938 writes `qcache_reuse: false` on a row only when reuse is off; a missing field means on.
 - **Consequence:** the certifier would accept a row that mixes versions, caps or reuse settings.
 - **Fix, part 1:** stamp `ENUM_Q_VERSION` and `caps_version` on every new row. This changes no search decision.
-- **Fix, part 2:** make the certifier refuse a row whose cells disagree. That is a certificate rule, so it needs a `PROOF-PATH` go and a new pin in `checks/certify_pin.json`.
+- **Fix, part 2:** done in the PR for issue #942 part 2. From t=14, `cluster/certify_rows.py` refuses a row if any universe cell lacks either stamp (`unstamped_cells`) or the cells disagree (`version_groups`). A certified row lists its `enum_q_version` and `caps_version`.
 - **Old rows:** rows without `origin` carry no `git_sha` either; t=12–13 rows in the main file have none.
 
 ## The B14.1.5 record
