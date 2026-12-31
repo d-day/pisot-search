@@ -158,6 +158,15 @@ They are only as new as the day they were read, which the hover shows.
   It only warns about a disk whose data has not been read.
 * **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_fleet.py`.
 
+## Flex node colours
+
+Each Oracle flex node has one colour, picked from `FLEX_PALETTE` by its name, so it stays the same across reloads.
+
+* **Where it shows:** the heat-map squares, the marks under a row, the job rows of a test, the activity chart and the Nodes list tags.
+* **Legend:** a square with the node's number, such as `1` for `O-FLEX-1`, dimmed while the node is not live. Entries appear as `status_fleet.json` names the nodes.
+* **More than seven flex nodes:** the palette has seven colours, so some would repeat; the number still tells them apart.
+* **Tests:** `analysis/test_dashboard_flex.py`.
+
 ## Node activity sparkline
 
 The sparkline draws one line per node over its last 60 samples.\

@@ -210,9 +210,10 @@ for (const step of steps) {
     beat: !step.beats ? null : { ring: el('heartbeat').classList.contains('beat'), age: el('heartbeat-age').textContent,
       dots: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Local'].map(k => [k, { cls: el('dot' + k).className,
         beat: el('dot' + k).classList.contains('beat'), delay: el('dot' + k).style['--beat-delay'] ?? null }])) },
-    flex: { lists: { ora: page.DEFAULT_ORA_LIST.map(x => x.tag), aws: page.DEFAULT_AWS_LIST.map(x => x.tag), order: [...page.HEAT_NODE_ORDER],
+    flex: { legend: el('heatLegFlex').innerHTML, lists: { ora: page.DEFAULT_ORA_LIST.map(x => x.tag), aws: page.DEFAULT_AWS_LIST.map(x => x.tag), order: [...page.HEAT_NODE_ORDER],
         colours: Object.fromEntries(page.HEAT_NODE_ORDER.map((t, i) => [t, [page.HEAT_CLUSTER[t] && page.HEAT_CLUSTER[t].color, page.HEAT_SLOT_COLORS[i], page.HEAT_CLUSTER[t] && page.HEAT_CLUSTER[t].cls]])), names: { ...page.FEED_NODE_NAME }, counts: { ...page.N_INSTANCES } } },
     short: (step.short || []).map(page.fmtShort),
+    sparkLegHtml: el('sparkLeg').innerHTML,
     leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
     legTags: [...el('sparkLeg').innerHTML.matchAll(/class="svc-tag [^"]*">([^<]*)</g)].map(m => m[1]),
     spark: el('spark').innerHTML, sparkQuiet: el('sparkCard').classList.contains('spark-quiet'), bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
