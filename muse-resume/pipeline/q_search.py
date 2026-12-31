@@ -102,7 +102,7 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?|fp_unsupported)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned)'
-    r'|lf_exact(?:_(?:proposed|confirmed|refused|undecided|guard|table_diff))?)=(\d+)(?!\S)')
+    r'|lf_exact(?:_(?:proposed|confirmed|refused|undecided|guard|table_diff|div))?)=(\d+)(?!\S)')
 
 
 def parse_research_counters(stderr):

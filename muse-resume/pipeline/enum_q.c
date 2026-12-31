@@ -2495,6 +2495,7 @@ static int lf_reject(double ld_Q, long long E, __int128 ew, int certified, int a
 int lf_exact_on=0;
 long long lfx_proposed=0, lfx_confirmed=0, lfx_refused=0, lfx_undecided=0;
 long long lfx_guard=0;             // part of lfx_undecided: nothing could be decided (overflow, zero, range)
+long long lfx_div=0;               // part of lfx_proposed, fixed-factor mode: "Q_rem is not coprime to F"
 #define LFX_W 256                  // limbs per number: 16384 bits
 #define LFX_S 48                   // the terms are bounded below on the grid 2^-48
 #define LFX_CAP (1ULL<<62)         // a floor above this is reported as this (still a lower bound)
@@ -2655,21 +2656,22 @@ static int lfx_block_norm(const long long *h, int dh, const __int128 *r, lfx_big
   if(lfx_cmp(&pos, &neg) >= 0){ *N = pos; lfx_sub(N, &neg); } else { *N = neg; lfx_sub(N, &pos); }
   return 1;
 }
-// |disc Q| = |Res(Q, Q')| / L as an exact integer, Q = Q[0] y^t + ... + Q[t], Q[0] = L. Returns 0 for
-// "no value" (out of range, or the discriminant is 0).
+// |disc Q| = |Res(Q, Q')| / L as an exact integer, Q = Q[0] y^t + ... + Q[t], Q[0] = L, with t = tt here
+// (the leaf's own degree, or the degree of h_S Q_rem in fixed-factor mode). Returns 0 for "no value" (out
+// of range, or the discriminant is 0).
 //   |D| <= t^t S^(2t-1) < 2^B, S = sum |Q_i|, B = t*bits(t) + (2t-1)*bits(S)   (Hadamard; integers only).
 //   D mod p for the first k primes of ld_pr_ (each checked to be above 2^61) with 61k >= B+1, by A.12's
 //   ld_res_mod; then V in [0, M), M = prod p > 2^(B+1) > 2|D|, V = D mod M, so |D| = V or M - V,
 //   whichever is below M/2.
-static int lfx_disc(const __int128 *Q, lfx_big *D){
+static int lfx_disc(const __int128 *Q, int tt, lfx_big *D){
   if(!ld_ready_) leaf_disc_init();
-  if(t < 1 || t > 62 || L < 1) return 0;
+  if(tt < 1 || tt > 62 || L < 1) return 0;
   ld_u128 S = 0;
-  for(int i=0;i<=t;i++){ ld_u128 a = lfx_abs128(Q[i]); if(S + a < S) return 0; S += a; }
+  for(int i=0;i<=tt;i++){ ld_u128 a = lfx_abs128(Q[i]); if(S + a < S) return 0; S += a; }
   int bS = 0, bt = 0;
   for(ld_u128 x=S; x; x>>=1) bS++;
-  for(int x=t; x; x>>=1) bt++;
-  long B = (long)t*bt + (long)(2*t-1)*bS;
+  for(int x=tt; x; x>>=1) bt++;
+  long B = (long)tt*bt + (long)(2*tt-1)*bS;
   long k = (B + 1 + 60) / 61;
   if(k < 1) k = 1;
   if(k > 64) return 0;
@@ -2677,7 +2679,7 @@ static int lfx_disc(const __int128 *Q, lfx_big *D){
   for(int i=0;i<k;i++){
     ld_u64 p = ld_pr_[i];
     if(p <= (1ULL<<61)) return 0;
-    ld_u64 r = ld_res_mod(Q, t, p);
+    ld_u64 r = ld_res_mod(Q, tt, p);
     r = ld_mul(r, ld_inverse((ld_u64)L % p, p), p);
     res[i] = r;
     if(r) allzero = 0;
@@ -2696,39 +2698,32 @@ static int lfx_disc(const __int128 *Q, lfx_big *D){
   if(lfx_cmp(&x, &M) > 0){ *D = M; lfx_sub(D, &V); } else *D = V;
   return D->n > 0;
 }
-// 1: every live case is proven to have its bound above F0 (reject the leaf). 0: some live case is proven
-// to have its bound at or below F0 (the proposal was wrong). -1: a tie on the 2^-s grid. -2: nothing decided.
-static int lfx_decide(long long E, __int128 ew, int alive_mask){
-  __int128 qc[64], qd[64], r[8], q4 = 0;
+// The decision for the polynomial Q = qc[0] y^tt + ... + qc[tt], qc[0] = L, and the nm cases (mia[q], mdl[q]):
+// the leaf itself, or h_S Q_rem in fixed-factor mode. x = |Q(0)|, w = Q(4) and E_1 = -qc[1] come from qc.
+// 1: every case is proven to have its bound above F0 (reject the leaf). 0: some case is proven to have its
+// bound at or below F0 (the proposal was wrong). -1: a tie on the 2^-s grid. -2: nothing decided.
+static int lfx_decide_q(const __int128 *qc, int tt, int nm, const int *mia, const int *mdl){
+  __int128 qd[64], r[8], ew = 0, E, e1;
   lfx_ovf_ = 0;
-  if(t < 1 || t > 30 || L < 1 || E_[0] != (long long)L || E < 1 || E != E_[t] || ew < 1) return -2;
-  qc[0] = L; for(int i=1;i<=t;i++) qc[i] = (i&1) ? -(__int128)E_[i] : (__int128)E_[i];
-  for(int i=0;i<t;i++) qd[i] = (__int128)(t-i)*qc[i];
-  for(int i=0;i<=t;i++){                                   // Q(4) from the coefficients must be the ew passed in
-    if(__builtin_mul_overflow(q4, (__int128)4, &q4)) return -2;
-    if(__builtin_add_overflow(q4, qc[i], &q4)) return -2;
+  if(tt < 1 || tt > 30 || L < 1 || qc[0] != (__int128)L || nm < 1) return -2;
+  for(int i=0;i<tt;i++) if(__builtin_mul_overflow((__int128)(tt-i), qc[i], &qd[i])) return -2;
+  for(int i=0;i<=tt;i++){                                  // w = Q(4)
+    if(__builtin_mul_overflow(ew, (__int128)4, &ew)) return -2;
+    if(__builtin_add_overflow(ew, qc[i], &ew)) return -2;
   }
-  if(q4 != ew) return -2;
-  int nm = 0, mia[2], mdl[2];                              // the cases to decide, as in lf_reject
-  if(mode==MODE_A0){ mia[0]=1; mdl[0]=0; nm=1; }
-  else if(mode==MODE_A1){ mia[0]=1; mdl[0]=1; nm=1; }
-  else if(mode==MODE_B0){ mia[0]=0; mdl[0]=0; nm=1; }
-  else if(mode==MODE_B1){ mia[0]=0; mdl[0]=1; nm=1; }
-  else if(mode==MODE_A1B0 && a1b0_alive_on){
-    if(alive_mask & ALIVE_A1){ mia[nm]=1; mdl[nm]=1; nm++; }
-    if(alive_mask & ALIVE_B0){ mia[nm]=0; mdl[nm]=0; nm++; }
-  }
-  else if(mode==MODE_A1B0){ mia[0]=1; mdl[0]=1; mia[1]=0; mdl[1]=0; nm=2; }
-  if(nm == 0) return -2;
+  if(lfx_abs128(qc[tt]) >> 126) return -2;
+  E = qc[tt] < 0 ? -qc[tt] : qc[tt];                       // x = |Q(0)|
+  if(E < 1 || ew < 1) return -2;
+  if(__builtin_sub_overflow((__int128)0, qc[1], &e1)) return -2;
   static lfx_big N2[11], D, D2, P, num, den, rhs, lhs, tmp;   // static: about 40 kB kept off the stack
   int nb = 0, be[11], efix = 0; ld_u64 h0[11], h4[11];
   for(int f=0;f<LFX_NH;f++){
     int dh = LFX_DEG_[f]; const long long *h = LFX_H_[f];
-    if(dh > t) continue;
-    if(!lfx_rem(qc, t, h, dh, r)) return -2;
+    if(dh > tt) continue;
+    if(!lfx_rem(qc, tt, h, dh, r)) return -2;
     int z = 1; for(int j=0;j<dh;j++) if(r[j] != 0){ z = 0; break; }
     if(!z) continue;                                       // h_m does not divide Q
-    if(!lfx_rem(qd, t-1, h, dh, r)) return -2;
+    if(!lfx_rem(qd, tt-1, h, dh, r)) return -2;
     if(!lfx_block_norm(h, dh, r, &tmp)) return -2;
     if(tmp.n == 0) return -2;                              // Q' vanishes at a root of h_m: a repeated root
     lfx_mul(&N2[nb], &tmp, &tmp);
@@ -2738,16 +2733,17 @@ static int lfx_decide(long long E, __int128 ew, int alive_mask){
     if(h0[nb] == 0 || h4[nb] == 0) return -2;
     be[nb] = 2*dh; efix += 2*dh; nb++;
   }
-  int R = 2*t - efix;
+  int R = 2*tt - efix;
   if(R < 0) return -2;
   if(R > 0){
-    if(!lfx_disc(qc, &D)) return -2;
+    if(!lfx_disc(qc, tt, &D)) return -2;
     lfx_mul(&D2, &D, &D);
   }
   int all_confirmed = 1, refused = 0;
   for(int q=0;q<nm;q++){
     int ia = mia[q], dl = mdl[q];
-    __int128 f0n = (__int128)2*L*(2*t + dl - trace_k - ia) - (__int128)2*E_[1] - (__int128)L*L;
+    __int128 f0n = (__int128)2*L*(2*tt + dl - trace_k - ia) - (__int128)L*L, e1x2;
+    if(__builtin_mul_overflow(e1, (__int128)2, &e1x2) || __builtin_sub_overflow(f0n, e1x2, &f0n)) return -2;
     if(f0n <= 0) return -2;                                // the search skips such a slice
     ld_u128 T = 0; int nrad = 0, capped = 0;
     lfx_set(&num, 1);
@@ -2765,7 +2761,7 @@ static int lfx_decide(long long E, __int128 ew, int alive_mask){
     if(R > 0){
       den = D2;
       for(int i=0;i<4;i++) lfx_mul64(&den, (ld_u64)L);
-      for(int i=0;i<1+dl;i++) lfx_mul64(&den, (ld_u64)E);
+      for(int i=0;i<1+dl;i++) lfx_mul128(&den, (ld_u128)E);
       for(int i=0;i<1+ia;i++) lfx_mul128(&den, (ld_u128)ew);
       rhs = num;
       for(int i=0;i<R;i++) lfx_mul64(&rhs, (ld_u64)R << LFX_S);
@@ -2781,7 +2777,7 @@ static int lfx_decide(long long E, __int128 ew, int alive_mask){
     else if(ia) lfx_set(&u, (ld_u128)2*(ld_u128)E);
     else if(dl){ lfx_set(&u, (ld_u128)ew); lfx_mul64(&u, (E & 1) ? 2 : 4); }
     else lfx_set(&u, 0);
-    lfx_set(&A, (ld_u128)ew); lfx_mul64(&A, (ld_u64)E); lfx_mul64(&A, 2);          // 2xw
+    lfx_set(&A, (ld_u128)ew); lfx_mul128(&A, (ld_u128)E); lfx_mul64(&A, 2);        // 2xw
     lfx_mul64(&u, 1ULL << LFX_S);
     lfx_set(&rhs, (ld_u128)f0n); lfx_mul64(&rhs, 1ULL << LFX_S);
     tmp = rhs; lfx_mul(&rhs, &tmp, &A);                    // F0n 2^s 2xw
@@ -2802,14 +2798,94 @@ static int lfx_decide(long long E, __int128 ew, int alive_mask){
   if(all_confirmed) return 1;
   return refused ? 0 : -1;
 }
-// A proposal from lf_reject. Returns 1 only when the rejection is proven; every other outcome keeps the leaf.
-static int __attribute__((noinline)) lf_exact_confirm(long long E, __int128 ew, int alive_mask){
-  lfx_proposed++;
-  int r = lfx_decide(E, ew, alive_mask);
+// The leaf in E_[0..t] as Q, highest coefficient first. Returns 0 unless E = |Q(0)| and ew = Q(4) are the
+// values of this very polynomial and the sizes are in range.
+static int lfx_leaf_poly(long long E, __int128 ew, __int128 *qc){
+  __int128 q4 = 0;
+  if(t < 1 || t > 30 || L < 1 || E_[0] != (long long)L || E < 1 || E != E_[t] || ew < 1) return 0;
+  qc[0] = L; for(int i=1;i<=t;i++) qc[i] = (i&1) ? -(__int128)E_[i] : (__int128)E_[i];
+  for(int i=0;i<=t;i++){                                   // Q(4) from the coefficients must be the ew passed in
+    if(__builtin_mul_overflow(q4, (__int128)4, &q4)) return 0;
+    if(__builtin_add_overflow(q4, qc[i], &q4)) return 0;
+  }
+  return q4 == ew;
+}
+// The ordinary leaf: the cases to decide are those of lf_reject.
+static int lfx_decide(long long E, __int128 ew, int alive_mask){
+  __int128 qc[64];
+  if(!lfx_leaf_poly(E, ew, qc)) return -2;
+  int nm = 0, mia[2], mdl[2];
+  if(mode==MODE_A0){ mia[0]=1; mdl[0]=0; nm=1; }
+  else if(mode==MODE_A1){ mia[0]=1; mdl[0]=1; nm=1; }
+  else if(mode==MODE_B0){ mia[0]=0; mdl[0]=0; nm=1; }
+  else if(mode==MODE_B1){ mia[0]=0; mdl[0]=1; nm=1; }
+  else if(mode==MODE_A1B0 && a1b0_alive_on){
+    if(alive_mask & ALIVE_A1){ mia[nm]=1; mdl[nm]=1; nm++; }
+    if(alive_mask & ALIVE_B0){ mia[nm]=0; mdl[nm]=0; nm++; }
+  }
+  else if(mode==MODE_A1B0){ mia[0]=1; mdl[0]=1; mia[1]=0; mdl[1]=0; nm=2; }
+  if(nm == 0) return -2;
+  return lfx_decide_q(qc, t, nm, mia, mdl);
+}
+// Fixed-factor mode (ENUM_Q_F / ENUM_Q_S, step 4s): the leaf is Q_rem and the polynomial is Q = h_S Q_rem.
+// kind 0, "Q_rem is not coprime to F":  1 when some h_m, m in F, divides Q_rem exactly (Q then has a squared
+//   factor, m in S, or belongs to the branch S + {m}); 0 when none does; -2 when none of the table members
+//   does and an m of F is not in the table.
+// kind 1, "the factored bound exceeds F0":  the decision of lfx_decide_q for Q = h_S Q_rem in the one case of
+//   the mode. Its blocks are all table h_m that divide Q, the members of S among them, so its bound is a
+//   valid one for Q, and in real arithmetic at least the one step 4s uses. -2 when an m of S is not in the table.
+static int lfx_sm_find(int m){ for(int f=0;f<LFX_NH;f++) if(LFX_M_[f] == m) return f; return -1; }
+static int lfx_sm_decide(int kind, long long E, __int128 ew){
+  __int128 qc[64], pr[64], r[8], x;
+  lfx_ovf_ = 0;
+  if(!smode || !lfx_leaf_poly(E, ew, qc)) return -2;
+  if(kind == 0){
+    int unknown = 0;
+    for(int i=0;i<sm_nF;i++){
+      int f = lfx_sm_find(sm_F_[i]);
+      if(f < 0){ unknown = 1; continue; }
+      int dh = LFX_DEG_[f];
+      if(dh > t) continue;
+      if(!lfx_rem(qc, t, LFX_H_[f], dh, r)) return -2;
+      int z = 1; for(int j=0;j<dh;j++) if(r[j] != 0){ z = 0; break; }
+      if(z) return 1;
+    }
+    return unknown ? -2 : 0;
+  }
+  int tt = t;
+  for(int i=0;i<sm_nF;i++) if(sm_FinS_[i]){                // Q = h_S Q_rem, as step 4s and cur_F0 count S
+    int f = lfx_sm_find(sm_F_[i]);
+    if(f < 0) return -2;
+    int dh = LFX_DEG_[f];
+    if(tt + dh > 30) return -2;
+    for(int j=0;j<=tt+dh;j++) pr[j] = 0;
+    for(int a=0;a<=tt;a++) for(int b=0;b<=dh;b++){
+      if(__builtin_mul_overflow(qc[a], (__int128)LFX_H_[f][b], &x)) return -2;
+      if(__builtin_add_overflow(pr[a+b], x, &pr[a+b])) return -2;
+    }
+    tt += dh;
+    for(int j=0;j<=tt;j++) qc[j] = pr[j];
+  }
+  if(tt != sm_tfull) return -2;
+  int ia = sm_isA, dl = sm_delta;
+  return lfx_decide_q(qc, tt, 1, &ia, &dl);
+}
+static inline int lfx_count(int r){
   if(r == 1){ lfx_confirmed++; return 1; }
   if(r == 0) lfx_refused++;
   else { lfx_undecided++; if(r == -2) lfx_guard++; }
   return 0;
+}
+// A proposal from lf_reject. Returns 1 only when the rejection is proven; every other outcome keeps the leaf.
+static int __attribute__((noinline)) lf_exact_confirm(long long E, __int128 ew, int alive_mask){
+  lfx_proposed++;
+  return lfx_count(lfx_decide(E, ew, alive_mask));
+}
+// A proposal from step 4s of fixed-factor mode (kind as in lfx_sm_decide), with the same rule.
+static int __attribute__((noinline)) lf_exact_sm_confirm(int kind, long long E, __int128 ew){
+  lfx_proposed++;
+  if(kind == 0) lfx_div++;
+  return lfx_count(lfx_sm_decide(kind, E, ew));
 }
 // 1 when lf_reject's table (rounded from cosines at start-up) is not the fixed integer table above
 static int lfx_table_diff(void){
@@ -3427,9 +3503,14 @@ void rec(int k,double *g,double *roots,int alive_mask){
             if(lr + sm_ny_[i]*logL < log(0.5)){ bad = 1; break; }
             if(sm_FinS_[i]){ s_ex += 2.0*lr; lbx += sm_a_[i]*exp(-2.0*lr/sm_e_[i]); }
           }
-          if(bad){ sm_leaf_rej++; continue; }
-          lbx += (2.0*t)*exp((sm_remc - s_ex)/(2.0*t));
-          if(lbx > cur_F0*(1.0 + 1e-7)){ sm_leaf_rej++; continue; }
+          // ENUM_Q_LF_EXACT=1: either floating-point rejection is a proposal; an unconfirmed one keeps the leaf
+          if(bad){
+            if(__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(0, E, ew_int)){ sm_leaf_rej++; continue; }
+          } else {
+            lbx += (2.0*t)*exp((sm_remc - s_ex)/(2.0*t));
+            if(lbx > cur_F0*(1.0 + 1e-7) &&
+               (__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(1, E, ew_int))){ sm_leaf_rej++; continue; }
+          }
         }
       }
 
@@ -4236,7 +4317,8 @@ int main(int argc,char**argv){
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
-  if(lf_exact_on && lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," lf_exact=1 lf_exact_proposed=%lld lf_exact_confirmed=%lld lf_exact_refused=%lld lf_exact_undecided=%lld lf_exact_guard=%lld lf_exact_table_diff=%d",lfx_proposed,lfx_confirmed,lfx_refused,lfx_undecided,lfx_guard,lfx_table_diff());
+  if(lf_exact_on && mode!=MODE_RAW && (smode || lf_on)) fprintf(stderr," lf_exact=1 lf_exact_proposed=%lld lf_exact_confirmed=%lld lf_exact_refused=%lld lf_exact_undecided=%lld lf_exact_guard=%lld lf_exact_table_diff=%d",lfx_proposed,lfx_confirmed,lfx_refused,lfx_undecided,lfx_guard,lfx_table_diff());
+  if(lf_exact_on && smode) fprintf(stderr," lf_exact_div=%lld",lfx_div);
   if(cp_used){ long long cp_tot=0; for(int n=1;n<t;n++) cp_tot+=cp_hits[n];
     fprintf(stderr," cube_pair_mode=%d cube_pair_cuts=%lld",cp_used,cp_tot); }
   for(int n=1;n<t;n++) if(cp_hits[n]) fprintf(stderr," cube_pair_%d=%lld",n,cp_hits[n]);

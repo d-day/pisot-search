@@ -19,9 +19,16 @@ Design and proof: docs/reviews/A15_lf_exact_design.md. What this file checks:
 - (f) disagreement: in a patched copy whose floating-point test proposes to reject every leaf it is
       asked about, the default binary loses every leaf it should print; with the switch on each wrong
       proposal is refused and the run equals the unpatched one;
-- (g) the pipeline treats the switch as a research switch (proof work refuses it) and keeps its counters.
+- (g) the pipeline treats the switch as a research switch (proof work refuses it) and keeps its counters;
+- (h) fixed-factor mode (ENUM_Q_F, with ENUM_Q_S empty and not): both floating-point leaf exits of step
+      4s go through the exact check. Switch off: no lf_exact text, and the bytes of a copy whose step 4s
+      is restored to what it was before. In a patched copy
+      that proposes "not coprime to F", or "bound above F0", for every leaf, the default binary loses
+      every leaf; with the switch on the leaves left are the ones Python integers say to keep;
+- (i) fixed-factor mode, direct: the decision for h_S Q_rem is the one Python gives for that product,
+      and an m outside the table, a wrong full degree, a squared factor and "mode off" keep the leaf.
 
-Only the Python standard library is used. Classes (a) to (f) skip without gcc.
+Only the Python standard library is used. Classes (a) to (f), (h) and (i) skip without gcc.
 """
 import math
 import os
@@ -32,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -109,7 +117,7 @@ int main(int argc, char **argv){
       if(op[0]=='D'){                                 // |disc Q|
         static lfx_big D;
         lfx_ovf_ = 0;
-        if(!lfx_disc(qc, &D) || lfx_ovf_){ puts("NONE"); continue; }
+        if(!lfx_disc(qc, t, &D) || lfx_ovf_){ puts("NONE"); continue; }
         phex(&D); putchar('\n');
         continue;
       }
@@ -125,6 +133,23 @@ int main(int argc, char **argv){
       int r = lf_exact_confirm(E, ew, mask);
       printf("%%d %%lld %%lld %%lld %%lld %%lld\n", r, lfx_proposed-c0, lfx_confirmed-c1, lfx_refused-c2,
              lfx_undecided-c3, lfx_guard-c4);
+    } else if(op[0]=='S'){                            // fixed-factor mode: kind mode k t_full nF (m inS)* t L E_1..E_t
+      char ms[8]; int kind, k, tf, nf, tt, LL;        // t_full < 0: the mode is off
+      if(scanf("%%d %%7s %%d %%d %%d", &kind, ms, &k, &tf, &nf) != 5 || nf > 8) return 3;
+      for(int i=0;i<nf;i++) if(scanf("%%d %%d", &sm_F_[i], &sm_FinS_[i]) != 2) return 3;
+      if(scanf("%%d %%d", &tt, &LL) != 2) return 3;
+      t = tt; L = LL; E_[0] = LL;
+      for(int i=1;i<=tt;i++) if(scanf("%%lld", &E_[i]) != 1) return 3;
+      __int128 ew = 0;
+      for(int i=0;i<=t;i++) ew = ew*4 + ((i&1) ? -(__int128)E_[i] : (__int128)E_[i]);
+      mode = !strcmp(ms,"A0") ? MODE_A0 : !strcmp(ms,"A1") ? MODE_A1 : !strcmp(ms,"B0") ? MODE_B0 : MODE_B1;
+      trace_k = k; smode = (tf >= 0); sm_nF = nf; sm_tfull = tf;
+      sm_isA = (mode==MODE_A0 || mode==MODE_A1); sm_delta = (mode==MODE_A1 || mode==MODE_B1);
+      long long c0=lfx_proposed, c1=lfx_confirmed, c2=lfx_refused, c3=lfx_undecided, c4=lfx_guard, c5=lfx_div;
+      int r = lf_exact_sm_confirm(kind, E_[t], ew);
+      printf("%%d %%lld %%lld %%lld %%lld %%lld %%lld\n", r, lfx_proposed-c0, lfx_confirmed-c1, lfx_refused-c2,
+             lfx_undecided-c3, lfx_guard-c4, lfx_div-c5);
+      smode = 0;
     } else return 4;
   }
   return 0;
@@ -144,9 +169,36 @@ BUMP_NEW = ('  static int bump=-1; if(bump<0){ const char *e=getenv("LFX_TEST_BU
             '  if(efix==0 && !bump) return 0;\n',
             '  if(bump) return 1;\n' + BUMP_OLD[1])
 
+# (h) the same copy, fixed-factor mode, step 4s. LFX_TEST_SM=bad: the test "Q_rem is not coprime to F"
+# answers "not coprime" for every leaf. LFX_TEST_SM=bound: the bound test answers "above F0" for every
+# leaf the first test let through. LFX_TEST_SM=none: neither test rejects (the leaves to choose from).
+SM_OLD = ('          if(bad){\n'
+          '            if(__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(0, E, ew_int)')
+SM_NEW = ('          { static int sm=-1; if(sm<0){ const char *e=getenv("LFX_TEST_SM"); sm = !e ? 0 : '
+          '!strcmp(e,"bad") ? 1 : !strcmp(e,"bound") ? 2 : !strcmp(e,"none") ? 3 : 0; }\n'
+          '            if(sm==1) bad = 1; else if(sm==2){ if(!bad) lbx = 1e300; } '
+          'else if(sm==3){ bad = 0; lbx = -1e300; } }\n' + SM_OLD)
+
+# (h) a third copy: step 4s with its two exits as they were before the exact check was routed in (the
+# three lines of main at e1713af9). With the switch off the file as it is must print what this copy prints.
+OLD4S_NEW = ('          if(bad){\n'
+             '            if(__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(0, E, ew_int)){ sm_leaf_rej++; continue; }\n'
+             '          } else {\n'
+             '            lbx += (2.0*t)*exp((sm_remc - s_ex)/(2.0*t));\n'
+             '            if(lbx > cur_F0*(1.0 + 1e-7) &&\n'
+             '               (__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(1, E, ew_int))){ sm_leaf_rej++; continue; }\n'
+             '          }\n')
+OLD4S_OLD = ('          if(bad){ sm_leaf_rej++; continue; }\n'
+             '          lbx += (2.0*t)*exp((sm_remc - s_ex)/(2.0*t));\n'
+             '          if(lbx > cur_F0*(1.0 + 1e-7)){ sm_leaf_rej++; continue; }\n')
+
 # (mode, "t L ceiling 2", trace): the ceiling is the largest E_1 with F0 > 0
 CELLS = (('B1', '8 3 27 2', '2'), ('B1', '7 2 26 2', '1'), ('A1B0', '7 3 23 2', '1'), ('A0', '7 3 21 2', '1'))
 BUMP_CELL = ('B1', '6 3 21 2', '1')
+# (mode, "t_rem L ceiling_rem 2", trace, F, S) as factor_branch2.py calls enum_q. Empty S: full degree 5,
+# ceiling 17/2. S = {5}: full degree 6, ceiling 21/2; deg h_5 = 2 comes off the degree, e_1(h_5) = 3 off
+# the ceiling.
+SM_CELLS = (('B1', '5 3 17 2', '1', '3,4,5,7', ''), ('B1', '4 3 15 2', '1', '3,4,5,7', '5'))
 
 
 # ---- exact reference arithmetic: polynomials are lists of integers, highest coefficient first ----
@@ -372,19 +424,22 @@ class LfExact(unittest.TestCase):
         with open(SRC, 'rb') as fh:
             src = fh.read().decode().replace('\r\n', '\n')
         bump = src
-        for old, new in zip(BUMP_OLD, BUMP_NEW):
+        for old, new in (*zip(BUMP_OLD, BUMP_NEW), (SM_OLD, SM_NEW)):
             assert bump.count(old) == 1
             bump = bump.replace(old, new)
+        assert src.count(OLD4S_NEW) == 1
         paths = {'plain': os.path.join(d, 'plain.c'), 'bump': os.path.join(d, 'bump.c'),
-                 'driver': os.path.join(d, 'driver.c')}
+                 'driver': os.path.join(d, 'driver.c'), 'old4s': os.path.join(d, 'old4s.c')}
         with open(paths['plain'], 'w', newline='\n') as fh:
             fh.write(src)
+        with open(paths['old4s'], 'w', newline='\n') as fh:
+            fh.write(src.replace(OLD4S_NEW, OLD4S_OLD))
         with open(paths['bump'], 'w', newline='\n') as fh:
             fh.write(bump)
         with open(paths['driver'], 'w', newline='\n') as fh:
             fh.write(DRIVER % {'src': paths['bump'].replace('\\', '/')})
         cls.exe, builds = {}, []
-        for name in ('plain', 'driver'):
+        for name in ('plain', 'driver', 'old4s'):
             cls.exe[name] = os.path.join(d, 'lf_' + name)
             # -O0: one second to compile against ten at -O2, and the cells below are small. What the
             # exact code decides does not depend on the level; (f) compares runs of one binary.
@@ -651,6 +706,156 @@ class LfExact(unittest.TestCase):
         print(f'\n(f) {" ".join(BUMP_CELL[:2])} trace -{BUMP_CELL[2]}: float alone loses all {kept} leaves; '
               f'with the switch {c["lf_exact_refused"]} proposals refused, {c["lf_exact_confirmed"]} confirmed')
 
+    # ---- (h) fixed-factor mode: both exits of step 4s ----
+    def test_h_fixed_factor_mode(self):
+        for cell in SM_CELLS:
+            mode, args, trace, F, S = cell
+            Fm, Sm = [int(m) for m in F.split(',')], [int(m) for m in S.split(',') if m]
+            k, L = int(trace), int(args.split()[1])
+            jobs = {'plain': ('plain', {}), 'on': ('plain', {SWITCH: '1'}), 'idle': ('driver', {}),
+                    'old': ('old4s', {}),
+                    'none': ('driver', {'LFX_TEST_SM': 'none'}),
+                    'bad': ('driver', {'LFX_TEST_SM': 'bad'}),
+                    'bad_on': ('driver', {'LFX_TEST_SM': 'bad', SWITCH: '1'}),
+                    'bound': ('driver', {'LFX_TEST_SM': 'bound'}),
+                    'bound_on': ('driver', {'LFX_TEST_SM': 'bound', SWITCH: '1'})}
+            with ThreadPoolExecutor(len(jobs)) as pool:
+                futs = {name: pool.submit(self.run_q, exe, mode, args, trace, ENUM_Q_F=F, ENUM_Q_S=S, **env)
+                        for name, (exe, env) in jobs.items()}
+                r = {name: fut.result() for name, fut in futs.items()}
+            # the switch off: the mode ran, and nothing of the exact check shows
+            ref = r['plain']
+            self.assertIn(' smode nS=%d nF=%d ' % (len(Sm), len(Fm)), ref[1])
+            self.assertNotIn('lf_exact', ref[1])
+            self.assertEqual(r['idle'][:2], ref[:2])     # the patched copy, patch idle, is the real file
+            self.assertEqual(r['old'][:2], ref[:2])      # step 4s as it was before prints the same bytes
+            rejected = ref[2]['sm_leaf_rej']
+            # the switch on, no fault: the same leaves and tree; every proposal confirmed (measured)
+            out, err, c = r['on']
+            self.assertEqual(out, ref[0])
+            self.assertEqual(LF_NAME.sub('', err), ref[1])
+            self.assertEqual((c['lf_exact'], c['lf_exact_table_diff']), (1, 0))
+            self.assertEqual(c['lf_exact_proposed'], rejected)
+            self.assertEqual(c['lf_exact_confirmed'], rejected)
+            self.assertEqual(c['sm_leaf_rej'], rejected)
+            self.assertGreater(c['lf_exact_div'], 0)
+            self.assertGreater(c['lf_exact_proposed'], c['lf_exact_div'])     # both exits fire in each cell
+            # the leaves step 4s chooses from, and what Python integers say about each
+            lines = r['none'][0].splitlines()
+            self.assertEqual(len(lines), ref[2]['solutions'] + rejected)
+            hS = [1]
+            for m in Sm:
+                hS = pmul(hS, y_poly(m))
+            div, verdict = [], []
+            for ln in lines:
+                q = [int(x) for x in ln.split()]
+                self.assertEqual(q[0], L)
+                div.append(any(len(q) >= len(h) and not any(pdivmod(q, h)[1]) for h in map(y_poly, Fm)))
+                full = pmul(q, hS)
+                verdict.append(None if div[-1] else ref_decide(
+                    len(full) - 1, L, [(-1) ** i * x for i, x in enumerate(full)], k, CASES[mode]))
+            ndiv = sum(div)
+            self.assertEqual(c['lf_exact_div'], ndiv)    # the floating-point "not coprime" test was exact here
+            kept = set(ref[0].splitlines())
+            self.assertLessEqual(kept, set(lines))
+            for ln, d, v in zip(lines, div, verdict):    # every leaf the real file rejects is rightly rejected
+                if ln not in kept:
+                    self.assertTrue(d or v == 1, ln)
+            # fault "not coprime", every leaf
+            self.assertEqual(r['bad'][0], '')
+            self.assertEqual(r['bad'][2]['sm_leaf_rej'], len(lines))
+            out, err, c = r['bad_on']
+            self.assertEqual(out.splitlines(), [ln for ln, d in zip(lines, div) if not d])
+            self.assertEqual((c['lf_exact_proposed'], c['lf_exact_div']), (len(lines), len(lines)))
+            self.assertEqual((c['lf_exact_confirmed'], c['lf_exact_refused'], c['lf_exact_undecided']),
+                             (ndiv, len(lines) - ndiv, 0))
+            self.assertEqual(c['sm_leaf_rej'], ndiv)
+            self.assertGreater(len(lines) - ndiv, ref[2]['solutions'])        # it also keeps what the bound rejects
+            # fault "bound above F0", every leaf the first test lets through
+            self.assertEqual(r['bound'][0], '')
+            self.assertEqual(r['bound'][2]['sm_leaf_rej'], len(lines))
+            out, err, c = r['bound_on']
+            want = [ln for ln, d, v in zip(lines, div, verdict) if not d and v != 1]
+            self.assertEqual(out.splitlines(), want)
+            self.assertEqual((c['lf_exact_proposed'], c['lf_exact_div']), (len(lines), ndiv))
+            self.assertEqual(c['lf_exact_confirmed'], len(lines) - len(want))
+            self.assertEqual(c['lf_exact_refused'], verdict.count(0))
+            self.assertEqual(c['lf_exact_undecided'], verdict.count(-1) + verdict.count(-2))
+            self.assertEqual(c['sm_leaf_rej'], c['lf_exact_confirmed'])
+            self.assertGreater(len(want), 0)
+            self.assertGreater(verdict.count(1), 0)
+            # the exact bound may use finer blocks and the parity term, so it keeps no more than step 4s
+            self.assertLessEqual(set(want), kept)
+            print(f'\n(h) F={F} S=[{S}] {args} trace -{trace}: {len(lines)} leaves, {ndiv} not coprime, '
+                  f'{rejected - ndiv} over the bound, {len(kept)} kept; fault "not coprime": {len(lines) - ndiv} '
+                  f'refused; fault "bound": {verdict.count(0)} refused, {len(kept) - len(want)} more rejected '
+                  f'than step 4s rejects')
+
+    # ---- (i) fixed-factor mode: the decision itself ----
+    def test_i_fixed_factor_direct(self):
+        def s_line(kind, mode, k, tfull, fs, t, L, E):
+            return 'S %d %s %d %d %d %s %d %d %s' % (kind, mode, k, tfull, len(fs), ' '.join(
+                '%d %d' % f for f in fs), t, L, ' '.join(map(str, E[1:])))
+        rng = random.Random(951)
+        cases, lines = [], []
+        while len(cases) < 40:
+            t, L, E = self.realistic(rng)
+            Sm = rng.sample((3, 4, 5, 6, 8, 10, 12), rng.randint(1, 2))
+            q = [(-1) ** i * x for i, x in enumerate(E)]
+            full = q
+            for m in Sm:
+                full = pmul(full, y_poly(m))
+            tf = len(full) - 1
+            if t > 7 or tf > 10:
+                continue
+            Ef = [(-1) ** i * x for i, x in enumerate(full)]
+            mode = rng.choice(['A0', 'A1', 'B0', 'B1'])
+            a, dl = CASES[mode][0]
+            lb = float_bound(tf, L, Ef, a, dl)
+            if lb is None:                       # h_m, m in S, divides Q_rem as well: a squared factor
+                k = 2
+            else:
+                target = lb * rng.choice([0.6, 0.9, 0.97, 1.03, 1.1, 1.6])
+                k = round((2 * L * (2 * tf + dl - a) - 2 * Ef[1] - L * L - target * L * L) / (2 * L))
+            fs = [(m, 1) for m in Sm] + [(m, 0) for m in rng.sample((7, 9, 14, 18), rng.randint(0, 2))]
+            rng.shuffle(fs)
+            cases.append((tf, L, Ef, k, CASES[mode]))
+            lines.append(s_line(1, mode, k, tf, fs, t, L, E))
+        seen = {1: 0, 0: 0, -1: 0, -2: 0}
+        for (tf, L, Ef, k, cs), got in zip(cases, self.drive(lines)):
+            want = ref_decide(tf, L, Ef, k, cs)
+            seen[want] += 1
+            r = (1, 1, 1, 0, 0, 0, 0) if want == 1 else (0, 1, 0, 1, 0, 0, 0) if want == 0 else \
+                (0, 1, 0, 0, 1, 0, 0) if want == -1 else (0, 1, 0, 0, 1, 1, 0)
+            self.assertEqual(got, ' '.join(map(str, r)), (tf, L, Ef, k, cs, want))
+        self.assertGreater(seen[1], 5)
+        self.assertGreater(seen[0], 5)
+        self.assertGreater(seen[-2], 0)                  # the squared-factor case occurred
+        # Q_rem = 3(y - 2)(y - 3) = 3y^2 - 15y + 18: h_4 = y - 2 divides it
+        q4 = [3, 15, 18]
+        # Q_rem = (3y - 2)(y - 1) = 3y^2 - 5y + 2: h_3 = y - 1 divides it
+        q3 = [3, 5, 2]
+        # Q_rem = 3y^2 - 14y + 14: no rational root, so coprime to every h_m of degree 1; degree 2 < deg h_7
+        qc = [3, 14, 14]
+        out = self.drive([
+            s_line(0, 'B1', 1, 2, [(3, 0), (4, 0)], 2, 3, q4),      # some h_m of F divides: confirmed
+            s_line(0, 'B1', 1, 3, [(5, 1), (4, 0)], 2, 3, q4),
+            s_line(0, 'B1', 1, 2, [(3, 0), (4, 0)], 2, 3, qc),      # none divides: refused
+            s_line(0, 'B1', 1, 2, [(7, 0), (9, 0)], 2, 3, qc),      # none can divide (degree): refused
+            s_line(0, 'B1', 1, 2, [(4, 0), (11, 0)], 2, 3, qc),     # m = 11 is not in the table: nothing decided
+            s_line(0, 'B1', 1, 2, [(11, 0), (3, 0)], 2, 3, q3),     # h_3 divides: confirmed, whatever 11 does
+            s_line(0, 'B1', 1, -1, [(3, 0), (4, 0)], 2, 3, q4),     # the mode is off: nothing decided
+            s_line(1, 'B1', 1, 7, [(11, 1)], 2, 3, qc),             # m = 11 in S: no exact h_S
+            s_line(1, 'B1', 1, 4, [(4, 1)], 2, 3, qc),              # the full degree is 3, not 4
+            s_line(1, 'B1', 1, 3, [(4, 1)], 2, 3, q4),              # h_4 squared divides Q
+            s_line(1, 'B1', 1, -1, [(4, 1)], 2, 3, qc),             # the mode is off
+        ])
+        #          r proposed confirmed refused undecided guard div
+        for i, want in enumerate(('1 1 1 0 0 0 1', '1 1 1 0 0 0 1', '0 1 0 1 0 0 1', '0 1 0 1 0 0 1',
+                                  '0 1 0 0 1 1 1', '1 1 1 0 0 0 1', '0 1 0 0 1 1 1', '0 1 0 0 1 1 0',
+                                  '0 1 0 0 1 1 0', '0 1 0 0 1 1 0', '0 1 0 0 1 1 0')):
+            self.assertEqual(out[i], want, i)
+
 
 class Pipeline(unittest.TestCase):
     # ---- (g) research switch ----
@@ -664,10 +869,11 @@ class Pipeline(unittest.TestCase):
         self.assertIn('lf_exact', q_search.RESEARCH_MAX_COUNTERS)
         line = (' leaf_factored_rejects=7 astra_calls=0 astra_prunes=0 astra_bhits=0 lf_exact=1'
                 ' lf_exact_proposed=9 lf_exact_confirmed=7 lf_exact_refused=1 lf_exact_undecided=1'
-                ' lf_exact_guard=1 lf_exact_table_diff=0 a1b0_alive_mode=1')
+                ' lf_exact_guard=1 lf_exact_table_diff=0 lf_exact_div=4 a1b0_alive_mode=1')
         got = q_search.parse_research_counters(line)
         want = {'lf_exact': 1, 'lf_exact_proposed': 9, 'lf_exact_confirmed': 7, 'lf_exact_refused': 1,
-                'lf_exact_undecided': 1, 'lf_exact_guard': 1, 'lf_exact_table_diff': 0, 'a1b0_alive_mode': 1}
+                'lf_exact_undecided': 1, 'lf_exact_guard': 1, 'lf_exact_table_diff': 0, 'lf_exact_div': 4,
+                'a1b0_alive_mode': 1}
         self.assertEqual(got, want)
         self.assertEqual(q_search.research_counter_fields(line, {SWITCH: '1'})['research_counters'], got)
         self.assertNotIn('research_counters', q_search.research_counter_fields(line, {}))
