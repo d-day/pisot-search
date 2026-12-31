@@ -1122,11 +1122,12 @@ class Watchdog:
         `node_state` reports such a node as stopped, so this asks lib.sh's node_stop_off_guest, which sends
         STOP only after Oracle itself says RUNNING and the guest is proven off (parked marker by the node,
         no feed update since). Anything unreadable means "do nothing"."""
-        rc, _ = ops(name, 'OPS_ACTION_BY=orchestrator node_stop_off_guest', dry_run=self.dry_run, timeout=120)
+        rc, out = ops(name, 'OPS_ACTION_BY=orchestrator node_stop_off_guest', dry_run=self.dry_run, timeout=120)
         if rc == 0:
             self.guest_stops['stopped'] += 1
-            row['note'] = 'stopped an Oracle guest that was off but still billed' + (' (dry run)' if self.dry_run else '')
-            log(f'{name}: guest powered off but Oracle still bills it: sent STOP')
+            deleted = 'guest-off: deleted' in out.splitlines()       # a preemptible machine cannot be stopped
+            row['note'] = f'{"deleted" if deleted else "stopped"} an Oracle guest that was off but still billed' + (' (dry run)' if self.dry_run else '')
+            log(f'{name}: guest powered off but Oracle still bills it: ' + ('deleted the machine' if deleted else 'sent STOP'))
             self.alerted.discard(('guest-stop', name))
         elif rc != 1:
             self.guest_stops['failed'] += 1
