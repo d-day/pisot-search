@@ -4,8 +4,8 @@
 #
 # root_t15 also holds A0, A1, B0 at L = 7, which are not closed, and replay_folder.py fails any
 # group missing from the table.  So this first makes a fresh folder holding only the closed
-# cells: certificate files and result summaries are hard links (no copy, same bytes), and the
-# claim files keep only rows of those cells.  Which rows are kept does not decide the result:
+# cells: certificate files and result summaries are hard links, or copies where links are not
+# allowed, and the claim files keep only rows of those cells.  Which rows are kept does not decide the result:
 # the table says what each mask must cover.
 #
 # Program job:  replay_closed_t15.sh {out} {workers} DATA_DIR
@@ -14,7 +14,7 @@ out=$1
 workers=$2
 data=$3
 here=$(cd "$(dirname "$0")" && pwd)
-stage=$(dirname "$data")/stage-closed-t15-$$
+stage=$(dirname "$out")/stage-closed-t15     # beside {out}, so it is not uploaded
 rm -rf "$stage"
 mkdir -p "$stage"
 trap 'rm -rf "$stage"' EXIT
@@ -24,7 +24,7 @@ for f in "$data"/root_t15_*; do
     name=$(basename "$f")
     case "$name" in
         root_t15_A0_L[89]_m*|root_t15_A1_L[89]_m*|root_t15_B0_L[89]_m*|root_t15_B1_L[789]_m*)
-            ln "$f" "$stage/$name"; n=$((n + 1)) ;;
+            ln "$f" "$stage/$name" 2>/dev/null || cp -p "$f" "$stage/$name"; n=$((n + 1)) ;;
     esac
 done
 echo "linked $n files of the 9 closed cells into $stage"
