@@ -20,10 +20,10 @@ mkdir -p "$stage"
 trap 'rm -rf "$stage"' EXIT
 
 n=0
-for f in "$data"/root_t15_*; do
+for f in "$data"/*_t15_*; do        # root_, fb_ and l2_ files alike
     name=$(basename "$f")
     case "$name" in
-        root_t15_A0_L[89]_m*|root_t15_A1_L[89]_m*|root_t15_B0_L[89]_m*|root_t15_B1_L[789]_m*)
+        *_t15_A0_L[89]_m*|*_t15_A1_L[89]_m*|*_t15_B0_L[89]_m*|*_t15_B1_L[789]_m*)
             ln "$f" "$stage/$name" 2>/dev/null || cp -p "$f" "$stage/$name"; n=$((n + 1)) ;;
     esac
 done
