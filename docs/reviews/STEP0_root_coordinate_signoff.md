@@ -102,9 +102,9 @@ Each one is a condition of a yes, or a reason for a no.
 4. **t=15 windows: recorded.**
    A2 found the eight t=15 cells at `L = 8, 9` closed if the checkers are correct; ASTRA's follow-up extends this to `B1` `L = 7`.
    [`T15_windows_astra.md`](T15_windows_astra.md) records both replies; the cells stay closed under conditions: gap 5, and a reviewed window check for all 8 masks.
-5. **`replay_folder.py`: failed review.**
-   Gemini Neon failed it on 2026-12-31: a group whose claims fail to load skips coverage, and a run with no groups passes.
-   The checker core it calls has no bypass, so `indep-t15-1` can count once its saved outputs are checked against the folder.
+5. **`replay_folder.py`: outputs checked.**
+   Gemini Neon failed the driver on 2026-12-31; its saved `indep-t15-1` outputs were then checked against the folder (`indep-t15-check-1`, pass).
+   The fixed driver is PR #882 (Neon: pass with notes); it needs a reviewed claims table.
 6. **PR #837: closed.**
    Merged on 2026-12-31, with Neon's finding 1 fixed and the fix reviewed by Neon (pass).
 7. **Claim levels.**

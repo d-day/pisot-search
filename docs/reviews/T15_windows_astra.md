@@ -103,16 +103,22 @@ The checker core it calls has no bypass, but the driver can report a pass when i
 - The expected claim list is built from the claims it checks, so that comparison cannot fail.
 - The outputs record no input names or hashes.
 
-`indep-t15-1` can still count once its saved outputs are checked against the folder: every group had claims, exactly 117 t=15 claims loaded, and the certificate total matches.
+Two things followed on 2026-12-31:
+
+- **Output check:** test job `indep-t15-check-1` compared the saved `indep-t15-1` outputs with the `root_t15` folder.
+  All 96 groups had claims; 117 distinct t=15 claims; 436,457 certificates, matching per group; no duplicate files.
+  So `indep-t15-1` did not hit any of the false-pass paths.
+- **Fixed driver:** PR #882 makes `replay_folder.py` fail closed and take its expected ranges from a separate table.
+  Neon passed it with notes; the table itself does not exist yet.
 
 ## Status
 
 The eight t=15 cells at `L = 8, 9`, and `B1` `L = 7`, are **closed under conditions**.\
 They need:
 
-1. **A fixed `replay_folder.py`,** or a check of the saved `indep-t15-1` outputs (Step 0 gap 5).
-2. **A reviewed window check** for all 8 masks of each of these cells, in place of the local script.
-3. **Units only:** like every root-coordinate certificate, these exclude Pisot units only (A4b).
+1. **A reviewed window check** for all 8 masks of each of these cells, in place of the local script.
+   A reviewed claims table for PR #882 would serve.
+2. **Units only:** like every root-coordinate certificate, these exclude Pisot units only (A4b).
 
 ## Not part of this page
 
