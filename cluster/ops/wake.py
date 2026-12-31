@@ -245,7 +245,12 @@ def powering_off(c, now=None):
 
 FLEX = 'flex'
 FLEX_OFF_STATES = ('none', 'terminated')    # a flex node in one of these has no machine: `acquire` may make one
-FLEX_UP_STATES = ('running', 'pending', 'stopping', 'terminating')   # machines that exist and cost money
+# machines that exist and cost money. `stopped` is among them: a flex node is an Oracle preemptible machine, which cannot
+# be stopped at Oracle; `node_state` prints `stopped` when its guest powered itself off while Oracle still says RUNNING,
+# and Oracle keeps billing for it. It is released with `node.sh release <cluster>` (never started, never released here).
+FLEX_UP_STATES = ('running', 'pending', 'stopping', 'terminating', 'stopped')
+STOPPED_FLEX_WHY = ('its guest is off but Oracle may still be billing for the machine, and a preemptible machine cannot '
+                    'be started again: release it first with `node.sh release <cluster>`')
 
 
 def is_flex(c):
@@ -336,6 +341,8 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
         if outside is not None and not pinned:
             return 'skip', f'busy with unmanaged activity ({outside:.1f} cores outside its service): new work would disturb it'
         return 'up', f'already {c["state"]}'
+    if is_flex(c) and c['state'] == 'stopped':
+        return 'skip', STOPPED_FLEX_WHY
     if c['state'] != 'stopped' and not grace and not flex_acquirable(c):
         return 'skip', f'its state is {c["state"] or "unknown"}, not stopped'
     flex = is_flex(c)
@@ -374,14 +381,13 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
     return 'start', f'in its grace period, counted as off; {left}' if grace else left
 
 
-FLEX_CLEAR_STATES = FLEX_OFF_STATES + FLEX_UP_STATES + ('stopped',)
+FLEX_CLEAR_STATES = FLEX_OFF_STATES + FLEX_UP_STATES
 
 
 def flex_counts_up(c):
-    """A flex machine the limits count: any state but `none`, `terminated` and `stopped` (a stopped machine spends
-    nothing and cannot take a job). That includes `unknown` and an empty state, which are counted AND refuse the start
-    (see flex_unclear)."""
-    return is_flex(c) and c.get('state') not in FLEX_OFF_STATES and c.get('state') != 'stopped'
+    """A flex machine the limits count: any state but `none` and `terminated`. That includes `stopped` (Oracle may
+    still bill it), `unknown` and an empty state (the last two also refuse the start, see flex_unclear)."""
+    return is_flex(c) and c.get('state') not in FLEX_OFF_STATES
 
 
 def flex_unclear(clusters):
@@ -678,7 +684,6 @@ def start_node(name, ops=W.ops):
 
 # What one flex start came to (the exit codes of `node.sh acquire`, docs/JOBS.md "Flex nodes").
 STARTED, NO_CAPACITY, REFUSED, UNSURE, ACCOUNT_LIMIT = 'started', 'no_capacity', 'refused', 'unsure', 'account_limit'
-START_FAILED = 'start_failed'      # `start.sh` of a stopped flex machine failed: it was already there, nothing new may exist
 
 
 def flex_acquire(name, job, sizes, ops=W.ops, max_hourly=None):
@@ -701,11 +706,11 @@ def start_flex_checked(c, job, flex_names, ops, read, settings, lock=None, now=N
                        halted=lambda: None):
     """Start one flex node, safely. Under the start lock the facts are read AGAIN for EVERY flex cluster (another start
     may have made a machine while this one waited), the flex limits are checked on them, and only then does the node
-    start: `acquire` when the fresh state says there is no machine, `start.sh` when a stopped machine exists. Two starts
+    start, and only `acquire` starts a flex node (a stopped one is never started, see STOPPED_FLEX_WHY). Two starts
     at one moment on this computer cannot both pass on stale facts.
     halted: a callable giving a reason (text) when this run must start no further flex node (account limit, or an
     unsure result earlier in the run), else None.
-    Returns (STARTED | NO_CAPACITY | ACCOUNT_LIMIT | START_FAILED | REFUSED | UNSURE, text)."""
+    Returns (STARTED | NO_CAPACITY | ACCOUNT_LIMIT | REFUSED | UNSURE, text)."""
     try:
         with (lock or FB.start_lock)():
             why = halted()
@@ -719,8 +724,10 @@ def start_flex_checked(c, job, flex_names, ops, read, settings, lock=None, now=N
             unclear = flex_unclear(fresh_list)
             if unclear:
                 return REFUSED, 'the machine of ' + ', '.join(unclear) + ' cannot be told, so nothing was started'
-            if me['state'] not in FLEX_OFF_STATES and me['state'] != 'stopped':
-                return REFUSED, f'its state is now {me["state"] or "unknown"}, not "none" or "stopped": nothing was started'
+            if me['state'] == 'stopped':
+                return REFUSED, STOPPED_FLEX_WHY + '; nothing was started'
+            if me['state'] not in FLEX_OFF_STATES:
+                return REFUSED, f'its state is now {me["state"] or "unknown"}, not "none": nothing was started'
             spent = float((me.get('feed') or {}).get('cum_usd', 0) or 0)
             t = (now or time.time)()
             facts = FB.facts(list(fresh.values()), t)
@@ -730,8 +737,6 @@ def start_flex_checked(c, job, flex_names, ops, read, settings, lock=None, now=N
             if not ok:
                 return REFUSED, why
             say(f'wake: {c["name"]}: {why}')
-            if me['state'] == 'stopped':
-                return (STARTED if start_node(c['name'], ops) else START_FAILED), ''
             narrowed = sizes != list((me.get('flex') or {}).get('vcpus') or [None])
             return flex_acquire(c['name'], job, [v for v in sizes if v] if narrowed else None, ops,
                                 max_hourly=(me.get('flex') or {}).get('max_hourly')), ''
@@ -871,8 +876,6 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
                 say(f'{name}: Oracle refuses ALL new machines on this account for now (account limit); nothing was created')
             elif how == REFUSED:
                 say(f'{name}: not started: {why}')
-            elif how == START_FAILED:
-                say(f'{name}: `start.sh` could not start its stopped machine; run the command again to try another node')
             elif is_flex(by_name[name]):
                 say(f'{name}: could not tell whether a machine was made; do NOT start it again until you have looked '
                     f'(job.py fleet --live); nothing more was tried for it')

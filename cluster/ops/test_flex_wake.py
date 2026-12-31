@@ -672,10 +672,16 @@ class ReviewUnclearMachines(RunBase):
             got = plan(JOB, [flex(f'up', state=state, flex_now={'vcpus': 32}), flex('new')], now=NOON, flex_settings=s)
             self.assertEqual(dict((n, a) for n, a, _ in got)['new'], 'skip', state)
 
-    def test_a_stopped_machine_is_not_counted_as_up(self):
+    def test_a_stopped_machine_is_counted_as_up(self):
+        """Oracle may still bill a stopped flex machine (guest off, Oracle says RUNNING): it fills the node limit."""
         s = FB.settings({FB.ENV_NODES: '1'})
         got = plan(JOB, [flex('st', state='stopped'), flex('new')], now=NOON, flex_settings=s)
-        self.assertEqual(dict((n, a) for n, a, _ in got)['new'], 'start')
+        self.assertEqual(dict((n, a) for n, a, _ in got)['new'], 'skip')
+
+    def test_a_stopped_machine_counts_in_the_day_limit(self):
+        s = FB.settings({FB.ENV_DAY: '1'})
+        got = plan(JOB, [flex('st', state='stopped', flex_now={'vcpus': 32}), flex('new')], now=NOON, flex_settings=s)
+        self.assertEqual(dict((n, a) for n, a, _ in got)['new'], 'skip')
 
     def test_the_state_is_read_for_a_flex_cluster_whatever_its_wake(self):
         f = Fakes({'oci-flex-1': flex_text()})
@@ -779,31 +785,25 @@ class ReviewExposure(unittest.TestCase):
 
 
 class ReviewStoppedMachine(RunBase):
-    """Review item 8: a stopped flex machine starts through the locked, re-read path (start.sh, not acquire)."""
+    """A stopped flex machine (guest off, Oracle may still bill it) is counted and never started."""
 
-    def test_a_stopped_flex_machine_goes_through_start_sh_after_the_limit_check(self):
-        r = self
+    def test_the_plan_skips_it_and_says_to_release_it(self):
+        got = plan(JOB, [flex('st', state='stopped')], now=NOON)
+        self.assertEqual(got[0][1], 'skip')
+        for word in ('guest is off', 'billing', 'node.sh release'):
+            self.assertIn(word, got[0][2])
+
+    def test_it_is_not_started_under_the_lock_either(self):
         f = Fakes({'oci-flex-1': flex_text('oci-flex-1', state='stopped')})
-        started, lines = r.go(f, ['oci-flex-1'], yes=True)
-        self.assertEqual(started, ['oci-flex-1'])
-        self.assertEqual(f.acquires(), [])
-        self.assertEqual(f.started, ['oci-flex-1'])
-        self.assertTrue(any('inside the flex limits' in l for l in lines))
+        started, lines = self.go(f, ['oci-flex-1'], yes=True)
+        self.assertEqual((started, f.started, f.acquires()), ([], [], []))
 
-    def test_a_stopped_flex_machine_is_refused_when_the_limits_say_no(self):
-        r = self
-        f = Fakes({'oci-flex-1': flex_text('oci-flex-1', state='stopped')})
-        with mock.patch.dict(os.environ, {FB.ENV_DAY: '0'}):
-            started, lines = r.go(f, ['oci-flex-1'], yes=True)
-        self.assertEqual((started, f.started), ([], []))
-        self.assertTrue(any('day limit' in l for l in lines))
-
-    def test_the_state_at_the_re_read_decides_the_way_to_start(self):
-        r = self
-        f = Fakes({'oci-flex-1': flex_text('oci-flex-1', state='stopped')}, states_after={'oci-flex-1': 'none'})
-        started, _ = r.go(f, ['oci-flex-1'], yes=True)
-        self.assertEqual(len(f.acquires()), 1)
-        self.assertEqual(started, ['oci-flex-1'])
+    def test_a_machine_that_is_stopped_at_the_re_read_is_refused_there(self):
+        f = Fakes({'oci-flex-1': flex_text('oci-flex-1')}, states_after={'oci-flex-1': 'stopped'})
+        started, lines = self.go(f, ['oci-flex-1'], yes=True)
+        self.assertEqual(started, [])
+        self.assertTrue(any('node.sh release' in l for l in lines))
+        self.assertEqual((f.started, f.acquires()), ([], []))
 
     def test_the_price_the_limits_checked_is_passed_to_acquire(self):
         r = self
