@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T06:23:56Z",
+ "generated_at": "2026-12-31T06:24:24Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,47 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "fix/replay-folder",
-   "conclusion": "success",
-   "created": "2026-12-31T02:56:39Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52890054980,
-   "jobs": 14,
-   "longest_job": 99.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 882,
-   "slowest_checkout": 5.0,
-   "start_spread": 117.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     85.0,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     72.1,
-     60.0
-    ],
-    [
-     "analysis.test_certsearch_claims [3/3]",
-     69.8,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 99.5,
-    "changes": 2.0,
-    "checks": 9.5,
-    "gap": 6.0,
-    "turnstile": 4.0,
-    "wait": 6.0
-   },
-   "wall": 127.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "docs/t15-windows-a2",
    "conclusion": "success",
@@ -1297,6 +1256,84 @@
    },
    "wall": 257.0,
    "warn_sec": 300.0
+  },
+  {
+   "branch": "t3/fleet-limit-450",
+   "conclusion": "success",
+   "created": "2026-12-31T06:21:25Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52915153093,
+   "jobs": 18,
+   "longest_job": 129.0,
+   "longest_job_name": "cluster (cluster-rest-1, 8)",
+   "pr": 895,
+   "slowest_checkout": 5.0,
+   "start_spread": 147.0,
+   "suites": [
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     107.8,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     95.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     94.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     80.4,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     77.5,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     68.0,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.ops.test_job_status -v",
+     66.4,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     61.6,
+     60.0
+    ],
+    [
+     "bash cluster/ops/test_ops.sh",
+     61.1,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     60.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 46.3,
+    "changes": 2.0,
+    "checks": 7.7,
+    "cluster": 72.3,
+    "fleet": 11.7,
+    "gap": 7.0,
+    "turnstile": 2.0,
+    "wait": 8.0
+   },
+   "wall": 158.0,
+   "warn_sec": 150.0
   }
  ],
  "v": 1
