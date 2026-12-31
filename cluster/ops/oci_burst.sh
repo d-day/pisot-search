@@ -209,7 +209,7 @@ do_go() {
     [ ! -e "$f" ] || grep -q "^$MARK" "$f" || die "$f exists and was not made by oci_burst.sh; move it away first"
   done
   local others; others="$(other_burst_files | tr '\n' ' ')"
-  [ -z "$others" ] || warn "burst nodes of another group exist ($others): stopped or running, they use part of the same trial allowance, so Oracle may refuse this group or accept it smaller. Delete them first with oci_burst.sh --conf <that group's settings file> teardown."
+  [ -z "$others" ] || warn "burst nodes of another group exist ($others): that is allowed, but stopped or running they count toward the same account limits, so Oracle may refuse this group or accept it smaller."
   if [ "$YES" != 1 ]; then
     [ -t 0 ] || die "confirmation needed but input is not interactive; pass --yes"
     local a; read -r -p "Create $PLAN_N nodes at about \$$PLAN_TOTAL/h, up to \$$(fnum "$BURST_BUDGET_USD") in all? Type 'burst' to confirm: " a

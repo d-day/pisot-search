@@ -177,7 +177,7 @@ Quota (`oci limits resource-availability get`) showed 13 E5, 16 E3, 10 Standard3
 
 ### `oracle-small-3`
 
-Three on-demand, held nodes (E5, E3, Standard3) that fit the trial cap.
+Three on-demand, held nodes (E5, E3, Standard3), sized for the trial cap seen on 2026-12-24 and 2026-12-25.
 Create one settings file per shape (`BURST_PREFS`, `BURST_MAX_NODES=1`, `BURST_PREEMPTIBLE=0`, single `BURST_SHRINK_STEPS`), and run `oci_burst.sh --conf <file> go` with pauses to avoid `TooManyRequests`.
 
 - **2026-12-24:** `oci-e5-ad1` (E5 4 OCPU, 8 vCPU, 8 GB, ~$0.136/h) and `oci-s3-ad1` (Std3 3 OCPU, 6 vCPU, 6 GB, ~$0.129/h) created. `oci-e3-ad1` (E3 4 OCPU) hit "out of host capacity" in AD1.

@@ -92,7 +92,7 @@ Every Oracle node that is not an Always Free one, whatever its size.
 
 * **`oci-e5-ad1`:** Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 
-* **`oci-e3-ad2`:** Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits. The third node of the `oracle-small-3` recipe, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap.
+* **`oci-e3-ad2`:** Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits. The third node of the `oracle-small-3` recipe, made by cluster/ops/oci_burst.sh with BURST_ADS="2". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU was the most that fit under the trial cap seen on those days.
 
 * **`oci-s3-ad1`:** Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits. Made by cluster/ops/oci_burst.sh (oracle-small-3). Created held.
 

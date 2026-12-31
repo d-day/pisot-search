@@ -193,7 +193,7 @@
       "hourly_basis": "docs/ORACLE.md list price, unverified (5 OCPU x $0.025 + 10 GB x $0.0015)",
       "state": "exists",
       "state_note": "Stopped through the API it bills no compute (Oracle billing records, 2026-12-31), but still counts toward the account limits.",
-      "notes": "The third node of the `oracle-small-3` recipe, made by cluster/ops/oci_burst.sh with BURST_ADS=\"2\". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU is the most that fits under the trial cap."
+      "notes": "The third node of the `oracle-small-3` recipe, made by cluster/ops/oci_burst.sh with BURST_ADS=\"2\". Availability domain 1 had no E3 capacity on 2026-12-24 or 2026-12-25. 5 OCPU was the most that fit under the trial cap seen on those days."
     },
     {
       "name": "oci-s3-ad1",
