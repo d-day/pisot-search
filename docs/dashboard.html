@@ -53,13 +53,9 @@
   @media(prefers-reduced-motion:reduce){ .feed-pills .pill:not(.billed){ transition: none; } }
   .feed-pills .pill .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 2px solid var(--card); box-sizing: content-box; }
   .feed-pills .pill .dot.live { box-shadow: none; }
-  .fable-fuel { font:600 0.72rem ui-monospace,Menlo,Consolas,monospace; padding:2px 8px; border:1px solid var(--border); border-radius:999px; color:var(--muted); white-space:nowrap; }
-  .fable-fuel i { display:inline-block; width:38px; height:5px; margin:0 5px 1px; border-radius:3px; background:var(--border); vertical-align:middle; overflow:hidden; }
-  .fable-fuel i b { display:block; height:100%; background:var(--green); }
-  .fable-fuel.paced { color:var(--amber); border-color:var(--amber); } .fable-fuel.paced i b { background:var(--amber); }
-  .fable-fuel.stopped, .fable-fuel.stale { color:var(--red); border-color:var(--red); } .fable-fuel.stopped i b { background:var(--red); }
   .ddb-cap { display:inline-flex; align-items:center; gap:5px; font:600 0.72rem ui-monospace,Menlo,Consolas,monospace; padding:2px 9px; border:1px solid #38bdf8; border-radius:999px; color:#7dd3fc; background:rgba(14,116,144,.16); white-space:nowrap; transition:box-shadow .18s ease, border-color .18s ease; }
   .ddb-cap svg.ddb-ico { width:12px; height:12px; flex:none; stroke:currentColor; fill:none; stroke-width:1.7; }
+  .ddb-cap.ddb-unk { color:#94a3b8; border-color:#475569; background:rgba(71,85,105,.18); }
   .ddb-cap.ddb-mid { color:#fcd34d; border-color:#f59e0b; background:rgba(180,83,9,.18); }
   .ddb-cap.ddb-max { color:#fed7aa; border-color:#f97316; background:rgba(153,27,27,.36); box-shadow:0 0 10px rgba(249,115,22,.55), inset 0 0 6px rgba(220,38,38,.35); }
   .ddb-cap.throttled { cursor:pointer; border-color:#ef4444; box-shadow:0 0 0 1px rgba(239,68,68,.55), 0 0 10px rgba(245,158,11,.55); }
@@ -68,25 +64,6 @@
   .ddb-cap .ddb-alert { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; border-radius:999px; background:#ef4444; color:#fff; font:800 0.65rem/1 ui-sans-serif,system-ui,sans-serif; flex:none; }
   .ddb-cap .ddb-up { color:#fca5a5; font-weight:800; line-height:1; flex:none; }
   .ddb-cap .ddb-flame { line-height:1; flex:none; }
-  .fable-dossier { margin-top:10px; border:1px solid #3b2f63; border-left:3px solid #8b5cf6; border-radius:10px; padding:12px 16px; background:linear-gradient(180deg,#171233 0%,#121a2f 100%); }
-  .fable-dossier .fd-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-  .fable-dossier .fd-tag { color:#c4b5fd; font-weight:700; font-size:0.92rem; font-family:ui-sans-serif,system-ui,sans-serif; }
-  .fable-dossier .fd-chip { font:600 0.66rem ui-sans-serif,system-ui,sans-serif; letter-spacing:.03em; padding:1px 8px; border-radius:999px; border:1px solid #4a3d7d; color:#b4a7e8; background:#1b1540; }
-  .fable-dossier .fd-chip.fd-stale { color:var(--amber); border-color:var(--amber); background:transparent; }
-  .fable-dossier .fd-text { color:#e6edf7; margin:9px 0 12px; max-width:70ch; font-family:ui-sans-serif,system-ui,sans-serif; font-size:14.5px; line-height:1.65; }
-  .fable-dossier .fd-text p { margin:0 0 8px; } .fable-dossier .fd-text p:last-child { margin:0; }
-  .fable-dossier .fd-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; }
-  .fable-dossier .fd-tile { background:#0e1427; border:1px solid var(--border); border-radius:8px; padding:7px 10px; min-width:0; }
-  .fable-dossier .fd-k { font:600 0.66rem ui-sans-serif,system-ui,sans-serif; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
-  .fable-dossier .fd-v { font:700 1.15rem ui-sans-serif,system-ui,sans-serif; color:var(--text); margin-top:1px; font-variant-numeric:tabular-nums; }
-  .fable-dossier .fd-sub { font:0.72rem/1.35 ui-sans-serif,system-ui,sans-serif; color:#93a4c7; margin-top:2px; }
-  .fable-dossier .fd-tile.warn { border-color:var(--amber); } .fable-dossier .fd-tile.warn .fd-v { color:var(--amber); }
-  .fable-dossier .fd-tile.good .fd-v { color:var(--green); }
-  .fable-dossier .fd-foot { margin-top:8px; font:0.7rem ui-sans-serif,system-ui,sans-serif; color:var(--muted); }
-  .fable-spot { margin-top:8px; border:1px solid #3b2f63; border-radius:10px; padding:9px 14px; background:#120f26; font-size:12.5px; }
-  .fable-spot h3 { margin:0 0 4px; font-size:0.82rem; color:#c4b5fd; }
-  .fable-spot .sp { padding:5px 0; border-top:1px solid #241d46; }
-  .fable-spot .sp-k { color:#fbbf24; font-weight:700; }
   /* Recent jobs: closed it is one faint line of text, open it is a card (finished jobs from status_jobs.json). */
   .recent-jobs { margin-top:6px; font-size:0.7rem; color:var(--muted); }
   .recent-jobs > summary { list-style:none; display:inline-block; cursor:pointer; opacity:.5; padding:1px 2px; }
@@ -140,11 +117,6 @@
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px;
   }
   @media (min-width: 580px) { .kpis { grid-template-columns: repeat(4, 1fr); } }
-  .svc-grid {
-    display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 12px;
-  }
-  @media (min-width: 440px) { .svc-grid { grid-template-columns: repeat(var(--svc-cols-sm, 2), 1fr); } }
-  @media (min-width: 700px) { .svc-grid { grid-template-columns: repeat(var(--svc-cols, 4), minmax(0, 1fr)); gap: 8px; } }
   .provider-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
     margin-bottom: 10px; font-size: 0.74rem; color: var(--muted); }
   .provider-switches .ps-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.68rem; }
@@ -166,28 +138,7 @@
   .kpi-label { font-size: 0.70rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
   .kpi-val { font-size: 1.32rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .kpi-sub { font-size: 0.73rem; color: var(--muted); margin-top: 2px; }
-  .svc-card { margin-bottom: 0; border-top-width: 3px; display: flex; flex-direction: column; }
-  .svc-card .svc-metrics { margin-top: auto; }
-  .idle-warn { color: var(--red); font-size: 0.72rem; font-weight: 600; margin: auto 0 6px; }
-  .idle-warn.unmanaged { color: var(--amber); }
-  .idle-warn:not(.hidden) + .svc-metrics { margin-top: 0; }
-  .svc-card.gcp { border-top-color: var(--gcp); }
-  .svc-card.aws { border-top-color: var(--aws); }
-  .svc-card.ora { border-top-color: var(--ora); }
-  .svc-card.orb { border-top-color: var(--orb); }
-  .svc-card.local { border-top-color: var(--local); }
-  @media (min-width: 700px) {
-    .svc-card { padding: 9px 10px; min-width: 0; }
-    .svc-card .svc-hdr { font-size: 0.74rem; flex-wrap: wrap; gap: 2px 6px; }
-    .svc-card .svc-hdr > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .svc-card .svc-hdr > span:first-child { overflow: visible; white-space: normal; }
-    .svc-card .svc-hdr [id$="Host"] { display: inline-block; }
-    .svc-card .svc-metrics { gap: 6px 8px; }
-    .svc-card .sm-lbl { font-size: 0.6rem; letter-spacing: 0.02em; }
-    .svc-card .sm-val { font-size: 0.86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .svc-card .sm-sub { font-size: 0.64rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  }
-  .top-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
+  .top-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%}
   .orch-bar{flex:1 1 260px;min-width:min(100%,445px);padding:5px 6px 5px 8px;margin-bottom:0;border-radius:10px;border-left:3px solid #64748b;font-size:0.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
   .orch-bar .orch-row{gap:4px 5px}
   .orch-bar .heartbeat-wrap{margin-left:auto}
@@ -195,6 +146,7 @@
   .orch-bar .dot{display:inline-block;vertical-align:middle}
   .orch-bar.live{border-left-color:var(--green)}.orch-bar.stale{border-left-color:var(--amber)}.orch-bar.alert{border-left-color:var(--red)}
   .orch-bar b{color:var(--text);font-weight:600}.orch-bar .orch-tag{font-weight:700;letter-spacing:.05em;color:var(--text);font-size:0.68rem}
+  .orch-grace{color:var(--amber);font-variant-numeric:tabular-nums}
   .orch-bar .orch-hold{color:var(--amber)}.orch-bar .orch-alert{color:var(--red)}
   .orch-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
   .orch-spark{display:inline-flex;align-items:center}
@@ -210,6 +162,8 @@
   @media(max-width:460px){.orch-spark svg{width:28px;height:auto}}
   @media(max-width:640px){#orchExpand{width:22px;height:22px;padding:0;border-radius:50%;font-size:0;display:inline-flex;align-items:center;justify-content:center;flex:none}
     #orchExpand:after{content:'?';font-size:.7rem;font-weight:700}}
+  .nodes-slot{margin-bottom:12px}
+  .nodes-slot>*{margin-bottom:0;height:100%;box-sizing:border-box;overflow:auto}
   .orch-nodes{font-size:0.71rem;color:var(--muted);font-variant-numeric:tabular-nums;padding:8px 10px;overflow-x:auto}
   .orch-nodes .dot{display:inline-block;vertical-align:middle}
   .orch-node-row .orch-cpu{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
@@ -267,7 +221,6 @@
     .orch-node-row .orch-facts > :nth-child(1):empty,
     .orch-node-row .orch-facts > :nth-child(3):empty{display:block}
   }
-  .svc-card.offline { opacity: 0.55; }
   .sim-banner { display: none; }
   .sim-on .sim-banner { display: block; }
   .sim-switch { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
@@ -295,31 +248,8 @@
   .sim-bar .sim-opt { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; }
   .sim-bar select { font: inherit; color: var(--text); background: #16223d; border: 1px solid var(--border); border-radius: 6px; }
   .sim-status { font-size: 0.72rem; color: var(--muted); margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
-  .cap-bar{height:5px;border-radius:3px;background:#1a2440;overflow:hidden;margin-top:4px}.cap-bar i{display:block;height:100%;background:#2ee6a8}.cap-bar i.near{background:#fbbf24}.cap-bar i.over{background:#f87171}
   .found-banner{border:1px solid #22c55e;background:#0c2418;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.9rem}.found-banner.alarm{border-color:#f87171;background:#2a1020}.found-banner small{display:block;color:var(--muted);margin-top:2px}.found-banner button{margin-top:6px;background:transparent;color:inherit;border:1px solid currentColor;border-radius:6px;padding:2px 10px;font:inherit;font-size:0.8rem;cursor:pointer}
   .copy-cell{float:right;background:transparent;border:1px solid #2a3a66;border-radius:6px;color:#c7d2fe;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
-  .svc-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 0.80rem; font-weight: 700; }
-  .svc-host { font-weight: 500; color: var(--muted); }
-  .svc-nodes { display: flex; gap: 6px; flex-wrap: wrap; margin: -2px 0 8px 0; font-size: 0.69rem; }
-  .svc-tag {
-    display: inline-block; padding: 1px 6px; border-radius: 5px;
-    font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em;
-  }
-  .svc-tag.gcp { background: rgba(56, 189, 248, 0.18); color: var(--gcp); }
-  .svc-tag.aws { background: rgba(245, 158, 11, 0.20); color: var(--aws); }
-  .svc-tag.ora { background: rgba(251, 113, 133, 0.18); color: var(--ora); }
-  .svc-tag.orb { background: rgba(254, 205, 211, 0.16); color: var(--orb); }
-  .svc-tag.local { background: rgba(167, 139, 250, 0.20); color: var(--local); }
-  .svc-tag.orch { background: rgba(148, 163, 184, 0.18); color: var(--text); }
-  .svc-metrics {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px;
-    font-variant-numeric: tabular-nums;
-  }
-  .svc-metrics > div { min-width: 0; }
-  .sm-lbl { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sm-val { font-size: 1.02rem; font-weight: 700; }
-  .sm-sub { font-size: 0.70rem; color: var(--muted); }
   .sec-title {
     display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
     gap: 6px; font-size: 0.84rem; font-weight: 600; color: var(--muted); margin-bottom: 8px;
@@ -327,15 +257,21 @@
   .legend { display: flex; gap: 12px; font-size: 0.74rem; align-items: center; flex-wrap: wrap; }
   .leg-item { display: inline-flex; align-items: center; gap: 5px; }
   .spark-mode { display: inline-flex; gap: 4px; }
-  .spark-leg { gap: 8px 18px; margin-top: 10px; font-size: 0.70rem; }
-  .spark-leg .leg-group { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+  .spark-leg { gap: 4px 14px; margin-top: 6px; font-size: 0.70rem; flex-wrap: nowrap; overflow: hidden; }
+  .spark-leg .leg-group { display: inline-flex; align-items: center; flex: none; flex-wrap: nowrap; gap: 4px 10px; }
+  @media(max-width:640px){ .spark-leg { flex-wrap: wrap; } .spark-leg .leg-group { flex-wrap: wrap; } }
   .spark-leg .svc-tag { font-size: 0.60rem; letter-spacing: 0.03em; padding: 1px 6px; }
   .spark-leg .leg-item { gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .spark-leg .leg-txt { color: var(--text); }
   .spark-leg .leg-item.off { opacity: .45; }
   .spark-leg .leg-line { width: 16px; height: 0; border-top: 2px solid; display: inline-block; }
-  .spark-wrap { position: relative; }
-  #spark { height: 180px; touch-action: pan-y; cursor: crosshair; font-size: 10px; font-variant-numeric: tabular-nums; }
+  #sparkCard { position: relative; display: flex; flex-direction: column; overflow: hidden; }
+  #sparkCard .sec-title { position: absolute; top: 8px; left: 38px; z-index: 6; margin: 0; pointer-events: none; }
+  #sparkCard .sec-title > * { pointer-events: auto; }
+  #sparkCard .spark-mode { padding: 2px; border-radius: 999px; background: rgba(18,26,47,.8); }
+  #sparkCard.spark-quiet { display: none; }
+  .spark-wrap { position: relative; flex: 1 1 153px; min-height: 0; margin: 0 -14px; }
+  #spark { height: 100%; min-height: 0; touch-action: pan-y; cursor: crosshair; font-size: 10px; font-variant-numeric: tabular-nums; }
   .spark-tip { position: absolute; top: 4px; left: 0; z-index: 5; pointer-events: none; min-width: 150px; max-width: 250px;
     padding: 7px 10px; border-radius: 8px; background: #0b1020; border: 1px solid var(--border);
     box-shadow: 0 6px 18px rgba(0,0,0,.45); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
@@ -386,16 +322,30 @@
   }
   .tab-btn {
     background: transparent; border: none; color: var(--muted); cursor: pointer;
-    font-size: 0.74rem; font-weight: 600; padding: 4px 11px; border-radius: 999px;
+    font-size: 0.74rem; font-weight: 600; padding: 4px 8px; border-radius: 999px;
     transition: all 0.15s ease;
   }
   .tab-btn.active { background: #1e3a5f; color: var(--text); }
   a.tab-btn { display: inline-block; text-decoration: none; }
   a.tab-btn:hover { color: var(--text); }
+  a.tab-btn.icon-tab { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; white-space: nowrap; }
+  .icon-tab svg { display: block; }
+  .icon-tab .ext { font-size: 0.62rem; opacity: 0.7; }
+  .icon-tab.toll { font-size: 0.86rem; line-height: 1; }
+  .toll-veil { position: fixed; inset: 0; background: rgba(11,16,32,.74); z-index: 60; display: none; }
+  .toll-panel { position: fixed; inset: 28px 14px; max-width: 820px; margin: 0 auto; z-index: 61; display: none; flex-direction: column;
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.55); }
+  .toll-veil.open { display: block; } .toll-panel.open { display: flex; }
+  .toll-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 0.8rem; font-weight: 700; }
+  .toll-head .sp { margin-left: auto; display: flex; gap: 6px; }
+  .toll-head a, .toll-head button { font: inherit; font-size: 0.72rem; font-weight: 600; color: var(--muted); border: 1px solid var(--border);
+    background: #16223d; border-radius: 999px; padding: 3px 10px; text-decoration: none; cursor: pointer; }
+  .toll-head a:hover, .toll-head button:hover { color: var(--text); border-color: var(--gcp); }
+  .toll-panel iframe { flex: 1; width: 100%; border: 0; border-radius: 0 0 12px 12px; background: var(--bg); }
   .tour-btn { display:inline-flex; align-items:center; gap:6px; text-decoration:none; font-size:.88rem; font-weight:750; line-height:1.15; color:#06121f;
     background:linear-gradient(135deg,#38bdf8,#2ee6a8); border:1px solid transparent; border-radius:999px; padding:3px 14px; cursor:pointer; white-space:nowrap;
     animation:tourPulse 2.2s ease-out infinite; }
-  .top-row .tour-btn { font-size:.74rem; padding:3px 11px; gap:5px; flex:none; }
+  .top-row .tour-btn { font-size:.74rem; padding:3px 8px; gap:5px; flex:none; }
   .tour-btn:hover { filter:brightness(1.12); }
   .tour-btn:focus-visible { outline:2px solid #fff; outline-offset:3px; }
   .tour-btn.calm { background:transparent; color:var(--muted); border-color:var(--border); font-weight:600; animation:none; }
@@ -455,8 +405,7 @@
   .heat-titles{min-width:0}
   .heat-head > a.heat-hint{flex:none;font-family:inherit;font-size:12px;color:#8d9cbd;text-decoration:none;white-space:nowrap;background:#16223d;border:1px solid #2a3a66;border-radius:999px;padding:4px 12px}
   .heat-head > .ddb-cap{margin-left:auto;align-self:center;flex:none}
-  .heat-head > .fable-fuel{align-self:center;flex:none}
-  .heat-head > .ddb-cap.hidden + .fable-fuel{margin-left:auto}
+  .heat-head > .ddb-cap + .ddb-cap{margin-left:6px}
   .heat-head > a.heat-hint:hover{color:#e7edf9;border-color:#38bdf8}
   .heat-head > a.heat-hint:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .heat-legend{border-top:1px solid #1f2b4d;padding-top:9px;margin-bottom:10px;row-gap:6px}
@@ -475,6 +424,9 @@
   .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:2px 0 12px}.stage{background:#0e1528;border:1px solid #26345c;border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#8d9cbd}.stage b{display:block;font-size:17px;color:#e7edf9;margin:2px 0}.stage em{font-style:normal;color:#2ee6a8}.stage.long b{font-size:13px;overflow-wrap:anywhere}.stage.hot{border-color:#fbbf24}.stage.hot b,.stage.hot em{color:#fbbf24}.stage.bad{border-color:#f87171}.stage.bad b,.stage.bad em{color:#f87171}
   .test-box .how{display:block;color:#8d9cbd;font-weight:400;font-size:.7rem}
   .hquad.excluded{background:repeating-linear-gradient(45deg,#333c57 0 4px,#2a3350 4px 8px)}
+  /* A sampled run (stages.sampled, analysis/sampler_feed.py): dots, never a searched cell's solid fill and never the excluded hatch. */
+  .hquad.sampled{background:radial-gradient(circle,#3df0b4 1.1px,transparent 1.5px) 0 0/5px 5px,#0f2b2a;box-shadow:inset 0 0 0 1px #1db982}
+  .hquad.sampled[class*="active-"]{background:radial-gradient(circle,var(--ac) 1.1px,transparent 1.5px) 0 0/5px 5px,color-mix(in srgb,var(--ac) 18%,#0b1120);box-shadow:inset 0 0 0 1px var(--ac),0 0 9px color-mix(in srgb,var(--ac) 65%,transparent)}
   .hquad.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
   .hquad.active-gcp,.hquad.active-aws1,.hquad.active-aws2,.hquad.active-aws3,.hquad.active-ora,.hquad.active-ora-e3,.hquad.active-ora-big,.hquad.active-ora-s3,.hquad.active-local{background:var(--ac);box-shadow:0 0 9px color-mix(in srgb,var(--ac) 65%,transparent);animation:heatPulse 3.4s ease-in-out infinite}
   .hquad.active-gcp{--ac:#38bdf8}.hquad.active-aws1{--ac:#fbbf24}.hquad.active-aws2{--ac:#f5a623}.hquad.active-aws3{--ac:#ea580c}.hquad.active-ora{--ac:#fb7185}.hquad.active-ora-e3{--ac:#e879f9}.hquad.active-ora-big{--ac:#fecdd3}.hquad.active-ora-s3{--ac:#e11d48}.hquad.active-local{--ac:#a78bfa}
@@ -546,7 +498,9 @@
     <div class="top-row">
       <a id="tourBtn" class="tour-btn" href="intro.html" title="A short visual tutorial: what the search is, why it is so expensive, and what has cut it down">▶ Tutorial</a>
       <div class="view-tabs">
-        <a class="tab-btn" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub">GitHub ↗</a>
+        <a class="tab-btn icon-tab" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub" aria-label="GitHub"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span class="ext">↗</span></a>
+        <a id="tollBtn" class="tab-btn icon-tab toll" href="tollbooth.html" target="_blank" rel="noopener" title="tollbooth: how long CI takes, and which limits it hit" aria-label="tollbooth: CI times" aria-haspopup="dialog" aria-expanded="false">🚧</a>
+        <a class="tab-btn icon-tab" href="sampler.html" title="Cutboard: cut inventory, sampled cell cost, tree width by depth" aria-label="Cutboard">✂️</a>
       </div>
       <div class="view-tabs">
         <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
@@ -571,7 +525,22 @@
       </section>
     </div>
   </header>
+  <div class="nodes-slot" id="nodesSlot">
   <div id="orchNodes" class="card orch-nodes hidden"></div>
+  <section class="card" id="sparkCard">
+    <div class="sec-title">
+      <div class="spark-mode" role="group" aria-label="What the lines show" title="One line per node over the last 60 samples; flat at 0 = offline">
+        <button type="button" id="sparkCpu" class="orch-btn on" aria-pressed="true" title="CPU use of each node, 0 to 100%">CPU %</button>
+        <button type="button" id="sparkNps" class="orch-btn" aria-pressed="false" title="Nodes searched per second by each node, in millions">Throughput</button>
+      </div>
+    </div>
+    <div class="spark-wrap">
+      <svg id="spark" class="chart" role="img" aria-label="Node activity" viewBox="0 0 800 153"></svg>
+      <div id="sparkTip" class="spark-tip hidden" aria-hidden="true"></div>
+    </div>
+    <div class="legend mono spark-leg" id="sparkLeg"></div>
+  </section>
+  </div>
   <div id="foundBanner" class="found-banner hidden" role="alert"></div>
   <div id="hiddenWarn" class="found-banner alarm hidden" role="alert"></div>
   <div id="viewLive">
@@ -581,7 +550,7 @@
         <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Coverage heatmap — where the proof stands</h2>
       </div>
       <span id="ddbCap" class="ddb-cap ddb-free" role="status"></span>
-      <span id="fableFuel" class="fable-fuel hidden" role="status"></span>
+      <span id="ddbCap2" class="ddb-cap ddb-free" role="status"></span>
       <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
     <div class="heat-legend">
@@ -625,8 +594,6 @@
     </div>
     <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
-    <div class="cell-detail fable-dossier hidden" id="fableDossier" aria-live="polite"></div>
-    <div class="fable-spot hidden" id="fableSpotlight"></div>
     <details class="recent-jobs hidden" id="recentJobs"><summary id="recentJobsSum"></summary><div class="rj-body" id="recentJobsBody"></div></details>
   </section>
   <div id="heatTooltip"></div>
@@ -652,85 +619,14 @@
       <div id="kpiElapsed" class="kpi-sub">modelled, not billed</div>
     </div>
   </section>
-  <div class="provider-switches" id="providerSwitches" title="Switch a provider off to hide its box and status pill (e.g. Oracle not set up, or credits exhausted). Its work still counts in the totals. Choice is remembered on this device.">
+  <div class="provider-switches" id="providerSwitches" title="Switch a provider off to hide its status pill (e.g. Oracle not set up, or credits exhausted). Its work still counts in the totals. Choice is remembered on this device.">
     <span class="ps-label">Providers</span>
     <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
     <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
     <label data-provider="ora" title="The Oracle small group. Off when the page opens; it switches itself on while one of its nodes runs."><input type="checkbox" id="swOra">ORA-SMALL</label>
-    <label data-provider="orb" title="The one big Oracle node. Off when the page opens; it switches itself on while it runs. The trial allowance fits either the small group or this node, not both: switching is done with oci_burst.sh (docs/ORACLE.md); this switch only shows or hides the box."><input type="checkbox" id="swOrb">ORA-BIG</label>
+    <label data-provider="orb" title="The one big Oracle node. Off when the page opens; it switches itself on while it runs. The trial allowance fits either the small group or this node, not both: switching is done with oci_burst.sh (docs/ORACLE.md); this switch only shows or hides the pill."><input type="checkbox" id="swOrb">ORA-BIG</label>
     <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
   </div>
-  <section class="svc-grid" id="svcGrid">
-    <div id="cardGcp" class="card svc-card gcp">
-      <div class="svc-hdr"><span><span class="svc-tag gcp">GCP</span> <span id="gcpHost" class="mono svc-host">—</span></span><span id="gcpCpu" class="mono" style="color:var(--gcp)">—</span></div>
-      <div id="gcpNodesRow" class="mono svc-nodes"></div>
-      <div id="gcpIdle" class="idle-warn hidden"></div>
-      <div class="svc-metrics">
-        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="gcpNps" class="sm-val">—</div><div id="gcpActNodes" class="sm-sub">—</div></div>
-        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="gcpCost" class="sm-val">—</div><div id="gcpElapsed" class="sm-sub">—</div></div>
-        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="gcpWork" class="sm-val">—</div><div id="gcpWorkSub" class="sm-sub">—</div></div>
-        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="gcpTotal" class="sm-val">—</div><div id="gcpTotalHours" class="sm-sub">—</div><div id="gcpCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-      </div>
-    </div>
-    <div id="cardAws" class="card svc-card aws offline">
-      <div class="svc-hdr"><span><span class="svc-tag aws">AWS</span> <span id="awsHost" class="mono svc-host">idle</span></span><span id="awsCpu" class="mono" style="color:var(--aws)">—</span></div>
-      <div id="awsNodesRow" class="mono svc-nodes"></div>
-      <div id="awsIdle" class="idle-warn hidden"></div>
-      <div class="svc-metrics">
-        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="awsNps" class="sm-val">—</div><div id="awsActNodes" class="sm-sub">—</div></div>
-        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="awsCost" class="sm-val">—</div><div id="awsElapsed" class="sm-sub">—</div></div>
-        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="awsWork" class="sm-val">—</div><div id="awsWorkSub" class="sm-sub">—</div></div>
-        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="awsTotal" class="sm-val">—</div><div id="awsTotalHours" class="sm-sub">—</div><div id="awsCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-      </div>
-    </div>
-    <div id="cardOra" class="card svc-card ora offline">
-      <div class="svc-hdr"><span><span class="svc-tag ora">ORA-SMALL</span> <span id="oraHost" class="mono svc-host">idle</span></span><span id="oraCpu" class="mono" style="color:var(--ora)">—</span></div>
-      <div id="oraNodesRow" class="mono svc-nodes"></div>
-      <div id="oraIdle" class="idle-warn hidden"></div>
-      <div class="svc-metrics">
-        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="oraNps" class="sm-val">—</div><div id="oraActNodes" class="sm-sub">—</div></div>
-        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="oraCost" class="sm-val">—</div><div id="oraElapsed" class="sm-sub">—</div></div>
-        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="oraWork" class="sm-val">—</div><div id="oraWorkSub" class="sm-sub">—</div></div>
-        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="oraTotal" class="sm-val">—</div><div id="oraTotalHours" class="sm-sub">—</div><div id="oraCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-      </div>
-    </div>
-    <div id="cardOrb" class="card svc-card orb offline">
-      <div class="svc-hdr"><span><span class="svc-tag orb">ORA-BIG</span> <span id="orbHost" class="mono svc-host">idle</span></span><span id="orbCpu" class="mono" style="color:var(--orb)">—</span></div>
-      <div id="orbNodesRow" class="mono svc-nodes"></div>
-      <div id="orbIdle" class="idle-warn hidden"></div>
-      <div class="svc-metrics">
-        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="orbNps" class="sm-val">—</div><div id="orbActNodes" class="sm-sub">—</div></div>
-        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="orbCost" class="sm-val">—</div><div id="orbElapsed" class="sm-sub">—</div></div>
-        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="orbWork" class="sm-val">—</div><div id="orbWorkSub" class="sm-sub">—</div></div>
-        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="orbTotal" class="sm-val">—</div><div id="orbTotalHours" class="sm-sub">—</div><div id="orbCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-      </div>
-    </div>
-    <div id="cardLocal" class="card svc-card local offline">
-      <div class="svc-hdr"><span><span class="svc-tag local">LOCAL</span> <span id="localHost" class="mono svc-host">idle</span></span><span id="localCpu" class="mono" style="color:var(--local)">—</span></div>
-      <div id="localNodesRow" class="mono svc-nodes"></div>
-      <div id="localIdle" class="idle-warn hidden"></div>
-      <div class="svc-metrics">
-        <div title="Nodes/sec; active nodes below"><div class="sm-lbl">Throughput</div><div id="localNps" class="sm-val">—</div><div id="localActNodes" class="sm-sub">—</div></div>
-        <div title="Spend this session, with the idle burn rate and session hours below"><div class="sm-lbl">Session Cost</div><div id="localCost" class="sm-val">—</div><div id="localElapsed" class="sm-sub">—</div></div>
-        <div title="Tasks this cluster is running right now"><div class="sm-lbl">Working on</div><div id="localWork" class="sm-val">—</div><div id="localWorkSub" class="sm-sub">—</div></div>
-        <div title="Spend over every session, with total hours below"><div class="sm-lbl">Total Cost</div><div id="localTotal" class="sm-val">—</div><div id="localTotalHours" class="sm-sub">—</div><div id="localCapBar" class="cap-bar hidden" title="Spend vs per-service cap"><i></i></div></div>
-      </div>
-    </div>
-  </section>
-  <section class="card">
-    <div class="sec-title">
-      <span id="sparkTitle" title="One line per node over the last 60 samples; flat at 0 = offline">Node activity · CPU %</span>
-      <div class="spark-mode" role="group" aria-label="What the lines show">
-        <button type="button" id="sparkCpu" class="orch-btn on" aria-pressed="true" title="CPU use of each node, 0 to 100%">CPU %</button>
-        <button type="button" id="sparkNps" class="orch-btn" aria-pressed="false" title="Nodes searched per second by each node, in millions">Throughput</button>
-      </div>
-    </div>
-    <div class="spark-wrap">
-      <svg id="spark" class="chart" role="img" aria-label="Node activity" viewBox="0 0 800 180"></svg>
-      <div id="sparkTip" class="spark-tip hidden" aria-hidden="true"></div>
-    </div>
-    <div class="legend mono spark-leg" id="sparkLeg"></div>
-  </section>
   <div id="testBoxes"></div>
   <section class="card">
     <div class="sec-title">
@@ -833,7 +729,6 @@
     Auto-refreshes in place every 10s · <span id="pageBuilt" title="When this copy of the page was published. If it is old, hard-reload (Ctrl+Shift+R)."></span> · <a href="https://github.com/d-day/pisot-search" style="color:var(--gcp);text-decoration:none;">d-day/pisot-search</a>
   </footer>
 <script src="dashboard_sim.js"></script>
-<script src="dashboard_debug.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 function patchHtml(el, html) { if (el && el.__h !== html) el.innerHTML = el.__h = html; }
@@ -908,15 +803,9 @@ function setUserSwitch(key, on) {
 }
 const providerOn = key => !disabledProviders.has(key) && !configOff.has(key);
 function applyProviderSwitches() {
-  const on = PROVIDERS.filter(p => providerOn(p.key));
-  const grid = $('svcGrid');
-  if (grid && grid.style && grid.style.setProperty) {
-    grid.style.setProperty('--svc-cols', Math.max(1, on.length));
-    grid.style.setProperty('--svc-cols-sm', Math.max(1, Math.min(2, on.length)));
-  }
   for (const p of PROVIDERS) {
     const off = !providerOn(p.key);
-    for (const id of ['card' + p.prefix, 'pill' + p.prefix]) {
+    for (const id of ['pill' + p.prefix]) {
       const el = $(id);
       if (el) el.classList.toggle('hidden', off);
     }
@@ -1186,14 +1075,6 @@ function cpuBusyOf(d) {
   if (!d || !Number.isFinite(d.cpu_pct) || d.cpu_pct < IDLE_BELOW_CPU_PCT) return null;
   return { state: 'busy', cores: d.vcpus > 0 ? d.cpu_pct / 100 * d.vcpus : null, estimated: true };
 }
-function nodeActivity(d, tasks, hourly) {
-  const um = unmanagedOf(d);
-  if (tasks.length || (d.active_nodes || 0) > 0) return { kind: 'working', um };
-  if (um) return { kind: 'unmanaged', um };
-  const cpu = cpuBusyOf(d);
-  if (cpu) return { kind: 'unmanaged', um: cpu };
-  return { kind: hourly > 0 ? 'idle' : 'quiet', um: null };
-}
 function mergeUnmanaged(feeds) {
   const busy = feeds.map(unmanagedOf).filter(Boolean);
   if (busy.length) {
@@ -1204,31 +1085,44 @@ function mergeUnmanaged(feeds) {
            cores: null, since_ts: null };
 }
 const POWERING_OFF_TRUST_SEC = 900;
+// A node out of work waits out its grace period before it powers itself off (cluster/grace_state.py). Its feed then
+// carries grace_until (epoch seconds), or grace_stay while a stay_up file pauses the countdown. A silent feed says
+// nothing about now, so it counts as no grace.
 function poweringOffOf(d, n) {
   if (!d || d.powering_off !== true || !n || (n.state !== 'running' && n.state !== 'pending')) return false;
   const age = feedAgeSec(d);
   return age != null && age < POWERING_OFF_TRUST_SEC;
 }
 const coresText = u => { if (!Number.isFinite(u.cores)) return 'busy'; const c = Math.round(u.cores * 10) / 10; return `${u.estimated ? '~' : ''}${c >= 10 ? Math.round(c) : c.toFixed(1)} cores`; };
+const GRACE_TRUST_SEC = 120;
+function graceOf(d, n) {
+  if (!d || !n || n.state !== 'running') return null;
+  const age = feedAgeSec(d);
+  if (age == null || age > GRACE_TRUST_SEC) return null;
+  if (d.grace_stay === true) return { stay: true };
+  const until = Number(d.grace_until);
+  return Number.isFinite(until) && until * 1000 > Date.now() ? { until } : null;
+}
+function graceClock(untilSec) {
+  const left = Math.max(0, Math.ceil(untilSec - Date.now() / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+}
+function graceSpan(g) {
+  if (g.stay) return `<span class="orch-grace" title="Out of work, but a stay_up file on the node pauses its countdown: it will not power off until the file is removed">grace · paused</span>`;
+  return `<span class="orch-grace" data-until="${g.until}" title="Out of work. The node powers itself off when this reaches 0:00, unless a job arrives first (a stay_up file pauses it)">grace ${graceClock(g.until)}</span>`;
+}
+setInterval(() => {
+  document.querySelectorAll('.orch-grace[data-until]').forEach(el => {
+    const until = Number(el.dataset.until);
+    el.textContent = until * 1000 > Date.now() ? `grace ${graceClock(until)}` : 'powering off';
+  });
+}, 1000);
 const N_INSTANCES = { gcp: 1, aws: DEFAULT_AWS_LIST.length, ora: DEFAULT_ORA_LIST.filter(x => !oraIsBig(x)).length,
   orb: DEFAULT_ORA_LIST.filter(oraIsBig).length, local: 1 };
 function runningText(svc, d) {
   const live = isLive(d);
   const n = live ? (d.live_count ?? 1) : 0;
   return `${n}/${N_INSTANCES[svc]} up (${live ? (d.vcpus || 0) : 0} vCPUs)`;
-}
-function nodePill(svc, name, d, node = '') {
-  const live = isLive(d);
-  const cls = live ? 'live' : '';
-  const ph = live ? beatPhase(node || svc + name, d) : null;
-  const cpu = (live && d.cpu_pct != null) ? ` ${d.cpu_pct.toFixed(0)}%` : '';
-  const vc = d ? `${d.vcpus || '?'}c` : 'off';
-  const pct = cpu ? Math.max(0, Math.min(100, d.cpu_pct)).toFixed(0) : 0;
-  const rgb = { gcp: '56,189,248', local: '167,139,250', ora: '251,113,133', orb: '254,205,211' }[svc] || '245,158,11';
-  const fill = `background-image:linear-gradient(90deg,rgba(${rgb},0.38) ${pct}%,transparent ${pct}%);`;
-  const age = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : null;
-  const tip = `${name}: ${live ? 'live' : d ? 'stale' : 'offline'}${age != null ? ` · feed ${age}s old` : ''}${cpu ? ` · CPU${cpu}` : ''}`;
-  return `<span class="pill ${svc}"${node ? ` data-node="${node}"` : ''} title="${tip}" style="padding:2px 7px;font-size:0.68rem;${fill}"><span class="dot ${cls}${ph == null ? '' : ' beat'}" style="width:6px;height:6px;position:relative;${ph == null ? '' : `--beat-delay:-${ph}ms;`}"></span>${name} ${vc}${cpu}</span>`;
 }
 const HIST_MAX = 60;
 function historyToNow(d) {
@@ -1243,8 +1137,7 @@ function historyToNow(d) {
 }
 let costLedger = null;
 let billedData = null;
-let billedNow = null;
-function setBilledData(doc) { billedData = doc || null; billedNow = billedSummary(billedData); }
+function setBilledData(doc) { billedData = doc || null; }
 function setCostLedger(doc) { costLedger = doc || null; }
 function feedHourlyUsd(d) {
   if (!d) return 0;
@@ -1369,92 +1262,7 @@ function renderBilledPill(summary, billed) {
   pill.title = st.title;
   sr.textContent = st.text;
 }
-const FABLE_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable.json');
-const FABLE_DOSSIERS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_fable_dossiers.json');
 const DDB_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_ddb.json');
-const FABLE_STALE_MS = 6 * 3600 * 1000;
-let fableStatus = null, fableDossiers = null;
-function setFableData(status, dossiers) { fableStatus = status || null; fableDossiers = dossiers || null; renderFable(); }
-function fableFuelState(st, nowMs) {
-  const w = st && st.week;
-  if (!w || typeof w.spent_usd !== 'number' || !(w.cap_usd > 0)) return null;
-  const ageMs = nowMs - (st.updated_ts || 0) * 1000;
-  const stale = ageMs > FABLE_STALE_MS;
-  const pct = Math.min(100, Math.max(0, 100 * w.spent_usd / w.cap_usd));
-  const cls = stale ? 'stale' : (w.state === 'stopped' ? 'stopped' : w.state === 'paced' ? 'paced' : '');
-  const title = `Fable API spend, week of ${w.week_start}: $${w.spent_usd.toFixed(2)} of $${w.cap_usd} cap, ${w.calls} calls. ` +
-    `Hard stop $${w.hard_stop_usd}; the pace allows $${w.pace_usd_today} so far. ` +
-    (w.state === 'paced' ? 'Waiting for the pace to catch up. ' : '') + (w.state === 'stopped' ? 'Stopped at the hard stop. ' : '') +
-    (stale ? `Last published ${fmtDur(ageMs / 1000)} ago.` : '');
-  return { text: `$${Math.round(w.spent_usd)}/$${Math.round(w.cap_usd)} wk`, cls, title, pct };
-}
-function fablePlain(text) {
-  return String(text ?? '').replace(/(\*\*|__|`)/g, '').replace(/^\s{0,3}#{1,6}\s*/gm, '')
-    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '').replace(/[ \t]+/g, ' ').trim()
-    .split(/\n\s*\n/).map(p => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
-}
-const fableNum = n => Number.isFinite(+n) && n !== null && n !== '' ? (+n).toLocaleString('en-US') : '?';
-function fableSpan(s) {
-  s = +s;
-  if (!(s > 0)) return null;
-  if (s < 90) return `${Math.round(s)} seconds`;
-  if (s < 5400) return `about ${Math.round(s / 60)} minutes`;
-  if (s < 172800) return `about ${Math.round(s / 3600)} hours`;
-  const d = s / 86400;
-  return `about ${d < 10 ? d.toFixed(1) : Math.round(d)} days`;
-}
-const FABLE_STATUS_WORDS = { EMPTY: 'checked, nothing found', BUDGET_EXCEEDED: 'still undecided (ran out of budget)' };
-function fableDossierHtml(doc, t, L) {
-  const c = doc && doc.cells && doc.cells[`${t}-${L}`];
-  if (!c || !c.narrative) return '';
-  const f = c.facts || {};
-  const paras = fablePlain(c.narrative);
-  if (!paras.length) return '';
-  const by = Object.entries(f.survivors_by_status || {});
-  const total = by.reduce((a, [, n]) => a + (+n || 0), 0);
-  const subs = by.map(([k, n]) => `${fableNum(n)} ${orchEsc(FABLE_STATUS_WORDS[k] || String(k).toLowerCase().replace(/_/g, ' '))}`).join('<br>');
-  const undecided = +f.survivors_undecided || 0;
-  const span = fableSpan(f.enum_seconds);
-  const tile = (k, v, sub, cls) => `<div class="fd-tile${cls ? ' ' + cls : ''}"><div class="fd-k">${k}</div><div class="fd-v">${v}</div>` +
-    `${sub ? `<div class="fd-sub">${sub}</div>` : ''}</div>`;
-  return `<div class="fd-head"><span class="fd-tag" title="Written by a model from the counted facts below. Not reviewed, not a proof.">Fable's note</span>` +
-    `<span class="fd-chip" title="Written by a model from the counted facts below. Not reviewed, not a proof.">AI-written, unreviewed</span>` +
-    `${c.stale ? '<span class="fd-chip fd-stale" title="The counts changed after this note was written">older than the counts</span>' : ''}</div>` +
-    `<div class="fd-text">${paras.map(p => `<p>${orchEsc(p)}</p>`).join('')}</div>` +
-    `<div class="fd-grid" title="Counted from the main ledger file by code, not by the model.">` +
-    tile('Search pieces', fableNum(f.quadrants_recorded), 'recorded for this cell') +
-    tile('Candidates tried', fableNum(f.candidates_enumerated), span ? `${orchEsc(span)} of computing` : '') +
-    tile('Left after filtering', fableNum(total), subs || 'none') +
-    tile('Undecided', undecided ? fableNum(undecided) : 'none', undecided ? 'still open, not ruled out' : 'no undecided cases recorded', undecided ? 'warn' : 'good') +
-    `</div><div class="fd-foot">Counted by code from the main results file. Cells kept in the archive are not included.</div>`;
-}
-function fableSpotlightHtml(st) {
-  const items = (st && Array.isArray(st.spotlight) ? st.spotlight : []).slice(0, 5);
-  if (!items.length) return '';
-  const link = u => /^https:\/\/github\.com\/d-day\/pisot-search\//.test(u || '')
-    ? ` · <a href="${orchEsc(u)}" target="_blank" rel="noopener noreferrer">draft ↗</a>` : '';
-  return '<h3>Spotlight · found by Fable, unreviewed</h3>' + items.map(i =>
-    `<div class="sp"><span class="sp-k">${orchEsc(i.kind || 'note')}</span> ${i.cell ? `<b>${orchEsc(i.cell)}</b> · ` : ''}${orchEsc(i.title || '')}` +
-    `<div>${orchEsc(i.text || '')}</div>` +
-    `${i.witness_checks != null ? `<div style="color:var(--muted)">checked against ${orchEsc(i.witness_checks)} known Pisot witnesses, none wrongly excluded</div>` : ''}${link(i.pr_url)}</div>`).join('');
-}
-function renderFable() {
-  const fuel = $('fableFuel');
-  if (fuel) {
-    const st = fableFuelState(fableStatus, Date.now());
-    fuel.classList.toggle('hidden', !st);
-    if (st) {
-      fuel.className = 'fable-fuel' + (st.cls ? ' ' + st.cls : '');
-      patchHtml(fuel, `Fable <i><b style="width:${st.pct.toFixed(0)}%"></b></i>${orchEsc(st.text)}`);
-      fuel.title = st.title;
-    }
-  }
-  const spot = $('fableSpotlight');
-  if (spot) { const h = fableSpotlightHtml(fableStatus); patchHtml(spot, h); spot.classList.toggle('hidden', !h); }
-  const [, t, L] = String(typeof heatSelected === 'string' ? heatSelected : '').split('|');
-  const box = $('fableDossier');
-  if (box) { const h = t ? fableDossierHtml(fableDossiers, +t, +L) : ''; patchHtml(box, h); box.classList.toggle('hidden', !h); }
-}
 // Recent jobs: the jobs that have ended, from status_jobs.json (the orchestrator's public list). A running job has its
 // live test box; once it ends its feed is replaced by the node's idle one and that box is gone, so this strip is
 // the only place that still shows what the job was for. Closed by default (CSS makes it one faint line).
@@ -1503,18 +1311,32 @@ function renderRecentJobs() {
   $('recentJobsSum').title = 'Jobs that have ended, with what each was for. Closed by default.';
 }
 const DDB_DB_SVG = '<svg class="ddb-ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2.2"/><path d="M2.5 3.5v9c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-9"/><path d="M2.5 8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/></svg>';
-let lastDdbState = null;
-let ddbStatus = null;
-function setDdbStatus(doc) {
-  ddbStatus = (doc && typeof doc === 'object' && !Array.isArray(doc)) ? doc : null;
+// The pool's tables, one pill each (docs/PIECE_QUEUE.md, "The table pool"). A node names its table in `ddb.table`
+// only when it is not the default one; the idle watchdog writes one status file per table.
+const DDB_DEFAULT_TABLE = 'pisot-pieces';
+const DDB_POOL = [
+  { table: DDB_DEFAULT_TABLE, id: 'ddbCap', tag: '1', url: DDB_STATUS },
+  { table: 'pisot-pieces-2', id: 'ddbCap2', tag: '2',
+    url: DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_ddb_pisot-pieces-2.json') },
+];
+const ddbLast = {};       // table -> the state its pill was last drawn from
+const ddbStatuses = {};   // table -> its status document from the idle watchdog
+const ddbPending = {};    // table -> { target, until } of a step-up asked for from its pill
+function ddbPoolEntry(table) { return DDB_POOL.find(p => p.table === table) || DDB_POOL[0]; }
+function ddbTableOf(d) {
+  const t = d && d.ddb && typeof d.ddb.table === 'string' ? d.ddb.table : '';
+  return t || DDB_DEFAULT_TABLE;
 }
-let ddbPendingTarget = 0, ddbPendingUntil = 0;
-function sumDdbFeeds(feeds) {
+function setDdbStatus(doc, table = DDB_DEFAULT_TABLE) {
+  ddbStatuses[table] = (doc && typeof doc === 'object' && !Array.isArray(doc)) ? doc : null;
+}
+function sumDdbFeeds(feeds, table = DDB_DEFAULT_TABLE) {
   const byHost = new Map();
   let anon = 0;
   let maxMs = -1;
   for (const d of (feeds || [])) {
     if (!d || typeof d.ddb !== 'object' || d.ddb === null || Array.isArray(d.ddb)) continue;
+    if (ddbTableOf(d) !== table) continue;
     const ms = feedMs(d);
     if (ms > maxMs) maxMs = ms;
     const key = d.host || d.feed || `__anon_${anon++}`;
@@ -1538,44 +1360,53 @@ function sumDdbFeeds(feeds) {
   if (!nodes) return null;
   return { cap: cap || 25, maxCap: maxCap || 500, wanted, paced, retried, nodes };
 }
-function ddbCapState(feeds) {
-  const raw = sumDdbFeeds(feeds);
+function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
+  const entry = ddbPoolEntry(table);
+  const status = ddbStatuses[table];
+  const pend = ddbPending[table] || { target: 0, until: 0 };
+  const label = `${entry.tag} · `;
+  const who = `DynamoDB capacity of ${table}`;
+  const raw = sumDdbFeeds(feeds, table);
   if (!raw) {
-    const a = ddbStatus && Number.isFinite(ddbStatus.actual) && ddbStatus.actual > 0 ? Math.round(ddbStatus.actual) : 0;
+    const a = status && Number.isFinite(status.actual) && status.actual > 0 ? Math.round(status.actual) : 0;
     if (a > 0) {
-      const maxCap = Number.isFinite(ddbStatus.max) && ddbStatus.max > 0 ? Math.round(ddbStatus.max) : 500;
+      const maxCap = Number.isFinite(status.max) && status.max > 0 ? Math.round(status.max) : 500;
       const tier = a >= maxCap || a >= 400 ? 'ddb-max' : (a <= 25 ? 'ddb-free' : 'ddb-mid');
-      const ageSec = Number.isFinite(ddbStatus.ts) && ddbStatus.ts > 0 ? Math.max(0, Math.round(Date.now() / 1000 - ddbStatus.ts)) : null;
+      const ageSec = Number.isFinite(status.ts) && status.ts > 0 ? Math.max(0, Math.round(Date.now() / 1000 - status.ts)) : null;
       const ageTxt = ageSec === null ? '' : (ageSec < 120 ? ` · checked ${ageSec}s ago` : ` · checked ${Math.round(ageSec / 60)}m ago`);
-      const why = ddbStatus.reason ? ` (${ddbStatus.reason})` : '';
+      const why = status.reason ? ` (${status.reason})` : '';
       return {
+        table, id: entry.id,
         cap: a, maxCap, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
         pending: false, tier, throttled: false, nextTarget: null,
-        text: `0 of ${a}`, cls: 'ddb-cap ' + tier,
-        title: `DynamoDB capacity: idle at ${a} (symmetric, watchdog${why}${ageTxt})`,
+        text: `${label}0 of ${a}`, cls: 'ddb-cap ' + tier,
+        title: `${who}: idle at ${a} (symmetric, watchdog${why}${ageTxt})`,
       };
     }
     return {
+      table, id: entry.id,
       cap: 0, maxCap: 500, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
       pending: false, tier: 'ddb-free', throttled: false, nextTarget: null,
-      text: '— of ?', cls: 'ddb-cap ddb-free',
-      title: 'DynamoDB capacity: unknown (no active worker feed or status_ddb.json)',
+      // every pill reads the same when its table reports nothing
+      text: `${label}no data`, cls: 'ddb-cap ddb-unk',
+      title: `${who}: unknown (no active worker feed or its status file)`,
     };
   }
   const { cap, maxCap, wanted, paced, retried, nodes } = raw;
-  const pending = ddbPendingTarget > cap && Date.now() < ddbPendingUntil;
-  if (!pending && ddbPendingTarget) { ddbPendingTarget = 0; ddbPendingUntil = 0; }
+  const pending = pend.target > cap && Date.now() < pend.until;
+  if (!pending && pend.target) delete ddbPending[table];
   const demand = Math.round(wanted);
   const tier = cap >= maxCap || cap >= 400 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
   const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 5 * nodes || retried > 0);
   const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : (cap < 200 ? 200 : (cap < 300 ? 300 : (cap < 400 ? 400 : 500)))) : null;
-  const text = pending ? `${demand} of ${cap} → ${ddbPendingTarget}…` : `${demand} of ${cap}`;
-  const parts = [`DynamoDB capacity: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
+  const text = pending ? `${label}${demand} of ${cap} → ${pend.target}…` : `${label}${demand} of ${cap}`;
+  const parts = [`${who}: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
   if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
   if (retried > 0) parts.push(`sdk_retried ${retried}`);
-  if (pending) parts.push(`updating to ${ddbPendingTarget}`);
+  if (pending) parts.push(`updating to ${pend.target}`);
   else if (throttled && nextTarget && nextTarget > cap) parts.push(`click to step up ${cap} → ${nextTarget}`);
   return {
+    table, id: entry.id,
     cap, maxCap, demand, wanted, paced, retried, nodes, pending, tier, throttled, nextTarget, text,
     cls: 'ddb-cap ' + tier + (throttled ? ' throttled' : ''),
     title: parts.join(' · '),
@@ -1595,40 +1426,40 @@ async function requestDdbEscalate(st) {
   if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 500) return;
   const url = ddbEscalateUrl();
   if (!url) { if (typeof alert === 'function') alert('Relay URL not connected; cannot escalate DynamoDB cap.'); return; }
-  if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;
+  if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity of ${st.table} from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;
   let token = '';
   try { token = localStorage.getItem('pisot_ddb_token') || sessionStorage.getItem('pisot_ddb_token') || ''; } catch (e) {}
   const headers = { 'content-type': 'application/json' };
   if (token) headers.authorization = `Bearer ${token}`;
-  const pill = $('ddbCap');
-  ddbPendingTarget = st.nextTarget;
-  ddbPendingUntil = Date.now() + 60000;
-  if (pill) { patchHtml(pill, `${DDB_DB_SVG}<span>→ ${st.nextTarget}…</span>`); pill.title = `Updating DynamoDB capacity to ${st.nextTarget}…`; }
+  const pill = $(st.id);
+  ddbPending[st.table] = { target: st.nextTarget, until: Date.now() + 60000 };
+  if (pill) { patchHtml(pill, `${DDB_DB_SVG}<span>${ddbPoolEntry(st.table).tag} · → ${st.nextTarget}…</span>`); pill.title = `Updating DynamoDB capacity of ${st.table} to ${st.nextTarget}…`; }
   try {
+    // The default table is named by the updater itself; another one is named in the request.
+    const body = { current: st.cap, target: st.nextTarget };
+    if (st.table !== DDB_DEFAULT_TABLE) body.table = st.table;
     const res = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ current: st.cap, target: st.nextTarget }),
+      body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      ddbPendingTarget = 0; ddbPendingUntil = 0;
+      delete ddbPending[st.table];
       if (pill) pill.title = `Escalation refused: ${data.error || res.status}`;
     } else if (pill) {
       pill.title = `Escalation requested: ${st.cap} → ${st.nextTarget}`;
     }
   } catch (e) {
-    ddbPendingTarget = 0; ddbPendingUntil = 0;
+    delete ddbPending[st.table];
     if (pill) pill.title = `Escalation failed: ${e && e.message ? e.message : e}`;
   }
 }
-function renderDdbCap(feeds) {
-  const el = $('ddbCap');
+function renderDdbPill(entry, feeds) {
+  const el = $(entry.id);
   if (!el) return;
-  const st = ddbCapState(feeds);
-  lastDdbState = st;
-  el.classList.toggle('hidden', !st);
-  if (!st) return;
+  const st = ddbCapState(feeds, entry.table);
+  ddbLast[entry.table] = st;
   el.className = st.cls;
   el.title = st.title;
   const flame = st.tier === 'ddb-max' ? '<span class="ddb-flame" aria-hidden="true">🔥</span>' : '';
@@ -1644,49 +1475,38 @@ function renderDdbCap(feeds) {
     el.setAttribute('aria-label', st.text);
   }
 }
+function renderDdbCap(feeds) {
+  for (const entry of DDB_POOL) renderDdbPill(entry, feeds);
+}
 (function wireDdbCap() {
-  const el = $('ddbCap');
-  if (!el || !el.addEventListener) return;
-  el.addEventListener('click', () => { if (lastDdbState && lastDdbState.throttled) requestDdbEscalate(lastDdbState); });
-  el.addEventListener('keydown', e => {
-    if (lastDdbState && lastDdbState.throttled && (e.key === 'Enter' || e.key === ' ')) {
-      e.preventDefault();
-      requestDdbEscalate(lastDdbState);
-    }
-  });
+  for (const entry of DDB_POOL) {
+    const el = $(entry.id);
+    if (!el || !el.addEventListener) continue;
+    const last = () => ddbLast[entry.table];
+    el.addEventListener('click', () => { if (last() && last().throttled) requestDdbEscalate(last()); });
+    el.addEventListener('keydown', e => {
+      if (last() && last().throttled && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        requestDdbEscalate(last());
+      }
+    });
+  }
 })();
 const SVC_LABEL = { Ora: 'ORA-SMALL', Orb: 'ORA-BIG' };
-function renderServiceCard(prefix, d) {
-  const card = $('card' + prefix);
+function renderServicePill(prefix, d) {
   const dot = $('dot' + prefix);
   const stEl = $('status' + prefix);
   const label = SVC_LABEL[prefix] || prefix.toUpperCase();
   if (!d) {
-    card.classList.add('offline');
     dot.className = 'dot';
     stEl.textContent = `${label}: Offline`;
     $('pill' + prefix).title = `${label}: offline · ${runningText(prefix.toLowerCase(), null)}`;
     $('pill' + prefix).style.setProperty('--cpu', 0);
-    $(prefix.toLowerCase() + 'Host').textContent = runningText(prefix.toLowerCase(), null);
-    $(prefix.toLowerCase() + 'Cpu').textContent = '—';
-    $(prefix.toLowerCase() + 'Nps').textContent = '—';
-    $(prefix.toLowerCase() + 'ActNodes').textContent = 'not running';
-    $(prefix.toLowerCase() + 'Cost').textContent = '$0.00';
-    $(prefix.toLowerCase() + 'Elapsed').textContent = '—';
-    $(prefix.toLowerCase() + 'Idle').classList.add('hidden');
-    $(prefix.toLowerCase() + 'Total').textContent = '—';
-    $(prefix.toLowerCase() + 'TotalHours').textContent = '—';
-    $(prefix.toLowerCase() + 'TotalHours').title = '';
-    $(prefix.toLowerCase() + 'Work').textContent = '—';
-    $(prefix.toLowerCase() + 'WorkSub').textContent = 'offline';
-    $(prefix.toLowerCase() + 'Work').title = '';
-    $(prefix.toLowerCase() + 'CapBar').classList.add('hidden');
     return;
   }
   const p = prefix.toLowerCase();
   const ageSec = feedAgeSec(d) != null ? Math.round(feedAgeSec(d)) : 999;
   const live = isLive(d);
-  card.classList.toggle('offline', !live);
   const ph = live ? beatPhase(p, d) : null;
   const beatMs = ph != null ? (dotBeats[p] && dotBeats[p].ms) || 0 : 0;
   if (ph != null) {
@@ -1707,68 +1527,6 @@ function renderServiceCard(prefix, d) {
   $('pill' + prefix).title =
     `${label}: ${live ? 'live' : 'stale'} · feed ${fmtDur(ageSec)} old · ` +
     `${ringCpu != null ? `CPU ${Math.round(ringCpu)}% · ` : ''}${runningText(p, d)}`;
-  $(p + 'Host').textContent = runningText(p, d);
-  $(p + 'Cpu').textContent = (live && d.cpu_pct != null) ? `CPU ${d.cpu_pct.toFixed(1)}%` : '—';
-  const nps = live ? (d.current_nps || 0) : 0;
-  $(p + 'Nps').textContent = live ? (nps / 1e6).toFixed(2) + 'M/s' : '—';
-  $(p + 'ActNodes').textContent = live ? `${fmtNodes(d.active_nodes || 0)} active` : 'offline';
-  const cumUsd = (d.cum_usd != null) ? d.cum_usd : (d.est_usd || 0);
-  const sesUsd = d.est_usd || 0;
-  $(p + 'Cost').textContent = '$' + sesUsd.toFixed(2);
-  const tasks = live ? (d.active_tasks || []) : [];
-  const hourly = live ? feedHourlyUsd(d) : 0;
-  const act = live ? nodeActivity(d, tasks, hourly) : { kind: 'off', um: null };
-  const idle = act.kind === 'idle';
-  const unmanaged = act.kind === 'unmanaged';
-  const sesHours = d.elapsed_sec != null ? fmtDur(d.elapsed_sec) : '—';
-  const totHours = d.cum_elapsed_sec != null ? fmtDur(d.cum_elapsed_sec) : sesHours;
-  const elapsedEl = $(p + 'Elapsed');
-  elapsedEl.textContent = [hourly > 0 ? `$${hourly.toFixed(2)}/h` : '', sesHours].filter(Boolean).join(' · ');
-  const idleEl = $(p + 'Idle');
-  idleEl.classList.toggle('hidden', !idle && !unmanaged);
-  idleEl.classList.toggle('unmanaged', unmanaged);
-  idleEl.textContent = idle ? `⚠ idle, costing $${hourly.toFixed(2)}/h`
-    : unmanaged ? `⚙ unmanaged activity · ${coresText(act.um)}${hourly > 0 ? ` · $${hourly.toFixed(2)}/h` : ''}` : '';
-  idleEl.title = idle ? 'Nodes are up but doing no work: this is what they cost per hour while idle'
-    : unmanaged ? (act.um.estimated ? `The node's CPU is at ${d.cpu_pct.toFixed(0)}%, but the harness has no task on it, so the cores are the CPU share times the vCPUs. ` : '') +
-      'Something the harness did not start is using the CPU, a program run by hand for example. ' +
-      'The node is working, not idle. The system does not know what the program is, how far it has got, or whether it counts toward anything.' : '';
-  const billedKey = p === 'ora' || p === 'orb' ? 'oci' : p;
-  const billedHere = billedNow && billedNow.byKey[billedKey] && billedNow.byKey[billedKey].has ? billedNow.byKey[billedKey] : null;
-  $(p + 'Total').textContent = '$' + cumUsd.toFixed(2);
-  $(p + 'Total').title = '';
-  const totHoursEl = $(p + 'TotalHours');
-  totHoursEl.textContent = totHours;
-  totHoursEl.title = billedHere
-    ? `Total Cost is modelled. ${billedNow.text(billedHere)}, billed through ${shortDay(billedHere.through)}, before credits` +
-      (p === 'aws' ? ' (whole AWS account)' : billedKey === 'oci' ? ' (whole Oracle tenancy, shown on both Oracle boxes)' : '')
-    : '';
-  // No cap is invented here: only render when feed carries a real budget_cap_usd.
-  const cap = d.budget_cap_usd > 0 ? d.budget_cap_usd : null;
-  const capBar = $(p + 'CapBar');
-  if (cap) {
-    $(p + 'Total').textContent = `$${cumUsd.toFixed(2)} / $${cap.toFixed(0)}`;
-    $(p + 'Total').title = `$${cumUsd.toFixed(2)} of the $${cap.toFixed(0)} cap`;
-    const frac = cumUsd / cap;
-    capBar.classList.remove('hidden');
-    capBar.title = `${label} spend $${cumUsd.toFixed(2)} of $${cap.toFixed(2)} per-service cap (${Math.round(100 * frac)}%)`;
-    const fill = capBar.querySelector('i');
-    fill.style.width = Math.min(100, 100 * frac).toFixed(1) + '%';
-    fill.className = frac >= 1 ? 'over' : frac >= 0.75 ? 'near' : '';
-  } else capBar.classList.add('hidden');
-  const taskName = a => a.label || `${a.case || ''}${a.t ?? ''} d${a.delta ?? '?'} L${a.L ?? '?'}`;
-  const workEl = $(p + 'Work'), workSub = $(p + 'WorkSub');
-  workEl.textContent = !live ? '—' : tasks.length ? `${tasks.length} task${tasks.length === 1 ? '' : 's'}` : 'none';
-  workSub.textContent = !live ? 'offline' : tasks.length
-    ? taskName(tasks[0]) + (tasks.length > 1 ? ` +${tasks.length - 1}` : '')
-    : unmanaged ? `unmanaged · ${coresText(act.um)}` : 'idle';
-  workEl.title = tasks.length ? tasks.map(taskName).join('\n') : '';
-  const ld = d.last_drain;
-  workSub.title = ld && Number.isFinite(ld.drain_sec)
-    ? `Last stop: ${ld.drain_sec.toFixed(1)}s to drain ${ld.in_flight} pieces ` +
-      `(${ld.paused} saved, ${ld.finished} finished, ${ld.abandoned} abandoned), ` +
-      `${ld.lost_core_sec} core-s lost, ${ld.release_sec}s to upload and release`
-    : '';
 }
 let sparkMode = 'cpu';
 try { if (localStorage.getItem('pisotSparkMode') === 'nps') sparkMode = 'nps'; } catch (e) {}
@@ -1781,8 +1539,6 @@ function setSparkMode(mode, save = true) {
     b.classList.toggle('on', sparkMode === m);
     b.setAttribute('aria-pressed', String(sparkMode === m));
   }
-  const t = $('sparkTitle');
-  if (t) t.textContent = sparkMode === 'cpu' ? 'Node activity · CPU %' : 'Node activity · throughput (M nodes/s)';
 }
 const SVC_COLOR = { gcp: '#38bdf8', aws: '#f59e0b', ora: '#fb7185', orb: '#fecdd3', local: '#a78bfa' };
 const SPARK_DASH = ['', '6,3', '2,3', '8,2,2,2'];
@@ -1792,6 +1548,9 @@ const sparkShortName = (svc, name) => {
   const p = SVC_NODE_PREFIX[svc] || '';
   return p && name.startsWith(p) && name.length > p.length ? name.slice(p.length) : name;
 };
+// A node is running when it is live and either has harness work or CPU at or above the idle line.
+const sparkNodeRunning = d => !!d && isLive(d) &&
+  ((d.active_nodes || 0) > 0 || (d.active_tasks || []).length > 0 || (Number.isFinite(d.cpu_pct) && d.cpu_pct >= IDLE_BELOW_CPU_PCT));
 function sparkLegendText(n, pts) {
   const d = n.d, live = isLive(d);
   if (!live) return n.short;
@@ -1801,22 +1560,28 @@ function sparkLegendText(n, pts) {
     const cpu = Number.isFinite(d.cpu_pct) ? d.cpu_pct : null;
     if (cpu == null) return `${n.short} CPU ?`;
     if (cpu < IDLE_BELOW_CPU_PCT && !searching) return `${n.short} idle`;
-    return `${n.short} ${cpu.toFixed(0)}%${!searching && um ? ' · unmanaged' : ''}`;
+    return `${n.short} ${cpu.toFixed(0)}%`;
   }
-  const none = um && !searching ? `${n.short} unmanaged · ${coresText(um)}` : `${n.short} idle`;
+  const none = um && !searching ? `${n.short} 0.00M` : `${n.short} idle`;
   if (!pts.length || pts.every(p => p.v === 0)) return none;
   const cur = pts[pts.length - 1].v;
   const avg = pts.reduce((t, p) => t + p.v, 0) / pts.length;
   return `${n.short} ${cur.toFixed(2)}M (avg ${avg.toFixed(2)}M)`;
 }
-const SPARK_H = 180;
-const SPARK_M = { l: 40, r: 12, t: 12, b: 22 };
+const SPARK_H = 153;  // 180 shrunk ~15%; the slot below pins chart and Nodes list to one height
+const SPARK_M = { l: 38, r: 10, t: 12, b: 22 };
 const SPARK_LABEL_W = 88;
 const SPARK_MAX_LABELS = 5;
 let sparkNodesLast = null;
 let sparkShown = null;
 let sparkHeld = false;
 let sparkWidth = 0;
+let sparkHeight = 0;
+const SPARK_MIN_H = 90;
+const sparkBox = svg => {
+  const r = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
+  return { w: Math.max(320, Math.round(r.width) || 800), h: Math.max(SPARK_MIN_H, Math.round(r.height) || SPARK_H) };
+};
 const sparkAge = s => s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`;
 function sparkNiceMax(v) {
   const p = Math.pow(10, Math.floor(Math.log10(v)));
@@ -1850,11 +1615,21 @@ function drawSpark(nodes) {
     xs.map(legItem).join('') + `</span>`
   ).join('') || '<span class="leg-item">every provider is switched off</span>';
   patchHtml(leg, legHtml);
+  // Nothing is running anywhere (cluster off or idle): the whole widget goes away, and comes back when a node works.
+  const quiet = !nodes.some(n => sparkNodeRunning(n.d));
+  const card = $('sparkCard');
+  if (card && card.classList.contains('spark-quiet') !== quiet) {
+    card.classList.toggle('spark-quiet', quiet);
+    if (typeof syncNodesSlot === 'function') syncNodesSlot();
+    if (!quiet) sparkWidth = sparkHeight = 0;   // the chart box is back: measure it afresh
+  }
+  if (quiet) { sparkHeld = false; sparkShown = null; hideSparkTip(); patchHtml(svg, ''); return; }
   if (sparkHeld) return;
   hideSparkTip();
   const drawn = series.filter(x => x.pts.length >= 2);
-  if (!sparkWidth) sparkWidth = Math.max(320, Math.round((svg.getBoundingClientRect && svg.getBoundingClientRect().width) || 800));
-  const W = sparkWidth, H = SPARK_H;
+  const floor = cpu ? IDLE_BELOW_CPU_PCT : 1e-6;
+  if (!sparkWidth || !sparkHeight) ({ w: sparkWidth, h: sparkHeight } = sparkBox(svg));
+  const W = sparkWidth, H = sparkHeight;
   const vb = `0 0 ${W} ${H}`;
   if (svg.__vb !== vb) { svg.setAttribute('viewBox', vb); svg.__vb = vb; }
   if (!drawn.length) {
@@ -1862,7 +1637,6 @@ function drawSpark(nodes) {
     patchHtml(svg, `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#64748b" font-size="12">Collecting ${cpu ? 'CPU' : 'throughput'} samples…</text>`);
     return;
   }
-  const floor = cpu ? IDLE_BELOW_CPU_PCT : 1e-6;
   for (const x of drawn) x.busy = x.pts.some(p => p.v >= floor);
   const busy = drawn.filter(x => x.busy), idle = drawn.filter(x => !x.busy);
   const named = busy.length > 0 && busy.length <= SPARK_MAX_LABELS;
@@ -1970,8 +1744,11 @@ function sparkHoverEnd() {
     sv.addEventListener('pointercancel', sparkHoverEnd);
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver(() => {
-        const w = Math.max(320, Math.round(sv.getBoundingClientRect().width));
-        if (Math.abs(w - sparkWidth) > 2) { sparkWidth = w; if (sparkNodesLast) drawSpark(sparkNodesLast); }
+        const { w, h } = sparkBox(sv);
+        if (Math.abs(w - sparkWidth) > 2 || Math.abs(h - sparkHeight) > 2) {
+          sparkWidth = w; sparkHeight = h;
+          if (sparkNodesLast) drawSpark(sparkNodesLast);
+        }
       }).observe(sv);
     }
   }
@@ -2197,6 +1974,8 @@ function collapseShared(tasks, shared) {
     label: `${names.length} cells, one progress: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}` };
   return tasks.flatMap(a => a === group[0] ? [merged] : isShared(a) ? [] : [a]);
 }
+// A run whose program says it samples (stages.sampled): its cells are drawn as sampled, never as searched (AGENTS.md, CELL-VISIBLE-KIND).
+const isSampledRun = run => !!(run && run.stages && run.stages.sampled === true);
 const SEARCH_MARKS = { title: 'Testing Checkpoints', actionMarks: true, eventKey: true, frozenMark: true, peakBand: true,
   survivorMarks: true, countsSteps: false };
 const RUN_MARKS = {
@@ -2276,13 +2055,11 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
     { name: FEED_NODE_NAME.LOCAL, svc: 'local', d: local },
   ];
   renderOrch(orch, Object.fromEntries(allNodes.filter(n => n.d).map(n => [n.name, n.d])), orchNode);
-  renderServiceCard('Gcp', gcp);
-  patchHtml($('gcpNodesRow'), nodePill('gcp', 'C1', gcp, FEED_NODE_NAME.GCP));
-  renderServiceCard('Aws', aws);
-  renderServiceCard('Ora', oraGroups.small);
-  renderServiceCard('Orb', oraGroups.big);
-  renderServiceCard('Local', local);
-  patchHtml($('localNodesRow'), nodePill('local', 'PC', local, FEED_NODE_NAME.LOCAL));
+  renderServicePill('Gcp', gcp);
+  renderServicePill('Aws', aws);
+  renderServicePill('Ora', oraGroups.small);
+  renderServicePill('Orb', oraGroups.big);
+  renderServicePill('Local', local);
   const svcs = [gcp, aws, ora, local].filter(Boolean);
   const liveSvcs = svcs.filter(isLive);
   renderDdbCap([...svcs, ...allNodes.map(n => n.d)].filter(Boolean));
@@ -2315,7 +2092,6 @@ function renderAll(gcp, aws, localFeed = null, ora = null, orch = null, orchNode
      ['ora', 'ORA', ora, isLive(ora)], ['local', 'LOCAL', local, isLive(local)]],
     costLedger, liveSvcs.length, totActNodes + liveSvcs.filter(d => !(d.active_nodes > 0) && (unmanagedOf(d) || cpuBusyOf(d))).length);
   const billed = billedSummary(billedData);
-  billedNow = billed;
   renderBilledPill(billedData, billed);
   const costLabel = $('kpiCostLabel');
   if (billed) {
@@ -2788,6 +2564,7 @@ function testBoxHtml(run, headHtml, linesHtml) {
       ` · ${stageNum(run.pieces.leased)} leased · ${stageNum(run.pieces.open)} open · ${stageNum(run.pieces.idle_cores)}/${stageNum(run.pieces.cores)} cores idle on ${stageNum(run.pieces.nodes)} node${stageNum(run.pieces.nodes) === 1 ? '' : 's'}`],
     [run.code.size && `code ${[...run.code].join(', ')}`],
     [run.work === 'recheck' && 'exact recheck, Python checker'],
+    [isSampledRun(run) && 'sampled, not searched: tree size, not coverage'],
     [run.work === 'recheck' && /^[0-9a-f]{64}$/.test((run.stages || {}).checker_sha256 || '')
       && `checker ${run.stages.checker_sha256.slice(0, 8)}`],
   ].filter(([text]) => text);
@@ -3069,6 +2846,8 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   const viewOf = mode => views.get(mode) || proofView;
   const statusHtml = (view, t, L, q) => {
     const s = view.stateOf(t, L, q);
+    if (s.st === 'done' && isSampledRun(view.run))
+      return `<span style="color:#2ee6a8">sampled</span> <span style="color:#8d9cbd">(tree size only, not searched)</span>`;
     if (s.st === 'done') {
       const { und, budget } = view.undecided(t, L, q);
       if (!und) return `<span style="color:#2ee6a8">done</span>`;
@@ -3126,6 +2905,10 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
         else if (rowState === 'certified' || rowState === 'undecided') {
           cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';
         }
+      }
+      if (isSampledRun(view.run)) {
+        if (s.st === 'done') cls = 'sampled';
+        else if (s.st === 'active') cls += ' sampled';
       }
       if (mode === 'proof' && t === 17 && L === 2 && qi === 1)
         cls = expectedFound ? 'cert' : 'expected';
@@ -3242,7 +3025,6 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     patchHtml($('heatDetail'), detailHtml(mode, t, L) +
       ` <button type="button" class="copy-cell" data-copy="${cellId}" ` +
       `title="Copy cell ID ${cellId}">⧉ ${cellId}</button>`);
-    renderFable();
   };
   heatCtx = { viewOf, statusHtml, showDetail };
   const [smode, st, sl] = heatSelected.split('|');
@@ -3462,6 +3244,7 @@ function setView(v) {
   $('viewBench').classList.toggle('hidden', isLiveV);
   $('btnLive').classList.toggle('active', isLiveV);
   $('btnBench').classList.toggle('active', !isLiveV);
+  syncNodesSlot();
 }
 async function fetchOpt(url) {
   try {
@@ -3476,16 +3259,12 @@ function mergeAwsFeeds(feeds) { return mergeFeeds(feeds, 'aws', 'AWS-'); }
 function mergeOraFeeds(feeds) {
   const small = mergeFeeds(feeds.filter(x => !oraIsBig(x)), 'ora', 'ORA-');
   const big = mergeFeeds(feeds.filter(oraIsBig), 'orb', 'ORA-');
-  const all = mergeFeeds(feeds, 'ora', 'ORA-', false);
+  const all = mergeFeeds(feeds, 'ora', 'ORA-');
   return all && { ...all, _groups: { small, big } };
 }
-function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
+function mergeFeeds(feeds, svc, tagPrefix) {
   const valid = feeds.filter(x => x.data);
-  if (!valid.length) {
-    const el = drawPills && $(svc + 'NodesRow');
-    if (el) patchHtml(el, feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), null, FEED_NODE_NAME[x.tag] || '')).join(''));
-    return null;
-  }
+  if (!valid.length) return null;
   const live = valid.filter(x => isLive(x.data));
   const use = live.length ? live : valid;
   const maxTs = Math.max(...valid.map(x => x.data.updated_ts || 0));
@@ -3505,10 +3284,6 @@ function mergeFeeds(feeds, svc, tagPrefix, drawPills = true) {
       if (!prev) covMap.set(r.t, { ...r });
       else prev.done = Math.min(prev.total, Math.max(prev.done, r.done));
     }
-  }
-  const nodesEl = drawPills && $(svc + 'NodesRow');
-  if (nodesEl) {
-    patchHtml(nodesEl, feeds.map(x => nodePill(svc, x.tag.replace(tagPrefix, ''), x.data, FEED_NODE_NAME[x.tag] || '')).join(''));
   }
   return {
     live_count: live.length,
@@ -3652,6 +3427,7 @@ function orchNodeRow(n, d) {
   const known = PROVIDERS.some(p => p.key === key);
   const tag = known ? providerName(key) : n.tagText || String(n.provider || '?').toUpperCase();
   const off = poweringOffOf(d, n);
+  const grace = off ? null : graceOf(d, n);
   const live = !off && isLive(d) && n.state !== 'stopped';
   const stateCls = off ? '' : n.state === 'running' ? (d && !live ? 'stale' : 'live') : n.state === 'pending' ? 'stale' : '';
   let slotCpu = '', slotHourly = '', slotTask = '';
@@ -3692,7 +3468,7 @@ function orchNodeRow(n, d) {
   return `<div class="orch-node-row">` +
     `<span class="orch-name">${orchEsc(n.name)}</span>` +
     `<span class="svc-tag ${known ? key : n.tagClass || ''}">${orchEsc(tag)}</span>` +
-    `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
+    `<span class="orch-state"><span ${orchRowDotAttrs(stateCls, 'orch-row-' + n.name, n.pulse_ts_ms)}></span> ${off ? `<span title="The node's last upload said it is powering itself off; the cloud has not caught up yet">powering off</span>` : grace ? graceSpan(grace) : orchEsc(n.state || '?')}${n.mode === 'watch' ? ' · watch-only' : ''}</span>` +
     `<span class="orch-facts">${slotCpu || '<span></span>'}${slotHourly || '<span></span>'}${slotTask || '<span></span>'}</span>` +
     `<span class="orch-spent">${spent}</span>` +
     diskOrFrozen +
@@ -3774,6 +3550,34 @@ function orchSelfRow(o, d) {
     taskSub: `(upd. ${updAgo})` };
   return orchNodeRow(n, d);
 }
+let nodesSlotH = 0;
+function syncNodesSlot() {
+  const slot = $('nodesSlot'), box = $('orchNodes'), chart = $('sparkCard');
+  if (!slot || !box || !chart || !slot.style) return;
+  const bench = $('viewBench') && !$('viewBench').classList.contains('hidden');
+  const open = !!(orchExpanded && lastOrch);
+  box.classList.toggle('hidden', !open);
+  chart.classList.toggle('hidden', open || bench);
+  if (bench && !open) { slot.style.height = ''; return; }
+  // Measure the Nodes list even while hidden, then pin the slot to that
+  // height: chart and dropdown swap in place, the page does not jump.
+  if (box.innerHTML) {
+    let h = open ? box.offsetHeight : 0;
+    if (!h && box.innerHTML) {
+      const prev = box.className;
+      box.className = prev.replace('hidden', '').trim();
+      box.style.visibility = 'hidden'; box.style.position = 'absolute';
+      box.style.width = slot.offsetWidth + 'px'; box.style.height = 'auto';
+      h = box.offsetHeight;
+      box.className = prev; box.style.visibility = ''; box.style.position = '';
+      box.style.width = ''; box.style.height = '';
+    }
+    if (h > 0) nodesSlotH = h;
+  }
+  const quiet = chart.classList.contains('spark-quiet');
+  if (nodesSlotH > 0 && (open || !quiet)) slot.style.height = nodesSlotH + 'px';
+  else if (quiet && !open) slot.style.height = '';   // the chart card is gone, so the slot holds no empty space
+}
 function renderOrch(o, nodeFeeds, orchNodeFeed) {
   const bar = $('orchBar'), st = $('orchState');
   if (!bar || !st) return;
@@ -3796,6 +3600,7 @@ function renderOrch(o, nodeFeeds, orchNodeFeed) {
     st.innerHTML = '<span class="dot"></span> watchdog not set up';
     bar.title = 'Orchestrator: nothing published yet, no status_orchestrator.json (see docs/ORCHESTRATOR.md)';
     if (nodesBox) { nodesBox.innerHTML = ''; nodesBox.classList.toggle('hidden', true); }
+    syncNodesSlot();
     return;
   }
   const nowS = Date.now() / 1000;
@@ -3844,8 +3649,8 @@ function renderOrch(o, nodeFeeds, orchNodeFeed) {
         'hidden by the provider switches</div>' : '') +
       (!shown.length && !hiddenCount && !own ? '<div class="orch-nodes-note">no nodes listed</div>' : '');
     if (nodesBox.innerHTML !== rows) nodesBox.innerHTML = rows;
-    nodesBox.classList.toggle('hidden', !orchExpanded);
   }
+  syncNodesSlot();
 }
 {
   const expandBtn = $('orchExpand');
@@ -3859,6 +3664,7 @@ function renderOrch(o, nodeFeeds, orchNodeFeed) {
     sparkBox.addEventListener('pointerleave', () => { if (orchSparkHeld) { orchSparkHeld = false; renderOrch(lastOrch); } });
   }
 }
+if (typeof addEventListener === 'function') addEventListener('resize', () => { nodesSlotH = 0; syncNodesSlot(); });
 let certRowsAt = 0;
 // <tour-due>
 const TOUR_REV = 1;
@@ -3904,31 +3710,32 @@ let fullAt = 0;
 async function pollFull() {
   if (Date.now() - jobsAt > JOBS_POLL_MS) { jobsAt = Date.now(); const jd = await fetchOpt(JOBS_STATUS); if (jd) setJobsStatus(jd); }   // a failed read keeps the last list
   if (Date.now() - certRowsAt > 5 * 60 * 1000) {
-    const [doc, notesDoc, summary, billedDoc, fStat, fDoss] = await Promise.all([
+    const [doc, notesDoc, summary, billedDoc] = await Promise.all([
       fetchOpt('certified_rows.json'), fetchOpt('test_notes.json'),
-      fetchOpt(COST_SUMMARY), fetchOpt(BILLED_SUMMARY), fetchOpt(FABLE_STATUS), fetchOpt(FABLE_DOSSIERS),
+      fetchOpt(COST_SUMMARY), fetchOpt(BILLED_SUMMARY),
       (async () => applyConfiguredOracle(await fetchOpt('fleet.json')))(),
     ]);
     setTestNotes(notesDoc);
     if (summary) costLedger = summary;
-    if (billedDoc) { billedData = billedDoc; billedNow = billedSummary(billedData); }
-    setFableData(fStat, fDoss);
+    if (billedDoc) setBilledData(billedDoc);
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
     tourButton();
   }
   const nAws = DEFAULT_AWS_LIST.length;
-  const [gcp, local, orch, orchNode, ddbDoc, ...rest] = await Promise.all([
+  const [gcp, local, orch, orchNode, ddbDoc, ddbDoc2, ...rest] = await Promise.all([
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
     fetchOpt(DEFAULT_ORCH_NODE),
     fetchOpt(DDB_STATUS),
+    fetchOpt(DDB_POOL[1].url),
     ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
     ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
   ]);
   setDdbStatus(ddbDoc);
+  setDdbStatus(ddbDoc2, DDB_POOL[1].table);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   if (simOn()) { realFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes }; return; }
   lastFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes };
@@ -4054,7 +3861,38 @@ document.addEventListener('visibilitychange', () => {
 $('pageBuilt').textContent = 'page published ' + new Date(document.lastModified).toLocaleString();
 uiTick();
 setInterval(uiTick, POLL_MS);
-if (typeof PisotDebug !== 'undefined') PisotDebug.mount({ getLastRender: () => lastRender, getHold: () => scrollStats, hookRender: wrap => { render = wrap(render); } });
+</script>
+<div id="tollVeil" class="toll-veil"></div>
+<div id="tollPanel" class="toll-panel" role="dialog" aria-modal="true" aria-label="tollbooth: CI times">
+  <div class="toll-head">🚧 tollbooth <span style="font-weight:400;color:var(--muted)">how long CI takes, and which limits it hit</span>
+    <span class="sp"><a href="tollbooth.html" target="_blank" rel="noopener">Open in new tab ↗</a><button id="tollClose" type="button" aria-label="Close">✕</button></span></div>
+  <iframe id="tollFrame" title="tollbooth" data-src="tollbooth.html"></iframe>
+</div>
+<script>
+// tollbooth button: opens docs/tollbooth.html in a panel over the dashboard. On a narrow screen, or with ctrl/shift/middle
+// click, the plain link opens it in a new tab instead. Every open reloads the page with a new ?t= value, so the
+// browser cannot serve an old copy of the page. (GitHub's raw host may still serve data up to 5 minutes old.)
+(function () {
+  const btn = document.getElementById('tollBtn'), veil = document.getElementById('tollVeil'),
+        panel = document.getElementById('tollPanel'), frame = document.getElementById('tollFrame');
+  const isOpen = () => panel.classList.contains('open');
+  function open() {
+    frame.setAttribute('src', frame.dataset.src + '?t=' + Date.now());
+    veil.classList.add('open'); panel.classList.add('open');
+    btn.classList.add('active'); btn.setAttribute('aria-expanded', 'true');
+  }
+  function close() {
+    veil.classList.remove('open'); panel.classList.remove('open');
+    btn.classList.remove('active'); btn.setAttribute('aria-expanded', 'false'); btn.focus();
+  }
+  btn.addEventListener('click', ev => {
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button || window.innerWidth < 640) return;   // let the link open a tab
+    ev.preventDefault(); open();
+  });
+  veil.addEventListener('click', close);
+  document.getElementById('tollClose').addEventListener('click', close);
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && isOpen()) close(); });
+})();
 </script>
 </body>
 </html>

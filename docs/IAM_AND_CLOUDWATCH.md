@@ -16,11 +16,11 @@ Only two small AWS Lambda roles can change `pisot-pieces` capacity; compute work
 
 | Role | Holder | Main scope |
 | --- | --- | --- |
-| `pisot-ddb-escalate-role` | `pisot-ddb-escalate` Lambda | `UpdateTable` on `pisot-pieces` |
+| `pisot-ddb-escalate-role` | `pisot-ddb-escalate` Lambda | `Describe`/`UpdateTable` on `pisot-pieces` |
 | `pisot-ddb-watchdog-role` | `pisot-ddb-idle-watchdog` Lambda | `Describe`/`UpdateTable`, metrics, logs |
 | Worker profile | Compute nodes | Queue items, `DescribeTable` |
 
-- **Escalation role (`us-east-1`):** allows `dynamodb:UpdateTable` on `pisot-pieces` only, so the relay can raise symmetric RCU/WCU to `100`, `200`, `300`, `400`, or `500`.
+- **Escalation role (`us-east-1`):** allows `dynamodb:DescribeTable` and `dynamodb:UpdateTable` on `pisot-pieces` only, so the relay checks live capacity and `ACTIVE` status before raising symmetric RCU/WCU to `100`, `200`, `300`, `400`, or `500` (updated live `2026-12-29`).
 - **Watchdog role (`us-east-1`):** allows `dynamodb:DescribeTable` and `dynamodb:UpdateTable` on `pisot-pieces`, `cloudwatch:GetMetricStatistics` (`AWS/DynamoDB`), `logs:CreateLogStream` / `logs:PutLogEvents` on its own log group, and `s3:PutObject` strictly on `status_ddb.json`.
 - **Compute workers:** read and write queue items and read live capacity via `dynamodb:DescribeTable`, with no `dynamodb:UpdateTable` permission.
 - **Human operator:** uses local AWS credentials in WSL (`~/.aws/`) to deploy and inspect these resources; nothing is committed to git.
@@ -57,6 +57,7 @@ Browser clients never hold AWS credentials or the Lambda Function URL; those sta
 These files define or explain each piece, and the AWS CLI commands inspect the live state in `us-east-1`.
 
 - **Escalation helper:** [cluster/orchestrator/ddb_escalate.py](../cluster/orchestrator/ddb_escalate.py)
+- **Escalation Lambda entry point:** [cluster/orchestrator/ddb_escalate_lambda.py](../cluster/orchestrator/ddb_escalate_lambda.py) (deployed as `lambda_function.handler`) and [cluster/orchestrator/deploy_ddb_escalate.sh](../cluster/orchestrator/deploy_ddb_escalate.sh), which updates the code only and refuses a zip without a handler.
 - **Idle watchdog code:** [cluster/orchestrator/ddb_idle_watchdog.py](../cluster/orchestrator/ddb_idle_watchdog.py) and [cluster/orchestrator/deploy_ddb_watchdog.sh](../cluster/orchestrator/deploy_ddb_watchdog.sh)
 - **Relay route:** [cluster/relay/README.md](../cluster/relay/README.md)
 - **Live AWS state:** run `aws iam list-role-policies`, `aws logs filter-log-events`, and `aws events describe-rule` in WSL (`us-east-1`).

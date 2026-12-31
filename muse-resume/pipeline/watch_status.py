@@ -6,8 +6,11 @@ Supports:
     `--gist-id`) for the self-refreshing dashboard (`docs/dashboard.html`),
     every 1s by default, scheduled from tick start; uploads run on a
     background thread (latest payload wins).
-  - Event-only or periodic push alerts via `ntfy.sh` (`--ntfy-topic`,
-    `--ntfy-alerts-only`) or Telegram; periodic snapshots at `--notify-sec`.
+  - Event-only push alerts via `ntfy.sh`/Bark (`--ntfy-topic`) or Telegram:
+    a newly found valid Pisot, and nothing else. Periodic status snapshots
+    are off entirely (docs/NOTIFICATIONS.md); `--notify-sec` and
+    `--ntfy-alerts-only` are accepted and ignored so an old launcher or a
+    stale sidecar command line cannot bring them back.
 
 Usage:
   python3 watch_status.py --once
@@ -41,6 +44,15 @@ import zlib
 from fractions import Fraction
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(BASE, '..', '..', 'cluster'))
+try:
+    import grace_state      # the grace period's countdown file, written by cluster/node/wind_down.py
+except ImportError:         # this file is also run away from a full checkout: then no node shows `grace`
+    grace_state = None
+try:
+    import live_settings    # settings changed from the bucket (docs/LIVE_SETTINGS.md)
+except ImportError:
+    live_settings = None
 RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 ARCHIVE_DIR = os.path.join(BASE, 'ledger')   # one gzip file per big cell, cluster/ledger_archive.py
@@ -76,6 +88,15 @@ ROOT_EXCL_L = {
     (15, 'B', 0): 10, (15, 'B', 1): 9,  (15, 'A', 0): 10, (15, 'A', 1): 9,
     (16, 'B', 1): 10, (16, 'A', 0): 10, (16, 'A', 1): 10,
     (17, 'B', 0): 11, (17, 'B', 1): 10, (17, 'A', 0): 11,
+}
+
+# Root-coordinate whole-cell closures: a copy of COORD_EXCL_L in worker.py, where the
+# evidence is cited (kept identical; checked by analysis/test_quickfix.py). Never applied
+# here: _l_cap defines the proof universe (certificate_by_t, cluster/certify_rows.py),
+# which these test-only closures must not change. A test run's cells come from run.json.
+COORD_EXCL_L = {
+    (14, 'B', 0): 7,  (14, 'B', 1): 7,  (14, 'A', 0): 7,  (14, 'A', 1): 7,
+    (15, 'B', 0): 8,  (15, 'B', 1): 7,  (15, 'A', 0): 8,  (15, 'A', 1): 8,
 }
 
 def _l_cap(case, t, delta, d):
@@ -254,6 +275,7 @@ SHADOW_EVENTS = {
     'task_quarantined': (('fault',), 'cell set aside'),
     'checkpoint_pull_error': (('fault',), 'checkpoint download raised'),
     'archive_error': (('fault',), 'a stale checkpoint could not be read at startup'),
+    'mark_done_error': (('fault',), 's3 mark_done failed after retries; cell quarantined'),
     'checkpoint_push': (('fault',), 'only result failed/error; pushed, answers_only, '
                                     'remote_ahead are routine'),
     'checkpoint_pull': (('fault',), 'only result bad_blob; pulled, kept_local, '
@@ -271,6 +293,8 @@ SHADOW_EVENTS = {
     'check_chunks_queued': ((), 'measurement: candidate lines queued for parallel survivor checks'),
     'check_chunk_done': ((), 'measurement: one parallel survivor-check chunk finished'),
     'checkpoint_archived': ((), 'housekeeping after done/capped/mismatch'),
+    'task_held': ((), 'diagnostics: a claim found the cell leased by another node, with '
+                      'the age of that lease (once per holder); the wait shows as held'),
     'held_elsewhere_wait': ((), 'node-level idle: every remaining cell is leased '
                                    'elsewhere; no single cell to mark (not '
                                    '"waiting on twin"), the empty active list shows it'),
@@ -318,7 +342,7 @@ def normalize_shadow_action(rec):
         return 'complete'
     if event == 'recertify_start':
         return 'recertify'
-    if event in ('task_quarantined', 'checkpoint_pull_error', 'archive_error'):
+    if event in ('task_quarantined', 'checkpoint_pull_error', 'archive_error', 'mark_done_error'):
         return 'fault'
     if event == 'checkpoint_push':
         # ckpt_sync.push -> pushed|answers_only|remote_ahead|failed; the worker
@@ -1207,13 +1231,17 @@ def _pieces_ddb(doc=None):
         sdk_retried = max(0, int(raw.get('sdk_retried', 0) or 0))
     except (ValueError, TypeError):
         sdk_retried = 0
-    return {
+    out = {
         'actual': actual,
         'max': cap_max,
         'wanted_s': wanted_s,
         'paced_s': paced_s,
         'sdk_retried': sdk_retried,
     }
+    table = raw.get('table')
+    if isinstance(table, str) and re.fullmatch(r'[A-Za-z0-9._-]{3,255}', table):
+        out['table'] = table       # only for a table other than the default one (cluster/piece_queue_dynamo.py)
+    return out
 
 
 def _test_stages():
@@ -1395,32 +1423,21 @@ def send_telegram(token, chat_id, text):
         return json.loads(resp.read().decode('utf-8'))
 
 
-def send_ntfy(topic, text, title=None, priority='default', tags=''):
-    url = f'https://ntfy.sh/{urllib.parse.quote(topic)}'
-    import pisot_ntfy  # the node is the title; emoji and headline lead the body
-    data = pisot_ntfy.layout(title or f"status {time.strftime('%H:%M')}", text, tags)
-    req = urllib.request.Request(
-        url,
-        data=data.encode('utf-8'),
-        headers={'Title': pisot_ntfy.node_name(), 'Priority': priority},
-        method='POST',
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return resp.status
-
-
 def upload_gcs(local_path, gcs_uri, content_type='application/json', timeout=15,
                content_encoding=None):
     gcloud = shutil.which('gcloud') or os.path.expanduser('~/google-cloud-sdk/bin/gcloud')
     if not (gcloud and os.path.exists(gcloud)):
         return False
-    r = subprocess.run(
-        [gcloud, 'storage', 'cp', local_path, gcs_uri,
-         '--cache-control=no-cache, max-age=0', f'--content-type={content_type}', '--quiet']
-        + ([f'--content-encoding={content_encoding}'] if content_encoding else []),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
-    )
-    return r.returncode == 0
+    try:
+        r = subprocess.run(
+            [gcloud, 'storage', 'cp', local_path, gcs_uri,
+             '--cache-control=no-cache, max-age=0', f'--content-type={content_type}', '--quiet']
+            + ([f'--content-encoding={content_encoding}'] if content_encoding else []),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
+        )
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def upload_s3(local_path, s3_uri, content_type='application/json', timeout=15,
@@ -1428,13 +1445,16 @@ def upload_s3(local_path, s3_uri, content_type='application/json', timeout=15,
     aws = shutil.which('aws') or os.path.expanduser('~/.local/bin/aws')
     if not (aws and os.path.exists(aws)):
         return False
-    r = subprocess.run(
-        [aws, 's3', 'cp', local_path, s3_uri,
-         '--cache-control', 'no-cache, max-age=0', '--content-type', content_type, '--only-show-errors']
-        + (['--content-encoding', content_encoding] if content_encoding else []),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
-    )
-    return r.returncode == 0
+    try:
+        r = subprocess.run(
+            [aws, 's3', 'cp', local_path, s3_uri,
+             '--cache-control', 'no-cache, max-age=0', '--content-type', content_type, '--only-show-errors']
+            + (['--content-encoding', content_encoding] if content_encoding else []),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
+        )
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -1505,9 +1525,10 @@ class ShadowEgress:
             json.dump(self.state, f)
         os.replace(tmp, self.state_path)
 
-    def _chunk_uri(self, start, end):
+    def _chunk_uri(self, start, end, gen=None):
+        g = self.state['generation'] if gen is None else gen
         return (f"{self.dest_root}/shadow/{self.shard}/"
-                f"gen{self.state['generation']:04d}/"
+                f"gen{g:04d}/"
                 f"part-{start:012d}-{end:012d}.jsonl")
 
     def maybe_sync(self, now=None, force=False):
@@ -1532,15 +1553,17 @@ class ShadowEgress:
         except OSError:
             return  # worker hasn't created it (or kill-switch is on)
         offset = int(self.state['offset'])
+        gen = int(self.state['generation'])
         if (self.state['ino'] is not None
                 and (st.st_dev, st.st_ino) != (self.state['dev'], self.state['ino'])):
             offset = 0
-            self.state['generation'] += 1
+            gen += 1
         elif st.st_size < offset:
             offset = 0
-            self.state['generation'] += 1
-        self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+            gen += 1
         if st.st_size == offset:
+            self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+            self.state['generation'] = gen
             self.state['offset'] = offset
             self._save_state()
             return
@@ -1551,7 +1574,7 @@ class ShadowEgress:
                 f.seek(offset - 1)
                 if f.read(1) != b'\n':
                     offset = 0
-                    self.state['generation'] += 1
+                    gen += 1
             f.seek(offset)
             data = f.read(self.max_bytes)
             # Only complete lines; a partial last line waits for the worker
@@ -1564,6 +1587,8 @@ class ShadowEgress:
                 data += more
         cut = data.rfind(b'\n')
         if cut < 0:
+            self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+            self.state['generation'] = gen
             self.state['offset'] = offset
             self._save_state()
             return
@@ -1573,7 +1598,7 @@ class ShadowEgress:
         with open(tmp, 'wb') as f:
             f.write(chunk)
         try:
-            ok = self.uploader(tmp, self._chunk_uri(offset, end))
+            ok = self.uploader(tmp, self._chunk_uri(offset, end, gen=gen))
         finally:
             try:
                 os.unlink(tmp)
@@ -1581,6 +1606,8 @@ class ShadowEgress:
                 pass
         if not ok:
             print('  [warn] shadow egress upload failed; will retry', flush=True)
+            self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+            self.state['generation'] = gen
             self.state['offset'] = offset
             self._save_state()
             return
@@ -1596,6 +1623,8 @@ class ShadowEgress:
                     last_ts = ts
             except ValueError:
                 pass
+        self.state['dev'], self.state['ino'] = st.st_dev, st.st_ino
+        self.state['generation'] = gen
         self.state['offset'] = end
         self.state['events_total'] = int(self.state['events_total']) + n_events
         self.state['last_event_ts'] = last_ts
@@ -1779,7 +1808,7 @@ PULSE_FIELDS = (
     'completed_tasks', 'session_completed', 'surv_done', 'surv_active',
     'dead_pisots', 'valid_pisots', 'valid_cells', 'budget_cap_usd',
     'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms',
-    'test_run', 'ddb')
+    'test_run', 'ddb', 'grace_until', 'grace_stay')
 PULSE_RECENT = 8
 
 
@@ -1940,8 +1969,12 @@ class PulseSender:
                 with self._cv:
                     if text is not None and self._pending is None:
                         self._pending = text  # resend the newest after reconnect
-                    if not self._stop:
-                        self._cv.wait(timeout=backoff)
+                    deadline = self.clock() + backoff
+                    while not self._stop:
+                        rem = deadline - self.clock()
+                        if rem <= 0:
+                            break
+                        self._cv.wait(timeout=rem)
                 backoff = min(60.0, backoff * 2)
 
     def _drop(self):
@@ -2105,9 +2138,20 @@ def read_disk(path):
             'free_gb': round(u.free / gb, 1)}
 
 
+def should_send_notice(new_valid, new_test_valid):
+    """The only phone notices watch_status sends: a newly found valid Pisot,
+    in the proof or in a test run. There is no periodic status snapshot, on
+    any channel, whatever flags the launcher passed (docs/NOTIFICATIONS.md).
+    The snapshot text still prints to the console, which is not a notice."""
+    return bool(new_valid or new_test_valid)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--once', action='store_true')
+    ap.add_argument('--grace-file', default='',
+                    help="the countdown file wind_down.py writes while the node waits to power off "
+                         "(payload fields grace_until, grace_stay), so the dashboard can show the grace period")
     ap.add_argument('--powering-off', action='store_true',
                     help='mark this upload as the last one before the machine powers itself off '
                          '(payload field powering_off), so the dashboard need not wait for the cloud to say so')
@@ -2132,14 +2176,14 @@ def main():
                     help='seconds between sparkline history points (60 kept)')
     ap.add_argument('--notify-sec', type=float,
                     default=float(os.environ.get('PISOT_NOTIFY_SEC', '300')),
-                    help='seconds between periodic telegram/ntfy snapshots '
-                         '(valid-Pisot alerts are sent at once)')
+                    help='ignored: periodic status snapshots are off entirely; '
+                         'only valid-Pisot alerts are sent')
     ap.add_argument('--telegram', action='store_true')
     ap.add_argument('--telegram-token-file', type=str, default='')
     ap.add_argument('--telegram-chat-id', type=str, default='')
     ap.add_argument('--ntfy-topic', type=str, default='')
     ap.add_argument('--ntfy-alerts-only', action='store_true',
-                    help='only send ntfy push when a valid Pisot polynomial is found')
+                    help='accepted and ignored: notices are always alerts-only now')
     ap.add_argument('--delay-first', action='store_true')
     ap.add_argument('--status-json', type=str, default=os.path.join(BASE, 'status_live.json'),
                     help='local path to write live dashboard JSON')
@@ -2305,7 +2349,6 @@ def main():
     unmanaged_seen = {'state': None}
     history = []
     history_gate = RateLimit(args.history_sec)
-    notify_gate = RateLimit(args.notify_sec)
     print_gate = RateLimit(args.history_sec)
     last_tick = {'at': None}
     err_gate = RateLimit(60)
@@ -2390,6 +2433,7 @@ def main():
         shadow_summary = shadow_egress.maybe_sync(now, force=first)
         tick_period = (now - last_tick['at']) if last_tick['at'] else None
         last_tick['at'] = now
+        grace_now = grace_state.read(args.grace_file, now) if (grace_state and args.grace_file) else (None, False)
         payload = {
             'updated_ts': int(now),
             'updated_ms': int(now * 1000),
@@ -2413,6 +2457,10 @@ def main():
             # True only on the last upload before the node powers itself off (run.sh final_status powering-off);
             # absent otherwise, so the next boot's first upload clears it. Display only.
             'powering_off': True if args.powering_off else None,
+            # While the node waits out its grace period: when it powers off (epoch seconds), or grace_stay when a
+            # stay_up file has paused the countdown. Both are absent otherwise. Display only.
+            'grace_until': grace_now[0],
+            'grace_stay': True if grace_now[1] else None,
             # Measured use of the node's disk (used_gb, total_gb, free_gb), or None when it could not be read.
             'disk': disk_seen['v'],
             'completed_tasks': st['completed_tasks'],
@@ -2448,6 +2496,9 @@ def main():
         # full upload's own interval and measured period here; the pulse
         # carries the 1s ones.
         full_interval = args.full_interval if sinks else args.interval
+        live_full = live_settings.get('PISOT_STATUS_FULL_SEC') if (sinks and live_settings) else None
+        if live_full is not None:       # PISOT_STATUS_FULL_SEC from the bucket (10 to 60), over the flag and node.env
+            full_interval = float(live_full)
         payload['feed_id'] = feed_id
         if st['test_run']:
             payload['test_run'] = st['test_run']
@@ -2472,7 +2523,7 @@ def main():
                                       'certificate_by_t', 'valid_cells',
                                       'inactive_checkpoints', 'completed_tasks',
                                       'run_mode', 'budget_cap_usd',
-                                      'test_certificate_by_t')]
+                                      'test_certificate_by_t', 'grace_until', 'grace_stay')]
             + [(st['test_run'] or {}).get(k) for k in ('rows', 'finished_ts', 'ended')],
             sort_keys=True, default=str).encode()).hexdigest()
         since_full = (time.monotonic() - full_state['at']) if full_state['at'] else None
@@ -2500,10 +2551,8 @@ def main():
 
         cur_valid = st['valid_pisots']
         new_valid = cur_valid > prev_valid
-        prev_valid = cur_valid
         cur_test_valid = (st['test_run'] or {}).get('valid', 0)
         new_test_valid = cur_test_valid > prev_test_valid
-        prev_test_valid = cur_test_valid
         msg = None
         if args.once or (not (args.gcs_uri or args.s3_uri) and print_gate.ready(force=first)):
             msg = format_snapshot(st)
@@ -2513,14 +2562,9 @@ def main():
         alert_prio = 'default'
         alert_tags = ''
         alert_body = None
-        if args.ntfy_alerts_only:
-            # Strict alerts-only policy: ONLY ping ntfy on a newly discovered valid Pisot
-            should_notify = new_valid or new_test_valid
-        else:
-            # Periodic snapshots at --notify-sec, not every 1s tick; a new
-            # valid Pisot is sent at once.
-            should_notify = (new_valid or new_test_valid
-                             or notify_gate.ready(force=first))
+        # Alerts only, always: no periodic status snapshot on any channel,
+        # with or without --ntfy-alerts-only / --notify-sec.
+        should_notify = should_send_notice(new_valid, new_test_valid)
         if new_valid:
             import pisot_ntfy   # wording and layout of the alert live there
             n = pisot_ntfy.pisot_found(cur_valid)
@@ -2530,19 +2574,33 @@ def main():
             n = pisot_ntfy.pisot_found_test(cur_test_valid, TEST_RUN_ID)
             alert_title, alert_prio, alert_tags, alert_body = n.text, n.priority, n.tags, n.body
         if not should_notify:
+            prev_valid = cur_valid
+            prev_test_valid = cur_test_valid
             return
-        msg = msg or format_snapshot(st)
+        any_channel = False
+        delivered = False
         if args.telegram and tg_token and tg_chat:
+            any_channel = True
             try:
-                send_telegram(tg_token, tg_chat, msg)
+                # The alert itself, never a status snapshot.
+                send_telegram(tg_token, tg_chat, f'{alert_title}\n{alert_body}')
+                delivered = True
             except Exception as e:
                 print(f'  [warn] telegram send failed: {e}', flush=True)
-        if args.ntfy_topic:
+        if args.ntfy_topic or os.environ.get('PISOT_BARK_KEY'):
+            any_channel = True
             try:
-                send_ntfy(args.ntfy_topic, alert_body or msg, title=alert_title,
-                          priority=alert_prio, tags=alert_tags)
+                import pisot_ntfy
+                # One sender for both channels: ntfy topic from the flag, Bark
+                # key from the environment. Either alone works.
+                ok = pisot_ntfy.send(alert_title, alert_body, alert_prio, alert_tags,
+                                     to=args.ntfy_topic)
+                delivered = bool(ok) or delivered
             except Exception as e:
-                print(f'  [warn] ntfy send failed: {e}', flush=True)
+                print(f'  [warn] notice send failed: {e}', flush=True)
+        if not any_channel or delivered:
+            prev_valid = cur_valid
+            prev_test_valid = cur_test_valid
 
     def on_error(exc):
         if err_gate.ready():

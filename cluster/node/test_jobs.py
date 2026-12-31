@@ -62,6 +62,55 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
 
+    def test_expedite_and_table_are_stored_only_when_used(self):
+        plain = J.stored(J.check(job()))
+        self.assertNotIn('expedite', plain)
+        self.assertNotIn('table', plain)
+        got = J.stored(J.check(job(expedite=True, table='auto')))
+        self.assertEqual((got['expedite'], got['table']), (True, 'auto'))
+        self.assertEqual(J.check(job(table='pisot-pieces-2'))['table'], 'pisot-pieces-2')
+
+    def test_expedite_and_table_are_checked(self):
+        for kw in (dict(expedite='yes'), dict(expedite=1), dict(table=3), dict(table='a b'),
+                   dict(table='x'), dict(table='../x'), dict(table=None)):
+            with self.subTest(kw), self.assertRaises(J.BadJob):
+                J.check(job(**kw))
+
+    SHA = 'a' * 40
+
+    def test_pin_is_stored_only_when_used_so_nodes_on_older_code_still_read_other_jobs(self):
+        self.assertNotIn('pin', J.stored(J.check(job())))
+        self.assertEqual(J.check(job())['pin'], '')
+        self.assertEqual(J.stored(J.check(job(pin=self.SHA)))['pin'], self.SHA)
+        prog = dict(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)
+        self.assertEqual(J.check(job(pin=self.SHA, **prog))['pin'], self.SHA)       # every kind of test job
+        self.assertEqual(J.check(job(pin=self.SHA, state='done', survivors='s.jsonl', shared=False))['pin'], self.SHA)
+
+    def test_an_update_under_the_job_is_only_for_a_pinned_search_and_only_within_range(self):
+        want = {'PISOT_TEST_UPDATE_UNDER_JOB_SEC': '60'}
+        self.assertEqual(J.check(job(pin=self.SHA, settings=want))['settings'], want)
+        with self.assertRaisesRegex(J.BadJob, 'needs a pinned job'):    # the code would change under a job that is not pinned
+            J.check(job(settings=want))
+        for bad in ('0', '3601', '-1', '1.5', 'soon', ''):
+            with self.assertRaises(J.BadJob, msg=bad):
+                J.check(job(pin=self.SHA, settings={'PISOT_TEST_UPDATE_UNDER_JOB_SEC': bad}))
+        with self.assertRaises(J.BadJob):                               # a program job is not a search
+            J.check(job(pin=self.SHA, settings=want, program=['python3', 'x.py'], t_min=None, t_max=None))
+
+    def test_pin_is_a_full_commit_id_never_a_branch_and_never_for_a_watch(self):
+        for bad in ('main', 'a' * 7, 'a' * 39, 'a' * 41, 'A' * 40, 'g' * 40, ' ' + 'a' * 39, 3, None, True, ['a' * 40]):
+            with self.subTest(bad), self.assertRaises(J.BadJob):
+                J.check(job(pin=bad))
+            with self.subTest(bad, proof=True), self.assertRaises(J.BadJob):
+                J.check(job(proof=True, queue=PROOF_Q, pin=bad))
+        with self.assertRaises(J.BadJob):                                           # a watch runs no code of its own
+            J.check(job('w', watch='x@*.service', nodes=['n1'], shared=False, t_min=None, t_max=None, pin=self.SHA))
+
+    def test_a_proof_job_may_be_pinned(self):
+        # Every job is pinned. An old pin could bring back old caps, so job.py start allows a proof job only on
+        # origin/main (cluster/ops/test_pin_code.py); the node, which cannot know where main is, checks the form.
+        self.assertEqual(J.check(job(proof=True, queue=PROOF_Q, pin=self.SHA))['pin'], self.SHA)
+
     def test_a_proof_job_cannot_carry_test_settings(self):
         good = dict(proof=True, queue=PROOF_Q)
         J.check(job(**good))
@@ -118,13 +167,12 @@ class Format(unittest.TestCase):
             self.assertNotIn(gone, env)
         self.assertEqual((env['PISOT_JOBS'], env['PISOT_BUDGET_USD']), ('', '8'))
         left_over['ENUM_Q_OLD'] = '1'
-        env = J.job_env(left_over, 'n1', URI, J.check(job(shared=False, survivors='analysis/s.jsonl', per_cell=3)))
-        self.assertEqual((env['PISOT_TEST_SURVIVORS'], env['PISOT_TEST_PER_CELL'], env['PISOT_TEST_SHARED']),
-                         ('analysis/s.jsonl', '3', '0'))
-        self.assertNotIn('ENUM_Q_OLD', env)
         env = J.job_env(left_over, 'n1', URI, J.check(job(enum_q={'ENUM_Q_CUBE_PAIR': '1'})))
         self.assertEqual((env['PISOT_MODE'], env['PISOT_TEST_QUEUE'], env['ENUM_Q_CUBE_PAIR']),
                          ('speculative', 's3://bucket/queue/test-runs/a', '1'))
+        self.assertNotIn('ENUM_Q_OLD', env)
+        self.assertNotIn('PISOT_TEST_SURVIVORS', env)
+        self.assertNotIn('PISOT_TEST_PER_CELL', env)
 
     def test_only_a_test_job_can_ask_for_enum_q_progress_lines(self):
         on = {'ENUM_Q_HEARTBEAT_SEC': '60'}
@@ -182,218 +230,55 @@ class Format(unittest.TestCase):
             with self.subTest(kw), self.assertRaises(J.BadJob):
                 J.check(job(**kw))      # program settings without a program
 
-    def test_a_work_list_job(self):
-        wlj = dict(program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
-                   workdir='rust/certsearch', t_min=None, t_max=None, items='items.jsonl', lease_s=600)
-        good = J.check(job(**wlj))
-        self.assertEqual((good['shared'], good['items'], good['lease_s']), (True, 'items.jsonl', 600))
-        env = J.job_env({}, 'n1', URI, good)
-        self.assertEqual((env['PISOT_TEST_ITEMS'], env['PISOT_TEST_LEASE_S'], env['PISOT_TEST_SHARED']),
-                         ('items.jsonl', '600', '0'))          # no cell queue: the work list is in the table
-        self.assertEqual(J.queue_of(URI, good), 's3://bucket/queue/test-runs/a')     # shared: nodes do not claim it
-        self.assertIn('items', J.stored(good))
-        plain = J.stored(J.check(job(**dict(wlj, items='', shared=False, lease_s=900))))
-        self.assertNotIn('items', plain)                       # older nodes read an ordinary program job as before
-        self.assertNotIn('lease_s', plain)
-        env = J.job_env({}, 'n1', URI, J.check(job(**dict(wlj, items='', shared=False, lease_s=900))))
-        self.assertNotIn('PISOT_TEST_ITEMS', env)
-        for kw in (dict(shared=False), dict(items='items.json'), dict(items='/etc/x.jsonl'),
-                   dict(items='../x.jsonl'), dict(items='a b.jsonl'), dict(lease_s=599), dict(lease_s=3601),
-                   dict(lease_s='900'), dict(lease_s=True),
-                   dict(code='runs/sweep-1'), dict(code='main'), dict(code='A1' * 20), dict(code='a1' * 19)):
-            with self.subTest(kw), self.assertRaises(J.BadJob):
-                J.check(job(**dict(wlj, **kw)))
-        for kw in (dict(items='', shared=True), dict(items='', shared=False, lease_s=600)):
-            with self.subTest(kw), self.assertRaises(J.BadJob):
-                J.check(job(**dict(wlj, **kw)))
-        with self.assertRaises(J.BadJob):
-            J.check(job(items='items.jsonl'))                  # items without a program
-
-    def test_items_and_lease_belong_to_a_work_list_job_and_to_nothing_else(self):
-        for kw in (dict(lease_s=600), dict(lease_s='junk'), dict(lease_s=True), dict(lease_s=None),
-                   dict(items=[]), dict(items=None), dict(items=5), dict(items='items.jsonl')):
-            with self.subTest(msg='a search', kw=kw), self.assertRaises(J.BadJob):
-                J.check(job(**kw))
+    def test_work_list_jobs_were_removed(self):
+        # Empty defaults remain parseable for backward compatibility.
         prog = dict(program=['x.py'], code='main', shared=False, t_min=None, t_max=None)
-        for kw in (dict(items=[]), dict(items=None), dict(items=5), dict(lease_s='junk'), dict(lease_s=600)):
-            with self.subTest(msg='a program', kw=kw), self.assertRaises(J.BadJob):
+        checked = J.check(job(**prog))
+        self.assertEqual((checked['items'], checked['items_gen'], checked['lease_s'],
+                          checked['item_concurrency'], checked['split_depth'], checked['list_results']),
+                         ('', [], 900, 1, 0, ''))
+        # Non-empty items/items_gen or non-default work-list fields raise BadJob with the #818 pointer.
+        wlj = dict(program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
+                   workdir='rust/certsearch', t_min=None, t_max=None)
+        for kw in (dict(items='items.jsonl'), dict(items_gen=['mk.py']), dict(lease_s=600),
+                   dict(item_concurrency=2), dict(split_depth=1), dict(list_results='s3')):
+            with self.subTest(job=kw), self.assertRaisesRegex(J.BadJob, r'removed \(#818\)'):
+                J.check(job(**dict(wlj, **kw)))
+        # Shared program job without items is refused as single-node only.
+        with self.assertRaises(J.BadJob):
+            J.check(job(**wlj))
+        # Wrong types still fail validation.
+        for kw in (dict(items=[]), dict(items=None), dict(items=5), dict(items_gen='mk.py')):
+            with self.subTest(bad_type=kw), self.assertRaises(J.BadJob):
                 J.check(job(**dict(prog, **kw)))
-        self.assertEqual(J.check(job(**prog))['lease_s'], 900)        # the default stays valid
-
-    def test_job_py_start_makes_a_work_list_job_from_items_and_lease_min(self):
-        base = ['start', 'sweep-1', '--code', 'b2' * 20, '--workdir', 'rust', '--program', 'run_item.py {item} {item_out}',
+        # CLI flags remain registered for one release and exit cleanly with the #818 pointer.
+        base = ['start', 'sweep-1', '--code', 'b2' * 20, '--program', 'run.py {out}',
                 '--what', 'x', '--learn', 'y', '--series', 'z']
-        w = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl', '--lease-min', '10']))
-        with self.assertRaises(J.BadJob):              # a search job takes no lease
-            J.check(job(**cli.wanted(cli.parser().parse_args(
-                ['start', 'x', '--t', '9', '--lease-min', '10'])), about={}))
-        self.assertEqual((w['shared'], w['items'], w['lease_s']), (True, 'items.jsonl', 600))
-        J.check(job(**dict(w, t_min=None, t_max=None, about={})))      # the description is checked on its own
-        one = cli.wanted(cli.parser().parse_args(base))
-        self.assertEqual((one['shared'], 'items' in one, 'lease_s' in one), (False, False, False))
-        conc = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl', '--item-concurrency', '4']))
-        self.assertEqual(conc['item_concurrency'], 4)
-        checked = J.check(job(**dict(conc, t_min=None, t_max=None, about={})))
-        self.assertEqual(J.job_env({}, 'n1', URI, checked)['PISOT_TEST_ITEM_CONCURRENCY'], '4')
-        self.assertEqual(J.stored(checked)['item_concurrency'], 4)
-        default_wl = J.check(job(**dict(w, t_min=None, t_max=None, about={})))
-        self.assertNotIn('item_concurrency', J.stored(default_wl))
-        self.assertNotIn('PISOT_TEST_ITEM_CONCURRENCY', J.job_env({}, 'n1', URI, default_wl))
-        for bad in (0, 65, True, '4'):
-            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
-                J.check(job(**dict(w, t_min=None, t_max=None, about={}, item_concurrency=bad)))
-        with self.assertRaises(J.BadJob):
-            J.check(job(**dict(one, t_min=None, t_max=None, about={}, item_concurrency=2)))
-        with self.assertRaises(J.BadJob):
-            J.check(job(item_concurrency=2))
+        for flag in (['--items', 'items.jsonl'], ['--items-from', 'mk.py'], ['--batch', '50'],
+                     ['--lease-min', '10'], ['--item-concurrency', '4'], ['--split-depth', '2'],
+                     ['--big-results', 's3']):
+            with self.subTest(flag=flag):
+                with self.assertRaisesRegex(J.BadJob, r'removed \(#818\)'):
+                    cli.wanted(cli.parser().parse_args(base + flag))
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                    cli.main(base + flag)
+                self.assertIn('work-list jobs (--items/--items-from/--batch) were removed (#818)', str(cm.exception))
 
-    def test_split_depth_and_big_results_are_off_by_default_and_belong_to_a_work_list_job(self):
-        base = ['start', 'sweep-1', '--code', 'b2' * 20, '--workdir', 'rust', '--program', 'run_item.py {item} {item_out}',
-                '--what', 'x', '--learn', 'y', '--series', 'z']
-        blank = dict(t_min=None, t_max=None, about={})
-        plain = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl']))
-        self.assertNotIn('split_depth', plain)
-        self.assertNotIn('list_results', plain)
-        env = J.job_env({}, 'n1', URI, J.check(job(**dict(plain, **blank))))
-        self.assertNotIn('PISOT_TEST_ITEM_SPLIT_DEPTH', env)
-        self.assertNotIn('PISOT_TEST_LIST_RESULTS', env)
-        on = cli.wanted(cli.parser().parse_args(base + ['--items', 'items.jsonl', '--split-depth', '2',
-                                                        '--big-results', 's3']))
-        checked = J.check(job(**dict(on, **blank)))
-        env = J.job_env({}, 'n1', URI, checked)
-        self.assertEqual((env['PISOT_TEST_ITEM_SPLIT_DEPTH'], env['PISOT_TEST_LIST_RESULTS']), ('2', 's3'))
-        self.assertEqual((J.stored(checked)['split_depth'], J.stored(checked)['list_results']), (2, 's3'))
-        for bad in (-1, 5, True, '2'):
-            with self.subTest(depth=bad), self.assertRaises(J.BadJob):
-                J.check(job(**dict(plain, **blank, split_depth=bad)))
-        with self.assertRaises(J.BadJob):
-            J.check(job(**dict(plain, **blank, list_results='gcs')))
-        one = cli.wanted(cli.parser().parse_args(base))                          # a program job with no items
-        for kw in (dict(split_depth=1), dict(list_results='s3')):
-            with self.subTest(kw=kw), self.assertRaises(J.BadJob):
-                J.check(job(**dict(one, **blank, **kw)))
-            with self.subTest(search=kw), self.assertRaises(J.BadJob):
-                J.check(job(**kw))
-
-    def test_a_list_made_by_a_script_is_a_work_list_job_and_nothing_else_may_carry_it(self):
+    def test_the_verifiers_settings_are_allowed_for_a_survivors_or_program_job_only(self):
         sha = 'b2' * 20
-        gen = dict(program=['check_item.py', '{item}', '{item_out}'], code=sha, workdir='muse-resume/pipeline',
-                   shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])
-        checked = J.check(job(**gen))
-        env = J.job_env({}, 'n1', URI, checked)
-        self.assertEqual(env['PISOT_TEST_ITEMS'], '@generated')
-        self.assertEqual(json.loads(env['PISOT_TEST_ITEMS_GEN']), ['check_item.py', 'make-items', 'a/s.jsonl'])
-        self.assertIn('items_gen', J.stored(checked))
-        plain = J.check(job(**dict(gen, items_gen=[], items='items.jsonl')))
-        self.assertNotIn('items_gen', J.stored(plain))                     # older nodes still read every other job
-        self.assertNotIn('PISOT_TEST_ITEMS_GEN', J.job_env({}, 'n1', URI, plain))
-        for bad in (dict(items='items.jsonl'),                              # both
-                    dict(items_gen=['check_item.py'] * (J.MAX_ARGS + 1)), dict(items_gen=['run.sh']), dict(items_gen=['../x.py']),
-                    dict(items_gen=[1]), dict(items_gen='check_item.py'), dict(items_gen=['a.py', 'b\nc']),
-                    dict(shared=False), dict(code='main'), dict(t_min=12, t_max=12)):
-            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
-                J.check(job(**dict(gen, **bad)))
-        for kw in (dict(program=[], code='', workdir='', shared=False), dict()):
-            with self.subTest(other=kw), self.assertRaises(J.BadJob):       # a search or an unrelated job cannot carry it
-                J.check(job(**dict(kw, items_gen=['check_item.py'])))
-
-    def test_the_verifiers_settings_are_allowed_for_a_survivors_batch_job_only(self):
-        sha = 'b2' * 20
-        gen = dict(program=['check_item.py', '{item}', '{item_out}'], code=sha, workdir='muse-resume/pipeline',
-                   shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])
-        ok = J.check(job(**dict(gen, settings={'PISOT_TEST_BB': 'c', 'PISOT_TEST_MAX_NODES': '1000'})))
+        # Preset program jobs (survivors/certs/recheck collapsed into program) accept these settings.
+        prog = dict(program=['muse-resume/pipeline/check_run.py', '--test-run', '{run_id}', '--run-dir', '{run_dir}',
+                             '--survivors', 'a/s.jsonl', '--workers', '{workers}'],
+                    code=sha, workdir='', shared=False, t_min=None, t_max=None, copy=True)
+        ok = J.check(job(**dict(prog, settings={'PISOT_TEST_BB': 'c', 'PISOT_TEST_MAX_NODES': '1000'})))
         env = J.job_env({}, 'n1', URI, ok)
         self.assertEqual((env['PISOT_TEST_BB'], env['PISOT_TEST_MAX_NODES']), ('c', '1000'))
         with self.assertRaises(J.BadJob):
-            J.check(job(**dict(gen, settings={'PISOT_TEST_BB': 'rust'})))   # still checked against its pattern
-        listed = dict(gen, items_gen=[], items='items.jsonl')
-        with self.assertRaises(J.BadJob):                                   # an ordinary list job has no use for them
-            J.check(job(**dict(listed, settings={'PISOT_TEST_BB': 'c'})))
-
-    def test_job_py_start_with_survivors_and_batch_makes_the_work_list_job_of_check_item(self):
-        base = ['start', 'surv-1', '--survivors', 'analysis/survivor_budgets/hard.jsonl', '--batch', '50',
-                '--code', 'b2' * 20, '--what', 'x', '--learn', 'y', '--series', 'z']
-        w = cli.wanted(cli.parser().parse_args(base + ['--t', '12-14', '--per-cell', '3', '--set', 'PISOT_TEST_BB=c']))
-        self.assertEqual((w['shared'], w['program'][0], w['workdir']), (True, 'check_item.py', 'muse-resume/pipeline'))
-        self.assertEqual(w['items_gen'], ['check_item.py', 'make-items', 'analysis/survivor_budgets/hard.jsonl',
-                                          '--per-item', '50', '--t-min', '12', '--t-max', '14', '--per-cell', '3'])
-        for gone in ('survivors', 't_min', 't_max', 'per_cell'):
-            self.assertNotIn(gone, w)                                       # the job is a plain work-list job now
-        checked = J.check(job(**dict(w, t_min=None, t_max=None, about={})))
-        self.assertEqual(J.work_of(checked), 'program')
-        plain = cli.wanted(cli.parser().parse_args(base))
-        self.assertEqual(plain['items_gen'][-2:], ['--per-item', '50'])
-        for bad in (['--program', 'x.py'], ['--items', 'i.jsonl'], ['--items-from', 'g.py'], ['--alone'],
-                    ['--node', 'n1'], ['--cells', 'A12,1,3'], ['--workdir', 'rust']):
-            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
-                cli.wanted(cli.parser().parse_args(base + bad))
-        with self.assertRaises(J.BadJob):                                   # no commit: nodes could not agree on the file
-            cli.wanted(cli.parser().parse_args([x for x in base if x not in ('--code', 'b2' * 20)]))
+            J.check(job(**dict(prog, settings={'PISOT_TEST_BB': 'rust'})))   # still checked against its pattern
+        # Search jobs and proof jobs still refuse them.
         with self.assertRaises(J.BadJob):
-            cli.wanted(cli.parser().parse_args(['start', 'x', '--batch', '5', '--code', 'b2' * 20]))   # needs --survivors
-        with self.assertRaises(J.BadJob):
-            cli.wanted(cli.parser().parse_args([a if a != '50' else '0' for a in base]))
-        for bad in (['--batch', '501'], ['--t', '14-12'], ['--split-depth', '1']):
-            with self.subTest(bad=bad), self.assertRaises(J.BadJob):
-                cli.wanted(cli.parser().parse_args(base + bad))
-        for path in ('/etc/passwd', '../../x', 'a/../b.jsonl'):
-            with self.subTest(path=path), self.assertRaises(J.BadJob):
-                cli.wanted(cli.parser().parse_args([path if a == 'analysis/survivor_budgets/hard.jsonl' else a for a in base]))
-        import importlib.util
-        spec = importlib.util.spec_from_file_location(
-            'check_item_for_limit', os.path.join(os.path.dirname(J.__file__), '..', 'muse-resume', 'pipeline', 'check_item.py'))
-        item_mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(item_mod)
-        self.assertEqual(cli.BATCH_MAX, item_mod.MAX_PER_ITEM)               # the largest item the program itself accepts
-        alone = cli.wanted(cli.parser().parse_args(['start', 'x', '--survivors', 'a/s.jsonl']))      # without --batch: as before
-        self.assertEqual((alone['shared'], alone['survivors'], 'items_gen' in alone), (False, 'a/s.jsonl', False))
-
-    def test_the_two_jobs_of_a_recheck_on_many_nodes_are_ordinary_jobs(self):
-        """docs/WORK_LIST_JOBS.md, "Rechecking on many nodes": a staging job, then a work-list job, no new flag."""
-        common = ['--code', 'b2' * 20, '--workdir', 'muse-resume/pipeline', '--what', 'x', '--learn', 'y', '--series', 'z']
-        stage = cli.wanted(cli.parser().parse_args(
-            ['start', 'stage-1', '--program', 'recheck_item.py stage /var/lib/pisot/data/recheck_inputs/t14/out/root {out}',
-             '--node', 'n1'] + common))
-        J.check(job(**dict(stage, t_min=None, t_max=None, about={})))
-        self.assertEqual((stage['shared'], stage['nodes']), (False, ['n1']))
-        sha = 'ab' * 32
-        check = cli.wanted(cli.parser().parse_args(
-            ['start', 'recheck-1', '--program', 'recheck_item.py {item} {item_out} {workers}',
-             '--items-from', f'recheck_item.py make-items --stage stage-1 --expect-sha256 {sha}'] + common))
-        done = J.check(job(**dict(check, t_min=None, t_max=None, about={})))
-        self.assertEqual((J.work_of(done), done['shared'], done['proof']), ('program', True, False))
-        self.assertEqual(done['items_gen'][:4], ['recheck_item.py', 'make-items', '--stage', 'stage-1'])
-        self.assertEqual(done['items_gen'][-1], sha)
-
-    def test_items_from_makes_a_work_list_job_from_a_script(self):
-        args = ['start', 'x', '--code', 'b2' * 20, '--program', 'run.py {item} {item_out}',
-                '--items-from', 'mk.py 3 --flag', '--what', 'x', '--learn', 'y', '--series', 'z']
-        w = cli.wanted(cli.parser().parse_args(args))
-        self.assertEqual((w['items_gen'], w['shared']), (['mk.py', '3', '--flag'], True))
-        J.check(job(**dict(w, t_min=None, t_max=None, about={})))
-
-    def test_retry_starts_a_work_list_job_again_like_any_other_job(self):
-        # After a crash or an outage it is the right command. It does not reset item failures (the docs say so).
-        class Store:
-            def __init__(self, spec):
-                self.spec = spec
-
-            def get(self, jid):
-                return self.spec
-
-            def change(self, jid, edit):
-                self.spec = edit(self.spec)
-                return self.spec
-
-            def nodes(self):
-                return {}
-        wlj = J.check(job(id='sweep-1', program=['run_item.py', '{item}', '{item_out}'], code='a1' * 20, shared=True,
-                          t_min=None, t_max=None, items='items.jsonl', lease_s=600, state='stopped', started_ts=1,
-                          about=ABOUT))
-        st = Store(wlj)
-        with contextlib.redirect_stdout(io.StringIO()):
-            cli.start(st, cli.parser().parse_args(['start', 'sweep-1', '--retry']), 9100)
-        self.assertEqual((st.spec['state'], st.spec['started_ts']), ('on', 9100))     # nodes that gave up try again
+            J.check(job(settings={'PISOT_TEST_BB': 'c'}))
 
     def test_jobs_without_a_program_are_stored_as_older_nodes_read_them(self):
         plain = J.stored(J.check(job()))
@@ -630,9 +515,18 @@ class Nodes(unittest.TestCase):
         self.write('home/.local/bin/systemctl', '#!/bin/sh\necho running\n', 0o755)
         self.write('events', '')
         subprocess.run(['git', 'init', '-q', os.path.join(t, 'src')], check=True)
+        # Every job is pinned (docs/JOBS.md, "Pinned code"), so these nodes run each job from a checkout of a commit of
+        # this throwaway repository, through the real job_code.sh. The commit has what job_code.sh needs: its own name
+        # (the mark of code that knows test jobs), a build that builds nothing, and a run.sh that starts the real one
+        # with the checkout as its source, as the idle node runs the real one with src.
+        self.write('src/.gitignore', 'q_search_checkpoint\n__pycache__\nenum_q\nenum_q.prev\n')
+        self.write('src/cluster/node/job_code.sh', '#!/bin/sh\n# the mark: this code knows test jobs\n', 0o755)
+        self.write('src/cluster/build_linux.sh', '#!/bin/sh\nexit 0\n', 0o755)
+        self.write('src/cluster/node/run.sh', f'#!/bin/bash\nexec bash "{HERE}/run.sh" "$@"\n', 0o755)
+        self.snapshots = 0
         self.env = dict({k: v for k, v in os.environ.items() if not k.startswith(('PISOT_', 'ENUM_Q_'))},
                         T=t, HOME=os.path.join(t, 'home'), PATH=f'{t}/home/.local/bin:{os.environ["PATH"]}',
-                        FAKE_AWS_ROOT=os.path.join(t, 's3'))
+                        FAKE_AWS_ROOT=os.path.join(t, 's3'), PISOT_TEST_PIN_REPO=os.path.join(t, 'src'))
         # The CLI transport everywhere, as on nodes whose boto3 is too old.
         real_boto, J.s3_queue.boto3 = J.s3_queue.boto3, None
         self.addCleanup(setattr, J.s3_queue, 'boto3', real_boto)
@@ -669,12 +563,41 @@ class Nodes(unittest.TestCase):
                              start_new_session=True, env=dict(
                                  self.env, PISOT_NODE_NAME=name, PISOT_SRC=os.path.join(self.t, 'src'),
                                  PISOT_DATA=os.path.join(self.t, 'data', name), PISOT_JOBS=URI,
-                                 PISOT_POST='off', PISOT_WORKERS='1', PISOT_IDLE_GRACE_MIN='1',
+                                 PISOT_POST='off', PISOT_WORKERS='1', PISOT_IDLE_GRACE_SEC='60',
                                  PISOT_JOBS_POLL_SEC='0.3', PISOT_JOBS_CRASH_WAIT_SEC='0.1', **env))
         self.procs.append(p)
         return p
 
+    def snapshot(self, proof):
+        """Commit what src holds now and push it to the throwaway origin, where a node's job_code.sh finds it: a
+        proof job's commit as main (a proof job runs only on origin/main), a test job's on a branch of its own.
+        Returns the commit."""
+        src = os.path.join(self.t, 'src')
+
+        def git(*args):
+            return subprocess.run(['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        if not git('remote'):
+            origin = os.path.join(self.t, 'pins.git')
+            subprocess.run(['git', 'init', '-q', '--bare', origin], check=True)
+            git('remote', 'add', 'origin', origin)
+        git('add', '-A')
+        if git('status', '--porcelain'):
+            git('commit', '-q', '-m', 'what the next job runs')
+        self.snapshots += 1
+        git('push', '-q', '--force', 'origin', 'HEAD:refs/heads/' + ('main' if proof else f'pins/{self.snapshots}'))
+        return git('rev-parse', 'HEAD')
+
     def job(self, *args):
+        # A new job runs on what src holds now: a test job is pinned to that commit, a proof job gets it as main.
+        if args[0] == 'start' and '--pin' not in args and self.store.get(args[1]) is None:
+            sha = self.snapshot('--proof' in args)
+            if '--proof' not in args:
+                args += ('--pin', sha)
+        # The simulator queues a job first and starts its nodes after, so `start` finds no node on: it says the wait is
+        # meant (docs/JOBS.md, "A job no node can take"; cluster/ops/test_start_needs_wake.py tests the refusal).
+        if args[0] == 'start' and '--wake' not in args and '--queue-only' not in args:
+            args += ('--queue-only',)
         if args[0] == 'start' and ('--t' in args or '--cells' in args) and '--proof' not in args and '--what' not in args:
             args += ('--what', f'The small rows are searched for the job called {args[1]}, to try out the job list.',
                      '--learn', 'Whether the machines take the jobs in the right order and finish every one.',
@@ -996,6 +919,7 @@ class Nodes(unittest.TestCase):
 
     def program_job(self, jid, sha, program='gen/prog.py {out}/roots {workers}', *extra):
         return self.job('start', jid, '--code', sha, '--workdir', 'tools', '--program', program, *extra,
+                        '--cell-feed', 'no', '--cell-feed-reason', 'A small test program that visits no cells at all.',
                         '--what', f'A small program is run as the job called {jid}, to try out program jobs.',
                         '--learn', 'Whether a program job runs, stops, starts again and uploads what it wrote.',
                         '--series', 'This test stands alone and has no follow-up.')
@@ -1243,14 +1167,21 @@ class Nodes(unittest.TestCase):
                 "    p = os.path.join(os.environ['PISOT_TEST_DIR'], n)\n"
                 "    os.makedirs(os.path.dirname(p), exist_ok=True)\n    open(p, 'w').write(name)\n"))
         self.write('src/analysis/test_run_report.py', 'print("REPORT OF THE RUN")\n')
+        src = os.path.join(self.t, 'src')
+        git = ['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(git + ['add', 'muse-resume/pipeline/certcheck_run.py',
+                              'muse-resume/pipeline/recheck_run.py', 'analysis/test_run_report.py'], check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'stub checkers'], check=True)
+        return subprocess.run(['git', '-C', src, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                              check=True).stdout.strip()
 
     def results(self, jid, node='n1'):
         return os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', jid, 'results', node)
 
     def test_certificate_checks_and_rechecks_run_as_jobs_and_send_their_results(self):
-        self.stub_checkers()
-        self.ok('start', 'crt', '--certs', '/data/certs-t15', '--node', 'n1', '--set', 'PISOT_TEST_CERTCHECK_MODE=both',
-                '--workers', '3', '--by', 'Drew', *self.ABOUT)
+        sha_code = self.stub_checkers()
+        self.ok('start', 'crt', '--certs', '/data/certs-t15', '--code', sha_code, '--node', 'n1',
+                '--set', 'PISOT_TEST_CERTCHECK_MODE=both', '--workers', '3', '--by', 'Drew', *self.ABOUT)
         self.node()
         self.until('n1 crt started')
         seen = self.seen('n1', 'crt')
@@ -1262,7 +1193,8 @@ class Nodes(unittest.TestCase):
                          ['speculative', 'both', 'verification', 'Drew', ''])
         self.assertIn('certificate files', J.run_about.decode(seen['env']['PISOT_TEST_ABOUT'])['what'])
         sha = 'a' * 64
-        self.ok('start', 'rck', '--recheck', 't14/out/root', '--node', 'n1', '--set', f'PISOT_TEST_RECHECK_SHA256={sha}',
+        self.ok('start', 'rck', '--recheck', 't14/out/root', '--code', sha_code, '--node', 'n1',
+                '--set', f'PISOT_TEST_RECHECK_SHA256={sha}',
                 *[w.replace('to try out', 'a second time to try out') for w in self.ABOUT])
         self.write('end.crt', '0')
         self.until('n1 rck started')
@@ -1270,7 +1202,8 @@ class Nodes(unittest.TestCase):
         # Its results were there before it was marked done, without code and checkpoints. The
         # node's journal and settings come with them.
         self.assertEqual(sorted(os.listdir(self.results('crt'))),
-                         ['job_done', 'journal_excerpt.log', 'node_settings.txt', 'report.md', 'worker_out.txt'])
+                         ['job_done', 'journal_excerpt.log', 'node_settings.txt', 'program.json', 'program.log',
+                          'report.md', 'run.json', 'worker_out.txt'])
         seen = self.seen('n1', 'rck')
         self.assertEqual(seen['argv'][-4:], ['--dir', os.path.join(self.t, 'data/n1/recheck_inputs/t14/out/root'),
                                              '--workers', '1'])         # back to the node's own number
@@ -1278,17 +1211,17 @@ class Nodes(unittest.TestCase):
         self.assertNotIn('PISOT_TEST_CERTCHECK_MODE', seen['env'])
         # A stopped job sends what it has.
         self.ok('stop', 'rck')
-        self.until('n1 rck stopped-SIGUSR1')
+        self.until('n1 rck stopped-SIGTERM')
         self.until('n1 idle no job for this node')
         self.assertTrue(os.path.exists(os.path.join(self.results('rck'), 'report.md')))
 
     def test_wait_follows_a_job_and_judges_the_verdict(self):
-        self.stub_checkers()
+        sha_code = self.stub_checkers()
         self.env['TEST_RUNS_DIR'] = os.path.join(self.t, 'runs')
         self.write('runs/rck/n1/recheck_result.json', '{"passed": true}')      # an old copy must not be believed
         self.node()
         for jid, verdict, rc in (('rck', False, 1), ('rck2', True, 0)):
-            self.ok('start', jid, '--recheck', 'a/b', '--node', 'n1',
+            self.ok('start', jid, '--recheck', 'a/b', '--code', sha_code, '--node', 'n1',
                     *[w.replace('job list', f'job list for {jid}') for w in self.ABOUT])
             self.until(f'n1 {jid} started')
             self.write(f'data/n1/speculative/{jid}/recheck_result.json', json.dumps({'passed': verdict}))
@@ -1409,8 +1342,8 @@ class Nodes(unittest.TestCase):
             self.assertNotIn(secret, text)
 
     def test_a_copy_that_fails_does_not_hold_up_the_job(self):
-        self.stub_checkers()
-        self.ok('start', 'crt', '--certs', '~/certs', '--node', 'n1', *self.ABOUT)
+        sha_code = self.stub_checkers()
+        self.ok('start', 'crt', '--certs', '~/certs', '--code', sha_code, '--node', 'n1', *self.ABOUT)
         self.write('end.crt', '0')
         self.node(FAKE_AWS_FAIL='s3 sync')
         self.state('crt', 'done')
@@ -1541,84 +1474,28 @@ class Nodes(unittest.TestCase):
         self.until_file(os.path.join(self.results('cr3'), 'rows.txt'))
         self.until_uncopied([])
 
-    def test_a_watch_job_ends_with_its_program_and_the_node_stays_up_until_then(self):
-        self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
-        self.write('src/analysis/test_run_report.py', 'print("REPORT OF THE RUN")\n')
-        self.write('units', 'p1kit-runner@7.service loaded active running x\n')
-        self.ok('start', 'wch', '--watch-unit', 'p1kit-runner@*.service', '--node', 'n1',
-                '--set', 'PISOT_TEST_FOREIGN_GAP=1', *self.ABOUT)
-        self.node(PISOT_FOREIGN_TICK='0.1')
-        stages = os.path.join(self.t, 'data', 'n1', 'speculative', 'wch', 'stages.json')
-
-        def result(want):
-            end, got = time.time() + 20, None
-            while time.time() < end:
-                try:
-                    with open(stages) as f:
-                        got = json.load(f)['result']
-                except (OSError, ValueError):
-                    pass
-                if got == want:
-                    return
-                time.sleep(0.05)
-            self.fail(f'the watch says {got}, not {want}')
-        result('running')
-        # Stopped early: the program goes on, so the node must not power off under it.
-        self.assertIn('was not touched', self.ok('stop', 'wch'))
-        result('stopped')
-        time.sleep(1.5)
-        self.assertEqual(self.events(), [])             # no grace period
-        self.assertFalse(self.store.nodes()['n1']['idle_poweroff'])
-        with open(os.path.join(self.t, 'log.n1')) as f:
-            self.assertIn('staying on, because p1kit-runner@7.service is still running', f.read())
-        # Watched again, until it ends: the job is done, and the node idles as usual.
-        self.ok('start', 'wch')
-        result('running')
-        self.write('units', '')
-        self.state('wch', 'done')
-        self.until('n1 idle no job for this node')
-        self.assertTrue(os.path.exists(os.path.join(self.results('wch'), 'report.md')))
-        self.assertNotIn('n1 sudo poweroff', self.events())
-
-    def test_a_node_kept_up_by_a_watched_program_idles_as_usual_once_it_ends(self):
-        self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
-        self.write('units', 'p1kit-runner@7.service loaded active running x\n')
-        self.assertIn('Nothing was added', self.job('start', 'wch', '--watch-unit', 'p1kit-runner@*.service', '--node',
-                                                    'n1', '--wake', '1', *self.ABOUT).stderr)
-        self.ok('start', 'wch', '--watch-unit', 'p1kit-runner@*.service', '--node', 'n1',
-                '--set', 'PISOT_TEST_FOREIGN_GAP=1', *self.ABOUT)
-        self.assertIn('no node was started', self.job('wake', 'wch').stderr)
-        self.ok('stop', 'wch')
-        self.node()
-        time.sleep(1.5)
-        self.assertEqual(self.events(), [])
-        self.write('units', '')
-        self.until('n1 idle no job for this node')
-
-    def test_a_watch_that_ended_as_it_was_stopped_watches_again(self):
-        self.write('home/.local/bin/systemctl', self.SYSTEMCTL, 0o755)
-        env = J.job_env({}, 'n1', URI, J.check(dict(job('w', watch='x@*.service', nodes=['n1'], shared=False, t_min=None,
-                                                        t_max=None, started_ts=5, about=ABOUT),
-                                                    settings={'PISOT_TEST_FOREIGN_GAP': '1'})))
-        env.update(self.env, PISOT_SRC=os.path.join(self.t, 'src'), PISOT_DATA=os.path.join(self.t, 'data', 'n1'),
-                   PISOT_FOREIGN_TICK='0.1', PISOT_TEST_FOREIGN_WAIT='1')
-
-        def run():
-            return subprocess.run(['bash', os.path.join(HERE, 'run.sh')], env=env, capture_output=True, text=True,
-                                  check=False, timeout=60)
-        self.assertEqual(run().returncode, 0)
-        self.assertIn('already finished', run().stdout)         # the same start: nothing to do
-        env['PISOT_JOB_STARTED'] = '6'                          # a person started it again
-        out = run()
-        self.assertEqual(out.returncode, 0)
-        self.assertNotIn('already finished', out.stdout)
+    def test_watch_is_removed_with_pointer_to_program(self):
+        for raw in (
+            dict(id='w1', watch='x.service', nodes=['n1'], shared=False, t_min=None, t_max=None, about=ABOUT),
+            dict(id='w2', watch_log='/var/log/x.log', nodes=['n1'], shared=False, t_min=None, t_max=None, about=ABOUT),
+        ):
+            with self.subTest(raw=raw), self.assertRaises(J.BadJob) as cm:
+                J.check(raw)
+            self.assertIn('#818', str(cm.exception))
+            self.assertIn('--program', str(cm.exception))
+        for flag in (('--watch-unit', 'p1kit-runner@*.service'), ('--watch-log', '/var/log/x.log')):
+            with self.subTest(flag=flag):
+                out = self.job('start', 'wch', *flag, '--node', 'n1', *self.ABOUT)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn('#818', out.stderr)
+                self.assertIn('--program', out.stderr)
 
     def test_a_stop_during_the_copy_ends_soon_and_the_finished_job_is_done(self):
-        self.stub_checkers()
+        sha_code = self.stub_checkers()
         real = f'exec "{sys.executable}" "{REPO}/analysis/fake_aws.py" "$@"'
         self.write('home/.local/bin/aws', '#!/bin/sh\ncase "$*" in "s3 sync"*) echo copying >> "$T/events"; exec sleep 300 ;; '
                    f'esac\n{real}\n', 0o755)
-        self.ok('start', 'crt', '--certs', '~/certs', '--node', 'n1', *self.ABOUT)
+        self.ok('start', 'crt', '--certs', '~/certs', '--code', sha_code, '--node', 'n1', *self.ABOUT)
         self.write('end.crt', '0')
         n = self.node(PISOT_JOBS_COPY_STOP_SEC='2')
         self.until('copying')
@@ -1629,9 +1506,11 @@ class Nodes(unittest.TestCase):
         self.assertEqual(self.store.get('crt')['state'], 'done')
 
     def test_a_job_that_has_spent_its_budget_is_stopped_and_the_node_goes_on(self):
-        self.ok('start', 'dear', '--t', '9', '--budget', '0.01', '--priority', '1')
+        # 0.05 dollars lasts about 7 s at this price: long enough for a pinned job to finish preparing its code
+        # and start (0.01, about 1.3 s, could run out while preparing, so the job never started).
+        self.ok('start', 'dear', '--t', '9', '--budget', '0.05', '--priority', '1')
         self.ok('start', 'next', '--t', '9')
-        self.node(PISOT_HOURLY_USD='20')                # 0.01 dollars in about 1.3 s
+        self.node(PISOT_HOURLY_USD='20')
         self.until('n1 dear started')
         self.until('n1 dear stopped-SIGUSR1')           # drained: running searches save their place
         self.until('n1 next started')
@@ -1639,8 +1518,8 @@ class Nodes(unittest.TestCase):
         self.assertEqual(self.events().count('n1 dear started'), 1)
         self.assertNotIn('n1 sudo poweroff', self.events())
         out = self.ok('list')
-        self.assertIn('its budget of $0.01 is spent on this node', out)
-        self.assertIn('at most $0.01 a node', out)
+        self.assertIn('its budget of $0.05 is spent on this node', out)
+        self.assertIn('at most $0.05 a node', out)
         self.ok('start', 'dear', '--retry', '--budget', '5')            # a person allows more
         self.until('n1 dear started', 2)
 
@@ -1734,15 +1613,43 @@ class Rules(unittest.TestCase):
     def test_the_report_says_whether_the_node_powers_off_when_idle(self):
         sent = []
         for env, want in (({}, True), ({'PISOT_POWEROFF_WHEN_IDLE': '0'}, False),
-                          ({'PISOT_HOLD': '1'}, False), ({'PISOT_IDLE_GRACE_MIN': '10'}, True)):
+                          ({'PISOT_HOLD': '1'}, False), ({'PISOT_IDLE_GRACE_SEC': '600'}, True)):
             x = self.loop()
             x.env = env
             x.store.report = lambda node, what: sent.append(what) or True
             x.reported = (None, 0)
             x.report()
             self.assertEqual(sent[-1]['idle_poweroff'], want, env)
-        self.assertEqual(sent[-1]['grace_min'], 10)
-        self.assertEqual(sent[0]['grace_min'], 5)   # the default
+        self.assertEqual(sent[-1]['grace_sec'], 600)
+
+    def test_the_report_says_when_the_grace_period_ends(self):
+        import grace_state
+        sent = []
+        x = self.loop(job('a'))
+        x.store.report = lambda node, what: sent.append(what) or True
+        path = os.path.join(x.data, grace_state.NAME)
+        real = time.time()
+        grace_state.write(path, until=real + 30)
+        x.reported = (None, 0)
+        x.report()
+        self.assertEqual(sent[-1]['grace_until'], int(real + 30))
+        self.assertNotIn('grace_stay', sent[-1])
+        grace_state.write(path, stay=True)                          # a stay_up file pauses the countdown
+        x.reported = (None, 0)
+        x.report()
+        self.assertTrue(sent[-1]['grace_stay'])
+        self.assertNotIn('grace_until', sent[-1])
+        grace_state.clear(path)
+        x.reported = (None, 0)
+        x.report()
+        self.assertNotIn('grace_until', sent[-1])
+        self.assertNotIn('grace_stay', sent[-1])
+        grace_state.write(path, until=real + 30)                    # a node with a job is not in its grace period
+        x.job = dict(x.jobs['a'], proof=True)
+        x.reported = (None, 0)
+        x.report()
+        self.assertNotIn('grace_until', sent[-1])
+        self.assertEqual(sent[0]['grace_sec'], 45)   # the default
 
     def test_order(self):
         x = self.loop(job('new', created_ts=9), job('old', created_ts=2), job('top', created_ts=10, priority=1),
@@ -1784,6 +1691,115 @@ class Rules(unittest.TestCase):
 
     def idle_start(self, x):
         return self.begin(x)
+
+    def started_with(self, x, job=None):
+        """The command the node runs for a job, or for the idle run.sh (nothing is really started)."""
+        with mock.patch.object(job_loop.subprocess, 'Popen') as popen, mock.patch.object(x, 'report'):
+            x.start(job)
+        return popen.call_args.args[0]
+
+    def test_a_pinned_job_starts_from_its_own_checkout_and_every_other_start_is_as_before(self):
+        sha = 'b' * 40
+        x = self.loop(job('p', pin=sha), job('u'))
+        run_sh = ['bash', os.path.join(job_loop.HERE, 'run.sh')]
+        pinned, plain = x.store.jobs()[0]['p'], x.store.jobs()[0]['u']
+        self.assertEqual(self.started_with(x, pinned),
+                         ['bash', os.path.join(job_loop.HERE, 'job_code.sh'), x.src, x.data, sha])
+        self.assertEqual(self.started_with(x, plain), run_sh)        # no pin: today's command
+        self.assertEqual(self.started_with(x), run_sh)               # idle: the node's own run.sh
+        self.assertNotIn('PISOT_SRC', self.begin(x, pinned))          # job_code.sh sets it for the checkout, not the loop
+
+    def under_job_loop(self, **kw):
+        """A loop that is running a pinned job asked to update its node 60 s in. The job's clock starts at 1000."""
+        sha = 'c' * 40
+        x = self.loop(job('p', pin=sha, settings={'PISOT_TEST_UPDATE_UNDER_JOB_SEC': '60'}, **kw))
+        x.job, x.child_since = x.store.jobs()[0]['p'], self.now[0]
+        return x
+
+    def test_a_pinned_job_has_the_node_updated_under_it_once_and_the_loop_restarts_between_jobs(self):
+        x = self.under_job_loop()
+        heads = iter(['a' * 40, 'b' * 40])
+        with mock.patch.object(x, 'head', side_effect=lambda: next(heads)), \
+                mock.patch.object(job_loop.subprocess, 'run') as run:
+            self.now[0] = 1059.0
+            x.update_under_job()
+            run.assert_not_called()                                    # not yet
+            self.now[0] = 1060.0
+            x.update_under_job()
+            # Plain update.sh with only the stray guard off: never --force, which also skips the ENUM_Q_VERSION hold.
+            self.assertEqual(run.call_args.args[0], ['bash', os.path.join(job_loop.HERE, 'update.sh')])
+            self.assertEqual(run.call_args.kwargs['env']['PISOT_STRAY_GUARD'], '0')
+            self.now[0] = 5000.0
+            x.update_under_job()
+            self.assertEqual(run.call_count, 1)                        # once, however long the job runs
+        self.assertTrue(x.restart_when_idle)
+        with open(os.path.join(x.data, 'worker.log')) as f:           # where the result copy finds it
+            line = f.read()
+        self.assertIn('fault hook: update under p', line)
+        self.assertIn('code aaaaaaa -> bbbbbbb', line)
+        self.assertTrue(os.path.exists(os.path.join(x.data, 'update_under_job_done.p')))
+        x.job = None                                                   # the job ends
+        self.assertEqual(x.step(), 'restart')                          # and the loop starts again with the new code
+
+    def test_a_resumed_job_does_not_update_the_node_a_second_time(self):
+        x = self.under_job_loop()
+        open(os.path.join(x.data, 'update_under_job_done.p'), 'w').close()    # an earlier start did it
+        self.now[0] = 5000.0
+        with mock.patch.object(job_loop.subprocess, 'run') as run:
+            x.update_under_job()
+        run.assert_not_called()
+
+    def test_an_update_that_changes_nothing_is_said_and_asks_for_no_restart(self):
+        x = self.under_job_loop()
+        self.now[0] = 1100.0
+        with mock.patch.object(x, 'head', return_value='a' * 40), mock.patch.object(job_loop.subprocess, 'run'):
+            x.update_under_job()
+        self.assertFalse(x.restart_when_idle)
+        with open(os.path.join(x.data, 'worker.log')) as f:
+            self.assertIn('no newer code, or it was held', f.read())
+
+    def test_the_loop_starts_the_clock_when_the_job_starts_and_checks_it_every_round(self):
+        x = self.loop(job('p', pin='c' * 40, settings={'PISOT_TEST_UPDATE_UNDER_JOB_SEC': '60'}))
+        self.now[0] = 4000.0
+        self.started_with(x, x.store.jobs()[0]['p'])                   # start() with Popen mocked
+        self.assertEqual(x.child_since, 4000.0)
+        x.child = mock.Mock()                                          # a running child
+        with mock.patch.object(x, 'wait', return_value=None), mock.patch.object(x, 'report'), \
+                mock.patch.object(x, 'snapshot'), mock.patch.object(job_loop.subprocess, 'run') as run, \
+                mock.patch.object(x, 'head', side_effect=['a' * 40, 'a' * 40]):
+            self.now[0] = 4059.0
+            self.assertIsNone(x.step())
+            run.assert_not_called()                                    # 59 s in
+            self.now[0] = 4060.0
+            self.assertIsNone(x.step())                                # step() reaches the hook by itself
+            self.assertEqual(run.call_count, 1)
+            self.assertIsNone(x.step())
+            self.assertEqual(run.call_count, 1)
+
+    def test_a_job_that_finishes_before_the_update_says_it_never_happened(self):
+        x = self.under_job_loop()
+        with mock.patch.object(x, 'copy_results'), mock.patch.object(x, 'note_data'), mock.patch.object(x, 'mark_done'), \
+                mock.patch.object(x, 'look_at_disk'), mock.patch.object(x, 'count_cost'), mock.patch.object(x, 'report'):
+            x.ended(0)
+        with open(os.path.join(x.data, 'worker.log')) as f:
+            self.assertIn('update under p never ran', f.read())
+        y = self.under_job_loop()                                      # one that asked to leave, or crashed, may try again
+        y.asked = True
+        with mock.patch.object(y, 'copy_results'), mock.patch.object(y, 'note_data'), mock.patch.object(y, 'look_at_disk'), \
+                mock.patch.object(y, 'count_cost'), mock.patch.object(y, 'report'):
+            y.ended(75)
+        self.assertFalse(os.path.exists(os.path.join(y.data, 'worker.log')))
+
+    def test_no_update_under_a_job_that_did_not_ask_for_one(self):
+        x = self.loop(job('q', pin='d' * 40))
+        x.job, x.child_since = x.store.jobs()[0]['q'], self.now[0]
+        self.now[0] = 9999.0
+        with mock.patch.object(job_loop.subprocess, 'run') as run:
+            x.update_under_job()
+            x.job = None
+            x.update_under_job()                                       # idle: nothing to do either
+        run.assert_not_called()
+        self.assertFalse(os.path.exists(os.path.join(x.data, 'worker.log')))
 
     def test_a_node_stays_up_for_cells_held_by_others_only_when_asked(self):
         x = self.held_loop()
@@ -1869,10 +1885,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(x.crashes, {})
         self.assertNotIn('a', x.given_up)
         self.assertIsNone(x.best())                       # left alone for now ...
-        self.now[0] += 59
+        self.now[0] += job_loop.RETRY_WAIT_SEC - 1
         self.assertIsNone(x.best())
         self.now[0] += 2
-        self.assertEqual(x.best()['id'], 'a')             # ... and offered again after a minute
+        self.assertEqual(x.best()['id'], 'a')             # ... and offered again after RETRY_WAIT_SEC (under the 45 s grace)
 
     def test_no_interruption_for_a_job_another_node_owns(self):
         x = self.loop(job('a'), job('b', shared=False, priority=5))
@@ -1892,40 +1908,26 @@ class Rules(unittest.TestCase):
 
 class OneWay(unittest.TestCase):
     """Jobs can do what test.sh can, and nothing more reaches the proof (docs/JOBS.md)."""
-    KINDS = {'certs': '/data/certs', 'recheck': 't14/out/root', 'watch': 'p1kit-runner@*.service'}
+    KINDS = {'certs': '/data/certs', 'recheck': 't14/out/root'}
 
     def one(self, kind, **kw):
         return job(**dict({kind: self.KINDS[kind], 'nodes': ['n1'], 'shared': False, 't_min': None, 't_max': None}, **kw))
 
-    def test_each_kind_needs_one_node_and_mixes_with_nothing(self):
+    def test_legacy_one_machine_specs_refused_when_on_readable_when_stopped_or_done(self):
         for kind in self.KINDS:
-            J.check(self.one(kind))
-            for kw in (dict(nodes=[]), dict(nodes=['n1', 'n2']), dict(shared=True), dict(t_min=9, t_max=9),
-                       dict(cells=['B9.1.3']), dict(searcher='main'), dict(verifier='main'), dict(per_cell=2),
-                       dict(enum_q={'ENUM_Q_A': '1'}), dict(survivors='a/s.jsonl'), dict(code='main'),
-                       dict(program=['x.py'], code='main'), dict(queue=PROOF_Q),
-                       dict(proof=True, queue=PROOF_Q), dict(proof=True, queue=PROOF_Q, shared=True)):
-                with self.subTest(kind=kind, **kw), self.assertRaises(J.BadJob):
-                    J.check(self.one(kind, **kw))
-        for a in self.KINDS:
-            for b in self.KINDS:
-                if a != b:
-                    with self.subTest(a=a, b=b), self.assertRaises(J.BadJob):
-                        J.check(self.one(a, **{b: self.KINDS[b]}))
-
-    def test_paths_and_patterns_that_are_refused(self):
-        for kind, bad in (('certs', ['certs', '/a/../b', '/a b', '/$(id)', '~x/y', 5]),
-                          ('recheck', ['/etc', 'a/../b', '../a', 'a;b', 5]),
-                          ('watch', ['pisot-node.service', '*.service', '?isot-node.service', 'x', 'a b.service', 5])):
-            for v in bad:
-                with self.subTest(kind=kind, v=v), self.assertRaises(J.BadJob):
-                    J.check(self.one(kind, **{kind: v}))
-        J.check(self.one('watch', watch_log='/var/log/x.log'))
-        for kw in (dict(watch_log='x.log'), dict(watch_log='/a/../b'), dict(workers=2)):
-            with self.subTest(kw), self.assertRaises(J.BadJob):
-                J.check(self.one('watch', **kw))
-        with self.assertRaises(J.BadJob):
-            J.check(job(watch_log='/var/log/x.log'))
+            with self.subTest(kind=kind, state='on'):
+                with self.assertRaisesRegex(J.BadJob, r'#818'):
+                    J.check(self.one(kind, state='on'))
+            for state in ('stopped', 'done'):
+                with self.subTest(kind=kind, state=state):
+                    self.assertEqual(J.check(self.one(kind, state=state))[kind], self.KINDS[kind])
+        with self.assertRaisesRegex(J.BadJob, r'#818'):
+            J.check(job(survivors='a/s.jsonl', shared=False, t_min=None, t_max=None, state='on'))
+        for state in ('stopped', 'done'):
+            self.assertEqual(
+                J.check(job(survivors='a/s.jsonl', shared=False, t_min=None, t_max=None, state=state))['survivors'],
+                'a/s.jsonl',
+            )
 
     def test_a_proof_job_carries_none_of_it(self):
         for kw in (dict(workers=4), dict(settings={'PISOT_TEST_LEASE_TTL': '60'}), dict(budget_usd=2), dict(copy=True)):
@@ -1946,19 +1948,21 @@ class OneWay(unittest.TestCase):
                                                              'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3'})),
                 ('a job one node does alone', dict(settings=on, shared=False)),
                 ('a proof job', dict(settings=on, proof=True, queue=PROOF_Q)),
-                ('with the piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
+                ('with retired piece mirror', dict(settings=dict(on, PISOT_TEST_PIECE_MIRROR='dynamo'))),
                 ('a survivor check', dict(settings=on, survivors='a/s.jsonl', t_min=None, t_max=None))):
             with self.subTest(why), self.assertRaises(J.BadJob):
                 J.check(job(**kw))
-        J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))     # the mirror explicitly off
+        with self.assertRaisesRegex(J.BadJob, 'PISOT_TEST_PIECE_QUEUE=dynamo'):
+            J.check(job(settings=dict(on, PISOT_TEST_PIECE_MIRROR='0')))
 
     def test_every_piece_queue_tuning_setting_needs_the_queue_fan_out_included(self):
         # PISOT_TEST_PIECE_QUEUE_FANOUT came after the rule: a new tuning setting is covered by its name
         tuning = {'PISOT_TEST_PIECE_QUEUE_LEASE_SEC': '120', 'PISOT_TEST_PIECE_QUEUE_SPILL_BYTES': '3000',
                   'PISOT_TEST_PIECE_QUEUE_SHARE_SEC': '10', 'PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH': '3',
                   'PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT': '0', 'PISOT_TEST_PIECE_QUEUE_FANOUT': '4',
-                  'PISOT_TEST_PIECE_QUEUE_TABLE2': '1', 'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '100',
+                  'PISOT_TEST_PIECE_QUEUE_TABLE_UNITS': '100',
                   'PISOT_TEST_PIECE_QUEUE_IO_WORKERS': '4',
+                  'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': '5',
                   'PISOT_TEST_PIECE_QUEUE_BURST_SEC': '60'}
         self.assertEqual(set(tuning), {n for n in J.SETTINGS if n.startswith('PISOT_TEST_PIECE_QUEUE_')},
                          'a new tuning setting: add it here')
@@ -1982,6 +1986,7 @@ class OneWay(unittest.TestCase):
                 ('PISOT_TEST_PIECE_QUEUE_FANOUT', ('0', '1', '9', '10', '16'), ('17', '99', '-1')),
                 ('PISOT_TEST_PIECE_QUEUE_TABLE_UNITS', ('1', '25', '99', '100', '200', '300', '400', '500'), ('0', '501', '1000', '-1', '2000')),
                 ('PISOT_TEST_PIECE_QUEUE_IO_WORKERS', ('1', '4', '8', '16'), ('0', '17', '-1', 'abc')),
+                ('PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC', ('0', '5', '2.5', '29.999', '30'), ('31', '30.5', '-1', 'abc')),
                 ('PISOT_TEST_PIECE_QUEUE_SPLIT_DEPTH', ('0', '3', '99'), ('100', '-1')),
                 ('PISOT_TEST_PIECE_QUEUE_BURST_SEC', ('1', '60', '300'), ('0', '301', '-1'))):
             for v in good:
@@ -1990,6 +1995,65 @@ class OneWay(unittest.TestCase):
             for v in bad:
                 with self.subTest(name=name, bad=v), self.assertRaises(J.BadJob):
                     J.check(job(settings={'PISOT_TEST_PIECE_QUEUE': 'dynamo', name: v}))
+
+    def test_program_aws_key_is_removed_when_on_and_readable_in_history(self):
+        prog = dict(program=['gen/drive.py', '{out}/root'], code='main', shared=False, t_min=None, t_max=None)
+        for v in ('0', '1', '2', 'yes', ''):
+            with self.subTest(on=v), self.assertRaisesRegex(J.BadJob, r'PISOT_TEST_PROGRAM_AWS_KEY was removed \(#818\)'):
+                J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': v}, **prog))
+        with self.assertRaisesRegex(J.BadJob, r'#818'):
+            J.check(job(settings={'PISOT_TEST_PROGRAM_AWS_KEY': '1'}))
+        for state in ('stopped', 'done'):
+            with self.subTest(history=state):
+                ok = J.check(job(state=state, settings={'PISOT_TEST_PROGRAM_AWS_KEY': '1'}, **prog))
+                self.assertEqual(ok['settings']['PISOT_TEST_PROGRAM_AWS_KEY'], '1')
+
+    def test_s3_read_schema_env_and_cli(self):
+        import io
+        from contextlib import redirect_stderr
+        import program_job as PJ
+        prog = dict(program=['gen/drive.py', '{out}/root'], code='main', shared=False, t_min=None, t_max=None)
+        default_prog = J.check(job(**prog))
+        self.assertFalse(default_prog['s3_read'])
+        self.assertNotIn('s3_read', J.stored(default_prog))
+        self.assertNotIn('PISOT_JOB_S3_READ', J.job_env({}, 'n1', URI, default_prog))
+        with_s3 = J.check(job(s3_read=True, **prog))
+        self.assertTrue(with_s3['s3_read'])
+        self.assertIs(J.stored(with_s3)['s3_read'], True)
+        self.assertEqual(J.job_env({}, 'n1', URI, with_s3)['PISOT_JOB_S3_READ'], '1')
+        for bad in ('yes', 1, None):
+            with self.subTest(bad_s3_read=bad), self.assertRaises(J.BadJob):
+                J.check(job(s3_read=bad, **prog))
+        with self.assertRaises(J.BadJob):
+            J.check(job(s3_read=True))
+        base_env = {
+            'AWS_ACCESS_KEY_ID': 'AKIAEXAMPLE',
+            'AWS_SECRET_ACCESS_KEY': 'SECRETEXAMPLE',
+            'AWS_DEFAULT_REGION': 'us-east-2',
+            'AWS_SESSION_TOKEN': 'NOPE',
+            'OCI_API_KEY': 'NOPE',
+        }
+        for flag in ('PISOT_JOB_S3_READ', 'PISOT_TEST_PROGRAM_AWS_KEY'):
+            out = PJ.program_env(dict(base_env, **{flag: '1'}), {})
+            self.assertEqual(out['AWS_ACCESS_KEY_ID'], 'AKIAEXAMPLE')
+            self.assertEqual(out['AWS_SECRET_ACCESS_KEY'], 'SECRETEXAMPLE')
+            self.assertEqual(out['AWS_DEFAULT_REGION'], 'us-east-2')
+            self.assertNotIn('AWS_SESSION_TOKEN', out)
+            self.assertNotIn('OCI_API_KEY', out)
+        self.assertNotIn('AWS_ACCESS_KEY_ID', PJ.program_env(base_env, {}))
+        # CLI: --s3-read works; --set PISOT_TEST_PROGRAM_AWS_KEY is removed (#818)
+        a = cli.parser().parse_args([
+            'start', 's3-flag', '--program', 'gen/drive.py {out}', '--code', 'main',
+            '--s3-read', '--cell-feed', 'no', '--cell-feed-reason', 'Visits no cells in this unit test.',
+        ])
+        self.assertIs(cli.wanted(a)['s3_read'], True)
+        for val in ('1', '0', '2'):
+            with self.subTest(val=val), self.assertRaisesRegex(J.BadJob, r'removed \(#818\).*--s3-read'):
+                cli.wanted(cli.parser().parse_args([
+                    'start', 's3-old', '--program', 'gen/drive.py {out}', '--code', 'main',
+                    '--set', f'PISOT_TEST_PROGRAM_AWS_KEY={val}',
+                ]))
+
 
     def test_settings_are_a_list_of_known_names(self):
         ttl = J.check(job(settings={'PISOT_TEST_LEASE_TTL': '60'}))
@@ -2030,10 +2094,13 @@ class OneWay(unittest.TestCase):
                     J.check(job(settings={name: v}))
         for name, v in (('PISOT_TEST_PIECE_MIRROR', 'dynamo'), ('PISOT_TEST_PIECE_MIRROR', '0'),
                         ('PISOT_TEST_PIECE_MIRROR_DRAIN_SEC', '900'), ('PISOT_TEST_PIECE_MIRROR_WRITERS', '16')):
-            with self.subTest(name=name, value=v):      # the piece mirror's settings reach a search job
-                mirror = J.check(job(settings={name: v}))
-                self.assertEqual(J.job_env({}, 'n1', URI, mirror)[name], v)
-        chk = dict(survivors='a/s.jsonl', shared=False, t_min=None, t_max=None)
+            with self.subTest(name=name, value=v):      # retired mirror settings are refused on active jobs
+                with self.assertRaisesRegex(J.BadJob, 'PISOT_TEST_PIECE_QUEUE=dynamo'):
+                    J.check(job(settings={name: v}))
+                for st in ('stopped', 'done'):          # historical S3 specs stay readable
+                    J.check(job(state=st, settings={name: v}))
+        chk = dict(program=['muse-resume/pipeline/check_run.py', '--survivors', 'a/s.jsonl'],
+                   code='main', shared=False, t_min=None, t_max=None)
         env = J.job_env({}, 'n1', URI, J.check(job(settings={'PISOT_TEST_WALK_CAP_B': '0'}, workers=6, **chk)))
         self.assertEqual([env[k] for k in ('PISOT_TEST_WALK_CAP_B', 'PISOT_WORKERS', 'PISOT_T_MIN', 'PISOT_T_MAX')],
                          ['0', '6', '1', '0'])
@@ -2048,16 +2115,15 @@ class OneWay(unittest.TestCase):
             with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
                 J.check(job(settings={name: value}))
 
-    def test_which_survivors_to_check_is_a_setting_of_a_survivors_test_job_only(self):
+    def test_which_survivors_to_check_is_a_setting_of_a_program_job_only(self):
         tier, part = 'PISOT_TEST_SURVIVORS_TIER', 'PISOT_TEST_SURVIVORS_PART'
-        chk = dict(survivors='a/s.csv.gz', shared=False, t_min=None, t_max=None)
+        chk = dict(program=['muse-resume/pipeline/check_run.py', '--survivors', 'a/s.csv.gz'],
+                   code='main', shared=False, t_min=None, t_max=None)
         self.assertFalse({tier, part} & set(J.job_env({}, 'n1', URI, J.check(job(**chk)))))        # off unless asked
         env = J.job_env({}, 'n1', URI, J.check(job(settings={tier: 'easy', part: '1/4'}, **chk)))
-        self.assertEqual((env[tier], env[part], env['PISOT_TEST_SURVIVORS']), ('easy', '1/4', 'a/s.csv.gz'))
-        batch = dict(program=['check_item.py', '{item}', '{item_out}'], code='b2' * 20, workdir='muse-resume/pipeline',
-                     shared=True, t_min=None, t_max=None, items_gen=['check_item.py', 'make-items', 'a/s.csv.gz'])
-        J.check(job(settings={tier: 'hard', part: '99/99'}, **batch))
-        J.check(job(settings={part: '2/3'}, **dict(chk, survivors='a/s.jsonl')))
+        self.assertEqual((env[tier], env[part]), ('easy', '1/4'))
+        chk_jsonl = dict(chk, program=['muse-resume/pipeline/check_run.py', '--survivors', 'a/s.jsonl'])
+        J.check(job(settings={part: '2/3'}, **chk_jsonl))
         for name, value in ((tier, 'medium'), (tier, ''), (part, '5/4'), (part, '0/4'), (part, '1/0'), (part, '1/100'),
                             (part, '1'), (part, '1/4 '), (part, 14)):
             with self.subTest(name=name, value=value), self.assertRaises(J.BadJob):
@@ -2067,10 +2133,8 @@ class OneWay(unittest.TestCase):
             for on in ({tier: 'easy'}, {part: '1/4'}):
                 with self.subTest(what=what, on=on), self.assertRaises(J.BadJob):
                     J.check(job(settings=on, **kw))
-        for kw in (dict(chk, survivors='a/s.jsonl'),
-                   dict(batch, items_gen=['check_item.py', 'make-items', 'a/s.jsonl'])):
-            with self.subTest(kw=kw), self.assertRaisesRegex(J.BadJob, 'csv.gz'):       # nothing there says which are easy
-                J.check(job(settings={tier: 'easy'}, **kw))
+        with self.assertRaisesRegex(J.BadJob, 'csv.gz'):       # nothing there says which are easy
+            J.check(job(settings={tier: 'easy'}, **chk_jsonl))
 
     def test_every_setting_test_sh_can_pass_has_a_place_in_a_job(self):
         """A new PISOT_TEST_ setting somewhere in the node's code must be given to jobs too."""
@@ -2078,7 +2142,8 @@ class OneWay(unittest.TestCase):
         own = {'ABOUT', 'BY', 'CELLS', 'CERTS', 'CODE', 'FOREIGN', 'FOREIGN_LOG', 'KIND', 'PER_CELL', 'PIP', 'PROGRAM',
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
                'ITEMS', 'ITEMS_GEN', 'LEASE_S', 'ITEM_CONCURRENCY', 'BUNDLE', 'BUNDLE_SHA', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
-        made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY'}      # made on the node
+        made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY',
+                'PROGRAM_AWS_KEY'}      # made on the node, or removed (#818) fallback in program_job.py
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
             for name in os.listdir(os.path.join(REPO, folder)):
@@ -2118,7 +2183,7 @@ class OneWay(unittest.TestCase):
 
     def test_jobs_that_use_none_of_it_are_stored_as_before(self):
         self.assertEqual(set(J.stored(J.check(job()))) & {'certs', 'recheck', 'watch', 'watch_log', 'workers',
-                                                          'settings', 'budget_usd', 'copy'}, set())
+                                                          'settings', 'budget_usd', 'copy', 'expedite', 'table'}, set())
         for bad in (-1, True, '2', 31, None, float('nan')):
             with self.subTest(bad), self.assertRaises(J.BadJob):
                 J.check(job(budget_usd=bad))
@@ -2164,52 +2229,6 @@ class OneWay(unittest.TestCase):
         now[0] += 100
         x.best()
         self.assertEqual(asked, [{'lease_ttl': 60}] * 2)
-
-    def test_a_watched_program_is_remembered_and_may_pause(self):
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        now, up = [0.0], [['p@1.service']]
-
-        class Down(Rules.Store):
-            def jobs(self):
-                raise J.S3Transient('down')
-
-        def loop(cls):
-            x = job_loop.Loop(cls([self.one('watch')]), 'n1', {}, d, d, clock=lambda: now[0])
-            x.sd.active = lambda pattern: up[0]
-            x.refresh()
-            return x
-        self.assertEqual(loop(Rules.Store).watched_running(), 'p@1.service')
-        x = loop(Down)                              # started again while the list cannot be read
-        self.assertEqual((x.jobs, x.watched_running()), ({}, 'p@1.service'))
-        up[0] = []
-        now[0] += 119
-        self.assertEqual(x.watched_running(), 'p@1.service')        # between two steps
-        now[0] += 2
-        self.assertIsNone(x.watched_running())
-
-    def test_a_watch_the_node_now_refuses_still_keeps_the_node_on(self):
-        """A program that is running keeps its node from powering off. If the job that watches it is
-        then refused (here: it has lost its description), the node still must not stop under it."""
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        refused = [False]
-
-        class Store(Rules.Store):
-            def jobs(self):
-                if refused[0]:
-                    return {}, {'w': 'no plain-English description for the dashboard (missing: what)'}
-                return super().jobs()
-
-        x = job_loop.Loop(Store([job('w', watch='p1kit-runner@*.service', nodes=['n1'], shared=False,
-                                     t_min=None, t_max=None, about=ABOUT)]),
-                          'n1', {}, d, d, clock=lambda: 1000.0)
-        x.sd.active = lambda pattern: ['p@1.service']
-        x.refresh()
-        self.assertEqual(x.watched_running(), 'p@1.service')
-        refused[0] = True
-        x.refresh()
-        self.assertEqual((x.jobs, x.watched_running()), ({}, 'p@1.service'))
 
     def follow(self, j, nodes, looks=3, owner=None, reads=None):
         """What `job.py wait` returns, or 'still waiting' after some looks."""
@@ -2266,12 +2285,12 @@ class OneWay(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         real, cli.collect = cli.collect, lambda store, j: folders
         self.addCleanup(setattr, cli, 'collect', real)
-        for kind in ('certs', 'recheck', 'watch'):
+        for kind in ('certs', 'recheck'):
             j = J.check(self.one(kind, state='done'))
             for folders, stages in (([], None), ([d], None), ([d], '{"result": "stopped"}'), ([d], '{"done": 8, "total": 8}')):
                 with open(os.path.join(d, 'stages.json'), 'w') as f:
                     f.write(stages or '')
-                self.assertEqual(self.follow(j, {}), 0 if kind == 'watch' else 1, (kind, folders, stages))
+                self.assertEqual(self.follow(j, {}), 1, (kind, folders, stages))
             for result, rc in (('passed', 0), ('FAILED', 1)):
                 with open(os.path.join(d, 'stages.json'), 'w') as f:
                     json.dump({'result': result}, f)
@@ -2638,7 +2657,8 @@ class LocalDataAffinity(unittest.TestCase):
         def run(st, *args):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                cli.start(st, cli.parser().parse_args(['start', *args]), 9100)
+                # --queue-only: the in-memory list has no nodes (docs/JOBS.md, "A job no node can take")
+                cli.start(st, cli.parser().parse_args(['start', *args, '--queue-only']), 9100)
             return buf.getvalue()
 
         st = MemStore()
@@ -2654,13 +2674,12 @@ class LocalDataAffinity(unittest.TestCase):
         run(st, 'old-1', '--priority', '5')                                   # the same without it changes
         self.assertEqual((st.writes, st.specs['old-1']['priority']), ([('change', 'old-1')], 5))
 
-    def test_a_program_or_items_name_the_commit_does_not_have_is_refused_before_the_job_is_added(self):
+    def test_a_program_name_the_commit_does_not_have_is_refused_before_the_job_is_added(self):
         repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         os.makedirs(os.path.join(repo, 'smoke'))
-        for name in ('run_item.py', 'items1.jsonl', 'check_item.py'):
-            with open(os.path.join(repo, 'smoke', name), 'w') as f:
-                f.write('x\n')
+        with open(os.path.join(repo, 'smoke', 'run_item.py'), 'w') as f:
+            f.write('x\n')
         git = ['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t']
         subprocess.run(['git', 'init', '-q', repo], check=True)
         subprocess.run(git + ['add', '-A'], check=True)
@@ -2669,29 +2688,18 @@ class LocalDataAffinity(unittest.TestCase):
                              check=True).stdout.strip()
 
         def check(**kw):
-            j = dict(program=['run_item.py', '{item}'], code=sha, workdir='smoke', items='items1.jsonl')
+            j = dict(program=['run_item.py', '{out}'], code=sha, workdir='smoke')
             j.update(kw)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 cli.check_files_in_commit(j, repo)
             return buf.getvalue()
 
-        self.assertEqual(check(), '')                                        # both are there
-        with self.assertRaises(SystemExit) as cm:
-            check(items='smoke/items1.jsonl')                                # named from the top, not from --workdir
-        self.assertIn('no smoke/smoke/items1.jsonl', str(cm.exception))
-        self.assertIn('the items file', str(cm.exception))
+        self.assertEqual(check(), '')                                        # program is there
         with self.assertRaises(SystemExit) as cm:
             check(program=['nope.py'])
         self.assertIn('no smoke/nope.py', str(cm.exception))
         self.assertIn('not in this clone', check(code='a' * 40))             # cannot be told: say so, do not refuse
-        self.assertEqual(check(items=None), '')                              # no items file named
-        gen = ['check_item.py', 'make-items', 'smoke/items1.jsonl']        # --survivors F --batch N: F is named from the top
-        self.assertEqual(check(items=None, items_gen=gen), '')
-        with self.assertRaises(SystemExit) as cm:
-            check(items=None, items_gen=gen[:2] + ['smoke/typo.jsonl'])
-        self.assertIn('no smoke/typo.jsonl', str(cm.exception))
-        self.assertIn('the survivor file', str(cm.exception))
         self.assertEqual(cli.commit_has(repo, sha, 'smoke/run_item.py'), True)
         self.assertEqual(cli.commit_has('/no/such/repo', sha, 'x'), None)
 
@@ -2700,11 +2708,12 @@ class LocalDataAffinity(unittest.TestCase):
             def add(self, j): raise AssertionError('written')
             def jobs(self): return {}, {}
             def nodes(self): return {}
-        a = cli.parser().parse_args(['start', 'new-1', '--program', 'run_item.py {item}', '--code', sha, '--workdir',
-                                     'smoke', '--items', 'smoke/items1.jsonl', '--lease-min', '10', '--dry-run'])
+        a = cli.parser().parse_args(['start', 'new-1', '--program', 'nope.py {out}', '--code', sha, '--workdir',
+                                     'smoke', '--dry-run', '--pin', 'none',    # this test is about the program's name
+                                     '--cell-feed', 'no', '--cell-feed-reason', 'A test program that visits no cells.'])
         with mock.patch.object(cli, 'REPO_ROOT', repo), self.assertRaises(SystemExit) as cm:
             cli.start(MemStore(), a, 9100)
-        self.assertIn('no smoke/smoke/items1.jsonl', str(cm.exception))
+        self.assertIn('no smoke/nope.py', str(cm.exception))
 
     def test_dry_run_still_refuses_what_a_real_start_refuses(self):
         class MemStore:
@@ -2958,34 +2967,15 @@ class ProgramPreflight(unittest.TestCase):
         return subprocess.run(['git', '-C', td, 'rev-parse', 'HEAD'],
                               capture_output=True, text=True, check=True).stdout.strip()
 
-    def test_preflight_resolves_branch_and_accepts_valid_items(self):
-        with tempfile.TemporaryDirectory() as td:
-            sha = self._make_repo(td, {
-                'exp/run.py': 'print("ok")\n',
-                'exp/items.jsonl': '{"id": "a1", "payload": {"k": 1}}\n',
-            })
-            want = {'program': ['run.py', '{item}', '{item_out}'], 'code': 'HEAD',
-                    'workdir': 'exp', 'items': 'items.jsonl'}
-            notes = []
-            cli.preflight_program(want, repo=td, say=notes.append)
-            self.assertEqual(want['code'], sha)
-            self.assertTrue(any(sha in n for n in notes))
-
-    def test_preflight_rejects_missing_program_and_bad_or_oversize_items(self):
+    def test_preflight_accepts_valid_program_and_rejects_missing_program(self):
         with tempfile.TemporaryDirectory() as td:
             self._make_repo(td, {
                 'exp/run.py': 'print("ok")\n',
-                'exp/bad.jsonl': 'not-json\n',
-                'exp/big.jsonl': json.dumps({'id': 'a1', 'payload': {'blob': 'x' * 5000}}) + '\n',
             })
+            want = {'program': ['run.py', '{out}'], 'code': 'HEAD', 'workdir': 'exp'}
+            cli.preflight_program(want, repo=td)
             with self.assertRaises(J.BadJob):
                 cli.preflight_program({'program': ['missing.py'], 'code': 'HEAD', 'workdir': 'exp'}, repo=td)
-            with self.assertRaises(J.BadJob):
-                cli.preflight_program({'program': ['run.py'], 'code': 'HEAD', 'workdir': 'exp',
-                                       'items': 'bad.jsonl'}, repo=td)
-            with self.assertRaises(J.BadJob):
-                cli.preflight_program({'program': ['run.py'], 'code': 'HEAD', 'workdir': 'exp',
-                                       'items': 'big.jsonl'}, repo=td)
 
 
 class DefaultPollIntervalTest(unittest.TestCase):
@@ -2994,6 +2984,297 @@ class DefaultPollIntervalTest(unittest.TestCase):
         self.assertEqual(L.DEFAULT_POLL_SEC, 5.0)
         loop = L.Loop(None, 'node', {}, '/tmp/data', '/tmp/src')
         self.assertEqual(loop.poll, 5.0)
+
+
+class StateMachineRegressions(unittest.TestCase):
+    """Regressions for Issue 6 (SM-BUG-24, SM-BUG-29) in job_loop.py."""
+
+    def _fake_store(self):
+        class MiniStore:
+            uri = URI
+
+            def __init__(self):
+                self.specs = {}
+                self.owners = {}
+                self.reports = {}
+
+            def jobs(self):
+                return dict(self.specs), {}
+
+            def owner(self, jid):
+                return self.owners.get(jid)
+
+            def claim(self, jid, node):
+                if jid in self.owners:
+                    return False
+                self.owners[jid] = node
+                return True
+
+            def release(self, jid):
+                self.owners.pop(jid, None)
+
+            def report(self, node, what):
+                self.reports[node] = dict(what)
+                return True
+
+            def nodes(self):
+                return dict(self.reports)
+
+        return MiniStore()
+
+    def test_reason_to_leave_when_spec_disappears_or_exclusive_owner_changes(self):
+        import job_loop as L
+        store = self._fake_store()
+        j = J.check(job('ex1', shared=False, about=ABOUT))
+        store.specs['ex1'] = j
+        store.claim('ex1', 'n1')
+        with tempfile.TemporaryDirectory() as td:
+            loop = L.Loop(store, 'n1', {}, td, td)
+            loop.refresh()
+            loop.job = j
+            self.assertIsNone(loop.reason_to_leave())
+            # Another node now owns the exclusive job -> must leave.
+            store.release('ex1')
+            store.claim('ex1', 'n2')
+            self.assertIn('owned by n2', loop.reason_to_leave() or '')
+            # Refused spec (e.g. newer field on older node) must NOT kick off a running job.
+            store.specs.pop('ex1', None)
+            loop.refresh()
+            loop.bad['ex1'] = 'unknown field'
+            self.assertIsNone(loop.reason_to_leave())
+            # Spec removed while S3 is readable -> must leave.
+            loop.bad.pop('ex1', None)
+            self.assertIn('gone', loop.reason_to_leave() or '')
+
+    def test_preempted_signal_kill_is_not_counted_as_crash_and_stop_reports(self):
+        import job_loop as L
+        store = self._fake_store()
+        j = J.check(job('j1', about=ABOUT))
+        store.specs['j1'] = j
+        with tempfile.TemporaryDirectory() as td:
+            loop = L.Loop(store, 'n1', {}, td, td)
+            loop.refresh()
+            loop.job = j
+            loop.asked = True
+            # Signal kill (-10) after asked=True must NOT count as a crash.
+            self.assertIsNone(loop.ended(-10))
+            self.assertEqual(loop.crashes, {})
+            # Stop exit reports job=None to S3 before returning EXIT_STOPPED.
+            loop.job = j
+            loop.asked = False
+            loop.stop = 15
+            self.assertEqual(loop.ended(75), L.EXIT_STOPPED)
+            self.assertIsNone(store.nodes()['n1']['job'])
+
+
+class PresetCollapse(unittest.TestCase):
+    """PR 3 of #818: --certs, --recheck, and --survivors emit program jobs while v:1 specs stay valid."""
+
+    ABOUT = ('--what', 'Saved certificate files are checked again to confirm the preset emits a program job.',
+             '--learn', 'Whether the preset produces a valid program job with copy enabled and placeholders.',
+             '--series', 'This test stands alone and has no follow-up.')
+
+    def _mem_store(self):
+        class MemStore:
+            uri = URI
+            def __init__(self):
+                self.specs = {}
+            def get(self, jid):
+                return self.specs.get(jid)
+            def jobs(self):
+                return dict(self.specs), {}
+            def add(self, j):
+                self.specs[j['id']] = j
+                return True
+            def nodes(self):
+                return {}
+            def job_nodes(self, jid):
+                return []
+        return MemStore()
+
+    def test_start_presets_emit_valid_program_jobs_with_stderr_note(self):
+        sha = 'a1' * 20
+        cases = (
+            (['start', 'crt-1', '--certs', '/var/lib/pisot/data/certs-t15', '--node', 'n1',
+              '--set', 'PISOT_TEST_CERTCHECK_MODE=both', *self.ABOUT],
+             'muse-resume/pipeline/certcheck_run.py', '--certs', '/var/lib/pisot/data/certs-t15'),
+            (['start', 'rck-1', '--recheck', 't14cuts2/out/root', '--node', 'n1',
+              '--set', f'PISOT_TEST_RECHECK_SHA256={"b" * 64}', *self.ABOUT],
+             'muse-resume/pipeline/recheck_run.py', '--dir', '{data}/recheck_inputs/t14cuts2/out/root'),
+            (['start', 'srv-1', '--survivors', 'analysis/survivor_budgets/hard.csv.gz',
+              '--t', '12-13', '--per-cell', '5', '--verifier', sha,
+              '--set', 'PISOT_TEST_SURVIVORS_TIER=easy', '--set', 'PISOT_TEST_BB=c', *self.ABOUT],
+             'muse-resume/pipeline/check_run.py', '--survivors', 'analysis/survivor_budgets/hard.csv.gz'),
+        )
+        for argv, script, flag, val in cases:
+            with self.subTest(script=script):
+                st = self._mem_store()
+                # --pin none: this test is about what the presets expand to; with a pin, the made-up --verifier and the
+                # preset's --code would have to be real commits of origin (cluster/ops/test_pin_code.py tests that).
+                # --queue-only: the in-memory list has no nodes (docs/JOBS.md, "A job no node can take").
+                a = cli.parser().parse_args(argv + ['--pin', 'none', '--queue-only'])
+                out_buf, err_buf = io.StringIO(), io.StringIO()
+                with mock.patch.object(cli, 'check_files_in_commit'), \
+                        mock.patch.object(cli, 'preflight_program'), \
+                        mock.patch.object(cli.cell_feed, 'apply'), \
+                        contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                    j, _ = cli.start(st, a, 1000)
+                self.assertEqual(J.work_of(j), 'program')
+                self.assertTrue(j['copy'])
+                self.assertFalse(j['shared'])
+                self.assertEqual(j['workdir'], '')
+                self.assertEqual(j['kind'], 'verification')
+                self.assertEqual(j['program'][0], script)
+                self.assertIn('{run_dir}', j['program'])
+                self.assertIn('{run_id}', j['program'])
+                self.assertIn(flag, j['program'])
+                self.assertIn(val, j['program'])
+                self.assertEqual(J.check(j)['id'], j['id'])
+                self.assertIn('--program', err_buf.getvalue())
+                if flag == '--survivors':
+                    self.assertEqual(j['code'], sha)
+                    self.assertIn('--per-cell', j['program'])
+                    self.assertIn('--t-min', j['program'])
+
+    def test_start_presets_enforce_single_node_and_path_validation(self):
+        for argv in (
+            ['start', 'crt-bad', '--certs', '/var/lib/pisot/data/c', *self.ABOUT],
+            ['start', 'crt-bad', '--certs', '../evil', '--node', 'n1', *self.ABOUT],
+            ['start', 'rck-bad', '--recheck', 'a/b', *self.ABOUT],
+            ['start', 'rck-bad', '--recheck', '/abs/path', '--node', 'n1', *self.ABOUT],
+            ['start', 'srv-bad', '--survivors', '../evil.jsonl', *self.ABOUT],
+        ):
+            with self.subTest(argv=argv):
+                st = self._mem_store()
+                a = cli.parser().parse_args(argv)
+                with self.assertRaises(J.BadJob):
+                    cli.start(st, a, 1000)
+
+    def test_program_env_and_placeholders_include_run_dir_run_id_data(self):
+        import program_job as PJ
+        env = {
+            'PISOT_SPECULATIVE_RUN_ID': 'job-99',
+            'PISOT_DATA': '/var/lib/pisot/data',
+            'PISOT_TEST_CERTCHECK_MODE': 'both',
+            'PISOT_TEST_RECHECK_SHA256': 'c' * 64,
+            'PISOT_TEST_SURVIVORS_TIER': 'easy',
+            'PISOT_TEST_SURVIVORS_PART': '1/2',
+            'PISOT_TEST_BB': 'c',
+            'PISOT_TEST_BB_THREADS': '4',
+            'PISOT_TEST_WALK': 'fast',
+            'PISOT_TEST_WALK_TRACE': '1',
+            'PISOT_TEST_FIRST_HIT': '1',
+            'PISOT_TEST_PROFILE': '1',
+            'PISOT_TEST_MAX_NODES': '500',
+            'PISOT_TEST_LATE_CAP': '100',
+            'PISOT_TEST_WALK_CAP_A': '10',
+            'PISOT_TEST_WALK_CAP_B': '20',
+            'AWS_SECRET_ACCESS_KEY': 'should-not-leak',
+        }
+        out = PJ.program_env(env, {
+            'PISOT_RUN_DIR': '/var/lib/pisot/data/speculative/job-99',
+            'PISOT_RUN_ID': 'job-99',
+            'PISOT_DATA': '/var/lib/pisot/data',
+        })
+        self.assertEqual(out['PISOT_RUN_DIR'], '/var/lib/pisot/data/speculative/job-99')
+        self.assertEqual(out['PISOT_RUN_ID'], 'job-99')
+        self.assertEqual(out['PISOT_DATA'], '/var/lib/pisot/data')
+        self.assertNotIn('AWS_SECRET_ACCESS_KEY', out)
+        for k, v in env.items():
+            if k.startswith('PISOT_TEST_'):
+                self.assertEqual(out[k], v)
+        with open(os.path.join(REPO, 'cluster', 'node', 'program_job.py'), encoding='utf-8') as f:
+            src = f.read()
+        for ph in ("'{run_dir}'", "'{run_id}'", "'{data}'"):
+            self.assertIn(ph, src)
+
+    def test_legacy_v1_certs_recheck_survivors_refused_on_readable_when_done_or_stopped(self):
+        legacy = (
+            dict(id='old-c', certs='/data/certs-t15', nodes=['n1'], shared=False, t_min=None, t_max=None,
+                 settings={'PISOT_TEST_CERTCHECK_MODE': 'both'}),
+            dict(id='old-r', recheck='t14/out/root', nodes=['n1'], shared=False, t_min=None, t_max=None,
+                 settings={'PISOT_TEST_RECHECK_SHA256': 'd' * 64}),
+            dict(id='old-s', survivors='a/s.jsonl', shared=False, t_min=None, t_max=None,
+                 settings={'PISOT_TEST_BB': 'c'}),
+        )
+        for raw in legacy:
+            with self.subTest(id=raw['id'], state='on'):
+                with self.assertRaisesRegex(J.BadJob, r'#818'):
+                    J.check(job(**raw))
+            for state in ('stopped', 'done'):
+                with self.subTest(id=raw['id'], state=state):
+                    checked = J.check(job(**dict(raw, state=state)))
+                    self.assertEqual(checked['state'], state)
+                    self.assertEqual(checked['id'], raw['id'])
+
+    def test_default_test_budget_and_proof_zero(self):
+        self.assertEqual(cli.DEFAULT_TEST_BUDGET_USD, 2)
+        st = self._mem_store()
+        a = cli.parser().parse_args([
+            'start', 'def-bud', '--t', '9',
+            '--what', 'Checks the default two dollar spending limit on a new test job for the shortest search row.',
+            '--learn', 'Confirms a new test job without a spending option receives a two dollar limit by default.',
+            '--series', 'Part of the unit tests checking safer job defaults.',
+            '--queue-only',         # the in-memory list has no nodes (docs/JOBS.md, "A job no node can take")
+        ])
+        j, _ = cli.start(st, a, 1000)
+        self.assertEqual(j['budget_usd'], 2)
+        st2 = self._mem_store()
+        a2 = cli.parser().parse_args([
+            'start', 'zero-bud', '--t', '9', '--budget', '0',
+            '--what', 'Checks passing zero explicitly removes the per job spending limit on a new test job.',
+            '--learn', 'Confirms passing zero keeps only the machine spending limit on a new test job.',
+            '--series', 'Part of the unit tests checking safer job defaults.',
+            '--queue-only',
+        ])
+        j2, _ = cli.start(st2, a2, 1000)
+        self.assertEqual(j2['budget_usd'], 0)
+        st3 = self._mem_store()
+        a3 = cli.parser().parse_args([
+            'start', 'proof-bud', '--t', '14', '--proof', '--queue', 's3://bucket/queue/t14', '--queue-only',
+        ])
+        j3, _ = cli.start(st3, a3, 1000)
+        self.assertEqual(j3['budget_usd'], 0)
+
+
+class ProofParity(unittest.TestCase):
+    """PR 6 of #818: proof search runs on the single job type with all safety invariants intact."""
+
+    def test_proof_search_uses_single_job_type_and_invariants(self):
+        raw = job(id='t14-proof', t_min=14, t_max=14, proof=True, queue=PROOF_Q)
+        checked = J.check(raw)
+        self.assertEqual(J.work_of(checked), 'search')
+        self.assertTrue(checked['proof'])
+        self.assertEqual(checked['caps_mode'], 'certified')
+        self.assertEqual(checked['budget_usd'], 0)
+        self.assertTrue(checked['shared'])
+        self.assertEqual(checked['workers'], 0)
+        self.assertEqual(checked['queue'], PROOF_Q)
+
+        env = J.job_env({}, 'n1', URI, checked)
+        self.assertEqual(env['PISOT_MODE'], 'proof')
+        self.assertEqual(env['PISOT_S3_QUEUE'], PROOF_Q)
+        self.assertEqual(env['PISOT_FLOWLINE_ENABLED'], '1')
+        self.assertEqual(env['PISOT_PIECE_QUEUE'], 'dynamo')
+
+    def test_proof_search_refuses_test_overrides_and_test_queues(self):
+        base = dict(id='t14-proof', t_min=14, t_max=14, proof=True, queue=PROOF_Q)
+        for kw in (
+            dict(queue=''),
+            dict(queue='s3://bucket/queue/test-runs/t14'),
+            # a pin is allowed: every job is pinned (job.py allows a proof job only on origin/main)
+            dict(searcher='main'),
+            dict(verifier='main'),
+            dict(enum_q={'ENUM_Q_CUBE_PAIR': '1'}),
+            dict(settings={'PISOT_TEST_LEASE_TTL': '60'}),
+            dict(copy=True),
+            dict(budget_usd=1),
+            dict(caps_mode='none'),
+            dict(shared=False),
+            dict(workers=4),
+        ):
+            with self.subTest(kw=kw), self.assertRaises(J.BadJob):
+                J.check(job(**dict(base, **kw)))
 
 
 if __name__ == '__main__':

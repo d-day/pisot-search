@@ -20,6 +20,7 @@ committed_ledger.py finds this module), never q_search_results.jsonl alone.
 
   python3 cluster/ledger_archive.py add done/*.json   # archive S3 done records (and write each summary)
   python3 cluster/ledger_archive.py add --slim big.json   # leave A_coeffs_asc out
+  python3 cluster/ledger_archive.py add --allow-no-origin old.json   # a record with no `origin` (older worker)
   python3 cluster/ledger_archive.py summarize [--check]   # write missing summaries, or verify all
   python3 cluster/ledger_archive.py list
 """
@@ -34,6 +35,7 @@ LEDGER = os.path.join(REPO, 'muse-resume', 'pipeline', 'q_search_results.jsonl')
 ARCHIVE = os.path.join(REPO, 'muse-resume', 'pipeline', 'ledger')
 sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
 import evidence  # noqa: E402
+import row_origin  # noqa: E402
 
 REQUIRED = ('case', 't', 'delta', 'L', 'survivors')
 # Fields of each survivor that --slim leaves out because Q gives them again. A_coeffs_asc is
@@ -247,10 +249,17 @@ def lost_evidence(have, new):
     return out
 
 
-def add(paths, ledger=LEDGER, archive=ARCHIVE, slim=False):
+def add(paths, ledger=LEDGER, archive=ARCHIVE, slim=False, allow_no_origin=False):
     """Archive done records not already committed. Returns the number of problems.
-    With slim=True each record is archived through slim_record."""
+    With slim=True each record is archived through slim_record.
+
+    A new record must say where it came from (muse-resume/pipeline/row_origin.py): an origin that
+    names its commit (proof) or an approved test run (checks/approved_test_origins.json). One with
+    no origin at all is archived only with allow_no_origin=True, which is loud and never covers a
+    test run that is not approved; CI (checks/check_results.py) applies the same rule."""
     problems, incoming = 0, []
+    approved = row_origin.load_approved(os.path.join(REPO, row_origin.APPROVED))
+    exceptions = row_origin.load_exceptions(os.path.join(REPO, row_origin.EXCEPTIONS))
     for p in paths:
         with open(p, encoding='utf-8') as f:
             incoming.append((p, json.load(f)))
@@ -280,6 +289,15 @@ def add(paths, ledger=LEDGER, archive=ARCHIVE, slim=False):
                 print(f'{name}: archived copy differs from {p}; archived records never change')
                 problems += 1
             continue
+        found = row_origin.verdict(r, name, approved, exceptions)
+        if found and allow_no_origin and r.get('origin') is None:
+            print(f'{name}: WARNING no origin; archived because of --allow-no-origin. '
+                  'CI will refuse this cell unless checks/origin_exceptions.json lists it with a reason.')
+            found = []
+        if found:
+            print(f'{name}: not archived, {p}: ' + '; '.join(found))
+            problems += 1
+            continue
         os.makedirs(os.path.dirname(out), exist_ok=True)
         tmp = out + '.tmp'
         with open(tmp, 'wb') as f:
@@ -298,6 +316,9 @@ def main(argv=None):
     a_add.add_argument('files', nargs='+')
     a_add.add_argument('--slim', action='store_true',
                        help='leave out ' + ', '.join(SLIM_FIELDS) + ' of each survivor, and mark the row')
+    a_add.add_argument('--allow-no-origin', action='store_true',
+                       help='archive a record that has no `origin` field (written by an older worker); '
+                            'never covers a test run that is not approved')
     sub.add_parser('list', help='list archived cells')
     s = sub.add_parser('summarize', help='write the compact summary of cells that lack one')
     s.add_argument('--check', action='store_true', help='write nothing; exit 1 if one is missing or stale')
@@ -307,7 +328,7 @@ def main(argv=None):
         p.add_argument('--archive', default=ARCHIVE)
     a = ap.parse_args(argv)
     if a.cmd == 'add':
-        return 1 if add(a.files, a.ledger, a.archive, a.slim) else 0
+        return 1 if add(a.files, a.ledger, a.archive, a.slim, a.allow_no_origin) else 0
     if a.cmd == 'summarize':
         return 1 if summarize(a.archive, a.check) else 0
     for p in archive_files():

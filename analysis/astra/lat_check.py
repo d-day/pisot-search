@@ -33,6 +33,7 @@ Needs gcc. Works on a patched copy in a temporary folder; the repository's
 enum_q is not touched.
 """
 import argparse, collections, json, math, os, subprocess, sys, tempfile, time
+from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction as Fr
 from math import comb
 
@@ -475,8 +476,71 @@ def new_track():
             'points': 0, 'bad': []}
 
 
+def merge_track(dst, src):
+    dst['ry'] = max(dst['ry'], src['ry'])
+    dst['rs'] = max(dst['rs'], src['rs'])
+    dst['oq'] = max(dst['oq'], src['oq'])
+    dst['gap'] = min(dst['gap'], src['gap'])
+    dst['closest'] = min(dst['closest'], src['closest'])
+    dst['points'] += src['points']
+    dst['bad'].extend(src['bad'])
+
+
+def _worker_count(workers):
+    return (os.cpu_count() or 1) if workers == 0 else max(1, workers)
+
+
+def _cell_task(args):
+    exe, mode, t, L, num, E1, nodes, every, max_lines, lat_u = args
+    stat, track = collections.Counter(), new_track()
+    t0 = time.time()
+    extra_env = {'ENUM_Q_LAT_U': lat_u} if lat_u is not None else {}
+    proc = search(exe, mode, t, L, num, [E1, E1], LATD_MAX_NODES=nodes, LATD_EVERY=every,
+                  LATD_MAX=max_lines, LATD_EXIT=1, **extra_env)
+    t1 = time.time()
+    calls = check_run(proc.stderr, t, L, stat, track)
+    stat['runs on small cells'] += 1
+    stat['  small-cell runs that reach the lattice step'] += calls > 0
+    msg = (f'{mode} t={t} L={L} E1={E1}: {calls} calls, '
+           f'{stat["rejected nodes decided again"]} nodes decided, search {t1 - t0:.1f} s, '
+           f'check {time.time() - t1:.1f} s')
+    return stat, track, msg
+
+
+def _survivor_task(args):
+    exe, row, free, window, near_every, near_lines, lat_u = args
+    stat, track = collections.Counter(), new_track()
+    case, delta, t, L, Q = row['case'], row['delta'], row['t'], row['L'], row['Q']
+    E = [(-1) ** i * Q[i] for i in range(t + 1)]
+    own = f'{case}{delta}'
+    mode = 'A1B0' if own in ('A1', 'B0') else own        # as worker.py runs it
+    t0 = time.time()
+    extra_env = {'ENUM_Q_LAT_U': lat_u} if lat_u is not None else {}
+    proc = search(exe, mode, t, L, ceiling_num(case, delta, t, L), window_pins(E, t, free, window),
+                  LATD_EVERY=near_every, LATD_MAX=near_lines, **extra_env)
+    t1 = time.time()
+    calls = check_run(proc.stderr, t, L, stat, track)
+    stat['runs next to production survivors'] += 1
+    stat['  survivor runs that reach the lattice step'] += calls > 0
+    was_printed = printed(proc, Q)
+    stat['  survivor printed again'] += was_printed
+    if not was_printed:
+        off_env = dict(extra_env, ENUM_Q_LAT=0)
+        off_proc = search(exe, mode, t, L, ceiling_num(case, delta, t, L), window_pins(E, t, free, window),
+                          LATD_EVERY=near_every, LATD_MAX=near_lines, **off_env)
+        off_printed = printed(off_proc, Q)
+        tag = ('MISSING_WITH_LAT_ONLY' if off_printed else 'MISSING_WITH_AND_WITHOUT_LAT')
+        print(f'{tag} {mode} t={t} L={L} delta={delta} Q={Q}', flush=True)
+        stat[f'  missing ({tag})'] += 1
+    msg = (f'{mode} t={t} L={L} survivor: {calls} calls, '
+           f'{stat["rejected nodes decided again"]} nodes decided, search {t1 - t0:.1f} s, '
+           f'check {time.time() - t1:.1f} s')
+    return stat, track, msg
+
+
 def run_cells(exe, a, stat, track):
     """Small cells at trace -2, the first coefficient fixed just below its ceiling."""
+    tasks = []
     for mode in a.modes.split():
         case, delta = mode_parts(mode)
         for cell in a.cells.split():
@@ -487,43 +551,44 @@ def run_cells(exe, a, stat, track):
                 E1 = top - int(below)
                 if num <= 0 or E1 < 1:
                     continue
-                t0 = time.time()
-                extra_env = {'ENUM_Q_LAT_U': a.lat_u} if a.lat_u is not None else {}
-                proc = search(exe, mode, t, L, num, [E1, E1], LATD_MAX_NODES=a.nodes, LATD_EVERY=a.every,
-                              LATD_MAX=a.max_lines, LATD_EXIT=1, **extra_env)
-                t1 = time.time()
-                before = stat['rejected nodes decided again']
-                calls = check_run(proc.stderr, t, L, stat, track)
-                stat['runs on small cells'] += 1
-                stat['  small-cell runs that reach the lattice step'] += calls > 0
+                tasks.append((exe, mode, t, L, num, E1, a.nodes, a.every, a.max_lines, a.lat_u))
+    nw = _worker_count(a.workers)
+    if nw == 1:
+        results = map(_cell_task, tasks)
+        for st, tr, msg in results:
+            stat.update(st)
+            merge_track(track, tr)
+            if a.verbose:
+                print(msg, flush=True)
+    else:
+        with ProcessPoolExecutor(max_workers=nw) as pool:
+            for st, tr, msg in pool.map(_cell_task, tasks):
+                stat.update(st)
+                merge_track(track, tr)
                 if a.verbose:
-                    print(f'{mode} t={t} L={L} E1={E1}: {calls} calls, '
-                          f'{stat["rejected nodes decided again"] - before} nodes decided, search {t1 - t0:.1f} s, '
-                          f'check {time.time() - t1:.1f} s', flush=True)
+                    print(msg, flush=True)
 
 
 def run_survivors(exe, a, stat, track):
     """The neighbourhood of real survivors of the production search (trace -2)."""
     rows = [json.loads(line) for line in open(a.survivors)]
-    for row in rows[::a.stride]:
-        case, delta, t, L, Q = row['case'], row['delta'], row['t'], row['L'], row['Q']
-        E = [(-1) ** i * Q[i] for i in range(t + 1)]
-        own = f'{case}{delta}'
-        mode = 'A1B0' if own in ('A1', 'B0') else own        # as worker.py runs it
-        t0 = time.time()
-        extra_env = {'ENUM_Q_LAT_U': a.lat_u} if a.lat_u is not None else {}
-        proc = search(exe, mode, t, L, ceiling_num(case, delta, t, L), window_pins(E, t, a.free, a.window),
-                      LATD_EVERY=a.near_every, LATD_MAX=a.near_lines, **extra_env)
-        t1 = time.time()
-        before = stat['rejected nodes decided again']
-        calls = check_run(proc.stderr, t, L, stat, track)
-        stat['runs next to production survivors'] += 1
-        stat['  survivor runs that reach the lattice step'] += calls > 0
-        stat['  survivor printed again'] += printed(proc, Q)
-        if a.verbose:
-            print(f'{mode} t={t} L={L} survivor: {calls} calls, '
-                  f'{stat["rejected nodes decided again"] - before} nodes decided, search {t1 - t0:.1f} s, '
-                  f'check {time.time() - t1:.1f} s', flush=True)
+    tasks = [(exe, row, a.free, a.window, a.near_every, a.near_lines, a.lat_u)
+             for row in rows[::a.stride]]
+    nw = _worker_count(a.workers)
+    if nw == 1:
+        results = map(_survivor_task, tasks)
+        for st, tr, msg in results:
+            stat.update(st)
+            merge_track(track, tr)
+            if a.verbose:
+                print(msg, flush=True)
+    else:
+        with ProcessPoolExecutor(max_workers=nw) as pool:
+            for st, tr, msg in pool.map(_survivor_task, tasks):
+                stat.update(st)
+                merge_track(track, tr)
+                if a.verbose:
+                    print(msg, flush=True)
 
 
 def report(stat, track):
@@ -541,7 +606,9 @@ def report(stat, track):
 
 
 def failures(stat):
-    return sum(v for k, v in stat.items() if k.startswith(('UNSOUND', 'NOT DECIDED', 'TAIL PENALTY', 'LOST')))
+    return sum(v for k, v in stat.items()
+               if k.startswith(('UNSOUND', 'NOT DECIDED', 'TAIL PENALTY', 'LOST'))
+               or 'MISSING_WITH_LAT_ONLY' in k)
 
 
 def cmd_prunes(a):
@@ -633,6 +700,7 @@ def main():
     ap.add_argument('--near-lines', type=int, default=12, help='near a polynomial: printed nodes per run')
     ap.add_argument('--family-n', type=int, default=34)
     ap.add_argument('--lat-u', type=int, default=None, help='override ENUM_Q_LAT_U when running enum_q')
+    ap.add_argument('--workers', type=int, default=1, help='parallel worker processes (0 = all CPUs)')
     ap.add_argument('--verbose', action='store_true')
     a = ap.parse_args()
     t0 = time.time()

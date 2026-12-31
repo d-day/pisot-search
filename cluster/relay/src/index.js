@@ -31,6 +31,7 @@ const json = (obj, status = 200, extraHeaders = {}) => new Response(JSON.stringi
 });
 
 const DDB_ALLOWED_TARGETS = new Set([100, 200, 300, 400, 500]);
+const TABLE_RE = /^[A-Za-z0-9._-]{3,255}$/;   // a DynamoDB table name; the updater decides which ones it serves
 
 function validateDdbEscalate(body) {
   if (!body || typeof body !== 'object') return { ok: false, status: 400, error: 'invalid JSON body' };
@@ -45,11 +46,16 @@ function validateDdbEscalate(body) {
   if (!(target > current && target <= 500)) {
     return { ok: false, status: 400, error: 'target must be greater than current and at most 500' };
   }
-  return { ok: true, target, current };
+  const table = body.table === undefined || body.table === null || body.table === '' ? '' : body.table;
+  if (table !== '' && (typeof table !== 'string' || !TABLE_RE.test(table))) {
+    return { ok: false, status: 400, error: 'table must be a table name' };
+  }
+  return { ok: true, target, current, table };
 }
 
 // One call to the updater Lambda (also used by the automatic raise).
-export function postUpdater(env, target, current, fetchImpl = fetch) {
+// `table` names the piece table; left out, the updater uses its own default.
+export function postUpdater(env, target, current, fetchImpl = fetch, table = '') {
   return fetchImpl(env.DDB_UPDATE_URL, {
     method: 'POST',
     headers: {
@@ -61,6 +67,7 @@ export function postUpdater(env, target, current, fetchImpl = fetch) {
       current,
       read_capacity_units: target,
       write_capacity_units: target,
+      ...(table ? { table } : {}),
     }),
   });
 }
@@ -93,11 +100,21 @@ export async function handleDdbEscalate(req, env, fetchImpl = fetch) {
   if (!env.DDB_UPDATE_URL) {
     return json({ ok: false, error: 'dynamodb updater not configured' }, 501);
   }
-  const res = await postUpdater(env, v.target, v.current, fetchImpl);
+  const res = await postUpdater(env, v.target, v.current, fetchImpl, v.table);
   let upstream = {};
   try { upstream = await res.json(); } catch (e) {}
   if (!res.ok) {
     return json({ ok: false, error: upstream.error || `updater failed (${res.status})` }, res.status);
+  }
+  if (env.RELAY) {
+    try {
+      const stub = env.RELAY.get(env.RELAY.idFromName('fleet'));
+      await stub.fetch('https://relay.internal/internal/ddb-raised', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ target: v.target, at: Date.now(), ...(v.table ? { table: v.table } : {}) }),
+      });
+    } catch (e) {}
   }
   return json({ ok: true, actual: v.target, max: 500, read_capacity_units: v.target, write_capacity_units: v.target }, 200);
 }
@@ -152,7 +169,48 @@ export class Relay {
     this.ddbByHost = new Map(); // host -> {ddb, ms}: newest ddb telemetry per node (memory only)
     this.auto = { decisions: 0, raises: 0, errors: 0, unconfigured: 0, skipped: {}, last: null,
                   last_raise: null, last_error: null, inflight: false,
-                  state: { lastTarget: 0, lastRaiseAt: 0, backoffUntil: 0 } };
+                  state: { lastTarget: 0, lastRaiseAt: 0, backoffUntil: 0 },
+                  tables: {} };   // the same state for every other piece table, by name (`state` is the default table's)
+    this._autoLoaded = false;
+  }
+
+  // The raise state of one piece table: '' is the updater's default table.
+  stateFor(table) {
+    if (!table) return this.auto.state;
+    if (!this.auto.tables[table]) this.auto.tables[table] = { lastTarget: 0, lastRaiseAt: 0, backoffUntil: 0 };
+    return this.auto.tables[table];
+  }
+
+  async _loadAutoState() {
+    if (this._autoLoaded) return;
+    this._autoLoaded = true;
+    if (!this.ctx || !this.ctx.storage || typeof this.ctx.storage.get !== 'function') return;
+    try {
+      const saved = await this.ctx.storage.get('auto:state');
+      if (saved && typeof saved === 'object') {
+        this.auto.state.lastTarget = Math.max(this.auto.state.lastTarget || 0, Number(saved.lastTarget) || 0);
+        this.auto.state.lastRaiseAt = Math.max(this.auto.state.lastRaiseAt || 0, Number(saved.lastRaiseAt) || 0);
+        this.auto.state.backoffUntil = Math.max(this.auto.state.backoffUntil || 0, Number(saved.backoffUntil) || 0);
+      }
+      const more = await this.ctx.storage.get('auto:tables');
+      if (more && typeof more === 'object') {
+        for (const [t, s] of Object.entries(more)) {
+          if (!TABLE_RE.test(t) || !s || typeof s !== 'object') continue;
+          const st = this.stateFor(t);
+          for (const k of ['lastTarget', 'lastRaiseAt', 'backoffUntil']) st[k] = Math.max(st[k] || 0, Number(s[k]) || 0);
+        }
+      }
+    } catch (e) {}
+  }
+
+  _saveAutoState() {
+    if (!this.ctx || !this.ctx.storage || typeof this.ctx.storage.put !== 'function') return;
+    const p = this.ctx.storage.put('auto:state', { ...this.auto.state }).catch(() => {});
+    if (typeof this.ctx.waitUntil === 'function') this.ctx.waitUntil(p);
+    if (Object.keys(this.auto.tables).length) {
+      const q = this.ctx.storage.put('auto:tables', JSON.parse(JSON.stringify(this.auto.tables))).catch(() => {});
+      if (typeof this.ctx.waitUntil === 'function') this.ctx.waitUntil(q);
+    }
   }
 
   static zero() {
@@ -165,6 +223,21 @@ export class Relay {
 
   async fetch(req) {
     const url = new URL(req.url);
+    if (url.pathname === '/internal/ddb-raised' && req.method === 'POST') {
+      await this._loadAutoState();
+      try {
+        const body = await req.json();
+        const target = Number(body && body.target) || 0;
+        const at = Number(body && body.at) || Date.now();
+        const st = this.stateFor(body && typeof body.table === 'string' && TABLE_RE.test(body.table) ? body.table : '');
+        if (target > 0) {
+          st.lastTarget = Math.max(st.lastTarget || 0, target);
+          st.lastRaiseAt = Math.max(st.lastRaiseAt || 0, at);
+          this._saveAutoState();
+        }
+      } catch (e) {}
+      return json({ ok: true });
+    }
     if (url.pathname === '/latest') {
       const feeds = {};
       for (const [k, v] of this.latest) feeds[k] = JSON.parse(v);
@@ -225,6 +298,7 @@ export class Relay {
     this.counts.pulses_in++;
     this.counts.pulse_bytes_in += text.length;
     if (pulse.ddb && typeof pulse.ddb === 'object' && !Array.isArray(pulse.ddb)) {
+      await this._loadAutoState();
       this.ddbByHost.set(String(pulse.host || att.feed), { ddb: pulse.ddb, ms: now });
       this.maybeRaise(now);
     }
@@ -240,7 +314,24 @@ export class Relay {
     const cfg = autoSettings(this.env);
     if (!cfg.on || this.auto.inflight) return;
     for (const [k, v] of this.ddbByHost) if (now - v.ms > 600000) this.ddbByHost.delete(k);
-    const d = autoDecide(this.ddbByHost, now, cfg, this.auto.state);
+    // One decision per piece table: each node's pulse says which table its figures are about (`ddb.table`;
+    // none means the updater's default table, as before).
+    const groups = new Map();
+    for (const [host, v] of this.ddbByHost) {
+      const t = v.ddb && typeof v.ddb.table === 'string' && TABLE_RE.test(v.ddb.table) ? v.ddb.table : '';
+      if (!groups.has(t)) groups.set(t, new Map());
+      groups.get(t).set(host, v);
+    }
+    for (const [table, byHost] of groups) {
+      if (this.auto.inflight) return;
+      this._maybeRaiseTable(now, cfg, table, byHost);
+    }
+  }
+
+  _maybeRaiseTable(now, cfg, table, byHost) {
+    const st = this.stateFor(table);
+    const d = autoDecide(byHost, now, cfg, st);
+    if (table) d.table = table;
     this.auto.decisions++;
     this.auto.last = { ...d, at: now };
     if (d.action !== 'raise') {
@@ -249,25 +340,31 @@ export class Relay {
     }
     if (!this.env.DDB_UPDATE_URL) {
       this.auto.unconfigured++;
-      this.auto.state.backoffUntil = now + BACKOFF_MS;
+      st.backoffUntil = now + BACKOFF_MS;
+      this._saveAutoState();
       return;
     }
     this.auto.inflight = true;
-    postUpdater(this.env, d.target, d.cap)
+    const job = postUpdater(this.env, d.target, d.cap, fetch, table)
       .then(res => {
         if (!res.ok) throw new Error(`updater failed (${res.status})`);
         this.auto.raises++;
-        this.auto.state.lastTarget = d.target;
-        this.auto.state.lastRaiseAt = Date.now();
+        st.lastTarget = d.target;
+        st.lastRaiseAt = Date.now();
         this.auto.last_raise = { from: d.cap, to: d.target, demand: d.demand, paced: d.paced,
-                                 nodes: d.nodes, reason: d.reason, at: Date.now() };
+                                 nodes: d.nodes, reason: d.reason, at: Date.now(), ...(table ? { table } : {}) };
+        this._saveAutoState();
       })
       .catch(e => {
         this.auto.errors++;
         this.auto.last_error = { error: String(e && e.message || e), at: Date.now() };
-        this.auto.state.backoffUntil = Date.now() + BACKOFF_MS;
+        st.backoffUntil = Date.now() + BACKOFF_MS;
+        this._saveAutoState();
       })
       .finally(() => { this.auto.inflight = false; });
+    if (this.ctx && typeof this.ctx.waitUntil === 'function') {
+      this.ctx.waitUntil(job);
+    }
   }
 
   async webSocketClose(ws, code, reason) {

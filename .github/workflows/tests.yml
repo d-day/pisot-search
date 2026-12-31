@@ -44,6 +44,19 @@ jobs:
       # out (`sparse-checkout`): `git diff --name-only BASE...HEAD` needs the
       # commit graph for the merge base and the trees, not the files.
       - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 2   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: checks
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
         with:
           fetch-depth: 0
           filter: blob:none
@@ -80,6 +93,17 @@ jobs:
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 2   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
         with:
           fetch-depth: 0
       - uses: actions/setup-python@v5
@@ -106,6 +130,9 @@ jobs:
       - name: Survivor check (fails if a saved survivor is inconsistent)
         if: (success() || failure()) && steps.ledger.outputs.ledger == 'true'
         run: make check-survivors
+      - name: Certification pin (fails if a ledger blob moved; re-verify once by hand, see checks/certify_pin.py)
+        if: success() || failure()
+        run: make check-certify-pin
       - name: Test descriptions (fails if one is not plain English)
         if: success() || failure()
         run: make check-test-notes
@@ -122,7 +149,8 @@ jobs:
     timeout-minutes: 8   # longest 144 s
     strategy:
       # Pushes to main run every tier; keep them from taking all 20 runner slots from open PRs.
-      max-parallel: ${{ github.event_name == 'push' && 2 || 6 }}
+      # 4 / 2 / 2 / 2 leaves about 8 slots; 2 / 1 / 1 / 1 doubled the push time (see docs/CI.md, Runner pressure).
+      max-parallel: ${{ github.event_name == 'push' && 4 || 6 }}
       fail-fast: false
       matrix:
         include:
@@ -140,6 +168,15 @@ jobs:
             jobs: 4
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 1   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
       - uses: ./.github/actions/python-deps
       - name: Run the ${{ matrix.suite }} tests
         run: make test-${{ matrix.suite }} TEST_JOBS=${{ matrix.jobs }}
@@ -155,6 +192,15 @@ jobs:
     timeout-minutes: 6   # about 40 s of tests; not in the history yet
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 1   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
       - uses: ./.github/actions/python-deps
       - name: Run the page tests
         run: make test-pages TEST_JOBS=4
@@ -168,7 +214,8 @@ jobs:
     timeout-minutes: 5   # longest 43 s (one run lost 22 min to a hung checkout)
     strategy:
       # Pushes to main run every tier; keep them from taking all 20 runner slots from open PRs.
-      max-parallel: ${{ github.event_name == 'push' && 1 || 3 }}
+      # 4 / 2 / 2 / 2 leaves about 8 slots; 2 / 1 / 1 / 1 doubled the push time (see docs/CI.md, Runner pressure).
+      max-parallel: ${{ github.event_name == 'push' && 2 || 3 }}
       fail-fast: false
       matrix:
         include:
@@ -180,6 +227,15 @@ jobs:
             jobs: 1
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 1   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
       - uses: ./.github/actions/python-deps
       - name: Run the ${{ matrix.suite }} tests
         run: make test-${{ matrix.suite }} TEST_JOBS=${{ matrix.jobs }}
@@ -198,7 +254,8 @@ jobs:
     timeout-minutes: 5   # longest 71 s
     strategy:
       # Pushes to main run every tier; keep them from taking all 20 runner slots from open PRs.
-      max-parallel: ${{ github.event_name == 'push' && 1 || 3 }}
+      # 4 / 2 / 2 / 2 leaves about 8 slots; 2 / 1 / 1 / 1 doubled the push time (see docs/CI.md, Runner pressure).
+      max-parallel: ${{ github.event_name == 'push' && 2 || 3 }}
       fail-fast: false
       matrix:
         include:
@@ -210,7 +267,20 @@ jobs:
             jobs: 8
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 1   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
       - uses: ./.github/actions/python-deps
+      # job.py start pins every new job to origin/main (docs/JOBS.md, "Pinned code"); the checkout above has no such ref.
+      - name: Fetch origin/main
+        timeout-minutes: 1
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       - name: Run the ${{ matrix.suite }} tests
         run: make test-${{ matrix.suite }} TEST_JOBS=${{ matrix.jobs }}
 
@@ -224,6 +294,15 @@ jobs:
     timeout-minutes: 5   # longest 23 s
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 1   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
       - uses: ./.github/actions/python-deps
       - uses: actions/cache@v4
         id: enum-cache
@@ -244,7 +323,8 @@ jobs:
     timeout-minutes: 8   # longest cold build, no caches at all, 133 s
     strategy:
       # Pushes to main run every tier; keep them from taking all 20 runner slots from open PRs.
-      max-parallel: ${{ github.event_name == 'push' && 1 || 3 }}
+      # 4 / 2 / 2 / 2 leaves about 8 slots; 2 / 1 / 1 / 1 doubled the push time (see docs/CI.md, Runner pressure).
+      max-parallel: ${{ github.event_name == 'push' && 2 || 3 }}
       fail-fast: false
       matrix:
         # `certcheck` is the unit tests, then the checker on the sample and on both
@@ -257,6 +337,15 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 1   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

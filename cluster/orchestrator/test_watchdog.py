@@ -1345,5 +1345,215 @@ class UnstaffedJobTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 3)                                         # `notify` itself sends once per key
 
 
+class StateMachineRegressionTest(unittest.TestCase):
+    """Regressions for Issue 1 (SM-BUG-02 and SM-BUG-03) in watchdog.py."""
+
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+
+    def test_idle_stops_republishing_when_fencing_fails(self):
+        w = self.wd.Watchdog({'ORCH_CHECK_SEC': '120', 'ORCH_PUBLISH_SEC': '30'}, dry_run=True)
+        published = []
+        w.publish = lambda doc: published.append(doc)
+        w.publish_extras = lambda rows, **kw: published.append(('extras', rows))
+        w._can_act = lambda: False
+        with mock.patch.object(self.wd.time, 'sleep', lambda s: None):
+            w.idle([{'name': 'n1', 'state': 'running'}])
+        self.assertEqual(published, [])
+
+    def test_round_aborts_remaining_clusters_when_lease_fence_expires(self):
+        w = self.wd.Watchdog({'ORCH_CLUSTERS': 'c1 c2 c3'}, dry_run=True)
+        w.lease = mock.Mock()
+        checked = []
+
+        def fake_check(n, m):
+            checked.append(n)
+            return {'name': n, 'state': 'running'}
+
+        checks_allowed = iter([True, False, False])
+        w._can_act = lambda: next(checks_allowed)
+        w.check = fake_check
+        w._read_jobs_round = lambda: None
+        w.check_unstaffed = lambda rows: None
+        w.check_cpu_risk = lambda: None
+        rows = w.round()
+        self.assertEqual(checked, ['c1'])
+        self.assertEqual(len(rows), 1)
+
+    def test_stop_off_guest_failure_does_not_trigger_unreadable_marker_guard(self):
+        w = self.wd.Watchdog({'ORCH_STOP_OFF_GUESTS': '1'}, dry_run=True)
+        calls = []
+
+        def fake_ops(name, cmd, **kw):
+            calls.append(cmd)
+            if cmd == 'node_state':
+                return 0, 'stopped'
+            if 'node_stop_off_guest' in cmd:
+                return 2, 'api error'
+            if 'node_start' in cmd:
+                return 0, ''
+            return 0, ''
+
+        fake_ops.warnings = []
+        info = {'provider': 'oci', 'status_uri': 's3://bkt/status_oci.json', 'budget': 50.0,
+                'node_name': 'oci-1', 'wake': 'auto', 'hourly_usd': 0.5, 'workers': 8,
+                'jobs_enabled': True, 'queue_enabled': True}
+
+        def fake_s3_read(uri):
+            if 'parked/' in uri:
+                return 'missing', ''
+            return 'ok', json.dumps({'cum_usd': 1.0, 'mode': 'proof'}).encode()
+
+        with mock.patch.object(self.wd, 'cluster_info', return_value=info), \
+                mock.patch.object(self.wd, 'ops', fake_ops), \
+                mock.patch.object(self.wd, 's3_read', fake_s3_read):
+            row = w.check('oci-1', 'restart')
+        self.assertEqual(row['state'], 'pending')
+        self.assertNotIn(('marker', 'oci-1'), w.alerted)
+        self.assertTrue(any('node_start' in c for c in calls))
+
+    def test_running_silent_beats_stale_running_busy(self):
+        label = self.wd.compute_availability(
+            'running', job='stuck-job', report_age_sec=self.wd.REPORT_SILENT_SEC + 60,
+        )
+        self.assertEqual(label, 'RUNNING_SILENT')
+        fresh = self.wd.compute_availability('running', job='active-job', report_age_sec=10)
+        self.assertEqual(fresh, 'RUNNING_BUSY')
+
+    def test_standby_host_status_does_not_claim_self_as_lease_owner(self):
+        w = self.wd.Watchdog({'ORCH_MODE': 'standby', 'ORCH_HOST': 'standby-box'}, dry_run=True)
+        w._init_lease()
+        w._refresh_role()
+        st = w.host_status(now=1000)
+        self.assertEqual(st['role'], 'standby')
+        self.assertIsNone(st['lease_owner'])
+
+
+class BarkReaperTest(unittest.TestCase):
+    """Orchestrator-verified Bark deletes: a node's registered notice is
+    deleted only after its claim verifies, else it lingers (docs/NOTIFICATIONS.md)."""
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.now = 1_800_000_000
+        self.objects = {}          # uri -> record dict (or raw bytes)
+        self.bark_deleted = []
+        self.bark_ok = True
+        self.provider_state = 'running'
+        conf = {'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json',
+                'PISOT_BARK_KEY': 'k', 'ORCH_CLUSTERS': 'a1'}
+        self.w = self.wd.Watchdog(conf)
+        self.w.last_fleet_meta = {'a1': {'node_name': 'aws-east2',
+                                         'status_uri': 's3://bkt/status_aws.json'}}
+        self.w.last_feeds = {'a1': {'updated_ts': self.now}}
+        self.w.last_rows = [{'name': 'a1', 'state': 'running'}]
+        patches = [
+            mock.patch.object(self.wd, 's3_list',
+                              lambda uri: ('ok', sorted(k for k in self.objects
+                                                         if k.startswith(uri)))),
+            mock.patch.object(self.wd, 's3_read', self._read),
+            mock.patch.object(self.wd, 's3_delete', self._delete),
+            mock.patch.object(self.wd, 'ops', self._ops),
+            mock.patch.object(self.w, 'bark_delete', self._bark_delete),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _read(self, uri):
+        if uri not in self.objects:
+            return 'missing', None
+        raw = self.objects[uri]
+        return 'ok', raw if isinstance(raw, bytes) else json.dumps(raw).encode()
+
+    def _delete(self, uri):
+        return self.objects.pop(uri, None) is not None
+
+    def _ops(self, cluster, script, dry_run=False, timeout=180):
+        return (0, self.provider_state) if script == 'node_state' else (0, '')
+
+    def _bark_delete(self, bark_id):
+        if self.bark_ok:
+            self.bark_deleted.append(bark_id)
+        return self.bark_ok
+
+    def register(self, bark_id, event, verify, sent_at=None, node='aws-east2'):
+        uri = f's3://bkt/queue/bark/{node}/{bark_id}.json'
+        self.objects[uri] = {'v': 1, 'bark_id': bark_id, 'node': node, 'event': event,
+                             'sent_at': self.now - 60 if sent_at is None else sent_at,
+                             'ttl': 10, 'verify': verify}
+        return uri
+
+    def test_ttl_delete_only_after_the_ttl(self):
+        uri = self.register('t1', 'job done', 'ttl', sent_at=self.now - 5)
+        counts = self.w.process_bark_registry(now=self.now)
+        self.assertEqual((counts['waiting'], counts['deleted']), (1, 0))
+        self.assertIn(uri, self.objects)
+        counts = self.w.process_bark_registry(now=self.now + 10)
+        self.assertEqual((counts['waiting'], counts['deleted']), (0, 1))
+        self.assertEqual(self.bark_deleted, ['t1'])
+        self.assertNotIn(uri, self.objects)               # registry record gone too
+
+    def test_started_deleted_only_after_a_healthy_checkin(self):
+        self.register('s1', 'started', 'healthy', sent_at=self.now - 60)
+        self.w.last_feeds = {'a1': {'updated_ts': self.now - 3600}}   # stale feed
+        self.objects['s3://bkt/status_aws.json'] = {'updated_ts': self.now - 3600}
+        counts = self.w.process_bark_registry(now=self.now)
+        self.assertEqual((counts['waiting'], counts['deleted']), (1, 0))
+        self.objects['s3://bkt/status_aws.json'] = {'updated_ts': self.now - 5}
+        counts = self.w.process_bark_registry(now=self.now)
+        self.assertEqual(counts['deleted'], 1)
+        self.assertEqual(self.bark_deleted, ['s1'])
+
+    def test_powered_off_deleted_only_after_the_provider_confirms_down(self):
+        self.register('o1', 'powered off', 'off', sent_at=self.now - 60)
+        self.w.last_feeds = {'a1': {'updated_ts': self.now}}          # still checking in
+        counts = self.w.process_bark_registry(now=self.now)
+        self.assertEqual((counts['waiting'], counts['deleted']), (1, 0))
+        self.provider_state = 'stopped'
+        self.w.bark_state_checked = {}
+        counts = self.w.process_bark_registry(now=self.now + 31)
+        self.assertEqual(counts['deleted'], 1)
+        self.assertEqual(self.bark_deleted, ['o1'])
+
+    def test_powered_off_feed_silence_confirms_when_provider_does_not(self):
+        self.register('o2', 'powered off', 'off', sent_at=self.now - 600)
+        self.w.last_feeds = {'a1': {'updated_ts': self.now - 600}}
+        self.objects['s3://bkt/status_aws.json'] = {'updated_ts': self.now - 600}
+        counts = self.w.process_bark_registry(now=self.now)
+        self.assertEqual(counts['deleted'], 1)
+
+    def test_a_failed_bark_delete_leaves_the_record_for_a_retry(self):
+        uri = self.register('t2', 'job done', 'ttl')
+        self.bark_ok = False
+        counts = self.w.process_bark_registry(now=self.now)
+        self.assertEqual((counts['failed'], counts['deleted']), (1, 0))
+        self.assertIn(uri, self.objects)
+        self.bark_ok = True
+        self.assertEqual(self.w.process_bark_registry(now=self.now)['deleted'], 1)
+
+    def test_malformed_records_and_no_key_are_left_alone(self):
+        self.objects['s3://bkt/queue/bark/aws-east2/bad.json'] = b'not json'
+        self.objects['s3://bkt/queue/bark/aws-east2/kept.json'] = {
+            'bark_id': 'x', 'node': 'aws-east2', 'event': 'worker crashed',
+            'sent_at': self.now - 60, 'ttl': 10, 'verify': 'kept'}
+        counts = self.w.process_bark_registry(now=self.now)
+        self.assertEqual((counts['seen'], counts['failed'], counts['deleted']), (2, 2, 0))
+        self.assertEqual(len(self.objects), 2)
+        no_key = self.wd.Watchdog({'ORCH_STATUS_S3_URI': 's3://bkt/status_orchestrator.json'})
+        self.assertEqual(no_key.process_bark_registry(now=self.now)['seen'], 0)
+        self.assertFalse(no_key.start_bark_reaper())
+
+    def test_counters_reach_the_status_file(self):
+        self.register('t3', 'job done', 'ttl')
+        self.w.process_bark_registry(now=self.now)
+        doc = self.w.status(self.w.last_rows)
+        self.assertEqual(doc['bark_deletes']['deleted'], 1)
+        self.assertEqual(doc['bark_deletes']['last_ts'], self.now)
+
+
 if __name__ == '__main__':
     unittest.main()

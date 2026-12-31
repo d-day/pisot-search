@@ -39,6 +39,7 @@ FAKE = textwrap.dedent('''\
     print('CERTCHECK_GROUPS ' + json.dumps({'groups': [{'name': g, 'files': 1, 'bytes': 1000, 'claims': 1}
                                                       for g in todo], 'threads': 2}), file=sys.stderr, flush=True)
     fail = os.environ.get('FAKE_FAIL', '')
+    empty = bool(os.environ.get('FAKE_EMPTY'))     # groups that hold no certificate and no claim
     worst = float(os.environ['CERTCHECK_WORST_START']) if os.environ.get('CERTCHECK_WORST_START') else None
     for i, g in enumerate(todo):
         time.sleep(float(os.environ.get('FAKE_SLEEP', '0')))
@@ -47,13 +48,26 @@ FAKE = textwrap.dedent('''\
         bad = g == fail
         if bad:
             print('GROUP FAILED ' + g, flush=True)
-        print('CERTCHECK_GROUP ' + json.dumps({'name': g, 'failed': bad, 'certs': 10, 'certs_failed': int(bad),
-              'claims': 1, 'claims_uncovered': 0, 'claims2': 0, 'leaf_claims': 0, 'leaf_claims_uncovered': 0,
+        print('CERTCHECK_GROUP ' + json.dumps({'name': g, 'failed': bad, 'certs': 0 if empty else 10, 'certs_failed': int(bad),
+              'claims': 0 if empty else 1, 'claims_uncovered': 0, 'claims2': 0, 'leaf_claims': 0, 'leaf_claims_uncovered': 0,
               'splits': 2, 'bad_records': 0, 'messages': int(bad), 'sec': 0.01,
               'worst_so_far': '%%e' %% worst}), file=sys.stderr, flush=True)
     print('RESULT: ' + ('FAILED' if fail else 'all certificates passed, all claims covered'), flush=True)
-    print('fast path: 40 accepted, 0 left to the exact function; disagreements (CERTCHECK_MODE=both): 0; '
-          'largest fast-exact gap (scaled by lden): 0e0', file=sys.stderr, flush=True)
+    # FAKE_DISAGREE: the count of this session's checked groups; FAKE_DISAGREE_TWICE prints the line twice
+    for _ in range(2 if os.environ.get('FAKE_DISAGREE_TWICE') else 1):
+        print('fast path: 40 accepted, 0 left to the exact function; disagreements (CERTCHECK_MODE=both): %%d; '
+              'largest fast-exact gap (scaled by lden): 0e0' %% (int(os.environ.get('FAKE_DISAGREE', '0')) if todo else 0),
+              file=sys.stderr, flush=True)
+    if os.environ.get('FAKE_IGNORED'):
+        print('IGNORED: 1 entries are not certificate files and were not read: "notes.txt"', flush=True)
+    runfail = bool(os.environ.get('FAKE_RUNFAIL'))   # a failure of the whole run that no group line shows
+    if runfail:
+        print('Level-2 report incomplete', flush=True)
+        print('RESULT: FAILED', flush=True)
+        sys.exit(1)
+    if skip and not todo:
+        print('RESULT: PARTIAL: %%d groups skipped (CERTCHECK_SKIP) were not checked here' %% len(skip), flush=True)
+        sys.exit(0)
     sys.exit(1 if fail else 0)
     ''') % (GROUPS,)
 
@@ -108,6 +122,124 @@ class CertcheckRun(unittest.TestCase):
         self.assertEqual(cr.mode_from({'PISOT_TEST_CERTCHECK_MODE': 'both'}), 'both')
         with self.assertRaises(SystemExit):
             cr.mode_from({'PISOT_TEST_CERTCHECK_MODE': 'fastest'})
+
+    def test_a_failure_of_the_whole_run_survives_a_restart(self):
+        # no group failed, but the checker ended with exit 1 (as for "Level-2 report incomplete")
+        p = self.start(FAKE_RUNFAIL='1')
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        s = self.stages()
+        self.assertEqual(s['result'], 'FAILED')
+        self.assertIn('exited with 1', s['run_failed'])
+        # restart: every group is done, so the checker skips them all, prints PARTIAL and exits 0
+        p = self.start()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        s = self.stages()
+        self.assertEqual(s['result'], 'FAILED', 'a restart must not turn a failed run into a passed one')
+        self.assertIn('exited with 1', s['run_failed'])
+        calls = self.lines(os.path.join(self.certs, 'calls.jsonl'))
+        self.assertEqual(len(calls), 2, 'the second start did run the checker')
+        self.assertEqual(len(calls[1]['skip']), 4)
+
+    def test_disagreements_survive_restarts_and_are_not_counted_twice(self):
+        import shutil
+        import test_run_report
+        # first: a run that also FAILED as a whole, so each restart runs the checker again (it skips every group
+        # and prints 0); then: a run that passed, so a restart does not run the checker at all
+        for first, starts in (({'FAKE_RUNFAIL': '1'}, 3), ({}, 1)):
+            with self.subTest(first=first):
+                shutil.rmtree(self.dir, ignore_errors=True)
+                calls = os.path.join(self.certs, 'calls.jsonl')
+                if os.path.exists(calls):
+                    os.remove(calls)
+                # session 1 checks every group and prints its count twice; it must count once
+                p = self.start(PISOT_TEST_CERTCHECK_MODE='both', FAKE_DISAGREE='3', FAKE_DISAGREE_TWICE='1', **first)
+                out, _ = p.communicate(timeout=60)
+                self.assertEqual(p.returncode, 0, out)
+                self.assertEqual(self.stages()['disagree'], 3)
+                text, good = test_run_report.report(self.dir)
+                self.assertFalse(good, 'a run with disagreements is not good')
+                self.assertIn('disagreed', text)
+                # two restarts: the total must stay 3 each time
+                for _ in range(2):
+                    p = self.start(PISOT_TEST_CERTCHECK_MODE='both')
+                    out, _ = p.communicate(timeout=60)
+                    self.assertEqual(p.returncode, 0, out)
+                    self.assertEqual(self.stages()['disagree'], 3, 'a restart must neither forget nor double the count')
+                    text, good = test_run_report.report(self.dir)
+                    self.assertFalse(good, 'a restart must not hide the disagreements')
+                self.assertEqual(len(self.lines(calls)), starts)
+
+    def test_disagreements_of_earlier_sessions_are_added_to_a_resumed_session(self):
+        # a stopped first session that recorded 2 disagreements in stages.json, then a resume that finds 1 more
+        os.makedirs(self.dir)
+        with open(os.path.join(self.dir, 'stages.json'), 'w') as f:
+            json.dump({'result': 'stopped', 'disagree': 2, 'run_failed': None}, f)
+        plan = [{'name': g, 'files': 1, 'bytes': 1000, 'claims': 1} for g in GROUPS]
+        run = cr.Run(self.dir, plan, mode='both')
+        self.assertEqual(run.disagree, 2)
+        run.write(running=True)
+        self.assertEqual(self.stages()['disagree'], 2, 'every write of stages.json keeps the count')
+        p = self.start(PISOT_TEST_CERTCHECK_MODE='both', FAKE_DISAGREE='1')
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        self.assertEqual(self.stages()['disagree'], 3)
+
+    def test_a_failure_kept_in_stages_json_survives_a_hard_kill(self):
+        # a kill leaves the stages.json that Run.write wrote last: it has run_failed but no result
+        p = self.start(FAKE_RUNFAIL='1')
+        p.communicate(timeout=60)
+        s = self.stages()
+        del s['result']
+        with open(os.path.join(self.dir, 'stages.json'), 'w') as f:
+            json.dump(s, f)
+        p = self.start()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        self.assertEqual(self.stages()['result'], 'FAILED')
+
+    def test_every_write_of_stages_json_keeps_the_failure(self):
+        # a kill leaves whatever Run.write wrote last: it must still say the run failed
+        os.makedirs(self.dir)
+        with open(os.path.join(self.dir, 'stages.json'), 'w') as f:
+            json.dump({'result': 'FAILED', 'run_failed': 'no certificate and no claim was checked'}, f)
+        plan = [{'name': 'cell 14 A0 7 0', 'files': 1, 'bytes': 1, 'claims': 0}]
+        run = cr.Run(self.dir, plan)
+        self.assertEqual(run.run_failed, 'no certificate and no claim was checked')
+        run.write(running=True)
+        self.assertEqual(self.stages()['run_failed'], 'no certificate and no claim was checked')
+
+    def test_a_run_that_checked_nothing_fails_and_stays_failed(self):
+        p = self.start(FAKE_EMPTY='1')
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        s = self.stages()
+        self.assertEqual(s['result'], 'FAILED', 'no certificate and no claim was checked')
+        self.assertIn('no certificate and no claim', s['run_failed'])
+        p = self.start()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(self.stages()['result'], 'FAILED', 'a restart must not hide it')
+
+    def test_ignored_entries_are_kept_in_stages_json(self):
+        with open(os.path.join(self.certs, 'notes.txt'), 'w') as f:
+            f.write('x')
+        p = self.start(FAKE_IGNORED='1')
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        self.assertIn('IGNORED: 1 entries', self.stages()['ignored'])
+        self.assertIn('IGNORED', out)
+
+    def test_a_run_that_passed_stays_passed_after_a_restart(self):
+        p = self.start()
+        p.communicate(timeout=60)
+        self.assertEqual(self.stages()['result'], 'passed')
+        p = self.start()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        s = self.stages()
+        self.assertEqual(s['result'], 'passed')
+        self.assertIsNone(s.get('run_failed'))
 
     def test_a_whole_run(self):
         p = self.start(PISOT_TEST_CERTCHECK_MODE='both')

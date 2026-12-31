@@ -163,6 +163,7 @@ def stage(folder, out):
     import recheck
     if not os.path.isdir(folder):
         raise SystemExit(f'ERROR: no folder {folder}')
+    recheck.certificate_files(folder)               # prints the ignored names; refuses a folder with a subfolder
     with tempfile.TemporaryDirectory() as tmp:
         planned, orphan = recheck.plan(folder, tmp)
         if not planned:

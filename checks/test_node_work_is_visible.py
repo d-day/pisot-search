@@ -47,13 +47,7 @@ SHA = 'a' * 40
 # job list could write it by hand: no description. `kind` is how the dashboard labels it.
 UNDESCRIBED = {
     'search':    dict(t_min=9, t_max=9, kind='benchmark'),
-    'survivors': dict(survivors='analysis/survivor_budgets/recert_results_2026-12-22.jsonl', shared=False),
-    'certs':     dict(certs='/var/lib/pisot/data/certs-x', nodes=['n1'], shared=False),
-    'recheck':   dict(recheck='t14cuts2/out/root', nodes=['n1'], shared=False),
-    'watch':     dict(watch='p1kit-runner@*.service', nodes=['n1'], shared=False),
     'program':   dict(program=['gen/drive.py', '{out}'], code=SHA, workdir='analysis/t14', shared=False),
-    'work list': dict(program=['run_item.py', '{item}', '{item_out}'], code=SHA, workdir='work',
-                      items='items.jsonl'),
     # The node's own power-on self-test is the one run that needs no description, and it is not a
     # job. A job that only calls itself that must get no such favour.
     'program called post-x': dict(program=['gen/drive.py', '{out}'], code=SHA, workdir='analysis/t14',
@@ -91,8 +85,26 @@ class NodeRefusesUndescribedJobs(unittest.TestCase):
     def test_the_table_has_every_kind_of_work(self):
         kinds = {J.work_of(J.check(dict(raw, id='k', created_ts=1, started_ts=1)))
                  for raw in UNDESCRIBED.values()}
-        self.assertEqual(kinds, set(J.NO_SEARCH) | {'survivors', 'search'},
+        self.assertEqual(kinds, set(J.NO_SEARCH) | {'search'},
                          'a new kind of work needs a line in UNDESCRIBED')
+
+    def test_legacy_v1_active_specs_are_refused(self):
+        legacy = {
+            'survivors': dict(survivors='analysis/survivor_budgets/recert_results_2026-12-22.jsonl', shared=False),
+            'certs':     dict(certs='/var/lib/pisot/data/certs-x', nodes=['n1'], shared=False),
+            'recheck':   dict(recheck='t14cuts2/out/root', nodes=['n1'], shared=False),
+        }
+        for name, raw in legacy.items():
+            with self.subTest(name):
+                spec = dict(raw, id='old', created_ts=1, started_ts=1, about=ABOUT)
+                store = J.JobStore.__new__(J.JobStore)
+                store.uri = 's3://bucket/queue/jobs'
+                store.q = FakeQueue({'old': spec})
+                store._cache = {}
+                store._list = lambda sub: {'old': 'etag-old'} if sub == 'spec' else {}
+                good, bad = store.jobs()
+                self.assertEqual(list(good), [])
+                self.assertIn('#818', bad.get('old', ''))
 
     def test_each_kind_is_refused_without_a_description(self):
         for name, raw in UNDESCRIBED.items():
@@ -175,21 +187,10 @@ class RunnersRefuseUndescribedRuns(unittest.TestCase):
             self.assertEqual(program_job.Run(a, env).main(), 2)
             self.assertFalse(os.path.exists(run_dir), 'it made its folder before it asked')
 
-    @unittest.skipUnless(hasattr(signal, 'SIGUSR1'), 'the runners are for Linux nodes')
-    def test_the_watch_runner_starts_nothing_without_one(self):
-        import foreign_watch
-        with tempfile.TemporaryDirectory() as d:
-            run_dir = os.path.join(d, 'run')
-            a = type('A', (), {'run_dir': run_dir, 'tick': 0.0})()
-            env = {'PISOT_JOB_ID': 'j-1', 'PISOT_TEST_KIND': 'post-x', 'PISOT_TEST_FOREIGN': 'p1kit-runner@*.service'}
-            self.assertEqual(foreign_watch.Run(a, env, object()).main(), 2)
-            self.assertFalse(os.path.exists(run_dir), 'it made its folder before it asked')
-
     def test_every_runner_the_stray_guard_knows_asks(self):
         # strays.SEARCH_SCRIPTS is the list of programs that do a node's work. A new one lands there
-        # (or the guard would not see it), and so it has to ask, as the rest do. The watcher is not a
-        # search, but it puts a program on the dashboard, so it asks too.
-        runners = sorted(strays.SEARCH_SCRIPTS | {'foreign_watch.py'})
+        # (or the guard would not see it), and so it has to ask, as the rest do.
+        runners = sorted(strays.SEARCH_SCRIPTS)
         for name in runners:
             with self.subTest(name):
                 found = [os.path.join(REPO, d, name) for d in ('cluster/node', 'muse-resume/pipeline')
@@ -203,9 +204,14 @@ class RunnersRefuseUndescribedRuns(unittest.TestCase):
 class NoOpenDoorsAreLeft(unittest.TestCase):
     def test_the_list_of_open_doors_is_empty(self):
         self.assertEqual(OUTSIDE_THE_HARNESS, {}, (
-            'OUTSIDE_THE_HARNESS stays empty. A script that runs a command on a node is a job '
-            '(job.py start ... --program or --watch-unit, docs/JOBS.md); one that only starts, stops or '
-            'copies joins HARNESS with its reason, in a pull request that Drew reads.'))
+            'OUTSIDE_THE_HARNESS stays empty. Run node work through the cluster job system so you get '
+            'dashboard visibility, answer checks, cost tracking, and verdict.json:\n'
+            '  - test a cut:      job.py measure-cut <id> --searcher <ref> --what ... --learn ... --series ...\n'
+            '  - check parity:    job.py check-parity <id> --searcher <ref> --what ... --learn ... --series ...\n'
+            '  - estimate cost:   job.py estimate-cost <id> --t <14..17> --what ... --learn ... --series ...\n'
+            '  - custom program:  job.py start <id> --program ... --code ... --what ... --learn ... --series ...\n'
+            'See docs/JOBS.md. A script that only starts, stops or copies joins HARNESS with its reason, '
+            'in a pull request that Drew reads.'))
 
 
 class OnlyTheOpsFolderLoadsTheLibrary(unittest.TestCase):
@@ -307,7 +313,6 @@ HARNESS = {
     'cluster/ops/set_env.sh': 'changes one allowlisted line of a running node\'s node.env (a drain and a restart of its service); refuses every other key',
     'cluster/ops/stop.sh': 'drains a node, then powers it off',
     'cluster/ops/teardown.sh': 'drains a node, copies its data off, then deletes it',
-    'cluster/ops/test.sh': 'test runs: needs --what, --learn and --series before it writes anything',
     'cluster/ops/update.sh': 'drains a node and restarts it on newer code',
     'cluster/ops/snapshot_mount_setup.sh': 'installs, checks or removes one root-owned mount helper and its sudoers rule on a running node; runs no search and no job',
 }
@@ -385,10 +390,15 @@ class NoUnlistedWayToRunOnANode(unittest.TestCase):
         new = sorted(found - known)
         self.assertEqual(new, [], (
             'A script can run commands on a node (or hand one a script), and is on neither list: ' + ', '.join(new) + '.\n'
-            'Do the work as a job (job.py start ... --program or --watch-unit, docs/JOBS.md) so the dashboard '
-            'shows it with a description. A script that only starts, stops or copies may join HARNESS, '
-            'with its reason, in a pull request that Drew reads. This catches the usual ways in (ssh, scp, '
-            'rsync, node_ssh, gcloud compute ssh, --user-data); it cannot catch every possible one.'))
+            'Use a cluster intent recipe or program job so the dashboard shows it with answer checks, '
+            'cost tracking, and verdict.json:\n'
+            '  - test a cut:      job.py measure-cut <id> --searcher <ref> --what ... --learn ... --series ...\n'
+            '  - check parity:    job.py check-parity <id> --searcher <ref> --what ... --learn ... --series ...\n'
+            '  - estimate cost:   job.py estimate-cost <id> --t <14..17> --what ... --learn ... --series ...\n'
+            '  - custom program:  job.py start <id> --program ... --code ... --what ... --learn ... --series ...\n'
+            'See docs/JOBS.md. A script that only starts, stops or copies may join HARNESS, with its reason, '
+            'in a pull request that Drew reads. This catches the usual ways in (ssh, scp, rsync, node_ssh, '
+            'gcloud compute ssh, --user-data); it cannot catch every possible one.'))
 
     def test_a_script_that_stopped_being_a_way_in_leaves_its_list(self):
         stale = sorted((set(HARNESS) | set(OUTSIDE_THE_HARNESS)) - self.found())

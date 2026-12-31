@@ -1,6 +1,12 @@
 """Checks for cluster/certify_rows.py and recheck evidence in watch_status.
 
 Run: python3 analysis/test_certify_rows.py
+
+This file is not in recurring CI (ANALYSIS_PULLED in the Makefile). CI checks only the
+ledger hash-pin (checks/certify_pin.py, issue #823): the ledger blobs are immutable in the
+git tree, so re-verifying identical bytes proves nothing new. To re-verify in full by hand
+(about 70-110 s), run `python3 analysis/test_certify_rows.py --full`, then refresh the pin
+with `python3 checks/certify_pin.py --write` in the same pull request.
 """
 import hashlib
 import json
@@ -278,9 +284,16 @@ def test_check_mode_and_committed_file():
         assert T in [r['t'] for r in json.load(open(out))['certified']]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    # The committed docs/certified_rows.json must match the committed data.
-    assert cr.main(['--check']) == 0
-    print('[ok] --check detects stale output; committed file is current')
+    # The committed docs/certified_rows.json must match the committed data. That re-reads
+    # the whole ledger, so by default only the hash-pin is checked; --full re-verifies.
+    if '--full' in sys.argv:
+        assert cr.main(['--check']) == 0
+        print('[ok] --check detects stale output; committed file is current')
+    else:
+        import subprocess
+        pin = os.path.join(REPO, 'checks', 'certify_pin.py')
+        assert subprocess.run([sys.executable, pin]).returncode == 0
+        print('[ok] ledger blobs match the pin; full re-verification skipped (use --full)')
 
 
 def test_archived_cells_count_as_ledger_records():
@@ -309,10 +322,10 @@ def test_archived_cells_count_as_ledger_records():
         p = os.path.join(tmp, 'dup.json')
         with open(p, 'w') as f:
             json.dump(recs[2], f)
-        assert la.add(done + [p], ledger, archive) == 0
+        assert la.add(done + [p], ledger, archive, allow_no_origin=True) == 0
         assert len(la.archive_files(archive)) == 2
         assert la.read_text(la.archive_files(archive)[0]) == json.dumps(la.read_record(la.archive_files(archive)[0]))
-        assert la.add(done, ledger, archive) == 0           # idempotent
+        assert la.add(done, ledger, archive, allow_no_origin=True) == 0           # idempotent
         assert cr.main(args + ['--check']) == 1              # archive changed: stale
         assert cr.main(args) == 0
         doc = json.load(open(out))
@@ -323,7 +336,7 @@ def test_archived_cells_count_as_ledger_records():
         # A different record for an archived cell is refused.
         with open(done[0], 'w') as f:
             json.dump(_row(keys[0], [((9, 9), 'EMPTY')]), f)
-        assert la.add(done[:1], ledger, archive) == 1
+        assert la.add(done[:1], ledger, archive, allow_no_origin=True) == 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print('[ok] archived cells count as ledger records')

@@ -754,6 +754,32 @@ class NothingDeletes(unittest.TestCase):
             self.assertIsNone(re.search(r's3://[A-Za-z0-9]', src), name)     # only s3://<bucket>
             self.assertIsNone(re.search(r'AKIA|arn:aws|\b\d{12}\b', src), name)
 
+    def test_unknown_put_followed_by_403_head_retries_instead_of_fatal(self):
+        """Regression (SM-BUG-05): on roles without s3:ListBucket, 403 head_object after a timed-out put means absent."""
+        class NoListBucketS3(FakeS3):
+            def __init__(self):
+                super().__init__()
+                self.puts = 0
+
+            def put_object(self, **kw):
+                self.puts += 1
+                if self.puts == 1:
+                    raise TimeoutError('read timed out before landing')
+                return super().put_object(**kw)
+
+            def head_object(self, Bucket, Key):
+                if (Bucket, Key) not in self.objects:
+                    err = Exception('Forbidden')
+                    err.response = {'Error': {'Code': '403'}, 'ResponseMetadata': {'HTTPStatusCode': 403}}
+                    raise err
+                return super().head_object(Bucket=Bucket, Key=Key)
+
+        s3 = NoListBucketS3()
+        res = S3Results(URI, client=s3, sleep=lambda s: None, backoff=0)
+        ptr = res.upload(LIST, 'i000', 1, 'n1/w1', b'hello' * 20, 'application/octet-stream')
+        self.assertEqual(s3.puts, 2)
+        self.assertEqual(res.fetch(ptr), b'hello' * 20)
+
 
 if __name__ == '__main__':
     unittest.main()

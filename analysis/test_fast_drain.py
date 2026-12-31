@@ -183,6 +183,14 @@ class FastDrainTest(unittest.TestCase):
         self.assertEqual(p_a.returncode, 0, out_a[-2000:])
         self.assertGreater(drains, 0)
         self.assertEqual(self.results(a), self.results(b))
+        # Every row says it came from a proof run (no --test-run here); the temporary copy of
+        # the code has no git history, so no commit is named (row_origin.py).
+        for d in (a, b):
+            with open(os.path.join(d, 'r.jsonl')) as f:
+                origins = [json.loads(x)['origin'] for x in f]
+            self.assertTrue(origins)
+            for o in origins:
+                self.assertEqual((o['v'], o['mode'], o['run']), (1, 'proof', ''))
         print(f'[{drains} drains, last {m}]', end=' ')
 
 

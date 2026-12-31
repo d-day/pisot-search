@@ -236,7 +236,7 @@ class S3Results:
             if outcome == 'written':
                 return
             if outcome in ('exists', 'unknown'):
-                rb = self._readback(key, size, sha)
+                rb = self._readback(key, size, sha, outcome=outcome)
                 if rb == 'match':
                     return
                 if rb == 'differs':
@@ -275,7 +275,7 @@ class S3Results:
                 return 'unknown'
             raise ResultStoreError(f'put {self.uri_of(key)}: {code} (status {status})') from e
 
-    def _readback(self, key, size, sha):
+    def _readback(self, key, size, sha, outcome='exists'):
         """'match' | 'absent' | 'differs' | 'unreadable'."""
         self._bump('readbacks')
         self._bump('heads')
@@ -283,6 +283,10 @@ class S3Results:
             head = self.client.head_object(Bucket=self.bucket, Key=key)
         except Exception as e:
             if _forbidden(e):
+                if outcome == 'unknown':
+                    # On roles without s3:ListBucket, S3 returns 403 for an absent key;
+                    # after an ambiguous put timeout/5xx, treat as absent so put retries.
+                    return 'absent'
                 raise ResultStoreError(f'cannot read back {self.uri_of(key)}: {FORBIDDEN}') from e
             return 'absent' if _client_absent(e) else 'unreadable'
         if head.get('ContentLength') != size:

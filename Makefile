@@ -12,10 +12,10 @@ BASE ?=
 # imports them but runs nothing, so they are started one by one. Not listed:
 # test_test_runs (slow, has its own target),
 # test_v04_bounds (needs a built enum_q and numpy).
-SCRIPT_TESTS = dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_ddb_cap dashboard_debug dashboard_eta dashboard_fable dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_hold dashboard_jobs dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_poweringoff dashboard_providers dashboard_scrollhold dashboard_sim dashboard_spark dashboard_spent dashboard_tour dashboard_unmanaged quickfix recertify \
+SCRIPT_TESTS = dashboard_actions dashboard_beats dashboard_compact dashboard_cost dashboard_ddb_cap dashboard_eta dashboard_foreign dashboard_frozen dashboard_heartbeat dashboard_hidden dashboard_hold dashboard_jobs dashboard_labels dashboard_local dashboard_markers dashboard_marks dashboard_orabig dashboard_oradefault dashboard_orchbar dashboard_orchcpu dashboard_orchdisk dashboard_orchnode dashboard_poweringoff dashboard_providers dashboard_sampled dashboard_scrollhold dashboard_sim dashboard_spark dashboard_spent dashboard_tollbooth dashboard_tour dashboard_unmanaged coord_caps quickfix recertify \
                shadow_egress shadow_ledger split_deep watch_speed
 
-.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-pages test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-test-notes check-fleet check-docs audit-secrets
+.PHONY: test test-analysis test-analysis-1 test-analysis-2 test-analysis-3 test-analysis-4 test-analysis-5 test-analysis-6 test-fleet test-fleet-1 test-fleet-2 test-fleet-share test-cluster test-cluster-jobs test-cluster-rest test-cluster-rest-1 test-cluster-rest-2 test-pages test-scripts test-shell test-math test-rust test-rust-certcheck test-rust-certcheck-unchanged test-rust-certcheck-negated test-rust-certcheck-missing test-rust-certsearch test-rust-fast check check-secrets check-results check-survivors check-certify-pin check-test-notes check-fleet check-docs audit-secrets
 # With TEST_JOBS > 1 (the default), run analysis, fleet and cluster together in one pool
 # so all local cores stay busy without waiting at suite boundaries.
 test:
@@ -123,16 +123,23 @@ CLUSTER_REST_1 = \
 	"$(PYTHON) -m unittest cluster.test_dynamo_soak -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_wake -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_where -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_results_missing -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_same_code -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_job_status -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_cell_feed -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_config_store -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_pin_code -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_start_needs_wake -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_interrupt -v" \
 	"$(PYTHON) -m unittest cluster.node.test_update -v" \
+	"$(PYTHON) -m unittest cluster.node.test_job_code -v" \
 	"$(PYTHON) -m unittest cluster.test_work_list -v" \
 	"$(PYTHON) -m unittest cluster.test_job_helpers -v" \
 	"$(PYTHON) -m unittest cluster.test_evaluate -v" \
 	"$(PYTHON) -m unittest cluster.test_cost -v" \
 	"$(PYTHON) -m unittest cluster.node.test_cloud_stop -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_ddb_escalate -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_ddb_escalate_lambda -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_ddb_idle_watchdog -v" \
 	"$(PYTHON) -m unittest cluster.test_ckpt_sync -v"
 
@@ -142,9 +149,10 @@ CLUSTER_REST_2 = \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_watchdog -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_lease -v" \
 	"bash cluster/node/test_run_budget.sh" \
-	"$(PYTHON) -m unittest cluster.node.test_foreign_watch -v" \
 	"$(PYTHON) -m unittest cluster.test_piece_store_dynamo -v" \
 	"$(PYTHON) -m unittest cluster.test_piece_queue_dynamo -v" \
+	"$(PYTHON) -m unittest cluster.test_table_pool -v" \
+	"$(PYTHON) -m unittest cluster.test_table_pool_io -v" \
 	"$(PYTHON) -m unittest cluster.test_piece_store -v" \
 	"$(PYTHON) -m unittest cluster.test_dynamo_latency -v" \
 	"$(PYTHON) -m unittest cluster.node.test_cloud_init_once -v" \
@@ -154,8 +162,9 @@ CLUSTER_REST_2 = \
 	"$(PYTHON) -m unittest cluster.test_work_list_s3 -v" \
 	"$(PYTHON) -m unittest cluster.node.test_notices -v" \
 	"$(PYTHON) -m unittest cluster.node.test_grace_commitment -v" \
+	"$(PYTHON) -m unittest cluster.test_grace_state -v" \
+	"$(PYTHON) -m unittest cluster.test_live_settings -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_keepalive -v" \
-	"$(PYTHON) -m unittest cluster.orchestrator.test_fable_observatory -v" \
 	"$(PYTHON) -m unittest cluster.test_run_about -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_disk_sizes -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_snapshot_volume -v" \
@@ -172,22 +181,21 @@ test-cluster-jobs:
 	$(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_jobs:$$job_shards
 
 test-cluster-rest:
-	@audit_shards=1; wl_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && { audit_shards=8; wl_shards=3; }; \
-	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards cluster.node.test_work_list_runner:$$wl_shards --stdin
+	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=8; \
+	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
 
 test-cluster-rest-1:
-	@wl_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && wl_shards=3; \
-	printf '%s\n' $(CLUSTER_REST_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.node.test_work_list_runner:$$wl_shards --stdin
+	printf '%s\n' $(CLUSTER_REST_1) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --stdin
 
 test-cluster-rest-2:
 	@audit_shards=1; [ "$(TEST_JOBS)" -gt 1 ] && audit_shards=8; \
 	printf '%s\n' $(CLUSTER_REST_2) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --shard-unittest cluster.test_audit_cell:$$audit_shards --stdin
 
 test-cluster:
-	@job_shards=1; audit_shards=1; wl_shards=1; \
-	if [ "$(TEST_JOBS)" -gt 1 ]; then job_shards=8; audit_shards=8; wl_shards=3; fi; \
+	@job_shards=1; audit_shards=1; \
+	if [ "$(TEST_JOBS)" -gt 1 ]; then job_shards=8; audit_shards=8; fi; \
 	printf '%s\n' $(CLUSTER_REST_TESTS) | $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" \
-	  --shard-unittest cluster.node.test_jobs:$$job_shards cluster.test_audit_cell:$$audit_shards cluster.node.test_work_list_runner:$$wl_shards --stdin
+	  --shard-unittest cluster.node.test_jobs:$$job_shards cluster.test_audit_cell:$$audit_shards --stdin
 
 # Pages tier (CI): the tests that read the dashboard page, its script harness and the exclusion library pages,
 # and nothing else. It runs when a pull request changes only those files (checks/classify_paths.py, PAGES_FILES).
@@ -270,6 +278,7 @@ check:
 	$(MAKE) --no-print-directory check-secrets || rc=1; \
 	$(MAKE) --no-print-directory check-results || rc=1; \
 	$(MAKE) --no-print-directory check-survivors || rc=1; \
+	$(MAKE) --no-print-directory check-certify-pin || rc=1; \
 	$(MAKE) --no-print-directory check-test-notes || rc=1; \
 	$(MAKE) --no-print-directory check-fleet || rc=1; \
 	$(MAKE) --no-print-directory check-docs; \
@@ -283,6 +292,9 @@ check-results:
 
 check-survivors:
 	$(PYTHON) checks/check_survivors.py
+
+check-certify-pin:
+	$(PYTHON) checks/certify_pin.py
 
 check-test-notes:
 	$(PYTHON) cluster/run_about.py --check-notes

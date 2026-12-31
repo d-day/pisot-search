@@ -24,7 +24,7 @@ This section records the repository owner's approval to enable **Flowline** and 
 ## Key takeaway
 
 One table at `cap=100` (`PISOT_TEST_PIECE_QUEUE_TABLE_UNITS=100`) cut `A12.0.5` on `aws-east1` from `170–197 s` to `124 s`, near `82%` of the 32-vCPU floor.\
-A second table (`PISOT_TEST_PIECE_QUEUE_TABLE2=1`) gave no gain on one node, while the plain worker reached `95.5%` utilization with `PISOT_TEST_SHARE_LONG_SEC=5`.
+A second table (`PISOT_TEST_PIECE_QUEUE_TABLE2=1`, since removed) gave no gain on one node, while the plain worker reached `95.5%` utilization with `PISOT_TEST_SHARE_LONG_SEC=5`.
 
 The next real wall-time gains come from four targeted code changes (the **Flowline** patch set), not more single-cell table sweeps.
 
@@ -112,7 +112,7 @@ This table summarizes which parameters are settled, which to skip, and which nee
 | Parameter | Decision | Scope |
 |---|---|---|
 | `--sub-timeout` | Freeze `120` | Both queues |
-| `PISOT_TEST_PIECE_QUEUE_TABLE2` | Skip | Piece queue |
+| `PISOT_TEST_PIECE_QUEUE_TABLE2` | Removed | Piece queue |
 | `PISOT_TEST_PIECE_QUEUE_PROACTIVE_SPLIT` | Skip | Piece queue |
 | `PISOT_TEST_PIECE_QUEUE_LEASE_SEC` | Skip | Crash only |
 | `PISOT_TEST_PIECE_QUEUE_SPILL_BYTES` | Defer | `B` cells |
@@ -122,7 +122,7 @@ This table summarizes which parameters are settled, which to skip, and which nee
 | `PISOT_CLAIM_ORDER` | Test later | Full row |
 
 - **`--sub-timeout`:** Inert once `SHARE_LONG_SEC` or `SHARE_SEC` is on (`n4-*`, `pt-*`).
-- **`TABLE2` and `PROACTIVE_SPLIT`:** `TABLE2` was slower than 1 table at `cap=100` (`n7-05..09`); `PROACTIVE_SPLIT` caps at 8 splits and never fires on `t>=12` cells with 200+ roots.
+- **`TABLE2` and `PROACTIVE_SPLIT`:** `TABLE2` was slower than 1 table at `cap=100` (`n7-05..09`) and has since been removed; `PROACTIVE_SPLIT` caps at 8 splits and never fires on `t>=12` cells with 200+ roots.
 - **`SHARE_LONG_SEC`, `SPLIT_DEPTH`, `CLAIM_ORDER`:** `SHARE_LONG_SEC` delivered `-23%` to `-44%` with zero DynamoDB; `SPLIT_DEPTH` (`6` plain vs `99` piece queue) is unmeasured; `CLAIM_ORDER` needs a job setting first.
 
 ## The four Flowline code changes

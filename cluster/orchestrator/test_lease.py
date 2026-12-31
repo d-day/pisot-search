@@ -97,6 +97,57 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual(L.host_slug('oci-free-micro'), 'oci_free_micro')
         self.assertEqual(L.host_slug('Drew PC!'), 'drew_pc')
 
+    def test_cli_backend_get_reads_body_and_etag_in_single_call(self):
+        """Regression (SM-BUG-01): CLI get() must use a temp outfile + --query ETag in one request."""
+        backend = L.S3LeaseBackend('s3://bkt/leases/orchestrator.json', client=None)
+        doc = {'v': 1, 'owner': 'host-a', 'session': 's1', 'expires_ts': 2000}
+        cmds = []
+
+        def fake_run(cmd, **kw):
+            cmds.append(list(cmd))
+            # Outfile is the positional arg right after --key <k>
+            out_idx = cmd.index('--key') + 2
+            with open(cmd[out_idx], 'w', encoding='utf-8') as f:
+                L.json.dump(doc, f)
+            return mock.Mock(returncode=0, stdout='"etag-atomic-1"\n', stderr='')
+
+        with mock.patch.object(L.subprocess, 'run', side_effect=fake_run):
+            got_doc, got_etag = backend.get()
+        self.assertEqual(got_doc, doc)
+        self.assertEqual(got_etag, '"etag-atomic-1"')
+        self.assertEqual(len(cmds), 1, 'must not issue a second head-object call')
+        self.assertNotIn('/dev/stdout', cmds[0])
+        self.assertIn('--query', cmds[0])
+
+    def test_cli_backend_timeout_and_bad_json_raise_lease_error(self):
+        """Regression (SM-BUG-01): CLI timeouts and corrupt JSON wrap as LeaseError instead of crashing."""
+        backend = L.S3LeaseBackend('s3://bkt/leases/orchestrator.json', client=None)
+        with mock.patch.object(L.subprocess, 'run',
+                               side_effect=L.subprocess.TimeoutExpired(['aws'], 30)):
+            with self.assertRaises(L.LeaseError):
+                backend.get()
+
+        def bad_json_run(cmd, **kw):
+            out_idx = cmd.index('--key') + 2
+            with open(cmd[out_idx], 'w', encoding='utf-8') as f:
+                f.write('{not-json')
+            return mock.Mock(returncode=0, stdout='"etag-x"\n', stderr='')
+
+        with mock.patch.object(L.subprocess, 'run', side_effect=bad_json_run):
+            with self.assertRaises(L.LeaseError):
+                backend.get()
+
+    def test_demote_without_doc_clears_lease_owner(self):
+        """Regression (SM-BUG-03): demotion on error/412 must not leave stale self as lease_owner."""
+        b = FakeLeaseBackend()
+        a = L.Lease('oci-free-micro', b, ttl_sec=420, session='s1')
+        self.assertTrue(a.acquire_or_renew(now=1000, mono=10.0))
+        self.assertEqual(a.lease_owner, 'oci-free-micro')
+        b.fail_get = True
+        self.assertFalse(a.acquire_or_renew(now=1100, mono=110.0))
+        self.assertIsNone(a.lease_owner)
+        self.assertIsNone(a.expires_ts)
+
 
 if __name__ == '__main__':
     unittest.main()

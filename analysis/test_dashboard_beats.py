@@ -1,8 +1,7 @@
 """The heartbeat beats from any source that drives the system, and each live dot pulses like it.
 
 The ring at the top of the page beats whenever a node's feed or the orchestrator's file publishes
-something newer than it has shown. Each provider dot (the corner dot on G, A, OS, OB, L), each node chip
-and the orchestrator bar's dot pulses the same way, but only on its own feed's publishes and only while
+something newer than it has shown. Each provider dot (the corner dot on G, A, OS, OB, L), the orchestrator bar's dot pulses the same way, but only on its own feed's publishes and only while
 that feed is live. A pulse lasts 0.9 s and the page redraws about once a second, so a redraw part-way
 through carries the pulse on from where it had got to (a negative `--beat-delay`).
 
@@ -52,20 +51,15 @@ def test_a_node_feed_beats_the_ring_and_its_own_dots():
     assert first['beat']['ring'] is True, first['beat']
     g = first['beat']['dots']['Gcp']
     assert g['beat'] is True and g['delay'] == '-0ms', g
-    assert 'dot live beat' in first['cards']['gcp']['NodesRow'], first['cards']['gcp']['NodesRow']
-    assert '--beat-delay:-0ms' in first['cards']['gcp']['NodesRow']
     for k in ('Aws', 'Ora', 'Orb', 'Local'):       # no feed there: nothing pulses
         assert first['beat']['dots'][k]['beat'] is False, (k, first['beat']['dots'][k])
 
     # Redrawn 0.4 s later with nothing new: the ring stays quiet, the dot's pulse carries on from 0.4 s.
     assert redraw['beat']['ring'] is False, redraw['beat']
     assert redraw['beat']['dots']['Gcp']['delay'] == '-400ms', redraw['beat']['dots']['Gcp']
-    assert '--beat-delay:-400ms' in redraw['cards']['gcp']['NodesRow']
 
     # A second on, the pulse has finished: a live dot is steady green again.
     assert over['beat']['dots']['Gcp']['beat'] is False, over['beat']['dots']['Gcp']
-    assert 'beat' not in over['cards']['gcp']['NodesRow'], over['cards']['gcp']['NodesRow']
-    assert 'dot live' in over['cards']['gcp']['NodesRow']
 
     # A newer publish starts it again from the start.
     assert next_['beat']['ring'] is True
@@ -81,7 +75,6 @@ def test_a_stale_feed_does_not_pulse():
     (page,) = pages
     assert page['beat']['ring'] is False, page['beat']
     assert page['beat']['dots']['Gcp']['beat'] is False, page['beat']['dots']['Gcp']
-    assert 'dot live' not in page['cards']['gcp']['NodesRow'] and 'beat' not in page['cards']['gcp']['NodesRow']
     print('[ok] a stale feed does not pulse')
 
 
@@ -121,3 +114,4 @@ if __name__ == '__main__':
     test_the_orchestrator_alone_beats_the_ring()
     test_the_orchestrator_is_live_by_its_own_check_interval()
     print('test_dashboard_beats: all passed')
+

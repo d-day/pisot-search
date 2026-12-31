@@ -6,7 +6,6 @@ This page explains the parts that decide what is shown for each cloud provider, 
 ## Pills
 
 A pill is a small rounded label.\
-The dashboard has two kinds, and both belong to a provider.
 
 * **Status pill:** one per provider, drawn as a small ringed initial in the orchestrator bar at the top right: `G`, `A`, `OS` (ORA-SMALL), `OB` (ORA-BIG) and `L` (LOCAL).\
   Its corner dot shows whether the provider's feed is live.\
@@ -14,20 +13,8 @@ The dashboard has two kinds, and both belong to a provider.
   A stale or offline feed shows a bare track.\
   Hovering it shows the full status, such as `AWS: live · feed 0s old · CPU 35% · 1/3 up (32 vCPUs)`.\
   LOCAL always stands and reads offline while the PC is idle; only its switch hides it.
-* **Node pill:** one per machine inside the provider's card, such as `E5 4c 100%` (name, vCPUs, CPU use).\
-  A machine reads `off` until it publishes.
-  Every provider has one, LOCAL included (`PC off` until the PC publishes).
-
-## What a provider card shows
-
-A card has four cells, two per row.
-
-* **Throughput:** nodes searched per second now.
-* **Session Cost:** spend this session, then the idle burn (`⚠ idle $0.34/h`, nodes up but doing no work) and the session hours.\
-  A node using CPU the harness did not start shows `⚙ unmanaged activity` instead (see below).
-* **Working on:** the tasks this cluster is running now (`3 tasks`, then the first one's name).\
-  It is not a finished count, because every cluster holds the same copy of the finished ledger.
-* **Total Cost:** spend over every session, with the total hours below and a bar against the cap.
+There are no provider cards.\
+Per-provider totals (session/total cost, hours, cap bar, throughput, working-on, idle warning, node chips) were removed; the Nodes list and the cost KPI carry what remains.
 
 ## Work the harness did not start
 
@@ -35,14 +22,14 @@ A node can be busy with a program somebody started by hand, such as a Lean build
 The harness has no task for it, so the page used to call the node idle.\
 Now it says the node is working on something it does not know about.
 
-* **What the page shows:** an amber `⚙ unmanaged activity · 15 cores` where the red idle warning would be, `unmanaged · 15 cores` under "Working on", and the same words in the sparkline legend.\
+* **What the page shows:** `unmanaged · 15 cores` in the Nodes list. The sparkline legend shows no such word; it keeps the CPU figure.\
   The cost figure does not call that node idle.\
   The Bench & ETA projection leaves those cores out of its vCPUs.
 * **Where the number comes from:** `unmanaged_activity.py` compares the whole machine's CPU time with the CPU time of the node's own service (`pisot-node.service`).\
   The difference, per second, is the number of cores used by anything else.\
   Steal time is left out, so a busy neighbour on a shared cloud host does not count.
 * **Idle needs a still CPU:** the page says "idle" only when the node's CPU is under 2% of the whole machine.\
-  At 2% or more, with no task of the harness and no measured unmanaged number, the card says `⚙ unmanaged activity · ~N cores`.\
+  At 2% or more, with no task of the harness and no measured unmanaged number, the Nodes list says `unmanaged · ~N cores`.\
   The `~` marks a guess: the CPU share times the vCPUs.\
   A measured number from the node always wins over the guess.
 * **When it turns on and off:** on after the last 2 minutes average at least 1 core, or 5% of the machine if that is more.\
@@ -53,7 +40,7 @@ Now it says the node is working on something it does not know about.
   Setting `PISOT_HARNESS_CGROUP` in `node.env` names the cgroup by hand.
 * **What it does not tell you:** what the program is, how far it has got, what it costs, or whether it counts toward anything.\
   It carries no program names, paths or command lines, because the feed is public.\
-  To follow such a program, give it a box with a watch-only run (`docs/TEST_RUNS.md`, "Watch a program the harness did not start").
+  Watch-only runs were removed (`#818`); start work inside the harness with `job.py start <id> --program ... --code ...` (`docs/JOBS.md`, "Program jobs").
 * **What it does not change:** when a node powers off, the budget cap, and the cost ledger's labels.\
   A node running unmanaged work can still power itself off at the end of its grace period.
 * **Tests:** `analysis/test_unmanaged_activity.py` (the measurement, with fake kernel files) and `analysis/test_dashboard_unmanaged.py` (what the page says).
@@ -61,8 +48,7 @@ Now it says the node is working on something it does not know about.
 ## Provider switches
 
 The Providers switches (GCP, AWS, ORA, LOCAL) let you hide a provider you are not using, for example Oracle before it is set up.\
-A switch hides the provider's card and its status pill.\
-The node pills sit inside the card, so they go with it.
+A switch hides the provider's status pill.
 
 * **Saved on this device:** the choice is kept in the browser's `localStorage`.
 * **One visit only:** `?disable=ora,aws` hides those providers for that visit and saves nothing.
@@ -88,7 +74,7 @@ So the page does not let a running provider stay hidden.
 * **When a switch works again:** once the provider has stopped, switching it off sticks.
 * **Where it lives:** `unhideRunningProviders` in `docs/dashboard.html`, called on every render.
 
-If you add anything per provider (a card, pill, marker or list), either leave it out of the switches or cover it in `unhideRunningProviders` and in `analysis/test_dashboard_hidden.py`.
+If you add anything per provider (a pill, marker or list), either leave it out of the switches or cover it in `unhideRunningProviders` and in `analysis/test_dashboard_hidden.py`.
 
 ## Recent jobs
 
@@ -110,13 +96,13 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
 
 * **The bar's line:** only what needs a look: nodes up (`1/6 up`), parked nodes, alerts, a watchdog that is not running, and a feed that has gone old.\
   The orchestrator's own name, shape and last check are in the bar's tooltip and at the top of the Nodes list.\
-  Spend is not repeated there: the cost card above the provider boxes has it.
+  Spend is not repeated there: the cost KPI has it.
 * **Heartbeat:** the ring beats whenever a source that drives the system publishes something newer than it has shown.\
   The sources are every node feed and the orchestrator's file, which counts as live for 5 of its own check intervals.\
   The number beside it is the age of the newest beat from any of them.
 * **Provider dots:** the status pills, one per provider switched on (see Pills above).
 * **Pulsing dots:** a live dot pulses like the ring, once for each publish of its own feed.\
-  That covers the corner dot on each provider pill, each node chip in a provider box and the orchestrator bar's dot.\
+  That covers the corner dot on each provider pill and the orchestrator bar's dot.\
   A stale or offline dot stays still. `analysis/test_dashboard_beats.py` checks it.
 * **Nodes:** opens a list under the header with one row per node the orchestrator lists.
   * **Cells:** provider, state, spend, why it is parked and its frozen disks.
@@ -132,7 +118,7 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   * **Narrow card:** the cells wrap instead of lining up in columns.
   * **Buttons:** there are none in the rows.
   * **ORCH:** the orchestrator's own machine (the always-free micro) is a list of its own below the compute rows, with the tag `ORCH`.\
-    It is no provider card, no provider switch and not a compute row, and it says `free` where the others show spend.\
+    It has no provider switch and is not a compute row, and it says `free` where the others show spend.\
     It reads its own feed (`status_oci_free_micro.json`); while the orchestrator's file is fresh the row says `running`, because that file comes from the same machine.
   * **Disk:** a live row ends in `disk used/total GB`, read by the node itself (`watch_status.py`, field `disk`, GB of 2^30 bytes) once a minute.\
     It is a measurement, so a stopped node shows none, and it turns amber at 85% full.\
@@ -178,9 +164,14 @@ It shows CPU use by default; the `Throughput` button switches it to nodes search
 
 * **Legend:** every node of each provider switched on, by machine name, such as `aws-east1 96%`.\
   A node that is not live reads `off`; one that is live but neither searching nor busy reads `idle`.\
-  A node busy with work the harness did not start reads `unmanaged`.
-* **Drawing:** at the card's real pixel width, redrawn when it resizes.\
+  The legend never says `unmanaged`; a node busy outside the harness shows its CPU figure like any other.
+  All providers sit on one line (wrapping only on a phone).
+* **Drawing:** at the real pixel width and height of the chart box, redrawn when either changes, so nothing is scaled.\
+  The chart runs edge to edge of its card and has no title; the `CPU %` / `Throughput` buttons float at its top left.\
   Axes read `0`, half and full; the left edge says how long ago the oldest sample is.
+* **Quiet:** when nothing is running anywhere, the whole card (buttons, chart and legend) is hidden.\
+  A node counts as running when it is live and either has harness work or CPU at or above the 2% idle line.\
+  The card comes back, with its line, as soon as one node runs. It follows the live state, not the last 60 samples, so it goes the moment the cluster stops.
 * **Idle lines:** a node that never leaves the idle floor is drawn thin and faint, and is named in the legend only.
 * **Busy lines:** two pixels wide, with a dot at the newest sample.\
   Up to five are named at their right end; more are left to the legend and hover.
@@ -201,6 +192,8 @@ The proof's rows and each test run's rows are drawn by the same function, so a c
   The tick box "only working nodes' marks" draws only the lit ones (kept in `localStorage`).\
   The rule for test runs is in [TEST_RUNS.md](TEST_RUNS.md), "The shared visuals".
 * **A new kind of row:** add a view and call `heatRowHtml`; do not copy the row markup.
+* **Sampled cells:** a run whose `stages.json` says `sampled: true` (`analysis/sampler_feed.py`) draws its cells as dots, active or done, never solid.\\
+  The page reads the flag in `isSampledRun`; a sampled cell is evidence about tree size, not coverage, and `analysis/test_dashboard_sampled.py` checks it.
 
 ## Simulator
 
@@ -263,34 +256,6 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 * **`docs/dashboard.html`:** about 40 lines, mostly styles: the switch, a place for the buttons, and a `simTick` that sets the feeds in place of the network poll while the switch is on.
 * **Reads and sends nothing:** it does no `fetch`, opens no socket and touches no browser storage.
 * **Same code as a real run:** the feeds go through `render()` like any other, so a change to a box shows up in the simulator too.
-
-## Layout-jump log (temporary)
-
-On an iPad in Safari the page was seen to scroll by about a screen with no touch.
-No desktop run reproduced it, so a small log records what the iPad sees.
-It is temporary and stays until Drew says to remove it.
-
-* **Where:** a pill at the bottom right (`🐞 N unprompted · M lines`).\
-  Tap it for the log, with `Copy`, `Clear` and `Close`.
-* **Always on:** so nobody has to type an address.\
-  It has no `Off` button, and `?debug=0` does nothing.\
-  An `Off` saved by an earlier version is cleared when the page opens.
-* **Scroll lines:** one per run of scrolling, with its events, its biggest step per frame and the redraws and slow frames inside it.\
-  Each says `touching`, `after touch` (momentum) or `UNPROMPTED` (nothing touched the page for 3 s).\
-  The pill counts the `UNPROMPTED` ones, and the `JERK` ones.
-* **Jerk lines:** a frame whose movement suddenly changed (a reversal, or three times the step before) while nothing touched the page.\
-  It shows the last steps and how long ago the page last redrew.\
-  The page's ends are left out, because the iPad's rubber band moves there on its own.
-* **Jank and render lines:** `JANK` is a frame over 60 ms during a scroll, and `RENDER` is a redraw of the page that took 30 ms or more.\
-  The log wraps the page's `render()` to time it.
-* **Block lines:** a section changed height, by how much, and whether it lies `above`, `across` or `below` the top of the screen.\
-  Safari does not keep your place when a block above the screen changes height.
-* **Page lines:** hidden, shown, frozen, restored, script errors, window and visual-viewport size changes, and `STALL` when timers stop for seconds.
-* **Reloads:** each start of the page is a `LOAD #n` line with how it was reached (`reload`, `navigate`, `back_forward`).\
-  The log is kept in `localStorage`, so a reload or a tab restored after memory pressure shows up in it.
-* **Reads and sends nothing:** it does no `fetch`, opens no socket and sends nothing off the device.\
-  The panel is `position: fixed`, so it adds nothing to the page's height.
-* **Code:** `docs/dashboard_debug.js`, loaded by `docs/dashboard.html`, which calls it once behind a `typeof` guard.
 
 ## When the page redraws
 
@@ -367,22 +332,23 @@ The explorer has no header tab; the heat-map box links to it.
 
 * **Intro page:** `python3 analysis/test_exclusion_library.py` (class `IntroPage`).
 * **Tutorial button:** `python3 analysis/test_dashboard_tour.py` (also run by `make test-scripts`).
+* **GitHub logo and tollbooth button:** `python3 analysis/test_dashboard_tollbooth.py`. The 🚧 button opens `docs/tollbooth.html` in a panel (a new tab on a narrow screen); see `docs/CI.md`, "tollbooth".
 * **Simulator:** `python3 analysis/test_dashboard_sim.py` (also run by `make test-scripts`).\
   It checks the cells and feed keys against `watch_status.py`, draws all nine kinds of run with and without a failure through the real page, and checks that the switch starts off, greys the controls out and gives no feed until it is on.
 * **Redraw hold:** `python3 analysis/test_dashboard_hold.py` (also run by `make test-scripts`).\
   It plays the first visit, a return from the background, a poll in flight mid-visit and a hung poll through the page's own timing code.
 * **Scroll hold:** `python3 analysis/test_dashboard_scrollhold.py` (also run by `make test-scripts`).\
   It plays a swipe, its coasting, a relay pulse and a finger that never lifts through the page's own timing code, and checks that `#heatGrid` and `#testBoxes` are rewritten only when their HTML changed.
-* **Layout-jump log:** `python3 analysis/test_dashboard_debug.py` (also run by `make test-scripts`).\
-  It runs the real script against a fake window and checks the runs, the jerk rules, the jank and render timing, the block placement, the reload, the cap and that it cannot be switched off.
 * **Safety rule:** `python3 analysis/test_dashboard_hidden.py` (also run by `make test-scripts`).
 * **Row marks:** `python3 analysis/test_dashboard_markers.py`.
 * **Switch wiring:** `python3 analysis/test_dashboard_providers.py`.
 * **Oracle default:** `python3 analysis/test_dashboard_oradefault.py`.
 * **Orchestrator bar and Nodes list:** `python3 analysis/test_dashboard_orchbar.py`.
-* **Fable pill, cell note and spotlight:** `python3 analysis/test_dashboard_fable.py` ([FABLE_OBSERVATORY.md](FABLE_OBSERVATORY.md)).
 * **Recent jobs strip:** `python3 analysis/test_dashboard_jobs.py`.
 * **ORCH list:** `python3 analysis/test_dashboard_orchnode.py` (also run by `make test-scripts`).
 * **Spend label:** `python3 analysis/test_dashboard_spent.py`.
 * **Disk figure:** `python3 analysis/test_dashboard_orchdisk.py`; the watcher side is in `analysis/test_watch_speed.py`.
 * **Powering off:** `python3 analysis/test_dashboard_poweringoff.py`. A node's last upload before it powers itself off carries `powering_off`; the Nodes list then reads `powering off` instead of the cloud's slower `running`.
+* **Grace:** `python3 analysis/test_dashboard_poweringoff.py` also covers it. A node waiting out its grace period carries `grace_until` (epoch seconds) in its feed, or `grace_stay` while a `stay_up` file pauses it. The Nodes list then reads `grace 0:32` and counts down by itself each second; a passed deadline, a silent feed or `powering off` hides it.\
+  `job.py status` reads the orchestrator's feed, which sees node reports once a round (`ORCH_CHECK_SEC`, default `120 s`), so it misses many `45 s` grace periods or shows `GRACE over?`.\
+  The dashboard reads the node's own pulse and is the live countdown.

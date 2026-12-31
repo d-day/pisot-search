@@ -216,8 +216,12 @@ form, and one crash.
 3. **L raised by 1** (5 lines).\
    Python: `AssertionError('empty box')`.\
    The pattern is empty under
-   the edited L. Rust proves its (vacuous) bound and passes; Python refuses to certify an empty
-   box.
+   the edited L.
+   Python refuses to certify an empty box.\
+   Before `last_root_cap_is_empty`, Rust proved its (vacuous) bound and passed.\
+   Both Rust checkers now refuse a leaf whose cap from (5) on the last root of W~ is proved to lie below that root's lower end (`last_root_cap_is_empty`).\
+   A cap equal to the lower end still passes in Rust: the root is then fixed at one point, and the bound stays valid.\
+   The 5 edited lines were not run again after this change.
 4. **`wpos` entry dropped while `WGc7` is used** (2 lines).\
    Python:
    `AssertionError('WGc7 needs the positions of the group among the roots of W~')`.\

@@ -317,5 +317,38 @@ class Scrub(unittest.TestCase):
         self.assertIn('it failed', out)
 
 
+class StateMachineRegressions(unittest.TestCase):
+    """Regressions for SM-BUG-34 in snapshot_volume.py."""
+
+    def test_attach_aborts_and_deletes_volume_if_instance_stops_mid_create(self):
+        class StopsMidway(FakeAws):
+            def __init__(self):
+                super().__init__()
+                self.desc_calls = 0
+
+            def __call__(self, cmd, timeout=0):
+                if 'describe-instances' in cmd:
+                    self.desc_calls += 1
+                    st = 'running' if self.desc_calls == 1 else 'stopped'
+                    return 0, json.dumps([{'id': INST, 'az': 'us-east-1a', 'st': st}])
+                return super().__call__(cmd, timeout)
+
+        aws = StopsMidway()
+        rc, _, err = go(['attach', 'aws-x-archive', '--node', 'aws-east1', '--yes'], aws)
+        self.assertEqual(rc, 1)
+        self.assertNotIn('attach-volume', aws.verbs())
+        self.assertIn('delete-volume', aws.verbs())
+        self.assertIn('changed to stopped', err)
+
+    def test_detach_waits_for_attaching_volume_before_detaching(self):
+        vol = {'id': VOL, 'state': 'in-use', 'snap': SNAP, 'az': 'us-east-1a',
+               'gb': 100, 'att': INST, 'attstate': 'attaching'}
+        aws = FakeAws(volumes=[vol])
+        rc, _, err = go(['detach', 'aws-x-archive', '--yes'], aws)
+        self.assertEqual(rc, 0, err)
+        verbs = [v for v in aws.verbs() if v != 'describe-volumes']
+        self.assertEqual(verbs, ['wait', 'detach-volume', 'wait', 'delete-volume'])
+
+
 if __name__ == '__main__':
     unittest.main()

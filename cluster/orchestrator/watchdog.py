@@ -34,6 +34,16 @@ Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
                        out every second, so the dashboard's orchestrator dot beats like a node's
   ORCH_PULSE_TOKEN     the relay's node token; keep it in the env file (chmod 600), never in git
   NTFY_TOPIC           alerts: budget cap, repeated failed starts, unreadable markers
+  PISOT_BARK_KEY       the same alerts through Bark (docs/NOTIFICATIONS.md); either or both.
+                       Also turns on the Bark delete reaper: nodes register below-high
+                       notices under queue/bark/ in the status bucket, and this process
+                       deletes each one only after verifying its claim (node down, node
+                       checked in healthy, or TTL passed). A lingering notice is an
+                       unverified claim. Needs s3:GetObject, s3:DeleteObject and
+                       s3:ListBucket on queue/bark/* (docs/ORCHESTRATOR.md)
+  PISOT_BARK_SERVER    self-hosted Bark server (default https://api.day.app)
+  ORCH_BARK_POLL_SEC   seconds between Bark registry checks (default 5; 0 = once per round)
+  ORCH_BARK_REGISTRY_URI  registry base (default queue/bark/ in the status bucket)
 
 A stopped node is started again only when all of these hold:
   * it is not parked (stop.sh or test.sh end wrote s3://<bucket>/parked/<cluster>.json);
@@ -49,6 +59,7 @@ import json
 import math
 import os
 import re
+import signal
 import threading
 import socket
 import subprocess
@@ -56,6 +67,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -83,6 +95,10 @@ FLEET =os.path.join(REPO, 'docs', 'fleet.json')
 IDLE_RULE_DEFAULT = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 7.0}    # used only if fleet.json cannot be read
 STATUS_STALE_SEC = 300
 REPORT_SILENT_SEC = 900
+BARK_POLL_SEC = 5            # default for ORCH_BARK_POLL_SEC: how often the delete registry is checked
+BARK_FEED_FRESH_SEC = 90     # a started node is healthy while its status feed is this fresh
+BARK_OFF_SILENCE_SEC = 180   # feed silence that, with no provider answer, confirms a node is down
+BARK_STATE_CHECK_SEC = 30    # at most one fresh provider state check per node per this long
 LEAK_RE = re.compile(
     r'(?:s3://|gs://|ntfy\.sh/|ocid1\.|arn:aws|\bi-[0-9a-f]{17}\b|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|-----BEGIN)'
 )
@@ -104,7 +120,7 @@ def load_conf(path=CONF):
                     k, v = line.split('=', 1)
                     conf[k.strip()] = v.strip().strip('"').strip("'")
     for k, v in os.environ.items():
-        if k.startswith('ORCH_') or k in ('NTFY_TOPIC', 'OCI_AUTH'):
+        if k.startswith('ORCH_') or k in ('NTFY_TOPIC', 'PISOT_BARK_KEY', 'PISOT_BARK_SERVER', 'OCI_AUTH'):
             conf[k] = v
     return conf
 
@@ -314,18 +330,21 @@ def load_fleet_meta(path=FLEET):
 
 
 def compute_availability(state, hold=None, hold_by=None, wake='off', budget_usd=None, spend_usd=None,
-                         job=None, report_age_sec=None):
-    """Unambiguous availability label shared with job.py status and cold research AIs."""
+                         job=None, report_age_sec=None, grace_until=None, grace_stay=False, now=None):
+    """Unambiguous availability label shared with job.py status and cold research AIs.
+    RUNNING_GRACE: out of work and waiting to power itself off (grace_until in the future, or paused by stay_up)."""
     st = (state or 'unknown').lower()
     if st in ('pending', 'starting'):
         return 'PENDING'
     if st in ('stopping', 'shutting-down'):
         return 'STOPPING'
     if st == 'running':
-        if job:
-            return 'RUNNING_BUSY'
         if report_age_sec is not None and report_age_sec > REPORT_SILENT_SEC:
             return 'RUNNING_SILENT'
+        if job:
+            return 'RUNNING_BUSY'
+        if grace_stay or (grace_until is not None and now is not None and grace_until > now):
+            return 'RUNNING_GRACE'
         return 'RUNNING_IDLE'
     if st == 'stopped':
         if budget_usd and budget_usd > 0 and spend_usd is not None and spend_usd >= budget_usd * BUDGET_FRACTION:
@@ -425,6 +444,66 @@ def s3_read(uri):
     if '(404)' in err or 'does not exist' in err or 'NoSuchKey' in err:
         return 'missing', None
     return 'error', (err.strip().splitlines() or ['aws s3 cp failed'])[-1]
+
+
+def s3_list(uri):
+    """('ok', [uri, ...]) | ('error', message): every object under an s3:// prefix.
+    Prefers boto3, falls back to the aws CLI, like s3_read."""
+    if not uri.startswith('s3://'):
+        return 'error', f'not an s3 uri: {uri}'
+    bucket, _, prefix = uri[len('s3://'):].partition('/')
+    client = _s3_client()
+    if client is not None:
+        try:
+            keys, token = [], None
+            while True:
+                kw = {'Bucket': bucket, 'Prefix': prefix}
+                if token:
+                    kw['ContinuationToken'] = token
+                r = client.list_objects_v2(**kw)
+                keys += [f"s3://{bucket}/{o['Key']}" for o in r.get('Contents', [])]
+                if not r.get('IsTruncated'):
+                    return 'ok', keys
+                token = r.get('NextContinuationToken')
+        except Exception as exc:
+            return 'error', str(exc)[:200]
+    try:
+        r = subprocess.run(['aws', 's3', 'ls', '--recursive', uri],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 'error', str(exc)
+    if r.returncode:
+        return 'error', (r.stderr.strip().splitlines() or ['aws s3 ls failed'])[-1]
+    keys = []
+    for line in r.stdout.splitlines():
+        parts = line.split(None, 3)          # date time size key
+        if len(parts) == 4:
+            keys.append(f's3://{bucket}/{parts[3]}')
+    return 'ok', keys
+
+
+def s3_delete(uri):
+    """True when the object is gone. Prefers boto3, falls back to the aws CLI."""
+    if not uri.startswith('s3://'):
+        return False
+    client = _s3_client()
+    if client is not None:
+        try:
+            bucket, key = _split_s3_uri(uri)
+            client.delete_object(Bucket=bucket, Key=key)
+            return True
+        except Exception as exc:
+            log(f's3 delete {uri} failed: {exc}')
+            return False
+    try:
+        r = subprocess.run(['aws', 's3', 'rm', uri, '--only-show-errors'],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log(f's3 delete {uri} failed: {exc}')
+        return False
+    if r.returncode:
+        log(f's3 delete {uri} failed: {(r.stderr.strip().splitlines() or ["aws s3 rm failed"])[-1]}')
+    return r.returncode == 0
 
 
 def parse_json(raw):
@@ -541,6 +620,18 @@ class Watchdog:
         self.host_feed_enabled = self.lease_enabled or is_truthy(conf.get('ORCH_HOST_FEED'))
         self.lease = None
         self.role = 'standby' if self.orch_mode == 'standby' else 'active'
+        # Bark delete reaper (docs/NOTIFICATIONS.md): on when PISOT_BARK_KEY is set.
+        try:
+            poll = conf.get('ORCH_BARK_POLL_SEC')
+            self.bark_poll_sec = BARK_POLL_SEC if poll in (None, '') else max(0, int(poll))
+        except ValueError:
+            self.bark_poll_sec = BARK_POLL_SEC
+        self.bark_lock = threading.Lock()
+        self.bark_deletes = {'seen': 0, 'deleted': 0, 'waiting': 0, 'failed': 0, 'last_ts': None}
+        self.bark_bad_keys = set()       # malformed registry objects already logged once
+        self.bark_state_checked = {}     # cluster -> ts of the last fresh provider check
+        self.bark_stop = None
+        self.bark_thread = None
 
     def notify(self, title, body, key=None):
         """One alert per key until it clears. Kept for the bar either way."""
@@ -550,15 +641,214 @@ class Watchdog:
                 return
             self.alerted.add(key)
         topic = self.conf.get('NTFY_TOPIC', '')
+        bark_key = self.conf.get('PISOT_BARK_KEY', '')
         log(f'ALERT {title}: {body}')
-        if not topic or self.dry_run:
+        if self.dry_run or not (topic or bark_key):
             return
+        requests = []
+        if topic:
+            requests.append(('ntfy', urllib.request.Request(
+                'https://ntfy.sh/' + urllib.parse.quote(topic), data=body.encode(),
+                headers={'Title': title}, method='POST')))
+        if bark_key:
+            server = (self.conf.get('PISOT_BARK_SERVER') or 'https://api.day.app').rstrip('/')
+            payload = {'device_key': bark_key, 'title': 'orchestrator',
+                       'subtitle': title.upper(), 'body': body, 'group': 'event:orchestrator-alert',
+                       'level': 'timeSensitive', 'id': uuid.uuid4().hex,
+                       'icon': 'https://d-day.github.io/pisot-search/icons/warning.png',
+                       'url': 'https://d-day.github.io/pisot-search/dashboard.html'}
+            requests.append(('bark', urllib.request.Request(
+                server + '/push', data=json.dumps(payload).encode(),
+                headers={'Content-Type': 'application/json; charset=utf-8'}, method='POST')))
+        for channel, req in requests:
+            try:
+                urllib.request.urlopen(req, timeout=15).read()
+            except Exception as exc:  # an alert that cannot be sent must not stop the watchdog
+                log(f'{channel} failed: {exc}')
+
+    # ---- Bark delete reaper: delete a node's notice only after verifying it ----
+    def bark_registry_base(self):
+        """queue/bark/ in the status bucket, where nodes register notices to
+        delete (pisot_ntfy.register_bark_delete). '' when no bucket is known."""
+        base = (self.conf.get('ORCH_BARK_REGISTRY_URI') or '').strip().rstrip('/')
+        if base:
+            return base + '/'
+        return sibling_s3_uri(self.conf.get('ORCH_STATUS_S3_URI', ''), 'queue/bark/')
+
+    def _bark_cluster(self, node):
+        """The cluster whose node name is `node` (or the cluster of that name)."""
+        for cluster, meta in self.last_fleet_meta.items():
+            if node in (cluster, (meta or {}).get('node_name')):
+                return cluster
+        return node if node in dict(self.clusters) else None
+
+    def _bark_feed(self, cluster, now):
+        """The node's status feed, fresh from S3 when the round's copy is
+        stale or missing. Only called while a notice waits on it."""
+        feed = self.last_feeds.get(cluster)
+        updated = feed.get('updated_ts') if isinstance(feed, dict) else None
+        if isinstance(updated, (int, float)) and now - updated <= BARK_FEED_FRESH_SEC:
+            return feed
+        uri = (self.last_fleet_meta.get(cluster) or {}).get('status_uri', '')
+        if uri:
+            kind, raw = s3_read(uri)
+            if kind == 'ok':
+                try:
+                    feed = parse_json(raw)
+                    self.last_feeds[cluster] = feed
+                    return feed
+                except (ValueError, OSError):
+                    pass
+        return feed if isinstance(feed, dict) else None
+
+    def _bark_state(self, cluster, rows, now):
+        """The provider's word on one node: the round's row, refreshed with a
+        fresh node_state at most every BARK_STATE_CHECK_SEC while a powered-off
+        notice waits on it. A round is up to ORCH_CHECK_SEC old, which would
+        leave the notice lingering long after the machine stopped."""
+        state = next((r.get('state') for r in rows if r.get('name') == cluster), None)
+        if state in ('stopped', 'terminated', 'none'):
+            return state
+        if now - self.bark_state_checked.get(cluster, 0) < BARK_STATE_CHECK_SEC:
+            return state
+        self.bark_state_checked[cluster] = now
+        rc, out = ops(cluster, 'node_state')
+        fresh = out.strip() if rc == 0 else ''
+        if fresh:
+            for r in rows:
+                if r.get('name') == cluster:
+                    r['state'] = fresh
+            return fresh
+        return state
+
+    def bark_verified(self, record, rows, now):
+        """True when what the notice claimed is now confirmed:
+        ttl     the TTL passed;
+        healthy the node's status feed is fresh and newer than the notice;
+        off     the provider says stopped/terminated/gone, or the feed has
+                been silent since the notice for BARK_OFF_SILENCE_SEC.
+        Anything unreadable is not verified: the notice lingers, which is
+        the dead-man's switch working as intended."""
+        verify = record.get('verify')
+        sent_at = float(record.get('sent_at') or 0)
+        if verify == 'ttl':
+            return now >= sent_at + float(record.get('ttl') or 10)
+        cluster = self._bark_cluster(record.get('node', ''))
+        if cluster is None:
+            return False
+        if verify == 'healthy':
+            feed = self._bark_feed(cluster, now)
+            updated = feed.get('updated_ts') if isinstance(feed, dict) else None
+            return isinstance(updated, (int, float)) and updated >= sent_at - 5 \
+                and now - updated <= BARK_FEED_FRESH_SEC
+        if verify == 'off':
+            if self._bark_state(cluster, rows, now) in ('stopped', 'terminated', 'none'):
+                return True
+            feed = self._bark_feed(cluster, now)
+            updated = feed.get('updated_ts') if isinstance(feed, dict) else None
+            return isinstance(updated, (int, float)) and updated <= sent_at + 30 \
+                and now - sent_at >= BARK_OFF_SILENCE_SEC
+        return False
+
+    def bark_delete(self, bark_id):
+        """POST the Bark delete for one notice id. Failures are logged, never
+        swallowed, and the registry record stays for the next check."""
+        key = self.conf.get('PISOT_BARK_KEY', '')
+        if not key or not bark_id:
+            return False
+        server = (self.conf.get('PISOT_BARK_SERVER') or 'https://api.day.app').rstrip('/')
+        payload = {'device_key': key, 'id': bark_id, 'delete': 1}
+        req = urllib.request.Request(
+            server + '/push', data=json.dumps(payload).encode(),
+            headers={'Content-Type': 'application/json; charset=utf-8'}, method='POST')
         try:
-            req = urllib.request.Request('https://ntfy.sh/' + urllib.parse.quote(topic), data=body.encode(),
-                                         headers={'Title': title}, method='POST')
             urllib.request.urlopen(req, timeout=15).read()
-        except Exception as exc:  # an alert that cannot be sent must not stop the watchdog
-            log(f'ntfy failed: {exc}')
+            return True
+        except Exception as exc:
+            log(f'bark delete failed for notice {bark_id}: {exc}')
+            return False
+
+    def process_bark_registry(self, rows=None, now=None):
+        """One pass over queue/bark/: delete every registered notice whose
+        claim verifies, leave the rest lingering. Returns the counters,
+        which also go in the status file. No Bark key, no reaper: the
+        notices then linger, and the docs say so."""
+        # The round and the reaper thread both call this; one pass at a time,
+        # or both would delete the same notice and one would log a failure.
+        with self.bark_lock:
+            return self._process_bark_registry(rows, now)
+
+    def _process_bark_registry(self, rows=None, now=None):
+        now = time.time() if now is None else now
+        rows = self.last_rows if rows is None else rows
+        counts = {'seen': 0, 'deleted': 0, 'waiting': 0, 'failed': 0}
+        base = self.bark_registry_base()
+        if self.dry_run or not self.conf.get('PISOT_BARK_KEY') or not base:
+            return counts
+        kind, keys = s3_list(base)
+        if kind != 'ok':
+            log(f'bark registry list failed ({base}): {keys}')
+            counts['failed'] += 1
+            self.bark_deletes.update(counts, last_ts=int(now))
+            return counts
+        for uri in sorted(k for k in keys if k.endswith('.json')):
+            counts['seen'] += 1
+            kind, raw = s3_read(uri)
+            try:
+                record = parse_json(raw) if kind == 'ok' else None
+            except (ValueError, OSError):
+                record = None
+            if not isinstance(record, dict) or not record.get('bark_id') \
+                    or record.get('verify') not in ('ttl', 'healthy', 'off'):
+                counts['failed'] += 1
+                if uri not in self.bark_bad_keys:
+                    self.bark_bad_keys.add(uri)
+                    log(f'bark registry record unreadable, left in place: {uri}')
+                continue
+            if not self.bark_verified(record, rows, now):
+                counts['waiting'] += 1
+                continue
+            if not self.bark_delete(record['bark_id']):
+                counts['failed'] += 1
+                continue
+            if not s3_delete(uri):
+                counts['failed'] += 1
+                log(f'bark notice {record["bark_id"]} deleted but its registry record '
+                    f'stays for a retry: {uri}')
+                continue
+            counts['deleted'] += 1
+            log(f"bark deleted {record.get('event')!r} from {record.get('node')} "
+                f"({record.get('verify')} verified)")
+        self.bark_deletes.update(counts, last_ts=int(now))
+        return counts
+
+    def start_bark_reaper(self):
+        """The registry check on its own thread, every ORCH_BARK_POLL_SEC, so a
+        10 s TTL does not wait for the next round. Off without a Bark key, in
+        dry runs, or with ORCH_BARK_POLL_SEC=0 (then each round checks)."""
+        if self.dry_run or not self.conf.get('PISOT_BARK_KEY') or not self.bark_poll_sec \
+                or not self.bark_registry_base():
+            return False
+        self.bark_stop = threading.Event()
+        self.bark_thread = threading.Thread(target=self._bark_loop, daemon=True, name='orch-bark')
+        self.bark_thread.start()
+        log(f'bark delete reaper on: registry {self.bark_registry_base()}, '
+            f'checked every {self.bark_poll_sec}s')
+        return True
+
+    def _bark_loop(self):
+        while not self.bark_stop.wait(self.bark_poll_sec):
+            if self.role != 'active':
+                continue
+            try:
+                self.process_bark_registry()
+            except Exception as exc:                     # this thread must not die
+                log(f'bark registry check failed (will retry): {exc!r}')
+
+    def stop_bark_reaper(self):
+        if self.bark_stop is not None:
+            self.bark_stop.set()
+            self.bark_thread.join(timeout=3)
 
     def check(self, name, mode):
         """One cluster: returns its row for the status file."""
@@ -572,22 +862,26 @@ class Watchdog:
             self.last_feeds.pop(name, None)
             self.notify('Orchestrator: bad cluster file', f'{name}: cannot load clusters/{name}.env', key=('conf', name))
             return row
+        self.alerted.discard(('conf', name))
         row['provider'] = info['provider']
         rc, out = ops(name, 'node_state')
         state = out.strip() if rc == 0 else 'unknown'
         row['state'] = state
         feed = None
         hold_by = None
+        marker_error = False
         if info['status_uri']:
             kind, raw = s3_read(info['status_uri'])
             if kind == 'ok':
                 try:
                     feed = parse_json(raw)
                     row['spend_usd'] = round(float(feed.get('cum_usd', feed.get('est_usd', 0)) or 0), 4)
+                    self.alerted.discard(('feed', name))
                 except (ValueError, OSError):
                     feed = None
             kind, raw = s3_read(parked_uri(info['status_uri'], name))
             if kind == 'ok':
+                self.alerted.discard(('marker', name))
                 try:
                     marker = parse_json(raw)
                     row['hold'] = marker.get('reason') or 'parked'
@@ -596,9 +890,12 @@ class Watchdog:
                 except (ValueError, OSError):
                     row['hold'] = 'parked'
                     hold_by = 'unknown'
+            elif kind == 'missing':
+                self.alerted.discard(('marker', name))
             elif kind == 'error':
                 row['hold'] = None
                 row['note'] = f'parked marker unreadable: {raw}'
+                marker_error = True
         self.last_fleet_meta[name] = dict(info, hold_by=hold_by)
         if feed is not None:
             self.last_feeds[name] = feed
@@ -612,6 +909,7 @@ class Watchdog:
                 self.alerted.discard(('start', name))
                 self.alerted.discard(('guard', name))
                 self.alerted.discard(('guard-check', name))
+                self.alerted.discard(('budget', name))
             return row
         # A stopped node: start it only when nothing says to leave it off.
         if not info['status_uri']:
@@ -619,7 +917,7 @@ class Watchdog:
             return row
         if row.get('hold'):
             return row
-        if 'note' in row:
+        if marker_error:
             self.notify('Orchestrator: cannot read markers', f"{name}: {row['note']}; not starting it",
                         key=('marker', name))
             return row
@@ -633,6 +931,7 @@ class Watchdog:
             if why.startswith('budget'):
                 self.notify(f'Orchestrator: budget cap ({name})', f'{name} stays off: {why}', key=('budget', name))
             return row
+        self.alerted.discard(('budget', name))
         log(f'{name}: stopped, not parked, work left: starting it')
         rc, _ = ops(name, 'OPS_ACTION_BY=orchestrator node_start', dry_run=self.dry_run, timeout=300)
         if rc == GUARD_REFUSED_RC:
@@ -678,7 +977,7 @@ class Watchdog:
             row['note'] = 'could not stop an Oracle guest that is off but still billed'
             self.notify(f'Orchestrator: Oracle STOP failed ({name})',
                         f'{name}: its guest is off but Oracle still bills it, and the STOP failed '
-                        f'(the orchestrator needs INSTANCE_POWER_ACTIONS, docs/ORCHESTRATOR.md)', key=('guest-stop', name))
+                        f'(the orchestrator needs INSTANCE_POWER_ACTIONS, or INSTANCE_DELETE for a preemptible node, docs/ORCHESTRATOR.md)', key=('guest-stop', name))
 
     def status(self, rows, state='running'):
         spend = sum(r.get('spend_usd', 0) for r in rows)
@@ -700,6 +999,8 @@ class Watchdog:
             doc['republished'] = self.republished
         if self.stop_off_guests:
             doc['stop_off_guests'] = dict(self.guest_stops)
+        if self.conf.get('PISOT_BARK_KEY'):
+            doc['bark_deletes'] = dict(self.bark_deletes)
         if self.pulse is not None:
             # Lets the dashboard find the relay when no node feed is up, and shows the sender's health.
             doc['pulse_url'] = self.pulse_url
@@ -957,6 +1258,8 @@ class Watchdog:
     def _pulse_loop(self):
         last_log = time.monotonic()
         while not self.pulse_stop.wait(PULSE_EVERY_SEC):
+            if self.role != 'active':
+                continue
             try:
                 self.pulse.submit(json.dumps(self.pulse_payload(), separators=(',', ':')))
             except Exception as exc:                     # this thread must not die
@@ -1027,6 +1330,9 @@ class Watchdog:
             hold_by = meta.get('hold_by') if hold else None
             wake = meta.get('wake') or 'off'
             job_id = rep.get('job') if isinstance(rep.get('job'), str) and rep.get('job') else None
+            gu = rep.get('grace_until')       # the node's own report: when its grace period ends (cluster/grace_state.py)
+            grace_until = int(gu) if isinstance(gu, (int, float)) and not isinstance(gu, bool) and gu > 0 else None
+            grace_stay = rep.get('grace_stay') is True
             state = r.get('state') or 'unknown'
             note = r.get('note')
             if note and has_private_leak(str(note)):
@@ -1041,6 +1347,7 @@ class Watchdog:
                     state, hold=hold, hold_by=hold_by, wake=wake,
                     budget_usd=budget_usd, spend_usd=spend_usd,
                     job=job_id, report_age_sec=report_age_sec,
+                    grace_until=grace_until, grace_stay=grace_stay, now=now_i,
                 ),
                 'hold': hold,
                 'hold_by': hold_by,
@@ -1061,6 +1368,8 @@ class Watchdog:
                 'feed_updated_ts': feed_updated_ts,
                 'job': job_id,
                 'idle_poweroff': rep.get('idle_poweroff') if isinstance(rep.get('idle_poweroff'), bool) else None,
+                'grace_until': grace_until,
+                'grace_stay': grace_stay or None,
                 'note': note,
             })
         nodes.sort(key=lambda n: (n['hourly_usd'] or 0.0, n['name']))
@@ -1083,7 +1392,7 @@ class Watchdog:
             'jobs_source': self.jobs_source,
             'notes': {
                 'scope': 'Cloud compute nodes watched by the orchestrator. Excludes local-pc (check locally) and the orchestrator host itself (never compute).',
-                'availability': 'RUNNING_BUSY | RUNNING_IDLE | RUNNING_SILENT | STOPPED_WAKEABLE | STOPPED_MANUAL | PARKED | BUDGET_CAP | PENDING | STOPPING | UNKNOWN.',
+                'availability': 'RUNNING_BUSY | RUNNING_GRACE | RUNNING_IDLE | RUNNING_SILENT | STOPPED_WAKEABLE | STOPPED_MANUAL | PARKED | BUDGET_CAP | PENDING | STOPPING | UNKNOWN.',
                 'commands': 'Fast: python3 cluster/ops/job.py status | Fresh cloud check: job.py fleet --live',
             },
             'nodes': nodes,
@@ -1310,7 +1619,11 @@ class Watchdog:
 
     def round(self):
         self.alerts = [a for a in self.alerts if not a.startswith('Orchestrator: ')][-10:]
-        rows = [self.check(n, m) for n, m in self.clusters]
+        rows = []
+        for n, m in self.clusters:
+            if self.lease is not None and not self._can_act():
+                break
+            rows.append(self.check(n, m))
         self._read_jobs_round()
         try:
             self.check_unstaffed(rows)
@@ -1320,6 +1633,10 @@ class Watchdog:
             self.check_cpu_risk()
         except Exception as exc:    # a warning that cannot be worked out must not stop the watchdog
             log(f'cpu risk check failed: {exc!r}')
+        try:
+            self.process_bark_registry(rows)
+        except Exception as exc:    # a registry that cannot be read must not stop the watchdog
+            log(f'bark registry check failed: {exc!r}')
         self.last_rows = list(rows)
         self.last_check_ts = int(time.time())
         return rows
@@ -1334,6 +1651,8 @@ class Watchdog:
             time.sleep(step)
             slept += step
             if slept < self.every:      # the round's own upload follows the next check
+                if not self._can_act():
+                    return
                 try:
                     self.publish(self.status(rows))
                     self.publish_extras(rows)
@@ -1346,12 +1665,13 @@ class Watchdog:
         now_i = int(time.time() if now is None else now)
         with self.cpu_lock:
             orch_cpu = self.cpu_pct
+        lease_owner = self.lease.lease_owner if self.lease else (self.owner if self.role == 'active' else None)
         return {
             'v': 1,
             'host': self.conf.get('ORCH_HOST') or socket.gethostname(),
             'role': self.role,
             'lease_enabled': self.lease_enabled,
-            'lease_owner': self.lease.lease_owner if self.lease else self.owner,
+            'lease_owner': lease_owner,
             'lease_expires_ts': self.lease.expires_ts if self.lease else self.lease_expires_ts,
             'updated_ts': now_i,
             'started_ts': self.started_ts,
@@ -1424,6 +1744,12 @@ class Watchdog:
             self.open_cpu_log()
             self.start_cpu()
             self.start_pulse()
+            self.start_bark_reaper()
+        prev_sigterm = None
+        if not once and hasattr(signal, 'SIGTERM') and threading.current_thread() is threading.main_thread():
+            def _on_term(_signum, _frame):
+                raise KeyboardInterrupt
+            prev_sigterm = signal.signal(signal.SIGTERM, _on_term)
         try:
             while True:
                 if self._refresh_role():
@@ -1441,13 +1767,17 @@ class Watchdog:
         except KeyboardInterrupt:
             pass
         finally:
+            if prev_sigterm is not None:
+                signal.signal(signal.SIGTERM, prev_sigterm)
             if not once:
                 self.state = 'stopped'
-                if self.role == 'active' and self._can_act():
+                fenced = self.role == 'active' and (self.lease is None or self.lease.is_fenced_ok())
+                if fenced:
                     self.publish(self.status(rows, state='stopped'))
-                self.publish_host_feed()
                 if self.lease is not None and self.lease.is_active:
                     self.lease.release()
+                self.publish_host_feed()
+            self.stop_bark_reaper()
             self.stop_pulse()
             self.stop_cpu()
         return 0

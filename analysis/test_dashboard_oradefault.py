@@ -42,7 +42,7 @@ def _orch(nodes):
 
 
 def _shown(page, k):
-    return page['switches'][k]['card'], page['switches'][k]['pill']
+    return page['switches'][k]['pill']
 
 
 def _fresh(step):
@@ -55,9 +55,9 @@ def test_both_boxes_start_off():
     page = _fresh({'now': NOW})   # no fleet.json read: the page cannot know which group is configured
     if page is None:
         return
-    assert _shown(page, 'ora') == (False, False) and _shown(page, 'orb') == (False, False), page['switches']
+    assert _shown(page, 'ora') == False and _shown(page, 'orb') == False, page['switches']
     for k in ('gcp', 'aws', 'local'):
-        assert _shown(page, k) == (True, True), (k, page['switches'])
+        assert _shown(page, k) == True, (k, page['switches'])
     assert page['warn']['html'] == '', page['warn']
     assert STORE not in page['stored'], 'the default is never written down'
     print('[ok] ORA-SMALL and ORA-BIG start off; the other providers start on; nothing is saved')
@@ -66,7 +66,7 @@ def test_both_boxes_start_off():
 def test_the_configured_group_starts_on():
     def group(g):
         return {'oracle': {'active_group': g}}
-    on, off = (True, True), (False, False)
+    on, off = True, False
     small, big, none_, by_hand = (_fresh({'now': NOW, 'fleet': group(g), **extra})
                                   for g, extra in (('small', {}), ('big', {}), ('none', {}),
                                                    ('small', {'disable': ['ora']})))
@@ -100,10 +100,10 @@ def test_a_running_box_comes_on_quietly():
     stopped = _fresh({'now': NOW, 'orch': _orch([{'name': 'oci-big-1', 'provider': 'oci', 'state': 'stopped'}])})
     if None in (small, big, by_orch, stopped):
         return
-    assert _shown(small, 'ora') == (True, True) and _shown(small, 'orb') == (False, False), small['switches']
-    assert _shown(big, 'orb') == (True, True) and _shown(big, 'ora') == (False, False), big['switches']
-    assert _shown(by_orch, 'orb') == (True, True) and _shown(by_orch, 'ora') == (False, False), by_orch['switches']
-    assert _shown(stopped, 'orb') == (False, False), stopped['switches']
+    assert _shown(small, 'ora') == True and _shown(small, 'orb') == False, small['switches']
+    assert _shown(big, 'orb') == True and _shown(big, 'ora') == False, big['switches']
+    assert _shown(by_orch, 'orb') == True and _shown(by_orch, 'ora') == False, by_orch['switches']
+    assert _shown(stopped, 'orb') == False, stopped['switches']
     for page in (small, big, by_orch, stopped):
         assert page['warn']['html'] == '', page['warn']
         assert STORE not in page['stored'], page['stored']
@@ -119,9 +119,9 @@ def test_it_stays_on_for_the_visit():
     if pages is None:
         return
     running, later, by_hand, after = pages
-    assert _shown(running, 'orb') == (True, True)
-    assert _shown(later, 'orb') == (True, True), 'once on, the box stays on for the visit'
-    assert _shown(by_hand, 'ora') == (True, True) and _shown(after, 'ora') == (True, True), after['switches']
+    assert _shown(running, 'orb') == True
+    assert _shown(later, 'orb') == True, 'once on, the box stays on for the visit'
+    assert _shown(by_hand, 'ora') == True and _shown(after, 'ora') == True, after['switches']
     print('[ok] a box switched on, by its node or by hand, stays on for the visit')
 
 
@@ -132,8 +132,8 @@ def test_only_a_switch_off_by_hand_warns():
     hand = _fresh({'now': NOW, 'gcp': _feed(), 'disable': ['gcp']})
     if saved is None or hand is None:
         return
-    assert _shown(saved, 'gcp') == (True, True) and saved['warn']['html'] == '', saved['warn']
-    assert _shown(hand, 'gcp') == (True, True) and 'GCP was hidden while running' in hand['warn']['html'], hand['warn']
+    assert _shown(saved, 'gcp') == True and saved['warn']['html'] == '', saved['warn']
+    assert _shown(hand, 'gcp') == True and 'GCP was hidden while running' in hand['warn']['html'], hand['warn']
     # An Oracle box that came on by itself and is then switched off by hand while it runs: banner.
     pages = tr.render(
         {'now': NOW, 'ora': {'ORA-BIG': _feed()}},
@@ -141,7 +141,7 @@ def test_only_a_switch_off_by_hand_warns():
     if pages is None:
         return
     assert pages[0]['warn']['html'] == '', pages[0]['warn']
-    assert _shown(pages[1], 'orb') == (True, True) and 'ORA-BIG was hidden while running' in pages[1]['warn']['html']
+    assert _shown(pages[1], 'orb') == True and 'ORA-BIG was hidden while running' in pages[1]['warn']['html']
     print('[ok] the banner shows only when the user switched off a running provider by hand')
 
 

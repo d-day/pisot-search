@@ -11,7 +11,7 @@ export STUB_ARGS_LOG="$TMP/args.log"
 cat > "$TMP/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "$STUB_ARGS_LOG"
-case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*|*foreign_watch.py*)
+case " $* " in *worker.py*|*check_run.py*|*recheck_run.py*)
   echo "worker_start" >> "$STUB_ARGS_LOG.order"
   env | grep '^PISOT_' | sort > "$STUB_ARGS_LOG.env"
   echo "$PISOT_RUN_MODE t=$PISOT_T_MIN-$PISOT_T_MAX caps=${PISOT_CAPS_MODE:-} kind=${PISOT_TEST_KIND:-} queue=${PISOT_TEST_QUEUE:-}" >> "$STUB_ARGS_LOG.runs"
@@ -67,7 +67,7 @@ fail() { echo "FAIL: $*" >&2; cat "$TMP/run.log" >&2; cat "$STUB_ARGS_LOG" >&2; 
 
 # Helpers of section 5, used by sections 5 to 13 (so by parts 2 and 3).
 RUNS="$STUB_ARGS_LOG.runs"
-post_node() { rm -f "$RUNS"; run_node PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=0 PISOT_IDLE_GRACE_MIN=1 "$@"; }
+post_node() { rm -f "$RUNS"; run_node PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=0 PISOT_IDLE_GRACE_SEC=60 "$@"; }
 starts() { grep -c "^$1 " "$RUNS" 2>/dev/null || true; }
 fresh() { rm -rf "$TMP/data/post_passed" "$TMP/data/speculative/"post-*; }
 
@@ -140,7 +140,7 @@ run_node STUB_WORKER_RC=79 PISOT_POWEROFF_WHEN_IDLE=0 | grep -q 'exit=75' || fai
 [ -f "$TMP/data/job_done" ] && fail "cells were dropped but the node marked the job done"
 run_node STUB_WORKER_RC=79 PISOT_POWEROFF_WHEN_IDLE=0 PISOT_JOB_ID=q1 | grep -q 'exit=79' || fail "worker exit 79 must reach the job loop as 79"
 [ -f "$TMP/data/job_done" ] && fail "cells were dropped but the job was marked done"
-run_node STUB_WORKER_RC=79 PISOT_POWEROFF_WHEN_IDLE=1 PISOT_IDLE_GRACE_MIN=0 | grep -q 'exit=0' || fail "worker exit 79 with the power-off on must end after the grace period"
+run_node STUB_WORKER_RC=79 PISOT_POWEROFF_WHEN_IDLE=1 PISOT_IDLE_GRACE_SEC=0 | grep -q 'exit=0' || fail "worker exit 79 with the power-off on must end after the grace period"
 [ -f "$TMP/data/job_done" ] && fail "cells were dropped but the node marked the job done before powering off"
 
 # 3f. A checker run: survivors go to the verifier, no search and no queue. Proof runs ignore it.
@@ -155,7 +155,7 @@ run_node PISOT_TEST_SURVIVORS=a/b.jsonl | grep -q 'exit=0' || fail "proof run di
 grep -q 'check_run.py' "$STUB_ARGS_LOG" && fail "a proof run became a checker run"
 rm -f "$STUB_ARGS_LOG.runs"
 run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=chk2 PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_POWEROFF_WHEN_DONE=1 \
-  PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
+  PISOT_IDLE_GRACE_SEC=60 PISOT_NTFY_TOPIC=on >/dev/null
 grep -q 'survivors from b.jsonl checked' "$STUB_ARGS_LOG.runs" || fail "a checker run's notice must not speak of lines"
 
 # 3f1. PISOT_ASTRA_WALK belongs to proof work: defaults to fast in proof mode, honours python rollback, and never reaches a test run.
@@ -193,14 +193,14 @@ run_node PISOT_TEST_RECHECK=t14cuts2/out/root | grep -q 'exit=0' || fail "proof 
 grep -q 'recheck_run.py' "$STUB_ARGS_LOG" && fail "a proof run became a recheck run"
 rm -f "$STUB_ARGS_LOG.runs"
 run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rck2 PISOT_TEST_RECHECK=t14cuts2/out/root PISOT_POWEROFF_WHEN_DONE=1 \
-  PISOT_IDLE_GRACE_MIN=1 PISOT_NTFY_TOPIC=on >/dev/null
+  PISOT_IDLE_GRACE_SEC=60 PISOT_NTFY_TOPIC=on >/dev/null
 grep -q 'certificates in root rechecked' "$STUB_ARGS_LOG.runs" || fail "a recheck run's notice must not speak of lines"
 
 # 3g. A test run ends with a report in its folder. Test settings from test.sh
 # (PISOT_TEST_OVERLAY) go away before the machine powers off, so it starts normally.
 OVL="$TMP/test.env"; echo x > "$OVL"; echo '{"cum_usd": 0.5}' > "$TMP/data/cost_state.json"
 run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=rep PISOT_TEST_OVERLAY="$OVL" \
-  PISOT_POWEROFF_WHEN_DONE=1 PISOT_IDLE_GRACE_MIN=0 | grep -q 'exit=0' || fail "test run with power-off did not exit 0"
+  PISOT_POWEROFF_WHEN_DONE=1 PISOT_IDLE_GRACE_SEC=0 | grep -q 'exit=0' || fail "test run with power-off did not exit 0"
 grep -q 'test_run_report.py' "$STUB_ARGS_LOG" || fail "no report for a finished test run"
 [ -f "$TMP/data/speculative/rep/report.md" ] || fail "the report is not in the run's folder"
 grep -qx 'sudo poweroff' "$STUB_ARGS_LOG.runs" || fail "the finished test run did not power off"
@@ -214,45 +214,6 @@ grep -q 'test_run_report.py' "$STUB_ARGS_LOG" || fail "no report for a stopped t
 run_node STUB_WORKER_RC=0 >/dev/null
 grep -q 'test_run_report.py' "$STUB_ARGS_LOG" && fail "a proof run wrote a test report"
 rm -f "$OVL"
-
-# 3h. A watch-only run (PISOT_TEST_FOREIGN): foreign_watch.py is the worker, nothing is searched, queued
-# or stopped. When the watched program is over, the test settings are dropped and the node exits 76, so
-# systemd starts it again on its own settings; it never powers off, whatever PISOT_POWEROFF_WHEN_DONE says.
-OVL="$TMP/test.env"; echo x > "$OVL"; rm -f "$STUB_ARGS_LOG.runs"
-run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch PISOT_TEST_FOREIGN='p1kit-runner@*.service' PISOT_TEST_OVERLAY="$OVL" \
-  PISOT_POWEROFF_WHEN_DONE=1 PISOT_IDLE_GRACE_MIN=0 PISOT_NTFY_TOPIC=on | grep -q 'exit=76' || fail "a finished watch must exit 76"
-grep -q 'foreign_watch.py$' "$STUB_ARGS_LOG" || fail "the watch did not start foreign_watch.py"
-for want in --run-dir "$TMP/data/speculative/wch"; do
-  grep -qx -- "$want" "$STUB_ARGS_LOG" || fail "the watch lacks $want"
-done
-grep -qxE -- 'worker.py|check_run.py|--s3-queue|--survivors|program_job.py' "$STUB_ARGS_LOG" && fail "a watch must not search, check or use a queue"
-has_env PISOT_TEST_KIND=watch
-grep -qx 'sudo poweroff' "$STUB_ARGS_LOG.runs" && fail "a finished watch powered the machine off"
-grep -q 'wind_down' "$STUB_ARGS_LOG.runs" && fail "a finished watch started a grace period"
-[ -e "$OVL" ] && fail "the watch's settings were left for the next start"
-[ -f "$TMP/data/speculative/wch/test.env.used" ] || fail "the used watch settings are not kept with the run"
-[ "$(cat "$TMP/data/speculative/wch/ended")" = "watched program ended" ] || fail "no ended mark for a finished watch"
-grep -q 'test_run_report.py' "$STUB_ARGS_LOG" || fail "no report for a finished watch"
-[ -f "$TMP/data/speculative/wch/job_done" ] && fail "a watch must not leave a job_done mark"
-echo x > "$OVL"
-run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch2 PISOT_TEST_FOREIGN='p1kit-runner@*.service' PISOT_TEST_OVERLAY="$OVL" \
-  STUB_WORKER_RC=75 | grep -q 'exit=75' || fail "a stopped watch must exit 75"
-[ -e "$OVL" ] || fail "a stopped watch must keep its settings, to resume"
-rm -f "$OVL"
-# As a job it exits 0, so the job loop marks it done (76 would read as "other nodes hold the cells").
-run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch3 PISOT_TEST_FOREIGN='p1kit-runner@*.service' PISOT_JOB_ID=wch3 |
-  grep -q 'exit=0' || fail "a finished watch job must exit 0"
-[ "$(cat "$TMP/data/speculative/wch3/ended")" = "watched program ended" ] || fail "no ended mark for a finished watch job"
-[ -f "$TMP/data/speculative/wch3/job_done" ] || fail "a finished watch job left no job_done mark"
-for other in PISOT_TEST_SURVIVORS=a/b.jsonl PISOT_TEST_CERTS=/home/me/x PISOT_TEST_PROGRAM=analysis/x.py PISOT_TEST_CELLS=B13.1.7 PISOT_TEST_RECHECK=a/b; do
-  rm -f "$STUB_ARGS_LOG"
-  run_node PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=wch-mix PISOT_TEST_FOREIGN='x.service' "$other" | grep -q 'exit=2' \
-    || fail "a watch mixed with $other"
-  grep -q 'foreign_watch.py' "$STUB_ARGS_LOG" 2>/dev/null && fail "a watch started together with $other"
-done
-rm -f "$STUB_ARGS_LOG"
-run_node PISOT_TEST_FOREIGN='p1kit-runner@*.service' | grep -q 'exit=0' || fail "proof run with a watch setting did not exit 0"
-grep -q 'foreign_watch.py' "$STUB_ARGS_LOG" && fail "a proof run became a watch"
 
 }
 

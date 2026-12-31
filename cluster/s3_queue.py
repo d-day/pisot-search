@@ -52,6 +52,23 @@ def import_facts():
     return f'python {sys.version.split()[0]} at {sys.executable}; {folder}'
 
 
+def _client_error_info(exc):
+    resp = getattr(exc, 'response', None) or {}
+    code = str((resp.get('Error') or {}).get('Code') or '')
+    status = (resp.get('ResponseMetadata') or {}).get('HTTPStatusCode')
+    return code, status
+
+
+def _is_transient_client_error(exc):
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+    code, status = _client_error_info(exc)
+    if code in ('SlowDown', 'ServiceUnavailable', 'InternalError', 'RequestTimeout',
+                'Throttling', 'ThrottlingException', '500', '503'):
+        return True
+    return isinstance(status, int) and (status >= 500 or status in (408, 429))
+
+
 class S3Transient(Exception):
     """An S3 call timed out or failed in a way that says nothing about the
     object. Callers must not read it as "absent" or "not ours"."""
@@ -209,10 +226,10 @@ class S3WorkQueue:
                 cmd += ['--continuation-token', token]
             try:
                 p = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
-            except subprocess.TimeoutExpired:
-                return out
+            except (OSError, subprocess.TimeoutExpired) as e:
+                raise S3Transient(f'list {pfx}: {e!r}') from e
             if p.returncode != 0 or not p.stdout.strip():
-                return out
+                raise S3Transient(f'list {pfx}: rc={p.returncode} {(p.stderr or "").strip()[:200]}')
             r = json.loads(p.stdout)
             for o in r.get('Contents', []):
                 name = os.path.basename(o['Key'])
@@ -224,11 +241,13 @@ class S3WorkQueue:
 
     @_timed
     def _head(self, s3_key):
-        """ETag if object exists, else None."""
+        """ETag if object exists, else None. Raises S3Transient on transient S3/network errors."""
         if self.s3 is not None:
             try:
                 return self.s3.head_object(Bucket=self.bucket, Key=s3_key).get('ETag')
-            except ClientError:
+            except ClientError as e:
+                if _is_transient_client_error(e):
+                    raise S3Transient(f'head {s3_key}: {e!r}') from e
                 return None
             except Exception as e:   # endpoint/read timeouts are not ClientError
                 raise S3Transient(f'head {s3_key}: {e!r}') from e
@@ -237,22 +256,39 @@ class S3WorkQueue:
                 [self.aws, 's3api', 'head-object', '--bucket', self.bucket, '--key', s3_key,
                  '--query', 'ETag', '--output', 'text'],
                 capture_output=True, text=True, timeout=15, check=False)
-        except subprocess.TimeoutExpired as e:
+        except (OSError, subprocess.TimeoutExpired) as e:
             raise S3Transient(f'head {s3_key}: timed out') from e
-        return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
+        if p.returncode == 0 and p.stdout.strip():
+            return p.stdout.strip()
+        err = p.stderr or ''
+        if any(tok in err for tok in ('(404)', 'Not Found', 'NoSuchKey')) or (p.returncode == 254 and not err.strip()):
+            return None
+        raise S3Transient(f'head {s3_key}: {err.strip()[:200]}')
 
     @_timed
     def _get_json_with_etag(self, s3_key):
         """(json_or_None, etag_or_None) read as one observation, so a
-        conditional write can be made against exactly what was read."""
+        conditional write can be made against exactly what was read.
+        Returns (None, None) only when S3 confirms the key is absent (404 / NoSuchKey).
+        Raises S3Transient on transient, auth, decode, or read errors."""
         if self.s3 is not None:
             try:
                 r = self.s3.get_object(Bucket=self.bucket, Key=s3_key)
                 return json.loads(r['Body'].read()), r.get('ETag')
-            except Exception:
-                return None, None
+            except ClientError as e:
+                code, status = _client_error_info(e)
+                if code in ('NoSuchKey', 'NotFound', '404') or status == 404:
+                    return None, None
+                raise S3Transient(f'get {s3_key}: {e!r}') from e
+            except Exception as e:
+                raise S3Transient(f'get {s3_key}: {e!r}') from e
         etag = self._head(s3_key)
-        return self._get_json(s3_key), etag
+        if etag is None:
+            return None, None
+        data = self._get_json(s3_key)
+        if data is None:
+            raise S3Transient(f'get {s3_key}: head returned etag but body read failed')
+        return data, etag
 
     @_timed
     def _get_json(self, s3_key):
@@ -289,7 +325,9 @@ class S3WorkQueue:
             try:
                 self.s3.put_object(**kw)
                 return True
-            except ClientError:
+            except ClientError as e:
+                if _is_transient_client_error(e):
+                    raise S3Transient(f'put {s3_key}: {e!r}') from e
                 return False
             except Exception as e:   # endpoint/read timeouts are not ClientError
                 raise S3Transient(f'put {s3_key}: {e!r}') from e
@@ -335,13 +373,19 @@ class S3WorkQueue:
         return f'{self.prefix}/{name}' if self.prefix else name
 
     @_timed
-    def put_blob(self, name, body, content_type='application/octet-stream'):
-        """Unconditional write of <prefix>/<name>. Returns True iff written."""
+    def put_blob(self, name, body, content_type='application/octet-stream',
+                 if_match=None, if_none_match=False):
+        """Write <prefix>/<name>. Optional if_match/if_none_match enables CAS. Returns True iff written."""
         s3_key = self._blob_key(name)
         if self.s3 is not None:
+            kw = {'Bucket': self.bucket, 'Key': s3_key, 'Body': body,
+                  'ContentType': content_type}
+            if if_none_match:
+                kw['IfNoneMatch'] = '*'
+            if if_match:
+                kw['IfMatch'] = if_match
             try:
-                self.s3.put_object(Bucket=self.bucket, Key=s3_key, Body=body,
-                                   ContentType=content_type)
+                self.s3.put_object(**kw)
                 return True
             except Exception:
                 return False
@@ -349,13 +393,17 @@ class S3WorkQueue:
         with open(tmp, 'wb') as f:
             f.write(body)
         try:
-            p = subprocess.run([self.aws, 's3api', 'put-object', '--bucket', self.bucket,
-                                '--key', s3_key, '--body', tmp,
-                                '--content-type', content_type],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cmd = [self.aws, 's3api', 'put-object', '--bucket', self.bucket,
+                   '--key', s3_key, '--body', tmp,
+                   '--content-type', content_type]
+            if if_none_match:
+                cmd += ['--if-none-match', '*']
+            if if_match:
+                cmd += ['--if-match', if_match]
+            p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                timeout=300, check=False)
             return p.returncode == 0
-        except subprocess.TimeoutExpired:
+        except (OSError, subprocess.TimeoutExpired):
             return False
         finally:
             try:
@@ -399,34 +447,44 @@ class S3WorkQueue:
                 pass
 
     @_timed
-    def read_blob(self, name):
-        """Bytes of <prefix>/<name>, or None only if S3 says there is no such object. Any other
-        failure raises S3Transient: get_blob answers None to that too."""
+    def read_blob_with_etag(self, name):
+        """(bytes, etag) of <prefix>/<name>, or (None, None) only if S3 says NoSuchKey.
+        Any other failure raises S3Transient."""
         s3_key = self._blob_key(name)
         if self.s3 is not None:
             try:
-                return self.s3.get_object(Bucket=self.bucket, Key=s3_key)['Body'].read()
+                r = self.s3.get_object(Bucket=self.bucket, Key=s3_key)
+                return r['Body'].read(), r.get('ETag')
             except Exception as e:
                 code = str(((getattr(e, 'response', None) or {}).get('Error') or {}).get('Code'))
                 if code == 'NoSuchKey':         # a bare 404 does not say what is missing
-                    return None
+                    return None, None
                 raise S3Transient(f'get {s3_key}: {e!r}') from e
         fd, tmp = tempfile.mkstemp(prefix='s3blob_read_')
         os.close(fd)
         try:
-            p = subprocess.run([self.aws, 's3api', 'get-object', '--bucket', self.bucket, '--key', s3_key, tmp],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
+            p = subprocess.run(
+                [self.aws, 's3api', 'get-object', '--bucket', self.bucket, '--key', s3_key,
+                 '--query', 'ETag', '--output', 'text', tmp],
+                capture_output=True, text=True, timeout=60, check=False)
             if p.returncode == 0:
                 with open(tmp, 'rb') as f:
-                    return f.read()
+                    return f.read(), (p.stdout or '').strip() or None
             if '(NoSuchKey)' in (p.stderr or ''):
-                return None
+                return None, None
             raise S3Transient(f'get {s3_key}: {(p.stderr or "").strip()[:300]}')
         except (OSError, subprocess.TimeoutExpired) as e:
             raise S3Transient(f'get {s3_key}: {e!r}') from e
         finally:
             with contextlib.suppress(OSError):
                 os.remove(tmp)
+
+    @_timed
+    def read_blob(self, name):
+        """Bytes of <prefix>/<name>, or None only if S3 says there is no such object. Any other
+        failure raises S3Transient: get_blob answers None to that too."""
+        data, _ = self.read_blob_with_etag(name)
+        return data
 
     # ---- heartbeat -------------------------------------------------------
     def _heartbeat(self):
@@ -455,7 +513,9 @@ class S3WorkQueue:
                     with self._lock:
                         self._renewed[task_key] = time.time()
                     continue
-                transient = cur is None   # unreadable, not proof it is gone
+                # _get_json_with_etag and _put raise S3Transient on transient errors;
+                # reaching here means the claim was definitively deleted, stolen, or 412.
+                transient = False
             except Exception:
                 transient = True
             # A transient failure keeps the lease for now, but once renewal has
@@ -535,7 +595,13 @@ class S3WorkQueue:
         takeover of an expired lease (or of this session's own claim); a fresh
         conditional create is a claim. The queue reports it at the atomic write
         so the dashboard need not guess from snapshots. A timed-out S3 call
-        means "not claimed this time", never a crash."""
+        means "not claimed this time", never a crash.
+
+        When a claim object was there (a steal, or a cell still held), the
+        answer also says what it found (lease_facts): how old its last renewal
+        was, whether it was released or was this session's own, and the lease
+        length, so the run's ledger shows that a lost node's cell was taken
+        only after its lease ran out (docs/JOBS.md, "Interrupting a machine")."""
         no = {'claimed': False, 'kind': None, 'previous_host': None}
         try:
             if self._head(self._k('done', task_key)) is not None:
@@ -548,16 +614,32 @@ class S3WorkQueue:
             # so two stealers racing the same stale lease cannot both win. Our
             # own session's claim (a renewal we stopped trusting) is taken back.
             existing, etag = self._get_json_with_etag(claim_key)
+            facts = self.lease_facts(existing)
             if existing and etag and (
                     existing.get('session') == self._session or
                     (time.time() - float(existing.get('ts', 0) or 0)) > self.lease_ttl):
                 if self._put(claim_key, self._payload(task_key), if_match=etag):
                     self._own(task_key, claim_key)
                     return {'claimed': True, 'kind': 'steal',
-                            'previous_host': existing.get('host')}
-            return dict(no, previous_host=existing.get('host') if existing else None)
+                            'previous_host': existing.get('host'), **facts}
+            return dict(no, previous_host=existing.get('host') if existing else None, **facts)
         except Exception:
             return no
+
+    def lease_facts(self, existing):
+        """What a claim object found in the queue says about its lease: {} when there was none. previous_age_sec is
+        None for a released claim (its renewal time is cleared), which any node may take at once."""
+        if not isinstance(existing, dict):
+            return {}
+        try:
+            ts = float(existing.get('ts', 0) or 0)
+        except (TypeError, ValueError):
+            ts = 0.0
+        released = ts <= 0 or existing.get('session') is None
+        return {'previous_age_sec': None if released else round(time.time() - ts, 1),
+                'previous_released': released,
+                'previous_same_session': existing.get('session') == self._session,
+                'lease_ttl': self.lease_ttl}
 
     def try_claim(self, task_key):
         """Atomically claim `task_key`. Returns True iff this worker now owns
@@ -568,6 +650,11 @@ class S3WorkQueue:
         with self._lock:
             return task_key in self._owned
 
+    def holds(self, task_key):
+        """True if this session still owns the claim for task_key."""
+        with self._lock:
+            return task_key in self._owned
+
     def release(self, task_key):
         """Stop renewal and expire only our own generation. Never delete a successor."""
         with self._lock:
@@ -575,35 +662,46 @@ class S3WorkQueue:
             self._renewed.pop(task_key, None)
         if not claim:
             return
-        current, etag = self._get_json_with_etag(claim)
-        if current and etag and current.get('session') == self._session:
-            current['ts'] = 0
-            current['session'] = None
-            try:
+        try:
+            current, etag = self._get_json_with_etag(claim)
+            if current and etag and current.get('session') == self._session:
+                current['ts'] = 0
+                current['session'] = None
                 self._put(claim, json.dumps(current).encode('utf8'), if_match=etag)
-            except S3Transient:
-                pass        # the lease runs out by itself; release_all goes on with the others
+        except S3Transient:
+            pass        # the lease runs out by itself; release_all goes on with the others
 
     def release_all(self):
         """Release every claim this session holds (clean shutdown)."""
         with self._lock:
             names = list(self._owned)
         for name in names:
-            self.release(name)
+            try:
+                self.release(name)
+            except Exception:
+                pass
 
     def mark_done(self, task_key, result_dict):
         """Upload completed task record and release the lease.  If the
         done-record write fails, keep the claim (heartbeat keeps renewing)
         and raise, rather than releasing a task nobody recorded."""
-        if not self._put(self._k('done', task_key),
-                         json.dumps(result_dict).encode('utf-8')):
-            raise RuntimeError(
-                f's3 mark_done put failed for {task_key}; claim retained')
+        done_key = self._k('done', task_key)
+        body = json.dumps(result_dict).encode('utf-8')
+        if not self._put(done_key, body, if_none_match=True):
+            # If another node already wrote done/, accept idempotently; otherwise fail.
+            if self._head(done_key) is None:
+                raise RuntimeError(
+                    f's3 mark_done put failed for {task_key}; claim retained')
         with self._lock:
             claim_key = self._owned.pop(task_key, None)
             self._renewed.pop(task_key, None)
         if claim_key:
-            self._delete(claim_key)
+            try:
+                cur, _etag = self._get_json_with_etag(claim_key)
+                if cur and cur.get('session') == self._session:
+                    self._delete(claim_key)
+            except S3Transient:
+                pass
 
     def status_summary(self):
         done = self._list_keys('done')

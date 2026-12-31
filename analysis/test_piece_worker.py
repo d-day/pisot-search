@@ -169,6 +169,20 @@ class Loop(unittest.TestCase):
         blob = self.s3q.blobs[pw._qcache_blob_name(6, 4, 2)]
         self.assertTrue(pw.qcache_matches_a1(summary, blob))
 
+    def test_the_row_carries_the_origin_it_was_given_and_the_digests_do_not_change(self):
+        import row_origin
+        plain = self.run_one()
+        self.assertEqual(plain['exit_code'], 0, plain['error'])
+        self.assertNotIn('origin', rows(plain['results'])[0])
+        self.t, self.clock, self.s3q = FakeTable(), Clock(), FakeS3Q()
+        o = row_origin.build('', 'abc123', table='tab', region='reg', namespace='proof/x')
+        res = self.run_one(origin=o, results_name='with-origin.jsonl')
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        got = rows(res['results'])[0]
+        self.assertEqual(got['origin'], o)
+        self.assertEqual(row_origin.problems(got), [])
+        self.assertEqual(got['coverage'], rows(plain['results'])[0]['coverage'])
+
     # ---- FANOUT: the children of a piece that stopped early are halved at once ----
 
     CURSOR = [3, 2, 1]
@@ -735,6 +749,83 @@ class Keeper(unittest.TestCase):
         self.assertEqual(keeper.beats, 6)
         hb = [v for k, v in t.items.items() if k[1].startswith('heartbeat/')][0]
         self.assertEqual(int(hb['i']['N']), 0)                  # nothing offered while draining
+
+
+class StubQueue:
+    """Just what LeaseKeeper.tick calls, so the table re-read interval can be watched on a fake clock."""
+
+    def __init__(self):
+        self.waited = 0.0
+        self.refreshes = 0
+
+    def due(self, lease):
+        return False
+
+    def heartbeat(self, workers, idle):
+        pass
+
+    def fleet_demand(self):
+        return {'nodes': 1, 'total_cores': 4, 'idle_cores': 4, 'other_idle_cores': 0, 'busy_nodes': 0}
+
+    def set_fleet_nodes(self, *a, **kw):
+        pass
+
+    def waited_total(self):
+        return self.waited
+
+    def refresh_table_units(self, **kw):
+        self.refreshes += 1
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class TableRereadWhilePaced(unittest.TestCase):
+    def run_keeper(self, paced_sec, seconds, waits_until=0):
+        pq, clock = StubQueue(), Clock()
+        keeper = pw.LeaseKeeper(pq, 4, every=1.0, mono=clock, paced_refresh_sec=paced_sec)
+        for sec in range(seconds):
+            if sec < waits_until:
+                pq.waited += 0.5                # the node waited for the budget this second
+            keeper.tick()
+            clock.t += 1.0
+        return pq, keeper
+
+    def test_off_by_default_the_table_is_read_every_30_s_even_when_paced(self):
+        pq, keeper = self.run_keeper(0.0, 61, waits_until=61)
+        self.assertEqual(pq.refreshes, 3)                       # at 0, 30 and 60 s
+        self.assertEqual(keeper.fast_checks, 0)
+
+    def test_when_paced_it_reads_every_few_seconds(self):
+        pq, keeper = self.run_keeper(5.0, 30, waits_until=30)
+        self.assertGreaterEqual(pq.refreshes, 5)                # 0, 5, 10, 15, 20, 25
+        self.assertGreaterEqual(keeper.fast_checks, 4)
+
+    def test_a_node_that_never_waits_keeps_the_30_s_pace(self):
+        pq, keeper = self.run_keeper(5.0, 61, waits_until=0)
+        self.assertEqual(pq.refreshes, 3)
+        self.assertEqual(keeper.fast_checks, 0)
+
+    def test_it_goes_back_to_30_s_after_the_waiting_stops(self):
+        pq, keeper = self.run_keeper(5.0, 60, waits_until=8)    # waits for 8 s, then not at all
+        # fast reads while paced and for 10 s after (to about 18 s), then the 30 s pace
+        self.assertLessEqual(pq.refreshes, 8)
+        self.assertGreaterEqual(pq.refreshes, 4)
+
+    def test_the_setting_has_a_range_and_is_5_s_by_default(self):
+        self.assertEqual(pw.settings({})['table_refresh_paced_sec'], 5.0)
+        self.assertEqual(pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': '0'})['table_refresh_paced_sec'], 0.0)
+        self.assertEqual(pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': '5'})['table_refresh_paced_sec'], 5.0)
+        for bad in ('31', '-1', 'x'):
+            with self.assertRaises(ValueError):
+                pw.settings({'PISOT_TEST_PIECE_QUEUE_TABLE_REFRESH_PACED_SEC': bad})
+
+    def test_waited_total_is_the_budgets_cumulative_waiting(self):
+        from piece_queue_dynamo import DynamoPieceQueue
+        none = types.SimpleNamespace(budget=None)
+        self.assertEqual(DynamoPieceQueue.waited_total(none), 0.0)
+        budget = types.SimpleNamespace(snapshot_delta=lambda: {'waited_s': 12.5})
+        self.assertEqual(DynamoPieceQueue.waited_total(types.SimpleNamespace(budget=budget)), 12.5)
+        broken = types.SimpleNamespace(snapshot_delta=lambda: 1 / 0)
+        self.assertEqual(DynamoPieceQueue.waited_total(types.SimpleNamespace(budget=broken)), 0.0)
 
 
 def run_bounded(*a, seconds=60, **kw):
@@ -1774,7 +1865,7 @@ class ResearchCounters(unittest.TestCase):
             rec, arch = os.path.join(self.tmp, name + '.json'), os.path.join(self.tmp, name)
             with open(rec, 'w') as f:
                 json.dump(r, f)
-            self.assertEqual(ledger_archive.add([rec], os.path.join(self.tmp, 'none.jsonl'), arch), 0)
+            self.assertEqual(ledger_archive.add([rec], os.path.join(self.tmp, 'none.jsonl'), arch, allow_no_origin=True), 0)
             self.assertEqual(list(ledger_archive.iter_rows(os.path.join(self.tmp, 'none.jsonl'), arch)), [r])
             archives.append(list(ledger_archive.compact_rows(arch)))
         self.assertEqual(*archives)                     # the committed summary leaves them out
@@ -1860,6 +1951,58 @@ class SmallNodeAndDynamicCommitGate(unittest.TestCase):
 
         self.assertEqual(_max_parallel_commits(25), 1)
         self.assertGreaterEqual(_max_parallel_commits(100), 2)
+
+
+class QueueWithPath:
+    """The parts of cluster/s3_queue.S3WorkQueue that build_queue reads: bucket and path."""
+
+    def __init__(self, prefix, bucket='some-bucket'):
+        self.prefix, self.bucket = prefix, bucket
+
+
+@unittest.skipUnless(HAVE, 'needs the maths packages q_search imports')
+class Namespace(unittest.TestCase):
+    """Where a shared run keeps its records.  A proof job has no test run id; building its queue used
+    to name the namespace `test-runs/` (empty id), which the table store refuses, so a shared proof
+    job on the piece queue stopped with a ValueError before it searched anything."""
+
+    def build(self, s3q, test_run, **kw):
+        from test_piece_queue_dynamo import FakeBlobs
+        return pw.build_queue(s3q, test_run, 'n1', env={}, client=FakeTable(),
+                              blob_store=FakeBlobs(), **kw)
+
+    def test_a_test_run_keeps_its_namespace(self):
+        self.assertEqual(pw.run_namespace(QueueWithPath('queue/x/test-runs/r1'), 'r1'), 'test-runs/r1')
+        pq, _ = self.build(QueueWithPath('queue/x/test-runs/r1'), 'r1')
+        self.assertEqual(pq.store.namespace, 'test-runs/r1')
+
+    def test_a_proof_run_is_named_by_the_path_of_its_queue(self):
+        self.assertEqual(pw.run_namespace(QueueWithPath('queue/t12-13'), ''), 'proof/queue/t12-13')
+        self.assertEqual(pw.run_namespace(QueueWithPath('/queue/t12-13/'), ''), 'proof/queue/t12-13')
+
+    def test_building_a_proof_queue_no_longer_raises(self):
+        pq, _ = self.build(QueueWithPath('queue/t12-13'), '')
+        self.assertEqual(pq.store.namespace, 'proof/queue/t12-13')
+
+    def test_two_proof_queues_get_two_namespaces_and_one_queue_the_same_one(self):
+        a1, _ = self.build(QueueWithPath('queue/a'), '')
+        a2, _ = self.build(QueueWithPath('queue/a'), '')
+        b, _ = self.build(QueueWithPath('queue/b'), '')
+        self.assertEqual(a1.store.namespace, a2.store.namespace)
+        self.assertNotEqual(a1.store.namespace, b.store.namespace)
+
+    def test_the_bucket_name_is_not_part_of_the_namespace(self):
+        pq, _ = self.build(QueueWithPath('queue/t12-13', bucket='private-bucket-name'), '')
+        self.assertNotIn('private-bucket-name', pq.store.namespace)
+
+    def test_a_proof_run_without_a_queue_path_stops_with_a_reason(self):
+        for s3q in (QueueWithPath(''), QueueWithPath('/'), None):
+            with self.subTest(s3q=s3q), self.assertRaisesRegex(pw.PieceQueueFatal, 'no path'):
+                self.build(s3q, '')
+
+    def test_a_name_the_table_cannot_use_stops_with_a_reason_not_a_traceback(self):
+        with self.assertRaisesRegex(pw.PieceQueueFatal, "proof/queue/bad name"):
+            self.build(QueueWithPath('queue/bad name'), '')
 
 
 if __name__ == '__main__':

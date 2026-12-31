@@ -423,8 +423,8 @@ class TestSwitch(unittest.TestCase):
 
     def test_a_job_may_set_it_for_a_survivors_run_only(self):
         from cluster import jobs
-        self.assertEqual(jobs.SETTINGS['PISOT_TEST_WALK'], ('python|fast', 'survivors'))
-        self.assertEqual(jobs.SETTINGS['PISOT_TEST_WALK_TRACE'], ('[01]', 'survivors'))
+        self.assertEqual(jobs.SETTINGS['PISOT_TEST_WALK'], ('python|fast', 'program'))
+        self.assertEqual(jobs.SETTINGS['PISOT_TEST_WALK_TRACE'], ('[01]', 'program'))
 
 
 class TestPipeline(unittest.TestCase):

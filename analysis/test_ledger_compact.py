@@ -40,7 +40,7 @@ class Ledger(unittest.TestCase):
             src = os.path.join(self.tmp, f"{r['t']}_{r['L']}.json")
             with open(src, 'w') as f:
                 json.dump(r, f)
-            self.assertEqual(la.add([src], self.main, self.archive), 0)
+            self.assertEqual(la.add([src], self.main, self.archive, allow_no_origin=True), 0)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -128,7 +128,7 @@ class PartialCertificate(unittest.TestCase):
                 f.write(json.dumps(row(t=13, L=2)) + '\n')
             src = os.path.join(tmp, 'cell.json')
             json.dump(row(t=13, L=5, statuses=('EMPTY',) * 3), open(src, 'w'))
-            self.assertEqual(la.add([src], main, os.path.join(tmp, 'ledger')), 0)
+            self.assertEqual(la.add([src], main, os.path.join(tmp, 'ledger'), allow_no_origin=True), 0)
             gc.PIPE_DIR = tmp
             cert = gc.build_trace2_partial_certificate(1)
         finally:
@@ -161,7 +161,7 @@ class SolverCheckResults(unittest.TestCase):
             src = os.path.join(tmp, 'cell.json')
             with open(src, 'w') as f:
                 json.dump(row(L=5, statuses=('EMPTY',) * 3), f)
-            self.assertEqual(la.add([src], main, os.path.join(tmp, 'ledger')), 0)
+            self.assertEqual(la.add([src], main, os.path.join(tmp, 'ledger'), allow_no_origin=True), 0)
             pisot_solver.BASE, pisot_solver.certify_Q_simplex = tmp, stub
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 pisot_solver.check_results()

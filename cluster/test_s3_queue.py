@@ -74,7 +74,9 @@ class Bucket:
     def get_object(self, Bucket, Key):
         self._chk()
         if Key not in self.objs:
-            raise PreconditionFailed()
+            err = PreconditionFailed()
+            err.response = {'Error': {'Code': 'NoSuchKey'}, 'ResponseMetadata': {'HTTPStatusCode': 404}}
+            raise err
         body, etag = self.objs[Key]
         return {'Body': io.BytesIO(body), 'ETag': etag}
 
@@ -170,12 +172,101 @@ class LeaseRobustness(unittest.TestCase):
         self.assertGreater(ages['B_13_d1_L8'], 7000)
         self.assertNotIn('A_13_d1_L6', ages)
 
+    def test_a_steal_and_a_held_cell_say_how_old_the_lease_was(self):
+        # Claim logging (docs/JOBS.md, "Interrupting a machine"): the ledger must show a lost node's cell was taken
+        # only after its lease ran out.
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        held = self.c.try_claim_info('A_13_d0_L7')
+        self.assertFalse(held['claimed'])
+        self.assertEqual((held['previous_host'], held['previous_released'], held['previous_same_session'],
+                          held['lease_ttl']), ('a', False, False, 1800))
+        self.assertLess(held['previous_age_sec'], 60)
+        key = 'q/claims/A_13_d0_L7.json'
+        body = json.loads(self.b.objs[key][0])
+        body['ts'] -= 2000                        # the owner lost power 2000 s ago
+        self.b.objs[key] = (json.dumps(body).encode(), '"stale"')
+        stole = self.c.try_claim_info('A_13_d0_L7')
+        self.assertEqual((stole['claimed'], stole['kind'], stole['previous_host']), (True, 'steal', 'a'))
+        self.assertGreater(stole['previous_age_sec'], 1800)
+        self.assertFalse(stole['previous_released'] or stole['previous_same_session'])
+
+    def test_a_fresh_claim_has_no_lease_facts_and_a_released_one_says_released(self):
+        info = self.a.try_claim_info('A_13_d1_L8')
+        self.assertEqual(info, {'claimed': True, 'kind': 'claim', 'previous_host': None})
+        self.a.release('A_13_d1_L8')
+        stole = self.c.try_claim_info('A_13_d1_L8')
+        self.assertEqual((stole['kind'], stole['previous_released'], stole['previous_age_sec']), ('steal', True, None))
+
+    def test_own_session_take_back_says_so(self):
+        self.assertTrue(self.a.try_claim('A_13_d0_L7'))
+        with self.a._lock:
+            self.a._owned.clear()
+        self.assertTrue(self.a.try_claim_info('A_13_d0_L7')['previous_same_session'])
+
     def test_released_claim_is_free_to_others(self):
         self.assertTrue(self.a.try_claim('A_13_d1_L8'))
         self.a.release('A_13_d1_L8')
         body = json.loads(self.b.objs['q/claims/A_13_d1_L8.json'][0])
         self.assertEqual((body['session'], body['ts']), (None, 0))
         self.assertTrue(self.c.try_claim('A_13_d1_L8'))
+
+    def test_deleted_claim_is_dropped_immediately_on_renew(self):
+        """Regression (SM-BUG-13): deleted claim (absent) must not be treated as transient for 2/3 TTL."""
+        self.assertTrue(self.a.try_claim('A_13_d0_L9'))
+        del self.b.objs['q/claims/A_13_d0_L9.json']
+        self.a._renew_once()
+        self.assertFalse(self.a.owns('A_13_d0_L9'))
+
+    def test_transient_503_put_keeps_lease_inside_window(self):
+        """Regression (SM-BUG-13): 503 SlowDown on renew PUT is transient, not immediate lease_lost."""
+        self.assertTrue(self.a.try_claim('A_13_d0_L10'))
+
+        class SlowDown(s3_queue.ClientError):
+            def __init__(self):
+                super().__init__({'Error': {'Code': 'SlowDown'}, 'ResponseMetadata': {'HTTPStatusCode': 503}}, 'PutObject')
+                self.response = {'Error': {'Code': 'SlowDown'}, 'ResponseMetadata': {'HTTPStatusCode': 503}}
+
+        orig_put = self.b.put_object
+        self.b.put_object = lambda **kw: (_ for _ in ()).throw(SlowDown())
+        try:
+            self.a._renew_once()
+        finally:
+            self.b.put_object = orig_put
+        self.assertTrue(self.a.owns('A_13_d0_L10'))
+
+    def test_mark_done_does_not_delete_successor_claim(self):
+        """Regression (SM-BUG-13): stale mark_done must not delete another session's claim."""
+        self.assertTrue(self.a.try_claim('A_13_d0_L11'))
+        key = 'q/claims/A_13_d0_L11.json'
+        body = json.loads(self.b.objs[key][0])
+        body['ts'] = 0
+        self.b.objs[key] = (json.dumps(body).encode(), '"stale"')
+        self.assertTrue(self.c.try_claim('A_13_d0_L11'))
+        # Node a still thinks it owns the task locally and calls mark_done.
+        self.a.mark_done('A_13_d0_L11', {'case': 'A', 't': 13, 'delta': 0, 'L': 11})
+        self.assertIn(key, self.b.objs)
+        self.assertEqual(json.loads(self.b.objs[key][0])['session'], self.c._session)
+
+    def test_release_all_continues_after_transient_error(self):
+        """Regression (SM-BUG-13): transient error releasing one cell must not strand remaining leases."""
+        self.assertTrue(self.a.try_claim('A_13_d0_L1'))
+        self.assertTrue(self.a.try_claim('A_13_d0_L2'))
+        orig_get = self.a._get_json_with_etag
+        calls = {'n': 0}
+
+        def flaky(k):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise s3_queue.S3Transient('timeout')
+            return orig_get(k)
+
+        with mock.patch.object(self.a, '_get_json_with_etag', side_effect=flaky):
+            self.a.release_all()
+        self.assertFalse(self.a.owns('A_13_d0_L1'))
+        self.assertFalse(self.a.owns('A_13_d0_L2'))
+        # Second claim was cleanly expired despite first failing.
+        b2 = json.loads(self.b.objs['q/claims/A_13_d0_L2.json'][0])
+        self.assertEqual(b2['ts'], 0)
 
 
 class WhyTheLibraryIsNotUsed(unittest.TestCase):
@@ -204,6 +295,64 @@ class WhyTheLibraryIsNotUsed(unittest.TestCase):
             self.assertIn(f'PISOT_AWS_LIB_DIR={d} (exists, on sys.path)', s3_queue.import_facts())
         with mock.patch.object(s3_queue, 'AWS_LIB_DIR', ''):
             self.assertIn('PISOT_AWS_LIB_DIR not set', s3_queue.import_facts())
+
+
+class CliHeadClassification(unittest.TestCase):
+    """CLI _head must treat 404/254-empty as absent and network/5xx errors as S3Transient."""
+
+    def _cli_queue(self):
+        with mock.patch.object(s3_queue, 'boto3', None), \
+                mock.patch.object(s3_queue, '_aws_bin', return_value=sys.executable), \
+                contextlib.redirect_stderr(io.StringIO()):
+            return S3WorkQueue('s3://b/q')
+
+    def test_cli_head_absent_vs_transient(self):
+        q = self._cli_queue()
+        with mock.patch.object(s3_queue.subprocess, 'run',
+                               return_value=mock.Mock(returncode=254, stdout='', stderr='')):
+            self.assertIsNone(q._head('q/k'))
+        with mock.patch.object(s3_queue.subprocess, 'run',
+                               return_value=mock.Mock(returncode=254, stdout='', stderr='An error occurred (404) Not Found')):
+            self.assertIsNone(q._head('q/k'))
+        with mock.patch.object(s3_queue.subprocess, 'run',
+                               return_value=mock.Mock(returncode=255, stdout='', stderr='Could not connect')):
+            with self.assertRaises(s3_queue.S3Transient):
+                q._head('q/k')
+        with mock.patch.object(s3_queue.subprocess, 'run',
+                               return_value=mock.Mock(returncode=254, stdout='', stderr='An error occurred (503) SlowDown')):
+            with self.assertRaises(s3_queue.S3Transient):
+                q._head('q/k')
+
+    def test_get_json_with_etag_raises_transient_on_auth_decode_or_cli_body_timeout(self):
+        q = self._cli_queue()
+        with mock.patch.object(q, '_head', return_value='"e1"'), \
+                mock.patch.object(q, '_get_json', return_value=None):
+            with self.assertRaises(s3_queue.S3Transient):
+                q._get_json_with_etag('q/k')
+
+        class FakeErr(Exception):
+            def __init__(self, code, status):
+                self.response = {'Error': {'Code': code}, 'ResponseMetadata': {'HTTPStatusCode': status}}
+
+        class BotoStub:
+            def __init__(self, exc=None, body=b''):
+                self._exc, self._body = exc, body
+
+            def get_object(self, **kw):
+                if self._exc is not None:
+                    raise self._exc
+                return {'Body': io.BytesIO(self._body), 'ETag': '"e1"'}
+
+        with mock.patch.object(s3_queue, 'ClientError', FakeErr):
+            for err in (FakeErr('AccessDenied', 403), FakeErr('ExpiredToken', 400)):
+                q.s3 = BotoStub(exc=err)
+                with self.assertRaises(s3_queue.S3Transient):
+                    q._get_json_with_etag('q/k')
+            q.s3 = BotoStub(body=b'{not json')
+            with self.assertRaises(s3_queue.S3Transient):
+                q._get_json_with_etag('q/k')
+            q.s3 = BotoStub(exc=FakeErr('NoSuchKey', 404))
+            self.assertEqual(q._get_json_with_etag('q/k'), (None, None))
 
 
 if __name__ == '__main__':

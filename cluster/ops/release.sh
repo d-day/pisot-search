@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release a held node so it starts picking up work.
+# Release a held node so it starts picking up work (only needed for non-job nodes or legacy held nodes).
 #   release.sh <cluster...|all> [--dry-run] [--yes]
 # Sets PISOT_HOLD=0 in the node's settings and restarts its service. A worker that
 # is already running (a node that was not held) is drained first, so its
@@ -10,6 +10,7 @@ usage() { sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 do_release() {
   local st envf held
+  [ -n "${PISOT_JOBS:-}" ] && echo "note: $CLUSTER uses PISOT_JOBS; new job nodes start with PISOT_HOLD=0 and no longer need release.sh" >&2
   st="$(node_state)"
   case "$st" in
     running) ;;

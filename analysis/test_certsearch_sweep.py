@@ -1180,6 +1180,26 @@ class CheckRustFixture(Fixture):
             return run_main('check', self.out, '--workers', '4')
 
 
+class CertcheckResultLine(unittest.TestCase):
+    """read_certcheck and the RESULT line: certcheck adds ' (N entries not read)' when it ignored entries (the .res.json
+    files beside the certificates), and nothing else may follow the line."""
+
+    def no_result_line(self, line):
+        _facts, problems = sweep.read_certcheck(0, 'least negative proved bound: -1e0\n%s\n' % line, [])
+        return any(p.startswith('no line') for p in problems)
+
+    def test_the_line_with_the_number_of_entries_not_read_passes(self):
+        self.assertFalse(self.no_result_line(sweep.PASSED_LINE))
+        self.assertFalse(self.no_result_line(sweep.PASSED_LINE + ' (3 entries not read)'))
+        self.assertFalse(self.no_result_line(sweep.PASSED_LINE + ' (120 entries not read)'))
+
+    def test_the_line_with_other_trailing_text_fails(self):
+        for line in (sweep.PASSED_LINE + ' (3 entries not read) but one failed', sweep.PASSED_LINE + ' (x entries not read)',
+                     sweep.PASSED_LINE + ' ', sweep.PASSED_LINE + ' (3 entries)', sweep.PASSED_LINE + '(3 entries not read)',
+                     sweep.PASSED_LINE + ' (-3 entries not read)', 'RESULT: all certificates passed', 'x ' + sweep.PASSED_LINE):
+            self.assertTrue(self.no_result_line(line), line)
+
+
 @unittest.skipUnless(POSIX, 'the stand-in certcheck is a script')
 class CheckRust(CheckRustFixture):
     """--check-engine rust: rust/certcheck-fast in mode both over flat views of links."""

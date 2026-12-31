@@ -68,6 +68,9 @@ def without_probe(stderr):
     return re.sub(r' elapsed=\d+ ', ' ', re.sub(r' cpa_[a-z0-9_]+=\d+', '', stderr))
 
 
+TEST = '-DENUM_Q_TEST_BUILD'      # enum_q.c refuses its test macros without it
+
+
 @unittest.skipUnless(CC, 'needs a C compiler')
 class ProbeA(unittest.TestCase):
     @classmethod
@@ -75,7 +78,7 @@ class ProbeA(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.exe, builds = {}, []
-        for name, flags in (('plain', []), ('cut', ['-DCPA_TEST_CUT=1']), ('all', ['-DCPA_KILL_BELOW=1e300'])):
+        for name, flags in (('plain', []), ('cut', [TEST, '-DCPA_TEST_CUT=1']), ('all', [TEST, '-DCPA_KILL_BELOW=1e300'])):
             cls.exe[name] = os.path.join(cls.tmp.name, 'enum_q_' + name)
             builds.append(subprocess.Popen([CC, '-O2', *flags, '-o', cls.exe[name],
                                             os.path.join(PIPE, 'enum_q.c'), '-lm']))
@@ -87,7 +90,7 @@ class ProbeA(unittest.TestCase):
         key = (mode, args, build, tuple(sorted(env.items())))
         if key not in self.cache:
             full = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
-            full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2')
+            full.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_CUBE_PAIR_A='0')
             full.update(env)
             p = subprocess.run([self.exe[build], *args.split()], env=full, capture_output=True, text=True,
                                timeout=600)

@@ -1116,7 +1116,9 @@ def test_root_coordinate_overlay_is_only_an_outline():
     assert sum(len(v) for v in want.values()) == 19, want
     for name in ('worker.py', 'watch_status.py'):
         text = open(os.path.join(REPO, 'muse-resume', 'pipeline', name), encoding='utf-8').read()
-        assert 'HEAT_ROOT_COORD' not in text and 'root_coordinate' not in text, name
+        # A comment may cite the evidence (COORD_EXCL_L in worker.py does); no code may read the table or its source.
+        code = '\n'.join(line.split('#', 1)[0] for line in text.splitlines())
+        assert 'HEAT_ROOT_COORD' not in text and 'summary.json' not in code and 'root_coordinate' not in code, name
     with ProofDir():
         out = render({'now': NOW, 'gcp': _as_feed(ws.collect_state(), NOW)})
     if out is None:

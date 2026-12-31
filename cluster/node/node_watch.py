@@ -10,7 +10,7 @@ Disk: checks free space on the data directory every few minutes. One notice
   when it drops below --disk-warn-pct (default 10%), re-armed once it is back
   above 1.5 times that.
 
-run.sh starts this only when PISOT_NTFY_TOPIC is set. See docs/NOTIFICATIONS.md.
+run.sh starts this only when a notice channel is set (PISOT_NTFY_TOPIC or PISOT_BARK_KEY). See docs/NOTIFICATIONS.md.
 """
 import argparse
 import json
@@ -24,6 +24,11 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'muse-resume', 'pipeline'))
 import pisot_ntfy  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, '..'))
+try:
+    import live_settings  # noqa: E402  (settings changed from the bucket: docs/LIVE_SETTINGS.md)
+except ImportError:
+    live_settings = None
 
 AWS = 'http://169.254.169.254'
 GCP = 'http://metadata.google.internal/computeMetadata/v1'
@@ -132,6 +137,9 @@ def run(a, cloud=None, disk=None, notify=pisot_ntfy.send, sleep=time.sleep, now=
                 notify(n.text, n.body, priority=n.priority, tags=n.tags)
         if now() >= next_disk:
             next_disk = now() + a.disk_every
+            if live_settings:           # PISOT_DISK_WARN_PCT from the bucket (1 to 50), over the flag and node.env
+                live_warn = live_settings.get('PISOT_DISK_WARN_PCT')
+                disk.warn = float(a.disk_warn_pct if live_warn is None else live_warn) / 100.0
             n = disk.check()
             if n:
                 print(f'{n.text}: {n.body!r}', flush=True)

@@ -79,14 +79,26 @@ def _e1_section(run_dir):
 def _answers_search(run_dir, partial):
     import check_test_run as ctr
     problems, s = ctr.check([run_dir], partial=partial)
+    faults = s.get('faults') or []
+    others = [p for p in problems if p not in faults]
     lines = [f"* Cells finished: {s.get('finished', '?')} of {s.get('cells', '?')}."]
-    if problems:
-        lines.append(f'* **{len(problems)} difference(s)** from the committed ledger:')
-        lines += [f'  * {p}' for p in problems[:10]]
-        if len(problems) > 10:
-            lines.append(f'  * and {len(problems) - 10} more (check_test_run.py lists them all)')
+    if others:
+        lines.append(f'* **{len(others)} difference(s)** from the committed ledger:')
+        lines += [f'  * {p}' for p in others[:10]]
+        if len(others) > 10:
+            lines.append(f'  * and {len(others) - 10} more (check_test_run.py lists them all)')
     else:
-        lines.append('* Answers match the committed ledger.')
+        compared = s.get('compared_with_ledger', 0)
+        if compared:
+            lines.append(f'* Answers match the committed ledger on the {compared} compared cell(s).')
+    if s.get('not_compared'):
+        lines.append('* Answers not compared (no ledger row): ' + ', '.join(s['not_compared'][:10])
+                     + (f' and {len(s["not_compared"]) - 10} more' if len(s['not_compared']) > 10 else '') + '.')
+    if faults:
+        lines.append(f'* **{len(faults)} cut fault(s): not a clean run** (the answers are judged apart):')
+        lines += [f'  * {p}' for p in faults[:10]]
+        if len(faults) > 10:
+            lines.append(f'  * and {len(faults) - 10} more (check_test_run.py lists them all)')
     return lines, not problems
 
 

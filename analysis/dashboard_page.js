@@ -58,7 +58,7 @@ const winOn = {};  // what the page listens to on the window (scroll, touchstart
 const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setFableData, setDdbStatus, setJobsStatus };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, setJobsStatus };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
@@ -110,8 +110,8 @@ for (const step of steps) {
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
   for (const k of step.enable || []) page.setUserSwitch(k, true);
   if (step.fleet) page.applyConfiguredOracle(step.fleet);
-  page.setFableData(step.fable && step.fable.status, step.fable && step.fable.dossiers);   // status_fable*.json, none unless a step brings them
   page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it
+  page.setDdbStatus(step.ddbStatus2, 'pisot-pieces-2');   // status_ddb_pisot-pieces-2.json, likewise
   page.setJobsStatus(step.jobsStatus);   // status_jobs.json (the recent jobs strip), none unless a step brings it
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
@@ -162,30 +162,22 @@ for (const step of steps) {
     eta: { rows: el('etaRows').innerHTML, table: el('bEtaBody').innerHTML,
       t12: ['bT12Wall', 'bT12Sub', 'bT12Core', 'bT12Cost'].map(i => el(i).textContent), foot: el('etaFoot').innerHTML },
     switches: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(k => [k, {
-      on: !page.disabledProviders.has(k) && !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
-      card: !el('card' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
+      on: !page.disabledProviders.has(k) && !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden'),
       pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
-    fable: { fuel: { html: el('fableFuel').innerHTML, cls: el('fableFuel').className, hidden: el('fableFuel').classList.contains('hidden'), title: el('fableFuel').title },
-      dossier: { html: el('fableDossier').innerHTML, hidden: el('fableDossier').classList.contains('hidden') },
-      spotlight: { html: el('fableSpotlight').innerHTML, hidden: el('fableSpotlight').classList.contains('hidden') } },
     recentJobs: { sum: el('recentJobsSum').innerHTML, sumTitle: el('recentJobsSum').title, html: el('recentJobsBody').innerHTML,
       hidden: el('recentJobs').classList.contains('hidden') },
     ddbCap: { html: el('ddbCap').innerHTML, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
       title: el('ddbCap').title, role: el('ddbCap').getAttribute('role') },
-    local: Object.fromEntries(['cardLocal', 'pillLocal', 'heatLegLocal']
+    ddbCap2: { html: el('ddbCap2').innerHTML, cls: el('ddbCap2').className, hidden: el('ddbCap2').classList.contains('hidden'),
+      title: el('ddbCap2').title, role: el('ddbCap2').getAttribute('role') },
+    local: Object.fromEntries(['pillLocal', 'heatLegLocal']
       .map(i => [i, !el(i).classList.contains(i === 'heatLegLocal' ? 'off' : 'hidden')])),
-    localCard: Object.fromEntries(['Host', 'Nps', 'Cost', 'Elapsed', 'NodesRow'].map(k =>
-      [k, el('local' + k)[k === 'NodesRow' ? 'innerHTML' : 'textContent']])),
     status: { local: el('statusLocal').textContent, ora: el('statusOra').textContent, orb: el('statusOrb').textContent,
       pills: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).title])),
-      // the arc length of each ring: the --cpu value renderServiceCard sets on its pill (0 to 100)
+      // the arc length of each ring: the --cpu value renderServicePill sets on its pill (0 to 100)
       pillCpu: Object.fromEntries(['Gcp', 'Aws', 'Ora', 'Orb', 'Local'].map(k => [k, el('pill' + k).style['--cpu'] ?? null])) },
-    cards: Object.fromEntries(['gcp', 'aws', 'ora', 'orb', 'local'].map(p => [p, Object.fromEntries(
-      ['Host', 'Work', 'WorkSub', 'Cost', 'Elapsed', 'Idle', 'Total', 'TotalHours', 'NodesRow'].map(k => [k,
-        k === 'NodesRow' ? el(p + k).innerHTML : el(p + k).textContent]).concat(
-      [['idleShown', !el(p + 'Idle').classList.contains('hidden')], ['offline', el('card' + p[0].toUpperCase() + p.slice(1)).classList.contains('offline')]]))])),
     orch: { html: el('orchState').innerHTML, title: el('orchBar').title,
       billedPill: { cls: el('pillBilled').className, dot: el('dotBilled').className,
         title: el('pillBilled').title, sr: el('statusBilled').textContent },
@@ -202,7 +194,7 @@ for (const step of steps) {
     short: (step.short || []).map(page.fmtShort),
     leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
     legTags: [...el('sparkLeg').innerHTML.matchAll(/class="svc-tag [^"]*">([^<]*)</g)].map(m => m[1]),
-    spark: el('spark').innerHTML, bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
+    spark: el('spark').innerHTML, sparkQuiet: el('sparkCard').classList.contains('spark-quiet'), bench: ['bVcpus', 'bRatePerCore', 'bFleetMeta', 'eSpeed', 'eBurn']
       .map(i => el(i).textContent + el(i).innerHTML),
     tip: el('heatTooltip').style.opacity ? el('heatTooltip').innerHTML : '',
     tipBox: [el('heatTooltip').style.left, el('heatTooltip').style.maxWidth],

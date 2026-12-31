@@ -2643,5 +2643,32 @@ class SplitReviewFixes(unittest.TestCase):
         self.assertEqual(w.split_left('i000.a'), 0)
 
 
+class StateMachineRegressions(unittest.TestCase):
+    """Regressions for SM-BUG-08 in work_list.py."""
+
+    def test_renew_cannot_resurrect_released_lease(self):
+        w, f, clock = make(1)
+        lease = w.claim('i000')
+        self.assertTrue(w.release(lease))
+        self.assertFalse(w.renew(lease))
+        self.assertEqual(w.status()['i000'].state, 'expired')
+
+    def test_add_items_refuses_to_verify_when_concurrent_writer_added_extra_item(self):
+        from unittest import mock
+        w, f, clock = make(0)
+        orig_put = w._put_once
+
+        def inject_extra(name, body):
+            res = orig_put(name, body)
+            if name.endswith('/manifest/list'):
+                orig_put(w._name('item', 'extra'), wl._dumps({'id': 'extra', 'payload': {'k': 99}}))
+            return res
+
+        with mock.patch.object(w, '_put_once', side_effect=inject_extra):
+            with self.assertRaises(wl.ListIncomplete):
+                w.add_items({'i000': {'k': 0}})
+        self.assertFalse(w._verified)
+
+
 if __name__ == '__main__':
     unittest.main()

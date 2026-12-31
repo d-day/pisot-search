@@ -28,7 +28,6 @@ KNOWN_UNRUN = {
     'analysis/test_v04_bounds.py': 'needs a built enum_q and numpy; run by hand (docs/FABLE_REVIEW.md)',
     'analysis/test_run_report.py': 'a command-line tool for run reports, not a test',
     'cluster/node/test_code.sh': 'a helper that cluster/node/run.sh calls to copy code for a test run, not a test',
-    'cluster/test_piece_table_split.py': 'in no Makefile target or workflow; unrun since it was added',
 }
 
 PIECE = re.compile(r'^(?P<mod>[\w.]+) \[(?P<k>\d+)/(?P<n>\d+)\]$')

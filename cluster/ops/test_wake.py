@@ -20,7 +20,7 @@ JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on', 'proof': False
        'about': {'what': 'A short search is run on a woken node to try out the wake command.',
                  'learn': 'Whether the wake command starts the node for a job that is described.',
                  'series': 'This test stands alone, as part of the unit tests.'}}
-GOOD_REPORT = {'idle_poweroff': True, 'grace_min': 30}
+GOOD_REPORT = {'idle_poweroff': True, 'grace_sec': 45}
 
 
 def node(name, **kw):
@@ -485,6 +485,75 @@ class Auto(unittest.TestCase):
         steps = {n: a for n, a, _ in wake.plan(JOB, [c, node('b', hourly=0.9)], 1, queued={'a': ['old-1']})}
         self.assertEqual(steps, {'a': 'skip', 'b': 'start'})
 
+    def in_grace(self, **kw):
+        """A running node with no job whose report says its grace period ends 30 s from now."""
+        return node('a', state='running', report=dict(GOOD_REPORT, grace_until=int(time.time()) + 30, **kw))
+
+    def test_a_node_in_its_grace_period_is_judged_like_a_stopped_node(self):
+        c = self.in_grace()
+        action, why = wake.judge(c, JOB)
+        self.assertEqual(action, 'start')                          # not `up`: it counts as off
+        self.assertIn('in its grace period, counted as off', why)
+        self.assertIn('$0.40/h', why)
+
+    def test_a_node_in_grace_is_skipped_for_work_it_is_about_to_start_but_not_for_outside_activity(self):
+        c = self.in_grace()
+        action, why = wake.judge(c, JOB, queued={'a': ['old-1']})
+        self.assertEqual(action, 'skip')                  # two jobs placed close together must not land on one grace node
+        self.assertIn('about to start work for 1 queued job', why)
+        self.assertEqual(wake.judge(c, JOB, queued={'a': ['old-1']}, allowed_nodes=['a'])[0], 'start')   # pinned: nowhere else
+        self.assertEqual(wake.judge(c, JOB, queued={'b': ['old-1']})[0], 'start')           # queued for another node
+        outside = dict(c, feed={'updated_ts': time.time() - 30, 'unmanaged': {'cores': 2.0}})
+        self.assertEqual(wake.judge(outside, JOB)[0], 'start')                              # nor for outside activity
+
+    def test_a_node_in_grace_keeps_the_rules_for_a_stopped_node(self):
+        capped = dict(self.in_grace(), feed={'cum_usd': 7.9})                # at 95% of its $8 budget
+        self.assertEqual(wake.judge(capped, JOB)[0], 'skip')
+        held = self.in_grace()
+        held['report'] = dict(held['report'], idle_poweroff=False)
+        self.assertEqual(wake.judge(held, JOB)[0], 'skip')                   # a node that stays up is not "off"
+        parked = dict(self.in_grace(), marker={'reason': 'stopped by stop.sh', 'by': 'person'})
+        self.assertEqual(wake.judge(parked, JOB)[0], 'skip')
+        self.assertEqual(wake.judge(dict(self.in_grace(), wake='off'), JOB)[0], 'skip')
+        self.assertEqual(wake.judge(self.in_grace(), dict(JOB, nodes=['b']))[0], 'skip')
+
+    def test_a_deadline_that_has_passed_or_a_job_is_not_grace(self):
+        late = node('a', state='running', report=dict(GOOD_REPORT, grace_until=int(time.time()) - 600))
+        self.assertEqual(wake.judge(late, JOB)[0], 'up')                     # the report is old: as before
+        busy = self.in_grace(job='old-1')
+        self.assertEqual(wake.judge(busy, JOB)[0], 'skip')
+        self.assertIn('busy with old-1', wake.judge(busy, JOB)[1])
+        paused = node('a', state='running', report=dict(GOOD_REPORT, grace_stay=True))
+        self.assertEqual(wake.judge(paused, JOB)[0], 'up')                   # a stay_up file: it stays up, it is not going off
+        self.assertFalse(wake.in_grace(node('a', state='stopped', report=dict(GOOD_REPORT, grace_until=time.time() + 30))))
+
+    def test_a_node_that_has_just_passed_its_deadline_is_powering_off_not_up(self):
+        for ago in (1, 40):
+            c = node('a', state='running', report=dict(GOOD_REPORT, grace_until=int(time.time()) - ago))
+            action, why = wake.judge(c, JOB)
+            self.assertEqual(action, 'skip', ago)
+            self.assertIn('powering off', why)
+        feed = node('a', state='running', report=GOOD_REPORT, feed={'powering_off': True})
+        self.assertEqual(wake.judge(feed, JOB)[0], 'skip')
+        self.assertEqual(wake.judge(node('a', state='running', report=GOOD_REPORT), JOB)[0], 'up')   # idle, no deadline
+        busy = node('a', state='running', report=dict(GOOD_REPORT, job='old-1', grace_until=int(time.time()) - 1))
+        self.assertNotIn('powering off', wake.judge(busy, JOB)[1])           # a job wins over a leftover deadline
+
+    def test_a_node_in_grace_is_ordered_by_price_with_the_stopped_ones(self):
+        cheap_off = node('b', hourly=0.2)
+        steps = wake.plan(JOB, [dict(self.in_grace(), hourly=0.9), cheap_off], 1)
+        self.assertEqual([(n, a) for n, a, _ in steps], [('b', 'start'), ('a', 'skip')])
+        steps = wake.plan(JOB, [dict(self.in_grace(), hourly=0.1), node('b', hourly=0.2)], 1)
+        self.assertEqual([(n, a) for n, a, _ in steps], [('a', 'start'), ('b', 'skip')])    # cheapest wins, grace or not
+
+    def test_the_placement_line_says_a_pick_is_in_grace(self):
+        c = dict(self.in_grace(), hourly=0.1)
+        steps = wake.plan(JOB, [c], 1)
+        self.assertIn('picked a (cheapest eligible, $0.10/h, in its grace period, counted as off)',
+                      wake.placement_line(steps, [c], ['a']))
+        off = node('a')
+        self.assertNotIn('grace', wake.placement_line(wake.plan(JOB, [off], 1), [off], ['a']))
+
     def test_which_queued_jobs_wait_for_a_starting_node(self):
         def j(i, **kw):
             return dict({'id': i, 'state': 'on', 'nodes': [], 'shared': True, 'watch': None, 'priority': 0,
@@ -851,6 +920,7 @@ class Parallel(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 job.main(['--jobs', 's3://b/queue/jobs', 'start', 'x', '--watch-unit', 'u@*.service', '--wake', '1'])
         self.assertIn('--watch-unit', str(cm.exception.code))
+        self.assertIn('removed (#818)', str(cm.exception.code))
 
     def test_a_failing_prefetch_surfaces_like_the_old_read(self):
         def boom(name, script, dry_run=False, timeout=180):
@@ -1215,6 +1285,21 @@ class BehindMain(unittest.TestCase):
         self.assertEqual(json.loads(out)[0]['node'], 'a')
         self.assertIn('WARNING: behind', err)
         self.assertIn('== Fleet (source: orchestrator feed', err)
+
+
+class StateMachineRegressions(unittest.TestCase):
+    """Regressions for SM-BUG-28 in wake.py."""
+
+    def test_running_parked_node_is_skipped_and_idle_poweroff_false_is_up(self):
+        parked_running = node('o1', state='running', marker={'by': 'person', 'reason': 'maintenance'})
+        self.assertEqual(verdict(parked_running), 'skip')
+        idle_off_running = node('o2', state='running', report={'idle_poweroff': False, 'job': None})
+        self.assertEqual(verdict(idle_off_running), 'up')
+
+    def test_given_up_node_is_skipped_whether_running_or_stopped(self):
+        rep = dict(GOOD_REPORT, given_up={'cut-1': '3 crashes'})
+        self.assertEqual(verdict(node('a', state='stopped', report=rep)), 'skip')
+        self.assertEqual(verdict(node('b', state='running', report=rep)), 'skip')
 
 
 if __name__ == '__main__':

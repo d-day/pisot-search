@@ -111,31 +111,58 @@ def recovery(dev):
     return 'unknown'
 
 
+LOCK_FILE = '/run/pisot-snapshot-mount.lock'
+
+
+def _with_lock(fn):
+    try:
+        import fcntl
+    except ImportError:
+        return fn()
+    try:
+        fd = open(LOCK_FILE, 'w')
+    except OSError:
+        return fn()
+    try:
+        fcntl.flock(fd.fileno(), fcntl.LOCK_EX)
+        return fn()
+    finally:
+        try:
+            fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        fd.close()
+
+
 def do_mount():
-    if is_mounted():
-        raise Refused(f'something is already mounted on {MOUNT_POINT}; run umount first, so a leftover is never read as a new disk')
-    dev, disk = choose_with_disk(lsblk())
-    needs = recovery(dev)
-    os.makedirs(MOUNT_POINT, mode=0o755, exist_ok=True)
-    rc, _, err = sh(['mount', '-t', 'ext4', '-o', OPTIONS, dev, MOUNT_POINT])
-    if rc != 0:
-        print('mount failed: ' + err.strip(), file=sys.stderr)
-        return 1
-    print(f'mounted {dev} read-only (journal recovery needed: {needs})', file=sys.stderr)
-    print(json.dumps({'mount': MOUNT_POINT, 'device': dev, 'disk_bytes': int(disk.get('size') or 0), 'recovery': needs}))
-    return 0
+    def _run():
+        if is_mounted():
+            raise Refused(f'something is already mounted on {MOUNT_POINT}; run umount first, so a leftover is never read as a new disk')
+        dev, disk = choose_with_disk(lsblk())
+        needs = recovery(dev)
+        os.makedirs(MOUNT_POINT, mode=0o755, exist_ok=True)
+        rc, _, err = sh(['mount', '-t', 'ext4', '-o', OPTIONS, dev, MOUNT_POINT])
+        if rc != 0:
+            print('mount failed: ' + err.strip(), file=sys.stderr)
+            return 1
+        print(f'mounted {dev} read-only (journal recovery needed: {needs})', file=sys.stderr)
+        print(json.dumps({'mount': MOUNT_POINT, 'device': dev, 'disk_bytes': int(disk.get('size') or 0), 'recovery': needs}))
+        return 0
+    return _with_lock(_run)
 
 
 def do_umount():
-    if not is_mounted():
-        print('not mounted; nothing to do', file=sys.stderr)
+    def _run():
+        if not is_mounted():
+            print('not mounted; nothing to do', file=sys.stderr)
+            return 0
+        rc, _, err = sh(['umount', MOUNT_POINT])
+        if rc != 0:
+            print('umount failed: ' + err.strip(), file=sys.stderr)
+            return 1
+        print('unmounted', file=sys.stderr)
         return 0
-    rc, _, err = sh(['umount', MOUNT_POINT])
-    if rc != 0:
-        print('umount failed: ' + err.strip(), file=sys.stderr)
-        return 1
-    print('unmounted', file=sys.stderr)
-    return 0
+    return _with_lock(_run)
 
 
 def do_status():

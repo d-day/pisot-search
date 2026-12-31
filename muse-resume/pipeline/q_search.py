@@ -30,21 +30,32 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 3
-# Defaults built into enum_q.c at ENUM_Q_VERSION = 3 (approved 2026-12-28).
-# Passing a non-default value (for example ENUM_Q_A1B0_ALIVE=0, ENUM_Q_CUBE_PAIR=0/1,
-# or ENUM_Q_TP_FAST=0) changes the search tree, so worker.py refuses proof work
-# with one set and ckpt_sync keeps those checkpoints separate.
+ENUM_Q_VERSION = 7
+# v7: the A1B0 cube-pair cut also runs on CPUs whose compiler reports __FLT_EVAL_METHOD__ 16
+# (AVX512-FP16 with -march=native); until v6 it was silently off there. Same answers, other tree.
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 7.
+# Passing a non-default value (for example ENUM_Q_CUBE_PAIR_A=0, ENUM_Q_LAT_U=3,
+# ENUM_Q_A1B0_ALIVE=0, ENUM_Q_CUBE_PAIR=0/1, or ENUM_Q_TP_FAST=0) changes the search tree,
+# so worker.py refuses proof work with one set and ckpt_sync keeps those checkpoints separate.
 # ENUM_Q_CUBE_PAIR_PROBE=1 (default off) only counts and leaves the tree as it is; it is
 # listed here so that proof work refuses it too and its cp_probe_* counters are kept.
 # ENUM_Q_CUBE_PAIR_PROBE_A=1 (default off) is the same for the A1B0 and A0 trees (cpa_*
 # counters); enum_q.c activates it only on exact raw "1", unlike ENUM_Q_A1B0_ALIVE below.
-# ENUM_Q_A1B0_ALIVE=1 (default on in v3) narrows MODE_A1B0 subtrees once A1 or B0 is
+# ENUM_Q_CUBE_PAIR_A=1 (default on since v5, PROOF-PATH approved 2026-12-29; v7 also on AVX512-FP16 CPUs) is the real
+# cube-pair cut in the A1B0 tree (cpc_* counters, gate in enum_q.c cpc_allow: 18 (t, L) pairs).
+# Any nonempty raw value other than exact "1" (including "0" rollback or whitespace) is
+# refused on proof work and isolated in checkpoints.
+# ENUM_Q_A1B0_ALIVE=1 (default on since v3) narrows MODE_A1B0 subtrees once A1 or B0 is
 # proved dead; enum_q.c disables it only on exact raw "0" (rollback).
+# ENUM_Q_LAT_U=4 (default on in v4) runs the integer-lattice tail at up to four unknown
+# coefficients; any nonempty raw value other than exact "4" (including "3" rollback or
+# whitespace-padded values) is refused for proof work and isolated in checkpoints.
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
-                'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_TP_FAST')
-RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1'}
+                'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U')
+RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
+                     'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1'}
 RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1'}
+RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A')
 
 
 def active_research_switches(env=None):
@@ -55,6 +66,10 @@ def active_research_switches(env=None):
         if k in RESEARCH_EXACT_ACTIVE:
             raw = env.get(k, '')
             if raw == RESEARCH_EXACT_ACTIVE[k]:
+                out.append(f'{k}={raw}')
+        elif k in RESEARCH_STRICT_DEFAULT:
+            raw = env.get(k, '')
+            if raw != '' and raw != RESEARCH_DEFAULTS.get(k, ''):
                 out.append(f'{k}={raw}')
         else:
             v = env.get(k, '').strip()
@@ -70,14 +85,16 @@ def research_settings(env=None):
 
 # Counters in enum_q's summary line that a research run wants kept. enum_q leaves some out
 # (cube_pair_* when the cut never applied, cp_probe_* unless ENUM_Q_CUBE_PAIR_PROBE=1 applied,
-# cpa_* unless ENUM_Q_CUBE_PAIR_PROBE_A=1 applied, ep_fast_* when both are 0) and prints all
-# but cube_pair_*, cp_probe_* and cpa_* on ordinary runs too
+# cpa_* unless ENUM_Q_CUBE_PAIR_PROBE_A=1 applied, cpc_* unless ENUM_Q_CUBE_PAIR_A=1 applied,
+# ep_fast_* when both are 0) and prints all but cube_pair_*, cp_probe_*, cpa_* and cpc_* on
+# ordinary runs too
 # (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed does not say whether a research
 # switch was on.
 _RESEARCH_COUNTER_RE = re.compile(
     r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
     r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
     r'|cpa_(?:mode|(?:kill|shadow|dead_(?:a1|b0)|hits_(?:a1|b0|a0)f[01])(?:_\d+)?)'
+    r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?|fp_unsupported)'
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned))=(\d+)(?!\S)')
 
@@ -91,21 +108,71 @@ def research_counter_fields(stderr, env=None):
     """The optional counter fields of a finished piece's outcome (measurement only, like 'phases').
 
     `cube_pair` {'mode', 'cuts'}: when enum_q printed them.
-    `research_counters` {name: int}: all counters, only while a research switch is on
-    (research_settings), so an ordinary run's outcome and row stay as they were."""
+    `research_counters` {name: int}: all counters while a research switch is on
+    (research_settings). Otherwise only the cube-pair cut's fault counters that are above zero
+    (CUBE_PAIR_FAULT_COUNTERS), which the default (proof) configuration must keep too; a clean
+    ordinary run's outcome and row stay as they were. A fault also prints a CUBE_PAIR_FAULT line
+    to stderr (cube_pair_cut_faults explains what a fault means), then enum_q's own
+    CPC_FP_UNSUPPORTED line when it printed one: enum_q's stderr is captured, so without this
+    the compiler and formats would never reach the node's log."""
     c = parse_research_counters(stderr)
     out = {}
     if 'cube_pair_mode' in c and 'cube_pair_cuts' in c:
         out['cube_pair'] = {'mode': c['cube_pair_mode'], 'cuts': c['cube_pair_cuts']}
     if c and research_settings(env):
         out['research_counters'] = c
+    else:
+        kept = {k: c[k] for k in CUBE_PAIR_FAULT_COUNTERS if c.get(k, 0) > 0}
+        if kept:
+            out['research_counters'] = kept
+    if cube_pair_cut_faults(c):
+        print('CUBE_PAIR_FAULT' + cube_pair_fault_text(c) + ': the A1B0 cube-pair cut switched itself '
+              'off in some slice; the answers are kept, but the run is not a clean comparison '
+              '(analysis/cube-pair/ERROR_BUDGET_A.md)', file=sys.stderr, flush=True)
+        for line in (stderr or '').splitlines():
+            if line.startswith(FP_UNSUPPORTED_PREFIX):
+                print(line, file=sys.stderr, flush=True)
     return out
+
+
+# Counters of the A1B0 cube-pair cut (ENUM_Q_CUBE_PAIR_A) that mean it switched itself off in some
+# slice: a failed start-up certification (cpc_cert_fail) or an overflow in the checked moments
+# (cpc_ovf, and cpc_ovf_nodes, the nodes where one was found; any of them above zero is a
+# fault, so a row with cpc_ovf_nodes alone cannot pass as clean). cpc_fp_unsupported counts the
+# cpc_cert_fail slices where the build itself was the reason (CPC_FP_OK is 0 in enum_q.c). The answers stay right, but node counts then differ from a run where the cut stayed
+# on, and a resumed piece starts a new slice in which the cut can be on again. A parity check or
+# a proof review must treat either as a failure to investigate (analysis/cube-pair/ERROR_BUDGET_A.md).
+# What a fault does: the result is correct and is kept (throwing it away would only re-run a
+# correct search). The fault is recorded instead, in every configuration: the outcome's and the
+# row's research_counters keep the counters, the row's stderr gets a CUBE_PAIR_FAULT note, a
+# CUBE_PAIR_FAULT line goes to the log, and analysis/check_test_run.fault_problem (used by the
+# answer check of test runs, the test-run report and cluster/ops/evaluate.py, apart from the
+# answer comparison) reports a problem, so such a run never passes as a clean parity or
+# proof-comparison run.
+CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes', 'cpc_fp_unsupported')
+# Kept even without a research switch: all of the fault counters.
+CUBE_PAIR_FAULT_COUNTERS = CUBE_PAIR_CUT_FAULTS
+# Start of the line enum_q prints once per process when cpc_fp_unsupported begins to count.
+FP_UNSUPPORTED_PREFIX = 'CPC_FP_UNSUPPORTED '
+
+
+def cube_pair_cut_faults(counters):
+    """{name: count} of the cube-pair cut's fault counters above zero ({} when there are none)."""
+    return {k: counters[k] for k in CUBE_PAIR_CUT_FAULTS if (counters or {}).get(k, 0) > 0}
+
+
+def cube_pair_fault_text(counters):
+    """' name=n ...' of the fault counters above zero ('' when there are none)."""
+    c = counters or {}
+    if not cube_pair_cut_faults(c):
+        return ''
+    return ''.join(f' {k}={c[k]}' for k in CUBE_PAIR_FAULT_COUNTERS if c.get(k, 0) > 0)
 
 
 # Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
 # The same names as cluster/piece_store.py COUNTER_MAX_KEYS (a test keeps them equal).
 RESEARCH_MAX_COUNTERS = ('a1b0_alive_mode', 'cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2',
-                         'cpa_mode')
+                         'cpa_mode', 'cpc_mode')
 
 
 def merge_research_counters(state, counters, env=None):
@@ -113,11 +180,14 @@ def merge_research_counters(state, counters, env=None):
 
     The piece queue keeps them per piece; this is the same for a worker that runs a cell from
     its own split state. Call it before the attempt's nodes are added to `nodes_total`.
-    It touches the state only while a research switch is on, so an ordinary run's state,
-    checkpoint and row stay as they were. The first time it does, it records how many nodes
+    It touches the state only while a research switch is on or the attempt brought counters
+    (an ordinary run brings only cube-pair fault counters, and only above zero), so an ordinary
+    clean run's state,
+    checkpoint and row stay as they were. Once it has begun, every later attempt counts as
+    searched, clean or not, so pieces_searched stays right. The first time it does, it records how many nodes
     the cell had already searched without counts (a run resumed from older progress)."""
-    if not counters and not research_settings(env):
-        return
+    if not counters and not research_settings(env) and 'research_counters' not in state:
+        return              # once counting has begun (a fault, say), every later attempt is counted as searched
     if 'research_counters' not in state:
         state['research_counters'] = {}
         state['research_pieces_counted'] = 0
@@ -1199,6 +1269,7 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2, name=None)
     env['ENUM_Q_TRACE'] = str(trace_k)
     if timeout and timeout >= 20:
         env['ENUM_Q_MAX_SEC'] = str(max(10, int(timeout) - 10))
+    env.pop('ENUM_Q_RESUME', None)
     if resume:
         env['ENUM_Q_RESUME'] = ','.join(str(x) for x in resume)
     try:
@@ -1246,6 +1317,9 @@ def _append_survivors(state, surv):
         for s in surv:
             f.write(json.dumps(s) + '\n')
         f.flush()
+        # On disk before the split state that counts them is saved (_save_split fsyncs): without this a power
+        # cut kept the counts but lost the lines, and the resumed cell finished without them (intr-g-4, B11.1.5).
+        os.fsync(f.fileno())
     state['surv_count'] += len(surv)
     for s in surv:
         st = s.get('lll_status')
@@ -1256,16 +1330,46 @@ def _append_survivors(state, surv):
         else:
             state['pending_lll'] += 1
 
-def _load_all_survivors(state):
-    """Combine any legacy in-JSON survivors with the append-only JSONL sidecar."""
-    out = list(state.get('survivors', []))
+class SurvivorsLost(OSError):
+    """The survivor sidecar holds fewer lines than the split state counts."""
+
+
+def _sidecar_read(state):
+    """(lines, exact): the sidecar lines the split state counts (surv_count less the legacy in-JSON ones), in
+    order, each parsed once and ending in a newline; exact is whether the file holds nothing else. Lines past the
+    count belong to pieces the state does not count as done (written, then the power went before the split state
+    was saved); those pieces run again, so the extra lines are left out. Raises SurvivorsLost if the sidecar has
+    fewer whole lines than counted, a torn one among them included."""
+    legacy = len(state.get('survivors', []) or [])
+    want = int(state.get('surv_count', legacy)) - legacy
     sp = _surv_path(state['case'], state['t'], state['delta'], state['L'])
+    lines, raw = [], ''
     if os.path.exists(sp):
         with open(sp) as f:
-            for ln in f:
-                if ln.strip():
-                    out.append(json.loads(ln))
-    return out
+            raw = f.read()
+    for ln in raw.splitlines(keepends=True):
+        if len(lines) == max(want, 0):
+            break
+        if not ln.strip():
+            continue
+        try:
+            json.loads(ln)
+        except ValueError:
+            raise SurvivorsLost(f'{sp}: survivor line {len(lines) + 1} of {want} is torn') from None
+        lines.append(ln if ln.endswith('\n') else ln + '\n')
+    if len(lines) < want:
+        raise SurvivorsLost(f'{sp}: {len(lines)} survivor line(s), the split state counts {want}')
+    return lines, raw == ''.join(lines)
+
+
+def _sidecar_lines(state):
+    return _sidecar_read(state)[0]
+
+
+def _load_all_survivors(state):
+    """Combine any legacy in-JSON survivors with the append-only JSONL sidecar: exactly the lines the split state
+    counts. Raises SurvivorsLost (an OSError) if the sidecar is short, so the cell is never stored without them."""
+    return list(state.get('survivors', [])) + [json.loads(ln) for ln in _sidecar_lines(state)]
 
 def _archive_split(case, t, delta, L, reason):
     """Move a task's split state, survivor sidecar and qparts dir into
@@ -1273,8 +1377,10 @@ def _archive_split(case, t, delta, L, reason):
     None if there was nothing to move.  Raises if a move fails, so a fresh
     run never starts on top of state that could not be set aside."""
     keep_evidence(case, t, delta, L, saved_evidence(case, t, delta, L))
-    srcs = [p for p in (_split_state_path(case, t, delta, L),
-                        _surv_path(case, t, delta, L),
+    # The sidecar goes first: a move cut short then leaves a split state with a short sidecar, which
+    # load_or_init_split restarts, or Q parts with no split state, which it sets aside as an orphan.
+    srcs = [p for p in (_surv_path(case, t, delta, L),
+                        _split_state_path(case, t, delta, L),
                         _parts_dir(case, t, delta, L)) if os.path.exists(p)]
     if not srcs:
         return None
@@ -1307,8 +1413,20 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
                     st.get('enum_version', 1) == ENUM_Q_VERSION and \
                     st.get('trace_k', trace_k) == trace_k and \
                     st.get('mode', _enum_q_mode(case, delta)) == _enum_q_mode(case, delta):
-                return st
-            reason = 'incompatible'
+                try:
+                    keep, exact = _sidecar_read(st)
+                except SurvivorsLost as e:
+                    # Lines the split state counts were lost (a power cut before the sidecar reached the disk).
+                    # The pieces that found them are marked done, so resuming would finish the cell without them:
+                    # start it fresh instead.
+                    print(f'{case}{t} d{delta} L{L}: {e}; starting the cell fresh', flush=True)
+                    reason = 'survivors_lost'
+                else:
+                    if not exact:       # drop lines of pieces that will run again, end the last line
+                        _atomic_write(_surv_path(case, t, delta, L), ''.join(keep))
+                    return st
+            else:
+                reason = 'incompatible'
         except (ValueError, OSError, AttributeError):
             reason = 'unreadable'
         # Never delete in-flight state: move the split file, survivor sidecar
@@ -1318,6 +1436,10 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
         # and an unreadable split file left stale survivors/parts behind to
         # be mixed into the fresh run.)
         _archive_split(case, t, delta, L, reason)
+    elif os.path.exists(_surv_path(case, t, delta, L)) or os.path.exists(_parts_dir(case, t, delta, L)):
+        # Survivors or Q parts with no split state (a move cut short): a fresh run appends after them, and the
+        # result keeps the first surv_count lines, so old lines would push out new survivors. Set them aside.
+        _archive_split(case, t, delta, L, 'orphan')
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     e1max = _emax(t, L, ceil, 1) - 1  # E1/L < ceiling strictly
     # Elementary AM-GM lower bound: sum y_j >= t * (q_floor / L)^(1/t)
@@ -1838,10 +1960,13 @@ def split_result(state, trace_k=2):
         survivors = evidence.reconcile(survivors, saved, append=True)
     row = _split_row(state, case, t, delta, L, survivors, trace_k)
     research = research_row_fields(state)
-    if research:            # only in a run with a research switch on; measurement only
+    if research:            # a research switch on, or a cube-pair cut fault (CUBE_PAIR_CUT_FAULTS)
         row.update(research)
         row['stderr'] += ' research: ' + ' '.join(
             f'{n}={v}' for n, v in research['research_counters'].items())
+        fault = cube_pair_fault_text(research['research_counters'])
+        if fault:
+            row['stderr'] += ' CUBE_PAIR_FAULT' + fault
     return row
 
 

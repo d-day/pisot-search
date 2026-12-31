@@ -21,6 +21,12 @@ EXEMPT = ('muse-resume/', 'research/', 'certificates/', 'analysis/astra-batch1-h
           'analysis/cube-pair/astra/', 'docs/ASTRA', 'analysis/claude-cuts/')
 OFF = '<!-- docs-lint: off -->'
 ABBREV = re.compile(r'\b(?:e\.g|i\.e|etc|vs|cf|Fig|Eq|approx|al|resp|No|Dr|Mr|Ms)\.', re.I)
+LINK_RE = re.compile(r'(?<!!)\[([^\]]*)\]\(([^)]+)\)')
+IMG_RE = re.compile(r'!\[[^\]]*\]\(([^)]+)\)')
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GENERATED_IMAGES = {
+    'docs/assets/job_start_latency.svg': 'analysis/job_start_latency.py',
+}
 
 
 def exempt(path):
@@ -134,6 +140,63 @@ def section_warnings(text):
     return out
 
 
+def _heading_slugs(path):
+    slugs = set()
+    with open(path, encoding='utf-8') as f:
+        for ln in f:
+            m = re.match(r'^#{1,6}\s+(.+)$', ln.strip())
+            if m:
+                h = re.sub(r'[`*_]', '', m.group(1)).lower()
+                h = re.sub(r'[^\w\s-]', '', h).strip()
+                h = re.sub(r'\s+', '-', h)
+                slugs.add(h)
+    return slugs
+
+
+def future_home_warnings(text):
+    """Future home label must sit below # Title, never above it."""
+    lines = text.splitlines()
+    h1_idx = next((i for i, ln in enumerate(lines) if ln.startswith('# ')), None)
+    fh_idx = next((i for i, ln in enumerate(lines) if 'Future home:' in ln), None)
+    if fh_idx is not None and (h1_idx is None or fh_idx < h1_idx):
+        return [(fh_idx + 1, 'Future home label appears above # Title; place it below the title')]
+    return []
+
+
+def link_and_image_warnings(path, text):
+    """Warn on broken relative links/anchors and hand-made local images."""
+    out, fence = [], False
+    doc_dir = os.path.dirname(os.path.abspath(path))
+    for i, ln in enumerate(text.splitlines(), 1):
+        s = ln.strip()
+        if s.startswith('```') or s.startswith('~~~'):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        for _, target in LINK_RE.findall(ln):
+            t = target.strip()
+            if t.startswith(('http://', 'https://', 'mailto:')):
+                continue
+            rel, anc = t.split('#', 1) if '#' in t else (t, '')
+            dest = os.path.abspath(path) if not rel else os.path.normpath(os.path.join(doc_dir, rel))
+            if not os.path.exists(dest):
+                out.append((i, f'broken relative link {t!r}'))
+            elif anc and os.path.isfile(dest) and anc not in _heading_slugs(dest):
+                out.append((i, f'broken anchor #{anc} in {rel or os.path.basename(path)}'))
+        for url in IMG_RE.findall(ln):
+            u = url.strip()
+            if u.startswith(('http://', 'https://')):
+                continue
+            dest = os.path.normpath(os.path.join(doc_dir, u))
+            rel_repo = os.path.relpath(dest, REPO_ROOT).replace('\\', '/')
+            if not os.path.isfile(dest):
+                out.append((i, f'missing local image {u!r}'))
+            elif rel_repo not in GENERATED_IMAGES:
+                out.append((i, f'non-generated local image {rel_repo!r}; remove hand-made screenshots/GIFs or register generator'))
+    return out
+
+
 def check_file(path):
     """Return [(line, message)] for one file (empty if exempt)."""
     if exempt(path):
@@ -146,6 +209,8 @@ def check_file(path):
         if re.match(r'\s*(?:\*\*)?plain english\s*:', ln, re.I):
             out.append((i, "uses a 'Plain English:' label; write plainly, "
                            'never label it (PLAIN-FIRST)'))
+    out += future_home_warnings(text)
+    out += link_and_image_warnings(path, text)
     out += table_warnings(text)
     out += section_warnings(text)
     for line, par in paragraphs(text):

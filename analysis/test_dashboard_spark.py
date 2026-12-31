@@ -63,8 +63,25 @@ def test_many_busy_lines_lose_end_names():
     print('[ok] chart: more than five busy lines are not named at the end')
 
 
+def test_quiet_hides_the_whole_widget():
+    # Nothing running anywhere (every live node under the idle line and with no work): the whole card is hidden,
+    # in either view. As soon as one node runs it is back, with its line drawn.
+    idle = {'now': NOW, 'gcp': _feed(0.0, active_nodes=0), 'aws': {'AWS-E2': _feed(0.5, active_nodes=0)}}
+    quiet = tr.render(idle)
+    if quiet is None:
+        return
+    assert quiet[0]['sparkQuiet'] is True, 'all idle: the whole widget is hidden'
+    assert tr.render(dict(idle, spark='nps'))[0]['sparkQuiet'] is True, 'also in the Throughput view'
+    busy = tr.render({'now': NOW, 'gcp': _feed(0.0, active_nodes=0), 'aws': {'AWS-E2': _feed(49.0, active_nodes=0)}})
+    assert busy[0]['sparkQuiet'] is False and '<polyline' in busy[0]['spark'], 'one busy node: the widget and its line are back'
+    working = tr.render({'now': NOW, 'gcp': _feed(0.0, active_nodes=0), 'aws': {'AWS-E2': _feed(0.5, active_nodes=2)}})
+    assert working[0]['sparkQuiet'] is False, 'harness work counts as running, even at low CPU'
+    print('[ok] widget: hidden whole when nothing runs, in both views; back when a node works')
+
+
 if __name__ == '__main__':
     test_markup_is_not_stretched()
     test_axes_idle_and_names()
     test_many_busy_lines_lose_end_names()
+    test_quiet_hides_the_whole_widget()
     print('all node activity chart checks passed')

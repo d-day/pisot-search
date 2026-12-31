@@ -28,9 +28,14 @@ DATA="${PISOT_DATA:-/var/lib/pisot/data}"
 PIPE="$SRC/muse-resume/pipeline"
 CKPT="${PISOT_CKPT:-$PIPE/q_search_checkpoint}"
 log() { echo "[update] $*"; }
+# A node sender: the orchestrator deletes its Bark notices after verification
+# (docs/NOTIFICATIONS.md), never a local child that dies with the service.
+export PISOT_BARK_SENDER=node
+export PISOT_BARK_LOG="${PISOT_BARK_LOG:-$DATA/bark.log}"
 notify() {  # KIND key=value ...: a notice from the catalog in pisot_ntfy.py
-  [ -n "${PISOT_NTFY_TOPIC:-}" ] && [ "$MODE" != check ] || return 0
-  python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >/dev/null 2>&1 || true
+  [ -n "${PISOT_NTFY_TOPIC:-}${PISOT_BARK_KEY:-}" ] && [ "$MODE" != check ] || return 0
+  mkdir -p "$DATA" 2>/dev/null || true
+  python3 "$PIPE/pisot_ntfy.py" "$@" </dev/null >>"$PISOT_BARK_LOG" 2>&1 || true
 }
 held_notice() {  # version|edited|checkout: once per held commit, not at every restart
   [ "$(cat "$DATA/update_held_notified" 2>/dev/null)" = "$NEW" ] && return 0
@@ -60,7 +65,14 @@ if ! timeout 90 git fetch --quiet --depth=1 origin "$REF" 2>/dev/null; then
   log "cannot reach origin; staying on $(git rev-parse --short HEAD)"; exit 0
 fi
 OLD=$(git rev-parse HEAD); NEW=$(git rev-parse FETCH_HEAD)
-if [ "$OLD" = "$NEW" ]; then log "up to date at ${OLD:0:7}"; exit 0; fi
+SRC_SHA=$(git rev-parse "HEAD:muse-resume/pipeline/enum_q.c" 2>/dev/null || true)
+REPAIR_BUILD=0
+if [ ! -x "$PIPE/enum_q" ] || [ -f "$PIPE/enum_q.prev" ] || [ -f "$PIPE/.enum_q.needs_build" ]; then
+  REPAIR_BUILD=1
+elif [ -n "$SRC_SHA" ] && [ -f "$PIPE/.enum_q.sha" ] && [ "$(cat "$PIPE/.enum_q.sha" 2>/dev/null)" != "$SRC_SHA" ]; then
+  REPAIR_BUILD=1
+fi
+if [ "$OLD" = "$NEW" ] && [ "$REPAIR_BUILD" = 0 ]; then log "up to date at ${OLD:0:7}"; exit 0; fi
 
 # The worker rewrites a few tracked files while it runs (a progress report). They are
 # regenerated output, not edits worth protecting, and they must not block updates.
@@ -106,12 +118,13 @@ if ! git checkout --quiet --detach "$NEW" 2>/tmp/pisot-update.err; then
 fi
 rm -f "$DATA/update_held" 2>/dev/null
 
-NEED_BUILD=0
+NEED_BUILD="$REPAIR_BUILD"
 [ -x "$PIPE/enum_q" ] || NEED_BUILD=1
 git diff --name-only "$OLD" "$NEW" 2>/dev/null | grep -q '^muse-resume/pipeline/enum_q\.c$' && NEED_BUILD=1
 if [ "$NEED_BUILD" = 1 ]; then
-  log "enum_q.c changed or binary missing; rebuilding"
-  [ -x "$PIPE/enum_q" ] && cp -p "$PIPE/enum_q" "$PIPE/enum_q.prev"
+  log "enum_q.c changed or binary missing/incomplete; rebuilding"
+  echo "$NEW" > "$PIPE/.enum_q.needs_build" 2>/dev/null || true
+  [ -x "$PIPE/enum_q" ] && [ ! -f "$PIPE/enum_q.prev" ] && cp -p "$PIPE/enum_q" "$PIPE/enum_q.prev"
   if ! bash "$SRC/cluster/build_linux.sh" >/tmp/pisot-build.log 2>&1; then
     log "BUILD FAILED; rolling back to ${OLD:0:7} (see /tmp/pisot-build.log)"
     git checkout --quiet --detach "$OLD"
@@ -119,7 +132,9 @@ if [ "$NEED_BUILD" = 1 ]; then
     notify update_failed old="${OLD:0:7}" new="${NEW:0:7}" log=/tmp/pisot-build.log
     exit 0
   fi
-  rm -f "$PIPE/enum_q.prev"
+  rm -f "$PIPE/enum_q.prev" "$PIPE/.enum_q.needs_build"
+  NEW_SRC_SHA=$(git rev-parse "HEAD:muse-resume/pipeline/enum_q.c" 2>/dev/null || true)
+  [ -n "$NEW_SRC_SHA" ] && echo "$NEW_SRC_SHA" > "$PIPE/.enum_q.sha" 2>/dev/null || true
 fi
 log "updated ${OLD:0:7} -> ${NEW:0:7}"
 notify code_updated old="${OLD:0:7}" new="${NEW:0:7}" subject="$(git log -1 --format=%s "$NEW" 2>/dev/null)"

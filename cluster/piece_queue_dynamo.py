@@ -47,7 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import piece_store as ps  # noqa: E402
 import work_list as wl  # noqa: E402
 from piece_store import S3Transient  # noqa: E402
-from piece_store_dynamo import (DynamoPermanent, ItemTooLarge,  # noqa: E402
+from piece_store_dynamo import (DEFAULT_TABLE, DynamoPermanent, ItemTooLarge,  # noqa: E402
                                 classify_dynamo_error)
 from work_list_s3 import ResultTooLarge  # noqa: E402
 
@@ -263,7 +263,7 @@ class DynamoPieceQueue:
                  skew_limit_s=DEFAULT_SKEW_LIMIT_S, blob_store=None,
                  spill_bytes=DEFAULT_SPILL_BYTES, heartbeat_ttl_s=DEFAULT_HEARTBEAT_TTL_S,
                  clock=None, mono=None, rng=None, date_parser=None,
-                 units_per_s=None, scan_s=DEFAULT_SCAN_S, sleep=None, second=None,
+                 units_per_s=None, scan_s=DEFAULT_SCAN_S, sleep=None,
                  table_units=TABLE_UNITS, io_workers=1, burst_s=2.0):
         if not isinstance(owner, str) or not _OWNER_OK.fullmatch(owner):
             raise ValueError(f'owner {owner!r} must be 1..128 safe characters')
@@ -300,18 +300,7 @@ class DynamoPieceQueue:
         self.burst_s = max(1.0, min(300.0, float(burst_s)))
         self._io_pool = (concurrent.futures.ThreadPoolExecutor(max_workers=self.io_workers)
                          if self.io_workers > 1 else None)
-        # second = (client, table name) of a second table (piece_table_split.py): every item lives
-        # in one of the two, each table with its own unit budget.  None: one table, as always.
-        if second is not None:
-            from piece_table_split import MultiBudget, SplitClient
-            ends = [store.ddb, second[0]]
-            if units_per_s is not None:
-                ends = [BudgetedClient(c, units_per_s, units_per_s, mono=self.mono,
-                                       sleep=sleep or time.sleep, burst_s=self.burst_s) for c in ends]
-                self.budget = MultiBudget(ends)
-            store.ddb = SplitClient(ends, [store.table, second[1]],
-                                    parallel_query=(self.io_workers > 1))
-        elif units_per_s is not None:
+        if units_per_s is not None:
             self.budget = BudgetedClient(store.ddb, units_per_s, units_per_s,
                                          mono=self.mono, sleep=sleep or time.sleep,
                                          burst_s=self.burst_s)
@@ -328,6 +317,7 @@ class DynamoPieceQueue:
             'wanted_s': 0.0,
             'paced_s': 0.0,
             'sdk_retried': 0,
+            **self._table_tag(),
         }
         self.last_ddb_deltas = {
             'wcu_used': 0.0,
@@ -559,6 +549,21 @@ class DynamoPieceQueue:
                         flush=True)
         return capped
 
+    def waited_total(self):
+        """Seconds this node has waited for the unit budget since it started (0.0 without a budget)."""
+        if self.budget is None:
+            return 0.0
+        try:
+            return float(self.budget.snapshot_delta().get('waited_s', 0.0))
+        except Exception:
+            return 0.0
+
+    def _table_tag(self):
+        """{'table': name} in the telemetry when this queue is on a table other than the default one, so the
+        relay raises that table (cluster/relay/src/index.js); nothing for the default table, as before."""
+        name = getattr(getattr(self, 'store', None), 'table', None)
+        return {'table': name} if isinstance(name, str) and name and name != DEFAULT_TABLE else {}
+
     def sample_ddb_telemetry(self):
         """Compute delta demand metrics since the previous heartbeat/sample."""
         now = self.mono()
@@ -594,6 +599,7 @@ class DynamoPieceQueue:
                 'wanted_s': round(wanted_s, 1),
                 'paced_s': round(paced_s, 1),
                 'sdk_retried': sdk_delta,
+                **self._table_tag(),
             }
             self.last_ddb_telemetry = tel
             return dict(tel)
@@ -628,8 +634,12 @@ class DynamoPieceQueue:
     def seed_cell(self, cell, identity, root_specs):
         """Create pieces/<cell>/roots.json and register the cell in _run.
         Idempotent across nodes: first writer creates roots.json, others get
-        'exists_same'.  Raises ValueError on identity/roots mismatch."""
+        'exists_same', and an already-finished cell returns 'already_done'.
+        Raises ValueError on identity/roots mismatch."""
         cell = ps.cell_key(cell)
+        if self.get_cell_done(cell) is not None:
+            self._mark_run_cell_done(cell)
+            return 'already_done'
         res = self.store.put_roots(cell, identity, root_specs)
         if res == 'exists_different':
             raise ValueError(f'cell {cell}: roots.json already exists with a different '
@@ -751,7 +761,7 @@ class DynamoPieceQueue:
             for (c, pid) in self._mine:
                 if c == cell and pid in specs:
                     row = leases.get(pid)
-                    if row is None or row['owner'] != self.owner:
+                    if row is None or (not row.get('sealed') and row['owner'] != self.owner):
                         leases[pid] = {'owner': self.owner, 'attempt': 0,
                                        'expires_ms': self.now_ms() + self.lease_ms,
                                        'nonce': None, 'sealed': False}
@@ -1068,16 +1078,20 @@ class DynamoPieceQueue:
                          'unsealed': unsealed_all, 'ready_to_assemble': ready_to_assemble}
 
     # ---- lease renew / release / trust ------------------------------------
-    def _lease_update(self, lease, set_expr, expr_values):
+    def _lease_update(self, lease, set_expr, expr_values, require_live=False):
         pk = self._pk_cell(lease.cell)
         vals = {':o': {'S': lease.owner}, ':a': {'N': str(lease.attempt)}}
         vals.update(expr_values)
+        cond = '#o = :o AND #a = :a AND attribute_not_exists(#f)'
+        if require_live:
+            cond += ' AND #x > :zero'
+            vals[':zero'] = {'N': '0'}
         with self._urgent():
             st, _ = self._ddb(
                 'update_item', True,
                 Key={'pk': {'S': pk}, 'sk': {'S': f'lease/{lease.pid}'}},
                 UpdateExpression=set_expr,
-                ConditionExpression='#o = :o AND #a = :a AND attribute_not_exists(#f)',
+                ConditionExpression=cond,
                 ExpressionAttributeNames={'#o': 'o', '#a': 'a', '#x': 'x', '#f': 'f'},
                 ExpressionAttributeValues=vals,
             )
@@ -1122,11 +1136,13 @@ class DynamoPieceQueue:
                 self._sync_skew_counters()
         now, mono = self.now_ms(), self.mono()
         exp = now + self.lease_ms
-        if self._lease_update(lease, 'SET #x = :x', {':x': {'N': str(exp)}}):
+        if self._lease_update(lease, 'SET #x = :x', {':x': {'N': str(exp)}}, require_live=True):
             lease.expires_ms, lease.confirmed_ms, lease.confirmed_mono = exp, now, mono
             self._bump('leases_renewed')
             return True
         lease.lost = True
+        with self._lock:
+            self._mine.discard((lease.cell, lease.pid))
         self._bump('leases_lost')
         return False
 
@@ -1321,7 +1337,7 @@ class DynamoPieceQueue:
                     data=data, cursor=cursor, Q_count=int(Q_count),
                     survivors=int(survivors), nodes=int(nodes),
                     host=self.owner, version=ver,
-                    research_counters=research_counters,
+                    elapsed=elapsed, stats=stats, research_counters=research_counters,
                 )
                 outcome, winning = self.store.commit_out(cell, rec)
         if outcome == 'committed':
@@ -1554,5 +1570,7 @@ class DynamoPieceQueue:
                 ExpressionAttributeNames={'#s': 's', '#f': 'f', '#u': 'u'},
                 ExpressionAttributeValues={':s': {'S': 'done'}, ':t': {'N': str(now)}},
             )
+        except DynamoPermanent:
+            raise
         except S3Transient:
             pass

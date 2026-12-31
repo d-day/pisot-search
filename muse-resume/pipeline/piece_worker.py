@@ -47,8 +47,8 @@ import time
 import uuid
 
 import evidence
-import piece_mirror
 import q_search
+import row_origin
 from reconcile import label
 
 ENV = 'PISOT_TEST_PIECE_QUEUE'
@@ -60,8 +60,8 @@ SHARE_ENV = ENV + '_SHARE_SEC'
 DEPTH_ENV = ENV + '_SPLIT_DEPTH'
 PROACTIVE_ENV = ENV + '_PROACTIVE_SPLIT'
 FANOUT_ENV = ENV + '_FANOUT'
-TABLE2_ENV = ENV + '_TABLE2'
 TABLE_UNITS_ENV = ENV + '_TABLE_UNITS'
+TABLE_REFRESH_PACED_ENV = ENV + '_TABLE_REFRESH_PACED_SEC'
 IO_WORKERS_ENV = ENV + '_IO_WORKERS'
 
 DEFAULT_LEASE_SEC = 300
@@ -71,6 +71,8 @@ DEFAULT_SPLIT_DEPTH = 99      # q_search._split_depth(t) clamps to t - 1
 DEFAULT_TABLE_UNITS = 25
 MAX_TABLE_UNITS = 500
 TABLE_UNITS_REFRESH_SEC = 30.0 # how often live describe_table capacity is re-checked
+DEFAULT_TABLE_REFRESH_PACED_SEC = 5.0   # while the node waits for the table budget; 0 = off (always 30 s)
+PACED_RECENT_SEC = 10.0        # a node counts as paced this long after it last waited for the table budget
 DEFAULT_IO_WORKERS = 1
 MAX_IO_WORKERS = 16
 HEARTBEAT_EVERY_SEC = 10.0
@@ -136,10 +138,39 @@ def settings(env=None):
         'split_depth': _parse_int(env, DEPTH_ENV, DEFAULT_SPLIT_DEPTH, 0, 99),
         'proactive_split': _get(env, PROACTIVE_ENV, '1').strip() != '0',
         'fanout': _parse_int(env, FANOUT_ENV, 0, 0, MAX_FANOUT),
-        'table2': _parse_int(env, TABLE2_ENV, 0, 0, 1) == 1,
         'table_units': _parse_int(env, TABLE_UNITS_ENV, DEFAULT_TABLE_UNITS, 1, MAX_TABLE_UNITS),
+        'table_refresh_paced_sec': _parse_float(env, TABLE_REFRESH_PACED_ENV, DEFAULT_TABLE_REFRESH_PACED_SEC, 0.0, TABLE_UNITS_REFRESH_SEC),
         'io_workers': _parse_int(env, IO_WORKERS_ENV, DEFAULT_IO_WORKERS, 1, MAX_IO_WORKERS),
     }
+
+
+def _pin_aws_lib():
+    """Put the node's pinned boto3/botocore folder (PISOT_AWS_LIB_DIR, cluster/node/aws_lib.py)
+    first on the path, as cluster/s3_queue.py does.  It must happen before the first botocore
+    import: a botocore already loaded from the system (an older one) stays in sys.modules, and
+    the pinned boto3 then fails to load on top of it (2026-12-26: "No module named
+    'botocore.vendored'", every shared piece-queue test)."""
+    d = os.environ.get('PISOT_AWS_LIB_DIR', '')
+    if d and d not in sys.path:
+        sys.path.insert(0, d)
+
+
+def botocore_problem():
+    """None if botocore (the in-process DynamoDB client) can be imported,
+    else the reason in plain words."""
+    _pin_aws_lib()
+    try:
+        import botocore.session      # noqa: F401
+        import botocore.config       # noqa: F401
+    except Exception as exc:
+        return repr(exc)
+    return None
+
+
+def research_list(env=None):
+    """The research switches that are on, sorted, as ['NAME=value', ...]."""
+    s = q_search.research_settings(env)
+    return sorted(x for x in s.split(',') if x)
 
 
 def check_args(test_run, s3_queue, env=None):
@@ -163,14 +194,11 @@ def check_args(test_run, s3_queue, env=None):
     if not s3_queue:
         return (f'{active_env}={ON} needs the shared S3 queue (--s3-queue) for '
                 'done markers, settings checks and S3 blob spill.')
-    if piece_mirror.requested(env):
-        return (f'{active_env}={ON} already writes piece records to DynamoDB; unset '
-                f'{piece_mirror.ENV} so the two do not double-write.')
     try:
         settings(env)
     except ValueError as e:
         return str(e)
-    why = piece_mirror.botocore_problem()
+    why = botocore_problem()
     if why:
         return (f'{active_env}={ON} needs botocore (in-process DynamoDB client), but it cannot '
                 f'be imported here: {why}.')
@@ -193,7 +221,7 @@ def _cell_identity(key, caps, trace_k, split_depth):
     import piece_store as ps
     case, t, delta, L = key
     mode = q_search._enum_q_mode(case, delta)
-    research = piece_mirror.research_list()
+    research = research_list()
     enum_q_env = {k: v for k, v in sorted(os.environ.items())
                   if k.startswith('ENUM_Q_') and v != ''}
     return ps.make_identity(
@@ -228,7 +256,7 @@ def result_binding(row, ident=None, qcache_sha256=None):
     return out
 
 
-_GEO_LOCK = threading.Lock()
+_GEO_LOCK = threading.RLock()
 
 
 @contextlib.contextmanager
@@ -304,13 +332,14 @@ def _verify_assembled_tree(k, trace_k, roots, outs):
 
 def _first_queue_for(key, trace_k):
     """Exact initial queue from q_search.load_or_init_split without touching CKPT_DIR."""
-    old = q_search.CKPT_DIR
-    with tempfile.TemporaryDirectory() as d:
-        q_search.CKPT_DIR = d
-        try:
-            return q_search.load_or_init_split(*key, trace_k=trace_k)['queue']
-        finally:
-            q_search.CKPT_DIR = old
+    with _GEO_LOCK:
+        old = q_search.CKPT_DIR
+        with tempfile.TemporaryDirectory() as d:
+            q_search.CKPT_DIR = d
+            try:
+                return q_search.load_or_init_split(*key, trace_k=trace_k)['queue']
+            finally:
+                q_search.CKPT_DIR = old
 
 
 class PieceQueueFatal(RuntimeError):
@@ -328,9 +357,13 @@ class LeaseKeeper(threading.Thread):
     make the node look dead.  A lost lease is left alone: asking again only costs a refused
     write.  Its calls are never delayed by the unit budget (BudgetedClient.urgent)."""
 
-    def __init__(self, pq, workers, every=1.0, log=print, mono=time.monotonic):
+    def __init__(self, pq, workers, every=1.0, log=print, mono=time.monotonic, paced_refresh_sec=0.0):
         super().__init__(name='piece-lease-keeper', daemon=True)
         self.pq, self.workers, self.every, self.log, self.mono = pq, workers, every, log, mono
+        self.paced_refresh_sec = paced_refresh_sec    # 0 = off: always the usual 30 s
+        self._last_waited = 0.0                       # total seconds waited for the budget at the last look
+        self._paced_at = None                         # mono time the node last waited for the budget
+        self.fast_checks = 0                          # table re-reads made on the short interval
         self._leases = {}
         self._mutex = threading.Lock()
         self._halt = threading.Event()
@@ -390,7 +423,19 @@ class LeaseKeeper(threading.Thread):
                 self._last_beat = now          # try again in one interval, not every second
                 self.failed += 1
                 self.log(f'piece queue: heartbeat: {exc!r}', flush=True)
-        if self._last_units_check is None or now - self._last_units_check >= TABLE_UNITS_REFRESH_SEC:
+        interval = TABLE_UNITS_REFRESH_SEC
+        if self.paced_refresh_sec > 0:
+            # A node that waits for the table budget wants to know at once when the table is raised.
+            waited = getattr(self.pq, 'waited_total', None)
+            total = waited() if callable(waited) else 0.0
+            if total > self._last_waited:
+                self._paced_at = now
+            self._last_waited = total
+            if self._paced_at is not None and now - self._paced_at < PACED_RECENT_SEC:
+                interval = self.paced_refresh_sec
+        if self._last_units_check is None or now - self._last_units_check >= interval:
+            if interval < TABLE_UNITS_REFRESH_SEC and self._last_units_check is not None:
+                self.fast_checks += 1
             self._last_units_check = now
             refresh = getattr(self.pq, 'refresh_table_units', None)
             if callable(refresh):
@@ -529,9 +574,24 @@ def _filter_b0_from_qcache(ex, key, lines, workers, trace_k, stop_state, on_tick
     return all_surv, tot_stats, time.time() - t0
 
 
+def run_namespace(s3q, test_run):
+    """Where a shared run keeps its records in DynamoDB (the namespace of cluster/piece_store_dynamo.py).
+
+    A test run: `test-runs/<run id>`.  Proof work has no run id; every node on one shared queue must
+    meet in one place and two queues must never mix, so it is `proof/<the queue's path>`.  Only the
+    path is used, never the bucket name, because this name appears in the status feed.
+    Raises PieceQueueFatal when a proof run has no queue path to name it by."""
+    if test_run:
+        return f'test-runs/{test_run}'
+    path = str(getattr(s3q, 'prefix', '') or '').strip('/')
+    if not path:
+        raise PieceQueueFatal('a proof run keeps its piece records under the path of its shared S3 queue, '
+                              'and this queue has no path (use s3://bucket/path, not s3://bucket)')
+    return f'proof/{path}'
+
+
 def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
-                clock=None, mono=None, rng=None, skew_limit_s=30, units_per_s=DEFAULT_UNITS_PER_S,
-                client2=None):
+                clock=None, mono=None, rng=None, skew_limit_s=30, units_per_s=DEFAULT_UNITS_PER_S):
     """Construct DynamoPieceQueue for a shared test run."""
     _ensure_cluster_path()
     from piece_queue_dynamo import DynamoPieceQueue
@@ -539,6 +599,7 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
     from work_list_s3 import S3Results, ResultStoreError
 
     cfg = settings(env)
+    namespace = run_namespace(s3q, test_run)
     if blob_store is None and s3q is not None:
         blob_uri = f's3://{s3q.bucket}/{s3q._blob_key("piece-blobs")}'
         try:
@@ -553,21 +614,14 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
     if blob_store is None:
         raise PieceQueueFatal('no S3 store for big pieces (a shared S3 queue is needed)')
     pool_conn = max(16, cfg['io_workers'] + 8)
-    store = DynamoPieceStore(
-        client=client, host=host, namespace=f'test-runs/{test_run}',
-        max_pool_connections=pool_conn, blob_store=blob_store,
-    )
+    try:
+        store = DynamoPieceStore(
+            client=client, host=host, namespace=namespace,
+            max_pool_connections=pool_conn, blob_store=blob_store,
+        )
+    except ValueError as exc:      # a name the table cannot use: stop with the reason, not a traceback
+        raise PieceQueueFatal(f'cannot open the piece table for {namespace!r}: {exc}') from exc
     owner = f'{host}/{uuid.uuid4().hex[:8]}'
-    second = None
-    if cfg['table2']:
-        # A second always-free table in another region: twice the units (cluster/piece_table_split.py).
-        from piece_store_dynamo import make_client
-        from piece_table_split import SECOND_REGION, SECOND_TABLE
-        env_ = os.environ if env is None else env
-        table2 = env_.get('PISOT_PIECES_TABLE_2') or SECOND_TABLE
-        region2 = env_.get('PISOT_PIECES_REGION_2') or SECOND_REGION
-        second = (client2 if client2 is not None else make_client(region2, max_pool_connections=pool_conn),
-                  table2)
     raw_burst = (os.environ.get('PISOT_TEST_PIECE_QUEUE_BURST_SEC', '')
                  or os.environ.get('PISOT_PIECE_QUEUE_BURST_SEC', '')).strip()
     try:
@@ -578,7 +632,7 @@ def build_queue(s3q, test_run, host, *, env=None, client=None, blob_store=None,
     pq = DynamoPieceQueue(
         store, owner, lease_s=cfg['lease_s'], spill_bytes=cfg['spill_bytes'],
         blob_store=blob_store, skew_limit_s=skew_limit_s,
-        clock=clock, mono=mono, rng=rng, units_per_s=units_per_s, second=second,
+        clock=clock, mono=mono, rng=rng, units_per_s=units_per_s,
         table_units=cfg['table_units'], io_workers=cfg['io_workers'],
         burst_s=burst_s,
     )
@@ -616,8 +670,12 @@ def run_piece_queue(
     rng=None,
     notify=None,
     progress_path=None,
+    origin=None,
 ):
     """Main dispatch loop for DynamoDB piece-shared search.
+
+    `origin` (row_origin.build) is written into every row this loop assembles; None leaves
+    rows without one, which checks/check_results.py refuses for new ledger rows.
 
     Returns {'exit_code': 0|1|75, 'tasks_done': int, 'subtasks_run': int,
              'pieces_shared': int, 'counters': dict, 'error': str}.  Exit 1 means the run cannot
@@ -668,7 +726,8 @@ def run_piece_queue(
     to_commit = []        # finished pieces whose commit hit a transient error: dicts
     fatal = []
 
-    keeper = LeaseKeeper(pq, workers, every=1.0, log=log, mono=mono)
+    keeper = LeaseKeeper(pq, workers, every=1.0, log=log, mono=mono,
+                         paced_refresh_sec=cfg['table_refresh_paced_sec'])
     fan_stats = {'splits': 0, 'partials': 0}
 
     def _note(event, **fields):
@@ -717,6 +776,8 @@ def run_piece_queue(
         refresh_at[0] = mono() + REFRESH_EVERY_SEC * (0.75 + 0.5 * rng.random())
         try:
             cells_map = pq.list_cells()
+        except DynamoPermanent:
+            raise
         except S3Transient:
             cells_map = {}
         for cell_str, st in cells_map.items():
@@ -1064,6 +1125,7 @@ def run_piece_queue(
                 'qcache_sha256': qcache_sha,
                 'split': {'subtasks_done': 1, 'splits': 0, 'timeouts': 0, 'nodes_total': 0},
             }
+            row_origin.stamp(row, origin)
             row['coverage'] = result_binding(row, ident=_ensure_identity(k),
                                              qcache_sha256=qcache_sha)
             _record_finished_cell(k, row, asm_lease)
@@ -1167,10 +1229,14 @@ def run_piece_queue(
                              'leaves': data['leaves'], 'splits': data['splits'],
                              'nodes_total': data['nodes_total']},
             }
+            row_origin.stamp(row, origin)
             counters = data.get('research_counters')
-            if counters:            # only in a run with a research switch on; measurement only
+            if counters:            # a research switch on, or a cube-pair cut fault (q_search.CUBE_PAIR_CUT_FAULTS)
                 row['research_counters'] = counters
                 row['stderr'] += ' research: ' + ' '.join(f'{n}={v}' for n, v in counters.items())
+                fault = q_search.cube_pair_fault_text(counters)
+                if fault:
+                    row['stderr'] += ' CUBE_PAIR_FAULT' + fault
             row['coverage'].update(
                 result_binding(row, ident=roots.get('identity'), qcache_sha256=qcache_sha))
             return ('ready', cell_str, k, row, asm_lease, qcache_gz, qtext, cov, data, try_sec, data_sec)
@@ -1701,7 +1767,7 @@ def run_piece_queue(
                         break
                     if max_subtasks and subtasks_run >= max_subtasks \
                             and not in_flight and not in_flight_commits and not in_flight_asm \
-                            and not to_commit:
+                            and not to_commit and not pending_finish:
                         break
 
                     # Stop signal handling
@@ -1807,10 +1873,10 @@ def run_piece_queue(
                                       remote_idle=remote_idle, total=pieces_shared)
 
                     if not in_flight:
-                        if in_flight_commits:
+                        if in_flight_commits and not _drain_over():
                             _reap_commits(wait_any=True)
                             continue
-                        if in_flight_asm:
+                        if in_flight_asm and not _drain_over():
                             _reap_assemblies(wait_any=True)
                             continue
                         if stop_requested:
@@ -2015,6 +2081,12 @@ def run_piece_queue(
     finally:
         if commit_ex is not None:
             commit_ex.shutdown(wait=True)
+            try:
+                _reap_commits()
+            except Exception as exc:
+                log(f'ERROR: piece queue commit cleanup failed: {exc!r}', flush=True)
+                if not error:
+                    error = f'commit cleanup error: {exc!r}'
         asm_ex.shutdown(wait=not stop_requested, cancel_futures=stop_requested)
         keeper.stop()
         # Release any remaining leases on exit and restore PISOT_SPLIT_DEPTH.
@@ -2048,16 +2120,13 @@ def run_piece_queue(
         counters.update(fanout_splits=fan_stats['splits'], fanout_partials=fan_stats['partials'])
     if cfg.get('table_units', 25) != 25:
         counters.update(table_units=cfg['table_units'])
+    if cfg.get('table_refresh_paced_sec'):
+        counters.update(table_refresh_paced_sec=cfg['table_refresh_paced_sec'],
+                        table_fast_checks=keeper.fast_checks)
     if pq.budget is not None:
         counters.update(units_read=round(pq.budget.used['r'], 1),
                         units_written=round(pq.budget.used['w'], 1),
                         paced_sec=round(pq.budget.waited_s, 1))
-        if cfg.get('table2'):
-            t1, t2 = pq.budget.tables
-            counters.update(table2=1,
-                            units_read_t1=round(t1.used['r'], 1), units_written_t1=round(t1.used['w'], 1),
-                            units_read_t2=round(t2.used['r'], 1), units_written_t2=round(t2.used['w'], 1),
-                            paced_sec_t1=round(t1.waited_s, 1), paced_sec_t2=round(t2.waited_s, 1))
     store_counters = getattr(getattr(pq, 'store', None), 'counters', None)
     if isinstance(store_counters, dict):
         counters['sdk_retried'] = store_counters.get('sdk_retried', 0)

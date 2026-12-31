@@ -3,7 +3,8 @@
 
 Reads one finished run of the `tests` workflow and says how long Drew waited for it and why.
 It posts a note on the pull request (or on the commit, for a push to main) only when the run
-took longer than --warn-sec.  Test suites over their own warning line (`slow suite (>60s)`
+took longer than its line: WARN_SEC for a pull request, WARN_SEC_FULL for a push to main and the
+nightly and manual runs (they run every tier, so they are never as quick).  Test suites over their own warning line (`slow suite (>60s)`
 from checks/run_parallel.py) are listed in that note, but alone they post nothing.
 It never fails the run.
 
@@ -18,7 +19,8 @@ import subprocess
 import sys
 import tempfile
 
-WARN_SEC = 120.0          # whole run, from the first job queued to the last job finished
+WARN_SEC = 150.0          # pull request run, from the first job queued to the last job finished
+WARN_SEC_FULL = 300.0     # push to main, nightly and manual runs: every tier runs, and the runner cap queues jobs
 CHECKOUT_STALL_SEC = 60.0  # one checkout step longer than this is a stall
 QUEUE_SPREAD_SEC = 45.0    # first job start to last job start longer than this is runner queueing
 SLOW_JOB_SEC = 90.0        # one job longer than this is a slow job
@@ -43,8 +45,16 @@ def slow_suites(log_text):
     return sorted(((label, v[0], v[1]) for label, v in found.items()), key=lambda x: -x[1])
 
 
-def analyse(run, jobs, log_text, warn_sec=WARN_SEC):
-    """Numbers and a one-line cause for one finished run.  `run` and `jobs` are GitHub API objects."""
+def line_for(run):
+    """The whole-run warning line, in seconds, for this kind of run."""
+    return WARN_SEC if run.get('event') == 'pull_request' else WARN_SEC_FULL
+
+
+def analyse(run, jobs, log_text, warn_sec=None):
+    """Numbers and a one-line cause for one finished run.  `run` and `jobs` are GitHub API objects.
+    `warn_sec` overrides the line; by default it depends on the kind of run (line_for)."""
+    if warn_sec is None:
+        warn_sec = line_for(run)
     timed = [j for j in jobs if j.get('started_at') and j.get('completed_at')]
     out = {'wall': (ts(run['updated_at']) - ts(run['run_started_at'])).total_seconds(),
            'warn_sec': warn_sec, 'jobs': len(timed), 'suites': slow_suites(log_text)}
@@ -135,7 +145,9 @@ def main(argv=None, runner=gh):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--repo', required=True, help='owner/name')
     ap.add_argument('--run-id', required=True)
-    ap.add_argument('--warn-sec', type=float, default=WARN_SEC)
+    ap.add_argument('--warn-sec', type=float, default=None,
+                    help='whole-run line in seconds (default: %g for a pull request, %g otherwise)'
+                    % (WARN_SEC, WARN_SEC_FULL))
     ap.add_argument('--dry-run', action='store_true', help='print the note; post nothing')
     args = ap.parse_args(argv)
     run, jobs, log = fetch(args.repo, args.run_id, runner)

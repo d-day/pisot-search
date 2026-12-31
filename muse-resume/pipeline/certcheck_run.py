@@ -132,12 +132,23 @@ class Run:
         self.done = collections.OrderedDict()     # group name -> its line
         self.finished, self.opened = set(), set()
         self.failed_groups = []
-        self.disagree = 0
+        # Disagreements in mode both. The checker prints one count at its end, for the groups it checked in that
+        # session only, so the count of earlier sessions is kept in stages.json and added to this session's.
+        self.disagree_before = 0
+        self.disagree_now = 0
+        self.run_failed = None      # a failure of the whole run, kept in stages.json (see main)
         self.mode = mode
         self.path = os.path.join(run_dir, 'groups.jsonl')
         self._resume()
 
     def _resume(self):
+        try:
+            with open(os.path.join(self.dir, 'stages.json')) as f:
+                prev = json.load(f)
+            self.run_failed = prev.get('run_failed')
+            self.disagree_before = int(prev.get('disagree') or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
         for path, take in ((self.path, self._count), (os.path.join(self.dir, 'results.jsonl'), self._take_cell)):
             if not os.path.exists(path):
                 continue
@@ -156,6 +167,11 @@ class Run:
             self.done[g['name']] = g
             if g.get('failed'):
                 self.failed_groups.append(g['name'])
+
+    @property
+    def disagree(self):
+        """All disagreements of the run: earlier sessions plus this one."""
+        return self.disagree_before + self.disagree_now
 
     def worst(self):
         """The least negative bound over the finished groups (exact; the checker carries it on)."""
@@ -223,7 +239,7 @@ class Run:
                 'case': cell[0], 't': cell[1], 'delta': cell[2], 'L': cell[3],
                 'subtasks_done': len(done), 'queue': [0] * (len(names) - len(done)), 'nodes_total': 0,
                 'surv_count': 0, 'dead_pisots': 0, 'valid_pisots': 0, 'stage': {'check': 1 if running else 0}})
-        _write(os.path.join(self.dir, 'stages.json'), self.totals(running, sec_now))
+        _write(os.path.join(self.dir, 'stages.json'), {**self.totals(running, sec_now), 'run_failed': self.run_failed})
 
     def totals(self, running=False, sec_now=0.0):
         gs = list(self.done.values())
@@ -324,9 +340,24 @@ def main(argv=None):
     env.pop('CERTCHECK_WORST_START', None)
     if run and run.worst() is not None:
         env['CERTCHECK_WORST_START'] = run.worst()
+    # A failure that belongs to the whole run (the checker ended with a failing exit code although no group failed,
+    # or a run that checked nothing, "NOTHING CHECKED") is kept in stages.json. A restart skips the
+    # finished groups, so the checker would end with "PARTIAL" and exit 0 and the run would read as passed.
+    prev_stages = {}
+    try:
+        prev_stages = json.load(open(os.path.join(a.run_dir, 'stages.json')))
+    except (OSError, ValueError):
+        pass
+    carried_failure = prev_stages.get('run_failed')
     if run and not run.pending():
-        log('every group is already done')
-        child = None
+        for c in run.cells:
+            run.close_if_done(c)
+        if prev_stages.get('result') == 'passed' and not prev_stages.get('orphans'):
+            log('every group is already done')
+            child = None
+        else:
+            child = subprocess.Popen([binary, certs, str(a.workers)], env=env, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True, bufsize=1)
     else:
         child = subprocess.Popen([binary, certs, str(a.workers)], env=env, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, bufsize=1)
@@ -357,6 +388,9 @@ def main(argv=None):
             out.flush()
             if line.startswith('CLAIMS WITHOUT CERTIFICATE FILES'):
                 summary['orphans'] = line[:300]
+                log('LOOK: ' + line[:300])
+            elif line.startswith('IGNORED:'):          # entries of the folder that are not certificate files
+                summary['ignored'] = line[:300]
                 log('LOOK: ' + line[:300])
         elif tag == 'err':
             if line.startswith('CERTCHECK_GROUPS '):
@@ -394,7 +428,8 @@ def main(argv=None):
                 m = re.search(r'disagreements \(CERTCHECK_MODE=both\): (\d+)', line)
                 if m:
                     if run:
-                        run.disagree = int(m.group(1))
+                        # this session's count: set, not added, so a line printed twice counts once
+                        run.disagree_now = int(m.group(1))
                     summary['fast_path'] = line
                 if line.startswith('FASTBUG'):
                     log('LOOK: ' + line[:300])
@@ -417,20 +452,32 @@ def main(argv=None):
     out.close()
     rc = child.wait() if child else 0
     if run is None:
+        if stop['sig'] is not None:
+            return worker.EXIT_STOPPED
         log(f'the checker ended (exit {rc}) before it listed the folder; see certcheck.out')
         return 2
     run.write(running=False)
     totals = run.totals()
-    stopped = stop['sig'] is not None and bool(run.pending())
+    stopped = stop['sig'] is not None and (bool(run.pending()) or rc < 0)
     if not stopped and run.pending():
         log(f'the checker ended (exit {rc}) with {len(run.pending())} groups unfinished; see certcheck.out')
         shadow.emit('run_end', reason='failed', wall_sec=round(time.time() - t0, 3), stages=totals)
         shadow.close()
         return 2
-    totals['result'] = 'stopped' if stopped else ('passed' if rc == 0 and not run.failed_groups else 'FAILED')
+    nothing = totals['certs'] + totals['claims'] + totals['leaf_claims'] == 0
+    run_failed = carried_failure or run.run_failed or (
+        f'the checker exited with {rc} although no group failed' if rc != 0 and not stopped and not run.failed_groups
+        else 'no certificate and no claim was checked' if nothing and not stopped and not run.pending() else None)
+    run.run_failed = run_failed
+    if run_failed and not stopped:
+        log('LOOK: the run FAILED: ' + run_failed)
+    totals['result'] = 'stopped' if stopped else (
+        'passed' if rc == 0 and not run.failed_groups and not run_failed else 'FAILED')
     _write(os.path.join(a.run_dir, 'stages.json'), {**run.totals(), 'result': totals['result'],
                                                     'fast_path': summary.get('fast_path'),
-                                                    'orphans': summary.get('orphans')})
+                                                    'orphans': summary.get('orphans'),
+                                                    'ignored': summary.get('ignored'),
+                                                    'run_failed': run_failed})
     shadow.emit('run_end', reason='stopped' if stopped else 'done', wall_sec=round(time.time() - t0, 3),
                 stages=totals)
     shadow.close()

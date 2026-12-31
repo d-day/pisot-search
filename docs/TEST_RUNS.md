@@ -1,708 +1,276 @@
 # Test runs
 
-A test run does real work on real nodes and counts toward nothing.\
-Use one to try a
-changed enumerator or verifier, work stealing, the subtask timer, or the dashboard.
+*Future home: `pisot-fleet` (splits with `pisot-lab` and `pisot-check`)*
 
-It is the `speculative` mode of `cluster/node/run.sh`.\
-There is no third mode.
+A test run does real work on real nodes and counts toward nothing (`speculative` mode of `cluster/node/run.sh`).
+Use one to measure a cut, check parity, benchmark speed, verify certificates, or test fleet recovery.
+On job nodes (`PISOT_JOBS`), use `cluster/ops/job.py` instead of editing `node.env` ([JOBS.md](JOBS.md)).
 
-On nodes that take jobs, `cluster/ops/job.py start <id> --t 9` does all of this without touching
-`node.env` (`docs/JOBS.md`).
+## Why run tests on the cluster and CI
+
+*Future home: `pisot-fleet`*
+
+The cluster runs test jobs in parallel with automatic verification, live progress, and pre-launch cost quotes.
+Pushing a pull request runs the full test suite in parallel CI instead of freezing your laptop.
+
+| Intent | Command | Typical run |
+|---|---|---|
+| Measure cut | `job.py measure-cut` | `$2`, `verification` |
+| Proof parity | `job.py check-parity` | `$1`, `--t 9` |
+| Estimate cost | `job.py estimate-cost` | `$2`, `eta` |
+| Run one file | `python3 -m unittest` | Local, seconds |
+| Full suite | Push PR (`tests.yml`) | `2–3 min` CI |
+| Check failure | `job.py show` / `results` | Logs, `report.md` |
+
+- **Recipe flags:** add `<id> --searcher <ref> --pick-only` for `measure-cut` and `check-parity`, or `<id> --t <14..17> --pick-only` for `estimate-cost`; follow any live job with `job.py wait <id> --poll 5` (`13 s` warm start).
+  Full defaults and flags live in [JOBS.md](JOBS.md#intent-recipes).
+- **Local vs cluster:** run a single unit test (`python3 -m unittest <module> -v`), `make check`, or quick `make test-math` locally in seconds; push a PR for full `make test` (`~2–3 min` parallel CI vs ~`50 min` laptop freeze).
+- **Payoff over local runs:** parallel cores and shards, automatic ledger comparison, `report.md` and `verdict.json` artifacts, live dashboard progress, and zero laptop freezes.
+- **Worked timings:** `13 s` warm or `84 s` cold start; `t=8` (`104` cells) in `52` core-s on `c4-highcpu-32`; `t=11` on GCP Spot for `$0.62`; `t=11` interrupt test `~$0.10`; `45 s` idle grace `~$0.005`.
+- **Budget safety:** test jobs default to a `$2` per-node cap (`$1` for parity), and `--pick-only` previews node, cores, wall time, and USD before spending anything.
+- **Refusal rule:** whenever a local run is refused (grid work or full `make test`), hand back the exact `job.py` command or PR CI step instead of a bare refusal.
 
 ## Rules for agents: on the dashboard, after a proposal
 
-`AGENTS.md` keeps the short version of these rules; this section is the full text.
+*Future home: `pisot-fleet`*
 
-Drew follows all work on the dashboard. A test he cannot see there is a test he cannot follow, stop or compare.
-
-**The rule: every test or benchmark that the dashboard can show runs where the dashboard shows it.** Only Drew makes exceptions, and he will say why. Do not decide for yourself that a run is too small, too quick or too awkward to count.
+Every test or benchmark the dashboard can show must run through the job harness so nothing runs blind.
+Only Drew makes exceptions; never decide a run is too small, quick, or awkward to count.
 
 ### What the dashboard can show
 
-Anything that searches, verifies or cuts over the Pisot search grid: its cells, slices or survivors. Which program does it does not matter: `enum_q`, `worker.py`, a new cut, a certificate search, a prototype in a scratch folder, or a port to another language. That covers:
+This covers any work that searches, verifies, or cuts over the Pisot search grid (cells, slices, or survivors), regardless of program (`enum_q`, `worker.py`, a new cut, certificate search, prototype, or port).
+Every rule below exists to keep results verifiable, visible, and bounded in cost.
 
-- **Searches and reruns:** any `enum_q` or `worker.py` run, including a rerun of a few slices to check a fix.
-- **Comparisons:** output parity between two builds, and node-count or speed comparisons.
-- **Benchmarks and timing:** anything that measures nodes per second, wall time or an ETA.
-- **Fleet behaviour:** stealing, splitting, timers, draining and updates.
-- **Cuts and certificates:** trying a new cut, exclusion or certificate search across cells.
-- **Survivor sets:** any check over a set of survivors. Use the checker run, `test.sh <node> start --survivors <file>` (["Try the checker on known survivors"](#try-the-checker-on-known-survivors)).
-
-Run these as a test run (this page) or a job ([JOBS.md](JOBS.md)), on the PC's own node or on cluster nodes. Do not run them with one-off scripts in a shell.
-
-- **The five dashboard nodes:** `local-pc`, `aws-east1`, `aws-east2`, `aws-west2` and `gcs-cent1`.
-- **A tool the harness cannot run yet:** wiring it into the test run comes first, as its own small pull request. Stop, tell Drew what is missing and propose the wiring; do not fall back to a script.
-- **Pictures for the repository:** the dashboard is also where the project's screenshots and GIFs come from. Record notable runs into `docs/assets/`, as `checker-run.gif` was.
-- **Start every test run with `cluster/ops/test.sh`** (jobs: `cluster/ops/job.py`). Never put a node in test mode yourself, by writing its `test.env` or a systemd drop-in or by running your own driver script. A node in test mode does show on the dashboard, but that route skips the harness's answer check, `report.md` and result copy.
-- **Re-read this section before every new test,** also when continuing earlier work. A driver script left over from an earlier run is not a reason to skip the harness.
-- **No description, no run:** a node refuses every test job that is on and lacks `--what`, `--learn` and `--series`, whatever it runs.\
-  That covers program jobs and watches, and a job that only calls itself `post-...`.\
-  The node's own power-on self-test is the one run without a description: a run named `post-...` with no program and no job.\
-  The rule reaches a node when it updates its code.
-- **Wrap it before you start it:** `--watch-unit PATTERN` follows a program that already runs as a systemd unit.\
-  A command typed into a shell is not one, so it cannot be wrapped that way, and no one-off wrapper exists yet.\
-  Propose one before running anything by hand: a hand-typed command shows only as `unmanaged activity`, with no words.\
-  `job.py start <id> --watch-unit PATTERN --node <node> --what ... --learn ... --series ...` gives a running unit its box.
-- **Side doors that are still open:** The scripts in `analysis/root_coordinate_cuts/ops/` run commands on a node over plain SSH.\
-  Do not use them for new work.\
-  `checks/test_node_work_is_visible.py` lists them.\
-  It fails for a new script that uses `ssh`, `scp`, `rsync`, `node_ssh`, `gcloud compute ssh` or `--user-data`.\
-  A person typing on a node is outside what it can stop.
-- **Grace before power-off:** a node stays up for `PISOT_IDLE_GRACE_MIN` minutes (default 5) after it runs out of work, test or not. `test.sh start` warns when a node's own `node.env` sets a different value, because a run's `--keep` applies only while it runs and the `node.env` value is what the node falls back to.\
-  This is a firm commitment ([`cluster/node/README.md`](../cluster/node/README.md), "Running out of work").\
-  `--keep` and `PISOT_IDLE_GRACE_MIN` already do this and stay at 5 or more.\
-  Past readiness runs set it to 30–40 for that run, because a crashed node's lease lasts 30 minutes ("What was shown about stops and crashes").
-- **The tools enforce it:** `stop.sh`, `teardown.sh` and `test.sh <node> end` refuse a node in its grace period.\
-  `--skip-grace` overrides that, only at a budget cap or an abandon rule, and the report says so.
-- **Collect before off:** copy the node's data in that time: journal, `worker.log`, `post.log`, the run folder and its settings.\
-  A job with `--copy-results` copies the run folder with the node's journal and settings ([JOBS.md](JOBS.md)); any other run, and `post.log`, is collected by hand.\
-  Never reboot a node to read what a run left behind.
-- **Stops and restarts:** stop with `test.sh <node> end`, then `test.sh <node> start` again with the same `--run-id`: the run resumes where it stopped. Repeat for several stops.
+- **Covered work:** searches, reruns, parity and speed comparisons, benchmarks, ETA runs, fleet behaviour, cuts, certificates, and survivor checks (`--survivors`).
+- **Harness only:** run via `cluster/ops/job.py` (or `cluster/ops/test.sh` on `local-pc`).
+  Reason: one-off scripts, manual `test.env`, and custom drivers skip answer checks, `report.md`, and result copies; payoff: reproducible artifacts and automatic ledger checks.
+- **Missing harness:** stop, tell Drew what is missing, and propose wiring as its own small PR.
+  Reason: side-door scripts hide work from the dashboard; payoff: future runs reuse one tested path.
+- **Side-door guard:** `checks/test_node_work_is_visible.py` enforces `OUTSIDE_THE_HARNESS = {}` and rejects new scripts using `ssh`, `scp`, `rsync`, `node_ssh`, `gcloud compute ssh`, or `--user-data`.
+  Reason: hand-typed commands show only as `unmanaged activity`; payoff: the dashboard accounts for every core-second.
+- **Poll fast:** run `job.py wait <id> --poll 5` right after `start` (if silent past `2 min`, run `job.py show <id>`).
+  Reason: nodes poll every `5 s`; payoff: see start latency and blockers immediately ([JOBS.md](JOBS.md#how-fast-a-job-starts)).
+- **Re-read first:** re-read this section before every new test, including continuations.
+  Reason: old driver scripts drift; payoff: you catch current harness rules before spending money.
+- **No description, no run:** nodes refuse any active test job missing `--what`, `--learn`, and `--series` (only the node's own boot self-test is exempt).
+  Reason: unnamed runs waste review time; payoff: every dashboard row explains itself behind `‹ about`.
+- **Grace before power-off:** nodes honour `PISOT_IDLE_GRACE_SEC` (default `45 s`) so logs and artifacts copy before shutdown; pass `--skip-grace` only at a budget cap or abandon rule and record it ([NOTIFICATIONS.md](NOTIFICATIONS.md#out-of-work-the-grace-period)).
+- **Collect before off:** `--copy-results` copies the run folder, journal, and settings automatically; collect `post.log` and non-copied runs during grace, and never reboot a node to read leftovers.
+- **Stops and restarts:** stop with `job.py stop <id>` (or `test.sh local-pc end`) and resume with the same id ([CONTROL_SUMMARY.md](CONTROL_SUMMARY.md#3-standard-operating-procedures-sops)).
 
 ### Before you start: propose, then wait
 
-Give Drew one proposal and wait for his go.\
-The system picks the node, so he is never asked which one ([below](#the-system-picks-the-node)).\
-The proposal has four parts:
+Give Drew one short proposal before launching a cloud test and wait for his go.
+Never ask him which node to use ([below](#the-system-picks-the-node)).
 
-1. **Where it will run.** Add `--pick-only` to the job's own command (`job.py start ... --pick-only`).\
-   It writes and starts nothing, and prints each node's verdict and one `placement:` line.\
-   Quote that line with the node's state, cores and cost per hour. Read it now; do not list from memory.\
-   Read node state with `python3 cluster/ops/job.py status` (the orchestrator's feed) and quote its source and age, for example "orchestrator feed, checked 87 s ago".\
-   Never take node state from memory, from `docs/FLEET.md`, or from `job.py fleet` in an old ops clone: `status` prints its source and age, and an old checkout may not have it.
-2. **Time estimates.** The expected wall time and what the estimate is based on (a measured run, the benchmark history, or a guess, said as such).
-3. **Cost and what it shows.** The cost in dollars, which includes powering a machine on if the pick needs it, and what the result can and cannot show.
-4. **A recommendation.** Say whether to go and why, from the three parts above. Offer another way to do the test only if it shows something different, not merely because it runs elsewhere.
+1. **Where it will run:** run `job.py start ... --pick-only` (writes nothing) and quote its `placement:` line with node state, cores, and cost/hour.
+   Check live state via `python3 cluster/ops/job.py status` and quote its source and age — never from memory or `docs/FLEET.md`.
+2. **Time estimates:** expected wall time and its basis (measured run, benchmark history, or explicit guess).
+3. **Cost and what it shows:** dollar cost (including power-on) and what the result can and cannot prove.
+4. **Recommendation:** go or defer and why; offer an alternative only if it tests something different.
 
-Drew's go approves that one test, on the pick and at the cost you showed. A larger or longer test needs a new proposal.
-
-If the pick changes before you start, for example because a node went away, say so before running.\
-If a run grows past its estimate, say so when you notice. Do not let a five-minute check turn into hours unannounced.
+Drew's go approves that one test at the shown pick and cost; larger or longer runs need a new proposal.
+If the pick changes before launch or a run grows past its estimate, notify Drew before continuing.
 
 ### The system picks the node
 
-Never ask Drew which node.\
-The job system already knows which nodes are up, which may be started, and what each costs.
+The job system already knows which nodes are up, wakeable, and cheapest, so agents never ask Drew to choose a machine.
+Use `--pick-only` to preview and `--wake auto` to launch.
 
-- **Run it with `--wake auto`:** `job.py start <id> ... --wake auto`.\
-  A node that is already up, has no other job on it and can take the job is used, and nothing is powered on.\
-  A node that is up but busy with another job is skipped.\
-  If none is, the cheapest node that fits is started, after one yes about the cost.
-- **With no one to ask,** the command prints `not started: no one to ask here` and the command that approves the pick.\
-  Run that after Drew's go: `job.py wake <id> --wake auto --yes`.
-- **Which nodes fit:** the rules in `docs/JOBS.md`, "Wake nodes": opted in with `WAKE=auto`, not parked, enough disk for `--disk-gb`, within budget.\
-  The PC's own node and the orchestrator's machine are never picked.
-- **A clearly one-off test:** add `--prefer fastest` (to `--pick-only` too) to start the node with the most cores instead of the cheapest.\
-  Use it only when the run is a single throwaway test and the wait matters more than the price; quote the pick's cores and cost in the proposal.\
-  Leave it off for anything repeated, long or proof-adjacent.
-- **More than one node:** `--wake 2` only when the proposal said so and Drew approved the cost.\
-  `auto` is one node.
-- **Work tied to one machine:** `--certs`, `--recheck` and `--watch-unit` run where their files or program are, and a follow-up runs where the earlier job ran.\
-  Find the machine with `job.py where <earlier job>`: it says which node holds that job's data and whether it is running.\
-  Then pass `--same-node-as <earlier job>`, or `--node` for files you staged yourself.\
-  That is not a question for Drew.
-- **`test.sh` takes a node by name:** it is for the PC's own node and held nodes, where the node is already settled.\
-  When no node is named, use `job.py`.
-- **`evaluate.py run ... --wake auto`** works the same way.
-- **A node Drew names** is used as named. Use `--node` for it.
+- **`--wake auto`:** uses an already-up idle node first, else starts the cheapest fitting stopped node after one cost confirmation (`job.py wake <id> --wake auto --yes` after Drew's go in non-interactive shells).
+- **Eligibility:** wake rules, `WAKE=auto`, parked state, disk headroom, and budget limits live in [JOBS.md](JOBS.md#wake-nodes); `local-pc` and the orchestrator are never auto-picked.
+- **`--prefer fastest`:** add only for a single throwaway test where wait beats price; quote cores and cost.
+- **Multi-node:** `--wake 2` only when proposed and approved (`auto` picks 1 node).
+- **Arm nodes:** non-x86-64 Oracle Arm machines run tests only, never proof work ([ORACLE.md](ORACLE.md#arm-and-the-proof)).
+- **Node-bound work:** `--certs`, `--recheck`, and follow-ups stay with their files; find the host with `job.py where <earlier job>` and pass `--same-node-as <earlier job>` (or `--node` for manually staged files).
+- **Other entrypoints:** `test.sh` handles `local-pc`; `evaluate.py run ... --wake auto` uses the same picker; if Drew names a node, pass `--node`.
 
-### What runs locally without a proposal
+### What needs no proposal
 
-These run locally without a proposal:
+Only non-grid checks skip the proposal, because they spend no cluster budget and never touch the search grid.
+Skipping the proposal does not move heavy compute onto the laptop.
 
-- **Unit tests and repository checks:** `make test` and `make check`. That includes the tests inside `make test` that build `enum_q` and run it for a few seconds.
-- **Work that does not run over the grid:** for example a Python script that checks one inequality. A script that applies a cut or a check across cells or survivors does run over the grid, so it is a test run.
-
-### Records
-
-Record benchmarks in the history file (`analysis/bench_history.py`), so later versions have something to be compared with. A test run can also swap in another commit's searcher or verifier.
+- **`make test`:** no proposal needed, but run it in PR CI (`tests.yml`) or as a `--program` job on a node — never on the laptop.
+- **`make check` and single quick test files:** run locally in seconds, including unit tests that build and run `enum_q` briefly.
+- **Non-grid scripts:** e.g. checking one inequality in Python; anything sweeping cells or survivors is a test run.
+- **Benchmarks:** record finished runs in `analysis/bench_history.py`.
+- **Ledger hash-pin in CI:** CI runs `make check-certify-pin` (`checks/certify_pin.py`) in under `1 s` by comparing git index blob SHAs against `checks/certify_pin.json`, instead of re-running the `70–112 s` `cluster/certify_rows.py --check`.
+  If a ledger blob changes, run `python3 cluster/certify_rows.py --check` once and `python3 checks/certify_pin.py --write`.
+- **Fable test-shortening loop:** `.github/workflows/shorten-tests.yml` runs after green `main` CI, picks `1` slow file per batch (`pick_m: 1`), and gates edits on a free pre-check plus mutation and assertion-inventory checks so tests never weaken (`$20` approved in `checks/shorten_ledger.json`, `$30` hard cap, Bark notices; see [TEST_SHORTENING.md](TEST_SHORTENING.md)).
 
 ### Long runs: partial results and an abandon rule
 
-Anything that may run longer than about 10 minutes (600 s) shows partial results while it runs. That lets an agent look at the run and stop one that will not pay off, instead of waiting for the end.
+Any run expected to exceed ~`10 min` (`600 s`) must emit partial results and declare an abandon rule.
+This prevents silent multi-hour stalls from burning budget.
 
-**When building the software:**
-
-- **Emit as you go.** Append one line per finished unit (cell, slice or batch) to the results file and flush it. Never hold results until the whole run finishes.
-- **Report progress.** About every 60 s, write one status line: units done and total, elapsed time, an ETA from the rate so far, and the diagnostic counters.
-- **First result early.** The first partial result must arrive within about 2% of the expected time. Show it on a small input in the pull request.
-- **Keep what was emitted.** Stopping must not lose emitted rows. A run with the same `--run-id` resumes where it stopped.
-- **Use the existing route.** Write rows where `test.sh wait` and the dashboard already read them (see the sections below). Do not invent a second log format.
-
-**When running it:**
-
-- **State the abandon rule in the proposal.** For a run expected to take longer than 10 minutes, add to the proposal the checkpoint times (for example at 5% and 25% of the estimate), what you will read, and the condition that means stop.
-- **Example conditions:** projected total over 1.5 times the estimate, a rate below a stated floor, the first units all returning the same result, or projected cost over the budget. Drew's go approves the rule with the test.
-- **Read the partials at each checkpoint.** Say in one line what you saw: units done, rate, new ETA against the estimate. Do not wait for the end.
-- **Stop when the condition is met.** End the run you started (`test.sh <node> end`), keep its partial results, and tell Drew what the rule saw. Do not stop runs you did not start.
-- **Any other change needs Drew.** Stopping for a reason outside the approved rule, or continuing past a met condition, is his call. Ask.
-- **Partial is not proof.** Rows from an abandoned run count for nothing toward the proof. Do not count unfinished cells as ruled out.
+- **Software requirements:** flush one line per finished unit; log status every ~`60 s` (done/total, elapsed, ETA, counters); emit the first partial within ~`2%` of expected time; preserve emitted rows across stop and resume.
+- **Execution requirements:** state checkpoint times (e.g. `5%` and `25%`), metrics, and stop conditions in the proposal; report one-line status at each checkpoint; stop runs you started when met and never stop runs you did not start.
+- **Partial is not proof:** rows from an abandoned run count for nothing toward the proof; never count unfinished cells as ruled out.
 
 ### See how far a running search has got
 
-A search piece normally says nothing until it ends.\
-With a progress line switched on, each running `enum_q` reports its speed and place while it works, so a rule such as "stop below 2M nodes per second" can be checked.
-
-It is off by default, and only a test job can ask for it:
+Piece heartbeats are off by default and test-job only.
+Turn them on to monitor search speed for abandon rules:
 
 ```
 python3 cluster/ops/job.py start <id> --cells B14.1.5 ... --enum-q ENUM_Q_HEARTBEAT_SEC=60
 ```
 
-Each running piece then adds a line like this to `worker.log` about every 60 seconds:
+Each running piece logs to `worker.log` on that interval:
 
 ```
 HEARTBEAT B14.1.5 piece=3f0c9a1be27d4c55 t=14 L=5 elapsed=60.0 nodes=9120332 nps=152005 level=9 E=61,1502,20417,171210,935518,3410022
 ```
 
-| Field | Meaning |
-|---|---|
-| `piece` | the piece's id |
-| `elapsed` | seconds since it started |
-| `nodes` | nodes visited so far |
-| `nps` | nodes/s since its last line |
-| `level` | the coefficient being tried now |
-| `E` | up to 6 first coefficients there |
-
-* **One line is one core.**\
-  For the speed of the whole node, add up the latest `nps` of the pieces now running.
-* **Pick an interval below the piece timer.**\
-  A piece stops about 10 seconds before `--sub-timeout` (120 by default), so with 60 it reports once, and with 200 never.
-* **Where to read it:** `worker_excerpt.log` in the job's results carries these lines ([JOBS.md](JOBS.md), "Follow a job and read its results").\
-  That copy keeps the last 4 MB, so use 60 or more on long runs.
-* **To read it while the job runs,** start the job with `--copy-results --snapshot-min 10` as well.\
-  Each snapshot brings a fresh `worker_excerpt.log`.
-* **Did it take?**\
-  The worker prints `enum_q heartbeat: ...` when it starts, or says that it ignored the value.
-* **It is part of the run's settings.**\
-  Every node of the run must have the same value, and a stopped run resumes only with the value it began with.
-* **An older `--searcher`** does not know the setting and stays silent.
-* **The search is the same.**\
-  The lines never reach the saved results; `analysis/test_enum_heartbeat.py` compares runs with and without them.
+- **Fields:** `piece` (id), `elapsed` (s), `nodes` (visited), `nps` (nodes/s since last line), `level` (current coeff), `E` (up to 6 leading coeffs); sum latest `nps` across cores for node speed.
+- **Interval & logs:** keep the interval below `--sub-timeout` (default `120 s`; piece stops ~`10 s` early).
+  Lines land in `worker_excerpt.log` (last `4 MB`, so use `>= 60` on long runs); add `--copy-results --snapshot-min 10` to read live.
+- **Validation & parity:** all nodes in a run must share the value; older `--searcher` ignores it; heartbeat lines never enter saved results (`analysis/test_enum_heartbeat.py`).
 
 ## Say what the test is for
 
-Every test run needs three answers in plain English.\
-The dashboard shows them behind the run's
-`‹ about` button, and a run without them does not start.
+*Future home: `pisot-fleet`*
 
-| Option | Answers | Example |
-|---|---|---|
-| `--what` | What is going on, and why now? | "Seven pieces of the t=12 row are searched with only 16 searches at once instead of 32." |
-| `--learn` | What will we know afterwards? | "Whether the second half of the processors really adds speed.<br>If not, smaller machines would do." |
-| `--series` | Which larger set of tests is it part of? | "Run 3 of 9 in a comparison of machine settings." or "This test stands alone." |
+Every test run requires three plain-English answers shown behind the dashboard's `‹ about` button.
+Missing or invalid text blocks start so every run remains understandable later.
 
-* **Write about this run,** not about its kind: name the one thing that differs from the run
-  before it, and what each outcome would mean.
-* **Refused:** a missing answer, sentences over 30 words, names from the code, file names, cell
-  codes, jargon such as "survivor" or "ledger", and the `--what` text of another run.\
-  The message
-  says what to write instead.\
-  The rules are in `cluster/run_about.py`.
-* **Checked twice:** by `test.sh`, `job.py` and `deploy.sh`, and again by the worker for a run
-  started in another way.\
-  A run that already began goes on.
-* **What it cannot check:** whether the text is true or useful.\
-  Read it once as Drew would.
-* **Corrections:** `docs/test_notes.json` holds the texts of the self-tests and of runs from before
-  this rule.\
-  An entry there under a run's id replaces the run's own text.
-
-The commands below leave the three options out to stay short.
-
-## On your own PC
-
-`cluster/ops/test.sh` starts and ends a run on this machine's node (`PROVIDER=local`).\
-It
-costs nothing and starts no cloud machine.\
-In WSL, from `cluster/ops/`:
-
-```
-./test.sh local-pc start --t 11 --kind verification --by Drew   # the node must be stopped
-./test.sh local-pc wait                                         # progress, until it is complete
-./test.sh local-pc end                                          # drain if needed, put the node back
-```
-
-* **Settings:** the run's settings come from the cluster file plus the options, in
-  `~/.pisot/test.env`.\
-  They override `~/.pisot/node.env`, which is not edited, until `end`
-  removes them.\
-  `start.sh local-pc` before `end` resumes the run.
-* **Code:** `start` first updates the node to `PISOT_REF`.\
-  It refuses if the code is still too
-  old to know test runs, because such code would do the cells as proof work.
-* **Alone:** the node uses no S3 queue unless you add `--shared`.
-* **Only some cells:** `--cells B13.1.7,B13.1.8` instead of `--t` (or with it) searches just
-  those.\
-  `B13.1.7` is case B, t=13, δ=1, L=7.\
-  The dashboard then shows only these cells.\
-  It works the same on a cloud node, and in jobs (`docs/JOBS.md`).
-* **Keep `wait` open:** WSL shuts down, and stops the node with it, when nothing in it is open.\
-  Nothing is lost; `start.sh local-pc` resumes.
-* **Dashboard:** the cluster file needs `PISOT_STATUS_S3_URI` ending in `/status_local_pc.json`.
-
-`end` prints the command that checks the results.
-
-## On a cloud node
-
-The same kind of test can run on a rented machine.
-
-The same script runs a test on a held cloud node (`PISOT_HOLD=1`), from WSL:
-
-```
-./test.sh gcs-cent1 start --t 9 --kind smoke --by Drew       # powers it on if it is off
-./test.sh gcs-cent1 wait                                     # progress, then copies the results and prints the report
-./test.sh gcs-cent1 start --survivors <file> --run-id next   # within --keep minutes: the same node, no boot
-./test.sh gcs-cent1 end                                      # drain if needed, power off (not in its grace period)
-```
-
-* **Stays on:** after a run the node waits `--keep` minutes (default 20) for the next test.\
-  Then it drops the test settings and powers itself off, so its next start is a normal one.
-* **Budget:** `--budget` (default $2) is what one run may spend. The node's budget guard stops
-  it there.
-* **Settings:** they go in `/var/lib/pisot/data/test.env`, on top of `node.env`, which is not
-  edited.\
-  `--set` adds others, such as `PISOT_TEST_VERIFIER=<commit>` or `PISOT_REF=<branch>`.
-* **Refused:** a node doing its normal work, a proof node that would start work as it powers
-  on, or a node whose test is still running.
-* **Job nodes:** a node with `PISOT_JOBS` takes its work from the job list instead
-  (`docs/JOBS.md`), so `test.sh` refuses it.\
-  Use `cluster/ops/job.py` there: it starts every kind of run on this page, and `job.py wait` copies the results.
-* **Results:** `wait` copies the run's folder to `~/pisot-test-runs/<run id>/`.
-
-## Recheck saved certificates
-
-A recheck run takes a folder of saved certificates and verifies them again with the exact checker
-(`analysis/root_coordinate_cuts/recheck.py`).\
-It runs no search and no verifier on survivors, and it
-counts toward nothing.\
-Use it where a result rests on certificate files that live outside git.
-
-```
-./test.sh gcs-cent1 start --recheck t14cuts2/out/root --what ... --learn ... --series ... --budget 5
-./test.sh gcs-cent1 wait
-./test.sh gcs-cent1 end
-```
-
-* **`--recheck` or `--certs`:** `--certs DIR` runs the Rust checker on any folder on the node.\
-  `--recheck FOLDER` runs the Python checker `certify2.py`, the one the t=14 results came from, on a staged folder, and records its sha256.\
-  Pick one; they cannot be combined.
-* **Off unless asked:** `--recheck FOLDER` sets `PISOT_TEST_RECHECK`.\
-  It cannot be combined with
-  `--t`, `--cells`, `--survivors`, `--per-cell`, a swapped searcher or verifier, or `--set PISOT_TEST_RECHECK`.\
-  A node in proof mode ignores it.\
-  On a node that takes jobs, use `job.py start <id> --recheck FOLDER --node <node>` (`docs/JOBS.md`).
-* **Where the files are:** FOLDER is relative to `$DATA/recheck_inputs/` on the node. `test.sh` does not
-  copy anything there.\
-  Staging is a separate step that you approve and that costs data transfer: see
-  `analysis/root_coordinate_cuts/ops/README.md`, "Staging a folder for a recheck run".
-* **What it records:** `inputs.txt` (name, size and sha256 of every input file), the sha256 of the
-  `certify2.py` that ran (it uses only the standard library, so that covers the arithmetic), the sha256 of
-  `recheck.py` (the grouping and the reading of the checker's output), and `groups.jsonl` (one line per
-  finished group).\
-  The hashes are in `run.json` and `recheck_result.json`.\
-  `PISOT_TEST_RECHECK_SHA256=<hash>` (with `--set`) refuses a folder
-  whose combined hash differs.
-* **Dashboard:** one cell per (case, t, delta, L).\
-  Its pieces are the groups of the checker, usually the
-  eight masks.\
-  The box has its own totals: groups, certificates (with the count of an earlier exact check of
-  the same folder, if `recheck_expected.json` has one), failed, claims, and a verdict, plus chips for "exact
-  recheck" and the first eight hex digits of the checker's sha256.\
-  **A finished cell means its saved
-  certificates passed and its claims were covered; it does not mean the search cell has no survivors.**\
-  `dead_pisots` and `valid_pisots` stay 0.
-* **The verdict:** `recheck_run.py` writes `result` (`passed`, `FAILED` or `stopped`) into `stages.json` when
-  it ends, from the same answer as `recheck_result.json`.\
-  The page never works it out from counts.\
-  A
-  passed run stays on the page for about 30 s and a FAILED one until the node powers off, so the lasting
-  verdict is in `report.md`.\
-  `stopped` is rarely seen, because a stopped run is taken off the page.
-* **A failed cell is never shown as done:** a cell with a failed group gets no result row, and is drawn red
-  (`failed_cells` in `stages.json`).\
-  `report.md` and `recheck_result.json` say what failed, and `check_test_run.py` reports a problem unless
-  the recheck passed.
-* **Progress:** `worker.log` gets a line every 60 s with groups done, certificates checked and an estimate of the
-  time left (from input bytes, so it is rough).
-* **Stop and resume:** `test.sh <node> end`, then `start` again with the same `--run-id`.\
-  A group that was
-  running is checked again.\
-  A finished group is skipped only if the sha256 of each of its files and the
-  checker are unchanged.\
-  After restaging a folder use a new run id: the same id can say "job done earlier".
-* **A failed certificate is an answer, not a crash:** the run exits 0 and `report.md` says it did not pass.\
-  A refusal (bad folder, no files, claims without certificate files, hash mismatch) exits 1, which `run.sh`
-  treats like any worker crash.\
-  If a worker process dies (out of memory, say), nothing is recorded for the
-  groups it held, and the restart redoes them.\
-  A folder in which no certificate was checked does not pass.
-* **Report:** certificates, claims, groups, closed and open windows, the two hashes, and the verdict of the
-  checker.\
-  If `analysis/root_coordinate_cuts/certs/recheck_expected.json` has counts for the folder, they must
-  match.\
-  For a folder with no earlier exact answer the report says so and does not claim a match.
-* **What a pass shows:** that the saved files re-verify with that checker.\
-  It does not review the checker
-  or the mathematics, and `check_test_run.py` does not compare a recheck run with the ledger.
-
-## Report
-
-Every test run ends with `report.md` in its folder (`analysis/test_run_report.py`): what
-ran, whether the answers are right, how fast it went and what it cost.\
-`test.sh wait`
-prints it.
-
-* **Answers:** a search run against the committed ledger, a checker run against the answers
-  known before.
-* **Speed:** compared with the latest run of the same work in `benchmarks/history.jsonl`, on
-  the cells both finished.
-* **Cost:** the node's spend from the start of the run, while it worked.
-
-## On any other node
-
-Set these in `node.env` while the node is stopped, then start it:
-
-```
-PISOT_MODE=speculative
-PISOT_SPECULATIVE_RUN_ID=t10-steal-1
-PISOT_TEST_KIND=smoke
-PISOT_TEST_BY=Drew
-PISOT_TEST_ABOUT=<printed by python3 cluster/run_about.py --what ... --learn ... --series ...>
-PISOT_T_MIN=10
-PISOT_T_MAX=10
-PISOT_SUB_TIMEOUT=2
-```
-
-Nodes with the same run id share the cells, claim them and steal from each other as in the
-real search.\
-They need the same `PISOT_S3_QUEUE`, or the same `PISOT_TEST_QUEUE`.
-
-`PISOT_TEST_KIND` (`smoke`, `benchmark`, `verification`, `eta`) and `PISOT_TEST_BY` only
-label the run on the dashboard.
-
-Runs with different ids are separate, so several can go at once on different nodes, also
-on the same t.\
-A node works on one run at a time.
-
-To run again from zero, use a new run id.\
-The same id resumes.
-
-| Line | Good for |
+| Option | Answers |
 |---|---|
-| t=9 | the fastest full line; use a 1-2 s timer to see splits |
-| t=10 | uneven cells, so stealing and splitting happen |
-| t=11 | harder verifier work |
+| `--what` | What runs, why now? |
+| `--learn` | What will we know? |
+| `--series` | Which series, or standalone? |
 
-`docs/SMOKE_TESTS.md` has the measured cost of each.
+- **Rules (`cluster/run_about.py`):** describe what differs and what each outcome means; refused for missing answers, sentences over `30` words, code names, file names, cell codes, jargon (`survivor`, `ledger`), or reusing another run's `--what`.
+- **Enforcement:** checked by `test.sh`, `job.py`, `deploy.sh`, and again by the worker; `docs/test_notes.json` overrides text for self-tests and legacy runs.
+- **Examples below:** later commands omit `--what`, `--learn`, and `--series` for brevity.
 
-## Watch a program the harness did not start
+## Running jobs and `test.sh`
 
-Sometimes a node is running something nobody started through the harness, such as a Lean build.\
-A watch-only run puts it on the dashboard as a test box, so it can be followed, and it touches nothing.\
-It starts, signals and stops nothing: it only reads.
+*Future home: `pisot-fleet`*
+
+The job system (`#818`) uses one parameterized model with two shapes: `search` and `program`.
+`--certs`, `--recheck`, and `--survivors` are presets over `--program`; cloud `test.sh` forwards directly to `job.py`, leaving `local-pc` as the remaining `test.sh` / `test.env` path.
 
 ```
-./test.sh oci-big-1 start --watch-unit 'p1kit-runner@*.service' --watch-log /var/lib/p1kit/work/build.log \
-  --what ... --learn ... --series ...
-./test.sh oci-big-1 wait     # until the program has ended; copies the folder and prints the report
-./test.sh oci-big-1 end      # stop watching early; the program is not touched
+# Local PC (PROVIDER=local, must be stopped; free)
+./test.sh local-pc start --t 11 --kind verification --by Drew
+./test.sh local-pc wait
+./test.sh local-pc end
+
+# Cloud job (preferred; pin optional)
+python3 cluster/ops/job.py start cut-1 --t 11 --pin <commit|branch> --wake auto
+python3 cluster/ops/job.py wait cut-1 --poll 5
 ```
 
-* **How the program is found:** by the name of its systemd unit, for example `p1kit-runner@*.service`.\
-  Never by a process number, so a program that restarts under a new instance name is still the same watch.\
-  A pattern that could match the node's own `pisot*` units is refused.
-* **What the box shows:** time running, CPU, memory, disk, and progress when `--watch-log` names a log that prints `[done/total]`.\
-  The CPU, memory and disk are the unit's own counters from its cgroup.\
-  The estimate of time left appears only after at least 10 minutes and 3 steps at a steady pace.
-* **What it does not know:** whether the program succeeded.\
-  When the unit ends, the result is systemd's own `Result` and exit status if it still has them.\
-  Otherwise the box says "result unknown".
-* **How it ends:** the program has no matching unit running for 2 minutes (`--set PISOT_TEST_FOREIGN_GAP=SECONDS`), so a pause between steps does not end it.\
-  If nothing matching ever starts within 30 minutes (`PISOT_TEST_FOREIGN_WAIT`), the watch ends as "never started".\
-  Then the node goes back to its own settings and stays on.
-* **Power and money:** the watch never powers the node off, and adds no budget cap of its own.\
-  The node's own cap and settings stand.\
-  The idle-poweroff backstop counts `foreign_watch.py` as work, so a watched node is not powered off for being idle.
-* **Where the cost goes:** the node's cost is labelled with the watch's test run from the moment it starts.\
-  Cost before the watch began is not attributed to it.
-* **After a natural end:** do not run `test.sh ... end`.\
-  The node has already returned to its own settings, and `end` with no run set up powers a cloud node off.
-* **Cloud nodes only.**\
-  On a node that takes jobs (`PISOT_JOBS`), use `job.py start <id> --watch-unit PATTERN --node <node>` (`docs/JOBS.md`).\
-  It cannot be combined with `--t`, `--cells`, `--survivors`, `--certs`, `--recheck`, `--workers` or `--shared`.
-* **Counts toward nothing:** the report says what the machine counted, and nothing about whether the program's answer is right.
-* **Tests:** `cluster/node/test_foreign_watch.py` (the watcher, with a fake systemctl), `cluster/node/test_run.sh` section 3h (how `run.sh` starts and ends it), `cluster/ops/test_ops.sh` (the `test.sh` options), and `analysis/test_test_run_report.py` (the report).
+- **Pinned code (`--pin`):** `job.py start --pin <commit|branch>` pins a test job to a fixed 40-char commit on `origin` via `cluster/node/job_code.sh`.
+  It is currently opt-in (defaults to `''`, the node's own code); `--pin none` explicitly keeps the node's own code on test jobs (proof jobs refuse `--pin`).
+  See [JOBS.md](JOBS.md#pinned-code) for worktree and fetch details.
+- **Local PC:** writes `~/.pisot/test.env` without editing `~/.pisot/node.env`; updates to `PISOT_REF` first; uses no S3 queue unless `--shared`; keep `wait` open so WSL stays awake; dashboard needs `PISOT_STATUS_S3_URI` ending in `/status_local_pc.json`.
+- **Cloud `test.sh` forwarding:** forwards `start`, `wait --run-id <id>`, and `end --run-id <id>` to `job.py`; `--budget` defaults to `$2` (`0` keeps only node cap); `--keep` is ignored (jobs use `PISOT_IDLE_GRACE_SEC`).
+- **Cell subset & line guide:** `--cells B13.1.7,B13.1.8` restricts cells; `t=9` is fastest (`1–2 s` splits), `t=10` shows stealing/splitting, and `t=11` exercises harder verification ([SMOKE_TESTS.md](SMOKE_TESTS.md)).
+- **Program jobs & feeds:** custom scripts run with `--program` and `DashboardFeed` ([JOBS.md](JOBS.md#program-jobs)); full `--set` allowlist lives in [JOBS.md](JOBS.md#test-settings).
+
+## Recheck saved certificates (`--recheck`)
+
+*Future home: `pisot-check`*
+
+This preset runs the exact Python checker (`analysis/root_coordinate_cuts/recheck.py` + `certify2.py`) on staged certificate files.
+It counts toward nothing, but confirms saved certificates still verify cleanly.
+
+```
+python3 cluster/ops/job.py start recheck-1 --recheck t14cuts2/out/root --node <node> --budget 5
+python3 cluster/ops/job.py wait recheck-1 --poll 5
+```
+
+- **Mutually exclusive:** sets `PISOT_TEST_RECHECK` (ignored in proof mode); cannot combine with `--certs`, `--t`, `--cells`, `--survivors`, `--per-cell`, swapped code, or `--set PISOT_TEST_RECHECK`.
+- **Staging:** `FOLDER` is relative to `$DATA/recheck_inputs/` on the node; stage first as a separate approved step (`analysis/root_coordinate_cuts/ops/README.md`).
+- **Recorded hashes & progress:** writes `inputs.txt`, `certify2.py` sha256, `recheck.py` sha256 (in `run.json` and `recheck_result.json`), and `groups.jsonl`; `PISOT_TEST_RECHECK_SHA256=<hash>` refuses mismatches; logs progress every `60 s`.
+- **Verdict & meaning:** `recheck_run.py` writes `passed`, `FAILED`, or `stopped` to `stages.json`; failed cells get no result row and draw red (`failed_cells`).
+  **A pass means saved certificates re-verified and covered their claims; it does NOT mean the search cell has no survivors (`dead_pisots`/`valid_pisots` stay `0`) and does NOT review the checker or math.**
+  `report.md` checks counts against `analysis/root_coordinate_cuts/certs/recheck_expected.json` when present.
+- **Resume & exit codes:** resuming skips finished groups only if file and checker sha256 match.
+  A failed certificate exits `0` (verdict in `report.md`); refusal (bad folder, empty, missing certs, hash mismatch) exits `1`; zero checked certificates never passes.
 
 ## Power-on self-test (POST)
 
-A proof node tests itself when it powers on, before it does any search work.\
-`PISOT_POST` in
-`node.env` picks the test; the default is `fast`.\
-`off` skips it, which is also the default for a
-node started for a test run.
+*Future home: `pisot-fleet`*
+
+Proof nodes run a quick self-test on boot before accepting search work.
+It catches broken builds or bad answers before a machine spends time on real cells.
 
 | `PISOT_POST` | Covers |
 |---|---|
-| `fast` | t=8-9, the cells the search covers |
-| `long` | t=8-10, every cell, the excluded ones too |
+| `fast` | `t=8–9` search cells |
+| `long` | `t=8–10` plus excluded |
 
-* `PISOT_POST_T_MAX` (8 to 11) stops either one at another line.
-* It is a test run on that node alone, so it shows on the dashboard as a "Fast self-test" or
-  "Long self-test" with its own row and box.
-* When it finishes, `check_test_run.py` compares its answers with the committed ledger.\
-  In
-  excluded cells, which mostly have no ledger row, a FOUND survivor fails the test.
-* **Pass:** the node goes on to its normal work.\
-  The test runs once per boot and code version.
-* **Fail:** the node does no search work, sends `self-test failed` and powers off after the
-  grace period.\
-  The evidence stays in `$DATA/speculative/post-.../`, with the check in `check.txt`.
-* A held node (`PISOT_HOLD=1`) runs the test too, and stays up whatever the result.
+- **Behaviour:** `fast` is default on proof nodes (`off` on test runs); `PISOT_POST_T_MAX` (`8–11`) overrides the upper line; runs once per boot or code version; `check_test_run.py` checks answers against the ledger (any `FOUND` in excluded cells fails).
+- **Outcomes:** pass starts normal work; fail skips search, sends `self-test failed`, powers off after grace, and leaves evidence in `$DATA/speculative/post-.../` (`check.txt`).
+  Held nodes (`PISOT_HOLD=1`) run POST and stay up regardless.
 
-## Try another searcher or verifier
+## Swapping searcher/verifier and checker runs
 
-A test run can use the searcher (`enum_q.c`) or the verifier (`pisot_solver.py`) from any
-commit, for example an old one to measure progress or a new one from a branch:
+*Future home: `pisot-engine` (splits with `pisot-lab` and `pisot-check`)*
 
-```
-PISOT_TEST_SEARCHER=<full commit sha, branch or tag>
-PISOT_TEST_VERIFIER=<full commit sha, branch or tag>
-```
+Test runs can swap `enum_q.c` or `pisot_solver.py` from another commit, or feed saved survivors straight into the verifier.
+This isolates one change at a time without touching node code or proof paths.
 
-* `cluster/node/test_code.sh` copies the code into the run's folder and swaps the file there.\
-  The node's own code is not touched, and proof runs ignore both settings.
-* The dashboard box shows the date and commit of what was swapped.
-* The rest is today's code: how work is cut into pieces, the filters after the searcher, and
-  the checks.\
-  So this measures the swapped part, not the whole old program.
-* A swapped searcher is built without the profiling step, which costs it a little speed.
+### Try another searcher or verifier
 
-## Try the checker on known survivors
+Set `PISOT_TEST_SEARCHER=<sha|branch|tag>` or `PISOT_TEST_VERIFIER=<sha|branch|tag>` (or `--searcher` / `--verifier` on `job.py`).
+`cluster/node/test_code.sh` swaps only that file in the run folder; proof runs ignore both; swapped `enum_q` builds without PGO, costing slight speed.
 
-A checker run skips the search and gives saved survivors straight to the verifier:
+### Try the checker on known survivors
 
-```
-PISOT_MODE=speculative
-PISOT_SPECULATIVE_RUN_ID=check-1
-PISOT_TEST_SURVIVORS=analysis/survivor_budgets/recert_results_2026-12-22.jsonl
-PISOT_TEST_VERIFIER=<commit, to try another verifier>
-PISOT_T_MIN=1
-PISOT_T_MAX=0
-```
-
-* That file has 1,167 survivors in 14 cells of t=11-13, with the answers known so far.
-* `analysis/survivor_budgets/easy_sample_2026-12-26.jsonl` has easy ones: 2,472 that the search's own
-  check settled as EMPTY, up to 100 random per cell, from 35 cells of t=12-13.\
-  Each line has `cell_total`, the easy survivors in its cell, so a time per cell can be scaled up.\
-  `make_easy_sample.py` in that folder rebuilds it, and `--check` says whether it still matches.
-* `PISOT_TEST_PER_CELL=4` takes only the first four of each cell.
-* `PISOT_TEST_WALK_CAP_A` and `PISOT_TEST_WALK_CAP_B` change the short walk's cap for that
-  case; 0 skips the walk, so LLL goes first.\
-  The proof's own caps are not changed.
-* `PISOT_TEST_MAX_NODES` sets the LLL budget (default 20,000,000 nodes) and
-  `PISOT_TEST_LATE_CAP` the long walk's cap (default 200,000), for that test run only.
-* With `test.sh`: `--survivors <file>`, `--per-cell 4`, `--set PISOT_TEST_WALK_CAP_B=0`.
-* It runs on one node, whatever `PISOT_TEST_SHARED` says.\
-  A stopped run resumes with the same id.
-* `PISOT_TEST_BB=c` runs LLL's search loop in C (`bb_walk.c`) instead of Python, and
-  `PISOT_TEST_BB_THREADS=8` gives each survivor that many threads.\
-  Keep workers times threads
-  at or under the core count.\
-  One thread repeats the Python loop exactly, and a finished walk on
-  several threads visits the same nodes.\
-  The leaf checks stay in Python.
-* `PISOT_TEST_WALK=fast` runs Astra's walk in `analysis/astra/verify_fast.py` instead of `verify.py`.
-  * **Same answers:** it uses whole numbers instead of fractions, and each determinant reuses the parent prefix's work.
-  * **Tests:** `analysis/test_astra_walk_fast.py` compares the two.
-  * **Counters:** each survivor's line then has `walk`: calls, fallbacks to `verify.py`, prefixes and seconds.
-  * **Not approved for proof work:** two independent reviews found it equal to `verify.py` for ordinary inputs, with conditions; see [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md) for the input contract, evidence and what must happen first.
-  * **Not the proof setting:** proof work has its own, `PISOT_ASTRA_WALK`, which a test run never gets.
-* `PISOT_TEST_WALK_TRACE=1` adds `walk_trace` to each survivor's line, with either walk.
-  * **Entries:** one per walk call, short walk first.
-  * **Contents:** the cap, the return values, `complete`, the number of candidates and `candidates_sha256`, or the exception.
-  * **Order counts:** the hash is over the candidate list in order.
-  * **Compare:** `analysis/astra/compare_walk_runs.py <run> <run>` exits 0 only when nothing differs.
-* `PISOT_TEST_FIRST_HIT=1` stops LLL at a survivor's first Pisot solution, for hunting runs.\
-  The answer is still FOUND or not; the list of solutions may be incomplete.
-* `PISOT_TEST_PROFILE=1` profiles the short and long walk with `cProfile` and writes `profile/`
-  (`report.txt`, `total.pstats`, one `.pstats` per cell).\
-  The seconds are inflated, so read the shares; the run is slower and its timings do not count as a benchmark.
-* The box shows how many survivors each stage settled: short walk, LLL, long walk. "Over budget"
-  counts those that used up the LLL budget.\
-  A verifier without these stages shows one, "Check".
-* The grid shows only cells that have survivors.\
-  The others are drawn faint, not excluded.
-* A result that differs from the known answer shows as "Disagree", and as `LOOK:` in
-  `worker.log`.\
-  The run goes on.
-
-`survivors.jsonl` in the run's folder has the answer and the seconds per stage of every
-survivor; `stages.json` has the totals.\
-To run it without a node:
+Skips search and feeds saved survivors to the verifier on one node, resuming on the same id:
 
 ```
 python3 muse-resume/pipeline/check_run.py --test-run check-1 --run-dir <folder>/check-1 \
     --survivors analysis/survivor_budgets/recert_results_2026-12-22.jsonl --per-cell 4
 ```
 
-### The whole population, in parts
+- **Datasets:**
+  - `analysis/survivor_budgets/recert_results_2026-12-22.jsonl`: `1,167` hard survivors across `14` cells of `t=11–13`.
+  - `analysis/survivor_budgets/easy_sample_2026-12-26.jsonl`: `2,472` easy `EMPTY` survivors (up to `100`/cell, `35` cells of `t=12–13`, with `cell_total`; `make_easy_sample.py --check`).
+  - `analysis/survivor_stats/data/survivors.csv.gz`: all `510,855` certified-line survivors; filter with `PISOT_TEST_SURVIVORS_TIER=easy` (`509,688` tier-0) or `hard` (`1,167`; refused on `.jsonl`), and `PISOT_TEST_SURVIVORS_PART=1/4` (`127,422` rows each).
+  - `analysis/survivor_budgets/walk_controls_2026-12-27.jsonl`: `202` controls (`200` planted + deg-16 trace `−1` + deg-38 trace `−2`; `201` expected `FOUND`, deg-38 compared only; `PISOT_TEST_LATE_CAP=30000` cuts deg-38 from ~`15 min` to ~`2 min`; triggers expected "valid Pisot" alert; `make_walk_controls.py --check`).
+- **Key settings (`--set`):** `PISOT_TEST_WALK=fast` is not approved for proof ([ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md)); `PISOT_TEST_LATE_CAP` caps long walks (default `200,000`); `PISOT_TEST_PROFILE=1` writes `profile/report.txt` (not a benchmark).
+  Full `--set` allowlist (including `PISOT_TEST_BB`, `PISOT_TEST_WALK_CAP_A`/`B`, and `PISOT_TEST_MAX_NODES`) lives in [JOBS.md](JOBS.md#test-settings).
+- **Comparison & manifests:** build manifests with `python3 analysis/survivor_budgets/make_walk_manifests.py --out <folder>`, then run `python3 analysis/astra/compare_walk_runs.py <ref> <fast> --manifest <folder>/easy_1of4.jsonl` (exits `0` only on exact match).
+- **Outputs & reference (`c4-highcpu-32`, `2026-12-22`, `1,167` survivors):** writes `survivors.jsonl` and `stages.json`; disagreements mark `Disagree` / `LOOK:`.
+  All `1,167` returned `EMPTY` including all `105` previously over-budget (`5,437` core-s / `2 min 53 s` vs `14,070` prior; second run `8,236` core-s / `4 min 21 s`); `PISOT_TEST_WALK_CAP_B=0` back-to-back took `2,720` core-s / `1 min 55 s` vs `8,243` core-s / `4 min 21 s`.
 
-`analysis/survivor_stats/data/survivors.csv.gz` has every survivor of the certified lines: 510,855 rows.\
-A checker run can read it directly and take only some of its rows.\
-Without the settings below a run checks every row of its file, as before.
+## Check a folder of certificates (`--certs`)
 
-* **File:** `--survivors analysis/survivor_stats/data/survivors.csv.gz`.\
-  The ending `.csv.gz` selects the reader; any other file is read as JSON lines.
-* **Easy or hard:** `--set PISOT_TEST_SURVIVORS_TIER=easy` takes the 509,688 rows the search's own check settled (tier 0).\
-  `hard` takes the other 1,167, which are the survivors of `recert_results_2026-12-22.jsonl`.\
-  A `.jsonl` file has no tiers, so the setting is refused with one.
-* **One part:** `--set PISOT_TEST_SURVIVORS_PART=1/4` takes rows 1, 5, 9 and so on, in file order.\
-  Rows are counted after the easy or hard choice, and before `--t` and `--per-cell`.\
-  The four easy parts have 127,422 rows each, share none, and together are all easy rows.
+*Future home: `pisot-check`*
 
-### Known-answer controls
-
-A run over survivors only ever answers EMPTY, so it cannot show that a walk keeps a real Pisot polynomial.\
-`analysis/survivor_budgets/walk_controls_2026-12-27.jsonl` has 202 rows made from real ones.
-
-* **Rows:** 200 small planted polynomials, the degree-16 one of trace −1, and the degree-38 one of trace −2.
-* **Own trace:** a line's `k` means trace −`k`, in place of the search's −2.\
-  Any survivor file may use it, and `compare_walk_runs.py` counts it as part of the key.
-* **Expected answers:** FOUND for 201 of them.\
-  The degree-38 row has no expected answer: its walk stops at the cap, so it is only compared.
-* **Time:** the degree-38 row's long walk takes about a quarter of an hour with `verify.py`.\
-  `--set PISOT_TEST_LATE_CAP=30000` keeps a long walk in the comparison and cuts that to about 2 minutes.
-* **Checked by:** `compare_walk_runs.py` fails when a line contradicts its expected answer on either side.\
-  A control that should be FOUND but is not, or a known-EMPTY row that is FOUND, stops the comparison.\
-  A known-EMPTY row that stays undecided does not.
-* **Alarms:** the dashboard shows its "reported a valid Pisot" banner for this run, and phone alerts say "test run: valid Pisot".\
-  Both are expected here.
-* **Rebuild:** `make_walk_controls.py` in that folder makes the file, and `--check` says whether it still matches.
-
-### Check that nothing was left out
-
-`compare_walk_runs.py` compares two runs, and `--manifest` gives it the list of rows both must have.
+This preset runs the Rust checker (`rust/certcheck-fast`, built on-node from the run's commit via `rust/build.sh`) over root-coordinate certificates.
+It checks speed and parity without changing proof status.
 
 ```
-python3 analysis/survivor_budgets/make_walk_manifests.py --out <folder>
-python3 analysis/astra/compare_walk_runs.py <reference run folder> <fast run folder> --manifest <folder>/easy_1of4.jsonl
+python3 cluster/ops/job.py start certs-1 --certs /var/lib/pisot/data/certs-t15 --node <node> --set PISOT_TEST_CERTCHECK_MODE=both
 ```
 
-* **Independent:** the script reads the `.csv.gz` itself, not through the reader the run uses.
-* **Checked first:** it writes nothing unless the parts are disjoint, are exactly the easy rows, and add up to the population with the hard ones.
-* **Not committed:** each easy list is about 15 MB and always comes out the same, so make them when needed.
-
-### First checker run
-
-All 1,167 survivors on one `c4-highcpu-32` node, with the verifier on main on December 22.\
-Every one
-came back EMPTY, and the 1,062 with a known answer got it again.\
-The 105 that ran out of LLL budget
-before are settled too, as in Fable's `candidates_hard_2026-12-22.jsonl`.
-
-| Same 1,167 survivors | Earlier checks (recorded) | Checker run |
-|---|---|---|
-| Seconds, all cores | 14,070 | 5,437 |
-| The 105 hard ones | 6,970, none settled | 561, all settled |
-| Wall time | | 2 min 53 s |
-
-The short walk settled all 128 case A survivors, and only 4 of the 1,039 case B ones.\
-In case B it used
-3,506 s, 65% of the run.
-
-A second run on the same machine type took 4 min 21 s and 8,236 s, with the same answers.\
-Compare
-seconds only within one run.
-
-![The checker run's box on the dashboard, 8 times real speed](assets/checker-run.gif)
-
-### Without the short walk in case B
-
-Two runs back to back on one node: the caps above, then no short walk in case B
-(`PISOT_TEST_WALK_CAP_B=0`).\
-Both settled all 1,167 EMPTY with no disagreement.\
-LLL also settled
-the 4 case B survivors the walk used to settle.
-
-| Same node, same session | Caps as in recertify.py | No walk in case B |
-|---|---|---|
-| Seconds, all cores | 8,243 | 2,720 |
-| Wall time | 4 min 21 s | 1 min 55 s |
-
-The proof's caps are unchanged; changing them is a separate decision.
-
-## Check a folder of certificates
-
-A certificate-check run gives a folder of root-coordinate certificates
-(`analysis/root_coordinate_cuts`, PR #184) to the Rust checker in `rust/certcheck-fast`, built
-on the node from the run's commit:
-
-```
-./test.sh local-pc start --certs ~/t14port/portsample/chk87 --what ... --learn ... --series ...
-./test.sh gcs-cent1 start --certs /home/<user>/t14run/t14cuts2/out/root --set PISOT_TEST_CERTCHECK_MODE=both ...
-```
-
-* **The folder** is on the node's own disk: an absolute path or `~/...`.\
-  The certificates are
-  not in the repository; the full set is still on the nodes that made them.
-* **The folder must be readable by the node's service user.**\
-  The run is not started by you but by the service user `pisot`, which cannot enter your home folder (`/home/<user>` is mode 750).\
-  A folder there is refused, and the message says which folder the service user may not enter.\
-  Stage it first, as a user with `sudo`, before `test.sh start`:
+- **Permissions & flat layout:** folder must be readable by `pisot` (cannot enter mode-750 `/home/<user>`).
+  Stage flat via hard links on the same disk (`cp -a` across disks):
 
   ```
   sudo mkdir -p /var/lib/pisot/data/certs-t15
   sudo cp -al /home/<user>/t14run/t14cuts2/out/root_t15/. /var/lib/pisot/data/certs-t15/
-  ./test.sh <cluster> start --certs /var/lib/pisot/data/certs-t15 ...
   ```
 
-  `cp -al` makes hard links, so it copies no data; it needs both folders on the same disk (else use `cp -a`).\
-  The checker reads one flat folder, so copy the files of each folder into it, not the folders.
-* **The checker** is built by `rust/build.sh` the first time: it installs Rust (pinned) and
-  builds GMP, about 1 GB under `<data>/rust` and a few minutes.\
-  Later runs reuse the build.
-* **The build tools** `m4`, `gcc`, `make` and `curl` must be on the node before the run.\
-  Install them once as a user with `sudo`: `sudo apt-get install -y m4 gcc make curl`.\
-  The service user has no `sudo` on the cloud nodes, so the build cannot add them.\
-  A failed build names the missing programs in the run's log.\
-  `cluster/node/bootstrap.sh` installs `gcc`, `m4`, `make` and `curl` on newly deployed nodes; older nodes may still need `make` installed once.
-* **A refused run is tried again by the service.**\
-  The run exits when it refuses a folder or fails to build, and systemd starts it again until it gives up ("start request repeated too quickly").\
-  Fix the cause, then reset it: `sudo systemctl reset-failed pisot-node; sudo systemctl start pisot-node`.
-* **`PISOT_TEST_CERTCHECK_MODE`:** `fast` (default) is the fast checker, which hands every record it
-  cannot decide to the exact one; `exact` turns the fast path off (the exact verdicts alone), for
-  speed comparisons; `both` runs both on every record and counts disagreements, a parity check at the
-  exact checker's speed.
-* **Cells:** the checker works one group (t, case, L, mask) at a time.\
-  A group belongs to the
-  cell (case, t, delta, L): `root_t14_A0_L7_m0_...` is cell `A14.0.7`, `leaf_t12_B1_L4_...` is
-  `B12.1.4`.\
-  A cell turns green when all its groups are checked, or red if one of them failed.\
-  Cells with no certificates are drawn faint, not excluded.
-* **Dashboard:** the run's box shows groups and megabytes done, certificates checked and failed,
-  claims and uncovered claims, the least negative bound so far and the verdict.\
-  Failed and
-  uncovered counts turn red.
-* **Progress:** one line per finished group in `groups.jsonl`, and in `worker.log` a line about
-  every minute with groups, cells and megabytes done and an ETA from the megabytes so far.\
-  A
-  group is reported when it is finished, so one very large group shows nothing until its end.
-* **Stops:** a stopped run resumes with the groups it had not finished; the least negative bound
-  of the finished groups is carried on, so the final one is the same as in one go.
-* **Answers:** `report.md` says how many certificates and claims passed, the least negative
-  proved bound, the checker's verdict and, with `both`, the disagreements.\
-  A failed group shows
-  as `LOOK:` in `worker.log`; the checker's own report is `certcheck.out`.
-* **Not a proof run:** like every test run it counts toward nothing, and the certificates are
-  still unreviewed (see `rust/certcheck-fast/README.md`).
+- **Build & recovery:** first build installs pinned Rust + GMP (~`1 GB` under `<data>/rust`, needs `m4`, `gcc`, `make`, `curl`).
+  If systemd hits its retry limit after a build failure, fix and run `sudo systemctl reset-failed pisot-node; sudo systemctl start pisot-node`.
+- **Modes (`PISOT_TEST_CERTCHECK_MODE`):** `fast` (default, falls back to exact), `exact` (exact only), `both` (parity check counting disagreements).
+- **Progress, resume, and status:** checks one `(t, case, L, mask)` group at a time (`groups.jsonl` + ~`1/min` `worker.log` lines); resumes unfinished groups; `certcheck.out` + `report.md` record verdict (`LOOK:` on failures).
+  **Not a proof run; certificates remain unreviewed (`rust/certcheck-fast/README.md`).**
 
-## Benchmark history
+## Benchmark history and isolation
 
-`benchmarks/history.jsonl` has one line per benchmark: versions, processor, wall time, and the
-search nodes and seconds of every cell.\
-Add a run after collecting its folder:
+*Future home: `pisot-ledger` (splits with `pisot-lab` and `pisot-spec`)*
+
+Benchmarks compare new code against recorded baselines without ever mixing test data into proof stores.
+Every test run stays strictly isolated in its own folders, queues, and status blocks.
 
 ```
 python3 analysis/bench_history.py add --run-dir <run folder> --machine c4-highcpu-32
@@ -710,239 +278,105 @@ python3 analysis/bench_history.py show
 python3 analysis/bench_history.py show --base <run> --other <run>
 ```
 
-The last form compares only cells both runs finished, so a run stopped early still counts.\
-Compare nodes across machines; compare seconds only on the same machine type.
+- **Reference (`t=8`, `104` cells, `c4-highcpu-32`):** day-1 `70ded57` (`1,802,668,729` nodes, `2,194` core-s) vs `b529d4f` (`643,076` nodes, `52` core-s; `2,803x` nodes, `42x` time).
+  Compare nodes across machines; compare seconds only on identical hardware.
+- **Result verification:** `python3 analysis/check_test_run.py --run-dir <dir1> --run-dir <dir2> --feed <feed.json>` checks completeness, ledger match (counting `certificates/recert_results.jsonl`), and feed match; add `--ledger <prev> --strict` to compare enumerators.
 
-First entries, both on one `c4-highcpu-32` node, every cell of t=8 including excluded ones:
-
-| t=8, 104 cells | Day-1 searcher (`70ded57`) | December 22 (`b529d4f`) | Ratio |
-|---|---|---|---|
-| Search nodes | 1,802,668,729 | 643,076 | 2,803x |
-| Seconds, all cores | 2,194 | 52 | 42x |
-
-Most of the 52 s is starting the searcher 6,236 times.\
-The day-1 run was stopped with 8 of 120
-cells of t=9 finished.
-
-## What keeps it apart from the proof
-
-| | Proof | Test run |
+| Store | Proof | Test run |
 |---|---|---|
-| Results, checkpoints, events, `job_done` | `$DATA/` | `$DATA/speculative/<run id>/` |
-| Queue | `PISOT_S3_QUEUE` | `<PISOT_S3_QUEUE>/test-runs/<run id>` |
-| Event egress | `shadow/<shard>/` | `shadow/test-<run id>-<shard>/` |
-| Status feed | the usual fields | a separate `test_run` block |
-
-`worker.py --test-run` refuses any results file, checkpoint folder or queue that is not named
-after the run.\
-Without `--test-run` it refuses a test queue, whose done markers would make
-the proof skip cells.
+| Local data | `$DATA/` | `$DATA/speculative/<id>/` |
+| Queue | `PISOT_S3_QUEUE` | `.../test-runs/<id>` |
+| Event egress | `shadow/<shard>/` | `shadow/test-<id>-<shard>/` |
+| Status feed | normal fields | `test_run` block |
 
 ## What the dashboard shows
 
-A `TEST 1` row under the normal one, for each t of the run.\
-A second run at the same time is
-`TEST 2`, in its own color.
+*Future home: `pisot-fleet`*
 
-Each run also has a Testing Checkpoints box, with what kind of test it is, its rows again,
-the cells it is working on and its own event counts.\
-Point at `‹ about` left of
-the kind (or tap it) to read what is going on, what we will learn and what larger set of tests it
-belongs to.\
-The text opens left of the page, or below the button in a narrow window.\
-Production
-Checkpoints and the counts under the heatmap are proof work only.
-
-A program run (`docs/JOBS.md`) has a Program run box instead:
-
-* **Boxes:** steps done, the step now, the time and a status.\
-  The time box gives "about N s left" from the average of the steps done, and nothing once the step now has run longer than that average.
-* **Grid:** the whole t row (L=2 to 15) like any test run, with only its own cells lit, and a count of cells done.
-* **Left out:** node action marks, the peak band, survivor marks, event counts and the frozen mark (🧊).\
-  They belong to a search.\
-  A program run has long steps and no count that moves inside one, so an unchanged count says nothing about it.
-* **Shared progress:** a program whose steps work on all its cells together, as the `fin` suite does, names those cells in `stages.json` as `shared_cells`.\
-  The grid lights them as before, and the task list shows one row for them, not one identical bar each.
-
-A row is drawn by the same code, so colors, exclusions,
-undecided spots and % work the same way.
-
-* The cells come from the list the worker wrote to `run.json`.\
-  Excluded cells are the ones the
-  run really leaves out.
-* A cell has the color of the node working on it, and turns green when any node finishes it.
-* Normal rows and proof totals do not change.\
-  Speed, cost and active cells include the test,
-  because the node really is busy.
-* The row goes away 30 s after the last cell finishes, or as soon as no node is working on
-  the run (failed, stopped, offline).
+Test runs appear as `TEST 1` / `TEST 2` rows with a Testing Checkpoints box (or Program run box for `--program`) and never alter proof totals.
+Rows clear `30 s` after finishing; `local-pc` renders as `LOCAL` (violet) and stays excluded from Bench & ETA.
 
 ### The shared visuals
 
-This section says what every test run shows on the dashboard, and when a run may leave a mark out.\
-It exists so that a new kind of run looks like the others, and so that a mark is left out for a reason, not by habit.
+Every test run shows a `TEST` grid row, fractional percentage (`>= 1%` running, `< 100%` until done), `‹ about` metadata box, and standard cell colors (node color = active, green = done, red = failed, faint = absent).
+Conditional marks are declared in `RUN_MARKS` (`docs/dashboard.html`) and checked by `analysis/test_dashboard_marks.py`.
 
-Every run shows these, whatever it tests:
-
-* **A row for each t:** its own cells on the grid, in its color with its `TEST` tag, drawn by the same code as the proof's rows.
-* **A row percentage:** finished cells plus the fraction done of each cell still running, as a share of the cells in the row, by the same rule as the proof's rows.\
-  It stays under 100% until every cell is finished, and shows at least 1% while any cell runs, so a row that is all under way does not read 0%.
-* **A box:** what kind of test it is, what it is for (`‹ about`), who started it and when it began.
-* **Cell colors:** active in the color of the node working on it, done in green, failed in red, and faint where the run has no cell.
-* **Nothing counted as proof:** its totals stay out of the proof's.
-
-Some marks depend on how the work is run.\
-Each one has a rule.
-
-* **Node action marks (the "work pills"):** the small marks beside a t row that show what each node is doing, such as a claim, a steal or a split.\
-  Every row has one mark for each node on the dashboard (a node whose provider box is switched off leaves its mark out), always in the same order.\
-  A mark is lit only for a node that is working for that row's own run, so a run on one node lights one mark and the others stand dimmed.\
-  A tick box, "only working nodes' marks", draws just the lit ones.\
-  A program job (`docs/JOBS.md`) runs on one node by definition, so it shows none.
-* **Event counts:** the counts of those events under the box.\
-  They follow the action marks: no marks, no counts.\
-  A box lists only the actions its run can emit, so a zero means "none happened", never "none can".\
-  A search run lists all of them, except `steal` unless it works from a shared queue.\
-  A survivor check lists claim, complete and recertify.\
-  A certificate check and a recheck list claim and complete.\
-  A count that is not zero is always shown.\
-  A new kind of run says its list in `RUN_ACTIONS` in `docs/dashboard.html`; `analysis/test_dashboard_actions.py` checks it against the run's emit sites.
-* **Progress of a cell:** its bar, its percentage and its `n/m` count.\
-  A run shows one only for a cell whose progress it measures.\
-  Work that covers all the cells at once, such as an exact re-check of a whole folder, has one progress: it is drawn once, as one row in the task list.\
-  The cells stay lit on the grid.\
-  A program says so by listing those cells as `shared_cells` in `stages.json`.\
-  The same bar repeated on every cell counts as a bar the run does not measure, and must not be drawn.
-* **Survivor and pisot marks:** shown only by a run that searches or checks survivors.
-* **Frozen mark (🧊):** shown only for a task whose count moves inside a step, so that an unchanged count means stuck.\
-  A program run has long steps and no such count, so it shows none; its box has the step timer instead.\
-  A certificate check and a recheck show none either: they report a group only when it ends, so one large group looks the same as a stuck one.\
-  Whether a certificate check is alive is told by the feed's dot and by the line about every minute in its `worker.log`.
-* **Time left:** an estimate is shown only while it can be believed.\
-  A run that has no estimate says nothing, for example once the step now has run longer than the average of the steps done.\
-  A figure that is already wrong is worse than none.
-
-A kind of run may leave out another shared mark only if this section says so, with the reason.\
-A new omission changes this section, so say so in the pull request.
-
-The rules are one table in the page, `RUN_MARKS` in `docs/dashboard.html`, with a line for each kind of run (the `work` it writes into `run.json`).\
-A new kind of run adds its line there.\
-`python3 analysis/test_dashboard_marks.py` fails until it has one, because a kind with no line would be drawn as a search.\
-A run whose `work` is not in the table, such as a search run or a power-on self-test, is drawn as a search.\
-A run can also say it itself: a program that writes `stages.json` adds `shows`, true or false for each of `action_marks`, `event_key`, `frozen_mark`, `peak_band`, `survivor_marks` and `counts_steps`.\
-It overrides the table for that run, and the page ignores any other key.\
-Only kinds whose `stages.json` the watcher passes on can say it: a checker run, a certificate check, a recheck and a program.
-
-Where the page does not follow these rules yet:
-
-* **Wording in a program run's cell detail:** the line under the grid counts `subtasks`, where the task list says `steps`.
+- **Node marks & event counts:** only for multi-node, search, or check runs (not `--program`); event lists live in `RUN_ACTIONS` (`analysis/test_dashboard_actions.py`); `steal` only on shared queues.
+- **Cell progress:** only when measured per cell; shared work declares `shared_cells` in `stages.json` (one task row).
+- **Frozen mark (🧊) & time left:** frozen appears only when counts move inside a step; ETA hides once the current step exceeds its prior average.
+- **Overrides & known gap:** forwarded `stages.json` runs may set `shows` booleans (`action_marks`, `event_key`, `frozen_mark`, `peak_band`, `survivor_marks`, `counts_steps`).
+  Program run cell detail under the grid still says `subtasks` where the task list says `steps`.
 
 ### The kinds of run
 
-This table lists every kind of run, how it is started and which marks the dashboard draws for it.\
-It is here so that you can see at a glance which kinds differ, and so that a new kind has a row to add.\
-The marks are the ones in "The shared visuals" above; the page takes them from `RUN_MARKS`, and a run can also say them itself (`shows`).
+Each run kind sets a `work` value in `run.json` that picks its dashboard marks.
+`job.py` starts every kind; `test.sh` has no `--program`.
 
-| Kind | Started with | `work` in `run.json` | Node marks | Event counts | Frozen mark | Survivor marks |
-|---|---|---|---|---|---|---|
-| Search test run (smoke, benchmark, verification, ETA sample) | `test.sh ... start --t ...`, `job.py start ... --alone` | none | yes | yes | yes | yes |
-| Checker run on known survivors | `test.sh ... --survivors`, `job.py start ... --survivors` | `survivors` | yes | yes | yes | yes |
-| Certificate check | `test.sh ... --certs`, `job.py start ... --certs` | `certs` | yes | yes | no | yes |
-| Recheck of saved certificates | `test.sh ... --recheck`, `job.py start ... --recheck` | `recheck` | yes | yes | no | yes |
-| Power-on self-test (POST) | the node itself, at power-on (`PISOT_POST`) | none | yes | yes | yes | yes |
-| Program run (gate, bench, parity, fin) | `job.py start ... --program ... --code ...` | `program` | no | no | no | no |
-| Watched program (started outside the harness) | `test.sh ... --watch-unit ...`, `job.py start ... --watch-unit ...` | `foreign` | no | no | no | no |
+| Kind | `work` | Marks |
+|---|---|---|
+| Search test | none | node, events, frozen, survivors |
+| Checker run | `survivors` | node, events, frozen, survivors |
+| Cert check | `certs` | node, events, survivors |
+| Recheck | `recheck` | node, events, survivors |
+| Self-test | none | node, events, frozen, survivors |
+| Program run | `program` | none |
 
-* **Node marks:** the marks for the nodes, beside each row of the grid.
-* **Event counts:** the claim, steal and split counts under the run's box.
-* **Frozen mark:** 🧊 on a task whose count has not moved.
-* **Survivor marks:** the survivor and pisot marks on a task row.
-* **A kind with no `work`** is drawn as a search.\
-  A new kind should write its own `work`, so that it gets its own row here and in `RUN_MARKS`.
-* **`job.py` starts every kind.**\
-  `test.sh` has no `--program`.
-
-### The local PC
-
-The local node is drawn as `LOCAL`, in violet, with its own card, sparkline and event marker.
-
-* Its card, the `LOC` column, always stands and is dimmed while the PC is idle.\
-  Its pill,
-  sparkline and marker appear only while a run is going on it.\
-  When the run is stopped, or 30 s
-  after it finishes, the rest of the page looks as if the PC did not exist.
-* A test run on it alone has its row, `TEST` tag and box in the same violet.
-* Its speed counts in Combined Speed.\
-  It is left out of Bench & ETA, which projects the rented
-  machines.
-
-## Check the results
-
-This confirms that a test run's answers are right.
-
-```
-python3 analysis/check_test_run.py --run-dir <node 1 folder> --run-dir <node 2 folder> \
-    --feed <status feed json>
-```
-
-It checks that every cell was done, that the answers match the committed ledger, and that the
-feed showed the same thing.\
-A survivor the ledger left undecided counts as settled if a later
-recheck in `certificates/recert_results.jsonl` settled it.\
-To compare a changed enumerator with an earlier run, pass that
-run's results as `--ledger` with `--strict`.
+- **Start commands:** search (`job.py --alone`, `test.sh --t`), checker (`--survivors`), certs (`--certs`), recheck (`--recheck`), POST (boot `PISOT_POST`), program (`job.py --program --code`).
+- **Frozen mark:** omitted for `certs`, `recheck`, and `program`.
 
 ## What was shown about stops and crashes
 
-Five readiness runs (`ready-2` to `ready-6`) put three nodes on one shared t=12 test job and broke them on purpose.\
-The script that drove them is removed.\
-The reports are in `~/pisot-test-runs/ready-N/report.md` on the laptop (WSL).
+*Future home: `pisot-lab`*
 
-The plan: preempt one node at 10 minutes and bring it back 5 minutes later, and crash another at 20.\
-Then give the first node a clean stop at 30 and resume it 2 minutes later, with a 30-minute lease.
+Readiness and machine-loss runs test whether interrupted jobs recover cleanly with matching answers.
+These findings guide lease sizes, fault hooks, and the held-cells setting.
+
+Five readiness runs (`ready-2` to `ready-6`, reports in WSL `~/pisot-test-runs/ready-N/report.md`, driver `13d4228`) tested recovery on `t=12` (`26` cells, `3` nodes, `30 min` lease).
+Each injected preemption (`+10 min`), crash (`+20 min`), and clean stop (`+30 min`).
 
 | Run | Done | Takeover |
 |---|---|---|
-| `ready-2` | 17 of 26 | 5 of 5, 27.7 min |
-| `ready-3` | 17 of 26 | 4 of 4, 27.4 min |
-| `ready-4` | 18 of 26 | 4 of 4, 27.1 min |
-| `ready-5` | 11 of 26 | 5 of 5, 28.9 min |
-| `ready-6` | 12 of 26 | 5 of 5, 27.9 min |
+| `ready-2` | `17` of `26` | `5/5`, `27.7 min` |
+| `ready-3` | `17` of `26` | `4/4`, `27.4 min` |
+| `ready-4` | `18` of `26` | `4/4`, `27.1 min` |
+| `ready-5` | `11` of `26` | `5/5`, `28.9 min` |
+| `ready-6` | `12` of `26` | `5/5`, `27.9 min` |
 
-- **Done:** cells with a result, of the 26 in the job.
-- **Takeover:** the cells the crashed node held, claimed again by another node, and how long after the crash the last one was.
+- **Verified:** preemptions drained in `0.2–26.1 s` (`0.0` core-s lost, resumed in `6.5–8.1 min`); clean stops drained in `0.3–1.9 s` (`0.0` core-s lost, resumed in `3.6–4.6 min`); zero duplicate completions.
+  `ready-5` (`11` cells) and `ready-6` (`12` cells) matched the ledger (`ready-2..4` compared `0`; all `5` ended `FAILED` with `8–15` unfinished).
+- **The lease trap:** idle nodes leave after `45 s`, while crashed claims stay locked up to `30 min`; `PISOT_HELD_WAIT_SEC=60` exits after `1 min`.
+  The opt-in fix is `PISOT_JOBS_STAY_FOR_HELD_MIN` ([JOBS.md](JOBS.md#held-cells)).
+- **Testing lessons:** `t=10` finishes too fast (`2.5 min`); size runs from measurements, not ledger core-hours (~`4x` too high); use built-in fault hooks ([JOBS.md](JOBS.md#fault-settings)).
+  AWS Spot poweroff takes ~`6 min` to confirm and immediate restart hits `IncorrectSpotRequestState` (`SPOT_RETRY_SEC`).
+  Not tested: crash losing recent disk writes, lease optimality, or throughput.
 
-- **Preemption:** each drained in 0.2 to 26.1 s with 0.0 core-seconds lost, and was working again after 6.5 to 8.1 minutes.
-- **Clean stop:** four runs recorded a drain of 0.3 to 1.9 s with 0.0 core-seconds lost, and the node worked again after 4.5 to 4.6 minutes.\
-  `ready-5` has no drain figures (it worked again after 3.6 minutes).
-- **Duplicates:** no cell was finished by more than one node.
-- **Why all five say FAILED:** 8 to 15 of the 26 cells had no result when each run ended.\
-  No report lists a wrong answer, or a cell lost after the crash.\
-  The reports do not record why the runs ended with cells unfinished.
-- **Answers:** only `ready-5` (11 cells) and `ready-6` (12 cells) compared their finished cells with the ledger; the first three say "0 compared".
+### Losing the machine mid-job (`2026-12-30`)
 
-What to keep from the attempts:
+These runs cut power to the GCP Spot machine (`gcs-cent1`) running a pinned test job, to verify recovery and answers.
+Each used `job.py interrupt` ([JOBS.md](JOBS.md#interrupting-a-machine)) on `34` `t=11` cells, pin `6c44a9d`, `PISOT_TEST_LEASE_TTL=300`, and `--copy-results`.
 
-- **The lease trap:** a node out of work powers off after the grace (`PISOT_IDLE_GRACE_MIN`, default 5 minutes), but a crashed node's cells stay locked for the lease, up to 30 minutes.\
-  Survivors can be off before those cells are free, so the readiness runs set the grace to 30 to 40 minutes.
-- **The same trap for jobs from the job list:** `cluster/jobs.py` gives every search job, proof ones too, `PISOT_HELD_WAIT_SEC=60`, so the worker leaves after a minute.\
-  Found by reading the code on 2026-12-27, not run end to end.\
-  Stranded cells stay undone; none is counted as done.
-- **The fix, off by default:** `PISOT_JOBS_STAY_FOR_HELD_MIN` keeps such a node up while held cells may free up (`docs/JOBS.md`, "Held cells").
-- **A crash test must hold cells:** `t=10` finished in 2.5 minutes on three nodes, before the crash, so the takeover was never tested.
-- **A crash on purpose:** a job can now kill its worker once and fail one cell (`docs/JOBS.md`, "Fault settings"); a fault that never happens ends the run with status `2`.
-- **Size the work from a measurement,** not the ledger: ledger core-hours ran about four times too high on current code.
-- **AWS spot:** a cloud power-off takes about 6 minutes to confirm, and starting a node right after a stop fails with `IncorrectSpotRequestState`, so `node_start` retries (`SPOT_RETRY_SEC`).
-- **Not shown:** a crash that loses recent writes (the crash was a disk sync, then power off), that 30 minutes is a good lease, or any speed.
-- **The code:** the last `main` commit with the script is `13d4228`.\
-  A driver built on `job.py` is unmerged on the branch `origin/readiness-update`.
+| Run | Cut | Result |
+|---|---|---|
+| `intr-g-1` | `notice` | PASS |
+| `intr-g-2` | `abrupt` | void |
+| `intr-g-3` | `abrupt` | PASS |
+| `intr-base-1` | none | reference |
+
+- **`intr-g-1`:** normal shutdown; back in `117 s`; worker drained in `0.18 s`; resumed and finished all `34` cells.
+  Powered off once more with `4` cells leased, and a second power-on finished (cause unknown; journal unreadable).
+- **`intr-g-2`:** void; cut landed `5 s` after the job finished (`--check` correctly failed).
+- **`intr-g-3`:** power cut (`gcloud compute instances reset`) at `10` of `34` cells; back in `49 s`; worker resumed `74 s` after cut with `done=14`, finished all `34`.
+- **`intr-base-1`:** uncut reference on `oci-s3-ad1` and `oci-e5-ad1` (`31 min 45 s`, ~`$0.07`); passed on all `34` cells.
+- **Answers:** `check_test_run.py` passed on all `34` cells in every finished run; both cut runs pass `--check --baseline intr-base-1` with identical notes (`B11 d1 L2–L5`: `2`, `326`, `1119`, `326` dead `EMPTY` candidates).
+- **Lease wait:** `2` of `5` claimed cells in `intr-g-3` were reclaimed at ~`305 s` and `325 s` (fits `300 s` lease); the other `3` showed no new claim event (unexplained; `--check` does not test this).
+- **Cost & gaps:** ~`$0.10` per cut run.
+  Not shown: real Spot reclaim, Spot capacity return, AWS, and proof jobs.
 
 ## Open decisions
 
-These two need Drew's choice before anyone builds them.
+*Future home: `pisot-spec` (splits with `pisot-fleet`)*
 
-1. **Case B's short walk in the proof checker.** Without it, the checker run above took a third
-   of the seconds, with the same answers. Changing `ASTRA_CAP_B` in `recertify.py` changes the
-   proof path, so it needs Drew and a review by Fable.
-2. **`test.sh` and the job list.** Both keep a node on between runs and can run the checker
-   (`docs/JOBS.md`). Decide whether test runs become jobs, or the two stay apart as now.
+Two open choices need Drew's decision before changing the proof path or removing the last `test.sh` wrapper.
+
+1. **Case B short walk in proof checker:** disabling it (`ASTRA_CAP_B` in `recertify.py`) cut checker time to a third with identical answers, but changes the proof path and needs Drew + Fable review.
+2. **`test.sh` vs job list:** cloud `test.sh` now forwards to `job.py` (`#818`); decide whether `local-pc` also converges onto `job.py`.

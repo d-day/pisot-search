@@ -11,11 +11,19 @@ copied from a node. The baseline is the committed ledger, so only the candidate 
 
 Matching answers on finished cells shows that the cut lost nothing known. It does not show the cut
 is sound: that stays with a mathematical review (docs/FABLE_REVIEW.md).
-Exit status of `report`: 0 all answers match and every cell finished, 1 an answer differs, 2 cells unfinished.
+Exit status of `report` (and `wait`), the first that applies:
+  1  an answer differs from the ledger
+  3  a cube-pair cut fault (cpc_cert_fail, cpc_ovf, cpc_ovf_nodes or cpc_fp_unsupported above zero):
+     not a clean run
+  2  cells unfinished
+  4  every cell finished, but some had no ledger row: their answers were not compared
+  0  every cell finished, was compared with a ledger row and has the same answers, and no fault
 """
 import argparse
 import json
+import math
 import os
+import re
 import sys
 import time
 
@@ -26,6 +34,8 @@ sys.path.insert(0, os.path.join(REPO, 'analysis'))
 sys.path.insert(0, HERE)
 
 REFERENCE = os.path.join(REPO, 'analysis', 'reference_cells.json')
+FLEET = os.path.join(REPO, 'docs', 'fleet.json')
+SOUNDNESS_NOTE = 'Matching answers show nothing known was lost. They do not show the cut is sound.'
 SECONDS_MAX = 2500      # ledger seconds of a single reference cell
 PAIR_MAX = 15000        # ledger seconds of the first cell of a pair (see pick)
 T_RANGE, L_RANGE = (11, 13), (5, 8)     # fixed, so a later row in the ledger does not change the set
@@ -129,31 +139,243 @@ def read_done(queue, cells):
 
 def judge(got, base, resolved=None, reference=()):
     """The findings from comparing the candidate's rows with the ledger's.
-    Search size is summed only over cells that neither side took from the cache. Returns a dict:
-    problems, notes, missing, searched (candidate nodes), baseline (ledger nodes), counted and
-    left_out (cells in and out of the sum)."""
+    Search size is summed only over cells that neither side took from the cache and that have no
+    cube-pair cut fault. Returns a dict: problems (answers that differ), faults (rows whose cut
+    switched itself off: not a clean run, whatever the answers), notes, missing, compared (cells
+    whose answers were compared with a ledger row), uncompared (finished cells with no ledger row),
+    searched (candidate nodes), baseline (ledger nodes), counted and left_out (cells in and out of
+    the sum), fault_left_out (cells left out because of a fault), per_cell, ratio, shrink_factor,
+    shrink_se, shrink_ci95, and cells_affected."""
     import check_test_run as ctr
     problems, notes, searched, baseline, counted, left_out = [], [], 0, 0, 0, []
+    faults, fault_left_out, compared, uncompared = [], [], 0, []
+    per_cell = []
     for key in sorted(got):
+        f_got = ctr.fault_problem(got[key], 'the candidate')     # checked first, with or without a reference
+        if f_got:
+            faults.append(f'{ctr.name(key)}: {f_got}')
         ref = base.get(key)
         if ref is None:
             notes.append(f'{ctr.name(key)}: the ledger has no row to compare with')
+            uncompared.append(cell_of(key))
             continue
         ref = ctr.with_rechecks(key, ref, resolved or {})
+        f_ref = ctr.fault_problem(ref, 'the ledger')
+        if f_ref:
+            faults.append(f'{ctr.name(key)}: {f_ref}')
+        compared += 1
         bad, minor = ctr.compare_answers(got[key], ref, 'the candidate', 'the ledger')
         problems += [f'{ctr.name(key)}: {p}' for p in bad]
         notes += [f'{ctr.name(key)}: {m}' for m in minor]
         a = (got[key].get('split') or {}).get('nodes_total') or 0
         b = (ref.get('split') or {}).get('nodes_total') or 0
-        if a and b and not got[key].get('qcache_hit') and not ref.get('qcache_hit'):
+        if f_got or f_ref:
+            fault_left_out.append(cell_of(key))
+        elif a and b and not got[key].get('qcache_hit') and not ref.get('qcache_hit'):
             searched += a
             baseline += b
             counted += 1
+            per_cell.append({
+                'cell': cell_of(key),
+                'searched': a,
+                'baseline': b,
+                'ratio': a / b,
+                'shrink_factor': b / a,
+            })
         else:
             left_out.append(cell_of(key))
+    ratio = (searched / baseline) if baseline > 0 else None
+    shrink_factor = (baseline / searched) if searched > 0 else None
+    shrink_se = None
+    shrink_ci95 = None
+    if len(per_cell) >= 2:
+        logs = [math.log(r['shrink_factor']) for r in per_cell]
+        mean_log = sum(logs) / len(logs)
+        var_log = sum((x - mean_log) ** 2 for x in logs) / (len(logs) - 1)
+        shrink_se = math.sqrt(var_log / len(logs))
+        shrink_ci95 = [math.exp(mean_log - 1.96 * shrink_se), math.exp(mean_log + 1.96 * shrink_se)]
+    cells_affected = [r['cell'] for r in per_cell if r['searched'] != r['baseline']]
     missing = [cell_of(k) for k in reference if k not in got]
-    return {'problems': problems, 'notes': notes, 'missing': missing,
-            'searched': searched, 'baseline': baseline, 'counted': counted, 'left_out': left_out}
+    return {'problems': problems, 'faults': faults, 'notes': notes, 'missing': missing,
+            'compared': compared, 'uncompared': uncompared, 'fault_left_out': fault_left_out,
+            'searched': searched, 'baseline': baseline, 'counted': counted, 'left_out': left_out,
+            'per_cell': per_cell, 'ratio': ratio, 'shrink_factor': shrink_factor,
+            'shrink_se': shrink_se, 'shrink_ci95': shrink_ci95, 'cells_affected': cells_affected}
+
+
+def verdict_label(verdict):
+    """Human-readable verdict code matching exit_status() priority."""
+    if verdict['problems']:
+        return 'FAIL_ANSWERS'
+    if verdict.get('faults'):
+        return 'FAIL_FAULTS'
+    if verdict['missing']:
+        return 'INCOMPLETE'
+    if verdict.get('uncompared'):
+        return 'UNCOMPARED'
+    return 'PASS'
+
+
+def build_verdict(job_id, ref_cells, found, verdict, cost_by_kind, state=None):
+    """Clean JSON-serializable verdict artifact for an evaluation job."""
+    actual_cost = round(sum(cost_by_kind.values()), 4) if cost_by_kind else None
+    ratio = verdict.get('ratio')
+    if ratio is None and verdict.get('baseline'):
+        ratio = verdict['searched'] / verdict['baseline']
+    shrink = verdict.get('shrink_factor')
+    if shrink is None and verdict.get('searched'):
+        shrink = verdict['baseline'] / verdict['searched']
+    return {
+        'job_id': job_id,
+        'state': state,
+        'verdict': verdict_label(verdict),
+        'finished_cells': len(found),
+        'total_cells': len(ref_cells),
+        'cells_affected': list(verdict.get('cells_affected') or []),
+        'shrink_factor': shrink,
+        'shrink_ci95': list(verdict['shrink_ci95']) if verdict.get('shrink_ci95') else None,
+        'ratio': ratio,
+        'baseline_comparison': {
+            'searched': verdict.get('searched', 0),
+            'baseline': verdict.get('baseline', 0),
+            'compared': verdict.get('compared', len(found)),
+            'uncompared': list(verdict.get('uncompared') or []),
+            'problems': list(verdict.get('problems') or []),
+            'faults': list(verdict.get('faults') or []),
+        },
+        'per_cell': list(verdict.get('per_cell') or []),
+        'actual_cost_usd': actual_cost,
+        'cost_by_kind': dict(cost_by_kind) if cost_by_kind is not None else None,
+        'soundness_note': SOUNDNESS_NOTE,
+    }
+
+
+def quote_cost(cells, reference_path=REFERENCE, fleet_path=FLEET, rows=None):
+    """Estimate core-seconds, wall time, and dollar cost for a list of cells.
+
+    Reads timings from reference_cells.json first, then ledger rows. Uses the cheapest wakeable
+    node in docs/fleet.json (state=exists, takes_jobs!=false, non-local, hourly_usd>0, vcpus).
+    """
+    ref_sec = {}
+    if reference_path and os.path.isfile(reference_path):
+        for c in load_reference(reference_path):
+            if c.get('ledger_seconds') is not None:
+                ref_sec[c['cell']] = float(c['ledger_seconds'])
+    if rows is None:
+        try:
+            rows = ledger_rows()
+        except OSError:
+            rows = {}
+    known, unknown = [], []
+    core_seconds = 0.0
+    for cell in cells:
+        if cell in ref_sec:
+            core_seconds += ref_sec[cell]
+            known.append(cell)
+            continue
+        try:
+            key = key_of(cell)
+        except ValueError:
+            unknown.append(cell)
+            continue
+        r = rows.get(key)
+        if r is not None and r.get('elapsed') is not None:
+            core_seconds += float(r['elapsed'])
+            known.append(cell)
+        else:
+            unknown.append(cell)
+    node = None
+    try:
+        with open(fleet_path) as f:
+            fleet = json.load(f).get('nodes') or []
+        wakeable = [
+            n for n in fleet
+            if n.get('state') == 'exists'
+            and n.get('takes_jobs', True) is not False
+            and n.get('provider') != 'local'
+            and (n.get('hourly_usd') or 0) > 0
+            and (n.get('vcpus') or 0) > 0
+        ]
+        if wakeable:
+            node = min(wakeable, key=lambda n: (n['hourly_usd'], -n['vcpus']))
+    except OSError:
+        node = None
+    est_wall_sec = None
+    est_cost_usd = None
+    if node is not None and known:
+        est_wall_sec = core_seconds / node['vcpus']
+        est_cost_usd = (est_wall_sec / 3600.0) * node['hourly_usd']
+    notes = []
+    if unknown:
+        notes.append(f'{len(unknown)} cell(s) have no prior ledger timing: {", ".join(unknown[:5])}'
+                     + ('...' if len(unknown) > 5 else ''))
+    if node is None:
+        notes.append('no wakeable priced node found in fleet.json')
+    return {
+        'cells': list(cells),
+        'known_cells': known,
+        'unknown_cells': unknown,
+        'core_seconds': round(core_seconds, 1),
+        'node': node['name'] if node else None,
+        'vcpus': node['vcpus'] if node else None,
+        'hourly_usd': node['hourly_usd'] if node else None,
+        'est_wall_sec': round(est_wall_sec, 1) if est_wall_sec is not None else None,
+        'est_cost_usd': round(est_cost_usd, 4) if est_cost_usd is not None else None,
+        'note': '; '.join(notes) if notes else None,
+    }
+
+
+def format_quote(q):
+    """One-to-two line pre-launch cost quote."""
+    if not q['known_cells']:
+        return f'cost quote: no prior ledger timing for {len(q["cells"])} cell(s)' + (f' ({q["note"]})' if q.get('note') else '')
+    head = (f'cost quote: ~{q["core_seconds"]:,.0f} ledger core-s across '
+            f'{len(q["known_cells"])}/{len(q["cells"])} cell(s)')
+    if q['node'] and q['est_wall_sec'] is not None and q['est_cost_usd'] is not None:
+        head += (f' (~{q["est_wall_sec"]:,.0f} s, ~${q["est_cost_usd"]:.2f} on '
+                 f'{q["node"]} [{q["vcpus"]} vCPU, ${q["hourly_usd"]:g}/hr])')
+    if q.get('note'):
+        head += f'; note: {q["note"]}'
+    return head
+
+
+_REPORT_COST_RE = re.compile(r'About \$([0-9]+(?:\.[0-9]+)?) of node time', re.IGNORECASE)
+
+
+def default_ledger_uri(jobs_uri):
+    """Derive s3://<bucket>/cost from an s3://<bucket>/... job queue URI, else ''."""
+    if not jobs_uri or not jobs_uri.startswith('s3://'):
+        return ''
+    bucket = jobs_uri[5:].split('/', 1)[0].strip()
+    return f's3://{bucket}/cost' if bucket else ''
+
+
+def local_run_cost(job_id, runs_dir=None):
+    """Sum modelled node cost from copied report.md files under TEST_RUNS_DIR/<job_id>."""
+    base = os.path.join(runs_dir or os.environ.get('TEST_RUNS_DIR') or os.path.expanduser('~/pisot-test-runs'), job_id)
+    if not os.path.isdir(base):
+        return None
+    paths = []
+    for entry in sorted(os.listdir(base)):
+        sub = os.path.join(base, entry, 'report.md')
+        if os.path.isfile(sub):
+            paths.append(sub)
+    if not paths:
+        single = os.path.join(base, 'report.md')
+        if os.path.isfile(single):
+            paths.append(single)
+    total = 0.0
+    found = False
+    for path in paths:
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                text = f.read()
+        except OSError:
+            continue
+        for m in _REPORT_COST_RE.finditer(text):
+            total += float(m.group(1))
+            found = True
+    return {'test': round(total, 4)} if found else None
 
 
 def job_cost(store, job_id, since_ts, now=None):
@@ -176,15 +398,32 @@ def format_report(job_id, ref_cells, found, verdict, cost_by_kind, state=None):
     if verdict['problems']:
         lines.append(f'  ANSWERS DIFFER from the ledger ({len(verdict["problems"])}):')
         lines += [f'    {p}' for p in verdict['problems']]
-    elif found:
-        lines.append(f'  answers: the same as the ledger on the {len(found)} finished cell(s)'
-                     + (' (not all of them: see above)' if verdict['missing'] else ''))
+    else:
+        compared = verdict.get('compared', len(found))
+        uncompared = verdict.get('uncompared', [])
+        if compared:
+            lines.append(f'  answers: the same as the ledger on the {compared} compared cell(s)'
+                         + (' (not all of them: see above)' if verdict['missing'] else ''))
+        if uncompared:
+            lines.append(f'  answers not compared, no ledger row: {", ".join(uncompared)}')
+    if verdict.get('faults'):
+        lines.append(f'  CUT FAULTS, not a clean run ({len(verdict["faults"])}); left out of the search size:')
+        lines += [f'    {f}' for f in verdict['faults']]
     if verdict['baseline']:
         ratio = verdict['searched'] / verdict['baseline']
+        shrink = verdict.get('shrink_factor')
+        if shrink is None and verdict['searched']:
+            shrink = verdict['baseline'] / verdict['searched']
+        ci = verdict.get('shrink_ci95')
+        shrink_txt = ''
+        if shrink is not None:
+            shrink_txt = f', {shrink:.2f}x shrink' + (f' (95% CI {ci[0]:.2f}x–{ci[1]:.2f}x)' if ci else '')
         lines.append(f'  search size: {verdict["searched"]:,} against the ledger\'s {verdict["baseline"]:,} '
-                     f'({ratio:.2f}x, smaller is better), over {verdict["counted"]} cell(s)'
+                     f'({ratio:.2f}x, smaller is better{shrink_txt}), over {verdict["counted"]} cell(s)'
                      + (f'; left out, because a cache supplied a side: {", ".join(verdict["left_out"])}'
                         if verdict['left_out'] else ''))
+        affected = verdict.get('cells_affected') or []
+        lines.append('  cells affected: ' + (', '.join(affected) if affected else 'none'))
     else:
         lines.append('  search size: nothing to compare yet')
     if cost_by_kind is None:
@@ -196,7 +435,7 @@ def format_report(job_id, ref_cells, found, verdict, cost_by_kind, state=None):
                      ', '.join(f'{k} ${v:.2f}' for k, v in sorted(cost_by_kind.items())))
     if verdict['notes']:
         lines.append(f'  notes ({len(verdict["notes"])}): ' + '; '.join(verdict['notes'][:5]))
-    lines.append('  Matching answers show nothing known was lost. They do not show the cut is sound.')
+    lines.append('  ' + SOUNDNESS_NOTE)
     return '\n'.join(lines)
 
 
@@ -216,6 +455,7 @@ def resolve_cells(profile, cells_arg, reference_path):
 def cmd_run(a):
     import job as jobcmd
     cells = resolve_cells(a.profile, a.cells, a.reference)
+    print(format_quote(quote_cost(cells, reference_path=a.reference)))
     argv = ['start', a.id, '--cells', ','.join(cells), '--kind', 'verification', '--by', a.by or 'evaluate',
             '--priority', str(a.priority), '--what', a.what, '--learn', a.learn, '--series', a.series]
     argv += ['--searcher', a.searcher]
@@ -227,6 +467,8 @@ def cmd_run(a):
         argv += ['--budget', str(a.budget)]
     for kv in a.enum_q or []:
         argv += ['--enum-q', kv]
+    if getattr(a, 'queue_only', False):
+        argv += ['--queue-only']
     if a.wake:
         argv += ['--wake', str(a.wake)] + (['--yes'] if a.yes else []) + (['--dry-run'] if a.dry_run else [])
         if a.prefer != 'cheapest':
@@ -264,11 +506,41 @@ def cmd_report(a):
     found = read_done(S3WorkQueue(queue_uri), keys)
     verdict = judge(found, ledger_rows(), ctr.ws.recert_resolved([ctr.RECHECKS]), keys)
     spent = None
-    uri = a.ledger or os.environ.get('PISOT_COST_LEDGER', '')
+    explicit_uri = a.ledger or os.environ.get('PISOT_COST_LEDGER', '')
+    uri = explicit_uri or default_ledger_uri(store.uri)
     if uri:
-        spent = job_cost(cost.CostStore(uri), a.id, job['created_ts'])
-    print(format_report(a.id, ref_cells, found, verdict, spent, job['state']))
-    return 1 if verdict['problems'] else 2 if verdict['missing'] else 0
+        try:
+            spent = job_cost(cost.CostStore(uri), a.id, job['created_ts'])
+        except Exception:
+            if explicit_uri:
+                raise
+            spent = None
+    if not spent:
+        fallback = local_run_cost(a.id)
+        if fallback is not None:
+            spent = fallback
+    doc = build_verdict(a.id, ref_cells, found, verdict, spent, job['state'])
+    if getattr(a, 'out', None):
+        with open(a.out, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(doc, indent=2) + '\n')
+    if getattr(a, 'json', False):
+        print(json.dumps(doc, indent=2))
+    else:
+        print(format_report(a.id, ref_cells, found, verdict, spent, job['state']))
+    return exit_status(verdict)
+
+
+def exit_status(verdict):
+    """The exit status of `report` for a judge() verdict (see the module docstring)."""
+    if verdict['problems']:
+        return 1
+    if verdict.get('faults'):
+        return 3
+    if verdict['missing']:
+        return 2
+    if verdict.get('uncompared'):
+        return 4
+    return 0
 
 
 def jobcmd_uri(arg):
@@ -303,6 +575,9 @@ def main(argv=None):
     p.add_argument('--series', required=True)
     p.add_argument('--by')
     p.add_argument('--priority', type=int, default=0)
+    p.add_argument('--queue-only', action='store_true',
+                   help='queue it without --wake even when no node that may take it is on (docs/JOBS.md, '
+                        '"A job no node can take")')
     p.add_argument('--wake', type=wake_count, metavar='N|auto',
                    help='then start nodes: N of them, or auto to let the system pick (docs/JOBS.md)')
     p.add_argument('--prefer', choices=('cheapest', 'fastest'), default='cheapest',
@@ -311,11 +586,15 @@ def main(argv=None):
     p.add_argument('--dry-run', action='store_true')
     p = sub.add_parser('wait', help='wait for an evaluation job to finish, then print its report')
     p.add_argument('id')
-    p.add_argument('--poll', type=float, default=15, metavar='SEC', help='how often to look (default 15)')
+    p.add_argument('--poll', type=float, default=5, metavar='SEC', help='how often to look (default 5; nodes read the job list every 5 s)')
     p.add_argument('--ledger', help='address of the cost ledger, s3://<bucket>/cost')
+    p.add_argument('--json', action='store_true', help='emit verdict JSON instead of text')
+    p.add_argument('--out', metavar='PATH', help='write verdict JSON to PATH')
     p = sub.add_parser('report', help='answers, search size and cost of a finished evaluation')
     p.add_argument('id')
     p.add_argument('--ledger', help='address of the cost ledger, s3://<bucket>/cost')
+    p.add_argument('--json', action='store_true', help='emit verdict JSON instead of text')
+    p.add_argument('--out', metavar='PATH', help='write verdict JSON to PATH')
     sub.add_parser('pick', help='print the reference set the ledger gives')
     a = ap.parse_args(argv)
     if a.cmd == 'pick':

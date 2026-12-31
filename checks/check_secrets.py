@@ -5,7 +5,7 @@
     python3 checks/check_secrets.py --all           audit every tracked file (report only, exit 0)
 
 The repository is public (see AGENTS.md). This blocks keys, tokens, private keys,
-real-looking EC2 instance IDs, EBS snapshot and volume IDs, Oracle OCIDs, AWS account IDs in ARNs/URLs, literal ntfy topics and
+real-looking EC2 instance IDs, EBS snapshot and volume IDs, Oracle OCIDs, AWS account IDs in ARNs/URLs, literal ntfy topics, literal Bark keys and
 files that should never be committed. Placeholders such as i-0123456789abcdef0 pass.
 
 Zip archives are opened and their text files scanned with the same rules, including zips inside zips
@@ -34,6 +34,7 @@ RULES = [
     ('Oracle resource ID (OCID)', re.compile(r'\bocid1\.[a-z0-9_]+\.oc1\.[a-z0-9-]*\.[a-z0-9]{20,}')),
     ('AWS account ID', re.compile(r'arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:\d{12}:|\b\d{12}\.dkr\.ecr\.|-\d{12}\.s3[.-]|(?i:account[_ -]?id)\W{1,4}\d{12}\b')),
     ('ntfy topic', re.compile(r'ntfy\.sh/[A-Za-z0-9_-]{3,}|NTFY_TOPIC=["\']?(?:\$\{NTFY_TOPIC:-)?[A-Za-z0-9_-]{3,}')),
+    ('Bark key', re.compile(r'api\.day\.app/[A-Za-z0-9_-]{8,}|BARK_KEY=["\']?(?:\$\{PISOT_BARK_KEY:-)?[A-Za-z0-9_-]{8,}')),
 ]
 
 PLACEHOLDER = re.compile(r'^(?:i|snap|vol)-(?:0123456789abcdef0|x+)$|^(?:i|snap|vol)-([0-9a-f])\1{16}$')
@@ -76,6 +77,8 @@ def scan_line(text, allow=frozenset()):
             if name == 'Oracle resource ID (OCID)' and 'example' in s:     # the placeholder style in cluster/test_cost.py
                 continue
             if name == 'ntfy topic' and re.search(r'(?:ntfy\.sh/|NTFY_TOPIC=["\']?)\$(?!\{NTFY_TOPIC:-)', s):
+                continue
+            if name == 'Bark key' and re.search(r'(?:api\.day\.app/|BARK_KEY=["\']?)\$(?!\{PISOT_BARK_KEY:-)', s):
                 continue
             if sha(s) in allow:
                 continue

@@ -135,6 +135,30 @@ class OracleStop(unittest.TestCase):
         self.assertEqual(h2['content-length'], '0')
         self.assertEqual(h2['x-content-sha256'], base64.b64encode(hashlib.sha256(b'').digest()).decode())
 
+    def test_a_preemptible_machine_is_deleted_not_stopped(self):
+        for how, keep in (('delete-keep-disk', 'true'), ('delete-with-disk', 'false')):
+            with self.subTest(how):
+                url = STOP_URL.replace('action=SOFTSTOP', f'preserveBootVolume={keep}')
+                fake = FakeOracle(self.cert_pem, self.key_pem)
+                calls = []
+
+                def fetch(method, u, headers=None, body=None, fake=fake):
+                    calls.append((method, u, headers, body))
+                    return (204, '') if u == url else fake(method, u, headers, body)
+                self.assertEqual(cloud_stop.stop_oci(fetch=fetch, how=how), 'ok')
+                method, u, h, body = calls[-1]
+                self.assertEqual((method, u, body), ('DELETE', url, None))
+                login = json.loads(next(c for c in calls if c[1] == AUTH_URL)[3])
+                pub = '-----BEGIN PUBLIC KEY-----\n' + login['publicKey'] + '\n-----END PUBLIC KEY-----\n'
+                names, _ = check_signature(self, self.d, pub, 'DELETE', url, h)
+                self.assertEqual(names, ['date', '(request-target)', 'host'])
+                self.assertFalse(any('SOFTSTOP' in c[1] for c in calls))
+
+    def test_an_unknown_way_of_stopping_is_the_plain_stop(self):
+        fake = FakeOracle(self.cert_pem, self.key_pem)
+        self.assertEqual(cloud_stop.stop_oci(fetch=fake, how='delete'), 'ok')
+        self.assertEqual([c[1] for c in fake.calls if c[0] != 'GET'], [AUTH_URL, STOP_URL])
+
     def test_the_private_key_is_not_left_on_disk(self):
         seen = []
         real = tempfile.TemporaryDirectory

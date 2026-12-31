@@ -26,6 +26,52 @@ class RateTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             bg.calc_max_minutes('VM.Standard.E2.1.Micro', bg.HARD_ACCOUNT_CEILING_USD + 1)
 
+    def test_watch_budget_uses_monotonic_clock_and_retries_failed_poweroff(self):
+        """Regression (SM-BUG-33): wall clock jump must not trigger cap; failed poweroff must not exit."""
+        from unittest import mock
+
+        class StopTest(Exception):
+            pass
+
+        mono_vals = iter([100.0, 160.0, 220.0])  # only 60s elapsed
+        wall_vals = iter([1000.0, 1000.0 + 360000.0, 1000.0 + 360000.0])  # huge NTP jump forward
+        sleep_calls = {'n': 0}
+
+        def fake_sleep(_s):
+            sleep_calls['n'] += 1
+            if sleep_calls['n'] >= 2:
+                raise StopTest()
+
+        with mock.patch.object(bg.time, 'monotonic', side_effect=lambda: next(mono_vals)), \
+                mock.patch.object(bg.time, 'time', side_effect=lambda: next(wall_vals)), \
+                mock.patch.object(bg.time, 'sleep', side_effect=fake_sleep), \
+                mock.patch.object(bg, '_worker_alive', return_value=True), \
+                mock.patch.object(bg, '_ntfy', return_value=True), \
+                mock.patch.object(bg.subprocess, 'run') as mock_run:
+            with self.assertRaises(StopTest):
+                bg.watch_budget('c4-highcpu-32', 10.0, '', idle_kill_min=0)
+            mock_run.assert_not_called()
+
+        # Failed sudo poweroff must retry rather than returning 0 silently.
+        poweroff_calls = {'n': 0}
+
+        def fake_sub(cmd, **kw):
+            if cmd == ['sudo', 'poweroff']:
+                poweroff_calls['n'] += 1
+                return mock.Mock(returncode=1 if poweroff_calls['n'] == 1 else 0)
+            return mock.Mock(returncode=0)
+
+        mono_cap = iter([0.0, 360000.0, 360060.0])
+        with mock.patch.object(bg.time, 'monotonic', side_effect=lambda: next(mono_cap)), \
+                mock.patch.object(bg.time, 'sleep', lambda _s: None), \
+                mock.patch.object(bg, '_worker_alive', return_value=False), \
+                mock.patch.object(bg, '_signal_main_workers'), \
+                mock.patch.object(bg, '_cloud_stop', lambda: None), \
+                mock.patch.object(bg, '_ntfy', return_value=True), \
+                mock.patch.object(bg.subprocess, 'run', side_effect=fake_sub):
+            bg.watch_budget('c4-highcpu-32', 1.0, '', idle_kill_min=0)
+        self.assertEqual(poweroff_calls['n'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

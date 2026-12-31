@@ -76,7 +76,7 @@ fn read_text(p: &Path) -> Result<String, String> {
     let mut f = std::fs::File::open(p).map_err(|e| format!("{}: {}", p.display(), e))?;
     let mut s = String::new();
     if p.extension().map_or(false, |x| x == "gz") {
-        flate2::read::GzDecoder::new(f).read_to_string(&mut s).map_err(|e| format!("{}: {}", p.display(), e))?;
+        flate2::read::MultiGzDecoder::new(f).read_to_string(&mut s).map_err(|e| format!("{}: {}", p.display(), e))?;
     } else {
         f.read_to_string(&mut s).map_err(|e| format!("{}: {}", p.display(), e))?;
     }
@@ -91,6 +91,7 @@ struct Out {
     qclaims: [usize; 2],
     splits: usize,
     bad_records: usize,
+    report_failed: bool,
     worst: Option<f64>,
     msgs: Vec<String>,
     table: Vec<String>,
@@ -108,6 +109,7 @@ impl Out {
         }
         self.splits += o.splits;
         self.bad_records += o.bad_records;
+        self.report_failed |= o.report_failed;
         self.visited += o.visited;
         if let Some(w) = o.worst {
             self.worst = Some(self.worst.map_or(w, |x| x.max(w)));
@@ -117,7 +119,7 @@ impl Out {
         self.l2.extend(o.l2);
     }
     fn failed(&self) -> bool {
-        self.leaves[1] + self.claims[1] + self.claims2[1] + self.qclaims[1] + self.bad_records > 0
+        self.report_failed || self.leaves[1] + self.claims[1] + self.claims2[1] + self.qclaims[1] + self.bad_records > 0
     }
 }
 
@@ -139,8 +141,29 @@ fn trunc(s: &str) -> String {
     }
 }
 
+/// The same rules as `record_type` in certify2.py: a q record has `Q` and no root field; a root record has no `Q`;
+/// only `leaf2` has `a2`, `mu2` and `sg2`; only `claim2` has `A1`. Other fields that do not belong to a record
+/// (for example `cls` on a claim) are not refused here.
+fn fields_ok(r: &Rec) -> Result<(), String> {
+    if matches!(r.ty.as_str(), "qleaf" | "qsplit" | "qclaim") {
+        if r.q.is_none() || r.mask.is_some() || r.cls.is_some() || r.cuts.is_some() || r.counts.is_some() || r.range.is_some() {
+            return Err("expected a known-Q record".into());
+        }
+    } else if r.q.is_some() {
+        return Err("invalid root record: it has a Q field".into());
+    }
+    if r.ty != "leaf2" && (r.a2.is_some() || r.mu2.is_some() || r.sg2.is_some()) {
+        return Err("second moment fields require leaf2".into());
+    }
+    if r.a1.is_some() != (r.ty == "claim2") {
+        return Err("A1 belongs to claim2".into());
+    }
+    Ok(())
+}
+
 fn do_record(r: &Rec, qinfos: &HashMap<(i64, String, i64, Vec<i64>), Result<Arc<QInfo>, String>>) -> Item {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Item, String> {
+        fields_ok(r)?;
         match r.ty.as_str() {
             "leaf" | "leaf2" => {
                 let cell = cell_of(r)?;
@@ -335,13 +358,18 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
     if let Some((cell, a1)) = report {
         // diagnostics only, no verdict: per parity class, the A2 on which every initial pattern is excluded
         match a2_range(cell, *a1) {
-            None => println!("no admissible A2"),
-            Some((lo, hi)) => {
+            Err(e) => {
+                out.report_failed = true;
+                println!("ERROR: admissible A_2 for A1 = {}: {}", a1, e);
+            }
+            Ok(None) => println!("no admissible A2"),
+            Ok(Some(span)) => {
+                let (lo, hi) = (span.lo, span.hi);
                 println!("admissible A2 for A1 = {}: {}..{}", a1, lo, hi);
                 for e in 0..2u8 {
                     for o in 0..2u8 {
-                        let mut cv = Cover::new(cell, &db, lo, hi, Some(*a1));
-                        let mut all = Bits::all((hi - lo + 1) as usize);
+                        let mut cv = Cover::new(cell, &db, span, Some(*a1));
+                        let mut all = Bits::all(span.len());
                         for p in initial_patterns(cell).into_iter().filter(|p| p.cls == [e, o]) {
                             let b = cv.cover(&p);
                             all.and(&b);
@@ -371,10 +399,7 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                     let res = (|| -> Result<(), String> {
                         let cell = cell_of(r)?;
                         let range = *need(&r.range, "range")?;
-                        if range[0] > range[1] {
-                            return Err("empty range".into());
-                        }
-                        let mut cv = Cover::new(&cell, &db, range[0], range[1], None);
+                        let mut cv = Cover::new(&cell, &db, ClaimRange::new(range[0], range[1])?, None);
                         let mut bad: Vec<String> = Vec::new();
                         let detail = std::env::var_os("CERTCHECK_DETAIL").is_some();
                         let mut open_by_class: BTreeMap<(i64, [u8; 2]), ()> = BTreeMap::new();
@@ -437,10 +462,7 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                         if r.a2.is_some() {
                             return Err("field a2 in a level-2 claim (its range of A2 is the field range)".into());
                         }
-                        if a2[0] > a2[1] {
-                            return Err("empty range of A2".into());
-                        }
-                        let mut cv = Cover::new(&cell, &db, a2[0], a2[1], Some(a1));
+                        let mut cv = Cover::new(&cell, &db, ClaimRange::new(a2[0], a2[1])?, Some(a1));
                         let mut bad: Vec<String> = Vec::new();
                         for p in initial_patterns(&cell) {
                             let b = cv.cover(&p);
@@ -453,6 +475,12 @@ fn process_group(files: &[PathBuf], claim_lines: &[String], report: Option<&(Cel
                             o.msgs.push(format!("NOTE {}: {}", src, trunc(n)));
                         }
                         if bad.is_empty() {
+                            // the admissible A_2 range must be readable now, so that this group fails (and the
+                            // failure is saved with it), not only the report at the end of the run
+                            if let Err(e) = rootmode::a2_range(&cell, a1) {
+                                o.report_failed = true;
+                                o.msgs.push(format!("ERROR {}: admissible A_2: {}", src, trunc(&e)));
+                            }
                             o.l2.push((r.t, r.case.clone(), r.l, cell.mask as i64, a1, a2[0], a2[1]));
                             Ok(())
                         } else {
@@ -565,6 +593,10 @@ fn main() {
     }
     std::panic::set_hook(Box::new(|_| {}));
     if args[0] == "--selftest" {
+        if args.len() > 1 {
+            eprintln!("certcheck --selftest takes no argument: {:?}", &args[1..]);
+            std::process::exit(2);
+        }
         let ok = std::panic::catch_unwind(selftest).unwrap_or(false);
         println!("RESULT: {}", if ok { "self-test passed" } else { "SELF-TEST FAILED" });
         std::process::exit(if ok { 0 } else { 1 });
@@ -574,6 +606,10 @@ fn main() {
     let mut orphan: Vec<String> = Vec::new();
     let mut nproc = 0usize;
     let mut report: Option<(Cell, i64)> = None;
+    // entries of the folder that are not certificate files: named in the output, never read
+    let mut ignored: Vec<String> = Vec::new();
+    // subfolders could hold certificates: the run fails instead of passing without them
+    let mut subfolders: Vec<String> = Vec::new();
     if args[0] == "--files" {
         groups.insert("files".into(), (args[1..].iter().map(PathBuf::from).collect(), Vec::new()));
     } else if args[0] == "--l2-report" {
@@ -582,7 +618,13 @@ fn main() {
             eprintln!("usage: certcheck --l2-report T CASE L MASK A1 FILE [FILE ...]");
             std::process::exit(2);
         }
-        let num = |i: usize| -> i64 { args[i].parse().unwrap_or(-1) };
+        // an argument that is not an integer is an error, not -1
+        let num = |i: usize| -> i64 {
+            args[i].parse().unwrap_or_else(|_| {
+                eprintln!("certcheck --l2-report: argument {} is not an integer: {}", i, args[i]);
+                std::process::exit(2)
+            })
+        };
         match Cell::new(num(1), &args[2], num(3), num(4)) {
             Ok(c) => report = Some((c, num(5))),
             Err(e) => {
@@ -593,11 +635,28 @@ fn main() {
         groups.insert("files".into(), (args[6..].iter().map(PathBuf::from).collect(), Vec::new()));
     } else {
         let dir = PathBuf::from(&args[0]);
+        // a second folder (or any other extra argument) would be ignored and its files never checked
+        if args.len() > 2 {
+            eprintln!("certcheck: unexpected argument(s) after NPROC: {:?}", &args[2..]);
+            std::process::exit(2);
+        }
         if args.len() > 1 {
-            nproc = args[1].parse().unwrap_or(0);
+            nproc = args[1].parse().unwrap_or_else(|_| {
+                eprintln!("certcheck: NPROC is not a number: {}", args[1]);
+                std::process::exit(2)
+            });
         }
         let mut names: Vec<PathBuf> = match std::fs::read_dir(&dir) {
-            Ok(rd) => rd.filter_map(|e| e.ok().map(|e| e.path())).collect(),
+            // an entry that cannot be read is an error, not a file that is not there
+            Ok(rd) => rd
+                .map(|e| match e {
+                    Ok(e) => e.path(),
+                    Err(e) => {
+                        eprintln!("{}: {}", dir.display(), e);
+                        std::process::exit(2)
+                    }
+                })
+                .collect(),
             Err(e) => {
                 eprintln!("{}: {}", dir.display(), e);
                 std::process::exit(2);
@@ -607,7 +666,17 @@ fn main() {
         let mut claims: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for p in names {
             let b = p.file_name().unwrap().to_string_lossy().to_string();
+            // a name with a control character (a newline) could print lines that look like the checker's own
+            if b.chars().any(|c| c.is_control()) {
+                eprintln!("certcheck: a file name has a control character: {:?}", b);
+                std::process::exit(2);
+            }
+            if p.is_dir() {
+                subfolders.push(b);
+                continue;
+            }
             if !(b.ends_with(".jsonl") || b.ends_with(".jsonl.gz")) {
+                ignored.push(b);
                 continue;
             }
             if let Some((t, case, l, m)) = cell_of_name(&b) {
@@ -636,7 +705,11 @@ fn main() {
                     Err(e) => orphan.push(e),
                 }
             } else {
-                groups.insert(format!("file {}", b), (vec![p], Vec::new()));
+                // two file names that read the same once made printable (not UTF-8) must not replace each other
+                if groups.insert(format!("file {}", b), (vec![p], Vec::new())).is_some() {
+                    eprintln!("certcheck: two files have the group name {:?}; one would not be checked", b);
+                    std::process::exit(2);
+                }
             }
         }
         for (k, v) in claims {
@@ -646,10 +719,18 @@ fn main() {
             }
         }
     }
-    if nproc > 0 {
-        rayon::ThreadPoolBuilder::new().num_threads(nproc).stack_size(64 << 20).build_global().unwrap();
+    if nproc > 4096 {
+        eprintln!("certcheck: NPROC {} is too large (at most 4096)", nproc);
+        std::process::exit(2);
+    }
+    let pool = if nproc > 0 {
+        rayon::ThreadPoolBuilder::new().num_threads(nproc).stack_size(64 << 20).build_global()
     } else {
-        rayon::ThreadPoolBuilder::new().stack_size(64 << 20).build_global().unwrap();
+        rayon::ThreadPoolBuilder::new().stack_size(64 << 20).build_global()
+    };
+    if let Err(e) = pool {
+        eprintln!("certcheck: cannot start the worker threads: {}", e);
+        std::process::exit(2);
     }
     // the table is verified before anything is checked
     if std::panic::catch_unwind(|| {
@@ -695,8 +776,15 @@ fn main() {
             };
             let mut left: Vec<String> = Vec::new();
             match rootmode::a2_range(&cell, *a1) {
-                Some((lo, hi)) => {
-                    for v in lo..=hi {
+                Err(e) => {
+                    tot.report_failed = true;
+                    table.push(format!("ERROR: t={} {} L={} mask={} A1={}: admissible A_2: {}", t, case, l, mask, a1, e));
+                    continue;
+                }
+                Ok(Some(span)) => {
+                    let (lo, hi) = (span.lo, span.hi);
+                    for i in 0..span.len() {
+                        let v = lo + i as i64;
                         adm += 1;
                         if !runs.iter().any(|(a, b)| *a <= v && v <= *b) {
                             left.push(v.to_string());
@@ -711,11 +799,11 @@ fn main() {
                         a1,
                         lo,
                         hi,
-                        hi - lo + 1,
+                        span.len(),
                         if left.is_empty() { "none".to_string() } else { left.join(",") }
                     ));
                 }
-                None => table.push(format!("  t={} {} L={} mask={} A1={}: no admissible A_2", t, case, l, mask, a1)),
+                Ok(None) => table.push(format!("  t={} {} L={} mask={} A1={}: no admissible A_2", t, case, l, mask, a1)),
             }
             open += left.len();
             if left.is_empty() {
@@ -739,7 +827,9 @@ fn main() {
         tot.qclaims[0],
         tot.qclaims[1]
     );
-    if let Some(l) = &l2line {
+    if tot.report_failed {
+        println!("Level-2 report incomplete");
+    } else if let Some(l) = &l2line {
         println!("{}", l);
     }
     println!(
@@ -757,6 +847,45 @@ fn main() {
         rc = true;
         println!("CLAIMS WITHOUT CERTIFICATE FILES: {:?}", &orphan[..orphan.len().min(5)]);
     }
-    println!("RESULT: {}", if rc { "FAILED" } else { "all certificates passed, all claims covered" });
+    // a run that read no certificate and no claim has proved nothing (an empty file or folder)
+    if tot.leaves[0] + tot.claims[0] + tot.claims2[0] + tot.qclaims[0] == 0 {
+        rc = true;
+        println!("NOTHING CHECKED: no certificate and no claim was read");
+    }
+    if !ignored.is_empty() {
+        let names: Vec<String> = ignored.iter().take(50).map(|n| format!("{:?}", n)).collect();
+        let more = if ignored.len() > 50 { format!(" ... and {} more", ignored.len() - 50) } else { String::new() };
+        println!("IGNORED: {} entries are not certificate files and were not read: {}{}", ignored.len(), names.join(", "), more);
+    }
+    if !subfolders.is_empty() {
+        rc = true;
+        let names: Vec<String> = subfolders.iter().take(50).map(|n| format!("{:?}", n)).collect();
+        println!("SUBFOLDERS NOT CHECKED: {} subfolders may hold certificates and were not read: {}", subfolders.len(), names.join(", "));
+    }
+    let note = if ignored.is_empty() { String::new() } else { format!(" ({} entries not read)", ignored.len()) };
+    println!("RESULT: {}{}", if rc { "FAILED" } else { "all certificates passed, all claims covered" }, if rc { String::new() } else { note });
     std::process::exit(if rc { 1 } else { 0 });
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn gz(s: &str) -> Vec<u8> {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(s.as_bytes()).unwrap();
+        e.finish().unwrap()
+    }
+
+    #[test]
+    fn every_member_of_a_concatenated_gzip_file_is_read() {
+        let mut bytes = gz("first\n");
+        bytes.extend(gz("second\n"));
+        let p = std::env::temp_dir().join(format!("certcheck-two-members-{}.gz", std::process::id()));
+        std::fs::write(&p, &bytes).unwrap();
+        let text = read_text(&p);
+        std::fs::remove_file(&p).ok();
+        assert_eq!(text.unwrap(), "first\nsecond\n");
+    }
 }

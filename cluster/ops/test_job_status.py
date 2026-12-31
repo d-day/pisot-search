@@ -48,6 +48,43 @@ class SnapshotField(unittest.TestCase):
         self.assertNotIn('snapshot_min', cli.wanted(b))
 
 
+class ExpediteAndTable(unittest.TestCase):
+    """`--expedite` and `--table` reach the job; left out, the job is written as before."""
+
+    class MemStore:
+        def get(self, jid): return None
+        def add(self, j): raise AssertionError('written')
+        def jobs(self): return {}, {}
+        def nodes(self): return {}
+
+    def parse(self, *extra):
+        return cli.parser().parse_args(['start', 'x-1', '--t', '9', *extra])
+
+    def test_left_out_nothing_is_added_to_the_job(self):
+        want = cli.wanted(self.parse())
+        self.assertNotIn('expedite', want)
+        self.assertNotIn('table', want)
+
+    def test_the_flags_reach_the_job(self):
+        want = cli.wanted(self.parse('--expedite', '--table', 'auto'))
+        self.assertEqual((want['expedite'], want['table']), (True, 'auto'))
+
+    def test_expedite_means_prefer_fastest_and_the_job_keeps_it(self):
+        a = cli.parser().parse_args(['start', 'x-1', '--t', '9', '--expedite', '--dry-run',
+                                     '--what', 'A small search is run as a new job, only to try the expedite flag of the job command.',
+                                     '--learn', 'Whether the expedite flag is stored in the job and also picks the faster node to start.',
+                                     '--series', 'This test stands alone and has no follow-up.'])
+        self.assertEqual(a.prefer, 'cheapest')
+        job, _ = cli.start(self.MemStore(), a, 9100)
+        self.assertEqual(a.prefer, 'fastest')
+        self.assertIs(job['expedite'], True)
+
+    def test_a_bad_table_name_is_refused(self):
+        a = self.parse('--table', 'a b', '--dry-run')
+        with self.assertRaises(J.BadJob):
+            cli.start(self.MemStore(), a, 9100)
+
+
 class CopyByDefault(unittest.TestCase):
     """A new test job copies its run folder unless told not to, so its results can be read after the node is off."""
 
@@ -68,7 +105,6 @@ class CopyByDefault(unittest.TestCase):
 
     def test_jobs_that_say_they_are_big_or_are_not_searches_stay_as_they_were(self):
         self.assertNotIn('copy', self.want('--t', '9', '--disk-gb', '120'))
-        self.assertNotIn('copy', self.want('--t', '9', '--big-results', 's3'))
         self.assertNotIn('copy', self.want('--t', '9', '--proof', '--queue', 's3://b/queue/q'))
         self.assertNotIn('copy', self.want('--program', 'echo hi', '--code', 'abc1234'))
         self.assertIs(self.want('--t', '9', '--disk-gb', '120', '--copy-results').get('copy'), True)   # asked for: still on
@@ -141,6 +177,68 @@ class ListShowsCode(unittest.TestCase):
         line2 = next(l for l in text.splitlines() if l.strip().startswith('n2'))
         self.assertIn('code 3667656abcde', line1)
         self.assertNotIn('code', line2)
+
+
+class IntentRecipes(unittest.TestCase):
+    ABOUT = ('--what', 'A test job verifies the intent recipe front-end produces a valid job spec.',
+             '--learn', 'Whether defaults, cost quote, and job validation succeed with no new job type.',
+             '--series', 'This test stands alone as part of the unit tests.')
+
+    def test_measure_cut_builds_valid_job_with_defaults_and_quote(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        a = cli.parser().parse_args([
+            'measure-cut', 'cut-demo', '--searcher', 'abc1234', '--profile', 'b1', '--pick-only', *self.ABOUT,
+        ])
+        with contextlib.redirect_stdout(out):
+            start_argv = cli._intent_argv(a)
+        self.assertIn('cost quote:', out.getvalue())
+        sa = cli.parser().parse_args(start_argv)
+        want = cli.with_copy_default(sa, cli.wanted(sa))
+        self.assertEqual(want['kind'], 'verification')
+        self.assertEqual(want['budget_usd'], 2.0)
+        self.assertIs(want['copy'], True)
+        self.assertEqual(want['cells'], ['B10.1.4', 'B10.1.5', 'B10.1.6', 'B10.1.7'])
+        job = J.check(dict(want, id=sa.id, created_ts=1, started_ts=1))
+        self.assertFalse(job['proof'])
+
+    def test_check_parity_defaults_to_t9_and_budget_one(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        a = cli.parser().parse_args([
+            'check-parity', 'par-demo', '--searcher', 'abc1234', '--dry-run', *self.ABOUT,
+        ])
+        with contextlib.redirect_stdout(out):
+            start_argv = cli._intent_argv(a)
+        self.assertIn('cost quote:', out.getvalue())
+        sa = cli.parser().parse_args(start_argv)
+        want = cli.with_copy_default(sa, cli.wanted(sa))
+        self.assertEqual((want['t_min'], want['t_max']), (9, 9))
+        self.assertEqual(want['budget_usd'], 1.0)
+        self.assertEqual(want['kind'], 'verification')
+        self.assertIs(want['copy'], True)
+        J.check(dict(want, id=sa.id, created_ts=1, started_ts=1))
+
+    def test_estimate_cost_defaults_to_eta_sub_timeout_120_and_budget_two(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        a = cli.parser().parse_args([
+            'estimate-cost', 'eta-16', '--t', '16', '--pick-only', *self.ABOUT,
+        ])
+        with contextlib.redirect_stdout(out):
+            start_argv = cli._intent_argv(a)
+        self.assertIn('no prior ledger timing for t=16', out.getvalue())
+        sa = cli.parser().parse_args(start_argv)
+        want = cli.with_copy_default(sa, cli.wanted(sa))
+        self.assertEqual((want['t_min'], want['t_max']), (16, 16))
+        self.assertEqual(want['kind'], 'eta')
+        self.assertEqual(want['budget_usd'], 2.0)
+        self.assertEqual(want['sub_timeout'], 120)
+        self.assertIs(want['copy'], True)
+        J.check(dict(want, id=sa.id, created_ts=1, started_ts=1))
 
 
 if __name__ == '__main__':
