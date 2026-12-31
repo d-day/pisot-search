@@ -33,7 +33,7 @@ These rules keep each review independent.
 Review these first.\
 If one is wrong, the search may have skipped a real Pisot polynomial.
 
-### 1. ASTRA whole-branch L caps — PR [#7](https://github.com/d-day/pisot-search/pull/7)
+### 1. no-fly-zone: ASTRA whole-branch L caps — PR [#7](https://github.com/d-day/pisot-search/pull/7)
 
 - **Claim:** for t = 12–17, some (t, case, δ, L) cells contain no Pisot unit, proved by rational energy inequalities.
 - **Used:** the worker skips **78 of 263** tasks (`ASTRA_EXCL_L` in `muse-resume/pipeline/worker.py`, commit `f04d000`).
@@ -74,7 +74,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the endpoint-dual cut acts: case B1, every t and L (lit)](images/exclusions/cut-b1.png)
 
-### 4. L = 1 uniqueness — PR [#5](https://github.com/d-day/pisot-search/pull/5), §3
+### 4. one-and-done: L = 1 uniqueness — PR [#5](https://github.com/d-day/pisot-search/pull/5), §3
 
 - **Claim:** every monic (L = 1) unit denominator is covered by the exact cyclotomic sieve, so L = 1 needs no search.
 - **Used:** the worker searches only L ≥ 2 (`worker.py`, `range(2, 61)`).
@@ -157,7 +157,7 @@ This is the main check that rules out candidates the search could not discard qu
   A tie in the count is decided by the numerical root test, which the earlier wording did not say; no tie occurred in 626 candidates rerun.\
   A reviewer from another model is still wanted.
 
-### 10. Older claimed L caps, the only caps for t ≤ 11 — `CLAIMED` in `worker.py` (initial commit, no PR)
+### 10. no-fly-zone: older claimed L caps, the only caps for t ≤ 11 — `CLAIMED` in `worker.py` (initial commit, no PR)
 
 - **Claim:** above a degree-dependent cap on L (6 to 14 in case A, 9 to 15 in case B) there is no Pisot unit of trace −2.
 - **Used:** `--caps-mode certified`, the production setting.\
@@ -226,7 +226,7 @@ This is the main check that rules out candidates the search could not discard qu
 - **Status:** fix made and reviewed by a second model; the gaps above are open.\
   Gap found in [reviews/A5_integer_lattice_tail.md](reviews/A5_integer_lattice_tail.md).
 
-### 13. Root-bound caps just below ASTRA's — PR [#146](https://github.com/d-day/pisot-search/pull/146)
+### 13. no-fly-zone: root-bound caps just below ASTRA's — PR [#146](https://github.com/d-day/pisot-search/pull/146)
 
 - **Claim:** fifteen more (t, case, L) cells at t = 14–17 contain no Pisot unit of trace −2.\
   Each is excluded for every first coefficient and every vanishing pattern of Q(1), Q(2), Q(3), by 140 rational certificates.

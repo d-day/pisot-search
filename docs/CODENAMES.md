@@ -24,6 +24,8 @@ Details for each follow the table.
 | cellblock | Closed cells skipped | `COORD_EXCL_L` |
 | tollbooth | CI run-time page | `checks/tollbooth.py` |
 | looking-glass | Companion search (closed) | PRs `#864`, `#865`, `#871` |
+| one-and-done | Skip every `L = 1` cell | `A.4` |
+| no-fly-zone | Ceilings on `L` | `A.1`, `A.10`, `A.13` |
 | backbone | Derivative-chain tree | `A.14` |
 | twin-pair | Shared `A1`/`B0` tree | `A.17` |
 | last-look | Leaf root-spacing tests | `A.12`, `A.15` |
@@ -35,6 +37,31 @@ Details for each follow the table.
 | deadlift | Exact survivor walk | `A.2` |
 | bordercontrol | Exact root count | `A.9` |
 | shrinkwrap | LLL box search | `A.19` |
+
+## Skipping whole cells
+
+These decide before any search which cells never run.\
+cellblock, listed above, is the newest of them.
+
+### one-and-done
+
+When `Q`'s leading coefficient `L` is 1, the problem can be solved by hand.\
+The only answers are already known, so no cell with `L = 1` is searched.
+
+- **Code:** `worker.py` searches `L ≥ 2` only.
+- **History:** PR `#5`, §3.
+- **Review:** `A.4`, reviewed by Fable.
+
+### no-fly-zone
+
+Proven ceilings on `L` for each row and case.\
+Above the ceiling a cell provably holds no Pisot polynomial, so it is skipped.
+
+- **Code:** `CLAIMED`, `ASTRA_EXCL_L` and `ROOT_EXCL_L` in `muse-resume/pipeline/worker.py`; proofs for the root-bound caps in `analysis/root_caps/`.
+- **Older claimed caps:** `CLAIMED`, the only caps for `t ≤ 11`; the original claim is unproven and certificates replace it (`A.10`).
+- **ASTRA caps:** 78 of 263 tasks at `t = 12–17`; PR `#7`, reviewed by Fable (`A.1`).
+- **Root-bound caps:** 15 more tasks at `t = 14–17`; PR `#146`, not reviewed (`A.13`).
+- **Proof path:** these are caps under PROOF-PATH, and the switch names stay as they are.
 
 ## Building the tree
 

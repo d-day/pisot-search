@@ -15,10 +15,10 @@ An excluded cell never runs.
 
 | Exclusion | What it removes | Where | Review status |
 |---|---|---|---|
-| **L = 1 uniqueness** | Every cell with L = 1 | `worker.py` searches L ≥ 2 | Reviewed by Fable (A.4) |
-| **Claimed L caps** | Large L at t ≤ 11 | `CLAIMED` in `worker.py` | Original claim unproven; replaced by certificates (A.10) |
-| **ASTRA whole-branch caps** | 78 of 263 tasks at t = 12–17 | `ASTRA_EXCL_L` in `worker.py` | Reviewed by Fable (A.1) |
-| **Root-bound caps** | 15 more tasks at t = 14–17 (93 of 263 in all) | `ROOT_EXCL_L` in `worker.py`, [analysis/root_caps/](../analysis/root_caps/README.md) | Not reviewed (A.13); [review requested from ASTRA](ASTRA_REVIEW_ROOT_CAPS.md) |
+| **one-and-done:** L = 1 uniqueness | Every cell with L = 1 | `worker.py` searches L ≥ 2 | Reviewed by Fable (A.4) |
+| **no-fly-zone:** claimed L caps | Large L at t ≤ 11 | `CLAIMED` in `worker.py` | Original claim unproven; replaced by certificates (A.10) |
+| **no-fly-zone:** ASTRA caps | 78 of 263 tasks at t = 12–17 | `ASTRA_EXCL_L` in `worker.py` | Reviewed by Fable (A.1) |
+| **no-fly-zone:** root-bound caps | 15 more tasks at t = 14–17 (93 of 263 in all) | `ROOT_EXCL_L` in `worker.py`, [analysis/root_caps/](../analysis/root_caps/README.md) | Not reviewed (A.13); [review requested from ASTRA](ASTRA_REVIEW_ROOT_CAPS.md) |
 | **Root-coordinate closures** | 14 more tasks, units only | `COORD_EXCL_L` in `worker.py`, [evidence](reviews/STEP0_root_coordinate_signoff.md) | [cellblock](reviews/CELLBLOCK.md) import reviewed: ASTRA, Neon |
 
 ### Each whole-cell exclusion on the map
