@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T10:01:25Z",
+ "generated_at": "2026-12-31T10:05:35Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,31 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/tollbooth-button-range",
-   "conclusion": "success",
-   "created": "2026-12-31T08:47:32Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52934086985,
-   "jobs": 9,
-   "longest_job": 23.0,
-   "longest_job_name": "pages",
-   "pr": 924,
-   "slowest_checkout": 4.0,
-   "start_spread": 41.0,
-   "suites": [],
-   "tiers": {
-    "changes": 6.0,
-    "checks": 10.0,
-    "gap": 7.0,
-    "pages": 18.0,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 51.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/a10-astra-review",
    "conclusion": "success",
@@ -1780,6 +1755,70 @@
     "wait": 6.0
    },
    "wall": 140.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "chore/remove-coord-caps-switch",
+   "conclusion": "success",
+   "created": "2026-12-31T10:02:09Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52944430581,
+   "jobs": 18,
+   "longest_job": 124.0,
+   "longest_job_name": "cluster (cluster-rest-1, 8)",
+   "pr": 930,
+   "slowest_checkout": 5.0,
+   "start_spread": 144.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     99.7,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     92.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     79.2,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     65.9,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     62.3,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     61.5,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.ops.test_job_status -v",
+     60.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 60.9,
+    "changes": 3.0,
+    "checks": 6.0,
+    "cluster": 55.9,
+    "enum": 2.7,
+    "fleet": 8.6,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 33.0
+   },
+   "wall": 181.0,
    "warn_sec": 200.0
   }
  ],
