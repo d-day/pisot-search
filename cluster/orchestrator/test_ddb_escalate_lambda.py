@@ -92,7 +92,7 @@ class TestHandler(unittest.TestCase):
         self.assertEqual(self.ddb.calls, [])
 
     def test_bad_target_is_400(self):
-        for target in (150, 600, 25, True, None, '100'):
+        for target in (150, 800, 25, True, None, '100'):
             status, body = self.call(event({'target': target, 'current': 25}))
             self.assertEqual(status, 400, target)
             self.assertFalse(body['ok'])

@@ -1149,7 +1149,7 @@ class PiecesFile(unittest.TestCase):
         self.assertEqual(set(doc), {'ts', 'node', 'cells', 'cells_done', 'fleet', 'in_flight',
                                     'to_commit', 'counters', 'ddb'})
         self.assertEqual(set(doc['ddb']), {'actual', 'max', 'wanted_s', 'paced_s', 'sdk_retried'})
-        self.assertEqual(doc['ddb']['max'], 500)
+        self.assertEqual(doc['ddb']['max'], 700)
         self.assertGreaterEqual(doc['ddb']['actual'], 1)
         self.assertEqual(doc['fleet']['cores'] >= 1, True)
         for cell in doc['cells'].values():

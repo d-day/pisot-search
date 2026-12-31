@@ -953,7 +953,7 @@ class LiveCapacityAndTelemetry(unittest.TestCase):
         q, _ = make_queue(FakeTable(), table_units=500)
         self.assertEqual(q.table_units, 500.0)
         with self.assertRaises(ValueError):
-            make_queue(FakeTable(), table_units=501)
+            make_queue(FakeTable(), table_units=701)
         with self.assertRaises(ValueError):
             make_queue(FakeTable(), table_units=0)
 
@@ -990,16 +990,16 @@ class LiveCapacityAndTelemetry(unittest.TestCase):
         self.assertEqual(q.refresh_table_units(log=sink), 100.0)
         self.assertEqual(len(logs), 1)
 
-        # Above 500 -> capped at 500 and logged.
+        # Above 700 -> capped at 700 and logged.
         t.describe_table = lambda TableName: {
-            'Table': {'ProvisionedThroughput': {'ReadCapacityUnits': 600, 'WriteCapacityUnits': 600}}
+            'Table': {'ProvisionedThroughput': {'ReadCapacityUnits': 800, 'WriteCapacityUnits': 800}}
         }
-        self.assertEqual(q.read_table_units(), 600.0)
-        self.assertEqual(q.refresh_table_units(log=sink), 500.0)
-        self.assertEqual(q.table_units, 500.0)
-        self.assertAlmostEqual(q.budget.rate['w'], 400.0)
+        self.assertEqual(q.read_table_units(), 800.0)
+        self.assertEqual(q.refresh_table_units(log=sink), 700.0)
+        self.assertEqual(q.table_units, 700.0)
+        self.assertAlmostEqual(q.budget.rate['w'], 560.0)
         self.assertEqual(len(logs), 2)
-        self.assertIn('capped from 600 at 500', logs[1])
+        self.assertIn('capped from 800 at 700', logs[1])
 
         # Error -> returns None, keeps last live value.
         def boom(TableName):
@@ -1007,7 +1007,7 @@ class LiveCapacityAndTelemetry(unittest.TestCase):
         t.describe_table = boom
         self.assertIsNone(q.read_table_units())
         self.assertIsNone(q.refresh_table_units(log=sink))
-        self.assertEqual(q.table_units, 500.0)
+        self.assertEqual(q.table_units, 700.0)
 
     def test_sample_ddb_telemetry_includes_pacing_pressure(self):
         t = FakeTable()
@@ -1022,7 +1022,7 @@ class LiveCapacityAndTelemetry(unittest.TestCase):
         tel = q.sample_ddb_telemetry()
         self.assertEqual(tel, {
             'actual': 25,
-            'max': 500,
+            'max': 700,
             'wanted_s': 44.0,
             'paced_s': 12.0,
             'sdk_retried': 3,

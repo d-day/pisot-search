@@ -1416,7 +1416,7 @@ function sumDdbFeeds(feeds, table = DDB_DEFAULT_TABLE) {
   for (const { ddb, ms } of seen) {
     if (maxMs > 0 && ms > 0 && maxMs - ms > 60000) continue;
     const a = Number.isFinite(ddb.actual) && ddb.actual > 0 ? Math.round(ddb.actual) : 25;
-    const m = Number.isFinite(ddb.max) && ddb.max > 0 ? Math.round(ddb.max) : 500;
+    const m = Number.isFinite(ddb.max) && ddb.max > 0 ? Math.round(ddb.max) : 700;
     if (a > cap) cap = a;
     if (m > maxCap) maxCap = m;
     if (Number.isFinite(ddb.wanted_s) && ddb.wanted_s >= 0) wanted += ddb.wanted_s;
@@ -1425,7 +1425,7 @@ function sumDdbFeeds(feeds, table = DDB_DEFAULT_TABLE) {
     nodes += 1;
   }
   if (!nodes) return null;
-  return { cap: cap || 25, maxCap: maxCap || 500, wanted, paced, retried, nodes };
+  return { cap: cap || 25, maxCap: maxCap || 700, wanted, paced, retried, nodes };
 }
 function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
   const entry = ddbPoolEntry(table);
@@ -1437,7 +1437,7 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
   if (!raw) {
     const a = status && Number.isFinite(status.actual) && status.actual > 0 ? Math.round(status.actual) : 0;
     if (a > 0) {
-      const maxCap = Number.isFinite(status.max) && status.max > 0 ? Math.round(status.max) : 500;
+      const maxCap = Number.isFinite(status.max) && status.max > 0 ? Math.round(status.max) : 700;
       const tier = a >= maxCap || a >= 400 ? 'ddb-max' : (a <= 25 ? 'ddb-free' : 'ddb-mid');
       const ageSec = Number.isFinite(status.ts) && status.ts > 0 ? Math.max(0, Math.round(Date.now() / 1000 - status.ts)) : null;
       const ageTxt = ageSec === null ? '' : (ageSec < 120 ? ` · checked ${ageSec}s ago` : ` · checked ${Math.round(ageSec / 60)}m ago`);
@@ -1452,7 +1452,7 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
     }
     return {
       table, id: entry.id,
-      cap: 0, maxCap: 500, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
+      cap: 0, maxCap: 700, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
       pending: false, tier: 'ddb-free', throttled: false, nextTarget: null,
       // every pill reads the same when its table reports nothing
       text: `${label}no data`, cls: 'ddb-cap ddb-unk',
@@ -1465,7 +1465,7 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
   const demand = Math.round(wanted);
   const tier = cap >= maxCap || cap >= 400 ? 'ddb-max' : (cap <= 25 ? 'ddb-free' : 'ddb-mid');
   const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 5 * nodes || retried > 0);
-  const nextTarget = throttled ? Math.min(maxCap, cap < 100 ? 100 : (cap < 200 ? 200 : (cap < 300 ? 300 : (cap < 400 ? 400 : 500)))) : null;
+  const nextTarget = throttled ? Math.min(maxCap, Math.floor(cap / 100) * 100 + 100) : null;
   const text = pending ? `${label}${demand} of ${cap} → ${pend.target}…` : `${label}${demand} of ${cap}`;
   const parts = [`${who}: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
   if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
@@ -1490,7 +1490,7 @@ function ddbEscalateUrl() {
   } catch (e) { return null; }
 }
 async function requestDdbEscalate(st) {
-  if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 500) return;
+  if (!st || !st.throttled || !st.nextTarget || st.nextTarget <= st.cap || st.nextTarget > 700) return;
   const url = ddbEscalateUrl();
   if (!url) { if (typeof alert === 'function') alert('Relay URL not connected; cannot escalate DynamoDB cap.'); return; }
   if (typeof confirm === 'function' && !confirm(`Step up DynamoDB symmetric capacity of ${st.table} from ${st.cap} to ${st.nextTarget} RCU/WCU?`)) return;

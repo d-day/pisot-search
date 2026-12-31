@@ -23,7 +23,7 @@ REGION = os.environ.get('PISOT_DDB_REGION', 'us-east-1')
 STATUS_BUCKET = os.environ.get('STATUS_S3_BUCKET', '').strip()
 STATUS_KEY = os.environ.get('STATUS_S3_KEY', 'status_ddb.json').strip() or 'status_ddb.json'
 STATUS_REGION = os.environ.get('STATUS_S3_REGION', 'us-east-2').strip() or 'us-east-2'
-HARD_MAX_UNITS = int(os.environ.get('HARD_MAX_UNITS', '500'))
+HARD_MAX_UNITS = int(os.environ.get('HARD_MAX_UNITS', '700'))
 TABLES = os.environ.get('PISOT_DDB_TABLES', '').strip()
 
 
