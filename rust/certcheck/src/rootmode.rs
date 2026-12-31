@@ -127,7 +127,7 @@ pub fn parse_point(name: &str, l: i64) -> Result<(Pt, Kind), String> {
         let (a, b) = r.split_once('/').ok_or_else(bad)?;
         let n: i64 = a.parse().map_err(|_| bad())?;
         let d: i64 = b.parse().map_err(|_| bad())?;
-        if d < 2 || n < 1 || n >= 4 * d || format!("r{}/{}", n, d) != name {
+        if d < 2 || n < 1 || d.checked_mul(4).map_or(false, |q| n >= q) || format!("r{}/{}", n, d) != name {
             return Err(bad());
         }
         if Integer::from(n).gcd(&Integer::from(d)) != 1 {
@@ -742,6 +742,29 @@ pub fn c2_of(cell: &Cell, a1: i64, a2: i64) -> Rational {
     (&r1 * &r1).complete() - Rational::from((q2 * 2u32, l))
 }
 
+/// The cap from (5) on the last root of W~, when that root is free: v_m = cv - (sum of the other free roots of
+/// W~) <= cv - (sum of their lower ends).  If this cap lies strictly below the lower end of v_m, no point of the
+/// pattern meets (5); `certify2.py` puts the cap into the box and refuses such a pattern ('empty box'), and the
+/// checkers refuse it too.  A cap equal to the lower end (v_m fixed at one point) is not refused: the bound stays
+/// valid there, and in real patterns this equality is exact (`certify2.py` passes it through the width of its
+/// enclosures).  Refused only when proved: an upper bound of cv - (sum of the lower ends of all free roots of
+/// W~) is negative.  The bound is `upper_plain`, the same one `Layout::empty_v` uses, so a refused pattern is
+/// always one that claim coverage counts as empty (Neon's review of #837, finding 1).  The mirrored bound
+/// `upper` is tighter and could refuse a pattern that coverage still needs a certificate for.
+pub fn last_root_cap_is_empty(lay: &Layout) -> bool {
+    match lay.vt.last() {
+        Some(T::X(_)) => {}
+        _ => return false,
+    }
+    let minus_one = Rational::from(-1);
+    let mut f = LinForm::new();
+    for (lo, _) in &lay.vbox {
+        f.add(lo, &minus_one);
+    }
+    f.c += &lay.cv;
+    sgnr(&f.upper_plain()) < 0
+}
+
 /// Checks a leaf certificate (DERIVATION2 sections 9 and 13).  Ok(bound): the proved upper bound of G on the
 /// pattern, maximal over the stated ranges; it is negative, or zero with a positive slack multiplier.
 pub fn check_leaf(cell: &Cell, pat: &Pat, cert: &Cert) -> Result<Rational, String> {
@@ -753,6 +776,9 @@ pub fn check_leaf(cell: &Cell, pat: &Pat, cert: &Cert) -> Result<Rational, Strin
         Built::Ok(l) => l,
         Built::Empty(why) => return Err(format!("the pattern is empty by itself ({}); a certificate for it is refused", why)),
     };
+    if last_root_cap_is_empty(&lay) {
+        return Err("the cap from (5) on the last root of W~ is below its lower end: the pattern is empty (certify2.py: 'empty box'); a certificate for it is refused".into());
+    }
     let (n, nv) = (lay.n, lay.nv);
     if cert.x.len() != n + nv {
         return Err(format!("the point has {} coordinates, the pattern has {} + {}", cert.x.len(), n, nv));
