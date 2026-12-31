@@ -132,14 +132,20 @@ class Replay(unittest.TestCase):
         self.fails('both .jsonl and .jsonl.gz')
 
     def test_skipped_certificate(self):
-        for name in ('x_t14_A0_L8_m0_c00.res.json', 'x_t14_A0_L8_m0_c00.JSONL',
-                     'sub/x_t14_A0_L8_m0_c00.jsonl'):
+        for name in ('x_t14_A0_L8_m0_c00.res.JSON', 'x_t14_A0_L8_m0_c00.JSONL',
+                     'sub/x_t14_A0_L8_m0_c00.jsonl', 'sub/x_t14_A0_L8_m0_c00.res.json'):
             with self.subTest(name=name):
                 path = self.data/name
                 path.parent.mkdir(exist_ok=True)
                 path.write_bytes(b'')
                 self.fails('certificate-like file')
                 path.unlink()
+
+    def test_result_summary_is_listed_not_refused(self):
+        """A top-level .res.json is the search's result summary, in every real folder (root_t15 has 402)."""
+        (self.data/'x_t14_A0_L8_m0_c00.res.json').write_bytes(b'{}')
+        code, result = self.main()
+        self.assertEqual((code, result['unmatched_files']), (0, ['x_t14_A0_L8_m0_c00.res.json']))
 
     def test_unmatched_reported(self):
         (self.data/'notes.txt').write_bytes(b'x')
