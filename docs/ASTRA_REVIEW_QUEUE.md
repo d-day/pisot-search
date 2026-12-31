@@ -19,7 +19,7 @@ These rules are specific to this list.
 
 - **`A.13`:** done. Reviewed by ASTRA on 2026-12-26, no gap found: [reviews/A13_root_caps.md](reviews/A13_root_caps.md).
 - **`C.1`:** wanted. See below.
-- **`A.6`:** wanted. See below.
+- **`A.6`:** reviewed by ASTRA on 2026-12-31, gaps found: [reviews/A6_astra_review.md](reviews/A6_astra_review.md). See below.
 - **`A.9`:** wanted. See below.
 
 ## C.1: the degree-9 conditions
@@ -41,10 +41,16 @@ The item claims that the unit-circle moment, Toeplitz/Verblunsky and energy-LP b
 They are on by default in every non-RAW mode of `enum_q.c`, so an error would remove real candidates.
 
 - **Reviewed so far:** Fable, the same family as the author, on 2026-12-26: [reviews/A6_A9_same_model_review.md](reviews/A6_A9_same_model_review.md). No gap in the mathematics.
-- **Open point 1:** the Toeplitz infeasibility test (`om < -1e-9L`, `enum_q.c:344`) has only a measured margin, about 17 times at `t = 14` and 10 times at `t = 15`. A proof of the rounding error, or an exact decision near the threshold, would close it.
+- **Open point 1:** the Toeplitz infeasibility test (`om < -1e-9L`, `enum_q.c:1038`) has only a measured margin, about 17 times at `t = 14` and 10 times at `t = 15`. A proof of the rounding error, or an exact decision near the threshold, would close it.
 - **Open point 2:** the energy and tail float tests rest on an estimate, not a proof, and nothing compares the C binary with exact arithmetic.
 - **Open point 3:** the tail penalty hard-codes the x87 epsilon without a `LDBL_MANT_DIG` guard.
 - **Not covered by the first review:** the `vb_whole_lb` premise, `ENUM_Q_TP_FAST=1`, `lat_prune` and the C binary itself.
+- **ASTRA review, 2026-12-31:** reject the claim that the C decisions are certified: [reviews/A6_astra_review.md](reviews/A6_astra_review.md).
+  - **Proven:** the real-arithmetic bounds and the `vb_whole_lb` premise, for both traces and all four cases.
+  - **High:** the Toeplitz tolerance is asserted, not propagated through the recursion; the joint `lat_prune` projection lacks a proof; the energy and tail decisions have no end-to-end enclosure.
+  - **Medium:** the slow tail penalty can overstate on a binary64 `long double` (a constructed input gives `0.805` against an exact `0.710`); signed products in `enum_q.c:992-1009` come before the size check.
+  - **Not found:** any lost Pisot unit. No node runs were made.
+  - **Next:** repairs touch the proof path (`PROOF-PATH`) and need Drew's approval first.
 
 ## A.9: direct test of ASTRA's leftover polynomials
 
