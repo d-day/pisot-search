@@ -14,7 +14,10 @@ strict, so the integer window is  floor(L (2 + e - delta) + L^2 / 2) + 1 .. 2 t 
 The values are checked against the windows ASTRA wrote down (A2 for L = 8, 9; its follow-up of
 2026-12-31 for B1 L = 7) before anything is written.
 
-Run:  python claims_table.py OUT.json            (standard library only)
+For t = 14 (L = 7, 8, all cases) the values are checked against the windows recorded in
+analysis/test_coord_caps.py from data/windows_t14_6.json.
+
+Run:  python claims_table.py OUT.json [--t 14]   (standard library only; default t = 15)
 """
 import json
 import sys
@@ -26,6 +29,15 @@ MASKS = range(8)
 
 # The t = 15 cells closed by root-coordinate claims alone (Step 0 page, gap 4).
 CLOSED_T15 = [(15, c, L) for L in (8, 9) for c in ('A0', 'A1', 'B0', 'B1')] + [(15, 'B1', 7)]
+
+# The t = 14 cells closed by root-coordinate claims (Step 0 page, "What Step 2 would use").
+CLOSED_T14 = [(14, c, L) for L in (7, 8) for c in ('A0', 'A1', 'B0', 'B1')]
+
+# t = 14 windows as recorded from data/windows_t14_6.json (analysis/test_coord_caps.py).
+RECORDED_T14 = {
+    (14, 'A0', 7): (46, 195), (14, 'A1', 7): (39, 195), (14, 'B0', 7): (39, 195), (14, 'B1', 7): (32, 195),
+    (14, 'A0', 8): (57, 223), (14, 'A1', 8): (49, 223), (14, 'B0', 8): (49, 223), (14, 'B1', 8): (41, 223),
+}
 
 # Windows as ASTRA computed them by hand, independent of this code.
 ASTRA = {
@@ -56,20 +68,28 @@ def rows(cells):
 
 
 def check_against_astra():
-    for key, want in ASTRA.items():
+    for key, want in list(ASTRA.items()) + list(RECORDED_T14.items()):
         got = window(*key)
         if got != want:
             raise SystemExit('window %r is %r, ASTRA wrote %r' % (key, got, want))
 
 
+CLOSED = {14: CLOSED_T14, 15: CLOSED_T15}
+
+
 def main(argv):
-    if len(argv) != 2:
-        raise SystemExit('usage: python claims_table.py OUT.json')
+    if len(argv) == 2:
+        t = 15
+    elif len(argv) == 4 and argv[2] == '--t' and argv[3] in ('14', '15'):
+        t = int(argv[3])
+    else:
+        raise SystemExit('usage: python claims_table.py OUT.json [--t 14]')
     check_against_astra()
-    table = rows(CLOSED_T15)
+    cells = CLOSED[t]
+    table = rows(cells)
     with open(argv[1], 'w', encoding='utf-8', newline='\n') as f:
         f.write('[\n' + ',\n'.join(json.dumps(r) for r in table) + '\n]\n')
-    print('%d rows for %d cells written to %s' % (len(table), len(CLOSED_T15), argv[1]))
+    print('%d rows for %d cells written to %s' % (len(table), len(cells), argv[1]))
 
 
 if __name__ == '__main__':
