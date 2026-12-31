@@ -72,7 +72,7 @@ All are on by default.
 
 | Cut | Where it acts | Review status |
 |---|---|---|
-| **backbone:** base derivative chain & v0.2/v0.3 prunes | Every mode | Not reviewed (`A.14`) |
+| **backbone:** derivative chain (Rolle), v0.2/v0.3 prunes | Every mode | Not reviewed (`A.14`) |
 | **elbowroom:** energy-LP, Toeplitz, tail penalty (v0.4/v0.5) | Every non-`RAW` mode | Not reviewed (`A.6`) |
 | **weighin:** ASTRA mass-moment prefix prune (v0.5) | `L ≥ 7` | Reviewed by Fable (`A.8`) |
 | **bookends:** ASTRA endpoint-first cut and parity (v0.6) | `B1` | Reviewed by Fable (`A.11`) |
@@ -83,11 +83,11 @@ All are on by default.
 | **last-look:** leaf factored AM-GM test (v0.4) | Every non-`RAW` leaf | Not reviewed (`A.15`; disc fixed in `A.12`) |
 | **bookends:** mod-2 parity rule (`par_B0`) | `B0` | Math proved; code unreviewed (`A.16`) |
 | **twin-pair:** shared `A1B0` tree rule | `A1` and `B0` | Not reviewed (`A.17`) |
-| **cube-pair** (`ENUM_Q_VERSION = 2`) | `B1`, `t` = 13–17, `L` = 4–7 | Replay reviewed by Claude Opus 5.5; approved 2026-12-28 |
+| **cube-pair:** ASTRA cube-pair cut (`ENUM_Q_VERSION = 2`) | `B1`, `t` = 13–17, `L` = 4–7 | Replay reviewed by Claude Opus 5.5; approved 2026-12-28 |
 | **elbowroom:** double-precision tail penalty (`ENUM_Q_VERSION = 2`) | Every non-`RAW` mode | Reviewed by Claude Opus 5.5; approved 2026-12-28 |
 | **bouncer:** Stage-2 Python AM-GM & Φ₃ filters (`q_search.py`) | Settling candidates | Not reviewed (`A.18`) |
 | **deadlift:** ASTRA exact verifier | Settling survivors | Reviewed by Fable (`A.2`; second wanted) |
-| **bordercontrol:** exact test of walk leftovers | Settling survivors | Not reviewed (`A.9`) |
+| **bordercontrol:** Schur–Cohn test of walk leftovers | Settling survivors | Not reviewed (`A.9`) |
 | **shrinkwrap:** LLL survivor certifier & opt-in C loop | Settling survivors | C loop reviewed (`V1`); outer unreviewed (`A.19`) |
 
 ### Where the cuts act

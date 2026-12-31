@@ -142,7 +142,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the mass-moment prune acts: L = 7 and above (lit)](images/exclusions/cut-l7.png)
 
-### 9. bordercontrol: direct test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
+### 9. bordercontrol: Schur–Cohn test of the polynomials ASTRA's walk leaves — PR [#103](https://github.com/d-day/pisot-search/pull/103)
 
 - **Claim:** when the walk of item 2 runs to full depth, the polynomials it leaves are the only ones in the simplex that can be Pisot, and each is decided by a Schur–Cohn count of its roots outside the unit circle.\
   The count is exact integer arithmetic; when it ties (a root on the unit circle), the candidate is decided by a 60-digit numerical root test instead.
@@ -250,7 +250,7 @@ This is the main check that rules out candidates the search could not discard qu
 
 ![Where the root-bound caps sit on the exclusion map (ringed: the 15 squares they added)](images/exclusions/root-caps.png)
 
-### 14. backbone: base derivative chain and v0.2/v0.3 exact prunes — commits `72b0c07`, `6cda40a`, `c0ec25f`
+### 14. backbone: base derivative chain (Rolle) and v0.2/v0.3 exact prunes — commits `72b0c07`, `6cda40a`, `c0ec25f`
 
 - **Claim:** the derivative-chain enumeration, exact `__int128` `y`/`w`/`u` bounds, Schur–Hermite and Schur `[0, 4]` discriminant caps, `F0`-coupled `Q(0)`/`Q(4)` integer floors, and v0.6.2 lifted pre-loop bounds never drop a valid `Q`.\
   The exact `__int128` part is the `w` and `u` integers and the `Q(0)`/`Q(4)` floors; the `y` bound and the root, interval and sign tests are in double precision.
