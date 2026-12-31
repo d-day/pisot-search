@@ -109,7 +109,38 @@ Two things followed on 2026-12-31:
   All 96 groups had claims; 117 distinct t=15 claims; 436,457 certificates, matching per group; no duplicate files.
   So `indep-t15-1` did not hit any of the false-pass paths.
 - **Fixed driver:** PR #882 makes `replay_folder.py` fail closed and take its expected ranges from a separate table.
-  Neon passed it with notes; the table itself does not exist yet.
+  Neon passed it with notes; the table came later, in PR #883 (next section).
+
+## Replay of the closed cells
+
+On 2026-12-31 the fixed driver replayed the nine closed cells against a reviewed claims table, and it passed.\
+The nine cells are `A0`, `A1`, `B0`, `B1` at `L = 8, 9`, and `B1` `L = 7`.\
+This is a test run, so it does not count as proof (`CLAIM-LEVELS` in `AGENTS.md`).
+
+| Result | Value |
+|---|---|
+| `complete` | `true` |
+| Groups | 72 |
+| Claims | 72 |
+| Certificates | 157,139 |
+| `failed` | 0 |
+| `uncovered` | 0 |
+| `bad_groups` | none |
+| `refused` | none |
+
+- **Run:** test job `indep-t15-closed-3`, node `aws-west2`, started 2026-12-31 03:23:40 UTC, 32 workers, 446.6 s.
+- **Code:** commit `99bbce45d20af0ef1d02dbb5f3b1cf7271e6cf9a`, branch `feat/claims-table-t15` (PR #883, stacked on PR #882, branch `fix/replay-folder`).
+  `git_commit` in `result.json` is null, because the job's code copy is not a git checkout; the commit is in the start log.
+- **Program:** `replay_closed_t15.sh {out} {workers} /var/lib/pisot/data/certs837/t15`.
+- **Claims table:** `claims_table_t15.json`, reviewed by Neon in PR #883 (pass with notes).
+  Its `sha256` is `8660d3d8320d6fa2366335aad66fe25728fb39e5907f8ccf97a6e6e10d595220`.
+- **Staged:** 562 certificate files of the nine cells.
+- **Claim rows:** 72 kept and 27 left out from `claims_t15.jsonl`; 0 kept and 18 left out from `claims_l2_t15.jsonl`.
+- **Unmatched:** 281 input files.
+  They are expected to be `.res.json` summaries and tables, but they were not listed in this run.
+- **Earlier run:** `indep-t15-closed-2` had 3 uncovered groups (`B0` `L = 8` mask 0, `B1` `L = 7` mask 4, `B1` `L = 8` mask 0).
+  The staging pattern `root_t15_*` skipped the 9 `fb_t15_*` files; commit `99bbce45` fixed it.
+  The passing run had 846 more certificates.
 
 ## Status
 
@@ -117,7 +148,8 @@ The eight t=15 cells at `L = 8, 9`, and `B1` `L = 7`, are **closed under conditi
 They need:
 
 1. **A reviewed window check** for all 8 masks of each of these cells, in place of the local script.
-   A reviewed claims table for PR #882 would serve.
+   The replay with the reviewed claims table now passes, as a test run.
+   What remains is merging PRs #882 and #883, and a proof-level run if one is required.
 2. **Units only:** like every root-coordinate certificate, these exclude Pisot units only (A4b).
 
 ## Not part of this page
