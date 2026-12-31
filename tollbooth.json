@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T16:51:34Z",
+ "generated_at": "2026-12-31T16:55:35Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/qcache-design",
-   "conclusion": "success",
-   "created": "2026-12-31T09:36:16Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52940857886,
-   "jobs": 9,
-   "longest_job": 9.0,
-   "longest_job_name": "checks",
-   "pr": 936,
-   "slowest_checkout": 4.0,
-   "start_spread": 27.0,
-   "suites": [],
-   "tiers": {
-    "changes": 5.0,
-    "checks": 9.0,
-    "gap": 13.0,
-    "turnstile": 3.0,
-    "wait": 23.0
-   },
-   "wall": 54.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "feat/import-closed-cells",
    "conclusion": "success",
@@ -1739,6 +1715,66 @@
    },
    "wall": 36.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-31T16:51:42Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53003106043,
+   "jobs": 20,
+   "longest_job": 140.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 925,
+   "slowest_checkout": 9.0,
+   "start_spread": 193.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     132.0,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     91.8,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     85.6,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     82.2,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     73.9,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     71.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 84.3,
+    "changes": 5.0,
+    "checks": 9.4,
+    "cluster": 29.9,
+    "enum": 1.2,
+    "fleet": 11.9,
+    "gap": 3.0,
+    "rust": 48.3,
+    "turnstile": 2.0,
+    "wait": 6.0
+   },
+   "wall": 202.0,
+   "warn_sec": 320.0
   }
  ],
  "v": 1
