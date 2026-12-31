@@ -3,7 +3,7 @@
 > [!NOTE]
 > **TL;DR:** The search could stop covering 14 cells at `t = 14` and `t = 15`, for Pisot units.
 > The evidence is from test runs only.
-> Three choices below are needed before any code is written.
+> One choice below is still open before any code is written; storage is decided.
 
 *Written by Claude, 2026-12-31.*\
 *Claim level: proposal; nothing here is proof yet.*\
@@ -128,17 +128,15 @@ The change would follow PR #146.
    Git holds text reports, not the certificates of these runs.
    The `t = 14` sources are in S3 ([review request](../ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md)).
    The `t = 15` replay read a node folder, `/var/lib/pisot/data/certs837/t15`; an older [archive](../../analysis/root_coordinate_cuts/README.md) exists off the nodes.
-   *Recommended:* one S3 folder with a committed hash list.
-3. **Who reviews the maths?**
-   `MATH-ROLE` asks for `math-fable` or `ASTRA`, never the author.
-   Fable wrote the derivation, and ASTRA wrote the independent checker.
-   *Recommended:* ASTRA reviews the import; a different reviewer covers ASTRA's own checker.
+   **Decided by Drew, 2026-12-31:** one S3 folder with a committed hash list.
+
+The maths is not an open question: ASTRA has reviewed every part of the derivation, and Gemini Neon reviewed the checker code (Step 0 page, "Mathematics reviews" and gaps 2–3).
+The import PR itself gets an ordinary code review.
 
 ## Order of steps
 
 1. ~~Land PR #710 and the replay commits on `main`.~~ Done: `32a7706b`.
-2. Settle storage and save the certificates.
-3. Get the independent maths review.
-4. Drew makes the `PROOF-PATH` decision.
-5. Open a code PR like #146.
-6. Rebuild `docs/certified_rows.json` in that PR.
+2. Save the certificates to one S3 folder and commit the hash list.
+3. Drew makes the `PROOF-PATH` decision.
+4. Open a code PR like #146, with a code review.
+5. Rebuild `docs/certified_rows.json` in that PR.
