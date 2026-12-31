@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T07:43:51Z",
+ "generated_at": "2026-12-31T07:44:32Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 320.0,
@@ -9,56 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/drawbridge-step-4-responsive-dashboard-1",
-   "conclusion": "success",
-   "created": "2026-12-31T06:58:06Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52919720173,
-   "jobs": 20,
-   "longest_job": 134.0,
-   "longest_job_name": "rust (certcheck)",
-   "pr": 897,
-   "slowest_checkout": 5.0,
-   "start_spread": 148.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     106.6,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     89.3,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     75.5,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     62.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 37.3,
-    "changes": 3.0,
-    "checks": 16.1,
-    "cluster": 31.1,
-    "enum": 1.6,
-    "fleet": 7.3,
-    "gap": 6.0,
-    "rust": 45.6,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 158.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "t3/drawbridge-step-3-jobs-start-flex-nodes-1",
    "conclusion": "success",
@@ -1760,6 +1710,30 @@
     "wait": 6.0
    },
    "wall": 54.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "docs/proof-import-proposal",
+   "conclusion": "success",
+   "created": "2026-12-31T07:43:28Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52925571640,
+   "jobs": 9,
+   "longest_job": 15.0,
+   "longest_job_name": "checks",
+   "pr": 894,
+   "slowest_checkout": 5.0,
+   "start_spread": 32.0,
+   "suites": [],
+   "tiers": {
+    "changes": 6.0,
+    "checks": 15.0,
+    "gap": 11.0,
+    "turnstile": 3.0,
+    "wait": 6.0
+   },
+   "wall": 42.0,
    "warn_sec": 200.0
   }
  ],
