@@ -6,7 +6,7 @@ It is a proof-path change under `PROOF-PATH` in `AGENTS.md`, so only Drew can ap
 
 *Written by Claude Opus 5.5, 2026-12-30.*\
 *Claim level: every run below is a test job (computed, unreviewed as proof work).*\
-*This page approves nothing.*
+*This page approves nothing by itself; the decision below is Drew's.*
 
 ## What Step 2 would use
 
@@ -116,17 +116,14 @@ Each one is a condition of a yes, or a reason for a no.
    `certify2.py` lines 719–1182 and 1359 onward were not read by the Fable audit.
    Neither the independent checker nor `rust/certcheck` depends on them.
 
-## Decision for Drew
+## Decision
 
-Drew can choose one of two paths.
+**Drew approved Step 2 for units on 2026-12-30, with gaps 4–7 as conditions.**
 
-| Choice | Means |
-|---|---|
-| Approve | Step 2 for units, with gaps 4–7 as conditions |
-| Defer | no change |
-
-- **Approve:** the caps PR is written, run as a test run, and reviewed before anything counts.
-  The row result for skipped cells is stated as units only.
+- **Done under it:** the test-only caps (PR #870, merged as `44227c33`), smoke run `coordcaps-2` passed.
+- **Still test-only:** the caps run only behind `PISOT_TEST_COORD_CAPS=1` in a test run.
+  Using them in a proof run is a separate `PROOF-PATH` decision, after gaps 4–7 close.
+- **Row result for skipped cells:** units only (gap 1).
 
 ## Related
 
