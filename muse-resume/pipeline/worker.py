@@ -789,6 +789,9 @@ def main():
                     default=float(os.environ.get('PISOT_PATIENT_DRAIN_SECONDS', '180')),
                     help='same, for SIGUSR1 (planned stops; default 180)')
     args = ap.parse_args()
+    if 'PISOT_TEST_COORD_CAPS' in os.environ:   # removed (#930); refused so that =0 is not silently ignored
+        raise SystemExit('ERROR: PISOT_TEST_COORD_CAPS was removed (#930): the root-coordinate closures '
+                         'always apply, so it can neither turn them on nor off. Unset it.')
     _STOP['short'], _STOP['patient'] = args.drain_seconds, args.patient_drain_seconds
     for _name in ('SIGTERM', 'SIGINT', 'SIGUSR1'):
         if hasattr(signal, _name):

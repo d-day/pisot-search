@@ -350,6 +350,27 @@ def test_jobs_refuse_the_removed_switch():
     print('[ok] a job cannot carry PISOT_TEST_COORD_CAPS')
 
 
+
+def test_worker_refuses_the_removed_switch():
+    """PISOT_TEST_COORD_CAPS is gone (#930). A worker given it, even =0, stops instead of
+    silently searching a universe the caller did not expect."""
+    try:
+        import sympy, mpmath  # noqa: F401  (worker.py needs them)
+    except ImportError as e:
+        print(f'[skip] worker refuses the removed switch: {e}')
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        for value in ('0', '1', ''):
+            env = dict(os.environ, PISOT_TEST_COORD_CAPS=value)
+            r = subprocess.run([sys.executable, 'worker.py', '--caps-mode', 'certified',
+                                '--t-min', '14', '--t-max', '14', '--only-cells', 'A14.0.6',
+                                '--results-file', os.path.join(tmp, 'r.jsonl'), '--ckpt-dir', os.path.join(tmp, 'ck')],
+                               cwd=PIPE, env=env, capture_output=True, text=True, timeout=600)
+            out = r.stdout + r.stderr
+            assert r.returncode != 0 and 'PISOT_TEST_COORD_CAPS was removed' in out, (value, out[-800:])
+    print('[ok] worker.py refuses PISOT_TEST_COORD_CAPS, whatever its value')
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_') and callable(fn):

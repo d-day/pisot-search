@@ -2143,7 +2143,8 @@ class OneWay(unittest.TestCase):
                'QUEUE', 'RECHECK', 'SEARCHER', 'SHARED', 'SURVIVORS', 'UPLOAD', 'VERIFIER', 'WORKDIR',
                'ITEMS', 'ITEMS_GEN', 'LEASE_S', 'ITEM_CONCURRENCY', 'BUNDLE', 'BUNDLE_SHA', 'ITEM_SPLIT_DEPTH', 'LIST_RESULTS'}      # fields of a job
         made = {'DIR', 'RUN_ID', 'GIT_SHA', 'SEARCHER_LABEL', 'VERIFIER_LABEL', 'OVERLAY',
-                'PROGRAM_AWS_KEY'}      # made on the node, or removed (#818) fallback in program_job.py
+                'PROGRAM_AWS_KEY',      # made on the node, or removed (#818) fallback in program_job.py
+                'COORD_CAPS'}           # removed (#930); worker.py refuses it, and test_coord_caps.py checks that
         used = set()
         for folder in ('cluster/node', 'muse-resume/pipeline'):
             for name in os.listdir(os.path.join(REPO, folder)):
