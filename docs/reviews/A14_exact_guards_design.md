@@ -213,7 +213,9 @@ All of this is on single, fully pinned polynomials. No search cell was run.
 - **Bad inputs to the hook.** Wrong, missing or repeated double roots still give the exact range. A parent without $k$ real roots prunes the node. $t=33$ is `unc`.
 - **Injected errors.** In a patched copy the double code wrongly rejects at each site. The default loses the polynomial; the switch keeps it. That copy is built with AVX2 and FMA where the processor has them.
 - **Switch values.** Unset, empty, `0`, `2`, `1 ` (with a space), `11` and `on` give the same bytes as each other.
-- **Mutation check.** 20 wrong changes, each fails at least one test. Run one with `python3 analysis/a14_exact_mutants.py M11`.
+- **Mutation check.** 20 wrong changes, each fails at least one test on the final code. Run one with `python3 analysis/a14_exact_mutants.py M11`.
+- **Switch off against `main`.** On the ten pinned inputs above, with the switch unset, empty, `0` and `2`, the branch binary gives the same exit code, output and counters as the `main` binary (40 runs, `-O3 -march=native`).
+- **Compiler warnings.** None with `-Wall -Wextra` at `-O1`, `-O2`, `-O3`, `-O3 -march=native` and `-O3 -mavx2 -mfma` (gcc 15.2).
 
 > [!NOTE]
 > The four boundary cubics are concrete inputs on which the default binary drops a polynomial with all roots real, distinct and inside $(0,4)$.\
@@ -227,7 +229,7 @@ All of this is on single, fully pinned polynomials. No search cell was run.
 - **`unc`.** See the rule above. A Sturm count would remove the second case; it is not written.
 - **Accepted candidates are not checked.** Only rejections are confirmed. A wrongly accepted candidate costs time, and its children are pruned by `P` when brackets go missing.
 - **Level order.** The per-level state assumes `rec()` visits levels in order from 2, which it does, including on resume.
-- **No grid evidence.** Speed and counter values on real cells are unknown. Byte identity with the switch off rests on the unit test and on the diff: three `if(... a14x_on ...)` hooks and one counter print.
+- **No grid evidence.** Speed and counter values on real cells are unknown. Byte identity with the switch off rests on the unit test, on 40 pinned runs against `main`, and on the diff: three `if(... a14x_on ...)` hooks and one counter print.
 - **Record on nodes.** The harness does not yet collect the decision record from a node, and one file shared by parallel `enum_q` processes is untested.
 - **Counters by level and case.** ASTRA asked for them; only per-site counters exist.
 - **Shared masks.** The hook does not account for `A1`/`B0` bits. It changes no mask bit itself.

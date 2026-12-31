@@ -2834,7 +2834,9 @@ static int a14x_macl_bad(int n, long long E){
   return 1;
 }
 // 1: Res(G_n, G_n') = 0 proved, so G_n has a multiple root; 0: nonzero modulo a prime; -1: no result
-static int a14x_disc_zero(int n, long long E){
+// flatten: ld_res_mod stays inlined in both callers, as on main, so no stand-alone copy is compiled
+__attribute__((flatten)) static int a14x_disc_zero(int n, long long E){
+  if(n < 2 || n > 62) return -1;
   if(!ld_ready_) leaf_disc_init();
   __int128 Q[64]; long double S = 0.0L;
   for(int j=0;j<n;j++) Q[j] = a14x_coef(n, j);
