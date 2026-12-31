@@ -145,6 +145,7 @@ CLUSTER_REST_1 = \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_ddb_escalate -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_ddb_escalate_lambda -v" \
 	"$(PYTHON) -m unittest cluster.orchestrator.test_ddb_idle_watchdog -v" \
+	"$(PYTHON) -m unittest cluster.orchestrator.test_ci_limits -v" \
 	"$(PYTHON) -m unittest cluster.test_ckpt_sync -v"
 
 CLUSTER_REST_2 = \

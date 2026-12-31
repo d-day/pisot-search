@@ -10,6 +10,7 @@
 //   GET /stats            usage counters per UTC day (JSON)
 //   POST /ddb/escalate    authenticated DynamoDB symmetric cap step-up (100..500; off by default)
 //   (also, off unless DDB_AUTO_RAISE=1: the relay sums the nodes' ddb demand and raises the table itself)
+//   /ci-limits/*          mailbox for changing the CI run-time lines (off unless CI_LIMITS_TOKEN is set; docs/CI_LIMITS.md)
 //   GET /health           "ok"
 //
 // Free plan budget (4 nodes at 1/s): incoming WebSocket messages bill at
@@ -17,6 +18,7 @@
 // of 13k GB-s/day. Outgoing messages and bandwidth are free. Over a free
 // limit, calls fail until 00:00 UTC; nothing is billed.
 
+import { step as ciStep } from './cilimits.js';
 import { settings as autoSettings, decide as autoDecide, BACKOFF_MS } from './autoraise.js';
 
 const FEED_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -135,12 +137,49 @@ function originOk(req, env) {
   return String(env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).includes(origin);
 }
 
+// /ci-limits/<op>: the tollbooth page (request, confirm, status; allowed Origin only) and the
+// orchestrator (poll, notified, result; Bearer CI_LIMITS_TOKEN). Off (503) until the token is set.
+const CI_PAGE_OPS = { request: 'POST', confirm: 'POST', status: 'GET' };
+const CI_ORCH_OPS = { poll: 'GET', notified: 'POST', result: 'POST' };
+
+export async function handleCiLimits(req, env, op) {
+  const cors = {
+    'access-control-allow-origin': req.headers.get('Origin') || '*',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'content-type',
+  };
+  const out = (obj, status = 200) => json(obj, status, cors);
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors, 'cache-control': 'no-store' } });
+  if (!env.CI_LIMITS_TOKEN) return out({ ok: false, error: 'ci limits disabled' }, 503);
+  const page = op in CI_PAGE_OPS;
+  if (!page && !(op in CI_ORCH_OPS)) return out({ ok: false, error: 'not found' }, 404);
+  if (req.method !== (page ? CI_PAGE_OPS[op] : CI_ORCH_OPS[op])) return out({ ok: false, error: 'method not allowed' }, 405);
+  if (page) {
+    if (!req.headers.get('Origin') || !originOk(req, env)) return out({ ok: false, error: 'origin not allowed' }, 403);
+  } else if (!(await tokenOk(req.headers.get('Authorization'), env.CI_LIMITS_TOKEN))) {
+    return out({ ok: false, error: 'unauthorized' }, 401);
+  }
+  let input = {};
+  if (req.method === 'POST') {
+    try { input = await req.json(); } catch (e) { return out({ ok: false, error: 'invalid JSON body' }, 400); }
+    if (!input || typeof input !== 'object') return out({ ok: false, error: 'invalid JSON body' }, 400);
+  } else if (op === 'status') {
+    input = { id: new URL(req.url).searchParams.get('id') || '' };
+  }
+  const stub = env.RELAY.get(env.RELAY.idFromName('fleet'));
+  const res = await stub.fetch('https://relay.internal/internal/ci-limits/' + op, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+  });
+  return out(await res.json(), res.status);
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const upgrade = (req.headers.get('Upgrade') || '').toLowerCase() === 'websocket';
     if (url.pathname === '/health') return new Response('ok');
     if (url.pathname === '/ddb/escalate') return handleDdbEscalate(req, env);
+    if (url.pathname.startsWith('/ci-limits/')) return handleCiLimits(req, env, url.pathname.slice('/ci-limits/'.length));
     if (url.pathname === '/node') {
       if (!upgrade) return new Response('WebSocket only', { status: 426 });
       if (!FEED_RE.test(url.searchParams.get('feed') || '')) return new Response('bad feed', { status: 400 });
@@ -223,6 +262,15 @@ export class Relay {
 
   async fetch(req) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith('/internal/ci-limits/') && req.method === 'POST') {
+      const op = url.pathname.slice('/internal/ci-limits/'.length);
+      let input = {};
+      try { input = await req.json(); } catch (e) {}
+      const rec = (await this.ctx.storage.get('ci:desk')) || null;
+      const r = ciStep(rec, op, input, Date.now());
+      if (r.rec !== rec) await this.ctx.storage.put('ci:desk', r.rec);
+      return json(r.body, r.status);
+    }
     if (url.pathname === '/internal/ddb-raised' && req.method === 'POST') {
       await this._loadAutoState();
       try {

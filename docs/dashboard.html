@@ -3982,6 +3982,7 @@ function ensureRelay(url) {
   if (relayWs && relayUrl === url && relayWs.readyState <= 1) return;
   if (relayWs) { try { relayWs.close(); } catch (e) {} }
   relayUrl = url;
+  try { localStorage.setItem('pisot.relay', url); } catch (e) {}   // tollbooth.html finds the relay here
   try { relayWs = new WebSocket(url); } catch (e) { relayWs = null; retryRelay(); return; }
   relayWs.onopen = () => { relayRetryMs = 2000; };
   relayWs.onmessage = ev => {
