@@ -230,7 +230,11 @@ Only a clear refusal goes on to the next choice (`launch-result: capacity|limit|
 
 ### What the node sees
 
-`deploy.sh` sets `PISOT_MACHINE_TYPE`, `PISOT_HOURLY_USD` (and `PISOT_WORKERS` if the file set it) to the machine that was made; the cluster file is not rewritten. A fresh disk has no `cost_state.json`, so `PISOT_RESTORE_SPEND=1` makes `run.sh` copy `cum_usd` and `cum_elapsed_sec` from the node's own last status feed first (`cluster/node/restore_cost_state.py`). No feed at all is spend 0. A feed that cannot be read is not 0: after 3 tries the node sets `PISOT_HOLD=1` (no paid work, status and cost guard still run) and keeps the old feed untouched. Nodes that already have the file are unchanged.
+`deploy.sh` sets `PISOT_MACHINE_TYPE`, `PISOT_HOURLY_USD` (and `PISOT_WORKERS` if the file set it) to the machine that was made; the cluster file is not rewritten. A fresh disk has no `cost_state.json`, so `PISOT_RESTORE_SPEND=1` makes `run.sh` copy `cum_usd` and `cum_elapsed_sec` from the node's own last status feed first (`cluster/node/restore_cost_state.py`). Nodes that already have the file are unchanged.
+
+- **No feed at all:** spend 0.
+- **403 on a missing feed:** the node may not list the bucket. It tries `aws s3api put-object --if-none-match '*'` with a zero feed, which S3 accepts only when no object is there. Accepted means spend 0.
+- **Feed that cannot be read:** not 0. The node retries for 600 s, then powers off and leaves the feed alone.
 
 ### Public status file
 

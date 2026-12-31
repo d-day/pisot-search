@@ -128,6 +128,7 @@ Lessons that have caused lost nodes, duplicate runs, or idle bills.
 - **Program job S3 access on Oracle/Google:** `program_env()` strips all `AWS_*` vars, so `aws s3` fails.\
   Fix: pass `--s3-read` (replaces deprecated `--set PISOT_TEST_PROGRAM_AWS_KEY=1`, PR #732); AWS nodes use their instance role.
 - **Spot start fails with `InsufficientInstanceCapacity`:** AWS has no Spot capacity in that zone now, not a fleet or config fault. Do not retry in a loop, let a shared job run on the nodes that did start, and ask before starting that machine again.
+- **New flex node powers off after 600 s, `[restore-spend] unreadable`:** symptom: a node that never reported holds and powers itself off. Cause: its role may not list the bucket, so S3 answers 403, not 404, for the status feed that does not exist yet. Fix: `restore_cost_state.py` proves absence with `aws s3api put-object --if-none-match '*'` of a zero feed; never treat a bare 403 as zero spend, and do not upload a zero feed by hand over a feed that may exist.
 
 ## Test jobs and comparison runs
 
