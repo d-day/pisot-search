@@ -7,8 +7,8 @@
 The full certification (`python3 cluster/certify_rows.py --check`, about 70-110 s) re-reads
 the whole committed ledger and recheck evidence to rebuild docs/certified_rows.json. The
 ledger blobs are immutable in the git tree, so re-running it against identical bytes proves
-nothing new. Instead, checks/certify_pin.json records the git blob SHA of every input and of
-the output, the date the full check last passed, and the verifier command. CI compares only
+nothing new. Instead, checks/certify_pin.json records the git blob SHA of every input, of the
+code that reads them (CODE_PATHS) and of the output, the date the full check last passed, and the verifier command. CI compares only
 index blob SHAs (`git ls-files -s`): it reads no rows and downloads no blobs, and runs in
 well under a second.
 
@@ -32,6 +32,15 @@ REPO = os.path.dirname(HERE)
 PIN = os.path.join(HERE, 'certify_pin.json')
 VERIFIER = 'cluster/certify_rows.py'
 COMMAND = 'python3 cluster/certify_rows.py --check'
+# The certification's code, not only its data: the repo files the verifier imports or reads
+# and whose change could change its result (cell universe, cap tables, EMPTY rules, which
+# ledger files are read).
+CODE_PATHS = ('analysis/astra/walk_reviewed.json',
+              'cluster/ledger_archive.py',
+              'muse-resume/pipeline/committed_ledger.py',
+              'muse-resume/pipeline/evidence.py',
+              'muse-resume/pipeline/reconcile.py',
+              'muse-resume/pipeline/watch_status.py')
 
 
 def pinned_paths():
@@ -39,7 +48,8 @@ def pinned_paths():
     paths = ['muse-resume/pipeline/q_search_results.jsonl',
              'certificates/recert_results.jsonl',
              'docs/certified_rows.json',
-             VERIFIER]
+             VERIFIER,
+             *CODE_PATHS]
     archive = os.path.join(REPO, 'muse-resume', 'pipeline', 'ledger')
     for root, _dirs, names in os.walk(archive):
         for name in sorted(names):
