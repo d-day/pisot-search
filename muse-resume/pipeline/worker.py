@@ -502,7 +502,7 @@ def test_run_details(path, run_id, env=None):
 def caps_mismatch(old, caps_version):
     """What differs when a test run's record `old` was made under other caps than
     caps_version, or None. A record without caps_version predates COORD_EXCL_L being
-    always applied: it covers the same cells only if it had PISOT_TEST_COORD_CAPS on
+    always applied: it covers the same cells only if the old closed-cell test switch was on
     (coord_caps: true)."""
     if caps_version is None:
         return None
