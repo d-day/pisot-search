@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T07:23:53Z",
+ "generated_at": "2026-12-31T07:24:23Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "docs/proof-import-proposal",
-   "conclusion": "success",
-   "created": "2026-12-31T06:15:13Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52914373805,
-   "jobs": 9,
-   "longest_job": 13.0,
-   "longest_job_name": "checks",
-   "pr": 894,
-   "slowest_checkout": 6.0,
-   "start_spread": 20.0,
-   "suites": [],
-   "tiers": {
-    "changes": 2.5,
-    "checks": 11.5,
-    "gap": 6.0,
-    "turnstile": 3.0,
-    "wait": 6.0
-   },
-   "wall": 30.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "docs/proof-import-proposal",
    "conclusion": "success",
@@ -1674,6 +1650,62 @@
     "wait": 6.0
    },
    "wall": 162.0,
+   "warn_sec": 150.0
+  },
+  {
+   "branch": "feat/replay-stored",
+   "conclusion": "success",
+   "created": "2026-12-31T07:21:04Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52922708157,
+   "jobs": 14,
+   "longest_job": 152.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": null,
+   "slowest_checkout": 5.0,
+   "start_spread": 166.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     143.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     89.1,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     87.9,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     81.4,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     73.1,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     66.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 150.0,
+    "changes": 2.5,
+    "checks": 6.5,
+    "gap": 7.0,
+    "turnstile": 2.0,
+    "wait": 7.0
+   },
+   "wall": 176.0,
    "warn_sec": 150.0
   }
  ],
