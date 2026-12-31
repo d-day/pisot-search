@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T06:16:02Z",
+ "generated_at": "2026-12-31T06:17:58Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 300.0,
@@ -9,60 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "fix/checker-hardening-3",
-   "conclusion": "success",
-   "created": "2026-12-31T02:24:11Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52885984958,
-   "jobs": 20,
-   "longest_job": 137.0,
-   "longest_job_name": "rust (certcheck)",
-   "pr": 837,
-   "slowest_checkout": 5.0,
-   "start_spread": 185.0,
-   "suites": [
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     107.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     100.1,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     74.4,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.ops.test_job_status -v",
-     66.2,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     64.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 63.8,
-    "changes": 3.0,
-    "checks": 9.0,
-    "cluster": 43.8,
-    "fleet": 13.0,
-    "gap": 9.0,
-    "rust": 43.3,
-    "turnstile": 4.0,
-    "wait": 40.0
-   },
-   "wall": 229.0,
-   "warn_sec": 150.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1277,6 +1223,56 @@
    },
    "wall": 32.0,
    "warn_sec": 150.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2026-12-31T06:14:09Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 52914240349,
+   "jobs": 20,
+   "longest_job": 151.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 710,
+   "slowest_checkout": 5.0,
+   "start_spread": 197.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     137.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     79.7,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     70.1,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     62.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 80.5,
+    "changes": 5.0,
+    "checks": 16.3,
+    "cluster": 30.7,
+    "enum": 1.9,
+    "fleet": 11.1,
+    "gap": 7.0,
+    "rust": 44.5,
+    "turnstile": 4.0,
+    "wait": 3.0
+   },
+   "wall": 205.0,
+   "warn_sec": 300.0
   },
   {
    "branch": "docs/proof-import-proposal",
