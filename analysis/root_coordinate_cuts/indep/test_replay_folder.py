@@ -147,6 +147,10 @@ class Replay(unittest.TestCase):
         code, result = self.main()
         self.assertEqual((code, result['unmatched_files']), (0, ['x_t14_A0_L8_m0_c00.res.json']))
 
+    def test_result_summary_for_another_t_is_refused(self):
+        (self.data/'root_t15_A0_L8_m0_c00_57_59.res.json').write_bytes(b'{}')
+        self.fails('not t=14')
+
     def test_unmatched_reported(self):
         (self.data/'notes.txt').write_bytes(b'x')
         code, result = self.main()

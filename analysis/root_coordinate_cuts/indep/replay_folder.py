@@ -76,12 +76,12 @@ def scan(root, data, t):
             key = (int(m[1]), m[2], int(m[3]), int(m[4]))
             if not top:
                 refused.append('certificate-like file outside the data folder top level: ' + rel)
+            elif key[0] != t:
+                refused.append('certificate file is not t=%d: %s' % (t, rel))
             elif p.name.endswith('.res.json'):
                 unmatched.append(rel)   # the search's result summary for this file, not a certificate
             elif not p.name.endswith(('.jsonl', '.jsonl.gz')):
                 refused.append('certificate-like file is not .jsonl or .jsonl.gz: ' + rel)
-            elif key[0] != t:
-                refused.append('certificate file is not t=%d: %s' % (t, rel))
             else:
                 if p.name.endswith('.gz') and p.with_suffix('').exists():
                     refused.append('stem is both .jsonl and .jsonl.gz: ' + rel)
