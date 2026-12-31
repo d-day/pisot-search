@@ -1131,10 +1131,14 @@ class FlexFleetTest(unittest.TestCase):
     def test_each_flex_state(self):
         got = {}
         self.state = 'none'
-        for fstate in ('searching', 'no_capacity', 'released', 'error'):
+        for fstate in ('searching', 'no_capacity', 'account_limit', 'released', 'error'):
             self.put(self.flex_doc(fstate))
             got[fstate] = self.node()['flex_state']
-        self.assertEqual(got, {'searching': 'searching', 'no_capacity': 'no_capacity', 'released': 'off', 'error': 'off'})
+        self.assertEqual(got, {'searching': 'searching', 'no_capacity': 'no_capacity', 'account_limit': 'account_limit', 'released': 'off', 'error': 'off'})
+        # a try refused for the account limit is kept, with its words left to the page
+        doc = self.flex_doc('searching')
+        doc['attempts'] = [dict(doc['attempts'][0], outcome='account_limit')]
+        self.assertEqual(self.wd.clean_flex(doc)['attempts'][0]['outcome'], 'account_limit')
         # created while the cloud has nothing, and nobody parked it: the machine was taken back
         self.put(self.flex_doc('created', shape='VM.Standard.E4.Flex', vcpus=32, memory_gb=64, hourly_usd=0.248))
         self.assertEqual(self.node()['flex_state'], 'reclaimed')

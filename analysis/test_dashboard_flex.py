@@ -170,6 +170,110 @@ def test_page_source_wiring():
     assert len(ids) == len(set(ids)), 'duplicate id'
 
 
+def test_unknown_state_does_not_say_no_machine():
+    got = page(fleet(flex('oci-flex-1', 'bogus'), flex('oci-flex-2'), flex('oci-flex-3', 'off'), flex('oci-flex-4', 'searching'),
+                     flex('oci-flex-5', 'no_capacity'), flex('oci-flex-6', 'account_limit')))
+    if got is None:
+        return
+    html = got[0]['flex']['html']
+    by = dict(re.findall(r'data-flex="([^"]*)".*?<div class="flex-facts[^"]*">([^<]*)</div>', html))
+    assert by['oci-flex-1'] == by['oci-flex-2'] == 'could not tell whether a machine exists', by
+    for n in ('oci-flex-3', 'oci-flex-4', 'oci-flex-5', 'oci-flex-6'):
+        assert by[n] == 'no machine now', (n, by[n])
+
+
+def test_account_limit_state_and_try_words():
+    got = page(fleet(flex('oci-flex-1', 'account_limit', flex_ts=NOW_S - 30, flex_attempts=[try_(64, 1, 'account_limit'), try_(48, 2, 'account_limit', 90)])))
+    if got is None:
+        return
+    html = got[0]['flex']['html']
+    assert re.search(r'class="flex-badge flex-account_limit">\S+ account limit<', html), html
+    assert '64 vCPU in domain 1: <b>account limit</b>' in html
+    assert 'cannot' not in html and 'nothing can be created' not in html, 'a smaller size may still be accepted'
+
+
+def test_reclaimed_and_running_are_not_dimmed_by_age():
+    f = fleet(flex('oci-flex-1', 'reclaimed', flex_ts=NOW_S - 7200), flex('oci-flex-2', 'off', flex_ts=NOW_S - 7200),
+              flex('oci-flex-3', 'no_capacity', flex_ts=NOW_S - 7200), flex('oci-flex-4', 'searching', flex_ts=NOW_S - 7200))
+    got = page(f)
+    if got is None:
+        return
+    by = dict((n, c) for c, n in cards(got[0]))
+    assert 'old' not in by['oci-flex-1'].split() and 'old' not in by['oci-flex-2'].split() and 'old' not in by['oci-flex-3'].split(), by
+    assert 'old' in by['oci-flex-4'].split(), 'only a search that stopped reporting looks old'
+    assert 'status written 2.00h ago' in got[0]['flex']['html'], 'the age of the others is plain text'
+
+
+def test_last_tries_fold_and_keep_their_state():
+    f = fleet(flex('oci-flex-1', 'searching', flex_ts=NOW_S, flex_attempts=[try_(32, 1, 'no_capacity', 90), try_(64, 1, 'account_limit', 30)]))
+    got = page(f)
+    if got is None:
+        return
+    html = got[0]['flex']['html']
+    assert '<details class="flex-tries-box"' in html and '<summary>last tries (2)<span class="newest">64 vCPU in domain 1: account limit</span></summary>' in html, html
+    assert '<details class="flex-tries-box" data-flex-tries="oci-flex-1" open>' in html, 'wide screen: open'
+    src = open(HTML, encoding='utf-8').read()
+    assert "flexOpen.set(d.dataset.flexTries" in src and "flexNarrow = () => innerWidth <= 640" in src and 'flexOpen.has(n.name) ? flexOpen.get(n.name)' in src
+    assert '.flex-tries-box[open] > summary .newest { display: none; }' in src
+
+
+def test_flex_region_is_not_live():
+    src = open(HTML, encoding='utf-8').read()
+    tag = re.search(r'<section id="flexNodes"[^>]*>', src).group(0)
+    assert 'aria-live' not in tag, tag
+
+
+def test_fleet_file_never_blocks_the_other_feeds():
+    src = open(HTML, encoding='utf-8').read()
+    body = src[src.index('async function pollFull'):]
+    body = body[:body.index('\n}\n')]
+    assert 'await fetchOpt(FLEET_FEED' not in body, 'not awaited by itself'
+    assert 'fetchOpt(FLEET_FEED, FLEET_FETCH_MS)' in body and body.index('fetchOpt(FLEET_FEED') > body.index('const [gcp'), 'fetched with the others'
+    assert 'const awsList = DEFAULT_AWS_LIST.slice(), oraList = DEFAULT_ORA_LIST.slice();' in body
+    assert 'DEFAULT_AWS_LIST' not in body.split('const [gcp')[1] and 'DEFAULT_ORA_LIST' not in body.split('const [gcp')[1], 'only the snapshots after the fetch'
+    assert body.index('lastFull = {') < body.index('setFleetFeed(fleet)'), 'adopted after the lists were used'
+    fo = src[src.index('async function fetchOpt'):]
+    assert 'AbortController' in fo[:400] and 'limitMs' in fo[:400]
+
+
+def test_every_flex_node_has_its_own_colour():
+    src = open(HTML, encoding='utf-8').read()
+    pal = re.search(r'const FLEX_PALETTE = (\[[^\]]*\]);', src).group(1)
+    pal = re.findall(r'#[0-9a-f]{6}', pal)
+    css = dict(re.findall(r'\.hquad\.active-flex-(\d+)\{--ac:(#[0-9a-f]{6})\}', src))
+    assert [css[str(i)] for i in range(len(pal))] == pal, 'palette and style in step'
+    existing = ['#38bdf8', '#fbbf24', '#f5a623', '#ea580c', '#fb7185', '#e879f9', '#fecdd3', '#e11d48', '#a78bfa', '#34d399', '#f87171', '#22c55e']
+    rgb = lambda c: [int(c[i:i + 2], 16) for i in (1, 3, 5)]
+    dist = lambda a, b: sum((x - y) ** 2 for x, y in zip(rgb(a), rgb(b))) ** .5
+    for c in pal:
+        assert min(dist(c, e) for e in existing) >= 55, c
+    for i, a in enumerate(pal):
+        for b in pal[i + 1:]:
+            assert dist(a, b) >= 55, (a, b)
+    names = [f'oci-flex-{i}' for i in range(1, 7)]
+    fwd = page(fleet(*[flex(n, 'searching') for n in names]))
+    rev = page(fleet(*[flex(n, 'searching') for n in reversed(names)]))
+    if fwd is None:
+        return
+    col = lambda p: {t: v for t, v in p[0]['flex']['lists']['colours'].items() if t.startswith('ORA-FLEX')}
+    a, b = col(fwd), col(rev)
+    assert len(a) == 6 and a == b, 'independent of file order'
+    assert len({v[0] for v in a.values()}) == 6, 'distinct'
+    assert all(v[0] == v[1] and v[0] in pal and v[2].startswith('active-flex-') for v in a.values()), a
+    assert page(fleet(*[flex(n, 'searching') for n in names]))[0]['flex']['lists']['colours'] == fwd[0]['flex']['lists']['colours'], 'stable'
+
+
+def test_a_fixed_node_in_the_feed_is_adopted_without_a_card():
+    got = page(fleet(fixed('oci-e4-ad3'), flex('oci-flex-1', 'searching')))
+    if got is None:
+        return
+    p = got[0]
+    assert 'ORA-E4-AD3' in p['flex']['lists']['ora'] and 'ORA-E4-AD3' not in p['flex']['lists']['big'], 'small group'
+    assert [n for _, n in cards(p)] == ['oci-flex-1'], 'a fixed node has no flex card'
+    assert p['flex']['lists']['names']['ORA-E4-AD3'] == 'oci-e4-ad3'
+
+
+
 if __name__ == '__main__':
     test_no_flex_nodes_page_is_as_before()
     test_each_flex_state_has_a_badge_with_words()
@@ -178,4 +282,12 @@ if __name__ == '__main__':
     test_old_data_looks_old()
     test_feed_text_is_data_not_markup()
     test_page_source_wiring()
+    test_unknown_state_does_not_say_no_machine()
+    test_account_limit_state_and_try_words()
+    test_reclaimed_and_running_are_not_dimmed_by_age()
+    test_last_tries_fold_and_keep_their_state()
+    test_flex_region_is_not_live()
+    test_fleet_file_never_blocks_the_other_feeds()
+    test_every_flex_node_has_its_own_colour()
+    test_a_fixed_node_in_the_feed_is_adopted_without_a_card()
     print('[ok] flex cards and nodes from status_fleet.json')

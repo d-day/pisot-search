@@ -518,8 +518,8 @@ def parked_uri(status_uri, cluster):
     return f's3://{bucket}/parked/{cluster}.json'
 
 
-FLEX_STATES = ('searching', 'created', 'no_capacity', 'released', 'error')
-FLEX_OUTCOMES = ('created', 'no_capacity', 'limit', 'error')
+FLEX_STATES = ('searching', 'created', 'no_capacity', 'account_limit', 'released', 'error')
+FLEX_OUTCOMES = ('created', 'no_capacity', 'limit', 'account_limit', 'error')
 FLEX_SHOWN_ATTEMPTS = 5
 _FLEX_SHAPE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9.\-]{0,39}$')
 
@@ -584,6 +584,8 @@ def flex_state_of(cloud_state, hold, flex):
             return 'searching'
         if flex['state'] == 'no_capacity':
             return 'no_capacity'
+        if flex['state'] == 'account_limit':
+            return 'account_limit'   # not "nothing can be created": a smaller size may still be accepted
         if flex['state'] == 'created':
             return 'off' if hold else 'reclaimed'
         return 'off'

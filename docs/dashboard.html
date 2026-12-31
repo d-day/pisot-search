@@ -110,13 +110,15 @@
   .dot.beat:after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--muted);
     pointer-events: none; animation: pingRing .9s ease-out var(--beat-delay, 0s) both; }
   .dot.live.beat:after { border-color: var(--green); }
+  .hquad[class*="active-flex-"]{background:var(--ac);box-shadow:0 0 9px color-mix(in srgb,var(--ac) 65%,transparent);animation:heatPulse 3.4s ease-in-out infinite}
+  .hquad.active-flex-0{--ac:#f2bd88}.hquad.active-flex-1{--ac:#a1e619}.hquad.active-flex-2{--ac:#88f2f2}.hquad.active-flex-3{--ac:#6969d3}.hquad.active-flex-4{--ac:#e619e5}.hquad.active-flex-5{--ac:#2563eb}.hquad.active-flex-6{--ac:#7800ff}
   .dot.stale.beat:after { border-color: var(--amber); }
   .dot.err.beat:after { border-color: var(--red); }
   #orchState .dot, .orch-state .dot { position: relative; }
   .kpis {
-    display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px;
   }
-  @media (min-width: 580px) { .kpis { grid-template-columns: repeat(4, 1fr); } }
+  @media (min-width: 580px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   .provider-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
     margin-bottom: 10px; font-size: 0.74rem; color: var(--muted); }
   .provider-switches .ps-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.68rem; }
@@ -134,7 +136,7 @@
     background: var(--card); border: 1px solid var(--border);
     border-radius: 12px; padding: 12px 14px; margin-bottom: 12px;
   }
-  .kpi { margin-bottom: 0; }
+  .kpi { margin-bottom: 0; min-width: 0; }
   .kpi-label { font-size: 0.70rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
   .kpi-val { font-size: 1.32rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .kpi-sub { font-size: 0.73rem; color: var(--muted); margin-top: 2px; }
@@ -437,7 +439,7 @@
   @keyframes heatPulse{50%{opacity:.55}}
   .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
   .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
-  .cell-detail{background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
+  .cell-detail{display:flow-root;background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
   @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.heat-row.certified::before{width:5px;box-shadow:0 0 7px rgba(34,197,94,.85)}.rowlabel{font-size:11px;padding-left:8px}.rowlabel small{display:none}.rowlabel .cert-word{display:none}.rowlabel .cert{margin-top:1px}.rowlabel .cert .emoji-fixed{width:16px;min-width:16px;max-width:16px;font-size:14px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,10px);gap:1px;width:43px;min-width:43px;max-width:43px}.action-slot{width:10px;min-width:10px;max-width:10px;height:13px;font-size:9px}.action-slot span{width:10px;min-width:10px;max-width:10px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.rowlabel{white-space:nowrap}.exp-star{display:inline}.heat-legend{gap:3px 8px;font-size:10px;margin-bottom:7px}.heat-legend .li{gap:3px}.heat-legend .sw{width:10px;height:10px;border-radius:3px;font-size:7.5px;line-height:10px}.heat-legend .emoji-fixed{width:10px;min-width:10px;max-width:10px;font-size:9px}}
   .eta-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
@@ -503,6 +505,7 @@
   .flex-card.flex-running { border-left-color: var(--green); }
   .flex-card.flex-searching { border-left-color: #38bdf8; }
   .flex-card.flex-no_capacity { border-left-color: var(--amber); }
+  .flex-card.flex-account_limit { border-left-color: var(--amber); }
   .flex-card.flex-reclaimed { border-left-color: var(--red); }
   .flex-card.flex-off, .flex-card.flex-unknown { border-left-color: #475569; }
   .flex-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
@@ -511,6 +514,7 @@
   .flex-badge.flex-running { color: var(--green); }
   .flex-badge.flex-searching { color: #7dd3fc; }
   .flex-badge.flex-no_capacity { color: var(--amber); }
+  .flex-badge.flex-account_limit { color: var(--amber); }
   .flex-badge.flex-reclaimed { color: var(--red); }
   .flex-badge.flex-off, .flex-badge.flex-unknown { color: var(--muted); }
   .flex-facts { margin-top: 6px; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -519,6 +523,11 @@
   .flex-age.old { color: var(--amber); }
   .flex-tries { list-style: none; margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(30,42,74,.8); display: grid; gap: 3px; }
   .flex-tries li { display: flex; flex-wrap: wrap; gap: 0 6px; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+  .flex-tries-box { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(30,42,74,.8); }
+  .flex-tries-box > summary { cursor: pointer; min-height: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 0.7rem; color: var(--muted); }
+  .flex-tries-box > summary .newest { color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+  .flex-tries-box[open] > summary .newest { display: none; }
+  .flex-tries-box > .flex-tries { margin-top: 2px; padding-top: 0; border-top: 0; }
   .flex-tries li small { color: var(--muted); font-size: 0.66rem; }
   .flex-tries li.bad b { color: var(--amber); }
   .flex-tries li.good b { color: var(--green); }
@@ -576,7 +585,7 @@
       </section>
     </div>
   </header>
-  <section id="flexNodes" class="card flex-nodes hidden" aria-label="Flex Oracle nodes" aria-live="polite"></section>
+  <section id="flexNodes" class="card flex-nodes hidden" aria-label="Flex Oracle nodes"></section>
   <div class="nodes-slot" id="nodesSlot">
   <div id="orchNodes" class="card orch-nodes hidden"></div>
   <section class="card" id="sparkCard">
@@ -2111,10 +2120,38 @@ const FLEX_STATES_SHOWN = {
   running:     { icon: '✅', word: 'running' },
   searching:   { icon: '🔎', word: 'searching' },
   no_capacity: { icon: '⛔', word: 'no capacity' },
+  account_limit: { icon: '🚧', word: 'account limit' },
   reclaimed:   { icon: '⚠️', word: 'reclaimed' },
   off:         { icon: '⏸', word: 'off' },
 };
-const FLEX_OUTCOME_WORD = { created: 'created', no_capacity: 'no capacity', limit: 'over a limit', error: 'error' };
+const FLEX_OUTCOME_WORD = { created: 'created', no_capacity: 'no capacity', limit: 'over a limit', error: 'error',
+  account_limit: 'account limit' };
+// One heat-map colour per flex node: a slot of this palette picked from the node's name (stable across reloads), then
+// moved on to the next free slot in name order, so it does not depend on the order of the file. Kept in step with the
+// .active-flex-N rules in the style above, and away from the colours of the known nodes.
+const FLEX_PALETTE = ["#f2bd88", "#a1e619", "#88f2f2", "#6969d3", "#e619e5", "#2563eb", "#7800ff"];
+function nameHash(str) { let h = 2166136261; for (const c of str) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function flexSlots(names) {
+  const out = {}, taken = new Set();
+  for (const name of [...new Set(names)].sort()) {
+    let i = nameHash(name) % FLEX_PALETTE.length;
+    for (let k = 0; k < FLEX_PALETTE.length && taken.has(i); k++) i = (i + 1) % FLEX_PALETTE.length;
+    taken.add(i); out[name] = i;
+  }
+  return out;
+}
+const flexOpen = new Map();                      // node name -> whether the visitor left its last tries open (true) or shut
+const flexNarrow = () => innerWidth <= 640;
+function recolourFlex() {
+  const slots = flexSlots([...flexNodeNames]);
+  for (const name of Object.keys(slots)) {
+    const tag = flexTagOf.get(name), i = slots[name];
+    HEAT_CLUSTER[tag] = { name: tag, cls: 'active-flex-' + i, color: FLEX_PALETTE[i] };
+    const at = HEAT_NODE_ORDER.indexOf(tag);
+    if (at >= 0) HEAT_SLOT_COLORS[at] = FLEX_PALETTE[i];
+  }
+}
+const flexNodeNames = new Set(), flexTagOf = new Map();
 let fleetFeed = null;                           // the last good status_fleet.json
 const adoptedNodes = new Set();
 function knownNodeName(name) { return Object.values(FEED_NODE_NAME).includes(name) || adoptedNodes.has(name); }
@@ -2142,9 +2179,10 @@ function adoptFleetNodes(doc) {
     HEAT_CLUSTER[tag] = { name: tag, ...mark };
     HEAT_NODE_ORDER.push(tag);
     HEAT_SLOT_COLORS.push(mark.color);
+    if (big) { flexNodeNames.add(name); flexTagOf.set(name, tag); }
     added = true;
   }
-  if (added) refreshInstanceCounts();
+  if (added) { refreshInstanceCounts(); recolourFlex(); }
   return added;
 }
 function setFleetFeed(doc) {
@@ -2155,6 +2193,10 @@ function setFleetFeed(doc) {
 }
 function flexShapeShort(shape) { return typeof shape === 'string' ? shape.replace(/^VM\.Standard\./, '') : ''; }
 function flexUsd(v) { return Number.isFinite(v) && v >= 0 ? '$' + v.toFixed(2) + '/h' : ''; }
+function flexTryText(a) {
+  const v = Number.isFinite(a.vcpus) ? `${a.vcpus} vCPU` : 'a size';
+  return `${v}${Number.isFinite(a.ad) ? ` in domain ${a.ad}` : ''}: ${FLEX_OUTCOME_WORD[a.outcome] || 'unknown'}`;
+}
 function flexTryLine(a, nowS) {
   const v = Number.isFinite(a.vcpus) ? `${a.vcpus} vCPU` : 'a size';
   const where = Number.isFinite(a.ad) ? ` in domain ${a.ad}` : '';
@@ -2166,27 +2208,43 @@ function flexTryLine(a, nowS) {
 }
 function flexCardHtml(n, nowS, fleetOld) {
   const state = FLEX_STATES_SHOWN[n.flex_state] ? n.flex_state : 'unknown';
-  const shown = FLEX_STATES_SHOWN[state] || { icon: '❔', word: 'state unknown' };
+  const shown = FLEX_STATES_SHOWN[state] || { icon: '?', word: 'state unknown' };
   const ts = Number.isFinite(n.flex_ts) ? n.flex_ts : null;
   const ageS = ts != null ? Math.max(0, nowS - ts) : null;
-  const old = fleetOld || (state !== 'running' && ageS != null && ageS > FLEX_OLD_SEC);
+  // Only a search that stopped reporting is "old" by the age of its file. For the other states the time is when the file
+  // was last written (a running or reclaimed machine was made some time ago), so it is shown, not judged.
+  const stopped = state === 'searching' && ageS != null && ageS > FLEX_OLD_SEC;
+  const old = fleetOld || stopped;
   const vcpus = Number.isFinite(n.vcpus) ? `${n.vcpus} vCPU` : '';
   const mem = Number.isFinite(n.memory_gb) ? `${n.memory_gb} GB` : '';
   const price = flexUsd(Number.isFinite(n.hourly_usd) ? n.hourly_usd : NaN);
   const machine = [flexShapeShort(n.shape), vcpus, mem, price, n.market === 'preemptible' ? 'preemptible' : ''].filter(Boolean);
   const hasMachine = state === 'running' || state === 'reclaimed';
+  const noMachine = state === 'off' || state === 'searching' || state === 'no_capacity' || state === 'account_limit';   // only these say there is none
   const facts = hasMachine && machine.length ? machine.join(' · ')
-    : hasMachine ? 'machine details not reported' : 'no machine now';
+    : hasMachine ? 'machine details not reported'
+    : noMachine ? 'no machine now' : 'could not tell whether a machine exists';
   const tries = (Array.isArray(n.flex_attempts) ? n.flex_attempts : []).filter(a => a && typeof a === 'object').slice(-5).reverse();
   const ageTxt = ageS != null ? `${old ? '⏳ old: ' : ''}status written ${fmtDur(ageS)} ago` : 'no status file read';
   const title = state === 'reclaimed' ? 'The status file says a machine was created, but the cloud now has none and nobody released it: Oracle took it back.' : '';
+  const open = flexOpen.has(n.name) ? flexOpen.get(n.name) : !flexNarrow();
+  const newest = tries.length ? flexTryText(tries[0]) : '';
   return `<li class="flex-card flex-${state}${old ? ' old' : ''}" data-flex="${orchEsc(n.name)}"${title ? ` title="${orchEsc(title)}"` : ''}>` +
     `<div class="flex-top"><span class="flex-name">${orchEsc(n.name)}</span>` +
     `<span class="flex-badge flex-${state}">${shown.icon} ${orchEsc(shown.word)}</span></div>` +
     `<div class="flex-facts${hasMachine && machine.length ? '' : ' none'}">${orchEsc(facts)}</div>` +
     `<div class="flex-age${old ? ' old' : ''}">${orchEsc(ageTxt)}</div>` +
-    (tries.length ? `<div class="flex-tries-title">last tries</div><ul class="flex-tries">${tries.map(a => flexTryLine(a, nowS)).join('')}</ul>` : '') +
+    (tries.length ? `<details class="flex-tries-box" data-flex-tries="${orchEsc(n.name)}"${open ? ' open' : ''}>` +
+      `<summary>last tries (${tries.length})<span class="newest">${orchEsc(newest)}</span></summary>` +
+      `<ul class="flex-tries">${tries.map(a => flexTryLine(a, nowS)).join('')}</ul></details>` : '') +
     `</li>`;
+}
+{
+  const box = $('flexNodes');       // `toggle` does not bubble: listen on the way down, and remember what the visitor chose
+  if (box) box.addEventListener('toggle', e => {
+    const d = e.target;
+    if (d && d.dataset && d.dataset.flexTries) flexOpen.set(d.dataset.flexTries, !!d.open);
+  }, true);
 }
 function renderFlexCards() {
   const box = $('flexNodes');
@@ -3410,9 +3468,12 @@ function setView(v) {
   $('btnBench').classList.toggle('active', !isLiveV);
   syncNodesSlot();
 }
-async function fetchOpt(url) {
+const FLEET_FETCH_MS = 4000;
+async function fetchOpt(url, limitMs) {
   try {
-    const res = await fetch(url, { cache: 'no-cache' });
+    const opts = { cache: 'no-cache' };
+    if (limitMs) { const ac = new AbortController(); setTimeout(() => ac.abort(), limitMs); opts.signal = ac.signal; }
+    const res = await fetch(url, opts);
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -3885,19 +3946,21 @@ async function pollFull() {
     if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
     tourButton();
   }
-  const fleet = await fetchOpt(FLEET_FEED);      // first, so a node it names is in the lists below
-  if (fleet) setFleetFeed(fleet);
-  const nAws = DEFAULT_AWS_LIST.length;
-  const [gcp, local, orch, orchNode, ddbDoc, ddbDoc2, ...rest] = await Promise.all([
+  // The lists are copied once: the fetches below and the slices after them use the same lists, whatever the fleet file adds
+  // meanwhile. The fleet file is fetched with the others, with its own short time limit, and read after them.
+  const awsList = DEFAULT_AWS_LIST.slice(), oraList = DEFAULT_ORA_LIST.slice();
+  const nAws = awsList.length;
+  const [gcp, local, orch, orchNode, ddbDoc, ddbDoc2, fleet, ...rest] = await Promise.all([
     fetchOpt(SRC_GCP),
     fetchOpt(DEFAULT_LOCAL),
     fetchOpt(DEFAULT_ORCH),
     fetchOpt(DEFAULT_ORCH_NODE),
     fetchOpt(DDB_STATUS),
     fetchOpt(DDB_POOL[1].url),
-    ...DEFAULT_AWS_LIST.map(async item => ({ tag: item.tag,
+    fetchOpt(FLEET_FEED, FLEET_FETCH_MS),
+    ...awsList.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
-    ...DEFAULT_ORA_LIST.map(async item => ({ tag: item.tag,
+    ...oraList.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
   ]);
   setDdbStatus(ddbDoc);
@@ -3905,6 +3968,7 @@ async function pollFull() {
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   if (simOn()) { realFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes }; return; }
   lastFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes };
+  if (fleet) setFleetFeed(fleet);               // a node it adds is fetched from the next poll on
   fullAt = Date.now();
   ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), ...oraRes.map(x => x.data), local, orch]));
 }

@@ -60,7 +60,7 @@ const winOn = {};  // what the page listens to on the window (scroll, touchstart
 const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, setJobsStatus, setFleetFeed, FEED_NODE_NAME, ORA_BIG_TAGS, N_INSTANCES };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, setJobsStatus, setFleetFeed, FEED_NODE_NAME, ORA_BIG_TAGS, N_INSTANCES, HEAT_CLUSTER, HEAT_SLOT_COLORS, FLEX_PALETTE };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
@@ -196,7 +196,7 @@ for (const step of steps) {
         beat: el('dot' + k).classList.contains('beat'), delay: el('dot' + k).style['--beat-delay'] ?? null }])) },
     flex: { html: el('flexNodes').innerHTML, hidden: el('flexNodes').classList.contains('hidden'),
       lists: { ora: page.DEFAULT_ORA_LIST.map(x => x.tag), aws: page.DEFAULT_AWS_LIST.map(x => x.tag), order: [...page.HEAT_NODE_ORDER],
-        big: [...page.ORA_BIG_TAGS], names: { ...page.FEED_NODE_NAME }, counts: { ...page.N_INSTANCES } } },
+        big: [...page.ORA_BIG_TAGS], colours: Object.fromEntries(page.HEAT_NODE_ORDER.map((t, i) => [t, [page.HEAT_CLUSTER[t] && page.HEAT_CLUSTER[t].color, page.HEAT_SLOT_COLORS[i], page.HEAT_CLUSTER[t] && page.HEAT_CLUSTER[t].cls]])), names: { ...page.FEED_NODE_NAME }, counts: { ...page.N_INSTANCES } } },
     short: (step.short || []).map(page.fmtShort),
     leg: [...el('sparkLeg').innerHTML.matchAll(/class="leg-txt"[^>]*>([^<]*)</g)].map(m => m[1]),
     legTags: [...el('sparkLeg').innerHTML.matchAll(/class="svc-tag [^"]*">([^<]*)</g)].map(m => m[1]),
