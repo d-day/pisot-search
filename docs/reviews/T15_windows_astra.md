@@ -1,14 +1,22 @@
 # ASTRA A2: the t=15 windows at `L = 8, 9`
 
-This page records ASTRA's review A2 and what has happened to its conditions since.\
+This page records ASTRA's review A2, its follow-up, and what has happened to its conditions since.\
 A2 asked whether the root-coordinate certificates close the eight t=15 cells at `L = 8` and `L = 9`.\
 It is gap 4 of the Step 0 page, [`STEP0_root_coordinate_signoff.md`](STEP0_root_coordinate_signoff.md).
 
-*Written by Claude Opus 5.5, 2026-12-31, from ASTRA's reply as summarized in the session notes; the full reply is not in the repo.*\
-*Claim level: every run named below is a test job (computed, unreviewed as proof work).*\
+*Written by Claude Opus 5.5, 2026-12-31.*
+
+*Sources: ASTRA's replies of 2026-12-30 and 2026-12-31, and Gemini Neon's review of 2026-12-31.*
+
+*The replies are agent threads, not repo files; this page restates them.*
+
+*Claim level: every run named below is a test job (computed, unreviewed as proof work).*
+
 *The file name avoids a clash with [`A2_astra_exact_verifier.md`](A2_astra_exact_verifier.md), an older and unrelated review.*
 
 ## Terms
+
+These words have a narrow meaning on this page.
 
 - **Cell:** one trace `t`, one quadrant (`A0`, `A1`, `B0`, `B1`) and one `L`.
 - **Window:** the range of `A_1` values a cell can hold.
@@ -17,32 +25,43 @@ It is gap 4 of the Step 0 page, [`STEP0_root_coordinate_signoff.md`](STEP0_root_
 
 ## What A2 found
 
-A2 is a mathematics-only review.\
-It read the argument, not the data.
+A2 is a mathematics-only review of the argument, done on 2026-12-30.\
+Its verdict: the eight cells are closed, if the certificate checker is correct and the recheck passes.
 
 | Point | Verdict |
 |---|---|
 | Window bound | re-derived |
 | Masks | exhaustive |
 | Printed ranges | sound |
-| Closure | conditional |
+| Aggregation | sound |
 
 - **Window bound:** ASTRA re-derived the window as
 
   $$L(k+e-\delta)+\frac{L^2}{2} \;<\; A_1 \;<\; 2tL .$$
 
-  `analysis/root_coordinate_cuts/DERIVATION2.md` §1 does not state this bound.
-- **Masks:** the 8 masks cover every case.
-- **Printed ranges:** the report prints a range only from claims that fully cover it.
-- **Closure:** the eight cells are closed if the checkers are correct.
-- **Condition:** ASTRA would accept a recheck once the checker version and the data provenance are recorded.
-  It suggested replaying the 64 relevant claims (8 cells × 8 masks) from S3.
-- **Window coverage:** Claude checked that all 64 printed ranges cover their windows.
+  `analysis/root_coordinate_cuts/DERIVATION2.md` §1 defines the polynomials but does not state this bound.
+- **Masks:** the 3 mask bits say which of the integer sites 1, 2, 3 are roots, so the 8 masks cover every case.
+- **Printed ranges:** `certify2.py` and both Rust checkers print a range only when every integer, class and starting pattern in it is covered.
+- **Aggregation:** `recheck.py` (lines 30–63) groups ranges by cell and mask and finds any missing integer.
+- **Coverage:** each of the 64 printed ranges (8 cells × 8 masks) covers its whole window by itself.
+
+The windows ASTRA computed, which match the recheck log:
+
+| Case | `L=8` | `L=9` |
+|---|---|---|
+| `A0` | `57..239` | `68..269` |
+| `A1` | `49..239` | `59..269` |
+| `B0` | `49..239` | `59..269` |
+| `B1` | `41..239` | `50..269` |
+
+- **Condition:** ASTRA would accept the recheck once the checker version and the data provenance are recorded.
+- **Suggested:** replay the 64 relevant claims and their certificates through its independent checker.
+- **Not checked by A2:** the certificate contents, binary provenance, and the positive-weight theorem underneath.
 
 ## What has happened since
 
-A2's condition asked for a recheck with a known checker on known inputs.\
-These runs on `root_t15` give that record; each writes its code version and a hashed input list.
+These runs on `root_t15` are the recheck A2 asked for.\
+Each records its code version.
 
 | Run | Checker | Result |
 |---|---|---|
@@ -51,37 +70,60 @@ These runs on `root_t15` give that record; each writes its code version and a ha
 | `cc837-t15-fast-fast` | ours | pass |
 | `indep-t15-1` | independent | pass |
 
-- Our checkers: code `16aee3f5` (PR #837); 436,457 certificates, 0 failed, all claims covered.
-- Independent checker: ASTRA's own checker core from PR #710, through the new driver `replay_folder.py`; code `db9e8e25`; 117 claims, 0 uncovered; 436,457 certificates, 0 failed.
-- `root_t15` holds more claims than the 64 that A2 names, so these runs replay all 64 and more.
-- Windows: in `root_t15`, the claims of every mask cover the whole window from `table_t15.json`, for each closed t=15 cell.
-  That check was a local script, not a reviewed tool.
+- **Our checkers:** code `16aee3f5`, the checker code of PR #837, now merged.
+  436,457 certificates, 0 failed, all claims covered; the `certcheck` run hashed its inputs.
+- **Independent checker:** ASTRA's checker core from PR #710, through the driver `replay_folder.py`, code `db9e8e25`.
+  117 claims, 0 uncovered; 436,457 certificates, 0 failed, in 96 groups.
+- **Windows:** a local script, not a reviewed tool, checked that every mask's claims cover the whole window from `table_t15.json`, for each closed t=15 cell.
+
+## ASTRA's follow-up
+
+On 2026-12-31 ASTRA was asked whether these runs meet its condition.
+
+| Question | Verdict |
+|---|---|
+| Runs meet A2 | yes, conditions |
+| Archive provenance | yes |
+| `B1` `L = 7` | yes, conditions |
+
+- **Runs:** yes, if Neon passes `replay_folder.py`.
+  For proof sign-off, the check that the claims cover all 64 windows must be done by a reviewed tool.
+- **Provenance:** checking the archive copy is enough for a mathematical closure.
+  Keep the input hashes, checker versions, run settings and results.
+- **`B1` `L = 7`:** the window argument applies unchanged; the window is `32..209` (178 values).
+  Coverage must be checked for each of the 8 masks.
+
+## Neon's review of `replay_folder.py`
+
+Gemini Neon reviewed the driver on 2026-12-31 and failed it.\
+The checker core it calls has no bypass, but the driver can report a pass when it should not.
+
+- A group whose claims fail to load runs as certificates-only and skips coverage.
+- A run that finds no groups ends with `complete: true`.
+- The expected claim list is built from the claims it checks, so that comparison cannot fail.
+- The outputs record no input names or hashes.
+
+`indep-t15-1` can still count once its saved outputs are checked against the folder: every group had claims, exactly 117 t=15 claims loaded, and the certificate total matches.
 
 ## Status
 
-The eight t=15 cells at `L = 8, 9` are **closed under conditions**.\
-They are not closed outright, for these reasons:
+The eight t=15 cells at `L = 8, 9`, and `B1` `L = 7`, are **closed under conditions**.\
+They need:
 
-1. **ASTRA has not been asked** whether the runs above meet its condition.
-2. **`replay_folder.py` is unreviewed** (Step 0 gap 5).
-   The independent run depends on it.
-3. **PR #837 is open** (Step 0 gap 6).
-   Our checkers ran its code.
-4. **Provenance stops at the archive.**
-   The runs record what they checked, not that the files are the ones first produced.
-   The node logs from the time the certificates were made carry no hashes.
-5. **Units only.**
-   Like every root-coordinate certificate, these exclude Pisot units only (A4b).
+1. **A fixed `replay_folder.py`,** or a check of the saved `indep-t15-1` outputs (Step 0 gap 5).
+2. **A reviewed window check** for all 8 masks of each of these cells, in place of the local script.
+3. **Units only:** like every root-coordinate certificate, these exclude Pisot units only (A4b).
 
-## Not covered by A2
+## Not part of this page
 
-- **`t = 15` `B1` `L = 7`:** Step 0 also lists this cell as closed.
-  A2 reviewed only the cells at `L = 8, 9`, so no review has looked at this window.
-- **`DERIVATION2.md` §1:** the window bound above should be written there.
-  That is a separate docs fix, not part of this page.
+This item came up in A2 but needs its own change.
+
+- **`DERIVATION2.md` §1:** the window bound above should be written there, as a separate docs fix.
 
 ## Related
 
+These pages and pull requests hold the rest of the evidence.
+
 - [`STEP0_root_coordinate_signoff.md`](STEP0_root_coordinate_signoff.md), gaps 4–6.
 - [PR #710](https://github.com/d-day/pisot-search/pull/710), the independent checker.
-- PR #837, the hardened checker.
+- PR #837, the hardened checker, merged.
