@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T10:05:35Z",
+ "generated_at": "2026-12-31T10:07:19Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,69 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/a10-astra-review",
-   "conclusion": "success",
-   "created": "2026-12-31T08:47:33Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 52934089278,
-   "jobs": 18,
-   "longest_job": 153.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 925,
-   "slowest_checkout": 6.0,
-   "start_spread": 183.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     142.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     91.5,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     85.8,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     82.3,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     81.2,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     77.1,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     76.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 91.3,
-    "changes": 6.0,
-    "checks": 11.0,
-    "cluster": 56.3,
-    "fleet": 11.3,
-    "gap": 7.0,
-    "turnstile": 2.0,
-    "wait": 6.0
-   },
-   "wall": 192.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1819,6 +1756,65 @@
     "wait": 33.0
    },
    "wall": 181.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "docs/cellblock-name",
+   "conclusion": "success",
+   "created": "2026-12-31T10:03:38Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 52944638491,
+   "jobs": 18,
+   "longest_job": 142.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 933,
+   "slowest_checkout": 7.0,
+   "start_spread": 184.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_consts_a.py",
+     135.2,
+     60.0
+    ],
+    [
+     "python3 -m unittest cluster.test_evaluate -v",
+     94.2,
+     60.0
+    ],
+    [
+     "analysis/test_ledger_compact.py",
+     86.5,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     80.9,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_fp16_eval.py",
+     72.2,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     64.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 80.5,
+    "changes": 3.5,
+    "checks": 5.8,
+    "cluster": 57.5,
+    "enum": 2.2,
+    "fleet": 14.5,
+    "gap": 20.0,
+    "turnstile": 3.0,
+    "wait": 5.0
+   },
+   "wall": 193.0,
    "warn_sec": 200.0
   }
  ],
