@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T20:26:33Z",
+ "generated_at": "2026-12-31T20:30:52Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,64 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "failure",
-   "created": "2026-12-31T18:56:47Z",
-   "event": "push",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 53021036321,
-   "jobs": 20,
-   "longest_job": 172.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 966,
-   "slowest_checkout": 5.0,
-   "start_spread": 285.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     159.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     102.4,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     84.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     74.0,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     62.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 88.7,
-    "changes": 2.5,
-    "checks": 14.8,
-    "cluster": 34.6,
-    "enum": 1.7,
-    "fleet": 12.1,
-    "gap": 85.0,
-    "rust": 45.6,
-    "turnstile": 4.0,
-    "wait": 2.0
-   },
-   "wall": 291.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "t3/942-part-2-certifier-refuses-mixed",
    "conclusion": "failure",
@@ -1628,6 +1570,52 @@
    },
    "wall": 160.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/fast-drain-flake",
+   "conclusion": "success",
+   "created": "2026-12-31T20:28:25Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53033404872,
+   "jobs": 15,
+   "longest_job": 99.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 982,
+   "slowest_checkout": 4.0,
+   "start_spread": 123.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     87.2,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     69.7,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     68.0,
+     60.0
+    ],
+    [
+     "analysis.test_certsearch_claims [1/3]",
+     62.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 99.0,
+    "changes": 8.0,
+    "checks": 9.0,
+    "gap": 7.0,
+    "turnstile": 4.0,
+    "wait": 5.0
+   },
+   "wall": 132.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
