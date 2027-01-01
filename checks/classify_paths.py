@@ -42,6 +42,8 @@ READ_BY_TESTS = frozenset((
     'docs/NOTIFICATIONS.md',                    # cluster/node/test_notices.py
     'docs/ORACLE.md',                           # cluster/orchestrator/test_keepalive.py
     'docs/TEST_RUNS.md',                        # cluster/ops/test_wake.py
+    'docs/helpers/hard-work.md',                # checks/test_agents_links.py
+    'docs/helpers/math.md',                     # checks/test_agents_links.py
     'analysis/root_coordinate_cuts/ops/README.md',   # checks/test_recipes_use_jobs.py
     'analysis/root_coordinate_cuts/ops/jobs.md',     # checks/test_recipes_use_jobs.py, analysis/test_certsearch_engine.py
     'rust/certsearch/README.md',                # checks/test_recipes_use_jobs.py

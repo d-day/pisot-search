@@ -57,12 +57,17 @@ class TestAgentDocsContracts(unittest.TestCase):
         )
 
     def test_model_routing_claude_agents_carry_reasoning_contract(self):
-        for name in ('hard-opus', 'hard-opus-5-5', 'math-fable'):
+        math, hard = 'docs/helpers/math.md', 'docs/helpers/hard-work.md'
+        for name, briefs in (('fable', [math]), ('opus', [hard]), ('opus-5-5', [math, hard])):
             path = os.path.join(REPO, '.claude', 'agents', f'{name}.md')
             self.assertTrue(os.path.isfile(path), f'Missing agent definition: {path}')
             with open(path, encoding='utf-8') as f:
                 body = f.read()
             self.assertIn('## Reasoning', body, f'{path} is missing the ## Reasoning report contract')
+            for brief in briefs:
+                self.assertIn(brief, body, f'{path} does not point to {brief}')
+                with open(os.path.join(REPO, brief), encoding='utf-8') as f:
+                    self.assertIn('## Reasoning', f.read(), f'{brief} is missing the ## Reasoning report contract')
 
     def test_check_docs_future_home_and_images(self):
         self.assertTrue(check_docs.future_home_warnings('Future home: `pisot-lab`\n\n# Title\n'))
