@@ -1,9 +1,18 @@
 # A.6 ASTRA re-check of `#958`
 
 > [!CAUTION]
-> **TL;DR** Keep proof use at `t = 14` rejected.\
-> This review checks the changes since [the first review](https://github.com/d-day/pisot-search/pull/972).\
-> The routing and evidence checks are in progress.
+> **TL;DR** Approve the revised checks for research under the [first review's assumptions](https://github.com/d-day/pisot-search/pull/972).\
+> All three High routing issues are closed under the set. I found no new High issue.\
+> Reject proof use at `t = 14`. Independent root tests can still discard branches, and default parity remains unverified.
+
+## Terms
+
+These distinctions matter when reading a rejection count.
+
+- **Set** means the four research switches and the direct integer check they enable together.
+- **Mask** records which alternatives, A1 and B0, remain possible.
+- **Refusal** keeps a case when the proposed rejection lacks independent support.
+- **Parity** here means agreement with the old search on fresh inputs.
 
 ## Scope and provenance
 
@@ -14,7 +23,7 @@ From `8f56c383` to that merge (`121567a2`), the enumerator, Python switch regist
 - **`cfe8ba36`** changes tests and the Python description.
 - **`c30f21aa`** changes tests and both design notes.
 
-All three commits have the same `enum_q.c` blob, `4f636fdb`.\
+All three commits have the same [`enum_q.c`](https://github.com/d-day/pisot-search/blob/c30f21aa7986a52ab89720247703008a1ccce372/muse-resume/pipeline/enum_q.c) blob, `4f636fdb`.\
 This verifies the split of changes. Git alone cannot establish which model wrote them.
 
 ## High 1 · Closed for the four switches
@@ -119,7 +128,7 @@ Line 35 should require a proof of the same **case exclusion**. The fallback need
 - **Brackets.** Either root solver rejects a zero endpoint or matching signs (4985, 5054).
 - **Separation.** Before recursion, 5068–5072 discard a largest root at least `4 − 1e−10` or a neighbouring gap below `1e−8`. Even accurately computed distinct roots can satisfy these tests in principle.
 
-Add both decisions to the inventory. Prove the required separation on admissible prefixes or isolate roots exactly before rejecting uncertain or close cases.\
+Add both decisions to the inventory under [A.14, claim 8](A14_derivative_chain_prunes_review.md). Prove the required separation on admissible prefixes or isolate roots exactly before rejecting uncertain or close cases.\
 I have no example of a lost admissible candidate.
 
 ### Proof use at `t = 14` remains rejected
@@ -134,4 +143,24 @@ These are the remaining obligations for the applicable configuration. Independen
 
 For the ordinary configuration the bypassed or independently checked routes also need coverage. The four research switches remain off by default.
 
-<!-- next -->
+## Verification and mutation verdict
+
+**Computer-assisted.** All 22 tests passed in 5.228 seconds with no skips.\
+I used a local archive of the pinned head, WSL GCC `15.2.0` and the file's `-O0` driver.
+
+```bash
+timeout 9.8s python3 -B -m unittest analysis.test_a6_fix_first -v
+```
+
+**Adequate for focused regression checks.** The reported 29 of 29 mutations cover meaningful failures, including a NaN accepted under a cap.\
+I did not reproduce that count. It cannot establish proof readiness or full branch coverage.
+
+- **`fdaef447`** tests each switch, real counters and mask restoration. The mask oracle shares `a6x_case_dead` with the implementation. It checks routing, with separate arithmetic tests supplying evidence for the bounds.
+- **`cfe8ba36`** adds the direct-to-moment sequence and build check. The synthetic sequence calls both helpers explicitly (232–246). Its mass failure precedes the recursive moment search. It cannot catch every bypass at a production caller.
+- **`c30f21aa`** adds both capped and uncapped NaN failures (868–872). The valid cap and boundary cases distinguish the one-unit adjustment from the final maximum.
+
+For stronger regression coverage, force an inner moment failure through the mixed caller with each bit separately unconfirmed. Include the default `L = 7` activation and endpoint-dual count-only mode.\
+The two small search fixtures use `L = 2` and `L = 3`. The latter requests moments explicitly.
+
+I checked the worker refusal and switch registry in source.\
+I ran no separate grid job, node, optimized comparison or mutation campaign. The design's earlier out-of-harness measurements carry no weight in this verdict.
