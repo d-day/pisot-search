@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T10:01:32Z",
+ "generated_at": "2027-01-01T10:03:26Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,63 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/dashboard-one-second",
-   "conclusion": "failure",
-   "created": "2027-01-01T08:16:57Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "analysis (analysis-2, 4)",
-    "turnstile"
-   ],
-   "id": 53111958405,
-   "jobs": 21,
-   "longest_job": 77.0,
-   "longest_job_name": "analysis (analysis-5, 4)",
-   "pr": 1008,
-   "slowest_checkout": 5.0,
-   "start_spread": 117.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 35.2,
-    "changes": 3.5,
-    "checks": 7.5,
-    "cluster": 12.2,
-    "enum": 2.0,
-    "fleet": 11.2,
-    "gap": 18.0,
-    "rust": 27.2,
-    "turnstile": 4.0,
-    "wait": 3.0
-   },
-   "wall": 124.0,
-   "warn_sec": 200.0
-  },
-  {
-   "branch": "t3/cpu-line-live-end",
-   "conclusion": "success",
-   "created": "2027-01-01T08:18:25Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53112116256,
-   "jobs": 10,
-   "longest_job": 36.0,
-   "longest_job_name": "pages",
-   "pr": 1009,
-   "slowest_checkout": 5.0,
-   "start_spread": 46.0,
-   "suites": [],
-   "tiers": {
-    "changes": 7.0,
-    "checks": 8.5,
-    "gap": 3.0,
-    "pages": 27.5,
-    "turnstile": 4.0,
-    "wait": 3.0
-   },
-   "wall": 53.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/relay-readme-deploy",
    "conclusion": "success",
@@ -1242,6 +1185,86 @@
     "wait": 3.0
    },
    "wall": 118.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/proven-margins-elbowroom",
+   "conclusion": "failure",
+   "created": "2027-01-01T09:59:07Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "analysis (analysis-5, 4)",
+    "turnstile"
+   ],
+   "id": 53122560499,
+   "jobs": 19,
+   "longest_job": 88.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 1013,
+   "slowest_checkout": 4.0,
+   "start_spread": 127.0,
+   "suites": [
+    [
+     "bash cluster/ops/test_ops.sh",
+     61.6,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     60.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 57.3,
+    "changes": 2.0,
+    "checks": 5.8,
+    "cluster": 27.3,
+    "enum": 3.8,
+    "fleet": 10.8,
+    "gap": 20.0,
+    "turnstile": 4.0,
+    "wait": 2.0
+   },
+   "wall": 134.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/docs-pr-proof-path-changes-need-ping",
+   "conclusion": "success",
+   "created": "2027-01-01T10:00:56Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53122761590,
+   "jobs": 19,
+   "longest_job": 91.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 1022,
+   "slowest_checkout": 6.0,
+   "start_spread": 118.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     76.6,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     71.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 57.0,
+    "changes": 7.0,
+    "checks": 11.0,
+    "cluster": 25.0,
+    "fleet": 9.0,
+    "gap": 9.0,
+    "turnstile": 2.0,
+    "wait": 2.0
+   },
+   "wall": 123.0,
    "warn_sec": 200.0
   }
  ],
