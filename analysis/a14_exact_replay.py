@@ -52,6 +52,7 @@ bound) are the premises of the double code; the replay does not prove them. Limi
 import json
 import sys
 from fractions import Fraction
+from functools import lru_cache
 from math import comb, gcd
 
 FB = 61
@@ -293,6 +294,7 @@ def tail_fails(t, L, n, au, which, q, qsum):
     return x > 0 and b * b * s < x * x
 
 
+@lru_cache(maxsize=64)
 def disc_cap(t, L, e1, e2):
     """The smaller of the Hermite and the Schur bound on prod_(i<j) (y_i - y_j)^2."""
     v = spread(t, L, e1, e2)[0]
@@ -433,6 +435,7 @@ def check_q(t, L, n, pre, site, e, o, what, q, mode, trace_k, out):
             nf = f0_num(t, L, e1, trace_k, a, d)
             if mode == 3 or nf <= 0 or q != min(L * L // (b * nf) + 1, 1 << 53):
                 raise Bad('the exact floor differs')
+            return                                  # the line records the exact floor; c: the double one was not above it
         else:
             raise Bad('what')
     elif n < 2:

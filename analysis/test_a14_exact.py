@@ -60,6 +60,18 @@ DRIVER = r'''
 #include "%(src)s"
 #undef main
 static double roots_[40][64];
+static void drv_base(int n, __int128 *ew, __int128 *au){   // as rec() has them: EW_n = ew -/+ E_n, AU_n = au + E_n
+  __int128 e = 0, a = 0;
+  for(int i=0;i<n;i++){
+    __int128 tw = ibinom_[t-i][n-i] * ipow4_[n-i] * (__int128)E_[i], tu = ibinom_[t-i][n-i] * ipow2_[n-i] * (__int128)E_[i];
+    if(i&1){ e -= tw; a -= tu; } else { e += tw; a += tu; }
+  }
+  *ew = e; *au = (n & 1) ? -a : a;
+}
+static void drv_set(int n, long long E){             // the candidate E at level n: E_n, EW_n and AU_n
+  __int128 e, a; drv_base(n, &e, &a);
+  E_[n] = E; EW_[n] = e + ((n & 1) ? -(__int128)E : (__int128)E); AU_[n] = a + (__int128)E;
+}
 int main(int argc, char **argv){
   if(argc > 1) return enum_q_main(argc, argv);       // the unpatched enum_q itself
   char op[8];
@@ -67,9 +79,73 @@ int main(int argc, char **argv){
     if(op[0]=='T'){                                  // T t L
       int tt; long long LL;
       if(scanf("%%d %%lld", &tt, &LL) != 2) return 3;
-      t = tt; L = (int)LL; E_[0] = LL;
+      t = tt; L = (int)LL; E_[0] = LL; EW_[0] = LL; AU_[0] = LL;
       for(int i=0;i<64;i++){ ibinom_[i][0]=ibinom_[i][i]=1; for(int j=1;j<i;j++) ibinom_[i][j]=ibinom_[i-1][j-1]+ibinom_[i-1][j]; }
+      ipow4_[0]=1; ipow2_[0]=1; pow2_[0]=1.0;
+      for(int i=1;i<60;i++){ ipow4_[i]=ipow4_[i-1]*4; ipow2_[i]=ipow2_[i-1]*2; pow2_[i]=pow2_[i-1]*2.0; }
       memset(a14x_lv, 0, sizeof a14x_lv);
+    } else if(op[0]=='m'){                           // m mode trace_k fixed_factor
+      if(scanf("%%d %%d %%d", &mode, &trace_k, &smode) != 3) return 3;
+    } else if(op[0]=='g'){                           // g file: the decision record, every line
+      char path[512];
+      if(scanf("%%511s", path) != 1) return 3;
+      a14x_log = fopen(path, "a"); a14x_log_all = 1;
+      if(!a14x_log) return 5;
+    } else if(op[0]=='y'){                           // y n: EW_j and AU_j for j <= n from E_1..E_n
+      int n; if(scanf("%%d", &n) != 1) return 3;
+      for(int j=1;j<=n;j++) drv_set(j, E_[j]);
+    } else if(op[0]=='a'){                           // a x q: AM-GM, x^t < q t^t L^(t-1)
+      long long x, q; if(scanf("%%lld %%lld", &x, &q) != 2) return 3;
+      printf("%%d\n", a14x_amgm_lt((__int128)x, q));
+    } else if(op[0]=='e'){                           // e E1 q0 q4: site e1 on the slice E1
+      long long e1; double q0, q4; if(scanf("%%lld %%lf %%lf", &e1, &q0, &q4) != 3) return 3;
+      drv_set(1, e1); printf("%%d\n", a14x_e1_chk(e1, q0, q4));
+    } else if(op[0]=='b'){                           // b g q: the start of the E_1 loop
+      long long g, q; if(scanf("%%lld %%lld", &g, &q) != 2) return 3;
+      printf("%%lld\n", a14x_e1_base(g, q));
+    } else if(op[0]=='f'){                           // f E1 is_A delta: the proposal F0 <= 0
+      long long e1; int ia, dl; if(scanf("%%lld %%d %%d", &e1, &ia, &dl) != 3) return 3;
+      drv_set(1, e1); cur_F0 = -1.0;
+      int r = a14x_f0_nonpos(e1, ia, dl);
+      printf("%%d %%.17g\n", r, cur_F0);
+    } else if(op[0]=='o'){                           // o E1 is_A delta base q0 q4 qfA: the floors from F0
+      long long e1; int ia, dl; double base;
+      if(scanf("%%lld %%d %%d %%lf %%lf %%lf %%lf", &e1, &ia, &dl, &base, &cur_q0_floor, &cur_q4_floor, &cur_qfA) != 7) return 3;
+      drv_set(1, e1);
+      int r = a14x_floors(ia, dl, e1, base);
+      printf("%%d %%.0f %%.0f %%.0f\n", r, cur_q0_floor, cur_q4_floor, cur_qfA);
+    } else if(op[0]=='p'){                           // p n E w4 q: site prod
+      int n, w4; long long E; double q; if(scanf("%%d %%lld %%d %%lf", &n, &E, &w4, &q) != 4) return 3;
+      drv_set(n, E); printf("%%d\n", a14x_prod(n, E, w4 ? EW_[n] : (__int128)E, w4, q));
+    } else if(op[0]=='w'){                           // w n E: site wnew
+      int n; long long E; if(scanf("%%d %%lld", &n, &E) != 2) return 3;
+      drv_set(n, E); printf("%%d\n", a14x_done(A14X_WNEW, n, E, a14x_wnew_gt(n, EW_[n]), 'w', 0));
+    } else if(op[0]=='v'){                           // v E: site var (level 2)
+      long long E; double V = 0.0, Q = 0.0; if(scanf("%%lld", &E) != 1) return 3;
+      drv_set(2, E);
+      int r = a14x_var(E, &V, &Q);
+      printf("%%d %%.17g %%.17g\n", r, V, Q);
+    } else if(op[0]=='u'){                           // u n E: site umag
+      int n; long long E; if(scanf("%%d %%lld", &n, &E) != 2) return 3;
+      drv_set(n, E); printf("%%d\n", a14x_done(A14X_UMAG, n, E, a14x_umag_gt(n, AU_[n]), 'u', 0));
+    } else if(op[0]=='t'){                           // t n E q0 q4: site tail
+      int n; long long E; double q0, q4; if(scanf("%%d %%lld %%lf %%lf", &n, &E, &q0, &q4) != 4) return 3;
+      drv_set(n, E); printf("%%d\n", a14x_tail(n, E, q0, q4));
+    } else if(op[0]=='h'){                           // h n E bit: site whole at an inner level
+      int n, bit; long long E; if(scanf("%%d %%lld %%d", &n, &E, &bit) != 3) return 3;
+      drv_set(n, E); printf("%%d\n", a14x_whole(n, E, EW_[n], bit));
+    } else if(op[0]=='l'){                           // l n Emin Emax ew_max u_mag: site lift, first part
+      int n; long long lo, hi; long double ewm; double um; __int128 eb, ab;
+      if(scanf("%%d %%lld %%lld %%Lf %%lf", &n, &lo, &hi, &ewm, &um) != 5) return 3;
+      drv_base(n, &eb, &ab); u_mag_[n] = um;
+      a14x_lift_a(n, eb, ab, ewm, &lo, &hi);
+      printf("%%lld %%lld\n", lo, hi);
+    } else if(op[0]=='k'){                           // k n Emin Emax req0 req4 q0 q4: site lift, the tail sums
+      int n; long long lo, hi; double r0, r4, q0, q4; __int128 eb, ab;
+      if(scanf("%%d %%lld %%lld %%lf %%lf %%lf %%lf", &n, &lo, &hi, &r0, &r4, &q0, &q4) != 7) return 3;
+      drv_base(n, &eb, &ab); u_tail_[n] = 0.0;
+      a14x_lift_b(n, ab, r0, r4, 0.0, 0.0, q0, q4, &lo, &hi);
+      printf("%%lld %%lld\n", lo, hi);
     } else if(op[0]=='E'){                           // E m E_1 .. E_m
       int m; if(scanf("%%d", &m) != 1) return 3;
       for(int i=1;i<=m;i++) if(scanf("%%lld", &E_[i]) != 1) return 3;
@@ -123,7 +199,51 @@ FAULT = (
     ('    if(!ok && a14x_on){\n', '    if(a14x_fault & 8) ok = 0;\n', None),            # 8: the gap test
     ('    const char *a14e=getenv("ENUM_Q_A14_EXACT");',
      '    { const char *fl=getenv("A14X_TEST_FAULT"); if(fl) a14x_fault = atoi(fl); }\n', None),
+    # part 2 (the other double decisions of the chain)
+    ('            if(cm_dbl == 0){\n', '            if(a14x_fault & 4096) cm_dbl = 0;\n', None),
+    ('              if(__builtin_expect(a14x_on, 0)) cm_cert = a14x_wleaf_mask(E, ew_int, cm, cm_cert);\n',
+     '              if(a14x_fault & 4096) cm_cert = 0;\n', None),                       # 4096: the leaf's whole bound
+    ('    long double ewb_ld = i128_ld(ew_base);\n', '    if(a14x_fault & 8192) ew_max_ld = 0.5L;\n', None),   # 8192: lifted cap
+    ('      if(n >= 3 && __builtin_expect(a14x_x, 0))\n',
+     '      if(a14x_fault & 16384) ph2_base -= 1e9;\n', None),                          # 16384: lifted and inner tail sum
+    ('  if(a14x_on) e1_amgm_base = a14x_e1_base(e1_amgm_base, (long long)base_q_floor);\n',
+     '  if(a14x_fault & 65536) e1_amgm_base = elo[1] + 5;\n', None),                    # 65536: the start of the E_1 loop
+    ('      if(a14x_on && a14x_floors(is_A, delta, E1, base_q_floor)) continue;',      # 262144: the floors from F0
+     '      if(a14x_fault & 262144){ if(mode==MODE_B1 || mode==MODE_A1) cur_q0_floor += 1.0e6;'
+     ' if(mode==MODE_A0 || mode==MODE_A1) cur_q4_floor += 1.0e6; if(mode==MODE_A1B0) cur_qfA += 1.0e6; }\n', None),
 )
+# More wrong rejections: (bit, the double test, ...). Each test gets "|| (a14x_fault & bit)".
+FAULT_OR = (
+    (32, 'Q0_max < cur_qfA - 1e-12', 'Q0_max < 2.0 - 1e-12', 'Q0_max < cur_q0_floor - 1e-12'),        # |Q(0)| product
+    (64, 'Ewn > ewn_cap'),                                                                              # Newton for w
+    (128, 'Q4_max < cur_qfA - 1e-12', 'Q4_max < 2.0 - 1e-12', 'Q4_max < cur_q4_floor - 1e-12'),       # Q(4) product
+    (256, 'V <= 1e-12 || Qsum <= 1e-12'),                                                               # V and Qsum
+    (512, 'abs_au > u_mag_[n] + 1e-6'),                                                                 # |AU_n|
+    (1024, 'ph2 + u_tail_[n] < req_A1 || ph4 + u_tail_[n] < req_A1',
+     'ph2 + u_tail_[n] < req_B0 || ph4 + u_tail_[n] < req_B0', 'ph2 + u_tail_[n] < req0 || ph4 + u_tail_[n] < req4'),
+    (2048, 'calc_whole_lb(1, 1, log_disc_use, Q0_max, Q4_max) > thresh4',                               # whole, inner
+     'calc_whole_lb(0, 0, log_disc_use, Q0_max, Q4_max) > thresh4'),
+    ('(n < t ? 2048 : 4096)', 'lb > cur_F0 * margin'),
+    (4096, 'lb2 > cur_F0 * (1.0 + 1e-7) + 1e-10'),                                                      # whole, leaf
+    (32768, 'E1 < e1_min_f0 || EW_[1] < ew1_min_f0', 'EW_[1] < e1_amgm_base',                           # AM-GM on E_1
+     'E1 < e1_min_A1 || EW_[1] < e1_min_A1', 'E1 < e1_min_B0 || EW_[1] < e1_min_B0'),
+    (131072, 'cur_F0 <= 0.0'),                                                                          # F0 <= 0
+)
+# bit -> the site whose counter must show the refusal
+FAULT_SITE = {32: 'prod', 64: 'wnew', 128: 'prod', 256: 'var', 512: 'umag', 1024: 'tail', 2048: 'whole', 4096: 'wleaf',
+              8192: 'lift', 16384: 'lift', 32768: 'e1', 65536: 'e1', 131072: 'f0', 262144: 'f0'}
+
+
+def fault_source(src):
+    """The patched copy of enum_q.c for (e): every pattern must be in the source exactly once."""
+    for old, before, after in FAULT:
+        assert src.count(old) == 1, old
+        src = src.replace(old, (before or '') + old + (after or ''))
+    for bit, *tests in FAULT_OR:
+        for old in tests:
+            assert src.count(old) == 1, old
+            src = src.replace(old, f'({old} || (a14x_fault & {bit}))')
+    return src
 
 
 def mul(a, b):
@@ -215,10 +335,7 @@ class A14Exact(unittest.TestCase):
         d = cls.tmp.name
         with open(SRC, 'rb') as fh:
             src = fh.read().decode().replace('\r\n', '\n')
-        fault = src
-        for old, before, after in FAULT:
-            assert fault.count(old) == 1, old
-            fault = fault.replace(old, (before or '') + old + (after or ''))
+        fault = fault_source(src)
         texts = {'src': src, 'fault': fault, 'plain': DRIVER % {'src': os.path.join(d, 'src.c').replace('\\', '/')}}
         for name, text in texts.items():
             with open(os.path.join(d, name + '.c'), 'w', newline='\n') as fh:
@@ -612,6 +729,356 @@ class A14Exact(unittest.TestCase):
         self.assertNotEqual(g, first)
         self.assertEqual(len(rp.replay([g])['failures']), 1)
         self.assertEqual(rp.replay([first])['failures'], [])
+
+    # ---- part 2: the other double decisions of the chain (review of #956, High 3) ----
+    def drive_q(self, name, lines):
+        """The driver with a decision record. Returns (output lines, the Q lines as field lists, the record)."""
+        log = os.path.join(self.dir, name + '.log')
+        out = self.drive([lines[0], 'g ' + log] + list(lines[1:]))
+        with open(log) as fh:
+            rec = fh.read().splitlines()
+        return out, [x.split() for x in rec if x.startswith('Q ')], rec
+
+    def check_record(self, rec, uncertified=0):
+        """Every line replays, and a line whose outcome is turned round (c <-> r) no longer does. Not so for
+        the three kinds the replay cannot evaluate: the ceiling, the floor lines and the leaf."""
+        got = rp.replay(rec)
+        self.assertEqual(got['failures'], [])
+        self.assertEqual(got['uncertified'], uncertified)
+        flipped = 0
+        for line in rec:
+            f = line.split()
+            if f[0] != 'Q' or f[7] not in 'cr':
+                continue
+            site, o, what = f[5], f[7], f[8]
+            if (site, what) in (('e1', 'c'), ('f0', 'q')) or site == 'wleaf':
+                continue
+            if o == 'c' and (site, what) in (('e1', 'b'),):
+                continue                              # a refused start says nothing the replay can test
+            if o == 'r' and (site, what) in (('e1', 'e'), ('tail', 't'), ('e1', 'b')):
+                f[8] = {'e': '0', 't': '2', 'b': 'b'}[what]
+            f[7] = 'r' if o == 'c' else 'c'
+            self.assertEqual(len(rp.replay([' '.join(f)])['failures']), 1, line)
+            flipped += 1
+        return got, flipped
+
+    @staticmethod
+    def amgm_min(t, L, q):
+        """The smallest x with x^t >= q t^t L^(t-1): below it t positive numbers of sum x/L have product < q/L."""
+        lo, hi = 0, t * L * q
+        while hi - lo > 1:
+            m = (lo + hi) // 2
+            lo, hi = (lo, m) if m ** t >= q * t ** t * L ** (t - 1) else (m, hi)
+        return hi
+
+    def test_i_first_coefficient(self):
+        """Sites e1 and f0: AM-GM on E_1 and on 4tL - E_1, the start of the E_1 loop, the sign of F0 and the
+        floors that come from F0. Expected values are worked out here with Python integers."""
+        lines, want = [], []
+        for t, L, q in ((14, 2, 1), (14, 2, 2), (3, 1, 8), (14, 120, 3), (30, 100000, 7), (2, 9, 4)):
+            x = self.amgm_min(t, L, q)
+            self.assertTrue((x - 1) ** t < q * t ** t * L ** (t - 1) <= x ** t)
+            lines += [f'T {t} {L}', f'a {x - 1} {q}', f'a {x} {q}', f'a 0 {q}', f'a {x} 0']
+            want += [1, 0, 1, -1]
+        self.assertEqual([int(v) for v in self.drive(lines)], want)
+        self.assertEqual((self.amgm_min(3, 1, 8), self.amgm_min(2, 9, 4), self.amgm_min(14, 2, 2)), (6, 12, 28))  # equalities
+
+        # the site functions, RAW (floor 1) and B0 (floor 2) at t = 14, L = 2: 4tL = 112
+        x1, x2 = self.amgm_min(14, 2, 1), 28
+        out, q, rec = self.drive_q('e1', [
+            'T 14 2', 'm 0 2 0', f'b {x1} 1', f'b {x1 + 1} 1', f'b {x1 + 6} 1', f'b {x1 + 70} 1', f'b {x1 - 2} 1',
+            f'e {112 - x1 + 1} 0 1', f'e {112 - x1} 0 1',
+            'm 3 2 0', 'b 28 2', 'b 30 2', 'e 27 2 2', 'e 28 2 2', 'e 85 2 2', 'e 84 2 2'])
+        self.assertEqual([int(v) for v in out], [x1, x1, x1, 1, x1 - 2, 1, 0, 28, 28, 1, 0, 1, 0])
+        self.assertEqual([(f[6], f[7], f[8], f[9]) for f in q], [
+            (str(x1 - 1), 'c', 'b', '1'), (str(x1), 'r', 'b', '1'), (str(x1 - 1), 'c', 'b', '1'),
+            (str(x1 + 5), 'r', 'b', '1'), (str(x1 - 1), 'c', 'b', '1'), (str(x1 + 69), 'u', 'b', '1'),
+            (str(x1 - 3), 'c', 'b', '1'), (str(112 - x1 + 1), 'c', '4', '1'), (str(112 - x1), 'r', 'e', '0'),
+            ('27', 'c', 'b', '2'), ('29', 'r', 'b', '2'), ('27', 'c', 'b', '2'),
+            ('27', 'c', '0', '2'), ('28', 'r', 'e', '2'), ('85', 'c', '4', '2'), ('84', 'r', 'e', '2')])
+        self.check_record(rec)
+        line = next(x for x in rec if ' e1 27 c 0 2 3 ' in x)
+        for old, new in ((' e1 27 c 0 2 3 ', ' e1 28 c 0 2 3 '), (' e1 27 c 0 2 3 ', ' e1 27 c 0 3 3 '),
+                         (' e1 27 c 0 2 3 ', ' e1 27 c 0 2 0 ')):          # not excluded; floor 3 in B0; floor 2 in RAW
+            self.assertEqual(len(rp.replay([line.replace(old, new)])['failures']), 1, new)
+
+        # F0 and its floors. N = L^2 F0 = 2L(2t + delta - trace_k - is_A) - 2 E_1 - L^2
+        lines, want, nq = [], [], 0
+        for t, L, mode, tk in ((14, 2, 2, 2), (14, 120, 4, 2), (14, 7, 1, 2), (14, 120, 5, 2), (9, 6, 2, 3), (14, 120, 3, 2)):
+            ia, dl = {1: (1, 0), 2: (1, 1), 3: (0, 0), 4: (0, 1), 5: (1, 1)}[mode]
+            b = 1 if mode in (1, 4) else 2
+
+            def num(e1):
+                return 2 * L * (2 * t + dl - tk - ia) - 2 * e1 - L * L
+            e0 = -(-(2 * L * (2 * t + dl - tk - ia) - L * L) // 2)          # the first slice with F0 <= 0
+            self.assertTrue(num(e0) <= 0 < num(e0 - 1))
+            lines += [f'T {t} {L}', f'm {mode} {tk} 0', f'f {e0} {ia} {dl}', f'f {e0 - 1} {ia} {dl}', f'o {e0} {ia} {dl} 1 1 1 1']
+            want += [(1, -1.0), (0, num(e0 - 1) / (L * L)), (1, 1, 1, 1)]
+            nq += 3
+            for e1 in (e0 - 1, e0 - 2, e0 - L, e0 - 5 * L):
+                N = num(e1)
+                qx = L * L // (b * N) + 1                                    # the smallest Q with 1/(b Q) < N / L^2
+                self.assertTrue(Fraction(1, b * qx) < Fraction(N, L * L) and (qx == 1 or Fraction(1, b * (qx - 1)) >= Fraction(N, L * L)))
+                self.assertEqual(rp.floor_limit(t, L, e1, mode, tk, 0 if mode != 1 else 4), 2 if mode == 3 else max(qx, 2 if mode == 5 else 1))
+                for extra in (0, 3):                  # the exact floor stands; a larger one is lowered to it
+                    p = qx + extra
+                    lines.append(f'o {e1} {ia} {dl} 1 {p} {p} {p}')
+                    if mode == 3:
+                        want.append((0, p, p, p))     # B0 takes no floor from F0: nothing is touched
+                    else:
+                        want.append((0, p if mode == 1 else (min(qx, 2) if mode == 5 else qx),
+                                     p if mode == 4 else (min(qx, 2) if mode == 5 else qx), qx if mode == 5 else p))
+                        nq += 2 if mode == 2 else 1
+        out, q, rec = self.drive_q('f0', lines)
+        for got, exp, line in zip(out, want, [x for x in lines if x[0] in 'fo']):
+            got = [float(v) for v in got.split()]
+            self.assertEqual(got[0], exp[0], line)
+            self.assertEqual(got[1:], [float(v) for v in exp[1:]], line)
+        self.assertEqual(len(out), len(want))
+        self.assertEqual(len(q), nq)
+        self.assertTrue(all(f[5] == 'f0' for f in q))
+        self.assertGreater(sum(f[7] == 'r' and f[8] == 'q' for f in q), 10)
+        self.check_record(rec)
+
+    def test_j_chain_sites(self):
+        """Sites prod, wnew, var, umag, tail and whole: each exact test against Python fractions, at the
+        integers on both sides of every place where the answer changes, for ASTRA's t = 14 input."""
+        t, L, E = 14, 2, self.fix[14]
+        setup = ['E 14 ' + ' '.join(map(str, E)), 'y 14']
+        _, qsum = rp.spread(t, L, E[0], E[1])
+
+        def flips(pred, a, b):                        # the two neighbours where pred changes between a and b
+            if a == b or pred(a) == pred(b):
+                return []
+            pa = pred(a)
+            while abs(b - a) > 1:
+                m = (a + b) // 2
+                a, b = (m, b) if pred(m) == pa else (a, m)
+            return [a, b]
+
+        lines, want = [f'T {t} {L}', 'm 3 2 0'], []     # B0: the floor 2 holds on both sides
+        for n in (2, 3, 6, 9, 13, 14):
+            pre, e, box = E[:n - 1], E[n - 1], L * comb(t, n) * 4 ** n
+            ew1, ew2 = rp.shifted(t, L, pre, n - 1, 4), rp.shifted(t, L, pre, n - 2, 4)
+
+            def ew(x):
+                return rp.shifted(t, L, pre + [x], n, 4)
+
+            def au(x):
+                return [(-1) ** j * rp.shifted(t, L, pre + [x], j, 2) for j in range(n + 1)]
+            wrange = (1, ew(0) - 1) if n % 2 else (max(1, 1 - ew(0)), box)      # where EW_n >= 1
+            sites = {
+                'p0': lambda x, q=2: rp.ratio_bound(t, n, x, pre[-1]) < q,
+                'p4': lambda x, q=2: rp.ratio_bound(t, n, ew(x), ew1) < q,
+                'w': lambda x: ew(x) * ew2 * comb(t, n - 1) ** 2 > ew1 ** 2 * comb(t, n) * comb(t, n - 2),
+            }
+            if n >= 3:
+                sites['u'] = lambda x: rp.umag_fails(t, L, n, au(x)[n], qsum)
+            if n < t and n >= 3:
+                sites['t'] = lambda x: (rp.tail_fails(t, L, n, au(x), 2, 2, qsum), rp.tail_fails(t, L, n, au(x), 4, 2, qsum))
+            lines += setup
+            for name, pred in sites.items():
+                lo, hi = wrange if name in ('p4', 'w') else (1, box)
+                self.assertTrue(lo <= e <= hi)
+                for x in sorted(set([e, e + 1] + flips(pred, lo, e) + flips(pred, e, hi))):
+                    if not lo <= x <= hi:
+                        continue
+                    got = pred(x)
+                    if name == 't':
+                        lines.append(f't {n} {x} 2 2')
+                        want.append(('tail', x, 'c' if any(got) else 'r', '2' if got[0] else ('4' if got[1] else 't')))
+                    elif name in ('p0', 'p4'):
+                        lines.append(f'p {n} {x} {int(name == "p4")} 2')
+                        want.append(('prod', x, 'c' if got else 'r', name[1]))
+                    else:
+                        lines.append(f'{name} {n} {x}')
+                        want.append(({'w': 'wnew', 'u': 'umag'}[name], x, 'c' if got else 'r', name))
+                self.assertFalse(any(pred(e)) if name == 't' else pred(e), (n, name))    # the true coefficient passes
+        # var: V <= 0 from E_2 >= (t-1) E_1^2 / (2 t L) on
+        e2 = -(-(t - 1) * E[0] ** 2 // (2 * t * L))
+        lines += setup + [f'v {x}' for x in (E[1], e2 - 1, e2, e2 + 1)]
+        want += [('var', x, 'c' if x >= e2 else 'r', 'v') for x in (E[1], e2 - 1, e2, e2 + 1)]
+        out, q, rec = self.drive_q('chain', lines)
+        self.assertEqual(len(q), len(want))
+        for f, w in zip(q, want):
+            self.assertEqual((f[5], int(f[6]), f[7], f[8]), w, f)
+        for site in ('prod', 'wnew', 'umag', 'tail', 'var'):
+            for o in 'cr':
+                self.assertGreater(sum(f[5] == site and f[7] == o for f in q), 1, (site, o))
+        v = [float(x) for x in out[-4].split()]         # the refused var proposal hands back the exact V and Qsum
+        self.assertEqual(v[0], 0.0)
+        self.assertAlmostEqual(v[1], float(rp.spread(t, L, E[0], E[1])[0]), 12)
+        self.assertAlmostEqual(v[2], float(qsum), 12)
+        _, flipped = self.check_record(rec)
+        self.assertEqual(flipped, len(want))
+
+        # whole, inner levels: every mode and case, over a range of traces (F0 falls as trace_k grows). The
+        # true prefix is almost never excluded, so the last coefficient also takes other values: 1, half,
+        # and the integers on both sides of each place where the first case's answer changes.
+        lines, want = [f'T {t} {L}'], []
+        case = {1: 'a', 2: 'A', 3: 'B', 4: 'b'}
+        for mode in (1, 2, 3, 4, 5):
+            for tk in (-40, -4, 2, 4, 5, 8):
+                lines += [f'm {mode} {tk} 0'] + setup
+                for n in (2, 5, 9, 13):
+                    pre, e, box = E[:n - 1], E[n - 1], L * comb(t, n) * 4 ** n
+                    c0 = rp.CASE_OF[rp.MODE_CASES[mode][0]]
+                    xs = {e, 1, e // 2}
+                    if tk == 2 and n in (5, 13):
+                        def pred(x):
+                            return rp.whole_inner(t, L, pre + [x], n, tk, *c0) is True
+                        xs |= set(flips(pred, 1, e) + flips(pred, e, box))
+                    for x in sorted(xs):
+                        for bit in ((0, 1, 2) if mode == 5 else (0,)):
+                            what = 'mAB'[bit] if mode == 5 else case[mode]
+                            got = [rp.whole_inner(t, L, pre + [x], n, tk, *rp.CASE_OF[c]) for c in ('AB' if what == 'm' else what)]
+                            o = 'u' if None in got else ('c' if all(got) else 'r')
+                            lines.append(f'h {n} {x} {bit}')
+                            want.append((mode, tk, x, what, o, rp.f0_num(t, L, E[0], tk, *c0)))
+        out, q, rec = self.drive_q('whole', lines)
+        self.assertEqual(len(q), len(want))
+        seen = set()
+        for f, w in zip(q, want):
+            self.assertEqual((f[5], int(f[6]), f[8], f[7], int(f[9]), int(f[10]), int(f[11])),
+                             ('whole', w[2], w[3], w[4], w[5], w[0], w[1]), (f, w))
+            seen.add((w[3], w[4]))
+        self.assertTrue(all((c, o) in seen for c in 'aAbBm' for o in 'cr'), seen)
+        self.check_record(rec)
+
+    def test_k_lifted_bounds(self):
+        """Site lift: an end of [Emin, Emax] moves only when the first integer it drops fails the exact test.
+        Honest proposals (the double code's own numbers) are confirmed and drop excluded integers only;
+        proposals that would drop the true coefficient are refused."""
+        t, L, E = 14, 2, self.fix[14]
+        setup = ['E 14 ' + ' '.join(map(str, E)), 'y 14']
+        _, qsum = rp.spread(t, L, E[0], E[1])
+        lines, want = [f'T {t} {L}', 'm 3 2 0'] + setup, []
+        for n in (2, 3, 6, 9, 12, 13):
+            pre, e, box = E[:n - 1], E[n - 1], L * comb(t, n) * 4 ** n
+            ew1, ew2 = rp.shifted(t, L, pre, n - 1, 4), rp.shifted(t, L, pre, n - 2, 4)
+            e1n, e2n = ew1 / L / comb(t, n - 1), ew2 / L / comb(t, n - 2)
+            ew_max = L * comb(t, n) * (e1n * e1n / e2n + 1e-9)              # as rec() works it out
+            umag = comb(t, n) * (float(qsum) / t) ** (n / 2)
+            true_ew = rp.shifted(t, L, pre + [e], n, 4)
+            true_au = abs(rp.shifted(t, L, pre + [e], n, 2))
+            lines += [f'l {n} 1 {box} {ew_max!r} {umag!r}',
+                      f'l {n} 1 {box} {float(true_ew) - 2.5!r} {umag!r}',      # a cap below the true EW_n
+                      f'l {n} 1 {box} {ew_max!r} {(true_au - 1.5) / L!r}']      # a magnitude below the true |AU_n|
+            want += [(n, 'honest'), (n, 'cap'), (n, 'mag')]
+        out, q, rec = self.drive_q('lift', lines)
+        self.assertEqual(len(out), len(want))
+        for (n, kind), line in zip(want, out):
+            pre, e, box = E[:n - 1], E[n - 1], L * comb(t, n) * 4 ** n
+            ew1, ew2 = rp.shifted(t, L, pre, n - 1, 4), rp.shifted(t, L, pre, n - 2, 4)
+
+            def excluded(x):
+                w = rp.shifted(t, L, pre + [x], n, 4)
+                return (w < 1 or w * ew2 * comb(t, n - 1) ** 2 > ew1 ** 2 * comb(t, n) * comb(t, n - 2)
+                        or (n >= 3 and rp.umag_fails(t, L, n, rp.shifted(t, L, pre + [x], n, 2), qsum)))
+            lo, hi = map(int, line.split())
+            self.assertTrue(1 <= lo <= e <= hi <= box, (n, kind, lo, hi))       # the true coefficient stays
+            self.assertFalse(excluded(e))
+            for x in (lo - 1, lo - 2, lo - 3, (lo + 1) // 2, 1):
+                if 1 <= x < lo:
+                    self.assertTrue(excluded(x), (n, kind, x))
+            for x in (hi + 1, hi + 2, hi + 3, (hi + box) // 2, box):
+                if hi < x <= box:
+                    self.assertTrue(excluded(x), (n, kind, x))
+            if kind == 'honest':
+                self.assertLess(hi - lo, box - 1, n)                            # and the range did narrow
+        lift = [f for f in q if f[5] == 'lift']
+        self.assertEqual(len(lift), len(q))
+        self.assertGreaterEqual(sum(f[7] == 'c' for f in lift), 12)
+        self.assertGreaterEqual(sum(f[7] == 'r' for f in lift), 6)
+        self.assertEqual(sum(f[7] in 'ux' for f in lift), 0)
+        self.check_record(rec)
+
+        # the tail sums (second part): the proposal is placed half a step from the exact boundary, then 3 past it
+        lines, want = [f'T {t} {L}', 'm 3 2 0'] + setup, []
+        off = -1e30
+        for n in (3, 5, 8, 11, 12, 13):
+            pre, e, box = E[:n - 1], E[n - 1], L * comb(t, n) * 4 ** n
+            aub = (-1) ** n * rp.shifted(t, L, pre + [0], n, 2)
+            scale = L / 2 ** (t - n)
+
+            def fails(x, which):
+                au = [(-1) ** j * rp.shifted(t, L, pre + [x], j, 2) for j in range(n + 1)]
+                return rp.tail_fails(t, L, n, au, which, 2, qsum)
+
+            def edge(which, a, b):                    # (excluded, kept) neighbours between a (excluded) and b (kept)
+                if not fails(a, which) or fails(b, which):
+                    return None
+                while abs(b - a) > 1:
+                    m = (a + b) // 2
+                    a, b = (m, b) if fails(m, which) else (a, m)
+                return a, b
+            got = edge(2, 1, e)                       # the |Q(0)| sum grows with E_n: small E_n fails
+            if got:
+                for d, kind in ((0.5, 'c'), (3.5, 'r')):
+                    lines.append(f'k {n} 1 {box} {(got[1] + d + aub) / scale + 1e-7!r} {off!r} 2 2')
+                    want.append((n, '2', kind, got[1] if kind == 'c' else 1, box, got[0] if kind == 'c' else got[1] + 2))
+            got = edge(4, box, e) if n % 2 else edge(4, 1, e)
+            if got and n % 2:                         # the Q(4) sum falls as E_n grows: large E_n fails
+                for d, kind in ((-0.5, 'c'), (-3.5, 'r')):
+                    lines.append(f'k {n} 1 {box} {off!r} {-(got[1] + d + aub) / scale + 1e-7!r} 2 2')
+                    want.append((n, '4', kind, 1, got[1] if kind == 'c' else box, got[0] if kind == 'c' else got[1] - 2))
+            elif got:
+                for d, kind in ((0.5, 'c'), (3.5, 'r')):
+                    lines.append(f'k {n} 1 {box} {off!r} {(got[1] + d + aub) / scale + 1e-7!r} 2 2')
+                    want.append((n, '4', kind, got[1] if kind == 'c' else 1, box, got[0] if kind == 'c' else got[1] + 2))
+        out, q, rec = self.drive_q('liftb', lines)
+        self.assertEqual(len(q), len(want))
+        self.assertGreaterEqual(len(want), 8)
+        for line, f, (n, what, kind, lo, hi, e0) in zip(out, q, want):
+            self.assertEqual(tuple(map(int, line.split())), (lo, hi), (n, what, kind))
+            self.assertEqual((int(f[3]), f[5], int(f[6]), f[7], f[8], f[9]), (n, 'lift', e0, kind, what, '2'), f)
+        self.assertEqual({w[1] for w in want}, {'2', '4'})
+        self.check_record(rec)
+
+    def test_l_wrong_rejections_part2(self):
+        """As (e), for the second part: in the patched copy the double code wrongly rejects at one site. The
+        default loses the polynomial; with the switch on the exact test refuses and the output is unchanged."""
+        t, E = 14, self.fix[14]
+        log = os.path.join(self.dir, 'fault2.log')
+        plan = {'RAW': (32, 64, 128, 256, 512, 1024, 8192, 16384, 32768, 65536),
+                'A1': (32, 2048, 4096, 131072, 262144), 'A1B0': (128, 1024, 2048, 4096, 32768, 131072),
+                'B1': (2048, 4096, 262144), 'A0': (2048, 262144), 'B0': (4096,)}
+        for mode, bits in plan.items():
+            env = {'ENUM_Q_MODE': mode, 'ENUM_Q_TRACE': '0'}
+            ref = self.run_q('plain', t, 2, E, **env)
+            self.assertEqual(len(ref[0].splitlines()), 1, mode)
+            self.assertEqual(self.run_q('fault', t, 2, E, **env)[:2], ref[:2], mode)
+            for bit in bits:
+                lost = self.run_q('fault', t, 2, E, A14X_TEST_FAULT=str(bit), **env)
+                self.assertEqual(lost[0], '', (mode, bit))                      # the default loses the polynomial
+                got = self.run_q('fault', t, 2, E, A14X_TEST_FAULT=str(bit), **{SWITCH: '1', SWITCH + '_LOG': log}, **env)
+                c = got[2]
+                self.assertEqual(got[0], ref[0], (mode, bit, c))                # the switch keeps it
+                self.assertGreater(c[f'a14x_{FAULT_SITE[bit]}_refu'], 0, (mode, bit, c))
+                self.assertEqual(sum(v for k, v in c.items() if k.endswith(('_unc', '_unde'))), 0, (mode, bit, c))
+                self.assertEqual(c['a14x_x_ovf'], 0, (mode, bit))
+        with open(log) as fh:
+            rec = fh.read().splitlines()
+        got = rp.replay(rec)                          # the record holds the refusals; each is re-evaluated
+        self.assertEqual(got['failures'], [])
+        self.assertGreater(got['q_refused'], 40)
+        self.assertEqual(got['uncertified'] + got['q_undecided'], 0)
+
+    def test_m_fixed_factor_mode_is_uncertified(self):
+        """Fixed-factor mode (ENUM_Q_F / ENUM_Q_S) is outside the second part: every proposal stands as the
+        double code made it and is counted as uncertified."""
+        t, L, E = 14, 2, self.fix[14]
+        out, q, rec = self.drive_q('smode', [
+            f'T {t} {L}', 'm 3 2 1', 'E 14 ' + ' '.join(map(str, E)), 'y 14', f'p 5 {E[4]} 0 2', f't 5 {E[4]} 2 2',
+            f'e {E[0]} 2 2', 'b 30 2', f'o {E[0]} 0 0 2 7 7 7', 'C'])
+        self.assertEqual(out[:5], ['1', '1', '1', '30', '0 7 7 7'])
+        c = self.counters(out[5])
+        self.assertEqual((c['a14x_prod_unc'], c['a14x_tail_unc'], c['a14x_e1_unc']), (1, 1, 2), c)
+        self.assertEqual(sum(v for k, v in c.items() if k.endswith(('_conf', '_refu', '_unde'))), 0, c)
+        self.assertGreaterEqual(c['a14x_mode_unc'], 5)
+        self.assertEqual([f[7] for f in q], ['x'] * 4)
+        got = rp.replay(rec)
+        self.assertEqual((got['failures'], got['uncertified']), ([], 4))
 
 
 class Oracle(unittest.TestCase):
