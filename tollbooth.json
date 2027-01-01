@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T07:28:03Z",
+ "generated_at": "2027-01-01T07:35:31Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/astra-last-look-lastlook_exact-review",
-   "conclusion": "success",
-   "created": "2027-01-01T06:18:52Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53099659813,
-   "jobs": 10,
-   "longest_job": 13.0,
-   "longest_job_name": "checks",
-   "pr": 997,
-   "slowest_checkout": 5.0,
-   "start_spread": 19.0,
-   "suites": [],
-   "tiers": {
-    "changes": 1.5,
-    "checks": 11.5,
-    "gap": 6.0,
-    "turnstile": 2.0,
-    "wait": 2.0
-   },
-   "wall": 23.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/fleet-step1-one-limit",
    "conclusion": "success",
@@ -1270,6 +1246,35 @@
    },
    "wall": 139.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/cloudflare-snapshot",
+   "conclusion": "success",
+   "created": "2027-01-01T07:33:27Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53107501913,
+   "jobs": 21,
+   "longest_job": 78.0,
+   "longest_job_name": "rust (certcheck)",
+   "pr": 1006,
+   "slowest_checkout": 6.0,
+   "start_spread": 98.0,
+   "suites": [],
+   "tiers": {
+    "analysis": 37.8,
+    "changes": 2.0,
+    "checks": 7.2,
+    "cluster": 16.8,
+    "enum": 1.2,
+    "fleet": 5.2,
+    "gap": 2.0,
+    "rust": 25.8,
+    "turnstile": 4.0,
+    "wait": 2.0
+   },
+   "wall": 104.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
