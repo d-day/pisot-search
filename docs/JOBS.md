@@ -281,6 +281,7 @@ Every new job is pinned.
 - **Default:** without `--pin`, `origin/main` as this clone last fetched it; `job.py start` prints the commit.
 - **Test jobs:** `--pin <commit|branch>` names other code; `--pin none` (the node's own code) is allowed only here, in speculative mode.
 - **Proof jobs:** `origin/main` only; any other `--pin`, or `none`, is refused (`PROOF-PATH`).
+- **Proof from `t = 14`:** the pinned checkout writes the cell records (its `run.sh` starts its own worker), so `job.py start` refuses a proof job that reaches `t >= 14` when the pin's `row_origin.py` lacks a `SEARCH_SWITCHES` name that `cluster/certify_rows.py` requires; so does a node's `job_code.sh` (exit `2`, `[pin] refused:` in `job.py list`) and the worker itself. Fix: `git fetch origin`, leave out `--pin`, update the nodes. Test jobs and `t <= 13` are not checked (`muse-resume/pipeline/switch_guard.py`, #942).
 - **Proof results:** kept in the node's data folder, outside the checkout, so dropping a checkout loses nothing.
 - **Restart:** starting an existing job again keeps its pin.
 - **Node tests:** `PISOT_TEST_PIN_REPO` makes `job.py` look pins up in another clone, as `cluster/node/test_jobs.py` does; it is printed each time.

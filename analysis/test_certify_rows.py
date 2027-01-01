@@ -270,14 +270,14 @@ def test_version_stamps():
     assert len(keys) > 1
     entry, ok = state14([stamped(k) for k in keys])
     assert ok and entry['enum_q_version'] == 7 and entry['caps_version'] == 'abc123def456', entry
-    assert entry['qcache_reuse'] is True, entry
+    assert entry['qcache_reuse'] is True and entry['enum_env'] == '4f53cda18c2b', entry
     name = '%s_%d_d%d_L%d' % keys[0]
     # One cell searched under another ENUM_Q_VERSION, or other caps: refused, cells named.
     for odd in (stamped(keys[0], v=6), stamped(keys[0], caps='000000000000'),
-                stamped(keys[0], reuse=False)):
+                stamped(keys[0], reuse=False), stamped(keys[0], env='0123456789ab')):
         entry, ok = state14([odd] + [stamped(k) for k in keys[1:]])
         assert not ok and 'cells disagree on an origin search switch (enum_q_version, caps_version, ' \
-            'qcache_reuse)' in entry['reason'], entry
+            'qcache_reuse, enum_env)' in entry['reason'], entry
         assert name in entry['reason'] and len(entry['version_groups']) == 2, entry
         assert 'enum_q_version' not in entry and 'cells_sha256' not in entry
     # A duplicate record with other stamps counts too.
@@ -285,10 +285,11 @@ def test_version_stamps():
     assert not ok and entry['version_groups'], entry
     # A missing (or malformed) stamp: refused, cell named.
     for bare in (_row(keys[0], [((1, 2, 3), 'EMPTY')]), stamped(keys[0], caps=''),
-                 stamped(keys[0], v='7'), stamped(keys[0], reuse=None), stamped(keys[0], reuse='on')):
+                 stamped(keys[0], v='7'), stamped(keys[0], reuse=None), stamped(keys[0], reuse='on'),
+                 stamped(keys[0], env=None), stamped(keys[0], env=''), stamped(keys[0], env='ABCDEF012345')):
         entry, ok = state14([bare] + [stamped(k) for k in keys[1:]])
         assert not ok and entry['unstamped_cells'] == [name], entry
-        assert ('cells without every origin search switch (enum_q_version, caps_version, qcache_reuse): '
+        assert ('cells without every origin search switch (enum_q_version, caps_version, qcache_reuse, enum_env): '
                 + name) in entry['reason'], entry
     # Records outside the universe are not checked.
     outside = ('A', 14, 0, 60)
@@ -305,12 +306,15 @@ def test_version_stamps():
     print('[ok] rows from t = 14 need one value of every search switch')
 
 
-def stamped(key, v=7, caps='abc123def456', reuse=True):
-    """A t=14 record whose origin carries every switch; reuse=None leaves qcache_reuse out."""
+def stamped(key, v=7, caps='abc123def456', reuse=True, env='4f53cda18c2b'):
+    """A t=14 record whose origin carries every switch; reuse=None leaves qcache_reuse out and
+    env=None leaves enum_env out."""
     r = _row(key, [((1, 2, 3), 'EMPTY')])
-    r['origin'] = {'v': 1, 'mode': 'proof', 'enum_q_version': v, 'caps_version': caps, 'qcache_reuse': reuse}
-    if reuse is None:
-        del r['origin']['qcache_reuse']
+    r['origin'] = {'v': 1, 'mode': 'proof', 'enum_q_version': v, 'caps_version': caps, 'qcache_reuse': reuse,
+                   'enum_env': env}
+    for name, value in (('qcache_reuse', reuse), ('enum_env', env)):
+        if value is None:
+            del r['origin'][name]
     return r
 
 
@@ -340,6 +344,26 @@ def test_cache_reuse_is_one_of_the_switches():
     print('[ok] a row mixing cache reuse on and off is refused')
 
 
+def test_enum_env_is_one_of_the_switches():
+    """Issue #942: a row whose cells were searched under different ENUM_Q_* settings is refused, and a cell
+    that does not say is unstamped. The certifier needed no code for it: the constant was enough."""
+    keys = sorted(ws._expected_keys(14, cr.capped))
+    name = '%s_%d_d%d_L%d' % keys[0]
+    assert 'enum_env' in cr.rule() and 'enum_env' in cr.switch_names()
+    entry, ok = state14([stamped(keys[0], env=None)] + [stamped(k) for k in keys[1:]])
+    assert not ok and entry['unstamped_cells'] == [name], entry
+    # Two cells with two different enum_env values: two groups, each naming its cells, no certificate.
+    entry, ok = state14([stamped(keys[0], env='0123456789ab')] + [stamped(k) for k in keys[1:]])
+    assert not ok and 'cells_sha256' not in entry and 'enum_env' not in entry, entry
+    groups = entry['version_groups']
+    assert [g['enum_env'] for g in groups] == ['0123456789ab', '4f53cda18c2b'], groups
+    assert groups[0]['cells'] == [name] and len(groups[1]['cells']) == len(keys) - 1, groups
+    # A whole row under one other value is certified and says which.
+    entry, ok = state14([stamped(k, env='0123456789ab') for k in keys])
+    assert ok and entry['enum_env'] == '0123456789ab', entry
+    print('[ok] a row mixing enum_q settings is refused')
+
+
 def test_a_new_switch_needs_only_the_constant():
     """Adding a name to row_origin.SEARCH_SWITCHES changes what the certifier demands and records,
     with no edit to certify_rows.py."""
@@ -364,7 +388,7 @@ def test_a_new_switch_needs_only_the_constant():
         assert entry['version_groups'][0]['cells'] == [name], entry
         assert 'walk_mode' in cr.rule(), cr.rule()
     assert 'walk_mode' not in cr.rule()
-    entry, ok = state14([stamped(k) for k in keys])                 # patch undone: the three switches again
+    entry, ok = state14([stamped(k) for k in keys])                 # patch undone: the four switches again
     assert ok and 'walk_mode' not in entry, entry
     print('[ok] a switch added to the constant is required, grouped and recorded')
 
@@ -502,6 +526,7 @@ if __name__ == '__main__':
     test_same_answers_as_the_reference()
     test_version_stamps()
     test_cache_reuse_is_one_of_the_switches()
+    test_enum_env_is_one_of_the_switches()
     test_a_new_switch_needs_only_the_constant()
     test_scope_limits_are_written_by_the_certifier()
     test_check_mode_and_committed_file()

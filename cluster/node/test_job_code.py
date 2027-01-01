@@ -7,6 +7,9 @@ import os, shutil, signal, subprocess, tempfile, time, unittest
 
 JOB_CODE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job_code.sh")
 P = "muse-resume/pipeline"
+GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", P, "switch_guard.py")
+OLD_SWITCHES = "SEARCH_SWITCHES = {'enum_q_version': 1, 'caps_version': 2, 'qcache_reuse': 3}\n"
+NEW_SWITCHES = "SEARCH_SWITCHES = {'enum_q_version': 1, 'caps_version': 2, 'qcache_reuse': 3, 'enum_env': 4}\n"
 FAKE_RUN = '#!/bin/bash\necho "$PISOT_SRC $(cat "$PISOT_SRC/VERSION")" > "$PISOT_DATA/ran"\nexit 0\n'
 FAKE_BUILD = ('#!/bin/bash\nROOT="$(cd "$(dirname "$0")/.." && pwd)"\n'
               'cp "$ROOT/%s/enum_q.c" "$ROOT/%s/enum_q" && chmod +x "$ROOT/%s/enum_q"\n' % (P, P, P))
@@ -17,6 +20,11 @@ def sh(cmd, cwd=None, env=None, check=True):
     if check and p.returncode:
         raise RuntimeError(f"{cmd}: {p.stderr}{p.stdout}")
     return p
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
 
 
 def put(path, text, mode=0o644):
@@ -49,6 +57,9 @@ class Case(unittest.TestCase):
         put(os.path.join(self.origin, P, "enum_q.c"), files.get("c", "int main(){}\n"))
         put(os.path.join(self.origin, "cluster/build_linux.sh"), files.get("build", FAKE_BUILD), 0o755)
         put(os.path.join(self.origin, "cluster/node/run.sh"), files.get("run", FAKE_RUN), 0o755)
+        put(os.path.join(self.origin, P, "switch_guard.py"), read(GUARD), 0o755)   # the real one
+        if "row_origin" in files:                            # the switches this commit's row_origin.py defines
+            put(os.path.join(self.origin, P, "row_origin.py"), files["row_origin"])
         floor = os.path.join(self.origin, "cluster/node/job_code.sh")
         if files.get("floor", True):
             put(floor, "#!/bin/bash\n", 0o755)
@@ -289,6 +300,34 @@ class Cleanup(Case):
         os.makedirs(os.path.join(self.data, "code", "f" * 40, "junk"))
         self.assertEqual(self.run_pin(self.c1).returncode, 0)
         self.assertEqual(os.listdir(os.path.join(self.data, "code")), [self.c1])
+
+
+class SearchSwitches(Case):
+    """From t = 14 a proof job needs every search switch on its records (muse-resume/pipeline/switch_guard.py): the node
+    refuses, before run.sh starts, a pinned checkout that cannot write one (#942)."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = self.commit("old", row_origin=OLD_SWITCHES)
+        self.new = self.commit("new", row_origin=NEW_SWITCHES)
+        self.clone()                                         # the node's own code is the newer one
+
+    def proof(self, pin, t_max, **env):
+        return self.run_pin(pin, PISOT_MODE="proof", PISOT_T_MAX=str(t_max), **env)
+
+    def test_an_old_pin_is_refused_for_a_proof_job_at_t14_and_run_sh_never_starts(self):
+        p = self.proof(self.old, 14)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)          # exit 2: the job's settings are refused
+        self.assertIn("[pin] refused: ", p.stdout)                      # the line job_loop.last_refusal reads
+        self.assertIn("enum_env", p.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "ran")))
+
+    def test_a_new_pin_an_old_range_and_a_test_job_start_as_before(self):
+        self.assertEqual(self.proof(self.new, 14).returncode, 0)
+        self.assertEqual(self.proof(self.old, 13).returncode, 0)
+        self.assertEqual(self.proof(self.old, 17, PISOT_ONLY_CELLS="B13.1.7").returncode, 0)
+        p = self.run_pin(self.old, PISOT_MODE="speculative", PISOT_T_MAX="17")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
 if __name__ == "__main__":

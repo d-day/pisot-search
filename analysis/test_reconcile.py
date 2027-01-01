@@ -118,6 +118,7 @@ class ReconcileTest(unittest.TestCase):
         q = MagicMock()
         q.ENUM_Q = str(self.base / 'missing')
         q.ENUM_Q_VERSION = 1
+        q.enum_env_hash.return_value, q.enum_env_items.return_value = '0123456789ab', []
         q.degree_d.return_value = 29
         q.ceiling.side_effect = lambda *args, **kw: int(args == self.key)
         q._qcache_path.return_value = str(self.base / 'not-cached')
@@ -183,6 +184,7 @@ class ReconcileTest(unittest.TestCase):
         q = MagicMock()
         q.ENUM_Q = str(self.base / 'missing')
         q.ENUM_Q_VERSION = 1
+        q.enum_env_hash.return_value, q.enum_env_items.return_value = '0123456789ab', []
         q.degree_d.return_value = 29
         q.ceiling.side_effect = lambda *args, **kw: int(args == self.key)
         q._qcache_path.return_value = str(self.base / 'not-cached')
@@ -271,6 +273,7 @@ class ReconcileTest(unittest.TestCase):
         q = MagicMock()
         q.ENUM_Q = str(self.base / 'missing')
         q.ENUM_Q_VERSION = 1
+        q.enum_env_hash.return_value, q.enum_env_items.return_value = '0123456789ab', []
         q.degree_d.return_value = 29
         q.ceiling.side_effect = lambda *args, **kw: int(args[:4] in (self.A1, self.B0))
         q._qcache_path.return_value = str(cache)
@@ -359,6 +362,7 @@ class ReconcileTest(unittest.TestCase):
         q = MagicMock()
         q.ENUM_Q = str(self.base / 'missing')
         q.ENUM_Q_VERSION = 1
+        q.enum_env_hash.return_value, q.enum_env_items.return_value = '0123456789ab', []
         q.degree_d.return_value = 29
         q.ceiling.side_effect = lambda *args, **kw: int(args[:4] == key)
         q._qcache_path.return_value = str(cache)

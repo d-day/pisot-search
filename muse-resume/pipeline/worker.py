@@ -23,6 +23,7 @@ import q_search
 import piece_worker
 import qcache_reuse
 import row_origin
+import switch_guard
 import walk_selection
 import fault_hooks
 from reconcile import Exclusions, Results, Poll, label, remote_done
@@ -338,9 +339,10 @@ def _search_switches(caps_version, env=None):
     row it finishes. A switch added to that constant with no value here raises at once, so a worker
     never writes a row that lacks one (analysis/test_row_origin.py checks the two match).
     `qcache_reuse` is written explicitly when reuse is on; the row field of qcache_reuse.row_fields
-    still appears only when it is off."""
+    still appears only when it is off. `enum_env` hashes the node's ENUM_Q_* environment (os.environ
+    when `env` is None), never a value set for one piece (q_search.enum_env_hash)."""
     values = {'enum_q_version': q_search.ENUM_Q_VERSION, 'caps_version': caps_version,
-              'qcache_reuse': qcache_reuse.enabled(env)}
+              'qcache_reuse': qcache_reuse.enabled(env), 'enum_env': q_search.enum_env_hash(env)}
     missing = [k for k in row_origin.SEARCH_SWITCHES if k not in values]
     if missing:
         raise RuntimeError(f'worker._search_switches has no value for {missing}: add one for each '
@@ -1139,6 +1141,12 @@ def main():
     # Written into every row this run finishes: proof or test, which run, which commit
     # (muse-resume/pipeline/row_origin.py; the piece queue adds its table below).
     origin = row_origin.build(args.test_run, git_sha or '', **_search_switches(caps_version))
+    # From t = 14 the certifier refuses a record without every search switch written as row_origin says (#942):
+    # stop before the first cell, not after hours of search (switch_guard.py; a test run is never checked this way).
+    unstamped = switch_guard.origin_problems(origin, not args.test_run, pending)
+    if unstamped:
+        raise SystemExit('ERROR: this proof run reaches t >= %d but its rows would lack search switches the certifier '
+                         'requires (%s). Nothing was searched.' % (switch_guard.STAMPED_FROM_T, '; '.join(unstamped)))
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
@@ -1163,6 +1171,9 @@ def main():
     init_phases['plan_sec'] = round(time.perf_counter() - _t_plan_start, 4)
     init_phases['total_init_sec'] = round(time.perf_counter() - t_proc_start, 4)
     qcache_reuse.announce()
+    # The settings behind origin.enum_env, in the log only (every row carries just the hash).
+    print(f'enum_env {origin["enum_env"]}: ' + (', '.join(f'{k}={v}' for k, v in q_search.enum_env_items())
+                                               or 'no ENUM_Q_* setting that can change the search'), flush=True)
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),

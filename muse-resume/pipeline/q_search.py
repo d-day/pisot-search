@@ -111,6 +111,68 @@ def canonical_switch_env(env=None):
     return out
 
 
+# ENUM_ENV: every ENUM_Q_* setting a proof worker hands to enum_q, as one short hash written into the
+# origin of each cell row (row_origin.SEARCH_SWITCHES 'enum_env'; issue #942). enum_q.c reads about 35 of
+# them; RESEARCH_ENV is refused in proof work, but the rest (ENUM_Q_WEIGHIN_RATIO, ENUM_Q_ELBOWROOM*,
+# ENUM_Q_BOOKENDS_*, ...) were neither refused nor recorded. The hash is of the NODE-LEVEL environment
+# (os.environ when the worker starts): the values q_search sets itself on a copy for each piece
+# (ENUM_Q_MODE, ENUM_Q_TRACE, ENUM_Q_MAX_SEC, ENUM_Q_RESUME in _run_enum_q / _get_Q_lines) never
+# reach it, so no piece makes a cell unique. A node-level ENUM_Q_MODE, ENUM_Q_MAX_SEC or ENUM_Q_RESUME
+# IS hashed: _get_Q_lines passes them through to enum_q, where ENUM_Q_RESUME skips part of the tree and
+# ENUM_Q_MAX_SEC stops it early with a cursor that path throws away.
+#
+# Left out of the hash, each read in enum_q.c:
+#   ENUM_Q_HEARTBEAT_SEC            hb_sec/hb_on (getenv ~line 3998) are read only by heartbeat() (~3066),
+#                                   which formats one line to stderr. q_search splits HEARTBEAT lines
+#                                   off stderr before it parses it (_run_child).
+#   ENUM_Q_CUBE_PAIR_TRACE          a file name: cp_trace_f (~324) is only ever fprintf'd to (~296-309) and
+#   ENUM_Q_CUBE_PAIR_PROBE_A_TRACE  cpa_trace_f (~768, ~821-835) likewise; no pruning reads either. A
+#                                   file that cannot be opened stops enum_q with exit 2, not a changed tree.
+#   ENUM_Q_TRACE                    trace_k, a cell parameter: BOTH callers overwrite it (_get_Q_lines and
+#                                   _run_enum_q set env['ENUM_Q_TRACE'] = str(trace_k) unconditionally), so a
+#                                   node-level value never reaches enum_q. trace_k is a row field already.
+# Everything else is in, including ENUM_Q_SAMPLE_PATHS/_SEED/ENUM_Q_SHADOW (the sampler changes what is
+# enumerated) and ENUM_Q_F/_S/_QF (S-mode). CPC_TEST_* are read only by a build with -DCPC_TEST_HOOKS;
+# cluster/enum_q_flags.py refuses that macro in every production build, so they are not ENUM_Q_* and not here.
+ENUM_ENV_UNRECORDED = ('ENUM_Q_HEARTBEAT_SEC', 'ENUM_Q_CUBE_PAIR_TRACE',
+                       'ENUM_Q_CUBE_PAIR_PROBE_A_TRACE', 'ENUM_Q_TRACE')
+# An empty value is the same as an unset one, and is left out, for every setting but these: enum_q.c's
+# ed_init reads ENUM_Q_ENDPOINT_DUAL (new name ENUM_Q_BOOKENDS_DUAL) with atoi, and atoi("") is 0, which
+# turns the cut OFF, whereas unset means mode 2. So an empty value there is recorded as the value "".
+ENUM_ENV_EMPTY_COUNTS = ('ENUM_Q_ENDPOINT_DUAL',)
+ENUM_ENV_HASH_LEN = 12
+
+
+def enum_env_items(env=None):
+    """[(name, value), ...] sorted by name: the ENUM_Q_* settings enum_q would see in `env` (default
+    os.environ) that can change which polynomials it keeps. A codename spelling is folded into the old
+    name (canonical_switch_env, new value wins) and only the old name is listed, so the two spellings of
+    one setting give one list. Unset and empty are the same (see ENUM_ENV_EMPTY_COUNTS), logging-only
+    settings are left out (ENUM_ENV_UNRECORDED)."""
+    env = canonical_switch_env(env)
+    out = []
+    for name in sorted(env):
+        value = env[name]
+        if not name.startswith('ENUM_Q_') or name in ENUM_Q_RENAMED or name in ENUM_ENV_UNRECORDED:
+            continue
+        if value == '' and name not in ENUM_ENV_EMPTY_COUNTS:
+            continue
+        out.append((name, value))
+    return out
+
+
+def enum_env_hash(env=None):
+    """The first ENUM_ENV_HASH_LEN hex digits of SHA-256 over enum_env_items(env) as compact JSON.
+    With no setting at all this is the constant ENUM_ENV_NONE."""
+    blob = json.dumps(enum_env_items(env), separators=(',', ':'))
+    return hashlib.sha256(blob.encode('utf-8')).hexdigest()[:ENUM_ENV_HASH_LEN]
+
+
+# The hash of an environment with no recorded ENUM_Q_* setting: sha256('[]')[:12]. Every proof node at the
+# enum_q defaults writes this value; analysis/test_enum_env.py pins it.
+ENUM_ENV_NONE = '4f53cda18c2b'
+
+
 def active_research_switches(env=None):
     """List of 'NAME=value' strings for every non-default research switch active in env."""
     env = os.environ if env is None else env

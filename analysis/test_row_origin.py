@@ -28,7 +28,7 @@ def cell(L=5, **extra):
 
 
 PROOF = row_origin.build('', 'abc123')
-FULL = {'enum_q_version': 7, 'caps_version': '0123abcdef45', 'qcache_reuse': True}
+FULL = {'enum_q_version': 7, 'caps_version': '0123abcdef45', 'qcache_reuse': True, 'enum_env': '4f53cda18c2b'}
 TEST = row_origin.build('run-1', 'abc123')
 
 
@@ -59,8 +59,9 @@ class Build(unittest.TestCase):
         with self.assertRaises(TypeError):
             row_origin.build('', 'abc', enum_q_versoin=7)
 
-    def test_the_switch_set_is_these_three_in_this_order(self):
-        self.assertEqual(list(row_origin.SEARCH_SWITCHES), ['enum_q_version', 'caps_version', 'qcache_reuse'])
+    def test_the_switch_set_is_these_four_in_this_order(self):
+        self.assertEqual(list(row_origin.SEARCH_SWITCHES),
+                         ['enum_q_version', 'caps_version', 'qcache_reuse', 'enum_env'])
 
     def test_stamp_copies_keeps_an_existing_origin_and_ignores_none(self):
         r = row_origin.stamp(cell(), PROOF)
@@ -76,14 +77,16 @@ class SwitchSet(unittest.TestCase):
 
     def test_switch_values_are_in_the_constants_order_or_none(self):
         o = row_origin.build('', 'abc', **FULL)
-        self.assertEqual(row_origin.switch_values(o), (7, '0123abcdef45', True))
-        self.assertEqual(row_origin.switch_values(dict(o, qcache_reuse=False)), (7, '0123abcdef45', False))
+        self.assertEqual(row_origin.switch_values(o), (7, '0123abcdef45', True, '4f53cda18c2b'))
+        self.assertEqual(row_origin.switch_values(dict(o, qcache_reuse=False)),
+                         (7, '0123abcdef45', False, '4f53cda18c2b'))
         self.assertIsNone(row_origin.switch_values(None))
         self.assertIsNone(row_origin.switch_values('proof'))
         self.assertIsNone(row_origin.switch_values(PROOF))
         for name in row_origin.SEARCH_SWITCHES:          # any one missing: not stamped
             self.assertIsNone(row_origin.switch_values({k: v for k, v in o.items() if k != name}), name)
-        for bad in (dict(o, enum_q_version=True), dict(o, caps_version=''), dict(o, qcache_reuse=0)):
+        for bad in (dict(o, enum_q_version=True), dict(o, caps_version=''), dict(o, qcache_reuse=0), dict(o, enum_env=''),
+                    dict(o, enum_env='4F53CDA18C2B')):
             self.assertIsNone(row_origin.switch_values(bad), bad)
 
     def test_a_switch_added_to_the_constant_is_built_checked_and_required(self):
@@ -93,7 +96,7 @@ class SwitchSet(unittest.TestCase):
             self.assertEqual(o['walk_mode'], 'python')
             self.assertEqual(row_origin.problems(cell(origin=o)), [])
             self.assertTrue(row_origin.problems(cell(origin=dict(o, walk_mode='other'))))
-            self.assertEqual(row_origin.switch_values(o), (7, '0123abcdef45', True, 'python'))
+            self.assertEqual(row_origin.switch_values(o), (7, '0123abcdef45', True, '4f53cda18c2b', 'python'))
             self.assertIsNone(row_origin.switch_values(row_origin.build('', 'abc', **FULL)))
         with self.assertRaises(TypeError):               # outside the patch it is not a switch
             row_origin.build('', 'abc', walk_mode='python')
@@ -124,7 +127,8 @@ class Rule(unittest.TestCase):
         for bad in (dict(good, enum_q_version='7'), dict(good, enum_q_version=0),
                     dict(good, enum_q_version=True), dict(good, caps_version=''),
                     dict(good, caps_version=12), dict(good, qcache_reuse='yes'),
-                    dict(good, qcache_reuse=1), dict(good, qcache_reuse=None)):
+                    dict(good, qcache_reuse=1), dict(good, qcache_reuse=None),
+                    dict(good, enum_env=''), dict(good, enum_env=7), dict(good, enum_env='xyz')):
             self.assertTrue(row_origin.problems(cell(origin=bad)), bad)
 
     def test_an_exception_excuses_only_a_missing_origin(self):
