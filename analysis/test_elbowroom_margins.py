@@ -95,14 +95,6 @@ class ElbowroomMargins(unittest.TestCase):
         self.assertEqual(out, ref[0])
         self.assertLessEqual(bad[2]['nodes_total'], c['nodes_total'])   # the wrong rejections cost nodes
 
-    def test_d_tables_are_reset_for_every_prefix(self):
-        mode, args = CELLS[1]
-        _, _, c = self.run_q('plain', mode, args, **{SWITCH: '1'})
-        self.assertGreater(c['pm_tail_resets'], 0)
-        self.assertLessEqual(c['pm_tail_resets'], c['nodes_total'])
-
-
-class Pipeline(unittest.TestCase):
     def test_f_limit_refused(self):
         full = {k: v for k, v in os.environ.items() if not k.startswith(('ENUM_Q_', 'TZX_'))}
         full.update({SWITCH: '1'}, ENUM_Q_MODE='RAW')
@@ -112,6 +104,14 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(r.returncode, 2, args)
             self.assertIn('only valid for t <= 17', r.stderr)
 
+    def test_d_tables_are_reset_for_every_prefix(self):
+        mode, args = CELLS[1]
+        _, _, c = self.run_q('plain', mode, args, **{SWITCH: '1'})
+        self.assertGreater(c['pm_tail_resets'], 0)
+        self.assertLessEqual(c['pm_tail_resets'], c['nodes_total'])
+
+
+class Pipeline(unittest.TestCase):
     def test_e_research_switch(self):
         import q_search
         for name in (SWITCH, 'ENUM_Q_EN_EXACT', 'ENUM_Q_TZP_EXACT', 'ENUM_Q_LAT_EXACT', 'ENUM_Q_AM_EXACT'):
