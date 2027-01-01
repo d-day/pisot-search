@@ -23,6 +23,7 @@ import q_search
 import piece_worker
 import qcache_reuse
 import row_origin
+import switch_guard
 import walk_selection
 import fault_hooks
 from reconcile import Exclusions, Results, Poll, label, remote_done
@@ -1140,6 +1141,12 @@ def main():
     # Written into every row this run finishes: proof or test, which run, which commit
     # (muse-resume/pipeline/row_origin.py; the piece queue adds its table below).
     origin = row_origin.build(args.test_run, git_sha or '', **_search_switches(caps_version))
+    # From t = 14 the certifier refuses a record without every search switch written as row_origin says (#942):
+    # stop before the first cell, not after hours of search (switch_guard.py; a test run is never checked this way).
+    unstamped = switch_guard.origin_problems(origin, not args.test_run, pending)
+    if unstamped:
+        raise SystemExit('ERROR: this proof run reaches t >= %d but its rows would lack search switches the certifier '
+                         'requires (%s). Nothing was searched.' % (switch_guard.STAMPED_FROM_T, '; '.join(unstamped)))
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:

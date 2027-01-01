@@ -596,7 +596,7 @@ class Loop:
                 text = f.read().decode('utf-8', errors='replace')
         except OSError:
             return ''
-        found = re.findall(r'^\[(?:program|foreign)\] refused: (.*)$', text, re.M)
+        found = re.findall(r'^\[(?:program|foreign|pin)\] refused: (.*)$', text, re.M)
         return self.scrub(found[-1].strip())[:240] if found else ''
 
     def write_log_excerpt(self, job, src):
