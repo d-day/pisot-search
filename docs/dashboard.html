@@ -4272,6 +4272,22 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { fullAt = 0; resuming = true; uiTick(); }
 });
 $('pageBuilt').textContent = 'page published ' + new Date(document.lastModified).toLocaleString();
+// In-app webviews can serve stale HTML while JSON feeds stay live. Check Last-Modified cache-free;
+// reload once per newer publish (session guard stops loops if the webview still serves the old copy).
+async function checkPageFresh() {
+  if (!/^https?:$/.test(location.protocol)) return;
+  try {
+    const r = await fetch(location.pathname + '?fresh=' + Date.now(), {method:'HEAD', cache:'no-store'});
+    const newer = Date.parse(r.headers.get('last-modified') || '');
+    const mine = Date.parse(document.lastModified);
+    if (!(newer > mine + 60000)) return;
+    const key = 'pisot.pageFresh.' + newer;
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, '1');
+    const u = new URL(location.href); u.searchParams.set('v', String(newer)); location.replace(u);
+  } catch (e) {}
+}
+checkPageFresh(); setInterval(checkPageFresh, 60000);
 uiTick();
 setInterval(uiTick, POLL_MS);
 </script>
