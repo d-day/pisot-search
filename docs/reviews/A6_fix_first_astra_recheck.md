@@ -17,4 +17,19 @@ From `8f56c383` to that merge (`121567a2`), the enumerator, Python switch regist
 All three commits have the same `enum_q.c` blob, `4f636fdb`.\
 This verifies the split of changes. Git alone cannot establish which model wrote them.
 
+## High 1 · Closed for the four switches
+
+The four names are aliases for one set (`enum_q.c:5165–5186`).\
+Any literal `1` enables all four checks, both shared flags and the direct guard.\
+`ENUM_Q_TZ_EXACT` alone still protects only the direct test.
+
+- **Direct test.** At 1057 and 1799–1833 the new level starts with product bounds disabled. A failed floating test needs the negative integer form to reject. A refusal leaves those bounds disabled, including for descendants.
+- **Callers.** This covers level one (5589), the mixed search (4758) and the ordinary search (4818). Active factored search cannot reach 4729 with the set.
+- **Combined product.** The unmasked route at 4819–4822 needs confirmation for every case (2001–2007, 2032–2041). The masked route at 1983–1997 returns dead exactly for an empty mask. At 4759–4764 each lost bit needs its own confirmation (2042–2047).
+- **Indirect use.** The other consumer of the floating product is the moment search (2293–2339). Its early mass failures, empty intervals, positivity failures and exhausted alternatives (2103–2272) all return through `am_branch_feasible`. A budget stop keeps the branch.
+- **Moment decision.** At 2281–2292 a floating failure needs an independent bound on that same case. This covers both calls (4765–4767, 4823–4825), including the default from `L = 7` (5228–5230). A retained A1 can only save work on B0, never eliminate it.
+
+This closes the routing issue under the original arithmetic premises.\
+The moment algorithm itself remains unproved. The fallback establishes case exclusion by another argument.
+
 <!-- next -->
