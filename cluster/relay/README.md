@@ -91,12 +91,27 @@ Route details:
 - **`/ddb-lower/*`:** the mailbox behind the dashboard's `↓`, with the same steps and safeguards as [docs/CI_LIMITS.md](../../docs/CI_LIMITS.md): the page asks, the orchestrator (`ddb_lower.py`, off unless `ORCH_DDB_LOWER=1`) sends a Bark notice with a one-time link, and only that link lowers the table.
 - **Lowering limit:** AWS allows 4 lowerings at the start of a UTC day, then one more each hour.
 
+## Deploy the live relay
+
+Every deploy replaces the command-line settings, so always give all three. Leaving one out turns that feature off without a message.
+
+```bash
+npx wrangler deploy \
+  --var DDB_AUTO_RAISE:1 \
+  --var DDB_AUTO_MAX:700 \
+  --var SNAPSHOT_BASE:https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/
+```
+
+- **`DDB_AUTO_*` (since 2026-12-29):** the automatic table raise, up to 700 units.
+- **`SNAPSHOT_BASE` (since 2027-01-01):** snapshots, which make the dashboard load fast.
+- **Check what is live:** `npx wrangler deployments list`, then `npx wrangler versions view <version id>`.
+
 ## Snapshots (off by default)
 
 One request brings all the dashboard's status files, so a page load does not wait for 17 separate ones (`src/snapshot.js`).
 
-- **Turn on:** deploy with `--var SNAPSHOT_BASE:<the bucket's public URL, ending in />`. Keep the `DDB_AUTO_*` vars on the same command (see *Live setting* below), or the automatic raise turns off.
-- **Turn off:** deploy without it. Open pages fall back to the bucket.
+- **Turn on:** deploy with `SNAPSHOT_BASE` (the bucket's public URL, ending in `/`). On since 2027-01-01; see *Deploy the live relay*.
+- **Turn off:** deploy without it, but keep the `DDB_AUTO_*` settings. Open pages fall back to the bucket.
 - **Reads on demand:** no viewer, no reads. Viewers within 2 s share one read, and an unchanged file is not sent again by the bucket.
 - **Left out:** a file slower than 1.5 s, or broken. The page asks the bucket for it.
 - **Cost:** one request per page load or return to the tab, plus one a minute per open page for the job list (`~1,440`/day, `1.4%`). Counted as `snapshots` in `/stats`.
@@ -126,7 +141,7 @@ Secrets (via `wrangler secret put`, never in git):
 - **Cooldown:** 45 s, then wait until every node reports the raised cap (re-read every 30 s, or 5 s while waiting), max 2 min; wait time counts only from nodes on the current cap. Failed call waits 30 s.
 - **Lowering:** handled by `cluster/orchestrator/ddb_idle_watchdog.py` (10-min EventBridge rule `pisot-ddb-idle-watchdog-10m`, deployed via `cluster/orchestrator/deploy_ddb_watchdog.sh`), dropping back to `25` after `20 min` idle (respects AWS 4-decreases/UTC-day + 1-hour cooldown).
 - **Decisions:** `GET /stats` exposes `ddb_auto` (omits `DDB_AUTO_MAX`).
-- **Live setting (since 2026-12-29):** `npx wrangler deploy --var DDB_AUTO_RAISE:1 --var DDB_AUTO_MAX:700` (plain `wrangler deploy` turns it off).
+- **Live setting:** on since 2026-12-29. Plain `wrangler deploy` turns it off; use the command in *Deploy the live relay*.
 
 Workers poll `describe_table` at startup and every `30 s` in `LeaseKeeper.tick()`, so running nodes pick up escalations without restarting.
 

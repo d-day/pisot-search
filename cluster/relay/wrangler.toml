@@ -1,4 +1,5 @@
-# Pulse relay for the dashboard (see README.md). Deploy: npx wrangler deploy
+# Pulse relay for the dashboard (see README.md). Deploy with the full command in README.md,
+# "Deploy the live relay": a plain `npx wrangler deploy` turns live features off.
 name = "pisot-relay"
 main = "src/index.js"
 compatibility_date = "2025-09-15"
