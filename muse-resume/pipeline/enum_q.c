@@ -3516,7 +3516,7 @@ static inline void a14x_teval(const a14x_level *v, int n, double x, double *pg, 
 // completion is on that side. Only for t <= 17, L <= 120 and a prefix inside the coefficient box.
 static double a14x_tf[34][64], a14x_td[34][64], a14x_tvd[34][64];   // [parent level][lane]: fm, fp, valid (1.0)
 static int a14x_tupon = 0;                                     // tuples stored and used (ENUM_Q_BACKBONE_MARGINS_TUP not "0")
-static long long a14x_tp3_try = 0, a14x_tp3_none = 0, a14x_tp3_conf[2], a14x_tp3_miss = 0, a14x_tp3_edge = 0;
+static long long a14x_tp3_try = 0, a14x_tp3_none = 0, a14x_tp3_conf[2], a14x_tp3_miss = 0;
 static double a14x_thT[34], a14x_thU[34], a14x_thB[34];
 static int a14x_th_t = -1, a14x_th_L = -1;
 static void a14x_thresholds(void){
