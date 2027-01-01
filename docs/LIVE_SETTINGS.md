@@ -113,6 +113,17 @@ Some settings stay out of reach, because a wrong value costs money, runs code or
 * **The rest of the performance family:** `PISOT_SHARE_FANOUT`, `PISOT_SHARE_LOW_WATER`, `PISOT_DECOUPLE_CHECK`, `PISOT_INIT_E2_GEO`, `PISOT_FLOWLINE_ENABLED` and the other piece-queue settings. They stay in `node.env` (or a test run's `PISOT_TEST_*` choice) until someone has measured them as live knobs.
 * **The walk engine:** `PISOT_ASTRA_WALK`, for the reason in the phase 2 list above.
 
+## Proof-path keys stay local
+
+Drew's decision of 2027-01-01 (`PROOF-KEYS-LOCAL` in `AGENTS.md`). No confirmation gate, Bark approval or signed record is built or planned.
+
+* **Ordinary settings:** change them through the bucket with `job.py config`, with no case-by-case approval.
+* **Proof-path settings:** any setting that can change what the search excludes, counts, certifies or accepts as a proof row. They stay in each node's `node.env`. An agent changes them only with Drew's explicit `PROOF-PATH` go, using `cluster/ops/set_env.sh` or a node update.
+* **The list:** the inventory is `docs/NODE_SETTINGS.md` (its PR is not merged yet, so it is not linked; link it once the file is on `main`). It is not copied here, so it cannot drift.
+* **Unknown keys:** a key that is not on the inventory counts as proof-path.
+* **What enforces it:** `job.py config` refuses proof-path keys, and proof jobs ignore live values for them.
+* **Never in the bucket:** identity and secrets (node name, notice topics, keys, tokens).
+
 ## Checking and fixing
 
 Start with `config show`, then look at the node.
@@ -129,4 +140,4 @@ Four steps, and the last is a rule.
 1. Add it to `SCHEMA` in `cluster/live_settings.py` with a range (`int`, `flag` or `choice`).
 2. Make the code that uses it call `live_settings.get(NAME)` or `effective(NAME, default)` when it needs the value, not once at start-up. A setting a child process reads once at start goes in `AT_JOB_START` instead, and the job loop hands it over.
 3. Add a test that the value follows the live file, and a row to the table above.
-4. A setting that touches money, code or the proof path needs approval first (`AGENTS.md`).
+4. A setting that touches money or code needs approval first (`AGENTS.md`). A proof-path setting does not go in `SCHEMA` at all: it stays in `node.env` ("Proof-path keys stay local").
