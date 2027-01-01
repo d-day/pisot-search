@@ -16,9 +16,9 @@ other records say EMPTY. So is an EMPTY whose astra_walk is not that of a valid 
 (muse-resume/pipeline/evidence.py has both rules). A recheck record for a cell of the row whose
 survivor the ledger does not list blocks the row too: one of the two is wrong.
 From t = 14 on (STAMPED_FROM_T), every record of a universe cell must also carry every origin
-stamp of row_origin.SEARCH_SWITCHES (today enum_q_version, caps_version and qcache_reuse), and all
+stamp of row_origin.SEARCH_SWITCHES (today enum_q_version, caps_version, qcache_reuse and enum_env), and all
 records of the row must agree on the whole set, so a row never mixes cells searched under different
-cuts, caps or cache reuse (issue #942). Rows t <= 13 predate the stamps and are not checked for them.
+cuts, caps, cache reuse or ENUM_Q_* settings (issue #942). Rows t <= 13 predate the stamps and are not checked for them.
 The switch set lives in one place; this file reads it, so a new switch needs no edit here.
 
 The universe is the one the workers and dashboard use (watch_status

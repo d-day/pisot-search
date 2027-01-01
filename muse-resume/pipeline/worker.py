@@ -338,9 +338,10 @@ def _search_switches(caps_version, env=None):
     row it finishes. A switch added to that constant with no value here raises at once, so a worker
     never writes a row that lacks one (analysis/test_row_origin.py checks the two match).
     `qcache_reuse` is written explicitly when reuse is on; the row field of qcache_reuse.row_fields
-    still appears only when it is off."""
+    still appears only when it is off. `enum_env` hashes the node's ENUM_Q_* environment (os.environ
+    when `env` is None), never a value set for one piece (q_search.enum_env_hash)."""
     values = {'enum_q_version': q_search.ENUM_Q_VERSION, 'caps_version': caps_version,
-              'qcache_reuse': qcache_reuse.enabled(env)}
+              'qcache_reuse': qcache_reuse.enabled(env), 'enum_env': q_search.enum_env_hash(env)}
     missing = [k for k in row_origin.SEARCH_SWITCHES if k not in values]
     if missing:
         raise RuntimeError(f'worker._search_switches has no value for {missing}: add one for each '
@@ -1163,6 +1164,9 @@ def main():
     init_phases['plan_sec'] = round(time.perf_counter() - _t_plan_start, 4)
     init_phases['total_init_sec'] = round(time.perf_counter() - t_proc_start, 4)
     qcache_reuse.announce()
+    # The settings behind origin.enum_env, in the log only (every row carries just the hash).
+    print(f'enum_env {origin["enum_env"]}: ' + (', '.join(f'{k}={v}' for k, v in q_search.enum_env_items())
+                                               or 'no ENUM_Q_* setting that can change the search'), flush=True)
     shadow.emit('run_start', host=socket.gethostname(), vcpus=os.cpu_count(),
                 cpu_model=_cpu_model(), git_sha=git_sha, git_dirty=git_dirty,
                 enum_q_sha256=_file_sha256(q_search.ENUM_Q),

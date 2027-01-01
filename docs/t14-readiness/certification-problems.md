@@ -21,6 +21,7 @@ A row's `origin` stamp ([row_origin.py](../../muse-resume/pipeline/row_origin.py
 | `enum_q_version` | yes, new rows (#944) | Which cuts ran |
 | `caps_version` | yes, new rows (#944) | Which `L` caps |
 | `qcache_reuse` | yes, new rows (this PR) | `A.17` risk |
+| `enum_env` | yes, new rows (Refs #942) | Other `ENUM_Q_*` settings |
 | `qcache_hit` | yes | Cache replay |
 
 - **Before these fixes:** the worker wrote `caps_version` only to the shared run record in S3, and PR #938 wrote `qcache_reuse: false` on a row only when reuse was off (a missing field meant on).
@@ -28,6 +29,7 @@ A row's `origin` stamp ([row_origin.py](../../muse-resume/pipeline/row_origin.py
 - **Fix, part 1:** stamp `ENUM_Q_VERSION` and `caps_version` on every new row. This changes no search decision.
 - **Fix, part 2:** done in PR #971 (issue #942 part 2). From t=14, `cluster/certify_rows.py` refuses a row if any universe cell lacks a stamp (`unstamped_cells`) or the cells disagree (`version_groups`). A certified row lists the agreed values.
 - **Fix, part 3 (one switch set):** the stamps are now one list, `SEARCH_SWITCHES` in [row_origin.py](../../muse-resume/pipeline/row_origin.py): `enum_q_version`, `caps_version` and `qcache_reuse`. The worker writes all of them on every row (`qcache_reuse: true` too, not only `false`), and the certifier groups cells by the whole set. A later switch needs one edit to that list. The comment there says why each setting is in or out.
+- **Fix, part 4 (`enum_env`):** `enum_q.c` reads about 35 `ENUM_Q_*` settings, but proof work refused only the `RESEARCH_ENV` ones, and nothing recorded the rest. The worker now writes `enum_env`, 12 hex digits of SHA-256 over every `ENUM_Q_*` value the node passes to `enum_q` (`q_search.enum_env_hash`), and the certifier groups by it with no new code. A node with none set writes `4f53cda18c2b`. Unset and empty count the same, except an empty `ENUM_Q_ENDPOINT_DUAL`, which turns that cut off. Codename spellings hash like the old names. Four logging-only settings are left out; the reason for each is in `q_search.py`.
 - **Old rows:** rows without `origin` carry no `git_sha` either; t=12–13 rows in the main file have none.
 
 ## The B14.1.5 record

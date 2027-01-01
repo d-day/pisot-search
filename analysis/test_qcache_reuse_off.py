@@ -308,6 +308,7 @@ class WorkerSide(unittest.TestCase):
                                               complete=complete, subtasks_done=0, splits=0, Q_count=0, survivors=[])
                 q = mock.MagicMock()
                 q.ENUM_Q, q.ENUM_Q_VERSION = str(r.base / 'missing'), 1
+                q.enum_env_hash.return_value, q.enum_env_items.return_value = '0123456789ab', []
                 q.degree_d.return_value = 29
                 q.ceiling.side_effect = lambda *a, **kw: int(a[:4] == cell)
                 q._qcache_path.return_value = str(cache)

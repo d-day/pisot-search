@@ -12,9 +12,10 @@ worker writes an `origin` into every row it finishes:
      "enum_q_version": <q_search.ENUM_Q_VERSION the worker ran>,
      "caps_version": "<worker.py caps_version: hash of the caps and exclusions in force>",
      "qcache_reuse": <true when the worker may finish an A1 or B0 cell from the shared Q-cache,
-                      false when PISOT_QCACHE_REUSE is off>}
+                      false when PISOT_QCACHE_REUSE is off>,
+     "enum_env": "<12 hex digits: hash of the ENUM_Q_* settings the worker passed to enum_q>"}
 
-The last three are the SEARCH_SWITCHES below: the settings that must be the same on every cell of
+The last four are the SEARCH_SWITCHES below: the settings that must be the same on every cell of
 one row t.  A worker writes all of them on every row.  A row from a worker older than a switch
 leaves it out, and cluster/certify_rows.py then counts that cell as unstamped (from t = 14:
 docs/t14-readiness/certification-problems.md, issue #942).
@@ -53,6 +54,11 @@ def _is_flag(v):
     return type(v) is bool
 
 
+def _is_hash12(v):
+    """Twelve lowercase hex digits, the way q_search.enum_env_hash writes one."""
+    return isinstance(v, str) and len(v) == 12 and all(c in '0123456789abcdef' for c in v)
+
+
 # THE SWITCH SET: the origin fields that must agree across every cell of one row before
 # cluster/certify_rows.py certifies it (from STAMPED_FROM_T).  Each name maps to the test a recorded
 # value must pass.  The order is the order the certifier reports them in.  Adding a switch later is
@@ -64,9 +70,15 @@ def _is_flag(v):
 #   caps_version    which L caps and whole-cell exclusions were in force (worker.py caps_version hash).
 #   qcache_reuse    whether an A1 or B0 cell could be replayed from the shared Q-cache instead of
 #                   enumerated (PISOT_QCACHE_REUSE, PR #938, review A17).  True is written explicitly.
+#   enum_env        12 hex digits: a hash of every ENUM_Q_* setting the worker passed to enum_q, apart from
+#                   logging-only ones (q_search.enum_env_hash; the list and the reason for each exclusion
+#                   are beside it).  enum_q.c reads about 35 settings and only q_search.RESEARCH_ENV is
+#                   refused in proof work; this records the rest.  With none set it is
+#                   q_search.ENUM_ENV_NONE.  The certifier needs nothing more than this entry.
 # Out, with the reason:
 #   research switches (q_search.RESEARCH_ENV): a worker refuses proof work while one is off its
 #     default, so in proof work they are all at their defaults and ENUM_Q_VERSION names those defaults.
+#     (enum_env hashes them too, so a run that got past that refusal would still show.)
 #   PISOT_ASTRA_WALK: which walk decides a survivor; every survivor records its own walk and the
 #     certifier judges it (evidence.proof_decision), and the fast walk is proven identical.
 #   qcache_hit: a fact about one cell (it WAS replayed), not a setting; it differs by cell on purpose.
@@ -77,6 +89,7 @@ SEARCH_SWITCHES = {
     'enum_q_version': _is_version,
     'caps_version': _is_text,
     'qcache_reuse': _is_flag,
+    'enum_env': _is_hash12,
 }
 
 APPROVED = os.path.join('checks', 'approved_test_origins.json')
