@@ -105,7 +105,7 @@
   .ddb-cap .ddb-flame { line-height:1; flex:none; margin-left:2px; transform-origin:50% 90%;
     transform:scale(calc(.35 + .85 * var(--heat) + .09 * var(--flick))) rotate(calc(7deg * var(--flick))); }
   @media(prefers-reduced-motion:reduce){ .ddb-cap, .ddb-cap.ddb-max, .ddb-cap.ddb-peak, .ddb-cap.ddb-peak::before, .ddb-cap.ddb-peak::after, .ddb-cap .ddb-arrow, .ddb-cap .ddb-wash { animation:none; transition:none; } }
-  /* Job queue timeline: button beside THE GRID, floating panel over the grid (grid geometry never moves). */
+  /* Job queue timeline: button beside GRID, floating panel over the grid (grid geometry never moves). */
   .heat-card{position:relative}
   .heat-titles{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .heat-head h2{letter-spacing:.08em}
@@ -466,7 +466,7 @@
   .hquad.done{background:linear-gradient(145deg,#3df0b4,#1db982)}.hquad.cert{background:#14532d}.hquad.cert2{background:#166534}.hquad.undspot{background:#0f766e;box-shadow:inset 0 0 0 1px rgba(153,246,228,.28)}.hquad.hardspot{background:#134e4a;box-shadow:inset 0 0 0 1px rgba(251,191,36,.55)}
   .hquad.expected{background:#3b2f0b;box-shadow:inset 0 0 0 1.5px #fbbf24}.hquad.pending{background:#263354;box-shadow:inset 0 0 0 1px #232f52}
   .hquad.faint{box-shadow:inset 0 0 0 1px rgba(38,51,84,.6)}
-  .hquad[data-rc]{outline:2px solid #e879f9;outline-offset:-2px}.heat-card.rc-off .hquad[data-rc]{outline:none}
+  .hquad[data-rc]{outline:2px solid #e879f9;outline-offset:-2px}
   .heat-head{align-items:flex-start;flex-wrap:nowrap}
   .heat-titles{min-width:0}
   .heat-head > .ddb-cap{margin-left:auto;align-self:center;flex:none}
@@ -643,7 +643,7 @@
   <section class="heat-card">
     <div class="heat-head">
       <div class="heat-titles">
-        <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">THE GRID</h2>
+        <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">GRID</h2>
       </div>
       <button type="button" class="jobs-btn" id="jobsBtn" aria-expanded="false" aria-controls="jobsPanel" title="Queued, running and recent jobs">Jobs · — queued</button>
       <span id="ddbCap" class="ddb-cap ddb-free" role="group"><span class="ddb-wash"></span><button type="button" id="ddbCapDown" class="ddb-arrow" disabled>↓</button><span id="ddbCapText" class="ddb-text"></span><button type="button" id="ddbCapUp" class="ddb-arrow" disabled>↑</button></span>
@@ -684,7 +684,7 @@
     <div class="heat-foot">
       <div class="heat-legend heat-options" role="group" aria-label="Show">
         <span class="leg-k">Show</span>
-        <label class="li" title="Quadrants Cellblock (root-coordinate certificates, merged #920, reviewed, in proof) closes: t=14 A0/B0/B1 L=7,8 and A1 L=7. Workers skip these cells."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by Cellblock, reviewed (#920)</label>
+        <span class="li" title="Quadrants Cellblock (root-coordinate certificates, merged #920, reviewed, in proof) closes: t=14 A0/B0/B1 L=7,8 and A1 L=7. Workers skip these cells."><span class="sw rc"></span>closed by Cellblock, reviewed (#920)</span>
       </div>
       <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7: peak-cost band</div>
     </div>
@@ -2656,8 +2656,6 @@ function proposedRange(t, nodes) {
   const k = proposedKeep(t).keep;
   return [nodes[0] * k, nodes[1] * k];
 }
-$('heatRc').addEventListener('change', e =>
-  document.querySelector('.heat-card').classList.toggle('rc-off', !e.target.checked));
 const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
   'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
   'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },
