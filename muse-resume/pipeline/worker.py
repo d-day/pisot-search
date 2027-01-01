@@ -333,6 +333,21 @@ def enum_q_env(env=None):
     return {k: env[k] for k in sorted(env) if k.startswith('ENUM_Q_')}
 
 
+def _search_switches(caps_version, env=None):
+    """Every value of row_origin.SEARCH_SWITCHES for this worker, to write into the origin of each
+    row it finishes. A switch added to that constant with no value here raises at once, so a worker
+    never writes a row that lacks one (analysis/test_row_origin.py checks the two match).
+    `qcache_reuse` is written explicitly when reuse is on; the row field of qcache_reuse.row_fields
+    still appears only when it is off."""
+    values = {'enum_q_version': q_search.ENUM_Q_VERSION, 'caps_version': caps_version,
+              'qcache_reuse': qcache_reuse.enabled(env)}
+    missing = [k for k in row_origin.SEARCH_SWITCHES if k not in values]
+    if missing:
+        raise RuntimeError(f'worker._search_switches has no value for {missing}: add one for each '
+                           'switch in row_origin.SEARCH_SWITCHES')
+    return {k: values[k] for k in row_origin.SEARCH_SWITCHES}
+
+
 def check_research_env(test_run, env=None):
     """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
@@ -1123,8 +1138,7 @@ def main():
         git_sha = os.environ.get('PISOT_TEST_GIT_SHA') or None
     # Written into every row this run finishes: proof or test, which run, which commit
     # (muse-resume/pipeline/row_origin.py; the piece queue adds its table below).
-    origin = row_origin.build(args.test_run, git_sha or '', enum_q_version=q_search.ENUM_Q_VERSION,
-                              caps_version=caps_version)
+    origin = row_origin.build(args.test_run, git_sha or '', **_search_switches(caps_version))
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
@@ -1851,7 +1865,7 @@ def main():
             results_path=results_path,
             origin=row_origin.build(args.test_run, git_sha or '', table=pq.store.table,
                                     region=pq.store.region, namespace=pq.store.namespace,
-                                    enum_q_version=q_search.ENUM_Q_VERSION, caps_version=caps_version),
+                                    **_search_switches(caps_version)),
             caps={'mode': caps_mode, 'version': caps_version},
             trace_k=trace_k, workers=workers, sub_timeout=args.sub_timeout,
             max_subtasks=args.max_subtasks, shadow=shadow, live_caps=live_caps,

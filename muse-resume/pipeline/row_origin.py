@@ -10,12 +10,14 @@ worker writes an `origin` into every row it finishes:
      "git_sha": "<commit the worker ran>", "table": "<DynamoDB table, empty without the
      piece queue>", "region": "...", "namespace": "<its records' namespace in that table>",
      "enum_q_version": <q_search.ENUM_Q_VERSION the worker ran>,
-     "caps_version": "<worker.py caps_version: hash of the caps and exclusions in force>"}
+     "caps_version": "<worker.py caps_version: hash of the caps and exclusions in force>",
+     "qcache_reuse": <true when the worker may finish an A1 or B0 cell from the shared Q-cache,
+                      false when PISOT_QCACHE_REUSE is off>}
 
-`enum_q_version` and `caps_version` say which cuts and which L caps produced the row, so a row
-can be checked for rows of one t that were searched under different code.  Workers older than
-these two fields leave them out; nothing requires them yet (docs/t14-readiness/
-certification-problems.md, part 2, would).
+The last three are the SEARCH_SWITCHES below: the settings that must be the same on every cell of
+one row t.  A worker writes all of them on every row.  A row from a worker older than a switch
+leaves it out, and cluster/certify_rows.py then counts that cell as unstamped (from t = 14:
+docs/t14-readiness/certification-problems.md, issue #942).
 
 `origin` is an extra field: nothing that reads rows looks at it, and the digests that bind a row
 to its done record (piece_worker.result_binding) leave it out.
@@ -38,22 +40,72 @@ VERSION = 1
 MODES = ('proof', 'test')
 TEXT_FIELDS = ('run', 'git_sha', 'table', 'region', 'namespace')
 
+
+def _is_version(v):
+    return type(v) is int and v >= 1
+
+
+def _is_text(v):
+    return isinstance(v, str) and bool(v)
+
+
+def _is_flag(v):
+    return type(v) is bool
+
+
+# THE SWITCH SET: the origin fields that must agree across every cell of one row before
+# cluster/certify_rows.py certifies it (from STAMPED_FROM_T).  Each name maps to the test a recorded
+# value must pass.  The order is the order the certifier reports them in.  Adding a switch later is
+# ONE edit, here: build() accepts it, problems() checks it, the certifier groups by it, and
+# worker._search_switches must then supply it (analysis/test_row_origin.py fails until it does).
+#
+# In, because the setting is allowed in proof work AND changes what a cell's search excludes or replays:
+#   enum_q_version  which cuts enum_q ran (q_search.ENUM_Q_VERSION); a cut is a set of exclusions.
+#   caps_version    which L caps and whole-cell exclusions were in force (worker.py caps_version hash).
+#   qcache_reuse    whether an A1 or B0 cell could be replayed from the shared Q-cache instead of
+#                   enumerated (PISOT_QCACHE_REUSE, PR #938, review A17).  True is written explicitly.
+# Out, with the reason:
+#   research switches (q_search.RESEARCH_ENV): a worker refuses proof work while one is off its
+#     default, so in proof work they are all at their defaults and ENUM_Q_VERSION names those defaults.
+#   PISOT_ASTRA_WALK: which walk decides a survivor; every survivor records its own walk and the
+#     certifier judges it (evidence.proof_decision), and the fast walk is proven identical.
+#   qcache_hit: a fact about one cell (it WAS replayed), not a setting; it differs by cell on purpose.
+#   origin.mode: proof or test is decided per row by check_results.py; it is not a search setting.
+#   PISOT_EXCLUSIONS (live caps): only says which cells a run leaves to others; caps_version covers
+#     the tables that decide the universe.
+SEARCH_SWITCHES = {
+    'enum_q_version': _is_version,
+    'caps_version': _is_text,
+    'qcache_reuse': _is_flag,
+}
+
 APPROVED = os.path.join('checks', 'approved_test_origins.json')
 EXCEPTIONS = os.path.join('checks', 'origin_exceptions.json')
 
 
-def build(test_run='', git_sha='', *, table='', region='', namespace='',
-          enum_q_version=None, caps_version=None):
-    """The origin of the rows one worker run writes.  `enum_q_version` and `caps_version` are
-    recorded only when given, so a caller that passes neither gets the origin it got before."""
+def build(test_run='', git_sha='', *, table='', region='', namespace='', **switches):
+    """The origin of the rows one worker run writes.  `switches` are values of SEARCH_SWITCHES, each
+    recorded only when given, so a caller that passes none gets the origin it got before (a worker
+    passes all of them).  A name that is not a switch is refused."""
+    unknown = sorted(set(switches) - set(SEARCH_SWITCHES))
+    if unknown:
+        raise TypeError(f'build() got {unknown}, which are not in SEARCH_SWITCHES {list(SEARCH_SWITCHES)}')
     o = {'v': VERSION, 'mode': 'test' if test_run else 'proof', 'run': test_run or '',
          'git_sha': git_sha or '', 'table': table or '', 'region': region or '',
          'namespace': namespace or ''}
-    if enum_q_version is not None:
-        o['enum_q_version'] = enum_q_version
-    if caps_version is not None:
-        o['caps_version'] = caps_version
+    for name in SEARCH_SWITCHES:
+        if switches.get(name) is not None:
+            o[name] = switches[name]
     return o
+
+
+def switch_values(origin):
+    """The values of SEARCH_SWITCHES from a row's origin, in the constant's order, or None when the
+    origin is not an object or any of them is missing or of the wrong type."""
+    if not isinstance(origin, dict):
+        return None
+    values = tuple(origin.get(name) for name in SEARCH_SWITCHES)
+    return values if all(ok(v) for ok, v in zip(SEARCH_SWITCHES.values(), values)) else None
 
 
 def stamp(row, origin):
@@ -79,12 +131,9 @@ def problems(row, approved=()):
     for k in TEXT_FIELDS:
         if not isinstance(o.get(k, ''), str):
             out.append(f'origin {k} is not text')
-    ev = o.get('enum_q_version')
-    if 'enum_q_version' in o and (isinstance(ev, bool) or not isinstance(ev, int) or ev < 1):
-        out.append(f'origin enum_q_version {ev!r} is not a whole number of at least 1')
-    cv = o.get('caps_version')
-    if 'caps_version' in o and (not isinstance(cv, str) or not cv):
-        out.append(f'origin caps_version {cv!r} is not non-empty text')
+    for name, ok in SEARCH_SWITCHES.items():
+        if name in o and not ok(o[name]):
+            out.append(f'origin {name} {o[name]!r} is not written the way this switch is')
     mode = o.get('mode')
     run = o.get('run') if isinstance(o.get('run', ''), str) else ''
     if mode not in MODES:
