@@ -32,9 +32,11 @@ Traps in git workflows, file edits, and agent tools.
 - **Delegated `hard-opus` stops with a `[cryptanalysis]` safety redirect:** the model misreads search words (cut, prune, exclude, certificate, witness, LLL) as cryptography. Retry once on `hard-opus-5-5` with the vocabulary note from the top of `AGENTS.md`, and keep the brief as strong; see "Safety stops" in `MODEL_ROUTING.md`.
 - **Account IDs in public Actions logs:** a job's step settings print repository variables (`vars.*`) in plain text, and this repository's Actions logs are public.\
   Cause: only secrets are masked in logs. Fix: pass account or federation IDs as repository secrets (`secrets.*`), even when they are not credentials; if a log already printed them, delete it (`gh api -X DELETE repos/OWNER/REPO/actions/runs/RUN/logs`).
-- **`check-certify-pin` fails in CI but `checks/certify_pin.py` passes locally:** the local check reports a match, and CI names `docs/certified_rows.json` (or another pinned file) as a changed blob.\
-  Cause: `checks/certify_pin.py --write` reads blob ids from the git index (`git ls-files -s`), not from the working file. If you regenerate `docs/certified_rows.json` and run `--write` before `git add`, the pin records the old blob, and the local check then compares the index with that same old blob.\
-  Fix: run the steps in this order: `python cluster/certify_rows.py`, `git add docs/certified_rows.json` (and any other regenerated pinned file), then `python checks/certify_pin.py --write`, `git add checks/certify_pin.json`, and last `python checks/certify_pin.py` and `python cluster/certify_rows.py --check`.
+- **`check-certify-pin` fails in CI but `checks/certify_pin.py` passes locally:** the local check matches, and CI names `docs/certified_rows.json` (or another pinned file) as a changed blob.
+  - Cause: `checks/certify_pin.py --write` reads blob ids from the git index (`git ls-files -s`), not from the working file.
+  - Result: regenerate `docs/certified_rows.json` and run `--write` before `git add`, and the pin keeps the old blob; the local check then compares the index with that same old blob.
+  - Fix: `python cluster/certify_rows.py`, then `git add docs/certified_rows.json`, then `python checks/certify_pin.py --write`, then `git add checks/certify_pin.json`.
+  - Confirm: `python checks/certify_pin.py` and `python cluster/certify_rows.py --check`.
 
 ## Testing
 
