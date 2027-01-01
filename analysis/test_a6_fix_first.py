@@ -26,7 +26,9 @@ cells go through the test harness (docs/TEST_RUNS.md).
 - (i) the four switches refuse S-mode at start-up, and the pipeline treats them as research switches;
 - (j) after ASTRA's review (#972): any one switch turns on all four and the direct guard; endpoint-first
       and the Phi_3 forcing test do not run; a lost A1/B0 mask bit, a plain-mode case and a moment-search
-      branch come back unless a certified bound proves that very case dead.
+      branch come back unless a certified bound proves that very case dead; a float direct test that the
+      exact guard keeps is followed by the moment search, which is then kept too;
+- (k) the start-up check refuses a build outside the supported floating-point case (CPC_FP_OK).
 
 Only the Python standard library is used. Everything but (i)'s pipeline part skips without gcc.
 """
@@ -223,6 +225,21 @@ int main(int argc, char **argv){
       long long before = am_exact_guard + am_exact_refuse;
       int f = am_branch_feasible(n, ia, dl, 0.0, 1.0, 1.0);
       printf("%%d %%lld", f, am_exact_guard + am_exact_refuse - before);
+    } else if(!strcmp(op,"dirmom")){                           // the float direct test proposes; then a moment-search branch
+      int n=(int)rll(), s=(int)rll(), ia=(int)rll(), dl=(int)rll(), k=n-1;
+      __int128 A[TZX_MAXN+1], S[TZX_MAXN+1];
+      if(!tzx_power_sums(n, A, S)) return 6;
+      for(int i=1;i<=n;i++){ AZ_[i]=A[i]; SZ_[i]=S[i]; }
+      for(int i=0;i<=k;i++) vb_phi_[k][i] = (i==k) ? 1.0L : 0.0L;   // float state: Phi_k = z^k, beta_k = 1 and
+      vb_beta_[k]=1.0L; vb_c_[n]=2.0L*s; tz_ok_[k]=1; tz_ok_[n]=0;  // alpha = 2s, so 1 - alpha^2 = -3: "infeasible"
+      long long keep0=tz_exact_keep, conf0=tz_exact_confirm, ref0=am_exact_guard+am_exact_refuse;
+      tz_exact_on=0; int d_float = vb_levinson(n);
+      tz_exact_on=1; int d = vb_levinson(n);
+      am_exact_on=0; int f_float = am_branch_feasible(n, ia, dl, 0.0, 1.0, 1.0);
+      am_exact_on=1; int f = am_branch_feasible(n, ia, dl, 0.0, 1.0, 1.0);
+      tz_exact_on=0; am_exact_on=0;
+      printf("%%d %%d %%lld %%lld %%d %%d %%d %%lld", d_float, d, tz_exact_keep-keep0, tz_exact_confirm-conf0, tz_ok_[n],
+             f_float, f, am_exact_guard+am_exact_refuse-ref0);
     } else return 5;
     putchar('\n');
   }
@@ -882,6 +899,7 @@ class A6FixFirst(unittest.TestCase):
             ref_out, ref = self.run_q(mode, args, **extra)
             for k in ('en_exact', 'tzp_exact', 'lat_exact', 'am_exact', 'tz_exact'):
                 self.assertNotIn(k, ref)
+            self.assertNotIn('rec_sat_hits', ref)                   # no range conversion saturated (finding 5)
             for sw in SWITCHES:
                 out, c = self.run_q(mode, args, **extra, **{sw: '1'})
                 self.assertEqual(out, ref_out, (mode, sw))
@@ -889,6 +907,7 @@ class A6FixFirst(unittest.TestCase):
                 for k in ('en_exact', 'tzp_exact', 'lat_exact', 'tz_exact'):
                     self.assertEqual(c.get(k), 1, (mode, sw, k))
                 self.assertEqual(c['tz_exact_calls'], c['tz_exact_confirm'] + c['tz_exact_keep'])
+                self.assertNotIn('rec_sat_hits', c)
                 if mode == 'B1':
                     self.assertGreater(ref['phi3_forced_e1'], 0)
                     self.assertGreater(ref['ep_prunes'], 0)
@@ -953,6 +972,49 @@ class A6FixFirst(unittest.TestCase):
             out = self.drive(pre + [f'amb 0 3 {ia} {dl}', f'amb 1 3 {ia} {dl}'])
             self.assertEqual(out[-2], ['0', '0'], (ia, dl))
             self.assertEqual(out[-1], ['1', '1'], (ia, dl))
+
+    def test_j_direct_check_then_moment_search(self):
+        # High 1, the whole sequence on one node. The float direct test proposes "infeasible": its state is
+        # set to alpha = 2s, which gives the trial vector z^n - 2s. The exact guard decides from the integers.
+        # The form is 5 c_0 - 4 s c_n with c_0 = 2t, so it confirms exactly when 4 s S_n > 10 t L^n. Where it
+        # keeps, the Toeplitz bounds stay off for the node and the moment search comes next. Its float "dead"
+        # (F0 <= 0 for this E_1) stands alone without the check; with it the branch is kept and counted,
+        # because no certified proof is available (no slice).
+        E = [60, 400, 2000]
+        kept = proven = 0
+        for n in (2, 3):
+            S = s_of(T6, L6, a_low(T6, [L6] + E[:n]), n)
+            cases = [(s, ia, dl) for s in (1, -1) for ia, dl in ((1, 1), (0, 0), (1, 0), (0, 1))]
+            pre = self.node6([f'E {n} ' + ' '.join(map(str, E[:n])), 'noslice'])
+            out = self.drive(pre + [f'dirmom {n} {s} {ia} {dl}' for s, ia, dl in cases])
+            for (s, ia, dl), line in zip(cases, out[len(pre):]):
+                d_float, d, keep, conf, tz_ok, f_float, f, ref = map(int, line)
+                neg = 4 * s * S[n] > 10 * T6 * L6 ** n
+                self.assertEqual(d_float, 1, (n, s))                            # the float test alone rejects
+                self.assertEqual((d, keep, conf), (1, 0, 1) if neg else (0, 1, 0), (n, s, S[n]))
+                self.assertEqual(tz_ok, 0)                                      # Toeplitz bounds off below a kept node
+                self.assertEqual((f_float, f, ref), (0, 1, 1), (n, s, ia, dl))  # float dead; kept with the check
+                kept += not neg
+                proven += neg
+        self.assertGreater(kept, 0)
+        self.assertGreater(proven, 0)
+
+    # ---- (k) platform ----
+    def test_k_start_up_refuses_an_unsupported_build(self):
+        # Finding 4: the certified arithmetic is argued for one floating-point case only, so a6x_init starts
+        # with the CPC_FP_OK gate. -mfpmath=387 evaluates doubles in extended precision (FLT_EVAL_METHOD 2),
+        # which is outside that case. Preprocessing only: nothing is built or run with that flag.
+        def gate(*flags):
+            r = subprocess.run([CC, '-E', '-P', *flags, SRC], capture_output=True, text=True)
+            if flags and r.returncode != 0:
+                self.skipTest('this compiler has no -mfpmath=387')
+            self.assertEqual(r.returncode, 0, r.stderr[-300:])
+            m = re.search(r'static int a6x_init\(void\)\s*\{\s*if\s*\(\s*!\s*(\d)\s*\)\s*return 0;', r.stdout)
+            self.assertIsNotNone(m, 'a6x_init does not start with the platform gate')
+            return m.group(1)
+        here = gate()
+        self.assertEqual(self.drive(['init 6 2'])[0], [here])        # the self-test passes exactly when the gate is 1
+        self.assertEqual(gate('-mfpmath=387'), '0')
 
 
 class Pipeline(unittest.TestCase):

@@ -131,7 +131,8 @@ def research_counter_fields(stderr, env=None):
     `cube_pair` {'mode', 'cuts'}: when enum_q printed them.
     `research_counters` {name: int}: all counters while a research switch is on
     (research_settings). Otherwise only the cube-pair cut's fault counters that are above zero
-    (CUBE_PAIR_FAULT_COUNTERS), which the default (proof) configuration must keep too; a clean
+    (CUBE_PAIR_FAULT_COUNTERS) and a range-limit saturation count above zero
+    (RANGE_FAULT_COUNTERS), which the default (proof) configuration must keep too; a clean
     ordinary run's outcome and row stay as they were. A fault also prints a CUBE_PAIR_FAULT line
     to stderr (cube_pair_cut_faults explains what a fault means), then enum_q's own
     CPC_FP_UNSUPPORTED line when it printed one: enum_q's stderr is captured, so without this
