@@ -21,9 +21,9 @@ A node is started only when ALL of these hold; anything unreadable means no:
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
     is fine. Budget cap, crash loop, failed self-test and unreadable markers are not;
   * its last report to the job list says it powers itself off when idle (a held node does not);
-  * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its cap: the smaller
-    of its hard cap (its budget) and its pacing cap (`pacing_cap_usd` for that node in docs/fleet.json); a start
-    puts at most what is left under that cap at risk, or the job's own per-node limit (`--budget`) if smaller.
+  * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its budget
+    (PISOT_BUDGET_USD in its own cluster file, its only limit); a start
+    puts at most what is left of that budget at risk, or the job's own per-node limit (`--budget`) if smaller.
   * it is not busy with another job: a running node whose last report names a different job is never picked,
     because new work would disturb the old (a job pinned to a node by --node, --alone's owner or --same-node-as
     still counts that node as up, since it can run nowhere else).
@@ -69,7 +69,6 @@ import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and 
 AUTO = 'auto'           # --wake auto: the system decides which node, and how many
 AUTO_NODES = 1          # ... and "how many" is one: the cheapest node that fits; --wake N asks for more
 CHEAPEST, FASTEST = 'cheapest', 'fastest'   # --prefer: which stopped node to start first (default CHEAPEST)
-PACING_CAP_DEFAULT = 30.0   # used only for a node with no readable `pacing_cap_usd` in docs/fleet.json
 FLEET_HARD, FLEET_WARN = 450.0, 360.0   # modelled dollars, all clouds together (Drew, 2026-12-31; was 300, 240).
                                         # No cloud's own limit is checked here: Amazon's is $200 (docs/BILLED_COST.md)
 BUDGET_FRACTION = 0.95
@@ -113,19 +112,6 @@ def job_limit(job):
     return float(b) if isinstance(b, (int, float)) and not isinstance(b, bool) and b > 0 else 0.0
 
 
-def pacing_cap(c, path=None):
-    """The pacing cap in dollars for one node: `pacing_cap_usd` on its entry in docs/fleet.json (looked up by the
-    cluster's node name, then its cluster name). A file that cannot be read, a node with no entry, or a value
-    that is not a positive number gives PACING_CAP_DEFAULT: a broken file must not switch the guard off."""
-    try:
-        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            nodes = {n['name']: n for n in json.load(f).get('nodes', [])}
-        v = (nodes.get(c.get('node')) or nodes.get(c.get('name')) or {})['pacing_cap_usd']
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return PACING_CAP_DEFAULT
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else PACING_CAP_DEFAULT
-
-
 def node_vcpus(c, path=None):
     """Cores of one node, from its machine type or size in its cluster file, else `vcpus` in docs/fleet.json, or None
     when unknown. `--prefer fastest` uses this: more cores is faster, and a node with none known comes last."""
@@ -144,17 +130,11 @@ def order_key(c, prefer=CHEAPEST):
     return (c['hourly'], c['name'])
 
 
-def node_cap(c):
-    """The most a node may spend before auto-wake leaves it off: the smaller of its hard cap (its own budget)
-    and its pacing cap (an Oracle node has a $90 hard cap and, today, a $30 pacing cap)."""
-    return min(c['budget'], pacing_cap(c))
-
-
 def at_risk(c, job, spent=0.0):
-    """Dollars a start could put at risk on this node: what it may still spend under its cap (`node_cap` minus
+    """Dollars a start could put at risk on this node: what it may still spend of its budget (the budget minus
     what it has SPENT), and no more than the job's per-node limit (`--budget`) when the job sets one.
     The fleet total is checked against this."""
-    room = max(0.0, node_cap(c) - spent)
+    room = max(0.0, c['budget'] - spent)
     limit = job_limit(job)
     return min(limit, room) if limit else room
 
@@ -364,8 +344,8 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
             return 'skip', 'it has never reported to the job list: start it once with start.sh'
     elif not rep.get('idle_poweroff'):
         return 'skip', 'its last report does not say it powers off when idle (held, or an older node)'
-    budget = c['budget']
-    if not budget > 0:
+    cap = c['budget']
+    if not cap > 0:
         return 'skip', 'its budget is not set'
     feed = c['feed']
     if flex and c.get('feed_read') == 'missing':
@@ -373,7 +353,6 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
     if not isinstance(feed, dict):
         return 'skip', 'its status feed cannot be read'
     spent = float(feed.get('cum_usd', feed.get('est_usd', 0)) or 0)
-    cap = node_cap(c)
     if spent >= cap * BUDGET_FRACTION:
         return 'skip', f'it has spent ${spent:.2f} of its ${cap:.2f} cap'
     left = f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left'
@@ -403,15 +382,15 @@ def flex_unclear(clusters):
 
 
 def flex_room(c, spent):
-    """What a flex node can still spend under its OWN cap, whatever job it takes next: the day and total limits use
+    """What a flex node can still spend of its OWN budget, whatever job it takes next: the day and total limits use
     this, not the job's --budget (the machine may take other jobs after this one)."""
-    return max(0.0, node_cap(c) - spent)
+    return max(0.0, c['budget'] - spent)
 
 
 def flex_up_entry(c, now, s):
     """One flex machine that exists, as flex_budget counts it: its size (None if unknown) and what it can still spend today."""
     spent = float((c.get('feed') or {}).get('cum_usd', 0) or 0)
-    room = max(0.0, node_cap(c) - spent)
+    room = max(0.0, c['budget'] - spent)
     return {'name': c['name'], 'vcpus': (c.get('flex_now') or {}).get('vcpus'),
             'exposure': FB.exposure_usd((c.get('flex') or {}).get('max_hourly') or 0, room, now)}
 

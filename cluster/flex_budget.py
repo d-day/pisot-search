@@ -11,7 +11,7 @@ module answers one question: is there room? Room means ALL of these hold, counti
   * spent in total + that same amount                                                <= FLEX_TOTAL_USD (default 250).
 
 "Can still spend today" for one node is the least of: its highest hourly price x the hours left in the UTC day,
-and what is left under its own cap (the smaller of its budget and its pacing cap). A node is never stopped by
+and what is left of its own budget. A node is never stopped by
 these limits: they only gate a start. A node left running past midnight is counted again, for the new day, by
 the next start.
 
