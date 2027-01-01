@@ -104,13 +104,13 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Model routing
 
-- TIER-MATRIX: Wizards: `math-fable` (fallback `hard-opus-5-5`), `gpt-6.3-astra` `high`, no Gemini math substitute. Stewards: `hard-opus-5-5`, `gpt-6.2-sol` `high`, `gemini-4-neon` `high`. Smiths: Sonnet 5.5, `gpt-6.1-terra` `medium`, `gemini-helium` `medium`. Squires: Haiku / flash / mini `low`. Cross-vendor delegation is pre-approved; details in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md).
-- SAFETY-FALLBACK: Claude 5.6 flags pisot math work; pin Claude 5.5 (`hard-opus-5-5`, Sonnet 5.5) and include the vocabulary note in briefs.
+- TIER-MATRIX: Wizards: `fable` (fallback `opus-5-5`), `gpt-6.3-astra` `high`, no Gemini math substitute. Stewards: `opus-5-5`, `gpt-6.2-sol` `high`, `gemini-4-neon` `high`. Smiths: Sonnet 5.5, `gpt-6.1-terra` `medium`, `gemini-helium` `medium`. Squires: Haiku / flash / mini `low`. Cross-vendor delegation is pre-approved; details in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md).
+- SAFETY-FALLBACK: Claude 5.6 flags pisot math work; pin Claude 5.5 (`opus-5-5`, Sonnet 5.5) and include the vocabulary note in briefs.
 - NO-ROUTINE-CERT: Never certify a proof step or prune on a routine model; spot-check before relaying.
 
 ### Mathematical research triggers
 
-- MATH-ROLE: Use `math-fable` or `ASTRA` (never the author as independent reviewer) for anything that changes or judges what the search excludes.
+- MATH-ROLE: Use `fable` or `ASTRA` (never the author as independent reviewer) for anything that changes or judges what the search excludes.
 - CAPS-EXCLUSIONS: `ASTRA_EXCL_L`, `CLAIMED` and `range(2, 61)` in `worker.py`, and `analysis/root_caps/`.
 - ENUM-CUTS: Endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds in `enum_q.c`.
 - VERIFIERS: `analysis/astra/`, `certificates/`, and `decide_astra_candidates` and `astra_exact` in `pisot_solver.py`.

@@ -29,7 +29,7 @@ Traps in git workflows, file edits, and agent tools.
 - **Huge background logs & `t3_background_wait`:** background logs can reach 46 MB (never Read whole; use `tail`, `grep`, or `offset`/`limit`); `t3_background_wait` returns `task_not_found` after completion (read the output file).
 - **Redacting `ntfy` topics:** the topic appears as `PISOT_NTFY_TOPIC=<topic>` in `node.env` and diffs, not just `ntfy.sh/<topic>` URLs.\
   Filter env lines too, or do not print those files.
-- **Delegated `hard-opus` stops with a `[cryptanalysis]` safety redirect:** the model misreads search words (cut, prune, exclude, certificate, witness, LLL) as cryptography. Retry once on `hard-opus-5-5` with the vocabulary note from the top of `AGENTS.md`, and keep the brief as strong; see "Safety stops" in `MODEL_ROUTING.md`.
+- **Delegated `opus` stops with a `[cryptanalysis]` safety redirect:** the model misreads search words (cut, prune, exclude, certificate, witness, LLL) as cryptography. Retry once on `opus-5-5` with the vocabulary note from the top of `AGENTS.md`, and keep the brief as strong; see "Safety stops" in `MODEL_ROUTING.md`.
 - **Account IDs in public Actions logs:** a job's step settings print repository variables (`vars.*`) in plain text, and this repository's Actions logs are public.\
   Cause: only secrets are masked in logs. Fix: pass account or federation IDs as repository secrets (`secrets.*`), even when they are not credentials; if a log already printed them, delete it (`gh api -X DELETE repos/OWNER/REPO/actions/runs/RUN/logs`).
 
