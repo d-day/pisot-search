@@ -3,7 +3,7 @@
  "date_verified": "2027-01-01",
  "verifier": {
   "path": "cluster/certify_rows.py",
-  "blob_sha": "c2a044d2a7e51e5568570796c59e079c1568abf0",
+  "blob_sha": "401b66ffd051d67afcdf31686693f81cd9263519",
   "command": "python3 cluster/certify_rows.py --check"
  },
  "inputs": [
@@ -17,7 +17,7 @@
   },
   {
    "path": "cluster/certify_rows.py",
-   "blob_sha": "c2a044d2a7e51e5568570796c59e079c1568abf0"
+   "blob_sha": "401b66ffd051d67afcdf31686693f81cd9263519"
   },
   {
    "path": "cluster/ledger_archive.py",
@@ -25,7 +25,7 @@
   },
   {
    "path": "docs/certified_rows.json",
-   "blob_sha": "9a4b2be80228bd9d35d6a4b6a41ca5d1f7cae50f"
+   "blob_sha": "30f05938024448d6b1d986b26f82b75fed71b389"
   },
   {
    "path": "muse-resume/pipeline/committed_ledger.py",
@@ -202,6 +202,10 @@
   {
    "path": "muse-resume/pipeline/reconcile.py",
    "blob_sha": "e58fe1d2da15faa80648e66972c474f641be344a"
+  },
+  {
+   "path": "muse-resume/pipeline/row_origin.py",
+   "blob_sha": "707ba45da9bea2914d43d602b99134c2bd4b9c8e"
   },
   {
    "path": "muse-resume/pipeline/watch_status.py",

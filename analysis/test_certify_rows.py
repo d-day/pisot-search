@@ -15,6 +15,7 @@ import random
 import shutil
 import sys
 import tempfile
+from unittest import mock
 
 REPO = os.environ.get('PISOT_REPO') or os.path.dirname(
     os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +23,7 @@ sys.path.insert(0, os.path.join(REPO, 'muse-resume', 'pipeline'))
 sys.path.insert(0, os.path.join(REPO, 'cluster'))
 
 import certify_rows as cr  # noqa: E402
+import row_origin  # noqa: E402
 import watch_status as ws  # noqa: E402
 
 T = 9  # a small row: 26 cells
@@ -263,25 +265,19 @@ def test_rules():
 
 def test_version_stamps():
     """Issue #942 part 2: from t = 14, a row certifies only if every record carries the same
-    origin enum_q_version and caps_version. Rows t <= 13 are not checked for them."""
-    def stamped(key, v=7, caps='abc123def456'):
-        r = _row(key, [((1, 2, 3), 'EMPTY')])
-        r['origin'] = {'v': 1, 'mode': 'proof', 'enum_q_version': v, 'caps_version': caps}
-        return r
-
-    def state14(ledger):
-        rows, bad = cr.certify(ledger, {}, t_range=[14])
-        return (rows or bad)[0], bool(rows)
-
+    origin search switches (row_origin.SEARCH_SWITCHES). Rows t <= 13 are not checked for them."""
     keys = sorted(ws._expected_keys(14, cr.capped))
     assert len(keys) > 1
     entry, ok = state14([stamped(k) for k in keys])
     assert ok and entry['enum_q_version'] == 7 and entry['caps_version'] == 'abc123def456', entry
+    assert entry['qcache_reuse'] is True, entry
     name = '%s_%d_d%d_L%d' % keys[0]
     # One cell searched under another ENUM_Q_VERSION, or other caps: refused, cells named.
-    for odd in (stamped(keys[0], v=6), stamped(keys[0], caps='000000000000')):
+    for odd in (stamped(keys[0], v=6), stamped(keys[0], caps='000000000000'),
+                stamped(keys[0], reuse=False)):
         entry, ok = state14([odd] + [stamped(k) for k in keys[1:]])
-        assert not ok and 'disagree on origin enum_q_version or caps_version' in entry['reason'], entry
+        assert not ok and 'cells disagree on an origin search switch (enum_q_version, caps_version, ' \
+            'qcache_reuse)' in entry['reason'], entry
         assert name in entry['reason'] and len(entry['version_groups']) == 2, entry
         assert 'enum_q_version' not in entry and 'cells_sha256' not in entry
     # A duplicate record with other stamps counts too.
@@ -289,10 +285,11 @@ def test_version_stamps():
     assert not ok and entry['version_groups'], entry
     # A missing (or malformed) stamp: refused, cell named.
     for bare in (_row(keys[0], [((1, 2, 3), 'EMPTY')]), stamped(keys[0], caps=''),
-                 stamped(keys[0], v='7')):
+                 stamped(keys[0], v='7'), stamped(keys[0], reuse=None), stamped(keys[0], reuse='on')):
         entry, ok = state14([bare] + [stamped(k) for k in keys[1:]])
         assert not ok and entry['unstamped_cells'] == [name], entry
-        assert 'cells without origin enum_q_version and caps_version: ' + name in entry['reason']
+        assert ('cells without every origin search switch (enum_q_version, caps_version, qcache_reuse): '
+                + name) in entry['reason'], entry
     # Records outside the universe are not checked.
     outside = ('A', 14, 0, 60)
     assert outside not in keys
@@ -305,7 +302,95 @@ def test_version_stamps():
     assert cr.certify(plain, {}, t_range=[T]) == cr.certify(mixed, {}, t_range=[T])
     entry, ok = _state(mixed)
     assert ok and 'enum_q_version' not in entry and 'unstamped_cells' not in entry, entry
-    print('[ok] rows from t = 14 need one enum_q_version and caps_version')
+    print('[ok] rows from t = 14 need one value of every search switch')
+
+
+def stamped(key, v=7, caps='abc123def456', reuse=True):
+    """A t=14 record whose origin carries every switch; reuse=None leaves qcache_reuse out."""
+    r = _row(key, [((1, 2, 3), 'EMPTY')])
+    r['origin'] = {'v': 1, 'mode': 'proof', 'enum_q_version': v, 'caps_version': caps, 'qcache_reuse': reuse}
+    if reuse is None:
+        del r['origin']['qcache_reuse']
+    return r
+
+
+def state14(ledger):
+    rows, bad = cr.certify(ledger, {}, t_range=[14])
+    return (rows or bad)[0], bool(rows)
+
+
+def test_cache_reuse_is_one_of_the_switches():
+    """Issue #942: PR #938 writes qcache_reuse: false only when reuse is off; the certifier must
+    not let a row mix reuse-on and reuse-off cells, nor accept a cell that does not say."""
+    keys = sorted(ws._expected_keys(14, cr.capped))
+    name = '%s_%d_d%d_L%d' % keys[0]
+    # No qcache_reuse at all: unstamped (an old worker, which meant "on" by leaving it out).
+    entry, ok = state14([stamped(keys[0], reuse=None)] + [stamped(k) for k in keys[1:]])
+    assert not ok and entry['unstamped_cells'] == [name], entry
+    # Two cells that differ only in qcache_reuse: two groups, each naming its cells, and no certificate.
+    entry, ok = state14([stamped(keys[0], reuse=False)] + [stamped(k) for k in keys[1:]])
+    assert not ok and 'cells_sha256' not in entry and 'qcache_reuse' not in entry, entry
+    groups = entry['version_groups']
+    assert [(g['enum_q_version'], g['caps_version'], g['qcache_reuse']) for g in groups] == [
+        (7, 'abc123def456', False), (7, 'abc123def456', True)], groups
+    assert groups[0]['cells'] == [name] and len(groups[1]['cells']) == len(keys) - 1, groups
+    # A whole row searched with reuse off is fine, and says so.
+    entry, ok = state14([stamped(k, reuse=False) for k in keys])
+    assert ok and entry['qcache_reuse'] is False, entry
+    print('[ok] a row mixing cache reuse on and off is refused')
+
+
+def test_a_new_switch_needs_only_the_constant():
+    """Adding a name to row_origin.SEARCH_SWITCHES changes what the certifier demands and records,
+    with no edit to certify_rows.py."""
+    keys = sorted(ws._expected_keys(14, cr.capped))
+    name = '%s_%d_d%d_L%d' % keys[0]
+    wider = dict(row_origin.SEARCH_SWITCHES, walk_mode=lambda v: v in ('python', 'fast'))
+
+    def with_walk(key, walk):
+        r = stamped(key)
+        if walk is not None:
+            r['origin']['walk_mode'] = walk
+        return r
+
+    with mock.patch.object(row_origin, 'SEARCH_SWITCHES', wider):
+        entry, ok = state14([stamped(k) for k in keys])             # none says the new switch
+        assert not ok and len(entry['unstamped_cells']) == len(keys), entry
+        assert 'walk_mode' in entry['reason'], entry
+        entry, ok = state14([with_walk(k, 'python') for k in keys])
+        assert ok and entry['walk_mode'] == 'python' and entry['qcache_reuse'] is True, entry
+        entry, ok = state14([with_walk(keys[0], 'fast')] + [with_walk(k, 'python') for k in keys[1:]])
+        assert not ok and [g['walk_mode'] for g in entry['version_groups']] == ['fast', 'python'], entry
+        assert entry['version_groups'][0]['cells'] == [name], entry
+        assert 'walk_mode' in cr.rule(), cr.rule()
+    assert 'walk_mode' not in cr.rule()
+    entry, ok = state14([stamped(k) for k in keys])                 # patch undone: the three switches again
+    assert ok and 'walk_mode' not in entry, entry
+    print('[ok] a switch added to the constant is required, grouped and recorded')
+
+
+def test_scope_limits_are_written_by_the_certifier():
+    """Part B of #942: what a certified row does NOT claim comes from the code, not from a document."""
+    assert cr.SCOPE_LIMITS and all(isinstance(s, str) and s.strip() for s in cr.SCOPE_LIMITS)
+    text = ' '.join(cr.SCOPE_LIMITS)
+    for need in ('Units only', '#295', 't = 13', '#349', 'cache replay', 'B11.0.2', 'A12.1.7',
+                 'B12.0.5', 'B13.0.3'):
+        assert need in text, need
+    tmp = tempfile.mkdtemp()
+    try:
+        ledger = os.path.join(tmp, 'ledger.jsonl')
+        open(ledger, 'w').close()
+        doc = cr.build(ledger=ledger, recert_path=os.path.join(tmp, 'none'), archive=os.path.join(tmp, 'archive'))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    assert doc['scope_limits'] == list(cr.SCOPE_LIMITS), doc['scope_limits']
+    assert doc['rule'] == cr.rule() and 'qcache_reuse' in doc['rule']
+    # The committed file carries the same list and rule (the cheap check; --full re-reads the ledger).
+    with open(os.path.join(REPO, 'docs', 'certified_rows.json'), encoding='utf-8') as f:
+        committed = json.load(f)
+    assert committed['scope_limits'] == list(cr.SCOPE_LIMITS), 'run python3 cluster/certify_rows.py'
+    assert committed['rule'] == cr.rule(), 'run python3 cluster/certify_rows.py'
+    print('[ok] the scope limits are in the certifier output')
 
 
 def test_check_mode_and_committed_file():
@@ -416,6 +501,9 @@ if __name__ == '__main__':
     test_rules()
     test_same_answers_as_the_reference()
     test_version_stamps()
+    test_cache_reuse_is_one_of_the_switches()
+    test_a_new_switch_needs_only_the_constant()
+    test_scope_limits_are_written_by_the_certifier()
     test_check_mode_and_committed_file()
     test_archived_cells_count_as_ledger_records()
     test_watch_status_uses_recheck_evidence()
