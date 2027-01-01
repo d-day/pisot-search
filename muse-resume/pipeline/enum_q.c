@@ -3724,6 +3724,81 @@ static int a14x_cheap_bad(int n, long long E){
   if(a14x_macl_bad(n, E)) return 1;
   return !a14x_end4_ok(n, E);
 }
+// ---- the edge integer (ASTRA's round-2 review of PR 1012, section 3) ------------------------------------------------
+// The trial point certified every integer of a side except the edge integer E; it is excluded too when G_n (with this E)
+// cannot have n distinct real roots. Two cheap proofs of that, tried before the general routine of a14x_cheap_bad:
+//  (1) a rational double root p/q, q = 1 or 2 (q^2 | a with a = L C(t,n) by Gauss's lemma, so other q cannot occur for
+//      q <= 2): with the numerator nearest to q x (a guess only) both q^n G_n(p/q) = 0 and q^(n-1) G_k(p/q) = 0 by checked
+//      integer Horner; G_n' = (t-k) G_k, so p/q is a repeated root. Overflow or a miss proves nothing.
+//  (2) one prime p > 2^61 with p not dividing a when M = a^(2n-2) n^n 4^(n-1) < 2^61: a valid completion has distinct
+//      real roots in (0,4), so its integer discriminant D = a^(2n-2) prod (r_i-r_j)^2 satisfies 1 <= D <= M (Hadamard on
+//      the Vandermonde determinant with the monic 2 T_j((x-2)/2) columns, column norms at most sqrt n and 2 sqrt n).
+//      Res(G_n, G_n') = +-a D, so ld_res_mod == 0 gives p | D, impossible. This certifies "no valid completion"; it is
+//      not a proof that the resultant is zero, so a14x_disc_zero, its prime count and the D tag are untouched here.
+//      A nonzero residue rules out a repeated root, so the older prime loop is skipped (it would end with 0 as well).
+static int a14x_edgeon = 0;                                    // ENUM_Q_BACKBONE_MARGINS_EDGE not "0"
+static long long a14x_eg_try = 0, a14x_eg_rat[2], a14x_eg_prime = 0, a14x_eg_prime_nz = 0, a14x_eg_old = 0, a14x_eg_other = 0, a14x_eg_miss = 0, a14x_eg_nx = 0;
+static int a14x_em_ok[34], a14x_em_t = -1, a14x_em_L = -1;
+static int a14x_m61(int n){                                    // M < 2^61, integers only, failing closed on overflow
+  if(a14x_em_t != t || a14x_em_L != L){
+    a14x_em_t = t; a14x_em_L = L;
+    for(int m=0;m<34;m++){
+      int ok = 0;
+      if(m >= 2 && m <= t){
+        const a14x_u128 lim = (a14x_u128)1 << 61;
+        a14x_u128 a = (a14x_u128)L * (a14x_u128)ibinom_[t][m], M = 1; ok = 1;
+        if(a == 0 || a >= lim) ok = 0;
+        for(int i=0;ok && i<2*m-2;i++){ if(__builtin_mul_overflow(M, a, &M) || M >= lim) ok = 0; }
+        for(int i=0;ok && i<m;i++){ if(__builtin_mul_overflow(M, (a14x_u128)m, &M) || M >= lim) ok = 0; }
+        for(int i=0;ok && i<m-1;i++){ if(__builtin_mul_overflow(M, (a14x_u128)4, &M) || M >= lim) ok = 0; }
+      }
+      a14x_em_ok[m] = ok;
+    }
+  }
+  return n >= 0 && n < 34 ? a14x_em_ok[n] : 0;
+}
+static int a14x_horner0(const __int128 *c, int d, long long p, long long q){   // sum c[j] p^(d-j) q^j == 0, checked
+  __int128 v = c[0], qp = 1;
+  for(int j=1;j<=d;j++){
+    __int128 term;
+    if(__builtin_mul_overflow(v, (__int128)p, &v) || __builtin_mul_overflow(qp, (__int128)q, &qp) ||
+       __builtin_mul_overflow(c[j], qp, &term) || __builtin_add_overflow(v, term, &v)) return 0;
+  }
+  return v == 0;
+}
+static int a14x_edge_bad(int n, long long E, double x){
+  a14x_level *v = &a14x_lv[n];
+  a14x_eg_try++;
+  if(E < 1) return 1;
+  if(v->guard || E >= A14X_SAT) return 0;
+  long long nx, bx;
+  if(a14x_newton(n, &nx) && E > nx){ a14x_eg_nx++; return 1; }
+  if((bx = a14x_box(n)) && E >= bx){ a14x_eg_nx++; return 1; }
+  const int k = n - 1;
+  __int128 Q[64], R[64];
+  for(int j=0;j<n;j++) Q[j] = a14x_coef(n, j);
+  Q[n] = (n & 1) ? -(__int128)E : (__int128)E;
+  if(x > 0.0 && x < 4.0){
+    for(int q=1;q<=2;q++){
+      if(Q[0] % ((__int128)q*q) != 0) continue;
+      long long p = llround((double)q * x);
+      if(p < 0 || p > 4LL*q) continue;
+      for(int j=0;j<=k;j++) R[j] = a14x_coef(k, j);
+      if(a14x_horner0(Q, n, p, q) && a14x_horner0(R, k, p, q)){ a14x_eg_rat[q-1]++; return 1; }
+    }
+  }
+  int skip_old = 0;
+  if(a14x_m61(n)){
+    if(!ld_ready_) leaf_disc_init();
+    if(ld_res_mod(Q, n, ld_pr_[0]) == 0){ a14x_eg_prime++; return 1; }
+    a14x_eg_prime_nz++; skip_old = 1;
+  }
+  if(!skip_old && a14x_disc_zero(n, E) == 1){ a14x_eg_old++; return 1; }
+  if(a14x_macl_bad(n, E)){ a14x_eg_other++; return 1; }
+  if(!a14x_end4_ok(n, E)){ a14x_eg_other++; return 1; }
+  a14x_eg_miss++;
+  return 0;
+}
 // status of the node whose prefix is E_1..E_k (the polynomial G_k)
 static int a14x_node_status(int k){
   a14x_level *v = &a14x_lv[k+1];
@@ -3824,7 +3899,7 @@ static int a14x_range(int n, const double *roots, const double *hv, long long *p
       if(a14x_tupon && a14x_tp3(n, 0, xp-1, hv[xp-1], roots[xp-1], fmin - 1)){ tpok = 1; a14x_tp3_conf[0]++; }
       else tpok = a14x_tpoint(n, 0, roots[xp-1], fmin - 1);
       if(tpok){ lb = fmin - 1; kcov = 1; a14x_tp_conf[0]++; }
-      else if(fmin >= 3 && ((a14x_tupon && a14x_tp3(n, 0, xp-1, hv[xp-1], roots[xp-1], fmin - 2)) || a14x_tpoint(n, 0, roots[xp-1], fmin - 2)) && a14x_cheap_bad(n, fmin - 1)){   // the edge integer: bracket-free certificates
+      else if(fmin >= 3 && ((a14x_tupon && a14x_tp3(n, 0, xp-1, hv[xp-1], roots[xp-1], fmin - 2)) || a14x_tpoint(n, 0, roots[xp-1], fmin - 2)) && (a14x_edgeon ? a14x_edge_bad(n, fmin - 1, roots[xp-1]) : a14x_cheap_bad(n, fmin - 1))){   // the edge integer: bracket-free certificates
         tpok = 1; lb = fmin - 1; kcov = 1; a14x_tp_conf[0]++; a14x_tp_edge++;
       } else a14x_tp_fail[0]++;
     }
@@ -3876,7 +3951,7 @@ static int a14x_range(int n, const double *roots, const double *hv, long long *p
       if(a14x_tupon && a14x_tp3(n, 1, xp-1, hv[xp-1], roots[xp-1], fmax + 1)){ tpok = 1; a14x_tp3_conf[1]++; }
       else tpok = a14x_tpoint(n, 1, roots[xp-1], fmax + 1);
       if(tpok){ hb = fmax + 1; hk = 'I'; hi_i = 0; a14x_tp_conf[1]++; }
-      else if(((a14x_tupon && a14x_tp3(n, 1, xp-1, hv[xp-1], roots[xp-1], fmax + 2)) || a14x_tpoint(n, 1, roots[xp-1], fmax + 2)) && a14x_cheap_bad(n, fmax + 1)){
+      else if(((a14x_tupon && a14x_tp3(n, 1, xp-1, hv[xp-1], roots[xp-1], fmax + 2)) || a14x_tpoint(n, 1, roots[xp-1], fmax + 2)) && (a14x_edgeon ? a14x_edge_bad(n, fmax + 1, roots[xp-1]) : a14x_cheap_bad(n, fmax + 1))){
         tpok = 1; hb = fmax + 1; hk = 'I'; hi_i = 0; a14x_tp_conf[1]++; a14x_tp_edge++;
       } else a14x_tp_fail[1]++;
     }
@@ -3991,6 +4066,8 @@ static void a14x_print_counters(FILE *f){
           a14x_rson,a14x_rs_nodes,a14x_rs_sc,a14x_rs_vec,a14x_rs_lanes,a14x_rs_early,a14x_rs_zero);
   fprintf(f," a14x_tuples=%d a14x_tp3_try=%lld a14x_tp3_lo=%lld a14x_tp3_hi=%lld a14x_tp3_none=%lld a14x_tp3_miss=%lld",
           a14x_tupon,a14x_tp3_try,a14x_tp3_conf[0],a14x_tp3_conf[1],a14x_tp3_none,a14x_tp3_miss);
+  fprintf(f," a14x_edge=%d a14x_eg_try=%lld a14x_eg_newton_box=%lld a14x_eg_rat1=%lld a14x_eg_rat2=%lld a14x_eg_prime=%lld a14x_eg_prime_nonzero=%lld a14x_eg_old_disc=%lld a14x_eg_other=%lld a14x_eg_miss=%lld",
+          a14x_edgeon,a14x_eg_try,a14x_eg_nx,a14x_eg_rat[0],a14x_eg_rat[1],a14x_eg_prime,a14x_eg_prime_nz,a14x_eg_old,a14x_eg_other,a14x_eg_miss);
   fprintf(f," a14x_restored=%lld a14x_node_prune=%lld a14x_newton=%lld a14x_macl=%lld a14x_disc=%lld a14x_end4=%lld"
             " a14x_parent=%lld a14x_brackets=%lld a14x_nobracket=%lld a14x_unclean=%lld a14x_full=%lld"
             " a14x_rebuild=%lld a14x_rebuild_fail=%lld a14x_rr=%lld a14x_rr_fail=%lld a14x_guard=%lld a14x_evals=%lld a14x_box=%lld",
@@ -4921,6 +4998,8 @@ int main(int argc,char**argv){
       a14x_rson = a14x_tpon && !(a14r && a14r[0]=='0' && a14r[1]==0);
       const char *a14u=getenv("ENUM_Q_BACKBONE_MARGINS_TUP");       // "0": no tuples, the trial point is evaluated from the coefficients (for comparisons)
       a14x_tupon = a14x_rson && !(a14u && a14u[0]=='0' && a14u[1]==0);
+      const char *a14e=getenv("ENUM_Q_BACKBONE_MARGINS_EDGE");      // "0": the edge integer goes through the general routine only (for comparisons)
+      a14x_edgeon = a14x_tpon && !(a14e && a14e[0]=='0' && a14e[1]==0);
       const char *a14a=getenv("ENUM_Q_BACKBONE_MARGINS_LOG_ALL");
       if(a14a && a14a[0]=='1' && a14a[1]==0) a14x_log_all = 1;
     }
