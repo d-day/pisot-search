@@ -95,7 +95,7 @@ async function playHold(ops) {
       }
       await Promise.all(pending.splice(0));
     }
-    out.push({ op: o.op, now: NOW, redrew: page.lastRenderAt() === NOW, scrollHold: globalThis.pisotScrollHold ? { ...globalThis.pisotScrollHold } : null });
+    out.push({ op: o.op, now: NOW, redrew: page.lastRenderAt() === NOW, asked: [...fetchLog], scrollHold: globalThis.pisotScrollHold ? { ...globalThis.pisotScrollHold } : null });
   }
   return out;
 }
