@@ -313,6 +313,8 @@ This is the main check that rules out candidates the search could not discard qu
   Round-1 confirmed all mathematical formulas across both traces and all four cases, and caught a rounding bug in `amgm_filter` on a constructed degree-`90` equality plus a missing sign in `phi3_integrality_lb`'s docstring.
   [PR #696](https://github.com/d-day/pisot-search/pull/696) (`bd683d27`) replaced rounded `mp.mpf`/float arithmetic with exact pure-integer `_int_nth_root_floor` and `Fraction` comparisons and fixed the docstring sign; round-2 **Approve** (high confidence).
   Historical impact on pre-`#696` exclusions remains undecided; prefilter float margin remains conditional on ordinary math-library accuracy.
+- **Open gap (issue [#1011](https://github.com/d-day/pisot-search/issues/1011)):** outside the `1e-9` band the float rejection stands, and nothing bounds the float error of `whole_lb` by `1e-9`.\
+  Repair behind `ENUM_Q_BOUNCER_EXACT=1` (research, off by default): the float rejection only proposes and the exact `Fraction` comparison confirms it. Written by Claude Opus 5.5; not reviewed.
 
 ### 19. shrinkwrap: LLL survivor certifier and C branch-and-bound loop — commit `e480efc`, `PR`s [#148](https://github.com/d-day/pisot-search/pull/148), [#150](https://github.com/d-day/pisot-search/pull/150), [#156](https://github.com/d-day/pisot-search/pull/156), [#682](https://github.com/d-day/pisot-search/pull/682)
 

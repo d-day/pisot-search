@@ -44,6 +44,7 @@ Each renamed switch keeps its old name as an alias. Update a node before you giv
 | last-look | `ENUM_Q_LASTLOOK_FACTORED` | `ENUM_Q_LEAF_FACTORED` |
 | last-look | `ENUM_Q_LASTLOOK_EXACT` | `ENUM_Q_LF_EXACT` |
 
+- **Born with a codename:** `ENUM_Q_BOUNCER_EXACT` (bouncer, issue #1011) has no old name.
 - **Kept:** the `ENUM_Q_CUBE_PAIR*` switches already carry their codename. `ENUM_Q_F` and `ENUM_Q_S` (the fixed-factor search) have no codename yet.
 
 ## Registry
@@ -192,6 +193,7 @@ Cheap exact checks that throw out impossible candidates before the expensive tes
 - **Code:** `prefilter_rejects`, `whole_lb`, `amgm_filter` and `phi3_integrality_lb` in `muse-resume/pipeline/q_search.py`.
 - **History:** commit `e480efc`, PR `#696`.
 - **Review:** `A.18` in [FABLE_REVIEW.md](FABLE_REVIEW.md), not reviewed.
+- **Gap:** the prefilter's float rejection is unproven outside a `1e-9` band (issue #1011). `ENUM_Q_BOUNCER_EXACT=1` makes it a proposal that the exact comparison confirms (research, off by default).
 
 ### deadlift
 

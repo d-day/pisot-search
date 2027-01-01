@@ -62,12 +62,17 @@ ENUM_Q_VERSION = 8
 # (lf_exact_* counters, design in docs/reviews/last-look_A15_lf_exact_design.md). Unset, empty or exact "1"
 # means on; any other nonempty raw value (including "0" rollback) is refused on proof work and isolated in
 # checkpoints, like ENUM_Q_CUBE_PAIR_A. The pipeline records it under the old name (see ENUM_Q_RENAMED).
+# ENUM_Q_BOUNCER_EXACT=1 (default off; issue #1011) makes bouncer's float whole-polynomial rejection in
+# prefilter_rejects (A.18) a proposal that the exact rational comparison must confirm; an unconfirmed Q
+# goes on to the exact factored filter (PREFILTER_EXACT_COUNTS). Only exact raw "1" turns it on, like
+# ENUM_Q_TZ_EXACT. enum_q.c never reads it: it acts in this file only.
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U',
-                'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT')
+                'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT', 'ENUM_Q_BOUNCER_EXACT')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
                      'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1', 'ENUM_Q_LF_EXACT': '1'}
-RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1',
+                         'ENUM_Q_BOUNCER_EXACT': '1'}
 RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_LF_EXACT')
 
 
@@ -542,8 +547,37 @@ def whole_lb(Qc, case, delta, L, d, trace_k=2):
     lb = E * exp((-d * log(L) - logP) / E) + float(extra)
     return F0, lb, extra, P_rest
 
-def prefilter_rejects(Qc, case, delta, L, d, trace_k=2):
-    """True only if whole bound provably exceeds F0 (margin/exact)."""
+# ENUM_Q_BOUNCER_EXACT=1 (issue #1011): what happened to the float rejections prefilter_rejects proposed in
+# this process. proposed = confirmed + refused. A refused Q is one the float test alone would have dropped
+# but the exact comparison keeps; it goes on to amgm_filter. Research counters only: they are not in the
+# piece stats (cluster/piece_store.STAT_KEYS), so no saved record changes shape.
+PREFILTER_EXACT_COUNTS = {'proposed': 0, 'confirmed': 0, 'refused': 0}
+
+
+def bouncer_exact_on(env=None):
+    """ENUM_Q_BOUNCER_EXACT is on for the exact raw value "1" only."""
+    env = os.environ if env is None else env
+    return env.get('ENUM_Q_BOUNCER_EXACT', '') == '1'
+
+
+def _whole_lb_exact_rejects(Qc, L, d, F0, extra, P_rest):
+    """Exact: True iff the whole-polynomial bound lb_rest + extra exceeds F0.
+    lb_rest = E * (1 / (L^d P_rest))^(1/E) > 0 with E = 2t, so for gap = F0 - extra:
+    gap <= 0 rejects, and otherwise lb_rest > gap <=> gap^E < E^E / (L^d P_rest)."""
+    t = len(Qc) - 1; E = 2 * t
+    gap = F0 - extra
+    if gap <= 0:
+        return True
+    return gap ** E < Fraction(E ** E, L ** d) / P_rest
+
+
+def prefilter_rejects(Qc, case, delta, L, d, trace_k=2, exact=None):
+    """True only if whole bound provably exceeds F0 (margin/exact).
+
+    The default path trusts the float test outside a +-1e-9 band, and nothing bounds the float error of
+    whole_lb by 1e-9 (issue #1011). With exact (default: ENUM_Q_BOUNCER_EXACT=1), a float rejection is
+    only a proposal and the exact comparison decides it. A keep is never re-decided: a kept Q goes to the
+    exact factored filter anyway."""
     w = whole_lb(Qc, case, delta, L, d, trace_k=trace_k)
     if w is None:
         return False
@@ -552,16 +586,21 @@ def prefilter_rejects(Qc, case, delta, L, d, trace_k=2):
         return True
     f0 = float(F0)
     if lb > f0 * (1 + 1e-9):
-        return True
+        if exact is None:
+            exact = bouncer_exact_on()
+        if not exact:
+            return True
+        PREFILTER_EXACT_COUNTS['proposed'] += 1
+        if _whole_lb_exact_rejects(Qc, L, d, F0, extra, P_rest):
+            PREFILTER_EXACT_COUNTS['confirmed'] += 1
+            return True
+        PREFILTER_EXACT_COUNTS['refused'] += 1
+        return False
     if lb <= f0 * (1 - 1e-9):
         return False
     # margin zone: exact rational comparison
     # lb_rest > F0-extra  <=>  (F0-extra)^(2t) < (2t)^(2t)/(L^d P_rest)
-    t = len(Qc) - 1; E = 2 * t
-    gap = F0 - extra
-    if gap <= 0:
-        return True
-    return gap ** E < Fraction(E ** E, L ** d) / P_rest
+    return _whole_lb_exact_rejects(Qc, L, d, F0, extra, P_rest)
 
 class EnumError(Exception):
     """enum_q exited nonzero (crash/OOM/bad input). Partial stdout must
