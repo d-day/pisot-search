@@ -65,10 +65,12 @@ ENUM_Q_VERSION = 8
 # ENUM_Q_A14_EXACT=1 (default off; docs/reviews/A14_exact_guards_design.md) makes the double-precision
 # guards of the derivative chain (the root-bracket guards and the cuts that document lists as sites) only
 # propose an exclusion: it stands when integers prove it, and the candidate is kept when they refuse it
-# or cannot decide. Two exceptions, both counted: outside the certificate's size limits and in
-# fixed-factor mode the double decision stands (a14x_*_unc, a14x_mode_unc). A run is covered only when
-# each of those counters is zero in every piece. Other cuts (energy, lattice, Toeplitz, cube-pair,
-# moment, leaf) are not covered. The bounds the split below puts on E_1..E_K are checked in integers too
+# or cannot decide. Three exceptions, all counted, where the double decision stands without a proof:
+# outside the certificate's size limits, below a parent the certificate could not decide (a14x_*_unc),
+# and in fixed-factor mode (a14x_mode_unc). A run is covered only when each of those counters is zero
+# in every piece. One exclusion is not a proposal of the double code: a node whose ancestor is proved
+# to have no full set of roots is pruned (a14x_node_prune). Other cuts (energy, lattice, Toeplitz,
+# cube-pair, moment, leaf) are not covered. The bounds the split below puts on E_1..E_K are checked in integers too
 # (a14x_split lines). enum_q.c turns it on for exact raw "1" only. It can keep candidates the default
 # drops, so the tree differs and proof work refuses it until it is reviewed.
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
