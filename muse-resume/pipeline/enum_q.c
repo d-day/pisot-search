@@ -3465,6 +3465,8 @@ static int a14x_geval(int n, int useE, long double x, a14x_iv *out){
 // u = 2^-53 and m <= 17; the widths (2m+8) u S and (4m+8) u S' contain them with room for the rounding of the
 // width itself. The combination is bounded by midpoint and radius with a relative slack of 2^-46 on every term.
 // Only a certificate counts: a failed or non-finite test returns 0 and the older kernel or the exact routine decides.
+static int a14x_rson = 0;                                      // root search may stop at a trial point that certifies (ENUM_Q_BACKBONE_MARGINS_RS not "0")
+static long long a14x_rs_sc = 0, a14x_rs_vec = 0, a14x_rs_lanes = 0, a14x_rs_early = 0, a14x_rs_zero = 0, a14x_rs_nodes = 0;
 static int a14x_tpon = 0;                                      // trial-point path on (kernel on, FE holds, ENUM_Q_BACKBONE_MARGINS_TP not "0")
 static long long a14x_tp_edge = 0, a14x_tp_calls = 0, a14x_tp_conf[2], a14x_tp_fail[2], a14x_tp_why[3];   // why: premise / coefficient limit / inequality or slope
 static double a14x_db[34][34];                                 // C(t-j, d-j) as binary64, exact
@@ -3942,6 +3944,8 @@ static void a14x_print_counters(FILE *f){
   fprintf(f," a14x_kernel=%d a14x_kern_calls=%lld a14x_kern_lo=%lld a14x_kern_hi=%lld a14x_kern_fail=%lld a14x_exact_fallback=%lld a14x_kern_cheap=%lld a14x_why_nohint=%lld a14x_why_nobracket=%lld a14x_why_kind=%lld a14x_why_short=%lld",a14x_kon,a14x_kern_calls,a14x_kern_conf[0],a14x_kern_conf[1],a14x_kern_fail[0]+a14x_kern_fail[1],a14x_exact_fallback[0]+a14x_exact_fallback[1],a14x_kern_cheap,a14x_kern_why[0],a14x_kern_why[1],a14x_kern_why[2],a14x_kern_why[3]);
   fprintf(f," a14x_trialpoint=%d a14x_tp_calls=%lld a14x_tp_lo=%lld a14x_tp_hi=%lld a14x_tp_edge=%lld a14x_tp_fail=%lld a14x_why_tp_premise=%lld a14x_why_tp_coef=%lld a14x_why_tp_ineq=%lld",
           a14x_tpon,a14x_tp_calls,a14x_tp_conf[0],a14x_tp_conf[1],a14x_tp_edge,a14x_tp_fail[0]+a14x_tp_fail[1],a14x_tp_why[0],a14x_tp_why[1],a14x_tp_why[2]);
+  fprintf(f," a14x_rootsearch=%d a14x_rs_nodes=%lld a14x_rs_scalar_iters=%lld a14x_rs_vec_iters=%lld a14x_rs_lane_iters=%lld a14x_rs_early=%lld a14x_rs_zero=%lld",
+          a14x_rson,a14x_rs_nodes,a14x_rs_sc,a14x_rs_vec,a14x_rs_lanes,a14x_rs_early,a14x_rs_zero);
   fprintf(f," a14x_restored=%lld a14x_node_prune=%lld a14x_newton=%lld a14x_macl=%lld a14x_disc=%lld a14x_end4=%lld"
             " a14x_parent=%lld a14x_brackets=%lld a14x_nobracket=%lld a14x_unclean=%lld a14x_full=%lld"
             " a14x_rebuild=%lld a14x_rebuild_fail=%lld a14x_rr=%lld a14x_rr_fail=%lld a14x_guard=%lld a14x_evals=%lld a14x_box=%lld",
@@ -4624,6 +4628,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
 
     double gnew[64]; memcpy(gnew,h,sizeof(double)*(n+1)); gnew[n]=c;
     double rr[64]; int ok=1;
+    long long rs_sc=0, rs_vec=0, rs_lanes=0, rs_early=0, rs_zero=0;   // root search work of this candidate (flushed once below)
 #ifdef __AVX2__
     double lo_a[64], hi_a[64], flo_a[64];
     for(int i=0;i<n;i++){
@@ -4646,7 +4651,9 @@ void rec(int k,double *g,double *roots,int alive_mask){
         __m256d vx   = _mm256_mul_pd(_mm256_add_pd(vlo, vhi), vhalf);
         __m256d vact = _mm256_cmp_pd(_mm256_sub_pd(vhi, vlo), vtol, _CMP_GT_OQ);
         for(int it=0;it<40;it++){
-          if(!_mm256_movemask_pd(vact)) break;
+          const int vmk = _mm256_movemask_pd(vact);
+          if(!vmk) break;
+          rs_vec++; rs_lanes += __builtin_popcount(vmk);
           __m256d vfm = vzero, vfp = vzero;
           for(int ii=0;ii<=n;ii++){
             __m256d vci = _mm256_set1_pd(gnew[ii]);
@@ -4659,6 +4666,16 @@ void rec(int k,double *g,double *roots,int alive_mask){
 #endif
           }
           __m256d vm_z = _mm256_and_pd(vact, _mm256_cmp_pd(vfm, vzero, _CMP_EQ_OQ));
+          if(a14x_rson){                                       // research switch: a live lane whose Newton step |fm/fp| <= 2^-34 is finished at this x
+            const __m256d vabs = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7fffffffffffffffLL)), vinf = _mm256_set1_pd(INFINITY);
+            __m256d afm = _mm256_and_pd(vfm, vabs), afp = _mm256_and_pd(vfp, vabs);
+            __m256d ok = _mm256_and_pd(_mm256_and_pd(_mm256_cmp_pd(afm, vinf, _CMP_LT_OQ), _mm256_cmp_pd(afp, vinf, _CMP_LT_OQ)),
+                                       _mm256_and_pd(_mm256_cmp_pd(afp, vzero, _CMP_GT_OQ),
+                                                     _mm256_cmp_pd(afm, _mm256_mul_pd(afp, _mm256_set1_pd(0x1p-34)), _CMP_LE_OQ)));
+            __m256d ve = _mm256_andnot_pd(vm_z, _mm256_and_pd(vact, ok));
+            rs_zero += __builtin_popcount(_mm256_movemask_pd(vm_z)); rs_early += __builtin_popcount(_mm256_movemask_pd(ve));
+            vm_z = _mm256_or_pd(vm_z, ve);                     // done lanes: both ends collapse to x, the lane is frozen
+          } else rs_zero += __builtin_popcount(_mm256_movemask_pd(vm_z));
           __m256d vupd = _mm256_andnot_pd(vm_z, vact);
           __m256d vfm_pos  = _mm256_cmp_pd(vfm,  vzero, _CMP_GT_OQ);
           __m256d vflo_pos = _mm256_cmp_pd(vflo, vzero, _CMP_GT_OQ);
@@ -4683,9 +4700,10 @@ void rec(int k,double *g,double *roots,int alive_mask){
         double lo=lo_a[i], hi=hi_a[i], flo=flo_a[i];
         double x=(lo+hi)/2;
         for(int it=0;it<40 && hi-lo>1e-12;it++){
-          double fm=0,fp=0;
+          double fm=0,fp=0; rs_sc++;
           for(int ii=0;ii<=n;ii++){ fp=fp*x+fm; fm=fm*x+gnew[ii]; }
-          if(fm==0.0){ lo=hi=x; break; }
+          if(fm==0.0){ rs_zero++; lo=hi=x; break; }
+          if(a14x_rson && fp!=0.0 && isfinite(fm) && isfinite(fp) && fabs(fm) <= 0x1p-34*fabs(fp)){ rs_early++; lo=hi=x; break; }
           if((fm>0)==(flo>0)){ lo=x; flo=fm; } else hi=x;
           double xn=(fp!=0)?x-fm/fp:(lo+hi)/2;
           if(xn<=lo||xn>=hi) xn=(lo+hi)/2;
@@ -4703,9 +4721,10 @@ void rec(int k,double *g,double *roots,int alive_mask){
       if(flo==0||fhi==0||(flo>0)==(fhi>0)){ ok=0; break; }
       double x=(lo+hi)/2;
       for(int it=0;it<40 && hi-lo>1e-12;it++){
-        double fm=0,fp=0;
+        double fm=0,fp=0; rs_sc++;
         for(int ii=0;ii<=n;ii++){ fp=fp*x+fm; fm=fm*x+gnew[ii]; }
-        if(fm==0.0){ lo=hi=x; break; }
+        if(fm==0.0){ rs_zero++; lo=hi=x; break; }
+        if(a14x_rson && fp!=0.0 && isfinite(fm) && isfinite(fp) && fabs(fm) <= 0x1p-34*fabs(fp)){ rs_early++; lo=hi=x; break; }
         if((fm>0)==(flo>0)){ lo=x; flo=fm; } else hi=x;
         double xn=(fp!=0)?x-fm/fp:(lo+hi)/2;
         if(xn<=lo||xn>=hi) xn=(lo+hi)/2;
@@ -4714,6 +4733,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
       rr[i]=(lo+hi)/2;
     }
 #endif
+    if(a14x_on){ a14x_rs_sc += rs_sc; a14x_rs_vec += rs_vec; a14x_rs_lanes += rs_lanes; a14x_rs_early += rs_early; a14x_rs_zero += rs_zero; a14x_rs_nodes++; }
     int a14x_brk = !ok;
     if(ok){
       if(rr[n-1]>=4.0-1e-10) ok=0;
@@ -4838,6 +4858,8 @@ int main(int argc,char**argv){
       a14x_kon = a14x_fe_ok() && !a14x_log && !(a14k && a14k[0]=='0' && a14k[1]==0);
       const char *a14t=getenv("ENUM_Q_BACKBONE_MARGINS_TP");        // "0": the trial-point inequality off (for comparisons)
       a14x_tpon = a14x_kon && a14x_dbl_ok() && !(a14t && a14t[0]=='0' && a14t[1]==0);
+      const char *a14r=getenv("ENUM_Q_BACKBONE_MARGINS_RS");        // "0": the root search keeps running to the old width (for comparisons)
+      a14x_rson = a14x_tpon && !(a14r && a14r[0]=='0' && a14r[1]==0);
       const char *a14a=getenv("ENUM_Q_BACKBONE_MARGINS_LOG_ALL");
       if(a14a && a14a[0]=='1' && a14a[1]==0) a14x_log_all = 1;
     }
