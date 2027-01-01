@@ -34,6 +34,11 @@ A summary may be corrected later; analysis/test_ledger_compact.py checks it agai
 Files that muse-resume/pipeline/ledger/reference_only.json lists are kept for checking but are not
 part of the ledger: each must exist and match its line_sha256, and the cell's next record goes in
 `<cell>.r2.json.gz` (muse-resume/pipeline/committed_ledger.py, cell_file).
+Store manifest (muse-resume/pipeline/ledger/store_manifest.json): cell records kept in the locked external
+store are listed there with their sha256. CI has no store credentials, so a record that is not in git is checked
+by the manifest alone (name, key, hash format, a copy of its origin) and reported as "by hash only"; one that is
+in git is also checked against its sha256. An entry is never changed or removed, `stores` only gains aliases,
+and an entry that is neither in git nor uploaded (`stores` empty) is refused.
 Exit 1 on any failure.
 """
 import argparse, glob, gzip, json, os, sys
@@ -47,6 +52,7 @@ import row_origin
 
 PATH = 'muse-resume/pipeline/q_search_results.jsonl'
 ARCHIVE = 'muse-resume/pipeline/ledger'
+MANIFEST_PATH = ARCHIVE + '/' + committed_ledger.MANIFEST
 REQUIRED = ('case', 't', 'delta', 'L', 'survivors')
 
 
@@ -129,42 +135,78 @@ def origin_problems(rows, approved, exceptions, where):
 
 
 def archive_files(archive=ARCHIVE):
-    return sorted(glob.glob(os.path.join(archive, 't*', '*.json.gz')))
+    """Every cell file in git plus every manifest record that is not (reference-only ones too)."""
+    files = glob.glob(os.path.join(archive, 't*', '*.json.gz'))
+    have = {os.path.normpath(p) for p in files}
+    return sorted(files + [p for p in committed_ledger.store_only_files(archive, reference=True)
+                           if os.path.normpath(p) not in have])
 
 
-def check_archive(head_rows, archive=ARCHIVE):
-    """Return ([(path, message)], number of archived cells, reference-only files not counted)."""
+def check_archive(head_rows, archive=ARCHIVE, stats=None):
+    """Return ([(path, message)], number of archived cells, reference-only files not counted).
+    `stats`, if given, is filled with {'in_git': n, 'cached': n, 'hash_only': [files]}: how each manifest record
+    was checked (bytes in git, a fetched copy, or the manifest alone)."""
     problems, seen = [], {}
-    files = archive_files(archive)
+    stats = {} if stats is None else stats
+    stats.update({'in_git': 0, 'cached': 0, 'hash_only': []})
     try:
         refs = committed_ledger.reference_entries(archive)
+        ents = committed_ledger.manifest_entries(archive)
     except ValueError as e:
-        return [(f'{archive}/{committed_ledger.REFERENCE_LIST}', str(e))], len(files)
+        return [(f'{archive}/{committed_ledger.REFERENCE_LIST} or {committed_ledger.MANIFEST}', str(e))], 0
+    files = archive_files(archive)
     for ref in sorted(refs):
-        if not os.path.exists(ref):
+        if not os.path.exists(ref) and ref not in ents:
             problems.append((ref.replace(os.sep, '/'), f'listed in {committed_ledger.REFERENCE_LIST} but not there'))
     for path in files:
         path = path.replace(os.sep, '/')
-        try:
-            with gzip.open(path, 'rt', encoding='utf-8', newline='') as f:
-                text = f.read()
-        except (OSError, EOFError, UnicodeDecodeError) as e:
-            problems.append((path, f'not a readable gzip file ({e})'))
-            continue
-        if text.endswith('\n'):
-            text = text[:-1]
+        entry = ents.get(os.path.normpath(path))
+        hash_only = False
+        if entry is not None:
+            problems += [(path, m) for m in manifest_entry_problems(entry, path, archive)]
+            try:
+                local, _ = committed_ledger.find_record(path, archive, ents)
+            except committed_ledger.StoreMissing:
+                hash_only, local = True, None
+                stats['hash_only'].append(entry['file'])
+            except committed_ledger.StoreError as e:
+                problems.append((path, str(e)))
+                continue
+            else:
+                stats['in_git' if os.path.exists(path) else 'cached'] += 1
+        else:
+            local = path
+        if hash_only:
+            text = None
+        else:
+            try:
+                with gzip.open(local, 'rt', encoding='utf-8', newline='') as f:
+                    text = f.read()
+            except (OSError, EOFError, UnicodeDecodeError) as e:
+                problems.append((path, f'not a readable gzip file ({e})'))
+                continue
+            if text.endswith('\n'):
+                text = text[:-1]
+            if entry is not None and hashlib.sha256(text.encode('utf-8')).hexdigest() != entry['line_sha256']:
+                problems.append((path, f'the ledger line does not match line_sha256 in {committed_ledger.MANIFEST}'))
         ref = refs.get(os.path.normpath(path))
         if ref is not None:             # kept for checking, not part of the ledger
-            if hashlib.sha256(text.encode('utf-8')).hexdigest() != ref['line_sha256']:
+            if entry is not None and entry['line_sha256'] != ref['line_sha256']:
+                problems.append((path, f'{committed_ledger.MANIFEST} and {committed_ledger.REFERENCE_LIST} disagree on line_sha256'))
+            elif text is not None and hashlib.sha256(text.encode('utf-8')).hexdigest() != ref['line_sha256']:
                 problems.append((path, f'reference-only file does not match its line_sha256 in {committed_ledger.REFERENCE_LIST}'))
             continue
-        rows, bad = parse(text)
-        problems += [(path, msg) for _, msg in bad]
-        if '\n' in text or len(rows) != 1:
-            if not bad:
-                problems.append((path, 'must hold exactly one ledger line'))
-            continue
-        (key, _), = rows.items()
+        if text is None:                # by hash only: the name is all CI can check
+            key = committed_ledger.key_of_name(path)
+            rows = {key: None}
+        else:
+            rows, bad = parse(text)
+            problems += [(path, msg) for _, msg in bad]
+            if '\n' in text or len(rows) != 1:
+                if not bad:
+                    problems.append((path, 'must hold exactly one ledger line'))
+                continue
+            (key, _), = rows.items()
         case, t, delta, L = key
         want = committed_ledger.cell_file(key, archive).replace(os.sep, '/')
         if os.path.normpath(path) != os.path.normpath(want):
@@ -175,6 +217,59 @@ def check_archive(head_rows, archive=ARCHIVE):
             problems.append((path, f'task {key} is archived twice (also {seen[key]})'))
         seen[key] = path
     return problems, len(files) - len([p for p in files if os.path.normpath(p) in refs])
+
+
+def manifest_entry_problems(entry, path, archive=ARCHIVE):
+    """Why a manifest entry is not acceptable as it stands (whether or not its bytes are here)."""
+    out = []
+    if entry['key'] != 'ledger/' + entry['file']:
+        out.append(f'key {entry["key"]!r} is not ledger/{entry["file"]}')
+    if not entry['stores'] and not os.path.exists(path):
+        out.append('is neither in git nor uploaded to a store (stores is empty): upload it with '
+                   'cluster/ledger_store.py put before this goes in')
+    return out
+
+
+def manifest_vs_base(base_text, head_text):
+    """[messages] for what the head manifest does to the base one: an entry removed or changed, or a store alias
+    taken away. Both are manifest files' text (a missing base means nothing to compare)."""
+    if base_text is None:
+        return []
+    def load(text):
+        doc = json.loads(text) if text is not None else {}
+        return {e['file']: e for e in doc.get('records', []) if isinstance(e, dict) and 'file' in e}
+    try:
+        old, new = load(base_text), load(head_text)
+    except ValueError as e:
+        return [f'{committed_ledger.MANIFEST} cannot be read ({e})']
+    out = []
+    for f, e in sorted(old.items()):
+        n = new.get(f)
+        if n is None:
+            out.append(f'store manifest entry {f} was removed; entries are never removed')
+            continue
+        for k in committed_ledger.MANIFEST_IDENTITY:
+            if n.get(k) != e.get(k):
+                out.append(f'store manifest entry {f}: {k} changed; entries are never changed')
+        lost = sorted(set(e.get('stores', [])) - set(n.get('stores', [])))
+        if lost:
+            out.append(f'store manifest entry {f}: lost store(s) {lost}; `stores` only gains aliases')
+        if e.get('origin') != n.get('origin'):
+            out.append(f'store manifest entry {f}: origin changed; entries are never changed')
+    return out
+
+
+def new_manifest_rows(base, head_text, archive=ARCHIVE):
+    """{file: (0, {'origin': ...})} for manifest entries added since `base` whose cell file is not in git, so CI can
+    apply the origin rule to a record it cannot open. (A new entry with a git file is checked through the file.)"""
+    doc = json.loads(head_text) if head_text else {}
+    base_doc = json.loads(show(base, MANIFEST_PATH) or '{}') if base else {}
+    old = {e.get('file') for e in base_doc.get('records', []) if isinstance(e, dict)}
+    out = {}
+    for e in doc.get('records', []):
+        if isinstance(e, dict) and e.get('file') not in old and not os.path.exists(os.path.join(archive, *e['file'].split('/'))):
+            out[e['file']] = (0, {'origin': e.get('origin')})
+    return out
 
 
 def parse_archive_file(path):
@@ -211,11 +306,17 @@ def main(argv=None):
     for line, msg in problems:
         fails += 1
         annotate('error', PATH, line, msg)
-    archive_problems, n_archived = check_archive(head_rows)
+    how = {}
+    archive_problems, n_archived = check_archive(head_rows, stats=how)
     for path, msg in archive_problems + check_summaries():
         fails += 1
         annotate('error', path, 0, msg)
     base = resolve_base(a.base)
+    manifest_text = open(MANIFEST_PATH, encoding='utf-8').read() if os.path.exists(MANIFEST_PATH) else None
+    if base:
+        for msg in manifest_vs_base(show(base, MANIFEST_PATH), manifest_text):
+            fails += 1
+            annotate('error', MANIFEST_PATH, 0, msg)
     for path in changed_files(base, 'DMRT'):
         if path.startswith(ARCHIVE + '/') and path.endswith('.json.gz'):
             fails += 1
@@ -239,6 +340,13 @@ def main(argv=None):
                 rows, _ = parse_archive_file(path)
                 if rows:
                     new_rows[path] = rows
+    if base and manifest_text:
+        try:
+            added = {committed_ledger.key_of_name(f): v for f, v in new_manifest_rows(base, manifest_text).items()}
+        except ValueError:
+            added = {}                  # an unreadable manifest is already a failure above
+        if added:
+            new_rows[MANIFEST_PATH] = added
     if any(new_rows.values()):
         try:
             approved, exceptions = row_origin.load_approved(), row_origin.load_exceptions()
@@ -250,6 +358,13 @@ def main(argv=None):
                 for path, line, msg in origin_problems(rows, approved, exceptions, where):
                     fails += 1
                     annotate('error', path, line, msg)
+    if any(how.values()):
+        # CI has no store credentials: say plainly which records were only checked by the manifest's hash
+        print(f'results guard: store manifest: {how["in_git"]} record(s) in git checked against their sha256, '
+              f'{how["cached"]} fetched cop(ies) checked against their sha256, '
+              f'{len(how["hash_only"])} checked by the manifest hash only (bytes not read here)'
+              + (': ' + ', '.join(how['hash_only'][:10]) + (' ...' if len(how['hash_only']) > 10 else '')
+                 if how['hash_only'] else ''))
     print(f'results guard: {len(head_rows)} task(s) + {n_archived} archived, {fails} problem(s)')
     return 1 if fails else 0
 

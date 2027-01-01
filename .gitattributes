@@ -10,3 +10,5 @@ docs/certified_rows.json text eol=lf
 analysis/root_coordinate_cuts/indep/claims_table_t14.json text eol=lf
 analysis/root_coordinate_cuts/indep/claims_table_t15.json text eol=lf
 analysis/root_coordinate_cuts/certs/cellblock.sha256 text eol=lf
+# The ledger store manifest is pinned by git blob id (checks/certify_pin.py).
+muse-resume/pipeline/ledger/store_manifest.json text eol=lf

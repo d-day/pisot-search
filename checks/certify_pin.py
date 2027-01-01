@@ -18,6 +18,11 @@ certification once by hand, then refresh the pin:
     python3 cluster/certify_rows.py --check
     python3 checks/certify_pin.py --write
 
+Records kept in the external store (muse-resume/pipeline/ledger/store_manifest.json, issue #942) are pinned
+too: the pin lists each manifest entry's path, sha256 and line_sha256 (`store_records`). Changing or removing
+an entry, or adding one without re-verifying, fails this check the same way a moved blob does, whether or not
+the record is still in git. The manifest file itself is a pinned blob as well.
+
 Standard library only; `git` does the blob lookups.
 """
 import argparse
@@ -58,6 +63,21 @@ def pinned_paths():
     return sorted(paths)
 
 
+MANIFEST = 'muse-resume/pipeline/ledger/store_manifest.json'
+
+
+def store_records(manifest_path=None):
+    """[{path, sha256, line_sha256}] for every entry of the store manifest, sorted by path. No manifest, no records."""
+    path = manifest_path or os.path.join(REPO, *MANIFEST.split('/'))
+    try:
+        with open(path, encoding='utf-8') as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return []
+    return sorted(({'path': 'muse-resume/pipeline/ledger/' + e['file'], 'sha256': e['sha256'],
+                    'line_sha256': e['line_sha256']} for e in doc['records']), key=lambda r: r['path'])
+
+
 def git(args):
     p = subprocess.run(['git'] + list(args), cwd=REPO, capture_output=True, text=True)
     if p.returncode != 0:
@@ -77,13 +97,29 @@ def blob_shas(paths, runner=git):
     return shas
 
 
-def check(pin_path=PIN, runner=git):
-    """(ok, problems): every pinned path present, with the pinned blob SHA."""
+def store_problems(pin, now):
+    """What differs between the pinned store records and the manifest's `now`: removed, changed, or new."""
+    want = {r['path']: r for r in pin.get('store_records', [])}
+    have = {r['path']: r for r in now}
+    out = []
+    for path in sorted(want):
+        if path not in have:
+            out.append('%s: store manifest entry removed; entries are never removed' % path)
+        elif have[path] != want[path]:
+            out.append('%s: store manifest entry changed (sha256 or line_sha256); entries are never changed' % path)
+    for path in sorted(set(have) - set(want)):
+        out.append('%s: store manifest entry not in the pin (a new record? run the full certification, then --write)'
+                   % path)
+    return out
+
+
+def check(pin_path=PIN, runner=git, manifest_path=None):
+    """(ok, problems): every pinned path present, with the pinned blob SHA, and every pinned store record unchanged."""
     with open(pin_path, encoding='utf-8') as f:
         pin = json.load(f)
     want = {e['path']: e['blob_sha'] for e in pin['inputs']}
     got = blob_shas(sorted(want), runner)
-    problems = []
+    problems = store_problems(pin, store_records(manifest_path))
     for path in sorted(want):
         if path not in got:
             problems.append('%s: not in the git index (renamed or removed?)' % path)
@@ -92,7 +128,7 @@ def check(pin_path=PIN, runner=git):
     return not problems, problems
 
 
-def write(pin_path=PIN, date=None, runner=git):
+def write(pin_path=PIN, date=None, runner=git, manifest_path=None):
     paths = pinned_paths()
     shas = blob_shas(paths, runner)
     missing = [p for p in paths if p not in shas]
@@ -103,6 +139,7 @@ def write(pin_path=PIN, date=None, runner=git):
         'date_verified': date or datetime.date.today().isoformat(),
         'verifier': {'path': VERIFIER, 'blob_sha': shas[VERIFIER], 'command': COMMAND},
         'inputs': [{'path': p, 'blob_sha': shas[p]} for p in paths],
+        'store_records': store_records(manifest_path),
     }
     with open(pin_path, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(pin, f, indent=1)

@@ -20,14 +20,23 @@ because it cannot open a cell file. A tool that needs the whole ledger uses iter
 committed_keys, archived_keys or compact_rows below (from the pipeline folder: the helper
 committed_ledger.py finds this module), never q_search_results.jsonl alone.
 
+Store manifest (issue #942): no more result data goes into GitHub. ledger/store_manifest.json lists cell
+records kept in the locked external store (`ledger-store`); committed_ledger.py reads them from git or from
+a local cache that cluster/ledger_store.py fills, and checks their sha256 on every read. `add` still
+writes git files by default. `add --to-store` writes the record into the cache and the manifest instead
+(stores: [], "not uploaded yet"); CI refuses that entry until `ledger_store.py put` has uploaded it, and
+that needs node write access to the store, which does not exist yet.
+
   python3 cluster/ledger_archive.py add done/*.json   # archive S3 done records (and write each summary)
   python3 cluster/ledger_archive.py add --slim big.json   # leave A_coeffs_asc out
   python3 cluster/ledger_archive.py add --allow-no-origin old.json   # a record with no `origin` (older worker)
+  python3 cluster/ledger_archive.py add --to-store done/*.json   # record in store_manifest.json, not in git (see below)
   python3 cluster/ledger_archive.py summarize [--check]   # write missing summaries, or verify all
   python3 cluster/ledger_archive.py list
 """
 import argparse
 import gzip
+import hashlib
 import json
 import os
 import sys
@@ -61,10 +70,9 @@ def archive_files(archive=ARCHIVE):
 
 
 def read_text(path):
-    """The one ledger line stored in an archive file, without its newline."""
-    with gzip.open(path, 'rt', encoding='utf-8', newline='') as f:
-        text = f.read()
-    return text[:-1] if text.endswith('\n') else text
+    """The one ledger line stored in an archive file, without its newline. A file that is not in git is read
+    from the store cache (committed_ledger.read_text); sha256 is checked against the store manifest, if listed."""
+    return _committed().read_text(path)
 
 
 def read_record(path):
@@ -252,9 +260,40 @@ def lost_evidence(have, new):
     return out
 
 
-def add(paths, ledger=LEDGER, archive=ARCHIVE, slim=False, allow_no_origin=False):
+def manifest_entry(record, path, data):
+    """The store_manifest.json entry of a record whose cell file (gzip bytes `data`) is named `path`: no stores yet."""
+    rel = os.path.basename(os.path.dirname(path)) + '/' + os.path.basename(path)
+    entry = {'file': rel, 'key': 'ledger/' + rel, 'bytes': len(data),
+             'sha256': hashlib.sha256(data).hexdigest(),
+             'line_sha256': hashlib.sha256(json.dumps(record).encode('utf-8')).hexdigest(),
+             'stores': []}
+    if isinstance(record.get('origin'), dict):
+        entry['origin'] = record['origin']       # so CI can apply the origin rule without the bytes
+    return entry
+
+
+def add_to_store(record, out, archive=ARCHIVE):
+    """Record a new cell in the store manifest instead of git: the gzip goes into the local store cache, the
+    entry (stores: [], not uploaded yet) into ledger/store_manifest.json. Writing the object to the store itself
+    is `cluster/ledger_store.py put`, which needs node write access. Returns the entry."""
+    c = _committed()
+    data = encode(record)
+    entry = manifest_entry(record, out, data)
+    doc = c.load_manifest_doc(archive)
+    doc['records'].append(entry)
+    cached = c.cache_path(entry, archive)
+    os.makedirs(os.path.dirname(cached), exist_ok=True)
+    with open(cached + '.tmp', 'wb') as f:
+        f.write(data)
+    os.replace(cached + '.tmp', cached)
+    c.write_manifest_doc(archive, doc)
+    return entry
+
+
+def add(paths, ledger=LEDGER, archive=ARCHIVE, slim=False, allow_no_origin=False, to_store=False):
     """Archive done records not already committed. Returns the number of problems.
     With slim=True each record is archived through slim_record.
+    With to_store=True a new record goes in the store manifest and the local cache, not in git (add_to_store).
 
     A new record must say where it came from (muse-resume/pipeline/row_origin.py): an origin that
     names its commit (proof) or an approved test run (checks/approved_test_origins.json). One with
@@ -285,8 +324,14 @@ def add(paths, ledger=LEDGER, archive=ARCHIVE, slim=False, allow_no_origin=False
                 print(f'{name}: already in {os.path.basename(ledger)}, skipped')
             continue
         out = archive_path(key, archive)
-        if os.path.exists(out):
-            if read_record(out) == r:
+        if os.path.exists(out) or os.path.normpath(out) in _committed().manifest_entries(archive):
+            try:
+                same = read_record(out) == r
+            except _committed().StoreError as e:
+                print(f'{name}: in the store manifest but cannot be compared with {p}: {e}')
+                problems += 1
+                continue
+            if same:
                 print(f'{name}: already archived')
             else:
                 print(f'{name}: archived copy differs from {p}; archived records never change')
@@ -300,6 +345,14 @@ def add(paths, ledger=LEDGER, archive=ARCHIVE, slim=False, allow_no_origin=False
         if found:
             print(f'{name}: not archived, {p}: ' + '; '.join(found))
             problems += 1
+            continue
+        if to_store:
+            os.makedirs(os.path.dirname(out), exist_ok=True)      # the summary goes in git beside where the file would be
+            entry = add_to_store(r, out, archive)
+            print(f'{name}: recorded in {_committed().MANIFEST} (not in git), {len(r["survivors"])} survivors, '
+                  f'{entry["bytes"]:,} bytes. NOT uploaded yet: CI refuses the entry until '
+                  f'`python3 cluster/ledger_store.py put {entry["file"]}` has run where the store can be written.')
+            write_compact(r, archive)
             continue
         os.makedirs(os.path.dirname(out), exist_ok=True)
         tmp = out + '.tmp'
@@ -319,6 +372,9 @@ def main(argv=None):
     a_add.add_argument('files', nargs='+')
     a_add.add_argument('--slim', action='store_true',
                        help='leave out ' + ', '.join(SLIM_FIELDS) + ' of each survivor, and mark the row')
+    a_add.add_argument('--to-store', action='store_true',
+                       help='record each new cell in ledger/store_manifest.json and the local store cache, not in git '
+                            '(needs `ledger_store.py put` afterwards; git files stay the default)')
     a_add.add_argument('--allow-no-origin', action='store_true',
                        help='archive a record that has no `origin` field (written by an older worker); '
                             'never covers a test run that is not approved')
@@ -331,7 +387,7 @@ def main(argv=None):
         p.add_argument('--archive', default=ARCHIVE)
     a = ap.parse_args(argv)
     if a.cmd == 'add':
-        return 1 if add(a.files, a.ledger, a.archive, a.slim, a.allow_no_origin) else 0
+        return 1 if add(a.files, a.ledger, a.archive, a.slim, a.allow_no_origin, a.to_store) else 0
     if a.cmd == 'summarize':
         return 1 if summarize(a.archive, a.check) else 0
     for p in archive_files():
