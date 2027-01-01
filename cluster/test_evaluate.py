@@ -12,6 +12,10 @@ import evaluate as ev  # noqa: E402
 import example_nodes  # noqa: E402
 
 
+def setUpModule():
+    example_nodes.no_real_files(ev.node_facts)      # a laptop's real cluster files must not change an answer
+
+
 def row(key, nodes=100, survivors=(), elapsed=10.0):
     return {'case': key[0], 't': key[1], 'delta': key[2], 'L': key[3], 'elapsed': elapsed,
             'split': {'nodes_total': nodes},

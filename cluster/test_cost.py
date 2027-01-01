@@ -26,6 +26,10 @@ except Exception:                                   # no boto3: s3_queue treats 
     _ClientError = None
 
 
+def setUpModule():
+    example_nodes.no_real_files(cost.node_facts)      # a laptop's real cluster files must not change an answer
+
+
 def s3_error(text):
     return _ClientError({'Error': {'Code': text, 'Message': text}}, 'PutObject') if _ClientError else RuntimeError(text)
 

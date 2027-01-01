@@ -70,6 +70,13 @@ CLUSTERS = {
 WORKING = {'cum_usd': 1.25, 'completed_tasks': 10, 'active_tasks': [{'label': 'A13 d1 L7'}]}
 
 
+def setUpModule():
+    sys.path[:0] = [HERE, os.path.dirname(HERE)]
+    import example_nodes
+    import watchdog
+    example_nodes.no_real_files(watchdog, watchdog.node_facts)      # a laptop's real cluster files must not change an answer
+
+
 @unittest.skipUnless(shutil.which('bash'), 'needs bash')
 class WatchdogTest(unittest.TestCase):
     def setUp(self):
