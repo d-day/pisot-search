@@ -47,7 +47,7 @@ def test_one_group_one_set_of_totals():
     assert only_e5_12['status']['ora'].startswith('ORA: LIVE'), only_e5_12['status']
     assert both['status']['pills']['Ora'].endswith(' · 2/4 up (32 vCPUs)'), both['status']['pills']
     assert both['status']['pills']['Ora'].startswith('ORA: live · feed '), both['status']['pills']
-    # ORA starts off with no fleet.json read; it switches itself on once any Oracle node is live.
+    # ORA starts off with no status_fleet.json read; it switches itself on once any Oracle node is live.
     assert 'orb' not in nothing['switches'] and not nothing['switches']['ora']['pill'], nothing['switches']
     assert only_small['switches']['ora']['pill'] and only_e5_12['switches']['ora']['pill']
     # The page totals include both (1 + 3 M nodes/s).

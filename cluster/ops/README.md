@@ -35,7 +35,7 @@ These scripts deploy, configure, run, inspect, and remove nodes.
 | `test.sh` | Run test on held/PC node | `start`, `wait`, `end` |
 | `job.py` | Manage shared job list | `status`, `fleet`, `start` |
 | `config_store.py` | S3 cluster config backup | `push`, `pull`, `diff` |
-| `disk_sizes.py` | Update `docs/fleet.json` disks | `--write` |
+| `disk_sizes.py` | Update `docs/disks.json` | `--write` |
 | `snapshot_volume.py` | Attach/detach snapshot volume | `attach`, `detach` |
 | `snapshot_mount_setup.sh` | Allow read-only snapshot mount | `--remove` |
 | `teardown.sh` | Archive `data/` and delete | `--no-archive` |

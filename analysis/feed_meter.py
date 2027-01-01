@@ -99,7 +99,7 @@ def feed_rates(feed, now):
     }
 
 
-def relay_usage(stats, n_feeds, now):
+def relay_usage(stats, n_feeds, now, pulse_sec=1.0):
     """Per-day relay usage: newest complete day, today so far, 7-day average."""
     days = (stats or {}).get('days') or {}
     today = time.strftime('%Y-%m-%d', time.gmtime(now))
@@ -111,11 +111,11 @@ def relay_usage(stats, n_feeds, now):
         scale = DAY / covered
         pulses = c.get('pulses_in', 0)
         # Each viewer gets every pulse, so delivered/pulses_in = mean viewers
-        # while pulses flowed; pulses flow n_feeds per second.
+        # while pulses flowed; n_feeds pulses arrive every pulse_sec.
         mean_viewers = c.get('delivered', 0) / pulses if pulses else 0.0
-        active_sec = min(covered, pulses / max(1, n_feeds))
+        active_sec = min(covered, pulses * pulse_sec / max(1, n_feeds))
         requests = (pulses / CF_WS_RATIO + c.get('node_connects', 0)
-                    + c.get('viewer_connects', 0) + c.get('viewers_rejected', 0))
+                    + c.get('viewer_connects', 0) + c.get('viewers_rejected', 0) + c.get('snapshots', 0))
         rows.append({
             'day': day,
             'partial': day == today,
@@ -263,7 +263,10 @@ def main(argv=None):
         except Exception as exc:
             print(f'  [warn] relay stats: {type(exc).__name__}: {exc}', file=sys.stderr)
     n_feeds = sum(1 for r in rates if r and r['pulses_per_day'] > 0) or (stats or {}).get('nodes_now') or 1
-    usage = relay_usage(stats, n_feeds, now)
+    # Seconds between pulses, from the busiest feed's own meter (1 by default).
+    fastest = max((r['pulses_per_day'] for r in rates if r), default=0)
+    pulse_sec = min(1.0, DAY / fastest) if fastest else 1.0
+    usage = relay_usage(stats, n_feeds, now, pulse_sec)
     cost = costs(rates, (usage.get('avg') or {}).get('viewer_hours', 0.0))
     lines = verdict(usage, cost)
     if args.json:

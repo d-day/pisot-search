@@ -1,7 +1,7 @@
-"""The job queue timeline beside THE GRID: queued first, running, then recent ended jobs.
+"""The job queue timeline beside GRID: queued first, running, then recent ended jobs.
 
-It reads one optional public file (status_jobs.json). The Jobs button sits next to THE GRID, left of
-the piece-queue pills, and opens a floating panel over the grid. Queued means state "on" with no
+It reads one optional public file (status_jobs.json). On desktop the Jobs button sits in the right-hand control cluster, left of
+the piece-queue pills; on a phone it spans the width below them. It opens a floating panel over the grid. Queued means state "on" with no
 active node; stopped jobs are parked, not queued. Recent rows keep the three answers a job was
 started with, and everything is escaped.
 
@@ -47,17 +47,28 @@ def _panel(doc, click=True):
     return None if pages is None else pages[0]['jobsTimeline']
 
 
-def test_button_beside_the_grid_left_of_the_queues_and_panel_closed():
+def test_button_in_right_cluster_left_of_the_queues_and_panel_closed():
     with open(PAGE, encoding='utf-8') as f:
         html = f.read()
     head = html[html.index('<div class="heat-head">'):html.index('<div class="heat-legend">')]
-    assert head.index('>THE GRID<') < head.index('id="jobsBtn"') < head.index('id="ddbCap"'), head
+    assert head.index('>GRID<') < head.index('id="jobsBtn"') < head.index('id="ddbCap"'), head
+    assert 'Exclusion explorer' not in head, head
     assert 'class="jobs-panel hidden" id="jobsPanel"' in html
     s = _panel(_doc(_job('done-1')), click=False)
     if s is None:
         return
     assert s['hidden'] and s['expanded'] == 'false' and s['button'] == 'Jobs · 0 queued', s
-    print('[ok] jobs timeline: button beside THE GRID, left of queues, panel closed')
+    print('[ok] jobs timeline: button in right cluster, left of queues, panel closed')
+
+
+def test_phone_button_counts_queued_running_done():
+    pages = tr.render({'now': NOW, 'width': 390, 'jobsStatus': _doc(
+        _job('queue-1', state='on'), _job('run-1', state='on', active_nodes=['gcs-cent1']),
+        _job('done-1'), _job('done-2'))})
+    if pages is None:
+        return
+    assert pages[0]['jobsTimeline']['button'] == 'Jobs · 1 queued · 1 running · 2 done', pages[0]['jobsTimeline']
+    print('[ok] jobs timeline: phone button counts queued, running, done')
 
 
 def test_without_the_file_the_panel_says_so():

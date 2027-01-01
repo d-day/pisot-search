@@ -71,6 +71,10 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, 'cluster'))
+import live_settings  # noqa: E402
+import node_facts  # noqa: E402
+from node_facts import clusters_dir  # noqa: E402
 OPS = os.environ.get('PISOT_OPS_DIR') or os.path.join(REPO, 'cluster', 'ops')
 CONF = os.environ.get('PISOT_ORCH_ENV') or os.path.expanduser('~/.config/pisot/orchestrator.env')
 PIPELINE = os.path.join(REPO, 'muse-resume', 'pipeline')
@@ -91,8 +95,8 @@ CPU_DAILY_MIN_MINUTES = 60  # a day with fewer recorded minutes is not drawn
 CPU_WATCH_FACTOR = 3.0      # "watch": the last 24 h have under this many times the share of busy minutes the rule needs
 CPU_RISK_MIN_COVERAGE = 0.9  # no warning level is worked out from a window that is less recorded than this
 CPU_RISK_LEVELS = ('watch', 'low', 'idle')
-FLEET =os.path.join(REPO, 'docs', 'fleet.json')
-IDLE_RULE_DEFAULT = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 7.0}    # used only if fleet.json cannot be read
+IDLE_RULE = os.path.join(HERE, 'idle_rule.json')
+IDLE_RULE_DEFAULT = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 7.0}    # used only if idle_rule.json cannot be read
 STATUS_STALE_SEC = 300
 REPORT_SILENT_SEC = 900
 BARK_POLL_SEC = 5            # default for ORCH_BARK_POLL_SEC: how often the delete registry is checked
@@ -145,12 +149,12 @@ def cpu_pct(prev, cur):
     return round(max(0.0, min(100.0, 100.0 * (cur[0] - prev[0]) / (cur[1] - prev[1]))), 1)
 
 
-def idle_rule(path=FLEET):
-    """Oracle's idle rule {cpu_pct, percentile, days} from docs/fleet.json (oracle.free_allowance.idle_rule),
-    the same place keepalive.py reads it. The built-in numbers are used only if the file cannot be read."""
+def idle_rule(path=IDLE_RULE):
+    """Oracle's idle rule {cpu_pct, percentile, days} from idle_rule.json,
+    the same file keepalive.py reads. The built-in numbers are used only if the file cannot be read."""
     try:
         with open(path, encoding='utf-8') as f:
-            rule = json.load(f)['oracle']['free_allowance']['idle_rule']
+            rule = json.load(f)
         out = {k: float(rule[k]) for k in ('cpu_pct', 'percentile', 'days')}
     except (OSError, KeyError, TypeError, ValueError):
         return dict(IDLE_RULE_DEFAULT)
@@ -239,37 +243,6 @@ def summarize_minutes(minutes, now, rule):
     return out
 
 
-def _has_env_files(d):
-    try:
-        return any(f.endswith('.env') for f in os.listdir(d))
-    except OSError:
-        return False
-
-
-def clusters_dir(home=None, ops_dir=None, environ=None):
-    """Where the real cluster files are. The first of these that holds a `*.env` file wins:
-    PISOT_CLUSTERS_DIR; `clusters/` beside this checkout; the path in ~/.config/pisot/clusters_dir;
-    the WSL ops clone ~/pisot-ops-main. The Windows checkout holds only `.example` files, so without
-    the last two a run from there would see no nodes. Falls back to `clusters/` beside the checkout."""
-    environ = os.environ if environ is None else environ
-    home = home or os.path.expanduser('~')
-    here = os.path.join(ops_dir or OPS, 'clusters')
-    picked = []
-    if environ.get('PISOT_CLUSTERS_DIR'):
-        picked.append(environ['PISOT_CLUSTERS_DIR'])
-    picked.append(here)
-    try:
-        with open(os.path.join(home, '.config', 'pisot', 'clusters_dir')) as f:
-            picked.append(os.path.expanduser(f.read().strip()))
-    except OSError:
-        pass
-    picked.append(os.path.join(home, 'pisot-ops-main', 'cluster', 'ops', 'clusters'))
-    for d in picked:
-        if d and _has_env_files(d):
-            return d
-    return here
-
-
 def ops(cluster, script, dry_run=False, timeout=180):
     """Run a snippet with cluster/ops/lib.sh loaded for one cluster. Returns (rc, stdout)."""
     env = dict(os.environ, DRY_RUN='1' if dry_run else '0', PISOT_CLUSTERS_DIR=clusters_dir())
@@ -308,24 +281,18 @@ def sibling_s3_uri(status_uri, filename):
     return f's3://{bucket}/{filename}' if bucket else ''
 
 
-def load_fleet_meta(path=FLEET):
-    """Static fallback {node_name: {'vcpus': int|None, 'hourly_usd': float|None}} from docs/fleet.json."""
+def load_fleet_meta():
+    """{node_name: {vcpus, hourly_usd, takes_jobs, spot}} from the cluster files. Cores and price are a fallback for
+    what a node's own feed does not say. `spot` is None when it is not known."""
     out = {}
-    try:
-        with open(path, encoding='utf-8') as f:
-            data = json.load(f)
-        for n in data.get('nodes', []):
-            name = n.get('name')
-            if not name:
-                continue
-            v = n.get('vcpus')
-            h = n.get('hourly_usd')
-            out[name] = {
-                'vcpus': int(v) if isinstance(v, (int, float)) and v > 0 else None,
-                'hourly_usd': float(h) if isinstance(h, (int, float)) and h >= 0 else None,
-            }
-    except (OSError, ValueError, TypeError):
-        return {}
+    for name, n in node_facts.nodes(clusters_dir()).items():
+        v, h, spot = n.get('vcpus'), n.get('hourly_usd'), n.get('spot')
+        out[name] = {
+            'vcpus': int(v) if isinstance(v, (int, float)) and v > 0 else None,
+            'hourly_usd': float(h) if isinstance(h, (int, float)) and h >= 0 else None,
+            'takes_jobs': n.get('takes_jobs') is not False,
+            'spot': spot if isinstance(spot, bool) else None,
+        }
     return out
 
 
@@ -362,13 +329,13 @@ def cluster_info(cluster):
     fmt = (
         'printf "%s\\n" "$PROVIDER" "${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" '
         '"${PISOT_NODE_NAME:-}" "${WAKE:-}" "${PISOT_HOURLY_USD:-}" "${PISOT_WORKERS:-}" '
-        '"${PISOT_JOBS:+1}" "${PISOT_S3_QUEUE:+1}" "${NODE_SHAPE:-}"'
+        '"${PISOT_JOBS:+1}" "${PISOT_S3_QUEUE:+1}" "${NODE_SHAPE:-}" "${PISOT_LIVE_SETTINGS:-1}"'
     )
     rc, out = ops(cluster, fmt)
     if rc:
         return None
-    parts = (out.splitlines() + [''] * 10)[:10]
-    provider, status, budget, node_name, wake, hourly, workers, has_jobs, has_queue, node_shape = parts
+    parts = (out.splitlines() + [''] * 11)[:11]
+    provider, status, budget, node_name, wake, hourly, workers, has_jobs, has_queue, node_shape, live = parts
     try:
         budget = float(budget or 0)
     except ValueError:
@@ -396,6 +363,7 @@ def cluster_info(cluster):
         'jobs_enabled': bool(has_jobs),
         'queue_enabled': bool(has_queue),
         'node_shape': 'flex' if node_shape.strip().lower() == 'flex' else 'fixed',
+        'live_off': live.strip() == '0',
     }
 
 
@@ -681,8 +649,8 @@ class Watchdog:
         self.unstaffed = {}         # job id -> {'seen': a node was seen running it, 'empty_since': ts or None}
         self.last_good_jobs = None
         self.job_store = None
+        self.budget_unread = set()   # clusters whose live budget could not be read (logged once per outage)
         self.jobs_mod = None
-        self.fleet_meta_static = load_fleet_meta()
         self.last_fleet_meta = {}
         self.last_feeds = {}
         self.last_flex = {}         # flex node -> cleaned status_flex file, None (missing) or False (unreadable)
@@ -1029,6 +997,25 @@ class Watchdog:
             self.lower_stop.set()
             self.lower_thread.join(timeout=3)
 
+    def live_budget(self, name, info):
+        """`info` with the live PISOT_BUDGET_USD in place of the cluster file's budget, when one is set for this node
+        (docs/LIVE_SETTINGS.md). Unchanged when none is, without ORCH_JOBS_URI, for a cluster file with no budget (its
+        node runs no budget guard) or with PISOT_LIVE_SETTINGS=0, and when the bucket cannot be read."""
+        if not self.jobs_uri or info.get('live_off') or not info['budget'] > 0:
+            return info
+        node = info['node_name']
+        try:
+            got, unread = live_settings.live_budgets(self._init_job_store(), [node])
+        except Exception as exc:        # the job store itself could not be made
+            got, unread = {}, {node: f'{type(exc).__name__}: {str(exc)[:120]}'}
+        if node in unread:
+            if name not in self.budget_unread:
+                self.budget_unread.add(name)
+                log(f'{name}: live budget unreadable, using the cluster file\'s ${info["budget"]:g}: {unread[node]}')
+            return info
+        self.budget_unread.discard(name)
+        return dict(info, budget=got[node]) if node in got else info
+
     def check(self, name, mode):
         """One cluster: returns its row for the status file."""
         row = {'name': name, 'mode': mode}
@@ -1043,6 +1030,7 @@ class Watchdog:
             self.notify('Orchestrator: bad cluster file', f'{name}: cannot load clusters/{name}.env', key=('conf', name))
             return row
         self.alerted.discard(('conf', name))
+        info = self.live_budget(name, info)
         row['provider'] = info['provider']
         rc, out = ops(name, 'node_state')
         state = out.strip() if rc == 0 else 'unknown'
@@ -1489,13 +1477,14 @@ class Watchdog:
         age_sec = max(0, now_i - last_check) if last_check is not None else 0
         host = self.conf.get('ORCH_HOST') or socket.gethostname()
         nodes = []
+        facts = load_fleet_meta()        # read each round: a new or edited cluster file needs no restart
         includes_local = False
         for r in rows:
             cluster = r.get('name', '')
             meta = self.last_fleet_meta.get(cluster) or {}
             feed = self.last_feeds.get(cluster) or {}
             node_name = meta.get('node_name') or cluster
-            static = self.fleet_meta_static.get(node_name) or self.fleet_meta_static.get(cluster) or {}
+            static = facts.get(node_name) or facts.get(cluster) or {}
             provider = r.get('provider') or meta.get('provider') or 'unknown'
             if provider == 'local':
                 includes_local = True
@@ -1576,6 +1565,8 @@ class Watchdog:
                 'spend_usd': spend_usd,
                 'remaining_usd': remaining_usd,
                 'wake': wake,
+                'takes_jobs': static.get('takes_jobs', True),
+                'spot': static.get('spot'),
                 'jobs_enabled': bool(meta.get('jobs_enabled')),
                 'queue_enabled': bool(meta.get('queue_enabled')),
                 'disk_free_gb': disk_free,

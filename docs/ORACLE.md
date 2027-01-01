@@ -113,10 +113,20 @@ One thing works but is young, and one still needs work.
 
 Oracle provides a free tier with specific limits and reclamation rules.
 
-* **Allowance:** 2 OCPU and 12 GB A1 (1,500 OCPU-hours, 9,000 GB-hours/month), 200 GB block storage, 20 GB object storage. Shared across all A1 nodes.
+* **Allowance:** 2 OCPU and 12 GB A1 (1,500 OCPU-hours, 9,000 GB-hours/month), 200 GB block storage, 20 GB object storage. Shared across all A1 nodes. Oracle cut it from 4 OCPU and 24 GB around August 2026 (its Always Free page, checked 2026-12-25). Up to 2 free x86 micro machines as well; we use one.
 * **Idle reclamation:** on a free-tier account, Oracle may stop an Always Free machine idle for 7 days (CPU, network, and memory all under 20% at the 95th percentile). Upgrading to pay-as-you-go keeps the allowance and ends reclamation.
 * **Not measured yet:** enable the CPU minute log ([ORCHESTRATOR.md](ORCHESTRATOR.md#cpu-minute-log)) and check with `cluster/orchestrator/keepalive.py` ([ORCHESTRATOR.md](ORCHESTRATOR.md#keep-alive-check-for-the-free-micro)).
 * **Jobs:** the micro takes none. **Trial:** $300 credit lasts 30 days.
+
+### Which cloud to spend first
+
+Use the credit that ends soonest first.
+
+1. **Oracle:** its $300 trial credit lasts 30 days from signup.
+2. **Google:** its cap is $300 ([BILLED_COST.md](BILLED_COST.md)).
+3. **AWS:** the lowest cap, $200, but the strongest cluster: three `c7i.8xlarge` nodes, 96 vCPU in all.
+
+The end dates of the Google and AWS credits are not recorded here.
 
 ## Arm and the proof
 
@@ -168,12 +178,12 @@ Quota (`oci limits resource-availability get`) showed 13 E5, 16 E3, 10 Standard3
 
 ### Small group and big node
 
-**Any mix of Oracle nodes is allowed** (Drew, 2026-12-31). The old "small or big, never both" rule is gone; only Oracle's own limits decide what fits, and stopped nodes count toward them. These are two burst-script settings. `docs/fleet.json` and the dashboard call every one of these nodes one group, `oracle` (ORA).
+**Any mix of Oracle nodes is allowed** (Drew, 2026-12-31). The old "small or big, never both" rule is gone; only Oracle's own limits decide what fits, and stopped nodes count toward them. These are two burst-script settings. The dashboard calls every one of these nodes one group, `oracle` (ORA).
 
 - **Small group (`oci-burst.conf`, no `BURST_GROUP`):** `oci-<family>-ad<N>`, `status_oci_<family>_ad<N>.json`, dashboard `ORA-<FAMILY>`.
 - **Big node (`oci-burst.big.conf`, `BURST_GROUP=big`):** `oci-big-1`, `status_oci_big_1.json`, dashboard `ORA-E5-12` ([example](../cluster/ops/oci-burst.big.conf.example)).
 - **Replacing the small group with the big node (optional):** `bash cluster/ops/oci_burst.sh teardown`, then `bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf go`. Teardown archives only `/var/lib/pisot/data` to `~/pisot-archives`, then deletes machine and boot disk (`--preserve-boot-volume false`). Other disk files (e.g. `/var/lib/p1kit`) must be rebuilt.
-- **Hint file:** `go` and `teardown` write `status_oci_config.json` (`group`, `nodes`, `updated_ts`) from generated cluster files. Dashboard starts ORA on from the Oracle nodes in `docs/fleet.json` instead ([DASHBOARD.md](DASHBOARD.md), "Provider switches").
+- **Hint file:** `go` and `teardown` write `status_oci_config.json` (`group`, `nodes`, `updated_ts`) from generated cluster files. Dashboard starts ORA on from the Oracle machines in `status_fleet.json` instead ([DASHBOARD.md](DASHBOARD.md), "Provider switches").
 
 ### `oracle-small-3`
 

@@ -54,8 +54,9 @@ A switch hides the provider's status pill.
 * **One visit only:** `?disable=ora,aws` hides those providers for that visit and saves nothing.
 * **Totals still count:** the totals, the heat map and its work marks include every provider, switched on or not.\
   The sparkline draws the nodes of the providers switched on.
-* **Oracle starts on when an Oracle node exists:** there is one Oracle switch, ORA, for every Oracle node.\
-  The page reads `docs/fleet.json` and switches ORA on if a node of group `oracle` has state `exists`.
+* **Oracle starts on when an Oracle machine exists:** there is one Oracle switch, ORA, for every Oracle node.\
+  The page reads the live node list, `status_fleet.json`, and switches ORA on if an Oracle node there has a machine, running or stopped.
+  * **Flex nodes:** one with no machine has state `none` and does not count; with a machine it counts like any other.
   * **No file:** if it cannot be read, or lists no such node, ORA starts off.
   * **Old names:** `oracle`, `oci`, `ora-small`, `ora-big`, `big` and a saved `orb` all mean ORA, in a `?disable=` link and in a saved setting.
   * **Running:** ORA also switches itself on, with no banner, once any Oracle node runs, and stays on for the visit.\
@@ -69,7 +70,7 @@ So the page does not let a running provider stay hidden.
 
 * **What happens:** if a provider is switched off while it is running, the page switches it back on.\
   If you switched it off by hand during this visit, a red banner names the provider and says why, and stays until you press Dismiss.\
-  A provider that was off from the start (ORA with no Oracle node in `docs/fleet.json`, or a choice saved earlier) comes back on quietly.
+  A provider that was off from the start (ORA with no Oracle machine in `status_fleet.json`, or a choice saved earlier) comes back on quietly.
 * **What counts as running:** a live feed, or a node that a fresh orchestrator file lists as `running` ([ORCHESTRATOR.md](ORCHESTRATOR.md)).\
   A stale feed or an old orchestrator file does not count.
 * **When a switch works again:** once the provider has stopped, switching it off sticks.
@@ -79,7 +80,8 @@ If you add anything per provider (a pill, marker or list), either leave it out o
 
 ## Job queue timeline
 
-The **Jobs** button sits beside **THE GRID**, left of the piece-queue pills.\
+On desktop the neutral **Jobs** button sits in the right-hand control cluster, left of the piece-queue pills.\
+On a phone the queue pills sit right of **GRID** and **Jobs** spans the full width below, with queued, running and done counts.
 It opens a floating timeline over the grid; the grid itself never moves.
 
 * **Next:** queued jobs in feed order (`state: "on"` with no active node), with position, priority, proof/test kind, scope, eligible nodes, budget, waiting age and purpose.
@@ -101,7 +103,11 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   Spend is not repeated there: the cost KPI has it.
 * **Heartbeat:** the ring beats whenever a source that drives the system publishes something newer than it has shown.\
   The sources are every node feed and the orchestrator's file, which counts as live for 5 of its own check intervals.\
-  The number beside it is the age of the newest beat from any of them.
+  The number beside it is the time since the last beat.
+* **Steady beats:** a live pulse's beat plays 1.2 s after the pulse was sent (`TICK_BEHIND_MS`), so a slow link that delivers pulses in bunches still gives one beat a second.\
+  The figures are not held back. A pulse later than 1.2 s beats when it arrives, so a real stall still shows.\
+  `pisotBeats` in the browser console counts beats `played`, `late` and `skipped` (less than 0.9 s after the last).\
+  Check: `python3 analysis/test_dashboard_steady_beats.py`.
 * **Provider dots:** the status pills, one per provider switched on (see Pills above).
 * **Pulsing dots:** a live dot pulses like the ring, once for each publish of its own feed.\
   That covers the corner dot on each provider pill and the orchestrator bar's dot.\
@@ -124,7 +130,7 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
     It reads its own feed (`status_oci_free_micro.json`); while the orchestrator's file is fresh the row says `running`, because that file comes from the same machine.
   * **Disk:** a live row ends in `disk used/total GB`, read by the node itself (`watch_status.py`, field `disk`, GB of 2^30 bytes) once a minute.\
     It is a measurement, so a stopped node shows none, and it turns amber at 85% full.\
-    The planned sizes stay in `docs/fleet.json`; set `PISOT_DISK_PATH` to measure a disk other than the one holding the watcher.
+    The smallest and largest size per cloud are in `docs/disks.json`; set `PISOT_DISK_PATH` to measure a disk other than the one holding the watcher.
 * **No refresh button:** the bar redraws with the rest of the page each time it polls. `Nodes` is its only button; `analysis/test_dashboard_orchbar.py` checks that.
 
 ## Frozen disks in the Nodes list
@@ -134,7 +140,7 @@ The last cell of each node's row shows the ones made from that node, so what it 
 
 * **What it shows:** `🧊 3`, `28.65/160 GB` and `≤$1.43/mo`.\
   That is how many there are, the data they hold out of the size they were made at, and the monthly cost of holding that data.
-* **Where it comes from:** `docs/fleet.json` (`disks.frozen` and `disks.rates`), which the page already reads every few minutes.\
+* **Where it comes from:** `docs/disks.json` (`disks.frozen` and `disks.rates`), which the page reads every few minutes.\
   A disk counts under its `source_node`, wherever it is stored.
 * **`≤` before a cost:** the figure is at most the bill.\
   AWS bills only the blocks a snapshot adds to its chain, and the size AWS reports is the whole snapshot.
@@ -146,18 +152,18 @@ The last cell of each node's row shows the ones made from that node, so what it 
 
 ### Keeping the figures current
 
-The sizes and rates are written into `docs/fleet.json`.\
+The sizes and rates are written into `docs/disks.json`.\
 They are only as new as the day they were read, which the hover shows.
 
 * **Read them:** `python3 cluster/ops/disk_sizes.py`, in WSL where the cloud tools and the private id file are.\
   It lists and describes snapshots, which is free, and matches each one to its alias by the id file.\
   It prints no id and writes nothing.
-* **Record them:** add `--write`, then run `python3 checks/check_fleet.py --write` so `docs/FLEET.md` follows.
-* **Rates:** `disks.rates` in `docs/fleet.json`, each with its source and the day it was read.\
+* **Record them:** add `--write`, then run `make check-fleet`.
+* **Rates:** `disks.rates` in `docs/disks.json`, each with its source and the day it was read.\
   Change them by hand when a cloud changes its price.
 * **Checked:** `make check-fleet` fails on a missing rate, a stored size above the disk's size, or a stored size with no date.\
   It only warns about a disk whose data has not been read.
-* **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_fleet.py`.
+* **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_nodes.py` (the checks).
 
 ## Flex node colours
 
@@ -189,7 +195,9 @@ It shows CPU use by default; the `Throughput` button switches it to nodes search
 * **Hover:** a crosshair and a tooltip list every busy node's value at that sample.\
   Under a mouse the drawing is held still; leaving it catches up at once.
 * **Saved on this device:** the choice of CPU or throughput is kept in `localStorage`.
-* **Where the samples come from:** each feed's `history`, which `watch_status.py` writes with `ts`, `nps` and `cpu`.
+* **Where the samples come from:** each feed's `history`, which `watch_status.py` writes with `ts`, `nps` and `cpu` every 30 s.
+* **Live end:** the right end of a live node's line follows the newest pulse, so it moves every second between samples.\
+  The CPU figure is the node's average over the last 10 s, so the end moves smoothly rather than jumping.
 
 ## One row for every t
 
@@ -200,7 +208,6 @@ The proof's rows and each test run's rows are drawn by the same function, so a c
 * **A view:** each kind of row has a view that says which cells it shows, which nodes are working for it, and its own marks.\
   The proof is one view and each test run is another.
 * **Node marks:** one per node that is online and whose box is on, in a fixed order, lit only for nodes working for that row's view.\
-  The tick box "only working nodes' marks" draws only the lit ones (kept in `localStorage`).\
   The rule for test runs is in [TEST_RUNS.md](TEST_RUNS.md), "The shared visuals".
 * **A new kind of row:** add a view and call `heatRowHtml`; do not copy the row markup.
 * **Sampled cells:** a run whose `stages.json` says `sampled: true` (`analysis/sampler_feed.py`) draws its cells as dots, active or done, never solid.\\
@@ -270,7 +277,7 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 
 ## When the page redraws
 
-The page redraws about once a second, and polls the feeds less often.
+The page redraws about once a second, as node pulses arrive, and polls the feeds less often.
 A redraw that ran while a poll was still on its way drew what the page had, and the layout jumped.
 
 * **First visit:** the page holds its redraws until the first poll has landed.\
@@ -281,6 +288,34 @@ A redraw that ran while a poll was still on its way drew what the page had, and 
   Ages and pulses keep moving as before.
 * **A hung network:** the hold ends after `HOLD_MAX_MS` (8 s), so the page never freezes on a poll that does not return.
 * **Code:** `holdRender()` in `docs/dashboard.html`, read by `uiTick` and `scheduleRender`.
+
+The page is blank until the first poll lands, so the first poll must be short. On a slow link each round trip counts.
+
+* **Asked for together:** `pollFull()` asks for every file at once; no request waits for another's answer.
+* **Started early:** the `earlyFeeds` script at the top of the page sends the first poll's requests while the rest of the page is still downloading.\
+  `fetchOpt()` uses each of those answers once, and only within `EARLY_MAX_MS` (10 s).
+* **Adding a feed:** add it to the `earlyFeeds` list too. `analysis/test_dashboard_parallel.py` fails if the two differ.
+
+### One reply from the relay
+
+When the relay has snapshots switched on, one request (`GET /snapshot`) brings all the status files, the job list included, compressed.
+
+* **When:** the first poll, a return from the background, and each read of the job list. Other polls stay with the bucket, where an unchanged file costs nothing.
+* **Switched on by the relay:** it says `{"snapshot": true}` on its WebSocket, and the page keeps its address for the next load. A first visit still asks the bucket.
+* **Fallback:** a relay that fails, or takes more than `SNAP_MS` (2.5 s), is skipped and every file comes from the bucket. A file it leaves out is asked for directly.
+* **Counters:** `__earlyFeeds.relayed` and `__earlyFeeds.direct` in the browser console; `snapshots` in the relay's `GET /stats`.
+* **Check:** `python3 analysis/test_dashboard_snapshot.py`.
+
+## Ticking actions
+
+Each node sends a pulse every 1 s (`PISOT_STATUS_INTERVAL`). Every action in it carries the exact time the worker logged it (`ts`, to the millisecond).
+
+* **Playback:** the page shows an action `TICK_BEHIND_MS` (1.2 s) after it happened, so actions that arrived together still tick one by one, and nodes working in parallel tick in parallel.
+* **What ticks:** the action's emoji hops in the event line, and appears in the node's slot beside its `t` row. The slot's tooltip gives the exact time.
+* **Clocks:** times are read on each node's own clock. The page corrects for the difference with the quickest of the last 30 pulses.
+* **Bursts:** a pulse carries the last 8 actions, or up to 24 when they all happened in the last 2 s (`PULSE_BURST` in `watch_status.py`). Above about 24 actions a second per node, some do not tick; the counts stay right.
+* **Piece-queue work:** `pieces.json` holds counts only, so those actions raise the counts but do not tick.
+* **Check:** `python3 analysis/test_dashboard_ticks.py`.
 
 ## Intro page
 

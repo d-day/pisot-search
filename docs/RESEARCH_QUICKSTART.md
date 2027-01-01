@@ -24,7 +24,7 @@ Dated summaries in `docs/` can lag behind the ledger, so read the files below as
 
 * **Live proof frontier:** `muse-resume/pipeline/q_search_results.jsonl`, `muse-resume/pipeline/ledger/`, `docs/certified_rows.json`, and `docs/exclusion_library.json`.
 * **Active cuts and review status:** [`CUTS_AND_EXCLUSIONS.md`](CUTS_AND_EXCLUSIONS.md) and [`FABLE_REVIEW.md`](FABLE_REVIEW.md).
-* **Live machines and budgets:** [`FLEET.md`](FLEET.md) (generated from `docs/fleet.json`).
+* **Live machines and budgets:** `python3 cluster/ops/job.py status`, or the dashboard.
 * **Git, test and cloud-node traps:** [`DEV_ENVIRONMENT.md`](DEV_ENVIRONMENT.md).
 
 ## Fast local checks (no proposal needed)
@@ -144,6 +144,6 @@ These details have surprised agents on their first cluster run.
 * **Never hand-edit `node.env` or write `test.env` yourself.**\
   Always queue work through `job.py` or `evaluate.py` so reports, answer checks, and dashboard cards work.
 * **Check live fleet state before proposing.**\
-  Read `python3 cluster/ops/job.py status` and `docs/FLEET.md` rather than relying on older handoff notes.
+  Read `python3 cluster/ops/job.py status` rather than relying on older handoff notes.
 * **Do not count `BUDGET_EXCEEDED` or partial runs as exclusions.**\
   Unfinished work is undecided until an exact checker verifies complete coverage.

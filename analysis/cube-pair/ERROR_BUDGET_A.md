@@ -80,7 +80,7 @@ Each row names the place that stops the cut, the build or the test suite when th
 - **Exact moments:** after `cpc_cert` passes, every `vb_prepare` call of the slice runs `vb_prepare_checked`, which does each `__int128` step with `__builtin_*_overflow`. It acts on an overflow before either magnitude estimate may return early.
 - **After an overflow:** the cut goes off for the rest of the slice and `cpc_ovf` counts one. Checking goes on to the end of the slice (`vb_chk`), and `cpc_ovf_nodes` counts every node where it found an overflow.
 - **Level 1:** `vb_prepare(1, ...)` runs before `cpa_prepare` switches checking on, so that one call is unchecked. Its values are below `2^20`, far from any limit.
-- **x86-64 only:** every node in `docs/fleet.json` is x86-64 today, so `long double` is the 80-bit x87 format everywhere.
+- **x86-64 only:** every node in the fleet is x86-64 today, so `long double` is the 80-bit x87 format everywhere.
 - **No test macros:** `CPA_TEST_CUT`, `CPA_KILL_BELOW`, `CPC_TEST_ALLOW_*`, `CPC_TEST_STOP_AT`, `CPC_TEST_HOOKS` and `CK_DUMP_A*` stop the compile with `#error` unless `ENUM_Q_TEST_BUILD` is also set. The build scripts refuse all of them, `ENUM_Q_TEST_BUILD` included.
 - **Who sets `ENUM_Q_TEST_BUILD`:** the unit tests, and `certify_consts_a.py`, whose `CK_DUMP_A` build prints the constants and exits without searching. That script is the one documented exception in the repository scan.
 - **Right constants:** `cpc_cert` re-derives the cut's constants on every `E_1` slice where the gate holds, as the next section explains. A failure counts `cpc_cert_fail`.

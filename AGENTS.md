@@ -27,7 +27,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 ### Where things are
 
 - INDEX: Project map, archive (`archive-2026-12`), cost docs, certificates, Fable review queue and cluster docs live in [README.md](README.md) and `docs/`.
-- FLEET: [docs/FLEET.md](docs/FLEET.md), generated from `docs/fleet.json`. Update `docs/fleet.json` in the same PR that deploys, resizes or deletes a node (`make check` enforces it).
+- FLEET: A node is its own cluster file (`PRIVATE-CONFIG`); there is no other list to update. When you deploy, resize or delete a node, change that file. `bash cluster/ops/node.sh describe all` shows each node and its state.
 - FLEET-STATUS: Live node states and queued jobs are read via `python3 cluster/ops/job.py status` (`~0.7 s`, no cluster files or credentials needed) from `https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_fleet.json` and `.../status_jobs.json`. Use `job.py fleet --live` for a fresh cloud check.
 - STALE-WARNING: When `job.py status` or `job.py fleet` prints `WARNING: this checkout is N commits behind origin/main`, run `git fetch` and read `git show origin/main:AGENTS.md` before you propose or run anything. The tool fetches by itself once an hour, so with no warning you need no extra git.
 - TESTS: `analysis/`, `cluster/` and `checks/` (follow `TEN-SECOND-RULE`: single <=10s file locally, full suites in CI or on a node).
@@ -40,7 +40,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - OFF-BY-DEFAULT: New behaviour stays off until it is approved.
 - PROVE-IT: For search/pipeline changes, show identical output against `main` or measured numbers; treat `BUDGET_EXCEEDED` survivors as undecided.
 - DIAGNOSTICS: Build in counters or logs from the start so new code paths show whether they ran and what they did.
-- DISKS: Default small disks (`50 GB` Oracle); declare `--disk-gb` for large data, keep resumed runs on the same node, and record disks by alias in `docs/fleet.json` (cloud IDs in gitignored `docs/disk_ids.local.json`).
+- DISKS: Default small disks (`50 GB` Oracle); declare `--disk-gb` for large data, keep resumed runs on the same node, and record disks by alias in `docs/disks.json` (cloud IDs in gitignored `docs/disk_ids.local.json`).
 
 ## Testing and benchmarking
 
@@ -104,13 +104,13 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Model routing
 
-- TIER-MATRIX: Wizards: `math-fable` (fallback `hard-opus-5-5`), `gpt-6.3-astra` `high`, no Gemini math substitute. Stewards: `hard-opus-5-5`, `gpt-6.2-sol` `high`, `gemini-4-neon` `high`. Smiths: Sonnet 5.5, `gpt-6.1-terra` `medium`, `gemini-helium` `medium`. Squires: Haiku / flash / mini `low`. Cross-vendor delegation is pre-approved; details in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md).
-- SAFETY-FALLBACK: Claude 5.6 flags pisot math work; pin Claude 5.5 (`hard-opus-5-5`, Sonnet 5.5) and include the vocabulary note in briefs.
+- TIER-MATRIX: Wizards: `fable` (fallback `opus-5-5`), `gpt-6.3-astra` `high`, no Gemini math substitute. Stewards: `opus-5-5`, `gpt-6.2-sol` `high`, `gemini-4-neon` `high`. Smiths: Sonnet 5.5, `gpt-6.1-terra` `medium`, `gemini-helium` `medium`. Squires: Haiku / flash / mini `low`. Cross-vendor delegation is pre-approved; details in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md).
+- SAFETY-FALLBACK: Claude 5.6 flags pisot math work; pin Claude 5.5 (`opus-5-5`, Sonnet 5.5) and include the vocabulary note in briefs.
 - NO-ROUTINE-CERT: Never certify a proof step or prune on a routine model; spot-check before relaying.
 
 ### Mathematical research triggers
 
-- MATH-ROLE: Use `math-fable` or `ASTRA` (never the author as independent reviewer) for anything that changes or judges what the search excludes.
+- MATH-ROLE: Use `fable` or `ASTRA` (never the author as independent reviewer) for anything that changes or judges what the search excludes.
 - CAPS-EXCLUSIONS: `ASTRA_EXCL_L`, `CLAIMED` and `range(2, 61)` in `worker.py`, and `analysis/root_caps/`.
 - ENUM-CUTS: Endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds in `enum_q.c`.
 - VERIFIERS: `analysis/astra/`, `certificates/`, and `decide_astra_candidates` and `astra_exact` in `pisot_solver.py`.

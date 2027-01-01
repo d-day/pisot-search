@@ -1,9 +1,9 @@
 {
  "pin_for": "compact",
- "date_verified": "2026-12-31",
+ "date_verified": "2027-01-01",
  "verifier": {
   "path": "cluster/ledger_archive.py",
-  "blob_sha": "5fc64328f875b6aa6ec92e528954206ab52d25ee",
+  "blob_sha": "a0ee328c06d5e85d6287869c7dc136aacd2e11ca",
   "command": "python3 cluster/ledger_archive.py summarize --check"
  },
  "inputs": [
@@ -13,11 +13,11 @@
   },
   {
    "path": "cluster/ledger_archive.py",
-   "blob_sha": "5fc64328f875b6aa6ec92e528954206ab52d25ee"
+   "blob_sha": "a0ee328c06d5e85d6287869c7dc136aacd2e11ca"
   },
   {
    "path": "muse-resume/pipeline/committed_ledger.py",
-   "blob_sha": "8b74b0fad570a54fa0552c13467f56d3c72e4260"
+   "blob_sha": "302c64c4961f9ab353f1d90301fbe91c346d67c2"
   },
   {
    "path": "muse-resume/pipeline/ledger/reference_only.json",
@@ -177,7 +177,7 @@
   },
   {
    "path": "muse-resume/pipeline/watch_status.py",
-   "blob_sha": "82fd366cd92689dd65ffd6fe33f16f8bde400b7a"
+   "blob_sha": "e7f8322bc3fea5057d7e169ec6023748e4da7971"
   }
  ]
 }

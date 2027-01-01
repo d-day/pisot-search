@@ -10,12 +10,18 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+import example_nodes  # noqa: E402
 import snapshot_volume as sv  # noqa: E402
 
 # Built from parts so this file holds nothing that looks like a real cloud id (checks/check_secrets.py).
 SNAP = 'snap' + '-' + '0' + 'a' * 16
 VOL = 'vol' + '-' + '0' + 'b' * 16
 INST = 'i' + '-' + '0' + 'c' * 16
+
+
+def setUpModule():
+    example_nodes.no_real_files(sv.node_facts)      # a laptop's real cluster files must not change an answer
 
 
 def fleet():
@@ -64,12 +70,25 @@ def go(argv, aws, ids=IDS, inp=None):
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
         json.dump(ids, f)
     try:
-        with mock.patch.object(sv.check_fleet, 'load', return_value=fleet()), \
+        with mock.patch.object(sv, 'load_fleet', return_value=fleet()), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = sv.main(['--ids', f.name] + argv, run=aws, ask=(lambda prompt: inp or 'n'))
     finally:
         os.unlink(f.name)
     return rc, out.getvalue(), err.getvalue()
+
+
+class LoadFleet(unittest.TestCase):
+    def test_disks_come_from_disks_json_and_nodes_from_the_cluster_files(self):
+        with example_nodes.only(sv.node_facts):
+            f = sv.load_fleet()
+        self.assertIsInstance(f['disks']['frozen'], list)
+        n = sv.node_of(f, 'aws-east1')
+        self.assertEqual((n['place'], n['cluster_file']), ('us-east-1', 'aws-east1'))
+        with self.assertRaises(sv.Stop):
+            sv.node_of(f, 'gcs-cent1')                    # Google
+        with self.assertRaises(sv.Stop):
+            sv.node_of(f, 'no-such-node')
 
 
 class Attach(unittest.TestCase):

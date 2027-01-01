@@ -2,7 +2,7 @@
 
 > **Historical snapshot (2026-12-20).**\
 > Machine states, `PISOT_AWS_LIB` defaults, and legacy launch commands below are from 2026-12-20.\
-> For live fleet state and current job commands, read [`FLEET.md`](FLEET.md), [`JOBS.md`](JOBS.md), [`cluster/node/README.md`](../cluster/node/README.md), and [`RESEARCH_QUICKSTART.md`](RESEARCH_QUICKSTART.md).
+> For live fleet state and current job commands, run `python3 cluster/ops/job.py status` and read [`JOBS.md`](JOBS.md), [`cluster/node/README.md`](../cluster/node/README.md), and [`RESEARCH_QUICKSTART.md`](RESEARCH_QUICKSTART.md).
 
 > **Cleanup note.**\
 > Files this record names that no longer exist (for example `cluster/control/`, `docs/control-mockup.html`, `cluster/all_shards_watchdog.sh`, `muse-resume/old_racer/`, `docs/archive/`, `analysis/test_patches.py`) were removed in the dead-code cleanup.\
@@ -34,7 +34,7 @@ This lists the machines as they were on 2026-12-20.
   The GCP node keeps billing until someone stops it.\
   Per `AGENTS.md`, show the costs and ask before launching or restarting anything.\
   For a job, the system picks the node (`job.py start ... --wake auto`); for a new machine or a resize, Drew chooses where.
-- **Retained on AWS:** 7 EBS snapshots on 2026-12-25 (2 in `us-east-1`, 3 in `us-east-2`, 2 in `us-west-2`), plus 1 Google snapshot. The list with what each is for is in `docs/FLEET.md`, "Frozen disks".
+- **Retained on AWS:** 7 EBS snapshots on 2026-12-25 (2 in `us-east-1`, 3 in `us-east-2`, 2 in `us-west-2`), plus 1 Google snapshot. The list with what each is for is in `docs/disks.json`.
 - **Cloud CLIs (in WSL Ubuntu):** `gcloud` (`~/google-cloud-sdk/bin/gcloud`), `aws` (`~/.local/bin/aws`), and `gh` on Windows (`C:\Program Files\GitHub CLI\gh.exe`, signed in as `d-day`).\
   Exact IDs and bucket URIs stay in local `docs/operational_secrets.md` / `docs/CONTROL_HISTORY.md` (gitignored).
 - **Quotas:** AWS Paid Plan (free credits first), 32 Spot vCPUs in us-east-1/us-east-2/us-west-2/eu-north-1, 5 elsewhere; GCP stays at 32 vCPUs (96-vCPU request denied).
@@ -80,7 +80,7 @@ These are the set ways of doing routine jobs, so that no work is lost.
 Never wipe `q_search_checkpoint/` unless explicitly asked (in-flight checkpoints routinely hold 40–120B nodes / $5–$15 of work):
 1. Check which nodes write to the S3 queue.
    - **On the queue:** a node writes each finished cell to `s3://<status-bucket>/queue/t12-13/done/` itself (`cluster/s3_queue.py`), so there is nothing to sync by hand before a restart.
-   - **Which nodes:** `docs/FLEET.md` notes which ones reach S3.\
+   - **Which nodes:** the nodes whose cluster file sets `PISOT_JOBS` reach S3.\
      `gcs-cent1` is listed as reaching it (its credentials were not tested); the old GCP shard (`--shard 0/4`) did not.
 2. Ask before restarting a node that is not on the queue.
    - **Why:** it keeps its rows only in its own `data/` folder.
@@ -142,7 +142,7 @@ These are problems with running the project from a Windows computer.
 3. **Status feed key names:** Reuse `status_aws.json` for `AWS-e1` and `status_aws_west2.json` for `AWS-w2` so the dashboard quadrants resume seamlessly.
 4. **Never `git reset --hard` on an instance:** Because `q_search_results.jsonl` is git-tracked, a hard reset wipes local progress.\
    Always update scripts with single-file checkout (`git fetch origin main && git checkout origin/main -- muse-resume/pipeline/watch_status.py`).
-5. **Post-redeploy cleanup:** Once replacement instances are verified running and reporting green, delete the retained snapshots that `docs/FLEET.md` ("Frozen disks") says are kept until the redeploy; their ids are in the local `docs/disk_ids.local.json` and add the new instance IDs to `cluster/all_shards_watchdog.sh`.
+5. **Post-redeploy cleanup:** Once replacement instances are verified running and reporting green, delete the retained snapshots that `docs/disks.json` says are kept until the redeploy; their ids are in the local `docs/disk_ids.local.json` and add the new instance IDs to `cluster/all_shards_watchdog.sh`.
 6. **Prefer the node agent for new nodes:** `cluster/ops/deploy.sh <cluster>` creates a node that installs `cluster/node/` itself, and `stop.sh` / `start.sh` / `update.sh` / `teardown.sh` manage it.\
    Restore the unwind archive into the node's `/var/lib/pisot/data` before its first worker start (the same checkpoint rules apply).
 

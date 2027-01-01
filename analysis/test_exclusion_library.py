@@ -199,12 +199,11 @@ class ExclusionLibrary(unittest.TestCase):
         self.assertIn('cert: false, certTop: false', tpl)    # off, and under the exclusions, until asked
         self.assertNotIn('certified-rows', [o['id'] for o in self.data['left_out']])
 
-    def test_the_dashboard_links_to_the_explorer_from_the_heat_map_box_only(self):
-        # The header's "Exclusions" tab was removed on purpose; the heat-map box keeps the one link.
+    def test_the_explorer_is_orphaned_but_still_built(self):
+        # Orphaned on purpose: built, but no dashboard link.
         with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
             html = f.read()
-        self.assertEqual(html.count('href="exclusion_library.html"'), 1)
-        self.assertRegex(html, r'class="heat-hint" href="exclusion_library.html"')
+        self.assertEqual(html.count('href="exclusion_library.html"'), 0)
         self.assertTrue(os.path.exists(os.path.join(REPO, 'docs', 'exclusion_library.html')))
 
 

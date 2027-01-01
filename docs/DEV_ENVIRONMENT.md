@@ -29,9 +29,14 @@ Traps in git workflows, file edits, and agent tools.
 - **Huge background logs & `t3_background_wait`:** background logs can reach 46 MB (never Read whole; use `tail`, `grep`, or `offset`/`limit`); `t3_background_wait` returns `task_not_found` after completion (read the output file).
 - **Redacting `ntfy` topics:** the topic appears as `PISOT_NTFY_TOPIC=<topic>` in `node.env` and diffs, not just `ntfy.sh/<topic>` URLs.\
   Filter env lines too, or do not print those files.
-- **Delegated `hard-opus` stops with a `[cryptanalysis]` safety redirect:** the model misreads search words (cut, prune, exclude, certificate, witness, LLL) as cryptography. Retry once on `hard-opus-5-5` with the vocabulary note from the top of `AGENTS.md`, and keep the brief as strong; see "Safety stops" in `MODEL_ROUTING.md`.
+- **Delegated `opus` stops with a `[cryptanalysis]` safety redirect:** the model misreads search words (cut, prune, exclude, certificate, witness, LLL) as cryptography. Retry once on `opus-5-5` with the vocabulary note from the top of `AGENTS.md`, and keep the brief as strong; see "Safety stops" in `MODEL_ROUTING.md`.
 - **Account IDs in public Actions logs:** a job's step settings print repository variables (`vars.*`) in plain text, and this repository's Actions logs are public.\
   Cause: only secrets are masked in logs. Fix: pass account or federation IDs as repository secrets (`secrets.*`), even when they are not credentials; if a log already printed them, delete it (`gh api -X DELETE repos/OWNER/REPO/actions/runs/RUN/logs`).
+- **`check-certify-pin` fails in CI but `checks/certify_pin.py` passes locally:** the local check matches, and CI names `docs/certified_rows.json` (or another pinned file) as a changed blob.
+  - Cause: `checks/certify_pin.py --write` reads blob ids from the git index (`git ls-files -s`), not from the working file.
+  - Result: regenerate `docs/certified_rows.json` and run `--write` before `git add`, and the pin keeps the old blob; the local check then compares the index with that same old blob.
+  - Fix: `python cluster/certify_rows.py`, then `git add docs/certified_rows.json`, then `python checks/certify_pin.py --write`, then `git add checks/certify_pin.json`.
+  - Confirm: `python checks/certify_pin.py` and `python cluster/certify_rows.py --check`.
 
 ## Testing
 
@@ -174,7 +179,13 @@ Rules for reading cloud logs, listing disks, and avoiding data loss.
 - **`A1B0` twin wait:** a B δ=0 cell waits for its A δ=1 twin to cache candidates, then filters in seconds (e.g. B13 δ0 L8 took 2 s); a second node cannot speed it up.
 - **Oracle compartment:** nodes and boot volumes live in the `pisot` compartment, not tenancy root; find its id with `oci iam compartment list --compartment-id <tenancy>` (`oci bv boot-volume list` / `oci compute instance list` on root return empty).
 - **AWS list wrappers & GCP Hyperdisk quotas:** unwrap `Snapshots`/`Volumes`/`Images` from `aws ec2 describe-*`; GCP `DISKS_TOTAL_GB` ignores Hyperdisks (`storageBytes` is what snapshots bill, not source disk size).
-- **No cloud IDs in tracked docs:** use aliases in `docs/fleet.json` and keep IDs in gitignored `docs/disk_ids.local.json` (enforced by `make check-secrets`).
+- **No cloud IDs in tracked docs:** use aliases in `docs/disks.json` and keep IDs in gitignored `docs/disk_ids.local.json` (enforced by `make check-secrets`).
 - **Destructive Spot actions:** Spot root volumes have `DeleteOnTermination=true`, and cancelling a persistent Spot request while stopped terminates the instance and volume (~14 min later).\
   Snapshot and wait for `completed` before cancelling or terminating; to pause, stop the service instead.\
   To inspect a stopped disk safely, create a volume from a snapshot, attach to a throwaway Ubuntu helper in the same AZ, mount `-o ro,noload`, then tear down helper and copy volume.
+- **Ledger record "in the store manifest but not in this checkout" (`StoreMissing`):** symptom: a reader or tool stops with that message for one cell file.\
+  Cause: the record is listed in `muse-resume/pipeline/ledger/store_manifest.json` and is not in git or the local cache `muse-resume/pipeline/ledger_cache/`.\
+  Fix: where the store settings exist, run `python3 cluster/ledger_store.py fetch <t14/cell file>`; it prints the size first.\
+  Without settings, as on nodes today, it exits 2 with "no access". Never copy a record in by hand: every read checks its sha256 against the manifest.
+- **Store manifest is pinned as a blob:** `.gitattributes` keeps `store_manifest.json` at LF; a CRLF copy changes the blob id and `checks/certify_pin.py` fails.\
+  Fix: `rm` the file and `git checkout -- muse-resume/pipeline/ledger/store_manifest.json`.

@@ -6,7 +6,7 @@
 //     "ora": {tag: feed}, "orch": status_orchestrator.json, "orchNode": the orchestrator machine's own feed,
 //     "disable": [provider keys the user switches off before this render],
 //     "enable": [provider keys the user switches on before this render],
-//     "fleet": docs/fleet.json (or part of it), read before this render, as the page does every few minutes,
+//     "disksFile": docs/disks.json (or part of it), read before this render, as the page does every few minutes,
 //     "saved": [provider keys off as if saved on an earlier visit, not switched by hand],
 //     "spark": "cpu" or "nps" to pick what the sparkline shows (default cpu),
 //     "orchClick": "expand" to press the orchestrator bar's Nodes button after this render,
@@ -14,6 +14,7 @@
 //     "beats": true to read back the heartbeat ring and the provider dots (the "beat" field, else null),
 //     "counts": true to read back how many times the two big blocks were written or left alone (the "htmlWrites" field, else null),
 //     "proposed": true to press the Proposed exclusions toggle before this render,
+//     "oraSwitchFeed": status_fleet.json, used for the start position of the ORA switch alone (applyConfiguredOracle),
 //     "fleetFeed": status_fleet.json as the watchdog writes it (nodes, flex fields), read before this render; the page adds
 //       the nodes it names to its feed lists, and words each flex node's row of the Nodes list ("orch".nodes) from it,
 //     "flexClick": a flex node's name, to press that name in the Nodes list after this render,
@@ -63,7 +64,7 @@ const winOn = {};  // what the page listens to on the window (scroll, touchstart
 const timeouts = [];  // callbacks the page gave setTimeout; a "pulse" op runs them
 const page = new Function('document', 'location', 'history', 'localStorage', 'Date', 'fetch',
   'setInterval', 'setTimeout', 'addEventListener', 'WebSocket', 'innerWidth', 'innerHeight', 'navigator',
-  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, setDdbStatus, ddbHeard, setJobsStatus, setFleetFeed, FEED_NODE_NAME, N_INSTANCES, setWidth: w => { innerWidth = w; }, HEAT_CLUSTER, HEAT_SLOT_COLORS, FLEX_PALETTE };')(
+  script + '\nreturn { renderAll, mergeAwsFeeds, mergeOraFeeds, DEFAULT_AWS_LIST, DEFAULT_ORA_LIST, HEAT_NODE_ORDER, setTestNotes, setBilledData, setCostLedger, withPulse, fmtShort, uiTick, scheduleRender, lastRenderAt: () => lastRender, disabledProviders, setUserSwitch, setSparkMode, setProposedExclusions, applyConfiguredOracle, applyFrozenDisks, setDdbStatus, ddbHeard, setJobsStatus, setFleetFeed, FEED_NODE_NAME, N_INSTANCES, setWidth: w => { innerWidth = w; }, HEAT_CLUSTER, HEAT_SLOT_COLORS, FLEX_PALETTE };')(
   document, { search: '', href: 'https://x.test/' }, { replaceState() {} },
   { getItem: () => null, setItem: (k, v) => { stored[k] = v; } }, FakeDate,
   async url => { fetchLog.push(String(url)); if (gate.hold) await new Promise(r => gate.waiting.push(r)); return { ok: false }; },
@@ -94,7 +95,7 @@ async function playHold(ops) {
       }
       await Promise.all(pending.splice(0));
     }
-    out.push({ op: o.op, now: NOW, redrew: page.lastRenderAt() === NOW, scrollHold: globalThis.pisotScrollHold ? { ...globalThis.pisotScrollHold } : null });
+    out.push({ op: o.op, now: NOW, redrew: page.lastRenderAt() === NOW, asked: [...fetchLog], scrollHold: globalThis.pisotScrollHold ? { ...globalThis.pisotScrollHold } : null });
   }
   return out;
 }
@@ -114,7 +115,8 @@ for (const step of steps) {
   for (const k of step.saved || []) page.disabledProviders.add(k);  // off from an earlier visit
   for (const k of step.disable || []) page.setUserSwitch(k, false);  // as the switch's change handler does
   for (const k of step.enable || []) page.setUserSwitch(k, true);
-  if (step.fleet) page.applyConfiguredOracle(step.fleet);
+  if (step.disksFile) page.applyFrozenDisks(step.disksFile);
+  if (step.oraSwitchFeed) page.applyConfiguredOracle(step.oraSwitchFeed);
   if (step.width) page.setWidth(step.width);   // the window's width in px (default 1400), before this step's render
   if (step.fleetFeed) page.setFleetFeed(step.fleetFeed);   // status_fleet.json: adopts unknown nodes, feeds the flex rows
   page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it

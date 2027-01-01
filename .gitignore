@@ -30,7 +30,7 @@ docs/CONTROL_HISTORY.md
 docs/CONTROL_HISTORY_2.md
 docs/handoff/
 docs/operational_secrets.md
-# The cloud id behind each disk alias in docs/fleet.json (checks/check_fleet.py reads it when present)
+# The cloud id behind each disk alias in docs/disks.json (checks/check_nodes.py reads it when present)
 docs/disk_ids.local.json
 
 # Shadow timing ledger (measurement only; written beside the results file)
@@ -56,3 +56,6 @@ cluster/ops/oci-burst.*.conf
 
 # Node address cache that the removed analysis/root_coordinate_cuts/ops/q.sh wrote (login name and IP): never commit
 .addr_*
+
+# Cell records fetched from the external ledger store (cluster/ledger_store.py); never committed
+muse-resume/pipeline/ledger_cache/

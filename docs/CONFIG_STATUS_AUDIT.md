@@ -50,7 +50,8 @@ Each row is one kind of fact. "Public" means readable over plain HTTPS with no c
 | Fact | Where | Public |
 |---|---|---|
 | Node settings | `cluster/ops/clusters/*.env` in WSL `~/pisot-ops-main` | no |
-| Node shape, price, disks | `docs/fleet.json` in the repo | yes |
+| Node shape and price | the same cluster files (`docs/fleet.json` until 2027-01-01) | no |
+| Frozen disks | `docs/disks.json` in the repo | yes |
 | Machine state, spend, hold reason | `status_orchestrator.json` | yes |
 | A node's own meters | `status_<node>.json` (33 KB each) | yes |
 | Costs | `status_cost.json` | yes |
@@ -108,7 +109,8 @@ Each finding says what is wrong and how sure the evidence is.
    Any job question needs `aws` credentials and about 9 seconds.
 5. **Three sources can drift.**\
    `docs/fleet.json`, the cluster files and the feeds each hold prices and sizes.\
-   Only `docs/fleet.json` is checked (`make check`).
+   Only `docs/fleet.json` is checked (`make check`).\
+   Since 2027-01-01 that file is gone, and the cluster files are the one source.
 6. **The orchestrator host is small.**\
    1 GB of memory limits what it can compute each round.\
    Publishing one more small document is cheap; adding heavy work is not.

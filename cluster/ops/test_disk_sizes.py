@@ -169,7 +169,7 @@ class Main(unittest.TestCase):
                 json.dump(IDS, f)
             out = io.StringIO()
             saved = []
-            with mock.patch.object(ds.check_fleet, 'load', return_value=fleet()), \
+            with mock.patch.object(ds.check_nodes, 'load_disks', return_value=fleet()), \
                     mock.patch.object(ds, 'save', side_effect=saved.append), contextlib.redirect_stdout(out):
                 rc = ds.main(['--ids', ids] + argv, run=cloud, today='2026-12-25')
         return rc, out.getvalue(), saved
@@ -185,7 +185,7 @@ class Main(unittest.TestCase):
         self.assertEqual(len(saved), 1)
         self.assertEqual({d['alias']: d['stored_gb'] for d in saved[0]['disks']['frozen']},
                          {'aws-a': 9.0, 'aws-b': 10.5, 'aws-c': 8.0, 'gcp-d': 2.0})
-        self.assertIn('check_fleet.py --write', out)
+        self.assertIn('make check-fleet', out)
 
     def test_no_cloud_id_is_ever_printed(self):
         _, out, _ = self.run_main(['--write'], Cloud(fail={'us-east-2', 'gcloud'}))

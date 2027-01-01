@@ -31,10 +31,13 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 7
+ENUM_Q_VERSION = 8
+# v8: the last-look exact re-check (ENUM_Q_LASTLOOK_EXACT, recorded as ENUM_Q_LF_EXACT) is on by default:
+# a leaf rejected by the floating-point factored test is kept unless integer arithmetic confirms it.
+# Rows from earlier versions gain no credit for it. PROOF-PATH go and ASTRA sign-off: see the PR.
 # v7: the A1B0 cube-pair cut also runs on CPUs whose compiler reports __FLT_EVAL_METHOD__ 16
 # (AVX512-FP16 with -march=native); until v6 it was silently off there. Same answers, other tree.
-# Defaults built into enum_q.c at ENUM_Q_VERSION = 7.
+# Defaults built into enum_q.c at ENUM_Q_VERSION = 8.
 # Passing a non-default value (for example ENUM_Q_CUBE_PAIR_A=0, ENUM_Q_LAT_U=3,
 # ENUM_Q_A1B0_ALIVE=0, ENUM_Q_CUBE_PAIR=0/1, or ENUM_Q_TP_FAST=0) changes the search tree,
 # so worker.py refuses proof work with one set and ckpt_sync keeps those checkpoints separate.
@@ -54,9 +57,11 @@ ENUM_Q_VERSION = 7
 # ENUM_Q_TZ_EXACT=1 (default off; docs/reviews/elbowroom_A6_tz_exact_design.md) makes a Toeplitz rejection
 # wait for an exact integer certificate and keeps the node without one (tz_exact_* counters);
 # enum_q.c activates it only on exact raw "1".
-# ENUM_Q_LF_EXACT=1 (default off) makes the leaf factored rejection (A.15) a proposal that integer
-# arithmetic must confirm; unconfirmed leaves are kept (lf_exact_* counters, design in
-# docs/reviews/last-look_A15_lf_exact_design.md). enum_q.c activates it only on exact raw "1".
+# ENUM_Q_LF_EXACT=1 (default on since v8, codename switch ENUM_Q_LASTLOOK_EXACT) makes the leaf factored
+# rejection (A.15) a proposal that integer arithmetic must confirm; unconfirmed leaves are kept
+# (lf_exact_* counters, design in docs/reviews/last-look_A15_lf_exact_design.md). Unset, empty or exact "1"
+# means on; any other nonempty raw value (including "0" rollback) is refused on proof work and isolated in
+# checkpoints, like ENUM_Q_CUBE_PAIR_A. The pipeline records it under the old name (see ENUM_Q_RENAMED).
 # ENUM_Q_A14_EXACT=1 (default off; docs/reviews/A14_exact_guards_design.md) makes the double-precision
 # guards of the derivative chain only propose an exclusion: it stands when integers prove it, and the
 # candidate is kept otherwise (a14x_* counters). enum_q.c turns it on for exact raw "1" only. It can
@@ -65,10 +70,10 @@ RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U',
                 'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT', 'ENUM_Q_A14_EXACT')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
-                     'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1'}
+                     'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1', 'ENUM_Q_LF_EXACT': '1'}
 RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1',
-                         'ENUM_Q_LF_EXACT': '1', 'ENUM_Q_A14_EXACT': '1'}
-RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A')
+                         'ENUM_Q_A14_EXACT': '1'}
+RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_LF_EXACT')
 
 
 # Codename switch names (docs/CODENAMES.md): new name -> old name. enum_q.c reads the new name first and

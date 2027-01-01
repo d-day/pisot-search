@@ -65,7 +65,7 @@ Give Drew one short proposal before launching a cloud test and wait for his go.
 Never ask him which node to use ([below](#the-system-picks-the-node)).
 
 1. **Where it will run:** run `job.py start ... --pick-only` (writes nothing) and quote its `placement:` line with node state, cores, and cost/hour.
-   Check live state via `python3 cluster/ops/job.py status` and quote its source and age — never from memory or `docs/FLEET.md`.
+   Check live state via `python3 cluster/ops/job.py status` and quote its source and age — never from memory.
 2. **Time estimates:** expected wall time and its basis (measured run, benchmark history, or explicit guess).
 3. **Cost and what it shows:** dollar cost (including power-on) and what the result can and cannot prove.
 4. **Recommendation:** go or defer and why; offer an alternative only if it tests something different.

@@ -13,10 +13,15 @@ sys.path.insert(0, HERE)
 os.environ['PISOT_NO_BEHIND_CHECK'] = '1'
 os.environ['OPS_NOTIFY'] = '0'
 import wake  # noqa: E402
+import example_nodes  # noqa: E402
 import flex_budget as FB  # noqa: E402
 from test_wake import GOOD_REPORT, JOB, node  # noqa: E402
 
 BIG_JOB = dict(JOB, memory_gb=256)
+
+
+def setUpModule():
+    example_nodes.no_real_files(wake.NF, wake.W)      # a laptop's real cluster files must not change an answer
 
 
 def flex(name='oci-flex-1', state='none', **kw):
@@ -103,7 +108,8 @@ class FlexJudge(unittest.TestCase):
         self.assertEqual(wake.judge(flex(report=None), JOB)[0], 'skip')                      # never reported
         self.assertEqual(wake.judge(flex(wake=''), JOB)[0], 'skip')
         self.assertEqual(wake.judge(flex(marker={'by': 'drew', 'reason': 'held'}), JOB)[0], 'skip')
-        self.assertEqual(wake.judge(flex(feed={'cum_usd': 29.0}), JOB)[0], 'skip')           # 95% of the $30 pacing cap
+        self.assertEqual(wake.judge(flex(budget=50.0, feed={'cum_usd': 47.5}), JOB)[0], 'skip')   # 95% of its own $50
+        self.assertEqual(wake.judge(flex(budget=50.0, feed={'cum_usd': 47.4}), JOB)[0], 'start')
 
     def test_a_flex_node_without_a_machine_is_ordered_by_its_highest_price(self):
         self.assertEqual(wake.order_key(flex())[0], 0.70)

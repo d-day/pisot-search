@@ -128,7 +128,7 @@ The claims check is the step that makes a result count: it builds the claims and
 * **`test.sh` refuses a node that takes jobs** (`PISOT_JOBS` set), so a recheck and a program job needed the setting switched between them.\
   `job.py start <id> --recheck FOLDER --node <node>` now starts a recheck on such a node (`docs/JOBS.md`).
 * **All four cloud nodes were stopped** after stage 1b.\
-  What runs now is in `docs/FLEET.md` and the live feeds, not here.
+  What runs now is in `job.py status` and the live feeds, not here.
 
 ## The nodes
 
@@ -136,7 +136,7 @@ A node is a machine that takes jobs.\
 This section lists what the plan uses, so that each job has a place.
 
 This table says only what each node is used for here.\
-Sizes, prices and states are in `docs/FLEET.md`, which is made from `docs/fleet.json`.
+Sizes, prices and states are in `job.py status` and on the dashboard.
 
 | Node | Used here |
 |---|---|
@@ -149,7 +149,7 @@ Sizes, prices and states are in `docs/FLEET.md`, which is made from `docs/fleet.
 | `oci-free-micro` | not used; the micro runs the orchestrator |
 | `local-pc` | not used, it is kept light |
 
-* **Sizes and prices** are in `docs/FLEET.md`.\
+* **Sizes and prices** are in each node's cluster file.\
   They were copied here once and drifted: `aws-west2` read $0.40 here and $0.52 there.
 * **Settings:** the cluster files of `aws-east2` and `gcs-cent1` were read on 2026-12-25.\
   `aws-east2` has `PISOT_HOLD=0`.\

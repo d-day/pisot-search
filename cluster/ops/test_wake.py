@@ -1,4 +1,5 @@
 """Tests for cluster/ops/wake.py with fakes: no cloud, no S3, no machine is started."""
+import contextlib
 import json
 import os
 import sys
@@ -11,9 +12,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 os.environ['PISOT_NO_BEHIND_CHECK'] = '1'      # job.main() must not run git or fetch in these tests
 import wake  # noqa: E402
+import example_nodes  # noqa: E402  (cluster/ is on the path once wake is imported)
 
 # These tests run job.main: it must never send a real phone notice from a laptop that has cluster files.
 os.environ['OPS_NOTIFY'] = '0'
+
+
+def setUpModule():
+    example_nodes.no_real_files(wake.NF, wake.W)      # a laptop's real cluster files must not change an answer
 
 # A job as a node reads it: a test job that is on carries its description (jobs.require_description).
 JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on', 'proof': False,
@@ -30,27 +36,32 @@ def node(name, **kw):
     return c
 
 
-def fleet_json(body):
-    """Point wake at a temporary docs/fleet.json: a dict or text, or None for no file at all."""
-    class Ctx:
-        def __enter__(self):
-            self.d = tempfile.TemporaryDirectory()
-            if body is not None:
-                os.makedirs(os.path.join(self.d.name, 'docs'))
-                with open(os.path.join(self.d.name, 'docs', 'fleet.json'), 'w', encoding='utf-8') as f:
-                    f.write(body if isinstance(body, str) else json.dumps(body))
-            self.p = mock.patch.object(wake, 'REPO', self.d.name)
-            self.p.start()
-            return self
+@contextlib.contextmanager
+def cluster_files(**texts):
+    """This computer's cluster files are these and no others: {cluster name: its text}, with `_` for `-`."""
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(wake.W, 'clusters_dir', lambda: d):
+        for name, text in texts.items():
+            with open(os.path.join(d, name.replace('_', '-') + '.env'), 'w', encoding='utf-8') as f:
+                f.write(text)
+        yield
 
-        def __exit__(self, *a):
-            self.p.stop()
-            self.d.cleanup()
-    return Ctx()
+
+def oracle(vcpus):
+    """The text of a cluster file for an Oracle node of this size."""
+    return f'PROVIDER=oci\nOCI_SHAPE=VM.Standard.E4.Flex\nOCI_OCPUS={vcpus // 2}\n'
 
 
 def verdict(c, job=JOB):
     return wake.judge(c, job)[0]
+
+
+class NoRealFiles(unittest.TestCase):
+    def test_these_tests_do_not_see_this_computers_cluster_files(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {'PISOT_CLUSTERS_DIR': d}):
+            with open(os.path.join(d, 'a-real-node.env'), 'w', encoding='utf-8') as f:
+                f.write('WAKE=auto\nPISOT_NODE_NAME=a-real-node\n')
+            self.assertEqual(wake._list_clusters(None), [])
+            self.assertNotIn('a-real-node', wake.node_facts())
 
 
 class Judge(unittest.TestCase):
@@ -61,11 +72,17 @@ class Judge(unittest.TestCase):
         self.assertEqual(verdict(node('a', wake='')), 'skip')
 
     def test_the_orchestrators_machine_is_never_woken(self):
-        # the real docs/fleet.json: oci-free-micro has takes_jobs: false, even with WAKE=auto and a good report
-        self.assertEqual(verdict(node('oci-free-micro')), 'skip')
-        self.assertIn('takes no jobs', wake.judge(node('x', node='oci-free-micro'), JOB)[1])
-        self.assertEqual(verdict(node('oci-free-micro'), dict(JOB, nodes=['oci-free-micro'])), 'skip')
-        self.assertEqual(wake.nodes_that_take_no_jobs('/no/such/file.json'), set())     # cannot look: does not block
+        # even with WAKE=auto and a good report, with or without its cluster file here, and whatever that file says
+        for files in ({}, {'oci_free_micro': 'PROVIDER=oci\n'}, {'oci_free_micro': 'PROVIDER=oci\nPISOT_TAKES_JOBS=yes\n'}):
+            with cluster_files(**files):
+                self.assertEqual(verdict(node('oci-free-micro')), 'skip')
+                self.assertIn('takes no jobs', wake.judge(node('x', node='oci-free-micro'), JOB)[1])
+                self.assertEqual(verdict(node('oci-free-micro'), dict(JOB, nodes=['oci-free-micro'])), 'skip')
+                self.assertEqual(wake.nodes_that_take_no_jobs(), {'oci-free-micro'})
+
+    def test_a_node_whose_cluster_file_says_it_takes_no_jobs_is_never_woken(self):
+        with cluster_files(a='PROVIDER=aws\nPISOT_TAKES_JOBS=no\n', b='PROVIDER=aws\n'):
+            self.assertEqual((verdict(node('a')), verdict(node('b'))), ('skip', 'start'))
 
     def test_this_pcs_own_node_is_never_woken(self):
         self.assertEqual(verdict(node('a', provider='local')), 'skip')
@@ -104,57 +121,36 @@ class Judge(unittest.TestCase):
 
     def test_budget_rules(self):
         self.assertEqual(verdict(node('a', budget=0)), 'skip')
-        self.assertEqual(verdict(node('a', budget=40)), 'start')                         # nothing spent: far under the $30 cap
-        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 28.5})), 'skip')  # 95% of the $30 cap
-        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 28.0})), 'start')
+        self.assertEqual(verdict(node('a', budget=40)), 'start')                         # nothing spent
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 38.0})), 'skip')  # 95% of $40
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 37.9})), 'start')
         self.assertEqual(verdict(node('a', feed=None)), 'skip')
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.7})), 'skip')              # 95% of $8
         self.assertEqual(verdict(node('a', feed={'cum_usd': 7.5})), 'start')
 
-    def test_a_big_node_budget_is_judged_on_what_it_has_spent_against_the_30_dollar_cap(self):
-        oracle = dict(budget=90.0, feed={'cum_usd': 0.7}, provider='oci', hourly=0.14)
-        self.assertEqual(verdict(node('o', **oracle)), 'start')                          # $0.70 spent of the $30 cap: go, no --budget needed
+    def test_a_big_node_budget_is_judged_on_what_it_has_spent_against_its_budget(self):
+        oracle = dict(budget=50.0, feed={'cum_usd': 0.7}, provider='oci', hourly=0.14)
+        self.assertEqual(verdict(node('o', **oracle)), 'start')                          # $0.70 spent of $50: go, no --budget needed
         self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=0.5)), 'start')
         self.assertEqual(verdict(node('o', **oracle), dict(JOB, budget_usd=30)), 'start')
         self.assertEqual(verdict(node('o', **dict(oracle, budget=0))), 'skip')           # budget unset
         self.assertEqual(verdict(node('o', **dict(oracle, feed=None))), 'skip')          # feed unreadable
-        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 28.5}))), 'skip')    # 95% of the $30 cap, though $61 of $90 is left
-        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 28.0}))), 'start')
-        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 86.0})), dict(JOB, budget_usd=0.5)), 'skip')  # a job limit does not lift the cap
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 47.5}))), 'skip')    # 95% of $50
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 47.4}))), 'start')
+        self.assertEqual(verdict(node('o', **dict(oracle, feed={'cum_usd': 48.0})), dict(JOB, budget_usd=0.5)), 'skip')  # a job limit does not lift the budget
 
     def test_a_job_limit_does_not_raise_what_an_ordinary_node_is_judged_on(self):
         self.assertEqual(verdict(node('a', budget=8.0, feed={'cum_usd': 7.7}), dict(JOB, budget_usd=0.5)), 'skip')
-        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 29.0}), dict(JOB, budget_usd=0.5)), 'skip')
+        self.assertEqual(verdict(node('a', budget=40, feed={'cum_usd': 38.5}), dict(JOB, budget_usd=0.5)), 'skip')
 
-    def test_the_pacing_cap_is_read_per_node_from_fleet_json(self):
-        with fleet_json({'nodes': [{'name': 'o', 'pacing_cap_usd': 10}, {'name': 'a', 'pacing_cap_usd': 50}]}):
-            self.assertEqual(wake.pacing_cap(node('o')), 10.0)
-            self.assertEqual(wake.pacing_cap(node('a')), 50.0)
-            self.assertEqual(wake.pacing_cap({'name': 'cluster-x', 'node': 'a'}), 50.0)      # found by node name
-            self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 9.5})), 'skip')    # 95% of this node's $10
-            self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 9.4})), 'start')
-            self.assertEqual(verdict(node('a', budget=90.0, feed={'cum_usd': 40.0})), 'start')  # its own $50, not o's $10
-            self.assertEqual(wake.node_cap(node('a', budget=8.0)), 8.0)                      # the hard cap still binds
+    def test_the_nodes_own_budget_is_its_only_limit(self):
+        self.assertEqual(verdict(node('o', budget=50.0, feed={'cum_usd': 47.4})), 'start')
+        self.assertEqual(verdict(node('o', budget=50.0, feed={'cum_usd': 47.5})), 'skip')    # 95% of $50
+        self.assertEqual(verdict(node('o', budget=8.0, feed={'cum_usd': 7.6})), 'skip')      # its own $8
+        self.assertEqual(verdict(node('o', budget=0)), 'skip')                               # unset: never unlimited
 
-    def test_a_missing_or_broken_pacing_cap_falls_back_to_the_default_not_to_no_limit(self):
-        bad = [None, '{not json', '{}', {'nodes': []}, {'nodes': [{'name': 'o'}]}, {'nodes': [{'name': 'x', 'pacing_cap_usd': 5}]}]
-        bad += [{'nodes': [{'name': 'o', 'pacing_cap_usd': v}]} for v in (0, -5, True, '30', None)]
-        for body in bad:
-            with fleet_json(body):
-                self.assertEqual(wake.pacing_cap(node('o')), wake.PACING_CAP_DEFAULT, body)
-                self.assertEqual(verdict(node('o', budget=90.0, feed={'cum_usd': 29.0})), 'skip', body)   # still paced
-        self.assertEqual(wake.pacing_cap(node('o'), '/no/such/file.json'), 30.0)
-        self.assertEqual(wake.PACING_CAP_DEFAULT, 30.0)
-
-    def test_the_real_fleet_file_gives_every_node_that_takes_jobs_a_cap(self):
-        with open(os.path.join(wake.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            nodes = json.load(f)['nodes']
-        for n in nodes:
-            if n.get('takes_jobs') is not False and n['provider'] != 'local':
-                self.assertEqual(wake.pacing_cap({'node': n['name']}), float(n['pacing_cap_usd']), n['name'])
-
-    def test_the_fleet_total_counts_what_is_left_under_the_cap_or_the_job_limit(self):
-        oracle = [node(n, budget=90.0, feed={'cum_usd': 0.7}, hourly=h) for n, h in (('o1', 0.13), ('o2', 0.14))]
+    def test_the_fleet_total_counts_what_is_left_of_the_budget_or_the_job_limit(self):
+        oracle = [node(n, budget=30.0, feed={'cum_usd': 0.7}, hourly=h) for n, h in (('o1', 0.13), ('o2', 0.14))]
         job = dict(JOB, budget_usd=0.5, shared=True)
         got = wake.plan(job, oracle, 2, fleet_spent=440.0)
         self.assertEqual([a for _, a, _ in got], ['start', 'start'])                     # 440 + 0.5 + 0.5: under $450
@@ -163,8 +159,8 @@ class Judge(unittest.TestCase):
         open_room = wake.plan(dict(JOB, shared=True), oracle, 2, fleet_spent=300.0)
         self.assertEqual([a for _, a, _ in open_room], ['start', 'start'])               # 300 + 29.3 + 29.3
 
-    def test_at_risk_is_what_is_left_under_the_cap_not_under_the_budget(self):
-        c = node('o', budget=90.0)
+    def test_at_risk_is_what_is_left_of_the_budget(self):
+        c = node('o', budget=30.0)
         self.assertAlmostEqual(wake.at_risk(c, JOB, spent=0.7), 29.3)
         self.assertAlmostEqual(wake.at_risk(c, dict(JOB, budget_usd=0.5), spent=0.7), 0.5)
         self.assertAlmostEqual(wake.at_risk(c, JOB, spent=40.0), 0.0)
@@ -219,9 +215,8 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.actions(cs, 1)['b'], 'start')
 
     def test_prefer_fastest_starts_the_node_with_most_cores_then_cheapest(self):
-        body = {'nodes': [{'name': 'a', 'vcpus': 8}, {'name': 'b', 'vcpus': 32}, {'name': 'c', 'vcpus': 32}]}
         cs = [node('a', hourly=0.1), node('b', hourly=0.6), node('c', hourly=0.5), node('d', hourly=0.05)]
-        with fleet_json(body):
+        with cluster_files(a=oracle(8), b=oracle(32), c=oracle(32)):
             fast = wake.plan(JOB, cs, 1, prefer=wake.FASTEST)
             self.assertEqual([n for n, _, _ in fast], ['c', 'b', 'a', 'd'])      # d: cores unknown, last
             self.assertEqual({n: a for n, a, _ in fast}['c'], 'start')
@@ -229,19 +224,18 @@ class Plan(unittest.TestCase):
             self.assertEqual([n for n, _, _ in cheap], ['d', 'a', 'c', 'b'])
 
     def test_prefer_fastest_still_uses_a_node_that_is_up_and_keeps_the_caps(self):
-        body = {'nodes': [{'name': 'a', 'vcpus': 8}, {'name': 'b', 'vcpus': 32}]}
-        with fleet_json(body):
+        with cluster_files(a=oracle(8), b=oracle(32)):
             got = {n: a for n, a, _ in wake.plan(JOB, [node('a', state='running'), node('b')], 1, prefer=wake.FASTEST)}
             self.assertEqual(got, {'b': 'skip', 'a': 'up'})             # one node is wanted and it is already up
             capped = wake.plan(JOB, [node('b')], 1, fleet_spent=445.0, prefer=wake.FASTEST)
             self.assertEqual(capped[0][1], 'skip')                      # the fleet cap still applies
 
-    def test_node_vcpus_reads_fleet_json_and_gives_none_when_unknown(self):
-        with fleet_json({'nodes': [{'name': 'a', 'vcpus': 16}, {'name': 'z', 'vcpus': 'many'}]}):
+    def test_node_vcpus_reads_the_cluster_file_and_gives_none_when_unknown(self):
+        with cluster_files(a=oracle(16), z='PROVIDER=oci\nOCI_OCPUS=many\n'):
             self.assertEqual(wake.node_vcpus(node('a')), 16)
             self.assertIsNone(wake.node_vcpus(node('z')))
             self.assertIsNone(wake.node_vcpus(node('nobody')))
-        with fleet_json(None):
+        with cluster_files():
             self.assertIsNone(wake.node_vcpus(node('a')))
 
     def test_the_fleet_cap_stops_a_start(self):
@@ -364,6 +358,47 @@ class Run(unittest.TestCase):
         self.assertEqual(started3, [])
 
 
+class LiveBudget(unittest.TestCase):
+    class Live(Store):
+        def __init__(self, objs, broken=False):
+            self.objs, self.broken = objs, broken
+
+        def live_read(self, name):
+            if self.broken:
+                raise OSError('bucket unreachable')
+            return self.objs.get(name), 'tag'
+
+    def go(self, store, text=None):
+        fakes = Fakes({'a': text or cluster_text('a')})
+        lines = []
+        started = wake.run(dict(JOB), store, 1, yes=True, say=lines.append, ops=fakes.ops, read=fakes.read, names=['a'])
+        return started, '\n'.join(lines)
+
+    def doc(self, usd):
+        return {'v': 1, 'settings': {'PISOT_BUDGET_USD': usd}}
+
+    def test_a_live_budget_replaces_the_cluster_files(self):
+        started, out = self.go(self.Live({'node-a': self.doc(1)}))       # the feed says $1.00 spent: 95% of $1 is past
+        self.assertEqual(started, [])
+        self.assertIn('of its $1.00 cap', out)
+        _, out = self.go(self.Live({'node-a': self.doc(90)}))
+        self.assertIn('$89.00 of its $90.00 cap left', out)
+
+    def test_nothing_set_or_opted_out_keeps_the_cluster_files(self):
+        _, out = self.go(self.Live({}))
+        self.assertIn('$7.00 of its $8.00 cap left', out)
+        self.assertNotIn('unreadable', out)
+        # PISOT_LIVE_SETTINGS=0 is the 13th line the script prints, after the state and the five flex lines
+        opted_out = cluster_text('a') + '\n' * 5 + '0\n'
+        _, out = self.go(self.Live({'node-a': self.doc(90)}), text=opted_out)
+        self.assertIn('$7.00 of its $8.00 cap left', out)
+
+    def test_an_unreachable_bucket_keeps_the_cluster_files_and_says_so(self):
+        started, out = self.go(self.Live({}, broken=True))
+        self.assertEqual(started, ['a'])
+        self.assertIn("live budget unreadable, using the cluster file's $8", out)
+
+
 class Auto(unittest.TestCase):
     """--wake auto: the system picks the node; no one is asked which."""
 
@@ -413,8 +448,7 @@ class Auto(unittest.TestCase):
         self.assertTrue(any('could not read the job list' in l for l in lines))
 
     def test_prefer_fastest_picks_the_bigger_node_and_says_so(self):
-        body = {'nodes': [{'name': 'a', 'vcpus': 32}, {'name': 'b', 'vcpus': 8}]}
-        with fleet_json(body):
+        with cluster_files(a=oracle(32), b=oracle(8)):
             started, f, lines = self.go(self.texts(a=('0.90', 'stopped'), b=('0.30', 'stopped')), yes=True,
                                         prefer=wake.FASTEST)
         self.assertEqual((started, f.started), (['a'], ['a']))
@@ -1019,14 +1053,10 @@ class FleetFromOrchestrator(unittest.TestCase):
         {'name': 'oci-x', 'mode': 'watch', 'provider': 'oci', 'state': 'running', 'spend_usd': 0.2, 'hold': None}]}
 
     def rows(self, **kw):
-        import tempfile
-        d = tempfile.mkdtemp()
-        p = os.path.join(d, 'fleet.json')
-        with open(p, 'w') as f:
-            json.dump({'nodes': [{'name': 'aws-e2', 'vcpus': 32, 'hourly_usd': 0.5}]}, f)
-        args = dict(read=lambda u: ('ok', json.dumps(self.FEED).encode()), fleet_path=p, now=1025)
+        args = dict(read=lambda u: ('ok', json.dumps(self.FEED).encode()), now=1025)
         args.update(kw)
-        return wake.orchestrator_fleet('s3://b/status_orchestrator.json', reports={'aws-e2': {'job': 'j1', 'disk_free_gb': 40, 'disk_total_gb': 50}}, **args)
+        with cluster_files(aws_e2='PROVIDER=aws\nAWS_INSTANCE_TYPE=c7i.8xlarge\nPISOT_HOURLY_USD=0.5\n'):
+            return wake.orchestrator_fleet('s3://b/status_orchestrator.json', reports={'aws-e2': {'job': 'j1', 'disk_free_gb': 40, 'disk_total_gb': 50}}, **args)
 
     def test_rows_carry_state_spend_cores_and_reports(self):
         rows = {r['node']: r for r in self.rows()}

@@ -34,7 +34,7 @@ def test_header_buttons():
     assert toll, 'the tollbooth button is missing from the header'
     assert 'href="tollbooth.html"' in toll.group(0) and 'target="_blank"' in toll.group(0), 'without script it must open a new tab'
     # the two buttons share one pill, like the Live / Bench tabs
-    assert header.index('aria-label="GitHub"') < header.index('id="tollBtn"') < header.index('id="btnLive"')
+    assert header.index('aria-label="GitHub"') < header.index('id="tollBtn"') < header.index('aria-label="Cutboard"') < header.index('id="btnLive"')
 
 
 def test_panel_wiring():

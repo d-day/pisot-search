@@ -53,6 +53,41 @@ class Tmp(unittest.TestCase):
             json.dump(st, f)
 
 
+class Budget(unittest.TestCase):
+    class Store:
+        def __init__(self, objs, broken=()):
+            self.objs, self.broken = objs, broken
+
+        def live_read(self, name):
+            if name in self.broken:
+                raise OSError('no route to the bucket')
+            return self.objs.get(name), 'tag'
+
+    def test_its_top_is_the_guards_ceiling(self):
+        import gcp_budget_guard
+        self.assertEqual(LS.SCHEMA[LS.BUDGET][1:3], (1, gcp_budget_guard.HARD_ACCOUNT_CEILING_USD))
+        self.assertNotIn(LS.BUDGET, LS.AT_JOB_START | LS.NODE_ONLY)
+
+    def test_a_nodes_own_value_wins_and_a_node_with_none_is_left_out(self):
+        store = self.Store({'node-a': doc(PISOT_BUDGET_USD=90)})
+        self.assertEqual(LS.live_budgets(store, ['a', 'b'], env={}), ({'a': 90.0}, {}))
+        store.objs['fleet'] = doc(PISOT_BUDGET_USD=40)
+        self.assertEqual(LS.live_budgets(store, ['a', 'b'], env={}), ({'a': 90.0, 'b': 40.0}, {}))
+
+    def test_an_unreadable_bucket_gives_no_value_and_says_why(self):
+        objs = {'fleet': doc(PISOT_BUDGET_USD=40)}
+        got, unread = LS.live_budgets(self.Store(objs, broken=('fleet',)), ['a', 'b'], env={})
+        self.assertEqual((got, sorted(unread)), ({}, ['a', 'b']))
+        got, unread = LS.live_budgets(self.Store(objs, broken=('node-a',)), ['a', 'b'], env={})
+        self.assertEqual((got, sorted(unread)), ({'b': 40.0}, ['a']))       # a's own file could override the fleet's
+        self.assertIn('no route', unread['a'])
+
+    def test_opting_out_and_test_runs_read_nothing(self):
+        store = self.Store({}, broken=('fleet',))
+        for env in ({'PISOT_LIVE_SETTINGS': '0'}, {'PISOT_TEST_OVERLAY': '1'}):
+            self.assertEqual(LS.live_budgets(store, ['a'], env=env), ({}, {}))
+
+
 class Values(unittest.TestCase):
     def test_each_setting_takes_a_whole_number_in_its_range(self):
         for name, (kind, lo, hi, _) in LS.SCHEMA.items():
@@ -71,11 +106,11 @@ class Values(unittest.TestCase):
         self.assertEqual((values, sorted(errors)), ({'PISOT_BARK_TTL_SEC': 20}, ['PISOT_IDLE_GRACE_SEC']))
 
     def test_a_name_outside_the_list_is_refused(self):
-        for name in ('PISOT_BUDGET_USD', 'PISOT_REF', 'PISOT_T_MAX', 'PISOT_NTFY_TOPIC', 'PISOT_POWEROFF_WHEN_IDLE', 'nope'):
+        for name in ('PISOT_HOURLY_USD', 'PISOT_REF', 'PISOT_T_MAX', 'PISOT_NTFY_TOPIC', 'PISOT_POWEROFF_WHEN_IDLE', 'nope'):
             self.assertEqual(LS.parse_value(name, 1), (False, 'not a live setting'))
 
-    def test_the_list_is_the_ten_settings_of_phases_one_and_two(self):
-        self.assertEqual(sorted(LS.SCHEMA), ['PISOT_AWS_LIB', 'PISOT_BARK_TTL_SEC', 'PISOT_DISK_WARN_PCT', 'PISOT_IDLE_GRACE_SEC',
+    def test_the_list_is_the_eleven_settings(self):
+        self.assertEqual(sorted(LS.SCHEMA), ['PISOT_AWS_LIB', 'PISOT_BARK_TTL_SEC', 'PISOT_BUDGET_USD', 'PISOT_DISK_WARN_PCT', 'PISOT_IDLE_GRACE_SEC',
                                               'PISOT_JOBS_STAY_FOR_HELD_MIN', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_SHARE_LONG_SEC',
                                               'PISOT_STATUS_FULL_SEC', 'PISOT_WINDOW', 'PISOT_WORKERS'])
 
@@ -105,11 +140,12 @@ class Values(unittest.TestCase):
         self.assertEqual([LS.SCHEMA[n][1:3] for n in ('PISOT_WINDOW', 'PISOT_SHARE_LONG_SEC', 'PISOT_PIECE_QUEUE_SHARE_SEC')],
                          [(1, 128), (0, 600), (0, 600)])
 
-    def test_no_money_code_or_proof_setting_is_in_the_list(self):
+    def test_no_code_or_proof_setting_is_in_the_list_and_the_only_money_one_is_the_budget_cap(self):
         forbidden = re.compile(r'BUDGET|HOURLY|REPO|REF$|TOKEN|KEY|TOPIC|T_MIN|T_MAX|CAPS|SUB_TIMEOUT|ONLY_CELLS|MODE|S3_QUEUE|SHARD'
                                r'|SEARCHER|VERIFIER|POWEROFF|CLOUD_STOP|AUTO_UPDATE|JOBS$')
         for name in LS.SCHEMA:
-            self.assertIsNone(forbidden.search(name), name)
+            if name != 'PISOT_BUDGET_USD':
+                self.assertIsNone(forbidden.search(name), name)
 
     def test_the_grace_range_fits_the_loops_retries_and_the_guards_backstop(self):
         _, lo, hi, _ = LS.SCHEMA['PISOT_IDLE_GRACE_SEC']
@@ -165,9 +201,9 @@ class StartEnv(Tmp):
 
 class Documents(unittest.TestCase):
     def test_bad_values_are_left_out_and_the_rest_kept(self):
-        values, errors = LS.validate(doc(PISOT_IDLE_GRACE_SEC=180, PISOT_DISK_WARN_PCT=99, PISOT_BUDGET_USD=100))
+        values, errors = LS.validate(doc(PISOT_IDLE_GRACE_SEC=180, PISOT_DISK_WARN_PCT=99, PISOT_HOURLY_USD=100))
         self.assertEqual(values, {'PISOT_IDLE_GRACE_SEC': 180})
-        self.assertEqual(sorted(errors), ['PISOT_BUDGET_USD', 'PISOT_DISK_WARN_PCT'])
+        self.assertEqual(sorted(errors), ['PISOT_DISK_WARN_PCT', 'PISOT_HOURLY_USD'])
 
     def test_a_document_that_is_not_a_settings_document_gives_nothing(self):
         for bad in (None, [], {}, {'v': 2, 'settings': {}}, {'v': 1}, {'v': 1, 'settings': []}, 'x'):
@@ -570,9 +606,9 @@ class MemoryStore:
 
 
 class Args:
-    def __init__(self, action, words=(), node=None, all=False, note='', by='me', json=False, force=False):
+    def __init__(self, action, words=(), node=None, all=False, note='', by='me', json=False, force=False, every_node=False):
         self.action, self.words, self.node, self.all, self.note, self.by, self.json = action, list(words), node, all, note, by, json
-        self.force = force
+        self.force, self.every_node = force, every_node
 
 
 class Command(unittest.TestCase):
@@ -666,7 +702,7 @@ class Command(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_cmd('clear', [])
         with self.assertRaises(SystemExit) as cm:
-            self.run_cmd('clear', ['PISOT_BUDGET_USD'])
+            self.run_cmd('clear', ['PISOT_HOURLY_USD'])
         self.assertIn('Not live settings', str(cm.exception))
 
     def test_a_write_that_loses_a_race_is_tried_again(self):
@@ -741,6 +777,17 @@ class Command(unittest.TestCase):
         self.store.reports = {'a': {}}
         self.run_cmd('set', ['PISOT_WORKERS=8'], node='a')
         self.assertEqual(json.loads(self.store.objs['node-a'])['settings'], {'PISOT_WORKERS': 8})
+
+    def test_a_budget_cap_needs_one_node_or_every_node_said_out_loud(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.run_cmd('set', ['PISOT_BUDGET_USD=90'])
+        self.assertIn('--every-node', str(cm.exception))
+        self.assertNotIn('fleet', self.store.objs)
+        self.store.reports = {'a': {}}
+        self.run_cmd('set', ['PISOT_BUDGET_USD=90'], node='a')
+        self.assertEqual(json.loads(self.store.objs['node-a'])['settings'], {'PISOT_BUDGET_USD': 90})
+        self.run_cmd('set', ['PISOT_BUDGET_USD=40'], every_node=True)
+        self.assertEqual(json.loads(self.store.objs['fleet'])['settings'], {'PISOT_BUDGET_USD': 40})
 
     def test_the_walk_engine_cannot_be_set_and_the_error_lists_what_can(self):
         with self.assertRaises(SystemExit) as cm:

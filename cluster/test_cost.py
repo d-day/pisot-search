@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cost  # noqa: E402
+import example_nodes  # noqa: E402
 
 T0 = 1_797_000_000 - (1_797_000_000 % 3600)         # a whole UTC hour
 DAY = cost.day_of(T0)
@@ -23,6 +24,10 @@ try:
     from botocore.exceptions import ClientError as _ClientError
 except Exception:                                   # no boto3: s3_queue treats any error as one
     _ClientError = None
+
+
+def setUpModule():
+    example_nodes.no_real_files(cost.node_facts)      # a laptop's real cluster files must not change an answer
 
 
 def s3_error(text):
@@ -862,11 +867,12 @@ class AttributeBilledTest(unittest.TestCase):
     def test_through_names_the_last_billed_day(self):
         self.assertEqual(cost.attribute_billed([], self.clouds(), self.CLOUD)['through']['gcp'], self.D2)
 
-    def test_the_fleet_file_maps_every_node_to_a_cloud(self):
-        m = cost.fleet_clouds()
+    def test_the_cluster_files_map_every_node_to_a_cloud(self):
+        with example_nodes.only(cost.node_facts):
+            m = cost.fleet_clouds()
         self.assertEqual(m.get('gcs-cent1'), 'gcp')
         self.assertEqual(m.get('aws-east1'), 'aws')
-        self.assertEqual(cost.fleet_clouds('/no/such/file.json'), {})
+        self.assertEqual(cost.fleet_clouds(), {})
 
 
 if __name__ == '__main__':

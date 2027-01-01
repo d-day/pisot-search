@@ -15,15 +15,15 @@ It runs once, on this machine, and starts nothing without a confirmation (or --y
 themselves off after the grace period when no job is left, so nothing here stops a machine.
 
 A node is started only when ALL of these hold; anything unreadable means no:
-  * it is not a machine docs/fleet.json marks `takes_jobs: false` (the orchestrator's);
+  * it is not a machine marked as taking no jobs (the orchestrator's);
   * its cluster file says WAKE=auto (not local, and inside the job's --node / owner / --same-node-as set);
   * if the job sets --disk-gb, its last report shows enough free disk (+ 20% room, crediting prior growth);
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
     is fine. Budget cap, crash loop, failed self-test and unreadable markers are not;
   * its last report to the job list says it powers itself off when idle (a held node does not);
-  * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its cap: the smaller
-    of its hard cap (its budget) and its pacing cap (`pacing_cap_usd` for that node in docs/fleet.json); a start
-    puts at most what is left under that cap at risk, or the job's own per-node limit (`--budget`) if smaller.
+  * its status feed can be read, the budget is set, and what it has SPENT is under 95% of its budget
+    (PISOT_BUDGET_USD in its own cluster file, its only limit); a start
+    puts at most what is left of that budget at risk, or the job's own per-node limit (`--budget`) if smaller.
   * it is not busy with another job: a running node whose last report names a different job is never picked,
     because new work would disturb the old (a job pinned to a node by --node, --alone's owner or --same-node-as
     still counts that node as up, since it can run nowhere else).
@@ -63,12 +63,13 @@ sys.path.insert(0, os.path.join(REPO, 'cluster'))
 sys.path.insert(0, os.path.join(REPO, 'cluster', 'orchestrator'))
 import flex_budget as FB  # noqa: E402  (money and size limits for flex nodes)
 import jobs as J  # noqa: E402
+import live_settings as LS  # noqa: E402
+import node_facts as NF  # noqa: E402
 import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and the markers)
 
 AUTO = 'auto'           # --wake auto: the system decides which node, and how many
 AUTO_NODES = 1          # ... and "how many" is one: the cheapest node that fits; --wake N asks for more
 CHEAPEST, FASTEST = 'cheapest', 'fastest'   # --prefer: which stopped node to start first (default CHEAPEST)
-PACING_CAP_DEFAULT = 30.0   # used only for a node with no readable `pacing_cap_usd` in docs/fleet.json
 FLEET_HARD, FLEET_WARN = 450.0, 360.0   # modelled dollars, all clouds together (Drew, 2026-12-31; was 300, 240).
                                         # No cloud's own limit is checked here: Amazon's is $200 (docs/BILLED_COST.md)
 BUDGET_FRACTION = 0.95
@@ -76,14 +77,21 @@ BUDGET_FRACTION = 0.95
 OK_NODE_REASONS = ('out of work', 'idle', 'job done', 'test run done', 'job done earlier')
 
 
-def nodes_that_take_no_jobs(path=None):
-    """Names of the nodes docs/fleet.json marks `takes_jobs: false` (the machine that runs the orchestrator).
-    An unreadable file gives none: a guard that cannot look does not block."""
-    try:
-        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            return {n['name'] for n in json.load(f).get('nodes', []) if n.get('takes_jobs') is False}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return set()
+def node_facts():
+    """{node: facts} from the cluster files (cluster/node_facts.py)."""
+    return NF.nodes(W.clusters_dir())
+
+
+def facts_of(c):
+    """The facts of one cluster, looked up by its node name, then its cluster name; {} when there are none."""
+    known = node_facts()
+    return known.get(c.get('node')) or known.get(c.get('name')) or {}
+
+
+def nodes_that_take_no_jobs():
+    """Names of the nodes that take no jobs: the machine that runs the orchestrator, always, and any node whose
+    cluster file says PISOT_TAKES_JOBS=no. Unreadable files add none: a guard that cannot look does not block."""
+    return {NF.ORCHESTRATOR_HOST} | {name for name, n in node_facts().items() if n.get('takes_jobs') is False}
 
 
 def marker_verdict(marker):
@@ -104,28 +112,9 @@ def job_limit(job):
     return float(b) if isinstance(b, (int, float)) and not isinstance(b, bool) and b > 0 else 0.0
 
 
-def pacing_cap(c, path=None):
-    """The pacing cap in dollars for one node: `pacing_cap_usd` on its entry in docs/fleet.json (looked up by the
-    cluster's node name, then its cluster name). A file that cannot be read, a node with no entry, or a value
-    that is not a positive number gives PACING_CAP_DEFAULT: a broken file must not switch the guard off."""
-    try:
-        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            nodes = {n['name']: n for n in json.load(f).get('nodes', [])}
-        v = (nodes.get(c.get('node')) or nodes.get(c.get('name')) or {})['pacing_cap_usd']
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return PACING_CAP_DEFAULT
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else PACING_CAP_DEFAULT
-
-
-def node_vcpus(c, path=None):
-    """Cores of one node: `vcpus` on its entry in docs/fleet.json (looked up like `pacing_cap`), or None when
-    unknown. `--prefer fastest` uses this: more cores is faster, and a node with none known comes last."""
-    try:
-        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            nodes = {n['name']: n for n in json.load(f).get('nodes', [])}
-        v = (nodes.get(c.get('node')) or nodes.get(c.get('name')) or {})['vcpus']
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        v = None
+def node_vcpus(c):
+    """Cores of one node, from its machine type or size in its cluster file, or None when unknown. `--prefer fastest` uses this: more cores is faster, and a node with none known comes last."""
+    v = facts_of(c).get('vcpus')
     if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
         return int(v)
     sizes = (c.get('flex') or {}).get('vcpus')
@@ -140,17 +129,11 @@ def order_key(c, prefer=CHEAPEST):
     return (c['hourly'], c['name'])
 
 
-def node_cap(c):
-    """The most a node may spend before auto-wake leaves it off: the smaller of its hard cap (its own budget)
-    and its pacing cap (an Oracle node has a $90 hard cap and, today, a $30 pacing cap)."""
-    return min(c['budget'], pacing_cap(c))
-
-
 def at_risk(c, job, spent=0.0):
-    """Dollars a start could put at risk on this node: what it may still spend under its cap (`node_cap` minus
+    """Dollars a start could put at risk on this node: what it may still spend of its budget (the budget minus
     what it has SPENT), and no more than the job's per-node limit (`--budget`) when the job sets one.
     The fleet total is checked against this."""
-    room = max(0.0, node_cap(c) - spent)
+    room = max(0.0, c['budget'] - spent)
     limit = job_limit(job)
     return min(limit, room) if limit else room
 
@@ -285,7 +268,7 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
     if c['provider'] == 'local':
         return 'skip', 'this PC runs its own node: use test.sh'
     if c['name'] in nodes_that_take_no_jobs() or c['node'] in nodes_that_take_no_jobs():
-        return 'skip', 'it runs the orchestrator and takes no jobs (takes_jobs is false in docs/fleet.json)'
+        return 'skip', 'it takes no jobs (it runs the orchestrator, or its cluster file says PISOT_TAKES_JOBS=no)'
     if c['wake'] != 'auto':
         return 'skip', 'WAKE=auto is not set in its cluster file'
     if job['nodes'] and c['node'] not in job['nodes']:
@@ -360,8 +343,8 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
             return 'skip', 'it has never reported to the job list: start it once with start.sh'
     elif not rep.get('idle_poweroff'):
         return 'skip', 'its last report does not say it powers off when idle (held, or an older node)'
-    budget = c['budget']
-    if not budget > 0:
+    cap = c['budget']
+    if not cap > 0:
         return 'skip', 'its budget is not set'
     feed = c['feed']
     if flex and c.get('feed_read') == 'missing':
@@ -369,7 +352,6 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
     if not isinstance(feed, dict):
         return 'skip', 'its status feed cannot be read'
     spent = float(feed.get('cum_usd', feed.get('est_usd', 0)) or 0)
-    cap = node_cap(c)
     if spent >= cap * BUDGET_FRACTION:
         return 'skip', f'it has spent ${spent:.2f} of its ${cap:.2f} cap'
     left = f'${c["hourly"]:.2f}/h, ${cap - spent:.2f} of its ${cap:.2f} cap left'
@@ -399,15 +381,15 @@ def flex_unclear(clusters):
 
 
 def flex_room(c, spent):
-    """What a flex node can still spend under its OWN cap, whatever job it takes next: the day and total limits use
+    """What a flex node can still spend of its OWN budget, whatever job it takes next: the day and total limits use
     this, not the job's --budget (the machine may take other jobs after this one)."""
-    return max(0.0, node_cap(c) - spent)
+    return max(0.0, c['budget'] - spent)
 
 
 def flex_up_entry(c, now, s):
     """One flex machine that exists, as flex_budget counts it: its size (None if unknown) and what it can still spend today."""
     spent = float((c.get('feed') or {}).get('cum_usd', 0) or 0)
-    room = max(0.0, node_cap(c) - spent)
+    room = max(0.0, c['budget'] - spent)
     return {'name': c['name'], 'vcpus': (c.get('flex_now') or {}).get('vcpus'),
             'exposure': FB.exposure_usd((c.get('flex') or {}).get('max_hourly') or 0, room, now)}
 
@@ -500,15 +482,17 @@ def _gather_one(name, reports, ops, read):
                          '{ type node_state_checked >/dev/null 2>&1 && node_state_checked || echo unknown; }; '
                          'else if [ "$PROVIDER" != local ] && [ "${WAKE:-}" = auto ]; then node_state; else echo ""; fi; fi; '
                          'printf "%s\\n" "${NODE_SHAPE:-fixed}" "${FLEX_SHAPES:-}" "${FLEX_VCPUS:-}" '
-                         '"${FLEX_MEMORY_GB:-}" "${FLEX_MAX_HOURLY_USD:-}"')
+                         '"${FLEX_MEMORY_GB:-}" "${FLEX_MAX_HOURLY_USD:-}" "${PISOT_LIVE_SETTINGS:-1}"')
     if rc:
         return None
-    (provider, wake, node, status, budget, hourly, *state), flex_lines = (
-        (text.splitlines() + [''] * 12)[:7], (text.splitlines() + [''] * 12)[7:12])
+    lines = text.splitlines() + [''] * 13
+    (provider, wake, node, status, budget, hourly, *state), flex_lines = lines[:7], lines[7:12]
     num = lambda x: float(x) if x.replace('.', '', 1).isdigit() else 0.0
     c = {'name': name, 'provider': provider, 'wake': wake, 'node': node, 'budget': num(budget),
          'hourly': num(hourly), 'state': (state[0] if state else '') or '', 'marker': None,
          'feed': None, 'report': reports.get(node) if reports else None}
+    if lines[12].strip() == '0':
+        c['live_off'] = True
     if flex_lines[0].strip() == FLEX:       # anything else (unset, `fixed`, a typo) is a fixed node, as on main
         shapes, vcpus, mem, top = flex_lines[1:5]
         c['node_shape'] = FLEX
@@ -600,6 +584,24 @@ def attach_reports(clusters, reports):
 
 def gather(names, reports, ops=W.ops, read=W.s3_read):
     return attach_reports(gather_facts(names, ops, read), reports)
+
+
+def apply_live_budgets(clusters, store, say=print):
+    """Put the live PISOT_BUDGET_USD (docs/LIVE_SETTINGS.md) in place of the cluster file's budget, on the clusters
+    that have one set. A cluster whose file sets no budget (its node runs no budget guard) or says
+    PISOT_LIVE_SETTINGS=0 keeps its own. When the bucket cannot be read the cluster file's value stays, and say()
+    tells so."""
+    if not hasattr(store, 'live_read'):
+        return clusters
+    mine = [c for c in clusters if c['budget'] > 0 and not c.get('live_off')]
+    got, unread = LS.live_budgets(store, [c['node'] for c in mine])
+    for c in mine:
+        if c['node'] in got:
+            c['budget'] = got[c['node']]
+        elif c['node'] in unread:
+            say(f'wake: {c["node"]}: live budget unreadable, using the cluster file\'s ${c["budget"]:g} '
+                f'({unread[c["node"]]})')
+    return clusters
 
 
 class Prefetch:
@@ -702,7 +704,7 @@ def flex_acquire(name, job, sizes, ops=W.ops, max_hourly=None):
 
 
 def start_flex_checked(c, job, flex_names, ops, read, settings, lock=None, now=None, say=print,
-                       halted=lambda: None):
+                       halted=lambda: None, store=None):
     """Start one flex node, safely. Under the start lock the facts are read AGAIN for EVERY flex cluster (another start
     may have made a machine while this one waited), the flex limits are checked on them, and only then does the node
     start, and only `acquire` starts a flex node (a stopped one is never started, see STOPPED_FLEX_WHY). Two starts
@@ -715,7 +717,7 @@ def start_flex_checked(c, job, flex_names, ops, read, settings, lock=None, now=N
             why = halted()
             if why:
                 return REFUSED, why
-            fresh_list = gather_facts(flex_names, ops, read)
+            fresh_list = apply_live_budgets(gather_facts(flex_names, ops, read), store, say)
             fresh = {f['name']: f for f in fresh_list}
             me = fresh.get(c['name'])
             if me is None:
@@ -763,13 +765,14 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     else:
         names = names if names is not None else _list_clusters(ops)
         clusters = gather(names, reports, ops, read)
+    apply_live_budgets(clusters, store, say)
     for c in clusters:
         c['reports_read'] = True
     others = FactList()
     if prefetch is None and names is not None:     # a run limited to some names still counts EVERY flex cluster
         rest = [n for n in (all_names if all_names is not None else _list_clusters(ops)) if n not in names]
         if rest:
-            others = gather_facts(rest, ops, read)
+            others = apply_live_budgets(gather_facts(rest, ops, read), store, say)
     auto = wanted == AUTO
     wanted = AUTO_NODES if auto else wanted
     fleet = sum(float((c['feed'] or {}).get('cum_usd', 0) or 0) for c in clusters)
@@ -838,7 +841,7 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     def flex_one(name):
         t = clock()
         how, why = start_flex_checked(by_name[name], job, flex_names, ops, read, flex_s, say=say,
-                                      halted=lambda: halt['why'])
+                                      halted=lambda: halt['why'], store=store)
         if how == ACCOUNT_LIMIT:
             halt['why'] = 'Oracle refused every new machine on the account a moment ago (account limit)'
         elif how == UNSURE:
@@ -925,10 +928,12 @@ def _fleet_one(name, reports, ops, read):
     rc, text = ops(name, 'printf "%s\\n" "$PROVIDER" "${WAKE:-}" "${PISOT_NODE_NAME:-$CLUSTER}" '
                          '"${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" "${PISOT_HOURLY_USD:-0}" '
                          '"${PISOT_WORKERS:-}"; '
-                         'node_state 2>/dev/null || echo ""')
+                         'node_state 2>/dev/null || echo ""; printf "live=%s\\n" "${PISOT_LIVE_SETTINGS:-1}"')
     if rc:
         return None
-    lines = (text.splitlines() + [''] * 8)[:8]
+    lines = text.splitlines()
+    live_off = 'live=0' in lines
+    lines = ([x for x in lines if not x.startswith('live=')] + [''] * 8)[:8]
     provider, wake_flag, node, status, budget, hourly, workers, state = lines
     num = lambda x: float(x) if x.replace('.', '', 1).isdigit() else 0.0
     rep = reports.get(node) if reports else None
@@ -958,21 +963,33 @@ def _fleet_one(name, reports, ops, read):
         'disk_total_gb': (rep or {}).get('disk_total_gb'),
         'report_age_sec': _report_age(rep, time.time()),
         'grace_until': (rep or {}).get('grace_until'), 'grace_stay': (rep or {}).get('grace_stay'),
+        **({'live_off': True} if live_off else {}),
     }
 
 
-def fleet_snapshot(reports=None, ops=W.ops, read=W.s3_read, names=None):
-    """Live read-only summary of every configured cluster, for proposal preparation."""
+def fleet_snapshot(reports=None, ops=W.ops, read=W.s3_read, names=None, store=None):
+    """Live read-only summary of every configured cluster, for proposal preparation.
+    With `store`, a live PISOT_BUDGET_USD replaces the cluster file's budget (said on stderr when unreadable)."""
     names = _list_clusters(ops) if names is None else list(names)
     if not names:
         return []
     reports = reports or {}
     if len(names) == 1:
         one = _fleet_one(names[0], reports, ops, read)
-        return [] if one is None else [one]
+        return _fleet_budgets([] if one is None else [one], store)
     with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
         rows = [r for r in pool.map(lambda n: _fleet_one(n, reports, ops, read), names) if r is not None]
-    return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
+    return sorted(_fleet_budgets(rows, store), key=lambda r: (r['hourly_usd'], r['cluster']))
+
+
+def _fleet_budgets(rows, store):
+    """apply_live_budgets for fleet_snapshot's rows."""
+    cs = [{'node': r['node'], 'budget': r['budget_usd'], 'live_off': r.pop('live_off', False), 'row': r} for r in rows]
+    for c in apply_live_budgets(cs, store, say=lambda text: print(text, file=sys.stderr)):
+        r, b = c['row'], c['budget']
+        if b != r['budget_usd']:
+            r.update(budget_usd=b, remaining_usd=round(max(0.0, b - r['spent_usd']), 2))
+    return rows
 
 
 def orchestrator_status_uri(jobs_uri, environ=None):
@@ -1107,9 +1124,9 @@ def jobs_from_status(url, read_http=http_read, now=None, max_age=STATUS_STALE_SE
     return doc, meta
 
 
-def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FLEET, now=None):
+def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, now=None):
     """Node rows from the orchestrator's published feed: no cluster files or cloud calls needed.
-    The feed gives state, spend and why a node is parked; cores and $/hr come from docs/fleet.json,
+    The feed gives state, spend and why a node is parked; cores and $/hr come from `node_facts`,
     disk and job from the job list's reports. Budget and the PC's local node are not in it.
     Returns [] when the feed cannot be read."""
     if not status_uri:
@@ -1123,11 +1140,7 @@ def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FL
         nodes = feed['nodes']
     except (ValueError, KeyError, TypeError):
         return []
-    try:
-        with open(fleet_path, encoding='utf-8') as f:
-            known = {n['name']: n for n in json.load(f).get('nodes', [])}
-    except (OSError, ValueError, TypeError, AttributeError):
-        known = {}
+    known = node_facts()
     age = int((now if now is not None else time.time()) - float(feed.get('updated_ts') or 0))
     reports = reports or {}
     rows = []
@@ -1212,6 +1225,6 @@ def format_fleet(rows):
             out.append('note: local-pc is not in this feed (check locally); oci-free-micro is the orchestrator host (never compute).')
     elif src == 'orchestrator':
         out.append(f"state is from the orchestrator's feed, {rows[0].get('feed_age_sec', '?')} s old; "
-                   'cores and $/hr are from docs/fleet.json; budgets and the PC node are not in it.')
+                   'cores and $/hr are from the cluster files on this computer; budgets and the PC node are not in it.')
         out += [f"  {r['node']}: {r['hold']}" for r in rows if r.get('hold') and r['state'] != 'running']
     return '\n'.join(out)

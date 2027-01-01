@@ -25,7 +25,7 @@ The row has 20 cells (`L = 2..6`, four cases). One cell, `B14.1.5`, has a measur
 
 ## Money room
 
-Each big node has a $50 cap. On 2026-12-31 the four 32-core nodes had about $93 of cap left in total ([FLEET.md](../FLEET.md), `job.py status`).
+Each big node has a $50 cap. On 2026-12-31 the four 32-core nodes had about $93 of cap left in total (`job.py status`).
 
 - **One pass fits.** A second pass, after a cut fix, does not fit without raising caps.
 - **Oracle first:** the Oracle flex nodes have most of their cap left; use them before AWS and Google.

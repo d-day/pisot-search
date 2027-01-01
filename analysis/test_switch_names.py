@@ -26,7 +26,7 @@ CASES = (
     ('ENUM_Q_LAT', 'ENUM_Q_ELBOWROOM_LAT', '0', 'B1', '7 2 26 2'),
     ('ENUM_Q_TP_MIN_W', 'ENUM_Q_ELBOWROOM_TAIL_MIN_W', '1000', 'B1', '7 2 26 2'),
     ('ENUM_Q_LEAF_FACTORED', 'ENUM_Q_LASTLOOK_FACTORED', '0', 'B1', '7 2 26 2'),
-    ('ENUM_Q_LF_EXACT', 'ENUM_Q_LASTLOOK_EXACT', '1', 'B1', '7 2 26 2'),
+    ('ENUM_Q_LF_EXACT', 'ENUM_Q_LASTLOOK_EXACT', '0', 'B1', '7 2 26 2'),   # default on since v8: "0" rolls back
     ('ENUM_Q_ASTRA', 'ENUM_Q_WEIGHIN', '1', 'A0', '7 3 23 2'),
     ('ENUM_Q_EP_CUT', 'ENUM_Q_BOOKENDS_EP_CUT', '0', 'B1', '7 2 26 2'),
     ('ENUM_Q_ENDPOINT_DUAL', 'ENUM_Q_BOOKENDS_DUAL', '0', 'B1', '7 2 26 2'),
@@ -80,7 +80,7 @@ class PipelineNames(unittest.TestCase):
         self.assertEqual({(n, o) for n, o in q_search.ENUM_Q_RENAMED.items()},
                          {(n, o) for o, n in __import__('job').ENUM_Q_OLD_NAMES.items()})
         for old, new, val in (('ENUM_Q_TZ_EXACT', 'ENUM_Q_ELBOWROOM_TZ_EXACT', '1'),
-                              ('ENUM_Q_LF_EXACT', 'ENUM_Q_LASTLOOK_EXACT', '1'),
+                              ('ENUM_Q_LF_EXACT', 'ENUM_Q_LASTLOOK_EXACT', '0'),
                               ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_TWINPAIR_ALIVE', '0'),
                               ('ENUM_Q_TP_FAST', 'ENUM_Q_ELBOWROOM_TAIL_FAST', '0'),
                               ('ENUM_Q_LAT_U', 'ENUM_Q_ELBOWROOM_LAT_U', '3')):

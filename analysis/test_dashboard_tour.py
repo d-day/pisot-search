@@ -2,7 +2,7 @@
 
 The header holds one small `Tutorial` button. It is bright and pulsing until the visitor has taken the tutorial, then
 goes quiet; it pulses again when the tutorial was revised or more rows are certified than at the last visit. There is no
-callout. The Exclusions tab is gone (the heat-map box still links to the explorer).
+callout. The exclusion explorer is orphaned: no dashboard link.
 
 Run: python3 analysis/test_dashboard_tour.py
 """
@@ -18,9 +18,7 @@ HTML = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read
 def test_static_wiring():
     header = HTML[HTML.index('<header>'):HTML.index('</header>')]
     assert re.search(r'<a id="tourBtn" class="tour-btn" href="intro.html"', header), 'the tutorial button is missing from the header'
-    assert 'exclusion_library.html' not in header, 'the Exclusions tab should be gone from the header'
-    # the grid box still links to the explorer
-    assert re.search(r'class="heat-hint" href="exclusion_library.html"', HTML)
+    assert 'exclusion_library.html' not in HTML
     # no callout any more
     for needle in ('tourCallout', 'tour-callout', 'tcGo', 'tcNo', 'maybeShowTour'):
         assert needle not in HTML, needle + ' should be gone'

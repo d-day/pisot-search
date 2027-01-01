@@ -1,7 +1,7 @@
 # Inspecting a frozen snapshot
 
 A frozen disk is a saved copy of a machine's disk.\
-It keeps billing while nobody uses it ([FLEET.md](FLEET.md), "Frozen disks").\
+It keeps billing while nobody uses it (the list is `docs/disks.json`).\
 Before deleting one, we want to know if it holds anything the ledger on `main` lacks.
 
 This page is the harness route for looking inside an AWS snapshot, with no hand-typed command on a node.

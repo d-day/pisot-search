@@ -11,10 +11,13 @@ import datetime
 import json
 import os
 import re
+import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, 'cluster'))
+import node_facts  # noqa: E402
 
 NOTICE, ABRUPT = 'notice', 'abrupt'
 HOWS = (NOTICE, ABRUPT)
@@ -32,16 +35,9 @@ class Refused(Exception):
         self.reasons = list(reasons)
 
 
-def fleet_entry(node, path=None):
-    """The entry of docs/fleet.json for `node`, or None when the file or the entry cannot be read."""
-    try:
-        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            for n in json.load(f).get('nodes', []):
-                if n.get('name') == node:
-                    return n
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
-    return None
+def node_entry(node):
+    """What `node`'s cluster file says (cluster/node_facts.py), or None when this computer has none for it."""
+    return node_facts.nodes(node_facts.clusters_dir()).get(node)
 
 
 def running_nodes(job_id, reports, now, fresh_sec):
@@ -49,7 +45,7 @@ def running_nodes(job_id, reports, now, fresh_sec):
     return sorted(n for n, r in reports.items() if r.get('job') == job_id and now - r.get('ts', 0) < fresh_sec)
 
 
-def plan(job, how, reports, now, fresh_sec, work_of, copies_results, entry_of=fleet_entry):
+def plan(job, how, reports, now, fresh_sec, work_of, copies_results, entry_of=node_entry):
     """The facts for one interruption, or `Refused` naming every reason. Reads nothing from the cloud.
     work_of(job) and copies_results(job) come from cluster/jobs.py."""
     bad = []
@@ -77,7 +73,7 @@ def plan(job, how, reports, now, fresh_sec, work_of, copies_results, entry_of=fl
     else:
         entry = entry_of(nodes[0])
         if entry is None:
-            bad.append(f'{nodes[0]} has no entry in docs/fleet.json')
+            bad.append(f'{nodes[0]} has no cluster file on this computer')
         else:
             if not entry.get('spot'):
                 bad.append(f'{nodes[0]} is not a Spot machine')
@@ -85,8 +81,6 @@ def plan(job, how, reports, now, fresh_sec, work_of, copies_results, entry_of=fl
                 bad.append(f'{nodes[0]} runs on {entry.get("provider")}; only {", ".join(PROVIDERS)} is built so far')
             if entry.get('takes_jobs') is False:
                 bad.append(f'{nodes[0]} takes no jobs')
-            if not entry.get('cluster_file'):
-                bad.append(f'{nodes[0]} has no cluster_file in docs/fleet.json')
     if bad:
         raise Refused(bad)
     return {'job': job['id'], 'how': how, 'pin': job['pin'], 'node': nodes[0], 'cluster': entry['cluster_file'],

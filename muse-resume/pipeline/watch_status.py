@@ -19,6 +19,7 @@ Usage:
 import argparse
 from array import array
 import base64
+import datetime
 import glob
 import gzip
 import hashlib
@@ -1809,6 +1810,11 @@ PULSE_FIELDS = (
     'pending_lll', 'active_nodes', 'run_mode', 'active_tasks', 'tick_ms',
     'test_run', 'ddb', 'grace_until', 'grace_stay')
 PULSE_RECENT = 8
+# A busy node has more than PULSE_RECENT events between two pulses. Events this
+# young all travel (each with its exact time, `ts`), so the page can play them
+# back at their real spacing; a quiet node's pulse stays small.
+PULSE_BURST = 24
+PULSE_BURST_SEC = 2.0
 
 
 def read_last_drain(ledger_path):
@@ -1822,16 +1828,35 @@ def read_last_drain(ledger_path):
         return None
 
 
-def _pulse_recent(recent):
+def _event_time(ev):
+    """An event's `ts` (the worker's clock, to the millisecond) as epoch seconds, or None."""
+    try:
+        return datetime.datetime.fromisoformat(
+            str(ev.get('ts')).replace('Z', '+00:00')).timestamp()
+    except (ValueError, AttributeError):
+        return None
+
+
+def _pulse_recent(recent, now=None):
     """The last PULSE_RECENT events, but with the newest of each action first
-    in line for a slot: a burst of splits must not hide the one steal."""
+    in line for a slot: a burst of splits must not hide the one steal.
+    Events of the last PULSE_BURST_SEC all go, up to PULSE_BURST."""
     recent = list(recent or [])
+    slots = PULSE_RECENT
+    if now is not None and len(recent) > PULSE_RECENT:
+        young = 0
+        for ev in reversed(recent[-PULSE_BURST:]):
+            at = _event_time(ev)
+            if at is None or now - at > PULSE_BURST_SEC:
+                break
+            young += 1
+        slots = max(slots, young)
     newest = {}
     for i, ev in enumerate(recent):
         newest[ev.get('action')] = i
-    keep = sorted(newest.values())[-PULSE_RECENT:]
+    keep = sorted(newest.values())[-slots:]
     for i in range(len(recent) - 1, -1, -1):
-        if len(keep) >= PULSE_RECENT:
+        if len(keep) >= slots:
             break
         if i not in keep:
             keep.append(i)
@@ -1845,7 +1870,7 @@ def pulse_payload(full, feed, interval, period):
         p['test_run'] = {k: v for k, v in p['test_run'].items() if k != 'about'}
     af = full.get('action_feed') or {}
     p['action_feed'] = {'counts': af.get('counts', {}),
-                        'recent': _pulse_recent(af.get('recent')),
+                        'recent': _pulse_recent(af.get('recent'), (full.get('updated_ms') or 0) / 1000),
                         'since_ts': af.get('since_ts')}
     p.update({'v': 1, 'kind': 'pulse', 'feed': feed,
               'publish_interval_sec': interval,

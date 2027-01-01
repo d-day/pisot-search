@@ -74,7 +74,7 @@ These steps are outside the repository and each needs Drew's go (`CLOUD-DEPLOY`)
 
 1. **Watchdog:** `PISOT_POOL_TABLES=pisot-pieces:us-east-1,pisot-pieces-2:us-east-2 cluster/orchestrator/deploy_ddb_watchdog.sh` (adds the second table to its role and settings).
 2. **Escalate Lambda:** deploy the code (`deploy_ddb_escalate.sh`), set `PISOT_DDB_TABLES` to the same list, and let its role `DescribeTable` and `UpdateTable` the second table.
-3. **Relay:** `wrangler deploy` in `cluster/relay/`; its tests are `cd cluster/relay && node --test` (CI does not run them).
+3. **Relay:** the full command in `cluster/relay/README.md` ("Deploy the live relay"), run in `cluster/relay/`; its tests are `cd cluster/relay && node --test` (CI does not run them).
 4. **Nodes:** update them to this code, then check each can `DescribeTable` both tables.
 5. **First job:** a small test with `--table auto`, proposed first (`docs/TEST_RUNS.md`).
 - **Node access:** a node needs `dynamodb:DescribeTable` on both tables. If it cannot read them, an `auto` job waits and says so; a job named for a table does not need it.

@@ -33,6 +33,13 @@ from s3_queue import S3WorkQueue  # noqa: E402
 from test_s3_queue import Bucket  # noqa: E402
 
 
+def setUpModule():
+    sys.path.insert(0, os.path.join(ROOT, 'cluster', 'orchestrator'))
+    import example_nodes
+    import watchdog
+    example_nodes.no_real_files(watchdog)      # a laptop's real cluster files must not change an answer
+
+
 class FakeOpener:
     def __init__(self, fail=False, fail_hosts=()):
         self.requests, self.fail, self.fail_hosts = [], fail, fail_hosts
