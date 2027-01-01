@@ -42,4 +42,17 @@ The earlier coefficient preparation still runs. The separate `lat_prune` calls (
 
 This is a bypass. Re-enabling the window would require finite bounds on both conversions, safe width arithmetic and a proof including the parity penalty.
 
+## High 3 · Closed for the bank and forcing route
+
+The energy check now travels with the product, moment and lattice checks.\
+I traced the level-one decision (5630), point checks (4735, 4774), interval checks (4367–4421) and tail checks (4594, 4751, 4810).\
+The product helper's energy-only fallback (2035) cannot accept a floating product rejection on its own.
+
+For B1 at trace −2 the charged-bank function (244–265) has exactly one caller. The set takes the other arm at 5650–5651. The flag `force_q1_zero` starts clear, resets per slice (5522, 5632) and has no other positive assignment. Thus 4342–4351 cannot fix the last coefficient from this test.
+
+`ENUM_Q_ENDPOINT_DUAL=1` still allows preparation (225–233, 266–277, 5638–5640).\
+Outside the set, counting at 922 alone still permits forcing. Under the set the bypass works in both modes 1 and 2.
+
+Cube-pair has a separate mask (345–362). Neither it nor `ed_cut` sets the forcing flag. Both can still independently eliminate a branch in pruning mode.
+
 <!-- next -->
