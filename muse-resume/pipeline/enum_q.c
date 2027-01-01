@@ -3154,6 +3154,7 @@ typedef struct {
   double tcG[34], tcH[34];                  // trial-point coefficients of G_k and of H as binary64 (exact, below 2^53)
   int tc_st;                                // 0 not built, 1 built, 2 a coefficient does not enter exactly
   int pfx_ok;
+  int nx_st; long long nx;                  // memo of a14x_newton for this prefix: 0 not computed, 1 cap nx, 2 no cap
 } a14x_level;
 static a14x_level a14x_lv[34];
 static int a14x_on=0, a14x_log_all=0;
@@ -3183,7 +3184,7 @@ static void a14x_level_reset(int n, const double *roots){
   memset(v->lo, 0, sizeof(long long)*(size_t)cnt); memset(v->hi, 0, sizeof(long long)*(size_t)cnt);
   v->guard = (n > 30 || t > 32);                               // the sizes the limb counts were worked out for
   for(int j=1;j<=k;j++){ v->pfx[j-1] = E_[j]; if(E_[j] < 1 || E_[j] >= A14X_SAT) v->guard = 1; }
-  v->pfx_ok = 1; v->kc_st = 0; v->tc_st = 0;
+  v->pfx_ok = 1; v->kc_st = 0; v->tc_st = 0; v->nx_st = 0;
   a14x_resets++;
 }
 static int a14x_fresh(int n){
@@ -3636,7 +3637,7 @@ static int a14x_rebuild(int n){
   return v->complete;
 }
 // largest E_n allowed by strict Newton: E_n E_(n-2) n (t-n+2) < E_(n-1)^2 (n-1)(t-n+1); 0 = no bound
-static int a14x_newton(int n, long long *out){
+static int a14x_newton_calc(int n, long long *out){
   if(n < 2) return 0;
   __int128 e1 = E_[n-1], e2 = (n == 2) ? (__int128)L : (__int128)E_[n-2], num;
   if(e1 < 1 || e2 < 1) return 0;
@@ -3646,6 +3647,16 @@ static int a14x_newton(int n, long long *out){
   if(q >= (__int128)A14X_SAT) return 0;                        // not below 2^62: no bound, never a clipped one
   *out = (long long)q;
   return 1;
+}
+// memoised per prefix (a14x_level_reset clears it) when the integer cap is on: the 128-bit division runs once per node
+static int a14x_capon = 0;                                     // ENUM_Q_BACKBONE_MARGINS_CAP not "0"
+static long long a14x_cap_used = 0, a14x_cap_float = 0;
+static int a14x_newton(int n, long long *out){
+  if(!a14x_capon || n < 2 || n >= 34) return a14x_newton_calc(n, out);
+  a14x_level *v = &a14x_lv[n];
+  if(v->nx_st == 0){ long long q = 0; v->nx_st = a14x_newton_calc(n, &q) ? 1 : 2; v->nx = q; }
+  if(v->nx_st != 1) return 0;
+  *out = v->nx; return 1;
 }
 // Coefficient box: every root in (0, 4) gives E_n = L e_n(y) < L C(t,n) 4^n, so every E_n >= L C(t,n) 4^n is
 // excluded. Returns that bound, or 0 when it is not below 2^62 (then the box gives no certificate).
@@ -4068,6 +4079,7 @@ static void a14x_print_counters(FILE *f){
           a14x_tupon,a14x_tp3_try,a14x_tp3_conf[0],a14x_tp3_conf[1],a14x_tp3_none,a14x_tp3_miss);
   fprintf(f," a14x_edge=%d a14x_eg_try=%lld a14x_eg_newton_box=%lld a14x_eg_rat1=%lld a14x_eg_rat2=%lld a14x_eg_prime=%lld a14x_eg_prime_nonzero=%lld a14x_eg_old_disc=%lld a14x_eg_other=%lld a14x_eg_miss=%lld",
           a14x_edgeon,a14x_eg_try,a14x_eg_nx,a14x_eg_rat[0],a14x_eg_rat[1],a14x_eg_prime,a14x_eg_prime_nz,a14x_eg_old,a14x_eg_other,a14x_eg_miss);
+  fprintf(f," a14x_cap=%d a14x_cap_used=%lld a14x_cap_float=%lld",a14x_capon,a14x_cap_used,a14x_cap_float);
   fprintf(f," a14x_restored=%lld a14x_node_prune=%lld a14x_newton=%lld a14x_macl=%lld a14x_disc=%lld a14x_end4=%lld"
             " a14x_parent=%lld a14x_brackets=%lld a14x_nobracket=%lld a14x_unclean=%lld a14x_full=%lld"
             " a14x_rebuild=%lld a14x_rebuild_fail=%lld a14x_rr=%lld a14x_rr_fail=%lld a14x_guard=%lld a14x_evals=%lld a14x_box=%lld",
@@ -4116,7 +4128,11 @@ void rec(int k,double *g,double *roots,int alive_mask){
     if((n-i)%2==0) low=fmax(low,-v); else high=fmin(high,-v);
   }
   // Newton + Maclaurin upper bounds on e_n (E_n = L e_n)
-  if(n>=2 && E_[n-1]>0){
+  long long cap_nx = 0; int cap_on = 0;                        // ENUM_Q_BACKBONE_MARGINS_CAP: the exact integer Newton cap replaces the float pair below (Newton implies Maclaurin here)
+  if(a14x_capon && n>=2 && E_[n-1]>0) cap_on = a14x_newton(n, &cap_nx);
+  if(cap_on) a14x_cap_used++;
+  else if(n>=2 && E_[n-1]>0){
+    if(a14x_capon) a14x_cap_float++;
     double En1=(double)E_[n-1]/L/binom_[t][n-1];
     double En2=(n-2==0)?1.0:(double)E_[n-2]/L/binom_[t][n-2];
     double emax=binom_[t][n]*En1*En1/En2;
@@ -4132,6 +4148,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
     Emax=(long long)ceil(-low*L-1e-7)-1;
     Emin=fmax(Emin,(long long)floor(-high*L+1e-7)+1);
   }
+  if(cap_on && cap_nx < Emax) Emax = cap_nx;
   if(a14x_on && a14x_range(n, roots, hv, &Emin, &Emax)) return;
   if(n<=npre){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
   if(n==t && Emin < (long long)node_q0_floor) Emin = (long long)node_q0_floor;
@@ -5000,6 +5017,8 @@ int main(int argc,char**argv){
       a14x_tupon = a14x_rson && !(a14u && a14u[0]=='0' && a14u[1]==0);
       const char *a14e=getenv("ENUM_Q_BACKBONE_MARGINS_EDGE");      // "0": the edge integer goes through the general routine only (for comparisons)
       a14x_edgeon = a14x_tpon && !(a14e && a14e[0]=='0' && a14e[1]==0);
+      const char *a14c=getenv("ENUM_Q_BACKBONE_MARGINS_CAP");       // "0": the float Newton/Maclaurin pair stays (for comparisons)
+      a14x_capon = a14x_tpon && !(a14c && a14c[0]=='0' && a14c[1]==0);
       const char *a14a=getenv("ENUM_Q_BACKBONE_MARGINS_LOG_ALL");
       if(a14a && a14a[0]=='1' && a14a[1]==0) a14x_log_all = 1;
     }
