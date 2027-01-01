@@ -40,7 +40,7 @@ MUTANTS = (
     ('M9', 'a condition counts as met one integer too early',
      '(E >= v->hi[i] + 1) : (E <= v->lo[i] - 1)', '(E >= v->hi[i]) : (E <= v->lo[i])'),
     ('M10', 'the Newton bound is off by one',
-     'if(a14x_newton(n, &nx)){ hb = nx + 1;', 'if(a14x_newton(n, &nx)){ hb = nx;'),
+     'if(a14x_newton(n, &nx) && nx + 1 < hb){ hb = nx + 1;', 'if(a14x_newton(n, &nx) && nx + 1 < hb){ hb = nx;'),
     ('M11', 'G_n(4) > 0 is not checked',
      '  return a14x_sgn(w, nl) > 0;\n', '  return 1;\n'),
     ('M12', 'H(4) is off by one',
@@ -63,6 +63,12 @@ MUTANTS = (
      "if(nb >= E){ lb = nb; e_lo = lb; c_lo.kind = 'C'; c_lo.idx = ni; E = lb; continue; }", '(void)ni;'),
     ('M20', 'the range loop does not read the rebuilt brackets (upper side)',
      "if(nb <= E){ hb = nb; e_hi = hb; c_hi.kind = 'C'; c_hi.idx = ni; E = hb; continue; }", '(void)ni;'),
+    ('M21', 'an upper side with no certificate counts as confirmed (review of #956, High 1)',
+     "    if(hk == '-') out_hi = A14X_UNC;", "    if(0) out_hi = A14X_UNC;"),
+    ('M22', 'the coefficient box excludes one integer too many',
+     'if(bx && E >= bx){', 'if(bx && E >= bx - 1){'),
+    ('M23', 'the multiple-root prime count rounds down (review of #956, High 2)',
+     '  long np = (need + 60)/61;', '  long np = need/61;'),
 )
 
 

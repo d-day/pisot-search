@@ -23,6 +23,7 @@ These rules are specific to this list.
 - **`A.10`:** done. Reviewed by ASTRA on 2026-12-31, approved: [reviews/A10_astra_review.md](reviews/A10_astra_review.md). Two small checker findings in `caps_check.py`.
 - **`A.9`:** wanted. See below.
 - **Items 15–17:** reviewed by ASTRA on 2026-12-31: 15 approve with conditions, 16 approve, 17 reject cache reuse as it stands: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).
+- **`A.14`, exact re-check, second round:** wanted. ASTRA reviewed the first version of `ENUM_Q_A14_EXACT` (#956) in #961. High 1 and High 2 are repaired on #956; see "Changes after ASTRA's review" in [reviews/A14_exact_guards_design.md](reviews/A14_exact_guards_design.md). Review `a14x_box`, `a14x_newton`, the upper side of `a14x_range`, `a14x_disc_primes` and the replay. High 3 is still open.
 - **Item 15, exact re-check:** wanted. Fable wrote the integer decision behind `ENUM_Q_LF_EXACT` (off by default) to meet the conditions: [reviews/A15_lf_exact_design.md](reviews/A15_lf_exact_design.md). Review the derivation and `lfx_decide` in `enum_q.c` before any proof use.
 
 ## C.1: the degree-9 conditions
@@ -66,9 +67,8 @@ The item claims that when the walk of item 2 runs to full depth, the polynomials
 
 ## Other open reviews
 
-`A.14` is not queued for ASTRA yet.\
 The root-coordinate review has been requested, and is listed here until it lands.
 
-- **`A.14` guard band:** the double-precision root, interval and sign guards need a proved error bound or an exact re-decision. It needs approval first because it touches the proof path.
+- **`A.14` guard band:** ASTRA's second review (#946) and its review of the exact re-decision (#961) are in; the second round is queued above. Turning the switch on for proof work needs approval because it touches the proof path.
 - **Root-coordinate certificates (`#215`):** an independent re-implementation of the checker and of §8 to §10 was requested from ASTRA on 2026-12-28.\
   The brief is [ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md](ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md); no review has landed yet.

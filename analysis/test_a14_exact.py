@@ -34,7 +34,7 @@ import sys
 import tempfile
 import unittest
 from fractions import Fraction
-from math import ceil
+from math import ceil, comb
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, 'muse-resume', 'pipeline', 'enum_q.c')
@@ -98,6 +98,12 @@ int main(int argc, char **argv){
       if(scanf("%%d %%lld", &n, &E) != 2) return 3;
       a14x_fix_rr(n, E, rr);
       for(int i=0;i<n;i++) printf("%%.17g%%c", rr[i], i<n-1 ? ' ' : '\n');
+    } else if(op[0]=='D'){                           // D n E: a14x_disc_zero and how many primes it used
+      int n; long long E; __int128 Q[64];
+      if(scanf("%%d %%lld", &n, &E) != 2) return 3;
+      for(int j=0;j<n;j++) Q[j] = a14x_coef(n, j);
+      Q[n] = (n & 1) ? -(__int128)E : (__int128)E;
+      printf("%%d %%d\n", a14x_disc_zero(n, E), a14x_disc_primes(Q, n));
     } else if(op[0]=='C'){ a14x_print_counters(stdout); putchar('\n'); }
     else return 4;
   }
@@ -464,6 +470,84 @@ class A14Exact(unittest.TestCase):
         c = self.counters(out[3])
         self.assertEqual((c['a14x_lo_unc'], c['a14x_hi_unc'], c['a14x_brk_unc']), (1, 1, 1), c)
         self.assertGreater(c['a14x_guard'], 0)
+
+    # ---- (h) the two repairs from the review of #956 (docs/reviews/A14_exact_astra_review.md) ----
+    @staticmethod
+    def t30_example():
+        """ASTRA's synthetic t = 30 case: the prefix E_1..E_10 of 100000 (x-3)^15 (x-4)^15 and its E_11."""
+        E = [100000 * sum(comb(15, i) * comb(15, j - i) * 3 ** i * 4 ** (j - i) for i in range(j + 1))
+             for j in range(1, 12)]
+        return E[:-1], E[-1]
+
+    def test_h_clipped_upper_bound_is_not_a_proof(self):
+        """High 1: the Newton maximum and the true E_11 are above 2^62. The proposal [1, 2^62 + 1023] used to
+        be confirmed from a bound clipped to 2^62; now nothing proves the top, so it is counted as unc."""
+        pre, e11 = self.t30_example()
+        sat = 1 << 62
+        self.assertGreater(rp.newton_bound(30, 100000, pre, 11), sat)
+        self.assertTrue(e11 > sat and rp.valid(30, 100000, pre, 11, e11))
+        self.assertGreater(100000 * comb(30, 11) * 4 ** 11, sat)              # the box gives nothing here
+        roots = chain_roots(30, 100000, pre, 10)[10]
+        out = self.drive(['T 30 100000', 'E 10 ' + ' '.join(map(str, pre)),
+                          f'R 11 1 {sat + 1023} ' + ' '.join(repr(x) for x in roots), 'C'])
+        self.assertEqual(out[0].split()[:3], ['0', '1', str(sat + 1023)])     # the double range stands
+        c = self.counters(out[1])
+        self.assertEqual((c['a14x_hi_conf'], c['a14x_hi_unc']), (0, 1), c)
+
+    def test_h_replay_refuses_a_clipped_bound(self):
+        """High 1, replay: the review's record line (a bracket bound saturated at 2^62) no longer checks."""
+        pre, e11 = self.t30_example()
+        sat, a = 1 << 62, 0x6295783154e3403c
+        lower, lo, hi = rp.bracket(30, 100000, pre, 11, a, a + 1, 1)
+        self.assertTrue(not lower and lo > e11 > sat)
+        cert = f'C1:{a:x}:{a + 1:x}:1:0:{sat}:{sat}'
+        line = f"R 30 100000 11 {','.join(map(str, pre))} 1 {sat - 1} 1 {sat - 1} - 0 - c {sat} {cert}"
+        got = rp.replay([line])
+        self.assertEqual(len(got['failures']), 1, got)
+        self.assertIn('beyond 2^62', got['failures'][0][1])
+        # an uncertified top (outcome x, no certificate) is counted and may not move the range
+        ok = f"R 30 100000 11 {','.join(map(str, pre))} 1 {sat + 1023} 1 {sat + 1023} - 0 - x {sat} -"
+        self.assertEqual(rp.replay([ok])['failures'], [])
+        self.assertEqual(rp.replay([ok])['uncertified'], 1)
+
+    def test_h_coefficient_box(self):
+        """High 1: E_n >= L C(t,n) 4^n is excluded (roots in (0, 4)); used where Newton gives no bound."""
+        t, L, n = 14, 120, 8
+        pre = [1, 1, 1, 1, 1, 1, 3 * 10 ** 9]                          # Newton's bound is above 2^62 here
+        self.assertGreater(rp.newton_bound(t, L, pre, n), 1 << 62)
+        box = L * comb(t, n) * 4 ** n
+        roots = ' '.join(repr(0.5 * i) for i in range(1, n))         # any roots: S needs a level set up by R
+        out = self.drive([f'T {t} {L}', 'E 7 ' + ' '.join(map(str, pre)), f'S {n} {box}',
+                          f'R {n} 1 {box - 2} {roots}', f'S {n} {box - 1}', 'C'])
+        self.assertEqual(out[0].split()[:2], [str(BAD), 'X'])
+        self.assertNotEqual(out[2].split()[1], 'X')                         # the box starts exactly at L C(t,n) 4^n
+        self.assertGreaterEqual(self.counters(out[3])['a14x_box'], 1)
+        self.assertEqual(rp.proves(t, L, pre, n, 'X'), ('ge', box))
+        self.assertTrue(rp.covers(rp.proves(t, L, pre, n, 'X'), box))
+        self.assertFalse(rp.covers(rp.proves(t, L, pre, n, 'X'), box - 1))
+
+    def test_h_multiple_root_prime_count(self):
+        """High 2: the primes that prove Res(G_n, G_n') = 0 are counted from exact bit lengths."""
+        pre, e11 = self.t30_example()
+        cases = ((3, 1, [4, 5], 2), (3, 1, [4, 5], 3), (14, 2, self.fix[14][:13], self.fix[14][13]),
+                 (30, 100000, pre, e11))
+        lines = []
+        for t, L, p, e in cases:
+            lines += [f'T {t} {L}', f'E {len(p)} ' + ' '.join(map(str, p)), f'D {len(p) + 1} {e}']
+        out = self.drive(lines)
+        for (t, L, p, e), line in zip(cases, out):
+            n = len(p) + 1
+            q = rp.coefs(t, L, p, n, e)
+            s = sum(abs(c) for c in q)
+            need = (2 * n - 1) * s.bit_length() + n * n.bit_length()
+            m = max(1, -(-need // 61))
+            self.assertTrue(s ** (2 * n - 1) * n ** n < 2 ** (61 * m))      # the bound the count rests on
+            got, primes = map(int, line.split())
+            self.assertEqual(primes, m if m <= 64 else -1, (t, n))
+            if m <= 64:
+                self.assertEqual(got, 1 if rp.has_multiple_root(q) else 0, (t, n))
+        self.assertEqual(out[0].split()[0], '1')                             # (x-1)^2 (x-2)
+        self.assertEqual(out[1].split()[0], '0')                             # x^3 - 4x^2 + 5x - 3
 
     # ---- (d) the switch ----
     def test_d_switch_values(self):

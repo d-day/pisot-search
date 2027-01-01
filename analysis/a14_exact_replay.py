@@ -12,6 +12,7 @@ It re-derives every certificate from t, L and the prefix:
 
   C<i>:<A>:<B>:<sg>:<lower>:<lo>:<hi>   a bracket [A, B] / 2^61 of a critical point of G_n
   N<bound>   strict Newton       M<E>   strict Maclaurin       E   G_n(4) <= 0       Z   E_n < 1
+  X          the coefficient box: every root in (0, 4) gives E_n < L C(t,n) 4^n
   D          G_n has a multiple root            P<j>:<certificate>   the ancestor G_j is excluded
 
 Lines (prefix = E_1,...,E_(n-1)):
@@ -173,11 +174,15 @@ def proves(t, L, pre, n, cert, e=None):
             raise Bad('bracket fields')
         i, A, B, sg = int(f[0]), int(f[1], 16), int(f[2], 16), int(f[3])
         lower, lo, hi = bracket(t, L, pre, n, A, B, sg)
-        mine = (_floor(lo), _floor(hi)) if lower else (_ceil(lo), _ceil(hi))
+        exact = (_floor(lo), _floor(hi)) if lower else (_ceil(lo), _ceil(hi))
         sat = 1 << 62
-        mine = tuple(max(-sat, min(sat, v)) for v in mine)
+        mine = tuple(max(-sat, min(sat, v)) for v in exact)          # enum_q prints saturated values
         if not 1 <= i <= n - 1 or int(f[4]) != int(lower) or (int(f[5]), int(f[6])) != mine:
             raise Bad(f'bracket bounds differ: record {f[4:]}, replay {int(lower)} {mine}')
+        # A saturated value is only a proof when saturation weakens it: an upper bound cut down to 2^62
+        # (or a lower bound raised to -2^62) would exclude integers the bracket does not exclude.
+        if (not lower and exact[1] > sat) or (lower and exact[0] < -sat):
+            raise Bad('the bracket bound is beyond 2^62: its saturated value proves nothing')
         return ('le', mine[0]) if lower else ('ge', mine[1])
     if kind == 'N':
         nx = newton_bound(t, L, pre, n)
@@ -190,9 +195,11 @@ def proves(t, L, pre, n, cert, e=None):
         return ('ge', int(rest))
     if kind == 'E' and not rest:
         h4 = horner(coefs(t, L, pre, n, 0), 4)
-        return ('le', -h4) if n % 2 == 0 else ('ge', h4)
+        return ('le', min(-h4, 1 << 62)) if n % 2 == 0 else ('ge', h4)   # a saturated 'le' only weakens
     if kind == 'Z' and not rest:
         return ('le', 0)
+    if kind == 'X' and not rest:
+        return ('ge', L * comb(t, n) * 4 ** n)
     if kind == 'D' and not rest:
         if e is None or not has_multiple_root(coefs(t, L, pre, n, e)):
             raise Bad('no multiple root')

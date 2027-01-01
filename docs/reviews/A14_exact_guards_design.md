@@ -4,13 +4,29 @@
 > **TL;DR — research switch, off by default, not reviewed.**\
 > `ENUM_Q_A14_EXACT=1` makes three double-precision guards in `rec()` only *propose* an exclusion.\
 > Integers then prove it, or the candidate is kept.\
-> ASTRA must review this document and the code before any proof use (`MATH-ROLE`).
+> ASTRA must review this document and the code before any proof use (`MATH-ROLE`).\
+> Two limits from the outset: a decision marked `unc` keeps the double result without a certificate, and other float cuts in `rec()` are not covered.
 
 Author: `math-fable` (Claude Fable 5.2), 2026-12-31, for [#940](https://github.com/d-day/pisot-search/issues/940) step 4b.\
 It implements part of the repair ASTRA set out in its second review of A.14 (PR #946, `A14_astra_second_review.md`).
 
 The author wrote both the code and these proofs, so nothing here is an independent check.\
 Code: the `a14x_*` block in [`enum_q.c`](../../muse-resume/pipeline/enum_q.c), placed just before `rec()`.
+
+## Changes after ASTRA's review (#961)
+
+ASTRA reviewed the first version at `94694442` ([review in #961](https://github.com/d-day/pisot-search/pull/961)). This version repairs its High 1 and High 2 findings.\
+High 3 and the other items stay open; see [Limits and open items](#limits-and-open-items).
+
+| Finding | Repair | Test |
+|---|---|---|
+| High 1 | No clipped bound proves | `test_h_clipped_*`, `test_h_replay_*` |
+| High 1 | Coefficient box `X` | `test_h_coefficient_box` |
+| High 2 | Integer prime count | `test_h_multiple_root_*` |
+
+- **High 1, bounds at $2^{62}$.** A Newton bound that is not below $2^{62}$ is now no bound. The upper tail starts from a proved bound only: the box `X` when it is below $2^{62}$, then `N`, `M`, `C` and `E`. With none, the upper side is `unc` and the range does not move. The replay refuses a bracket bound whose saturated value would exclude more than the bracket does.
+- **High 1, the review's $t=30$ case.** The proposal $[1,2^{62}+1023]$ used to be confirmed from a bound clipped to $2^{62}$, although $E_{11}>2^{62}$ is valid. It is now `unc`, and the review's record line fails the replay.
+- **High 2, `D`.** The number of primes comes from exact bit lengths, not from `log2l`. See `D` below.
 
 ## What the switch covers
 
@@ -34,7 +50,7 @@ With the switch unset, or set to anything but the exact text `1`, the new code d
 Each statement in this document has one of four levels.
 
 - **Proven (by the author, unreviewed).** The lemma, the enclosure, the rule for "kept with a proof" and each certificate below, with the size bounds of the integer arithmetic.
-- **Computer-assisted.** `analysis/test_a14_exact.py` compares the compiled decisions with Sturm counts in Python integers, on ASTRA's four inputs and on built edge cases. `analysis/a14_exact_mutants.py` shows that 20 wrong changes to the code each fail a test.
+- **Computer-assisted.** `analysis/test_a14_exact.py` compares the compiled decisions with Sturm counts in Python integers, on ASTRA's four inputs and on built edge cases. `analysis/a14_exact_mutants.py` shows that 23 wrong changes to the code each fail a test.
 - **Measured.** Nothing on search cells yet. A run over grid cells needs the dashboard harness and is proposed in the pull request.
 - **Open.** See "Limits and open items". The largest: the other float cuts are unchanged, and some decisions stay uncertified.
 
@@ -113,7 +129,8 @@ Each certificate proves that $G_n$ does not have $n$ distinct real roots in $(0,
 - **`M` strict Maclaurin.** For distinct positive roots, $E_n^{\,n-1}L\binom t{n-1}^n<E_{n-1}^{\,n}\binom tn^{n-1}$. The failing set is an upper tail, found by bisection.
 - **`E` end point.** $G_n(4)\le0$, as an exact integer. The leading coefficient is positive, so all roots below 4 would force $G_n(4)>0$.
 - **`Z` zero.** $E_n<1$: positive roots force $E_n>0$.
-- **`D` double root.** $\operatorname{Res}(G_n,G_n')=0$. It is zero modulo enough of the `leaf_disc` primes (each above $2^{61}$) that their product passes the Hadamard bound $S^{2n-1}n^n$, $S$ the sum of absolute coefficients. Eight spare bits cover the `long double` logarithm.
+- **`X` coefficient box.** $E_n\ge L\binom tn4^n$. Roots in $(0,4)$ give $0<e_n(y)<\binom tn4^n$, so $E_n=Le_n(y)<L\binom tn4^n$. Used only when $L\binom tn4^n<2^{62}$; for $t=14$, $L\le120$ it is below $2^{33}$.
+- **`D` double root.** $\operatorname{Res}(G_n,G_n')=0$. Hadamard on the Sylvester matrix gives $|\operatorname{Res}|\le S^{2n-1}n^n$, with $S$ the sum of absolute coefficients ($n-1$ rows of norm at most $S$, $n$ rows at most $nS$). With $b(\cdot)$ the bit length, $S<2^{b(S)}$ and $n<2^{b(n)}$. Each `leaf_disc` prime is above $2^{61}$, so $m$ primes with $61m\ge(2n-1)b(S)+n\,b(n)$ have a product above $|\operatorname{Res}|$. If the resultant is zero modulo all of them, it is zero. $S$ is summed exactly; more than 64 primes, or an overflow, gives no result.
 - **`P` parent.** An ancestor $G_j$, $j<n$, has one of the certificates above. By Rolle no descendant can have all its roots real, distinct and in $(0,4)$. `P1:1` is $E_1\notin[1,4tL)$, the root of $G_1$ outside $(0,4)$.
 
 `D` is tried only when an integer lies inside an enclosure.\
@@ -141,7 +158,7 @@ A candidate is a level $n$ with a prefix and one value of $E_n$.
 The double code proposes $[f_{\min},f_{\max}]$.\
 The hook proves a lower tail and an upper tail excluded, then walks single integers toward the proposal.
 
-1. **Tails.** The best `C` bound from the brackets (the binding one first, then all), `E` from the integer $H(4)$, `N`, and `M`.
+1. **Tails.** The best `C` bound from the brackets (the binding one first, then all), `E` from the integer $H(4)$, `N`, and `M`. The upper tail starts from `X` when that is below $2^{62}$; without any certificate the upper side is `unc` and keeps the proposal.
 2. **Single steps.** Each integer between a tail and the proposal gets its own status, at most 64 per side. The first one that is not `BAD` becomes the new end of the range.
 3. **Rebuild.** If brackets are missing and the parent is `GOOD`, its roots are isolated exactly: one root of $G_k$ in each gap between $0$, the parent's brackets and $4$. The tails are then read again.
 4. **Node prune.** If a status comes back with certificate `P`, the whole node is excluded.
@@ -179,10 +196,11 @@ All certificate arithmetic is in integers: `__int128` for coefficients and two's
 - **Enclosure.** `a14x_m1` returns no bound unless $M_1<2^{120}$. Then $2^{61n}R<2^{61n+165}$.
 - **Limbs.** `a14x_nl(n)` gives more than $63n+206$ bits, above $61n+166$ with the sign. The array has 36 limbs; $n=30$ needs 33.
 - **Maclaurin.** Both sides are below $2^{2730}$, inside 48 limbs.
-- **Newton.** Products use `__builtin_mul_overflow`; an overflow means no bound.
-- **Saturation.** Bounds are clamped to $\pm2^{62}$, and a candidate at or above $2^{62}$ is `UNC`.
+- **Newton.** Products use `__builtin_mul_overflow`; an overflow, or a bound not below $2^{62}$, means no bound.
+- **Saturation.** Bracket bounds are clamped to $\pm2^{62}$, and a candidate at or above $2^{62}$ is `UNC`. A clamped value is only used where clamping weakens it: an upper bound is never selected unless it is below a proved start, which is at most $2^{62}$.
+- **`D`.** $S$ fits in 128 bits: each coefficient is below $2^{92}$ and there are at most 31.
 
-`long double` is used only to choose the next grid point in a bisection and for the logarithm in `D`.\
+`long double` is used only to choose the next grid point in a bisection.\
 Every sign that a certificate uses is the sign of an exact integer.
 
 ## Counters
@@ -191,7 +209,7 @@ Every sign that a certificate uses is the sign of an exact integer.
 
 - **Per site.** `a14x_<site>_prop`, `_conf`, `_refu`, `_unde`, `_unc` for the six sites. Each proposal has exactly one outcome.
 - **Restored.** `a14x_restored` counts integers added back to ranges; `a14x_node_prune` counts step 4.
-- **Certificates.** `a14x_newton`, `a14x_macl`, `a14x_disc`, `a14x_end4`, `a14x_parent`.
+- **Certificates.** `a14x_newton`, `a14x_macl`, `a14x_disc`, `a14x_end4`, `a14x_parent`, `a14x_box`.
 - **Work.** `a14x_brackets`, `a14x_nobracket`, `a14x_unclean`, `a14x_full`, `a14x_rebuild`, `a14x_rebuild_fail`, `a14x_rr`, `a14x_rr_fail`, `a14x_guard`, `a14x_evals`.
 
 ## Decision record
@@ -208,7 +226,7 @@ P t L n E1,..,Ek <cert>
 - **`R`** is one range decision: the proposal, the final range, then the lower and the upper side. `bound` is what the certificate proves: every $E_n\le$ bound, or every $E_n\ge$ bound, is excluded.
 - **`S`** is one candidate at one site. **`P`** is a pruned node.
 - **Outcomes.** `c` confirmed, `r` refused, `u` undecided, `x` uncertified, `-` nothing proposed.
-- **Certificates.** `C<i>:<A hex>:<B hex>:<sign>:<type>:<lo>:<hi>`, `N<bound>`, `M<E>`, `P<j>:<certificate of ancestor j>`, and bare `D`, `E`, `Z`.
+- **Certificates.** `C<i>:<A hex>:<B hex>:<sign>:<type>:<lo>:<hi>`, `N<bound>`, `M<E>`, `P<j>:<certificate of ancestor j>`, and bare `D`, `E`, `X`, `Z`.
 
 `analysis/a14_exact_replay.py` checks a record with Python integers only.\
 It recomputes each bracket bound, each Newton and Maclaurin bound, each resultant, and uses a Sturm count to confirm that every restored end really has $n$ distinct real roots in $(0,4)$.
@@ -227,7 +245,9 @@ All of this is on single, fully pinned polynomials. No search cell was run.
 - **Bad inputs to the hook.** Wrong, missing or repeated double roots still give the exact range. A parent without $k$ real roots prunes the node. $t=33$ is `unc`.
 - **Injected errors.** In a patched copy the double code wrongly rejects at each site. The default loses the polynomial; the switch keeps it. That copy is built with AVX2 and FMA where the processor has them.
 - **Switch values.** Unset, empty, `0`, `2`, `1 ` (with a space), `11` and `on` give the same bytes as each other.
-- **Mutation check.** 20 wrong changes, each fails at least one test on the final code. Run one with `python3 analysis/a14_exact_mutants.py M11`.
+- **Mutation check.** 23 wrong changes. The first 20 failed at least one test on the first version. After the repairs, M10 (pattern updated) and the new M21 to M23 were rerun, and each fails a test. Run one with `python3 analysis/a14_exact_mutants.py M11`.
+- **The repairs.** The four `test_h_*` tests pass on this version and fail on the first one.
+- **Switch off against `main`, after the repairs.** On the eight pinned inputs (the four fixtures and the four cubics), in `RAW` and the default mode, with the switch unset, empty, `0` and `2`: 64 pairs, same exit code, output and stderr as the `main` binary (`-O2`).
 - **Switch off against `main`.** On the ten pinned inputs above, with the switch unset, empty, `0` and `2`, the branch binary gives the same exit code, output and counters as the `main` binary (40 runs, `-O3 -march=native`).
 - **Compiler warnings.** None with `-Wall -Wextra` at `-O1`, `-O2`, `-O3`, `-O3 -march=native` and `-O3 -mavx2 -mfma` (gcc 15.2).
 
@@ -239,8 +259,9 @@ All of this is on single, fully pinned polynomials. No search cell was run.
 
 These are the gaps a reviewer and a later change must close before proof use.
 
-- **Not reviewed.** ASTRA has not seen this design or the code.
-- **Other parts of ASTRA's repair are not done.** The first coefficient and the `RAW` ceiling, the lifted bounds, products and shifts, the whole-polynomial bound, the float reciprocals behind `cur_q0_floor`, and the `k == t` route (`roots[t-1] >= 4.0 - 1e-10`).
+- **Re-review.** ASTRA reviewed the first version (#961). The repairs of High 1 and High 2 are not reviewed yet.
+- **High 3, not done.** Four paths the three hooks cannot recover: the first coefficient (and the `RAW` ceiling), the lifted bounds, products and shifts, and the whole-polynomial bound. Also the float reciprocals behind `cur_q0_floor`, and the `k == t` route (`roots[t-1] >= 4.0 - 1e-10`).
+- **Casts before the hook.** The floating casts in `rec()` that make the proposal can exceed the signed range on malformed prefixes, outside the $t=14$ domain.
 - **Restored candidates meet unrepaired cuts.** A coefficient this switch restores still passes through every other float cut, which can drop it again.
 - **`unc`.** See the rule above. A Sturm count would remove the second case; it is not written.
 - **Accepted candidates are not checked.** Only rejections are confirmed. A wrongly accepted candidate costs time, and its children are pruned by `P` when brackets go missing.

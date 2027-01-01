@@ -3108,6 +3108,7 @@ static double samp_uniform(void){ return (samp_rand() >> 11) * (1.0/900719925474
 // integers decide: E_n <= floor(X_lo) (or >= ceil(X_hi)) is excluded, E_n >= floor(X_hi)+1 (or
 // <= ceil(X_lo)-1) meets the condition, and an integer in between is undecided at this bracket.
 // Other exact certificates: strict Newton (N), strict Maclaurin (M), G_n(4) <= 0 (E), E_n < 1 (Z),
+// E_n >= L C(t,n) 4^n (X, the coefficient box; only when that bound is below 2^62),
 // Res(G_n, G_n') = 0 by the leaf_disc primes with the Hadamard bound (D, a multiple root), and a
 // parent polynomial that is itself certified excluded (P).
 // A candidate is GOOD when all k brackets are found, ordered, alternate and each condition is met:
@@ -3141,7 +3142,8 @@ static FILE *a14x_log=NULL;
 static long long a14x_cnt[A14X_NSITE][A14X_NOUT];
 static long long a14x_restored=0, a14x_newton_n=0, a14x_macl_n=0, a14x_disc_n=0, a14x_end4_n=0, a14x_parent_n=0,
                  a14x_node_prune=0, a14x_brackets=0, a14x_nobracket=0, a14x_unclean=0, a14x_full=0,
-                 a14x_rebuild_n=0, a14x_rebuild_fail=0, a14x_rr_n=0, a14x_rr_fail=0, a14x_guard=0, a14x_evals=0;
+                 a14x_rebuild_n=0, a14x_rebuild_fail=0, a14x_rr_n=0, a14x_rr_fail=0, a14x_guard=0, a14x_evals=0,
+                 a14x_box_n=0;
 
 static inline int a14x_nl(int n){ return (63*n + 206)/64 + 1; }
 static void a14x_mul(a14x_u64 *v, int nl, a14x_u64 a){
@@ -3378,8 +3380,17 @@ static int a14x_newton(int n, long long *out){
   if(__builtin_mul_overflow(e1, e1, &num)) return 0;
   if(__builtin_mul_overflow(num, (__int128)(n-1)*(t-n+1), &num)) return 0;
   __int128 q = (num - 1)/(e2*(__int128)n*(t-n+2));
-  *out = q > (__int128)A14X_SAT ? A14X_SAT : (long long)q;
+  if(q >= (__int128)A14X_SAT) return 0;                        // not below 2^62: no bound, never a clipped one
+  *out = (long long)q;
   return 1;
+}
+// Coefficient box: every root in (0, 4) gives E_n = L e_n(y) < L C(t,n) 4^n, so every E_n >= L C(t,n) 4^n is
+// excluded. Returns that bound, or 0 when it is not below 2^62 (then the box gives no certificate).
+static long long a14x_box(int n){
+  __int128 b;
+  if(n < 1 || n > t || __builtin_mul_overflow(ibinom_[t][n], (__int128)L, &b)) return 0;
+  for(int i=0;i<n;i++) if(__builtin_mul_overflow(b, (__int128)4, &b) || b > (__int128)A14X_SAT) return 0;
+  return (long long)b;
 }
 // 1 when strict Maclaurin fails: E^(n-1) L C(t,n-1)^n >= E_(n-1)^n C(t,n)^(n-1)
 static int a14x_macl_bad(int n, long long E){
@@ -3394,19 +3405,32 @@ static int a14x_macl_bad(int n, long long E){
   for(int i=47;i>=0;i--) if(a[i] != b[i]) return a[i] > b[i];
   return 1;
 }
+// How many of the leaf_disc primes prove Res(Q, Q') = 0 (Q of degree n), or -1 when 64 are not enough.
+// Hadamard on the Sylvester matrix: |Res| <= S^(2n-1) n^n with S the sum of |coefficients|. With b() the
+// bit length, S < 2^b(S) and n < 2^b(n); every prime is above 2^61, so m primes with
+// 61 m >= (2n-1) b(S) + n b(n) have a product above |Res|. Integers only (review of #956, High 2).
+static int a14x_bitlen(a14x_u128 x){ int b = 0; while(x){ b++; x >>= 1; } return b; }
+static int a14x_disc_primes(const __int128 *Q, int n){
+  a14x_u128 S = 0;
+  for(int j=0;j<=n;j++){
+    a14x_u128 a = (Q[j] < 0) ? (a14x_u128)0 - (a14x_u128)Q[j] : (a14x_u128)Q[j];
+    if(__builtin_add_overflow(S, a, &S)) return -1;
+  }
+  long need = (2L*n - 1)*a14x_bitlen(S) + (long)n*a14x_bitlen((a14x_u128)n);
+  long np = (need + 60)/61;
+  if(np < 1) np = 1;
+  return np > 64 ? -1 : (int)np;
+}
 // 1: Res(G_n, G_n') = 0 proved, so G_n has a multiple root; 0: nonzero modulo a prime; -1: no result
 // flatten: ld_res_mod stays inlined in both callers, as on main, so no stand-alone copy is compiled
 __attribute__((flatten)) static int a14x_disc_zero(int n, long long E){
   if(n < 2 || n > 62) return -1;
   if(!ld_ready_) leaf_disc_init();
-  __int128 Q[64]; long double S = 0.0L;
+  __int128 Q[64];
   for(int j=0;j<n;j++) Q[j] = a14x_coef(n, j);
   Q[n] = (n & 1) ? -(__int128)E : (__int128)E;
-  for(int j=0;j<=n;j++) S += fabsl(i128_ld(Q[j]));
-  long double B = (2.0L*n - 1.0L)*log2l(S) + (long double)n*log2l((long double)n);   // |Res| <= S^(2n-1) n^n
-  int np = 1;
-  while(np <= 64 && 61.0L*np < B + 8.0L) np++;
-  if(np > 64) return -1;
+  int np = a14x_disc_primes(Q, n);
+  if(np < 0) return -1;
   for(int i=0;i<np;i++) if(ld_res_mod(Q, n, ld_pr_[i])) return 0;
   return 1;
 }
@@ -3439,6 +3463,8 @@ static int a14x_status(int n, long long E, a14x_cert *ct){
   if(v->guard || E >= A14X_SAT){ a14x_guard++; return A14X_UNCERT; }
   long long nx;
   if(a14x_newton(n, &nx) && E > nx){ ct->kind = 'N'; a14x_newton_n++; return A14X_BAD; }
+  long long bx = a14x_box(n);
+  if(bx && E >= bx){ ct->kind = 'X'; a14x_box_n++; return A14X_BAD; }
   a14x_all(n);
   for(;;){
     for(int i=1;i<=k;i++) if(v->st[i] == 1 && a14x_pt_bad(v, i, E)){ ct->kind = 'C'; ct->idx = i; return A14X_BAD; }
@@ -3543,8 +3569,9 @@ static int a14x_range(int n, const double *roots, const double *hv, long long *p
     }
   }
   if(!prune){                                                  // proposed: every E_n > fmax is excluded
-    long long hb = A14X_SAT, nx; char hk = '-'; int hi_i = 0;
-    if(a14x_newton(n, &nx)){ hb = nx + 1; hk = 'N'; }
+    // start from a proved bound only: the coefficient box, else nothing (2^62 itself proves nothing)
+    long long bx = a14x_box(n), hb = bx ? bx : A14X_SAT, nx; char hk = bx ? 'X' : '-'; int hi_i = 0;
+    if(a14x_newton(n, &nx) && nx + 1 < hb){ hb = nx + 1; hk = 'N'; }
     for(int pass=0; pass<3 && hb > fmax + 1; pass++){
       if(pass == 0){ if(ihi) a14x_point(n, ihi); }
       else if(pass == 1){                                      // Maclaurin: excluded from some E_n upward
@@ -3564,8 +3591,9 @@ static int a14x_range(int n, const double *roots, const double *hv, long long *p
       if(x < hb){ hb = x; hk = 'E'; hi_i = 0; if(hb <= fmax + 1) a14x_end4_n++; }
     }
     c_hi.kind = hk; c_hi.idx = hi_i; e_hi = hb;                // the certificate covers every E_n >= hb
-    if(hb <= fmax + 1){
-      if(hk == 'N') a14x_newton_n++; else if(hk == 'M') a14x_macl_n++;
+    if(hk == '-') out_hi = A14X_UNC;                           // nothing proves the top: the double decision stands
+    else if(hb <= fmax + 1){
+      if(hk == 'N') a14x_newton_n++; else if(hk == 'M') a14x_macl_n++; else if(hk == 'X') a14x_box_n++;
     } else {
       long long E = hb - 1; int st = A14X_BAD;
       for(int steps=0; E > fmax && E >= 1 && steps < 64; E--, steps++){
@@ -3635,9 +3663,9 @@ static void a14x_print_counters(FILE *f){
     fprintf(f," a14x_%s_%s=%lld",a14x_site_name[s],a14x_out_name[o],a14x_cnt[s][o]);
   fprintf(f," a14x_restored=%lld a14x_node_prune=%lld a14x_newton=%lld a14x_macl=%lld a14x_disc=%lld a14x_end4=%lld"
             " a14x_parent=%lld a14x_brackets=%lld a14x_nobracket=%lld a14x_unclean=%lld a14x_full=%lld"
-            " a14x_rebuild=%lld a14x_rebuild_fail=%lld a14x_rr=%lld a14x_rr_fail=%lld a14x_guard=%lld a14x_evals=%lld",
+            " a14x_rebuild=%lld a14x_rebuild_fail=%lld a14x_rr=%lld a14x_rr_fail=%lld a14x_guard=%lld a14x_evals=%lld a14x_box=%lld",
           a14x_restored,a14x_node_prune,a14x_newton_n,a14x_macl_n,a14x_disc_n,a14x_end4_n,a14x_parent_n,a14x_brackets,
-          a14x_nobracket,a14x_unclean,a14x_full,a14x_rebuild_n,a14x_rebuild_fail,a14x_rr_n,a14x_rr_fail,a14x_guard,a14x_evals);
+          a14x_nobracket,a14x_unclean,a14x_full,a14x_rebuild_n,a14x_rebuild_fail,a14x_rr_n,a14x_rr_fail,a14x_guard,a14x_evals,a14x_box_n);
 }
 
 void rec(int k,double *g,double *roots,int alive_mask){
