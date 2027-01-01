@@ -2,7 +2,7 @@
 
 Run: python3 analysis/test_dashboard_ticks.py
 
-Node pulses arrive every 0.5 s and carry each event's exact time (`ts`). The page shows an
+Node pulses arrive every 1 s and carry each event's exact time (`ts`). The page shows an
 event TICK_BEHIND_MS after it happened, on the node's clock, so events that arrived together
 still tick one by one, and nodes working in parallel tick in parallel. This runs the page's own
 playback functions against a fake clock.
@@ -89,10 +89,10 @@ def test_ticks():
 
 def test_marks_and_pace():
     assert 'data-tick="${mode}|${name}"' in PAGE and '`test:${run.id}`)}</div>' in PAGE
-    assert re.search(r'RENDER_GAP_MS = 450;', PAGE)
+    assert re.search(r'RENDER_GAP_MS = 900;', PAGE)
     run_sh = open(os.path.join(REPO, 'cluster', 'node', 'run.sh'), encoding='utf-8').read()
-    assert '-i "${PISOT_STATUS_INTERVAL:-0.5}"' in run_sh
-    print('[ok] nodes send every 0.5 s and the page redraws fast enough to show it')
+    assert '-i "${PISOT_STATUS_INTERVAL:-1}"' in run_sh
+    print('[ok] nodes send every 1 s and the page redraws fast enough to show it')
 
 
 if __name__ == '__main__':

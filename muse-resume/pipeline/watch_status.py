@@ -2180,10 +2180,10 @@ def main():
                     help='mark this upload as the last one before the machine powers itself off '
                          '(payload field powering_off), so the dashboard need not wait for the cloud to say so')
     ap.add_argument('-i', '--interval', type=float,
-                    default=float(os.environ.get('PISOT_STATUS_INTERVAL', '0.5')),
+                    default=float(os.environ.get('PISOT_STATUS_INTERVAL', '1')),
                     help='seconds between ticks, measured from tick start: the '
                          'pulse cadence and the local status file '
-                         '(default 0.5; PISOT_STATUS_INTERVAL)')
+                         '(default 1; PISOT_STATUS_INTERVAL)')
     ap.add_argument('--full-interval', type=float,
                     default=float(os.environ.get('PISOT_STATUS_FULL_SEC', '30')),
                     help='seconds between full (gzipped) status uploads to S3/GCS; '

@@ -595,7 +595,7 @@ if [ -n "${PISOT_STATUS_S3_URI:-}${PISOT_STATUS_GCS_URI:-}" ] && [ "$COST_UNREST
   FEED=(--s3-uri "${PISOT_STATUS_S3_URI:-}"); [ -n "${PISOT_STATUS_GCS_URI:-}" ] && FEED=(--gcs-uri "$PISOT_STATUS_GCS_URI")
   # --ntfy-alerts-only unconditionally: periodic status snapshots are off
   # entirely, and an old watch_status sidecar must not bring them back.
-  python3 -u watch_status.py -i "${PISOT_STATUS_INTERVAL:-0.5}" "${FEED[@]}" --cost-state "$COST_STATE" \
+  python3 -u watch_status.py -i "${PISOT_STATUS_INTERVAL:-1}" "${FEED[@]}" --cost-state "$COST_STATE" \
     --grace-file "$GRACE_FILE" --hourly-usd "${PISOT_HOURLY_USD:-0}" --ntfy-topic "${PISOT_NTFY_TOPIC:-}" --ntfy-alerts-only \
     </dev/null >>"$DATA/status.log" 2>&1 &
   SIDECARS+=($!)
