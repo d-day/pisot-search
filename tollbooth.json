@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T07:35:31Z",
+ "generated_at": "2027-01-01T07:39:12Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,33 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/fleet-step1-one-limit",
-   "conclusion": "success",
-   "created": "2027-01-01T06:25:11Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53100322652,
-   "jobs": 19,
-   "longest_job": 95.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 998,
-   "slowest_checkout": 6.0,
-   "start_spread": 105.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 57.0,
-    "changes": 3.0,
-    "checks": 6.5,
-    "cluster": 28.0,
-    "fleet": 8.5,
-    "gap": 2.0,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 110.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1274,6 +1247,30 @@
     "wait": 2.0
    },
    "wall": 104.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "fable/proven-margins-design",
+   "conclusion": "success",
+   "created": "2027-01-01T07:38:37Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53108029897,
+   "jobs": 10,
+   "longest_job": 14.0,
+   "longest_job_name": "checks",
+   "pr": 1007,
+   "slowest_checkout": 6.0,
+   "start_spread": 17.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 12.0,
+    "gap": 2.0,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 22.0,
    "warn_sec": 200.0
   }
  ],
