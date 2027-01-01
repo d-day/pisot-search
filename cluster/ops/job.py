@@ -48,6 +48,7 @@ import pin_code  # noqa: E402  (--pin: the commit a job's own code comes from)
 import interrupt as INT  # noqa: E402  (interrupt: cut the power to the Spot machine of a pinned test job)
 import live_settings as LS  # noqa: E402  (settings changed from the bucket: docs/LIVE_SETTINGS.md)
 import pisot_ntfy  # noqa: E402
+import switch_guard  # noqa: E402  (no proof job from t = 14 on code that cannot write every search switch)
 import wake  # noqa: E402
 import old_disks  # noqa: E402  (disks: a report of a flex node's kept disks; deletes nothing)
 import run_about  # noqa: E402
@@ -535,6 +536,21 @@ def check_proof_pin(pin):
                  '"git fetch origin" if main has moved. Nothing was added.')
 
 
+def check_proof_switches(job, pin, done='added'):
+    """Refuse a proof job that reaches t = switch_guard.STAMPED_FROM_T on a pin whose code cannot write every search
+    switch that cluster/certify_rows.py requires: its rows would be refused at certification, after the search.
+    `job` holds t_max and cells. Test jobs and lower t pass untouched (muse-resume/pipeline/switch_guard.py)."""
+    if not switch_guard.needs_switches(True, job.get('t_max'), job.get('cells')):
+        return
+    need, why = switch_guard.switches_needed(pin_repo(), REPO_ROOT)
+    if need is None:
+        sys.exit(f'error: cannot tell which search switches the certifier requires ({why}), so this proof job '
+                 f'cannot be checked. Nothing was {done}.')
+    msg = switch_guard.refusal_for_pin(pin_repo(), pin, need, job.get('t_max'), job.get('cells'))
+    if msg:
+        sys.exit(f'error: {msg} Nothing was {done}.')
+
+
 def default_pin():
     """The pin of a new test job started without --pin: origin's main as this clone last fetched it, so an update
     of the nodes cannot change the job's code halfway (docs/JOBS.md, "Pinned code")."""
@@ -580,6 +596,7 @@ def start(store, a, now):
                          f'otherwise; run "git fetch origin", or name the code with --pin.')
         if want.get('proof'):
             check_proof_pin(want['pin'])
+            check_proof_switches(want, want['pin'])
         if want.get('pin'):         # a branch name moves; the pin must not, so the rest of the job's code is by full id too
             for name in ('searcher', 'verifier', 'code'):
                 if want.get(name):
@@ -631,6 +648,8 @@ def start(store, a, now):
                      'Use a new id, or leave those out to start it again as it is.')
         if old['state'] == 'done':
             sys.exit(f'error: {a.id} is done. To run the same work again, use a new id.')
+        if old['proof'] and (old['state'] != 'on' or a.retry):   # not turned on again on a pin that cannot write every switch
+            check_proof_switches(old, old['pin'], done='changed')
         extra = {k: v for k, v in want.items() if k not in FIXED}
         if 'about' in extra:        # one answer can be corrected on its own
             extra['about'] = run_about.check(dict(old['about'], **extra['about']))

@@ -96,6 +96,18 @@ done
 ls -1t "$ROOT"/*/.pin_ready 2>/dev/null | grep -vxF "$TREE/.pin_ready" | tail -n +"$KEEP" | while read -r f; do drop_tree "$(dirname "$f")"; done
 
 [ -f "$TREE/cluster/node/run.sh" ] || { log "commit ${PIN:0:7} has no cluster/node/run.sh"; exit 1; }
+# A proof job from t = 14 needs every search switch on each cell record (cluster/certify_rows.py); code that cannot
+# write one would be refused at certification after hours of work. This node's own code says which switches are
+# needed; the pinned checkout must define them all (muse-resume/pipeline/switch_guard.py). Exit 2: settings refused.
+GUARD="$SRC/muse-resume/pipeline/switch_guard.py"
+if [ "${PISOT_MODE:-}" = proof ] && [ -f "$GUARD" ]; then
+  GMSG=$(python3 "$GUARD" guard --tree "$TREE" --need "$SRC" --mode proof --t-max "${PISOT_T_MAX:-0}" \
+           --cells "${PISOT_ONLY_CELLS:-}" 2>&1); GRC=$?
+  if [ "$GRC" != 0 ]; then
+    case "$GMSG" in refused:*) ;; *) GMSG="refused: the search-switch check failed (status $GRC): $GMSG" ;; esac
+    log "$GMSG"; exit 2
+  fi
+fi
 log "ready pin=${PIN:0:7} checkout=$MADE fetched=$FETCHED enum_q=$BUILD sec=$(( $(date +%s) - T0 )) keep=$KEEP"
 trap - TERM INT USR1
 export PISOT_SRC="$TREE"

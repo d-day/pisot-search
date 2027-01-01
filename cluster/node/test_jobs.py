@@ -1610,6 +1610,13 @@ class Rules(unittest.TestCase):
         self.assertEqual(x.last_refusal('b'), 'commit abc has no gen/x.py')
         self.assertNotIn('b', x.log_from)                           # the copy's excerpt is left as it was
 
+    def test_the_reason_job_code_refused_a_pin_is_read_from_worker_log_too(self):
+        x = self.loop(job())
+        x.note_log_start('a')
+        with open(os.path.join(x.data, 'worker.log'), 'w') as f:
+            f.write('[pin] refused: this proof job reaches t = 14 and the pinned code does not define enum_env\n')
+        self.assertEqual(x.last_refusal('a'), 'this proof job reaches t = 14 and the pinned code does not define enum_env')
+
     def test_the_report_says_whether_the_node_powers_off_when_idle(self):
         sent = []
         for env, want in (({}, True), ({'PISOT_POWEROFF_WHEN_IDLE': '0'}, False),
