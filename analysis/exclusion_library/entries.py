@@ -81,7 +81,7 @@ EVENTS = [
     },
     {
         'id': 'l1-unique', 'date': '2026-12-19', 'status': 'reviewed', 'wired': True, 'review_items': ['A.4'],
-        'title': 'L = 1 needs no search',
+        'title': 'one-and-done: L = 1 needs no search',
         'who': 'ASTRA (PR #5, Round 2 section 3)',
         'plain': 'Every monic unit denominator is covered by an exact cyclotomic sieve, '
                  'so the leading coefficient L = 1 is never enumerated. '
@@ -98,7 +98,7 @@ EVENTS = [
     },
     {
         'id': 'claimed-caps', 'date': '2026-12-19', 'status': 'unproven', 'wired': True, 'review_items': ['A.10'],
-        'title': 'Claimed L caps by degree',
+        'title': 'no-fly-zone: Claimed L caps by degree',
         'who': 'Credited to analysis/subagent1_cap_lp.py (a linear programme)',
         'plain': 'The first table of caps: above a degree-dependent L there is said to be no Pisot unit. '
                  'It is the only cap the worker applies at t = 11 and below. '
@@ -115,7 +115,7 @@ EVENTS = [
     },
     {
         'id': 'astra-pr7', 'date': '2026-12-20', 'status': 'reviewed', 'wired': True, 'review_items': ['A.1'],
-        'title': "ASTRA's whole-branch caps, t = 12 to 17",
+        'title': "no-fly-zone: ASTRA's whole-branch caps, t = 12 to 17",
         'who': 'ASTRA (PR #7)',
         'plain': 'For 23 (t, case, delta) branches, a rational energy inequality proves that no Pisot unit '
                  'of trace -2 has L at or above a threshold. 48 certificates, each recomputed exactly. '
@@ -147,7 +147,7 @@ EVENTS = [
     },
     {
         'id': 'root-caps', 'date': '2026-12-22', 'status': 'reviewed', 'wired': True, 'review_items': ['A.13'],
-        'title': 'Root-bound caps, t = 14 to 17',
+        'title': 'no-fly-zone: Root-bound caps, t = 14 to 17',
         'who': 'Fable (PR #146)',
         'plain': 'One or two values of L just below ASTRA\'s threshold, in 15 more blocks, '
                  'by 140 rational certificates over every first coefficient and every vanishing pattern. '
@@ -312,7 +312,7 @@ def fp(cases=('A0', 'A1', 'B0', 'B1'), t=(2, 17), L=(1, 99)):
 CUTS = [
     {
         'id': 'energy-bounds', 'date': '2026-12-19', 'status': 'samemodel', 'on': True, 'kind': 'tree', 'review_items': ['A.6'],
-        'title': 'Energy-LP, Toeplitz and tail-penalty bounds', 'version': 'enum_q v0.4 / v0.5',
+        'title': 'elbowroom: Energy-LP, Toeplitz and tail-penalty bounds', 'version': 'enum_q v0.4 / v0.5',
         'who': 'Fable (PR #1)',
         'plain': 'Unit-circle moment, Toeplitz and energy linear-programming bounds, plus a certified tail penalty. '
                  'They reject a partial polynomial as soon as its remaining coefficients cannot be Pisot.',
@@ -329,7 +329,7 @@ CUTS = [
     },
     {
         'id': 'leaf-disc', 'date': '2026-12-19', 'status': 'gap', 'on': True, 'kind': 'tree', 'review_items': ['A.12'],
-        'title': 'Leaf test with a discriminant', 'version': 'enum_q v0.3',
+        'title': 'last-look: Leaf test with a discriminant', 'version': 'enum_q v0.3',
         'who': 'MUSE (commit c0ec25f); fix by Fable and Claude (PR #173)',
         'plain': 'At a complete polynomial, a whole-polynomial AM-GM bound may reject it. The double-precision '
                  'discriminant it used could lose real Pisot polynomials from t = 14. '
@@ -344,7 +344,7 @@ CUTS = [
     },
     {
         'id': 'astra-moment', 'date': '2026-12-19', 'status': 'reviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.8'],
-        'title': 'ASTRA mass-moment prefix prune', 'version': 'enum_q v0.5',
+        'title': 'weigh-in: ASTRA mass-moment prefix prune', 'version': 'enum_q v0.5',
         'who': 'ASTRA (commit 55702cd)',
         'plain': 'A Fourier-minorant bound on the mass moments excludes prefixes of the coefficient list.',
         'acts': 'every case and t, at L = 7 and above (automatic)', 'footprint': fp(L=(7, 99)),
@@ -356,7 +356,7 @@ CUTS = [
     },
     {
         'id': 'endpoint-first', 'date': '2026-12-20', 'status': 'reviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.11'],
-        'title': 'ASTRA endpoint-first cut and parity rule', 'version': 'enum_q v0.6',
+        'title': 'bookends: ASTRA endpoint-first cut and parity rule', 'version': 'enum_q v0.6',
         'who': 'ASTRA (commit e54d1da)',
         'plain': 'With two to four coefficients unknown, every integer value of Q(0) in a floating-point interval is tried '
                  'with its endpoint mass charged, and the node is rejected if none fits.',
@@ -373,7 +373,7 @@ CUTS = [
     },
     {
         'id': 'endpoint-dual', 'date': '2026-12-20', 'status': 'reviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.3'],
-        'title': 'ASTRA endpoint-dual cut', 'version': 'enum_q v0.6.1',
+        'title': 'bookends: ASTRA endpoint-dual cut', 'version': 'enum_q v0.6.1',
         'who': 'ASTRA (PR #6, commit 1129285)',
         'plain': 'In case B with delta 1, charging the endpoint at -1 against the energy budget excludes whole '
                  'branches from their first coefficient.',
@@ -386,7 +386,7 @@ CUTS = [
     },
     {
         'id': 'phi3', 'date': '2026-12-20', 'status': 'gap', 'on': True, 'kind': 'tree', 'review_items': ['A.7'],
-        'title': 'MUSE Phi3 forced Q(1) = 0', 'version': 'enum_q v0.6.3',
+        'title': 'bookends: MUSE Phi3 forced Q(1) = 0', 'version': 'enum_q v0.6.3',
         'who': 'MUSE (commit fdc0649); fix in PR #128',
         'plain': 'If a charged test shows |Q(1)| >= 1 is impossible at depth 1, then Q(1) = 0 throughout that subtree.',
         'acts': 'case B, delta 1, every t and L', 'footprint': fp(cases=('B1',)),
@@ -400,7 +400,7 @@ CUTS = [
     },
     {
         'id': 'lattice-tail', 'date': '2026-12-20', 'status': 'reviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.5'],
-        'title': 'Integer-lattice tail', 'version': 'enum_q v0.8',
+        'title': 'elbowroom: Integer-lattice tail', 'version': 'enum_q v0.8',
         'who': 'PR #20 (commit d83ae6f)',
         'plain': 'Exact quadratic tail rows and a Fincke-Pohst lattice search prune nodes without losing a valid Q.',
         'acts': 'every case, every t, every L', 'footprint': fp(),
@@ -412,7 +412,7 @@ CUTS = [
     },
     {
         'id': 'exact-tree-prunes', 'date': '2026-12-19', 'status': 'reviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.14'],
-        'title': 'Older exact prunes inside the enumeration', 'version': 'enum_q v0.2 and v0.3',
+        'title': 'backbone: Older exact prunes inside the enumeration', 'version': 'enum_q v0.2 and v0.3',
         'who': 'commits 72b0c07, 6cda40a and c0ec25f',
         'plain': 'Case-independent bounds on the first coefficients, and, once the case is fixed, an in-tree whole-polynomial lower bound '
                  'built from Schur-Hermite and Schur [0,4] discriminant caps, an exact discriminant at depth t, and floors on Q(0) and Q(4) '
@@ -432,7 +432,7 @@ CUTS = [
     },
     {
         'id': 'leaf-factored', 'date': '2026-12-20', 'status': 'unreviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.15'],
-        'title': 'Leaf factored AM-GM test', 'version': 'enum_q v0.4',
+        'title': 'last-look: Leaf factored AM-GM test', 'version': 'enum_q v0.4',
         'who': 'Fable (PR #1, commit 743bec8)',
         'plain': 'At a complete polynomial, a factored AM-GM bound rejects it when the bound exceeds F0. '
                  'When the double-precision test would reject, the decision is made again with the certified discriminant bound of item A.12.',
@@ -447,7 +447,7 @@ CUTS = [
     },
     {
         'id': 'parity-b0', 'date': '2026-12-20', 'status': 'unreviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.16'],
-        'title': 'Mod-2 parity rule for case B, delta 0', 'version': 'enum_q.c par_B0; q_search.py',
+        'title': 'bookends: Mod-2 parity rule for case B, delta 0', 'version': 'enum_q.c par_B0; q_search.py',
         'who': 'commits 743bec8 (enum_q.c) and e480efc (q_search.py)',
         'plain': 'An exact mod-2 theorem: in case B with even degree, Q(0) and Q(4) must be even. '
                  'The enumeration skips branches that break it, and the stage-2 step rejects any Q that does.',
@@ -461,7 +461,7 @@ CUTS = [
     },
     {
         'id': 'shared-a1b0', 'date': '2026-12-19', 'status': 'unreviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.17'],
-        'title': 'Shared A1B0 tree rule', 'version': 'enum_q.c MODE_A1B0; q_search.py',
+        'title': 'twin-pair: Shared A1B0 tree rule', 'version': 'enum_q.c MODE_A1B0; q_search.py',
         'who': 'commits 6cda40a and e480efc',
         'plain': 'Runs case A delta 1 in MODE_A1B0 (pruning only when both A1 and B0 bounds fail) so case B delta 0 '
                  'can filter the cached Q list instead of building its own tree.',
@@ -500,7 +500,7 @@ CUTS = [
     {
         'id': 'tp-fast', 'date': '2026-12-21', 'status': 'reviewed', 'on': True, 'kind': 'tree',
         'review_items': ['B.ENUM_Q_TP_FAST'],
-        'title': 'Double-precision tail-penalty path', 'version': 'enum_q v2 (ENUM_Q_TP_FAST, on by default since 2026-12-28)',
+        'title': 'elbowroom: Double-precision tail-penalty path', 'version': 'enum_q v2 (ENUM_Q_TP_FAST, on by default since 2026-12-28)',
         'who': 'PR #42; on by default in PR #643',
         'plain': 'A faster tail-penalty bound in double precision: about 10% more nodes per second at t = 13 with the same node count. '
                  'It computes the same kind of bound as the tail penalty of item A.6, so it acts wherever that does. '
@@ -519,7 +519,7 @@ CUTS = [
     },
     {
         'id': 'astra-exact', 'date': '2026-12-19', 'status': 'reviewed', 'on': True, 'kind': 'survivors', 'review_items': ['A.2'],
-        'title': 'ASTRA exact verifier', 'version': 'pisot_solver.astra_exact',
+        'title': 'deadlift: ASTRA exact verifier', 'version': 'pisot_solver.astra_exact',
         'who': 'ASTRA (PR #3, commit d6d1918)',
         'plain': 'Settles a survivor: proves its residue simplex is empty using exact necessary conditions.',
         'acts': 'survivors of every cell', 'footprint': fp(),
@@ -531,7 +531,7 @@ CUTS = [
     },
     {
         'id': 'walk-leftovers', 'date': '2026-12-22', 'status': 'samemodel', 'on': True, 'kind': 'survivors', 'review_items': ['A.9'],
-        'title': "Direct test of the polynomials ASTRA's walk leaves", 'version': 'pisot_solver.astra_candidates',
+        'title': "bordercontrol: Direct test of the polynomials ASTRA's walk leaves", 'version': 'pisot_solver.astra_candidates',
         'who': 'Fable (PR #103)',
         'plain': 'When the exact verifier runs to full depth, the polynomials it leaves are the only ones that can be Pisot. '
                  'Each is decided by an exact Schur-Cohn count of roots outside the unit circle.',
@@ -548,7 +548,7 @@ CUTS = [
     },
     {
         'id': 'stage2-filters', 'date': '2026-12-19', 'status': 'unreviewed', 'on': True, 'kind': 'survivors', 'review_items': ['A.18'],
-        'title': 'Stage-2 whole-polynomial and factored AM-GM filters', 'version': 'q_search.prefilter_rejects',
+        'title': 'bouncer: Stage-2 whole-polynomial and factored AM-GM filters', 'version': 'q_search.prefilter_rejects',
         'who': 'commit e480efc',
         'plain': 'For each Q the enumeration returns, a fast whole-polynomial AM-GM bound rejects it when it exceeds F0 by a margin. '
                  'What passes goes through an exact factored AM-GM filter, including the Phi3 integrality term.',
@@ -561,7 +561,7 @@ CUTS = [
     },
     {
         'id': 'lll-certifier', 'date': '2026-12-19', 'status': 'unreviewed', 'on': True, 'kind': 'survivors', 'review_items': ['A.19'],
-        'title': 'LLL certifier for survivors', 'version': 'pisot_solver, method lll',
+        'title': 'shrinkwrap: LLL certifier for survivors', 'version': 'pisot_solver, method lll',
         'who': 'commit e480efc (stage1_lll.py before the rename)',
         'plain': 'LLL basis reduction shrinks the integer search box for a survivor. The Pisot property itself is checked from the polynomial\'s roots. '
                  'It runs inline unless STAGE2_INLINE_LLL=0.',
@@ -641,7 +641,7 @@ CUTS = [
     {
         'id': 'fast-walk', 'date': '2026-12-27', 'status': 'off', 'on': False, 'kind': 'survivors',
         'review_items': ['B.Fast Astra walk'],
-        'title': 'Fast Astra walk', 'version': 'analysis/astra/verify_fast.py (PISOT_ASTRA_WALK=fast)',
+        'title': 'deadlift: Fast Astra walk', 'version': 'analysis/astra/verify_fast.py (PISOT_ASTRA_WALK=fast)',
         'who': 'Not recorded in the docs (first commit 2026-12-27)',
         'plain': 'The same exact walk as the ASTRA exact verifier, done with whole numbers instead of fractions and reusing each parent determinant. '
                  'On every survivor of the certified lines (510,855 up to t = 13) it gave identical answers, with 5.5 times the walk speed on the hard ones. '
@@ -676,7 +676,7 @@ CUTS = [
 # place that says it.  `review_items` names the row of section B of docs/FABLE_REVIEW.md it stands for.
 LEFT_OUT = [
     {
-        'id': 'nonunit', 'title': 'Non-unit branch (|c0| of 2 or more)',
+        'id': 'nonunit', 'title': 'sidequest: Non-unit branch (|c0| of 2 or more)',
         'why': 'A different search, not yet run (issue #295). Its c1 windows and the c0 <= -10 kill are marked not verified.',
         'where': 'muse-resume/handoff_verify2/nonunit/REPORT.md', 'review_items': ['B.Non-unit branch'],
     },

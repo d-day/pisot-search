@@ -92,7 +92,15 @@ class FastDrainTest(unittest.TestCase):
             want, want_nodes, cur = self.enum(t, L, ceil, start, mode)
             full = time.time() - t0
             self.assertIsNone(cur)
-            for _ in range(3):
+            # At least 3 trials per case, and keep going (bounded) until this case has
+            # actually been interrupted 18 times. How often SIGUSR2 lands before a piece
+            # finishes is timing luck (on a fast or lightly loaded runner pieces finish
+            # before the signal), so earning the stops here replaces assuming a fixed
+            # trial count produces them (flaked at 37 and 50 stops on main, 2026-12-31,
+            # against the >50 assertion below; the equality checks run every trial).
+            trials = case_stops = 0
+            while trials < 3 or (case_stops < 18 and trials < 12):
+                trials += 1
                 got, nodes, queue, budget = [], 0, [start], 60
                 while queue:
                     spec = queue.pop(rng.randrange(len(queue)))
@@ -104,7 +112,7 @@ class FastDrainTest(unittest.TestCase):
                     got += ls
                     nodes += n
                     if cur:
-                        stops += 1
+                        stops += 1; case_stops += 1
                         old = q._spec_resume(spec)
                         if old:     # never back before its own starting point
                             self.assertGreaterEqual(cur, old)
@@ -191,6 +199,9 @@ class FastDrainTest(unittest.TestCase):
             self.assertTrue(origins)
             for o in origins:
                 self.assertEqual((o['v'], o['mode'], o['run']), (1, 'proof', ''))
+                # Which cuts and caps produced the row (docs/t14-readiness/certification-problems.md).
+                self.assertEqual(o['enum_q_version'], q.ENUM_Q_VERSION)
+                self.assertRegex(o['caps_version'], r'^[0-9a-f]{12}$')
         print(f'[{drains} drains, last {m}]', end=' ')
 
 

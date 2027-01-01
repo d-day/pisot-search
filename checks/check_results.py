@@ -31,13 +31,18 @@ both places or archived twice, and an archived file is never changed or removed.
 Each cell file also has a small summary file beside it (`<cell>.compact.json`, written by
 `cluster/ledger_archive.py`) that the dashboard reads; a cell without one is a failure.
 A summary may be corrected later; analysis/test_ledger_compact.py checks it against its cell file.
+Files that muse-resume/pipeline/ledger/reference_only.json lists are kept for checking but are not
+part of the ledger: each must exist and match its line_sha256, and the cell's next record goes in
+`<cell>.r2.json.gz` (muse-resume/pipeline/committed_ledger.py, cell_file).
 Exit 1 on any failure.
 """
 import argparse, glob, gzip, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gitdiff import annotate, changed_files, resolve_base, show
 sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'muse-resume', 'pipeline'))
+import committed_ledger
 import evidence
+import hashlib
 import row_origin
 
 PATH = 'muse-resume/pipeline/q_search_results.jsonl'
@@ -128,9 +133,16 @@ def archive_files(archive=ARCHIVE):
 
 
 def check_archive(head_rows, archive=ARCHIVE):
-    """Return ([(path, message)], number of archived cells)."""
+    """Return ([(path, message)], number of archived cells, reference-only files not counted)."""
     problems, seen = [], {}
     files = archive_files(archive)
+    try:
+        refs = committed_ledger.reference_entries(archive)
+    except ValueError as e:
+        return [(f'{archive}/{committed_ledger.REFERENCE_LIST}', str(e))], len(files)
+    for ref in sorted(refs):
+        if not os.path.exists(ref):
+            problems.append((ref.replace(os.sep, '/'), f'listed in {committed_ledger.REFERENCE_LIST} but not there'))
     for path in files:
         path = path.replace(os.sep, '/')
         try:
@@ -141,6 +153,11 @@ def check_archive(head_rows, archive=ARCHIVE):
             continue
         if text.endswith('\n'):
             text = text[:-1]
+        ref = refs.get(os.path.normpath(path))
+        if ref is not None:             # kept for checking, not part of the ledger
+            if hashlib.sha256(text.encode('utf-8')).hexdigest() != ref['line_sha256']:
+                problems.append((path, f'reference-only file does not match its line_sha256 in {committed_ledger.REFERENCE_LIST}'))
+            continue
         rows, bad = parse(text)
         problems += [(path, msg) for _, msg in bad]
         if '\n' in text or len(rows) != 1:
@@ -149,7 +166,7 @@ def check_archive(head_rows, archive=ARCHIVE):
             continue
         (key, _), = rows.items()
         case, t, delta, L = key
-        want = f'{archive}/t{t}/{case}_{t}_d{delta}_L{L}.json.gz'
+        want = committed_ledger.cell_file(key, archive).replace(os.sep, '/')
         if os.path.normpath(path) != os.path.normpath(want):
             problems.append((path, f'holds task {key}; it belongs in {want}'))
         if key in head_rows:
@@ -157,7 +174,7 @@ def check_archive(head_rows, archive=ARCHIVE):
         if key in seen:
             problems.append((path, f'task {key} is archived twice (also {seen[key]})'))
         seen[key] = path
-    return problems, len(files)
+    return problems, len(files) - len([p for p in files if os.path.normpath(p) in refs])
 
 
 def parse_archive_file(path):

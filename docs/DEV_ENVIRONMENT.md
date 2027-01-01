@@ -72,6 +72,10 @@ Traps when running commands, starting nodes, or reading fleet state.
   Fix: queue the job first, start Oracle nodes one at a time or a few seconds apart (AWS is unaffected), and retry a refused `stopped` node alone; note in proposals if simultaneous start is required.
 - **Orchestrator `ntfy` 404 or silent:** `load_conf` in `watchdog.py` reads plain `KEY=value` without shell expansion (`NTFY_TOPIC=${NTFY_TOPIC:-...}` becomes a literal topic; checked for `orchestrator.env.example` by `checks/test_agents_links.py`).\
   Fix: write plain `NTFY_TOPIC=<topic>`, restart `pisot-orchestrator`, and verify via `printf %s "$t" | sha256sum | cut -c1-8`.
+- **Oracle retention rule refused (`BucketVersioningEnabled`, 403):** Oracle Object Storage cannot hold a retention rule and versioning on the same bucket.\
+  Fix: create the bucket with `--versioning Disabled`, then `oci os retention-rule create` (leave `--time-rule-locked` out, or the rule becomes permanent after 14 days).
+- **S3 `ChecksumSHA256` ends in `-N`:** `aws s3 cp` uploads files over 8 MiB in parts, so the stored value is a hash of the part hashes, not the file's SHA-256.\
+  Fix: compare against a local composite (SHA-256 of the concatenated 8 MiB part digests, base64, plus `-N`).
 - **Wake skips parked node:** `stop.sh` parks a node and `job.py wake` / `--wake auto` never starts parked nodes ("no node can take it right now").\
   Fix: `cluster/ops/start.sh <node>` clears the parked marker.
 - **`load_cluster` leaks IDs across nodes:** calling `load_cluster` twice in one shell leaves `OCI_NODE_ID` or `AWS_NODE_ID` from the first node set, sending SSH to the wrong node.\
@@ -128,6 +132,7 @@ Lessons that have caused lost nodes, duplicate runs, or idle bills.
 - **Program job S3 access on Oracle/Google:** `program_env()` strips all `AWS_*` vars, so `aws s3` fails.\
   Fix: pass `--s3-read` (replaces deprecated `--set PISOT_TEST_PROGRAM_AWS_KEY=1`, PR #732); AWS nodes use their instance role.
 - **Spot start fails with `InsufficientInstanceCapacity`:** AWS has no Spot capacity in that zone now, not a fleet or config fault. Do not retry in a loop, let a shared job run on the nodes that did start, and ask before starting that machine again.
+- **New flex node powers off after 600 s, `[restore-spend] unreadable`:** symptom: a node that never reported holds and powers itself off. Cause: its role may not list the bucket, so S3 answers 403, not 404, for the status feed that does not exist yet. Fix: `restore_cost_state.py` proves absence with `aws s3api put-object --if-none-match '*'` of a zero feed; never treat a bare 403 as zero spend, and do not upload a zero feed by hand over a feed that may exist.
 
 ## Test jobs and comparison runs
 
@@ -144,7 +149,7 @@ Traps that invalidate comparisons or stall job scripts.
 - **`results` upload race:** nodes finish uploading a few seconds after completion; if a node is missing, rerun `results` after `30 s` (scripts should wait for each node's `worker_excerpt.log` in S3).
 - **`PARKED` means stopped:** `stop.sh` leaves `PARKED (stopped by stop.sh)` instead of `STOPPED_WAKEABLE`; treat both as stopped.
 - **`job.py status` lags the cloud:** the feed is a published copy, often a minute or more old, and `job.py status` accepts one up to `5 min` old. Ask the cloud with `job.py fleet --live`, and follow a job with `job.py wait <id> --poll 5`.
-- **`--wake N` never wants more than 2 nodes:** `WAKE_MAX = 2` in `cluster/ops/wake.py`. After Drew's go, start the others with `cluster/ops/start.sh <nodes> --yes --expect-commit=main` (Oracle nodes one at a time, because of the `429` trap under "Cloud nodes and ops".)
+- **`--wake N` starts up to N nodes:** the old `WAKE_MAX = 2` cap is gone (2026-12-31). Each node's cap, the flex limits and the fleet-wide `FLEET_HARD` stop still apply, and `--wake auto` still means one node. Start Oracle nodes one at a time if you hit the `429` trap under "Cloud nodes and ops".
 
 ## Pipeline and research lessons
 

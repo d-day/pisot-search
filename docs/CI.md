@@ -45,7 +45,7 @@ It is the byte-compile of the Python trees, the secret scan, the test-notes chec
 The results guard and survivor check join them when the pull request touches the ledger or the code that reads it.
 
 - **Ledger paths:** `muse-resume/pipeline/q_search_results.jsonl`, `muse-resume/pipeline/ledger/`, `muse-resume/pipeline/evidence.py`.
-- **Check code:** `checks/check_results.py`, `checks/check_survivors.py`, `checks/gitdiff.py`, the `Makefile` and `.github/workflows/tests.yml`.
+- **Check code:** `checks/check_results.py`, `checks/check_survivors.py`, `checks/gitdiff.py`, `checks/ledger_pin.py` and its two pin files, the `Makefile` and `.github/workflows/tests.yml`.
 - **Always:** pushes to `main`, the nightly run and manual runs check the whole ledger.
 - **Skipped:** a pull request elsewhere does not re-check ledger data it did not change.
 
@@ -66,6 +66,16 @@ The `pages` tier runs `make test-pages` instead of `analysis`, `fleet` and `clus
 `checks/test_classify_paths.py` fails when another test starts reading a page file, or when a new page-drawing test is not in the list.\\
 `docs/fleet.json`, `docs/certified_rows.json` and `docs/exclusion_library.json` are not page files: cluster and frontier tests read them too.\\
 A full run never uses the `pages` tier; `analysis`, `fleet` and `cluster` cover it.
+
+## Nightly-only analysis tests
+
+Two analysis files run only on the nightly schedule: `analysis/test_cube_pair_consts_a.py` (~156 s) and `analysis/test_cube_pair_fp16_eval.py` (~106 s).
+They were the longest pole of every full run, and the exact constants and FP16 builds they check change rarely.
+
+- **Shards:** the six `analysis-*` jobs skip both files (`ANALYSIS_NIGHTLY` in the `Makefile`).
+- **Nightly:** the `analysis-nightly` job runs `make test-analysis-nightly` on the schedule event only, both files in parallel.
+- **By hand:** `make test-analysis` still runs them, and `make test-analysis-nightly` runs just the pair.
+- **Guard:** `checks/test_shard_coverage.py` fails if either file re-enters a shard or leaves the nightly recipe.
 
 ## What blocks a merge
 
@@ -109,6 +119,7 @@ Each job that needs packages gets them from `.github/actions/python-deps`.
 - **Python packages:** the installed environment (`.venv`) is cached, keyed on `cluster/requirements.txt` and the exact Python version.\\
   A cache hit skips `pip install`.
 - **Rust:** toolchains, cargo registry, and build targets are cached as before.
+  GMP/MPFR/MPC (built from C source by `gmp-mpfr-sys`, ~65 s cold) are cached separately under `~/.cache/gmp-mpfr-sys`, keyed on `rust/*/Cargo.lock`; a hit loads the prebuilt libraries instead of recompiling them.
 - **`enum_q`:** the built binary is cached, keyed on the hash of `enum_q.c` and this workflow.\\
   A cache hit skips the compile; the solver self-test still runs.
 - **Classifier checkout:** it fetches every commit but no file contents, and checks out only `checks/`.\\

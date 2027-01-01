@@ -42,6 +42,12 @@ class Build(unittest.TestCase):
         self.assertEqual((o['table'], o['region'], o['namespace']), ('t1', 'r1', 'proof/x'))
         self.assertEqual((PROOF['table'], PROOF['region'], PROOF['namespace']), ('', '', ''))
 
+    def test_search_and_caps_versions_are_recorded_only_when_given(self):
+        o = row_origin.build('', 'abc', enum_q_version=7, caps_version='0123abcdef45')
+        self.assertEqual((o['enum_q_version'], o['caps_version']), (7, '0123abcdef45'))
+        self.assertNotIn('enum_q_version', PROOF)
+        self.assertNotIn('caps_version', PROOF)
+
     def test_stamp_copies_keeps_an_existing_origin_and_ignores_none(self):
         r = row_origin.stamp(cell(), PROOF)
         self.assertEqual(r['origin'], PROOF)
@@ -67,6 +73,14 @@ class Rule(unittest.TestCase):
 
     def test_bad_shapes_are_refused(self):
         for bad in ('proof', 7, dict(PROOF, v=2), dict(PROOF, mode='other'), dict(PROOF, table=5)):
+            self.assertTrue(row_origin.problems(cell(origin=bad)), bad)
+
+    def test_versions_are_optional_but_must_be_well_formed(self):
+        good = row_origin.build('', 'abc', enum_q_version=7, caps_version='0123abcdef45')
+        self.assertEqual(row_origin.problems(cell(origin=good)), [])
+        for bad in (dict(good, enum_q_version='7'), dict(good, enum_q_version=0),
+                    dict(good, enum_q_version=True), dict(good, caps_version=''),
+                    dict(good, caps_version=12)):
             self.assertTrue(row_origin.problems(cell(origin=bad)), bad)
 
     def test_an_exception_excuses_only_a_missing_origin(self):

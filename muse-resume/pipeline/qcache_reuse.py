@@ -167,7 +167,8 @@ def verify_done_cells(keys, results_path=None, archive_dir=None, s3q=None, summa
         records = [('results file', r) for r in rows.get(key, [])]
         wait = rows_err
         if archive_dir:
-            path = os.path.join(archive_dir, f't{key[1]}', label + '.json.gz')
+            import committed_ledger      # its cell file, past reference-only files (ledger/reference_only.json)
+            path = committed_ledger.cell_file(key, archive_dir)
             if os.path.exists(path):
                 try:
                     records.append(('committed ledger file', archive_fields(path)))

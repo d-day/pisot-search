@@ -46,10 +46,10 @@ class Frontier(unittest.TestCase):
             rc = F.main(['--t', '14', '--open-only', '--cells-arg'])
         self.assertEqual(rc, 0)
         names = buf.getvalue().strip().split(',')
-        # 20 cells in the row (27 before the root-coordinate closures); B14.1.5 is in the ledger
-        # (PR #579), so 19 are open.
-        self.assertEqual(len(names), 19)
-        self.assertNotIn('B14.1.5', names)
+        # 20 cells in the row (27 before the root-coordinate closures). B14.1.5's record (PR #579) is
+        # reference-only since 2026-12-31 (ledger/reference_only.json), so all 20 are open.
+        self.assertEqual(len(names), 20)
+        self.assertIn('B14.1.5', names)
         self.assertIn('B14.1.6', names)
         self.assertNotIn('B14.1.7', names)
 
@@ -59,7 +59,7 @@ class Frontier(unittest.TestCase):
         self.assertEqual(rc, 0)
         payload = json.loads(buf.getvalue())
         self.assertEqual(payload['t_range'], [14, 14])
-        self.assertEqual(len(payload['cells']), 19)
+        self.assertEqual(len(payload['cells']), 20)
 
     def test_parse_t_range_validation(self):
         self.assertEqual(F.parse_t_range('14'), (14, 14))

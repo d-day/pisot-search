@@ -280,6 +280,7 @@ Guides for operating, checking, and reviewing the search:
 - [`RESEARCH_QUICKSTART.md`](docs/RESEARCH_QUICKSTART.md) — codebase map and job recipes
 - [`CUTS_AUDIT.md`](docs/CUTS_AUDIT.md), [`CUTS_AND_EXCLUSIONS.md`](docs/CUTS_AND_EXCLUSIONS.md), [`EXCLUSION_LIBRARY.md`](docs/EXCLUSION_LIBRARY.md) — cuts and exclusions
 - [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md) — claims awaiting review
+- [`CODENAMES.md`](docs/CODENAMES.md) — feature codenames (cellblock, deadlift, bordercontrol, …)
 - [`CONTROL_SUMMARY.md`](docs/CONTROL_SUMMARY.md) — operating procedures
 - [`JOBS.md`](docs/JOBS.md) — shared job list
 - [`MODEL_ROUTING.md`](docs/MODEL_ROUTING.md) — model routing

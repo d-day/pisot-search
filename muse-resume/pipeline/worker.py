@@ -1117,7 +1117,8 @@ def main():
         git_sha = os.environ.get('PISOT_TEST_GIT_SHA') or None
     # Written into every row this run finishes: proof or test, which run, which commit
     # (muse-resume/pipeline/row_origin.py; the piece queue adds its table below).
-    origin = row_origin.build(args.test_run, git_sha or '')
+    origin = row_origin.build(args.test_run, git_sha or '', enum_q_version=q_search.ENUM_Q_VERSION,
+                              caps_version=caps_version)
 
     run_file = os.path.join(os.path.dirname(os.path.abspath(results_path)), 'run.json')
     if args.test_run:
@@ -1843,7 +1844,8 @@ def main():
             pq=pq, cfg=pq_cfg, pending=pending, done=done, s3q=s3q,
             results_path=results_path,
             origin=row_origin.build(args.test_run, git_sha or '', table=pq.store.table,
-                                    region=pq.store.region, namespace=pq.store.namespace),
+                                    region=pq.store.region, namespace=pq.store.namespace,
+                                    enum_q_version=q_search.ENUM_Q_VERSION, caps_version=caps_version),
             caps={'mode': caps_mode, 'version': caps_version},
             trace_k=trace_k, workers=workers, sub_timeout=args.sub_timeout,
             max_subtasks=args.max_subtasks, shadow=shadow, live_caps=live_caps,

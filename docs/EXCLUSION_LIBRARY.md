@@ -84,11 +84,11 @@ Each row is one time an exclusion was produced.\
 | # | Date | Exclusion | Status | Workers skip it | New squares | Where it lives |
 |---|---|---|---|---|---|---|
 | 1 | 2026-12-19 | Degrees above 37 are not searched | `Outside the search` | yes | 14 | `degree_d > d_max` in `worker.py` |
-| 2 | 2026-12-19 | `L = 1` needs no search | `Certified, reviewed once` | yes | 0 (column outside the map) | `range(2, 61)` in `worker.py` |
-| 3 | 2026-12-19 | Claimed `L` caps by degree | `Claimed, unproven` | yes | 164 | `CLAIMED` in `worker.py` |
-| 4 | 2026-12-20 | ASTRA's whole-branch caps, `t` = 12–17 (PR #7) | `Certified, reviewed once` | yes | 78 | `ASTRA_EXCL_L` in `worker.py` |
+| 2 | 2026-12-19 | one-and-done: `L = 1` needs no search | `Certified, reviewed once` | yes | 0 (column outside the map) | `range(2, 61)` in `worker.py` |
+| 3 | 2026-12-19 | no-fly-zone: Claimed `L` caps by degree | `Claimed, unproven` | yes | 164 | `CLAIMED` in `worker.py` |
+| 4 | 2026-12-20 | no-fly-zone: ASTRA's whole-branch caps, `t` = 12–17 (PR #7) | `Certified, reviewed once` | yes | 78 | `ASTRA_EXCL_L` in `worker.py` |
 | 5 | 2026-12-22 | 81 certificates for `t` = 2–11 (PR #117) | `Certified, not reviewed` | no | 50 | `analysis/astra/caps_low_witnesses.json` |
-| 6 | 2026-12-22 | Root-bound caps, `t` = 14–17 (PR #146) | `Certified, reviewed once` | yes | 15 | `ROOT_EXCL_L` in `worker.py` |
+| 6 | 2026-12-22 | no-fly-zone: Root-bound caps, `t` = 14–17 (PR #146) | `Certified, reviewed once` | yes | 15 | `ROOT_EXCL_L` in `worker.py` |
 | 7 | 2026-12-23 | Root-coordinate certificates, `t` = 14–17 (PR #184) | `Proposed` | no | 20 | `analysis/root_coordinate_cuts/certs/summary.json` |
 | 8 | 2026-12-31 | cellblock: root-coordinate closures, `t` = 14–15 | `Certified, reviewed once` | yes | 0 | `COORD_EXCL_L` in `worker.py` |
 
@@ -209,28 +209,28 @@ The cuts that act on part of the map can also be shown on the big map: the explo
 
 | # | Date | Cut | Review | On | Acts on |
 |---|---|---|---|---|---|
-| 1 | 2026-12-19 | Energy-LP, Toeplitz and tail-penalty bounds | `Reviewed by the author's own model` | yes | every square |
-| 2 | 2026-12-19 | Leaf test with a discriminant | `Gap found` | yes | every square |
-| 3 | 2026-12-19 | ASTRA mass-moment prefix prune | `Reviewed, no gap found` | yes | `L` ≥ 7 |
-| 4 | 2026-12-20 | ASTRA endpoint-first cut and parity rule | `Reviewed, no gap found` | yes | case `B1` |
-| 5 | 2026-12-20 | ASTRA endpoint-dual cut | `Reviewed, no gap found` | yes | case `B1` |
-| 6 | 2026-12-20 | MUSE Φ₃ forced `Q(1) = 0` | `Gap found` | yes | case `B1` |
-| 7 | 2026-12-20 | Integer-lattice tail | `Reviewed, no gap found` | yes | every square |
-| 8 | 2026-12-19 | Older exact prunes inside the enumeration | `Reviewed, no gap found` | yes | every square |
-| 9 | 2026-12-20 | Leaf factored AM-GM test | `Not reviewed` | yes | every square |
-| 10 | 2026-12-20 | Mod-2 parity rule for case `B`, delta `0` | `Not reviewed` | yes | case `B0` |
-| 11 | 2026-12-19 | Shared `A1B0` tree rule | `Not reviewed` | yes | cases `A1`, `B0` |
+| 1 | 2026-12-19 | elbowroom: Energy-LP, Toeplitz and tail-penalty bounds | `Reviewed by the author's own model` | yes | every square |
+| 2 | 2026-12-19 | last-look: Leaf test with a discriminant | `Gap found` | yes | every square |
+| 3 | 2026-12-19 | weigh-in: ASTRA mass-moment prefix prune | `Reviewed, no gap found` | yes | `L` ≥ 7 |
+| 4 | 2026-12-20 | bookends: ASTRA endpoint-first cut and parity rule | `Reviewed, no gap found` | yes | case `B1` |
+| 5 | 2026-12-20 | bookends: ASTRA endpoint-dual cut | `Reviewed, no gap found` | yes | case `B1` |
+| 6 | 2026-12-20 | bookends: MUSE Φ₃ forced `Q(1) = 0` | `Gap found` | yes | case `B1` |
+| 7 | 2026-12-20 | elbowroom: Integer-lattice tail | `Reviewed, no gap found` | yes | every square |
+| 8 | 2026-12-19 | backbone: Older exact prunes inside the enumeration | `Reviewed, no gap found` | yes | every square |
+| 9 | 2026-12-20 | last-look: Leaf factored AM-GM test | `Not reviewed` | yes | every square |
+| 10 | 2026-12-20 | bookends: Mod-2 parity rule for case `B`, delta `0` | `Not reviewed` | yes | case `B0` |
+| 11 | 2026-12-19 | twin-pair: Shared `A1B0` tree rule | `Not reviewed` | yes | cases `A1`, `B0` |
 | 12 | 2026-12-22 | Cube-pair cut | `Reviewed, no gap found` | yes | case `B1`, `t` = 13–17, `L` = 4–7 |
-| 13 | 2026-12-21 | Double-precision tail-penalty path | `Reviewed, no gap found` | yes | every square |
-| 14 | 2026-12-19 | ASTRA exact verifier (settles survivors) | `Reviewed, no gap found` | yes | every square |
-| 15 | 2026-12-22 | Direct test of the polynomials ASTRA's walk leaves (settles survivors) | `Reviewed by the author's own model` | yes | every square |
-| 16 | 2026-12-19 | Stage-2 whole-polynomial and factored AM-GM filters (settle survivors) | `Not reviewed` | yes | every square |
-| 17 | 2026-12-19 | LLL certifier for survivors (settles survivors) | `Not reviewed` | yes | every square |
+| 13 | 2026-12-21 | elbowroom: Double-precision tail-penalty path | `Reviewed, no gap found` | yes | every square |
+| 14 | 2026-12-19 | deadlift: ASTRA exact verifier (settles survivors) | `Reviewed, no gap found` | yes | every square |
+| 15 | 2026-12-22 | bordercontrol: Direct test of the polynomials ASTRA's walk leaves (settles survivors) | `Reviewed by the author's own model` | yes | every square |
+| 16 | 2026-12-19 | bouncer: Stage-2 whole-polynomial and factored AM-GM filters (settle survivors) | `Not reviewed` | yes | every square |
+| 17 | 2026-12-19 | shrinkwrap: LLL certifier for survivors (settles survivors) | `Not reviewed` | yes | every square |
 | 18 | 2026-12-21 | ASTRA integer walk (opt-in) | `Off` | no | not recorded |
 | 19 | 2026-12-20 | Class-level pruning proposals | `Off` | no | nothing was built |
 | 20 | 2026-12-23 | Extended Case-A walk (`PR #171`, closed) | `Off` | no | case `A`, `t` not recorded |
 | 21 | 2026-12-28 | Mirror images in the root-coordinate checker (`PR #625`) | `Reviewed, no gap found` | no | `t` = 14 and 15 |
-| 22 | 2026-12-27 | Fast Astra walk (`verify_fast.py`) | `Off` | no | every square, if selected |
+| 22 | 2026-12-27 | deadlift: Fast Astra walk (`verify_fast.py`) | `Off` | no | every square, if selected |
 | 23 | 2026-12-23 | Exact leaf test from the root-coordinate certificates | `Off` | no | survivors of `t` = 9–13 |
 
 Every active production cut is tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md) (items `A.2`–`A.19`, and the cube-pair and tail-penalty rows of section B).\

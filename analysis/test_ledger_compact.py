@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -106,11 +107,22 @@ class Ledger(unittest.TestCase):
 
 class CommittedLedger(unittest.TestCase):
     def test_every_committed_cell_file_has_a_current_summary(self):
-        self.assertEqual(la.summarize(la.ARCHIVE, check=True), 0)
+        # Hashed pin (checks/ledger_pin.py compact), not the full summarize --check: that
+        # decompresses every cell file (~30 s) to compare each summary. The pin records the
+        # blob SHA of every cell file, summary and the summarizing code, verified against a
+        # full `python3 cluster/ledger_archive.py summarize --check` pass; identical blobs
+        # prove the same pairings. Refresh: run that command, then
+        # `python3 checks/ledger_pin.py compact --write` (in this same pull request).
+        pin = os.path.join(HERE, '..', 'checks', 'ledger_pin.py')
+        p = subprocess.run([sys.executable, pin, 'compact'], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
-    def test_the_committed_dashboard_feed_includes_the_imported_cell(self):
+    def test_the_committed_dashboard_feed_leaves_out_the_reference_only_cell(self):
+        # B14.1.5's committed file is reference-only (ledger/reference_only.json, Drew 2026-12-31): the
+        # dashboard shows the cell as open so it can be run again.
         keys = {(r['case'], r['t'], r['delta'], r['L']) for r in ws.archived_rows(la.ARCHIVE)}
-        self.assertIn(('B', 14, 1, 5), keys)
+        self.assertNotIn(('B', 14, 1, 5), keys)
+        self.assertIn(('B', 13, 1, 5), keys)
         self.assertEqual(keys, la.archived_keys(la.ARCHIVE))
 
 

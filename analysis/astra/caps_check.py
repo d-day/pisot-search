@@ -33,6 +33,15 @@ sys.path.insert(0, HERE)
 import verify
 import planted_check as pc
 
+
+class CheckFailed(AssertionError):
+    """A proof condition failed. Raised explicitly, so `python -O` cannot skip it (review A.10)."""
+
+
+def need(cond, *why):
+    if not cond:
+        raise CheckFailed(*why)
+
 ARCHIVE = os.path.join(ROOT, 'docs', 'ASTRA-branches.zip')
 COS3 = [Fr(1), Fr(1, 2), Fr(-1, 2), Fr(-1), Fr(-1, 2), Fr(1, 2)]   # cos(k pi/3)
 COS4 = [Fr(1), Fr(0), Fr(-1), Fr(0)]                                 # cos(k pi/2)
@@ -116,20 +125,21 @@ def check_rows(rows, cells_wanted):
     cells = collections.defaultdict(dict)
     for row in rows:
         args = row_args(row)
-        assert len(args['P0']) == args['M'] - 1 and args['lam'] > 0 and args['mu'] > 0 and args['h'] > 0
-        assert args['n'] - 2 * args['f'] - 2 * args['g'] >= 1 and args['L'] >= 2 and args['M'] >= 4
+        need(len(args['P0']) == args['M'] - 1 and args['lam'] > 0 and args['mu'] > 0 and args['nu'] >= 0 and args['h'] > 0,
+             'invalid weights', row)
+        need(args['n'] - 2 * args['f'] - 2 * args['g'] >= 1 and args['L'] >= 2 and args['M'] >= 4)
         if 'g4' in row:            # the fourth-root split is only justified for B, delta 0, no cube pair
-            assert row['n'] % 2 == row['d'] == row['f'] == 0
+            need(row['n'] % 2 == row['d'] == row['f'] == 0)
         bound, slope = cert(**args)
-        assert bound < 0 and slope, row
+        need(bound < 0 and slope, row)
         key, tag = (row['n'], row['d']), (row['f'], row.get('g4'))
-        assert tag not in cells[key]
+        need(tag not in cells[key])
         cells[key][tag] = (row['L'], bound)
-    assert set(cells) == set(cells_wanted)
+    need(set(cells) == set(cells_wanted))
     table = {}
     for (n, d), tags in sorted(cells.items()):
         # every factor case: cube pair absent / present; when absent, optionally fourth pair absent / present
-        assert set(tags) in ({(0, None), (1, None)}, {(0, 0), (0, 1), (1, None)}), (n, d, set(tags))
+        need(set(tags) in ({(0, None), (1, None)}, {(0, 0), (0, 1), (1, None)}), (n, d, set(tags)))
         (L,) = {L for L, _ in tags.values()}
         table[(n // 2, 'A' if n % 2 else 'B', d)] = (L, max(b for _, b in tags.values()))
     return table
@@ -143,13 +153,12 @@ def cmd_witnesses(a):
     table = check_rows(rows, {(n, d) for n in range(24, 36) for d in (0, 1) if n + d <= 35})
     worst = 0
     for key, (L, bound) in table.items():
-        assert int(shipped[key]['first_excluded_L']) == L
+        need(int(shipped[key]['first_excluded_L']) == L)
         worst = max(worst, abs(bound - Fr(int(shipped[key]['upper_millionths']), 10 ** 6)))
     print(f'{len(rows)} certificates recomputed, all negative with the slope condition;')
     print(f'largest difference from the shipped bounds: {float(worst):.2e}')
     print(f'least negative bound: {float(max(b for _, b in table.values())):.6f}')
-    assert {k: L for k, (L, _) in table.items()} == worker_literal('ASTRA_EXCL_L'), \
-        'table differs from ASTRA_EXCL_L in worker.py'
+    need({k: L for k, (L, _) in table.items()} == worker_literal('ASTRA_EXCL_L'), 'table differs from ASTRA_EXCL_L in worker.py')
     print(f'{len(table)} cells, identical to ASTRA_EXCL_L in worker.py')
 
 
@@ -164,7 +173,7 @@ def cmd_low(a):
         degree = 2 * t + d + (3 if case == 'A' else 2)
         cap = next(r[1 if case == 'A' else 2] for r in claimed if r[0] >= degree)
         ok = L <= cap + 1          # everything the worker skips above the older cap is excluded here
-        assert ok, (t, case, d)
+        need(ok, (t, case, d))
         print(f'{t:<2d} {case}{d}    {degree:<6d}  {L:<16d}  {float(bound):<10.3f}  {cap:<9d}  yes')
     print('every L the worker skips at t = 2..11 because of the older claimed caps is excluded by a certificate')
 
@@ -199,20 +208,20 @@ def cmd_kernel(a):
     for M in range(6, 61):
         p, v, w = kernel(M)
         H1 = v - 1 + mp.log(M)
-        assert abs(p * M - v - mp.log(M)) < mp.mpf(10) ** -40, M            # p = (v + log M) / M
-        assert -mp.mpf(10) ** -40 < H1 < mp.mpf(2) / (M * M - 1), M        # 0 <= H_1 <= 2/(M^2-1)
-        assert abs(w[1] - (1 - mp.mpf(2) / M)) < mp.mpf(10) ** -40, M       # w_1 = 1 - 2/M
+        need(abs(p * M - v - mp.log(M)) < mp.mpf(10) ** -40, M)            # p = (v + log M) / M
+        need(-mp.mpf(10) ** -40 < H1 < mp.mpf(2) / (M * M - 1), M)        # 0 <= H_1 <= 2/(M^2-1)
+        need(abs(w[1] - (1 - mp.mpf(2) / M)) < mp.mpf(10) ** -40, M)       # w_1 = 1 - 2/M
         for k in range(2, M - 1):
             lo = weight_lower(M, k)
             gap = w[k] - mp.mpf(lo.numerator) / lo.denominator
-            assert lo > 0 and gap > -mp.mpf(10) ** -40, (M, k)              # 0 < bound <= w_k
+            need(lo > 0 and gap > -mp.mpf(10) ** -40, (M, k))              # 0 < bound <= w_k
             worst['weight'] = max(worst['weight'], float(gap))
         low = mp.inf
         for i in range(1, 4001):                                            # K_M >= log|2 sin(theta/2)|
             th = mp.pi * i / 4000
             K = p - mp.fsum(w[k] * mp.cos(k * th) for k in range(1, M - 1))
             low = min(low, K - mp.log(2 * mp.sin(th / 2)))
-        assert low > -mp.mpf(10) ** -40, (M, low)
+        need(low > -mp.mpf(10) ** -40, (M, low))
     print('M = 6..60: constant term, K(0), first weight, the weight lower bounds and')
     print('K_M >= log|2 sin(theta/2)| on 4,000 points all agree with section 5')
     print(f'largest slack in a weight lower bound: {worst["weight"]:.2e}')
@@ -241,17 +250,17 @@ def premises_one(P, st, n_stat, lows, rng):
     case, delta, Q, k = st
     L, t, eps = Q[0], len(Q) - 1, int(case == 'A')
     n, deg = 2 * t + eps, len(P) - 1
-    assert deg == n + delta + 2
+    need(deg == n + delta + 2)
     s = P[-1]
     Dasc = [x - s * y for x, y in zip(P, P[::-1])]          # ascending coefficients of P* - sP
     Ddesc, Hdesc = Dasc[::-1], Dasc[1:-1][::-1]
-    assert abs(Hdesc[0]) == L
+    need(abs(Hdesc[0]) == L)
     try:
         ys = mp.polyroots(Q, maxsteps=400, extraprec=600)
     except mp.NoConvergence:
         n_stat['skipped: root finder did not converge'] += 1
         return
-    assert all(abs(mp.im(y)) < mp.mpf(10) ** -20 and 0 < mp.re(y) < 4 for y in ys), 'root of Q outside (0, 4)'
+    need(all(abs(mp.im(y)) < mp.mpf(10) ** -20 and 0 < mp.re(y) < 4 for y in ys), 'root of Q outside (0, 4)')
     zs = []
     for y in ys:
         th = mp.acos(mp.re(y) / 2 - 1)
@@ -261,13 +270,13 @@ def premises_one(P, st, n_stat, lows, rng):
 
     def mass(z):
         r = -mp.polyval(P[::-1], z) / (z * mp.polyval(Ddesc, z, derivative=True)[1])
-        assert abs(mp.im(r)) < tol and mp.re(r) > 0, 'mass not positive'
+        need(abs(mp.im(r)) < tol and mp.re(r) > 0, 'mass not positive')
         return mp.re(r)
 
     masses = [mass(z) for z in zs]
     F = mp.fsum(masses)
     # first moment: - sum zeta = k + L (1 + F) / 2
-    assert abs(-mp.fsum(zs) - (k + L * (1 + F) / 2)) < tol, 'first-moment identity'
+    need(abs(-mp.fsum(zs) - (k + L * (1 + F) / 2)) < tol, 'first-moment identity')
     f = int(verify.divlin(Q, 1)[1] == 0)        # y = 1: primitive cube roots
     four = int(verify.divlin(Q, 2)[1] == 0)     # y = 2: +-i
     om, im = mp.expj(2 * mp.pi / 3), mp.mpc(0, 1)
@@ -279,7 +288,7 @@ def premises_one(P, st, n_stat, lows, rng):
                          (g and abs(z * z + 1) < tol)
         keep = [(z, r) for z, r in zip(zs, masses) if not gone(z)]
         N = len(keep)
-        assert N == n - 2 * f - 2 * g
+        need(N == n - 2 * f - 2 * g)
         if N < 1:
             n_stat['skipped: no pole left'] += 1
             continue
@@ -288,13 +297,13 @@ def premises_one(P, st, n_stat, lows, rng):
         X, Y, Z = R0(-1), R0(om), R0(im)
         # resultant: L^deg * prod |P*(zeta)| is a positive integer
         res = mp.mpf(L) ** deg * mp.fprod(abs(mp.polyval(P[::-1], z)) for z, _ in keep)
-        assert res > 1 - tol and abs(res - mp.nint(res)) < mp.mpf(10) ** -6 * max(1, res), 'resultant'
+        need(res > 1 - tol and abs(res - mp.nint(res)) < mp.mpf(10) ** -6 * max(1, res), 'resultant')
         lows['resultant |Res(R0, P*)| (>= 1)'].append(res)
         # derivative product
         logdelta = mp.fsum(mp.log(abs(z - x)) for z, _ in keep for x, _ in keep if x is not z)
         lhs = mp.fsum(mp.log(abs(mp.polyval(Hdesc, z, derivative=True)[1])) for z, _ in keep)
         rhs = N * mp.log(L) + logdelta + delta * mp.log(X / L) + 2 * f * mp.log(Y / L) + 2 * g * mp.log(Z / L)
-        assert abs(lhs - rhs) < mp.mpf(10) ** -8 * (1 + abs(lhs)), 'derivative product'
+        need(abs(lhs - rhs) < mp.mpf(10) ** -8 * (1 + abs(lhs)), 'derivative product')
         # mass floors at removed sites, and floors at absent sites
         by = lambda test: mp.fsum(r for z, r in zip(zs, masses) if test(z))
         e = 0
@@ -316,7 +325,7 @@ def premises_one(P, st, n_stat, lows, rng):
         # AM-GM step of section 1
         amgm = logdelta + delta * mp.log(X / L) + 2 * f * mp.log(Y / L) + 2 * g * mp.log(Z / L) \
             + (deg + N) * mp.log(L) + N * mp.log((F - e) / N)
-        assert F > e and amgm > -tol, 'AM-GM step'
+        need(F > e and amgm > -tol, 'AM-GM step')
         # energy inequality of section 2, random extra charges
         M = max(8, min(n + 12, 60))
         p, v, w = kernel(M)
@@ -330,7 +339,7 @@ def premises_one(P, st, n_stat, lows, rng):
         q = lambda j: (a_ + b_ * mp.cos(j * mp.pi / 3) + c_ * mp.cos(j * mp.pi / 2)) / 2
         left = logdelta + a_ * mp.log(X / L) + b_ * mp.log(Y / L) + (c_ * mp.log(Z / L) if c_ else 0)
         right = p * T * T - v * (N + S) - inter - mp.fsum(w[j] * (mom(j) + q(j)) ** 2 for j in range(1, M - 1))
-        assert right - left > -tol, 'energy inequality'
+        need(right - left > -tol, 'energy inequality')
         lows['energy inequality slack (>= 0)'].append(right - left)
         # final certificate expression at this L, exact arithmetic, two parameter choices
         for trial in range(2):
@@ -346,7 +355,7 @@ def premises_one(P, st, n_stat, lows, rng):
             J = float(N + delta * lam_ + f * mu_ + g * nu_)
             hh = fr((Dv + (Dv * Dv + 2 * J / float(w1)) ** 0.5) / 2)       # the best tangent point
             bound, _ = cert(n, delta, L, f, g, M, lam_, mu_, nu_, P0, max(hh, Fr(1, 10 ** 6)), k=k)
-            assert bound >= 0, ('certificate expression negative for a real Pisot polynomial', float(bound))
+            need(bound >= 0, ('certificate expression negative for a real Pisot polynomial', float(bound)))
             lows['certificate expression (>= 0)'].append(bound)
 
 

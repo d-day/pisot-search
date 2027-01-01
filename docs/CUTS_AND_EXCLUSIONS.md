@@ -5,6 +5,7 @@ For the full audit — including proposed cuts, dead ends, certified coverage an
 
 The claims behind them, and their review status, are tracked in [FABLE_REVIEW.md](FABLE_REVIEW.md).\
 Every exclusion in date order, with an interactive map, is in [EXCLUSION_LIBRARY.md](EXCLUSION_LIBRARY.md).\
+Codenames for features are listed in [CODENAMES.md](CODENAMES.md).\
 Dead ends are summarized in [CUTS_AUDIT.md](CUTS_AUDIT.md) §5 and kept in full in git tag `archive-2026-12` (`docs/archive/README.md`).
 
 ## Whole cells excluded before the search
@@ -14,10 +15,10 @@ An excluded cell never runs.
 
 | Exclusion | What it removes | Where | Review status |
 |---|---|---|---|
-| **L = 1 uniqueness** | Every cell with L = 1 | `worker.py` searches L ≥ 2 | Reviewed by Fable (A.4) |
-| **Claimed L caps** | Large L at t ≤ 11 | `CLAIMED` in `worker.py` | Original claim unproven; replaced by certificates (A.10) |
-| **ASTRA whole-branch caps** | 78 of 263 tasks at t = 12–17 | `ASTRA_EXCL_L` in `worker.py` | Reviewed by Fable (A.1) |
-| **Root-bound caps** | 15 more tasks at t = 14–17 (93 of 263 in all) | `ROOT_EXCL_L` in `worker.py`, [analysis/root_caps/](../analysis/root_caps/README.md) | Not reviewed (A.13); [review requested from ASTRA](ASTRA_REVIEW_ROOT_CAPS.md) |
+| **one-and-done:** L = 1 uniqueness | Every cell with L = 1 | `worker.py` searches L ≥ 2 | Reviewed by Fable (A.4) |
+| **no-fly-zone:** Claimed L caps | Large L at t ≤ 11 | `CLAIMED` in `worker.py` | Original claim unproven; replaced by certificates (A.10) |
+| **no-fly-zone:** ASTRA caps | 78 of 263 tasks at t = 12–17 | `ASTRA_EXCL_L` in `worker.py` | Reviewed by Fable (A.1) |
+| **no-fly-zone:** Root-bound caps | 15 more tasks at t = 14–17 (93 of 263 in all) | `ROOT_EXCL_L` in `worker.py`, [analysis/root_caps/](../analysis/root_caps/README.md) | Not reviewed (A.13); [review requested from ASTRA](ASTRA_REVIEW_ROOT_CAPS.md) |
 | **Root-coordinate closures** | 14 more tasks, units only | `COORD_EXCL_L` in `worker.py`, [evidence](reviews/STEP0_root_coordinate_signoff.md) | [cellblock](reviews/CELLBLOCK.md) import reviewed: ASTRA, Neon |
 
 ### Each whole-cell exclusion on the map
@@ -71,23 +72,23 @@ All are on by default.
 
 | Cut | Where it acts | Review status |
 |---|---|---|
-| **Base derivative chain & v0.2/v0.3 exact prunes** | Every mode | Not reviewed (`A.14`) |
-| **Energy-LP, Toeplitz and tail-penalty bounds** (v0.4/v0.5) | Every non-`RAW` mode | Not reviewed (`A.6`) |
-| **ASTRA mass-moment prefix prune** (v0.5) | `L ≥ 7` | Reviewed by Fable (`A.8`) |
-| **ASTRA endpoint-first cut and parity rule** (v0.6) | `B1` | Reviewed by Fable (`A.11`) |
-| **ASTRA endpoint-dual cut** (v0.6.1) | `B1` | Reviewed by Fable (`A.3`) |
-| **MUSE Φ₃ forced `Q(1) = 0`** (v0.6.3) | `B1` | Gap fixed (`A.7`); `2` cells to rerun (`#349`) |
-| **Integer-lattice tail** (v0.8) | Every non-`RAW` mode | Reviewed by Fable (`A.5`, needs `A.6`) |
-| **Leaf discriminant test** (v0.9, `PR #173`) | Every non-`RAW` leaf | Fixed, reviewed (`A.12`); `t = 13` measured |
-| **Leaf factored AM-GM test** (v0.4) | Every non-`RAW` leaf | Not reviewed (`A.15`; disc fixed in `A.12`) |
-| **Mod-2 parity rule (`par_B0`)** | `B0` | Math proved; code unreviewed (`A.16`) |
-| **Shared `A1B0` tree rule** | `A1` and `B0` | Not reviewed (`A.17`) |
-| **Cube-pair cut** (`ENUM_Q_VERSION = 2`) | `B1`, `t` = 13–17, `L` = 4–7 | Replay reviewed by Claude Opus 5.5; approved 2026-12-28 |
-| **Double-precision tail penalty** (`ENUM_Q_VERSION = 2`) | Every non-`RAW` mode | Reviewed by Claude Opus 5.5; approved 2026-12-28 |
-| **Stage-2 Python AM-GM & Φ₃ filters** (`q_search.py`) | Settling candidates | Not reviewed (`A.18`) |
-| **ASTRA exact verifier** | Settling survivors | Reviewed by Fable (`A.2`; second wanted) |
-| **Direct test of the walk's leftovers** | Settling survivors | Not reviewed (`A.9`) |
-| **LLL survivor certifier & opt-in C loop** | Settling survivors | C loop reviewed (`V1`); outer unreviewed (`A.19`) |
+| **backbone:** Derivative chain (Rolle), v0.2/v0.3 prunes | Every mode | Not reviewed (`A.14`) |
+| **elbowroom:** Energy-LP, Toeplitz, tail penalty (v0.4/v0.5) | Every non-`RAW` mode | Not reviewed (`A.6`) |
+| **weigh-in:** ASTRA mass-moment prefix prune (v0.5) | `L ≥ 7` | Reviewed by Fable (`A.8`) |
+| **bookends:** ASTRA endpoint-first cut and parity (v0.6) | `B1` | Reviewed by Fable (`A.11`) |
+| **bookends:** ASTRA endpoint-dual cut (v0.6.1) | `B1` | Reviewed by Fable (`A.3`) |
+| **bookends:** MUSE Φ₃ forced `Q(1) = 0` (v0.6.3) | `B1` | Gap fixed (`A.7`); `2` cells to rerun (`#349`) |
+| **elbowroom:** Integer-lattice tail (v0.8) | Every non-`RAW` mode | Reviewed by Fable (`A.5`, needs `A.6`) |
+| **last-look:** Leaf discriminant test (v0.9, `PR #173`) | Every non-`RAW` leaf | Fixed, reviewed (`A.12`); `t = 13` measured |
+| **last-look:** Leaf factored AM-GM test (v0.4) | Every non-`RAW` leaf | Not reviewed (`A.15`; disc fixed in `A.12`) |
+| **bookends:** Mod-2 parity rule (`par_B0`) | `B0` | Math proved; code unreviewed (`A.16`) |
+| **twin-pair:** Shared `A1B0` tree rule | `A1` and `B0` | Not reviewed (`A.17`) |
+| **cube-pair:** Cube-pair cut, ASTRA (`ENUM_Q_VERSION = 2`) | `B1`, `t` = 13–17, `L` = 4–7 | Replay reviewed by Claude Opus 5.5; approved 2026-12-28 |
+| **elbowroom:** Double-precision tail penalty (`ENUM_Q_VERSION = 2`) | Every non-`RAW` mode | Reviewed by Claude Opus 5.5; approved 2026-12-28 |
+| **bouncer:** Stage-2 Python AM-GM & Φ₃ filters (`q_search.py`) | Settling candidates | Not reviewed (`A.18`) |
+| **deadlift:** ASTRA exact verifier | Settling survivors | Reviewed by Fable (`A.2`; second wanted) |
+| **bordercontrol:** Schur–Cohn test of walk leftovers | Settling survivors | Not reviewed (`A.9`) |
+| **shrinkwrap:** LLL survivor certifier & opt-in C loop | Settling survivors | C loop reviewed (`V1`); outer unreviewed (`A.19`) |
 
 ### Where the cuts act
 
