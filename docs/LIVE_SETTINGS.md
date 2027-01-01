@@ -94,6 +94,20 @@ Some settings stay out of reach, because a wrong value costs money, runs code or
 * **The rest of the performance family:** `PISOT_SHARE_FANOUT`, `PISOT_SHARE_LOW_WATER`, `PISOT_DECOUPLE_CHECK`, `PISOT_INIT_E2_GEO`, `PISOT_FLOWLINE_ENABLED` and the other piece-queue settings. They stay in `node.env` (or a test run's `PISOT_TEST_*` choice) until someone has measured them as live knobs.
 * **The walk engine:** `PISOT_ASTRA_WALK`, for the reason in the phase 2 list above.
 
+## The proof-path gate
+
+> [!WARNING]
+> **Not implemented yet.** This section records Drew's decision of 2027-01-01 (`LIVE-GATE` in `AGENTS.md`). Today `job.py config` refuses proof-path keys and proof jobs ignore live values, as "What is not here, on purpose" says. Nothing below is built.
+
+**Decision:** any node setting may be changed through the bucket with `job.py config`, without case-by-case approval. A proof-path setting needs one extra step first.
+
+* **What counts:** any setting that can change what the search excludes, counts, certifies or accepts as a proof row. The list is in the inventory, `docs/NODE_SETTINGS.md` (its PR is not merged yet, so it is not linked; link it once the file is on `main`). It is not copied here, so it cannot drift.
+* **Unknown keys:** a key that is not on the inventory counts as proof-path.
+* **The step:** a Bark ping goes to Drew's phone, then the change waits for Drew's confirmation on the dashboard, shown as a floating panel on top of it.
+* **Who enforces it:** the node, not `job.py`. A node applies a proof-path setting only when a matching confirmation record exists, so writing the bucket directly cannot skip the gate.
+* **Never in the bucket:** identity and secrets (node name, notice topics, keys, tokens).
+* **Until it is built:** `job.py config` keeps refusing proof-path keys, and proof jobs keep ignoring live values.
+
 ## Checking and fixing
 
 Start with `config show`, then look at the node.
@@ -110,4 +124,4 @@ Four steps, and the last is a rule.
 1. Add it to `SCHEMA` in `cluster/live_settings.py` with a range (`int`, `flag` or `choice`).
 2. Make the code that uses it call `live_settings.get(NAME)` or `effective(NAME, default)` when it needs the value, not once at start-up. A setting a child process reads once at start goes in `AT_JOB_START` instead, and the job loop hands it over.
 3. Add a test that the value follows the live file, and a row to the table above.
-4. A setting that touches money, code or the proof path needs approval first (`AGENTS.md`).
+4. A setting that touches money, code or the proof path needs approval first (`AGENTS.md`). Once the proof-path gate is built, the gate replaces that approval for the proof path.
