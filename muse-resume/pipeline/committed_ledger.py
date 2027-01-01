@@ -12,8 +12,18 @@ not part of the committed ledger (B14.1.5 from test run e1prof-b14-1, decided 20
 function here except reference_files() leaves them and their summaries out, so nothing counts them,
 shows their cell as done or refuses to run it again. The cell's next record is `<cell>.r2.json.gz`
 (cell_file() gives the name), so it never collides with the kept file.
+
+Store manifest: ledger/store_manifest.json lists cell records that live in the locked external
+store (`ledger-store`, see cluster/ledger_store.py and docs/t14-readiness/certification-problems.md),
+each with the SHA-256 of its gzip bytes. A record is read from git when the file is there, otherwise
+from a gitignored local cache (ledger_cache/, or $PISOT_LEDGER_CACHE) that `ledger_store.py fetch`
+fills. Every read checks the SHA-256 (and the line's `line_sha256`); a missing or wrong record raises
+StoreError. Nothing falls back to anything else. Listing functions name manifest records without
+opening them, so a machine without the cache still knows which cells are done.
 """
 import glob
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -23,6 +33,21 @@ _NAME = re.compile(r'^([AB])_(\d+)_d([01])_L(\d+)(?:\.r([2-9]|[1-9]\d+))?\.json\
 COMPACT_SUFFIX = '.compact.json'
 REFERENCE_LIST = 'reference_only.json'
 REFERENCE_FIELDS = ('file', 'line_sha256', 'date', 'decided_by', 'reason')
+MANIFEST = 'store_manifest.json'
+CACHE_ENV = 'PISOT_LEDGER_CACHE'
+CACHE_NAME = 'ledger_cache'
+STORE_ALIASES = ('ledger-store-s3', 'ledger-store-oci')
+# What names a stored record. A later change to any of these is forbidden (checks/check_results.py);
+# `stores` may only gain aliases, and `origin` is a copy of the record's origin stamp for CI.
+MANIFEST_IDENTITY = ('file', 'key', 'bytes', 'sha256', 'line_sha256')
+
+
+class StoreError(Exception):
+    """A manifest record cannot be read: not in git, not in the cache, or its hash is wrong."""
+
+
+class StoreMissing(StoreError):
+    """The record is in the manifest but this machine has no copy (not in git, not fetched)."""
 
 
 def archive():
@@ -39,6 +64,149 @@ def archive():
 def archive_dir_of(results_path):
     """The ledger/ folder that sits beside a results file, which may not exist."""
     return os.path.join(os.path.dirname(os.path.abspath(results_path)), 'ledger')
+
+
+def sha256_file(path, chunk=1 << 20):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for b in iter(lambda: f.read(chunk), b''):
+            h.update(b)
+    return h.hexdigest()
+
+
+def manifest_entries(archive_dir):
+    """{path of a manifest cell file: its entry in <archive_dir>/store_manifest.json}, paths as
+    os.path.normpath(archive_dir/<file>). No manifest means none. One that cannot be read or has a bad
+    entry raises ValueError: a record must never be missing or counted by mistake."""
+    path = os.path.join(archive_dir, MANIFEST)
+    try:
+        with open(path, encoding='utf-8') as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise ValueError(f'{path} cannot be read ({e!r})')
+    if not isinstance(doc, dict) or not isinstance(doc.get('records'), list):
+        raise ValueError(f'{path}: needs a "records" list')
+    out = {}
+    for e in doc['records']:
+        if not isinstance(e, dict):
+            raise ValueError(f'{path}: every record must be an object')
+        rel = e.get('file')
+        if not isinstance(rel, str) or key_of_name(rel) is None or rel.count('/') != 1 or not rel.startswith('t'):
+            raise ValueError(f'{path}: {rel!r} is not t<t>/<cell file>')
+        if (not isinstance(e.get('key'), str) or not e['key'] or not isinstance(e.get('bytes'), int)
+                or isinstance(e['bytes'], bool) or e['bytes'] < 1):
+            raise ValueError(f'{path}: {rel}: needs a key and a byte size')
+        for k in ('sha256', 'line_sha256'):
+            if not isinstance(e.get(k), str) or not re.fullmatch(r'[0-9a-f]{64}', e[k]):
+                raise ValueError(f'{path}: {rel}: {k} must be 64 lowercase hex digits')
+        st = e.get('stores')
+        if not isinstance(st, list) or any(a not in STORE_ALIASES for a in st) or len(set(st)) != len(st):
+            raise ValueError(f'{path}: {rel}: stores must be a list of {list(STORE_ALIASES)} (empty: not uploaded yet)')
+        full = os.path.normpath(os.path.join(archive_dir, rel))
+        if full in out:
+            raise ValueError(f'{path}: {rel} is listed twice')
+        out[full] = e
+    return out
+
+
+MANIFEST_ABOUT = ('Cell records kept in the locked external store (ledger-store) as well as, for now, in git. '
+                  'Read through muse-resume/pipeline/committed_ledger.py, which checks sha256 on every read. '
+                  'An entry never changes or goes (checks/check_results.py); `stores` only gains aliases. '
+                  'Real bucket names are in the operator\'s private settings, not here.')
+MANIFEST_STORES = {'ledger-store-s3': 'S3 in us-east-2, Object Lock (governance, 365 days)',
+                   'ledger-store-oci': 'Oracle Object Storage, retention rule (365 days)'}
+
+
+def load_manifest_doc(archive_dir):
+    """The manifest as written: {'about', 'stores', 'records'}; a fresh one when there is no file yet."""
+    path = os.path.join(archive_dir, MANIFEST)
+    if not os.path.exists(path):
+        return {'about': MANIFEST_ABOUT, 'stores': dict(MANIFEST_STORES), 'records': []}
+    manifest_entries(archive_dir)          # refuses a manifest that is not valid
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def write_manifest_doc(archive_dir, doc):
+    """Write the manifest: records sorted by file, indent 1, LF line ends."""
+    doc = dict(doc, records=sorted(doc['records'], key=lambda e: e['file']))
+    path = os.path.join(archive_dir, MANIFEST)
+    tmp = path + '.tmp'
+    os.makedirs(archive_dir, exist_ok=True)
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(json.dumps(doc, indent=1) + '\n')
+    os.replace(tmp, path)
+
+
+def cache_dir(archive_dir):
+    """Where fetched records live: $PISOT_LEDGER_CACHE, else ledger_cache/ beside the ledger/ folder
+    (gitignored). Never inside the archive folder, so no lister mistakes a copy for a git file."""
+    return os.environ.get(CACHE_ENV) or os.path.join(os.path.dirname(os.path.abspath(archive_dir)), CACHE_NAME)
+
+
+def cache_path(entry, archive_dir):
+    return os.path.join(cache_dir(archive_dir), *entry['file'].split('/'))
+
+
+def archive_dir_of_cell_file(path):
+    """The ledger/ folder a cell file path (ledger/t<t>/<cell file>) sits under."""
+    return os.path.dirname(os.path.dirname(path))
+
+
+def find_record(path, archive_dir=None, entries=None):
+    """(local path to open, manifest entry or None) for a cell file path as the listers give it.
+    A file in git is used (and hashed against its entry, if it has one); else the cache file of an
+    entry is used (hashed too). Raises StoreError when the record is not available or its hash is wrong,
+    FileNotFoundError when it is in neither git nor the manifest."""
+    archive_dir = archive_dir or archive_dir_of_cell_file(path)
+    ents = manifest_entries(archive_dir) if entries is None else entries
+    entry = ents.get(os.path.normpath(path))
+    if os.path.exists(path):
+        if entry is not None:
+            _verify(path, entry, 'the copy in git')
+        return path, entry
+    if entry is None:
+        raise FileNotFoundError(path)
+    cached = cache_path(entry, archive_dir)
+    if not os.path.exists(cached):
+        raise StoreMissing(
+            f'{entry["file"]} is in the ledger store manifest ({entry["bytes"]:,} bytes) but not in this checkout or '
+            f'in the local cache ({cache_dir(archive_dir)}). Fetch it where the store credentials are: '
+            f'python cluster/ledger_store.py fetch {entry["file"]}')
+    _verify(cached, entry, 'the cached copy (delete it and fetch again)')
+    return cached, entry
+
+
+def _verify(path, entry, what):
+    size = os.path.getsize(path)
+    if size != entry['bytes']:
+        raise StoreError(f'{entry["file"]}: {what} is {size:,} bytes; the manifest says {entry["bytes"]:,}')
+    got = sha256_file(path)
+    if got != entry['sha256']:
+        raise StoreError(f'{entry["file"]}: {what} has sha256 {got}; the manifest says {entry["sha256"]}')
+
+
+def read_text(path, archive_dir=None):
+    """The one ledger line stored in a cell file, without its newline. The file comes from git or the cache
+    (find_record); its SHA-256 must match the manifest when the cell has an entry, and so must the line's."""
+    local, entry = find_record(path, archive_dir)
+    with gzip.open(local, 'rt', encoding='utf-8', newline='') as f:
+        text = f.read()
+    text = text[:-1] if text.endswith('\n') else text
+    if entry is not None and hashlib.sha256(text.encode('utf-8')).hexdigest() != entry['line_sha256']:
+        raise StoreError(f'{entry["file"]}: the ledger line does not match line_sha256 in {MANIFEST}')
+    return text
+
+
+def store_only_files(archive_dir, reference=False, entries=None):
+    """Cell file paths (as list_files writes them) of manifest records that are not in git. Reference-only ones
+    are left out unless reference=True. Nothing is opened."""
+    ents = manifest_entries(archive_dir) if entries is None else entries
+    refs = {} if reference else reference_entries(archive_dir)
+    return sorted(os.path.join(archive_dir, *e['file'].split('/')) for p, e in ents.items()
+                  if not os.path.exists(p) and p not in refs)
 
 
 def reference_entries(archive_dir):
@@ -72,8 +240,10 @@ def is_reference(path, archive_dir, entries=None):
 
 
 def reference_files(archive_dir):
-    """The reference-only cell files that exist (for tools that check or compare against them)."""
-    return sorted(p for p in reference_entries(archive_dir) if os.path.exists(p))
+    """The reference-only cell files that exist in git or are in the store manifest (for tools that check or
+    compare against them; a manifest one that is not fetched raises StoreError when opened)."""
+    ents = manifest_entries(archive_dir)
+    return sorted(p for p in reference_entries(archive_dir) if os.path.exists(p) or p in ents)
 
 
 def summary_of(path):
@@ -94,9 +264,16 @@ def cell_file(key, archive_dir):
         n += 1
 
 
+def _with_store_files(files, archive_dir, reference=False):
+    """`files` plus the manifest records that are not among them (same cell file never twice)."""
+    have = {os.path.normpath(p) for p in files}
+    return sorted(files + [p for p in store_only_files(archive_dir, reference) if os.path.normpath(p) not in have])
+
+
 def archive_files(archive_dir):
     refs = reference_entries(archive_dir)
-    return sorted(p for p in glob.glob(os.path.join(archive_dir, 't*', '*.json.gz')) if not is_reference(p, archive_dir, refs))
+    return _with_store_files([p for p in glob.glob(os.path.join(archive_dir, 't*', '*.json.gz'))
+                              if not is_reference(p, archive_dir, refs)], archive_dir)
 
 
 def summary_files(archive_dir):
@@ -116,6 +293,13 @@ def list_files(archive_dir, suffix='.json.gz', reference=False):
         folders = os.listdir(archive_dir)
     except FileNotFoundError:
         return out
+    if suffix == '.json.gz':
+        return _with_store_files(_list_folders(archive_dir, folders, suffix, refs), archive_dir, reference)
+    return _list_folders(archive_dir, folders, suffix, refs)
+
+
+def _list_folders(archive_dir, folders, suffix, refs):
+    out = []
     for d in (os.path.join(archive_dir, n) for n in folders if n.startswith('t')):
         try:
             out += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(suffix) and not n.startswith('.')

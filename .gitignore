@@ -56,3 +56,6 @@ cluster/ops/oci-burst.*.conf
 
 # Node address cache that the removed analysis/root_coordinate_cuts/ops/q.sh wrote (login name and IP): never commit
 .addr_*
+
+# Cell records fetched from the external ledger store (cluster/ledger_store.py); never committed
+muse-resume/pipeline/ledger_cache/
