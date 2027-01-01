@@ -40,6 +40,7 @@ CODE_PATHS = ('analysis/astra/walk_reviewed.json',
               'muse-resume/pipeline/committed_ledger.py',
               'muse-resume/pipeline/evidence.py',
               'muse-resume/pipeline/reconcile.py',
+              'muse-resume/pipeline/row_origin.py',       # SEARCH_SWITCHES: which origin stamps must agree
               'muse-resume/pipeline/watch_status.py')
 
 

@@ -183,6 +183,38 @@ class Loop(unittest.TestCase):
         self.assertEqual(row_origin.problems(got), [])
         self.assertEqual(got['coverage'], rows(plain['results'])[0]['coverage'])
 
+    def test_a_worker_origin_carries_every_search_switch(self):
+        """What the worker hands the loop (worker._search_switches) has a value for every name in
+        row_origin.SEARCH_SWITCHES, and the finished row carries all of them (#942)."""
+        import row_origin
+        import worker
+        got = worker._search_switches('0123abcdef45', {})
+        self.assertEqual(list(got), list(row_origin.SEARCH_SWITCHES))
+        self.assertEqual(got, {'enum_q_version': q_search.ENUM_Q_VERSION, 'caps_version': '0123abcdef45',
+                               'qcache_reuse': True})
+        o = row_origin.build('', 'abc123', table='tab', region='reg', namespace='proof/x', **got)
+        res = self.run_one(origin=o)
+        self.assertEqual(res['exit_code'], 0, res['error'])
+        row = rows(res['results'])[0]
+        self.assertEqual(row_origin.problems(row), [])
+        self.assertEqual(row_origin.switch_values(row['origin']),
+                         (q_search.ENUM_Q_VERSION, '0123abcdef45', True))
+
+    def test_cache_reuse_is_written_explicitly_on_and_off(self):
+        import worker
+        for env, want in (({}, True), ({'PISOT_QCACHE_REUSE': '1'}, True), ({'PISOT_QCACHE_REUSE': ''}, True),
+                          ({'PISOT_QCACHE_REUSE': '0'}, False), ({'PISOT_QCACHE_REUSE': 'off'}, False)):
+            self.assertIs(worker._search_switches('abc', env)['qcache_reuse'], want, env)
+
+    def test_a_switch_the_worker_cannot_supply_stops_it_before_any_row(self):
+        import row_origin
+        import worker
+        wider = dict(row_origin.SEARCH_SWITCHES, walk_mode=lambda v: True)
+        with mock.patch.object(row_origin, 'SEARCH_SWITCHES', wider):
+            with self.assertRaises(RuntimeError) as cm:
+                worker._search_switches('abc', {})
+        self.assertIn('walk_mode', str(cm.exception))
+
     # ---- FANOUT: the children of a piece that stopped early are halved at once ----
 
     CURSOR = [3, 2, 1]
