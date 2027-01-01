@@ -46,7 +46,7 @@ These apply while the node runs, even to a node that is busy with a job. The bud
 python3 cluster/ops/job.py config set PISOT_BUDGET_USD=90 --node aws-east1
 ```
 
-* **Without `--node` it sets every node.** Caps differ per node, so name the node unless you mean all of them. A node's file wins over the fleet's.
+* **Needs `--node` or `--every-node`.** Without either, `config set` writes nothing, so a forgotten `--node` cannot change every node's cap. `--every-node` writes the fleet file; a node's own file still wins over it.
 * **On the node:** the budget guard re-reads it once a minute, stops at `95%` of it, and logs `budget cap changed: $old -> $new (source)` in `budget.log`. Lowering it under what is already spent powers the node off at the next look.
 * **Needs new code:** it reaches a node's guard only after the node runs code containing this change, and the orchestrator and the laptop need it too. Until then an old guard keeps the `node.env` cap while a new reader may already use the live one.
 * **Needs a cap to replace:** a node whose `node.env` has no `PISOT_BUDGET_USD` runs no guard, and a cluster file with no budget is not given one by auto-wake or the orchestrator.

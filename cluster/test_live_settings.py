@@ -606,9 +606,9 @@ class MemoryStore:
 
 
 class Args:
-    def __init__(self, action, words=(), node=None, all=False, note='', by='me', json=False, force=False):
+    def __init__(self, action, words=(), node=None, all=False, note='', by='me', json=False, force=False, every_node=False):
         self.action, self.words, self.node, self.all, self.note, self.by, self.json = action, list(words), node, all, note, by, json
-        self.force = force
+        self.force, self.every_node = force, every_node
 
 
 class Command(unittest.TestCase):
@@ -777,6 +777,17 @@ class Command(unittest.TestCase):
         self.store.reports = {'a': {}}
         self.run_cmd('set', ['PISOT_WORKERS=8'], node='a')
         self.assertEqual(json.loads(self.store.objs['node-a'])['settings'], {'PISOT_WORKERS': 8})
+
+    def test_a_budget_cap_needs_one_node_or_every_node_said_out_loud(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.run_cmd('set', ['PISOT_BUDGET_USD=90'])
+        self.assertIn('--every-node', str(cm.exception))
+        self.assertNotIn('fleet', self.store.objs)
+        self.store.reports = {'a': {}}
+        self.run_cmd('set', ['PISOT_BUDGET_USD=90'], node='a')
+        self.assertEqual(json.loads(self.store.objs['node-a'])['settings'], {'PISOT_BUDGET_USD': 90})
+        self.run_cmd('set', ['PISOT_BUDGET_USD=40'], every_node=True)
+        self.assertEqual(json.loads(self.store.objs['fleet'])['settings'], {'PISOT_BUDGET_USD': 40})
 
     def test_the_walk_engine_cannot_be_set_and_the_error_lists_what_can(self):
         with self.assertRaises(SystemExit) as cm:
