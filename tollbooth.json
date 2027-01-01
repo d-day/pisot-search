@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T22:19:49Z",
+ "generated_at": "2027-01-01T22:30:02Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,54 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/940-step-4b-a-14-exact-re-check",
-   "conclusion": "failure",
-   "created": "2027-01-01T09:35:22Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 53120117706,
-   "jobs": 21,
-   "longest_job": 102.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 956,
-   "slowest_checkout": 7.0,
-   "start_spread": 110.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     93.9,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     78.8,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     61.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 44.4,
-    "changes": 2.0,
-    "checks": 5.5,
-    "cluster": 16.0,
-    "enum": 2.8,
-    "fleet": 20.4,
-    "gap": 2.0,
-    "rust": 17.0,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 116.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/enum-env-hash",
    "conclusion": "success",
@@ -1368,6 +1320,46 @@
    },
    "wall": 55.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2027-01-01T22:26:30Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53209207136,
+   "jobs": 21,
+   "longest_job": 82.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 1028,
+   "slowest_checkout": 6.0,
+   "start_spread": 169.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     70.6,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     62.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 54.0,
+    "changes": 4.0,
+    "checks": 13.5,
+    "cluster": 38.0,
+    "enum": 2.6,
+    "fleet": 13.3,
+    "gap": 20.0,
+    "rust": 23.7,
+    "turnstile": 5.0,
+    "wait": 14.0
+   },
+   "wall": 188.0,
+   "warn_sec": 320.0
   }
  ],
  "v": 1
