@@ -283,6 +283,13 @@ A redraw that ran while a poll was still on its way drew what the page had, and 
 * **A hung network:** the hold ends after `HOLD_MAX_MS` (8 s), so the page never freezes on a poll that does not return.
 * **Code:** `holdRender()` in `docs/dashboard.html`, read by `uiTick` and `scheduleRender`.
 
+The page is blank until the first poll lands, so the first poll must be short. On a slow link each round trip counts.
+
+* **Asked for together:** `pollFull()` asks for every file at once; no request waits for another's answer.
+* **Started early:** the `earlyFeeds` script at the top of the page sends the first poll's requests while the rest of the page is still downloading.\
+  `fetchOpt()` uses each of those answers once, and only within `EARLY_MAX_MS` (10 s).
+* **Adding a feed:** add it to the `earlyFeeds` list too. `analysis/test_dashboard_parallel.py` fails if the two differ.
+
 ## Ticking actions
 
 Each node sends a pulse every 0.5 s (`PISOT_STATUS_INTERVAL`). Every action in it carries the exact time the worker logged it (`ts`, to the millisecond).

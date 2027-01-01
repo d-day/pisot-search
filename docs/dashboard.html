@@ -4,6 +4,24 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Pisot Trace −2 · Multi-Cloud Live Dashboard</title>
+<script id="earlyFeeds">
+// The first poll's requests start here, at the top of the page, while the rest of it is still downloading.
+// fetchOpt() takes each answer once; every later poll asks again. analysis/test_dashboard_parallel.py keeps this list equal
+// to what the first poll asks for. Order matters: a browser opens about six connections per host.
+(() => {
+  const early = window.__earlyFeeds = { at: Date.now(), map: new Map() };
+  if (document.hidden) return;
+  const S3 = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_';
+  for (const url of [
+    ...['fleet', 'orchestrator', 'gcs_cent1', 'aws_east1', 'aws_east2', 'aws_west2', 'oci_e5_ad1', 'oci_e3_ad2', 'oci_s3_ad1',
+      'oci_big_1', 'local_pc', 'oci_free_micro', 'ddb', 'ddb_pisot-pieces-2', 'cost', 'billed', 'jobs'].map(n => S3 + n + '.json'),
+    'certified_rows.json', 'test_notes.json', 'disks.json']) {
+    const p = fetch(url, { cache: 'no-cache' });
+    p.catch(() => {});
+    early.map.set(url, p);
+  }
+})();
+</script>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAADjklEQVR4nO3dMWoVURTH4YmkkSCksEhplY3YCxZuwd6VpHcLFoK9G3EFFhaCiE0Ki9uEF/+BN++emfPk+xaQe5QfZ4aIcy+url8t8C/P9h6AvsRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iC63Oeb56xfbHPTYn6+/6n745fs3dT/8Cfcfv2xwykX1f4fcMYuH5iayVxMHqhOpfaw0KWOZOkmTMpb6Sao2R58sDpy4QvqU8VDRCvFCeoSeZdQpiaPt2lhOmK1zGUWzzY+jcxnDigk7lzFUTOixQjQ5jv5rYzhqzv5rY5g+p81BJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIJsdRevPNREfNuc3NN6ebPqfNQTQ/jv7LY8WE/ZdHxYQlm6NzH6tn69yHy3j217mPCrUXALa6RGHWPmt1iUJpr7Wbo8/zZeIkffZH9STlV4cO7pWd6z+5V5bz5YWUSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIgutznm6t3LbQ567PenH3U//Ofnjf4CD1y/vd/glPJ/st8xi4fmJrJXEweqE6l9rDQpY5k6SZMylvpJCuPoU8YwZZ4+ZQyl81TF0a2M4cSpupUx1E1VEkfPMobVs/UsYyiabX4cncsYVkzYuYyhYsLuf+b+bu5uNz7x+4dv2xzkl2Dr3dzdbl/GsmGOk+Po/0wZjpqz/zNlmD6nzbHSLjtj49PFQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4lhpsy/F7nj6/PtWzuJTpMdev/LEJz77fMF4+vUr5/H51c72XSGl5j9WSq/NmmLFhNtcm3WKiglL3jk697F6ts59FM3mhfQInfuoUHsBYKuX01n7rNV38kt7rd0cfZ4vEyfpsz+qJym/OnRwr+xc/8m9spwvL6RE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxEfwFS5rVwm8IXBQAAAABJRU5ErkJggg==">
 <style>
@@ -3664,9 +3682,16 @@ function setView(v) {
   $('btnBench').classList.toggle('active', !isLiveV);
   syncNodesSlot();
 }
+const EARLY_MAX_MS = 10000;   // a tab opened in the background and looked at later asks afresh
+function takeEarly(url) {
+  const early = globalThis.__earlyFeeds, p = early && early.map.get(url);
+  if (!p) return null;
+  early.map.delete(url);
+  return Date.now() - early.at <= EARLY_MAX_MS ? p : null;
+}
 async function fetchOpt(url) {
   try {
-    const res = await fetch(url, { cache: 'no-cache' });
+    const res = await (takeEarly(url) || fetch(url, { cache: 'no-cache' }));
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -4150,19 +4175,7 @@ let lastFull = { gcp: null, local: null, orch: null, orchNode: null, aws: DEFAUL
   ora: DEFAULT_ORA_LIST.map(item => ({ tag: item.tag, data: null })) };
 let fullAt = 0;
 async function pollFull() {
-  if (Date.now() - jobsAt > JOBS_POLL_MS) { jobsAt = Date.now(); const jd = await fetchOpt(JOBS_STATUS); if (jd) setJobsStatus(jd); }   // a failed read keeps the last list
-  if (Date.now() - certRowsAt > 5 * 60 * 1000) {
-    const [doc, notesDoc, summary, billedDoc] = await Promise.all([
-      fetchOpt('certified_rows.json'), fetchOpt('test_notes.json'),
-      fetchOpt(COST_SUMMARY), fetchOpt(BILLED_SUMMARY),
-      (async () => applyFrozenDisks(await fetchOpt('disks.json')))(),
-    ]);
-    setTestNotes(notesDoc);
-    if (summary) costLedger = summary;
-    if (billedDoc) setBilledData(billedDoc);
-    if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
-    tourButton();
-  }
+  const side = Promise.all([pollJobs(), pollRecords()]);   // asked for together with the feeds, not before them
   // The lists are copied once: the fetches below and the slices after them use the same lists, whatever the fleet file adds
   // meanwhile. The fleet file is fetched with the others, with its own short time limit, and read after them.
   const awsList = DEFAULT_AWS_LIST.slice(), oraList = DEFAULT_ORA_LIST.slice();
@@ -4180,6 +4193,7 @@ async function pollFull() {
     ...oraList.map(async item => ({ tag: item.tag,
       data: await fetchOpt(item.url) })),
   ]);
+  await side;
   setDdbStatus(ddbDoc);
   setDdbStatus(ddbDoc2, DDB_POOL[1].table);
   applyConfiguredOracle(fleet);
@@ -4189,6 +4203,25 @@ async function pollFull() {
   if (fleet) setFleetFeed(fleet);               // a node it adds is fetched from the next poll on
   fullAt = Date.now();
   ensureRelay(relayUrlFrom([gcp, ...awsRes.map(x => x.data), ...oraRes.map(x => x.data), local, orch]));
+}
+async function pollJobs() {
+  if (Date.now() - jobsAt <= JOBS_POLL_MS) return;
+  jobsAt = Date.now();
+  const jd = await fetchOpt(JOBS_STATUS);
+  if (jd) setJobsStatus(jd);   // a failed read keeps the last list
+}
+async function pollRecords() {
+  if (Date.now() - certRowsAt <= 5 * 60 * 1000) return;
+  const [doc, notesDoc, summary, billedDoc] = await Promise.all([
+    fetchOpt('certified_rows.json'), fetchOpt('test_notes.json'),
+    fetchOpt(COST_SUMMARY), fetchOpt(BILLED_SUMMARY),
+    (async () => applyFrozenDisks(await fetchOpt('disks.json')))(),
+  ]);
+  setTestNotes(notesDoc);
+  if (summary) costLedger = summary;
+  if (billedDoc) setBilledData(billedDoc);
+  if (doc) { certifiedRows = certifiedRowsMap(doc); undecidedRows = undecidedRowsMap(doc); certRowsAt = Date.now(); tourRows = certifiedRows.size; }
+  tourButton();
 }
 const pulses = new Map();
 let relayWs = null, relayUrl = null, relayRetryMs = 2000, relayTimer = null;
