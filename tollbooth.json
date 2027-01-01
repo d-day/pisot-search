@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-31T21:00:00Z",
+ "generated_at": "2027-01-01T00:45:23Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "review/a6-fix-first-astra-958",
-   "conclusion": "success",
-   "created": "2026-12-31T19:02:38Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53021861967,
-   "jobs": 9,
-   "longest_job": 9.0,
-   "longest_job_name": "checks",
-   "pr": 972,
-   "slowest_checkout": 3.0,
-   "start_spread": 33.0,
-   "suites": [],
-   "tiers": {
-    "changes": 7.0,
-    "checks": 8.0,
-    "gap": 18.0,
-    "turnstile": 5.0,
-    "wait": 13.0
-   },
-   "wall": 52.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "failure",
@@ -1545,6 +1521,41 @@
    },
    "wall": 174.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/940-step-4b-a-14-exact-re-check",
+   "conclusion": "success",
+   "created": "2027-01-01T00:43:08Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53064025812,
+   "jobs": 21,
+   "longest_job": 77.0,
+   "longest_job_name": "analysis (analysis-5, 4)",
+   "pr": 956,
+   "slowest_checkout": 7.0,
+   "start_spread": 95.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     60.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 36.2,
+    "changes": 3.0,
+    "checks": 5.0,
+    "cluster": 19.2,
+    "enum": 4.4,
+    "fleet": 5.4,
+    "gap": 3.0,
+    "rust": 18.7,
+    "turnstile": 3.0,
+    "wait": 3.0
+   },
+   "wall": 102.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
