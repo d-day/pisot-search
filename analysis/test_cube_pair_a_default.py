@@ -21,7 +21,7 @@ CC = shutil.which('gcc') or shutil.which('cc')
 
 class CubePairADefaultGuards(unittest.TestCase):
     def test_version_and_defaults(self):
-        self.assertEqual(q_search.ENUM_Q_VERSION, 7)
+        self.assertEqual(q_search.ENUM_Q_VERSION, 8)
         self.assertEqual(q_search.RESEARCH_DEFAULTS['ENUM_Q_CUBE_PAIR_A'], '1')
         self.assertIn('ENUM_Q_CUBE_PAIR_A', q_search.RESEARCH_STRICT_DEFAULT)
         self.assertNotIn('ENUM_Q_CUBE_PAIR_A', q_search.RESEARCH_EXACT_ACTIVE)

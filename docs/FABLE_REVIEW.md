@@ -276,9 +276,9 @@ This is the main check that rules out candidates the search could not discard qu
 - **Check:** `python3 analysis/test_v04_bounds.py` (test `5`).
 - **Status:** reviewed 2026-12-31 by ASTRA, approve with conditions: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).\
   The bound is proven; the `long double` evaluation of `Q'(y_w)` is not certified and is repeated, not re-decided, when the discriminant retry runs.
-- **Repair, off by default:** with `ENUM_Q_LF_EXACT=1` the rejection only proposes and integer arithmetic confirms it; unconfirmed leaves are kept ([reviews/last-look_A15_lf_exact_design.md](reviews/last-look_A15_lf_exact_design.md)).\
-  Written by Fable. ASTRA approved the ordinary exit with conditions ([reviews/last-look_A15_951_astra_review.md](reviews/last-look_A15_951_astra_review.md)), and on recheck approved both fixed-factor exits for research ([reviews/last-look_A15_lf_exact_astra_recheck.md](reviews/last-look_A15_lf_exact_astra_recheck.md)).\
-  Proof use at t = 14 is on hold until the reference comparison, proof configuration and versioning are settled; the default search is unchanged.
+- **Repair, default ON at `ENUM_Q_VERSION = 8` (`PR #1002`):** with `ENUM_Q_LASTLOOK_EXACT` (old name `ENUM_Q_LF_EXACT`) the rejection only proposes and integer arithmetic confirms it; unconfirmed leaves are kept ([reviews/last-look_A15_lf_exact_design.md](reviews/last-look_A15_lf_exact_design.md)).\
+  Written by Fable. ASTRA approved the ordinary exit with conditions ([reviews/last-look_A15_951_astra_review.md](reviews/last-look_A15_951_astra_review.md)), approved both fixed-factor exits for research ([reviews/last-look_A15_lf_exact_astra_recheck.md](reviews/last-look_A15_lf_exact_astra_recheck.md)), and signed off the promotion on `PR #1002`.\
+  Drew gave the `PROOF-PATH` go on 2027-01-01. Proof workers refuse any other value; rows before version 8 gain no credit from it.
 
 ### 16. bookends: Mod-2 parity rule for Case `B`, `δ = 0` — commits `e480efc`, `743bec8`
 
