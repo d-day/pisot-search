@@ -3,18 +3,18 @@
 > [!NOTE]
 > **TL;DR:** This lists every non-test `PISOT_` setting that a node's own code reads, sorts each into one of four groups, and recommends whether it may later move to the job-list bucket (`job.py config`, [LIVE_SETTINGS.md](LIVE_SETTINGS.md)).
 > 123 settings are sorted: 11 live today, 65 tuning, 16 proof path, 31 identity and secrets. One more is retired, and 46 names are internal wiring that no operator sets (170 names in all).
-> 13 rows are marked **unsure**. The proof-path group needs a review by `math-fable` or ASTRA before anyone acts on it.
+> 12 rows are marked **unsure**. The proof-path group needs a review by `math-fable` or ASTRA before anyone acts on it.
 > Read from `origin/main` at `d6b4e425` (2027-01-01). Nothing here is implemented; it is an inventory.
 
 ## Drew's rules for the bucket
 
-Drew has set three rules for moving settings into the bucket.
+Drew has set three rules for moving settings into the bucket. Rule 2 below is a request for care, not a gate: Drew dropped the plan for a Bark or dashboard gate, and none will be built.
 
 > [!IMPORTANT]
 > These are Drew's decisions. **None of them is implemented yet.** Today only the 11 settings in `SCHEMA` (`cluster/live_settings.py`) can be changed from the bucket.
 
 1. **Any setting may be changed through the bucket.**
-2. **Every change to a proof-path setting must send a Bark ping.**
+2. **Proof-path settings need extra care when moved to the bucket.** No Bark or dashboard gate is planned; the advice below says where each one should live instead.
 3. **Identity and secrets stay out of the bucket.**
 
 Where a recommendation below is stricter than rule 1, it says why.
@@ -195,18 +195,18 @@ These settings can change what is searched, excluded, counted, certified or acce
 | `PISOT_T_MIN` | lowest trace line `run.sh:427` | Job decides; keep out |
 | `PISOT_T_MAX` | highest trace line `run.sh:427` | Job decides; keep out |
 | `PISOT_CAPS_MODE` | `L` caps table `run.sh:427`, `worker.py:969` | Job decides; keep out |
-| `PISOT_EXCLUSIONS` | extra cells skipped `worker.py:1034`, `worker.py:1069` | Keep out; close gap (**unsure**) |
-| `PISOT_QCACHE_REUSE` | A1/B0 cache replay `qcache_reuse.py:27` | Bucket + ping, per job |
+| `PISOT_EXCLUSIONS` | extra cells skipped `worker.py:1034`, `worker.py:1069` | Keep out; close gap |
+| `PISOT_QCACHE_REUSE` | A1/B0 cache replay `qcache_reuse.py:27` | `node.env`; never per job |
 | `PISOT_ONLY_CELLS` | claim only these cells `run.sh:458` | Job decides; keep out |
 | `PISOT_SHARD` | cell slice, no queue `run.sh:454` | Job decides; keep out |
 | `PISOT_REF` | base code branch `update.sh:26` | Keep out (**unsure**) |
 | `PISOT_AUTO_UPDATE` | update code `update.sh:49` | Keep out |
 | `PISOT_ALLOW_ARM_PROOF` | proof on non-x86 `run.sh:123` | Keep out |
 | `PISOT_ASTRA_WALK` | proof survivor walk `run.sh:298` | Keep out; drain first |
-| `PISOT_ASTRA_CAP` | walk cap, default 2000 `pisot_solver.py:172` | Bucket + ping (**unsure**) |
-| `PISOT_INLINE_LLL_NODES` | inline check budget `q_search.py:333` | Bucket + ping, per job |
-| `PISOT_RECERTIFY` | `0` stops re-checks `worker.py:1238` | Bucket + ping (**unsure**) |
-| `PISOT_PIECE_QUEUE` | cells from shared pieces `run.sh:286`, `piece_worker.py:177` | Bucket + ping (**unsure**) |
+| `PISOT_ASTRA_CAP` | walk cap, default 2000 `pisot_solver.py:172` | Bucket, proof path (**unsure**) |
+| `PISOT_INLINE_LLL_NODES` | inline check budget `q_search.py:333` | Bucket, proof path, per job |
+| `PISOT_RECERTIFY` | `0` stops re-checks `worker.py:1238` | Bucket, proof path (**unsure**) |
+| `PISOT_PIECE_QUEUE` | cells from shared pieces `run.sh:286`, `piece_worker.py:177` | Bucket, proof path (**unsure**) |
 
 All are read per `job`, except `PISOT_REF` and `PISOT_AUTO_UPDATE`. Those two are read at `boot` and again at each update check by the job loop (`job_loop.py:1043`). Each needs a restart when edited in `node.env`.
 
@@ -227,9 +227,12 @@ For each setting: the proof-path rule in `AGENTS.md` it touches, and whether the
   - **Rule:** `CAPS-EXCLUSIONS`.
   - **What it does:** a JSON file of cell keys (`reconcile.py:68`), re-read while the node runs. The worker skips those cells with the label `capped` (`worker.py:1069`) and writes no row for them.
   - **Refusal:** **none.** It is accepted in proof mode with `certified` or `claimed` caps. It passes into proof jobs, because `REPLACED` does not include it (`jobs.py:630`). It is not recorded in rows (`row_origin.py:86`).
-  - **Unsure:** whether a node whose remaining cells are all in this file then reports the job finished. The cells are not marked in the queue, so other nodes would still see them pending.
+  - **Cannot certify a row:** the certifier builds its own cell list and does not read this file (`cluster/certify_rows.py:109-110`, `cluster/certify_rows.py:183-184`). A skipped cell has no row, so the row stays uncertified.
+  - **Can end a proof job early:** the worker skips the cells (`worker.py:1034`) and can then exit `0` with cells unsearched. `run.sh` logs "job finished" and may announce "FLEET DONE" (`cluster/node/run.sh:929-942`), and the job list marks the job `done` (`cluster/node/job_loop.py:990-999`). The cells stay pending in the queue, so the mark is wrong. Resolved by `math-fable` review (checked at `d6b4e425`).
+  - **Also read by the watcher:** `watch_status.py:152` reads it with no proof-mode guard. The worker's read (`worker.py:1034`) is guarded by caps mode and trace line.
 - **`PISOT_QCACHE_REUSE`:**
   - **Rule:** `ENUM-CUTS`. This is twin-pair (A1B0 cache, review A17, PR `#938`).
+  - **Where it lives:** it stays in `node.env` (matches rule `PROOF-KEYS-LOCAL` in PR `#1022`). Change it per queue or per row, **never per job**: a change in the middle of a row gives rows with mixed stamps, and such a row cannot certify at `t >= 14`. The certifier checks that reuse agrees across a row, not that it is off (`cluster/certify_rows.py:269-277`).
   - **Refusal:** on by default. Its value is written into every row (`worker.py:345`). With it off, the worker checks every cell already done and stops if one was built with reuse on (`worker.py:566`). It is part of the piece-queue cell identity (`piece_worker.py:239`). Test runs refuse nodes that disagree (`worker.py:640`). It passes into proof jobs from `node.env`.
 - **`PISOT_ONLY_CELLS`:**
   - **Rule:** `PROOF-PATH`, narrowly. It changes what this node claims, not what the proof excludes. Other cells stay pending (`run.sh:455`).
@@ -256,14 +259,14 @@ For each setting: the proof-path rule in `AGENTS.md` it touches, and whether the
   - **What it does:** survivors over this budget are stored `BUDGET_EXCEEDED`, which means undecided (`q_search.py:330`).
   - **Refusal:** part of the piece-queue cell identity (`piece_worker.py:238`). Not checked in whole-cell mode. It passes into proof jobs.
 - **`PISOT_RECERTIFY`, unsure:**
-  - **Rule:** `VERIFIERS`, if anything.
+  - **Rule:** `VERIFIERS`, if anything. It could be tuning, because the row is unchanged (`worker.py:1238`); it is kept in the proof-path group until a reviewer says otherwise.
   - **What it does:** with `0`, undecided survivors are not handed to `recertify.py` in the background. The results row is unchanged either way (`worker.py:1237`). It changes how many survivors are settled, not what a row says.
 - **`PISOT_PIECE_QUEUE`, unsure:**
   - **Rule:** `PROOF-PATH`, if a cell put together from pieces done by several nodes counts as a change to what is counted.
   - **Refusal:** shared proof jobs turn it on by default (`jobs.py:684`, `setdefault`, so a `node.env` value of `0` wins). Pieces must match the cell identity (`piece_worker.py:220`), and each result is bound to it (`piece_worker.py:245`).
 
 > [!WARNING]
-> **Gap for the reviewer:** a proof job cannot carry settings (`jobs.py:339`). But `PISOT_EXCLUSIONS`, `PISOT_QCACHE_REUSE`, `PISOT_ASTRA_CAP`, `PISOT_INLINE_LLL_NODES`, `PISOT_RECERTIFY` and `PISOT_PIECE_QUEUE` still reach proof jobs from each node's own `node.env`. So two nodes in one proof job can differ. The same is true of two non-`PISOT_` names that this inventory does not cover: `STAGE1_ASTRA` (`pisot_solver.py:322`) and `STAGE2_INLINE_LLL` (`worker.py:1180`). `ENUM_Q_*` names are dropped from proof jobs (`jobs.py:647`).
+> **Gap for the reviewer:** a proof job cannot carry settings (`jobs.py:339`). But seven settings still reach proof jobs from each node's own `node.env`: `PISOT_EXCLUSIONS`, `PISOT_QCACHE_REUSE`, `PISOT_ASTRA_WALK`, `PISOT_ASTRA_CAP`, `PISOT_INLINE_LLL_NODES`, `PISOT_RECERTIFY` and `PISOT_PIECE_QUEUE`. So two nodes in one proof job can differ. The same is true of two non-`PISOT_` names that this inventory does not cover: `STAGE1_ASTRA` (`pisot_solver.py:322`) and `STAGE2_INLINE_LLL` (`worker.py:1180`). `ENUM_Q_*` names are dropped from proof jobs (`jobs.py:647`).
 
 ## 4. Identity and secrets
 
@@ -350,12 +353,13 @@ The "ops or laptop only" and "unit-test hooks" lists were sorted from where each
 
 ## Where code and docs disagree
 
-The code and its docs disagree in four places. This page follows the code.
+The code and its docs disagree in five places. This page follows the code.
 
 1. **`PISOT_SHARE_LONG_SEC` "off by default":** `node.env.example` says so. But shared proof jobs set `PISOT_FLOWLINE_ENABLED=1` (`jobs.py:683`), and `run.sh:281` then sets sharing to `5` s. So a shared proof job shares long pieces by default.
 2. **`PISOT_POST` default:** the comment at `run.sh:521` says the self-test is `fast` for proof nodes. The code defaults to `off` (`run.sh:576`). `node.env.example` agrees with the code.
 3. **`PISOT_REPO_URL`:** `node.env.example` lists it as a node setting, but no code on the node reads it. Only `cluster/ops/deploy.sh` uses it, when it first clones the code. Changing it in `node.env` does nothing.
 4. **`PISOT_EXCLUSIONS` in proof mode:** `row_origin.py:86` says it "only says which cells a run leaves to others". In proof mode the worker skips those cells under the same label as a real cap (`worker.py:1069`). See the warning in group 3.
+5. **`PISOT_EXCLUSIONS` in `CUTS_AUDIT.md`:** `docs/CUTS_AUDIT.md:117` says it "filters cells only during test runs". The code applies it in proof mode too (`worker.py:1034`). Listed only; that file is not changed here.
 
 ## How this was made
 
