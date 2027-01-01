@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T09:24:19Z",
+ "generated_at": "2027-01-01T09:24:57Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,41 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2027-01-01T07:18:58Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 53105982829,
-   "jobs": 21,
-   "longest_job": 106.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 1004,
-   "slowest_checkout": 5.0,
-   "start_spread": 161.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     94.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 77.4,
-    "changes": 2.5,
-    "checks": 6.3,
-    "cluster": 28.6,
-    "enum": 3.2,
-    "fleet": 16.9,
-    "gap": 1.0,
-    "rust": 25.1,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 166.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1176,6 +1141,45 @@
    },
    "wall": 141.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/ledger-store-manifest-no-delete",
+   "conclusion": "success",
+   "created": "2027-01-01T09:22:49Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53118789165,
+   "jobs": 19,
+   "longest_job": 91.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 1017,
+   "slowest_checkout": 9.0,
+   "start_spread": 108.0,
+   "suites": [
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     74.3,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     64.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 48.9,
+    "changes": 1.5,
+    "checks": 9.1,
+    "cluster": 24.9,
+    "enum": 1.6,
+    "fleet": 15.9,
+    "gap": 6.0,
+    "turnstile": 3.0,
+    "wait": 3.0
+   },
+   "wall": 114.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
