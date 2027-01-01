@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T03:34:12Z",
+ "generated_at": "2027-01-01T03:42:09Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,41 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-31T20:14:42Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 53031596632,
-   "jobs": 21,
-   "longest_job": 91.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 927,
-   "slowest_checkout": 6.0,
-   "start_spread": 178.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     68.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 80.8,
-    "changes": 2.0,
-    "checks": 7.1,
-    "cluster": 34.8,
-    "enum": 3.5,
-    "fleet": 14.3,
-    "gap": 2.0,
-    "rust": 33.5,
-    "turnstile": 2.0,
-    "wait": 3.0
-   },
-   "wall": 184.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1108,6 +1073,31 @@
    },
    "wall": 178.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "hanna/grid-tighten",
+   "conclusion": "success",
+   "created": "2027-01-01T03:40:47Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53083594198,
+   "jobs": 10,
+   "longest_job": 26.0,
+   "longest_job_name": "pages",
+   "pr": 988,
+   "slowest_checkout": 5.0,
+   "start_spread": 53.0,
+   "suites": [],
+   "tiers": {
+    "changes": 6.0,
+    "checks": 7.0,
+    "gap": 17.0,
+    "pages": 23.0,
+    "turnstile": 2.0,
+    "wait": 10.0
+   },
+   "wall": 66.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
