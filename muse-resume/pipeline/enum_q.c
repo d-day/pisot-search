@@ -45,7 +45,7 @@
 //   what wider cube-pair tests would cut, counted only (see cpp_prepare).
 // With ENUM_Q_CUBE_PAIR_PROBE_A=1 (off by default; A1B0 and A0, trace -2, t = 13..17) also cpa_* counters:
 //   what a cube-pair cut in those trees would skip, counted only (see cpa_prepare).
-// With ENUM_Q_CUBE_PAIR_A=1 (default ON at ENUM_Q_VERSION = 7; A1B0 only, trace -2, see cpc_allow:
+// With ENUM_Q_CUBE_PAIR_A=1 (default ON at ENUM_Q_VERSION = 7 and later; A1B0 only, trace -2, see cpc_allow:
 //   t=13 L=4..8, t=14 L=4..7, t=15 L=4..7, t=16 L=4..8) the probe's test is a real cut in the
 //   A1B0 tree, and stderr adds cpc_* counters. Explicit ENUM_Q_CUBE_PAIR_A=0 rolls back.
 // With ENUM_Q_HEARTBEAT_SEC=N (off by default) also a "HEARTBEAT ..." line about every N seconds while it runs.
@@ -2622,7 +2622,8 @@ static int lf_reject(double ld_Q, long long E, __int128 ew, int certified, int a
   return (lb > cur_F0*(1.0 + 1e-7) + (certified ? 1e-10 : 0.0));
 }
 
-// ---- ENUM_Q_LF_EXACT=1 (off by default): exact re-decision of the leaf factored rejection ----
+// ---- ENUM_Q_LASTLOOK_EXACT (old name ENUM_Q_LF_EXACT; default ON at ENUM_Q_VERSION = 8): exact re-decision of the leaf factored rejection ----
+// Unset, empty or "1" means on; any other value (for example "0") rolls back to the floating-point rejection alone.
 // docs/reviews/last-look_A15_lf_exact_design.md. ASTRA approved the real-arithmetic bound behind lf_reject but not
 // its floating-point decision (docs/reviews/A15_17_astra_review.md, "15 - Approve with conditions"): the
 // h_m table is rounded from cosines, Q'(y_w) is evaluated in long double, and exp/log are not enclosed.
@@ -2639,7 +2640,7 @@ static int lf_reject(double ld_Q, long long E, __int128 ew, int certified, int a
 // search on integer power tests. Floating point only says where that search starts. Everything else keeps
 // the leaf (fail open): a tie within the 2^-s grid, a zero discriminant or block resultant, an overflow.
 // "Refused" means the exact bound was proven NOT to exceed F0, so the floating-point proposal was wrong.
-int lf_exact_on=0;
+int lf_exact_on=1;
 long long lfx_proposed=0, lfx_confirmed=0, lfx_refused=0, lfx_undecided=0;
 long long lfx_guard=0;             // part of lfx_undecided: nothing could be decided (overflow, zero, range)
 long long lfx_div=0;               // part of lfx_proposed, fixed-factor mode: "Q_rem is not coprime to F"
@@ -3650,7 +3651,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
             if(lr + sm_ny_[i]*logL < log(0.5)){ bad = 1; break; }
             if(sm_FinS_[i]){ s_ex += 2.0*lr; lbx += sm_a_[i]*exp(-2.0*lr/sm_e_[i]); }
           }
-          // ENUM_Q_LF_EXACT=1: either floating-point rejection is a proposal; an unconfirmed one keeps the leaf
+          // ENUM_Q_LASTLOOK_EXACT (default on): either floating-point rejection is a proposal; an unconfirmed one keeps the leaf
           if(bad){
             if(__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(0, E, ew_int)){ sm_leaf_rej++; continue; }
           } else {
@@ -3740,7 +3741,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
         }
         if(ok_leaf && lf_on && leaf_ld_ok && lf_reject(leaf_ld, E, ew_int, 0, cm)){
           if(leaf_cert_get(&leaf_cert, &leaf_ldx) && lf_reject(leaf_ldx, E, ew_int, 1, cm)){
-            // ENUM_Q_LF_EXACT=1: the floating-point rejection is a proposal; an unconfirmed one keeps the leaf
+            // ENUM_Q_LASTLOOK_EXACT (default on): the floating-point rejection is a proposal; an unconfirmed one keeps the leaf
             if(__builtin_expect(!lf_exact_on,1) || lf_exact_confirm(E, ew_int, cm)){ lf_rejects++; ok_leaf = 0; }
           }
           else if(leaf_cert > 0) leaf_cert_overturned++;
@@ -4000,7 +4001,7 @@ int main(int argc,char**argv){
     const char *lfe=eq_getenv("ENUM_Q_LASTLOOK_FACTORED", "ENUM_Q_LEAF_FACTORED");
     if(lfe && lfe[0]=='0') lf_on = 0;
     const char *lfx=eq_getenv("ENUM_Q_LASTLOOK_EXACT", "ENUM_Q_LF_EXACT");
-    if(lfx && strcmp(lfx,"1")==0) lf_exact_on = 1;
+    lf_exact_on = (!lfx || !*lfx || strcmp(lfx,"1")==0);   // default on since v8; anything else rolls back
     const char *ae=eq_getenv("ENUM_Q_WEIGHIN", "ENUM_Q_ASTRA");
     if(ae && ae[0]) astra_on = atoi(ae);
     if(astra_on < 0) astra_on = (L >= 7) ? 1 : 0;

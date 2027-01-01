@@ -14,12 +14,14 @@ Design and proof: docs/reviews/last-look_A15_lf_exact_design.md. What this file 
       on the grid 2^-200 agrees: confirmed means the bound really is above F0, refused that it is not;
 - (d) fail open: an exact tie, a repeated root, a wrong Q(4) or Q(0), F0 <= 0, no live case and a
       discriminant too large for the prime table all keep the leaf and count why;
-- (e) the switch: unset, empty, "0", "2", " 1" and "yes" give the same bytes as before; "1" gives the
-      same solutions and node counts on small cells, with every proposal confirmed (measured, not proven);
+- (e) the switch (default ON since ENUM_Q_VERSION 8; these tests run the baseline with an explicit "0"):
+      "0", "2", " 1" and "yes" give the same bytes as the rollback; unset, empty and "1" give the same
+      bytes as each other, with the same solutions and node counts as the rollback on small cells and every
+      proposal confirmed (measured, not proven);
 - (f) disagreement: in a patched copy whose floating-point test proposes to reject every leaf it is
       asked about, the default binary loses every leaf it should print; with the switch on each wrong
       proposal is refused and the run equals the unpatched one;
-- (g) the pipeline treats the switch as a research switch (proof work refuses it) and keeps its counters;
+- (g) the pipeline accepts unset, empty and "1" in proof work and refuses any other value; research runs keep its counters;
 - (h) fixed-factor mode (ENUM_Q_F, with ENUM_Q_S empty and not): both floating-point leaf exits of step
       4s go through the exact check. Switch off: no lf_exact text, and the bytes of a copy whose step 4s
       is restored to what it was before. In a patched copy
@@ -456,6 +458,7 @@ class LfExact(unittest.TestCase):
 
     def run_q(self, exe, mode, args, trace, **env):
         full = {k: v for k, v in os.environ.items() if not k.startswith(('ENUM_Q_', 'LFX_'))}
+        full[SWITCH] = '0'                      # default on since v8: the baseline is the explicit rollback
         full.update(env, ENUM_Q_MODE=mode, ENUM_Q_TRACE=trace)
         r = subprocess.run([self.exe[exe], *args.split()], capture_output=True, text=True, env=full, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -663,8 +666,11 @@ class LfExact(unittest.TestCase):
         for cell in CELLS:
             ref = self.run_q('plain', *cell)
             self.assertNotIn('lf_exact', ref[1])
-            for val in (('', '0', '2', ' 1', 'yes') if cell == CELLS[-1] else ()):
+            for val in (('0', '2', ' 1', 'yes') if cell == CELLS[-1] else ()):
                 self.assertEqual(self.run_q('plain', *cell, **{SWITCH: val})[:2], ref[:2], (cell, val))
+            dflt = self.run_q('plain', *cell, **{SWITCH: '1'})
+            for val in (('', '1') if cell == CELLS[-1] else ()):        # default on: unset, empty and "1" agree
+                self.assertEqual(self.run_q('plain', *cell, **{SWITCH: val})[:2], dflt[:2], (cell, val))
             out, err, c = self.run_q('plain', *cell, **{SWITCH: '1'})
             self.assertEqual(out, ref[0])
             printed += ref[2]['solutions']
@@ -862,9 +868,11 @@ class Pipeline(unittest.TestCase):
     def test_g_research_switch(self):
         import q_search
         self.assertIn(SWITCH, q_search.RESEARCH_ENV)
-        self.assertEqual(q_search.research_settings({SWITCH: '1'}), SWITCH + '=1')
-        for off in ('', '0', '2', ' 1', 'yes'):          # enum_q.c turns it on for exact "1" only
-            self.assertEqual(q_search.research_settings({SWITCH: off}), '', repr(off))
+        # default on since v8 (ENUM_Q_VERSION 8): unset, empty and "1" are the approved search; the rest is refused
+        for ok in ('', '1'):
+            self.assertEqual(q_search.research_settings({SWITCH: ok}), '', repr(ok))
+        for bad in ('0', '2', ' 1', 'yes'):
+            self.assertEqual(q_search.research_settings({SWITCH: bad}), f'{SWITCH}={bad}', repr(bad))
         self.assertEqual(q_search.research_settings({}), '')
         self.assertIn('lf_exact', q_search.RESEARCH_MAX_COUNTERS)
         line = (' leaf_factored_rejects=7 astra_calls=0 astra_prunes=0 astra_bhits=0 lf_exact=1'
@@ -875,7 +883,7 @@ class Pipeline(unittest.TestCase):
                 'lf_exact_undecided': 1, 'lf_exact_guard': 1, 'lf_exact_table_diff': 0, 'lf_exact_div': 4,
                 'a1b0_alive_mode': 1}
         self.assertEqual(got, want)
-        self.assertEqual(q_search.research_counter_fields(line, {SWITCH: '1'})['research_counters'], got)
+        self.assertEqual(q_search.research_counter_fields(line, {SWITCH: '0'})['research_counters'], got)
         self.assertNotIn('research_counters', q_search.research_counter_fields(line, {}))
 
 

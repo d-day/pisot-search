@@ -273,8 +273,8 @@ This is the main check that rules out candidates the search could not discard qu
 - **Check:** `python3 analysis/test_v04_bounds.py` (test `5`).
 - **Status:** reviewed 2026-12-31 by ASTRA, approve with conditions: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).\
   The bound is proven; the `long double` evaluation of `Q'(y_w)` is not certified and is repeated, not re-decided, when the discriminant retry runs.
-- **Repair, off by default:** with `ENUM_Q_LF_EXACT=1` the rejection only proposes and integer arithmetic confirms it; unconfirmed leaves are kept ([reviews/last-look_A15_lf_exact_design.md](reviews/last-look_A15_lf_exact_design.md)).\
-  Written by Fable and not yet reviewed, so it has no proof status; the default search is unchanged.
+- **Repair, becomes the default at `ENUM_Q_VERSION` 8, pending approval:** with `ENUM_Q_LASTLOOK_EXACT` (old name `ENUM_Q_LF_EXACT`) the rejection only proposes and integer arithmetic confirms it; unconfirmed leaves are kept ([reviews/last-look_A15_lf_exact_design.md](reviews/last-look_A15_lf_exact_design.md)).\
+  Until the version-8 change merges, it is off by default and the default search is unchanged. It needs ASTRA sign-off and Drew's `PROOF-PATH` go first ([reviews/last-look_A15_lf_exact_astra_recheck.md](reviews/last-look_A15_lf_exact_astra_recheck.md)).
 
 ### 16. bookends: Mod-2 parity rule for Case `B`, `δ = 0` — commits `e480efc`, `743bec8`
 
