@@ -94,7 +94,7 @@ EVENTS = [
         'review': 'Reviewed 2026-12-22 by Fable, no gap found (item A.4). '
                   'For trace -2 up to degree 37 the sieve alone is enough.',
         'history': [('2026-12-19', 'ASTRA Round 2 proofs added.'),
-                    ('2026-12-22', 'Fable review, no gap: docs/reviews/A4_L1_uniqueness.md.')],
+                    ('2026-12-22', 'Fable review, no gap: docs/reviews/one-and-done_A4_L1_uniqueness.md.')],
     },
     {
         'id': 'claimed-caps', 'date': '2026-12-19', 'status': 'unproven', 'wired': True, 'review_items': ['A.10'],
@@ -127,7 +127,7 @@ EVENTS = [
         'review': 'Reviewed 2026-12-22 by Fable, no gap found (item A.1, PR #117). '
                   'A second reviewer from another model is still wanted.',
         'history': [('2026-12-20', 'Certificates added (e156fca), merged as PR #7, wired into worker.py (f04d000).'),
-                    ('2026-12-22', 'Fable review, no gap: docs/reviews/A1_astra_L_caps.md.')],
+                    ('2026-12-22', 'Fable review, no gap: docs/reviews/no-fly-zone_A1_astra_L_caps.md.')],
     },
     {
         'id': 'low-t-certs', 'date': '2026-12-22', 'status': 'certified', 'wired': False, 'review_items': ['A.10'],
@@ -139,7 +139,7 @@ EVENTS = [
                  'the blocks between the proved threshold and the old cap were searched anyway.',
         'where': 'analysis/astra/caps_low_witnesses.json; worker.py not changed',
         'source': [('PR #117', GH + '/pull/117'),
-                   ('docs/reviews/A1_astra_L_caps.md', BLOB + 'docs/reviews/A1_astra_L_caps.md'),
+                   ('docs/reviews/no-fly-zone_A1_astra_L_caps.md', BLOB + 'docs/reviews/no-fly-zone_A1_astra_L_caps.md'),
                    ('caps_check_run.txt', BLOB + 'analysis/astra/caps_check_run.txt')],
         'check': 'python3 analysis/astra/caps_check.py low',
         'review': 'Not independently reviewed: Fable produced them and reviewed ASTRA\'s 48, not these (item A.10).',
@@ -155,7 +155,7 @@ EVENTS = [
         'where': 'ROOT_EXCL_L in worker.py',
         'source': [('PR #146', GH + '/pull/146'), ('analysis/root_caps/', BLOB + 'analysis/root_caps/README.md'),
                    ('review request, PR #149', GH + '/pull/149'),
-                   ('docs/reviews/A13_root_caps.md', BLOB + 'docs/reviews/A13_root_caps.md')],
+                   ('docs/reviews/no-fly-zone_A13_root_caps.md', BLOB + 'docs/reviews/no-fly-zone_A13_root_caps.md')],
         'check': 'python3 analysis/root_caps/check_caps.py witnesses',
         'review': 'Item A.13: reviewed 2026-12-26 by ASTRA (not the author), no gap found in the 15 caps. All 140 certificates '
                   'were replayed independently and all 27,384 coefficient combinations are covered exactly once. '
@@ -163,7 +163,7 @@ EVENTS = [
                   'none is applied yet.',
         'history': [('2026-12-22', 'Certificates (91b1ec7), switched on in worker.py (a9569ee), merged as PR #146.'),
                     ('2026-12-22', 'Review request for ASTRA merged as PR #149.'),
-                    ('2026-12-26', 'ASTRA review, no gap: docs/reviews/A13_root_caps.md.')],
+                    ('2026-12-26', 'ASTRA review, no gap: docs/reviews/no-fly-zone_A13_root_caps.md.')],
     },
     {
         'id': 'root-coord', 'date': '2026-12-23', 'status': 'proposed', 'wired': False,
@@ -339,7 +339,7 @@ CUTS = [
         'review': 'Item A.12: gap found 2026-12-22, fixed in PR #173 and reviewed by a second model (Claude Opus). '
                   'Open: t = 13 is measured, not proved, and no t >= 14 result exists to rerun.',
         'check': 'python3 analysis/astra/leaf_check.py',
-        'source': [('PR #173', GH + '/pull/173'), ('docs/reviews/A12_leaf_exact_discriminant.md', BLOB + 'docs/reviews/A12_leaf_exact_discriminant.md')],
+        'source': [('PR #173', GH + '/pull/173'), ('docs/reviews/last-look_A12_leaf_exact_discriminant.md', BLOB + 'docs/reviews/last-look_A12_leaf_exact_discriminant.md')],
         'history': [('2026-12-19', 'In enum_q v0.3.'), ('2026-12-22', 'Gap found during the review of item A.5; fixed in PR #173.')],
     },
     {
@@ -351,7 +351,7 @@ CUTS = [
         'where': 'astra_dfs, astra_mode_prune in enum_q.c; ENUM_Q_ASTRA controls it',
         'review': 'Item A.8: reviewed 2026-12-22 by Fable, no gap in the argument. Floating-point margins are measured, not proved.',
         'check': 'python3 analysis/enum_cuts/astra_moment_check.py planted',
-        'source': [('commit 55702cd', GH + '/commit/55702cd'), ('docs/reviews/A8_astra_mass_moment.md', BLOB + 'docs/reviews/A8_astra_mass_moment.md')],
+        'source': [('commit 55702cd', GH + '/commit/55702cd'), ('docs/reviews/weigh-in_A8_astra_mass_moment.md', BLOB + 'docs/reviews/weigh-in_A8_astra_mass_moment.md')],
         'history': [('2026-12-19', 'Added in v0.5.'), ('2026-12-22', 'Fable review, no gap.')],
     },
     {
@@ -366,10 +366,10 @@ CUTS = [
                   'Floating-point margins are measured, not proved; second reviewer wanted.',
         'check': None,
         'source': [('commit e54d1da', GH + '/commit/e54d1da'), ('docs/ASTRA-tree.md', BLOB + 'docs/ASTRA-tree.md'),
-                   ('docs/reviews/A11_endpoint_first.md', BLOB + 'docs/reviews/A11_endpoint_first.md')],
+                   ('docs/reviews/bookends_A11_endpoint_first.md', BLOB + 'docs/reviews/bookends_A11_endpoint_first.md')],
         'history': [('2026-12-20', 'Added in v0.6.'),
                     ('2026-12-22', 'Found missing from the review list during item A.5.'),
-                    ('2026-12-25', 'Fable review, no gap (margins measured): docs/reviews/A11_endpoint_first.md.')],
+                    ('2026-12-25', 'Fable review, no gap (margins measured): docs/reviews/bookends_A11_endpoint_first.md.')],
     },
     {
         'id': 'endpoint-dual', 'date': '2026-12-20', 'status': 'reviewed', 'on': True, 'kind': 'tree', 'review_items': ['A.3'],
@@ -381,7 +381,7 @@ CUTS = [
         'where': 'ed_init, ed_cut in enum_q.c; ENUM_Q_ENDPOINT_DUAL=0 disables',
         'review': 'Item A.3: reviewed 2026-12-22 by Fable, no gap. The rounding margin is measured, not proved.',
         'check': 'python3 analysis/astra/ed_check.py engine (then premises)',
-        'source': [('PR #6', GH + '/pull/6'), ('docs/reviews/A3_endpoint_dual.md', BLOB + 'docs/reviews/A3_endpoint_dual.md')],
+        'source': [('PR #6', GH + '/pull/6'), ('docs/reviews/bookends_A3_endpoint_dual.md', BLOB + 'docs/reviews/bookends_A3_endpoint_dual.md')],
         'history': [('2026-12-20', 'Added in v0.6.1.'), ('2026-12-22', 'Fable review, no gap.')],
     },
     {
@@ -395,7 +395,7 @@ CUTS = [
                   '98 slices were forced without proof: 25 rerun with no Q found, 73 still open.',
         'check': 'python3 analysis/enum_cuts/phi3_check.py',
         'source': [('commit fdc0649', GH + '/commit/fdc0649'), ('PR #128', GH + '/pull/128'),
-                   ('docs/reviews/A7_phi3_forced_q1.md', BLOB + 'docs/reviews/A7_phi3_forced_q1.md')],
+                   ('docs/reviews/bookends_A7_phi3_forced_q1.md', BLOB + 'docs/reviews/bookends_A7_phi3_forced_q1.md')],
         'history': [('2026-12-20', 'Added in v0.6.3.'), ('2026-12-22', 'Gap found by Fable; fixed in PR #128.')],
     },
     {
@@ -425,7 +425,7 @@ CUTS = [
         'check': None,
         'source': [('commit 72b0c07', GH + '/commit/72b0c07'), ('commit 6cda40a', GH + '/commit/6cda40a'),
                    ('commit c0ec25f', GH + '/commit/c0ec25f'), ('enum_q.c', BLOB + 'muse-resume/pipeline/enum_q.c'),
-                   ('docs/reviews/A14_derivative_chain_prunes_review.md', BLOB + 'docs/reviews/A14_derivative_chain_prunes_review.md')],
+                   ('docs/reviews/backbone_A14_derivative_chain_prunes_review.md', BLOB + 'docs/reviews/backbone_A14_derivative_chain_prunes_review.md')],
         'history': [('2026-12-19', 'v0.2: Schur [0,4] and u-tail prunes (72b0c07).'),
                     ('2026-12-19', 'In-tree whole_lb (6cda40a); exact depth-t discriminant and F0-coupled floors in v0.3 (c0ec25f).'),
                     ('2026-12-26', 'Reviewed by Fable (not the author), no gap in the mathematics.')],
@@ -441,7 +441,7 @@ CUTS = [
         'review': 'Item A.15 (added 2026-12-26): not reviewed. Item A.12 fixed and reviewed its discriminant input.',
         'check': 'python3 analysis/test_v04_bounds.py',
         'source': [('PR #1', GH + '/pull/1'), ('commit 743bec8', GH + '/commit/743bec8'),
-                   ('docs/reviews/A12_leaf_exact_discriminant.md', BLOB + 'docs/reviews/A12_leaf_exact_discriminant.md')],
+                   ('docs/reviews/last-look_A12_leaf_exact_discriminant.md', BLOB + 'docs/reviews/last-look_A12_leaf_exact_discriminant.md')],
         'history': [('2026-12-20', 'Added in v0.4 (PR #1).'),
                     ('2026-12-22', 'Its discriminant input fixed in PR #173 (see the leaf test with a discriminant).')],
     },
@@ -570,7 +570,7 @@ CUTS = [
         'review': 'Item A.19 (added 2026-12-26): C loop and drift-free sums reviewed by Opus 5.5 (V1, PR #156); outer LLL setup not reviewed.',
         'check': 'python3 analysis/test_recertify.py',
         'source': [('commit e480efc', GH + '/commit/e480efc'), ('pisot_solver.py', BLOB + 'muse-resume/pipeline/pisot_solver.py'),
-                   ('docs/reviews/V1_verifier_c_loop.md', BLOB + 'docs/reviews/V1_verifier_c_loop.md')],
+                   ('docs/reviews/shrinkwrap_V1_verifier_c_loop.md', BLOB + 'docs/reviews/shrinkwrap_V1_verifier_c_loop.md')],
         'history': [('2026-12-19', 'Exact LLL Stage-1 certifier added with v0.3 (c0ec25f) and renamed in e480efc.'),
                     ('2026-12-22', 'Opus 5.5 review V1 of bb_walk.c found linear running-sum drift; fixed in both loops (PR #156).')],
     },
@@ -738,5 +738,5 @@ CERTIFIED = {
               'some of them are not reviewed yet) and double-precision enum_q. The scope line of the file says so.',
     'source': [('docs/certified_rows.json', BLOB + 'docs/certified_rows.json'),
                ('cluster/certify_rows.py', BLOB + 'cluster/certify_rows.py'),
-               ('docs/reviews/A7_rerun_cells.md', BLOB + 'docs/reviews/A7_rerun_cells.md')],
+               ('docs/reviews/bookends_A7_rerun_cells.md', BLOB + 'docs/reviews/bookends_A7_rerun_cells.md')],
 }

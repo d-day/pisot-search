@@ -18,7 +18,7 @@ prefix. It is on automatically for L ≥ 7 (`ENUM_Q_ASTRA` overrides).
 
 ## The argument
 
-Notation as in the [A.2 review](A2_astra_exact_verifier.md). G = P\*/D has the expansion
+Notation as in the [A.2 review](deadlift_A2_astra_exact_verifier.md). G = P\*/D has the expansion
 g₀/z + g₁ + g₂z + …, with g₀ = −1/L, g₁ = (1 + F₀)/2, g₂ = μ₁ + 1/L and g_{m+1} = μ_m for
 m ≥ 2, where μ_m = Σ r_ζ ζ^m is the m-th moment of the masses.
 

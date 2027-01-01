@@ -105,30 +105,39 @@
   .ddb-cap .ddb-flame { line-height:1; flex:none; margin-left:2px; transform-origin:50% 90%;
     transform:scale(calc(.35 + .85 * var(--heat) + .09 * var(--flick))) rotate(calc(7deg * var(--flick))); }
   @media(prefers-reduced-motion:reduce){ .ddb-cap, .ddb-cap.ddb-max, .ddb-cap.ddb-peak, .ddb-cap.ddb-peak::before, .ddb-cap.ddb-peak::after, .ddb-cap .ddb-arrow, .ddb-cap .ddb-wash { animation:none; transition:none; } }
-  /* Recent jobs: closed it is one faint line of text, open it is a card (finished jobs from status_jobs.json). */
-  .recent-jobs { margin-top:6px; font-size:0.7rem; color:var(--muted); }
-  .recent-jobs > summary { list-style:none; display:inline-block; cursor:pointer; opacity:.5; padding:1px 2px; }
-  .recent-jobs > summary::-webkit-details-marker { display:none; }
-  .recent-jobs > summary:before { content:"\25B8 "; }
-  .recent-jobs[open] > summary:before { content:"\25BE "; }
-  .recent-jobs > summary:hover, .recent-jobs[open] > summary { opacity:1; }
-  .recent-jobs .rj-body { margin-top:4px; border:1px solid var(--border); border-radius:10px; background:var(--card); padding:4px 12px; }
-  .recent-jobs .rj { border-top:1px solid var(--border); padding:6px 0; }
-  .recent-jobs .rj:first-child { border-top:0; }
-  .recent-jobs .rj > summary { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; list-style:none; cursor:pointer; }
-  .recent-jobs .rj > summary::-webkit-details-marker { display:none; }
-  .recent-jobs .rj > summary:before { content:"\25B8"; width:10px; }
-  .recent-jobs .rj[open] > summary:before { content:"\25BE"; }
-  .recent-jobs .rj-id { font:600 0.78rem ui-monospace,Menlo,Consolas,monospace; color:var(--text); }
-  .recent-jobs .rj-chip { font-size:0.66rem; font-weight:700; border:1px solid #22d3ee; color:#22d3ee; border-radius:6px; padding:0 6px; }
-  .recent-jobs .rj-chip.st-done { border-color:#22c55e; color:#22c55e; }
-  .recent-jobs .rj-chip.st-stopped { border-color:var(--amber); color:var(--amber); }
-  .recent-jobs .rj-one { flex-basis:100%; margin-left:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .recent-jobs .rj[open] .rj-one { display:none; }
-  .recent-jobs .rj-ans { margin:4px 0 2px 18px; }
-  .recent-jobs .rj-ans h4 { margin:7px 0 1px; font-size:0.64rem; text-transform:uppercase; letter-spacing:.06em; }
-  .recent-jobs .rj-ans p { margin:0; font-size:0.8rem; color:var(--text); }
-  .recent-jobs .rj-foot { padding:4px 0 2px; font-size:0.66rem; }
+  /* Job queue timeline: button beside THE GRID, floating panel over the grid (grid geometry never moves). */
+  .heat-card{position:relative}
+  .heat-titles{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .heat-head h2{letter-spacing:.08em}
+  .jobs-btn{font:inherit;font-size:12px;font-weight:700;color:#67e8f9;background:rgba(14,116,144,.18);border:1px solid #155e75;border-radius:999px;padding:4px 11px;cursor:pointer;white-space:nowrap}
+  .jobs-btn:hover,.jobs-btn[aria-expanded="true"]{border-color:#22d3ee;background:rgba(14,116,144,.32)}
+  .jobs-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
+  .jobs-panel{position:absolute;top:58px;left:18px;z-index:40;width:min(470px,calc(100% - 36px));max-height:min(640px,calc(100vh - 110px));overflow:auto;background:rgba(10,17,34,.98);border:1px solid rgba(45,212,191,.45);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.6);padding:13px 14px;color:var(--muted);font-size:.72rem}
+  .jobs-panel h3{font-size:.92rem;color:var(--text);margin:0}
+  .jobs-sub{margin-top:2px;color:#7f90b5}
+  .jobs-sec{font-size:.64rem;letter-spacing:.12em;text-transform:uppercase;color:#7dd3fc;font-weight:850;margin:13px 0 4px}
+  .jobs-row{border-top:1px solid #22314d}
+  .jobs-row:first-of-type{border-top:0}
+  .jobs-row>summary{display:grid;grid-template-columns:62px minmax(0,1fr);gap:9px;padding:7px 0;list-style:none;cursor:pointer}
+  .jobs-row>summary::-webkit-details-marker{display:none}
+  .jobs-rail{font:700 .66rem ui-monospace,Menlo,Consolas,monospace;color:#7f90b5;padding-top:2px;white-space:nowrap}
+  .jobs-main{min-width:0}
+  .jobs-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px}
+  .rj-id{font:650 .78rem ui-monospace,Menlo,Consolas,monospace;color:var(--text);overflow-wrap:anywhere}
+  .rj-chip{font-size:.66rem;font-weight:700;border:1px solid #22d3ee;color:#22d3ee;border-radius:6px;padding:0 6px;white-space:nowrap}
+  .rj-chip.st-done{border-color:#22c55e;color:#22c55e}
+  .rj-chip.st-stopped{border-color:var(--amber);color:var(--amber)}
+  .rj-chip.st-running{border-color:#22c55e;color:#4ade80}
+  .rj-chip.proof{border-color:#a78bfa;color:#c4b5fd}
+  .jobs-meta{display:block;margin-top:2px;line-height:1.4;overflow-wrap:anywhere}
+  .rj-one{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#c4d2ee;margin-top:2px}
+  .jobs-row[open] .rj-one{display:none}
+  .rj-ans{margin:2px 0 8px 71px}
+  .rj-ans h4{margin:7px 0 1px;font-size:.64rem;text-transform:uppercase;letter-spacing:.06em}
+  .rj-ans p{margin:0;font-size:.8rem;color:var(--text)}
+  .jobs-empty{border:1px dashed #334155;border-radius:10px;padding:9px;color:#94a3b8}
+  .rj-foot{border-top:1px solid #22314d;padding-top:8px;margin-top:9px;font-size:.66rem;color:#7f90b5}
+  @media(max-width:640px){.jobs-panel{top:92px;left:12px;width:calc(100% - 24px)}.jobs-row>summary{grid-template-columns:52px minmax(0,1fr)}.rj-ans{margin-left:61px}}
   .feed-pills .pill.billed { color: var(--muted); border-color: var(--border); }
   .feed-pills .pill.billed.live { color: var(--green); border-color: var(--green); }
   .feed-pills .pill.billed.stale { color: var(--amber); border-color: var(--amber); }
@@ -632,12 +641,14 @@
   <section class="heat-card">
     <div class="heat-head">
       <div class="heat-titles">
-        <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">Coverage heatmap — where the proof stands</h2>
+        <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">THE GRID</h2>
+        <button type="button" class="jobs-btn" id="jobsBtn" aria-expanded="false" aria-controls="jobsPanel" title="Queued, running and recent jobs">Jobs · — queued</button>
       </div>
       <span id="ddbCap" class="ddb-cap ddb-free" role="group"><span class="ddb-wash"></span><button type="button" id="ddbCapDown" class="ddb-arrow" disabled>↓</button><span id="ddbCapText" class="ddb-text"></span><button type="button" id="ddbCapUp" class="ddb-arrow" disabled>↑</button></span>
       <span id="ddbCap2" class="ddb-cap ddb-free" role="group"><span class="ddb-wash"></span><button type="button" id="ddbCap2Down" class="ddb-arrow" disabled>↓</button><span id="ddbCap2Text" class="ddb-text"></span><button type="button" id="ddbCap2Up" class="ddb-arrow" disabled>↑</button></span>
       <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
+    <aside class="jobs-panel hidden" id="jobsPanel" aria-label="Job queue timeline"><div id="jobsPanelBody"></div></aside>
     <div class="heat-legend">
       <div class="leg-group" role="group" aria-label="Cell state">
         <span class="leg-k">Cell state</span>
@@ -680,7 +691,6 @@
     </div>
     <div class="event-key" id="heatEventKey" aria-label="Action emoji key and event counts"></div>
     <div class="cell-detail" id="heatDetail" aria-live="polite"></div>
-    <details class="recent-jobs hidden" id="recentJobs"><summary id="recentJobsSum"></summary><div class="rj-body" id="recentJobsBody"></div></details>
   </section>
   <div id="heatTooltip"></div>
   <section class="kpis">
@@ -1350,53 +1360,105 @@ function renderBilledPill(summary, billed) {
   sr.textContent = st.text;
 }
 const DDB_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_ddb.json');
-// Recent jobs: the jobs that have ended, from status_jobs.json (the orchestrator's public list). A running job has its
-// live test box; once it ends its feed is replaced by the node's idle one and that box is gone, so this strip is
-// the only place that still shows what the job was for. Closed by default (CSS makes it one faint line).
+// Job queue timeline: queued and running jobs first, then the last ended jobs, from status_jobs.json.
+// Queued means state "on" with no active node; stopped jobs are parked, never queued. The panel floats
+// over the grid, so opening it cannot move the grid.
 const JOBS_STATUS = DEFAULT_ORCH.replace(/status_orchestrator\.json$/, 'status_jobs.json');
-const RECENT_JOBS_SHOWN = 6, JOBS_POLL_MS = 60 * 1000;
+const RECENT_JOBS_SHOWN = 6, OPEN_JOBS_SHOWN = 12, JOBS_POLL_MS = 60 * 1000;
 const JOB_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-let jobsStatus = null, jobsAt = 0;
-function setJobsStatus(doc) { jobsStatus = doc && typeof doc === 'object' && Array.isArray(doc.jobs) ? doc : null; renderRecentJobs(); }
+let jobsStatus = null, jobsAt = 0, jobsPanelOpen = false;
+function setJobsStatus(doc) { jobsStatus = doc && typeof doc === 'object' && Array.isArray(doc.jobs) ? doc : null; renderJobsTimeline(); }
 function jobWhen(ts) {
   const d = new Date((+ts || 0) * 1000);
   if (!(+ts > 0) || isNaN(d)) return '';
   const p = n => String(n).padStart(2, '0');
   return `${JOB_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC`;
 }
-function recentJobsState(doc) {
-  const ended = ((doc && Array.isArray(doc.jobs)) ? doc.jobs : [])
-    .filter(j => j && TEST_RUN_ID_RE.test(j.id || '') && (j.state === 'done' || j.state === 'stopped'))
+function jobAge(ts, now) {
+  const sec = Math.max(0, Math.floor(now / 1000 - (+ts || 0)));
+  if (!(+ts > 0)) return '';
+  if (sec < 90) return `${sec}s`;
+  if (sec < 3600) return `${Math.round(sec / 60)}m`;
+  if (sec < 86400) return `${Math.round(sec / 3600)}h`;
+  return `${Math.round(sec / 86400)}d`;
+}
+const jobList = v => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x) : [];
+function jobScope(j) {
+  const t = Number.isFinite(+j.t_min) && j.t_min != null
+    ? (+j.t_max > +j.t_min ? `t=${+j.t_min}–${+j.t_max}` : `t=${+j.t_min}`) : '';
+  const cells = +j.cells_count > 0 ? `${+j.cells_count} cell${+j.cells_count === 1 ? '' : 's'}` : '';
+  return [t, cells].filter(Boolean).join(' · ');
+}
+function jobRow(j, rail, mode, now) {
+  const about = testAnswers(j.about);
+  const kind = j.proof ? 'proof' : (testWord(j.kind) || testWord(j.work) || 'test');
+  const nodes = jobList(j.nodes), active = jobList(j.active_nodes), givenUp = jobList(j.given_up_nodes);
+  const wait = mode === 'queued'
+    ? (j.same_node_as ? `waiting for ${j.same_node_as}` : nodes.length ? `waiting for ${nodes.join(' / ')}` : 'waiting for a node')
+    : mode === 'running' ? `on ${active.join(' / ')}`
+    : nodes.length === 1 ? nodes[0] : nodes.length > 1 ? `${nodes.length} nodes` : '';
+  const meta = [wait, jobScope(j), +j.budget_usd > 0 ? `budget $${(+j.budget_usd).toFixed(2)}` : '',
+    mode === 'recent' ? (jobWhen(j.started_ts) && `started ${jobWhen(j.started_ts)}`)
+      : jobAge(mode === 'queued' ? (j.created_ts || j.started_ts) : j.started_ts, now) &&
+        `${mode === 'queued' ? 'queued' : 'running'} ${jobAge(mode === 'queued' ? (j.created_ts || j.started_ts) : j.started_ts, now)}`,
+    givenUp.length ? `given up: ${givenUp.join(' / ')}` : '', testWord(j.by) ? `by ${testWord(j.by)}` : '']
+    .filter(Boolean).join(' · ');
+  const state = mode === 'recent' ? j.state : mode;
+  return `<details class="jobs-row"><summary><span class="jobs-rail">${orchEsc(rail)}</span><span class="jobs-main">` +
+    `<span class="jobs-line"><span class="rj-id">${orchEsc(j.id)}</span>` +
+    `<span class="rj-chip${j.proof ? ' proof' : ''}">${orchEsc(kind)}</span>` +
+    (mode === 'recent' || mode === 'running' ? `<span class="rj-chip st-${state}">${state}</span>` : '') +
+    `</span><span class="jobs-meta">${orchEsc(meta)}</span>` +
+    (about ? `<span class="rj-one">${orchEsc(about.what)}</span>` : '') +
+    `</span></summary><div class="rj-ans">` +
+    (about ? TEST_QUESTIONS.map(([k, title]) => `<h4>${title}</h4><p>${orchEsc(about[k])}</p>`).join('')
+      : '<p>Nobody wrote down what this run is for.</p>') + '</div></details>';
+}
+function jobsTimelineState(doc, now = Date.now()) {
+  if (!doc || !Array.isArray(doc.jobs)) return { button: 'Jobs · — queued', queued: 0, running: 0,
+    html: '<h3>Queue timeline</h3><div class="jobs-sub">Next first, then history</div>' +
+      '<div class="jobs-sec">Next</div><div class="jobs-empty">Job feed unavailable.</div>' };
+  const valid = doc.jobs.filter(j => j && TEST_RUN_ID_RE.test(j.id || ''));
+  const queued = valid.filter(j => j.state === 'on' && !jobList(j.active_nodes).length);
+  const running = valid.filter(j => j.state === 'on' && jobList(j.active_nodes).length);
+  const recent = valid.filter(j => j.state === 'done' || j.state === 'stopped')
     .sort((a, b) => (+b.started_ts || 0) - (+a.started_ts || 0));
-  if (!ended.length) return null;
-  const rows = ended.slice(0, RECENT_JOBS_SHOWN).map(j => {
-    const about = testAnswers(j.about);
-    const nodes = Array.isArray(j.nodes) ? j.nodes.filter(n => typeof n === 'string').length : 0;
-    const meta = [nodes === 1 ? orchEsc(j.nodes[0]) : nodes > 1 ? `${nodes} nodes` : '',
-      +j.cells_count > 0 ? `${+j.cells_count} cell${+j.cells_count === 1 ? '' : 's'}` : 'no cells',
-      +j.budget_usd > 0 ? `budget $${(+j.budget_usd).toFixed(2)}` : '',
-      jobWhen(j.started_ts) && `started ${jobWhen(j.started_ts)}`].filter(Boolean).join(' · ');
-    const kind = testWord(j.kind);
-    return `<details class="rj"><summary><span class="rj-id">${orchEsc(j.id)}</span>` +
-      (kind ? `<span class="rj-chip">${orchEsc(kind)}</span>` : '') +
-      `<span class="rj-chip st-${j.state}">${j.state}</span><span>${meta}</span>` +
-      (about ? `<span class="rj-one">${orchEsc(about.what)}</span>` : '') + '</summary>' +
-      `<div class="rj-ans">` + (about ? TEST_QUESTIONS.map(([k, title]) => `<h4>${title}</h4><p>${orchEsc(about[k])}</p>`).join('')
-        : '<p>Nobody wrote down what this run is for.</p>') + '</div></details>';
-  });
-  return { text: `Recent jobs · ${ended.length}`, shown: rows.length, total: ended.length,
-    html: rows.join('') + `<div class="rj-foot">${rows.length} of ${ended.length} ended jobs in status_jobs.json, newest first. A running job has its live test box.</div>` };
+  const counts = doc.counts || {};
+  const stopped = Number.isFinite(+counts.stopped) ? +counts.stopped : valid.filter(j => j.state === 'stopped').length;
+  const done = Number.isFinite(+counts.done) ? +counts.done : valid.filter(j => j.state === 'done').length;
+  const refused = Number.isFinite(+counts.refused) ? +counts.refused : 0;
+  const feedAge = jobAge(doc.updated_ts, now);
+  const stale = +doc.updated_ts > 0 && +doc.stale_after_sec > 0 && now / 1000 - +doc.updated_ts > +doc.stale_after_sec;
+  const next = queued.length
+    ? queued.slice(0, OPEN_JOBS_SHOWN).map((j, i) => jobRow(j, `#${i + 1} · P${+j.priority || 0}`, 'queued', now)).join('') +
+      (queued.length > OPEN_JOBS_SHOWN ? `<div class="jobs-meta">+${queued.length - OPEN_JOBS_SHOWN} more queued</div>` : '')
+    : `<div class="jobs-empty">Nothing queued.${stopped ? ` ${stopped} stopped job${stopped === 1 ? ' is' : 's are'} parked, not queued.` : ''}</div>`;
+  const run = running.length ? '<div class="jobs-sec">Running</div>' +
+    running.slice(0, OPEN_JOBS_SHOWN).map(j => jobRow(j, `P${+j.priority || 0}`, 'running', now)).join('') : '';
+  const hist = recent.length ? recent.slice(0, RECENT_JOBS_SHOWN).map(j => jobRow(j, j.state, 'recent', now)).join('')
+    : '<div class="jobs-empty">No ended jobs in the feed.</div>';
+  return { button: `Jobs · ${queued.length} queued`, queued: queued.length, running: running.length,
+    html: `<h3>Queue timeline</h3><div class="jobs-sub">Next first, then history${feedAge ? ` · feed ${feedAge} old` : ''}${stale ? ' · STALE' : ''}</div>` +
+      `<div class="jobs-sec">Next${queued.length ? ` · ${queued.length}` : ''}</div>${next}${run}` +
+      `<div class="jobs-sec">Recent</div>${hist}` +
+      `<div class="rj-foot">${done} done · ${stopped} stopped · ${refused} refused · status_jobs.json. Recent shows start time; the feed has no finish time.</div>` };
 }
-function renderRecentJobs() {
-  const box = $('recentJobs');
-  if (!box) return;
-  const st = recentJobsState(jobsStatus);
-  box.classList.toggle('hidden', !st);
-  if (!st) return;
-  patchHtml($('recentJobsSum'), st.text);
-  patchHtml($('recentJobsBody'), st.html);
-  $('recentJobsSum').title = 'Jobs that have ended, with what each was for. Closed by default.';
+function renderJobsTimeline() {
+  const btn = $('jobsBtn'), panel = $('jobsPanel'), body = $('jobsPanelBody');
+  if (!btn || !panel || !body) return;
+  const st = jobsTimelineState(jobsStatus);
+  btn.textContent = st.button;
+  btn.title = `Queued, running and recent jobs (${st.running} running)`;
+  btn.setAttribute('aria-expanded', String(jobsPanelOpen));
+  panel.classList.toggle('hidden', !jobsPanelOpen);
+  patchHtml(body, st.html);
 }
+function setJobsPanelOpen(open) { jobsPanelOpen = !!open; renderJobsTimeline(); }
+$('jobsBtn').addEventListener('click', () => setJobsPanelOpen(!jobsPanelOpen));
+document.addEventListener('click', e => {
+  if (jobsPanelOpen && !(e.target && e.target.closest && e.target.closest('#jobsPanel,#jobsBtn'))) setJobsPanelOpen(false);
+});
+document.addEventListener('keydown', e => { if (jobsPanelOpen && e.key === 'Escape') setJobsPanelOpen(false); });
 const DDB_DB_SVG = '<svg class="ddb-ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2.2"/><path d="M2.5 3.5v9c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-9"/><path d="M2.5 8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/></svg>';
 // The pool's tables, one pill each (docs/PIECE_QUEUE.md, "The table pool"). A node names its table in `ddb.table`
 // only when it is not the default one; the idle watchdog writes one status file per table.

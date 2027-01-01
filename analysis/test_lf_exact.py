@@ -2,7 +2,7 @@
 
   python3 -m unittest analysis.test_lf_exact -v        (needs gcc; a few seconds)
 
-Design and proof: docs/reviews/A15_lf_exact_design.md. What this file checks:
+Design and proof: docs/reviews/last-look_A15_lf_exact_design.md. What this file checks:
 
 - (a) the table: the eleven fixed integer polynomials h_m in enum_q.c are the ones this file derives
       from Phi_m (z^deg h_m(z + 1/z + 2) = Phi_m(z)), with Phi_m from exact division of z^m - 1;

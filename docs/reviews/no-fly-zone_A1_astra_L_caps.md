@@ -28,7 +28,7 @@ with |leading coefficient| = L.
 
 | Step | Section | What it needs | Checked |
 |---|---|---|---|
-| Poles and masses | 1 | The n + δ roots of H are distinct and on the circle, each with mass r = \|P\*(ζ)\| / \|H′(ζ)\| > 0 | Yes. Same setup as [item A.2](A2_astra_exact_verifier.md); rederived here |
+| Poles and masses | 1 | The n + δ roots of H are distinct and on the circle, each with mass r = \|P\*(ζ)\| / \|H′(ζ)\| > 0 | Yes. Same setup as [item A.2](deadlift_A2_astra_exact_verifier.md); rederived here |
 | First moment | 1 | −Σζ = 2 + L(1 + F)/2, where F is the total mass | Yes. It is the coefficient of z in P\* = G·(P\* − sP). For trace −k the 2 becomes k |
 | Factor cases | 1 | H = (z + 1)^δ Φ₃^f Φ₄^g R₀: every Pisot unit of the cell is in exactly one case | Yes. Roots are simple, so each factor appears at most once; the checker requires a certificate for f = 0 and f = 1, and for both g where the fourth-root split is used |
 | Resultant | 1 | ∏ \|P\*(ζ)\| ≥ L^−degree over the roots of R₀ | Yes. Res(R₀, P\*) is a nonzero integer |

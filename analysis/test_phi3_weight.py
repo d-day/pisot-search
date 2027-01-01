@@ -1,6 +1,6 @@
 """The Phi_3 test in enum_q.c must use the weight mu log L, not (mu/2) log L.
 
-Derivation: docs/reviews/A7_phi3_forced_q1.md. With the smaller weight the test reports
+Derivation: docs/reviews/bookends_A7_phi3_forced_q1.md. With the smaller weight the test reports
 "Q(1) = 0 is forced" on slices where nothing has been proved. This builds enum_q and pins
 the number of forced E_1 slices on three small case-B, delta = 1 cells. The counts with
 the wrong weight are 5, 7 and 11, so a revert fails here.

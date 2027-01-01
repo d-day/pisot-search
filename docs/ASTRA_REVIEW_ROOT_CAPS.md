@@ -52,7 +52,7 @@ statement and the code.
    including the tail bound.
 
 Steps taken from your own argument (sites, AM–GM, identity (2), energy inequality (4)) were
-reviewed in [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md); a second look is welcome
+reviewed in [reviews/no-fly-zone_A1_astra_L_caps.md](reviews/no-fly-zone_A1_astra_L_caps.md); a second look is welcome
 but not the priority.
 
 ## How to check
@@ -72,8 +72,8 @@ recomputation of a few certificates with your own code would be the strongest ch
 
 - **A verdict:** no gap found, or a gap with the step, a counterexample if you have one, and
   which certificates or cells it affects.
-- **A review file** in the style of [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md),
-  to be saved as `docs/reviews/A13_root_caps.md`, and a line for the review log in
+- **A review file** in the style of [reviews/no-fly-zone_A1_astra_L_caps.md](reviews/no-fly-zone_A1_astra_L_caps.md),
+  to be saved as `docs/reviews/no-fly-zone_A13_root_caps.md`, and a line for the review log in
   [FABLE_REVIEW.md](FABLE_REVIEW.md).
 - **If you find a gap:** say so first. Drew will take the 15 cells out of `ROOT_EXCL_L` until it
   is fixed.

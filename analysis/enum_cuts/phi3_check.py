@@ -10,7 +10,7 @@ case-B, delta = 1 slice has Q(1) = 0. This script rebuilds that test in Python
 with the weight on log L as a parameter:
 
   weight 1/2   what enum_q.c has up to v1 (the shipped test)
-  weight 1     what the derivation in docs/reviews/A7_phi3_forced_q1.md gives
+  weight 1     what the derivation in docs/reviews/bookends_A7_phi3_forced_q1.md gives
 
 and runs three checks.
 

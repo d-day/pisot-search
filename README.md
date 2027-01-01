@@ -222,7 +222,7 @@ Survivor counts (all excluded, 0 valid Pisot): `t=2–8`: 0; `t=9`: 29; `t=10`: 
 
 Closed: `308 / 308` cells and **`510,855 / 510,855` survivors excluded** (all unit degrees $d \le 29$, plus `A13 d1` at $d = 30$), certified by `cluster/certify_rows.py` ([`certified_rows.json`](docs/certified_rows.json)).
 
-- **Still open for $t = 12\text{–}13$:** survivor decider unreviewed (item 9, [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md)); energy-LP bounds unreviewed (item 6, [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md)); four Φ₃-forced slices need reruns with the corrected constant (`B13 d1 L7`, `B13 d1 L8`; [`A7_rerun_cells.md`](docs/reviews/A7_rerun_cells.md)).
+- **Still open for $t = 12\text{–}13$:** survivor decider unreviewed (item 9, [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md)); energy-LP bounds unreviewed (item 6, [`FABLE_REVIEW.md`](docs/FABLE_REVIEW.md)); four Φ₃-forced slices need reruns with the corrected constant (`B13 d1 L7`, `B13 d1 L8`; [`bookends_A7_rerun_cells.md`](docs/reviews/bookends_A7_rerun_cells.md)).
 - **Separate / conditional:** non-units ($|c_0| \ge 2$) are on `branch_b.py`; $L$-caps are conditional on `analysis/subagent1_cap_lp.py`.
 - **Pipeline:** Phase 1 (`q_search.py`, `enum_q.c`, `q_search_results.jsonl`) → Phase 2 (`pisot_solver.py`, Astra exact verifier, LLL fallback).
 

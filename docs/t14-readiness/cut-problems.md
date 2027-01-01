@@ -7,7 +7,7 @@ Assessed 2026-12-31 against `origin/main` `5b5bf5fe`. Tracking issue: #940. Comp
 
 ## Why cuts come first
 
-A cut that is wrong or unproven makes every cell that used it unprovable. Production `enum_q` does not log the branches it rejects, so a finished cell cannot be replayed branch by branch afterwards ([reviews/A6_lat_joint.md](../reviews/A6_lat_joint.md)).
+A cut that is wrong or unproven makes every cell that used it unprovable. Production `enum_q` does not log the branches it rejects, so a finished cell cannot be replayed branch by branch afterwards ([reviews/elbowroom_A6_lat_joint.md](../reviews/elbowroom_A6_lat_joint.md)).
 
 A fix that changes a decision in `enum_q.c` is a `PROOF-PATH` change and very likely an `ENUM_Q_VERSION` bump. A bump moves every in-flight split state aside and restarts the cell (`q_search.py`, the `enum_version` check on resume).
 
@@ -31,10 +31,10 @@ These items need a decision or a fix before a proof run starts. Each one names t
 
 ### A.6: energy-LP, Toeplitz and tail penalty
 
-ASTRA rejected certification of the C decisions on 2026-12-31 ([reviews/A6_astra_review.md](../reviews/A6_astra_review.md)). The real-arithmetic bounds are proven; the floating-point decisions are not.
+ASTRA rejected certification of the C decisions on 2026-12-31 ([reviews/elbowroom_A6_astra_review.md](../reviews/elbowroom_A6_astra_review.md)). The real-arithmetic bounds are proven; the floating-point decisions are not.
 
 - **Toeplitz tolerance:** rejects with a fixed tolerance and no error bound (`enum_q.c` 1027–1049). Exact re-check is PR #906, open and off by default.
-- **Joint lattice bound:** assumes Gram factor 1 without proof (`enum_q.c` 1811–1843, 2133–2169). The fix exists as a design only ([reviews/A6_lat_joint.md](../reviews/A6_lat_joint.md)).
+- **Joint lattice bound:** assumes Gram factor 1 without proof (`enum_q.c` 1811–1843, 2133–2169). The fix exists as a design only ([reviews/elbowroom_A6_lat_joint.md](../reviews/elbowroom_A6_lat_joint.md)).
 - **Energy and tail:** decisions run without end-to-end enclosures.
 - **Slow penalty:** a binary64 counterexample (0.805 vs 0.710).
 - **Signed products:** formed before the size check. Build guard and overflow fix are PR #903, open.
@@ -46,7 +46,7 @@ ASTRA found no lost Pisot unit, and about 34,000 exact replays gave 0 wrong. Par
 
 ### A.14: derivative chain guards
 
-The mathematics is proven by hand. The double-precision sign, interval and root guards are not ([reviews/A14_derivative_chain_prunes_review.md](../reviews/A14_derivative_chain_prunes_review.md)).
+The mathematics is proven by hand. The double-precision sign, interval and root guards are not ([reviews/backbone_A14_derivative_chain_prunes_review.md](../reviews/backbone_A14_derivative_chain_prunes_review.md)).
 
 - **Error at t=14:** reaches `2.3e-5` against a `1e-7` allowance.
 - **Growth:** 6 to 10 times per step in t, so t=15 is worse (`3.0e-4`).

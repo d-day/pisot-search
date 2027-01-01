@@ -2,8 +2,8 @@
 
 > [!NOTE]
 > **TL;DR:** Each codename groups one feature's code, switches, PRs and reviews under a name that is easy to remember.
-> Codenames live in docs, PR titles and labels only.
-> Code, switches, ledger fields and pinned files keep their names.
+> Codenames live in docs, PR titles, labels, review file names and the names of the search switches.
+> Ledger fields, pinned files and code identifiers keep their names.
 
 ## How codenames work
 
@@ -11,9 +11,40 @@ A codename is an alias, not a rename of the code.\
 The review item number (`A.2`, `A.9`) stays as a second ID, because many reviews already cite it.
 
 - **Safe to rename:** doc headings, PR titles, labels, and script or folder names after checking their links and hash lists.
-- **Never renamed:** environment variables, `worker.py` constants, `enum_q.c` and verifier code, ledger fields, and pinned files.
+- **Renamed with both names kept:** the search switches below. `enum_q.c` reads the new name first and the old one when the new is unset; `job.py` warns when it is given an old name.
+- **Never renamed:** `worker.py` constants, identifiers in `enum_q.c` and verifier code, ledger fields, and pinned files.
+- **Records:** the pipeline records and checks switches under their old names, so saved research identities and proof-work refusals are unchanged.
 - **Precedent:** cellblock (PR `#949`) renamed docs, scripts and a hash list, and kept `COORD_EXCL_L`.
 - **Stay descriptive:** wherever a codename heads a table row or a heading, put the descriptive name and the standard mathematical terms next to it.
+
+## Switch names
+
+Each renamed switch keeps its old name as an alias. Update a node before you give it a new name: a node on older code ignores the new name and searches without that setting.
+
+| Codename | New name | Old name |
+|---|---|---|
+| elbowroom | `ENUM_Q_ELBOWROOM` | `ENUM_Q_VB` |
+| elbowroom | `ENUM_Q_ELBOWROOM_TAIL` | `ENUM_Q_TAIL` |
+| elbowroom | `ENUM_Q_ELBOWROOM_TAIL_MIN_W` | `ENUM_Q_TP_MIN_W` |
+| elbowroom | `ENUM_Q_ELBOWROOM_TAIL_FAST` | `ENUM_Q_TP_FAST` |
+| elbowroom | `ENUM_Q_ELBOWROOM_TOEP_GATE` | `ENUM_Q_TOEP_GATE` |
+| elbowroom | `ENUM_Q_ELBOWROOM_TZ_EXACT` | `ENUM_Q_TZ_EXACT` |
+| elbowroom | `ENUM_Q_ELBOWROOM_LAT` | `ENUM_Q_LAT` |
+| elbowroom | `ENUM_Q_ELBOWROOM_LAT_U` | `ENUM_Q_LAT_U` |
+| elbowroom | `ENUM_Q_ELBOWROOM_LAT_QUAD` | `ENUM_Q_LAT_QUAD` |
+| elbowroom | `ENUM_Q_ELBOWROOM_LAT_SLACK` | `ENUM_Q_LAT_SLACK` |
+| elbowroom | `ENUM_Q_ELBOWROOM_LAT_BUDGET` | `ENUM_Q_LAT_BUDGET` |
+| weigh-in | `ENUM_Q_WEIGHIN` | `ENUM_Q_ASTRA` |
+| weigh-in | `ENUM_Q_WEIGHIN_BUDGET` | `ENUM_Q_ASTRA_BUDGET` |
+| weigh-in | `ENUM_Q_WEIGHIN_MIN_N` | `ENUM_Q_ASTRA_MIN_N` |
+| weigh-in | `ENUM_Q_WEIGHIN_RATIO` | `ENUM_Q_ASTRA_RATIO` |
+| bookends | `ENUM_Q_BOOKENDS_EP_CUT` | `ENUM_Q_EP_CUT` |
+| bookends | `ENUM_Q_BOOKENDS_DUAL` | `ENUM_Q_ENDPOINT_DUAL` |
+| twin-pair | `ENUM_Q_TWINPAIR_ALIVE` | `ENUM_Q_A1B0_ALIVE` |
+| last-look | `ENUM_Q_LASTLOOK_FACTORED` | `ENUM_Q_LEAF_FACTORED` |
+| last-look | `ENUM_Q_LASTLOOK_EXACT` | `ENUM_Q_LF_EXACT` |
+
+- **Kept:** the `ENUM_Q_CUBE_PAIR*` switches already carry their codename. `ENUM_Q_F` and `ENUM_Q_S` (the fixed-factor search) have no codename yet.
 
 ## Registry
 
@@ -171,7 +202,7 @@ It settles over 99% of survivors in milliseconds; the fast walk is a faster engi
 - **Code:** `analysis/astra/verify.py` and `astra_exact` in `muse-resume/pipeline/pisot_solver.py`.
 - **Switches:** `STAGE1_ASTRA`, `PISOT_ASTRA_CAP`; the fast walk is chosen by `PISOT_TEST_WALK` in test runs.
 - **History:** PR `#3`; fast walk in [ASTRA_WALK_FAST.md](ASTRA_WALK_FAST.md).
-- **Review:** `A.2`, reviewed once ([A2_astra_exact_verifier.md](reviews/A2_astra_exact_verifier.md)).
+- **Review:** `A.2`, reviewed once ([deadlift_A2_astra_exact_verifier.md](reviews/deadlift_A2_astra_exact_verifier.md)).
 
 ### bordercontrol
 
@@ -193,7 +224,7 @@ LLL shrinks the box of possible integer coefficients of `P`, then a branch-and-b
 - **Code:** `method='lll'` in `muse-resume/pipeline/pisot_solver.py`; the C loop is `muse-resume/pipeline/bb_walk.c`.
 - **Switches:** `PISOT_INLINE_LLL_NODES` and `STAGE2_INLINE_LLL`, read in `worker.py` and `q_search.py`.
 - **History:** commit `e480efc`, PRs `#148`, `#150`, `#156`, `#682`.
-- **Review:** `A.19`; the C loop is reviewed ([V1_verifier_c_loop.md](reviews/V1_verifier_c_loop.md)), the outer setup is not.
+- **Review:** `A.19`; the C loop is reviewed ([shrinkwrap_V1_verifier_c_loop.md](reviews/shrinkwrap_V1_verifier_c_loop.md)), the outer setup is not.
 
 ## Not in the proof yet
 

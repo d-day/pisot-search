@@ -87,7 +87,7 @@ So ASTRA's overcharge needs the real minimiser to lie **outside** the coefficien
 The two reviews cover different steps.
 
 - **PR #695** (`5085e5e2`) changed three guards: the exact seed moment `vb_c_[n]`, fail-open on non-finite values, and safe integer conversion in `lat_dfs`. It also updated the replay patterns. Its description (read with `gh pr view 695`) does not mention the penalty, orthogonality or the joint use.
-- **The approval** in `docs/FABLE_REVIEW.md` item 5 and its log row (line 420) is "lattice step given item 6" plus replay counts. A5 (`docs/reviews/A5_integer_lattice_tail.md:44-45`) lists the joint premise and supports it by measurement, not proof.
+- **The approval** in `docs/FABLE_REVIEW.md` item 5 and its log row (line 420) is "lattice step given item 6" plus replay counts. A5 (`docs/reviews/elbowroom_A5_integer_lattice_tail.md:44-45`) lists the joint premise and supports it by measurement, not proof.
 - **ASTRA's new finding** is that this premise has no proof. That refutes one sentence of A5 ("Item 6 certifies it"), not the #695 fixes and not the replay results.
 
 So: the #695 approval stays valid for what it covered. The status "no gap found" for item 5 should read "no gap found on the nodes replayed; joint premise measured, not proven".

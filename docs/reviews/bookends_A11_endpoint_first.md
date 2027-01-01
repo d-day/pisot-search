@@ -138,7 +138,7 @@ None of these looks like a bug. **Question for the owner:** should items 1 to 5 
 ## What I did not check
 
 - **F, the AM–GM product bound and the energy inequality** (items 1 and 3), and **the tail rows and weights** (item 6: `ck_const_`, `ck_kap_T_`, `tp_pen`, dropping rows with `tp_sw_ = 0`). The cut is conditional on them.
-- **The two t = 11 survivors.** `docs/reviews/A5_integer_lattice_tail.md` does not name them, and my only t = 11 cell, L = 2, printed the same 9 lines on and off. Not reproduced.
+- **The two t = 11 survivors.** `docs/reviews/elbowroom_A5_integer_lattice_tail.md` does not name them, and my only t = 11 cell, L = 2, printed the same 9 lines on and off. Not reproduced.
 - **An exact replay** of single decisions in rational arithmetic (the method of `ed_check.py`); no `mpmath` here.
 - **ASTRA's `cut.cjs`**; not run.
 - **t = 17, and any full production-size cell.**

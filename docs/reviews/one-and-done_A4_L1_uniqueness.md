@@ -32,7 +32,7 @@ here.
 | Step | What it needs | Checked |
 |---|---|---|
 | Shape of H | H = Φ₁^ε ∏ Φ_m over distinct m > 1, with ε = 1 exactly in case A | Yes. The roots are simple and on the circle; 1 is a root exactly in case A |
-| Total mass | W = 2(r − k − ε) − 1 with r = −Σ μ(m), and W > 0 | Yes. It is the first-moment identity of [item A.1](A1_astra_L_caps.md) with L = 1, since the primitive mth roots sum to μ(m) |
+| Total mass | W = 2(r − k − ε) − 1 with r = −Σ μ(m), and W > 0 | Yes. It is the first-moment identity of [item A.1](no-fly-zone_A1_astra_L_caps.md) with L = 1, since the primitive mth roots sum to μ(m) |
 | Mass of one orbit | At least f·(\|disc Φ_m\| ∏ \|Res(Φ_m, Φ_j)\|)^(−1/f), f = φ(m), over all other indices j including 1 | Yes. Res(Φ_m, P\*) is a nonzero integer; then AM–GM |
 | Discriminant and resultant formulas | \|disc Φ_m\| = m^f / ∏ p^(f/(p−1)); \|Res(Φ_a, Φ_b)\| = p^φ(a) when b/a is a power of the prime p, else 1 | Standard; also checked against exact values, see below |
 | Component lemma: integer | The mass of a linked component is a positive integer | Yes. Components have resultant ±1 with everything else and with z, so P\*/D splits over the integers; the mass is ±B(0) |
