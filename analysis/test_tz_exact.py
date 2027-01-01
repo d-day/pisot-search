@@ -2,7 +2,7 @@
 
   python3 -m unittest analysis.test_tz_exact -v        (needs gcc; about 10 s, most of it compiling)
 
-Design and proof: docs/reviews/A6_tz_exact_design.md. What this file checks:
+Design and proof: docs/reviews/elbowroom_A6_tz_exact_design.md. What this file checks:
 
 - (a) exact arithmetic: tzx_power_sums and tzx_form_negative agree with Python integers and Fractions
       on random prefixes, on full-width limbs and on vectors chosen to make the form nearly cancel;

@@ -30,7 +30,7 @@ roots of A₀(z) = z^t Q(z + 1/z + 2). Hence the name.
 
 ## The argument
 
-Notation as in the [A.2 review](A2_astra_exact_verifier.md): P is a Pisot unit of degree
+Notation as in the [A.2 review](deadlift_A2_astra_exact_verifier.md): P is a Pisot unit of degree
 d = 2t + 3, D = P\* + P = −z(1 + z)A₀, the N = 2t roots z_j of A₀ lie on the circle, and
 r_ζ > 0 is the mass at each root ζ of D/z. The total mass is
 F₀ = 2(2tL − E₁ + L)/L² − 4/L − 1. Write f₀ = |Q(0)|/L = ∏|1 + z_j| and
@@ -207,7 +207,7 @@ constant, one core per slice, 20-minute limit.
 | 14 | 7 | 162 | 0 | 17,011,389 | 421 |
 
 - **Ledger cells are covered.** The B, δ = 1 rows in the ledger after `fdc0649` are t = 12 (all L) and t = 13 with L = 2, 3, 4. Every affected slice of those cells is in the table, so those rows stand.
-- **Two finished cells are not covered.** The nodes' proof queue also marks B, δ = 1, t = 13, L = 5 to 8 as done; those rows are not in the ledger on `main`. Their affected slices for L = 5 and 6 are in the table. For L = 7 and L = 8, four are open: L = 7 E₁ = 125 and L = 8 E₁ = 141, 142, 143. Those two cells were finished with the wrong constant and have to be run again: see [A7_rerun_cells.md](A7_rerun_cells.md).
+- **Two finished cells are not covered.** The nodes' proof queue also marks B, δ = 1, t = 13, L = 5 to 8 as done; those rows are not in the ledger on `main`. Their affected slices for L = 5 and 6 are in the table. For L = 7 and L = 8, four are open: L = 7 E₁ = 125 and L = 8 E₁ = 141, 142, 143. Those two cells were finished with the wrong constant and have to be run again: see [bookends_A7_rerun_cells.md](bookends_A7_rerun_cells.md).
 - **Not finished in 20 minutes (9):** t = 13: L = 7 E₁ = 125; L = 8 E₁ = 141, 142, 143. t = 14: L = 6 E₁ = 116, 117; L = 7 E₁ = 134, 135, 136.
 - **Not attempted (64):** the remaining slices of t = 14 (L = 8, 9) and all of t = 15, 16, 17.
 - **How it was run:** on a laptop, with a test build of `enum_q.c` that reads the weight from an environment variable. That build matches the fix branch on six small cells. The seconds are from a machine busy with other work, so they overstate the cost.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks for docs/reviews/A6_lat_joint.md (joint use of the tail penalty and the lattice search).
+"""Checks for docs/reviews/elbowroom_A6_lat_joint.md (joint use of the tail penalty and the lattice search).
 
   python analysis/astra/lat_joint_check.py
 

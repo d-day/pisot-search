@@ -7,7 +7,7 @@
 > Keep proof use off.
 
 I compared `af05c06` with `a3a5f46` on `review-906`.\
-I derived the certificate in the [progress log](A6_tz_exact_astra.progress.md) before reading the [design](A6_tz_exact_design.md).
+I derived the certificate in the [progress log](A6_tz_exact_astra.progress.md) before reading the [design](elbowroom_A6_tz_exact_design.md).
 
 Line numbers refer to `af05c06`.\
 Bare C references mean [`enum_q.c`](../../muse-resume/pipeline/enum_q.c).
@@ -35,7 +35,7 @@ $$
 
 This is positive semidefiniteness. Multiplication by $L^n$ clears every denominator without changing sign. A single integer vector giving $F<0$ excludes every completion. Equality gives no exclusion, even for a singular matrix.
 
-This argument assumes the project's reduction to such a $Q$ ([earlier review](A6_astra_review.md), lines 31 and 68).\
+This argument assumes the project's reduction to such a $Q$ ([earlier review](elbowroom_A6_astra_review.md), lines 31 and 68).\
 It applies to both traces, A and B, either $\delta$, and each side of `A1B0`.
 
 The factors $z-1$ in A and $(1+z)^\delta$ are external to $H$.\
@@ -177,7 +177,7 @@ Two separate paths still need justification.
   Bound the logs outward or disable these product decisions pending certification. The enabled recheck never sees such a proposal.
 
 **Low · wording.** C lines 1161–1165 still call the old threshold rigorous.\
-The [design](A6_tz_exact_design.md) at lines 49 and 61 also overstates what follows from the float proposal.
+The [design](elbowroom_A6_tz_exact_design.md) at lines 49 and 61 also overstates what follows from the float proposal.
 
 A rounded proposal may correspond to a nonnegative exact form.\
 State any margin conditional on exact hypotheses, and restrict the harmless-keep claim to this individual rejection.\

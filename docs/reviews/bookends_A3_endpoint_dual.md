@@ -25,7 +25,7 @@ coefficient, whole branches can go at depth 1.
 
 | Step | What it needs | Checked |
 |---|---|---|
-| Total mass | F = 2(A₁ + L)/L² − 4/L − 1 | Yes. The first-moment identity of [item A.1](A1_astra_L_caps.md) with k = 2, ε = 0, δ = 1. `cur_F0` in the code is the same expression |
+| Total mass | F = 2(A₁ + L)/L² − 4/L − 1 | Yes. The first-moment identity of [item A.1](no-fly-zone_A1_astra_L_caps.md) with k = 2, ε = 0, δ = 1. `cur_F0` in the code is the same expression |
 | Mass at −1 | At least 1/m, m = \|Q(0)\| | Yes. The mass is \|P(−1)\|/m, and P(−1) is a nonzero integer |
 | AM–GM | log Δ + log(m/L) + (2N + 3) log L + N log((F − 1/m)/N) ≥ 0, Δ the product of the distances between the other N poles | Yes. The product of their masses is at least L^−(2N+3)·(L/m)/Δ, because Res(P\*, A) is a nonzero integer; their sum is at most F − 1/m |
 | Energy with a charge | log Δ + a·log(m/L) ≤ U_n(a) for a ≥ 0 | Yes. The charged energy inequality of item A.1 for the kernel of order N; the terms k > n are dropped, which needs w_k ≥ 0 |

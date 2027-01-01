@@ -52,7 +52,7 @@ Fable wrote most of what the plan rests on, so every saving below is conditional
 Claim levels follow `README.md`:
 
 - **Proven:** the index mapping, the logic of prefix exclusion, the level-3 concavity, and the cube-pair term match.
-- **Measured:** the `t = 13` core-hour split, and the per-slice node counts in `docs/reviews/A7_phi3_forced_q1.md`.
+- **Measured:** the `t = 13` core-hour split, and the per-slice node counts in `docs/reviews/bookends_A7_phi3_forced_q1.md`.
 - **Inferred:** the transfer of the `t = 13` figures to `t = 14` and `t = 15`.
 - **Guessed:** the 2 to 3 times gain from level-1 exclusion, and every other gain marked "guess" below.
 
@@ -70,7 +70,7 @@ E_2 = A_2 - L t (2t - 1) + (2t - 2) E_1
 
 - **The trap:** the pipeline's own `a1` is `A_1 + delta L`, set in `q_search.py` (`_e1_F0` and `whole_lb`).
   Mapping through it is wrong by `L` in `A1` and `B1`.
-- **Cross-checks that agree:** `F0` in both conventions, the `a1_range` counts against `analysis/root_coordinate_cuts/certs/tables.md` (150, 164 and 122), and the `B1` `t = 14` `L = 5` slices in `docs/reviews/A7_phi3_forced_q1.md`.
+- **Cross-checks that agree:** `F0` in both conventions, the `a1_range` counts against `analysis/root_coordinate_cuts/certs/tables.md` (150, 164 and 122), and the `B1` `t = 14` `L = 5` slices in `docs/reviews/bookends_A7_phi3_forced_q1.md`.
 
 ## The plan, in order
 
@@ -255,7 +255,7 @@ This section lists what the audit did not read or measure, so that nobody treats
 - **`t = 15` `L = 2..6` surviving lists:** the stage 1b results are on the nodes, not in the repository.
 - **`certify2.py`:** `children`, `qlabels` and the leaf mode.
 - **`bb_walk.c`:** only the header comment was read.
-- **Review files:** `docs/reviews/A5_integer_lattice_tail.md` and `docs/reviews/A2_astra_exact_verifier.md` were not read in full.
+- **Review files:** `docs/reviews/elbowroom_A5_integer_lattice_tail.md` and `docs/reviews/deadlift_A2_astra_exact_verifier.md` were not read in full.
 - **Timing:** `factor_list()` per survivor, and verifier cost at `t = 14` and `t = 15`.
 - **Float margin of the cube-pair cut:** about 1e-10 against `-1e-5` is an estimate, not a proof.
 

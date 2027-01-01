@@ -220,7 +220,7 @@ Exact code, arithmetic, and review status for each verifier:
 - **`A.19` — LLL interval branch-and-bound certifier and C loop:** `method='lll'` in `muse-resume/pipeline/pisot_solver.py` (`PISOT_INLINE_LLL_NODES=1000000`, `STAGE2_INLINE_LLL=0`) and opt-in `bb_walk.c` (`bb_engine='c'`, test runs only).\
   Uses `60`-digit `mpmath` checks plus a double-precision interval walk (`-1e-6` slack, drift-free since `PR #156`).\
   `bb_walk.c` settled the `110` hard survivors in `892 s` (`7` left to a `20G` pass).\
-  Opus 5.5 reviewed `bb_walk.c` and the drift fix in [`docs/reviews/V1_verifier_c_loop.md`](reviews/V1_verifier_c_loop.md); outer LLL table construction, `ranges` widening, and `rem_max` are not reviewed.
+  Opus 5.5 reviewed `bb_walk.c` and the drift fix in [`docs/reviews/shrinkwrap_V1_verifier_c_loop.md`](reviews/shrinkwrap_V1_verifier_c_loop.md); outer LLL table construction, `ranges` widening, and `rem_max` are not reviewed.
 
 ---
 

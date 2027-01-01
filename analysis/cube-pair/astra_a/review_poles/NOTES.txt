@@ -18,4 +18,4 @@ review_poles breadcrumbs (math-fable, reviewing PR #709 commit 9d9298f3; not the
 8. B1 square expansion (cp_prepare/cp_cut bookkeeping) emulated in exact rationals: 27,899 comparisons, 0 mismatches.
 9. Docs: cube-pair README lines 3-4, 22, 77-95, 180 and FABLE_REVIEW.md line 334 say "off by default";
    cp_prepare defaults to 2 and RESEARCH_DEFAULTS has '2'. Stale docs confirmed.
-Not read: docs/ASTRA-Round-2.md section 2, docs/reviews/A2_astra_exact_verifier.md, branch_b.py beyond its labels.
+Not read: docs/ASTRA-Round-2.md section 2, docs/reviews/deadlift_A2_astra_exact_verifier.md, branch_b.py beyond its labels.

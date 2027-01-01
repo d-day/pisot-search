@@ -7,7 +7,7 @@ Status: **computed, not reviewed.** Written by Fable. Every step below is tested
 This file states exactly what `certify.py` evaluates and why a negative value excludes a node.
 Sections 1–3 and the first half of 5 are the argument of ASTRA's whole-branch caps
 ([docs/ASTRA-branches.md](../../docs/ASTRA-branches.md), reviewed in
-[docs/reviews/A1_astra_L_caps.md](../../docs/reviews/A1_astra_L_caps.md)), carried out with five
+[docs/reviews/no-fly-zone_A1_astra_L_caps.md](../../docs/reviews/no-fly-zone_A1_astra_L_caps.md)), carried out with five
 sites, eight vanishing patterns and the first coefficient kept as a variable. Section 4 (an exact
 resultant identity) and the pair-reduced energy in section 5 are new.
 
