@@ -76,6 +76,10 @@ MUTANTS = (
      '  if(!a14x_fresh(n)){ a14x_stale++;', '  if(0){ a14x_stale++;'),
     ('M26', 'an uncertified status rejects (only a certified BAD may)',
      'return out != A14X_CONF;                                     // only', 'return out == A14X_REFU || out == A14X_UNDE;   // only'),
+    # Known gap, tried and SURVIVED (no test cell puts a critical value within ~1e-13 of an integer, or a bracket
+    # with equal end signs at a binding root): K1 drops the Lemma B error term R; K2 accepts equal end signs of G_k.
+    ('K3', 'the kernel rounds its value bound the wrong way',
+     'long double bd = low ? floorl(lo_) : ceill(hi_);', 'long double bd = low ? ceill(lo_) + 3 : floorl(hi_) - 3;'),
 )
 
 
