@@ -614,11 +614,20 @@
   .flex-more b { color: var(--text); }
   html { -webkit-text-size-adjust: 100%; }
   img, svg, canvas { max-width: 100%; }
-  @media (max-width: 768px), (pointer: coarse) {
+  /* Touch sizing is for phones, not every coarse-pointer tablet: on iPad
+     the 40px targets inflated the top row until the orchestrator bar
+     wrapped onto a second row. */
+  @media (max-width: 768px) {
     .tab-btn, .orch-btn, .cull-btn, .copy-cell, .test-info button, button[data-dismiss-warn], #tollClose, .fleet-btns button, [data-fleet] { min-height: 40px; min-width: 40px; }
     .provider-switches label, .heat-legend label.li { min-height: 40px; }
     .provider-switches { gap: 0 14px; }
     a.icon-tab { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; min-width: 36px; }
+  }
+  /* Tablet and up: Tutorial, icons, Live/Bench and the orchestrator bar
+     stay on one row; the bar shrinks instead of wrapping. */
+  @media (min-width: 641px) {
+    .top-row { flex-wrap: nowrap; }
+    .orch-bar { min-width: 0; }
   }
   @media (max-width: 640px) {
     #orchExpand { width: 40px; height: 40px; border-radius: 50%; border-color: transparent; background: transparent; position: relative; }
