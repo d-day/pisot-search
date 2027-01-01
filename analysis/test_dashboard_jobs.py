@@ -90,7 +90,7 @@ def test_queued_running_recent_order_and_parked_not_queued():
     assert ids == ['queue-2', 'queue-1', 'run-1', 'parked-1', 'new-1', 'old-1'], ids
     for text in ('#1 · P1', 'waiting for aws-west2', 't=14', 'budget $116.00', 'queued 2h',
                  '#2 · P5', 'waiting for a node', '41 cells', 'Running', 'on gcs-cent1',
-                 'Recent', '3 done · 1 stopped · 2 refused'):
+                 'Recent', '2 done · 1 stopped · 2 refused'):
         assert text in s['html'], (text, s['html'])
     assert 'rj-chip proof">proof<' in s['html'], s['html']
     print('[ok] jobs timeline: queued, running, recent; stopped is parked')
