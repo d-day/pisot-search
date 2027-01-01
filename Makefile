@@ -146,6 +146,7 @@ CLUSTER_REST_1 = \
 	"$(PYTHON) -m unittest cluster.ops.test_cell_feed -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_config_store -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_pin_code -v" \
+	"$(PYTHON) -m unittest cluster.ops.test_proof_switch_pin -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_start_needs_wake -v" \
 	"$(PYTHON) -m unittest cluster.ops.test_interrupt -v" \
 	"$(PYTHON) -m unittest cluster.node.test_update -v" \
