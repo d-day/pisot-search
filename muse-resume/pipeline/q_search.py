@@ -62,12 +62,24 @@ ENUM_Q_VERSION = 8
 # (lf_exact_* counters, design in docs/reviews/last-look_A15_lf_exact_design.md). Unset, empty or exact "1"
 # means on; any other nonempty raw value (including "0" rollback) is refused on proof work and isolated in
 # checkpoints, like ENUM_Q_CUBE_PAIR_A. The pipeline records it under the old name (see ENUM_Q_RENAMED).
+# ENUM_Q_A14_EXACT=1 (default off; docs/reviews/A14_exact_guards_design.md) makes the double-precision
+# guards of the derivative chain (the root-bracket guards and the cuts that document lists as sites) only
+# propose an exclusion: it stands when integers prove it, and the candidate is kept when they refuse it
+# or cannot decide. Three exceptions, all counted, where the double decision stands without a proof:
+# outside the certificate's size limits, below a parent the certificate could not decide (a14x_*_unc),
+# and in fixed-factor mode (a14x_mode_unc). A run is covered only when each of those counters is zero
+# in every piece. One exclusion is not a proposal of the double code: a node whose ancestor is proved
+# to have no full set of roots is pruned (a14x_node_prune). Other cuts (energy, lattice, Toeplitz,
+# cube-pair, moment, leaf) are not covered. The bounds the split below puts on E_1..E_K are checked in integers too
+# (a14x_split lines). enum_q.c turns it on for exact raw "1" only. It can keep candidates the default
+# drops, so the tree differs and proof work refuses it until it is reviewed.
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U',
-                'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT')
+                'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT', 'ENUM_Q_A14_EXACT')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
                      'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1', 'ENUM_Q_LF_EXACT': '1'}
-RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1',
+                         'ENUM_Q_A14_EXACT': '1'}
 RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_LF_EXACT')
 
 
@@ -204,7 +216,8 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'|ep_fast_(?:accept|fallback)|tail_(?:nodes|prunes)|ep_prunes'
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned)'
     r'|tz_exact(?:_(?:calls|confirm|keep|nonneg|guard|mismatch))?'
-    r'|lf_exact(?:_(?:proposed|confirmed|refused|undecided|guard|table_diff|div))?)=(\d+)(?!\S)')
+    r'|lf_exact(?:_(?:proposed|confirmed|refused|undecided|guard|table_diff|div))?'
+    r'|a14x(?:_[a-z0-9_]+)?)=(\d+)(?!\S)')
 
 
 def parse_research_counters(stderr):
@@ -280,7 +293,7 @@ def cube_pair_fault_text(counters):
 # Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
 # The same names as cluster/piece_store.py COUNTER_MAX_KEYS (a test keeps them equal).
 RESEARCH_MAX_COUNTERS = ('a1b0_alive_mode', 'cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2',
-                         'cpa_mode', 'cpc_mode', 'tz_exact', 'lf_exact')
+                         'cpa_mode', 'cpc_mode', 'tz_exact', 'lf_exact', 'a14x')
 
 
 def merge_research_counters(state, counters, env=None):
@@ -1169,12 +1182,75 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
 # ENUM_Q_MAX_SEC is continued by _continue_specs.  No crash, no lost work
 # beyond the timed-out attempt, every completed subtask checkpointed.
 # Old checkpoints (3-range lists, {'ranges','resume'} dicts) load unchanged.
+# With ENUM_Q_A14_EXACT=1 the bounds the split puts on E_1..E_K (the first E_1, and the finite end given
+# to an open range) are compared with integer forms of the same inequalities and never left below them.
+# A float bound already at or above the exact one is unchanged, so the pieces are the same unless the
+# float arithmetic was wrong. A14X_SPLIT counts the corrections; each one prints an a14x_split line.
+A14X_SPLIT = {'e1min_lowered': 0, 'emax_raised': 0, 'prefix_raised': 0}
+
+
+def _a14x_split_on():
+    return os.environ.get('ENUM_Q_A14_EXACT', '') == '1'
+
+
+def _a14x_note(key, what):
+    A14X_SPLIT[key] += 1
+    print(f'a14x_split {key}: {what}', flush=True)
+
+
+def _iroot_floor(a, k):
+    """Largest integer r >= 0 with r**k <= a, for integers a >= 0 and k >= 1."""
+    if a < 0 or k < 1:
+        raise ValueError('_iroot_floor: a >= 0 and k >= 1')
+    if k == 1 or a < 2:
+        return a
+    r = 1 << -(-a.bit_length() // k)           # r**k > a
+    while True:
+        s = ((k - 1) * r + a // r ** (k - 1)) // k
+        if s >= r:
+            return r
+        r = s
+
+
+def _a14x_e1min(t, L, q):
+    """Smallest E_1 >= 1 with E_1^t >= q t^t L^(t-1): AM-GM on the roots y_j > 0 with
+    L prod y_j = |Q(0)| >= q gives (E_1 / (t L))^t >= q / L."""
+    n = q * t ** t * L ** (t - 1)
+    r = _iroot_floor(n, t)
+    return max(1, r if r ** t >= n else r + 1)
+
+
+def _a14x_emax(t, L, ceil, k):
+    """Largest integer E_k with E_k < L C(t,k) (ceil/t)^k, in fractions (Maclaurin, e_1 < ceil)."""
+    x = L * comb(t, k) * Fraction(ceil) ** k / Fraction(t) ** k
+    return -((-x.numerator) // x.denominator) - 1
+
+
+def _a14x_prefix(t, L, k, hi1, lo2):
+    """Largest integer E_k (k >= 2) that E_{k-1} <= hi1 and E_{k-2} >= lo2 allow, in integers: the smaller of
+    Maclaurin (E_k / (L C(t,k)))^(k-1) <= (E_{k-1} / (L C(t,k-1)))^k and, when lo2 > 0, Newton
+    E_k E_{k-2} k (t-k+2) <= E_{k-1}^2 (k-1) (t-k+1). For k = 2, E_0 = L."""
+    a, b = L * comb(t, k), L * comb(t, k - 1)
+    out = _iroot_floor(hi1 ** k * a ** (k - 1) // b ** k, k - 1)
+    if k == 2:
+        lo2 = L
+    if lo2 and lo2 > 0:
+        out = min(out, hi1 * hi1 * (k - 1) * (t - k + 1) // (lo2 * k * (t - k + 2)))
+    return out
+
+
 def _emax(t, L, ceil, k):
     """Safe finite upper bound for E_k: Maclaurin e_k <= C(t,k)(e1/t)^k,
     e1 < ceiling.  +2 margin for float/strictness."""
     if k == 1:
         return int(ceil * L) if (ceil * L).denominator == 1 else int(ceil * L) + 1
-    return int(L * comb(t, k) * (float(ceil) / t) ** k) + 2
+    best = int(L * comb(t, k) * (float(ceil) / t) ** k) + 2
+    if _a14x_split_on():
+        exact = _a14x_emax(t, L, ceil, k)
+        if best < exact:
+            _a14x_note('emax_raised', f't={t} L={L} k={k}: {best} -> {exact}')
+            best = exact
+    return best
 
 # Deeper prefixes (E4..EK).  enum_q takes any number K of (lo, hi) prefix
 # ranges, so once E1..E3 are single values a subtask can still be split (and a
@@ -1215,6 +1291,11 @@ def _emax_prefix(t, L, ceil, k, spec):
         if lo2 and lo2 > 0:
             cand.append(comb(t, k) * e1 * e1 / (lo2 / (L * comb(t, k - 2))))
     bound = int(L * min(cand) * (1 + 1e-9)) + 2
+    if _a14x_split_on():
+        exact = _a14x_prefix(t, L, k, hi1, spec[k - 3][0] if k >= 3 else None)
+        if bound < exact:
+            _a14x_note('prefix_raised', f't={t} L={L} k={k}: {bound} -> {exact}')
+            bound = exact
     return min(best, bound)
 
 def split_bias_pct(env=None):
@@ -1563,6 +1644,12 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     # Note: for A1 (shared A1/B0 cache), use q_floor = 1 so cache stays valid for A1.
     q_floor = 2.0 if (case == 'B' and delta == 0) else 1.0
     e1min = max(1, int(math.ceil(t * L * ((q_floor / L) ** (1.0 / t)) - 1e-9)))
+    if _a14x_split_on():
+        exact = _a14x_e1min(t, L, int(q_floor))
+        print(f'a14x_split {case}{t} d{delta} L{L}: first E_1 {e1min}, exact {exact}', flush=True)
+        if exact < e1min:
+            _a14x_note('e1min_lowered', f't={t} L={L}: {e1min} -> {exact}')
+            e1min = exact
     # Pre-split E2 into ~8 chunks as well: timeout waste is sub_timeout
     # per split, so starting finer keeps waste << task time on heavy
     # tasks; empty chunks exit in milliseconds.

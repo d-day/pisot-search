@@ -3100,6 +3100,1006 @@ static unsigned long long samp_rand(void){ // splitmix64, deterministic per seed
 }
 static double samp_uniform(void){ return (samp_rand() >> 11) * (1.0/9007199254740992.0); }
 
+// ---- ENUM_Q_A14_EXACT=1: exact re-check of the derivative-chain guards (default off) ----------------
+// docs/reviews/A14_exact_guards_design.md. Research switch, not reviewed for proof use.
+// What it does NOT promise, first:
+//   - unc: a decision counted in a14x_*_unc or a14x_mode_unc keeps the double result WITHOUT a certificate
+//     (sizes outside t <= 32, n <= 30, coefficients in [1, 2^62); brackets missing below an undecided
+//     parent; every part-2 site in fixed-factor mode). A run with any of them above zero is not certified.
+//   - certificate domain: the proofs assume the premise "t distinct real roots in (0,4)" and, in part 2,
+//     the inequalities the double code already uses (Newton, AM-GM, Hermite, Schur, the whole-polynomial
+//     bound, #951's leaf bound). Only their evaluation becomes exact.
+//   - P: a node whose ancestor is certified excluded is pruned although the double code proposed nothing.
+//   - other double decisions stay as they are: the energy LP, Toeplitz, tail penalty, lattice and
+//     endpoint-first cuts (elbowroom, own switch ENUM_Q_TZ_EXACT for Toeplitz), the cube-pair cuts, the
+//     Phi_3 forcing, the leaf factored rejection (last-look, ENUM_Q_LASTLOOK_EXACT) and all of
+//     fixed-factor mode.
+// Part 1: rec() decides three things in double precision: the range of E_n (rounded with 1e-7), the leaf
+// sign test (1e-13) and the root finder (bracket signs, 4 - 1e-10, gap 1e-8). With the switch on, each of
+// those only PROPOSES an exclusion. The exclusion stands when integers prove it; otherwise the
+// candidate is kept (except unc, above). Part 2, further down, does the same for the first coefficient,
+// the F0 sign and floors, the lifted bounds, the products and shifts and the whole-polynomial bound.
+// Notation: G_d(x) = sum_j (-1)^j C(t-j,d-j) E_j x^(d-j) (E_0 = L), so that
+// G_n' = (t-n+1) G_(n-1); at level n, k = n-1, H = G_n without its constant term and
+// G_n = H + (-1)^n E_n.
+//   Bracket: grid points a < b in [0,4] (x = A/2^61) with exact, strictly opposite signs of G_k.
+//   Lemma:   if G_n has n distinct real roots and G_k(a) > 0 > G_k(b), then max_[a,b] G_n > 0;
+//            if G_k(a) < 0 < G_k(b), then min_[a,b] G_n < 0.
+//   Enclosure: the extreme value of H on [a,b] lies within R = (t-k) w (|G_k(a)| + w M1) of H(a),
+//            on the side the sign gives; w = b - a, M1 = sum_(j<k) (k-j) |coef_j| 4^(k-j-1) >= max |G_k'|.
+// So each bracket gives X_lo <= X <= X_hi with either "E_n > X" or "E_n < X" necessary, and the
+// integers decide: E_n <= floor(X_lo) (or >= ceil(X_hi)) is excluded, E_n >= floor(X_hi)+1 (or
+// <= ceil(X_lo)-1) meets the condition, and an integer in between is undecided at this bracket.
+// Other exact certificates: strict Newton (N), strict Maclaurin (M), G_n(4) <= 0 (E), E_n < 1 (Z),
+// E_n >= L C(t,n) 4^n (X, the coefficient box; only when that bound is below 2^62),
+// Res(G_n, G_n') = 0 by the leaf_disc primes with the Hadamard bound (D, a multiple root), and a
+// parent polynomial that is itself certified excluded (P).
+// A candidate is GOOD when all k brackets are found, ordered, alternate and each condition is met:
+// then G_n has n distinct real roots. Statuses: GOOD and UND (undecided) keep the candidate, BAD
+// excludes it, UNC (below an undecided parent, or arithmetic premises not met) leaves the double
+// decision in place without a certificate and is counted; a run with a14x_*_unc > 0 is not certified.
+typedef unsigned long long a14x_u64;
+typedef unsigned __int128 a14x_u128;
+#define A14X_NL 36                          // limbs; a14x_nl(30) = 33
+#define A14X_FB 61                          // grid bits: x = A / 2^61, 0 <= A <= 2^63
+#define A14X_SAT (((long long)1) << 62)     // bounds are saturated here; candidates must be below it
+enum { A14X_LO=0, A14X_HI, A14X_LEAF, A14X_BRK, A14X_NEAR4, A14X_GAP,
+       A14X_E1, A14X_F0, A14X_LIFT, A14X_PROD, A14X_WNEW, A14X_VAR, A14X_UMAG, A14X_TAIL, A14X_WHOLE, A14X_WLEAF,
+       A14X_NSITE };
+enum { A14X_PROP=0, A14X_CONF, A14X_REFU, A14X_UNDE, A14X_UNC, A14X_NOUT };
+enum { A14X_GOOD=1, A14X_BAD=2, A14X_UND=3, A14X_UNCERT=4 };
+static const char *const a14x_site_name[A14X_NSITE] = {"lo","hi","leaf","brk","near4","gap",
+       "e1","f0","lift","prod","wnew","var","umag","tail","whole","wleaf"};
+static const char *const a14x_out_name[A14X_NOUT] = {"prop","conf","refu","unde","unc"};
+typedef struct { char kind; int idx; } a14x_cert;
+typedef struct {
+  int k, nl, guard, all, complete, rebuilt, pstat, m1st;
+  a14x_cert pcert;                          // certificate of the parent status when it is BAD
+  __int128 m1;
+  const double *roots;                      // double roots of G_k (the frame's array)
+  unsigned char st[32], lower[32];          // st: 0 not tried, 1 bracket found, 2 not found
+  signed char sg[32];                       // exact sign of G_k at A (+1: maximum of G_n in the bracket)
+  a14x_u64 A[32], B[32];
+  long long lo[32], hi[32];                 // lower: floor(X_lo), floor(X_hi); upper: ceil(X_lo), ceil(X_hi)
+} a14x_level;
+static a14x_level a14x_lv[34];
+static int a14x_on=0, a14x_log_all=0;
+static FILE *a14x_log=NULL;
+static long long a14x_cnt[A14X_NSITE][A14X_NOUT];
+static long long a14x_restored=0, a14x_newton_n=0, a14x_macl_n=0, a14x_disc_n=0, a14x_end4_n=0, a14x_parent_n=0,
+                 a14x_node_prune=0, a14x_brackets=0, a14x_nobracket=0, a14x_unclean=0, a14x_full=0,
+                 a14x_rebuild_n=0, a14x_rebuild_fail=0, a14x_rr_n=0, a14x_rr_fail=0, a14x_guard=0, a14x_evals=0,
+                 a14x_box_n=0;
+
+static inline int a14x_nl(int n){ return (63*n + 206)/64 + 1; }
+static void a14x_mul(a14x_u64 *v, int nl, a14x_u64 a){
+  a14x_u64 c = 0;
+  for(int i=0;i<nl;i++){ a14x_u128 p = (a14x_u128)v[i]*a + c; v[i] = (a14x_u64)p; c = (a14x_u64)(p >> 64); }
+}
+// v += w * 2^sh; w is a two's complement number of wn limbs
+static void a14x_addshl(a14x_u64 *v, int nl, const a14x_u64 *w, int wn, int sh){
+  a14x_u64 ext = (w[wn-1] >> 63) ? ~0ULL : 0ULL, carry = 0;
+  int wo = sh >> 6, bo = sh & 63;
+  for(int i=wo;i<nl;i++){
+    int j = i - wo;
+    a14x_u64 cur = (j < wn) ? w[j] : ext;
+    a14x_u64 prev = (j == 0) ? 0ULL : ((j-1 < wn) ? w[j-1] : ext);
+    a14x_u64 x = bo ? ((cur << bo) | (prev >> (64 - bo))) : cur;
+    a14x_u128 s = (a14x_u128)v[i] + x + carry; v[i] = (a14x_u64)s; carry = (a14x_u64)(s >> 64);
+  }
+}
+static void a14x_add128(a14x_u64 *v, int nl, __int128 c, int sh){
+  a14x_u64 w[3] = { (a14x_u64)c, (a14x_u64)((a14x_u128)c >> 64), (c < 0) ? ~0ULL : 0ULL };
+  a14x_addshl(v, nl, w, 3, sh);
+}
+static void a14x_neg(a14x_u64 *v, int nl){
+  a14x_u64 carry = 1;
+  for(int i=0;i<nl;i++){ a14x_u64 x = ~v[i] + carry; carry = (carry && x == 0) ? 1 : 0; v[i] = x; }
+}
+static int a14x_sgn(const a14x_u64 *v, int nl){
+  if(v[nl-1] >> 63) return -1;
+  for(int i=0;i<nl;i++) if(v[i]) return 1;
+  return 0;
+}
+// approximate value (used only to choose the next grid point)
+static long double a14x_ld(const a14x_u64 *v, int nl){
+  a14x_u64 w[A14X_NL]; memcpy(w, v, sizeof(a14x_u64)*(size_t)nl);
+  int neg = (int)(w[nl-1] >> 63); if(neg) a14x_neg(w, nl);
+  int i = nl - 1; while(i > 0 && !w[i]) i--;
+  long double r = (long double)w[i];
+  if(i > 0) r = ldexpl(r*18446744073709551616.0L + (long double)w[i-1], 64*(i-1));
+  return neg ? -r : r;
+}
+// floor(v / 2^sh), saturated to [-2^62, 2^62]
+static long long a14x_floor(const a14x_u64 *v, int nl, int sh){
+  int neg = (int)(v[nl-1] >> 63), wo = sh >> 6, bo = sh & 63;
+  a14x_u64 ext = neg ? ~0ULL : 0ULL, q0 = 0;
+  for(int j=0; j+wo<nl; j++){
+    a14x_u64 cur = v[j+wo], nxt = (j+wo+1 < nl) ? v[j+wo+1] : ext;
+    a14x_u64 q = bo ? ((cur >> bo) | (nxt << (64 - bo))) : cur;
+    if(j == 0) q0 = q; else if(q != ext) return neg ? -A14X_SAT : A14X_SAT;
+  }
+  if((int)(q0 >> 63) != neg) return neg ? -A14X_SAT : A14X_SAT;
+  long long r = (long long)q0;
+  return r > A14X_SAT ? A14X_SAT : (r < -A14X_SAT ? -A14X_SAT : r);
+}
+static long long a14x_ceil(const a14x_u64 *v, int nl, int sh){
+  a14x_u64 w[A14X_NL]; memcpy(w, v, sizeof(a14x_u64)*(size_t)nl); a14x_neg(w, nl);
+  return -a14x_floor(w, nl, sh);
+}
+// coefficient of x^(d-j) in G_d
+static inline __int128 a14x_coef(int d, int j){
+  __int128 c = ibinom_[t-j][d-j] * (__int128)(j ? E_[j] : (long long)L);
+  return (j & 1) ? -c : c;
+}
+// v = 2^(61 d) G_d(A / 2^61). With useE the constant term is (-1)^d E in place of E_[d].
+static void a14x_gval(int d, int useE, long long E, a14x_u64 A, a14x_u64 *v, int nl){
+  memset(v, 0, sizeof(a14x_u64)*(size_t)nl);
+  for(int j=0;j<=d;j++){
+    if(j) a14x_mul(v, nl, A);
+    if(j < d) a14x_add128(v, nl, a14x_coef(d, j), A14X_FB*j);
+    else if(useE == 1) a14x_add128(v, nl, (d & 1) ? -(__int128)E : (__int128)E, A14X_FB*d);
+    else if(useE == 0) a14x_add128(v, nl, a14x_coef(d, d), A14X_FB*d);
+  }                                          // useE == 2: no constant term (H)
+  a14x_evals++;
+}
+// M1 >= max over [0,4] of |G_k'|; 0 when the bound does not fit
+static int a14x_m1(a14x_level *v){
+  if(v->m1st) return v->m1st == 1;
+  int k = v->k; a14x_u128 s = 0;
+  v->m1st = 2;
+  for(int j=0;j<k;j++){
+    __int128 c = a14x_coef(k, j); if(c < 0) c = -c;
+    a14x_u128 term = (a14x_u128)c * (a14x_u128)(k - j);
+    int sh = 2*(k - j - 1);
+    if(sh > 100 || (term >> (120 - sh)) != 0) return 0;
+    s += term << sh;
+  }
+  v->m1 = (__int128)s; v->m1st = 1;
+  return 1;
+}
+// [lo,hi] on the grid with exact signs slo and -slo of G_d at the ends (approximate values flo, fhi).
+// Shrinks to width <= 2*dl with the same end signs and leaves 2^(61d) G_d(lo) in ga. 0 = failed.
+static int a14x_shrink(int d, int useE, long long E, int nl, a14x_u64 *plo, a14x_u64 *phi, int slo,
+                       long double flo, long double fhi, a14x_u64 dl, a14x_u64 *ga){
+  a14x_u64 lo = *plo, hi = *phi, w1[A14X_NL], w2[A14X_NL]; int have = 0;
+  for(int it=0; it<240; it++){
+    a14x_u64 w = hi - lo;
+    if(w <= 2*dl){
+      if(!have) a14x_gval(d, useE, E, lo, ga, nl);
+      *plo = lo; *phi = hi; return 1;
+    }
+    long double fr = flo/(flo - fhi);
+    a14x_u64 x = lo + w/2;
+    if(it%3 != 2 && fr > 0.0L && fr < 1.0L) x = lo + (a14x_u64)((long double)w*fr);
+    a14x_u64 p1 = (x >= lo + 1 + dl) ? x - dl : lo + 1;
+    if(p1 > hi - 2) p1 = hi - 2;
+    a14x_u64 p2 = (hi - 1 - p1 > 2*dl) ? p1 + 2*dl : hi - 1;
+    a14x_gval(d, useE, E, p1, w1, nl);
+    int s1 = a14x_sgn(w1, nl);
+    a14x_u64 z = 0; int zero = 0;
+    if(s1 == 0){ zero = 1; z = p1; }
+    else if(s1 != slo){ hi = p1; fhi = a14x_ld(w1, nl); continue; }
+    else {
+      a14x_gval(d, useE, E, p2, w2, nl);
+      int s2 = a14x_sgn(w2, nl);
+      if(s2 == 0){ zero = 1; z = p2; }
+      else if(s2 == slo){ lo = p2; flo = a14x_ld(w2, nl); memcpy(ga, w2, sizeof(a14x_u64)*(size_t)nl); have = 1; }
+      else { lo = p1; hi = p2; flo = a14x_ld(w1, nl); fhi = a14x_ld(w2, nl); memcpy(ga, w1, sizeof(a14x_u64)*(size_t)nl); have = 1; }
+    }
+    if(zero){                                // a root exactly on the grid: one grid step either side
+      a14x_gval(d, useE, E, z - 1, w1, nl); a14x_gval(d, useE, E, z + 1, w2, nl);
+      if(a14x_sgn(w1, nl) != slo || a14x_sgn(w2, nl) != -slo) return 0;
+      memcpy(ga, w1, sizeof(a14x_u64)*(size_t)nl); *plo = z - 1; *phi = z + 1; return 1;
+    }
+  }
+  return 0;
+}
+// The condition on E_n from the bracket [A,B] of point i; sa = sign of G_k(A), ga = 2^(61k) G_k(A).
+static void a14x_enclose(int n, int i, a14x_u64 A, a14x_u64 B, int sa, const a14x_u64 *ga){
+  a14x_level *v = &a14x_lv[n];
+  int k = v->k, nl = v->nl, sh = A14X_FB*n;
+  a14x_u64 W = B - A, nh[A14X_NL], R[A14X_NL], lo_[A14X_NL], hi_[A14X_NL];
+  a14x_gval(n, 2, 0, A, nh, nl);                               // 2^(61n) H(a)
+  memcpy(R, ga, sizeof(a14x_u64)*(size_t)nl); if(a14x_sgn(R, nl) < 0) a14x_neg(R, nl);
+  a14x_u64 mw[4] = { (a14x_u64)v->m1, (a14x_u64)((a14x_u128)v->m1 >> 64), 0, 0 };
+  a14x_mul(mw, 4, W);                                          // M1 W < 2^189
+  a14x_addshl(R, nl, mw, 4, A14X_FB*(k-1));
+  a14x_mul(R, nl, W); a14x_mul(R, nl, (a14x_u64)(t - k));     // 2^(61n) R
+  memcpy(lo_, nh, sizeof(a14x_u64)*(size_t)nl); memcpy(hi_, nh, sizeof(a14x_u64)*(size_t)nl);
+  if(sa > 0) a14x_addshl(hi_, nl, R, nl, 0);                   // maximum of H in [H(a), H(a)+R]
+  else { a14x_neg(R, nl); a14x_addshl(lo_, nl, R, nl, 0); }    // minimum of H in [H(a)-R, H(a)]
+  if(!(n & 1)){                                                // X = -H: [-hi, -lo]
+    a14x_neg(lo_, nl); a14x_neg(hi_, nl);
+    memcpy(nh, lo_, sizeof(a14x_u64)*(size_t)nl); memcpy(lo_, hi_, sizeof(a14x_u64)*(size_t)nl);
+    memcpy(hi_, nh, sizeof(a14x_u64)*(size_t)nl);
+  }
+  int lower = ((sa > 0) == !(n & 1));                          // "E_n > X", else "E_n < X"
+  if(lower){ v->lo[i] = a14x_floor(lo_, nl, sh); v->hi[i] = a14x_floor(hi_, nl, sh); }
+  else     { v->lo[i] = a14x_ceil(lo_, nl, sh);  v->hi[i] = a14x_ceil(hi_, nl, sh); }
+  v->A[i] = A; v->B[i] = B; v->sg[i] = (signed char)sa; v->lower[i] = (unsigned char)lower;
+}
+static inline int a14x_pt_bad(const a14x_level *v, int i, long long E){ return v->lower[i] ? (E <= v->lo[i]) : (E >= v->hi[i]); }
+static inline int a14x_pt_good(const a14x_level *v, int i, long long E){ return v->lower[i] ? (E >= v->hi[i] + 1) : (E <= v->lo[i] - 1); }
+// bracket [lo,hi] (signs slo, -slo) -> tight bracket and condition for point i
+static int a14x_settle(int n, int i, a14x_u64 lo, a14x_u64 hi, int slo, long double flo, long double fhi){
+  a14x_level *v = &a14x_lv[n]; int k = v->k, nl = v->nl;
+  a14x_u64 ga[A14X_NL];
+  if(!a14x_shrink(k, 0, 0, nl, &lo, &hi, slo, flo, fhi, 64, ga)) return 0;
+  a14x_enclose(n, i, lo, hi, slo, ga);
+  if(v->lo[i] != v->hi[i]){                                    // an integer inside: narrow to the grid
+    if(a14x_shrink(k, 0, 0, nl, &lo, &hi, slo, 0.0L, 0.0L, 1, ga)) a14x_enclose(n, i, lo, hi, slo, ga);
+    if(v->lo[i] != v->hi[i]) a14x_unclean++;
+  }
+  v->st[i] = 1; a14x_brackets++;
+  return 1;
+}
+// point i (1..k) from the double root: look for a sign change around it
+static int a14x_point(int n, int i){
+  a14x_level *v = &a14x_lv[n]; int k = v->k, nl = v->nl;
+  if(v->st[i]) return v->st[i] == 1;
+  v->st[i] = 2;
+  if(v->guard || !a14x_m1(v)){ a14x_guard++; return 0; }
+  double r = v->roots[i-1];
+  if(!(r > 0.0 && r < 4.0)){ a14x_nobracket++; return 0; }
+  const a14x_u64 top = 1ULL << 63;
+  a14x_u64 c = (a14x_u64)ldexp(r, A14X_FB), wa[A14X_NL], wb[A14X_NL];
+  for(int e=24; e<=60; e+=6){
+    a14x_u64 W = 1ULL << e;
+    a14x_u64 lo = (c > W) ? c - W : 0, hi = (c < top - W) ? c + W : top;
+    a14x_gval(k, 0, 0, lo, wa, nl); a14x_gval(k, 0, 0, hi, wb, nl);
+    int slo = a14x_sgn(wa, nl), shi = a14x_sgn(wb, nl);
+    if(slo && shi && slo != shi){
+      if(a14x_settle(n, i, lo, hi, slo, a14x_ld(wa, nl), a14x_ld(wb, nl))) return 1;
+      break;
+    }
+  }
+  a14x_nobracket++;
+  return 0;
+}
+// all k brackets found, in order, disjoint, alternating, the last one a minimum of G_n
+static void a14x_check_complete(a14x_level *v){
+  int k = v->k, ok = 1;
+  for(int i=1;i<=k;i++) if(v->st[i] != 1) ok = 0;
+  if(ok && v->sg[k] != -1) ok = 0;
+  if(ok) for(int i=2;i<=k;i++) if(!(v->B[i-1] < v->A[i]) || v->sg[i] == v->sg[i-1]) ok = 0;
+  v->complete = ok;
+}
+static void a14x_all(int n){
+  a14x_level *v = &a14x_lv[n];
+  if(v->all) return;
+  v->all = 1; a14x_full++;
+  for(int i=1;i<=v->k;i++) a14x_point(n, i);
+  a14x_check_complete(v);
+}
+// All k brackets again, from exact root isolation of G_k. Needs the parent certified GOOD: its roots
+// then lie one each between 0, the parent's critical-point brackets and 4.
+static int a14x_rebuild(int n){
+  a14x_level *v = &a14x_lv[n]; int k = v->k, nl = v->nl;
+  a14x_rebuild_n++;
+  if(v->guard || !a14x_m1(v)) return 0;
+  a14x_u64 q[34], w[A14X_NL]; int sq[34]; long double fq[34];
+  q[0] = 0; q[k] = 1ULL << 63;
+  for(int i=1;i<k;i++){
+    a14x_level *pv = &a14x_lv[k];
+    if(!pv->complete) return 0;
+    q[i] = pv->A[i]; a14x_gval(k, 0, 0, q[i], w, nl); sq[i] = a14x_sgn(w, nl);
+    if(sq[i] != pv->sg[i]){ q[i] = pv->B[i]; a14x_gval(k, 0, 0, q[i], w, nl); sq[i] = a14x_sgn(w, nl); }
+    if(sq[i] != pv->sg[i]) return 0;
+    fq[i] = a14x_ld(w, nl);
+  }
+  a14x_gval(k, 0, 0, q[0], w, nl); sq[0] = a14x_sgn(w, nl); fq[0] = a14x_ld(w, nl);
+  a14x_gval(k, 0, 0, q[k], w, nl); sq[k] = a14x_sgn(w, nl); fq[k] = a14x_ld(w, nl);
+  for(int i=1;i<=k;i++) if(!sq[i-1] || !sq[i] || sq[i-1] == sq[i]) return 0;
+  for(int i=1;i<=k;i++){
+    v->st[i] = 2;
+    if(!a14x_settle(n, i, q[i-1], q[i], sq[i-1], fq[i-1], fq[i])){ v->complete = 0; return 0; }
+  }
+  a14x_check_complete(v);
+  return v->complete;
+}
+// largest E_n allowed by strict Newton: E_n E_(n-2) n (t-n+2) < E_(n-1)^2 (n-1)(t-n+1); 0 = no bound
+static int a14x_newton(int n, long long *out){
+  if(n < 2) return 0;
+  __int128 e1 = E_[n-1], e2 = (n == 2) ? (__int128)L : (__int128)E_[n-2], num;
+  if(e1 < 1 || e2 < 1) return 0;
+  if(__builtin_mul_overflow(e1, e1, &num)) return 0;
+  if(__builtin_mul_overflow(num, (__int128)(n-1)*(t-n+1), &num)) return 0;
+  __int128 q = (num - 1)/(e2*(__int128)n*(t-n+2));
+  if(q >= (__int128)A14X_SAT) return 0;                        // not below 2^62: no bound, never a clipped one
+  *out = (long long)q;
+  return 1;
+}
+// Coefficient box: every root in (0, 4) gives E_n = L e_n(y) < L C(t,n) 4^n, so every E_n >= L C(t,n) 4^n is
+// excluded. Returns that bound, or 0 when it is not below 2^62 (then the box gives no certificate).
+static long long a14x_box(int n){
+  __int128 b;
+  if(n < 1 || n > t || __builtin_mul_overflow(ibinom_[t][n], (__int128)L, &b)) return 0;
+  for(int i=0;i<n;i++) if(__builtin_mul_overflow(b, (__int128)4, &b) || b > (__int128)A14X_SAT) return 0;
+  return (long long)b;
+}
+// 1 when strict Maclaurin fails: E^(n-1) L C(t,n-1)^n >= E_(n-1)^n C(t,n)^(n-1)
+static int a14x_macl_bad(int n, long long E){
+  if(n < 2 || a14x_lv[n].guard || E < 1 || E >= A14X_SAT) return 0;
+  a14x_u64 a[48], b[48];                                       // both sides are below 2^2800 (n <= 30, t <= 32)
+  memset(a, 0, sizeof a); memset(b, 0, sizeof b); a[0] = 1; b[0] = 1;
+  for(int i=0;i<n-1;i++) a14x_mul(a, 48, (a14x_u64)E);
+  a14x_mul(a, 48, (a14x_u64)L);
+  for(int i=0;i<n;i++) a14x_mul(a, 48, (a14x_u64)ibinom_[t][n-1]);
+  for(int i=0;i<n;i++) a14x_mul(b, 48, (a14x_u64)E_[n-1]);
+  for(int i=0;i<n-1;i++) a14x_mul(b, 48, (a14x_u64)ibinom_[t][n]);
+  for(int i=47;i>=0;i--) if(a[i] != b[i]) return a[i] > b[i];
+  return 1;
+}
+// How many of the leaf_disc primes prove Res(Q, Q') = 0 (Q of degree n), or -1 when 64 are not enough.
+// Hadamard on the Sylvester matrix: |Res| <= S^(2n-1) n^n with S the sum of |coefficients|. With b() the
+// bit length, S < 2^b(S) and n < 2^b(n); every prime is above 2^61, so m primes with
+// 61 m >= (2n-1) b(S) + n b(n) have a product above |Res|. Integers only (review of #956, High 2).
+static int a14x_bitlen(a14x_u128 x){ int b = 0; while(x){ b++; x >>= 1; } return b; }
+static int a14x_disc_primes(const __int128 *Q, int n){
+  a14x_u128 S = 0;
+  for(int j=0;j<=n;j++){
+    a14x_u128 a = (Q[j] < 0) ? (a14x_u128)0 - (a14x_u128)Q[j] : (a14x_u128)Q[j];
+    if(__builtin_add_overflow(S, a, &S)) return -1;
+  }
+  long need = (2L*n - 1)*a14x_bitlen(S) + (long)n*a14x_bitlen((a14x_u128)n);
+  long np = (need + 60)/61;
+  if(np < 1) np = 1;
+  return np > 64 ? -1 : (int)np;
+}
+// 1: Res(G_n, G_n') = 0 proved, so G_n has a multiple root; 0: nonzero modulo a prime; -1: no result
+// flatten: ld_res_mod stays inlined in both callers, as on main, so no stand-alone copy is compiled
+__attribute__((flatten)) static int a14x_disc_zero(int n, long long E){
+  if(n < 2 || n > 62) return -1;
+  if(!ld_ready_) leaf_disc_init();
+  __int128 Q[64];
+  for(int j=0;j<n;j++) Q[j] = a14x_coef(n, j);
+  Q[n] = (n & 1) ? -(__int128)E : (__int128)E;
+  int np = a14x_disc_primes(Q, n);
+  if(np < 0) return -1;
+  for(int i=0;i<np;i++) if(ld_res_mod(Q, n, ld_pr_[i])) return 0;
+  return 1;
+}
+static int a14x_end4_ok(int n, long long E){                   // exact G_n(4) > 0
+  a14x_u64 w[A14X_NL]; int nl = a14x_lv[n].nl;
+  a14x_gval(n, 1, E, 1ULL << 63, w, nl);
+  return a14x_sgn(w, nl) > 0;
+}
+// H(4) as an integer (saturated): G_n(4) = H(4) + (-1)^n E_n must be positive
+static long long a14x_h4(int n){
+  a14x_u64 w[A14X_NL]; int nl = a14x_lv[n].nl;
+  a14x_gval(n, 2, 0, 1ULL << 63, w, nl);
+  return a14x_floor(w, nl, A14X_FB*n);
+}
+static int a14x_status(int n, long long E, a14x_cert *ct);
+// status of the node whose prefix is E_1..E_k (the polynomial G_k)
+static int a14x_node_status(int k){
+  a14x_level *v = &a14x_lv[k+1];
+  if(!v->pstat){
+    if(k <= 1){ v->pstat = (E_[1] >= 1 && E_[1] < 4LL*t*L) ? A14X_GOOD : A14X_BAD; v->pcert.kind = '1'; v->pcert.idx = 0; }
+    else v->pstat = a14x_status(k, E_[k], &v->pcert);
+    a14x_parent_n++;
+  }
+  return v->pstat;
+}
+static int a14x_status(int n, long long E, a14x_cert *ct){
+  a14x_level *v = &a14x_lv[n]; int k = v->k;
+  ct->kind = '-'; ct->idx = 0;
+  if(E < 1){ ct->kind = 'Z'; return A14X_BAD; }
+  if(v->guard || E >= A14X_SAT){ a14x_guard++; return A14X_UNCERT; }
+  long long nx;
+  if(a14x_newton(n, &nx) && E > nx){ ct->kind = 'N'; a14x_newton_n++; return A14X_BAD; }
+  long long bx = a14x_box(n);
+  if(bx && E >= bx){ ct->kind = 'X'; a14x_box_n++; return A14X_BAD; }
+  a14x_all(n);
+  for(;;){
+    for(int i=1;i<=k;i++) if(v->st[i] == 1 && a14x_pt_bad(v, i, E)){ ct->kind = 'C'; ct->idx = i; return A14X_BAD; }
+    if(v->complete) break;
+    if(v->rebuilt) return A14X_UND;
+    int ps = a14x_node_status(k);
+    if(ps == A14X_BAD){ ct->kind = 'P'; return A14X_BAD; }
+    if(ps != A14X_GOOD) return A14X_UNCERT;
+    v->rebuilt = 1;
+    if(!a14x_rebuild(n)){ a14x_rebuild_fail++; return A14X_UND; }
+  }
+  if(a14x_macl_bad(n, E)){ ct->kind = 'M'; a14x_macl_n++; return A14X_BAD; }
+  if(!a14x_end4_ok(n, E)){ ct->kind = 'E'; a14x_end4_n++; return A14X_BAD; }
+  int clean = 1;
+  for(int i=1;i<=k;i++) if(!a14x_pt_good(v, i, E)) clean = 0;
+  if(clean) return A14X_GOOD;
+  if(a14x_disc_zero(n, E) == 1){ ct->kind = 'D'; a14x_disc_n++; return A14X_BAD; }
+  return A14X_UND;
+}
+// ---- decision record (ENUM_Q_A14_EXACT_LOG; analysis/a14_exact_replay.py reads it) ----
+static void a14x_log_cert(int n, long long E, a14x_cert c){
+  a14x_level *v = &a14x_lv[n];
+  if(c.kind == 'C') fprintf(a14x_log, "C%d:%llx:%llx:%d:%d:%lld:%lld", c.idx, v->A[c.idx], v->B[c.idx],
+                            (int)v->sg[c.idx], (int)v->lower[c.idx], v->lo[c.idx], v->hi[c.idx]);
+  else if(c.kind == 'N'){ long long nx = 0; a14x_newton(n, &nx); fprintf(a14x_log, "N%lld", nx); }
+  else if(c.kind == 'M') fprintf(a14x_log, "M%lld", E);
+  else if(c.kind == 'P'){                                      // the first ancestor with its own certificate
+    int j = n - 1;
+    while(j >= 2 && a14x_lv[j+1].pcert.kind == 'P') j--;
+    fprintf(a14x_log, "P%d:", j);
+    if(j >= 2) a14x_log_cert(j, E_[j], a14x_lv[j+1].pcert); else fputc('1', a14x_log);
+  }
+  else fputc(c.kind, a14x_log);
+}
+static void a14x_log_head(char tag, int n){
+  fprintf(a14x_log, "%c %d %d %d ", tag, t, L, n);
+  for(int j=1;j<n;j++) fprintf(a14x_log, "%s%lld", j > 1 ? "," : "", E_[j]);
+}
+static const char a14x_out_char[A14X_NOUT] = {'-','c','r','u','x'};
+// S line: one candidate E at level n and what was decided about it
+static void a14x_log_s(int n, int site, long long E, int out, a14x_cert c){
+  a14x_log_head('S', n);
+  fprintf(a14x_log, " %s %lld %c ", a14x_site_name[site], E, a14x_out_char[out]);
+  a14x_log_cert(n, E, c); fputc('\n', a14x_log);
+}
+// Sites 2 and 3: the double code rejected candidate E at level n. 1 = keep it.
+static int a14x_keep(int n, long long E, int site){
+  a14x_cert c;
+  int st = a14x_status(n, E, &c);
+  int out = (st == A14X_BAD) ? A14X_CONF : (st == A14X_GOOD) ? A14X_REFU : (st == A14X_UND) ? A14X_UNDE : A14X_UNC;
+  a14x_cnt[site][A14X_PROP]++; a14x_cnt[site][out]++;
+  if(a14x_log && (a14x_log_all || out != A14X_CONF)) a14x_log_s(n, site, E, out, c);
+  return out == A14X_REFU || out == A14X_UNDE;
+}
+// Site 1: the double code proposes that only [*pEmin, *pEmax] can hold E_n. Widens the range to every
+// integer that is not certified excluded. Returns 1 when the node itself is certified excluded.
+static int a14x_range(int n, const double *roots, const double *hv, long long *pEmin, long long *pEmax){
+  a14x_level *v = &a14x_lv[n];
+  int k = n - 1;
+  v->k = k; v->nl = a14x_nl(n); v->roots = roots;
+  v->all = 0; v->complete = 0; v->rebuilt = 0; v->pstat = 0; v->m1st = 0; v->pcert.kind = '-'; v->pcert.idx = 0;
+  memset(v->st, 0, sizeof v->st);
+  v->guard = (n > 30 || t > 32);                               // the sizes the limb counts were worked out for
+  for(int j=1;j<=k;j++) if(E_[j] < 1 || E_[j] >= A14X_SAT) v->guard = 1;
+  long long fmin = *pEmin, fmax = *pEmax, nmin = fmin, nmax = fmax;
+  int out_lo = A14X_PROP, out_hi = A14X_CONF, prune = 0;       // A14X_PROP here: nothing proposed
+  a14x_cert c_lo = {'-', 0}, c_hi = {'-', 0}, c = {'-', 0};
+  long long e_lo = 0, e_hi = 0;                                // the integer each certificate is about
+  // the points that bind in double precision: "E_n > X" at even i, "E_n < X" at odd i
+  double sgn = (n & 1) ? -1.0 : 1.0, blo = -1e300, bhi = 1e300; int ilo = 0, ihi = 0;
+  for(int i=1;i<=k;i++){
+    double x = -sgn*hv[i-1];
+    if(!(i & 1)){ if(x > blo){ blo = x; ilo = i; } } else if(x < bhi){ bhi = x; ihi = i; }
+  }
+  if(fmin > 1){                                                // proposed: every E_n in [1, fmin-1] is excluded
+    out_lo = A14X_CONF;
+    long long lb = 0; int li = 0;
+    for(int pass=0; pass<2 && lb < fmin - 1; pass++){
+      if(pass == 0){ if(ilo) a14x_point(n, ilo); } else if(!v->guard) a14x_all(n);
+      for(int i=1;i<=k;i++) if(v->st[i] == 1 && v->lower[i] && v->lo[i] > lb){ lb = v->lo[i]; li = i; }
+    }
+    if(li){ c_lo.kind = 'C'; c_lo.idx = li; }
+    if(lb < fmin - 1 && !(n & 1) && !v->guard){                // n even: G_n(4) > 0 needs E_n > -H(4)
+      long long x = -a14x_h4(n);
+      if(x > lb){ lb = x; c_lo.kind = 'E'; c_lo.idx = 0; if(lb >= fmin - 1) a14x_end4_n++; }
+    }
+    e_lo = lb;                                                 // the certificate covers every E_n <= lb
+    if(lb < fmin - 1){
+      long long E = lb + 1; int st = A14X_BAD;
+      for(int steps=0; E < fmin && steps < 64; E++, steps++){
+        st = a14x_status(n, E, &c);
+        if(st != A14X_BAD) break;
+        if(c.kind == 'P'){ prune = 1; break; }
+        long long nb = lb; int ni = 0;                         // the status call may have rebuilt the brackets
+        for(int i=1;i<=k;i++) if(v->st[i] == 1 && v->lower[i] && v->lo[i] > nb){ nb = v->lo[i]; ni = i; }
+        if(nb >= E){ lb = nb; e_lo = lb; c_lo.kind = 'C'; c_lo.idx = ni; E = lb; continue; }
+        if(a14x_log) a14x_log_s(n, A14X_LO, E, A14X_CONF, c);  // a step the range certificate does not cover
+      }
+      if(prune || E >= fmin) out_lo = A14X_CONF;
+      else if(st == A14X_UNCERT) out_lo = A14X_UNC;
+      else { nmin = E; out_lo = (st == A14X_GOOD) ? A14X_REFU : A14X_UNDE; }
+    }
+  }
+  if(!prune){                                                  // proposed: every E_n > fmax is excluded
+    // start from a proved bound only: the coefficient box, else nothing (2^62 itself proves nothing)
+    long long bx = a14x_box(n), hb = bx ? bx : A14X_SAT, nx; char hk = bx ? 'X' : '-'; int hi_i = 0;
+    if(a14x_newton(n, &nx) && nx + 1 < hb){ hb = nx + 1; hk = 'N'; }
+    for(int pass=0; pass<3 && hb > fmax + 1; pass++){
+      if(pass == 0){ if(ihi) a14x_point(n, ihi); }
+      else if(pass == 1){                                      // Maclaurin: excluded from some E_n upward
+        long long a = fmax + 1, b = hb - 1;
+        if(a < 1) a = 1;
+        if(a <= b && a14x_macl_bad(n, b)){                      // smallest excluded E_n in [a, b]
+          if(!a14x_macl_bad(n, a)){ while(b - a > 1){ long long m = a + (b - a)/2; if(a14x_macl_bad(n, m)) b = m; else a = m; } a = b; }
+          hb = a; hk = 'M'; hi_i = 0;
+        }
+        continue;
+      }
+      else if(!v->guard) a14x_all(n);
+      for(int i=1;i<=k;i++) if(v->st[i] == 1 && !v->lower[i] && v->hi[i] < hb){ hb = v->hi[i]; hk = 'C'; hi_i = i; }
+    }
+    if(hb > fmax + 1 && (n & 1) && !v->guard){                 // n odd: G_n(4) > 0 needs E_n < H(4)
+      long long x = a14x_h4(n);
+      if(x < hb){ hb = x; hk = 'E'; hi_i = 0; if(hb <= fmax + 1) a14x_end4_n++; }
+    }
+    c_hi.kind = hk; c_hi.idx = hi_i; e_hi = hb;                // the certificate covers every E_n >= hb
+    if(hk == '-') out_hi = A14X_UNC;                           // nothing proves the top: the double decision stands
+    else if(hb <= fmax + 1){
+      if(hk == 'N') a14x_newton_n++; else if(hk == 'M') a14x_macl_n++; else if(hk == 'X') a14x_box_n++;
+    } else {
+      long long E = hb - 1; int st = A14X_BAD;
+      for(int steps=0; E > fmax && E >= 1 && steps < 64; E--, steps++){
+        st = a14x_status(n, E, &c);
+        if(st != A14X_BAD) break;
+        if(c.kind == 'P'){ prune = 1; break; }
+        long long nb = hb; int ni = 0;
+        for(int i=1;i<=k;i++) if(v->st[i] == 1 && !v->lower[i] && v->hi[i] < nb){ nb = v->hi[i]; ni = i; }
+        if(nb <= E){ hb = nb; e_hi = hb; c_hi.kind = 'C'; c_hi.idx = ni; E = hb; continue; }
+        if(a14x_log) a14x_log_s(n, A14X_HI, E, A14X_CONF, c);
+      }
+      if(prune || E <= fmax || E < 1) out_hi = A14X_CONF;
+      else if(st == A14X_UNCERT) out_hi = A14X_UNC;
+      else { nmax = E; out_hi = (st == A14X_GOOD) ? A14X_REFU : A14X_UNDE; }
+    }
+  }
+  if(out_lo != A14X_PROP){ a14x_cnt[A14X_LO][A14X_PROP]++; a14x_cnt[A14X_LO][out_lo]++; }
+  a14x_cnt[A14X_HI][A14X_PROP]++; a14x_cnt[A14X_HI][prune ? A14X_CONF : out_hi]++;
+  if(prune) a14x_node_prune++;
+  else if(nmax >= nmin) a14x_restored += (nmax - nmin + 1) - ((fmax >= fmin) ? (fmax - fmin + 1) : 0);
+  if(a14x_log && prune){                                       // P line: the node itself is excluded
+    a14x_log_head('P', n); fputc(' ', a14x_log); a14x_log_cert(n, 0, c); fputc('\n', a14x_log);
+  } else if(a14x_log && (a14x_log_all || (out_lo != A14X_PROP && out_lo != A14X_CONF) || out_hi != A14X_CONF)){
+    // R line: double range, final range, then per side the outcome, the bound and its certificate
+    a14x_log_head('R', n);
+    fprintf(a14x_log, " %lld %lld %lld %lld %c %lld ", fmin, fmax, nmin, nmax, a14x_out_char[out_lo], e_lo);
+    a14x_log_cert(n, e_lo, c_lo);
+    fprintf(a14x_log, " %c %lld ", a14x_out_char[out_hi], e_hi);
+    a14x_log_cert(n, e_hi, c_hi); fputc('\n', a14x_log);
+  }
+  if(prune) return 1;
+  *pEmin = nmin; *pEmax = nmax;
+  return 0;
+}
+// A candidate kept after a failed double bracket test: its roots from exact isolation between the
+// brackets of this level (best effort when a sign is unclear; only later proposals read rr).
+static void a14x_fix_rr(int n, long long E, double *rr){
+  a14x_level *v = &a14x_lv[n]; int k = v->k, nl = v->nl;
+  a14x_u64 q[34], w[A14X_NL], ga[A14X_NL]; int sq[34]; long double fq[34];
+  a14x_rr_n++;
+  q[0] = 0; q[n] = 1ULL << 63;
+  for(int i=1;i<=k;i++){
+    double r = v->roots[i-1];
+    q[i] = (v->st[i] == 1) ? v->A[i] : ((r > 0.0 && r < 4.0) ? (a14x_u64)ldexp(r, A14X_FB) : (a14x_u64)i << 56);
+  }
+  for(int i=0;i<=n;i++){
+    a14x_gval(n, 1, E, q[i], w, nl); sq[i] = a14x_sgn(w, nl);
+    if(i >= 1 && i <= k && v->st[i] == 1 && sq[i] != v->sg[i]){
+      q[i] = v->B[i]; a14x_gval(n, 1, E, q[i], w, nl); sq[i] = a14x_sgn(w, nl);
+    }
+    fq[i] = a14x_ld(w, nl);
+  }
+  for(int i=1;i<=n;i++){
+    a14x_u64 lo = q[i-1], hi = q[i];
+    if(!(lo < hi && sq[i-1] && sq[i] && sq[i-1] != sq[i] &&
+         a14x_shrink(n, 1, E, nl, &lo, &hi, sq[i-1], fq[i-1], fq[i], 128, ga))){
+      a14x_rr_fail++; lo = q[i-1]; hi = q[i];
+    }
+    rr[i-1] = (double)ldexpl(((long double)lo + (long double)hi)*0.5L, -A14X_FB);
+  }
+}
+// ---- second part: the other double-precision decisions of the chain (ASTRA's review of #956, High 3) ----
+// Sites e1, f0, lift, prod, wnew, var, umag, tail, whole, wleaf. A result r is 1 = confirmed in integers,
+// 0 = refused (the proposal is proved wrong; the candidate is kept), -1 = undecided (kept), -2 = uncertified
+// (the double decision stands and is counted in a14x_<site>_unc). Wide integers are #951's lfx_* (16384 bits;
+// an overflow gives -1). Fixed-factor mode (ENUM_Q_F / ENUM_Q_S) is not covered: every proposal there is unc.
+// The inequalities are the ones the double code uses; only the comparison is exact (design doc, part 2).
+#define A14X_OK(x) (__builtin_expect(!a14x_on, 1) || (x))
+#define a14x_x (a14x_on && !smode)
+static long long a14x_mode_unc=0, a14x_x_ovf=0;
+static long long a14x_cnum=0, a14x_cden=1;                     // the ceiling as given on the command line
+
+static inline long long a14x_qi(double q){                     // a floor the exact tests can use, else 0
+  return (q >= 1.0 && q <= 9007199254740992.0 && q == floor(q)) ? (long long)q : 0;
+}
+static inline long long a14x_d2ll(double x, long long nanv){   // clamped to [-2^62, 2^62]
+  if(x != x) return nanv;
+  if(x >= 4611686018427387904.0) return A14X_SAT;
+  if(x <= -4611686018427387904.0) return -A14X_SAT;
+  return (long long)x;
+}
+static inline long long a14x_ld2ll(long double x){             // clamped to [-2^62, 2^62]; NaN gives 0
+  if(!(x == x)) return 0;
+  if(x >= 4611686018427387904.0L) return A14X_SAT;
+  if(x <= -4611686018427387904.0L) return -A14X_SAT;
+  return (long long)x;
+}
+// Counts one proposal with its result and writes the Q line of the decision record:
+//   Q t L n prefix site E outcome what q mode trace_k      (prefix E_1..E_(n-1), "-" when empty)
+// Returns 1 when the exclusion stands (confirmed, or uncertified in fixed-factor mode).
+static int a14x_done(int site, int n, long long E, int r, char what, long long q){
+  if(smode){ r = -2; a14x_mode_unc++; }
+  int out = (r == 1) ? A14X_CONF : (r == 0) ? A14X_REFU : (r == -1) ? A14X_UNDE : A14X_UNC;
+  a14x_cnt[site][A14X_PROP]++; a14x_cnt[site][out]++;
+  if(a14x_log && (a14x_log_all || out != A14X_CONF)){
+    fprintf(a14x_log, "Q %d %d %d ", t, L, n);
+    if(n <= 1) fputc('-', a14x_log);
+    else for(int j=1;j<n;j++) fprintf(a14x_log, "%s%lld", j > 1 ? "," : "", E_[j]);
+    fprintf(a14x_log, " %s %lld %c %c %lld %d %d\n", a14x_site_name[site], E, a14x_out_char[out], what, q, mode, trace_k);
+  }
+  return out == A14X_CONF || out == A14X_UNC;
+}
+static void a14x_bpow(lfx_big *a, ld_u128 v, int e){           // a *= v^e
+  if((v >> 64) == 0) for(int i=0;i<e;i++) lfx_mul64(a, (ld_u64)v);
+  else for(int i=0;i<e;i++) lfx_mul128(a, v);
+}
+static inline int a14x_bfail(void){ if(lfx_ovf_){ a14x_x_ovf++; return 1; } return 0; }
+// L^2 F0 for the case (ia, dl) on the slice E_[1]:  2L(2t + dl - trace_k - ia) - 2 E_1 - L^2
+static inline __int128 a14x_f0num(int ia, int dl){
+  return (__int128)2*L*((long long)2*t + dl - (long long)trace_k - ia) - (__int128)2*E_[1] - (__int128)L*L;
+}
+static inline __int128 a14x_f0mode(void){
+  int ia = (mode==MODE_A0 || mode==MODE_A1 || mode==MODE_A1B0), dl = (mode==MODE_A1 || mode==MODE_B1 || mode==MODE_A1B0);
+  return a14x_f0num(ia, dl);
+}
+// AM-GM. 1 when x^t < q t^t L^(t-1): t positive numbers of sum x/L have a product below q/L.
+// x <= 0 is 1 as well (a sum of positive numbers is positive).
+static int a14x_amgm_lt(__int128 x, long long q){
+  if(q < 1 || t < 1 || L < 1) return -1;
+  if(x < 1) return 1;
+  lfx_big a, b; lfx_ovf_ = 0;
+  lfx_set(&a, 1); a14x_bpow(&a, (ld_u128)x, t);
+  lfx_set(&b, (ld_u128)q); a14x_bpow(&b, (ld_u128)t, t); a14x_bpow(&b, (ld_u128)L, t-1);
+  if(a14x_bfail()) return -1;
+  return lfx_cmp(&a, &b) < 0;
+}
+// site e1: the proposal "E_1 or EW_1 = 4tL - E_1 is below its AM-GM minimum for the floors q0, q4"
+static int a14x_e1_chk(long long E1, double q0d, double q4d){
+  long long q0 = a14x_qi(q0d), q4 = a14x_qi(q4d);                // a floor of 0.0 means: no claim on that side
+  int r0 = (q0d == 0.0) ? 0 : (q0 ? a14x_amgm_lt((__int128)E1, q0) : -1);
+  int r4 = (r0 == 1 || q4d == 0.0) ? 0 : (q4 ? a14x_amgm_lt(EW_[1], q4) : -1);
+  int r = (r0 == 1 || r4 == 1) ? 1 : ((r0 == 0 && r4 == 0) ? 0 : -1);
+  return a14x_done(A14X_E1, 1, E1, r, r0 == 1 ? '0' : (r4 == 1 ? '4' : 'e'), r4 == 1 ? q4 : q0);
+}
+// site e1: the start g of the E_1 loop proposes that every E_1 < g fails AM-GM for the floor q.
+// AM-GM is monotone, so g - 1 failing proves it. Otherwise step down (at most 64 times, then start at 1).
+static long long a14x_e1_base(long long g, long long q){
+  long long g0 = g; int r = 1;
+  if(g <= 1) return g;
+  if(smode){ a14x_done(A14X_E1, 1, g0 - 1, -2, 'b', q); return g; }
+  for(int s=0; g > 1; s++){
+    int x = a14x_amgm_lt((__int128)(g - 1), q);
+    if(x == 1) break;
+    if(x < 0 || s >= 64){ g = 1; r = -1; break; }
+    g--; r = 0;
+  }
+  a14x_done(A14X_E1, 1, g0 - 1, r, 'b', q);
+  if(r == 0 && g > 1) a14x_done(A14X_E1, 1, g - 1, 1, 'b', q);  // the lowered start is a proposal of its own, proved
+  return g;
+}
+// site e1: the loop over E_1 proposes to stop at the ceiling cnum/cden. 1 = go on (E_1 / L is below it).
+static int a14x_e1_more(long long E1){
+  int below = ((__int128)E1*a14x_cden < (__int128)a14x_cnum*L);
+  return !a14x_done(A14X_E1, 1, E1, below ? 0 : 1, 'c', 0);
+}
+// site f0: the proposal "F0 <= 0 on this slice". Refused: F0 gets its exact positive value and the slice runs.
+static int a14x_f0_nonpos(long long E1, int is_A, int delta){
+  __int128 f = a14x_f0num(is_A, delta);
+  if(f > 0 && !smode) cur_F0 = (double)f / ((double)L*(double)L);
+  return a14x_done(A14X_F0, 1, E1, (f <= 0) ? 1 : 0, 'f', (long long)f);
+}
+// site f0: a floor the double code derived from F0 proposes "|Q(0)| (or Q(4)) below it is excluded".
+// The exact floor is floor(L^2 / (b N)) + 1, N = L^2 F0 > 0 (1/(b Q) < F0). A larger double floor is
+// refused and lowered to the exact one; the floors the rest of the chain uses are then valid.
+static void a14x_floor_fix(double *pf, double qx, double base, long long E1){
+  double want = (qx > base) ? qx : base;
+  int bad = (*pf > want);
+  if(bad) *pf = want;
+  a14x_done(A14X_F0, 1, E1, bad ? 0 : 1, 'q', (long long)qx);
+}
+// Returns 1 when the slice is to be skipped: the exact F0 is <= 0 although the double one was positive.
+static int a14x_floors(int is_A, int delta, long long E1, double base){
+  if(smode){ a14x_mode_unc++; return 0; }
+  if(mode == MODE_RAW) return 0;
+  __int128 f = a14x_f0num(is_A, delta);
+  if(f <= 0) return a14x_done(A14X_F0, 1, E1, 1, 'f', (long long)f);
+  if(mode == MODE_B0) return 0;                                // no floor from F0 in this mode
+  int b = (mode == MODE_B1 || mode == MODE_A0) ? 1 : 2;
+  __int128 qx = ((__int128)L*L) / ((__int128)b*f) + 1;
+  if(qx > ((__int128)1 << 53)) qx = (__int128)1 << 53;         // a smaller floor is still a floor
+  double qd = (double)qx;
+  if(mode == MODE_B1) a14x_floor_fix(&cur_q0_floor, qd, base, E1);
+  else if(mode == MODE_A0) a14x_floor_fix(&cur_q4_floor, qd, base, E1);
+  else if(mode == MODE_A1){ a14x_floor_fix(&cur_q0_floor, qd, base, E1); a14x_floor_fix(&cur_q4_floor, qd, base, E1); }
+  else if(mode == MODE_A1B0){
+    a14x_floor_fix(&cur_qfA, qd, 1.0, E1);
+    double qf = fmin(cur_qfA, 2.0);
+    cur_q0_floor = cur_q4_floor = (qf > base) ? qf : base;
+  }
+  return 0;
+}
+// Newton-ratio bound on the last coefficient. 1 when x^(m+1) C(t,n-1)^m < q xp^m C(t,n)^(m+1), m = t - n:
+// then |Q(0)| (x = E_n, xp = E_(n-1)) or Q(4) (x = EW_n, xp = EW_(n-1)) is below the floor q.
+static int a14x_prod_lt(int n, __int128 x, __int128 xp, long long q){
+  if(n < 1 || n > t || x < 1 || xp < 1 || q < 1) return -1;
+  int m = t - n; lfx_big a, b; lfx_ovf_ = 0;
+  lfx_set(&a, 1); a14x_bpow(&a, (ld_u128)x, m+1); a14x_bpow(&a, (ld_u128)ibinom_[t][n-1], m);
+  lfx_set(&b, (ld_u128)q); a14x_bpow(&b, (ld_u128)xp, m); a14x_bpow(&b, (ld_u128)ibinom_[t][n], m+1);
+  if(a14x_bfail()) return -1;
+  return lfx_cmp(&a, &b) < 0;
+}
+static int a14x_prod(int n, long long E, __int128 x, int w4, double qd){
+  long long q = a14x_qi(qd);
+  int r = q ? a14x_prod_lt(n, x, w4 ? EW_[n-1] : (__int128)E_[n-1], q) : -1;
+  return a14x_done(A14X_PROD, n, E, r, w4 ? '4' : '0', q);
+}
+// Newton for w = 4 - y. 1 when ew EW_(n-2) C(t,n-1)^2 > EW_(n-1)^2 C(t,n) C(t,n-2).
+static int a14x_wnew_gt(int n, __int128 ew){
+  if(n < 2 || n > t || ew < 1 || EW_[n-1] < 1 || EW_[n-2] < 1) return -1;
+  lfx_big a, b; lfx_ovf_ = 0;
+  lfx_set(&a, (ld_u128)ew); lfx_mul128(&a, (ld_u128)EW_[n-2]); a14x_bpow(&a, (ld_u128)ibinom_[t][n-1], 2);
+  lfx_set(&b, (ld_u128)EW_[n-1]); lfx_mul128(&b, (ld_u128)EW_[n-1]);
+  lfx_mul128(&b, (ld_u128)ibinom_[t][n]); lfx_mul128(&b, (ld_u128)ibinom_[t][n-2]);
+  if(a14x_bfail()) return -1;
+  return lfx_cmp(&a, &b) > 0;
+}
+// VN = (t-1) E_1^2 - 2 t L E_2 = t L^2 V  and  QS = 4 t L^2 - 4 L E_1 + E_1^2 - 2 L E_2 = L^2 sum (2 - y_i)^2.
+static int a14x_vq(long long e1, long long e2, __int128 *vn, __int128 *qs){
+  __int128 s = (__int128)e1*e1, a, b, c;
+  if(__builtin_mul_overflow(s, (__int128)(t-1), &a)) return 0;
+  if(__builtin_mul_overflow((__int128)2*t*L, (__int128)e2, &b)) return 0;
+  if(__builtin_sub_overflow(a, b, vn)) return 0;
+  a = (__int128)4*t*L*L;
+  if(__builtin_mul_overflow((__int128)4*L, (__int128)e1, &b)) return 0;
+  if(__builtin_mul_overflow((__int128)2*L, (__int128)e2, &c)) return 0;
+  if(__builtin_sub_overflow(a, b, &a) || __builtin_add_overflow(a, s, &a) || __builtin_sub_overflow(a, c, qs)) return 0;
+  return 1;
+}
+// site var (n = 2): the proposal "V <= 0 or sum (2 - y_i)^2 <= 0". Not confirmed: V and Qsum get positive values.
+static int a14x_var(long long E, double *V, double *Qsum){
+  __int128 vn = 0, qs = 0;
+  int ok = a14x_vq(E_[1], E, &vn, &qs);
+  int r = !ok ? -1 : ((vn <= 0 || qs <= 0) ? 1 : 0);
+  if(r == 0){ *V = (double)vn / ((double)t*L*L); *Qsum = (double)qs / ((double)L*L); }
+  else if(r < 0){ if(!(*V > 1e-12)) *V = 1e-12; if(!(*Qsum > 1e-12)) *Qsum = 1e-12; }
+  return a14x_done(A14X_VAR, 2, E, r, 'v', 0);
+}
+// What depends on (E_1, E_2) only, worked out once per pair:
+//   M = t^t L^(t-1), QS t, and for the tails tev[n] = sum over even j > n, tod[n] = sum over odd j > n of
+//   C(t,j) (2tL)^(t-j) (QS t)^floor(j/2), so that  L sum_(j>n) C(t,j) 2^(t-j) (Qsum/t)^(j/2)
+//   = (tev[n] + tod[n] sqrt(QS t)) / M;
+//   the discriminant cap, the smaller of Hermite hN/hD = VN^mp prod j^j / (t^2 (t-1) L^2)^mp and Schur
+//   sN/sD = 2^(t(t-1)) prod k^k (k-2)^(k-2) / prod (2k-3)^(2k-3), as kN/kD = L^(4t) cap^2
+//   (so L^4 disc(Q)^2 <= kN/kD, disc(Q) = L^(2t-2) prod (y_i - y_j)^2).
+static struct {
+  int set, ok, tail_ok, cap_ok, t, L;
+  long long e1, e2;
+  __int128 vn, qs;
+  lfx_big M, qst, kN, kD, tev[32], tod[32];
+} a14x_c2;
+static int a14x_c2_get(void){
+  if(a14x_c2.set && a14x_c2.t == t && a14x_c2.L == L && a14x_c2.e1 == E_[1] && a14x_c2.e2 == E_[2]) return a14x_c2.ok;
+  a14x_c2.set = 1; a14x_c2.t = t; a14x_c2.L = L; a14x_c2.e1 = E_[1]; a14x_c2.e2 = E_[2];
+  a14x_c2.ok = a14x_c2.tail_ok = a14x_c2.cap_ok = 0;
+  if(t < 2 || t > 30 || L < 1 || E_[1] < 1 || E_[2] < 1) return 0;
+  if(!a14x_vq(E_[1], E_[2], &a14x_c2.vn, &a14x_c2.qs) || a14x_c2.vn <= 0 || a14x_c2.qs <= 0) return 0;
+  a14x_c2.ok = 1;
+  __int128 qst;
+  if(!__builtin_mul_overflow(a14x_c2.qs, (__int128)t, &qst)){
+    lfx_big term; lfx_ovf_ = 0;
+    lfx_set(&a14x_c2.qst, (ld_u128)qst);
+    lfx_set(&a14x_c2.M, 1); a14x_bpow(&a14x_c2.M, (ld_u128)t, t); a14x_bpow(&a14x_c2.M, (ld_u128)L, t-1);
+    lfx_set(&a14x_c2.tev[t], 0); lfx_set(&a14x_c2.tod[t], 0);
+    for(int j=t;j>=1;j--){
+      lfx_set(&term, (ld_u128)ibinom_[t][j]);
+      a14x_bpow(&term, (ld_u128)2*t*L, t-j); a14x_bpow(&term, (ld_u128)qst, j/2);
+      a14x_c2.tev[j-1] = a14x_c2.tev[j]; a14x_c2.tod[j-1] = a14x_c2.tod[j];
+      lfx_add((j & 1) ? &a14x_c2.tod[j-1] : &a14x_c2.tev[j-1], &term);
+    }
+    a14x_c2.tail_ok = !a14x_bfail();
+  }
+  {
+    int mp = t*(t-1)/2;
+    static lfx_big hN, hD, sN, sD, x, y;                       // scratch (single-threaded)
+    lfx_ovf_ = 0;
+    lfx_set(&hN, 1); a14x_bpow(&hN, (ld_u128)a14x_c2.vn, mp);
+    for(int j=2;j<=t;j++) a14x_bpow(&hN, (ld_u128)j, j);
+    lfx_set(&hD, 1); a14x_bpow(&hD, (ld_u128)t*t*(t-1)*(ld_u128)L*L, mp);
+    lfx_set(&sN, 1); for(int i=0;i<t*(t-1);i+=32) lfx_mul64(&sN, 1ULL << ((t*(t-1) - i >= 32) ? 32 : (t*(t-1) - i)));
+    lfx_set(&sD, 1);
+    for(int k=2;k<=t;k++){ a14x_bpow(&sN, (ld_u128)k, k); a14x_bpow(&sN, (ld_u128)(k-2), k-2); a14x_bpow(&sD, (ld_u128)(2*k-3), 2*k-3); }
+    lfx_mul(&x, &hN, &sD); lfx_mul(&y, &sN, &hD);
+    if(!lfx_ovf_){
+      const lfx_big *cN = (lfx_cmp(&x, &y) <= 0) ? &hN : &sN, *cD = (cN == &hN) ? &hD : &sD;
+      lfx_mul(&a14x_c2.kN, cN, cN); a14x_bpow(&a14x_c2.kN, (ld_u128)L, 4*t);
+      lfx_mul(&a14x_c2.kD, cD, cD);
+    }
+    a14x_c2.cap_ok = !a14x_bfail();
+  }
+  return 1;
+}
+// |e_n(u)| <= C(t,n) (Qsum/t)^(n/2), u = 2 - y. 1 when au^2 t^n L^(2n-2) > C(t,n)^2 QS^n (au = AU_n).
+static int a14x_umag_gt(int n, __int128 au){
+  if(n < 1 || n > t || !a14x_c2_get()) return -1;
+  ld_u128 a = lfx_abs128(au);
+  lfx_big x, y; lfx_ovf_ = 0;
+  lfx_set(&x, a); lfx_mul128(&x, a); a14x_bpow(&x, (ld_u128)t, n); a14x_bpow(&x, (ld_u128)L, 2*n-2);
+  lfx_set(&y, (ld_u128)ibinom_[t][n]); lfx_mul128(&y, (ld_u128)ibinom_[t][n]); a14x_bpow(&y, (ld_u128)a14x_c2.qs, n);
+  if(a14x_bfail()) return -1;
+  return lfx_cmp(&x, &y) > 0;
+}
+// Tail sums. P = sum_(j<=n) AU_j 2^(t-j) (which = 2; the full sum is |Q(0)|) or the same with (-1)^j
+// (which = 4; the full sum is Q(4)), AU_n = au. 1 when P + (largest remainder) < q, in integers:
+// d = q - P > 0, X = d M - tev[n] > 0 and tod[n]^2 QS t < X^2. 0 when that fails.
+static int a14x_tail_lt(int n, __int128 au, int which, long long q){
+  if(q < 1 || n < 2 || n >= t || !a14x_c2_get() || !a14x_c2.tail_ok) return -1;
+  __int128 P = 0, x, d;
+  for(int j=0;j<=n;j++){
+    if(__builtin_mul_overflow((j == n) ? au : AU_[j], ipow2_[t-j], &x)) return -1;
+    if(which == 4 && (j & 1)){ if(__builtin_sub_overflow((__int128)0, x, &x)) return -1; }
+    if(__builtin_add_overflow(P, x, &P)) return -1;
+  }
+  if(__builtin_sub_overflow((__int128)q, P, &d)) return -1;
+  if(d <= 0) return 0;
+  static lfx_big lhs, X, a, b;
+  lfx_ovf_ = 0;
+  lhs = a14x_c2.M; lfx_mul128(&lhs, (ld_u128)d);
+  if(a14x_bfail()) return -1;
+  if(lfx_cmp(&lhs, &a14x_c2.tev[n]) <= 0) return 0;
+  lfx_sub(&lhs, &a14x_c2.tev[n]);
+  lfx_mul(&X, &lhs, &lhs);
+  lfx_mul(&a, &a14x_c2.tod[n], &a14x_c2.tod[n]); lfx_mul(&b, &a, &a14x_c2.qst);
+  if(a14x_bfail()) return -1;
+  return lfx_cmp(&b, &X) < 0;
+}
+// site tail: the proposal "the |Q(0)| sum or the Q(4) sum cannot reach its floor"
+static int a14x_tail(int n, long long E, double q0d, double q4d){
+  long long q0 = a14x_qi(q0d), q4 = a14x_qi(q4d);
+  int r2 = q0 ? a14x_tail_lt(n, AU_[n], 2, q0) : -1;
+  if(r2 == 1) return a14x_done(A14X_TAIL, n, E, 1, '2', q0);
+  int r4 = q4 ? a14x_tail_lt(n, AU_[n], 4, q4) : -1;
+  if(r4 == 1) return a14x_done(A14X_TAIL, n, E, 1, '4', q4);
+  return a14x_done(A14X_TAIL, n, E, (r2 == 0 && r4 == 0) ? 0 : -1, 't', q0);
+}
+// Whole-polynomial bound at an inner level, case (ia, dl). 1 when
+//   2t (L^4 D^2 Q0^(1+dl) Q4^(1+ia))^(-1/(2t)) + extra > F0
+// holds with D = the discriminant cap, Q0 = N0/D0 and Q4 = N4/D4 the Newton-ratio bounds on |Q(0)| and Q(4),
+// extra = 1/(2 Q0) + 1/(2 Q4) (A1), 1/Q4 (A0), 1/Q0 (B1), 0 (B0). The first term is bounded below by
+// tau / 2^48 with tau the exact integer floor (lfx_floor_root). 0: proved not to hold; -1: not decided.
+static int a14x_whole_case(int n, long long E, __int128 ew, int ia, int dl){
+  if(n < 2 || n >= t || E < 1 || ew < 1 || E_[n-1] < 1 || EW_[n-1] < 1) return -1;
+  if(!a14x_c2_get() || !a14x_c2.cap_ok) return -1;
+  __int128 f0n = a14x_f0num(ia, dl);
+  if(f0n <= 0) return -1;
+  int m = t - n, e2t = 2*t;
+  static lfx_big N0, D0, N4, D4, dn, dd, rhs, xn, xd, lhs, tmp;
+  ld_u128 cn = (ld_u128)ibinom_[t][n], cp = (ld_u128)ibinom_[t][n-1];
+  lfx_ovf_ = 0;
+  lfx_set(&N0, 1); a14x_bpow(&N0, (ld_u128)E, m+1); a14x_bpow(&N0, cp, m);
+  lfx_set(&D0, 1); a14x_bpow(&D0, (ld_u128)E_[n-1], m); a14x_bpow(&D0, cn, m+1);
+  lfx_set(&N4, 1); a14x_bpow(&N4, (ld_u128)ew, m+1); a14x_bpow(&N4, cp, m);
+  lfx_set(&D4, 1); a14x_bpow(&D4, (ld_u128)EW_[n-1], m); a14x_bpow(&D4, cn, m+1);
+  dn = a14x_c2.kN; dd = a14x_c2.kD;
+  for(int i=0;i<1+dl;i++){ tmp = dn; lfx_mul(&dn, &tmp, &N0); tmp = dd; lfx_mul(&dd, &tmp, &D0); }
+  for(int i=0;i<1+ia;i++){ tmp = dn; lfx_mul(&dn, &tmp, &N4); tmp = dd; lfx_mul(&dd, &tmp, &D4); }
+  rhs = dd;
+  for(int i=0;i<e2t;i++) lfx_mul64(&rhs, (ld_u64)e2t << LFX_S);
+  if(a14x_bfail() || dn.n == 0 || dd.n == 0) return -1;
+  // tau^(2t) dn <= (2t 2^48)^(2t) dd, so tau / 2^48 <= 2t (dd/dn)^(1/(2t)) <= the first term
+  ld_u64 tau = lfx_floor_root(e2t, &dn, &rhs, ldexpl((long double)e2t, LFX_S) * exp2l((lfx_log2(&dd) - lfx_log2(&dn))/e2t));
+  if(ia && dl){ lfx_mul(&xn, &D0, &N4); lfx_mul(&tmp, &D4, &N0); lfx_add(&xn, &tmp); lfx_mul(&xd, &N0, &N4); lfx_mul64(&xd, 2); }
+  else if(ia){ xn = D4; xd = N4; }
+  else if(dl){ xn = D0; xd = N0; }
+  else { lfx_set(&xn, 0); lfx_set(&xd, 1); }
+  // tau/2^48 + xn/xd > f0n/L^2   <=>   (tau xd + 2^48 xn) L^2 > f0n 2^48 xd
+  lfx_set(&rhs, (ld_u128)f0n); lfx_mul64(&rhs, 1ULL << LFX_S); tmp = rhs; lfx_mul(&rhs, &tmp, &xd);
+  lfx_mul64(&xn, 1ULL << LFX_S);
+  lfx_set(&tmp, (ld_u128)tau); lfx_mul(&lhs, &tmp, &xd); lfx_add(&lhs, &xn);
+  lfx_mul64(&lhs, (ld_u64)L); lfx_mul64(&lhs, (ld_u64)L);
+  if(a14x_bfail()) return -1;
+  if(lfx_cmp(&lhs, &rhs) > 0) return 1;
+  if(tau >= LFX_CAP) return -1;
+  lfx_set(&tmp, (ld_u128)tau + 1); lfx_mul(&lhs, &tmp, &xd); lfx_add(&lhs, &xn);   // the first term is below (tau+1)/2^48
+  lfx_mul64(&lhs, (ld_u64)L); lfx_mul64(&lhs, (ld_u64)L);
+  if(a14x_bfail()) return -1;
+  return (lfx_cmp(&lhs, &rhs) <= 0) ? 0 : -1;
+}
+// site whole. bit = ALIVE_A1 or ALIVE_B0: that case of the shared mode; bit = 0: the mode (both cases of A1B0).
+static int a14x_whole(int n, long long E, __int128 ew, int bit){
+  int r; char what;
+  if(bit == ALIVE_A1){ r = a14x_whole_case(n, E, ew, 1, 1); what = 'A'; }
+  else if(bit == ALIVE_B0){ r = a14x_whole_case(n, E, ew, 0, 0); what = 'B'; }
+  else if(mode == MODE_A0){ r = a14x_whole_case(n, E, ew, 1, 0); what = 'a'; }
+  else if(mode == MODE_A1){ r = a14x_whole_case(n, E, ew, 1, 1); what = 'A'; }
+  else if(mode == MODE_B0){ r = a14x_whole_case(n, E, ew, 0, 0); what = 'B'; }
+  else if(mode == MODE_B1){ r = a14x_whole_case(n, E, ew, 0, 1); what = 'b'; }
+  else if(mode == MODE_A1B0){
+    int r1 = a14x_whole_case(n, E, ew, 1, 1), r2 = (r1 == 0) ? 0 : a14x_whole_case(n, E, ew, 0, 0);
+    r = (r1 == 1 && r2 == 1) ? 1 : ((r1 == 0 || r2 == 0) ? 0 : -1); what = 'm';
+  }
+  else { r = -1; what = '-'; }
+  return a14x_done(A14X_WHOLE, n, E, r, what, (long long)a14x_f0mode());
+}
+// site wleaf: the leaf's whole-polynomial rejection, decided by #951's exact leaf bound (lfx_decide: the
+// exact discriminant, |Q(0)|, Q(4); the factored bound when a table factor divides Q).
+static inline int a14x_wleaf_r(long long E, __int128 ew, int bit){
+  int r = lfx_decide(E, ew, bit);
+  return (r == 1) ? 1 : ((r == 0) ? 0 : -1);
+}
+static int a14x_wleaf(long long E, __int128 ew){
+  return a14x_done(A14X_WLEAF, t, E, a14x_wleaf_r(E, ew, 0), 'm', (long long)a14x_f0mode());
+}
+// shared mode: cm = cases alive before the test, cm_cert = after the double test. Unconfirmed drops come back.
+static int a14x_wleaf_mask(long long E, __int128 ew, int cm, int cm_cert){
+  long long f = (long long)a14x_f0mode();
+  if((cm & ALIVE_A1) && !(cm_cert & ALIVE_A1) && !a14x_done(A14X_WLEAF, t, E, a14x_wleaf_r(E, ew, ALIVE_A1), 'A', f)) cm_cert |= ALIVE_A1;
+  if((cm & ALIVE_B0) && !(cm_cert & ALIVE_B0) && !a14x_done(A14X_WLEAF, t, E, a14x_wleaf_r(E, ew, ALIVE_B0), 'B', f)) cm_cert |= ALIVE_B0;
+  return cm_cert;
+}
+// site lift: the bounds lifted out of the E_n loop narrow [Emin, Emax] before it. An end moves only when
+// the first integer it drops, E0, fails the matching exact test. Each test is monotone in E on its side,
+// so every integer beyond E0 fails too. what: c cap on EW_n, u/U |AU_n| low/high, 2 and 4 the tail sums.
+static void a14x_lift_try(int n, char what, int low, long long *end, long long p, int r, long long E0, long long q){
+  (void)low;
+  if(a14x_done(A14X_LIFT, n, E0, r, what, q)) *end = p;
+}
+static void a14x_lift_a(int n, __int128 ew_base, __int128 au_base, long double ew_max_ld, long long *pEmin, long long *pEmax){
+  long long Emin = *pEmin, Emax = *pEmax, p;
+  // exact, no proposal: EW_n = ew_base -/+ E_n >= 1
+  if(n & 1){ __int128 hi = ew_base - 1; if(hi < (__int128)Emax) Emax = (hi < -(__int128)A14X_SAT) ? -A14X_SAT : (long long)hi; }
+  else     { __int128 lo = 1 - ew_base; if(lo > (__int128)Emin) Emin = (lo > (__int128)A14X_SAT) ? A14X_SAT : (long long)lo; }
+  long double ewb = i128_ld(ew_base);
+  if(n & 1){                                                   // EW_n = ew_base - E_n: small E_n breaks the cap
+    long double lo_d = ewb - ew_max_ld;
+    if(lo_d > (long double)Emin && (p = a14x_ld2ll(ceill(lo_d - 1.0L))) > Emin)
+      a14x_lift_try(n, 'c', 1, &Emin, p, a14x_wnew_gt(n, ew_base - (__int128)(p - 1)), p - 1, 0);
+  } else {
+    long double hi_d = ew_max_ld - ewb;
+    if(hi_d < (long double)Emax && (p = a14x_ld2ll(floorl(hi_d + 1.0L))) < Emax)
+      a14x_lift_try(n, 'c', 0, &Emax, p, a14x_wnew_gt(n, ew_base + (__int128)(p + 1)), p + 1, 0);
+  }
+  if(n >= 3 && Emax >= Emin){                                  // |AU_n| = |au_base + E_n| against its bound
+    long double aub = i128_ld(au_base), umag_ld = (long double)L * ((long double)u_mag_[n] + 1e-5L);
+    long double lo_u = -umag_ld - aub, hi_u = umag_ld - aub;
+    if(lo_u > (long double)Emin && (p = a14x_ld2ll(ceill(lo_u - 1.0L))) > Emin){
+      __int128 au = au_base + (__int128)(p - 1);
+      a14x_lift_try(n, 'u', 1, &Emin, p, (au < 0) ? a14x_umag_gt(n, au) : 0, p - 1, 0);
+    }
+    if(hi_u < (long double)Emax && (p = a14x_ld2ll(floorl(hi_u + 1.0L))) < Emax){
+      __int128 au = au_base + (__int128)(p + 1);
+      a14x_lift_try(n, 'U', 0, &Emax, p, (au > 0) ? a14x_umag_gt(n, au) : 0, p + 1, 0);
+    }
+  }
+  *pEmin = Emin; *pEmax = Emax;
+}
+static void a14x_lift_b(int n, __int128 au_base, double req0, double req4, double ph2_base, double ph4_base,
+                        double q0d, double q4d, long long *pEmin, long long *pEmax){
+  long long Emin = *pEmin, Emax = *pEmax, p, q0 = a14x_qi(q0d), q4 = a14x_qi(q4d);
+  long double aub = i128_ld(au_base), scale = (long double)L / (long double)pow2_[t - n];
+  long double lo_p2 = ((long double)(req0 - ph2_base - u_tail_[n]) - 1e-7L) * scale - aub;
+  if(lo_p2 > (long double)Emin && (p = a14x_ld2ll(ceill(lo_p2 - 1.0L))) > Emin)   // the |Q(0)| sum grows with E_n
+    a14x_lift_try(n, '2', 1, &Emin, p, q0 ? a14x_tail_lt(n, au_base + (__int128)(p - 1), 2, q0) : -1, p - 1, q0);
+  long double rhs4 = ((long double)(req4 - ph4_base - u_tail_[n]) - 1e-7L) * scale;
+  if(n & 1){                                                   // the Q(4) sum falls as E_n grows
+    long double hi_p4 = -rhs4 - aub;
+    if(hi_p4 < (long double)Emax && (p = a14x_ld2ll(floorl(hi_p4 + 1.0L))) < Emax)
+      a14x_lift_try(n, '4', 0, &Emax, p, q4 ? a14x_tail_lt(n, au_base + (__int128)(p + 1), 4, q4) : -1, p + 1, q4);
+  } else {
+    long double lo_p4 = rhs4 - aub;
+    if(lo_p4 > (long double)Emin && (p = a14x_ld2ll(ceill(lo_p4 - 1.0L))) > Emin)
+      a14x_lift_try(n, '4', 1, &Emin, p, q4 ? a14x_tail_lt(n, au_base + (__int128)(p - 1), 4, q4) : -1, p - 1, q4);
+  }
+  *pEmin = Emin; *pEmax = Emax;
+}
+// Per site: proposed, confirmed, refused (kept: the proposal is proved wrong), undecided (kept) and unc
+// (double decision left in place without a certificate). Then what did the work.
+static void a14x_print_counters(FILE *f){
+  if(smode && !a14x_mode_unc) a14x_mode_unc = 1;               // fixed-factor mode is never certified by this switch
+  fprintf(f," a14x=1");
+  for(int s=0;s<A14X_NSITE;s++) for(int o=0;o<A14X_NOUT;o++)
+    fprintf(f," a14x_%s_%s=%lld",a14x_site_name[s],a14x_out_name[o],a14x_cnt[s][o]);
+  fprintf(f," a14x_restored=%lld a14x_node_prune=%lld a14x_newton=%lld a14x_macl=%lld a14x_disc=%lld a14x_end4=%lld"
+            " a14x_parent=%lld a14x_brackets=%lld a14x_nobracket=%lld a14x_unclean=%lld a14x_full=%lld"
+            " a14x_rebuild=%lld a14x_rebuild_fail=%lld a14x_rr=%lld a14x_rr_fail=%lld a14x_guard=%lld a14x_evals=%lld a14x_box=%lld"
+            " a14x_mode_unc=%lld a14x_x_ovf=%lld",
+          a14x_restored,a14x_node_prune,a14x_newton_n,a14x_macl_n,a14x_disc_n,a14x_end4_n,a14x_parent_n,a14x_brackets,
+          a14x_nobracket,a14x_unclean,a14x_full,a14x_rebuild_n,a14x_rebuild_fail,a14x_rr_n,a14x_rr_fail,a14x_guard,a14x_evals,a14x_box_n,
+          a14x_mode_unc,a14x_x_ovf);
+}
+
 void rec(int k,double *g,double *roots,int alive_mask){
   if(timed_out) return;
   // While still `resuming`, this node is on the cursor path: the interrupted run
@@ -3114,7 +4114,8 @@ void rec(int k,double *g,double *roots,int alive_mask){
   }
   if(max_nodes && nodes[k]>max_nodes) return;
   if(k==t){
-    if(roots[t-1]>=4.0-1e-10) return;
+    // reached for t = 1 only (the n == t branch below never recurses); then the root is E_1 / L
+    if(roots[t-1]>=4.0-1e-10 && A14X_OK(a14x_done(A14X_E1, t, E_[t], (t == 1) ? (E_[1] >= 4LL*L) : -1, 'F', 0))) return;
     if(par_B0 && (E_[t]&1)) return;
     if(a1b0_alive_on && alive_mask==ALIVE_B0 && ((E_[t]&1) || (EW_[t]&1))){ a1b0_par_b0_cuts++; return; }
     emit_solution();
@@ -3149,6 +4150,12 @@ void rec(int k,double *g,double *roots,int alive_mask){
   }
   long long Emin=1;
   long long Emax;
+  if(__builtin_expect(a14x_on, 0)){ // the same proposals; the conversions stay defined for any double (NaN: nothing proposed)
+    long long m;
+    if(n%2==0){ Emax=a14x_d2ll(ceil(high*L-1e-7), A14X_SAT)-1; m=a14x_d2ll(floor(low*L+1e-7), -A14X_SAT)+1; }
+    else      { Emax=a14x_d2ll(ceil(-low*L-1e-7), A14X_SAT)-1; m=a14x_d2ll(floor(-high*L+1e-7), -A14X_SAT)+1; }
+    if(m > Emin) Emin = m;
+  } else
   if(n%2==0){ // c=e_n in (low,high)
     Emax=(long long)ceil(high*L-1e-7)-1;
     Emin=fmax(Emin,(long long)floor(low*L+1e-7)+1);
@@ -3156,6 +4163,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
     Emax=(long long)ceil(-low*L-1e-7)-1;
     Emin=fmax(Emin,(long long)floor(-high*L+1e-7)+1);
   }
+  if(a14x_on && a14x_range(n, roots, hv, &Emin, &Emax)) return;
   if(n<=npre){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
   if(n==t && Emin < (long long)node_q0_floor) Emin = (long long)node_q0_floor;
   // MUSE #1: if Phi_3 charged CK forced Q(1)=0 on this E_1 subtree, E_t is uniquely fixed!
@@ -3257,9 +4265,11 @@ void rec(int k,double *g,double *roots,int alive_mask){
       if(i&1) au_base -= tu; else au_base += tu;
     }
     if(n & 1) au_base = -au_base; // so AU_[n] = au_base + E for both parities!
-    // Pre-loop interval tightening: ew_int >= 1 and Ewn <= Ewn1^2/Ewn2 + 1e-12
+    // Pre-loop interval tightening: ew_int >= 1 and Ewn <= Ewn1^2/Ewn2 + 1e-9 (the test on each candidate
+    // in the loop below, ewn_cap, adds 1e-12 instead)
     long double ew_max_ld = (long double)L * (long double)binom_[t][n] * ((long double)(Ewn1_nd * Ewn1_nd / Ewn2_nd) + 1e-9L);
     long double ewb_ld = i128_ld(ew_base);
+    if(__builtin_expect(a14x_x, 0)) a14x_lift_a(n, ew_base, au_base, ew_max_ld, &Emin, &Emax); else {
     if(n & 1){ // ew_int = ew_base - E in [1, ew_max] => E in [ew_base - ew_max, ew_base - 1]
       long double lo_d = ewb_ld - ew_max_ld, hi_d = ewb_ld - 1.0L;
       if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
@@ -3276,6 +4286,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
       if(lo_u > (long double)Emin) Emin = (long long)ceill(lo_u - 1.0L);
       if(hi_u < (long double)Emax) Emax = (long long)floorl(hi_u + 1.0L);
     }
+    }
     if(n < t && Emax >= Emin){
       for(int j=0;j<n;j++){
         double aj = (double)AU_[j] / L;
@@ -3283,7 +4294,9 @@ void rec(int k,double *g,double *roots,int alive_mask){
         ph2_base += aj * w2;
         ph4_base += ((j&1) ? -aj : aj) * w2;
       }
-      if(n >= 3){
+      if(n >= 3 && __builtin_expect(a14x_x, 0))
+        a14x_lift_b(n, au_base, req0, req4, ph2_base, ph4_base, node_q0_floor, node_q4_floor, &Emin, &Emax);
+      else if(n >= 3){
         long double aub_ld = i128_ld(au_base);
         long double scale = (long double)L / (long double)pow2_[t - n];
         // ph2_base + (au_base + E)/scale + u_tail_[n] >= req0
@@ -3460,11 +4473,11 @@ void rec(int k,double *g,double *roots,int alive_mask){
       double En = (double)E * inv_L_binom;
       double Q0_max = (n<t) ? (L * En * pow_int(En * inv_En1, t - n)) : (double)E;
       if(a1b0_alive_on){
-        if((cm & ALIVE_A1) && Q0_max < cur_qfA - 1e-12) cm &= ~ALIVE_A1;
-        if((cm & ALIVE_B0) && Q0_max < 2.0 - 1e-12)     cm &= ~ALIVE_B0;
+        if((cm & ALIVE_A1) && Q0_max < cur_qfA - 1e-12 && A14X_OK(a14x_prod(n, E, (__int128)E, 0, cur_qfA))) cm &= ~ALIVE_A1;
+        if((cm & ALIVE_B0) && Q0_max < 2.0 - 1e-12 && A14X_OK(a14x_prod(n, E, (__int128)E, 0, 2.0)))         cm &= ~ALIVE_B0;
         if(cm == 0) continue;
       } else {
-        if(Q0_max < cur_q0_floor - 1e-12) continue;
+        if(Q0_max < cur_q0_floor - 1e-12 && A14X_OK(a14x_prod(n, E, (__int128)E, 0, cur_q0_floor))) continue;
       }
 
       // 2. Exact __int128 w = 4 - y symmetric polynomial EW_n = L * e_n(w) (O(1) via lifted ew_base!)
@@ -3478,14 +4491,14 @@ void rec(int k,double *g,double *roots,int alive_mask){
       } else if(n==t && par_B0 && (ew_int & 1)) continue;
       EW_[n] = ew_int;
       Ewn = (double)ew_int * inv_L_binom;
-      if(Ewn > ewn_cap) continue;
+      if(Ewn > ewn_cap && A14X_OK(a14x_done(A14X_WNEW, n, E, a14x_wnew_gt(n, ew_int), 'w', 0))) continue;
       double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn * inv_Ewn1, t - n)) : ((double)ew_int);
       if(a1b0_alive_on){
-        if((cm & ALIVE_A1) && Q4_max < cur_qfA - 1e-12) cm &= ~ALIVE_A1;
-        if((cm & ALIVE_B0) && Q4_max < 2.0 - 1e-12)     cm &= ~ALIVE_B0;
+        if((cm & ALIVE_A1) && Q4_max < cur_qfA - 1e-12 && A14X_OK(a14x_prod(n, E, ew_int, 1, cur_qfA))) cm &= ~ALIVE_A1;
+        if((cm & ALIVE_B0) && Q4_max < 2.0 - 1e-12 && A14X_OK(a14x_prod(n, E, ew_int, 1, 2.0)))         cm &= ~ALIVE_B0;
         if(cm == 0) continue;
       } else {
-        if(Q4_max < cur_q4_floor - 1e-12) continue;
+        if(Q4_max < cur_q4_floor - 1e-12 && A14X_OK(a14x_prod(n, E, ew_int, 1, cur_q4_floor))) continue;
       }
 
       // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds (O(1) via au_base!)
@@ -3495,7 +4508,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
         double e2 = (double)E / L;
         double V = ((double)(t - 1) / t) * e1 * e1 - 2.0 * e2;
         double Qsum = 4.0*t - 4.0*e1 + e1*e1 - 2.0*e2;
-        if(V <= 1e-12 || Qsum <= 1e-12) continue;
+        if((V <= 1e-12 || Qsum <= 1e-12) && A14X_OK(a14x_var(E, &V, &Qsum))) continue;
         double log_disc_unit = fmin(m_pairs*log(V) + herm_const, schur04_log);
         cur_log_disc_max = (2*t - 2)*logL + log_disc_unit;
         double qm = sqrt(Qsum / t);
@@ -3505,7 +4518,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
         for(int j=t;j>=0;j--){ u_tail_[j] = acc; acc += u_mag_[j] * pow2_[t - j]; }
       } else {
         double abs_au = fabs((double)AU_[n]) / L;
-        if(abs_au > u_mag_[n] + 1e-6) continue;
+        if(abs_au > u_mag_[n] + 1e-6 && A14X_OK(a14x_done(A14X_UMAG, n, E, a14x_umag_gt(n, AU_[n]), 'u', 0))) continue;
       }
       // Symmetric u-space tail prunes (O(1) via lifted ph2_base/ph4_base!)
       if(n < t){
@@ -3513,11 +4526,13 @@ void rec(int k,double *g,double *roots,int alive_mask){
         double ph2 = ph2_base + an_w2;
         double ph4 = ph4_base + ((n&1) ? -an_w2 : an_w2);
         if(a1b0_alive_on){
-          if((cm & ALIVE_A1) && (ph2 + u_tail_[n] < req_A1 || ph4 + u_tail_[n] < req_A1)) cm &= ~ALIVE_A1;
-          if((cm & ALIVE_B0) && (ph2 + u_tail_[n] < req_B0 || ph4 + u_tail_[n] < req_B0)) cm &= ~ALIVE_B0;
+          if((cm & ALIVE_A1) && (ph2 + u_tail_[n] < req_A1 || ph4 + u_tail_[n] < req_A1)
+             && A14X_OK(a14x_tail(n, E, cur_qfA, cur_qfA))) cm &= ~ALIVE_A1;
+          if((cm & ALIVE_B0) && (ph2 + u_tail_[n] < req_B0 || ph4 + u_tail_[n] < req_B0)
+             && A14X_OK(a14x_tail(n, E, 2.0, 2.0))) cm &= ~ALIVE_B0;
           if(cm == 0) continue;
         } else {
-          if(ph2 + u_tail_[n] < req0 || ph4 + u_tail_[n] < req4) continue;
+          if((ph2 + u_tail_[n] < req0 || ph4 + u_tail_[n] < req4) && A14X_OK(a14x_tail(n, E, node_q0_floor, node_q4_floor))) continue;
         }
       }
 
@@ -3686,8 +4701,10 @@ void rec(int k,double *g,double *roots,int alive_mask){
         if(a1b0_alive_on){
           if(n < t){
             double thresh4 = cur_F0 * (1.0 + 1e-9);
-            if((cm & ALIVE_A1) && calc_whole_lb(1, 1, log_disc_use, Q0_max, Q4_max) > thresh4) cm &= ~ALIVE_A1;
-            if((cm & ALIVE_B0) && calc_whole_lb(0, 0, log_disc_use, Q0_max, Q4_max) > thresh4) cm &= ~ALIVE_B0;
+            if((cm & ALIVE_A1) && calc_whole_lb(1, 1, log_disc_use, Q0_max, Q4_max) > thresh4
+               && A14X_OK(a14x_whole(n, E, ew_int, ALIVE_A1))) cm &= ~ALIVE_A1;
+            if((cm & ALIVE_B0) && calc_whole_lb(0, 0, log_disc_use, Q0_max, Q4_max) > thresh4
+               && A14X_OK(a14x_whole(n, E, ew_int, ALIVE_B0))) cm &= ~ALIVE_B0;
             if(cm == 0) continue;
           } else {
             double thresh_leaf = cur_F0 * (1.0 + 1e-7);
@@ -3701,6 +4718,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
               int cm_cert = cm;
               if((cm & ALIVE_A1) && calc_whole_lb(1, 1, lu, Q0_max, Q4_max) > thresh_cert) cm_cert &= ~ALIVE_A1;
               if((cm & ALIVE_B0) && calc_whole_lb(0, 0, lu, Q0_max, Q4_max) > thresh_cert) cm_cert &= ~ALIVE_B0;
+              if(__builtin_expect(a14x_on, 0)) cm_cert = a14x_wleaf_mask(E, ew_int, cm, cm_cert);
               if(cm_cert == 0) continue;
               if(leaf_cert > 0) leaf_cert_overturned++;
               cm = cm_cert;
@@ -3716,14 +4734,16 @@ void rec(int k,double *g,double *roots,int alive_mask){
           // Conservative relative margin 1e-7 at n==t (float hv[i]+c) vs 1e-9 at n<t
           double margin = (n == t) ? (1.0 + 1e-7) : (1.0 + 1e-9);
           if(lb > cur_F0 * margin){
-            if(n < t) continue;
+            if(n < t){ if(A14X_OK(a14x_whole(n, E, ew_int, 0))) continue; }
+            else {
             // leaf: decide again with the certified bound; without one, cur_log_disc_max alone
             double lu = cur_log_disc_max;
             if(leaf_cert_get(&leaf_cert, &leaf_ldx) && leaf_ldx < lu) lu = leaf_ldx;
             double lb2 = mode_whole_lb(lu, Q0_max, Q4_max);
             if(mode == MODE_B1 && (E & 1) == 0) lb2 += 1.0 / (double)E;
-            if(lb2 > cur_F0 * (1.0 + 1e-7) + 1e-10) continue;
+            if(lb2 > cur_F0 * (1.0 + 1e-7) + 1e-10 && A14X_OK(a14x_wleaf(E, ew_int))) continue;
             if(leaf_cert > 0) leaf_cert_overturned++;
+            }
           }
         }
       }
@@ -3739,6 +4759,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if((t - (i+1)) % 2 == 0){ if(fv <= 1e-13){ ok_leaf=0; break; } }
           else                    { if(fv >= -1e-13){ ok_leaf=0; break; } }
         }
+        if(!ok_leaf && a14x_on) ok_leaf = a14x_keep(n, E, A14X_LEAF);
         if(ok_leaf && lf_on && leaf_ld_ok && lf_reject(leaf_ld, E, ew_int, 0, cm)){
           if(leaf_cert_get(&leaf_cert, &leaf_ldx) && lf_reject(leaf_ldx, E, ew_int, 1, cm)){
             // ENUM_Q_LASTLOOK_EXACT (default on): the floating-point rejection is a proposal; an unconfirmed one keeps the leaf
@@ -3862,9 +4883,14 @@ void rec(int k,double *g,double *roots,int alive_mask){
       rr[i]=(lo+hi)/2;
     }
 #endif
+    int a14x_brk = !ok;
     if(ok){
       if(rr[n-1]>=4.0-1e-10) ok=0;
       for(int i=1;i<n;i++) if(rr[i]-rr[i-1]<1e-8) ok=0;
+    }
+    if(!ok && a14x_on){
+      int site = a14x_brk ? A14X_BRK : ((rr[n-1]>=4.0-1e-10) ? A14X_NEAR4 : A14X_GAP);
+      if(a14x_keep(n, E, site)){ ok=1; if(a14x_brk) a14x_fix_rr(n, E, rr); }
     }
     if(ok){
       if(samp_on && samp_pass==0){
@@ -3911,6 +4937,7 @@ int main(int argc,char**argv){
       fprintf(stderr, "enum_q: ceiling_den must be > 0\n"); return 2; }
     t = (int)tv; L = (int)Lv;
     ceiling = (double)cnum / (double)cden;
+    a14x_cnum = cnum; a14x_cden = cden;
   }
   if(argc==6) max_nodes=atoll(argv[5]);
   if(argc>=7){
@@ -3961,6 +4988,18 @@ int main(int argc,char**argv){
     else if(tpf && tpf[0]=='1') tp_fast = 1;
     const char *tzx=eq_getenv("ENUM_Q_ELBOWROOM_TZ_EXACT", "ENUM_Q_TZ_EXACT");
     if(tzx && strcmp(tzx,"1")==0) tz_exact_on = 1;
+    const char *a14e=getenv("ENUM_Q_A14_EXACT");                 // research switch: on only for exact "1"
+    if(a14e && a14e[0]=='1' && a14e[1]==0) a14x_on = 1;
+    if(a14x_on){
+      const char *a14l=getenv("ENUM_Q_A14_EXACT_LOG");
+      if(a14l && a14l[0]){
+        a14x_log = fopen(a14l, "a");
+        if(!a14x_log){ fprintf(stderr, "enum_q: cannot open ENUM_Q_A14_EXACT_LOG\n"); return 2; }
+        setvbuf(a14x_log, NULL, _IOLBF, 0);
+      }
+      const char *a14a=getenv("ENUM_Q_A14_EXACT_LOG_ALL");
+      if(a14a && a14a[0]=='1' && a14a[1]==0) a14x_log_all = 1;
+    }
     const char *epe=eq_getenv("ENUM_Q_BOOKENDS_EP_CUT", "ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
@@ -4282,14 +5321,15 @@ int main(int argc,char**argv){
   double base_q_floor = par_B0 ? 2.0 : 1.0;
   long long e1_amgm_base = (long long)ceil((double)t * L * pow(base_q_floor / L, 1.0 / t) - 1e-9);
   if(e1_amgm_base < 1) e1_amgm_base = 1;
+  if(a14x_on) e1_amgm_base = a14x_e1_base(e1_amgm_base, (long long)base_q_floor);
   long long e1_start = (elo[1] > e1_amgm_base) ? elo[1] : e1_amgm_base;
 
-  for(long long E1=e1_start; (double)E1/L < ceiling-1e-12 && (!ehi[1]||E1<=ehi[1]); E1++){
+  for(long long E1=e1_start; ((double)E1/L < ceiling-1e-12 || (a14x_on && a14x_e1_more(E1))) && (!ehi[1]||E1<=ehi[1]); E1++){
     if(timed_out) break;
     if(resuming && E1 < resume_in[1]) continue;
     if(resuming && (E1 > resume_in[1] || resume_in_len == 1)) resuming = 0;
     double S=(double)E1/L;
-    if(S>=4.0*t) break;
+    if(S>=4.0*t && A14X_OK(a14x_done(A14X_E1, 1, E1, ((__int128)E1 >= (__int128)4*t*L) ? 1 : 0, 'T', 0))) break;
     E_[1]=E1;
     force_q1_zero = 0;   // per E_1 slice; set again below only if the Phi_3 test fires
     EW_[1]=(__int128)4*t*L - (__int128)E1;
@@ -4305,8 +5345,9 @@ int main(int argc,char**argv){
       long long a1 = smode ? (2LL*sm_tfull*L - (E1 + (long long)L*sm_e1S) + (delta ? L : 0))
                            : (2LL*t*L - E1 + (delta ? L : 0));
       cur_F0 = 2.0*(double)a1/((double)L*L) - (is_A ? 2.0*(trace_k+1) : 2.0*trace_k)/L - 1.0;
-      if(cur_F0 <= 0.0) continue;
-      // Exact F0-coupled integer floors on |Q(0)| and |Q(4)| from extra_min < F0:
+      if(cur_F0 <= 0.0 && A14X_OK(a14x_f0_nonpos(E1, is_A, delta))) continue;
+      // F0-coupled integer floors on |Q(0)| and |Q(4)| from extra_min < F0, through double reciprocals
+      // (ENUM_Q_A14_EXACT=1 compares them with the integer floors floor(L^2/(b N)) + 1, N = L^2 F0):
       if(smode){
         // residue at -1 is 1/(cm1 |Q_rem(0)|) < F0, residue at +1 is 1/(cp1 |Q_rem(4)|) < F0
         if(sm_delta){ double q0f = floor(1.0/(sm_cm1*cur_F0*(1.0+1e-9))) + 1.0; if(q0f > cur_q0_floor) cur_q0_floor = q0f; }
@@ -4329,24 +5370,25 @@ int main(int argc,char**argv){
         if(qf > cur_q0_floor) cur_q0_floor = qf;
         if(qf > cur_q4_floor) cur_q4_floor = qf;
       }
+      if(a14x_on && a14x_floors(is_A, delta, E1, base_q_floor)) continue;   // floors above the exact ones are lowered
       // Re-check AM-GM E1 and EW1 with tightened cur_q0_floor / cur_q4_floor
       if(a1b0_alive_on){
         long long e1_min_A1 = (long long)ceil((double)t * L * pow(cur_qfA / L, 1.0 / t) - 1e-9);
         long long e1_min_B0 = (long long)ceil((double)t * L * pow(2.0 / L, 1.0 / t) - 1e-9);
-        if(E1 < e1_min_A1 || EW_[1] < e1_min_A1) root_mask &= ~ALIVE_A1;
-        if(E1 < e1_min_B0 || EW_[1] < e1_min_B0) root_mask &= ~ALIVE_B0;
+        if((E1 < e1_min_A1 || EW_[1] < e1_min_A1) && A14X_OK(a14x_e1_chk(E1, cur_qfA, cur_qfA))) root_mask &= ~ALIVE_A1;
+        if((E1 < e1_min_B0 || EW_[1] < e1_min_B0) && A14X_OK(a14x_e1_chk(E1, 2.0, 2.0))) root_mask &= ~ALIVE_B0;
         if(root_mask == 0) continue;
         cur_q_lb_A1 = exp((log(cur_qfA) - logL) / (double)t);
         cur_q_lb_B0 = exp((log(2.0) - logL) / (double)t);
       } else {
         long long e1_min_f0 = (long long)ceil((double)t * L * pow(cur_q0_floor / L, 1.0 / t) - 1e-9);
         long long ew1_min_f0 = (long long)ceil((double)t * L * pow(cur_q4_floor / L, 1.0 / t) - 1e-9);
-        if(E1 < e1_min_f0 || EW_[1] < ew1_min_f0) continue;
+        if((E1 < e1_min_f0 || EW_[1] < ew1_min_f0) && A14X_OK(a14x_e1_chk(E1, cur_q0_floor, cur_q4_floor))) continue;
       }
       cur_q0_lb_term = exp((log(cur_q0_floor) - logL) / (double)t);
       cur_q4_lb_term = exp((log(cur_q4_floor) - logL) / (double)t);
     } else {
-      if(EW_[1] < e1_amgm_base) continue;
+      if(EW_[1] < e1_amgm_base && A14X_OK(a14x_e1_chk(E1, 0.0, base_q_floor))) continue;
     }
 
     if(vb_on && mode!=MODE_RAW){
@@ -4515,6 +5557,7 @@ int main(int argc,char**argv){
   if(ep_fast_accept || ep_fast_fallback) fprintf(stderr," ep_fast_accept=%lld ep_fast_fallback=%lld",ep_fast_accept,ep_fast_fallback);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
   if(mode!=MODE_RAW && !smode) fprintf(stderr," leaf_cert_calls=%lld leaf_cert_none=%lld leaf_cert_overturned=%lld",leaf_cert_calls,leaf_cert_none,leaf_cert_overturned);
+  if(a14x_on) a14x_print_counters(stderr);
   fprintf(stderr," nodes_owned:");
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes_own[k]);
   fprintf(stderr,"\n");
