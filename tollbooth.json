@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T09:26:22Z",
+ "generated_at": "2027-01-01T09:28:30Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,35 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/cloudflare-snapshot",
-   "conclusion": "success",
-   "created": "2027-01-01T07:33:27Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53107501913,
-   "jobs": 21,
-   "longest_job": 78.0,
-   "longest_job_name": "rust (certcheck)",
-   "pr": 1006,
-   "slowest_checkout": 6.0,
-   "start_spread": 98.0,
-   "suites": [],
-   "tiers": {
-    "analysis": 37.8,
-    "changes": 2.0,
-    "checks": 7.2,
-    "cluster": 16.8,
-    "enum": 1.2,
-    "fleet": 5.2,
-    "gap": 2.0,
-    "rust": 25.8,
-    "turnstile": 4.0,
-    "wait": 2.0
-   },
-   "wall": 104.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "fable/proven-margins-design",
    "conclusion": "success",
@@ -1173,6 +1144,51 @@
    },
    "wall": 129.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2027-01-01T09:25:15Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53119040808,
+   "jobs": 21,
+   "longest_job": 104.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 1017,
+   "slowest_checkout": 5.0,
+   "start_spread": 165.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     91.6,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     76.0,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     62.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 71.9,
+    "changes": 3.5,
+    "checks": 14.8,
+    "cluster": 33.9,
+    "enum": 2.3,
+    "fleet": 15.6,
+    "gap": 5.0,
+    "rust": 17.9,
+    "turnstile": 3.0,
+    "wait": 3.0
+   },
+   "wall": 171.0,
+   "warn_sec": 320.0
   }
  ],
  "v": 1
