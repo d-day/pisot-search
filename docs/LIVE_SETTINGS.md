@@ -14,12 +14,12 @@ python3 cluster/ops/job.py config show                             # what is set
 
 ## What can be changed
 
-Ten settings in two groups, each with a range that is checked before anything is written.
-The first five apply while the node runs; the second five apply to the next job.
+Eleven settings in two groups, each with a range that is checked before anything is written.
+The first six apply while the node runs; the other five apply to the next job.
 
 ### While the node runs (phase 1)
 
-These apply within about `10 s`, even to a node that is busy with a job.
+These apply while the node runs, even to a node that is busy with a job. The budget cap takes up to about a minute more (the guard looks once a minute); the others about `10 s`.
 
 | Setting | Range | Meaning |
 |---|---|---|
@@ -28,6 +28,7 @@ These apply within about `10 s`, even to a node that is busy with a job.
 | `PISOT_DISK_WARN_PCT` | 1 to 50 | Free-disk level that warns, percent. |
 | `PISOT_STATUS_FULL_SEC` | 10 to 60 | Full status upload interval, seconds. |
 | `PISOT_BARK_TTL_SEC` | 0 to 600 | Bark notice delay, seconds; 0 keeps. |
+| `PISOT_BUDGET_USD` | 1 to 250 | Dollar cap of a node, whole dollars. |
 
 * **Whole numbers only.** `config set` checks every word first; one wrong word writes nothing.
 * **When it takes effect:** the grace period at the next countdown, the disk level at the next check, the status interval at the next upload and the Bark delay at the next notice.
@@ -36,6 +37,24 @@ These apply within about `10 s`, even to a node that is busy with a job.
 * **Lower than the node's own:** a live `PISOT_IDLE_GRACE_SEC` of `60` on a node whose `node.env` says `600` makes that node power off sooner than before.
 * **Cost:** `PISOT_JOBS_STAY_FOR_HELD_MIN` up to `120` keeps idle nodes billing for up to two hours each. The budget cap still applies.
 * **Why 45 to 480 for the grace period:** a crashed job is offered again after `30 s` plus up to one `5 s` poll, a job that gave way after `20 s` (`RETRY_WAIT_SEC`); both must fit inside the grace. The budget guard's idle backstop is `10 min` after the grace starts and must outlast it.
+
+### The budget cap
+
+`PISOT_BUDGET_USD` is a **money cap**. It changes no search exclusion.
+
+```
+python3 cluster/ops/job.py config set PISOT_BUDGET_USD=90 --node aws-east1
+```
+
+* **Needs `--node` or `--every-node`.** Without either, `config set` writes nothing, so a forgotten `--node` cannot change every node's cap. `--every-node` writes the fleet file; a node's own file still wins over it.
+* **On the node:** the budget guard re-reads it once a minute, stops at `95%` of it, and logs `budget cap changed: $old -> $new (source)` in `budget.log`. Lowering it under what is already spent powers the node off at the next look.
+* **Needs new code:** it reaches a node's guard only after the node runs code containing this change, and the orchestrator and the laptop need it too. Until then an old guard keeps the `node.env` cap while a new reader may already use the live one.
+* **Needs a cap to replace:** a node whose `node.env` has no `PISOT_BUDGET_USD` runs no guard, and a cluster file with no budget is not given one by auto-wake or the orchestrator.
+* **Also needs the job loop:** a node with no `PISOT_JOBS` has no local copy, so its guard keeps `node.env`.
+* **Auto-wake, `job.py fleet --live` and the orchestrator** read the bucket themselves and show the live value (`budget_usd` in the feed). The orchestrator needs `ORCH_JOBS_URI`. If the bucket cannot be read they use the cluster file's value and say so.
+* **Switching off:** `PISOT_LIVE_SETTINGS=0` in `node.env` stops the guard using it; put it in the cluster file as well, so the other readers do too. A `test.sh` overlay switches it off on the node only.
+* **S3 unreadable for `15 min`:** the guard goes back to `node.env`. If the spend is already over that older cap, the node powers off.
+* **Still from `node.env`:** the cap printed in the start, grace and power-off notices.
 
 ### When the next job starts (phase 2)
 
@@ -66,7 +85,7 @@ The settings sit in two small objects in the bucket, and each node keeps a local
 * **Order:** a node's file wins over the fleet's, and either wins over the node's own `node.env` and any flag.
 * **Privacy:** the path is under `queue/`, which the bucket refuses to anonymous readers (the `status_*.json` objects are public). The values are plain numbers, never secrets.
 * **Local copy:** `$DATA/live_settings.json`, written by the job loop every `10 s`. It holds the values that apply, where each came from, anything refused and the ETags read.
-* **Who reads it:** `run.sh` (`live_get`), `job_loop.py` (also for the job-start settings), `watch_status.py`, `node_watch.py` and `pisot_ntfy.py`, through `cluster/live_settings.py`.
+* **Who reads it:** `run.sh` (`live_get`), `job_loop.py` (also for the job-start settings), `watch_status.py`, `node_watch.py`, `pisot_ntfy.py` and `gcp_budget_guard.py`, through `cluster/live_settings.py`. `ops/wake.py` and the orchestrator read the bucket's objects for the budget cap.
 * **Writes:** `config set` and `config clear` read the object, change it and write it back only if nobody else changed it meanwhile. `clear` leaves an empty file rather than deleting it.
 * **A broken object:** one that is not valid JSON makes both commands fail; remove it by hand (`aws s3 rm`) and set again.
 
@@ -84,9 +103,9 @@ Nothing happens unless a valid object exists, and several things switch it off.
 
 ## What is not here, on purpose
 
-Some settings stay out of reach, because a wrong value costs money, runs code or changes the proof.
+Some settings stay out of reach, because a wrong value costs money, runs code or changes the proof. The one exception is the budget cap above, which is held to `$250`.
 
-* **Money:** budgets and caps (`PISOT_BUDGET_USD`), power-off switches, `PISOT_CLOUD_STOP`.
+* **Money:** job, fleet and service budgets, hourly prices, power-off switches, `PISOT_CLOUD_STOP`.
 * **Code:** `PISOT_REPO_URL`, `PISOT_REF`, the test searcher and verifier. Write access to the bucket would then run code on every node.
 * **What the search excludes:** `PISOT_T_MIN`, `PISOT_T_MAX`, `PISOT_CAPS_MODE` and the rest of the proof path (`PROOF-PATH` in `AGENTS.md`).
 * **Secrets and identity:** notice topics, keys, tokens, node name, machine type.

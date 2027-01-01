@@ -40,8 +40,10 @@ def node_object(node):
     return f'node-{node}'
 
 
-# name -> (kind, low, high, what it is). `int` and `flag` take a whole number in the range; a flag is 0 or 1. Money, code
-# and what the search excludes are not here, on purpose (docs/LIVE_SETTINGS.md, "What is not here").
+BUDGET = 'PISOT_BUDGET_USD'
+# name -> (kind, low, high, what it is). `int` and `flag` take a whole number in the range; a flag is 0 or 1. Code and what
+# the search excludes are not here, on purpose, and the only money setting is the per-node cap BUDGET
+# (docs/LIVE_SETTINGS.md, "What is not here").
 SCHEMA = {
     # Seconds an out-of-work node waits before it powers off. At least 45, so the job loop's own waits fit inside:
     # a crashed job is offered again after crash_wait (30 s) plus up to one poll (5 s), a gave-way job after
@@ -52,6 +54,9 @@ SCHEMA = {
     'PISOT_DISK_WARN_PCT': ('int', 1, 50, 'a notice when the data disk has less than this percentage free'),
     'PISOT_STATUS_FULL_SEC': ('int', 10, 60, 'seconds between full status uploads to the dashboard feed'),
     'PISOT_BARK_TTL_SEC': ('int', 0, 600, 'seconds before a non-urgent Bark notice is deleted (0 keeps all)'),
+    # A money cap, whole dollars. The top is gcp_budget_guard.HARD_ACCOUNT_CEILING_USD (test_live_settings). It changes no
+    # search exclusion. Read by the budget guard on the node, by auto-wake (ops/wake.py) and by the orchestrator.
+    BUDGET: ('int', 1, 250, 'dollars one node may spend (the budget guard stops it at 95%)'),
     # Phase 2, the performance knobs. They take effect when the next job starts (AT_JOB_START below). None of them
     # changes which cells are searched or what is excluded; they change how fast and how the work is shared.
     # run.sh bounds: the window is 1 to 128 (as for a test run's PISOT_TEST_WINDOW), sharing is 0 to 600 s.
@@ -206,6 +211,30 @@ def effective(name, default, env=None, path=None, now=None):
         return live
     own = env.get(name)
     return str(default) if own is None or own == '' else str(own)
+
+
+def live_budgets(store, nodes, env=None):
+    """For readers that are not the node (auto-wake, the orchestrator), which ask the bucket itself.
+    ({node: dollars}, {node: why}): the live PISOT_BUDGET_USD of the nodes that have one, and for the nodes whose
+    objects could not be read, why. For a node in neither, and for an unread one, the caller keeps its cluster
+    file's value. `store` is a jobs.JobStore (live_read)."""
+    got, unread = {}, {}
+    if not usable(env) or not nodes:
+        return got, unread
+    try:
+        fleet, _ = store.live_read(FLEET)
+    except Exception as e:      # any failure to read means "cannot tell", never "nothing set"
+        return got, {node: f'{type(e).__name__}: {str(e)[:120]}' for node in nodes}
+    for node in nodes:
+        try:
+            mine, _ = store.live_read(node_object(node))
+        except Exception as e:      # its own file may override the fleet's, so the fleet's is not used either
+            unread[node] = f'{type(e).__name__}: {str(e)[:120]}'
+            continue
+        value = merge(fleet, mine)[0].get(BUDGET)
+        if value is not None:
+            got[node] = float(value)
+    return got, unread
 
 
 def start_env(env=None, path=None, now=None):

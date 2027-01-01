@@ -30,6 +30,8 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 '..', 'muse-resume', 'pipeline'))
 import pisot_ntfy  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import live_settings  # noqa: E402
 
 BUDGET_WARN_LEVELS = (0.50, 0.80)
 CAP_FRACTION = 0.95
@@ -185,24 +187,45 @@ def _signal_main_workers():
             pass
 
 
+def budget_in_use(node_budget_usd):
+    """(dollars, source): the live PISOT_BUDGET_USD if one applies on this node (docs/LIVE_SETTINGS.md),
+    else the node's own cap. A value over HARD_ACCOUNT_CEILING_USD is never used."""
+    st = live_settings.read_local()
+    live = live_settings.get(live_settings.BUDGET)
+    if live is not None and 0 < float(live) <= HARD_ACCOUNT_CEILING_USD:
+        return float(live), f'live setting ({((st or {}).get("source") or {}).get(live_settings.BUDGET, "?")})'
+    return node_budget_usd, 'node.env'
+
+
 def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0,
                  idle_kill_min=10, cost_state_path='', hit_file='',
                  alert_state='', est_file='', stay_file=''):
     rate = conservative_rate(machine_type, override_hourly)
     prior_usd = _read_cost_state_usd(cost_state_path)
+    node_budget_usd = budget_usd
     cap_usd = CAP_FRACTION * budget_usd
     t0 = time.monotonic()
     idle_since = None
     sent = _load_json(alert_state, {}) if alert_state else {}
+
+    def refresh_budget():
+        nonlocal budget_usd, cap_usd
+        new, source = budget_in_use(node_budget_usd)
+        if new != budget_usd:
+            print(f'budget cap changed: ${budget_usd:.2f} -> ${new:.2f} ({source})', flush=True)
+            budget_usd = new
+        cap_usd = CAP_FRACTION * budget_usd
 
     def write_est(est_usd):
         _write_json(est_file, {'ts': time.time(), 'est_usd': round(est_usd, 4),
                                'rate_usd_h': rate, 'budget_usd': budget_usd,
                                'cap_usd': round(cap_usd, 4)})
 
+    refresh_budget()
     write_est(prior_usd)
     while True:
         time.sleep(60)
+        refresh_budget()
         elapsed_hr = max(0.0, (time.monotonic() - t0) / 3600.0)
         est_usd = max(prior_usd + elapsed_hr * rate,
                       _read_cost_state_usd(cost_state_path))

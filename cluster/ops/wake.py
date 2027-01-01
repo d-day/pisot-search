@@ -63,6 +63,7 @@ sys.path.insert(0, os.path.join(REPO, 'cluster'))
 sys.path.insert(0, os.path.join(REPO, 'cluster', 'orchestrator'))
 import flex_budget as FB  # noqa: E402  (money and size limits for flex nodes)
 import jobs as J  # noqa: E402
+import live_settings as LS  # noqa: E402
 import node_facts as NF  # noqa: E402
 import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and the markers)
 
@@ -481,15 +482,17 @@ def _gather_one(name, reports, ops, read):
                          '{ type node_state_checked >/dev/null 2>&1 && node_state_checked || echo unknown; }; '
                          'else if [ "$PROVIDER" != local ] && [ "${WAKE:-}" = auto ]; then node_state; else echo ""; fi; fi; '
                          'printf "%s\\n" "${NODE_SHAPE:-fixed}" "${FLEX_SHAPES:-}" "${FLEX_VCPUS:-}" '
-                         '"${FLEX_MEMORY_GB:-}" "${FLEX_MAX_HOURLY_USD:-}"')
+                         '"${FLEX_MEMORY_GB:-}" "${FLEX_MAX_HOURLY_USD:-}" "${PISOT_LIVE_SETTINGS:-1}"')
     if rc:
         return None
-    (provider, wake, node, status, budget, hourly, *state), flex_lines = (
-        (text.splitlines() + [''] * 12)[:7], (text.splitlines() + [''] * 12)[7:12])
+    lines = text.splitlines() + [''] * 13
+    (provider, wake, node, status, budget, hourly, *state), flex_lines = lines[:7], lines[7:12]
     num = lambda x: float(x) if x.replace('.', '', 1).isdigit() else 0.0
     c = {'name': name, 'provider': provider, 'wake': wake, 'node': node, 'budget': num(budget),
          'hourly': num(hourly), 'state': (state[0] if state else '') or '', 'marker': None,
          'feed': None, 'report': reports.get(node) if reports else None}
+    if lines[12].strip() == '0':
+        c['live_off'] = True
     if flex_lines[0].strip() == FLEX:       # anything else (unset, `fixed`, a typo) is a fixed node, as on main
         shapes, vcpus, mem, top = flex_lines[1:5]
         c['node_shape'] = FLEX
@@ -581,6 +584,24 @@ def attach_reports(clusters, reports):
 
 def gather(names, reports, ops=W.ops, read=W.s3_read):
     return attach_reports(gather_facts(names, ops, read), reports)
+
+
+def apply_live_budgets(clusters, store, say=print):
+    """Put the live PISOT_BUDGET_USD (docs/LIVE_SETTINGS.md) in place of the cluster file's budget, on the clusters
+    that have one set. A cluster whose file sets no budget (its node runs no budget guard) or says
+    PISOT_LIVE_SETTINGS=0 keeps its own. When the bucket cannot be read the cluster file's value stays, and say()
+    tells so."""
+    if not hasattr(store, 'live_read'):
+        return clusters
+    mine = [c for c in clusters if c['budget'] > 0 and not c.get('live_off')]
+    got, unread = LS.live_budgets(store, [c['node'] for c in mine])
+    for c in mine:
+        if c['node'] in got:
+            c['budget'] = got[c['node']]
+        elif c['node'] in unread:
+            say(f'wake: {c["node"]}: live budget unreadable, using the cluster file\'s ${c["budget"]:g} '
+                f'({unread[c["node"]]})')
+    return clusters
 
 
 class Prefetch:
@@ -683,7 +704,7 @@ def flex_acquire(name, job, sizes, ops=W.ops, max_hourly=None):
 
 
 def start_flex_checked(c, job, flex_names, ops, read, settings, lock=None, now=None, say=print,
-                       halted=lambda: None):
+                       halted=lambda: None, store=None):
     """Start one flex node, safely. Under the start lock the facts are read AGAIN for EVERY flex cluster (another start
     may have made a machine while this one waited), the flex limits are checked on them, and only then does the node
     start, and only `acquire` starts a flex node (a stopped one is never started, see STOPPED_FLEX_WHY). Two starts
@@ -696,7 +717,7 @@ def start_flex_checked(c, job, flex_names, ops, read, settings, lock=None, now=N
             why = halted()
             if why:
                 return REFUSED, why
-            fresh_list = gather_facts(flex_names, ops, read)
+            fresh_list = apply_live_budgets(gather_facts(flex_names, ops, read), store, say)
             fresh = {f['name']: f for f in fresh_list}
             me = fresh.get(c['name'])
             if me is None:
@@ -744,13 +765,14 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     else:
         names = names if names is not None else _list_clusters(ops)
         clusters = gather(names, reports, ops, read)
+    apply_live_budgets(clusters, store, say)
     for c in clusters:
         c['reports_read'] = True
     others = FactList()
     if prefetch is None and names is not None:     # a run limited to some names still counts EVERY flex cluster
         rest = [n for n in (all_names if all_names is not None else _list_clusters(ops)) if n not in names]
         if rest:
-            others = gather_facts(rest, ops, read)
+            others = apply_live_budgets(gather_facts(rest, ops, read), store, say)
     auto = wanted == AUTO
     wanted = AUTO_NODES if auto else wanted
     fleet = sum(float((c['feed'] or {}).get('cum_usd', 0) or 0) for c in clusters)
@@ -819,7 +841,7 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     def flex_one(name):
         t = clock()
         how, why = start_flex_checked(by_name[name], job, flex_names, ops, read, flex_s, say=say,
-                                      halted=lambda: halt['why'])
+                                      halted=lambda: halt['why'], store=store)
         if how == ACCOUNT_LIMIT:
             halt['why'] = 'Oracle refused every new machine on the account a moment ago (account limit)'
         elif how == UNSURE:
@@ -906,10 +928,12 @@ def _fleet_one(name, reports, ops, read):
     rc, text = ops(name, 'printf "%s\\n" "$PROVIDER" "${WAKE:-}" "${PISOT_NODE_NAME:-$CLUSTER}" '
                          '"${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" "${PISOT_HOURLY_USD:-0}" '
                          '"${PISOT_WORKERS:-}"; '
-                         'node_state 2>/dev/null || echo ""')
+                         'node_state 2>/dev/null || echo ""; printf "live=%s\\n" "${PISOT_LIVE_SETTINGS:-1}"')
     if rc:
         return None
-    lines = (text.splitlines() + [''] * 8)[:8]
+    lines = text.splitlines()
+    live_off = 'live=0' in lines
+    lines = ([x for x in lines if not x.startswith('live=')] + [''] * 8)[:8]
     provider, wake_flag, node, status, budget, hourly, workers, state = lines
     num = lambda x: float(x) if x.replace('.', '', 1).isdigit() else 0.0
     rep = reports.get(node) if reports else None
@@ -939,21 +963,33 @@ def _fleet_one(name, reports, ops, read):
         'disk_total_gb': (rep or {}).get('disk_total_gb'),
         'report_age_sec': _report_age(rep, time.time()),
         'grace_until': (rep or {}).get('grace_until'), 'grace_stay': (rep or {}).get('grace_stay'),
+        **({'live_off': True} if live_off else {}),
     }
 
 
-def fleet_snapshot(reports=None, ops=W.ops, read=W.s3_read, names=None):
-    """Live read-only summary of every configured cluster, for proposal preparation."""
+def fleet_snapshot(reports=None, ops=W.ops, read=W.s3_read, names=None, store=None):
+    """Live read-only summary of every configured cluster, for proposal preparation.
+    With `store`, a live PISOT_BUDGET_USD replaces the cluster file's budget (said on stderr when unreadable)."""
     names = _list_clusters(ops) if names is None else list(names)
     if not names:
         return []
     reports = reports or {}
     if len(names) == 1:
         one = _fleet_one(names[0], reports, ops, read)
-        return [] if one is None else [one]
+        return _fleet_budgets([] if one is None else [one], store)
     with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
         rows = [r for r in pool.map(lambda n: _fleet_one(n, reports, ops, read), names) if r is not None]
-    return sorted(rows, key=lambda r: (r['hourly_usd'], r['cluster']))
+    return sorted(_fleet_budgets(rows, store), key=lambda r: (r['hourly_usd'], r['cluster']))
+
+
+def _fleet_budgets(rows, store):
+    """apply_live_budgets for fleet_snapshot's rows."""
+    cs = [{'node': r['node'], 'budget': r['budget_usd'], 'live_off': r.pop('live_off', False), 'row': r} for r in rows]
+    for c in apply_live_budgets(cs, store, say=lambda text: print(text, file=sys.stderr)):
+        r, b = c['row'], c['budget']
+        if b != r['budget_usd']:
+            r.update(budget_usd=b, remaining_usd=round(max(0.0, b - r['spent_usd']), 2))
+    return rows
 
 
 def orchestrator_status_uri(jobs_uri, environ=None):
