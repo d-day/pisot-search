@@ -271,7 +271,7 @@ Sizes come from `docs/SMOKE_TESTS.md` where it has them: about 150,000 nodes a s
 
 ## When the page redraws
 
-The page redraws about twice a second, as node pulses arrive, and polls the feeds less often.
+The page redraws about once a second, as node pulses arrive, and polls the feeds less often.
 A redraw that ran while a poll was still on its way drew what the page had, and the layout jumped.
 
 * **First visit:** the page holds its redraws until the first poll has landed.\
@@ -302,12 +302,12 @@ When the relay has snapshots switched on, one request (`GET /snapshot`) brings a
 
 ## Ticking actions
 
-Each node sends a pulse every 0.5 s (`PISOT_STATUS_INTERVAL`). Every action in it carries the exact time the worker logged it (`ts`, to the millisecond).
+Each node sends a pulse every 1 s (`PISOT_STATUS_INTERVAL`). Every action in it carries the exact time the worker logged it (`ts`, to the millisecond).
 
 * **Playback:** the page shows an action `TICK_BEHIND_MS` (1.2 s) after it happened, so actions that arrived together still tick one by one, and nodes working in parallel tick in parallel.
 * **What ticks:** the action's emoji hops in the event line, and appears in the node's slot beside its `t` row. The slot's tooltip gives the exact time.
 * **Clocks:** times are read on each node's own clock. The page corrects for the difference with the quickest of the last 30 pulses.
-* **Bursts:** a pulse carries the last 8 actions, or up to 24 when they all happened in the last 2 s (`PULSE_BURST` in `watch_status.py`). Above about 48 actions a second per node, some do not tick; the counts stay right.
+* **Bursts:** a pulse carries the last 8 actions, or up to 24 when they all happened in the last 2 s (`PULSE_BURST` in `watch_status.py`). Above about 24 actions a second per node, some do not tick; the counts stay right.
 * **Piece-queue work:** `pieces.json` holds counts only, so those actions raise the counts but do not tick.
 * **Check:** `python3 analysis/test_dashboard_ticks.py`.
 

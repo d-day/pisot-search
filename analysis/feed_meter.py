@@ -187,7 +187,7 @@ def verdict(usage, cost):
     if top >= 90:
         lines.append(f'Relay is at {top:.0f}% of a Cloudflare free limit: on a bad day pulses stop '
                      'until 00:00 UTC (dashboards fall back to 30 s). Slow the pulse '
-                     '(PISOT_STATUS_INTERVAL=1) or move to Workers Paid ($5/month).')
+                     '(PISOT_STATUS_INTERVAL=2) or move to Workers Paid ($5/month).')
     if any(d['viewers_rejected'] for d in days):
         lines.append('Viewers were turned away at MAX_VIEWERS; raise it in cluster/relay/wrangler.toml.')
     return lines
@@ -263,7 +263,7 @@ def main(argv=None):
         except Exception as exc:
             print(f'  [warn] relay stats: {type(exc).__name__}: {exc}', file=sys.stderr)
     n_feeds = sum(1 for r in rates if r and r['pulses_per_day'] > 0) or (stats or {}).get('nodes_now') or 1
-    # Seconds between pulses, from the busiest feed's own meter (0.5 by default, 1 on older nodes).
+    # Seconds between pulses, from the busiest feed's own meter (1 by default).
     fastest = max((r['pulses_per_day'] for r in rates if r), default=0)
     pulse_sec = min(1.0, DAY / fastest) if fastest else 1.0
     usage = relay_usage(stats, n_feeds, now, pulse_sec)
