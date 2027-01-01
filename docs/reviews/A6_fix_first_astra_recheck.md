@@ -111,4 +111,27 @@ Line 35 should require a proof of the same **case exclusion**. The fallback need
 - **Preparation.** `A6_tz_exact_design.md:46` still describes the old unchecked order. At C 1016–1046, size estimates precede checked integer operations. Independent recomputation remains useful.
 - **Test scope.** The design (287) calls the runs one slice each. One test invokes two small searches without prefix limits (897–927). The S-mode test exits before searching (878–886). The loop at C 5515 can visit multiple first coefficients.
 
+## Finding 7 · Coverage list partly closed
+
+[What the switches do not cover](https://github.com/d-day/pisot-search/blob/c30f21aa7986a52ab89720247703008a1ccce372/docs/reviews/A6_fix_first_design.md#what-the-switches-do-not-cover) correctly warns against certifying a run.\
+**Medium · It omits independent non-leaf root rejections.** The range and final sign rows do not cover these exits.
+
+- **Brackets.** Either root solver rejects a zero endpoint or matching signs (4985, 5054).
+- **Separation.** Before recursion, 5068–5072 discard a largest root at least `4 − 1e−10` or a neighbouring gap below `1e−8`. Even accurately computed distinct roots can satisfy these tests in principle.
+
+Add both decisions to the inventory. Prove the required separation on admissible prefixes or isolate roots exactly before rejecting uncertain or close cases.\
+I have no example of a lost admissible candidate.
+
+### Proof use at `t = 14` remains rejected
+
+These are the remaining obligations for the applicable configuration. Independent prior reviews retain their own scopes.
+
+- **Cube-pair and endpoint-dual.** Check the A1B0 error budget, runtime guards and allowed range (`L = 4…7` at `t = 14`, 555–569). B1 has separate [replay evidence](T1_tp_fast_and_cube_pair_replay.md). Establish coverage for B1 and endpoint-dual or disable their pruning. Sampled agreement alone cannot prove every decision.
+- **Ranges.** Cover initial mass, endpoint floors and first-coefficient bounds (5509–5578), interlacing and Newton caps (4312–4339), shifted coefficients and tail restrictions (4431–4490), and both `Q0_max` and `Q4_max` comparisons (4654–4721).
+- **Roots.** Cover the non-leaf exits above and the leaf sign guard (4937–4944). Use a conservative fallback for undecided signs.
+- **Whole polynomial and leaves.** Bound the pre-leaf comparisons and remaining floating operations at 4873–4931. Contrary to line 432, a missing local discriminant bound leaves `cur_log_disc_max` available to reject (4901–4907, 4924–4928). The separate `ENUM_Q_LF_EXACT` guard at 4948 remains optional.
+- **S-mode.** Active factored search exits with `2` under the set (5240–5251, 5501–5505). Keep it outside the claim pending its own review.
+
+For the ordinary configuration the bypassed or independently checked routes also need coverage. The four research switches remain off by default.
+
 <!-- next -->
