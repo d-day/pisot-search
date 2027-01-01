@@ -53,6 +53,7 @@ READ_BY_TESTS = frozenset((
 # never open.  Each one was read by hand.
 MENTIONED_ONLY = frozenset((
     'docs/ASTRA_WALK_FAST.md',        # docstrings in analysis/test_walk_*.py
+    'docs/CODENAMES.md',              # docstring in analysis/test_switch_names.py
     'README.md',                      # cluster/node/test_update.py writes its own README.md in a temporary repository
     'docs/BILLED_COST.md',            # cluster/test_cost.py expects its name in an error message
     'docs/DASHBOARD_SPEED_PLAN.md',   # docstring in analysis/test_watch_speed.py
