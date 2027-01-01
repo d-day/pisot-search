@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T03:24:26Z",
+ "generated_at": "2027-01-01T03:29:38Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,46 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-31T19:47:23Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 53027966328,
-   "jobs": 21,
-   "longest_job": 118.0,
-   "longest_job_name": "rust (certcheck)",
-   "pr": 979,
-   "slowest_checkout": 6.0,
-   "start_spread": 166.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     90.5,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     61.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 59.0,
-    "changes": 2.0,
-    "checks": 13.5,
-    "cluster": 26.7,
-    "enum": 2.2,
-    "fleet": 13.3,
-    "gap": 7.0,
-    "rust": 42.2,
-    "turnstile": 2.0,
-    "wait": 3.0
-   },
-   "wall": 172.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "t3/ci-speedup-flags-7-8",
    "conclusion": "success",
@@ -1133,6 +1093,46 @@
     "wait": 2.0
    },
    "wall": 52.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/940-step-3-a-6-fix-first-exact-re-checks",
+   "conclusion": "success",
+   "created": "2027-01-01T03:27:36Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53082196636,
+   "jobs": 21,
+   "longest_job": 84.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 958,
+   "slowest_checkout": 6.0,
+   "start_spread": 101.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     72.6,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     65.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 36.2,
+    "changes": 2.5,
+    "checks": 5.1,
+    "cluster": 16.7,
+    "enum": 4.8,
+    "fleet": 8.4,
+    "gap": 2.0,
+    "rust": 25.2,
+    "turnstile": 2.0,
+    "wait": 2.0
+   },
+   "wall": 106.0,
    "warn_sec": 200.0
   }
  ],
