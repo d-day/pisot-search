@@ -8,7 +8,7 @@ Until 2026-12-22 the searcher's Φ₃ cut used the wrong constant: `(μ/2)·log 
 inequality needs `μ·log L`. With the smaller constant the cut could force Q(1)=0 on an E₁
 slice where that is not proved, and so skip every Q with Q(1)≠0 there. PR #128 corrected it
 (`muse-resume/pipeline/enum_q.c`, pinned by `analysis/test_phi3_weight.py`). The derivation
-and the checks are in `docs/reviews/A7_phi3_forced_q1.md` (PR #133).
+and the checks are in `docs/reviews/bookends_A7_phi3_forced_q1.md` (PR #133).
 
 Only case B, δ=1, in cells without an L cap, is affected. Cells searched before the fix
 were searched with the wrong constant, and their "empty" results rest on it for the slices

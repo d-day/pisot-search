@@ -1,7 +1,7 @@
 # Item A.12: a certified discriminant for the leaf test
 
 *Design: Fable, 2026-12-23. Fixes the gap found in
-[A5_integer_lattice_tail.md](A5_integer_lattice_tail.md). Fable found the gap and wrote
+[elbowroom_A5_integer_lattice_tail.md](elbowroom_A5_integer_lattice_tail.md). Fable found the gap and wrote
 this fix, so a review by Fable is not independent. A second reviewer (Opus or ASTRA) is
 wanted.*
 

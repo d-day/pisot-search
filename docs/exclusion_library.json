@@ -148,7 +148,7 @@
     ],
     [
      "2026-12-22",
-     "Fable review, no gap: docs/reviews/A4_L1_uniqueness.md."
+     "Fable review, no gap: docs/reviews/one-and-done_A4_L1_uniqueness.md."
     ]
    ],
    "source": [
@@ -287,7 +287,7 @@
     ],
     [
      "2026-12-22",
-     "Fable review, no gap: docs/reviews/A1_astra_L_caps.md."
+     "Fable review, no gap: docs/reviews/no-fly-zone_A1_astra_L_caps.md."
     ]
    ],
    "source": [
@@ -358,8 +358,8 @@
      "url": "https://github.com/d-day/pisot-search/pull/117"
     },
     {
-     "label": "docs/reviews/A1_astra_L_caps.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A1_astra_L_caps.md"
+     "label": "docs/reviews/no-fly-zone_A1_astra_L_caps.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/no-fly-zone_A1_astra_L_caps.md"
     },
     {
      "label": "caps_check_run.txt",
@@ -436,7 +436,7 @@
     ],
     [
      "2026-12-26",
-     "ASTRA review, no gap: docs/reviews/A13_root_caps.md."
+     "ASTRA review, no gap: docs/reviews/no-fly-zone_A13_root_caps.md."
     ]
    ],
    "source": [
@@ -453,8 +453,8 @@
      "url": "https://github.com/d-day/pisot-search/pull/149"
     },
     {
-     "label": "docs/reviews/A13_root_caps.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A13_root_caps.md"
+     "label": "docs/reviews/no-fly-zone_A13_root_caps.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/no-fly-zone_A13_root_caps.md"
     }
    ],
    "thresholds": {
@@ -1155,8 +1155,8 @@
      "url": "https://github.com/d-day/pisot-search/pull/173"
     },
     {
-     "label": "docs/reviews/A12_leaf_exact_discriminant.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A12_leaf_exact_discriminant.md"
+     "label": "docs/reviews/last-look_A12_leaf_exact_discriminant.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/last-look_A12_leaf_exact_discriminant.md"
     }
    ],
    "grid_quadrants": 560,
@@ -1211,8 +1211,8 @@
      "url": "https://github.com/d-day/pisot-search/commit/55702cd"
     },
     {
-     "label": "docs/reviews/A8_astra_mass_moment.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A8_astra_mass_moment.md"
+     "label": "docs/reviews/weigh-in_A8_astra_mass_moment.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/weigh-in_A8_astra_mass_moment.md"
     }
    ],
    "grid_quadrants": 360,
@@ -1259,7 +1259,7 @@
     ],
     [
      "2026-12-25",
-     "Fable review, no gap (margins measured): docs/reviews/A11_endpoint_first.md."
+     "Fable review, no gap (margins measured): docs/reviews/bookends_A11_endpoint_first.md."
     ]
    ],
    "source": [
@@ -1272,8 +1272,8 @@
      "url": "https://github.com/d-day/pisot-search/blob/main/docs/ASTRA-tree.md"
     },
     {
-     "label": "docs/reviews/A11_endpoint_first.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A11_endpoint_first.md"
+     "label": "docs/reviews/bookends_A11_endpoint_first.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/bookends_A11_endpoint_first.md"
     }
    ],
    "grid_quadrants": 140,
@@ -1325,8 +1325,8 @@
      "url": "https://github.com/d-day/pisot-search/pull/6"
     },
     {
-     "label": "docs/reviews/A3_endpoint_dual.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A3_endpoint_dual.md"
+     "label": "docs/reviews/bookends_A3_endpoint_dual.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/bookends_A3_endpoint_dual.md"
     }
    ],
    "grid_quadrants": 140,
@@ -1382,8 +1382,8 @@
      "url": "https://github.com/d-day/pisot-search/pull/128"
     },
     {
-     "label": "docs/reviews/A7_phi3_forced_q1.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A7_phi3_forced_q1.md"
+     "label": "docs/reviews/bookends_A7_phi3_forced_q1.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/bookends_A7_phi3_forced_q1.md"
     }
    ],
    "grid_quadrants": 140,
@@ -1510,8 +1510,8 @@
      "url": "https://github.com/d-day/pisot-search/blob/main/muse-resume/pipeline/enum_q.c"
     },
     {
-     "label": "docs/reviews/A14_derivative_chain_prunes_review.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A14_derivative_chain_prunes_review.md"
+     "label": "docs/reviews/backbone_A14_derivative_chain_prunes_review.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/backbone_A14_derivative_chain_prunes_review.md"
     }
    ],
    "grid_quadrants": 560,
@@ -1570,8 +1570,8 @@
      "url": "https://github.com/d-day/pisot-search/commit/743bec8"
     },
     {
-     "label": "docs/reviews/A12_leaf_exact_discriminant.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A12_leaf_exact_discriminant.md"
+     "label": "docs/reviews/last-look_A12_leaf_exact_discriminant.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/last-look_A12_leaf_exact_discriminant.md"
     }
    ],
    "grid_quadrants": 560,
@@ -2050,8 +2050,8 @@
      "url": "https://github.com/d-day/pisot-search/blob/main/muse-resume/pipeline/pisot_solver.py"
     },
     {
-     "label": "docs/reviews/V1_verifier_c_loop.md",
-     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/V1_verifier_c_loop.md"
+     "label": "docs/reviews/shrinkwrap_V1_verifier_c_loop.md",
+     "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/shrinkwrap_V1_verifier_c_loop.md"
     }
    ],
    "grid_quadrants": 560,
@@ -2455,8 +2455,8 @@
     "url": "https://github.com/d-day/pisot-search/blob/main/cluster/certify_rows.py"
    },
    {
-    "label": "docs/reviews/A7_rerun_cells.md",
-    "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/A7_rerun_cells.md"
+    "label": "docs/reviews/bookends_A7_rerun_cells.md",
+    "url": "https://github.com/d-day/pisot-search/blob/main/docs/reviews/bookends_A7_rerun_cells.md"
    }
   ],
   "rows": [

@@ -12,7 +12,7 @@ It is gap 4 of the Step 0 page, [`STEP0_root_coordinate_signoff.md`](STEP0_root_
 
 *Claim level: every run named below is a test job (computed, unreviewed as proof work).*
 
-*The file name avoids a clash with [`A2_astra_exact_verifier.md`](A2_astra_exact_verifier.md), an older and unrelated review.*
+*The file name avoids a clash with [`deadlift_A2_astra_exact_verifier.md`](deadlift_A2_astra_exact_verifier.md), an older and unrelated review.*
 
 ## Terms
 

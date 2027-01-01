@@ -170,10 +170,38 @@ def t_range(text):
         raise argparse.ArgumentTypeError('use one line (9) or a range (12-13)')
 
 
+# Old names of the switches renamed after their codenames (docs/CODENAMES.md): still accepted, with a warning.
+ENUM_Q_OLD_NAMES = {
+    'ENUM_Q_VB': 'ENUM_Q_ELBOWROOM',
+    'ENUM_Q_TAIL': 'ENUM_Q_ELBOWROOM_TAIL',
+    'ENUM_Q_TP_MIN_W': 'ENUM_Q_ELBOWROOM_TAIL_MIN_W',
+    'ENUM_Q_TOEP_GATE': 'ENUM_Q_ELBOWROOM_TOEP_GATE',
+    'ENUM_Q_LAT': 'ENUM_Q_ELBOWROOM_LAT',
+    'ENUM_Q_LAT_U': 'ENUM_Q_ELBOWROOM_LAT_U',
+    'ENUM_Q_LAT_QUAD': 'ENUM_Q_ELBOWROOM_LAT_QUAD',
+    'ENUM_Q_LAT_SLACK': 'ENUM_Q_ELBOWROOM_LAT_SLACK',
+    'ENUM_Q_LAT_BUDGET': 'ENUM_Q_ELBOWROOM_LAT_BUDGET',
+    'ENUM_Q_TP_FAST': 'ENUM_Q_ELBOWROOM_TAIL_FAST',
+    'ENUM_Q_TZ_EXACT': 'ENUM_Q_ELBOWROOM_TZ_EXACT',
+    'ENUM_Q_ASTRA': 'ENUM_Q_WEIGHIN',
+    'ENUM_Q_ASTRA_BUDGET': 'ENUM_Q_WEIGHIN_BUDGET',
+    'ENUM_Q_ASTRA_MIN_N': 'ENUM_Q_WEIGHIN_MIN_N',
+    'ENUM_Q_ASTRA_RATIO': 'ENUM_Q_WEIGHIN_RATIO',
+    'ENUM_Q_EP_CUT': 'ENUM_Q_BOOKENDS_EP_CUT',
+    'ENUM_Q_ENDPOINT_DUAL': 'ENUM_Q_BOOKENDS_DUAL',
+    'ENUM_Q_A1B0_ALIVE': 'ENUM_Q_TWINPAIR_ALIVE',
+    'ENUM_Q_LEAF_FACTORED': 'ENUM_Q_LASTLOOK_FACTORED',
+    'ENUM_Q_LF_EXACT': 'ENUM_Q_LASTLOOK_EXACT',
+}
+
+
 def enum_q(text):
     name, eq, value = text.partition('=')
     if not eq:
         raise argparse.ArgumentTypeError('use ENUM_Q_NAME=value')
+    if name in ENUM_Q_OLD_NAMES:
+        print(f'warning: {name} is the old name of {ENUM_Q_OLD_NAMES[name]}; both work, the new one is preferred',
+              file=sys.stderr)
     return name, value
 
 

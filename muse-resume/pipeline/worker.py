@@ -336,6 +336,9 @@ def enum_q_env(env=None):
 def check_research_env(test_run, env=None):
     """Refusal message when a non-default search switch is set outside a test run, or None."""
     env = os.environ if env is None else env
+    canon = getattr(q_search, 'canonical_switch_env', None)
+    if canon:
+        env = canon(env)                  # a switch set under its codename counts too
     exact = RESEARCH_EXACT_ACTIVE if isinstance(RESEARCH_EXACT_ACTIVE, dict) else {}
     strict = RESEARCH_STRICT_DEFAULT if isinstance(RESEARCH_STRICT_DEFAULT, (tuple, list, set, frozenset)) else ()
     on = []

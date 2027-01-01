@@ -27,9 +27,9 @@
 //   ENUM_Q_TAIL=0          disables the v0.5 tail penalty (v0.4 tree)
 //   ENUM_Q_LEAF_FACTORED=0 disables the leaf factored test (v0.3 leaf set)
 //   ENUM_Q_TZ_EXACT=1      (off by default) a Toeplitz rejection must be confirmed by an exact integer
-//                          certificate (tz_exact_infeasible; docs/reviews/A6_tz_exact_design.md); an
+//                          certificate (tz_exact_infeasible; docs/reviews/elbowroom_A6_tz_exact_design.md); an
 //                          unconfirmed one keeps the node. Stderr adds tz_exact_* counters.
-// v0.9: certified leaf discriminant (docs/reviews/A12_leaf_exact_discriminant.md). The leaf test takes
+// v0.9: certified leaf discriminant (docs/reviews/last-look_A12_leaf_exact_discriminant.md). The leaf test takes
 //   log|disc Q| from hv[i]+c in double precision, which loses real polynomials from t = 15. A leaf the double
 //   test would reject is now decided again with ld_x >= log|disc Q| from exact integer arithmetic
 //   (leaf_ld_certified); no bound means no rejection from the leaf value. Stderr adds leaf_cert_calls,
@@ -79,7 +79,7 @@
 // The tail penalty (tp_node_prepare: slow gam = 256*2^-63; tp_pen: denominator pad 2.7755575615628914e-17)
 // and the long double bound estimates use constants sized for a 64-bit mantissa (x87 80-bit). With
 // a binary64 long double (-mlong-double-64, MSVC) the slow penalty can overstate and prune a
-// feasible prefix (docs/reviews/A6_astra_review.md, finding 4). No such platform is supported.
+// feasible prefix (docs/reviews/elbowroom_A6_astra_review.md, finding 4). No such platform is supported.
 #if LDBL_MANT_DIG < 64
 #error "enum_q needs a long double with a 64-bit mantissa (x87 80-bit); its tail-penalty constants are not valid for LDBL_MANT_DIG < 64"
 #endif
@@ -93,6 +93,14 @@
 
 enum { MODE_RAW=0, MODE_A0=1, MODE_A1=2, MODE_B0=3, MODE_B1=4, MODE_A1B0=5 };
 enum { ALIVE_A1=1, ALIVE_B0=2, ALIVE_BOTH=3 };
+// Switch names follow the codenames in docs/CODENAMES.md (ENUM_Q_ELBOWROOM_*, ENUM_Q_WEIGHIN_*,
+// ENUM_Q_BOOKENDS_*, ENUM_Q_TWINPAIR_ALIVE, ENUM_Q_LASTLOOK_*). Each renamed switch is read under its new
+// name, and under its old name only when the new one is unset, so old settings keep working. This file
+// prints nothing about old names, so its output stays the same; cluster/ops/job.py warns on them.
+static const char *eq_getenv(const char *new_name, const char *old_name){
+  const char *v = getenv(new_name);
+  return v ? v : getenv(old_name);
+}
 
 int t, L, mode=MODE_RAW, trace_k=2;
 int a1b0_alive_on=0;
@@ -217,7 +225,7 @@ static double ed_bias[64][ED_COUNT], ed_z[64];
 
 static void ed_init(int N){
   if(N>=64 || trace_k!=2 || mode!=MODE_B1) return;
-  const char *flag=getenv("ENUM_Q_ENDPOINT_DUAL");
+  const char *flag=eq_getenv("ENUM_Q_BOOKENDS_DUAL", "ENUM_Q_ENDPOINT_DUAL");
   ed_mode = flag ? atoi(flag) : 2;
   if(ed_mode!=1 && ed_mode!=2){ ed_mode=0; return; }
   // Bank index zero has M=N. Z is a quarter of the unused weight.
@@ -230,7 +238,7 @@ static void ed_init(int N){
 // The charges are (1+lam)/2 at -1 and mu/4 at each primitive cube root of unity w.
 // prod_j |z_j - w| = |Q(1)|/L, so the two cube-root charges put mu log|Q(1)| - mu log L on
 // the left of the energy bound and the test needs + mu log L (it had mu/2 before 2026-12-22).
-// Derivation: docs/reviews/A7_phi3_forced_q1.md.
+// Derivation: docs/reviews/bookends_A7_phi3_forced_q1.md.
 static int force_q1_zero = 0;
 static long long phi3_forced_e1 = 0;
 static double ed_p0 = 0.0, ed_v0 = 0.0;
@@ -1051,8 +1059,8 @@ static inline void vb_set_moment(int n, long long E, __int128 azb, __int128 sb){
 }
 
 // ---- ENUM_Q_TZ_EXACT=1 (off by default): exact re-decision of the Toeplitz rejection ----
-// docs/reviews/A6_tz_exact_design.md. vb_levinson's rejection "1 - alpha^2 < -1e-9" rests on an error
-// bound that was never derived (docs/reviews/A6_astra_review.md, "Toeplitz feasibility and product").
+// docs/reviews/elbowroom_A6_tz_exact_design.md. vb_levinson's rejection "1 - alpha^2 < -1e-9" rests on an error
+// bound that was never derived (docs/reviews/elbowroom_A6_astra_review.md, "Toeplitz feasibility and product").
 // With the switch on, that rejection is only a proposal. It prunes when tz_exact_infeasible finds an
 // integer vector v with v^T (L^n T_n) v < 0 in exact integer arithmetic, T_n = (c_|i-j|)_{0<=i,j<=n}:
 // then T_n is not positive semidefinite, so c_0..c_n are not the moments of any positive measure, and
@@ -1119,7 +1127,7 @@ static int tzx_form_negative(int n, const long long *v, const __int128 *S){
   for(int i=TZX_W-1;i>=0;i--) if(pos[i]!=neg[i]) return pos[i] < neg[i];
   return 0;
 }
-// Exact power sums S_0..S_n of the level-n prefix from E_0..E_n (A6_astra_review.md, "Proven - moments
+// Exact power sums S_0..S_n of the level-n prefix from E_0..E_n (elbowroom_A6_astra_review.md, "Proven - moments
 // and Toeplitz bounds"):  A_i = sum_{h<=i} (-1)^h E_h C(2(t-h), i-h),
 //   S_0 = 2t,  S_m = -m A_m L^{m-1} - sum_{i=1}^{m-1} A_i L^{i-1} S_{m-i}.   Returns 0 on any overflow.
 static int tzx_power_sums(int n, __int128 *A, __int128 *S){
@@ -1189,7 +1197,7 @@ static inline int vb_levinson(int n){
   // |alpha error| < 1e-10.  alpha^2 > 1 + 1e-9 is a rigorous infeasibility certificate;
   // 1 - alpha^2 < 1e-3 (near-singular Toeplitz) switches the Levinson-based bounds off
   // for the subtree instead of trusting ill-conditioned logs.
-  // (docs/reviews/A6_astra_review.md: that error bound is not derived. ENUM_Q_TZ_EXACT=1 prunes
+  // (docs/reviews/elbowroom_A6_astra_review.md: that error bound is not derived. ENUM_Q_TZ_EXACT=1 prunes
   // here only on an exact certificate and otherwise keeps the node with the Levinson bounds off.)
   if(om < -1e-9L){
     if(__builtin_expect(!tz_exact_on,1)) return 1;
@@ -2377,7 +2385,7 @@ static inline double mode_whole_lb(double log_disc_val, double Q0_val, double Q4
   return fmin(lbA, lbB);
 }
 
-// ---- v0.9 certified upper bound on log|disc Q| for the leaf test (docs/reviews/A12_leaf_exact_discriminant.md) ----
+// ---- v0.9 certified upper bound on log|disc Q| for the leaf test (docs/reviews/last-look_A12_leaf_exact_discriminant.md) ----
 // The leaf test takes log|disc Q| from the values of Q at the roots of Q' in double precision; the error grows
 // about sixfold per step in t and passes the margin at t = 14. A rejection is sound if the number used for
 // log|disc Q| is at least the true value. So when the double test would reject a leaf, step 4 of rec and
@@ -2615,7 +2623,7 @@ static int lf_reject(double ld_Q, long long E, __int128 ew, int certified, int a
 }
 
 // ---- ENUM_Q_LF_EXACT=1 (off by default): exact re-decision of the leaf factored rejection ----
-// docs/reviews/A15_lf_exact_design.md. ASTRA approved the real-arithmetic bound behind lf_reject but not
+// docs/reviews/last-look_A15_lf_exact_design.md. ASTRA approved the real-arithmetic bound behind lf_reject but not
 // its floating-point decision (docs/reviews/A15_17_astra_review.md, "15 - Approve with conditions"): the
 // h_m table is rounded from cosines, Q'(y_w) is evaluated in long double, and exp/log are not enclosed.
 // With the switch on, a rejection by lf_reject is only a proposal. The leaf is rejected when
@@ -3929,30 +3937,30 @@ int main(int argc,char**argv){
     }
     const char *tk=getenv("ENUM_Q_TRACE");
     if(tk && tk[0]) trace_k = atoi(tk);
-    const char *vb=getenv("ENUM_Q_VB");
+    const char *vb=eq_getenv("ENUM_Q_ELBOWROOM", "ENUM_Q_VB");
     if(vb && vb[0]=='0') vb_on = 0;
-    const char *tpe=getenv("ENUM_Q_TAIL");
+    const char *tpe=eq_getenv("ENUM_Q_ELBOWROOM_TAIL", "ENUM_Q_TAIL");
     if(tpe && tpe[0]=='0') tp_on = 0;
-    const char *tpw=getenv("ENUM_Q_TP_MIN_W");
+    const char *tpw=eq_getenv("ENUM_Q_ELBOWROOM_TAIL_MIN_W", "ENUM_Q_TP_MIN_W");
     if(tpw && tpw[0]) tp_min_w = atoi(tpw);
-    const char *tg=getenv("ENUM_Q_TOEP_GATE");
+    const char *tg=eq_getenv("ENUM_Q_ELBOWROOM_TOEP_GATE", "ENUM_Q_TOEP_GATE");
     if(tg && tg[0]) toep_gate = atof(tg);
-    const char *lat_e=getenv("ENUM_Q_LAT");
+    const char *lat_e=eq_getenv("ENUM_Q_ELBOWROOM_LAT", "ENUM_Q_LAT");
     if(lat_e && lat_e[0]=='0') lat_on = 0;
-    const char *lat_u=getenv("ENUM_Q_LAT_U");
+    const char *lat_u=eq_getenv("ENUM_Q_ELBOWROOM_LAT_U", "ENUM_Q_LAT_U");
     if(lat_u && lat_u[0]) lat_max_u = atoi(lat_u);
-    const char *lat_q=getenv("ENUM_Q_LAT_QUAD");
+    const char *lat_q=eq_getenv("ENUM_Q_ELBOWROOM_LAT_QUAD", "ENUM_Q_LAT_QUAD");
     if(lat_q && lat_q[0]=='0') lat_quad = 0;
-    const char *lat_s=getenv("ENUM_Q_LAT_SLACK");
+    const char *lat_s=eq_getenv("ENUM_Q_ELBOWROOM_LAT_SLACK", "ENUM_Q_LAT_SLACK");
     if(lat_s && lat_s[0]) lat_slack = atof(lat_s);
-    const char *lat_b=getenv("ENUM_Q_LAT_BUDGET");
+    const char *lat_b=eq_getenv("ENUM_Q_ELBOWROOM_LAT_BUDGET", "ENUM_Q_LAT_BUDGET");
     if(lat_b && lat_b[0]) lat_budget = atoi(lat_b);
-    const char *tpf=getenv("ENUM_Q_TP_FAST");
+    const char *tpf=eq_getenv("ENUM_Q_ELBOWROOM_TAIL_FAST", "ENUM_Q_TP_FAST");
     if(tpf && tpf[0]=='0') tp_fast = 0;
     else if(tpf && tpf[0]=='1') tp_fast = 1;
-    const char *tzx=getenv("ENUM_Q_TZ_EXACT");
+    const char *tzx=eq_getenv("ENUM_Q_ELBOWROOM_TZ_EXACT", "ENUM_Q_TZ_EXACT");
     if(tzx && strcmp(tzx,"1")==0) tz_exact_on = 1;
-    const char *epe=getenv("ENUM_Q_EP_CUT");
+    const char *epe=eq_getenv("ENUM_Q_BOOKENDS_EP_CUT", "ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
     if(mse) max_sec = atoll(mse);
@@ -3983,24 +3991,24 @@ int main(int argc,char**argv){
         if(strstr(sh,"endpoint-dual")) samp_shadow_mask |= 1<<SH_ED;
         // Shadow cuts run count-only: they must not prune the sampled tree.
         if(samp_shadow_mask>>SH_CUBE & 1) setenv("ENUM_Q_CUBE_PAIR","1",1);
-        if(samp_shadow_mask>>SH_ED & 1) setenv("ENUM_Q_ENDPOINT_DUAL","1",1);
+        if(samp_shadow_mask>>SH_ED & 1) { setenv("ENUM_Q_BOOKENDS_DUAL","1",1); setenv("ENUM_Q_ENDPOINT_DUAL","1",1); }
       }
     }
     const char *hbe=getenv("ENUM_Q_HEARTBEAT_SEC");
     if(hbe && hbe[0]) hb_sec = atof(hbe);
     if(hb_sec > 0){ hb_on = 1; hb_start = hb_last = mono_now(); }
-    const char *lfe=getenv("ENUM_Q_LEAF_FACTORED");
+    const char *lfe=eq_getenv("ENUM_Q_LASTLOOK_FACTORED", "ENUM_Q_LEAF_FACTORED");
     if(lfe && lfe[0]=='0') lf_on = 0;
-    const char *lfx=getenv("ENUM_Q_LF_EXACT");
+    const char *lfx=eq_getenv("ENUM_Q_LASTLOOK_EXACT", "ENUM_Q_LF_EXACT");
     if(lfx && strcmp(lfx,"1")==0) lf_exact_on = 1;
-    const char *ae=getenv("ENUM_Q_ASTRA");
+    const char *ae=eq_getenv("ENUM_Q_WEIGHIN", "ENUM_Q_ASTRA");
     if(ae && ae[0]) astra_on = atoi(ae);
     if(astra_on < 0) astra_on = (L >= 7) ? 1 : 0;
-    const char *ab=getenv("ENUM_Q_ASTRA_BUDGET");
+    const char *ab=eq_getenv("ENUM_Q_WEIGHIN_BUDGET", "ENUM_Q_ASTRA_BUDGET");
     if(ab && ab[0]) astra_budget = atoi(ab);
-    const char *am=getenv("ENUM_Q_ASTRA_MIN_N");
+    const char *am=eq_getenv("ENUM_Q_WEIGHIN_MIN_N", "ENUM_Q_ASTRA_MIN_N");
     if(am && am[0]) astra_min_n = atoi(am);
-    const char *ar=getenv("ENUM_Q_ASTRA_RATIO");
+    const char *ar=eq_getenv("ENUM_Q_WEIGHIN_RATIO", "ENUM_Q_ASTRA_RATIO");
     if(ar && ar[0]) astra_min_ratio = atof(ar);
     // S-mode: ENUM_Q_F = coprime set (cyclotomic indices m >= 3, comma separated),
     //         ENUM_Q_S = fixed factors (subset of F; may be empty).  Requires A0/A1/B0/B1.
@@ -4020,7 +4028,7 @@ int main(int argc,char**argv){
     }
     par_B0 = (mode==MODE_B0 && !(smode && sm_nS>0));
     if(mode==MODE_A1B0){
-      const char *aae=getenv("ENUM_Q_A1B0_ALIVE");
+      const char *aae=eq_getenv("ENUM_Q_TWINPAIR_ALIVE", "ENUM_Q_A1B0_ALIVE");
       a1b0_alive_on = (aae && strcmp(aae, "0")==0) ? 0 : 1;
     }
   }
