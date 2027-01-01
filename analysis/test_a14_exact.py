@@ -1000,6 +1000,29 @@ class A14Exact(unittest.TestCase):
         self.assertEqual(sum(f[7] in 'ux' for f in lift), 0)
         self.check_record(rec)
 
+        # EW_n >= 1 with roots near 4: all roots y = 3, so EW_n = C(t, n) is small and the even-level end is
+        # far above 1 (the fixture above never moves it). Exactly the integers with EW_n >= 1 stay.
+        L1 = 1
+        E3 = [L1 * comb(t, j) * 3 ** j for j in range(1, t + 1)]
+        lines = [f'T {t} {L1}', 'm 3 2 0', 'E 14 ' + ' '.join(map(str, E3)), 'y 14']
+        levels = (2, 3, 4, 7, 10, 13)
+        for n in levels:
+            lines.append(f'l {n} 1 {L1 * comb(t, n) * 4 ** n} 1e300 1e300')
+        out = self.drive(lines)
+        self.assertEqual(len(out), len(levels))
+        for n, line in zip(levels, out):
+            box = L1 * comb(t, n) * 4 ** n
+            w0 = rp.shifted(t, L1, E3[:n - 1] + [0], n, 4)
+            lo, hi = map(int, line.split())
+            if n % 2:
+                self.assertEqual((lo, hi), (1, w0 - 1), n)
+                self.assertLess(hi, box, n)
+                self.assertEqual(E3[n - 1], hi - (comb(t, n) - 1), n)     # the true EW_n = C(t, n)
+            else:
+                self.assertEqual((lo, hi), (1 - w0, box), n)
+                self.assertGreater(lo, 1, n)
+                self.assertEqual(E3[n - 1], lo + (comb(t, n) - 1), n)
+
         # the tail sums (second part): the proposal is placed half a step from the exact boundary, then 3 past it
         lines, want = [f'T {t} {L}', 'm 3 2 0'] + setup, []
         off = -1e30
